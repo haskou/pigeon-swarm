@@ -21,8 +21,8 @@ use pigeon_crypto::{
     mothers,
     registration_id::RegistrationId,
 };
-use pigeon_net::directory::RecordKind;
 use pigeon_platform::clock::ManualClock;
+use pigeon_proto::directory::RecordKind;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{own_mailboxes::OwnMailbox, rotation_mark::DueRound};
 

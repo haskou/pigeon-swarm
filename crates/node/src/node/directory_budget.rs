@@ -11,16 +11,16 @@
 //! dropped unanswered (no wire change, as for a full job class), nothing is
 //! spawned and nothing stays reserved.
 
-use pigeon_net::directory::{
-    DirectoryRequest, MAX_DIRECTORY_MESSAGE_BYTES, MAX_FETCH_BUNDLE_RESPONSE_BYTES,
-    MAX_SMALL_RESPONSE_BYTES,
+use pigeon_proto::directory::DirectoryRequest;
+use pigeon_proto::directory::limits::{
+    MAX_DIRECTORY_MESSAGE_BYTES, MAX_FETCH_BUNDLE_RESPONSE_BYTES, MAX_SMALL_RESPONSE_BYTES,
 };
 
 use super::response_budget::{ResponseHold, SharedBudget};
 use crate::{config::DirectoryBudgets, connection_gate::SourcePrefix};
 
 /// The most bytes the answer to `request` may be: the cap of the response kind
-/// that the request can get (ADR 0014 section 2.8, `pigeon_net::directory::response_cap`).
+/// that the request can get (ADR 0014 section 2.8, `pigeon_proto::directory::response_cap`).
 /// The `match` has no catch-all arm, so a new kind of request does not compile
 /// until it has an answer size: a kind that reserved too little would hold more
 /// memory than its budget says.

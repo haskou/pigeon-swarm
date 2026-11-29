@@ -25,8 +25,8 @@ use pigeon_crypto::{
     safety_number::SafetyNumber,
     work_count,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_platform::clock::SystemClock;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_proto::{
     identity_records::{IdentityDoc, RecordSignature, Signed},
     mailbox_id::MailboxId,
@@ -238,7 +238,7 @@ impl DirectoryNode for ServedNode {
             ),
             _ => (
                 "another request",
-                DirectoryResponse::error(pigeon_net::directory::ErrorCode::Invalid),
+                DirectoryResponse::error(pigeon_proto::directory::ErrorCode::Invalid),
             ),
         };
         self.seen

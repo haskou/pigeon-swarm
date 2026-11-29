@@ -29,7 +29,7 @@ use pigeon_crypto::{
     },
     work_count::{self, WorkCounts},
 };
-use pigeon_net::directory::RecordKind;
+use pigeon_proto::directory::RecordKind;
 
 use super::fixture::{
     ALICE_SEED, BOB_SEED, MALLORY_SEED, Part, Person, device, device_list_with_broken,

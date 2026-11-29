@@ -2,7 +2,7 @@
 //! Reading the account's records from the node: a record the node does not
 //! hold is an answer, not a failure (spec section 3.5).
 
-use pigeon_net::directory::ErrorCode;
+use pigeon_proto::directory::ErrorCode;
 
 use crate::{
     directory::{DirectoryClient, FetchKind, ServedDeviceList},

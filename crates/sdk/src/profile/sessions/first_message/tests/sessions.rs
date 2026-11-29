@@ -12,7 +12,7 @@
 use crate::profile::environment::DraftEnvironment;
 use pigeon_core::{payload::SizeClass, registration::FirstRecords};
 use pigeon_crypto::session::record::SessionRecordAddress;
-use pigeon_net::directory::{DirectoryRequest, RecordKind};
+use pigeon_proto::directory::{DirectoryRequest, RecordKind};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::sessions::{plant_row_for_a_test, row_name};
 

@@ -24,8 +24,8 @@ use common::{
     records::{Account, Device, SERVED_NETWORK},
 };
 use libp2p::{Multiaddr, PeerId};
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_node::intro::blob_name::intro_blob_name;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_proto::mailbox_v1::Response;
 
 fn spawn(dir: &std::path::Path) -> NodeProcess {

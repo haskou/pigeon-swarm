@@ -12,8 +12,8 @@ use pigeon_crypto::{
     device::DeviceId, device_auth::DeviceAuthPublicKey,
     identity_records::device_list::VerifiedDeviceList, mothers,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_new_device::{Held, NodeRotation, ProvisioningPort as _, Waiting};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 
 use super::{
     super::{

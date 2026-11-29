@@ -8,7 +8,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# `/pigeon/directory/0` and the `libp2p` request-response codecs of
+# The `libp2p` request-response codecs of
 # `/pigeon/directory/0` and `/pigeon/mailbox/1` live here, so that
 # `pigeon-node` and `pigeon-sdk` both use one copy. `libp2p` is the same
 # workspace dependency the other two use; ADR 0004 section 6 and
@@ -17,8 +17,6 @@ publish.workspace = true
 [dependencies]
 libp2p = { workspace = true }
 pigeon-proto = { workspace = true }
-prost = { workspace = true }
-thiserror = { workspace = true }
 
 # The codec tests drive the async codec over an in-memory cursor.
 [dev-dependencies]

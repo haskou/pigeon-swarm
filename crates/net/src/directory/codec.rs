@@ -33,17 +33,15 @@
 
 use std::{future::Future, io, sync::Arc};
 
-use crate::{
-    budget::{ByteBudget, Reserve},
-    directory::{
-        DirectoryRequest, DirectoryResponse, DirectoryWireError, PROTOCOL_NAME, request_cap,
-        response_cap,
-    },
-};
+use crate::budget::{ByteBudget, Reserve};
 use libp2p::{
     StreamProtocol,
     futures::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _},
     request_response,
+};
+use pigeon_proto::directory::{
+    DirectoryRequest, DirectoryResponse, DirectoryWireError, PROTOCOL_NAME, request_cap,
+    response_cap,
 };
 
 pub use super::held::{DirectoryAnswer, DirectoryNodeRequest};
@@ -342,11 +340,11 @@ fn request_of(read: DirectoryNodeRequest) -> DirectoryRequest {
 
 #[cfg(test)]
 mod tests {
-    use crate::directory::{
-        ErrorCode, MAX_DIRECTORY_MESSAGE_BYTES, MAX_FETCH_REQUEST_BYTES, MAX_SMALL_RESPONSE_BYTES,
-        RecordKind,
-    };
     use libp2p::futures::io::Cursor;
+    use pigeon_proto::directory::limits::{
+        MAX_DIRECTORY_MESSAGE_BYTES, MAX_FETCH_REQUEST_BYTES, MAX_SMALL_RESPONSE_BYTES,
+    };
+    use pigeon_proto::directory::{ErrorCode, RecordKind};
     use request_response::Codec as _;
 
     use super::*;

@@ -23,14 +23,12 @@ use libp2p::{
     request_response::{self, OutboundFailure},
     swarm::SwarmEvent,
 };
-use pigeon_net::{
-    budget::ByteBudget,
-    directory::{DirectoryRequest, DirectoryResponse},
-};
+use pigeon_net::budget::ByteBudget;
 use pigeon_node::{
     config::Config,
     node::{Behaviour, BehaviourEvent, build_swarm_with_identity},
 };
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_proto::{challenge::ChallengeNonce, mailbox_id::MailboxId, mailbox_v1 as v1};
 
 pub mod intro_node;

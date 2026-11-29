@@ -3,7 +3,7 @@
 //! gets its one message, the records go, and nobody else is asked.
 
 use pigeon_crypto::device::DeviceId;
-use pigeon_net::directory::RecordKind;
+use pigeon_proto::directory::RecordKind;
 
 use super::{
     SEED_B, SEED_C, SEED_D, Scene, in_16_kib_bucket,

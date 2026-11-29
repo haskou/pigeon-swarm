@@ -27,7 +27,7 @@ use pigeon_crypto::{
     mailbox_registration::MailboxRegistration, mailbox_write_proof::PutSigner,
     session::provenance::SessionProvenance,
 };
-use pigeon_net::directory::RecordKind;
+use pigeon_proto::directory::RecordKind;
 use pigeon_proto::{
     mailbox_id::MailboxId,
     mailbox_v1::{IntroBlobNames, MailboxBlobDigests},

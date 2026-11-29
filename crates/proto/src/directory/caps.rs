@@ -9,13 +9,12 @@
 //! and the wire type 2 (length-delimited). A message that does not start with
 //! one of those tags is not a canonical message of the protocol.
 
-use pigeon_proto::directory::limits::{
+use super::DirectoryWireError;
+use super::limits::{
     ENVELOPE_FRAMING_BYTES, MAX_DEVICE_BUNDLE_BYTES, MAX_DIRECTORY_MESSAGE_BYTES,
     MAX_FETCH_BUNDLE_RESPONSE_BYTES, MAX_FETCH_REQUEST_BYTES, MAX_PUBLISH_PREKEYS_REQUEST_BYTES,
     MAX_SMALL_RESPONSE_BYTES,
 };
-
-use super::DirectoryWireError;
 
 /// A request: `DirectoryRequest.publish_record` (field 1).
 const TAG_PUBLISH_RECORD: u8 = 0x0a;
@@ -23,8 +22,11 @@ const TAG_PUBLISH_RECORD: u8 = 0x0a;
 const TAG_FETCH_RECORD: u8 = 0x12;
 /// A request: `publish_bundle` (field 3).
 const TAG_PUBLISH_BUNDLE: u8 = 0x1a;
-/// A request: `publish_prekeys` (field 4).
-const TAG_PUBLISH_PREKEYS: u8 = 0x22;
+/// A request: `publish_prekeys` (field 4, wire type 2). `0x22` is
+/// `(4 << 3) | 2`: field number 4 shifted past the 3 wire-type bits, then wire
+/// type 2 (length-delimited). The request decoder counts the entries of this
+/// body before protobuf reads them.
+pub(super) const TAG_PUBLISH_PREKEYS: u8 = 0x22;
 /// A request: `fetch_bundle` (field 5).
 const TAG_FETCH_BUNDLE: u8 = 0x2a;
 /// A response: `error` (field 6).

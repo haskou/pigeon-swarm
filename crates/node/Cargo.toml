@@ -17,9 +17,9 @@ name = "pigeon-node"
 path = "src/main.rs"
 
 # Spec §2.2: `node` depends on `proto`, `crypto` and `net`. `pigeon-crypto`
-# verifies mailbox proofs; `pigeon-net` holds the wire layer of
-# `/pigeon/directory/0` and the `libp2p` codecs of that protocol and
-# of `/pigeon/mailbox/1`, which the node shares with the `sdk`. The
+# verifies mailbox proofs; `pigeon-proto` holds the wire layer of
+# `/pigeon/directory/0` and `/pigeon/mailbox/1`, and `pigeon-net` the `libp2p`
+# codecs of both protocols, which the node shares with the `sdk`. The
 # `libp2p` behaviours stay here, and `libp2p` is still a direct dependency
 # because only `pigeon-node` and `pigeon-sdk` may sit below the `libp2p`
 # facade (ADR 0004 section 6). Challenge nonces come from

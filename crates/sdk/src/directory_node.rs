@@ -4,10 +4,8 @@
 //! in-memory identity, one authenticated connection, the node peer id taken
 //! from the handshake only.
 
-use pigeon_net::directory::{
-    DirectoryRequest, DirectoryResponse,
-    codec::{DirectoryClientCodec, protocol},
-};
+use pigeon_net::directory::codec::{DirectoryClientCodec, protocol};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 
 use crate::{
     error::TransportError,

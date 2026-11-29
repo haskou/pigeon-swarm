@@ -165,7 +165,7 @@ class Graph(unittest.TestCase):
     def test_new_device_names_no_store_and_no_platform_and_only_sdk_names_it(self):
         # ADR 0004 section 12: no edge to `store` or `platform`, no `store` in its closure, one edge in (from `sdk`).
         direct = m.ALLOWED_EDGES["pigeon-new-device"]
-        self.assertEqual(direct, ["pigeon-crypto", "pigeon-proto", "pigeon-core", "pigeon-net"])
+        self.assertEqual(direct, ["pigeon-crypto", "pigeon-proto", "pigeon-core"])
         self.assertNotIn("pigeon-store", self.closure("pigeon-new-device"))
         self.assertEqual(self.dependants("pigeon-new-device"), ["pigeon-sdk"])
         for crate in ("pigeon-crypto", "pigeon-core", "pigeon-net", "pigeon-node"):

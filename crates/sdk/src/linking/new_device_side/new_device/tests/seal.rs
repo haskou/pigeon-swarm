@@ -14,11 +14,11 @@ use pigeon_crypto::{
     local_protection::MonotonicClock, session::linking::error::ProvisioningError,
     write_grant::WriteGrant,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_new_device::{
     CancelHandle, LinkingError as PortError, NodeRotation, ProvisioningPort as _, PutOutcome,
     ReplyContext, fetch_verified,
 };
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 
 use super::{
     super::{

@@ -71,8 +71,8 @@ use pigeon_crypto::{
         device_list::{RemoteDevice, VerifiedDeviceList},
     },
 };
-use pigeon_net::directory::ErrorCode;
 use pigeon_proto::directory::DeviceBundle;
+use pigeon_proto::directory::ErrorCode;
 use pigeon_store::error::{PrekeyError, StoreError};
 
 use super::{

@@ -7,7 +7,7 @@
 //! keeps no floors. The same exit against the real node is in
 //! `tests/it/linking_new_device/publication_exits.rs`.
 
-use pigeon_net::directory::DirectoryRequest;
+use pigeon_proto::directory::DirectoryRequest;
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
 
 use super::{

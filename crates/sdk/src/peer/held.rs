@@ -18,7 +18,7 @@ use pigeon_crypto::{
         AccountKeys, device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc,
     },
 };
-use pigeon_net::directory::RecordKind;
+use pigeon_proto::directory::RecordKind;
 
 use crate::error::SdkError;
 

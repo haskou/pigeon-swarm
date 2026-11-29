@@ -8,15 +8,14 @@
 //! a [`DirectoryResponse`] and [`encode`](DirectoryResponse::encode) checks the
 //! caps on what it sends too.
 
-use pigeon_proto::directory::wire::{self, directory_response::Body};
-use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
 use prost::Message as _;
 
+use super::limits::fits_record_field;
 use super::request::check_one_body_field;
-use super::{DirectoryWireError, WireField};
-use super::{caps, fits_record_field};
+use super::wire::{self, directory_response::Body};
+use super::{DeviceBundle, DirectoryWireError, OneTimePrekey, WireField, caps};
 
-pub use pigeon_proto::directory::wire::ErrorCode;
+pub use super::wire::ErrorCode;
 
 /// A response of `/pigeon/directory/0`.
 #[derive(Clone, Debug, PartialEq, Eq)]

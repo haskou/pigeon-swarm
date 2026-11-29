@@ -10,8 +10,8 @@ use super::{
 
 use std::sync::Arc;
 
-use pigeon_net::directory::request_cap as directory_request_cap;
 use pigeon_platform::data_dir::private_tempdir;
+use pigeon_proto::directory::request_cap as directory_request_cap;
 
 /// The default `--directory-read-budget-mib` in bytes.
 const DIRECTORY_READ_BUDGET: usize = 32 << 20;

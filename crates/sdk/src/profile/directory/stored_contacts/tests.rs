@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use pigeon_crypto::{
     device_auth::DeviceAuthKey, error::RecordError, identity_records::device_list::DeviceSet,
 };
-use pigeon_net::directory::RecordKind;
+use pigeon_proto::directory::RecordKind;
 use pigeon_store::{
     contacts,
     error::{ContactError, StoreError},

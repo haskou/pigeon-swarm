@@ -21,7 +21,7 @@ use pigeon_crypto::{
     identity_records::{RecordSigner, device_list::DeviceSet},
     registration_id::RegistrationId,
 };
-use pigeon_net::directory::{DirectoryResponse, ErrorCode};
+use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 
 mod key_protection;
 mod leftover;

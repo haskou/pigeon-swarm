@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The messages of `/pigeon/directory/0` that a device signs with its
-//! authentication key (ADR 0014 §2.2, §2.6): the static part of a device
-//! bundle ([`DeviceBundle`]) and a batch of one-time prekeys
-//! ([`PrekeyBatch`]), their signing domains (§2.12), the canonical bytes the
-//! device key signs and their protobuf form (`proto/directory.proto`).
+//! The messages of `/pigeon/directory/0` (ADR 0014 §2.1, §2.2, §2.5 steps 1
+//! and 2, §2.6, §2.8): the typed [`DirectoryRequest`] and
+//! [`DirectoryResponse`], and the messages a device signs with its
+//! authentication key, the static part of a device bundle ([`DeviceBundle`])
+//! and a batch of one-time prekeys ([`PrekeyBatch`]), with their signing
+//! domains (§2.12), the canonical bytes the device key signs and their
+//! protobuf form (`proto/directory.proto`). It turns untrusted bytes into
+//! typed values and typed values into canonical bytes, and does not touch the
+//! network: `pigeon-net` carries these messages over `libp2p`.
 //!
 //! What this module guarantees, before any other code sees a message:
 //!
-//! - **Size first.** `decode` refuses more than the message's cap of ADR 0014
-//!   §2.8 ([`limits`]) before protobuf touches the input.
+//! - **Size first.** `decode` refuses more than the stream cap of 64 KiB and
+//!   the cap of the kind of message (ADR 0014 §2.8, [`limits`]), chosen from
+//!   the first byte ([`request_cap`], [`response_cap`]), before protobuf
+//!   touches the input.
 //! - **Device id as received.** A `device_id` outside 1 to 127 is refused as
 //!   the `uint32` it arrived as, before any conversion to `u8` (§2.5 step 2),
 //!   so 257 can never wrap to 1.
@@ -23,12 +29,19 @@
 //! canonical curve points, that the account is the identity key's, which key
 //! is active, and the signatures. `pigeon-crypto` does that on top of this
 //! module (`pigeon_crypto::device_bundle`, `pigeon_crypto::prekey_batch`).
+//! It also has no policy: which request is served, how fast, and what a store
+//! answers belongs to the node (`pigeon-node`).
 
 mod bundle;
+mod caps;
 mod error;
+mod kind;
 pub mod limits;
 mod prekey_batch;
 mod prekey_count;
+mod request;
+mod response;
+mod wire_error;
 
 /// Generated protobuf messages (`proto/directory.proto`). Prefer the validated
 /// types of this module; the raw messages carry no limits.
@@ -44,8 +57,18 @@ pub mod wire {
 }
 
 pub use bundle::{DeviceBundle, KyberPrekey, SignedPrekey};
+pub use caps::{request_cap, response_cap};
 pub use error::{DirectoryEncodingError, DirectoryField};
+pub use kind::RecordKind;
 pub use prekey_batch::{OneTimePrekey, PrekeyBatch};
+pub use request::DirectoryRequest;
+pub use response::{DirectoryResponse, ErrorCode};
+pub use wire_error::{DirectoryWireError, WireField};
+
+/// The protocol id of the directory protocol (ADR 0014 section 2.1). The
+/// version is the protocol id (ADR 0012 V10): additive fields only inside a
+/// version.
+pub const PROTOCOL_NAME: &str = "/pigeon/directory/0";
 
 use crate::identity_records::MAX_DEVICE_ID;
 
@@ -101,3 +124,5 @@ fn decode_canonical<T>(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wire_tests;

@@ -3,7 +3,7 @@
 //! needs a signature check ends with no answer at all, never `INTERNAL`; a fetch is answered as
 //! ever; and the dropped request, sent again once the gate empties, is taken.
 
-use pigeon_net::directory::{DirectoryResponse, RecordKind};
+use pigeon_proto::directory::{DirectoryResponse, RecordKind};
 
 use super::test_support::{Account, Fixture, fetch, open_admission, publish};
 use crate::records::gate_tests::support::{Saturated, gate_of};

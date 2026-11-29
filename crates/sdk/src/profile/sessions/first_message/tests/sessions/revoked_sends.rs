@@ -19,7 +19,7 @@ use pigeon_crypto::{
     device::DeviceId, device_auth::DeviceAuthKey, error::DirectoryError,
     identity_records::device_list::DeviceStatus,
 };
-use pigeon_net::directory::DirectoryResponse;
+use pigeon_proto::directory::DirectoryResponse;
 
 use super::{
     confirmation::{alices_devices, alices_list, send_through, serve_list},

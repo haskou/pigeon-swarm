@@ -9,7 +9,7 @@
 //! rotates, then sends the new bundle.
 
 use pigeon_crypto::prekeys::StaticPrekeyIds;
-use pigeon_net::directory::ErrorCode;
+use pigeon_proto::directory::ErrorCode;
 
 use super::{
     Answer, BundleNode, DAY, Device, GRACE, ROTATED, assert_rotated, remove_this_device,

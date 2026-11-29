@@ -2,7 +2,7 @@
 //! The closed list of record kinds a client may publish and fetch (ADR 0014
 //! section 2.2, `RecordKind`).
 
-use pigeon_proto::directory::wire;
+use super::wire;
 
 /// A public record of an account. `kind` only chooses the decoder; the signing
 /// domain of the record is the guard (ADR 0014 section 2.2).

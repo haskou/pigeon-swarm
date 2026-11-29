@@ -4,7 +4,7 @@
 
 use std::{future::Future, time::Duration};
 
-use pigeon_net::directory::ErrorCode;
+use pigeon_proto::directory::ErrorCode;
 
 use crate::error::TransportError;
 

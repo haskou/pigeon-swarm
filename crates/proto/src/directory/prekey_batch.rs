@@ -161,7 +161,7 @@ impl PrekeyBatch {
     /// Fields in any order pass here; the canonical re-encode check after
     /// protobuf refuses an order the encoder never writes. [`PrekeyBatch::decode`]
     /// runs this walk itself; a decoder of an envelope that carries the body
-    /// (`DirectoryRequest` in `pigeon-net`) must run it before its own
+    /// (`DirectoryRequest`) must run it before its own
     /// `prost` call.
     ///
     /// # Errors

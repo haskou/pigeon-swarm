@@ -18,7 +18,7 @@ use std::fmt::Write as _;
 use crate::mailbox_vault::MailboxVault as _;
 use crate::profile::tests::log_capture::Capture;
 use pigeon_crypto::{log_forms::Watched, write_grant::ReceivedWriteGrant};
-use pigeon_net::directory::{DirectoryResponse, ErrorCode};
+use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 use pigeon_store::correspondents;
 
 use super::{
@@ -115,7 +115,7 @@ async fn serving(list: Vec<u8>) -> DirectoryClient<MemoryDirectory> {
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     directory
         .publish_record(
-            pigeon_net::directory::RecordKind::DeviceList,
+            pigeon_proto::directory::RecordKind::DeviceList,
             list,
             crate::port::SendPermit::for_test(),
         )

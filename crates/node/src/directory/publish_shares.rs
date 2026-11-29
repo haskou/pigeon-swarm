@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use pigeon_net::directory::DirectoryRequest;
+use pigeon_proto::directory::DirectoryRequest;
 
 use super::Requester;
 use crate::connection_gate::SourcePrefix;

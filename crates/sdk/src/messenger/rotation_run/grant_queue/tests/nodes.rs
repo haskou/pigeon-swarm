@@ -16,7 +16,7 @@ use pigeon_crypto::{
     identity_records::device_list::RemoteDevice, mailbox_key::MailboxKey,
     mailbox_registration::MailboxRegistration, mailbox_write_proof::PutSigner,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_proto::{
     directory::{DeviceBundle, OneTimePrekey},
     mailbox_id::MailboxId,

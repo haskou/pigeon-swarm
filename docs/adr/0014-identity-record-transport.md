@@ -181,7 +181,7 @@ sense of `RecordKind`: its values are only ever added, never renumbered, reused 
 change is a new ... enum member with a new row"; §3.12.2 V10: "additive fields inside a version only; a new package
 version and protocol id for any change of meaning"). A new code changes the meaning of no existing one, so it does not
 need `/pigeon/directory/1`. Like every additive field it ships with a reader update (§3.12.2 V10, as in §3.8.4): a
-reader refuses a code it does not know (`crates/net/src/directory/response.rs`, function `error`,
+reader refuses a code it does not know (`crates/proto/src/directory/response.rs`, function `error`,
 `DirectoryWireError::InvalidField(WireField::ErrorCode)`; test `a_code_this_version_does_not_know_is_refused`), so one
 response has one encoding (§3.10.1), and node and client ship together (§3.12.1, pre-release amendment: no dual accept).
 The client takes that response as no answer about the request, as it takes any response it cannot decode
@@ -935,7 +935,7 @@ hard stream limit before decoding (section 2.5.1 step 1). Tighter caps per messa
   quota of §4.4 (section 5, O6).
 - **Linking bundle (not on this protocol).** The temporary linking bundle is exactly 1 881 bytes and its four requests have their own caps (§3.8.4; section 5, O3).
 
-The caps of the whole message, the bundle and the batch live with their compile-time checks in one module of `pigeon-proto` (`directory::limits`), like `mailbox_v1::limits`; the caps of the fetch requests, the small responses and the `FetchBundleResponse` live there too, and so does `fits_record_field` (`crates/proto/src/directory/limits.rs`), which reads `MAX_RECORD_BYTES`, the one cap of the `record` field, from `identity_records::limits` (`crates/proto/src/identity_records/limits.rs`); `pigeon-net` re-exports them (`crates/net/src/directory.rs`), applies them per message kind (`crates/net/src/directory/caps.rs`) and holds the libp2p codec (`crates/net/src/directory/codec.rs`).
+The caps of the whole message, the bundle and the batch live with their compile-time checks in one module of `pigeon-proto` (`directory::limits`), like `mailbox_v1::limits`; the caps of the fetch requests, the small responses and the `FetchBundleResponse` live there too, and so does `fits_record_field` (`crates/proto/src/directory/limits.rs`), which reads `MAX_RECORD_BYTES`, the one cap of the `record` field, from `identity_records::limits` (`crates/proto/src/identity_records/limits.rs`); `crates/proto/src/directory/caps.rs` applies them per message kind, and `pigeon-net` holds the libp2p codec (`crates/net/src/directory/codec.rs`).
 
 ### 2.9 Replay and rollback: version floors
 
@@ -1308,8 +1308,8 @@ gate.
   stored list to a peer that holds a higher version, or that answered `CONFLICT`, so the peer learns its tombstones; a
   "send only if mine is newer" rule would leave the peer without the revocation. The receiving node pays no signature
   work when nothing is new.
-- **Caps (done).** The caps of section 2.8.1 are in `pigeon-proto` `directory::limits`
-  (`pigeon-net` re-exports them). The record cap is one value, `MAX_RECORD_BYTES` = 65 520, defined in
+- **Caps (done).** The caps of section 2.8.1 are in `pigeon-proto` `directory::limits`.
+  The record cap is one value, `MAX_RECORD_BYTES` = 65 520, defined in
   `crates/proto/src/identity_records/limits.rs`; the compile-time checks there hold the largest
   `IdentityDoc`, `DeviceList` and `Profile` the structural caps allow against it, `directory::limits` asserts that it is
   the 64 KiB message cap less the 16-byte envelope room, and a record in the old 65 521 to 65 536 gap is refused at

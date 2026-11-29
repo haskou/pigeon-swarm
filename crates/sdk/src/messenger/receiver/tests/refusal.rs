@@ -17,7 +17,7 @@ use pigeon_crypto::{
     session::{binding::BindingError, record::SessionRecordError},
     write_grant::WriteGrantError,
 };
-use pigeon_net::directory::RecordKind;
+use pigeon_proto::directory::RecordKind;
 use pigeon_proto::payload_envelope::PayloadEnvelopeError;
 use pigeon_store::error::{
     BatchSequenceError, ContactError, IdentityError, KeyFileError, MailboxError, OwnDeviceError,

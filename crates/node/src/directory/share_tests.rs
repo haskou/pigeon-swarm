@@ -5,7 +5,7 @@
 use std::num::NonZeroUsize;
 
 use libp2p::PeerId;
-use pigeon_net::directory::{DirectoryResponse, RecordKind};
+use pigeon_proto::directory::{DirectoryResponse, RecordKind};
 
 use super::stores::DirectoryStores;
 use super::test_support::{Account, Fixture, answer, fetch, open_admission, publish, users_limits};

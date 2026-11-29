@@ -11,7 +11,7 @@
 //! leaves with the decision on every exit ([`Accepted`]).
 
 use pigeon_crypto::{account::AccountId, error::RecordError};
-use pigeon_net::directory::RecordKind;
+use pigeon_proto::directory::RecordKind;
 
 use super::{
     StoredContact,

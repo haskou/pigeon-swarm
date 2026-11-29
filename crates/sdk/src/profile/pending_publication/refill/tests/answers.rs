@@ -8,7 +8,7 @@
 //! the stamped keys and of the keys of a node that stays silent. What is offered
 //! again afterwards is in `reoffer`.
 
-use pigeon_net::directory::ErrorCode;
+use pigeon_proto::directory::ErrorCode;
 use pigeon_proto::directory::PrekeyBatch;
 use pigeon_store::error::StoreError;
 

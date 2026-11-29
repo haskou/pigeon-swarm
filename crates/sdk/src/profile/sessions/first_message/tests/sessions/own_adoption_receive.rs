@@ -5,7 +5,7 @@
 //! `messenger/receiver/tests/own_list_fetch.rs`). Same scene as
 //! `own_adoption`.
 
-use pigeon_net::directory::{DirectoryRequest, RecordKind};
+use pigeon_proto::directory::{DirectoryRequest, RecordKind};
 
 use super::{
     confirmation::serve_list,

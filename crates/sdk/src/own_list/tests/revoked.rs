@@ -10,7 +10,7 @@ use pigeon_core::own_list::OwnListChange;
 use pigeon_crypto::identity_records::device_list::{
     DeviceStatus, observation::notice::OwnDeviceNoticeKind,
 };
-use pigeon_net::directory::ErrorCode;
+use pigeon_proto::directory::ErrorCode;
 
 use super::{Bench, Op, floor::is_directory_refusal, new_key};
 use crate::{

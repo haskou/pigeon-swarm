@@ -14,7 +14,7 @@ use pigeon_crypto::{
     identity_records::{RecordSigner, device_list::DeviceSet},
     registration_id::RegistrationId,
 };
-use pigeon_net::directory::RecordKind;
+use pigeon_proto::directory::RecordKind;
 use pigeon_store::{
     contacts::SignedRecord,
     error::{IdentityError, OwnRecordError, StoreError},

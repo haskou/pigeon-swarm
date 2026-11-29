@@ -25,7 +25,7 @@
 use std::{fs, path::PathBuf};
 
 use pigeon_crypto::{error::DirectoryError, identity_records::device_list::DeviceStatus};
-use pigeon_net::directory::{DirectoryResponse, ErrorCode};
+use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 
 use super::{
     confirmation::{alices_devices, alices_list, held_list_bytes, send_through, serve_list},

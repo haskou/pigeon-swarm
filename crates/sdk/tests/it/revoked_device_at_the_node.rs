@@ -42,8 +42,8 @@ use pigeon_crypto::{
     prekeys::PrivatePrekeys,
     registration_id::RegistrationId,
 };
-use pigeon_net::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
 use pigeon_platform::clock::SystemClock;
+use pigeon_proto::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
 use pigeon_proto::{mailbox_id::MailboxId, mailbox_v1::ErrorCode};
 use pigeon_sdk::{
     Libp2pConnector, MailboxVault as _, Messenger, NodeRoles, Profile, PublishRequest,

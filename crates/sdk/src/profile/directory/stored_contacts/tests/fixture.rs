@@ -13,9 +13,9 @@ use pigeon_crypto::{
     mothers,
     registration_id::RegistrationId,
 };
-use pigeon_net::directory::DirectoryResponse;
 use pigeon_platform::clock::FixedClock;
 use pigeon_proto::directory::DeviceBundle;
+use pigeon_proto::directory::DirectoryResponse;
 
 use crate::{
     directory::{DirectoryClient, OwnAccount},

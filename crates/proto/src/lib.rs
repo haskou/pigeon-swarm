@@ -19,8 +19,11 @@
 //!
 //! [`directory`] holds the messages of `/pigeon/directory/0` that a device
 //! signs with its authentication key (ADR 0014: the static device bundle and
-//! the one-time prekey batch), their signing domains and caps. It depends
-//! only on [`identity_records`] for the shared lengths.
+//! the one-time prekey batch), their signing domains and caps, and the wire
+//! layer of the whole protocol: the typed requests and responses, the size cap
+//! of each kind of message and the canonical-form rule (`pigeon-net` carries
+//! them over `libp2p`). It depends only on [`identity_records`] for the shared
+//! lengths and on [`one_body`].
 //!
 //! [`mailbox_v1`] holds the wire types of `/pigeon/mailbox/1` (ADR 0021 §2.12),
 //! the only mailbox protocol: the registration record, the write proof,
@@ -30,7 +33,7 @@
 //! [`one_body`] holds the check, run before protobuf reads anything, that a
 //! `oneof` envelope is one canonical body field. It is shared by the
 //! `/pigeon/mailbox/1` request decoder and the `/pigeon/directory/0` decoders
-//! of `pigeon-net` and depends on nothing in the crate.
+//! of [`directory`] and depends on nothing in the crate.
 //!
 //! [`session_binding`] holds the CB1 session binding statement (ADR 0011 §2.6): the
 //! signing domain and the 190 bytes the initiating device signs.

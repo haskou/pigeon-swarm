@@ -19,8 +19,8 @@ use pigeon_crypto::{
         MAX_HELD_ONE_TIME_PREKEYS, MAX_PREKEY_ID, generate_static_prekeys_with_registration_id,
     },
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
 use pigeon_platform::clock::{ManualClock, SystemClock};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
 use pigeon_proto::{directory::PrekeyBatch, identity_records::NetworkId};
 use pigeon_store::{
     batch_sequence,

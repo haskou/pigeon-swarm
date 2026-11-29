@@ -2,7 +2,7 @@
 //! Why a message of `/pigeon/directory/0` was refused before any other code
 //! saw it. Never carries message content (no key, id, record or signature).
 
-use pigeon_proto::directory::DirectoryEncodingError;
+use super::DirectoryEncodingError;
 
 /// The field a [`DirectoryWireError::InvalidField`] is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,11 +55,11 @@ pub enum DirectoryWireError {
     NotSendable,
 }
 
-impl From<pigeon_proto::one_body::OneBodyError> for DirectoryWireError {
-    fn from(error: pigeon_proto::one_body::OneBodyError) -> Self {
+impl From<crate::one_body::OneBodyError> for DirectoryWireError {
+    fn from(error: crate::one_body::OneBodyError) -> Self {
         match error {
-            pigeon_proto::one_body::OneBodyError::Malformed => Self::Malformed,
-            pigeon_proto::one_body::OneBodyError::NotCanonical => Self::NotCanonical,
+            crate::one_body::OneBodyError::Malformed => Self::Malformed,
+            crate::one_body::OneBodyError::NotCanonical => Self::NotCanonical,
         }
     }
 }

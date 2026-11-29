@@ -37,8 +37,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pigeon_crypto::{account::AccountId, device::DeviceId, write_grant::WriteGrant};
-use pigeon_net::directory::RecordKind;
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
+use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::profile::{KeyProtection, KeyStoreClass};
 use pigeon_sdk::{
     DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, PublishRequest,

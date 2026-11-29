@@ -13,7 +13,7 @@
 use std::sync::Mutex;
 
 use pigeon_crypto::identity_records::device_list::VerifiedDeviceList;
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 
 use super::{
     super::{LinkingState, NodeAddresses, ReplyOutcome, Watch, WipeReason},

@@ -2,7 +2,7 @@
 //! A `DeviceList` is not fetched through `fetch_record`:
 //! its kind is no `FetchKind`, so an own list cannot
 //! skip the observation step (ADR 0027 section 2.2).
-use pigeon_net::directory::RecordKind;
+use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::{directory::DirectoryClient, port::DirectoryNode};
 
 async fn probe<N: DirectoryNode>(directory: &mut DirectoryClient<N>, account_id: [u8; 32]) {

@@ -11,7 +11,7 @@ use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     identity_records::device_list::{DeviceStatus, VerifiedDeviceList},
 };
-use pigeon_net::directory::ErrorCode;
+use pigeon_proto::directory::ErrorCode;
 use pigeon_store::offered_keys::OfferedKeys;
 
 use super::{

@@ -6,13 +6,12 @@
 //! before protobuf; the negative control shows protobuf alone keeps every
 //! entry of the same bytes.
 
-use pigeon_proto::directory::DirectoryEncodingError;
-use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
+use crate::directory::DirectoryEncodingError;
+use crate::directory::caps::TAG_PUBLISH_PREKEYS;
+use crate::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 
 use super::*;
 
-/// Tag of `DirectoryRequest.publish_prekeys` (field 4, wire type 2).
-const PUBLISH_PREKEYS_TAG: u8 = 0x22;
 /// Tag of `PublishPrekeysRequest.one_time_prekeys` (field 4, wire type 2).
 const ONE_TIME_PREKEY_TAG: u8 = 0x22;
 /// A byte that is no protobuf at all (field number zero).
@@ -42,7 +41,7 @@ fn envelope(entries: usize, tail: &[u8]) -> Vec<u8> {
         body.extend([ONE_TIME_PREKEY_TAG, 0x00]);
     }
     body.extend_from_slice(tail);
-    let mut bytes = vec![PUBLISH_PREKEYS_TAG];
+    let mut bytes = vec![TAG_PUBLISH_PREKEYS];
     bytes.extend(length_varint(body.len()));
     bytes.extend(body);
     bytes

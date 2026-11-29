@@ -9,7 +9,7 @@ use pigeon_crypto::error::{
     AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, MailboxRegistrationError,
     RecordError,
 };
-use pigeon_net::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
+use pigeon_proto::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_store::error::StoreError;
 

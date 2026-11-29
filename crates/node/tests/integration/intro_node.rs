@@ -33,7 +33,6 @@ use pigeon_crypto::{
     account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey, intro_queue_key,
     signature_gate::VerificationGate,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_node::{
     challenge::ChallengeBook,
     connection_gate::SourcePrefix,
@@ -56,6 +55,7 @@ use pigeon_node::{
     },
 };
 use pigeon_platform::clock::ManualClock;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
@@ -208,7 +208,7 @@ fn only_a_node_that_holds_the_prekey_pool_of_the_active_key_is_the_custodian() {
 /// the node holds no bundle of.
 #[test]
 fn a_prober_from_one_prefix_learns_custody_at_the_request_rate_and_nothing_else_is_charged() {
-    use pigeon_net::directory::ErrorCode as DirectoryErrorCode;
+    use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
 
     let node = IntroNode::new(&[]);
     let (account, custodian_device) = (Account::alice(), Device::new(1));

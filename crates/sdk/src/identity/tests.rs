@@ -19,12 +19,12 @@ use pigeon_crypto::{
     prekeys::generate_static_prekeys_with_registration_id,
     registration_id::RegistrationId,
 };
-use pigeon_net::directory::{DirectoryRequest, RecordKind};
 use pigeon_platform::keystore::{Availability, TemporaryReason};
+use pigeon_proto::directory::{DirectoryRequest, RecordKind};
 use pigeon_store::error::{OwnRecordError, PrekeyError, StoreError};
 
 use super::*;
-use pigeon_net::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode};
+use pigeon_proto::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode};
 
 use crate::{
     PublicationStatus,

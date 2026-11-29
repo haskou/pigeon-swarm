@@ -2,7 +2,7 @@
 //! A raw directory request needs the `ViaClient`
 //! that only `DirectoryClient` makes: a hand-built
 //! `PublishRecord` on a raw node does not compile.
-use pigeon_net::directory::{DirectoryRequest, RecordKind};
+use pigeon_proto::directory::{DirectoryRequest, RecordKind};
 use pigeon_sdk::port::DirectoryNode;
 
 async fn probe<N: DirectoryNode>(node: &mut N, record: Vec<u8>) {

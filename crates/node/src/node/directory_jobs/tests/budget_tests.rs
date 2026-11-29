@@ -6,11 +6,9 @@
 //! is parked on a real thread.
 
 use pigeon_crypto::log_forms::{self, Watched};
-use pigeon_net::{
-    budget::{ByteBudget, Reserve},
-    directory::{
-        MAX_DIRECTORY_MESSAGE_BYTES, MAX_FETCH_BUNDLE_RESPONSE_BYTES, MAX_SMALL_RESPONSE_BYTES,
-    },
+use pigeon_net::budget::{ByteBudget, Reserve};
+use pigeon_proto::directory::limits::{
+    MAX_DIRECTORY_MESSAGE_BYTES, MAX_FETCH_BUNDLE_RESPONSE_BYTES, MAX_SMALL_RESPONSE_BYTES,
 };
 use pigeon_proto::identity_records::MAX_RECORD_BYTES;
 
@@ -41,12 +39,12 @@ fn small_response_budget() -> DirectoryBudgets {
 /// fetch.
 fn read_reserve(budget: &std::sync::Arc<ByteBudget>) -> Reserve {
     budget
-        .try_acquire(pigeon_net::directory::MAX_FETCH_REQUEST_BYTES)
+        .try_acquire(pigeon_proto::directory::limits::MAX_FETCH_REQUEST_BYTES)
         .unwrap()
 }
 
 fn read_budget() -> std::sync::Arc<ByteBudget> {
-    ByteBudget::new(pigeon_net::directory::MAX_FETCH_REQUEST_BYTES as u64)
+    ByteBudget::new(pigeon_proto::directory::limits::MAX_FETCH_REQUEST_BYTES as u64)
 }
 
 /// Every kind of request, by name, with the largest answer its kind can get.
@@ -229,7 +227,7 @@ async fn a_directory_fetch_over_the_response_budget_spawns_nothing() {
     assert_eq!(jobs.responses.held_by(Some(SourcePrefix::V4(1))), 0);
     assert_eq!(
         read.free(),
-        pigeon_net::directory::MAX_FETCH_REQUEST_BYTES as u64,
+        pigeon_proto::directory::limits::MAX_FETCH_REQUEST_BYTES as u64,
         "the read reserve went back with the request"
     );
     // And nothing was queued for the loop.
@@ -361,7 +359,7 @@ async fn the_directory_read_reserve_is_held_until_the_node_drops_the_request() {
         .unwrap();
     assert_eq!(
         read.free(),
-        pigeon_net::directory::MAX_FETCH_REQUEST_BYTES as u64,
+        pigeon_proto::directory::limits::MAX_FETCH_REQUEST_BYTES as u64,
         "after the job"
     );
     drop(finished);
@@ -369,7 +367,7 @@ async fn the_directory_read_reserve_is_held_until_the_node_drops_the_request() {
 
 #[test]
 fn the_directory_read_reserve_returns_with_the_request_on_every_path_of_start() {
-    let whole = pigeon_net::directory::MAX_FETCH_REQUEST_BYTES as u64;
+    let whole = pigeon_proto::directory::limits::MAX_FETCH_REQUEST_BYTES as u64;
     let read = read_budget();
 
     // Not served: no service, the request is dropped on the spot.

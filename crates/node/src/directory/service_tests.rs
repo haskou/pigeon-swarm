@@ -5,8 +5,8 @@
 //! does with them: which store a request reaches, which intake an
 //! `IdentityDoc` takes, and what each outcome looks like on the wire.
 
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_proto::directory::DeviceBundle;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_proto::identity_records::MAX_RECORD_BYTES;
 
 use super::answer::NETWORK_NOT_LISTED_CODE;

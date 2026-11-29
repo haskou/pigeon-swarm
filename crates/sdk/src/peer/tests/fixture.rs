@@ -20,7 +20,7 @@ use pigeon_crypto::{
     prekeys::generate_static_prekeys_with_registration_id,
     registration_id::RegistrationId,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_proto::{
     directory::{DeviceBundle, OneTimePrekey},
     identity_records::{DeviceList, IdentityDoc, RecordSignature, Signed},

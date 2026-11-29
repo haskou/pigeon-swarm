@@ -33,8 +33,8 @@ use pigeon_crypto::{
     identity_records::device_list::DeviceSet, registration_id::RegistrationId,
     write_grant::ReceivedWriteGrant,
 };
-use pigeon_net::directory::RecordKind;
 use pigeon_platform::clock::{ManualClock, SystemClock};
+use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::{
     DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger, NodeRoles, Profile,
     PublishRequest,

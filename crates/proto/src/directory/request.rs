@@ -14,30 +14,23 @@
 //!    explicit default, no padded varint; ADR 0011 section 2.6).
 //! 4. **Fields:** exact lengths, a `device_id` outside 1 to 127 refused as
 //!    the `uint32` it arrived as, a record kind of the closed list, the bundle
-//!    and the batch by `pigeon-proto`.
+//!    and the batch by [`DeviceBundle`] and [`PrekeyBatch`].
 //!
 //! No cryptography happens here (ADR 0004): keys are not checked for form and
 //! no signature is verified.
 
-use pigeon_proto::directory::limits::MAX_DEVICE_BUNDLE_BYTES;
-use pigeon_proto::directory::wire::{self, directory_request::Body};
-use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
-use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, MAX_DEVICE_ID};
 use prost::Message as _;
 
-use super::{DirectoryWireError, RecordKind, WireField};
-use super::{caps, fits_record_field};
-
-/// Tag of `DirectoryRequest.publish_prekeys` (field 4, wire type 2) in
-/// `proto/directory.proto`: the body whose `one_time_prekeys` entries are
-/// counted before protobuf reads them.
-const PUBLISH_PREKEYS_TAG: u8 = (4 << 3) | 2;
+use super::limits::{MAX_DEVICE_BUNDLE_BYTES, fits_record_field};
+use super::wire::{self, directory_request::Body};
+use super::{DeviceBundle, DirectoryWireError, PrekeyBatch, RecordKind, WireField, caps};
+use crate::identity_records::{ACCOUNT_ID_BYTES, MAX_DEVICE_ID};
 
 /// A request of `/pigeon/directory/0`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DirectoryRequest {
     /// `PublishRecord`: an `IdentityDoc`, `DeviceList` or `Profile`, exactly as
-    /// `pigeon-proto` encodes it. The node decodes and verifies it.
+    /// `identity_records` encodes it. The node decodes and verifies it.
     PublishRecord {
         /// Which record it claims to be.
         kind: RecordKind,
@@ -86,7 +79,7 @@ impl DirectoryRequest {
     pub fn decode(bytes: &[u8]) -> Result<Self, DirectoryWireError> {
         caps::check(bytes, caps::request_cap)?;
         check_one_body_field(bytes)?;
-        if bytes.first() == Some(&PUBLISH_PREKEYS_TAG) {
+        if bytes.first() == Some(&caps::TAG_PUBLISH_PREKEYS) {
             check_publish_prekeys_entries(bytes)?;
         }
         let message =
@@ -159,7 +152,7 @@ impl DirectoryRequest {
 /// Checks, before protobuf runs, that the body whose tag is `bytes[0]` is the
 /// only field of the envelope: its length varint is minimal and the body ends
 /// exactly at the end of the bytes (ADR 0014 section 2.8). The check itself is
-/// [`pigeon_proto::one_body::check_one_body_field`], shared with the mailbox
+/// [`crate::one_body::check_one_body_field`], shared with the mailbox
 /// decoder; this maps its two refusals to [`DirectoryWireError`]. A request and
 /// a response use it alike.
 ///
@@ -179,7 +172,7 @@ impl DirectoryRequest {
 /// [`DirectoryWireError::NotCanonical`] for a padded varint or bytes after
 /// the body.
 pub(super) fn check_one_body_field(bytes: &[u8]) -> Result<(), DirectoryWireError> {
-    pigeon_proto::one_body::check_one_body_field(bytes).map_err(DirectoryWireError::from)
+    crate::one_body::check_one_body_field(bytes).map_err(DirectoryWireError::from)
 }
 
 /// Counts the `one_time_prekeys` entries of a `publish_prekeys` envelope before
@@ -190,13 +183,13 @@ pub(super) fn check_one_body_field(bytes: &[u8]) -> Result<(), DirectoryWireErro
 ///
 /// The caller has run [`caps::check`] and [`check_one_body_field`], so the body
 /// is the one field of the envelope and
-/// [`pigeon_proto::one_body::one_body_contents`] cannot fail here.
+/// [`crate::one_body::one_body_contents`] cannot fail here.
 ///
 /// # Errors
 /// [`DirectoryWireError::Content`] for a count over the cap or a body the walk
 /// cannot read, before protobuf reads anything.
 fn check_publish_prekeys_entries(bytes: &[u8]) -> Result<(), DirectoryWireError> {
-    let body = pigeon_proto::one_body::one_body_contents(bytes)?;
+    let body = crate::one_body::one_body_contents(bytes)?;
     PrekeyBatch::check_publish_prekeys_entry_count(body)?;
     Ok(())
 }

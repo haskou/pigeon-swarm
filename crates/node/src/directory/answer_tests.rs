@@ -5,8 +5,8 @@
 //! these tables are then the place to say to what.
 
 use pigeon_crypto::error::{DirectoryError, RecordError};
-use pigeon_net::directory::{DirectoryResponse, ErrorCode};
 use pigeon_proto::directory::DirectoryEncodingError;
+use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 
 use super::answer::{
     NETWORK_NOT_LISTED_CODE, admission_code, bundle_outcome, device_list_outcome, prekey_outcome,

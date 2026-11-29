@@ -17,10 +17,8 @@
 use std::sync::Arc;
 
 use libp2p::request_response::ResponseChannel;
-use pigeon_net::{
-    budget::Reserve,
-    directory::{DirectoryRequest, DirectoryResponse, ErrorCode, codec::DirectoryAnswer},
-};
+use pigeon_net::{budget::Reserve, directory::codec::DirectoryAnswer};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
 use super::{

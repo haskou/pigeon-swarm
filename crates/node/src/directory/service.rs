@@ -19,10 +19,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use pigeon_crypto::device::DeviceId;
-use pigeon_net::directory::{
-    DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind, fits_record_field,
+use pigeon_proto::directory::limits::fits_record_field;
+use pigeon_proto::directory::{
+    DeviceBundle, DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind,
 };
-use pigeon_proto::directory::DeviceBundle;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
 use super::answer;

@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 use std::time::Instant;
 
 use libp2p::PeerId;
-use pigeon_net::directory::{DirectoryRequest, RecordKind};
+use pigeon_proto::directory::{DirectoryRequest, RecordKind};
 
 use super::{
     Admitted, DEFAULT_PUBLISHES_PER_PREFIX, PublishShareError, PublishShares, publish_share,

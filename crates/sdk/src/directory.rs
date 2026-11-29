@@ -17,8 +17,8 @@
 
 use std::marker::PhantomData;
 
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey, PrekeyBatch};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 
 use crate::{error::TransportError, mailbox_vault::SendPermit, port::DirectoryNode};
 
@@ -296,7 +296,7 @@ impl<N: DirectoryNode> DirectoryClient<N> {
 
 #[cfg(test)]
 mod tests {
-    use pigeon_net::directory::ErrorCode;
+    use pigeon_proto::directory::ErrorCode;
 
     use super::*;
     use crate::scripted::ScriptedNode;

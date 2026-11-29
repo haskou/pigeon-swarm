@@ -13,7 +13,7 @@
 //! | the verification gate is full | no answer: the stream ends with no bytes (spec 4.5) |
 //! | nothing stored for a fetch | `NOT_FOUND` |
 
-use pigeon_net::directory::{DirectoryResponse, ErrorCode};
+use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 
 use crate::records::bundle::BundlePublishOutcome;
 use crate::records::device_list::PublishOutcome;

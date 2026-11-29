@@ -6,8 +6,8 @@
 //! `tests/it/recovery/resume_publication.rs`.
 
 use pigeon_crypto::identity_records::AccountKeys;
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
 use pigeon_proto::directory::DeviceBundle;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
 use pigeon_store::error::{PrekeyError, StoreError};
 
 use super::TestClock;

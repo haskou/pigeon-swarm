@@ -14,7 +14,6 @@ use std::{
 use clap::Parser as _;
 use libp2p::{Multiaddr, PeerId, identity::Keypair};
 use pigeon_crypto::{clock::Clock, intro_queue_key::intro_queue_key};
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_node::{
     config::Config,
     connection_gate::SourcePrefix,
@@ -25,6 +24,7 @@ use pigeon_node::{
     store::SqliteMailboxStore,
 };
 use pigeon_platform::clock::ManualClock;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{

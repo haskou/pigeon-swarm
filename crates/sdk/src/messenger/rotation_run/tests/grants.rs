@@ -12,7 +12,7 @@ use pigeon_core::inbox::OpenOutcome;
 use pigeon_crypto::{
     account::AccountId, clock::Clock, device::DeviceId, identity_records::device_list::RemoteDevice,
 };
-use pigeon_net::directory::RecordKind;
+use pigeon_proto::directory::RecordKind;
 
 use super::{
     AFTER_EVERY_DEADLINE, SEED_B, SEED_C,

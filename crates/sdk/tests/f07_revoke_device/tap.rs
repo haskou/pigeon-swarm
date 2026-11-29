@@ -23,7 +23,7 @@ use pigeon_crypto::{
     identity_records::device_list::RemoteDevice, mailbox_key::MailboxKey,
     mailbox_registration::MailboxRegistration, mailbox_write_proof::PutSigner,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_proto::{
     mailbox_id::MailboxId,
     mailbox_v1::{IntroBlobNames, MailboxBlobDigests},

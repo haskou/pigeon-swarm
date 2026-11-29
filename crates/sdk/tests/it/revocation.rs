@@ -22,7 +22,7 @@ use pigeon_crypto::{
     mothers,
     registration_id::RegistrationId,
 };
-use pigeon_net::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
+use pigeon_proto::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
     Libp2pConnector, Profile,

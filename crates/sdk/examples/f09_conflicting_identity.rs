@@ -30,8 +30,8 @@ use pigeon_crypto::{
     mothers,
     seed::Seed,
 };
-use pigeon_net::directory::RecordKind;
 use pigeon_platform::key_files::write_user_file;
+use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::{
     ContactCard, Libp2pConnector, MailboxVault as _, NetworkId, Profile,
     directory::{DirectoryClient, FetchKind, OwnAccount},

@@ -30,7 +30,7 @@ use pigeon_crypto::{
     prekeys::PrivatePrekeys,
     seed::Seed,
 };
-use pigeon_net::directory::RecordKind;
+use pigeon_proto::directory::RecordKind;
 
 use crate::{
     directory::{DirectoryClient, FetchKind},

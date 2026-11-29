@@ -25,8 +25,8 @@ use pigeon_crypto::{
     identity_records::device_list::observation::notice::OwnDeviceNoticeKind,
     intro_queue_key::intro_queue_key,
 };
-use pigeon_net::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_platform::clock::SystemClock;
+use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_sdk::{
     Messenger,

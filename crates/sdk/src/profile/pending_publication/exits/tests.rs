@@ -9,7 +9,7 @@
 use pigeon_crypto::{
     identity_records::device_list::DeviceSet, prekey_batch::generate_one_time_prekeys,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
 use pigeon_store::private_prekeys;
 use zeroize::Zeroizing;
 

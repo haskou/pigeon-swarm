@@ -20,8 +20,8 @@ use pigeon_crypto::{
     session::linking::responder::BoundProvisioning,
     write_grant::WriteGrant,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_platform::clock::ManualClock;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 
 use crate::profile::UserAuthorization;
 use crate::{

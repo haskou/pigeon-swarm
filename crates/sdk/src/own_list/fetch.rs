@@ -6,7 +6,7 @@
 //! nothing, which makes the same fetch right for every operation.
 
 use pigeon_core::own_list::VerifiedOwnList;
-use pigeon_net::directory::ErrorCode;
+use pigeon_proto::directory::ErrorCode;
 
 use super::{OwnListError, OwnListSubject};
 use crate::{

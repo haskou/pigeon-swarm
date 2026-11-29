@@ -431,7 +431,7 @@ connection:
 Every request is read with a hard size cap, then checked for one canonical protobuf form,
 before any field is used.
 
-Source: `pigeon-net` `directory`, `mailbox_v1`; `pigeon-proto` `directory`, `mailbox_v1`,
+Source: `pigeon-net` `directory::codec`, `mailbox_v1`; `pigeon-proto` `directory`, `mailbox_v1`,
 `one_body`; [ADR 0014](../adr/0014-identity-record-transport.md) section 2.1.
 
 ## 2. Post-quantum protection

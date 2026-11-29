@@ -11,7 +11,7 @@ use pigeon_crypto::{
     error::RecordError,
     identity_records::device_list::{DeviceSet, DeviceStatus},
 };
-use pigeon_net::directory::ErrorCode;
+use pigeon_proto::directory::ErrorCode;
 
 use super::{Bench, Op, device, floor::is_directory_refusal, new_key};
 use crate::{

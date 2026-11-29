@@ -412,9 +412,9 @@ impl DirectoryNode for NoDirectory {
 
     async fn request(
         &mut self,
-        _request: pigeon_net::directory::DirectoryRequest,
+        _request: pigeon_proto::directory::DirectoryRequest,
         _via: &ViaClient,
-    ) -> Result<pigeon_net::directory::DirectoryResponse, TransportError> {
+    ) -> Result<pigeon_proto::directory::DirectoryResponse, TransportError> {
         Err(TransportError::TimedOut)
     }
 }

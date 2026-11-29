@@ -12,8 +12,8 @@
 use std::sync::Arc;
 
 use libp2p::PeerId;
-use pigeon_net::directory::RecordKind;
 use pigeon_platform::clock::SystemClock;
+use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::{
     ContactCard, Libp2pConnector, MailboxVault as _, Messenger, NodeRoles,
     directory::DirectoryClient,

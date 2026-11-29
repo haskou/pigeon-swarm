@@ -8,7 +8,7 @@
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{identity_records::AccountKeys, prekeys::MAX_HELD_ONE_TIME_PREKEYS};
-use pigeon_net::directory::DirectoryResponse;
+use pigeon_proto::directory::DirectoryResponse;
 use pigeon_store::error::{PrekeyError, StoreError};
 
 use super::TestClock;

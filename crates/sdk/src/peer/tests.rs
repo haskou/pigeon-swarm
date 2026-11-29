@@ -9,7 +9,7 @@ mod refusals;
 mod rollback;
 
 use pigeon_core::registration::one_time_prekey_batch;
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 
 use self::fixture::{ALICE_SEED, Person, device, reader};
 use super::*;

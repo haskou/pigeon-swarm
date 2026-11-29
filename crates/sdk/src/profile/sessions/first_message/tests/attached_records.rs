@@ -281,7 +281,7 @@ fn an_attached_fork_that_teaches_is_stored_then_refused_and_spends_no_prekey() {
         matches!(
             refused,
             Err(ReceiveError::Records(SdkError::PeerEquivocation {
-                kind: pigeon_net::directory::RecordKind::DeviceList
+                kind: pigeon_proto::directory::RecordKind::DeviceList
             }))
         ),
         "{:?}",

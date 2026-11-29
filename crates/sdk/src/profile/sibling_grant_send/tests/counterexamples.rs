@@ -32,7 +32,7 @@ use pigeon_crypto::{
     mothers,
     registration_id::RegistrationId,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 
 use super::{
     mesh::Mesh,

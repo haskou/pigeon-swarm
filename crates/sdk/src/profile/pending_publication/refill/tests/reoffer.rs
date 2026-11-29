@@ -12,7 +12,7 @@ use pigeon_crypto::{
     device_auth::DeviceAuthKey,
     identity_records::{RecordSigner, device_list::DeviceSet},
 };
-use pigeon_net::directory::ErrorCode;
+use pigeon_proto::directory::ErrorCode;
 use pigeon_proto::directory::OneTimePrekey;
 use pigeon_store::batch_sequence;
 

@@ -76,7 +76,7 @@ use pigeon_crypto::{
     identity_records::{AccountKeys, device_list::VerifiedDeviceList},
     seed::Seed,
 };
-use pigeon_net::directory::ErrorCode;
+use pigeon_proto::directory::ErrorCode;
 
 use crate::{
     directory::DirectoryClient,

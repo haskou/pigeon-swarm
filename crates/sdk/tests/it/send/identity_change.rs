@@ -26,8 +26,8 @@ use pigeon_crypto::{
     account::AccountId, identity_records::RecordSigner, mothers, registration_id::RegistrationId,
     safety_number::SafetyNumber,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_platform::clock::SystemClock;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_sdk::{
     ContactCard, DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger,
     NodeRoles, Profile, PublishRequest, Receiver, SizeClass,

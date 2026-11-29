@@ -4,7 +4,7 @@
 //! the start-up refusal of zero.
 
 use clap::Parser as _;
-use pigeon_net::directory::MAX_DIRECTORY_MESSAGE_BYTES;
+use pigeon_proto::directory::limits::MAX_DIRECTORY_MESSAGE_BYTES;
 
 use super::{
     Config,

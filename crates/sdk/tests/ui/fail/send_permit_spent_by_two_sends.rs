@@ -2,7 +2,7 @@
 //! One `SendPermit` is spent by one send: a second publication with
 //! the same permit uses a moved value, so a refusal made before an
 //! await cannot cover the sends after it (ADR 0027 section 2.4).
-use pigeon_net::directory::RecordKind;
+use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::{
     directory::DirectoryClient,
     port::{DirectoryNode, SendPermit},

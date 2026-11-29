@@ -48,7 +48,7 @@ fn stream_of(tag: u8, len: usize) -> Cursor<Vec<u8>> {
 #[tokio::test]
 async fn a_directory_request_over_the_read_budget_is_dropped_at_the_first_byte() {
     for tag in REQUEST_TAGS {
-        let cap = caps::request_cap(tag).unwrap() as u64;
+        let cap = request_cap(tag).unwrap() as u64;
         let budget = ByteBudget::new(cap - 1);
         let mut wire = stream_of(tag, 64);
         let read = codec_of(&budget)
@@ -68,7 +68,7 @@ async fn a_directory_request_over_the_read_budget_is_dropped_at_the_first_byte()
 #[tokio::test]
 async fn a_directory_request_reserves_the_cap_of_its_own_kind() {
     for tag in REQUEST_TAGS {
-        let cap = caps::request_cap(tag).unwrap() as u64;
+        let cap = request_cap(tag).unwrap() as u64;
         // Exactly the cap of the kind: it fits, so the reserve is not the cap of
         // the largest message (a fetch must not reserve 64 KiB). The bytes are
         // refused by the decoder and the reserve is released with them.

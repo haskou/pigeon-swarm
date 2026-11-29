@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use libp2p::PeerId;
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 
 use super::{DirectoryJobs, Finished, JobClass, JobSlots, ResponseHold, run_blocking};
 use crate::config::DirectoryBudgets;
@@ -30,7 +30,10 @@ fn budgets() -> DirectoryBudgets {
 /// A reserve of one small answer of `jobs`, for a test that spawns a job by hand.
 fn hold(jobs: &DirectoryJobs<()>) -> ResponseHold {
     jobs.responses
-        .try_reserve(None, pigeon_net::directory::MAX_SMALL_RESPONSE_BYTES)
+        .try_reserve(
+            None,
+            pigeon_proto::directory::limits::MAX_SMALL_RESPONSE_BYTES,
+        )
         .unwrap()
 }
 

@@ -10,8 +10,8 @@
 
 use std::future::Future;
 
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_proto::directory::PrekeyBatch;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 
 use super::*;
 use crate::{

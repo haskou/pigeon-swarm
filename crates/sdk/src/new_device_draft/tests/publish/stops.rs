@@ -5,8 +5,8 @@
 
 use std::time::Duration;
 
-use pigeon_net::directory::DirectoryRequest;
 use pigeon_platform::clock::ManualClock;
+use pigeon_proto::directory::DirectoryRequest;
 
 use super::{
     node::{Kind, Loss, Node},
@@ -207,7 +207,7 @@ async fn a_publication_signed_for_another_node_is_refused_and_nothing_is_sent_to
         let mut client = crate::directory::DirectoryClient::new(other.clone());
         client
             .publish_record(
-                pigeon_net::directory::RecordKind::DeviceList,
+                pigeon_proto::directory::RecordKind::DeviceList,
                 list,
                 crate::port::SendPermit::for_test(),
             )

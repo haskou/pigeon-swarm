@@ -11,7 +11,7 @@
 //! node.
 
 use pigeon_crypto::identity_records::device_list::DeviceSet;
-use pigeon_net::directory::ErrorCode;
+use pigeon_proto::directory::ErrorCode;
 
 use super::{Bench, Op, device};
 use crate::{linking::Publish, own_list::OwnListOutcome};

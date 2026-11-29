@@ -25,10 +25,8 @@ use libp2p::{
     swarm::{NetworkBehaviour, SwarmEvent},
     tcp, yamux,
 };
-use pigeon_net::{
-    directory::{codec::protocol as directory_protocol, request_cap},
-    mailbox_v1::protocol,
-};
+use pigeon_net::{directory::codec::protocol as directory_protocol, mailbox_v1::protocol};
+use pigeon_proto::directory::request_cap;
 use tokio::time::Instant;
 
 use crate::common::{WAIT, peer_of, served::serve_v1, stall::StallCodec};

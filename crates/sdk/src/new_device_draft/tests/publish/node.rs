@@ -9,7 +9,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
 
 use crate::{error::TransportError, port::DirectoryNode, scripted::MemoryDirectory};
 

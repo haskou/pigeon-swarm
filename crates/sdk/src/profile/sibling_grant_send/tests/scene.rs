@@ -27,7 +27,7 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
     write_grant::WriteGrant,
 };
-use pigeon_net::directory::RecordKind;
+use pigeon_proto::directory::RecordKind;
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_store::received_grants;
 

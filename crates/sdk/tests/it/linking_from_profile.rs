@@ -23,8 +23,8 @@ use pigeon_crypto::{
     identity_records::device_list::DeviceSet, local_protection::MonotonicClock,
     registration_id::RegistrationId,
 };
-use pigeon_net::directory::RecordKind;
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
+use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::{
     DeviceAccount, Libp2pConnector, MailboxVault as _, OwnDeviceState, Profile, PublishRequest,
     SendError,

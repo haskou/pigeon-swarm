@@ -11,8 +11,8 @@
 //! the exit revokes it through the served list and never removes the profile as
 //! one that sent nothing.
 
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_proto::directory::DeviceBundle;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_sdk::{
     ProfileError,
     directory::FetchKind,

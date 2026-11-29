@@ -5,7 +5,7 @@
 
 use clap::Parser as _;
 use libp2p::PeerId;
-use pigeon_net::directory::{DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_proto::directory::{DirectoryResponse, ErrorCode, RecordKind};
 
 use super::stores::{DIRECTORY_DB_FILE, DirectoryOpenError, DirectoryStores};
 use super::test_support::{Account, answer, publish};

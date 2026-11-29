@@ -17,9 +17,9 @@ use pigeon_crypto::{
     prekey_batch::{PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch},
     prekeys::{PrivatePrekeys, StaticPrekeyIds, generate_static_prekeys_with_registration_id},
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
 use pigeon_platform::clock::{Clock, ManualClock};
 use pigeon_proto::directory::DeviceBundle;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
 use pigeon_store::{key_files::PlatformFiles, private_prekeys};
 
 use super::{RECORD_NAME, RotationError};

@@ -33,8 +33,8 @@ use pigeon_crypto::{
     account::AccountId, clock::Clock, device::DeviceId,
     identity_records::device_list::RemoteDevice, mailbox_write_proof::PutSigner, mothers,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_platform::clock::SystemClock;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_proto::{
     identity_records::NetworkId,
     mailbox_id::MailboxId,

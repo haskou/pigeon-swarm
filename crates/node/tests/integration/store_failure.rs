@@ -26,9 +26,6 @@ use crate::{
 use std::{fmt::Write as _, path::Path};
 
 use libp2p::PeerId;
-use pigeon_net::directory::{
-    DirectoryRequest, DirectoryResponse, ErrorCode as DirectoryErrorCode, RecordKind,
-};
 use pigeon_node::{
     directory::DIRECTORY_DB_FILE,
     intro::{
@@ -39,6 +36,9 @@ use pigeon_node::{
         wiring::INTRO_DB_FILE,
     },
     store::MailboxStore as _,
+};
+use pigeon_proto::directory::{
+    DirectoryRequest, DirectoryResponse, ErrorCode as DirectoryErrorCode, RecordKind,
 };
 use pigeon_proto::{
     challenge::ChallengeNonce,

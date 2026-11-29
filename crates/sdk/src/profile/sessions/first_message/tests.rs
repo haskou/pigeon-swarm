@@ -30,8 +30,8 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
     session::{binding::BindingError, seen_base_key::SeenBaseKey},
 };
-use pigeon_net::directory::RecordKind;
 use pigeon_proto::directory::OneTimePrekey;
+use pigeon_proto::directory::RecordKind;
 
 use super::*;
 use crate::{

@@ -10,7 +10,7 @@ use pigeon_crypto::{
     secret_payload::SecretPayloadError, session::linking::error::ProvisioningError,
     write_grant::WriteGrantError,
 };
-use pigeon_net::directory::ErrorCode as DirectoryErrorCode;
+use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::mailbox_v1::ErrorCode;
 
 /// Why a node connection or request failed.

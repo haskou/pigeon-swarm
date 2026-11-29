@@ -33,8 +33,8 @@ struct Lossy<N> {
     plan: Plan,
 }
 
-fn name_of(request: &pigeon_net::directory::DirectoryRequest) -> &'static str {
-    use pigeon_net::directory::DirectoryRequest::{PublishBundle, PublishPrekeys};
+fn name_of(request: &pigeon_proto::directory::DirectoryRequest) -> &'static str {
+    use pigeon_proto::directory::DirectoryRequest::{PublishBundle, PublishPrekeys};
     match request {
         PublishBundle(_) => "bundle",
         PublishPrekeys(_) => "prekeys",
@@ -49,10 +49,10 @@ impl<N: DirectoryNode> DirectoryNode for Lossy<N> {
 
     fn request(
         &mut self,
-        request: pigeon_net::directory::DirectoryRequest,
+        request: pigeon_proto::directory::DirectoryRequest,
         via: &pigeon_sdk::port::ViaClient,
     ) -> impl std::future::Future<
-        Output = Result<pigeon_net::directory::DirectoryResponse, TransportError>,
+        Output = Result<pigeon_proto::directory::DirectoryResponse, TransportError>,
     > + Send {
         let loss = {
             let mut plan = self.plan.lock().unwrap();

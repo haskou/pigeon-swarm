@@ -8,7 +8,7 @@ use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::{
     device::DeviceId, device_auth::DeviceAuthKey, identity_records::device_list::DeviceSet, mothers,
 };
-use pigeon_net::directory::RecordKind;
+use pigeon_proto::directory::RecordKind;
 
 use super::{SEED_B, SEED_C, Scene, run};
 

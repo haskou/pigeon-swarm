@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use pigeon_core::payload::BlobSource;
 use pigeon_crypto::{clock::Clock, mothers, write_grant::ReceivedWriteGrant};
-use pigeon_net::directory::RecordKind;
+use pigeon_proto::directory::RecordKind;
 
 use super::people::{Correspondent, PUBLIC, Rotating, TakingQueue, outcomes};
 use crate::{

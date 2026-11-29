@@ -29,8 +29,8 @@ use pigeon_crypto::{
     },
     registration_id::RegistrationId,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_platform::clock::SystemClock;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_sdk::{
     DeviceIdentity, Libp2pConnector, PublishRequest, ReconcileError, Reconciled,
     directory::DirectoryClient,

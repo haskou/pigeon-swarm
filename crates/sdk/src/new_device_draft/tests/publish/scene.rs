@@ -24,8 +24,8 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
     seed::Seed,
 };
-use pigeon_net::directory::RecordKind;
 use pigeon_platform::clock::SystemClock;
+use pigeon_proto::directory::RecordKind;
 
 use super::node::Node;
 use crate::{

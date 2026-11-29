@@ -29,7 +29,6 @@ use libp2p::{Multiaddr, PeerId, identity::Keypair};
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::identity_records::profile::VerifiedProfile;
 use pigeon_crypto::signature_gate::VerificationGate;
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_node::{
     config::Config,
     directory::{DIRECTORY_DB_FILE, DirectoryStores},
@@ -38,6 +37,7 @@ use pigeon_node::{
     store::SqliteMailboxStore,
 };
 use pigeon_platform::clock::SystemClock;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use tokio::sync::{mpsc, oneshot};
 
 const LISTEN_TCP: &str = "/ip4/127.0.0.1/tcp/0";

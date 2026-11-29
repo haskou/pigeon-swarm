@@ -13,8 +13,8 @@ use std::{
     time::SystemTime,
 };
 
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_platform::clock::{Clock as _, SystemClock};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_proto::mailbox_id::MailboxId;
 
 use super::super::{DeviceDraft, DeviceDrafter, DraftError, ProvisionedSeed};

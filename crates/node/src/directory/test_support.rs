@@ -20,9 +20,9 @@ use pigeon_crypto::prekey_batch::{
 use pigeon_crypto::prekeys::generate_static_prekeys_with_registration_id;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::signature_gate::VerificationGate;
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_proto::identity_records::NetworkId;
 
 use super::publish_shares::{Admitted, PublishShares};

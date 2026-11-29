@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one-body check of an envelope that is a protobuf `oneof`: shared by
 //! the `/pigeon/mailbox/1` request and response decoders and the
-//! `/pigeon/directory/0` request and response decoders of `pigeon-net`, so
+//! `/pigeon/directory/0` request and response decoders of [`crate::directory`], so
 //! the arithmetic and the varint rules exist once. The entry walk of a
 //! mailbox blob response reads its fields through `split_length_delimited`,
 //! the same reader.
@@ -55,7 +55,7 @@ pub fn check_one_body_field(bytes: &[u8]) -> Result<(), OneBodyError> {
 /// As [`check_one_body_field`].
 pub fn one_body_contents(bytes: &[u8]) -> Result<&[u8], OneBodyError> {
     // Why here: every current caller has refused such a first byte already
-    // (`caps::check` in `pigeon-net`, the cap lookup of `mailbox_v1`), so this
+    // (`caps::check` of `directory`, the cap lookup of `mailbox_v1`), so this
     // cannot be reached today; the function is public and checks its own
     // precondition so a new caller cannot skip it.
     if bytes

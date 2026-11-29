@@ -30,7 +30,7 @@
 
 use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::{clock::Clock, seed::Seed};
-use pigeon_net::directory::ErrorCode;
+use pigeon_proto::directory::ErrorCode;
 
 use super::{KeyFacts, PublishKeysError, PublishedKeys, publish_through};
 use crate::{

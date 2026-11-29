@@ -4,7 +4,7 @@
 //! for, and only after that step sent a batch; the wipe of a due retired key
 //! runs whatever else fails; and a node that lies burns a bounded number of ids.
 
-use pigeon_net::directory::ErrorCode;
+use pigeon_proto::directory::ErrorCode;
 
 use super::{
     Answer, Device, PEER, PUBLIC, PoolNode, RefillError, START, ids_of, public, refill, sorted,

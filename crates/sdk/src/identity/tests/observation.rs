@@ -17,7 +17,7 @@ use pigeon_crypto::{
         },
     },
 };
-use pigeon_net::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode, RecordKind};
+use pigeon_proto::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode, RecordKind};
 
 use crate::profile::UserAuthorization;
 

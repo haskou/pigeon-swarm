@@ -4,8 +4,8 @@
 //! real profile on disk; the directory is the double of the identity tests.
 
 use pigeon_crypto::creation::GROUP_LEN;
-use pigeon_net::directory::{DirectoryResponse, ErrorCode};
 use pigeon_platform::clock::ManualClock;
+use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 use pigeon_store::error::{PrekeyError, StoreError};
 
 use super::{LEDGER_RECORD_NAME, Ledger, StoredLedger, sorted};

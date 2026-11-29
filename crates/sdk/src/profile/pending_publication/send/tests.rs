@@ -6,8 +6,8 @@
 
 use std::time::{Duration, UNIX_EPOCH};
 
-use pigeon_net::directory::DirectoryResponse;
 use pigeon_platform::clock::{Clock, ManualClock};
+use pigeon_proto::directory::DirectoryResponse;
 
 use super::super::{
     PendingPublication, RECORD_NAME,

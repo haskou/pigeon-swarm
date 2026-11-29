@@ -11,16 +11,15 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# ADR 0004 section 12: the four internal edges of this crate are `crypto`, `proto`,
-# `core` and `net` (the wire types of `/pigeon/directory/0` that its connector port
-# names), and no other. `pigeon-store` and `pigeon-platform` are never named, in any
+# ADR 0004 section 12: the three internal edges of this crate are `crypto`, `proto`
+# (the wire types of `/pigeon/directory/0` that its connector port names) and
+# `core`, and no other. `pigeon-store` and `pigeon-platform` are never named, in any
 # dependency kind: the state machine reaches the disk only through the ports that
 # `pigeon-sdk` implements. `[direction]` of `tools/guards/metadata_check.py` fails `just guards` on any other internal
 # edge.
 [dependencies]
 pigeon-core = { workspace = true }
 pigeon-crypto = { workspace = true }
-pigeon-net = { workspace = true }
 pigeon-proto = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }

@@ -15,7 +15,7 @@ use std::{
 };
 
 use pigeon_crypto::error::DirectoryError;
-use pigeon_net::directory::{DirectoryResponse, ErrorCode};
+use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 
 use super::{grants, send_conflict::OtherHandle, *};
 use crate::{

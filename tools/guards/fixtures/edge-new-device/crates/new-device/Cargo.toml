@@ -10,4 +10,3 @@ publish = false
 pigeon-crypto = { path = "../crypto" }
 pigeon-proto = { path = "../proto" }
 pigeon-core = { path = "../core" }
-pigeon-net = { path = "../net" }

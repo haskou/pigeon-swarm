@@ -36,8 +36,8 @@ use pigeon_crypto::{
     mailbox_registration::MailboxRegistration, mailbox_write_key::MailboxWriteKey,
     registration_id::RegistrationId, write_grant::ReceivedWriteGrant,
 };
-use pigeon_net::directory::RecordKind;
 use pigeon_platform::clock::{ManualClock, SystemClock};
+use pigeon_proto::directory::RecordKind;
 use pigeon_proto::mailbox_v1::MailboxBlobDigests;
 use pigeon_sdk::{
     InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger, NodeRoles, Profile,

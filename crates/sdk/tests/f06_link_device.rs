@@ -72,11 +72,11 @@ use pigeon_crypto::{
     identity_records::device_list::{DeviceStatus, VerifiedDeviceList},
     write_grant::WriteGrant,
 };
-use pigeon_net::directory::RecordKind;
 use pigeon_platform::{
     clock::{Clock as _, SystemClock},
     monotonic::ManualMonotonicClock,
 };
+use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::{
     ContactCard, DeviceAccount, InboxOutcome, Libp2pConnector, LinkingCode, MailboxVault as _,
     Messenger, NodeRoles, Profile, PublishRequest, Receiver,

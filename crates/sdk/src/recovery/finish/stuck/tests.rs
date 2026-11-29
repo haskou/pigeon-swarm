@@ -22,7 +22,7 @@ use pigeon_crypto::{
     identity_records::{RecordSigner, device_list::DeviceSet},
     registration_id::RegistrationId,
 };
-use pigeon_net::directory::DirectoryResponse;
+use pigeon_proto::directory::DirectoryResponse;
 use pigeon_store::error::{KeyFileError, StoreError};
 
 use super::StuckExit;

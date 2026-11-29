@@ -217,7 +217,7 @@ async fn an_answer_or_a_fault_is_reported_after_one_send_and_no_wait() {
         TransportError::TimestampRefused { node_time_ms: 1 },
         TransportError::UnexpectedResponse,
         TransportError::DirectoryRefused {
-            code: pigeon_net::directory::ErrorCode::Stale,
+            code: pigeon_proto::directory::ErrorCode::Stale,
             current: None,
         },
     ];

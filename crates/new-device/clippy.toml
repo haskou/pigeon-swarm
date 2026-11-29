@@ -197,13 +197,6 @@ disallowed-methods = [
   { path = "rustix::rand::getrandom_uninit", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
   { path = "libc::getrandom", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
   { path = "libc::getentropy", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
-  { path = "rand_pcg::Lcg128Xsl64::new", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
-  { path = "rand_pcg::Lcg128Xsl64::from_state", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
-  { path = "rand_pcg::Lcg128CmDxsm64::new", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
-  { path = "rand_pcg::Lcg128CmDxsm64::from_state", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
-  { path = "rand_pcg::Lcg64Xsh32::new", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
-  { path = "rand_pcg::Lcg64Xsh32::from_state", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
-  { path = "rand_pcg::Mcg128Xsl64::new", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
   # ---- crate-specific entries: edit only below this line ----
   # ---- new-device bans: begin (hand-written; tools/guards/tests/clippy_bans.rs reads this block; no row excuses an entry, ADR 0004 section 12) ----
   { path = "std::fs::canonicalize", reason = "reads or writes the file system; the new-device crate keeps the account secrets in memory and reaches the disk only through the ports that pigeon-sdk implements, so no row excuses this call (ADR 0004 section 12)" },

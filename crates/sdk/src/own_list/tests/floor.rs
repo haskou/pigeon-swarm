@@ -5,7 +5,7 @@
 
 use pigeon_core::error::CoreError;
 use pigeon_crypto::error::RecordError;
-use pigeon_net::directory::ErrorCode;
+use pigeon_proto::directory::ErrorCode;
 
 use super::{Bench, OPS, Op, new_key};
 use crate::{error::TransportError, linking::Publish, own_list::OwnListError};

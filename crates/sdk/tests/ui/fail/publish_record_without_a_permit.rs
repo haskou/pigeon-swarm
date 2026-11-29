@@ -2,7 +2,7 @@
 //! A publication without the `SendPermit` of the removed-state
 //! refusal does not compile, whatever comment or string names
 //! the refusal next to it (ADR 0027 section 2.4).
-use pigeon_net::directory::RecordKind;
+use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::{directory::DirectoryClient, port::DirectoryNode};
 
 async fn probe<N: DirectoryNode>(directory: &mut DirectoryClient<N>, record: Vec<u8>) {

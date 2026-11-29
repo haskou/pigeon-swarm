@@ -3096,8 +3096,6 @@ version = "0.0.0"
 dependencies = [
  "libp2p",
  "pigeon-proto",
- "prost",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3106,7 +3104,6 @@ version = "0.0.0"
 dependencies = [
  "pigeon-core",
  "pigeon-crypto",
- "pigeon-net",
  "pigeon-proto",
  "thiserror 2.0.21",
  "tokio",

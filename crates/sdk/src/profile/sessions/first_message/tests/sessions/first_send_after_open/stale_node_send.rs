@@ -24,7 +24,7 @@ use std::{
 use pigeon_crypto::{
     device::DeviceId, identity_records::device_list::RemoteDevice, mailbox_write_proof::PutSigner,
 };
-use pigeon_net::directory::DirectoryResponse;
+use pigeon_proto::directory::DirectoryResponse;
 use pigeon_proto::mailbox_id::MailboxId;
 
 use super::super::{

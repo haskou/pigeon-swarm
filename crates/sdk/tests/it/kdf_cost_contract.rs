@@ -40,12 +40,12 @@ use pigeon_crypto::{
     mothers,
     registration_id::RegistrationId,
 };
-use pigeon_net::directory::RecordKind;
 use pigeon_platform::{
     clock::SystemClock,
     memory::{MemInfo, MemoryProbe},
     monotonic::ManualMonotonicClock,
 };
+use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::{
     Libp2pConnector, NetworkId, Profile, ProfileError, RecoveryError, UnlockBudget,
     directory::DirectoryClient,

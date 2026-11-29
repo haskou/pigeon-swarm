@@ -13,7 +13,8 @@
 
 use std::fmt;
 
-use super::{DirectoryRequest, DirectoryResponse};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
+
 use crate::budget::Reserve;
 
 /// What the node codec reads (and what a client that uses the node's codec

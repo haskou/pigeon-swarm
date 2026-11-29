@@ -13,8 +13,8 @@ use std::{
 use pigeon_crypto::{
     identity_records::device_list::VerifiedDeviceList, prekey_batch::VerifiedPrekeyBatch,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_platform::clock::ManualClock;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_store::private_prekeys;
 use zeroize::Zeroizing;
 

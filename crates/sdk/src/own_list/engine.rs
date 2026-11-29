@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use pigeon_core::own_list::{OwnListChange, SignedOwnList, VerifiedOwnList, sign_own_list};
 use pigeon_crypto::{device::DeviceId, device_auth::DeviceAuthPublicKey, error::RecordError};
-use pigeon_net::directory::RecordKind;
+use pigeon_proto::directory::RecordKind;
 
 use super::{
     OwnListError, OwnListOperation, OwnListOutcome, OwnListSubject,

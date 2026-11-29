@@ -68,9 +68,9 @@ use pigeon_crypto::{
     seed::Seed,
     write_grant::WriteGrant,
 };
-use pigeon_net::directory::RecordKind;
 use pigeon_platform::clock::SystemClock;
 use pigeon_platform::monotonic::ManualMonotonicClock as ManualMonotonic;
+use pigeon_proto::directory::RecordKind;
 use pigeon_proto::mailbox_v1::{IntroBlobNames, IntroTicket, LinkingBundleBytes};
 use pigeon_sdk::{
     Libp2pConnector, LinkingError, MailboxVault, Profile, SharedVault,

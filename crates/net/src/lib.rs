@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The wire layer and the `libp2p` codecs of the client-to-node protocols.
+//! The `libp2p` codecs of the client-to-node protocols.
 //!
-//! [`directory`] holds the wire layer of `/pigeon/directory/0` (ADR 0014): the
-//! typed requests and responses, the size caps checked before anything is
-//! parsed, and the canonical-form rule. It does not touch the network; the
-//! node's handlers sit on top of it.
+//! The wire layer of both protocols (typed messages, size caps, canonical-form
+//! rule) lives in `pigeon-proto` (`pigeon_proto::directory`,
+//! `pigeon_proto::mailbox_v1`) and does not touch the network.
 //! [`mailbox_v1`] and [`directory::codec`] carry both protocols over `libp2p`,
 //! one codec for the node side and one for the client side, so that
 //! `pigeon-node` and `pigeon-sdk` share one copy.

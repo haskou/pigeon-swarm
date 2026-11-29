@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Family F2, `/pigeon/directory/0` (ADR 0014): the request and response decoders of `pigeon-net`,
-//! the device bundle and prekey batch decoders of `pigeon-proto`, and the two codecs that read a
-//! stream of a peer, the node side with its read budget.
+//! Family F2, `/pigeon/directory/0` (ADR 0014): the request, response, device bundle and prekey batch decoders
+//! of `pigeon-proto`, and the two codecs of `pigeon-net` that read a stream of a peer, the node side
+//! with its read budget.
 
 use std::sync::Arc;
 
@@ -11,14 +11,12 @@ use pigeon_net::budget::ByteBudget;
 use pigeon_net::directory::codec::{
     DirectoryClientCodec, DirectoryCodec, DirectoryNodeRequest, protocol,
 };
-use pigeon_net::directory::{
-    DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind, request_cap, response_cap,
-};
 use pigeon_proto::directory::limits::{
     CURVE_PUBLIC_KEY_BYTES, KYBER_PREKEY_BYTES, MAX_DIRECTORY_MESSAGE_BYTES, ML_KEM_1024_KEY_TYPE,
 };
 use pigeon_proto::directory::{
-    DeviceBundle, KyberPrekey, OneTimePrekey, PrekeyBatch, SignedPrekey,
+    DeviceBundle, DirectoryRequest, DirectoryResponse, ErrorCode, KyberPrekey, OneTimePrekey,
+    PrekeyBatch, RecordKind, SignedPrekey, request_cap, response_cap,
 };
 
 use super::{

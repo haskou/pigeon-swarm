@@ -28,9 +28,9 @@ use common::{
 };
 use libp2p::Multiaddr;
 use pigeon_crypto::log_forms::{self, Watched};
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_node::intro::blob_name::intro_blob_name;
 use pigeon_node::store::{SqliteMailboxStore, StoreLimits};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_proto::{challenge::ChallengeNonce, mailbox_v1 as v1};
 
 /// Room for the one blob that each served mailbox holds.

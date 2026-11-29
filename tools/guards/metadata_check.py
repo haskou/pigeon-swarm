@@ -36,7 +36,7 @@ pigeon-crypto: pigeon-proto pigeon-platform
 pigeon-store: pigeon-crypto pigeon-proto pigeon-platform
 pigeon-net: pigeon-crypto pigeon-proto pigeon-platform
 pigeon-core: pigeon-crypto pigeon-proto pigeon-image
-pigeon-new-device: pigeon-crypto pigeon-proto pigeon-core pigeon-net
+pigeon-new-device: pigeon-crypto pigeon-proto pigeon-core
 pigeon-sdk: pigeon-core pigeon-crypto pigeon-proto pigeon-store pigeon-net pigeon-platform pigeon-new-device
 pigeon-client: pigeon-sdk pigeon-platform
 pigeon-cli: pigeon-sdk pigeon-platform

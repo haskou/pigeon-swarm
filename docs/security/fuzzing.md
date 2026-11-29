@@ -160,7 +160,7 @@ rows are measured anew.
   (no panic abort in any manifest, checked by the parity); a product profile that aborts would make this
   one byte a process abort, which is why the parity refuses one.
 - D1, LOW, fixed (decoder target `directory_wire`, first 30-second run). `DirectoryResponse::decode`
-  (`crates/net/src/directory/response.rs`) read an error response with an unknown code as `UNSPECIFIED`,
+  (`crates/proto/src/directory/response.rs`) read an error response with an unknown code as `UNSPECIFIED`,
   which encodes to other bytes: one response value has many encodings (oracle C1; artifact `07 32 02 08 40`,
   an error with code 64). Exploit: a hostile directory node sent any code and the client read it as
   `UNSPECIFIED`; no signature or hash covers a response, so no integrity is lost, but the rule of one

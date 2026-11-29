@@ -18,16 +18,12 @@ use std::{
 };
 
 use pigeon_platform::{
-    key_files::{
-        KeyFileTarget, ReadError, RecordAttemptError, RecordedAttempt, SiblingFile,
-        StagingPromotion, TargetRole,
-    },
+    key_files::{KeyFileTarget, SiblingFile, StagingPromotion, TargetRole},
     keystore::{
-        Availability, FactorSourceError, KeyLocator, KeyLossReason, PreparedLocator, Removal,
-        TemporaryReason,
+        Availability, FactorSourceError, KeyLocator, KeyLossReason, Removal, TemporaryReason,
     },
 };
-use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles, SupersededName};
+use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles};
 
 use super::{
     Drafted,
@@ -46,6 +42,7 @@ use crate::{
         FirstRunChoice, KeyProtection, KeyStoreClass, Profile,
         test_environment::{CountingKeyStore, Script, StoreCall, with_key_store},
     },
+    test_file_system::{FileOverrides, Forwarding},
 };
 
 /// The password the drafter of `super::drafter` sets.
@@ -148,31 +145,7 @@ enum Stop {
 /// The file system of the platform that stops an activation at its promotion.
 struct Scripted(Stop);
 
-impl FileSystem for Scripted {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
-        PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
+impl FileOverrides for Scripted {
     fn promote_staging(&self, _promotion: StagingPromotion<'_>) -> io::Result<()> {
         assert!(
             self.0 != Stop::CrashAtThePromotionWithTheNameListed,
@@ -181,27 +154,11 @@ impl FileSystem for Scripted {
         Err(io::Error::other("disk full"))
     }
 
-    fn record_attempt<'lock>(
-        &self,
-        target: KeyFileTarget<'lock>,
-        prepared: PreparedLocator,
-    ) -> Result<RecordedAttempt<'lock>, RecordAttemptError> {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
     fn retire_attempts(&self, target: KeyFileTarget<'_>, names: &[KeyLocator]) -> io::Result<()> {
         if self.0 == Stop::CrashAtThePromotionWithTheNameListed {
             return Err(io::Error::other("disk full"));
         }
         PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: KeyFileTarget<'_>,
-        name: SupersededName,
-    ) -> Result<(), RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -333,7 +290,12 @@ fn a_failed_activation_cleans_after_its_clear() {
     let store = CountingKeyStore::new(Script::present());
     let drafted = drafted_on(&store);
 
-    let failed = activate_on(&store, &drafted, &database, &Scripted(Stop::PromotionFails));
+    let failed = activate_on(
+        &store,
+        &drafted,
+        &database,
+        &Forwarding(Scripted(Stop::PromotionFails)),
+    );
     let names_created = created_names(&store);
 
     assert!(matches!(failed, Err(ActivationError::Step(_))));
@@ -362,7 +324,7 @@ fn a_crashed_activation_with_a_live_listed_name_is_cleaned_after_the_clear() {
             &store,
             &first,
             &database,
-            &Scripted(Stop::CrashAtThePromotionWithTheNameListed),
+            &Forwarding(Scripted(Stop::CrashAtThePromotionWithTheNameListed)),
         )
     }));
     assert!(crashed.is_err(), "the scripted crash did not happen");
@@ -403,7 +365,12 @@ fn an_activation_cleans_up_after_each_clear_and_at_its_open() {
     let first = drafted_on(&store);
     let before = asks_for_the_pending(&store);
 
-    let failed = activate_on(&store, &first, &database, &Scripted(Stop::PromotionFails));
+    let failed = activate_on(
+        &store,
+        &first,
+        &database,
+        &Forwarding(Scripted(Stop::PromotionFails)),
+    );
     let after_the_failure = asks_for_the_pending(&store);
     let second = drafted_on(&store);
     let linked = activate_on(&store, &second, &database, &PlatformFiles);
@@ -445,11 +412,11 @@ struct ClearFails {
 }
 
 impl ClearFails {
-    fn new(clear: FailedClear) -> Self {
-        Self {
+    fn new(clear: FailedClear) -> Forwarding<Self> {
+        Forwarding(Self {
             clear,
             promoted: AtomicBool::new(false),
-        }
+        })
     }
 
     fn fails_now(&self) -> bool {
@@ -460,32 +427,12 @@ impl ClearFails {
     }
 }
 
-impl FileSystem for ClearFails {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
+impl FileOverrides for ClearFails {
     fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
         if target.role() == TargetRole::Sibling(SiblingFile::KeyFile) && self.fails_now() {
             return Err(io::Error::other("the key file cannot be removed"));
         }
         PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
     }
 
     fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
@@ -494,26 +441,6 @@ impl FileSystem for ClearFails {
             return Err(io::Error::other("disk full"));
         }
         PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: KeyFileTarget<'lock>,
-        prepared: PreparedLocator,
-    ) -> Result<RecordedAttempt<'lock>, RecordAttemptError> {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(&self, target: KeyFileTarget<'_>, names: &[KeyLocator]) -> io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: KeyFileTarget<'_>,
-        name: SupersededName,
-    ) -> Result<(), RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 

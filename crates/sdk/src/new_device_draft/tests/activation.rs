@@ -34,6 +34,7 @@ use pigeon_store::{
 };
 
 use super::{Drafted, drafted, seed};
+use crate::test_file_system::{FileOverrides, Forwarding};
 use crate::test_network::network;
 use crate::{
     mailbox_vault::MailboxVault,
@@ -292,36 +293,12 @@ pub(super) struct Failing {
     pub(super) promote: Promotion,
 }
 
-impl FileSystem for Failing {
-    fn read_bounded(
-        &self,
-        path: &Path,
-        max_len: usize,
-    ) -> Result<Vec<u8>, pigeon_platform::key_files::ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
+impl FileOverrides for Failing {
     fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         match self.create_new {
             Some(kind) => Err(io::Error::from(kind)),
             None => PlatformFiles.create_new_atomically(target, bytes),
         }
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
-        PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
     }
 
     fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
@@ -333,33 +310,6 @@ impl FileSystem for Failing {
                 Err(io::Error::from(io::ErrorKind::InvalidInput))
             }
         }
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> std::io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -824,10 +774,10 @@ fn a_key_file_that_cannot_be_created_leaves_nothing_and_a_retry_succeeds() {
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
     let drafted = with_mailboxes();
-    let failing = Failing {
+    let failing = Forwarding(Failing {
         create_new: Some(io::ErrorKind::PermissionDenied),
         promote: Promotion::Real,
-    };
+    });
 
     let failed = activate_with(&drafted, &database, &failing);
 
@@ -842,10 +792,10 @@ fn losing_the_key_file_race_is_already_exists_and_leaves_no_staging_file() {
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
     let drafted = drafted();
-    let failing = Failing {
+    let failing = Forwarding(Failing {
         create_new: Some(io::ErrorKind::AlreadyExists),
         promote: Promotion::Real,
-    };
+    });
 
     let result = activate_with(&drafted, &database, &failing);
 
@@ -862,68 +812,13 @@ const KEY_FILE_OF_THE_WINNER: &[u8] = b"the key file of the winner";
 /// then finds it there.
 struct AnotherCreatorWinsTheKeyFile;
 
-impl FileSystem for AnotherCreatorWinsTheKeyFile {
-    fn read_bounded(
-        &self,
-        path: &Path,
-        max_len: usize,
-    ) -> Result<Vec<u8>, pigeon_platform::key_files::ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
+impl FileOverrides for AnotherCreatorWinsTheKeyFile {
     fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         if target.role() == TargetRole::Sibling(SiblingFile::KeyFile) {
             PlatformFiles.create_new_atomically(target, KEY_FILE_OF_THE_WINNER)?;
             return Err(io::Error::from(io::ErrorKind::AlreadyExists));
         }
         PlatformFiles.create_new_atomically(target, bytes)
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
-        PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> std::io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -937,7 +832,11 @@ fn losing_the_key_file_race_leaves_the_key_file_of_the_winner() {
     let database = database_path(&directory);
     let drafted = drafted();
 
-    let result = activate_with(&drafted, &database, &AnotherCreatorWinsTheKeyFile);
+    let result = activate_with(
+        &drafted,
+        &database,
+        &Forwarding(AnotherCreatorWinsTheKeyFile),
+    );
 
     assert!(matches!(result, Err(ActivationError::AlreadyExists)));
     assert_eq!(
@@ -983,10 +882,10 @@ fn an_activation_whose_promotion_fails_returns_no_profile_and_leaves_no_file() {
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
     let drafted = with_mailboxes();
-    let failing = Failing {
+    let failing = Forwarding(Failing {
         create_new: None,
         promote: Promotion::FailsBefore(io::ErrorKind::PermissionDenied),
-    };
+    });
 
     let failed = activate_with(&drafted, &database, &failing);
 
@@ -1014,10 +913,10 @@ fn an_activation_whose_directory_sync_fails_is_written_unsynced_and_erases_the_d
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
     let drafted = drafted();
-    let failing = Failing {
+    let failing = Forwarding(Failing {
         create_new: None,
         promote: Promotion::FailsAfterTheRename,
-    };
+    });
 
     let failed = activate_with(&drafted, &database, &failing);
 
@@ -1075,45 +974,21 @@ struct RecordingOrder<'drafted> {
 }
 
 impl<'drafted> RecordingOrder<'drafted> {
-    fn of(drafted: &'drafted Drafted) -> Self {
-        Self {
+    fn of(drafted: &'drafted Drafted) -> Forwarding<Self> {
+        Forwarding(Self {
             drafted,
             recorded: std::cell::RefCell::new(Vec::new()),
             draft_held_at_the_promotion: std::cell::Cell::new(None),
-        }
+        })
     }
 }
 
-impl FileSystem for RecordingOrder<'_> {
-    fn read_bounded(
-        &self,
-        path: &Path,
-        max_len: usize,
-    ) -> Result<Vec<u8>, pigeon_platform::key_files::ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
+impl FileOverrides for RecordingOrder<'_> {
     fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         if target.role() == TargetRole::Sibling(SiblingFile::KeyFile) {
             self.recorded.borrow_mut().push(Recorded::KeyFileCreated);
         }
         PlatformFiles.create_new_atomically(target, bytes)
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
-        PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
     }
 
     fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
@@ -1124,33 +999,6 @@ impl FileSystem for RecordingOrder<'_> {
         );
         self.draft_held_at_the_promotion.set(Some(held));
         PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> std::io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -1283,67 +1131,12 @@ fn an_activation_over_an_unusable_t1_locator_still_activates_and_keeps_it() {
 /// The real file system, except that the staging database cannot be removed.
 struct StagingStays;
 
-impl FileSystem for StagingStays {
-    fn read_bounded(
-        &self,
-        path: &Path,
-        max_len: usize,
-    ) -> Result<Vec<u8>, pigeon_platform::key_files::ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
+impl FileOverrides for StagingStays {
     fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
         if target.role() == TargetRole::Sibling(SiblingFile::Staging) {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied));
         }
         PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -1359,7 +1152,7 @@ fn a_file_failure_in_the_first_clear_is_still_leftover() {
     let locator = plant_a_stale_t1_locator(&database);
     let drafted = drafted();
 
-    let result = activate_with(&drafted, &database, &StagingStays);
+    let result = activate_with(&drafted, &database, &Forwarding(StagingStays));
 
     assert!(
         matches!(

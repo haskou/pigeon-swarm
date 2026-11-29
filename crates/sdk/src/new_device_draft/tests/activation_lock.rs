@@ -21,7 +21,7 @@ use std::{
 };
 
 use pigeon_platform::{
-    key_files::{KeyFileTarget, ReadError, SiblingFile, StagingPromotion, TargetRole},
+    key_files::{KeyFileTarget, SiblingFile, TargetRole},
     profile_lock::{LockError, ProfileLock},
 };
 use pigeon_store::key_files::{FileSystem, PlatformFiles};
@@ -36,6 +36,7 @@ use super::{
 use crate::{
     new_device_draft::{ActivationError, activate::Ports},
     profile::{Profile, environment::Environment},
+    test_file_system::{FileOverrides, Forwarding},
 };
 
 /// The variable that makes [`creator_in_a_child_process`] run, naming the
@@ -59,15 +60,7 @@ const CREATOR_PASSWORD: &str = "the password of the other creator";
 /// waits for a line (or the end) of standard input.
 struct StopsAfterTheKeyFile;
 
-impl FileSystem for StopsAfterTheKeyFile {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
+impl FileOverrides for StopsAfterTheKeyFile {
     fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         let is_the_key_file = target.role() == TargetRole::Sibling(SiblingFile::KeyFile);
         let created = PlatformFiles.create_new_atomically(target, bytes);
@@ -78,49 +71,6 @@ impl FileSystem for StopsAfterTheKeyFile {
             io::stdin().lock().read_line(&mut line)?;
         }
         created
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
-        PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> std::io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -137,7 +87,7 @@ fn creator_in_a_child_process() {
         Path::new(&database),
         CREATOR_PASSWORD.as_bytes(),
         &seed(),
-        &StopsAfterTheKeyFile,
+        &Forwarding(StopsAfterTheKeyFile),
         &Environment::without_raise(),
     );
     println!("{CREATOR_OPENED}{}", opened.is_ok());

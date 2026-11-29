@@ -17,14 +17,10 @@ use std::{
 };
 
 use pigeon_platform::{
-    key_files::{
-        KeyFileTarget, ReadError, RecordAttemptError, RecordedAttempt, SiblingFile,
-        StagingPromotion, TargetRole,
-    },
-    keystore::{KeyLocator, PreparedLocator},
+    key_files::{KeyFileTarget, SiblingFile, StagingPromotion, TargetRole},
     profile_lock::ProfileLock,
 };
-use pigeon_store::key_files::{FileSystem, PlatformFiles, SupersededName};
+use pigeon_store::key_files::{FileSystem, PlatformFiles};
 
 use super::{
     Drafted, PASSWORD,
@@ -47,6 +43,7 @@ use crate::{
         test_environment::{CountingKeyStore, Script, StoreCall},
         tests::log_capture::Capture,
     },
+    test_file_system::{FileOverrides, Forwarding},
     test_files,
 };
 
@@ -69,26 +66,14 @@ struct KeyFileStays {
 }
 
 impl KeyFileStays {
-    const fn new() -> Self {
-        Self {
+    const fn new() -> Forwarding<Self> {
+        Forwarding(Self {
             promoted: AtomicBool::new(false),
-        }
+        })
     }
 }
 
-impl FileSystem for KeyFileStays {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
+impl FileOverrides for KeyFileStays {
     fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
         if target.role() == TargetRole::Sibling(SiblingFile::KeyFile)
             && self.promoted.load(Ordering::SeqCst)
@@ -98,37 +83,9 @@ impl FileSystem for KeyFileStays {
         PlatformFiles.remove(target)
     }
 
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
     fn promote_staging(&self, _promotion: StagingPromotion<'_>) -> io::Result<()> {
         self.promoted.store(true, Ordering::SeqCst);
         Err(io::Error::other("disk full"))
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: KeyFileTarget<'lock>,
-        prepared: PreparedLocator,
-    ) -> Result<RecordedAttempt<'lock>, RecordAttemptError> {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(&self, target: KeyFileTarget<'_>, names: &[KeyLocator]) -> io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: KeyFileTarget<'_>,
-        name: SupersededName,
-    ) -> Result<(), RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 

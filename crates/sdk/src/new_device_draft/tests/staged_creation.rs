@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The activation of a linked device on T1 through the one staged creation
-//! (`key_protection::staged`): one test per step that can fail proves what the
-//! undoing leaves at the path and which `ActivationError` comes back. The same
-//! steps on T2 are proved in `activation`; a promotion that fails before the
-//! rename and a clearing that fails are proved on T1 in `key_protection`.
+//! (`key_protection::staged`): what the new-device caller owns of it. A success; the same
+//! success on T2; the records of the draft that cannot be written; and the mapping of a
+//! failed creation to `ActivationError::WrittenUnsynced` and `ActivationError::Leftover`.
+//! The failure scenarios of the creation itself are proved once in
+//! `profile::key_protection::staged::tests`; the same mappings on T2 are proved in
+//! `activation`.
 
 use std::{
     io,
@@ -12,19 +14,16 @@ use std::{
 };
 
 use pigeon_platform::{
-    key_files::{
-        KeyFileTarget, ReadError, RecordAttemptError, RecordedAttempt, SiblingFile,
-        StagingPromotion, TargetRole,
-    },
-    keystore::{Availability, KeyLocator, PreparedLocator},
+    key_files::{KeyFileTarget, SiblingFile, StagingPromotion, TargetRole},
+    keystore::Availability,
 };
 use pigeon_store::{
     error::StoreError,
-    key_files::{FileSystem, PlatformFiles, SupersededName},
+    key_files::{FileSystem, PlatformFiles},
 };
 
 use super::{
-    Drafted,
+    Drafted, PASSWORD,
     activation::{DEVICE, Failing, Promotion, database_path, device, holds_nothing, names},
     key_protection::{activate_on, drafted_on},
 };
@@ -35,10 +34,8 @@ use crate::{
         environment::DraftEnvironment,
         test_environment::{CountingKeyStore, Script, with_key_store},
     },
+    test_file_system::{FileOverrides, Forwarding},
 };
-
-/// The password the drafter of `super::drafter` sets.
-const PASSWORD: &str = "a password for the new device";
 
 /// Whether the file `name` of the directory belongs to the creation: the
 /// database, its key file or its staging files. The attempt list and a T1
@@ -50,12 +47,15 @@ fn is_of_the_creation(name: &str) -> bool {
         || name.ends_with(".creating-journal")
 }
 
-fn assert_nothing_of_the_creation_is_left(directory: &tempfile::TempDir) {
-    let left: Vec<String> = names(directory)
+fn of_the_creation(directory: &tempfile::TempDir) -> Vec<String> {
+    names(directory)
         .into_iter()
         .filter(|name| is_of_the_creation(name))
-        .collect();
-    assert_eq!(left, Vec::<String>::new());
+        .collect()
+}
+
+fn assert_nothing_of_the_creation_is_left(directory: &tempfile::TempDir) {
+    assert_eq!(of_the_creation(directory), Vec::<String>::new());
 }
 
 /// A T1 activation of a fresh draft over `files` at a fresh path. The draft comes
@@ -85,12 +85,25 @@ fn a_t1_activation_that_succeeds_leaves_the_database_beside_a_t1_key_file() {
 
     assert_eq!(profile.key_protection().unwrap(), KeyProtection::OsKeychain);
     drop(profile);
-    let left: Vec<String> = names(&directory)
-        .into_iter()
-        .filter(|name| is_of_the_creation(name))
-        .collect();
-    assert_eq!(left, ["profile.db", "profile.db.rootkey"]);
+    assert_eq!(
+        of_the_creation(&directory),
+        ["profile.db", "profile.db.rootkey"]
+    );
     assert_eq!(store.item_names().len(), 1, "the one item of the key file");
+}
+
+#[test]
+fn the_selection_without_a_store_is_t2_and_the_staged_creation_is_the_same() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = CountingKeyStore::new(Script::answering(Availability::Absent));
+    let drafted = drafted_on(&store);
+
+    let activated = activate_on(&store, &drafted, &database_path(&directory), &PlatformFiles);
+
+    assert_eq!(
+        activated.unwrap().key_protection().unwrap(),
+        KeyProtection::PasswordOnly
+    );
 }
 
 #[test]
@@ -110,73 +123,14 @@ fn a_t1_activation_whose_records_cannot_be_written_removes_the_staging_database(
     assert_nothing_of_the_creation_is_left(&directory);
 }
 
-#[test]
-fn a_t1_activation_that_loses_the_key_file_race_is_already_exists_and_removes_only_its_staging_database()
- {
-    let failing = Failing {
-        create_new: Some(io::ErrorKind::AlreadyExists),
-        promote: Promotion::Real,
-    };
-
-    let (directory, _store, activated, _drafted) = activate_on_t1(&failing);
-
-    assert!(
-        matches!(activated, Err(ActivationError::AlreadyExists)),
-        "{:?}",
-        activated.err()
-    );
-    assert_nothing_of_the_creation_is_left(&directory);
-}
-
-#[test]
-fn a_t1_key_file_that_cannot_be_written_removes_the_staging_database_and_a_retry_succeeds() {
-    let failing = Failing {
-        create_new: Some(io::ErrorKind::PermissionDenied),
-        promote: Promotion::Real,
-    };
-    let directory = tempfile::tempdir().unwrap();
-    let database = database_path(&directory);
-    let store = CountingKeyStore::new(Script::present());
-    let first = drafted_on(&store);
-
-    let failed = activate_on(&store, &first, &database, &failing);
-
-    assert!(
-        matches!(failed, Err(ActivationError::Step(_))),
-        "{:?}",
-        failed.err()
-    );
-    assert_nothing_of_the_creation_is_left(&directory);
-    let second = drafted_on(&store);
-    let retried = activate_on(&store, &second, &database, &PlatformFiles);
-    assert!(retried.is_ok(), "{:?}", retried.err());
-}
-
-#[test]
-fn a_t1_promotion_that_fails_before_the_rename_removes_the_key_file_and_the_staging_database() {
-    let failing = Failing {
-        create_new: None,
-        promote: Promotion::FailsBefore(io::ErrorKind::PermissionDenied),
-    };
-
-    let (directory, _store, activated, _drafted) = activate_on_t1(&failing);
-
-    assert!(
-        matches!(activated, Err(ActivationError::Step(_))),
-        "{:?}",
-        activated.err()
-    );
-    assert_nothing_of_the_creation_is_left(&directory);
-}
-
 /// ADR 0025 R19 on T1: the profile of a listed device is renamed into place with its key file,
 /// the activation is `WrittenUnsynced` and erases the draft, and the profile opens.
 #[test]
 fn a_t1_promotion_whose_sync_fails_after_the_rename_is_written_unsynced_and_keeps_the_profile() {
-    let failing = Failing {
+    let failing = Forwarding(Failing {
         create_new: None,
         promote: Promotion::FailsAfterTheRename,
-    };
+    });
     let directory = tempfile::tempdir().unwrap();
     let store = CountingKeyStore::new(Script::present());
     let drafted = drafted_on(&store);
@@ -194,11 +148,10 @@ fn a_t1_promotion_whose_sync_fails_after_the_rename_is_written_unsynced_and_keep
         activated.err()
     );
     assert!(holds_nothing(&drafted));
-    let left: Vec<String> = names(&directory)
-        .into_iter()
-        .filter(|name| is_of_the_creation(name))
-        .collect();
-    assert_eq!(left, ["profile.db", "profile.db.rootkey"]);
+    assert_eq!(
+        of_the_creation(&directory),
+        ["profile.db", "profile.db.rootkey"]
+    );
     let opened = open_with_the_password(&store, &database_path(&directory));
     assert_eq!(opened.device_id(), device(DEVICE));
     assert_eq!(opened.key_protection().unwrap(), KeyProtection::OsKeychain);
@@ -210,20 +163,6 @@ fn open_with_the_password(store: &CountingKeyStore, database: &Path) -> Profile 
         Profile::open_existing_in(database, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
     })
     .unwrap()
-}
-
-#[test]
-fn the_selection_without_a_store_is_t2_and_the_staged_creation_is_the_same() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = CountingKeyStore::new(Script::answering(Availability::Absent));
-    let drafted = drafted_on(&store);
-
-    let activated = activate_on(&store, &drafted, &database_path(&directory), &PlatformFiles);
-
-    assert_eq!(
-        activated.unwrap().key_protection().unwrap(),
-        KeyProtection::PasswordOnly
-    );
 }
 
 /// When the staging database of an activation goes busy: from then on its removal
@@ -244,23 +183,15 @@ struct StagingGoesBusy {
 }
 
 impl StagingGoesBusy {
-    const fn after(when: Busy) -> Self {
-        Self {
+    fn after(when: Busy) -> Forwarding<Self> {
+        Forwarding(Self {
             when,
             busy: AtomicBool::new(false),
-        }
+        })
     }
 }
 
-impl FileSystem for StagingGoesBusy {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
+impl FileOverrides for StagingGoesBusy {
     fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         if target.role() == TargetRole::Sibling(SiblingFile::KeyFile)
             && matches!(self.when, Busy::AfterTheKeyFileRace)
@@ -280,40 +211,12 @@ impl FileSystem for StagingGoesBusy {
         PlatformFiles.remove(target)
     }
 
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
     fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
         if matches!(self.when, Busy::AfterTheFailedPromotion) {
             self.busy.store(true, Ordering::SeqCst);
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: KeyFileTarget<'lock>,
-        prepared: PreparedLocator,
-    ) -> Result<RecordedAttempt<'lock>, RecordAttemptError> {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(&self, target: KeyFileTarget<'_>, names: &[KeyLocator]) -> io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: KeyFileTarget<'_>,
-        name: SupersededName,
-    ) -> Result<(), RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The error of the commands, apart from their code so that neither file grows
-//! past the size limit.
+//! The error of the commands: one typed [`CommandError`] for every failure a command
+//! reports, carrying no password, seed or message.
 
 use std::path::PathBuf;
 

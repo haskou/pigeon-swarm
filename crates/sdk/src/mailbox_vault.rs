@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Where the mailbox keys of this device live: the sealed store (ADR 0021
-//! sections 2.1 and 2.2).
+//! Where the mailbox keys of this device live: the sealed store (ADR 0021 sections 2.1 and 2.2).
 //!
-//! A device has one mailbox per network, each with its own mailbox key `MK` and
-//! write key `WK` (ADR 0021 section 2.1). They are made here, with hedged
-//! randomness under the root key, sealed under that key in the same database
-//! transaction that records them, and read back only through the store. The
-//! keys never come from the device authentication key, the identity key or the
-//! seed, and nothing in this crate can hand a mailbox the device key: there is
-//! no parameter for it (ADR 0021 section 2.12 reverses the earlier rule that
-//! derived them from the device key).
+//! A device has one mailbox per network, each with its own mailbox key `MK` and write key `WK`
+//! (section 2.1). They are made here, with hedged randomness under the root key, sealed under that
+//! key in the same database transaction that records them, and read back only through the store.
+//! The keys never come from the device authentication key, the identity key or the seed, and
+//! nothing in this crate can hand a mailbox the device key: there is no parameter for it (section
+//! 2.12).
 //!
-//! [`MailboxVault`] is the port the messenger uses; [`Profile`](crate::Profile)
-//! implements it over its database and root key, and [`DatabaseVault`] is the
-//! vault of a caller with a database and root key of its own (the trait is
-//! sealed, so no other type can implement it: rule A1 of ADR 0025 section
-//! 2.8.4).
+//! [`MailboxVault`] is the port the messenger uses; [`Profile`](crate::Profile) implements it over
+//! its database and root key, and [`DatabaseVault`] is the vault of a caller with a database and
+//! root key of its own. The trait is sealed, so no other type can implement it (rule A1 of ADR 0025
+//! section 2.8.4).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 

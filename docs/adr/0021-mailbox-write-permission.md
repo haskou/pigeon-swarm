@@ -1849,6 +1849,139 @@ The `QUOTA_EXCEEDED` refusal costs the accepted work without the write and no sc
 |---|---|
 | Node: defaults sized so the admitted worst case fits a 2 GiB host (security-lead picks under the safest-option delegation, 2026-11-22; they replace the project-owner answer of 2026-11-01 for 16 streams and the 512 of the half-open row the user signed 2026-11-08) | `--max-streams-per-connection` defaults to **4** (`V` = 12; range 1 to 99 unchanged), `--max-incoming-connections` to **128** (range unchanged), and `--request-timeout-secs` is validated to **1 to 120** (121 stops the node at start, naming the flag; default 30 unchanged). Reason: at 512 connections and `V` = 36 the transport window term alone was 13.8 GiB, which fits no real host (about 5 source prefixes held 2 GiB), and each memory kill is a restart that gives every source prefix 256 KiB more intro allowance; the SDK sends one request at a time per connection, so 16 streams bought nothing in M1. **Computed** at the new defaults: window term 128 x 12 x 801 312 B = 1 230 815 232 B (9.17 MiB per connection, 147 MiB per source prefix, QUIC 1.31 GiB); the terms of section 2.14 sum to 1.63 GiB (1.69 GiB with the 64 MiB baseline, 1.86 GiB with QUIC on), under 2 GiB, with the system, the handshake connections, the dialed `--peer` connections and the bounded tables outside the sum (the target is a 2 GiB host with QUIC off; QUIC on at 2 GiB is too little); the mailbox and directory read budgets need 8 source prefixes (all 128 established slots), and the established slots need 8 IPv4 addresses (the signed handshake-pool figure). The rows signed by the user keep their text; each has a dated restatement under it ("Residual, half-open and established connections"; threat model section 2.9). The guide says the memory a node needs |
 
+### 2.15 Module notes: `crates/sdk`
+
+Reasoning that the module docs of `crates/sdk` anchor here; what the sections above already state stays there.
+
+**`crates/sdk/src/messenger/rotation_run.rs` (the rotation run).**
+
+Why a run is for one network: the registration of a mailbox goes to a node of its network and no node learns a mailbox
+or a grantee of another network (spec section 4.5.7 draws a deadline per mailbox so that the rotations of two networks
+are not linked); a round of another network stays due and untouched. Step 1 (W5) moves the mailbox to version + 1 with
+a new write key and links the round to it in one transaction (`Profile::round_mailbox`); a round linked by an earlier
+run makes no second key, the stored version decides. Step 2 registers on a class U connection of its own that carries
+nothing else (`RotationRegisterRetry`, over `registration::ensure_registered_with`: a version the node accepted is not
+sent again, a `DENIED` rotates once more); an unreachable node, a refusal, `QUOTA_EXCEEDED` or `REGISTRATION_CLOSED`
+leave the round `PendingStep::Registration` and the later rounds of that mailbox wait with it. `pacing` decides the
+retry: a `Register` that got `QUOTA_EXCEEDED` or no answer follows the 60 s doubling schedule with a status
+(`Messenger::rotation_status`), every other end waits for the next open, never every tick.
+
+Step 3 (W8, W10) runs on a class N directory connection to `roles.named()`, never the class U one, for every account
+of `Profile::grantees` (the one enumeration of the accepted correspondents). The grant gate on the held contact
+(`Profile::held_contact_grant_refusal`) comes first, so an account whose `IdentityDoc` does not list the network
+causes no request; then one learning fetch of its `DeviceList` (a list the contact rules refuse, an older one
+included, leaves the held verified list), then one message per active device, sealed by the one send path of the
+profile (`Profile::seal_grant_only_for_device`: the send gate, rule R4 and the session floor apply as to any message;
+a session-starting message travels in the 16 KiB bucket at least, or a larger one by the padding rule of spec section
+3.11.1). A device that cannot be sealed for, or that a node refused, is skipped; so is an account whose stored contact
+can no longer be read, which `RoundReport::unreadable_contacts` counts. A node that does not answer with a refusal
+(`TransportError::is_refusal`: no connection, a timeout, an internal failure, the own clock outside its window) leaves
+the round `PendingStep::GrantMessages`. Step 4 queues the messages of the round in the `GrantQueue`, all or none; a
+refusal leaves the round `GrantMessages`, which the runs of this open then pass over (row W8). Step 5 (W9, spec
+section 4.5.7, "The account's own remaining devices") sends the grant of the new version to the active siblings
+(`Profile::send_sibling_grants`); its outcome does not hold the round.
+
+ **`crates/sdk/src/messenger/send.rs` (the routes of a send).**
+
+The first node of a card is the node of the mailbox the device registered; the nodes after it are the intro nodes,
+where the device holds its bundle and one-time prekeys and reads its intro queue. With two or more nodes the
+directory, the bundle and the intro go to those only; a card of one node uses it for all. Step 1 proves the claimed
+account (`resolve_claimed_account`): the two keys of the `IdentityDoc` that the first intro node that answers serves
+must name it; a node that connects and then fails does not end the send, and a node that serves another account's
+document gets nothing sent. The recipient becomes an accepted correspondent before anything is sealed (the inline
+grant of a first send goes only to one). A grant of a revoked earlier holder of the same device id is never found: the
+lookup is by the key of the active holder. A held grant is written with `Put` on a class N connection to the first
+node, signed with the write key of the grant. Only `DENIED`, the one answer of a node for a stale grant or a mailbox
+it does not hold (section 2.3), starts the recovery: one read of the own mailbox through the receiver given to the
+send (linking state first, cursor kept, the intake of section 2.5 stores a grant the contact wrote there after it
+rotated), then one more `Put` if the grant held for the device changed, then the intro queue. Any other refusal or
+failure is a typed, retryable `Delivery::Failed` and takes no ticket (the pacing is the outbox's). A device without a
+grant gets an intro blob padded to the 16 KiB bucket at least (spec section 4.5.8, "Padding of intro blobs"), left in
+its intro queue through the intro nodes one at a time in card order, at most one `send_intro` per node and device in
+one send, stopping at the first node that accepts it; the session is started with the bundle that the node it is then
+sent to serves, fetched just before the blob. When a node refused it and none took it the device is
+`DeviceUnreachable`; when no node answered it is a retryable `Failed`; the other devices are still sent. A removed
+device sends nothing.
+
+The list fetch of step 1 happens on every send, so it is also the fetch that the first send to a device after a
+profile open owes (spec section 3.11.4, R4): the profile is told which devices it covered and the seal of each device
+asks no second time (`Profile::fetch_and_accept_contact`); a send never makes fewer list fetches than the profile
+alone would. `Messenger::confirm_senders` is step 1 alone, for a program that receives from a contact it has not sent
+to in this open. The identity-change gate (`contacts::SendGate`) is read after step 1 and before the recipient becomes
+a correspondent: a verified contact marked changed is refused with `SdkError::VerifiedIdentityChanged` and nothing is
+sealed; an unverified one is sent to and `SendReport::identity_changed` carries the warning. Step 1 is also where a
+node can show the change: its answer is marked by the contact rules and refused, and the send returns the block for a
+verified contact, or the refusal of the records for an unverified one, whose warning the caller reads from
+`Profile::contact_trust`. The seal of each device checks the gate again.
+
+**`crates/sdk/src/messenger/send/fanout.rs` (the fan-out run).**
+
+The run is `Messenger::fan_out_grants`, over the fan-out records of the activation (`pigeon_store::grant_fanout`),
+which this module only reads and marks. A device linked to an account holds the write grants of the correspondents'
+devices that the provisioning carried, and has made mailboxes of its own that no correspondent can write to yet. The
+run goes per fan-out record in ascending order of the carried account, per device in ascending order of device id.
+First sight: the `IdentityDoc` must name exactly the carried account before any signature is checked, then the
+`DeviceList` follows and the contact rules store both as a contact that is unverified when it is new (a held contact
+keeps its own trust); no trust comes from the existing device, and the correspondent record the carrier wrote is the
+authority to send. A record or list that is refused leaves the fan-out record pending and the run goes on with the
+next account. A device of which this device holds no carried grant for the network gets nothing (no bundle fetch, no
+intro); one already recorded done is skipped. The seal is `Profile::seal_grant_only_for_device` (the send gate, rule
+R4 and the session floor of spec section 3.12.5 apply as to any message). A `DENIED` (the correspondent rotated since)
+falls to the intro path: the blob is sealed again at the intro size and left in the intro queue. The device is
+recorded done only after a node stored the blob; a crash between the answer and the mark repeats one message on the
+session the first one started (no second one-time prekey). Any other refusal of a node leaves that device pending and
+the run goes on; a transport error or no answer ends the run, the rest stays pending, the next open resumes, and no
+pace value applies. The record of an account is deleted when no device has a message left to send
+(`Profile::fanout_outstanding`).
+
+**`crates/sdk/src/registration/rotation_retry.rs` (the retry of a rotation `Register`).**
+
+The wait of a mailbox is 60 s after the first failure and doubles to 16 min (`retry::RetrySchedule::PRODUCTION`). It
+runs on the wall clock of the device, so a clock set back would stretch it; a reading before the last failure restarts
+the wait from that reading (spec section 4.5.3), and the send is at most one wait plus one tick of the run late. The
+retry never gives up: while it waits, the old write key may still be valid at the node. The versions that a rotation
+made while the retry waited coalesce into the one `Register` of the newest local version. A version that was signed
+and failed is sent again as the same bytes, whatever the failure was: a second signature is other bytes, which a node
+that kept the first answers `DENIED`. A `QUOTA_EXCEEDED` for a `RegisterKind::Replace`, a time-out or an ended stream
+is retried and never makes a key; a `DENIED` takes the rotate-once path of `ensure_registered_with` as every
+`Register` does (row W5); every other answer is returned as an error with no wait and no status, and the caller leaves
+the rotation pending until the next open (row W8). The state holds no secret: the public `MailboxRegistration` of the
+last failed version (public keys, version, signature), the cause, a count and two times; the status shows the network,
+the cause and the count.
+
+**`crates/sdk/src/messenger/contact_add.rs` (adding a contact from a card).**
+
+The add asks at most four of the intro nodes of the card that answer. Per node, the two keys of the `IdentityDoc` it
+serves must name the claimed account: the `AccountId` of both keys, one SHA-256 of the post-quantum key and one of the
+86-byte input, before any signature (spec section 3.13.7). A node that serves another account's document, a record
+that does not decode or a node that does not answer is one refused answer, and the add goes on with the others; the
+list of the own account is never read as a contact's. The answers go to the contact rules together
+(`Profile::add_contact_from_answers`, ADR 0011 section 2.6, merge list, point 6.1): the full verification of both
+records, signatures included, and a revocation that only one node serves is kept. The contact and the correspondent
+record are stored in one transaction, and only when the fold reports no refusal (an equivocation, or a refused
+`IdentityDoc` beside a list that taught); an answer refused outright beside an accepted one is one refused answer and
+does not stop the add. Only after that commit is the safety number computed, from the verified keys of the stored
+contact and the own keys of the seed (both `AccountId`s), never from a byte of the card. It costs about a million
+bytes of SHA-512, so it is computed on this user action only, never per received record. A contact the profile already
+holds keeps the trust state it has (verified, marked changed): the add reports it and never writes it. The add fetches
+no bundle (no one-time prekey is spent), puts nothing, reserves no intro ticket and sends no grant (the grant goes
+with the next send). A removed device connects to no node.
+
+**`crates/sdk/src/registration.rs` (the registration and its resends).**
+
+The device records the version the node accepted, and a start that finds the current version recorded sends nothing.
+What happens between two sends of the one record is the `Resend` of the caller: the inbox
+(`RotationRegisterRetry::ensure_registered`) gives up at the first failure, the linking reply retries a record that
+got no answer (`pigeon_new_device::machine::register_reply_mailboxes`), and the rotation retries one that got no
+answer or a `QUOTA_EXCEEDED` over many calls (`RotationRegisterRetry`). The per-prefix rate counts an identical resend
+like every `Register`.
+
+ **`crates/sdk/src/messenger.rs` (the messenger).**
+
+`serde` is no normal dependency of the `sdk`, so no product code can implement `Serialize` for the `Messenger` or the
+`Receiver`. By role, the node of the own mailbox is the class U node of `NodeRoles` and the first node of the card;
+the intro node is its class N node, where the device holds its bundle and one-time prekeys and reads its intro queue.
+
 ## 3. What each actor learns, before and after
 
 "Before" is the baseline that this decision rejects (1.2): mailbox key = device authentication key, no write check.

@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The account number the new device shows at step 3 while the user compares it
-//! with the existing device's screen (spec sections 3.2 step 3 and 3.6.4; ADR
-//! 0025 sections 2.8.3 and 2.8.4, threat T12 and residual R6).
+//! The account number the new device shows at step 3 while the user compares it with the existing
+//! device's screen (spec sections 3.2 step 3 and 3.6.4; ADR 0025 sections 2.8.3 and 2.8.4, threat
+//! T12 and residual R6).
 //!
-//! The number is the check code of the account that the accepted provisioning
-//! carries: the `AccountId` of the identity key of its sender, which N5 bound to
-//! the seed (`read_payload` refuses a seed that is not the sender's). It is not
-//! the step-2 check code of the temporary account, which both devices derived
-//! from the same bundle and which says nothing about what was provisioned. The
-//! existing device shows the check code of its own account
-//! ([`crate::linking::PendingLinking::account_number`]). The two agree when the
-//! provisioning is the user's own and differ when someone else's account was
-//! accepted, which is what the user's comparison catches before activation.
+//! It is the check code of the account that the accepted provisioning carries: the `AccountId` of
+//! the identity key of its sender, which N5 bound to the seed (`read_payload` refuses a seed that
+//! is not the sender's). It is not the step-2 check code of the temporary account, which says
+//! nothing about what was provisioned. The existing device shows the check code of its own account
+//! ([`crate::linking::PendingLinking::account_number`]). The two agree when the provisioning is the
+//! user's own and differ when someone else's account was accepted, which the user's comparison
+//! catches before activation.
 //!
-//! The name differs on purpose from both the step-2 `check_code` and the
-//! contact safety number of ADR 0012 (the 60 digits of two accounts): this value
-//! is public, 80 bits, and about one account. `confirm_account_number` records
+//! The name differs on purpose from the step-2 `check_code` and from the contact safety number of
+//! ADR 0012: this value is public, 80 bits, and about one account. `confirm_account_number` records
 //! that the user compared it.
 
 use super::NewDeviceLinking;

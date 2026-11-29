@@ -1,30 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The intro requests of `/pigeon/mailbox/1` on a class N connection that serve
-//! messages (ADR 0021 section 2.7): leave a blob in the intro queue of a
-//! contact's device, and read the intro queue of the own device. The temporary
-//! queue of a device that is being linked has its own calls in `linking`.
+//! The intro requests of `/pigeon/mailbox/1` on a class N connection (ADR 0021 section 2.7): leave
+//! a blob in the intro queue of a contact's device, and read the intro queue of the own device. The
+//! temporary queue of a device being linked has its own calls in `linking`.
 //!
-//! **What this module guarantees, in the order a reviewer would try to break
-//! it:**
-//!
-//! - The account and the device id of a request come from a [`RemoteDevice`]
-//!   (the active holder of an id in a verified `DeviceList`) when sending and
-//!   from an [`OwnIntroQueue`] (the profile's own account, device id and key)
-//!   when reading. Only the request builders below read them, so a request
-//!   cannot name any other device.
-//! - One ticket serves one blob. The ticket is a local of [`send_intro`]: it is
-//!   taken and spent on the same connection, never returned, stored or retried,
-//!   and the two steps are private so no caller can split them.
-//! - A blob that no node would store is refused before the ticket is taken,
-//!   because tickets are scarce (ADR 0021 section 2.7, step 2).
-//! - Every refusal is mapped to the variant a sender needs and the node's
-//!   answer is dropped; nothing here keeps the blob, the ticket or a proof in
-//!   an error.
-//! - A read is proved over the peer id the handshake proved, answers go only
-//!   through the capped codec of `pigeon_net::mailbox_v1`, and the names the
-//!   node sends are dropped. A refusal is an error, never an empty answer.
-//!
-//! [`send_intro`]: crate::port::IntroNode::send_intro
+//! What this module guarantees:
+//! - The account and device id of a request come from a [`RemoteDevice`] (the active holder of an
+//!   id in a verified `DeviceList`) when sending and from an [`OwnIntroQueue`] when reading, and
+//!   only the request builders read them: a request cannot name any other device.
+//! - One ticket serves one blob: it is a local of [`send_intro`], taken and spent on the same
+//!   connection, never returned, stored or retried. A blob no node would store is refused before
+//!   the ticket is taken (section 2.7, step 2).
+//! - Every refusal maps to the variant a sender needs; no error keeps the blob, the ticket or a
+//!   proof.
+//! - A read is proved over the peer id the handshake proved, answers go only through the capped
+//!   codec of `pigeon_net::mailbox_v1`, and a refusal is an error, never an empty answer.
 
 use pigeon_core::padding::BUCKET_BYTES;
 use pigeon_crypto::{

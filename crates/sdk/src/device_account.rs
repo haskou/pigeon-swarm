@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The handle a front end holds for the account of its device.
 //!
-//! The `pigeon_core` account holds the seed, so whoever holds one can derive
-//! the identity keys that sign the own `DeviceList` and a revocation. Spec
-//! section 3.2 ("Revoking a device") puts the gate for that in the SDK
-//! operation: no front end may skip it. So the SDK never hands the core
-//! account to a dependent. A dependent gets a [`DeviceAccount`], which can say
-//! which account and device it is, can be given back to the SDK operations
-//! that need the keys, and gives nothing else out. The seed has one exit, the
-//! display of a new account (spec section 3.4.3), and it is not here.
+//! The `pigeon_core` account holds the seed, so whoever holds one can derive the identity keys that
+//! sign the own `DeviceList` and a revocation. Spec section 3.2 ("Revoking a device") puts the gate
+//! for that in the SDK operation, and no front end may skip it, so the SDK never hands the core
+//! account to a dependent. A dependent gets a [`DeviceAccount`], which says which account and
+//! device it is, can be given back to the SDK operations that need the keys, and gives nothing else
+//! out. The seed has one exit, the display of a new account (spec section 3.4.3), and it is not
+//! here.
 //!
-//! The handle has no `Debug`, `Clone`, `Display` or `Serialize`, and no
-//! conversion to or from the core account: the ways to a core account, to the
-//! seed and to the identity key are the `pub(crate)` accessors `account`,
-//! `seed` and `identity`, which lend and never hand the account over by value,
-//! so only code in this crate can reach the keys. The seed inside wipes on drop; the handle needs no marker
-//! of its own for that.
+//! The handle has no `Debug`, `Clone`, `Display` or `Serialize` and no conversion to or from the
+//! core account: the ways to the core account, the seed and the identity key are the `pub(crate)`
+//! accessors `account`, `seed` and `identity`, which lend and never hand the account over by value,
+//! so only code in this crate can reach the keys. The seed inside wipes on drop.
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{

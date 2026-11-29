@@ -1,37 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The text code of a device-linking invitation, `psw1` (ADR 0025 section 2.4,
-//! spec section 3.2 step 1). The QR shows the same string, so there is one
-//! writer and one parser.
+//! The text code of a device-linking invitation, `psw1` (ADR 0025 section 2.4, spec section 3.2
+//! step 1): one writer and one parser, the QR shows the same string.
 //!
-//! The code holds {node address, temporary id, bundle fingerprint,
-//! nonce} and no secret the node does not already see, except the nonce, which
-//! only the person who saw the code knows (ADR 0025 section 2.8.3 check N4).
+//! The code holds {node address, temporary id, bundle fingerprint, nonce} and no secret the node
+//! does not already see, except the nonce, which only the person who saw the code knows (ADR 0025
+//! section 2.8.3 check N4). The payload is `u8 len(node_address) || node_address || temporary_id
+//! (32) || fingerprint (32) || nonce (16)`, the address a binary multiaddr that re-encodes to the
+//! same bytes and ends in `/p2p/<peer id>`; the text is `PSW1` and its Crockford base32.
 //!
-//! **Binary payload** (the bytes after the version prefix):
-//!
-//! ```text
-//! u8 len(node_address) (1..=255) || node_address || temporary_id (32)
-//!   || fingerprint (32) || linking_nonce (16)
-//! ```
-//!
-//! `node_address` is a binary multiaddr that re-encodes to exactly the same
-//! bytes and whose last component is `/p2p/<peer id>`. The text is `PSW1`
-//! followed by the Crockford base32 of the payload (the private `crockford` module).
-//!
-//! **The parser, in this order** (so no work is done on a hostile input before
-//! its cheap limits):
-//!
-//! 1. refuse a raw input longer than [`MAX_CODE_INPUT_BYTES`] before reading it;
-//! 2. drop space, tab, CR, LF and NBSP only; any other character outside the
-//!    alphabet is refused (no folding of `I`, `L`, `O`, `U`);
-//! 3. the first four kept characters are `psw1` in either case;
-//! 4. decode the rest: one payload has one text form, up to case and
-//!    separators;
-//! 5. check the fields: the length byte, the exact total length, the canonical
-//!    multiaddr with a final peer id.
-//!
-//! A refusal is [`LinkingCodeError::NotALinkingCode`], which carries nothing of
-//! the input: it never echoes the text or a part of it.
+//! The parser works in this order, so no work is done on a hostile input before its cheap limits:
+//! refuse a raw input over [`MAX_CODE_INPUT_BYTES`] before reading it; drop space, tab, CR, LF and
+//! NBSP only (no folding of `I`, `L`, `O`, `U`); the prefix; decode, so one payload has one text
+//! form up to case and separators; check the lengths and the canonical multiaddr. A refusal
+//! ([`LinkingCodeError::NotALinkingCode`]) never echoes any part of the input.
 
 mod check_code;
 mod crockford;

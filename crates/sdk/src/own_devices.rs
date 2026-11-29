@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The rows of the own account's devices: one row per device key that the held
-//! own `DeviceList` or the observed set shows, with its state (spec section
-//! 3.2, "Revoking a device"; spec section 3.13.8).
+//! The rows of the own account's devices: one row per device key that the held own `DeviceList` or
+//! the observed set shows, with its state (spec section 3.2, "Revoking a device"; spec section
+//! 3.13.8).
 //!
-//! The rows are the one place that says what a device key is for the account:
-//! `Active` (listed, not revoked, holds its id), `Standby` (listed, not revoked,
-//! a larger key holds its id), `Revoked` (revoked in the held list or in the
-//! observed set, which includes a key only the observed set holds as revoked)
-//! and `Removed` (the same as `Revoked`, for this device's own key). A front
-//! end derives no state of its own.
+//! The rows are the one place that says what a device key is for the account: `Active` (listed, not
+//! revoked, holds its id), `Standby` (listed, not revoked, a larger key holds its id), `Revoked`
+//! (revoked in the held list or in the observed set, which includes a key only the observed set
+//! holds as revoked) and `Removed` (the same as `Revoked`, for this device's own key). A front end
+//! derives no state of its own.
 //!
-//! The held list is the one source of an active key: the observed set only
-//! denies (ADR 0027 section 2.1), so a key that only the observed set lists as
-//! not revoked has no row, and a key that only it holds as revoked is `Revoked`.
-//! "Revoked" is one predicate: a tombstone of the held list or
+//! The held list is the one source of an active key: the observed set only denies (ADR 0027 section
+//! 2.1), so a key that only the observed set lists as not revoked has no row, and a key that only
+//! it holds as revoked is `Revoked`. "Revoked" is one predicate: a tombstone of the held list or
 //! [`ObservedSet::is_revoked`].
 
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`

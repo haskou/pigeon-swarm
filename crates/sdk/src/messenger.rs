@@ -1,30 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The messaging use cases of a device: publish an inbox on a node, add a
-//! contact from its card, send a message to a contact card, read the own mailbox
-//! and the own intro queue.
+//! The messaging use cases of a device: publish an inbox on a node, add a contact from its card,
+//! send a message to a contact card, read the own mailbox and the own intro queue.
 //!
-//! **Every path is device-bound** (ADR 0011 section 2.6, CB1): a
-//! [`Messenger`] is made over the [`Profile`] of the device and nothing else, so
-//! no messenger can send or read without the profile's sessions table, the
-//! provenance byte of its records and the profile's one linking state. A
-//! messenger keeps no key and no session of its own and writes nothing to disk
-//! itself; the profile does, in its own transactions. The mailbox keys come from
-//! the profile through the [`MailboxVault`](crate::MailboxVault) it implements (ADR 0021 section
-//! 2.1); the device authentication key plays no part in them (section 2.12).
-//! Registering and reading use class U connections, writing into a contact's
-//! mailbox and the intro calls a class N connection, never the same one (section
-//! 2.13). `Messenger` and [`Receiver`] borrow the profile, so the profile and its
-//! file lock outlive both, and neither has `Debug`, `Display`, `Serialize` or
-//! `Clone` (the `Receiver` holds the mailbox key; `serde` is no normal dependency
-//! of this crate, so no product code can implement `Serialize`). A send takes
-//! the [`Receiver`] of the same device, so the one read of the own mailbox that a
-//! refused `Put` needs is made by the one reader (rule A1, the cursor and the
-//! linking state are its).
-//!
-//! The nodes of a device by role: the node of the own
-//! mailbox is the class U node of [`NodeRoles`] and the first node of the card;
-//! the intro node is its class N node, where the device holds its bundle and
-//! one-time prekeys and reads its intro queue.
+//! Every path is device-bound (ADR 0011 section 2.6, CB1): a [`Messenger`] is made over the
+//! [`Profile`] of the device and nothing else, so no messenger can send or read without the
+//! profile's sessions table, the provenance byte of its records and its one linking state. It keeps
+//! no key or session and writes nothing to disk itself. The mailbox keys come from the profile
+//! through the [`MailboxVault`](crate::MailboxVault) (ADR 0021 section 2.1); the device
+//! authentication key plays no part in them (section 2.12). Registering and reading use class U
+//! connections, writing into a contact's mailbox and the intro calls a class N connection, never
+//! the same one (section 2.13). `Messenger` and [`Receiver`] borrow the profile, so the profile and
+//! its file lock outlive both, and neither has `Debug`, `Display`, `Serialize` or `Clone` (the
+//! `Receiver` holds the mailbox key). A send takes the [`Receiver`] of the same device, so the one
+//! read of the own mailbox that a refused `Put` needs is made by the one reader (rule A1).
+//! Further reasoning: ADR 0021 section 2.15.
 
 mod contact_add;
 mod receiver;

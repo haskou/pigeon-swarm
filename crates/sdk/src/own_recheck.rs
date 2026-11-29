@@ -1,31 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The periodic re-check of the own `DeviceList` while the app is unlocked
-//! (ADR 0027 open point O1; spec section 4.7 step 5; residual R2).
+//! The periodic re-check of the own `DeviceList` while the app is unlocked (ADR 0027 open point O1;
+//! spec section 4.7 step 5; residual R2).
 //!
-//! A device that stays unlocked and connected would notice a change made by
-//! another holder of the seed only at its next connect. So, **while unlocked**,
-//! it fetches the own list again at a uniform random interval of 15 to 45
-//! minutes, **drawn separately for each network**, on **its own short-lived
-//! class N connection to a randomly picked node** of the network (ADR 0021
-//! section 2.13): no long-lived connection and no fixed node ties the checks
-//! together. Any other fetch of the own list resets the timer of its network
-//! ([`RecheckSchedule::note_fetch`]). Nothing runs while the profile is
-//! locked: the fetch at unlock covers that gap.
+//! A device that stays unlocked and connected would notice a change made by another holder of the
+//! seed only at its next connect. So, while unlocked, it fetches the own list again at a uniform
+//! random interval of 15 to 45 minutes, drawn separately for each network, on its own short-lived
+//! class N connection to a randomly picked node (ADR 0021 section 2.13): no long-lived connection
+//! and no fixed node ties the checks together. Any other fetch of the own list resets the timer of
+//! its network.
 //!
-//! The interval bounds are a validated client setting ([`RecheckSettings`])
-//! with a **fixed protocol floor** of 5 minutes ([`RECHECK_FLOOR`]): a setting
-//! below it is refused, and a draw outside the bounds is clamped, so no input
-//! makes the device poll faster than the floor.
-//!
-//! **Randomness.** Both the interval and the node are drawn through the
-//! [`UniformDraw`] port, which production wires to the hedged generator of
-//! ADR 0013 (rejection sampling, no modulo bias) through the one adapter
-//! [`RecheckDraw`](crate::profile::own_recheck::RecheckDraw), one per use.
-//! This module draws nothing itself and names no random source (only
-//! `pigeon-crypto` may). [`OwnListRecheck`] drives the schedule while a profile
-//! is unlocked. The schedule is a state machine over a monotonic offset that
-//! the caller supplies, so it runs the same on every platform and a test drives
-//! it with exact times.
+//! The bounds are a validated setting ([`RecheckSettings`]) with a fixed protocol floor of 5
+//! minutes ([`RECHECK_FLOOR`]): a setting below it is refused and a draw outside the bounds is
+//! clamped, so no input makes the device poll faster. Interval and node come through the
+//! [`UniformDraw`] port (the hedged generator of ADR 0013); this module names no random source
+//! (only `pigeon-crypto` may).
 
 use std::time::Duration;
 

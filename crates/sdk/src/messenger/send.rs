@@ -1,73 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Sending a message to a contact card (ADR 0021 sections 2.5, 2.7 and 2.13;
-//! ADR 0011 section 2.6).
+//! Sending a message to a contact card (ADR 0021 sections 2.5, 2.7, 2.13; ADR 0011 section 2.6). A
+//! card names an account and its nodes: the first holds the mailbox, the others are intro nodes.
+//! Per send:
+//! 1. The claimed account is proven: the `IdentityDoc` of the first intro node that answers must
+//!    name it; only then is the `DeviceList` fetched and stored and the recipient becomes a
+//!    correspondent. An identity change found there refuses a verified contact
+//!    ([`SdkError::VerifiedIdentityChanged`]) and warns for an unverified one.
+//! 2. Each active device gets its own message, sealed by the profile (R1 to R4). A held grant gets
+//!    a `Put`; only `DENIED` starts the recovery (read the own mailbox once, `Put` again if the
+//!    grant changed, then the intro queue), any other failure is a retryable [`Delivery::Failed`].
+//!    A device without a grant gets an intro blob (16 KiB at least), node by node in card order;
+//!    none took it: [`DeviceUnreachable`] or `Failed`.
 //!
-//! A card names an account and its nodes; it names no mailbox and no key. The
-//! first node of a card is the node of the mailbox the
-//! device registered (the only one a `Put` goes to) and the nodes after it are
-//! the intro nodes, where the device holds its bundle and its one-time prekeys
-//! and reads its intro queue: with two or more nodes the directory, the bundle
-//! and the intro go to those only, and a card of one node uses it for all. The
-//! send goes, per device of the account:
-//!
-//! 1. the account the card **claims** is proven: the two keys of the
-//!    `IdentityDoc` that the first intro node **that answers** serves must name
-//!    the claimed account (`resolve_claimed_account`), and only then is the list
-//!    of its devices fetched from that node and stored as the contact (the
-//!    contact rules of the profile verify both records). A node that connects
-//!    and then fails does not end the send; a node that serves another account's
-//!    document gets nothing sent;
-//! 2. the recipient becomes an accepted correspondent before anything is sealed
-//!    (the inline grant of a first send goes only to one);
-//! 3. each **active** device of the verified `DeviceList` gets its own message,
-//!    sealed on its device-bound session by the profile (`Profile::seal_for_device`,
-//!    rules R1 to R4: a device that is not the active holder of its id gets
-//!    nothing). The route is decided **before** sealing, per device:
-//!    - a device whose grant this device holds for `network` is written to with
-//!      `Put`, on a class N connection to the first node of the card, signed
-//!      with the write key of the grant. A grant of a revoked earlier holder of
-//!      the same device id is never found: the lookup is by the key of the active
-//!      holder. Only `DENIED`, the one answer of a node for a stale grant or a
-//!      mailbox it does not hold (ADR 0021 section 2.3), starts the recovery:
-//!      one read of the own mailbox through the receiver given to the send (the
-//!      linking state first, the cursor kept, the intake of ADR 0021 section 2.5
-//!      stores a grant the contact wrote there after it rotated), then one more
-//!      `Put` if the grant held for the device changed, then the intro queue. Any
-//!      other refusal or failure is a typed, retryable [`Delivery::Failed`] and
-//!      takes no ticket (the pacing is the outbox's, not this module's);
-//!    - any other device gets an intro blob, padded to the 16 KiB bucket at least
-//!      (spec section 4.5.8, "Padding of intro blobs"), left in its intro queue
-//!      through the intro nodes **one at a time in card order**, at most one
-//!      `send_intro` per node and device in one send, stopping at the first node
-//!      that accepts it. A session is started with the bundle that the node it is
-//!      then sent to serves, fetched just before the blob is. When a node refused
-//!      it and none took it, the device is [`DeviceUnreachable`]; when no node
-//!      answered, it is a retryable [`Delivery::Failed`]; the other devices are
-//!      still sent.
-//!
-//! The list fetch of step 1 happens on every send, so it also is the fetch that
-//! the first send to a device after a profile open owes (spec section 3.11.4,
-//! R4): the profile is told which devices it covered, and the seal of each device
-//! asks no second time (`Profile::fetch_and_accept_contact`). A send never makes fewer
-//! list fetches than the profile alone would. [`Messenger::confirm_senders`] is
-//! step 1 alone, for a program that receives from a contact it has not sent to
-//! in this open of the profile.
-//!
-//! The routes of one device are in `routes`, the outcome types in `report`.
-//!
-//! **An identity change** (spec section 3.2, "Verification"). After step 1, and
-//! before the recipient becomes a correspondent, the send reads the gate of
-//! the profile (`contacts::SendGate`): a verified contact marked changed is
-//! refused with [`SdkError::VerifiedIdentityChanged`] and nothing is sealed; an
-//! unverified one is sent to and the report carries the warning
-//! ([`SendReport::identity_changed`]). Step 1 is also where a node can show the
-//! change: its answer is marked by the contact rules and refused, and the send
-//! then returns the block for a verified contact, or the refusal of the
-//! records for an unverified one, whose warning the caller reads from
-//! `Profile::contact_trust`. The seal of each device checks the gate again.
-//!
-//! A removed device sends nothing. No log line or error carries a message, a
-//! blob, a grant or a card address.
+//! No log line or error carries a message, blob, grant or card address. Further reasoning: ADR 0021
+//! section 2.15.
 
 mod fanout;
 mod report;

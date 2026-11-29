@@ -1,50 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one grant-only message of a linked device to each carried correspondent
-//! device (spec section 4.5.5, "New device"; section 3.8.10).
+//! The one grant-only message of a linked device to each carried correspondent device (spec section
+//! 4.5.5, "New device"; section 3.8.10; further reasoning: ADR 0021 section 2.15).
 //!
-//! A device linked to an account holds the write grants of the correspondents'
-//! devices that the provisioning carried, and has made mailboxes of its own that
-//! no correspondent can write to yet. After activation it sends, to each active
-//! device of each carried correspondent, one grant-only message of its own
-//! mailbox by a normal `Put` with the carried grant, and records per device that
-//! it did, so a restart resumes and repeats nothing. The records are the
-//! fan-out records of the activation (`pigeon_store::grant_fanout`); this module
-//! only reads and marks them.
+//! After activation the device sends each active device of each carried correspondent one
+//! grant-only message of its own mailbox by a normal `Put` with the carried grant and records it
+//! per device, so a restart repeats nothing. A run is for one network, on class N connections to
+//! the intro node only:
+//! 1. First sight: the carried bytes are a claim. The fetched `IdentityDoc` must name exactly that
+//!    account (`resolve_claimed_account`, spec section 3.13.7) before any signature is checked; the
+//!    contact is stored unverified when new, so no trust comes from the existing device.
+//! 2. Per active device: no carried grant, nothing (the intro path heals it); else seal
+//!    (`Profile::seal_grant_only_for_device`) and `Put` with the grant; `DENIED` falls to the intro
+//!    path (spec section 4.5.8).
 //!
-//! One run is made for one network (`Messenger::fan_out_grants`, which
-//! `Messenger::publish_inbox` calls after the mailbox of the network is open),
-//! on class N connections to the intro node of the device's `NodeRoles` only,
-//! never the class U node, and goes per fan-out record in ascending order of the
-//! carried account:
-//!
-//! 1. **First sight.** The carried bytes are a claim. The `IdentityDoc` fetched
-//!    for them must name exactly that account (both keys hash to it,
-//!    `resolve_claimed_account`, spec section 3.13.7) before any signature is
-//!    checked; the `DeviceList` follows, and the contact rules store both as a
-//!    contact that is **unverified** when it is new (a held contact keeps its
-//!    own trust). No trust comes from the existing device, and the correspondent
-//!    record the carrier wrote is the authority to send. A record or list that
-//!    is refused leaves the fan-out record pending and goes on with the next
-//!    account.
-//! 2. **Per device**, ascending by device id, every active device of the
-//!    verified list: a device of which this device holds no carried grant for
-//!    the network gets nothing (no bundle fetch, no intro; it is healed by the
-//!    intro path, spec section 3.8.11); one already recorded done is skipped;
-//!    otherwise the message is sealed (`Profile::seal_grant_only_for_device`: the
-//!    send gate, rule R4 and the session floor (spec section 3.12.5) apply as to any
-//!    message) and put into the mailbox the carried grant names, signed with its
-//!    write key. A `DENIED` (the correspondent rotated since) falls to the intro
-//!    path of spec section 4.5.8: the blob is sealed again at the intro size
-//!    and left in the intro queue. The device is recorded done only after a node
-//!    stored the blob; a crash between the answer and the mark repeats one
-//!    message on the session the first one started (no second one-time prekey).
-//!    Any other refusal of a node leaves that device pending and the run goes on.
-//! 3. A transport error or no answer ends the run: the rest stays pending and
-//!    the next open resumes. No pace value applies.
-//!
-//! The record of an account is deleted when no device has a message left to send
-//! (`Profile::fanout_outstanding`). A removed device sends nothing. No log line
-//! or error carries an account, a device, a grant or a blob.
+//! No log line or error carries an account, device, grant or blob.
 
 use pigeon_core::payload::SizeClass;
 use pigeon_crypto::identity_records::device_list::RemoteDevice;

@@ -122,7 +122,7 @@ fn the_answer_gate_refuses_a_device_of_the_own_account_even_when_it_is_a_corresp
         Ok(()),
         "the control: an accepted correspondent's device passes every check"
     );
-    // `grant_refusal` alone does not refuse the own account (spec 3.2.1, row
+    // `seal_refusal` and `send_refusal` alone do not refuse the own account (spec 3.2.1, row
     // W10, implementation column): the answer gate must, whatever the
     // correspondents set holds.
     profile

@@ -1,38 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Secrets come in through standard input (or, for the password, a file).
+//! Secrets come in through standard input (or, for the password, a file). Standard input is read
+//! straight from its descriptor, never through the `BufReader` of `std`
+//! (`pigeon_platform::terminal`), into a buffer wiped when dropped. For `send` and `receive` the
+//! password, when on standard input, is the first line and the rest is the message. No seed is read
+//! here: a profile keeps the seed sealed in itself, so a line that looks like a seed is message
+//! bytes, never parsed; only `recover` reads a seed, with [`read_seed_line`].
 //!
-//! Standard input is read straight from its descriptor, never through the
-//! `BufReader` of `std` (`pigeon_platform::terminal`), into a buffer that is
-//! wiped when dropped. For `send` and `receive` the password, when it is on
-//! standard input, is the first line; everything after it is the message. **No
-//! seed is read here**: a profile keeps the seed sealed in itself and opens
-//! with the password alone, so a line that looks like a seed is message bytes,
-//! never parsed or bound to anything. The one command that reads a seed is
-//! `recover`, line by line, with [`read_seed_line`].
-//!
-//! What is wiped, and when: the password line is overwritten in that buffer as
-//! soon as the profile is open ([`Input::wipe_password`]), not when the buffer
-//! is dropped at the end of the run, which for `receive` can be hours later. The
-//! message stays until the buffer is dropped: the command needs it.
-//! `create-identity` and `recover` read their secret lines one by one from the
-//! same unbuffered source ([`read_password_line`], [`read_seed_line`]); they
-//! stop at the end of the line, so nothing of the answer that follows is
-//! consumed. What this module cannot wipe: the kernel's pipe or terminal
-//! buffers, and the one-byte slot and the registers that the read passes each
-//! byte through.
-//!
-//! A terminal is not a place for the password of `send` and `receive`: they
-//! read their standard input to the end, so what is typed would be shown. A
-//! password on a terminal is refused ([`InputError::PasswordOnTerminal`]).
-//! `create-identity` and `recover` are the commands with a prompt, and they
-//! read without echo.
-//!
-//! `verify` and `reconfirm` read the safety number the user typed from
-//! standard input only, never from an argument, the environment or a file
-//! (spec section 3.2, "Verification"): the password line as for `send`, then
-//! one number line ([`number_line`]), bounded by [`MAX_NUMBER_LINE_BYTES`]. The
-//! number is public, but this program never writes it back or logs it, and no
-//! refusal carries a byte of it.
+//! The password line is overwritten as soon as the profile is open ([`Input::wipe_password`]), not
+//! at the end of the run, which for `receive` can be hours later; the message stays until the drop.
+//! `create-identity` and `recover` read their secret lines one by one ([`read_password_line`],
+//! [`read_seed_line`]) and stop at the end of the line. Not wipeable here: the kernel's buffers and
+//! the registers of the read. `send` and `receive` read to the end: a password on a terminal is
+//! refused ([`InputError::PasswordOnTerminal`]); the prompting commands read without echo. `verify`
+//! and `reconfirm` read the safety number from standard input only (spec section 3.2,
+//! "Verification"), bounded by [`MAX_NUMBER_LINE_BYTES`], and never log it.
 
 pub mod linking;
 

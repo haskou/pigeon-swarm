@@ -1,26 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The class of every refusal that stops a blob from opening, which decides
-//! whether the node may delete the blob (ADR 0021 section 4, "A grantee that
-//! spams").
+//! The class of every refusal that stops a blob from opening, which decides whether the node may
+//! delete the blob (ADR 0021 section 4, "A grantee that spams").
 //!
-//! **The rule.** A refusal is [`Refusal::Permanent`] when the blob can never
-//! open: it is decided by the blob bytes, alone or against held state that only
-//! moves forward (contact versions, revoked keys, pins, spent prekeys, the
-//! ratchet). The receiver confirms such a blob in the round it is classed, and
-//! the node deletes it. A refusal is [`Refusal::Retryable`] when its cause is
-//! local and no blob byte can produce it (contention, a database or I/O fault,
-//! own key material that refuses every blob, the local clock): the blob is kept
-//! and opened again by the next poll, so no honest message is ever deleted. A
-//! variant that a peer can reach and that is ambiguous is permanent: the
-//! sender resends (no acknowledgement, spec section 4.5.9, "Late replicas"),
-//! while nothing recovers a read window pinned by 64 kept blobs.
+//! A refusal is [`Refusal::Permanent`] when the blob can never open: it is decided by the blob
+//! bytes, alone or against held state that only moves forward (contact versions, revoked keys,
+//! pins, spent prekeys, the ratchet). The receiver confirms such a blob in the round it is classed,
+//! and the node deletes it. A replay (libsignal or the seen-base-key table) is permanent. A refusal
+//! is [`Refusal::Retryable`] when its cause is local and no blob byte can produce it (contention, a
+//! database or I/O fault, own key material, the local clock): the blob is kept and opened again by
+//! the next poll, so no honest message is ever deleted. An ambiguous variant a peer can reach is
+//! permanent: the sender resends (spec section 4.5.9, "Late replicas"), while nothing recovers a
+//! read window pinned by 64 kept blobs.
 //!
-//! Every match here names every variant and has no wildcard arm. None of these
-//! enums is `non_exhaustive`, so a variant added to one of them does not
-//! compile until it is classed. A replay, whether libsignal refuses it or the
-//! seen-base-key table does, is decided by the blob bytes against state that
-//! only moves forward, so it is permanent (`DuplicateMessage`,
-//! `PrekeyAlreadySpent`).
+//! Every match names every variant and has no wildcard arm, and none of these enums is
+//! `non_exhaustive`: a new variant does not compile until classed.
 
 use pigeon_core::error::CoreError;
 use pigeon_crypto::{error::CryptoError, session::record::SessionRecordError};

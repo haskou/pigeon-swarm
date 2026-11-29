@@ -1192,6 +1192,67 @@ set on every node.
     administrators and no move, no conflicting quorum-signed pair exists; an honest administrator that equivocates
     alone has no effect on entries it did not sign twice.
 
+### 2.8 Module notes: `crates/sdk`
+
+Reasoning that the module docs of `crates/sdk` anchor here; what the sections above already state stays there.
+
+**`crates/sdk/src/contacts.rs` (the accept path).**
+
+`accept_from` sends the `DeviceList` first to `VerifiedDeviceList::learn_from_stale`. A version above the held one is
+verified and joined as `verify` does. A version equal to or below it teaches its revocations after both signatures, or
+teaches nothing and costs no signature at all (the same bytes again, a lower list, another list for the held version).
+The `IdentityDoc` is compared with the held bytes before any signature and verified by `peer::verify_identity_doc`
+otherwise; a refused one does not stop the list of its answer, which is checked under the keys of the held document.
+Another list signed for the held version is an equivocation only when it taught a revocation (both signatures
+checked), so a forged fork frames nobody. What was learned is stored first and the refusal is returned after.
+
+After each acceptance the stored revoked set is the full revoked set of the joined list, so it is a superset of the
+set before; the store refuses a replacement that drops a key, and a set over its cap (`MAX_REVOKED_KEYS`, equal to the
+tombstone cap of this ADR) is refused whole. Loading verifies the newest list and then applies the stored set as
+tombstones. The listed devices come from the newest bytes, less every key a pinned pair holds back.
+
+**`crates/sdk/src/contacts/record/revoked.rs` (direction of an edit).**
+
+An edit of the stored record needs the profile key (the class of R7 in ADR 0002 section 2.10). Adding a pin, or moving
+an allowed pair to the pinned pairs, admits less. Deleting an allowed pair or a pin, lowering the id of a pin, adding
+or swapping an allowed pair, and stripping the guard (rewriting a format 4 record as 1 or 3) admit more. Through its
+writer API the store refuses a replacement that raises the id of a held pin at any version, and one that deletes a
+held pin at the same version or when it holds a guard itself; a format 1 or 3 replacement at a higher version is
+proven by the SDK (the rebuilt list admits no more than the joined list, `ensure_rebuilds`), because the store cannot
+count entries. The set sits in the `SQLCipher` database: adding keys only revokes (the contact fails closed), deleting
+keys needs the profile key, and copying an older valid profile file back also un-revokes the keys learned since (the
+accepted risk R7). The store decodes the set strictly: each key canonical, at most `MAX_REVOKED_KEYS` entries, one
+entry per key, nothing trailing. The contact is still rebuilt from the newest signed bytes and verified on every load;
+only the tombstones are applied without a signature.
+
+**`crates/sdk/src/contacts/conflict.rs` (the mark of an identity change).**
+
+`decide` is pure: the caller reads the trust record before the acceptance and writes the mark after it. It runs on
+every refusal of a received `IdentityDoc` for a held contact, whatever the refusal was (a pin that changed, a version
+that is not newer, an equivocation), and `IdentityConflict::prove` has no version rule. The steps, cheapest first: a
+contact already marked asks for no proof; the received bytes are decoded in canonical form, and a record that does not
+decode, or whose post-quantum key is the pinned key or the key the user last acknowledged, asks for no proof either;
+then `IdentityConflict::prove` against the pinned keys, where only its `Ok` makes an `IdentityChange`, never an error
+and never the second step alone. Cost: at most one `XEdDSA` check, no check of a post-quantum signature and no hash
+per acceptance of a contact that is not yet marked. A fold of several answers proves at most once. The mark never
+clears the Verified bit, so the send block of a verified contact holds until the user reconfirms.
+
+**`crates/sdk/src/revocation.rs` (who can sign a list that carries a revocation).**
+
+A front end (`pigeon-client`, `pigeon-cli`, `pigeon-sdk-node`) cannot sign one at all. The crate graph lets these crates
+depend on `pigeon-sdk` and `pigeon-platform` only (ADR 0004), `IdentityPrivateKey::sign` and `IdentityPqKey::sign` are
+`pub(crate)` in `pigeon-crypto`, and the SDK re-exports neither `RecordSigner` nor `ProvisioningPlaintext`.
+`Account::identity` is public and gives a front end the key objects, but nothing it can reach signs with them. Inside
+`pigeon-sdk`, `crates/sdk/clippy.toml` bans every function that signs a `DeviceList`: `RecordSigner::device_list`,
+`RecordSigner::device_list_with_intent` (which also mints the intended change that exempts the list from the own-device
+notice, ADR 0027 section 2.3) and `pigeon_core::own_list::sign_own_list`. The one reviewed call is in
+`own_list::engine`, behind `crate::own_list::publish_own_device_list`, whose closed operation set carries the witness of
+each gate: the spent authorization of a revocation, the offered key of a linking, the typed-seed proof of a recovery.
+The lint-suppression guard accepts a mark only in the files its table lists, and `tests/clippy_disallowed.rs` proves
+that the ban fires for a direct call, a `use ... as` rename, a function value, a glob import and a fully qualified path.
+The words a front end shows for a revocation say that a message sent before a contact learns the list is accepted (the
+notices of `pigeon-cli`).
+
 ## 3. Consequences
 
 - A signature by the identity key names one purpose: one Pigeon record kind, or one libsignal message kind.

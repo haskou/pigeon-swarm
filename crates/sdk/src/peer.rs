@@ -1,28 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Resolving a peer device from the directory of a node: the first step of
-//! starting a session with it (ADR 0014 sections 2.5 to 2.7, ADR 0011 section
-//! 2.6).
+//! Resolving a peer device from the directory of a node: the first step of starting a session with
+//! it (ADR 0014 sections 2.5 to 2.7, ADR 0011 section 2.6).
 //!
 //! Every resolution of a contact runs through the contact rules of the profile
-//! (`Profile::accept_contact`, and the send path of the profile, which fetches
-//! the records, stores what they teach, marks an identity change and only then
-//! asks for a bundle). This module holds the steps those paths share: the
-//! verifiers of a served record against the one held (`verify_identity_doc`,
-//! `verify_device_list`) and the one bundle fetch of the SDK
-//! (`fetch_verified_bundle`). The version floor of those verifiers is the rule
-//! of `pigeon_core::held_record`; here it is called, and its error is mapped to
-//! `SdkError`.
+//! (`Profile::accept_contact` and the send path, which fetches the records, stores what they teach,
+//! marks an identity change and only then asks for a bundle). This module holds the steps those
+//! paths share: the verifiers of a served record against the held one (`verify_identity_doc`,
+//! `verify_device_list`; the version floor is `pigeon_core::held_record`, called here and its error
+//! mapped to `SdkError`) and the one bundle fetch of the SDK (`fetch_verified_bundle`).
 //!
-//! The bundle is fetched **last**, because the node removes a one-time prekey
-//! from its pool when it hands it out: a record that fails to verify costs no
-//! prekey. For the same reason the bundle is asked for only when a session is
-//! about to start.
-//!
-//! There is no public resolution of a peer: one that verified what a node
-//! served without the contact rules would refuse an identity change of a held
-//! contact and mark nothing (spec section 3.2, "Verification"). The resolution
-//! of one node's answer, alone, is kept for the tests of the verifiers
-//! (`resolve_peer`, test builds only).
+//! The bundle is fetched last, and only when a session is about to start, because the node removes
+//! a one-time prekey from its pool when it hands it out: a record that fails to verify costs no
+//! prekey. There is no public resolution of a peer: one that verified what a node served without
+//! the contact rules would refuse an identity change of a held contact and mark nothing (spec
+//! section 3.2, "Verification"). `resolve_peer` is for the tests of the verifiers only.
 
 use pigeon_crypto::{
     account::AccountId,

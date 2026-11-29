@@ -1,40 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Creating an identity and publishing it on a node (flow F01; spec sections
-//! 3.1, 3.2 and 3.5).
+//! Creating an identity and publishing it on a node (flow F01; spec sections 3.1, 3.2 and 3.5). Two
+//! steps, in this order:
+//! 1. [`begin_identity`] makes a seed. The client shows it once
+//!    ([`PendingIdentity::expose_for_display`]) and checks a retyped group; a wrong answer discards
+//!    the seed (ADR 0001 section 2.5). This module only moves the `PendingSeed`; it never reads,
+//!    copies, stores or logs the text the closure receives.
+//! 2. [`DeviceIdentity::publish`] signs the first records, the bundle and a batch of one-time
+//!    prekeys and sends them in the node's order (ADR 0014 section 2.4).
 //!
-//! Two steps, in this order:
-//!
-//! 1. [`begin_identity`] makes a seed. The client shows it **once**
-//!    ([`PendingIdentity::expose_for_display`]) and asks the user to retype the
-//!    display group named by [`PendingIdentity::confirmation_group`]
-//!    ([`PendingIdentity::confirm`]). A wrong answer discards the seed: the
-//!    client begins again with a new one (ADR 0001 section 2.5). This module
-//!    only moves the `PendingSeed`; it never reads, copies, stores or logs the
-//!    text the client's closure receives.
-//! 2. [`DeviceIdentity::publish`] signs the first `IdentityDoc`, the first
-//!    `DeviceList` that lists this device, the device bundle and a batch of
-//!    one-time prekeys, and sends them to a node in the order the node accepts
-//!    them (ADR 0014 section 2.4). It then reads the two records back to check
-//!    that the node serves what it was given.
-//!
-//! The identity lives in a profile (`crate::profile`): the
-//! confirmed seed is turned into a [`DeviceIdentity`] by
-//! [`ConfirmedIdentity::open_profile`], which creates the profile, so the device
-//! key and the registration id the records carry are the ones the profile keeps
-//! for `send` and `receive`, and the profile is bound to the account. The ids of
-//! the published one-time prekeys are written to the profile before they are
-//! sent and are never drawn again (ADR 0014 section 2.6 rule 4). The private
-//! halves are sealed under the profile's root key and written to the profile
-//! before anything is sent: if that fails nothing is published, and if
-//! the publication fails afterwards the keys stay, which is safe. A profile
-//! that already holds private prekeys refuses a second publication, because the
-//! held set cannot be extended yet (`pigeon_store::private_prekeys`).
-//!
-//! The exact signed `IdentityDoc` and `DeviceList` bytes are written to the
-//! profile too, before the first request, and
-//! [`DeviceIdentity::published_records`] returns them verified: the records are
-//! signed once and never again, because a second randomized signature at one
-//! version is a fork every receiver reports.
+//! [`ConfirmedIdentity::open_profile`] creates the profile, so the records carry the profile's
+//! device key. The prekey ids are written to the profile before they are sent and never drawn again
+//! (ADR 0014 section 2.6 rule 4), and the private halves are sealed under the root key first: if
+//! that fails nothing is published. The signed `IdentityDoc` and `DeviceList` bytes are kept before
+//! the first request ([`DeviceIdentity::published_records`]) and signed once: a second randomized
+//! signature at one version is a fork. Further reasoning: ADR 0014 section 2.13.
 
 use std::path::Path;
 
@@ -63,7 +42,6 @@ use crate::{
     },
 };
 
-mod open_in;
 mod reconcile;
 mod revoke;
 
@@ -187,6 +165,53 @@ impl ConfirmedIdentity {
             choice,
             DraftEnvironment::for_open(),
         )
+    }
+
+    /// As [`ConfirmedIdentity::open_profile`], in `environment`: the profile
+    /// keeps the Argon2id cost of `environment` for every read and write of its
+    /// key files. The default entries pass [`DraftEnvironment::for_open`]; a
+    /// test passes the test cost of ADR 0002 section 2.3, which only a
+    /// `test-support` build of `pigeon-crypto` can name.
+    ///
+    /// # Errors
+    /// As [`ConfirmedIdentity::open_profile`].
+    pub fn open_profile_in(
+        self,
+        database_path: &Path,
+        password: &[u8],
+        environment: DraftEnvironment,
+    ) -> Result<DeviceIdentity, ProfileError> {
+        self.open_profile_with_choice_in(
+            database_path,
+            password,
+            FirstRunChoice::FollowSelection,
+            environment,
+        )
+    }
+
+    /// As [`ConfirmedIdentity::open_profile_with_choice`], in `environment`
+    /// with `choice` as its first-run choice: the profile keeps the Argon2id
+    /// cost of `environment` for every read and write of its key files.
+    ///
+    /// # Errors
+    /// As [`ConfirmedIdentity::open_profile_with_choice`].
+    pub fn open_profile_with_choice_in(
+        self,
+        database_path: &Path,
+        password: &[u8],
+        choice: FirstRunChoice,
+        environment: DraftEnvironment,
+    ) -> Result<DeviceIdentity, ProfileError> {
+        let profile = Profile::open_or_create_with_seed_and_choice(
+            database_path,
+            password,
+            &self.seed,
+            choice,
+            environment,
+        )?;
+        let registration_id = profile.device().registration_id();
+        let account = Account::for_device(self.seed, profile.device_id(), registration_id);
+        Ok(DeviceIdentity { account, profile })
     }
 }
 

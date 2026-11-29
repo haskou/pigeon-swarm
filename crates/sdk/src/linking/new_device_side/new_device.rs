@@ -1,52 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The new device's whole linking after the invitation (ADR 0025 sections 2.8.3
-//! to 2.8.5): accept the provisioning (N1 to N6), wait for the
-//! local confirmation of the account number, send the one reply after R3, and
-//! wait for the account's `DeviceList` to list the device. The invitation is
-//! withdrawn at the node at the acceptance (N7).
+//! The new device's whole linking after the invitation (ADR 0025 sections 2.8.3 to 2.8.5): accept
+//! the provisioning (N1 to N6), wait for the local confirmation of the account number, send the one
+//! reply after R3 and wait for the `DeviceList` to list the device. The invitation is withdrawn at
+//! the acceptance (N7). [`NewDeviceLinking`] wraps [`pigeon_new_device::Machine`], which has no
+//! store, platform or file-system edge (ADR 0004 section 12), in the SDK's types and implements its
+//! ports.
 //!
-//! [`NewDeviceLinking`] is one state machine over a published
-//! [`Invitation`](super::Invitation). The state machine itself is
-//! [`pigeon_new_device::Machine`], which has no store, platform or file-system
-//! edge (ADR 0004 section 12); this module wraps it in the types and errors of
-//! the SDK's public API and implements its ports (`ports`). Its stages:
-//!
-//! ```text
-//! Inviting --poll--> Accepted --send_reply--> Waiting --wait--> Linked
-//!     \                  \                        \
-//!      `-----------------`------------------------`--> wiped (Over)
-//! ```
-//!
-//! - **Inviting**: [`NewDeviceLinking::poll`] reads the temporary queue, runs
-//!   N1 to N6 and confirms the blobs it judged (ADR 0025 section 2.8.3). The
-//!   first accepted provisioning withdraws the invitation at the node (N7: no
-//!   other blob can arrive then) and starts the clock of the wait (`accepted_at`).
-//! - **Accepted**: the provisioning is held in memory; [`NewDeviceLinking::account_number`]
-//!   is the number to show and [`NewDeviceLinking::confirm_account_number`] records the
-//!   local user's confirmation. Only then does [`NewDeviceLinking::send_reply`] act: it fetches the
-//!   `DeviceList` (R3), makes the keys of the new device, registers its
-//!   mailboxes and sends the one reply. If the user says the numbers differ,
-//!   [`NewDeviceLinking::numbers_differ`] sends the reply of kind "refused"
-//!   once and wipes (`refusal.rs`).
-//! - **Waiting**: [`NewDeviceLinking::wait`] fetches the `DeviceList` every
-//!   [`LISTING_FETCH_INTERVAL`] from another node each time, until the list
-//!   lists this device as active ([`WaitEnd::Linked`]) or the wait is wiped.
-//!
-//! The wait is a hard cap of [`NEW_DEVICE_WAIT`] on the suspend-counting
-//! monotonic clock, counted from the acceptance. Nothing moves it: not a fetch
-//! that is slow, not a listing that arrives after it. A verified higher list
-//! that lists the device's key as revoked, the user's cancel, the deadline, a
-//! reply that would go later than [`REPLY_DEADLINE`] after the acceptance, and
-//! a failed R3 each wipe everything the device received and made: the seed, the
-//! grants, the temporary session and, through [`DeviceDraft::erase`], the
-//! profile, the root key, the device key and the mailbox keys. The linking then
-//! reads [`LinkingState::Over`]; a new invitation is made only when the user
-//! asks for one.
-//!
-//! Nothing here touches the disk: the profile and the keys are behind
-//! [`DeviceDrafter`] and live in memory until the caller activates the device
-//! from [`Linked`]. A restart of the app drops this value, which is the end of
-//! the wait.
+//! The wait is a hard cap of [`NEW_DEVICE_WAIT`] on the suspend-counting monotonic clock from the
+//! acceptance; nothing moves it. A verified higher list that revokes the device's key, the user's
+//! cancel, the deadline, a reply later than [`REPLY_DEADLINE`] and a failed R3 each wipe everything
+//! received and made (the seed, the grants, the session and, through [`DeviceDraft::erase`], the
+//! profile and every key). Nothing here touches the disk: the profile and keys live in memory
+//! behind [`DeviceDrafter`] until the caller activates the device; a restart ends the wait. Further
+//! reasoning: ADR 0025 section 2.15.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 mod account_number;

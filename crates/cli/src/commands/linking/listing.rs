@@ -1,24 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Steps 3 and 4 on the existing device (spec section 3.2; ADR 0025 section
-//! 2.8.4, rules A1 to A9): the account number of this account and an exact
-//! `yes` (A6), then the reply of the new device, read through the one reader
-//! that asks the linking state first (A1), and the listing in `DeviceList`
-//! v+1, which the SDK signs and publishes.
+//! Steps 3 and 4 on the existing device (spec section 3.2; ADR 0025 section 2.8.4, rules A1 to A9):
+//! the account number of this account and an exact `yes` (A6), then the reply of the new device,
+//! read through the one reader that asks the linking state first (A1), and the listing in
+//! `DeviceList` v+1, which the SDK signs and publishes.
 //!
-//! The pending linking lives 10 minutes after the send (LV10): its deadline
-//! ends the question and the wait for the reply, also while a line is awaited.
-//! Every end without a listing says that the seed was already sent.
+//! The pending linking lives 10 minutes after the send (LV10): its deadline ends the question and
+//! the wait for the reply, also while a line is awaited, and every end without a listing says that
+//! the seed was already sent. The wait reads the own mailbox through the linking-only read of the
+//! SDK: a blob that is not the linking handler's stays at the node, unopened and unconfirmed, so
+//! the next `receive` shows it. A read that comes back full with no linking blob ends the wait (the
+//! reply may be behind the blobs it left): nothing is lost, and the user reads the mailbox with
+//! `receive` and links again.
 //!
-//! The wait reads the own mailbox through the SDK's linking-only read: a blob
-//! that is not the linking handler's is left at the node, unopened and
-//! unconfirmed, so a message that arrives meanwhile is shown by the next
-//! `receive`. A read that comes back full with no linking blob ends the wait
-//! (the reply may be behind the blobs it left): nothing is lost, and the user
-//! reads the mailbox with `receive` and links again.
-//!
-//! Overflow grants: the CLI never takes them from the listed device. They are
-//! dropped, and wiped, with it when the listing ends; this version sends none
-//! (spec section 3.8.11) and the user was told after the send.
+//! Overflow grants are never taken from the listed device: they are dropped and wiped with it when
+//! the listing ends (spec section 3.8.11), and the user was told after the send.
 
 use std::{
     future::Future,

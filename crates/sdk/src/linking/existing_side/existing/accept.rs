@@ -1,24 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The existing device accepts the reply of the new device: rules A1 to A8 of
-//! ADR 0025 section 2.8.4. Step 4 (A9: the `DeviceList` v+1, the grants and the
-//! overflow) is not here; it takes the [`AcceptedReply`] this module gives.
+//! The existing device accepts the reply of the new device: rules A1 to A8 of ADR 0025 section
+//! 2.8.4. Step 4 (A9) is not here; it takes the [`AcceptedReply`] this module gives.
 //!
 //! Two calls, because two parties act:
+//! - [`ExistingDevice::handle_reply_blob`] takes a blob read from the mailbox. A1 and A2 drop what
+//!   is not for the linking handler or does not decrypt on the pending session; the wait goes on. A
+//!   message that decrypts ends the wait (A4): a header claim other than a temporary identity's
+//!   all-zero one ends the linking, and the reply is read strictly (A3): a refusal is A5, a
+//!   confirmation is held.
+//! - `ExistingDevice::accept_reply` (the public entry is [`ExistingDevice::apply_reply`]) needs the
+//!   user's own confirmation of the account number (A6), then checks the key against the account's
+//!   device list (A7) and the grants against its networks (A8).
 //!
-//! - [`ExistingDevice::handle_reply_blob`] takes a blob read from this
-//!   device's mailbox. A1 and A2 drop what is not for the linking handler or
-//!   does not decrypt on the pending temporary session, and the wait goes on.
-//!   A message that decrypts ends the wait (A4): a header claim other than the
-//!   all-zero one of a temporary identity ends the linking, and the reply is
-//!   read strictly (A3): a refusal is A5, a confirmation is held, and anything
-//!   else ends the linking.
-//! - `ExistingDevice::accept_reply` (crate-private; the public entry is
-//!   [`ExistingDevice::apply_reply`]) needs the local user's own confirmation of
-//!   the account number (A6), then checks the key against the account's device
-//!   list (A7) and the grants against its networks (A8).
-//!
-//! Every failure after the reply decrypted ends the linking and wipes the
-//! pending state with the held reply in it.
+//! Every failure after the reply decrypted ends the linking and wipes the pending state with the
+//! held reply in it.
 
 use pigeon_core::envelope::{Envelope, TEMPORARY_SENDER_CLAIM};
 use pigeon_crypto::{

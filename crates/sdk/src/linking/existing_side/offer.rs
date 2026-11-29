@@ -1,31 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The checks E1 to E7 of the existing device (ADR 0025 section 2.7) and the
-//! step E8 that ends them: from the text of a code to a [`LinkingOffer`], the
-//! verified target the device may send its account to once the user has
-//! compared the check code.
+//! The checks E1 to E7 of the existing device (ADR 0025 section 2.7) and the step E8 that ends
+//! them: from the text of a code to a [`LinkingOffer`], the verified target the device may send its
+//! account to after the user compared the check code.
 //!
-//! In this order, before anything is shown as ready to send:
+//! In this order, before anything is shown as ready to send: E1 parse the code; E2 dial its node
+//! and check the peer id ([`connect_to_node`]); E3 fetch the bundle by the temporary id; E4 the
+//! fingerprint of the 1 881 bytes equals the code's; E5 the key forms and the three signatures, and
+//! the derived temporary id equals the code's; E6 the bundle is dated within `W` of this clock; E7
+//! this device did not provision that temporary id lately.
 //!
-//! - **E1** parse the code; **E2** dial its node and check the peer id
-//!   ([`connect_to_node`]); **E3** fetch the bundle by the code's temporary id;
-//! - **E4** the fingerprint of the 1 881 bytes equals the code's; **E5** the
-//!   key forms and the three signatures, and the **derived** temporary id equals
-//!   the code's (both in `VerifiedLinkingBundle::verify_for_code`);
-//! - **E6** the bundle is dated within `W` of this clock and not older than the
-//!   invitation, the grace and `W`; **E7** this device did not provision that
-//!   temporary id lately.
-//!
-//! The offer's check code is computed from the temporary id derived in E5. The
-//! temporary id is never an `AccountId` (spec section 3.13.7). The user
-//! compares it with the one the new device shows and says they are the same
-//! ([`LinkingOffer::confirm_displayed_match`]), or types it
-//! ([`LinkingOffer::confirm_typed`]); only then does a [`ConfirmedOffer`]
-//! exist, and only a confirmed offer can be sent. Every offer needs one of the
-//! two confirmations, whichever way the text reached the device. The front end
-//! asks the comparison question with [`LinkingOffer::check_code`]; it is
-//! required on the paste path and shown on the QR path (spec section 3.2,
-//! step 2; section 3.8.6, E8), and typing the code stays open (spec section
-//! 3.2, "After a link").
+//! The check code comes from the temporary id derived in E5, never an `AccountId` (spec section
+//! 3.13.7). The user says it equals the one the new device shows
+//! ([`LinkingOffer::confirm_displayed_match`]) or types it ([`LinkingOffer::confirm_typed`]); only
+//! a [`ConfirmedOffer`] can be sent, whichever way the text reached the device (spec section 3.2,
+//! step 2; section 3.8.6, E8).
 
 use pigeon_crypto::{
     clock::Clock,

@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Finishing or giving up a recovery whose listing is unconfirmed: the gated
-//! operations of ADR 0025 section 2.8.4, the recovery paragraph, points 2 and 3.
+//! Finishing or giving up a recovery whose listing is unconfirmed: the gated operations of ADR 0025
+//! section 2.8.4, the recovery paragraph, points 2 and 3.
 //!
-//! A recovery that ended after a `DeviceList` of its own may have reached a node
-//! left a profile with the unconfirmed mark (`profile::own_records::listing`).
-//! The next start runs [`RecoveryCandidate::finish`], or the user gives the
-//! device up with [`RecoveryCandidate::give_up`]. Both sign a `DeviceList`, so
-//! both take the result of the gate and refuse without it, before they open
-//! anything. Both fetch and verify the list a node serves, join it to the kept
-//! list and decide in the order of the ADR (`decide`); every list they sign is
-//! the join itself signed again above `max(kept, fetched)`
-//! ([`sign_own_list`](pigeon_core::own_list::sign_own_list), through the shared
-//! [`publish_own_device_list`](crate::own_list::publish_own_device_list)), published with the `STALE`
-//! rounds of LV15, and every `STALE` round decides again on the new join. A
-//! profile is removed only after a verified served list shows its key revoked,
-//! or when it never kept a list (nothing ever left the device).
+//! A recovery that ended after a `DeviceList` of its own may have reached a node left a profile
+//! with the unconfirmed mark (`profile::own_records::listing`). The next start runs
+//! [`RecoveryCandidate::finish`], or the user gives the device up with
+//! [`RecoveryCandidate::give_up`]. Both sign a `DeviceList`, so both take the result of the gate
+//! and refuse without it, before they open anything. Both fetch and verify the served list, join it
+//! to the kept list and decide in the order of the ADR (`decide`); every list they sign is the join
+//! signed again above `max(kept, fetched)`, through the shared
+//! [`publish_own_device_list`](crate::own_list::publish_own_device_list), with the `STALE` rounds
+//! of LV15, and every `STALE` round decides again on the new join. A profile is removed only after
+//! a verified served list shows its key revoked, or when it never kept a list (nothing ever left
+//! the device).
 
 use std::path::Path;
 

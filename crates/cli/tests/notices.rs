@@ -15,8 +15,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 // The tests of `devices` and `revoke-device` are modules of this binary: it is the
-// one of the nextest group `argon2-heavy` that spawns the product binary with a
-// real account.
+// one of the nextest group `cli-kdf` (at most 2 at once, `.config/nextest.toml`) that
+// spawns the product binary with a real account. The other tests of this crate that take
+// a slot (`create_identity_key_store`, `recover_key_store`, the `it` binary and the unit
+// tests of `src/profile.rs`) share the same 2 slot files of `kdf_slots`.
 #[path = "notices/device_commands/mod.rs"]
 mod device_commands;
 mod kdf_slots;

@@ -1,33 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Publishing `DeviceList` v+1 inside the LV10 window (rule A9 of ADR 0025
-//! section 2.8.4; ADR 0014 section 2.4, "Linking order", and section 2.9).
-//! The rounds are the shared publication of the own list
-//! ([`crate::own_list::publish_own_device_list`]); this module
-//! builds the linking operation from the context of step four and keeps the
-//! rules that are its own. Three rules shape the loop:
-//!
-//! - **No request starts at or after the deadline.** The remaining time is read
-//!   from the monotonic clock before every publish request and bounds that
-//!   request.
-//! - **No request is retried after the deadline, and none after an unknown
-//!   outcome.** A `STALE` or a `CONFLICT` is a refusal that asks for a merge
-//!   (ADR 0014 section 2.4 and follow-up F6), so a new request above the
-//!   version of the verified list the node serves, over the join of that list
-//!   and the devices already known, is the only repeat, and only while time
-//!   is left. A request whose
-//!   answer is missing is never sent again: the list is fetched to learn what
-//!   the node holds.
-//! - **The record is kept before it leaves**, so one version is never
-//!   signed twice. The key the list offers is recorded in the same transaction
-//!   (`Profile::keep_offered_records`), so it is on disk before the first
-//!   request is handed to the transport.
-//! - **A failure after that is not told apart by its error.** Whether the
-//!   next own list must revoke the offered key is decided by the record of the
-//!   key, which is the fact "a request may have left the device" and survives a
-//!   kill at any point; no variant of [`StepFourError`] adds the key or
-//!   removes it (ADR 0025 A9, "Scope" and "The record of K"). The next list is
-//!   built from `Profile::next_list_base`, above `max(kept, held, fetched)`
-//!   with every offered key revoked.
+//! Publishing `DeviceList` v+1 inside the LV10 window (rule A9 of ADR 0025 section 2.8.4; ADR 0014
+//! sections 2.4, "Linking order", and 2.9). The rounds are the shared publication of the own list
+//! ([`crate::own_list::publish_own_device_list`]); this module builds the linking operation and
+//! keeps its own rules:
+//! - No request starts at or after the deadline: the remaining time is read from the monotonic
+//!   clock before every publish request and bounds it.
+//! - No request is retried after the deadline or after an unknown outcome: a `STALE` or `CONFLICT`
+//!   allows only a new request above the verified served version, over the join, while time is
+//!   left; a request without an answer is never sent again, the list is fetched instead.
+//! - The record is kept before it leaves, so one version is never signed twice; the offered key is
+//!   recorded in the same transaction (`Profile::keep_offered_records`).
+//! - A failure after that is not told apart by its error: whether the next list revokes the offered
+//!   key is decided by the record of the key, "a request may have left", which survives a kill (ADR
+//!   0025 A9, "The record of K"). Further reasoning: ADR 0025 section 2.15.
 
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
 use pigeon_crypto::{

@@ -1,20 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The own account as a value only the own account can make, so the contact
-//! exit of a served `DeviceList` refuses the own list by type (ADR 0027
-//! section 2.2).
+//! The own account as a value only the own account can make, so the contact exit of a served
+//! `DeviceList` refuses the own list by type (ADR 0027 section 2.2).
 //!
-//! [`ServedDeviceList::of_contact`](super::ServedDeviceList::of_contact) takes
-//! the own account as an [`OwnAccount`], not as an `&AccountId`, which any caller could fill with
-//! any account and so turn the refusal off. An [`OwnAccount`] has a private
-//! field and no constructor from an `AccountId`, from bytes or from nothing
-//! (no `Default`, no `Clone`, no `Deserialize`): it is made only from the
-//! `Profile` that keeps the account, from the `Account` of a device, or from
-//! the `Seed` the account derives from.
+//! [`ServedDeviceList::of_contact`](super::ServedDeviceList::of_contact) takes the own account as
+//! an [`OwnAccount`], not as an `&AccountId`, which any caller could fill with any account and so
+//! turn the refusal off. An [`OwnAccount`] has a private field and no constructor from an
+//! `AccountId`, from bytes or from nothing (no `Default`, `Clone` or `Deserialize`): it is made
+//! only from the `Profile` that keeps the account, from the `Account` of a device, or from the
+//! `Seed` the account derives from.
 //!
-//! The id inside is the `AccountId` of both identity keys, the classical and
-//! the post-quantum one (spec section 3.13.7). No path builds it from the
-//! classical key alone: the three constructors read it from the keys of a
-//! profile, an account or a seed.
+//! The id inside is the `AccountId` of both identity keys, the classical and the post-quantum one
+//! (spec section 3.13.7); no path builds it from the classical key alone.
 
 use pigeon_core::account::{Account, seed_account_keys};
 use pigeon_crypto::{account::AccountId, seed::Seed};

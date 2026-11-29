@@ -1,22 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The confirm side of the [`Receiver`]: what the receiver is done with, the
-//! node deletes (ADR 0021 sections 2.7 and 2.8). Both statements are built and
-//! signed by `pigeon-crypto` behind the ports; nothing is signed here.
+//! The confirm side of the [`Receiver`]: what the receiver is done with, the node deletes (ADR 0021
+//! sections 2.7 and 2.8). Both statements are built and signed by `pigeon-crypto` behind the ports;
+//! nothing is signed here.
+//! - Own mailbox: `ConfirmMailbox`, signed by the mailbox key at the time of the injected clock, on
+//!   the class U connection. A node that refuses the time (`TIMESTAMP_REFUSED`) is answered once
+//!   more at the lower of the own clock and the node's time (spec section 3.8.5): the corrected
+//!   time is never above the own clock and there is no third try.
+//! - Own intro queue: `ConfirmIntro`, signed by the device key over a fresh "intro read" challenge,
+//!   on the class N connection, behind the removed-state permit like the read (ADR 0027 section
+//!   2.4): a removed device sends none.
 //!
-//! - **Own mailbox:** `ConfirmMailbox`, signed by the mailbox key at the time of
-//!   the injected clock, on the class U connection. A node that refuses the time
-//!   (`TIMESTAMP_REFUSED`) is answered once more at the lower of the own clock
-//!   and the node's time, the pattern of the linking publish (spec section
-//!   3.8.5): the corrected time is never above the own clock and there is no
-//!   third try.
-//! - **Own intro queue:** `ConfirmIntro`, signed by the device key over a fresh
-//!   "intro read" challenge, on the class N connection, behind the removed-state
-//!   permit like the read (ADR 0027 section 2.4): a removed device sends none.
-//!
-//! A list of more than 64 digests goes in more than one request (one page of a
-//! read, `cursor::confirm_batches`). A confirm that fails leaves its digests
-//! due: the next round sends them again while the node still serves the blobs
-//! (the node applies a confirm idempotently).
+//! More than 64 digests go in more than one request (`cursor::confirm_batches`). A confirm that
+//! fails leaves its digests due: the next round sends them again while the node still serves the
+//! blobs (a confirm is idempotent at the node).
 
 use pigeon_core::payload::BlobSource;
 use pigeon_proto::mailbox_v1::{

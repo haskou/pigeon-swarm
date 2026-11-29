@@ -1016,6 +1016,79 @@ The two signing domains are prefix-free against the other eight domains of both 
 `no_identity_key_domain_is_prefix_related_to_a_device_auth_domain` runs over all of them), and the device auth key
 signs nothing but registered domains (§3.13.10). No new identity-key domain is registered: the identity key signs no new message (§3.9.1, §3.10.7).
 
+### 2.13 Module notes: `crates/sdk`
+
+Reasoning that the module docs of `crates/sdk` anchor here; what the sections above already state stays there.
+
+**`crates/sdk/src/identity/reconcile.rs` (the reconcile).**
+
+A node serves the signed bytes of the highest accepted version and never merges: the devices of an account join on
+their own side. A revocation can therefore sit in a list that is not the one served (a stale list a relay delivered, a
+list refused as `CONFLICT`), and the answer to the list that carries it is `STALE` or `CONFLICT` with the instruction
+"fetch, merge and publish the next version". The reconcile is the finishing operation of a revocation that was kept
+and that no node confirmed. A standby, removed or unconfirmed device is refused before any request, and a removed
+device sends nothing for its own kept revocation (ADR 0027 section 2.4). The join is of the served list, every list
+the caller received and the list this device kept (`Profile::next_list_base`, which also revokes every key whose
+linking did not settle); it is published as v+1 only when it differs from the served list (a tombstone the served list
+lacks, or an entry it does not hold), so calling it again after a success publishes nothing.
+
+Received means every list whose two signatures verify against the `IdentityDoc` of the account, whatever the node
+answered (accepted, `STALE` or `CONFLICT`). A list that does not decode or verify teaches nothing: it is left out of
+the join, counted in `Reconciled::ignored_lists`, and cannot start a publication. A refusal is followed by a fresh
+fetch and, if the join still differs, another publication, at most `MAX_LISTING_ATTEMPTS` in all (the one value of
+every loop that publishes the own list, ADR 0025 LV15). A refusal is believed no further than a verified served list
+shows, because the `current` of a `STALE` is not signed: after a `STALE`, a served list that is not above the version
+floor the refused list was signed over ends the loop (`ReconcileError::StaleNotConfirmed`, the floor rule of
+`own_list::proof`); after a `CONFLICT`, a served list that is not newer than the one the round was built from, or that
+adds nothing to the join, ends it (`ReconcileError::ConflictNotResolved`), because another publication would only sign
+the same join at the next version.
+
+**`crates/sdk/src/recovery/finish/stuck.rs` (the stuck exit).**
+
+The profile has a confirmed listing or is a linked device's, so `give_up` refuses it
+(`RecoveryError::ListingAlreadyConfirmed`); no signature of the profile can answer the floor
+(`ProfileError::PublicationNodeFault` with `NodeFaultCause::BeyondWindow`) and the batch can go to the node it was
+signed for only. The exit runs under the recovery gate (the typed seed and the `GateResult`) through the operation of
+the giving up of an unconfirmed recovery (`OwnListOperation::RecoveryGiveUp`). The user then recovers on the same path
+with a new profile, a fresh key and its own floor (section 2.6.1 rule (a)); the signed floor record of the old profile
+goes with its file, so nothing of it binds the new key. Order of the call: (1) the gate, before anything is opened;
+(2) the profile is opened with the typed seed (a seed of another account is refused there); (3) the preview must be of
+this profile and must not show less data than the profile holds now; (4) the publication must be in progress and the
+listing confirmed; (5) the live resend of the kept publication at the node it was signed for: a node that takes it, or
+answers `STALE` inside the window, ends the call as `StuckExit::Resumed` and nothing is revoked, any other error is
+returned, only `BeyondWindow` goes on; (6) the list that revokes the key is signed with the rounds of the giving up,
+and the profile is removed once a served list shows it. A profile that already kept the revocation (an earlier call
+lost the answer) signs nothing again: the engine refuses a removed device, so the call reads the served list and
+removes the profile only when it shows the key revoked.
+
+**`crates/sdk/src/identity.rs` (the first publication).**
+
+The private halves of the published one-time prekeys are sealed under the root key of the profile and written to it
+before anything is sent: if that fails nothing is published, and if the publication fails afterwards the keys stay,
+which is safe. A profile that already holds private prekeys refuses a second publication, because the held set cannot
+be extended yet (`pigeon_store::private_prekeys`). The exact signed `IdentityDoc` and `DeviceList` bytes are written
+to the profile before the first request and `DeviceIdentity::published_records` returns them verified: the records are
+signed once and never again, because a second randomized signature at one version is a fork that every receiver
+reports. After the node took the records they are read back to check that the node serves what it was given.
+
+**`crates/sdk/src/recovery/publication.rs` (the tail of a recovery).**
+
+The signed bundle and batch are written to the record `publication.pending.v1` and the private prekeys are sealed
+before the first request leaves (`Profile::keep_publication`). With a fresh publication nothing was sent, so the
+bundle and the batch are signed, kept, then sent. With a publication to send again a request may have left: nothing is
+signed, no prekey id is drawn and `one_time_prekeys` is ignored; the kept bytes go to the node they are signed for.
+Another node refuses them, with no request, until 24 hours after the first such refusal
+(`RecoveryError::PublicationForAnotherNode` names that node and the time from which this one is served); from then on
+that node gets a fresh batch and the kept bundle bytes (exit O1 of `profile::pending_publication::exits`). The private
+halves a resend returns are the ones the kept batch names. A profile that published already (private prekeys held, no
+record) is refused before any request, as the second set of private prekeys always was. A refusal of a resend
+(`DEVICE_NOT_ACTIVE`, any other) signs nothing and keeps the record and the profile. A `STALE` after a purge is the
+one answer signed again: the bundle and a new batch above the floor the node reports, once per message and only inside
+the window of `exits` (section 2.6.1 rule (b)); beyond it the answer is `ProfileError::PublicationNodeFault` with its cause. A floor
+beyond the window (a restored copy of a key that went on, or a node that reports a floor it does not hold) is the exit
+of a stuck publication (`finish::stuck`): the user confirms what it removes and the key is given up under the recovery
+gate.
+
 ## 3. Consequences
 
 - A client can publish an identity (`IdentityDoc`, `DeviceList`, `DeviceBundle`, `PublishPrekeys`, in that order), and

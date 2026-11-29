@@ -1,30 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The provisioning payload, version 1 (ADR 0025 section 2.8.2): the writer of
-//! the existing device and the strict reader the new device runs at N3.
+//! The provisioning payload, version 1 (ADR 0025 section 2.8.2): the writer of the existing device
+//! and the strict reader the new device runs at N3.
 //!
-//! ```text
-//! u8 provisioning_version (1) || seed (64) || linking_nonce (16)
-//!   || u32 total_grant_count || u16 grant_count || grant_count entries
-//!   || u16 correspondent_count || correspondent_count x account_id (32)
-//! entry: sender_account_id (32) || sender_device_key_hash (32) || write-grant record
-//! ```
+//! The layout is the table of ADR 0025 section 2.8.2, every integer big-endian. There is one
+//! encoding: the length is exact and the entries are in strictly ascending byte order of
+//! `sender_account_id || sender_device_key_hash || network_id`, which also forbids two grants for
+//! one (sender, network). The correspondents section is in `correspondents`.
 //!
-//! Every integer is big-endian. There is one encoding: the payload is exactly
-//! `87 + sum of entry lengths + 2 + 32 x correspondent_count` bytes, and the
-//! entries are in strictly ascending byte order of
-//! `sender_account_id || sender_device_key_hash || network_id`, which also
-//! forbids two grants for one (sender, network). The accepted correspondents
-//! section is in the `correspondents` module: it follows the grants and has its own
-//! canonical form.
-//!
-//! The writer puts the seed and the private write keys straight into the
-//! [`ProvisioningPlaintext`] (one `SecretPayload`), through the
-//! `pigeon-crypto` exits of the seed and of the grant. It holds a key this device
-//! made or one it received ([`CarriedGrant`]); what a reader gets is always a
-//! received key ([`ReceivedCarriedGrant`]). The reader works on a
-//! borrowed slice of the decrypted, `Zeroizing` plaintext and hands the seed's
-//! 64 bytes back as a sub-slice for `Seed::from_provisioning`: no `String`, no
-//! `Vec` copy of the seed is made.
+//! The writer puts the seed and the private write keys straight into the [`ProvisioningPlaintext`]
+//! (one `SecretPayload`) through the `pigeon-crypto` exits. It holds a key this device made or
+//! received ([`CarriedGrant`]); a reader always gets a received key ([`ReceivedCarriedGrant`]). The
+//! reader works on a borrowed slice of the decrypted, `Zeroizing` plaintext and hands the seed back
+//! as a sub-slice for `Seed::from_provisioning`: no copy of the seed is made.
 
 use pigeon_crypto::{
     account::{ACCOUNT_ID_LEN, AccountId},

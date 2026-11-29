@@ -1,35 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one linking state of a device, shared by everything that reads its
-//! mailbox or links another device (rule A1 of ADR 0025 section 2.8.4).
+//! The one linking state of a device, shared by everything that reads its mailbox or links another
+//! device (rule A1 of ADR 0025 section 2.8.4).
 //!
-//! Rule A1 says every blob of the own mailbox goes to the linking handler
-//! before the normal handler. That only holds when the handler a reader asks is
-//! the same [`ExistingDevice`] that ran `offer` and `send`, because only that
-//! instance knows the pending temporary identity. When a reader took the state
-//! as an argument, a caller could pass a fresh one: it has nothing pending, so
-//! it takes no blob, and the reply of the new device would reach the normal
-//! handler.
+//! Rule A1 sends every blob of the own mailbox to the linking handler first. That holds only when
+//! the handler is the [`ExistingDevice`] that ran `offer` and `send`, the only one that knows the
+//! pending identity: a fresh state would send the new device's reply to the normal handler. So no
+//! caller supplies the state: [`OwnLinking`] has no public constructor; a
+//! [`Profile`](crate::Profile) makes exactly one when opened, and a [`Messenger`](crate::Messenger)
+//! over another vault makes one for itself.
 //!
-//! So no caller supplies the state. [`OwnLinking`] has no public constructor:
-//! a [`Profile`](crate::Profile) makes exactly one when it is opened
-//! ([`Profile::linking`](crate::Profile::linking)), and a
-//! [`Messenger`](crate::Messenger) over a vault that is not a profile makes
-//! exactly one for itself ([`Messenger::linking`](crate::Messenger::linking)).
-//! Everything that reads the mailbox
-//! ([`Receiver`](crate::Receiver), `ProfileInbox`) and everything that links
-//! (`offer`, `send`, `apply_reply`, `pending`, `cancel_pending`) reaches the
-//! state through a clone of that handle, so there is one state per profile.
-//!
-//! One per profile **file**, not only per object: a `Profile` takes the
-//! single-open lock of its file (`pigeon_platform::profile_lock`), so a second
-//! `Profile` on the same file, in this process or in another one (the desktop
-//! client and `pigeon receive`), is refused with
-//! [`ProfileError::AlreadyOpen`](crate::ProfileError::AlreadyOpen) and no
-//! second, empty state can sit in front of a mailbox. And
-//! [`MailboxVault`](crate::MailboxVault) is sealed, so a vault a caller wrote
-//! cannot hide the profile it delegates to. A residual that stays: the lock is
-//! advisory, so a program that ignores it and opens the database with the key
-//! itself is outside what this crate can stop.
+//! One per profile file: a `Profile` takes the single-open lock of its file, so a second `Profile`
+//! on it, in any process, is refused
+//! ([`ProfileError::AlreadyOpen`](crate::ProfileError::AlreadyOpen)), and
+//! [`MailboxVault`](crate::MailboxVault) is sealed, so no vault can hide the profile it wraps.
+//! Residual: the lock is advisory; a program that ignores it is out of reach.
 
 use std::sync::Arc;
 

@@ -1,69 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Revoking a device behind the password confirmation (spec section 3.2,
-//! "Revoking a device").
+//! Revoking a device behind the password confirmation (spec section 3.2, "Revoking a device").
 //!
 //! [`crate::DeviceIdentity::publish_device_revocation`],
-//! [`crate::Profile::publish_device_revocation`] and
-//! [`crate::Profile::publish_own_key_revocation`] are the three places that
-//! sign and publish a `DeviceList` which revokes a key at the request of the
-//! user. The first two revoke another device and are one body
-//! (`crate::identity::publish_revocation`), the second for a front end that
-//! holds an opened profile and no `DeviceIdentity`; the third revokes the own
-//! key. They take the [`crate::UserAuthorization`] that [`crate::Profile::authorize`] makes,
-//! by value, so a call without the confirmation does not compile; they sign
-//! nothing for a standby device (it may only revoke its own key) or a removed
-//! one, and they return no signed bytes: a list that is signed is kept in the
-//! profile and published in the same call, so a front end cannot sign two lists
-//! at one floor and publish both (a fork at one version, which every holder
-//! reports as equivocation). The rotation of the mailbox write keys that
-//! follows (ADR 0021 section 2.6) starts in the keep transaction of the list
-//! (ADR 0027 section 2.8, trigger b).
+//! [`crate::Profile::publish_device_revocation`] and [`crate::Profile::publish_own_key_revocation`]
+//! sign and publish the `DeviceList` that revokes a key. They take the [`crate::UserAuthorization`]
+//! by value, so a call without the confirmation does not compile, and return no signed bytes: the
+//! list is kept and published in one call, so a front end cannot sign two lists at one floor (a
+//! fork every holder reports). The keep takes it only with the witness of the spent authorization,
+//! so this device raises no notice (ADR 0027 sections 2.3, 2.8).
 //!
-//! What the user chose is the intended change of the list (ADR 0027 section
-//! 2.3): the signer records the revoked key with the list it
-//! signs, and the keep takes it only with the revocation witness that the
-//! spent authorization of the operation makes, so this device raises no notice
-//! for a revocation it made, and raises one for every other change of a list
-//! it keeps.
-//!
-//! A revocation does not promise that every message of the removed device is
-//! refused: contacts drop its sessions and refuse what is labelled with its
-//! key once they learn the list, and a message sent before they learn it is
-//! accepted (ADR 0021 section 2.6, residuals 2 and 3; ADR 0011 section 2.6).
-//! The words a front end shows say so (the notices of `pigeon-cli`).
-//!
-//! Who can sign a list that carries a revocation, and what holds each case:
-//!
-//! - A front end (`pigeon-client`, `pigeon-cli`, `pigeon-sdk-node`) cannot sign
-//!   one at all. The crate graph allows these crates to depend on `pigeon-sdk`
-//!   and `pigeon-platform` only (the allowlist in `tools/guards/src/rules.rs`,
-//!   ADR 0004), `IdentityPrivateKey::sign` and `IdentityPqKey::sign` are
-//!   `pub(crate)` in `pigeon-crypto`, and the SDK re-exports neither
-//!   `RecordSigner` nor `ProvisioningPlaintext`. `Account::identity` is public
-//!   and gives a front end the key objects, but nothing it can reach signs with
-//!   them.
-//! - Inside `pigeon-sdk`, `crates/sdk/clippy.toml` bans every function that
-//!   signs a `DeviceList`: `RecordSigner::device_list`,
-//!   `RecordSigner::device_list_with_intent` (which also mints the intended
-//!   change that exempts the list from the own-device notice, ADR 0027
-//!   section 2.3) and `pigeon_core::own_list::sign_own_list`. The
-//!   one reviewed call is in `own_list::engine`, behind
-//!   `crate::own_list::publish_own_device_list`, whose closed operation set
-//!   carries the witness of each gate: the spent authorization of a
-//!   revocation, the offered key of a linking, the typed-seed proof of a
-//!   recovery. The lint-suppression guard accepts a mark only in the files its
-//!   table lists, and `tests/clippy_disallowed.rs` proves that the ban fires
-//!   for a direct call, a `use ... as` rename, a function value, a glob import
-//!   and a fully qualified path.
-//!
-//! The lists that carry a tombstone without a confirmation of their own, on
-//! purpose, go through the same publication: the recovery from the seed revokes
-//! its own earlier key (the typed seed is its proof), the linking that did not
-//! settle revokes the key it offered, and
-//! [`crate::DeviceIdentity::reconcile_device_list`] publishes the join of lists
-//! the account already signed, behind the password confirmation as well: it is
-//! the finishing of a revocation that was kept and that no node confirmed
-//! ([`RevocationError::kept`]).
+//! A message of the removed device sent before a contact learns the list is accepted (ADR 0021
+//! section 2.6, residuals 2 and 3). No front end can sign such a list: crypto `sign` is
+//! `pub(crate)`, the SDK re-exports neither `RecordSigner` nor `ProvisioningPlaintext`, and
+//! `clippy.toml` bans direct signers (ADR 0011 section 2.8). Three paths sign a tombstone under
+//! their own gate: recovery (typed seed), unsettled linking (offered key), reconcile.
 
 use crate::{
     error::SdkError,

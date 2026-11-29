@@ -1,53 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The exit of a publication stuck beyond the re-sign window (ADR 0014 section
-//! 2.9, the resend paragraph; ADR 0025 2.8.4, "Recovery from the seed"; spec
-//! section 3.8.9).
-//!
-//! # The case
-//!
-//! A profile restored from a backup, or a device whose key went on in another
-//! copy, keeps a signed bundle and batch that a node answers `STALE` with a floor
-//! more than 1 024 above the highest number this profile signed. No signature of
-//! this profile can answer that floor (`ProfileError::PublicationNodeFault` with
-//! the cause `NodeFaultCause::BeyondWindow`), the batch can go to the node it was
-//! signed for only, and no earlier exit reached the profile: its listing is
-//! confirmed, or it is a linked device's, so `give_up` refuses it
-//! ([`RecoveryError::ListingAlreadyConfirmed`]).
-//!
-//! # The exit
-//!
-//! [`RecoveryCandidate::give_up_stuck_publication`] gives the stuck key up under
-//! the recovery gate (the typed seed and the [`GateResult`]), through the
-//! operation the giving up of an unconfirmed recovery uses
-//! (`OwnListOperation::RecoveryGiveUp`), and removes the profile only after a
-//! verified list that a node serves shows the key revoked. The user then
-//! recovers on the same path: a new profile, a fresh key, its own floor
-//! (ADR 0014 section 2.6 rule (a)); the signed floor record of the old profile
-//! goes with its file, so nothing of it binds the new key.
-//!
-//! The number a node reports is not signed (ADR 0014 section 2.9), so one
-//! lying node could steer the user to an exit that drops data. The exit is
-//! therefore never taken by the refusal: the user reads a [`RemovalPreview`]
-//! first ([`RecoveryCandidate::preview_stuck_publication`]), confirms it, and the
-//! call proves the refusal again at the node of the kept publication before it
-//! signs anything. The order of the call, in one place:
-//!
-//! 1. the gate, before anything is opened;
-//! 2. the profile is opened with the typed seed (a seed of another account is
-//!    refused there);
-//! 3. the preview must be of this profile, then must not show less data than the
-//!    profile holds now;
-//! 4. the publication must be in progress and the listing confirmed;
-//! 5. the **live resend** of the kept publication at the node it was signed for:
-//!    a node that takes it, or answers `STALE` inside the window, ends the call as
-//!    [`StuckExit::Resumed`] and nothing is revoked; any other error is returned;
-//!    only the cause `BeyondWindow` goes on;
-//! 6. the revocation: the list that revokes the key is signed with the rounds of
-//!    the giving up, and the profile is removed once a served list shows it.
-//!
-//! A profile that already kept the revocation (an earlier call lost the answer)
-//! signs nothing again: the engine refuses a removed device, so the call reads
-//! the served list and removes the profile only when it shows the key revoked.
+//! The exit of a publication stuck beyond the re-sign window (ADR 0014 section 2.9, the resend
+//! paragraph; ADR 0025 2.8.4, "Recovery from the seed"; spec section 3.8.9). The case: a profile
+//! restored from a backup, whose key went on in another copy, keeps a signed bundle and batch that
+//! a node answers `STALE` with a floor over 1 024 above what it signed
+//! (`NodeFaultCause::BeyondWindow`). [`RecoveryCandidate::give_up_stuck_publication`] gives the key
+//! up under the recovery gate (`OwnListOperation::RecoveryGiveUp`) and removes the profile only
+//! after a served, verified list shows the key revoked. The number a node reports is not signed, so
+//! one lying node could steer the user to an exit that drops data: the user reads a
+//! [`RemovalPreview`] first, and the call proves the refusal again at the node of the kept
+//! publication before it signs, in this order: (1) the gate; (2) the profile opened with the typed
+//! seed; (3) a preview of this profile that shows no less data than it holds now; (4) the
+//! publication in progress and the listing confirmed; (5) the live resend: a node that takes it or
+//! answers `STALE` inside the window ends the call as [`StuckExit::Resumed`] and revokes nothing,
+//! any other error is returned, only `BeyondWindow` goes on; (6) the revocation. Further reasoning:
+//! ADR 0014 section 2.13.
 
 use std::path::Path;
 

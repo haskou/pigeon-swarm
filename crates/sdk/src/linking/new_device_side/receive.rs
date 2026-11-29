@@ -1,37 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The checks N1 to N6 of the new device on the blobs its invitation returned
-//! (ADR 0025 section 2.8.3).
+//! The checks N1 to N6 of the new device on the blobs its invitation returned (ADR 0025 section
+//! 2.8.3).
 //!
-//! [`judge_blob`] runs N1 to N5 on one blob and never lets anything it read
-//! out before every check passed:
+//! [`judge_blob`] runs N1 to N5 on one blob and lets nothing it read out before every check passed:
+//! N1 the envelope decodes and libsignal opens the first message for the temporary identity; N2 the
+//! frame verifies (`IdentityDoc` of the claimed account, `DeviceList` listing the sender, CB1
+//! binding; only then is the plaintext released); N3 the strict payload reader; N4 the invitation
+//! nonce; N5 the seed is canonical and derives the key libsignal authenticated and the claimed
+//! account.
 //!
-//! 1. N1: the envelope decodes and libsignal opens the first message for the
-//!    temporary identity, with the sender the header names.
-//! 2. N2: the frame is well formed, its `IdentityDoc` belongs to the account
-//!    the header claims, its `DeviceList` verifies under its keys and lists
-//!    the sender's device, and the CB1 binding verifies for that device with
-//!    the temporary device as responder. Only then is the plaintext released.
-//! 3. N3: the payload passes the strict reader of [`crate::linking::payload`].
-//! 4. N4: the payload carries the nonce of this invitation.
-//! 5. N5: the seed is canonical, derives the identity key that libsignal
-//!    authenticated in the message and, with its PQ key, the claimed account.
-//!
-//! [`ProvisioningRounds`] is N6, decided over everything the invitation read:
-//! blobs that fail any of those are dropped; the account of the ones that pass,
-//! in every read round since the invitation began, must be one. Two blobs that
-//! pass for two different accounts, in one round or in two, end the invitation
-//! and accept neither, whichever came first. A provisioning is accepted only at
-//! the end of a round that processed every blob: a full answer is followed by
-//! further reads. This is the rule of a hostile node or a second device racing
-//! the first.
-//!
-//! N7 (the invitation ends when a provisioning was accepted) belongs to the
-//! caller that holds the [`super::Invitation`]; N8 is the sealed-account check
-//! of ADR 0022 section 2.6, which needs the account store and is not here.
-//!
-//! The functions take no node, store or path. The seed and the private write
-//! keys stay in the plaintext the [`AcceptedProvisioning`] owns, which is
-//! wiped on drop.
+//! [`ProvisioningRounds`] is N6 over everything the invitation read: failing blobs are dropped; two
+//! blobs that pass for two accounts, in one round or two, end the invitation and accept neither,
+//! whichever came first; a provisioning is accepted only at the end of a round that processed every
+//! blob (a hostile node, or a second device racing the first). The seed stays in the
+//! [`AcceptedProvisioning`], wiped on drop.
 
 use std::{marker::PhantomData, sync::Arc};
 

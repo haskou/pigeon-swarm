@@ -1,27 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The pending-linking state of the existing device (ADR 0025 section 2.8.4).
 //!
-//! Created when the provisioning is sent. It holds, in memory only, the
-//! temporary session (state `0x02`: one message sent, one `SignalMessage` to
-//! accept), the temporary account and keys, the send time, whether the local
-//! user confirmed that the account numbers match (spec section 3.2 step 3;
-//! [`PendingLinking::account_number`]), and the grants that did not fit the
-//! provisioning. At most one exists per device. It ends, and is wiped, at the
-//! first of: a reply applied (A9), a reply of kind "refused" or one that fails
-//! A3, A7 or A8, the local user's "the numbers differ" or cancel, the timeout
-//! of [`PENDING_LINKING_TIMEOUT`] after the send (value LV10), or a restart of
-//! the app. The reply handling (A1 to A8) is in [`super::existing`]'s
-//! `accept` module; this module is the state it works on.
+//! Created when the provisioning is sent. It holds, in memory only, the temporary session (state
+//! `0x02`), the temporary account and keys, the send time, whether the local user confirmed that
+//! the account numbers match (spec section 3.2 step 3; [`PendingLinking::account_number`]) and the
+//! grants that did not fit. At most one exists per device. It ends, and is wiped, at the first of:
+//! a reply applied (A9), a reply of kind "refused" or one that fails A3, A7 or A8, the user's "the
+//! numbers differ" or cancel, the timeout of [`PENDING_LINKING_TIMEOUT`] after the send (LV10), or
+//! a restart of the app. The reply handling (A1 to A8) is in the `accept` module of
+//! [`super::existing`].
 //!
-//! Naming: [`PendingLinking::account_number_confirmed`] and
-//! [`PendingLinking::confirm_account_number`] (and the same on the new device's
-//! side) are about the account number ([`PendingLinking::account_number`]) that
-//! step 3 shows, never the contact safety number of ADR 0012.
-//!
-//! The timeout counts on a monotonic clock, read when the provisioning is
-//! sent: a wall clock that is set forward or back (by the user, by a time
-//! sync, or by someone who wants the wait to end early or to last) neither
-//! ends the wait nor extends it.
+//! The confirm methods are about the account number that step 3 shows, never the contact safety
+//! number of ADR 0012. The timeout counts on a monotonic clock read when the provisioning is sent:
+//! a wall clock set forward or back (by the user, a time sync, or someone who wants the wait to end
+//! early or to last) neither ends the wait nor extends it.
 
 use std::time::Duration;
 
@@ -38,8 +30,7 @@ use crate::{
 };
 
 /// How long a pending linking waits for the reply: 10 minutes after the
-/// provisioning was sent (ADR 0025 section 2.8.4, value LV10, confirmed by the
-/// user on 2026-10-25).
+/// provisioning was sent (ADR 0025 section 2.8.4, value LV10).
 pub const PENDING_LINKING_TIMEOUT: Duration = Duration::from_mins(10);
 
 /// The LV10 deadline of one pending linking: [`PENDING_LINKING_TIMEOUT`] after

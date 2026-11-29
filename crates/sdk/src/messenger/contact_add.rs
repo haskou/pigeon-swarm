@@ -1,42 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Adding a contact from its card (spec section 3.2, "Verification", and section
-//! 3.6.6; ADR 0021 section 2.5; flow F09).
+//! Adding a contact from its card (spec section 3.2, "Verification", and section 3.6.6; ADR 0021
+//! section 2.5; flow F09).
 //!
-//! The card is a **claim**: its account id is never trusted because the card
-//! states it. The add asks every intro node of the card that answers (at most four) for the
-//! `IdentityDoc` of the claimed account and for
-//! its `DeviceList`, and:
+//! The card is a claim: its account id is never trusted because the card states it. The add asks
+//! every intro node of the card that answers for the `IdentityDoc` and `DeviceList` of the claimed
+//! account. Per node the two keys of the `IdentityDoc` must name that account
+//! (`resolve_claimed_account`, before any signature, spec section 3.13.7); a wrong document or
+//! silence is one refused answer. All answers go to the contact rules together
+//! (`Profile::add_contact_from_answers`, ADR 0011 section 2.6, point 6.1); the contact and its
+//! correspondent record are stored in one transaction, only when the fold reports no refusal. The
+//! safety number comes from the verified keys, never from the card.
 //!
-//! 1. per node, the two keys of the `IdentityDoc` it serves must name the claimed
-//!    account (`resolve_claimed_account`: the `AccountId` of both keys, one
-//!    SHA-256 of the PQ key and one of the 86-byte input, before any signature,
-//!    spec section 3.13.7); a node that serves another account's document, a
-//!    record that does not decode or a node that does not answer is one refused
-//!    answer, and the add goes on with the others. The list of the own account is
-//!    never read as a contact's;
-//! 2. every answer goes to the contact rules together (`Profile::add_contact_from_answers`,
-//!    ADR 0011 section 2.6, merge list, point 6.1): the full verification of both
-//!    records, signatures included, and a revocation that only one node serves is
-//!    kept;
-//! 3. the contact and the correspondent record (ADR 0021 section 2.5) are stored in
-//!    one transaction, and only when the fold reports no refusal (an equivocation,
-//!    or a refused `IdentityDoc` beside a list that taught); an answer refused
-//!    outright beside an accepted one is one refused answer and does not stop the
-//!    add;
-//! 4. only after that commit is the safety number computed, from the verified
-//!    keys of the stored contact and the own keys of the seed (both `AccountId`s),
-//!    never from a byte of the card. It costs about a million bytes of SHA-512,
-//!    so it is computed on this user action only, never per received record.
-//!
-//! The contact is **unverified** when it is new to the profile. A contact the
-//! profile already holds keeps the trust state it has (verified, marked changed):
-//! the add reports it in [`AddedContact::trust`] and never writes it. Only the
-//! verify and reconfirm of [`Profile`](crate::Profile) change it (spec section
-//! 3.2, "Verification"; flow F09).
-//! The add sends nothing: it fetches no bundle (no one-time prekey is spent), puts
-//! nothing, reserves no intro ticket and sends no grant (the grant goes with the
-//! next send). A removed device connects to no node. No log line and no error
-//! carries a byte of the card, an address or an account id.
+//! A new contact is unverified; a held one keeps its trust state, which only verify and reconfirm
+//! change ([`AddedContact::trust`]). No log line or error carries a card byte, address or account
+//! id. Further reasoning: ADR 0021 section 2.15.
 
 use pigeon_crypto::{account::AccountId, safety_number::SafetyNumber};
 

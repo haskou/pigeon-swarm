@@ -1,26 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The reply of the new device to the existing device (ADR 0025 section 2.8.4,
-//! "The reply"): the writer the new device runs and the strict reader of rule
-//! A3.
+//! The reply of the new device to the existing device (ADR 0025 section 2.8.4, "The reply"): the
+//! writer the new device runs and the strict reader of rule A3.
 //!
-//! ```text
-//! u8 reply_version (1) || u8 kind (1 confirmed, 2 refused)
-//!   kind 1: || permanent_device_auth_public_key (33) || u8 grant_count || grants
-//! ```
+//! Layout: `u8 reply_version (1) || u8 kind (1 confirmed, 2 refused)`, and for kind 1 `||
+//! permanent_device_auth_public_key (33) || u8 grant_count || grants`. A reply of kind `0x02` is
+//! exactly 2 bytes; one of kind `0x01` is exactly `36 + sum of grant lengths`; no trailing byte.
+//! The grants are write-grant records of the new device's own mailboxes, at most one per network,
+//! strictly ascending by network id, so one reply has one encoding.
 //!
-//! A reply of kind `0x02` is exactly 2 bytes; one of kind `0x01` is exactly
-//! `36 + sum of grant lengths`; no trailing byte. The grants are write-grant
-//! records of the new device's own mailboxes, at most one per network, strictly
-//! ascending by network id, so one reply has one encoding.
-//!
-//! The reply may carry private write keys, so the writer builds the padded
-//! plaintext inside one `SecretPayload` (ADR 0021 section 2.2, "Secret
-//! exits"): it never passes through a plain `Vec`. The reply is a plain
-//! ratchet message (the new device answers on the session as its responder),
-//! so its padding is the plain ratchet layout of `pigeon_core::padding`
-//! (padding version 2, ADR 0011 section 2.6): the header that
-//! `padding::ratchet_header` writes, with its fresh bytes, and the smallest
-//! bucket that holds the reply.
+//! The reply may carry private write keys, so the writer builds the padded plaintext inside one
+//! `SecretPayload` (ADR 0021 section 2.2, "Secret exits") and never passes it through a plain
+//! `Vec`. It is a plain ratchet message (the new device answers as responder), so its padding is
+//! the plain ratchet layout of `pigeon_core::padding` (padding version 2, ADR 0011 section 2.6):
+//! the header `padding::ratchet_header` writes, with its fresh bytes, and the smallest bucket that
+//! holds the reply.
 
 use pigeon_core::padding;
 use pigeon_crypto::{

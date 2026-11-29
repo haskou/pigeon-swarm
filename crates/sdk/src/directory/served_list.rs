@@ -1,29 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A `DeviceList` as a node served it, unreadable until one of a closed set of
-//! exits names whose list it is (ADR 0027 section 2.2, "Paths that must call
-//! the step").
+//! A `DeviceList` as a node served it, unreadable until one of a closed set of exits names whose
+//! list it is (ADR 0027 section 2.2, "Paths that must call the step").
 //!
-//! An own list must go through the observation step before it is verified, so
-//! a change another device made raises its notice once and is never absorbed
-//! silently. The rule is held by the types: the bytes of a [`ServedDeviceList`]
-//! are a private field, and they leave only by
-//!
-//! - X1 [`ServedDeviceList::observe`]: the own list of a profile, through the
-//!   step, as an [`ObservedOwnList`];
-//! - X1b [`ServedDeviceList::observe_to_learn`]: the same, as a learning exit,
-//!   after which the held own list of the profile may adopt it (spec section
-//!   3.10.4 point 4). Only the re-check, the fetch of a send to a
-//!   sibling and the one fetch a refused sibling message triggers take it;
-//! - X2 [`ServedDeviceList::of_contact`]: the list of another account, refused
-//!   for the own one;
-//! - X3 [`ServedDeviceList::for_new_device`]: the wait of a new device before
-//!   its activation, which has no profile to observe into, only for the account
-//!   its accepted provisioning names;
-//! - X4 [`ServedDeviceList::for_recovery`]: a recovery before any profile
-//!   exists, only for the account the seed derives;
-//! - X5 [`ServedDeviceList::is`]: a comparison, no bytes out.
-//!
-//! Every exit that names an account checks it against the one the fetch asked
+//! An own list must go through the observation step before it is verified, so a change another
+//! device made raises its notice once and is never absorbed silently. The bytes of a
+//! [`ServedDeviceList`] are a private field and leave only by: X1 [`ServedDeviceList::observe`],
+//! the own list through the step; X1b [`ServedDeviceList::observe_to_learn`], the same as a
+//! learning exit after which the held own list may adopt it (spec section 3.10.4 point 4; only the
+//! re-check, the fetch of a send to a sibling and the fetch a refused sibling message triggers take
+//! it); X2 [`ServedDeviceList::of_contact`], another account's list, refused for the own one; X3
+//! [`ServedDeviceList::for_new_device`], the wait of a new device before its activation, only for
+//! the account its accepted provisioning names; X4 [`ServedDeviceList::for_recovery`], before any
+//! profile exists, only for the account the seed derives; X5 [`ServedDeviceList::is`], a comparison
+//! with no bytes out. Every exit that names an account checks it against the one the fetch asked
 //! for, so the list of one account never leaves as another's.
 
 use pigeon_core::account::seed_account_keys;

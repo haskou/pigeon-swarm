@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The identity and recovery commands (`create-identity`'s publication,
-//! `recover`, `answer-change`), with their account-finding and answer helpers,
-//! split from `commands` to keep that file under the size limit.
+//! The identity and recovery commands (`create-identity`'s publication, `recover`,
+//! `answer-change`), with their account-finding and answer helpers.
 
 use std::path::Path;
 

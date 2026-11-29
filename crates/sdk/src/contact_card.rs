@@ -1,26 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The contact card, version 2: who to write to and where to reach them (ADR
-//! 0021 section 2.7, spec section 4.5). It replaces the card of version 1, which
-//! carried a mailbox id and an account-only prekey bundle: the card names no
-//! mailbox, because a sender writes to a mailbox only with a grant, and a first
-//! message goes through the intro queue of the device (ADR 0021 section 2.7).
+//! The contact card, version 2: who to write to and where to reach them (ADR 0021 section 2.7, spec
+//! section 4.5). It names no mailbox, because a sender writes to a mailbox only with a grant, and a
+//! first message goes through the intro queue of the device.
 //!
-//! Layout, all lengths fixed or bounded before anything is read from them:
+//! Layout, all lengths fixed or bounded before anything is read from them: `0x02 | account id (32)
+//! | count (1, 1..=4) | count x (length (u16 BE, 1..=255) | multiaddr)`. Each multiaddr is in
+//! binary form, re-encodes to the same bytes and ends in `/p2p/<peer id>` (the check of
+//! [`crate::linking_code`]), so one card has one encoding; a peer id appears once and nothing
+//! follows the last address. The addresses are the nodes where the device publishes its bundle and
+//! holds its intro queue; the first also holds the registered mailbox.
 //!
-//! ```text
-//! 0x02 | account id (32) | count (1, 1..=4) | count x ( length (u16 BE, 1..=255) | multiaddr )
-//! ```
-//!
-//! Each multiaddr is in binary form, re-encodes to exactly the same bytes and
-//! ends in `/p2p/<peer id>` (the check of [`crate::linking_code`], one function
-//! for both), so one card has one encoding. A peer id appears once. Nothing
-//! follows the last address. The addresses are the nodes where the device
-//! publishes its bundle and holds its intro queue; the
-//! first one also holds the mailbox the device registered.
-//!
-//! The account id is a **claim**: the card comes from outside, so the sender
-//! resolves the account through the directory of a card node and proves that the
-//! `IdentityDoc` it is served hashes to the claim before it trusts anything
+//! The account id is a claim: the sender resolves the account through the directory of a card node
+//! and proves that the `IdentityDoc` it is served hashes to the claim before it trusts anything
 //! (`resolve_claimed_account`). Nothing here echoes the input in an error.
 
 use libp2p_identity::PeerId;

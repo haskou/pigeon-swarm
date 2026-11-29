@@ -1,30 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Every answer of one fetch, decided one after the other against the contact
-//! the earlier ones made (ADR 0011 section 2.6, merge list, point 6.1: a fetch
-//! that asks several nodes passes **every** answer on, the lower ones included;
-//! keeping only the highest would drop the revocation, the client form of ADR
-//! 0014 O7).
+//! Every answer of one fetch, decided one after the other against the contact the earlier ones made
+//! (ADR 0011 section 2.6, merge list, point 6.1: a fetch that asks several nodes passes every
+//! answer on, the lower ones included; keeping only the highest would drop the revocation, the
+//! client form of ADR 0014 O7).
 //!
-//! The answers are folded in ascending order of the version of their list, and
-//! answers at one version in ascending order of their bytes (the list, then the
-//! `IdentityDoc`). A fork of the held version is therefore decided against the
-//! version it forks, and two lists at one newer version are joined in an order
-//! that does not depend on which node answered first: the revoked set, the
-//! result and the stored bytes depend on the set of answers, not on its order.
-//! An empty set of answers is a fetch that got no answer (rule R3, "no answer"):
-//! it is [`TransportError::TimedOut`], although no request ran here. An answer
-//! that is refused does not stop the ones after it. The result is:
-//!
-//! - a report (an equivocation, or a refused `IdentityDoc` beside a list that
-//!   taught) when any answer asked for one, the first in fold order, after the
-//!   contact is stored;
-//! - else the contact, when any answer was accepted;
-//! - else the first refusal.
-//!
-//! Beside the result, the first identity change an answer proved
-//! ([`super::conflict`]), whatever the result is. Once one answer proved a
-//! change, the later ones are decided as for a contact already marked, so one
-//! fold proves at most once, however many answers carry a conflicting record.
+//! The answers are folded in ascending order of the version of their list, and answers at one
+//! version in ascending order of their bytes, so a fork of the held version is decided against the
+//! version it forks and two lists at one newer version are joined in an order that does not depend
+//! on which node answered first. An empty set is a fetch that got no answer (rule R3):
+//! [`TransportError::TimedOut`]. A refused answer does not stop the ones after it. The result is a
+//! report (an equivocation, or a refused `IdentityDoc` beside a list that taught) when any answer
+//! asked for one, after the contact is stored; else the contact, when any answer was accepted; else
+//! the first refusal. Beside it, the first identity change an answer proved ([`super::conflict`]);
+//! after one, the later answers are decided as for a marked contact, so one fold proves at most
+//! once.
 
 use pigeon_crypto::account::AccountId;
 use pigeon_proto::identity_records::{DeviceList, Signed};

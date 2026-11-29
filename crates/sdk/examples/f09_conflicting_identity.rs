@@ -1,38 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The test tool of flow F09 (`e2e/flows/f09_verify_fingerprint`, spec section
-//! 3.2 "Verification"): it plays the holder of the seed
-//! of one account, which signs the records a real user never signs, and stands in
-//! for the hostile node that serves them. It is never a product artifact: the tool
+//! The test tool of flow F09 (`e2e/flows/f09_verify_fingerprint`, spec section 3.2 "Verification"):
+//! it plays the holder of the seed of one account, which signs the records a real user never signs,
+//! and stands in for the hostile node that serves them. It is never a product artifact: the tool
 //! image of the flow builds it from the `test-support` signers of `pigeon-crypto`
-//! (`tools/dev/product-artifact-check.sh` refuses those symbols in every product
-//! image), and nothing else builds it.
+//! (`tools/dev/product-artifact-check.sh` refuses those symbols in every product image), and
+//! nothing else builds it.
 //!
-//! Three modes, each reads **standard input only** for its secrets: line 1 is
-//! the 64-character seed of the account (the throwaway account of the flow),
-//! line 2 is a password (the scratch profile of the publishing modes, the
-//! profile on disk for `serve-conflict`). No secret is an argument, an
-//! environment variable, a file or an output: the tool prints public data and
-//! outcome words only.
-//!
-//! - `publish-conflict --node <address> [--expect-absent]`: publishes the
-//!   conflict `IdentityDoc` of the account (its identity key with the PQ key of
-//!   another seed, mode (a)) and expects the node to refuse it as invalid:
-//!   under `AccountId` v2 its keys do not hash to its account. With
-//!   `--expect-absent` the node must then hold no `IdentityDoc` of the account
-//!   (a node that never saw it pinned nothing).
-//! - `share-classical --node <address> --list-from <address> --card-out <path>`:
-//!   publishes, on `--node`, the `IdentityDoc` and `DeviceList` of the account
-//!   of the same identity key and another PQ key (mode (b), self-consistent: a
-//!   real node takes it on first store), the list holding the devices of the
-//!   account's own list that `--list-from` serves, and writes a contact card of
-//!   that account naming `--node`.
-//! - `serve-conflict --node <address> --profile <path>`: opens the profile at
-//!   `--profile`, which holds the account as a contact, and hands the contact
-//!   rules what a hostile node would serve: the conflict `IdentityDoc` and the
-//!   honest `DeviceList` of `--node`, at the SDK entry `Profile::accept_contact`.
-//!   The contact rules refuse the document and mark the contact changed; the
-//!   tool checks both and writes nothing itself (spec section 3.2; a hostile
-//!   node in Docker would need a hook in the node).
+//! Each of the three modes reads standard input only for its secrets: line 1 is the 64-character
+//! seed of the throwaway account of the flow, line 2 a password. No secret is an argument, an
+//! environment variable, a file or an output; the tool prints public data and outcome words only.
+//! - `publish-conflict`: publishes the conflict `IdentityDoc` of the account (its identity key with
+//!   the PQ key of another seed) and expects the node to refuse it as invalid: under `AccountId` v2
+//!   its keys do not hash to its account;
 
 use pigeon_sdk::new_device_draft::DraftEnvironment;
 use std::{

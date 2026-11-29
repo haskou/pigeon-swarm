@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The retry of the provisioning's `PutIntro` after `QUOTA_EXCEEDED` (ADR 0025
-//! R2, "Queue-full residual"; section 2.8.3, "The confirm").
+//! The retry of the provisioning's `PutIntro` after `QUOTA_EXCEEDED` (ADR 0025 R2, "Queue-full
+//! residual"; section 2.8.3, "The confirm").
 //!
-//! A code observer can fill the temporary queue before the provisioning is
-//! stored; the new device frees the bytes by confirming what it judged, one
-//! read after another. So a put refused as full is repeated with the same
-//! sealed bytes and a new ticket, after [`PUT_RETRY_INTERVAL`], until it is
-//! stored or the delivery grace of the invitation is over. The retry raises the
-//! observer's cost from filling the queue once to refilling it after every
-//! confirm; it does not close the residual, because a finite queue can always
-//! be filled (R2).
+//! A code observer can fill the temporary queue before the provisioning is stored; the new device
+//! frees the bytes by confirming what it judged, one read after another. So a put refused as full
+//! is repeated with the same sealed bytes and a new ticket, after [`PUT_RETRY_INTERVAL`], until it
+//! is stored or the delivery grace of the invitation is over. The retry raises the observer's cost
+//! from filling the queue once to refilling it after every confirm; it does not close the residual,
+//! because a finite queue can always be filled (R2).
 //!
-//! The bytes never change: the blob was sealed once, before the first ticket
-//! (a session seals once), and every attempt sends a copy of it. A ticket is
-//! spent by a refused put, so each attempt reserves a new one; a refused
-//! reserve (the limiter, a closed invitation) ends the retry with that
-//! refusal.
+//! The bytes never change: the blob was sealed once, before the first ticket (a session seals
+//! once), and every attempt sends a copy of it. A refused put spends its ticket, so each attempt
+//! reserves a new one; a refused reserve (the limiter, a closed invitation) ends the retry with
+//! that refusal.
 
 use std::time::Duration;
 

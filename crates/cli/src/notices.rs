@@ -1,29 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The own-device notice in the CLI (ADR 0027 sections 2.4 and 2.5): what
-//! the user reads when the account's `DeviceList` changed and this device
-//! did not make the change.
+//! The own-device notice in the CLI (ADR 0027 sections 2.4 and 2.5): what the user reads when the
+//! account's `DeviceList` changed and this device did not make the change. The `sdk` raises and
+//! stores the notices; this module only shows them, on standard error (standard output carries data
+//! a script reads, such as the `account-id` lines and the payload `receive` decrypts).
 //!
-//! The `sdk` raises the notices and stores them; this module only shows them.
-//! Where they go:
-//!
-//! - **Standard error.** Standard output carries data (the `account-id` lines,
-//!   the payload `receive` decrypts), and a script that reads it must not find
-//!   a notice there.
-//! - **At unlock, before any network request.** The first event of the stream
-//!   of a profile is the report of its pending notices; [`NoticeReporter`]
-//!   prints it right after the profile opens.
-//! - **Before the output of the command, and when it ends.** A notice raised
-//!   while the command runs is queued as an event; the reporter prints what is
-//!   queued before the command writes to standard output and once more when it
-//!   ends, so a notice never stays unseen in a run that fails.
-//! - **Until answered.** Every command that opens the profile prints every
-//!   pending notice again; only `answer-change` ends one (ADR 0027 section 2.4:
-//!   no dismiss, no dismiss all).
-//!
-//! A keyed notice names its key by the device id and the whole short
-//! fingerprint (`DeviceFingerprint`, ADR 0001 section 2.10): the user finds the
-//! device on its own Devices row by that text, so no other form of the key is
-//! printed. Nothing secret is in a notice: it holds public data only.
+//! [`NoticeReporter`] prints the pending notices right after the profile opens, before any network
+//! request, prints what is queued before the command writes to standard output and once more when
+//! it ends, so a notice never stays unseen in a run that fails. Every command that opens the
+//! profile prints every pending notice again; only `answer-change` ends one (ADR 0027 section 2.4:
+//! no dismiss, no dismiss all). A keyed notice names its key by the device id and the whole short
+//! fingerprint (`DeviceFingerprint`, ADR 0001 section 2.10), by which the user finds the device on
+//! its Devices row; no other form of the key is printed, and a notice holds public data only.
 
 use std::io::{self, Write};
 

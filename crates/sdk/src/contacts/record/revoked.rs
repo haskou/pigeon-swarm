@@ -1,61 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The revoked keys a stored contact keeps beside its newest `DeviceList`, the
-//! reload guard that keeps a restart from admitting more than the joined list
-//! did, and the one place the SDK trusts either without a signature (ADR 0011
-//! section 2.6, merge list, points 3 to 5).
+//! The revoked keys a stored contact keeps beside its newest `DeviceList`, the reload guard that
+//! keeps a restart from admitting more than the joined list did, and the one place the SDK trusts
+//! either without a signature (ADR 0011 section 2.6, merge list, points 3 to 5).
 //!
-//! **Who writes them.** Only `StoredContact::to_record`, called from
-//! `Profile::accept_contact`: the revoked set it writes is the revoked set of
-//! the list the contact holds, and every key in that list came from a
-//! `DeviceList` whose signatures `VerifiedDeviceList::verify` or
-//! `VerifiedDeviceList::learn_from_stale` checked (both, `XEdDSA` first) before
-//! the key entered it. A key from the network never reaches the set otherwise.
+//! Only `StoredContact::to_record` writes the revoked set, from keys of a `DeviceList` that
+//! `verify` or `learn_from_stale` checked. Reading it back unsigned is trusted: it sits in the
+//! `SQLCipher` database, and adding keys only revokes (fail closed), while deleting them needs the
+//! profile key (the accepted risk R7, ADR 0002 section 2.10). The store decodes it strictly and
+//! never lets it shrink.
 //!
-//! **Why reading the revoked set back is trusted.** The set sits in the
-//! profile's `SQLCipher` database, which only the profile key opens. Whoever
-//! can write it can add keys, which only revokes devices (the contact fails
-//! closed), or delete keys, which needs the profile key and so already controls
-//! the whole profile (it could as well pin a different identity or delete the
-//! contact). The one way to delete keys without the profile key is to copy an
-//! older valid profile file back over the current one, which also un-revokes
-//! the keys learned since: that is the accepted risk R7
-//! (`docs/security/threat-model.md`, ADR 0002 section 2.10). The store decodes
-//! the set strictly (each key canonical, at most
-//! [`pigeon_store::contacts::MAX_REVOKED_KEYS`] entries, one entry per key,
-//! nothing trailing), and the contact is still rebuilt from the
-//! newest signed bytes, verified again on every load; only the tombstones are
-//! applied without a signature. The set never shrinks: the store refuses a
-//! replacement that drops a key.
-//!
-//! **The reload guard** (store format 4). The joined list lives in memory only;
-//! a load rebuilds it from the newest signed bytes and the stored set. At the
-//! entry cap, or when the joined list holds a live key the newest bytes do not
-//! list the same way (a standby key, an omitted key, a key under another id),
-//! that rebuild would admit more than the joined list did, and the next list
-//! would add keys by the rules of a fresh join. So `to_record` also stores the
-//! **allowed pairs** (the active pairs of the joined list that the newest bytes
-//! list under the same id, which stay listed) and the **pinned pairs** (every
-//! other live entry, under the id the joined list holds it; a pin counts for
-//! the cap, takes part in the choice of its id and never holds it) exactly when
-//! the plain rebuild fails or differs from the rebuild with the guard. A pinned
-//! device is not usable until a newer list the join takes lists it again at or
-//! below its id (availability only, fail closed). Both pair sets come from
-//! `VerifiedDeviceList::reload_pairs` over the joined list, never from the
-//! network; the rebuild with them is [`reload`]. The contact is written only if
-//! the rebuilt list admits no more than the joined list ([`ensure_rebuilds`]),
-//! and a guard whose two rebuilds are equal is not the encoding of any state,
-//! so it does not load.
-//!
-//! **Direction of an edit** (the profile key class R7 above): adding a pin or
-//! moving an allowed pair to the pinned pairs admits less; deleting an allowed
-//! pair or a pin, lowering the id of a pin, adding or swapping an allowed pair,
-//! and stripping the guard (rewriting a format 4 record as 1 or 3) admit more
-//! and need the profile key. Through its writer API the store refuses a
-//! replacement that raises the id of a held pin at any version, and one that
-//! deletes a held pin at the same version or when it holds a guard itself; a
-//! format 1 or 3 replacement at a higher version is proven by this module (the
-//! rebuilt list admits no more than the joined list, [`ensure_rebuilds`]), the
-//! store cannot count entries.
+//! The reload guard (store format 4): when the plain rebuild fails or differs from the guarded one,
+//! `to_record` also stores the allowed and the pinned pairs of `VerifiedDeviceList::reload_pairs`.
+//! The contact is written only if the rebuilt list admits no more than the joined list
+//! ([`ensure_rebuilds`]); a guard whose two rebuilds are equal is no state and does not load. Which
+//! edits of the record admit more: ADR 0011 section 2.8.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::{

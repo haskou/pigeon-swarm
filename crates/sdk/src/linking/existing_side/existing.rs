@@ -1,22 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The existing device's side of device linking (ADR 0025 sections 2.7 and
-//! 2.8; flow F06 part 2): the checks E1 to E8, the send of E9, and the one
-//! pending-linking state.
+//! The existing device's side of device linking (ADR 0025 sections 2.7 and 2.8; flow F06 part 2):
+//! the checks E1 to E8, the send of E9 and the one pending-linking state.
 //!
-//! [`ExistingDevice`] owns the two things that live between calls and nowhere
-//! else (memory only, gone with a restart): the temporary accounts it already
-//! provisioned (E7) and the pending linking (section 2.8.4). The steps are
-//! typed so that a step cannot be skipped:
-//!
-//! 1. [`ExistingDevice::offer`]: E1 to E7 on the text of a code, giving a
-//!    [`LinkingOffer`] that shows the check code;
+//! [`ExistingDevice`] owns the two things that live between calls (memory only, gone with a
+//! restart): the temporary accounts it already provisioned (E7) and the pending linking (section
+//! 2.8.4). The steps are typed so that none can be skipped:
+//! 1. [`ExistingDevice::offer`]: E1 to E7 on the text of a code, giving a [`LinkingOffer`] that
+//!    shows the check code;
 //! 2. the user compares it: [`LinkingOffer::confirm_typed`] or
-//!    [`LinkingOffer::confirm_displayed_match`] gives a [`ConfirmedOffer`](super::ConfirmedOffer) (E8;
-//!    the password gate is not here: `send` takes the `UserAuthorization` that
-//!    `Profile::authorize` makes, spec section 3.2, step 2);
-//! 3. [`ExistingDevice::send`]: E9, which seals the provisioning to the
-//!    verified target, puts it at the node of E2 and starts the pending
-//!    linking.
+//!    [`LinkingOffer::confirm_displayed_match`] gives a [`ConfirmedOffer`](super::ConfirmedOffer)
+//!    (E8); the password gate is not here: `send` takes the `UserAuthorization` that
+//!    `Profile::authorize` makes (spec section 3.2, step 2);
+//! 3. [`ExistingDevice::send`]: E9, which seals the provisioning to the verified target, puts it at
+//!    the node of E2 and starts the pending linking.
 
 use std::{sync::Arc, time::Duration};
 

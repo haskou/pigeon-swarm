@@ -1,28 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `forget-key-store-attempts` (spec section 3.15.7, "Remove anyway"): forgets
-//! the key store set-up attempts of a profile path that its key store can no
-//! longer answer for, after the user typed `yes`.
+//! `forget-key-store-attempts` (spec section 3.15.7, "Remove anyway"): forgets the key store set-up
+//! attempts of a profile path that its key store can no longer answer for, after the user typed
+//! `yes`. The command holds no list, key-file or store logic: it calls the one SDK entry
+//! [`forget_key_store_attempts`] and prints what it returns. Cheap refusals first: standard input
+//! must be a terminal, else it refuses before the lock and before any file of the path is opened or
+//! made (no flag, variable or file gives the answer); a count of 0 asks nothing; the answer is read
+//! with the rule of `revoke-device` (one line, at most 64 bytes, exactly `yes`) with no lock held,
+//! and the SDK judges the list again under the lock.
 //!
-//! The command holds no list, key-file or store logic: it calls the one SDK
-//! entry [`forget_key_store_attempts`] and prints what it returns. The order is
-//! fixed, cheap refusals first:
-//!
-//! 1. standard input must be a terminal, else the command refuses before the
-//!    lock, before any file of the path is opened or made and before anything
-//!    is read: no flag, variable or file gives the answer;
-//! 2. the SDK counts what a call could forget, under the lock, and releases it;
-//!    a count of 0 asks nothing;
-//! 3. the question goes to standard error and the answer is read with the rule
-//!    of `revoke-device` (one line, at most 64 bytes, exactly `yes`), with no
-//!    lock held;
-//! 4. the SDK judges the list again under the lock and the report is printed:
-//!    one line on standard output, the kept reasons and the manual text on
-//!    standard error.
-//!
-//! No text says that an item was deleted, and no text holds a name: the entry
-//! names are no secret, but they are 160 characters of noise, and the report is
-//! counts only. A name is read by hand from the files of the profile, as the
-//! manual text and the guide say.
+//! No text says that an item was deleted, and no text holds a name: the entry names are no secret,
+//! but they are 160 characters of noise, and the report is counts only. A name is read by hand from
+//! the files of the profile, as the manual text and the guide say.
 
 use std::{
     fmt::Write as _,

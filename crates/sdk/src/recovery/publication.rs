@@ -1,38 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The tail of every recovery path: the bundle and the one-time prekeys of the
-//! device (spec section 3.2; ADR 0014 sections 2.6 and
-//! 2.9; ADR 0025 section 2.8.4, the recovery paragraph, point 2 case 4).
+//! The tail of every recovery path: the bundle and the one-time prekeys of the device (spec section
+//! 3.2; ADR 0014 sections 2.6 and 2.9; ADR 0025 section 2.8.4, the recovery paragraph, point 2 case
+//! 4).
 //!
-//! `activate`, the finishing and the resume all end here. The signed bundle and
-//! batch are written to the profile's record `publication.pending.v1` and the
-//! private prekeys are sealed **before** the first request leaves
-//! ([`Profile::keep_publication`]), so a stop at any point is finished by
-//! sending the **same bytes** again: `XEdDSA` signatures are randomized, a bundle
-//! signed again at version 1 would be answered `STALE`, and only the identical
-//! bytes are answered as applied (ADR 0014 section 2.9). The state table is in
-//! `profile::pending_publication`.
+//! The signed bundle and batch are written to the record `publication.pending.v1` and the private
+//! prekeys are sealed before the first request leaves, so a stop is finished by sending the same
+//! bytes again: signatures are randomized, a bundle signed again at version 1 is answered `STALE`,
+//! and only identical bytes are answered as applied (ADR 0014 section 2.9).
 //!
-//! - [`ToPublish::Fresh`]: nothing was sent. The bundle and the batch are
-//!   signed, kept, then sent.
-//! - [`ToPublish::Again`]: a request may have left. **Nothing is signed**, no
-//!   prekey id is drawn and `one_time_prekeys` is ignored; the kept bytes go to
-//!   the node they are signed for. Another node refuses them, with no request,
-//!   until 24 hours after the first such refusal ([`RecoveryError::PublicationForAnotherNode`]
-//!   names that node and the time from which this one is served); from then on that node gets a
-//!   fresh batch and the kept bundle bytes (exit O1 of `profile::pending_publication::exits`). The
-//!   private halves a resend returns are the ones the kept batch names.
-//! - A profile that published already (private prekeys held, no record) is
-//!   refused before any request, as the second set of private prekeys always was.
-//!
-//! A refusal of a resend (`DEVICE_NOT_ACTIVE`, any other) signs nothing and
-//! keeps the record and the profile. A `STALE` after a purge is the one answer
-//! that is signed again: the bundle and a new batch above the floor the node
-//! reports, once per message and only inside the window of
-//! `profile::pending_publication::exits` (ADR 0014 section 2.6 rule (b)); beyond
-//! it the answer is `ProfileError::PublicationNodeFault`, with its cause. A
-//! floor beyond the window (a restored copy of a key that went on, or a node that reports a floor
-//! it does not hold) is the exit of a stuck publication (`finish::stuck`, ADR 0014 section 2.9):
-//! the user confirms what it removes and the key is given up under the recovery gate.
+//! [`ToPublish::Fresh`] signs, keeps and sends. [`ToPublish::Again`] signs nothing and draws no
+//! prekey id: the kept bytes go to the node they are signed for, and another node refuses them
+//! without a request until 24 hours after the first such refusal. A refused resend signs nothing
+//! and keeps the record; a `STALE` after a purge is the one answer signed again, inside the window
+//! (ADR 0014 section 2.6 rule (b)); beyond it `finish::stuck` applies. Further reasoning: ADR 0014
+//! section 2.13.
 
 use pigeon_core::{
     account::Account,

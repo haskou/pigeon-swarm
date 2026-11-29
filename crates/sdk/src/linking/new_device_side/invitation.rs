@@ -1,26 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The invitation of the new device (ADR 0025 sections 2.1, 2.6.3, 2.6.5 and
-//! 2.8.3 up to the read).
+//! The invitation of the new device (ADR 0025 sections 2.1, 2.6.3, 2.6.5 and 2.8.3 up to the read).
 //!
-//! An [`Invitation`] exists only after the node accepted the bundle, so the
-//! code it gives out always names a bundle the node holds (N0). It owns the
-//! secret [`TemporaryIdentity`] of one linking, in memory only: it takes no
-//! profile, path or store, has no `Clone`, `Debug` or `Display`, and drops (and
-//! so wipes) the identity when it ends. A restart of the app ends it; the user
-//! starts again.
+//! An [`Invitation`] exists only after the node accepted the bundle, so the code it gives out
+//! always names a bundle the node holds (N0). It owns the secret [`TemporaryIdentity`] of one
+//! linking, in memory only: it takes no profile, path or store, has no `Clone`, `Debug` or
+//! `Display`, and drops (so wipes) the identity when it ends. A restart of the app ends it; the
+//! user starts again.
 //!
-//! It ends in one of four ways, and none can be undone:
-//!
-//! - [`Invitation::complete`]: a provisioning was accepted (N7), so no later
-//!   blob can arrive;
-//! - [`Invitation::cancel`]: the user gave up;
-//! - the end of the grace ([`DELIVERY_GRACE`](crate::linking::DELIVERY_GRACE)) seen by
-//!   [`Invitation::poll`]: the invitation is wiped and a last close is tried,
-//!   which frees the node's slot early if the node's clock ran behind ours;
-//! - a failed restart.
-//!
-//! It does not close when the two minutes of the code are over: a provisioning
-//! may still be in flight during the grace (ADR 0025 section 2.6.5).
+//! It ends in one of four ways, none can be undone: [`Invitation::complete`] (a provisioning was
+//! accepted, N7, so no later blob can arrive); [`Invitation::cancel`] (the user gave up); the end
+//! of the grace ([`DELIVERY_GRACE`](crate::linking::DELIVERY_GRACE)) seen by [`Invitation::poll`],
+//! which wipes the invitation and tries a last close that frees the node's slot early if the node's
+//! clock ran behind ours; a failed restart. It does not close when the two minutes of the code are
+//! over: a provisioning may still be in flight during the grace (ADR 0025 section 2.6.5).
 
 use std::{
     collections::HashSet,

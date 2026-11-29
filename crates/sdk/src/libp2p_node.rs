@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The adapter that speaks `/pigeon/mailbox/1` to a node over libp2p (TCP or
-//! QUIC, Noise, Yamux). It speaks no other version: `/pigeon/mailbox/0` is
-//! retired and gone (ADR 0021 §2.12), and no code of this crate sends it.
+//! The adapter that speaks `/pigeon/mailbox/1` to a node over libp2p (TCP or QUIC, Noise, Yamux).
+//! It speaks no other version (ADR 0021 §2.12), and no code of this crate sends
+//! `/pigeon/mailbox/0`.
 //!
-//! Each [`Libp2pNode`] owns one swarm with a fresh in-memory identity and one
-//! connection to one node. The node peer id that goes into a signed proof is
-//! the one the handshake authenticated: the address must end in
-//! `/p2p/<peer-id>`, libp2p refuses a node that proves another id, and no peer
+//! Each [`Libp2pNode`] owns one swarm with a fresh in-memory identity and one connection to one
+//! node. The node peer id that goes into a signed proof is the one the handshake authenticated: the
+//! address must end in `/p2p/<peer-id>`, libp2p refuses a node that proves another id, and no peer
 //! id is ever taken from a message.
 //!
-//! The connection class is a type parameter ([`ClassU`] or [`ClassN`], ADR 0021
-//! section 2.13): `Libp2pNode<ClassU>` can register and read the device's own
-//! mailboxes and nothing else, `Libp2pNode<ClassN>` can write into another
-//! mailbox, and fetch, close and read the temporary linking bundle of a new device
-//! (`linking`, ADR 0025), and nothing else, so one connection never carries
-//! both. Everything
-//! that comes back is already validated by `pigeon_net::mailbox_v1` (size cap,
-//! exact field lengths, one canonical encoding) before it reaches this code.
+//! The connection class is a type parameter ([`ClassU`] or [`ClassN`], ADR 0021 section 2.13):
+//! `Libp2pNode<ClassU>` can register and read the device's own mailboxes and nothing else;
+//! `Libp2pNode<ClassN>` can write into another mailbox, and fetch, close and read the temporary
+//! linking bundle of a new device (`linking`, ADR 0025), and nothing else, so one connection never
+//! carries both. Everything that comes back is already validated by `pigeon_net::mailbox_v1` (size
+//! cap, exact field lengths, one canonical encoding) before it reaches this code.
 
 use std::marker::PhantomData;
 

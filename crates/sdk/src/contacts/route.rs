@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one function every received `DeviceList` goes through before anything
-//! else is decided about it: [`route_list`] (ADR 0011 section 2.6, merge list,
-//! points 6.1 and 6.2).
+//! The one function every received `DeviceList` goes through before anything else is decided about
+//! it: [`route_list`] (ADR 0011 section 2.6, merge list, points 6.1 and 6.2).
 //!
-//! A version above the held one goes to `VerifiedDeviceList::verify`, which
-//! joins it (point 4). A version equal to or below it (lower, an identical
-//! copy, an equal-version fork) goes to the stale step,
-//! `VerifiedDeviceList::learn_from_stale`: no signature is verified when
-//! nothing is new, and nothing but a tombstone is taken (no listed key, no
-//! addition, no id, no version). The contact keeps its newest list and its
-//! bytes; what the stale step teaches is stored with the rest of the contact's
-//! revoked set (`StoredContact::to_record`), so it survives a restart without
-//! keeping the list that taught it.
+//! A version above the held one goes to `VerifiedDeviceList::verify`, which joins it (point 4). A
+//! version equal to or below it (lower, an identical copy, an equal-version fork) goes to the stale
+//! step, `VerifiedDeviceList::learn_from_stale`: no signature is verified when nothing is new, and
+//! nothing but a tombstone is taken (no listed key, no addition, no id, no version). The contact
+//! keeps its newest list and its bytes; what the stale step teaches is stored with the revoked set
+//! of the contact (`StoredContact::to_record`), so it survives a restart without keeping the list
+//! that taught it.
 //!
-//! The function decides nothing about what a caller does with a list that
-//! teaches nothing: that depends on where the list came from
-//! ([`super::accept::Source`]). It only says what the list was.
+//! The function decides nothing about what a caller does with a list that teaches nothing: that
+//! depends on where it came from ([`super::accept::Source`]). It only says what the list was.
 
 use pigeon_crypto::{
     error::RecordError,

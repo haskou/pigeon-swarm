@@ -1,33 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Registering an own mailbox on its class U node, and rotating past a refusal
-//! (ADR 0021 sections 2.3 and 2.13).
+//! Registering an own mailbox on its class U node, and rotating past a refusal (ADR 0021 sections
+//! 2.3 and 2.13).
 //!
-//! The node answers `DENIED` to every refusal of a record: a version at or
-//! below its floor, a removed registration (it keeps a tombstone with the
-//! highest version), the held version with other bytes, a bad signature. The
-//! owner cannot tell them apart and does not need to: after a `DENIED` it
-//! signs the next version with a **new write key** and sends that. This is the
-//! `VersionNotAboveFloor` rotation of ADR 0021 section 2.3, and it happens
-//! only here, on the class U connection the registration travels on, so a
-//! rotated version is never shown to a node the owner does not read from.
+//! The node answers `DENIED` to every refusal of a record; the owner cannot tell them apart and
+//! does not need to: it signs the next version with a new write key (the `VersionNotAboveFloor`
+//! rotation of section 2.3), only here, on the class U connection the registration travels on, so a
+//! rotated version is never shown to a node the owner does not read from. A rotation makes every
+//! grant held for the old key stop working (section 2.6), so it happens only when the node refuses
+//! the record, never on a restart that finds the mailbox registered.
 //!
-//! A rotation replaces the write key, so every grant held for the old one stops
-//! working (ADR 0021 section 2.6). It therefore happens only when the node
-//! refuses the record, never on a restart that finds the mailbox registered:
-//! the device records the version the node accepted, and a start that finds the
-//! current version recorded sends nothing.
-//!
-//! A record is signed once for each version it is sent for, and every send of
-//! that version carries the same bytes: the node answers an identical record
-//! `Ok` and never charges it to the commit bucket of its mailbox (the per-prefix
-//! rate counts it like every `Register`), while a fresh signature is other
-//! bytes, which it refuses and which would rotate the write key for nothing
-//! (ADR 0021 section 2.3). What happens between two sends of the one record is the
-//! [`Resend`] of the caller: the inbox (`RotationRegisterRetry::ensure_registered`)
-//! gives up at the first failure, the linking reply retries a record that got
-//! no answer (`pigeon_new_device::machine::register_reply_mailboxes`), and the
-//! rotation retries one that got no answer or a `QUOTA_EXCEEDED` over many
-//! calls ([`RotationRegisterRetry`]).
+//! A record is signed once per version and every send of that version carries the same bytes: the
+//! node answers an identical record `Ok` and never charges it to the commit bucket, while a fresh
+//! signature is other bytes, which it refuses and which would rotate the key for nothing. Further
+//! reasoning: ADR 0021 section 2.15.
 
 pub(crate) mod retry;
 mod rotation_retry;

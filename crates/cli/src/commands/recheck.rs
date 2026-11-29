@@ -7,7 +7,7 @@
 //! [`Messenger::rotation_status`] is one line, so a user sees that the devices
 //! are still being updated (spec section 3.2.1, row `retrying`).
 //! `receive` is the only such command; a later one calls [`while_unlocked`] the
-//! same way. Split from `messaging` to keep that file under the size limit.
+//! same way.
 
 use std::{
     future::Future,

@@ -1,20 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The route of the message for one device of the recipient: a `Put` into the
-//! mailbox it granted (with the recovery of a `DENIED`), or its intro queue
-//! through the intro nodes of the card (module documentation of
-//! [`super`], step 3).
+//! The route of the message for one device of the recipient: a `Put` into the mailbox it granted
+//! (with the recovery of a `DENIED`), or its intro queue through the intro nodes of the card
+//! (module documentation of [`super`], step 3).
 //!
-//! The grant-only messages of the rotation take the same route with a blob the
-//! rotation sealed already ([`Messenger::deliver_sealed_grant`]): a `Put` with
-//! the grant held for the device, and the intro queue, sealed again at the
-//! intro size, when there is none or the node answers `DENIED`. That route has
-//! no receiver to read the own mailbox with, so its `DENIED` skips the read and
-//! goes to the intro queue at once, as the fan-out of a linked device does
-//! (`fanout.rs`).
+//! The grant-only messages of the rotation take the same route with a blob the rotation sealed
+//! already ([`Messenger::deliver_sealed_grant`]): a `Put` with the grant held for the device, and
+//! the intro queue, sealed again at the intro size, when there is none or the node answers
+//! `DENIED`. That route has no receiver to read the own mailbox with, so its `DENIED` skips the
+//! read and goes to the intro queue at once, as the fan-out of a linked device does (`fanout.rs`).
 //!
-//! A device is [`DeviceUnreachable`] only after an intro node answered with a
-//! refusal; an intro route on which no node answered is a retryable
-//! [`Delivery::Failed`] with the failure of the last node.
+//! A device is [`DeviceUnreachable`] only after an intro node answered with a refusal; an intro
+//! route on which no node answered is a retryable [`Delivery::Failed`] with the failure of the last
+//! node.
 
 use std::sync::Arc;
 

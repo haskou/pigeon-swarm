@@ -1,19 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Test-only: how many real Argon2id derivations the tests of this crate
-//! run at the same time.
+//! Test-only: how many real Argon2id derivations the tests of this crate run at the same time.
 //!
-//! Each derivation allocates a matrix of 256 MiB or more (ADR 0002 section
-//! 2.1). `cargo nextest` caps the heavy tests with the group `argon2-heavy`
-//! (`.config/nextest.toml`, at most 2 at once). `cargo test` runs the tests of
-//! one binary as threads of one process and has no group, so a slot file bounds
-//! the derivations of this binary there: [`KDF_SLOTS`], no more. The slots are
-//! advisory locks on files in the temporary directory, so they also bind
-//! separate processes.
-//!
-//! The slots admit 2 derivations at once, so the group of 2 fills. The same
-//! module exists in `pigeon-sdk` (`src/kdf_slots.rs`) and in `pigeon-store`: a test crate
-//! cannot depend on a `cfg(test)` module of another crate. The unit tests in
-//! `src/profile.rs` include this file with `#[path]`, so there is one copy here.
+//! Each derivation allocates a matrix of 256 MiB or more (ADR 0002 section 2.1). `cargo nextest`
+//! caps the `notices` binary with the group `cli-kdf` (at most 2 at once, `.config/nextest.toml`)
+//! and the other heavy tests with `argon2-heavy` (at most 6). `cargo test` runs the tests of one
+//! binary as threads of one process and has no group, so a slot file bounds the derivations of this
+//! binary there: [`KDF_SLOTS`], no more. The slots are advisory locks on files in the temporary
+//! directory, so they also bind separate processes: every slot-taking test of this crate (the
+//! `notices`, `it`, `create_identity_key_store` and `recover_key_store` binaries and the unit tests
+//! of `src/profile.rs`) shares the same 2 slot files, which fills the group of 2. The unit tests in
+//! `src/profile.rs` include this file with `#[path]`: one copy.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

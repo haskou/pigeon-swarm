@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The builders of the two messaging commands, `send` and `receive`, split from
-//! `definition` to keep that file under the size limit.
+//! The builders of the two messaging commands, `send` and `receive`.
 
 use clap::{Arg, ArgAction, Command, value_parser};
 

@@ -1,46 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The retry of the `Register` of a rotation: a `Register` that a node answers
-//! `QUOTA_EXCEEDED` for the commit bound of its mailbox, or that gets no answer,
-//! is sent again on the schedule of [`retry`](super::retry) and shown as a
-//! status (spec section 3.2.1, rows W6 and W7; section 4.5.3; ADR 0021 sections
-//! 2.3 and 4, "Rotation race").
+//! The retry of the `Register` of a rotation: one that a node answers `QUOTA_EXCEEDED` for the
+//! commit bound of its mailbox, or that gets no answer, is sent again on the schedule of
+//! [`retry`](super::retry) and shown as a status (spec section 3.2.1, rows W6 and W7; section
+//! 4.5.3; ADR 0021 sections 2.3 and 4, "Rotation race").
 //!
-//! The retry is driven by the caller, one call per tick of the run of the
-//! rotation (`ROTATION_TICK`), and reads the injected [`Clock`]: nothing sleeps
-//! in here, so a test moves a manual clock instead of waiting 60 seconds. One
-//! [`RotationRegisterRetry`] holds the wait of every mailbox of the device, one
-//! per network; it holds no process-global state.
-//!
-//! What one call does:
-//!
-//! 1. A mailbox the node already holds at its newest local version sends
-//!    nothing (`ensure_registered_with`).
-//! 2. A mailbox that waits for its next send sends nothing either
-//!    ([`RotationRegisterOutcome::Waiting`]). The wait is 60 s after the first
-//!    failure and doubles to 16 min (`retry::RetrySchedule::PRODUCTION`), per
-//!    mailbox. It runs on the wall clock of the device, so a clock that was set
-//!    back would stretch it; a reading before the last failure therefore
-//!    restarts the wait from that reading (spec section 4.5.3), and the send is
-//!    at most one wait plus one tick of the run late. The retry never gives up:
-//!    while it waits, the old write key may still be valid at the node.
-//! 3. Otherwise the **newest** local version is sent. The versions that a
-//!    rotation made while the retry waited coalesce into that one `Register`
-//!    (the commit bound of the mailbox counts commits, ADR 0021 section 2.3). A
-//!    version that was signed and failed is sent again as the same bytes, for
-//!    whatever the failure was: a second signature is other bytes, which a node
-//!    that kept the first answers `DENIED`.
-//! 4. A `QUOTA_EXCEEDED` for a [`RegisterKind::Replace`], a time-out or an
-//!    ended stream is a failure that is retried
-//!    ([`RotationRegisterOutcome::Retrying`]); it never makes a key. A
-//!    `DENIED` takes the one rotate-once path of `ensure_registered_with`, as
-//!    every `Register` does (row W5). Every other answer is returned as an
-//!    error with no wait and no status; the caller leaves the rotation pending
-//!    until the next open (row W8).
-//!
-//! The state holds no secret: the public [`MailboxRegistration`] of the last
-//! failed version (its public keys, its version and its signature), the cause,
-//! a count and two times. The status shows the network, the cause and the
-//! count, and nothing else.
+//! The caller drives it, one call per tick of the rotation run, and the injected [`Clock`] is read:
+//! nothing sleeps here. One [`RotationRegisterRetry`] holds the wait of every mailbox of the device
+//! and no global state. Per call: a mailbox the node already holds at its newest local version
+//! sends nothing; a mailbox that waits sends nothing ([`RotationRegisterOutcome::Waiting`], 60 s
+//! doubling to 16 min per mailbox, and a clock set back restarts the wait, spec section 4.5.3);
+//! otherwise the newest local version is sent, so the versions made while it waited coalesce (the
+//! commit bound counts commits, ADR 0021 section 2.3). A version signed and failed is sent again as
+//! the same bytes, because a second signature is other bytes that a node holding the first answers
+//! `DENIED`. The retry never gives up: the old write key may still be valid at the node.
+//! Further reasoning: ADR 0021 section 2.15.
 
 use std::{
     collections::BTreeMap,

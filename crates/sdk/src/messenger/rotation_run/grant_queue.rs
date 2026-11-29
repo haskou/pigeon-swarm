@@ -1,24 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The port where the rotation queues its grant-only messages ([`GrantQueue`],
-//! with the sealed [`RotationGrantMessage`]) and its product implementation:
-//! milestone M1 has no outbox (spec section 3.11.4, R4), so the queue delivers
-//! each grant-only message of a round at once, on the one per-device route of a
-//! send
-//! (`Messenger::deliver_sealed_grant`, `send/routes.rs`): a `Put` with the
-//! grant held for the device, else the intro queue, on class N connections to
-//! the class N node of the roles, never the class U one (spec section 4.5.7;
-//! ADR 0021 sections 2.5, 2.7 and 2.13). Every `Put` and intro send takes its
-//! own `SendPermit` (row D16).
+//! The port where the rotation queues its grant-only messages ([`GrantQueue`], with the sealed
+//! [`RotationGrantMessage`]) and its product implementation. There is no outbox (spec section
+//! 3.11.4, R4), so the queue delivers each grant-only message of a round at once, on the one
+//! per-device route of a send (`Messenger::deliver_sealed_grant`, `send/routes.rs`): a `Put` with
+//! the grant held for the device, else the intro queue, on class N connections to the class N node
+//! of the roles, never the class U one (spec section 4.5.7; ADR 0021 sections 2.5, 2.7 and 2.13).
+//! Every `Put` and intro send takes its own `SendPermit` (row D16).
 //!
-//! The round completes only when its messages are delivered (all or none): a
-//! node that does not answer with a refusal (`crate::error::is_refusal`; an
-//! intro route on which no node answered is such a failure, not a refusal)
-//! leaves it pending, and the next run seals and
-//! sends again (a receiver that gets one message twice keeps one grant). A
-//! device whose delivery a node refuses, or that no longer is the active holder
-//! of its id, is passed over: what cannot be delivered now heals by the intro
-//! path of its account (row W8). Nothing here logs an account, a device, a
-//! grant or a blob.
+//! The round completes only when its messages are delivered (all or none): a node that does not
+//! answer with a refusal (`crate::error::is_refusal`; an intro route on which no node answered is
+//! such a failure) leaves it pending, and the next run seals and sends again (a receiver that gets
+//! one message twice keeps one grant). A device whose delivery a node refuses, or that no longer is
+//! the active holder of its id, is passed over: it heals by the intro path of its account (row W8).
+//! Nothing here logs an account, a device, a grant or a blob.
 
 use std::future::Future;
 

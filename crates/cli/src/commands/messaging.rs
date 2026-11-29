@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The messaging commands, `send` and `receive`, with the helper that hands a
-//! received message to the user, split from `commands` to keep that file under
-//! the size limit.
+//! The messaging commands, `send` and `receive`, with the helper that hands a received
+//! message to the user.
 
 use std::{
     io::Write,

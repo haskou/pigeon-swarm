@@ -1,26 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `approve-link`, the existing device's side of flow F06 (spec section 3.2,
-//! "Linking a device", steps 2 to 4; ADR 0025 sections 2.7, 2.8.2 and 2.8.4),
-//! over the SDK's linking state of the profile ([`Profile::linking`]). The
-//! command holds no protocol, key or seed logic: the SDK checks the code,
-//! seals and sends the account, and signs the new device list.
-//!
-//! The order, cheap refusals first and the gate before every send:
-//!
-//! 1. the paste warning, then one code line (at most 1 024 bytes, spec section
-//!    3.8.3 rule 1), refused with the SDK's text and no byte of it;
-//! 2. the SDK offer, E1 to E7, for a code that was pasted (the CLI has no
-//!    camera: every code is pasted): nothing is sent and no password is read
-//!    on a refusal;
-//! 3. the check code of the fetched bundle (never of the pasted text) and the
-//!    seed warning; only an exact `yes` confirms the offer (E8,
-//!    `confirm_displayed_match`);
-//! 4. a fresh password through the gate ([`Profile::authorize`]): never the
-//!    one that opened the profile, never `--password-file`;
-//! 5. this device's own mailbox, so the new device has where to reply, then
-//!    the send (E9, [`Profile::send_linking`], which takes the authorization by
-//!    value);
-//! 6. the account number and the listing (module `listing`).
+//! `approve-link`, the existing device's side of flow F06 (spec section 3.2, "Linking a device",
+//! steps 2 to 4; ADR 0025 sections 2.7, 2.8.2 and 2.8.4), over the linking state of the profile
+//! ([`Profile::linking`]). The command holds no protocol, key or seed logic. Cheap refusals first,
+//! and the gate before every send: one pasted code line (at most 1 024 bytes, spec section 3.8.3
+//! rule 1), refused with the SDK's text and no byte of it (the CLI has no camera); the SDK offer E1
+//! to E7, after which a refusal sends nothing and reads no password; the check code of the fetched
+//! bundle (never of the pasted text) and the seed warning, where only an exact `yes` confirms (E8);
+//! a fresh password through the gate ([`Profile::authorize`]), never the one that opened the
+//! profile and never `--password-file`; this device's own mailbox, so the new device has where to
+//! reply; then the send (E9, [`Profile::send_linking`], which takes the authorization by value);
+//! the account number and the listing (module `listing`).
 
 use std::io::{self, Read, Write};
 

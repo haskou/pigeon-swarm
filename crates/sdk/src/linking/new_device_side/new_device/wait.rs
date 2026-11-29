@@ -1,24 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The wait of the new device after its reply (ADR 0025 section 2.8.5, value
-//! LV12, decided by the user on 2026-10-28), as the SDK's public types.
+//! The wait of the new device after its reply (ADR 0025 section 2.8.5, value LV12), as the SDK's
+//! public types.
 //!
 //! The wait itself is `pigeon_new_device::Machine::wait_step`: every
-//! [`LISTING_FETCH_INTERVAL`](super::LISTING_FETCH_INTERVAL) the device fetches
-//! the account's `DeviceList` from another node than the fetch before. The wait
-//! ends when:
+//! [`LISTING_FETCH_INTERVAL`](super::LISTING_FETCH_INTERVAL) the device fetches the account's
+//! `DeviceList` from another node than the fetch before. It ends when a verified newer list lists
+//! the device's key as active ([`WaitEnd::Linked`]: the caller activates the device and writes to
+//! disk for the first time); when a verified newer list lists the key as revoked (wipe); when the
+//! user cancels through [`CancelHandle`](super::CancelHandle) (wipe); or when
+//! [`NEW_DEVICE_WAIT`](super::NEW_DEVICE_WAIT) passed since the acceptance on the monotonic clock
+//! (wipe). The cap is checked before the fetch and again after the answer, so a slow node or a list
+//! that lists the device a moment too late changes nothing: it is hard.
 //!
-//! - a verified newer list lists the device's key as active: [`WaitEnd::Linked`],
-//!   the caller activates the device and writes to disk for the first time;
-//! - a verified newer list lists the key as revoked: wipe;
-//! - the user cancels, through [`CancelHandle`](super::CancelHandle): wipe;
-//! - [`NEW_DEVICE_WAIT`](super::NEW_DEVICE_WAIT) passed since the acceptance on
-//!   the monotonic clock: wipe. This is checked before the fetch and again after
-//!   the answer, so a slow node or a list that lists the device a moment too
-//!   late changes nothing: the cap is hard.
-//!
-//! This module holds the types that name the SDK's own `AcceptedProvisioning`
-//! and `DeviceDraft`, and the two methods that read the directory through
-//! [`SdkDirectory`](super::ports::SdkDirectory).
+//! This module holds the types that name the SDK's own `AcceptedProvisioning` and `DeviceDraft` and
+//! the two methods that read the directory through [`SdkDirectory`](super::ports::SdkDirectory).
 
 use pigeon_crypto::{device::DeviceId, identity_records::device_list::VerifiedDeviceList};
 

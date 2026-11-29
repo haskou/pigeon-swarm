@@ -1,29 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The accepted correspondents section of the provisioning payload (spec
-//! section 3.8.7, ADR 0025 section 2.8.2): the accounts the existing device
-//! accepted (ADR 0021 section 2.5), which the new device stores at activation
-//! so that it can answer them like the device that linked it.
+//! The accepted correspondents section of the provisioning payload (spec section 3.8.7, ADR 0025
+//! section 2.8.2): the accounts the existing device accepted (ADR 0021 section 2.5), which the new
+//! device stores at activation so that it can answer them like the device that linked it.
 //!
-//! ```text
-//! u16 correspondent_count || correspondent_count x account_id (32)
-//! ```
+//! Layout, big-endian: `u16 correspondent_count || count x account_id (32)`, the last field of the
+//! payload. There is one encoding: the entries are in strictly ascending byte order, none is the
+//! sender's own account, the count is at most [`MAX_CARRIED_CORRESPONDENTS`] and no byte follows.
 //!
-//! The section is the last field of the payload. Every integer is big-endian.
-//! There is one encoding: the entries are in strictly ascending byte order,
-//! none of them is the sender's own account, the count is at most
-//! [`MAX_CARRIED_CORRESPONDENTS`], and no byte follows.
-//!
-//! The reader sees untrusted bytes (checks N3 run before N5 binds the seed), so
-//! it bounds the count and compares it with the bytes left before it slices or
-//! allocates: a junk provisioning costs one `u16` read, two comparisons and at
-//! most 16 116 comparisons of 32 bytes (two per entry, at most
-//! [`MAX_CARRIED_CORRESPONDENTS`] entries), no hash and no
-//! curve work. The entries are account ids, never keys, so no entry needs a
-//! curve check.
-//!
-//! The set is the user's contact graph: the holders have no `Debug`, `Display`
-//! or `Serialize`, errors carry no byte of it, and the owned copy the reader
-//! hands out is wiped on drop.
+//! The reader sees untrusted bytes (N3 runs before N5 binds the seed), so it bounds the count and
+//! compares it with the bytes left before it slices or allocates: a junk provisioning costs one
+//! `u16` read, two comparisons and at most 16 116 comparisons of 32 bytes, no hash and no curve
+//! work. The entries are account ids, never keys, so none needs a curve check. The set is the
+//! user's contact graph: the holders have no `Debug`, `Display` or `Serialize`, errors carry no
+//! byte of it, and the owned copy the reader hands out is wiped on drop.
 
 use pigeon_core::frame::FRAME_OVERHEAD_BYTES;
 use pigeon_crypto::{

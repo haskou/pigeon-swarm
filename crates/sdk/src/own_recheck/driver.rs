@@ -1,27 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The driver of the periodic re-check of the own `DeviceList` while a profile
-//! is unlocked (ADR 0027 open point O1; spec section 4.7 step 5; residual R2).
+//! The driver of the periodic re-check of the own `DeviceList` while a profile is unlocked (ADR
+//! 0027 open point O1; spec section 4.7 step 5; residual R2).
 //!
-//! [`OwnListRecheck`] runs the [`RecheckSchedule`] and, for each network whose
-//! check is due, calls [`check_own_device_list`]: one short-lived class N
-//! connection to a node picked at random from the nodes of that network (ADR
-//! 0021 section 2.13). It holds no protocol logic: the schedule decides when,
-//! the check decides what, and the observation step of the profile decides what
-//! a changed list means.
+//! [`OwnListRecheck`] runs the [`RecheckSchedule`] and, for each network whose check is due, calls
+//! [`check_own_device_list`]: one short-lived class N connection to a random node of that network
+//! (ADR 0021 section 2.13). It holds no protocol logic: the schedule decides when, the check what,
+//! and the observation step of the profile what a changed list means.
 //!
-//! **Unlocked and locked.** [`OwnListRecheck::run`] is the unlocked time of one
-//! profile: it draws the first interval of every network when it starts, and it
-//! ends, and locks the schedule, when its `stop` future completes (the profile
-//! locks). Nothing is due before `run` or after it, and the next `run` draws
-//! again, so a lock never carries a timer over. Any other fetch of the own list
-//! calls [`OwnListRecheck::note_fetch`], which starts the timer of its network
-//! again.
-//!
-//! **Time.** Every due time is a reading of the injected [`MonotonicClock`],
-//! which counts the time the device is suspended (ADR 0025 section 2.8.4). A
-//! `tokio` sleep does not count a suspend on Linux and macOS, so the loop never
-//! sleeps until a due time: it sleeps one [`RECHECK_TICK`] and reads the clock
-//! again, so a device that wakes from a suspend checks at its next tick.
+//! [`OwnListRecheck::run`] is the unlocked time of one profile: it draws the first interval of
+//! every network at its start and ends, locking the schedule, when its `stop` future completes, so
+//! a lock never carries a timer over; any other fetch of the own list calls
+//! [`OwnListRecheck::note_fetch`]. Due times are readings of the injected [`MonotonicClock`], which
+//! counts the time the device is suspended (ADR 0025 section 2.8.4); a `tokio` sleep does not on
+//! Linux and macOS, so the loop sleeps one [`RECHECK_TICK`] and reads the clock again.
 
 use std::{
     future::Future,

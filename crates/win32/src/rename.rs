@@ -1,22 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The durable rename of a file in three steps: a flush of the source file, `MoveFileExW`
-//! with write-through, then a flush of the moved file.
+//! The durable rename of a file in three steps: a flush of the source file, `MoveFileExW` with
+//! write-through, then a flush of the moved file.
 //!
-//! `std::fs::rename` on Windows is `MoveFileExW(.., MOVEFILE_REPLACE_EXISTING)`: it returns
-//! when the move is in the cache, not on the disk. A profile file whose rename a later step
-//! relies on (the old locator is removed, success is reported) needs the move itself on
-//! the disk. `MOVEFILE_WRITE_THROUGH` makes `MoveFileExW` "not return until the file is
-//! actually moved on the disk" (Win32 documentation of `MoveFileExW`), and
-//! `FlushFileBuffers` (the same call as `File::sync_all`) forces the data pages out: on the
-//! source first, so the new name never points at data that is still only in the cache when
-//! the power fails between the move and the last flush, and on the moved file after.
+//! `std::fs::rename` on Windows returns when the move is in the cache, not on the disk, and a
+//! rename that a later step relies on (the old locator is removed, success is reported) needs the
+//! move on the disk. The source is flushed first, so the new name never points at data that is
+//! still only in the cache if the power fails between the move and the last flush;
+//! `MOVEFILE_WRITE_THROUGH` makes the move itself reach the disk; the moved file is flushed after.
 //!
-//! Which flags go to the system is decided here, in portable code with a unit test, so the
-//! set is pinned on every target and not only on a Windows machine.
-//!
-//! The flag set never contains `MOVEFILE_COPY_ALLOWED`: a move across volumes would become a
-//! copy followed by a delete, which is not atomic, so a source and a destination on two
-//! volumes is an error and never a silent copy.
+//! The flag set is decided here, in portable code with a unit test, so it is pinned on every
+//! target. It never contains `MOVEFILE_COPY_ALLOWED`: a move across volumes would become a copy
+//! followed by a delete, which is not atomic, so two volumes is an error and never a silent copy.
 
 /// What `durable_rename` does when the destination already exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -368,7 +368,7 @@ Each type is in a module of its own under `crates/sdk/src/profile/capability/` (
 `records.rs`, `clocks.rs`, `ledgers.rs`, `events.rs`, joined by `capability.rs`), with private fields. The module is a
 sibling of the domain modules, not an ancestor, so no domain module can read a private field of it. The types are
 `pub(in crate::profile)`, except `DeviceSigner` and `PermittedSigner`, which are `pub(crate)` with private fields:
-`Profile::signer()` and `permitted_signer()` are called from 14 files outside `profile` [E4], and a
+`Profile::signer()` and `permitted_signer()` are called from 13 files outside `profile` [E4], and a
 `pub(in crate::profile)` type in a `pub(crate)` signature is a `private_interfaces` warning, red under `-D warnings`.
 The same rule holds for any other accessor reached outside `profile`: its type is widened to `pub(crate)` in the same
 change, with the field private; today only `signer()` is [E4]. The methods are as written; `PermittedSigner` is a carrier of the
@@ -781,7 +781,7 @@ rest of this page; a work item whose measure at the start is above 8 is split, a
 |---|---|---|---|---|---|
 | Pilot | `capability/` with `Records` and `Events` over `directory` (10 files, 707 code lines); the accessors `records()` and `events()` | 10 | `directory` tests | 21 `database` and 2 `events` sites in `directory` | 5 |
 | W1 `Vault` | `root_key` leaves `Profile`; 13 methods; `authorization.rs` joins the lifecycle set; the `RootKey` type entry and the four method entries (`into_parts` and the three producers) with their controls, the inferred bindings among them; the assertions of H2 (traits and fields); the `serde` dev-dependency; `blob_probe` hook | 16 [E2, E3] | 8 | 28 (product files and their inline tests), 12 (test files) | 5 |
-| W2 `DeviceSigner` | `device` leaves `Profile`; `device_key_for_test`; 13 signing sites in 11 files; `PermittedSigner` and `permitted_signer()`; the carriers go (`OwnIntroQueue` loses its key, the intro port methods take the `IntroSigner`); the `DeviceState` type entry and the `auth_key` and `DeviceAuthKey::sign` entries with their controls; the field-bound test in `store`; the signature pins; `Profile::device()` becomes `signer()`; the 14 files outside `profile` [E4]; the reviewed-site `expect` of `first_records` moves into `DeviceSigner::first_records` (a gate hunk for the security-lead) | 24 in `profile`, 14 outside, 6 carriers | 42 files with 64 test sites [E8] | 13 signing, 13 public key, 10 registration id | 8 |
+| W2 `DeviceSigner` | `device` leaves `Profile`; `device_key_for_test`; 13 signing sites in 11 files; `PermittedSigner` and `permitted_signer()`; the carriers go (`OwnIntroQueue` loses its key, the intro port methods take the `IntroSigner`); the `DeviceState` type entry and the `auth_key` and `DeviceAuthKey::sign` entries with their controls; the field-bound test in `store`; the signature pins; `Profile::device()` becomes `signer()`; the 13 files outside `profile` [E4]; the reviewed-site `expect` of `first_records` moves into `DeviceSigner::first_records` (a gate hunk for the security-lead) | 24 in `profile`, 13 outside, 6 carriers | 42 files with 64 test sites [E8] | 13 signing, 13 public key, 10 registration id | 8 |
 | W3 `Records` | `database` leaves `Profile`; `transact`; `Profile::records()` returns the owned handle | 44 | 39 | 113 (product files and their inline tests), 90 (test files) | 3 |
 | W4 `Clocks`, `Ledgers`, `Events` | the three fields leave `Profile`; `rotation_delay` and `set_rotation_delay` stay `pub` and delegate | 6 + 11 + 4 | in W3's count where shared | 14 + 16 + 4 | 2 |
 | W5 close | the probe `profile_device_is_crate_private` deleted (the signer probes replace it); dead accessors and test hooks removed; the documents that name `device()` | `profile.rs`, the probes | none | | 3 |
@@ -1368,7 +1368,7 @@ EOF
 | `vault.rs` | V3 R5 P1 | Vault, Records |
 
 - **[E4]** Files outside the `profile` tree that reach the device state through the crate-private `Profile::device()`
-  (14): `identity.rs` (`sign`: I3, I4, I7), `identity/open_in.rs` (`reg`), `identity/revoke.rs` (`pub`), `own_devices.rs`
+  (13): `identity.rs` (`sign`: I3, I4, I7; `reg`), `identity/revoke.rs` (`pub`), `own_devices.rs`
   (`pub`), `own_list/plan.rs` (`pub`), `own_list/endings.rs` (`pub`), `port/own_intro_queue.rs` (carrier, I12 and I13),
   `new_device_draft/publish.rs` (`pub`), `new_device_draft/publish/build.rs` (`sign`: I2, I6; `reg`),
   `new_device_draft/publish/resume.rs` (`pub`), `recovery/activate.rs` (`reg`; carrier `ListingContext`),

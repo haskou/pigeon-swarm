@@ -1,23 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The intro queue of this device, as one value that only a [`Profile`] makes
-//! (ADR 0021 section 2.7, "Reading", and section 2.13).
+//! The intro queue of this device, as one value that only a [`Profile`] makes (ADR 0021 section
+//! 2.7, "Reading", and section 2.13).
 //!
-//! A read of the own intro queue is proved by the device authentication key
-//! over the account, the device id and a node nonce. Passing those three as
-//! separate arguments would let a caller read the queue of another device, or
-//! sign for an account this profile is not bound to. [`OwnIntroQueue::of`]
-//! takes all three from the profile instead: the account id the profile derived
-//! when it opened, its device id and a borrow of its device key. There is no
-//! constructor from raw parts, so an `OwnIntroQueue` of a stranger's queue
-//! cannot be built.
+//! A read of the own intro queue is proved by the device authentication key over the account, the
+//! device id and a node nonce. Passing those as separate arguments would let a caller read the
+//! queue of another device, or sign for an account this profile is not bound to, so
+//! [`OwnIntroQueue::of`] takes all three from the profile: the account id it derived when it
+//! opened, its device id and a borrow of its device key. There is no constructor from raw parts, so
+//! an `OwnIntroQueue` of a stranger's queue cannot be built. The value borrows the device key, so
+//! it has no `Debug`, `Display`, `Serialize` or `Clone`.
 //!
-//! The value borrows the device key and holds a secret reference, so it has no
-//! `Debug`, `Display`, `Serialize` or `Clone`.
-//!
-//! The proofs of a read and of a confirm are made by an [`IntroSigner`], which
-//! the queue hands to the crate only: it signs the two typed statements and
-//! nothing else, so no caller can sign bytes of its own with the device key
-//! (ADR 0028 section 2.4).
+//! The proofs of a read and of a confirm are made by an [`IntroSigner`], which the queue hands to
+//! the crate only: it signs the two typed statements and nothing else, so no caller can sign bytes
+//! of its own with the device key (ADR 0028 section 2.4).
 
 use pigeon_crypto::{
     account::AccountId, device::DeviceId, device_auth::DeviceAuthKey,

@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The test hooks of this crate: code that a test makes run in a gap of product
-//! code, where another handle of the same profile file could write. A gap owns one thread-local
-//! [`HookSlot`]; this module is the one place
-//! that arms it, clears it and runs what it holds. It exists only in test
+//! The test hooks of this crate: code that a test makes run in a gap of product code, where another
+//! handle of the same profile file could write. A gap owns one thread-local [`HookSlot`]; this
+//! module is the one place that arms it, clears it and runs what it holds. It exists only in test
 //! builds.
 //!
 //! Two behaviours, one function each:
-//! - [`run`] takes the hook out of its slot while it runs, so a hook that makes
-//!   another handle reach the same gap finds the slot empty instead of a
-//!   borrowed cell, and puts the hook back afterwards: the gap fires on every
-//!   pass (a retry loop reaches it again).
-//! - [`run_once`] takes the hook out and does not put it back: the gap fires one
-//!   time and the hook, with whatever it captured, is dropped.
+//! - [`run`] takes the hook out of its slot while it runs, so a hook that makes another handle
+//!   reach the same gap finds the slot empty instead of a borrowed cell, and puts it back
+//!   afterwards: the gap fires on every pass (a retry loop reaches it again).
+//! - [`run_once`] takes the hook out and does not put it back: the gap fires one time and the hook,
+//!   with whatever it captured, is dropped.
 //!
-//! Arming returns an [`Armed`] guard that clears the slot when it is dropped, so
-//! a test that arms a hook leaves none behind even when it panics.
+//! Arming returns an [`Armed`] guard that clears the slot when dropped, so a test that arms a hook
+//! leaves none behind even when it panics.
 
 use std::{cell::RefCell, thread::LocalKey};
 

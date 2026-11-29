@@ -1,20 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What both sides of device linking share (spec section 3.2, flow F06; ADR
-//! 0025 sections 2.4, 2.7 and 2.8.2):
+//! What both sides of device linking share (spec section 3.2, flow F06; ADR 0025 sections 2.4, 2.7
+//! and 2.8.2): the provisioning payload with its writer and strict reader and the grants it carries
+//! (`payload`, `grants`), the one reply of the new device written and read in one place (`reply`),
+//! the sealing of the payload to the verified target (`provisioning`), the [`LinkingError`] of the
+//! invitation, the offer and step four and the [`SendError`] of the send of E9 (`error`,
+//! `send_error`), and the check E2, [`connect_to_node`] (`connect`; `error` also holds `now_ms`,
+//! the one reading of the clock that stamps and checks a bundle).
 //!
-//! - `payload` and `grants`: the layout of the provisioning payload, its
-//!   writer and its strict reader, and the grants it carries;
-//! - `reply`: the one reply of the new device, written and read in one place;
-//! - `provisioning`: the sealing of the payload to the verified target;
-//! - `error` and `send_error`: the [`LinkingError`] of the invitation, the offer
-//!   and step four, and the [`SendError`] of the send of E9 (the sealing in
-//!   `provisioning` is part of that send);
-//! - `connect`: the check E2, [`connect_to_node`]; `error` also holds `now_ms`,
-//!   the one reading of the clock that stamps and checks a bundle.
-//!
-//! The fixtures of the unit tests of both sides are in `test_support` (and the
-//! files of `tests/`, which the integration tests compile too), and the word
-//! scan of the whole linking module is in `source_tests`.
+//! The fixtures of the unit tests of both sides are in `test_support`, and the word scan of the
+//! whole linking module is in `source_tests`.
 
 mod connect;
 mod error;

@@ -541,6 +541,49 @@ E9, the provisioning and the reply do not depend on the choice; only the code la
 The private-network handler refuses a linking request (section 9.5, section 9.12) because the client endpoint admits any
 `PeerId`, so the membership gate does not stop it before the handler.
 
+### 2.15 Module notes: `crates/sdk`
+
+Reasoning that the module docs of `crates/sdk` anchor here; what the sections above already state stays there.
+
+**`crates/sdk/src/linking/new_device_side/new_device.rs` (the new device's linking).**
+
+Stages: `Inviting` (`poll` reads the temporary queue, runs N1 to N6 and confirms the blobs it judged; the first
+accepted provisioning withdraws the invitation at the node, N7, so no other blob can arrive, and starts the clock of
+the wait), `Accepted` (the provisioning is held in memory; `account_number` is the number to show and
+`confirm_account_number` records the local confirmation; only then `send_reply` fetches the `DeviceList` (R3), makes
+the keys of the new device, registers its mailboxes and sends the one reply; if the numbers differ, `numbers_differ`
+sends the reply of kind "refused" once and wipes), `Waiting` (`wait` fetches the `DeviceList` every
+`LISTING_FETCH_INTERVAL` from another node each time until the list lists this device as active or the wait is wiped).
+The wait is counted from the acceptance on the suspend-counting monotonic clock and nothing moves it: not a slow
+fetch, not a listing that arrives after the cap. After a wipe the linking reads `LinkingState::Over`; a new invitation
+is made only when the user asks for one. A restart of the app drops the value, which is the end of the wait.
+
+**`crates/sdk/src/own_list/mod.rs` (the one publication of the own list).**
+
+The callers of `publish_own_device_list` are the linking on the existing device, the listing of the recovery, the
+rounds of the recovery that finish or give up, the reconcile, and the revocation of a device and of the own key. A
+round runs in one order, written once: (1) the base of the next list is built from the list this device kept and every
+verified list seen so far (`Profile::next_list_base`); the floor exists nowhere else, so a list is never signed again
+at a version that may have reached a node; (2) the operation decides: settle (sign nothing) or sign one change; (3) a
+removed device signs nothing, and at most `MAX_LISTING_ATTEMPTS` lists are signed in one publication whatever refusals
+come between and whatever the operation becomes on the way; (4) sign, keep the exact bytes in the profile (the
+unsettled offered keys and the rotation mark are written in the same transaction), and only then read the deadline of
+the linking window and send; (5) an answer that asks for a merge (`STALE`, `CONFLICT`) is believed only as far as a
+verified list that a node serves shows it (`proof`); (6) a revocation or a reconcile whose request got no answer is
+read from one fetch of the served list (`endings::learn_kept_result`): it signs and sends nothing again, and ends with
+the list taken when the served list shows what the call wanted. `publish_noting_the_keep` is the same publication with
+one more fact in its error, whether a keep of the call returned `Ok`, set in the engine right after the keep. The
+operations are a closed set that carries the witness of its own gate by type, so one signer cannot collapse the gates
+of the operations into one.
+
+**`crates/sdk/src/linking/existing_side/existing/step_four/listing.rs` (the listing).**
+
+The remaining time is read from the monotonic clock before every publish request. The key that the list offers is
+recorded in the same transaction as the kept list (`Profile::keep_offered_records`), so it is on disk before the first
+request is handed to the transport. No variant of `StepFourError` adds the offered key to the next list or removes it:
+the record of the key is the fact "a request may have left the device" and survives a kill at any point. The next list
+is built from `Profile::next_list_base`, above `max(kept, held, fetched)`, with every offered key revoked.
+
 ## 3. Threat table
 
 | # | Attacker | Attack | Defence | Result |

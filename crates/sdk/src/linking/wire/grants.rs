@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Which grants go in the provisioning and which follow it (ADR 0025 section
-//! 2.8.2, "Room"; ADR 0021 section 2.7, writer side).
+//! Which grants go in the provisioning and which follow it (ADR 0025 section 2.8.2, "Room"; ADR
+//! 0021 section 2.7, writer side).
 //!
-//! The provisioning carries the existing device's own grants, then the accepted
-//! correspondents that fit, then every other grant that fits, in the strictly
-//! ascending order of the payload. The rest of the grants, the **overflow**,
-//! does not fit the one 256 KiB message: it follows after linking step 4 in
-//! overflow batches through the new device's intro queue, as own-device
-//! messages (ADR 0025 section 2.8.6), and `total_grant_count` in the payload
-//! tells the new device to expect it. A grant that does not arrive heals by
-//! itself (the correspondent's first message is answered with a grant, spec
-//! section 3.8.11), a correspondent that does not arrive heals only when the
-//! user accepts it again, so the correspondents come before the received
-//! grants (ADR 0025 section 2.8.2, "Room").
+//! The provisioning carries the existing device's own grants, then the accepted correspondents that
+//! fit, then every other grant that fits, in the strictly ascending order of the payload. The rest,
+//! the overflow, does not fit the one 256 KiB message: it follows after linking step 4 in batches
+//! through the new device's intro queue, as own-device messages (section 2.8.6), and
+//! `total_grant_count` tells the new device to expect it. A grant that does not arrive heals by
+//! itself (the correspondent's first message is answered with a grant, spec section 3.8.11); a
+//! correspondent that does not arrive heals only when the user accepts it again, so the
+//! correspondents come before the received grants.
 //!
-//! The entries of that list live here too: a grant on its way out and one a
-//! reader got ([`CarriedGrant`], [`ReceivedCarriedGrant`]).
+//! The entries of that list live here too: a grant on its way out and one a reader got
+//! ([`CarriedGrant`], [`ReceivedCarriedGrant`]).
 
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,

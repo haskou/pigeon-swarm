@@ -1,43 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The mark of an identity change of a held contact (spec section 3.2,
-//! "Verification", section 1 row "Identity change of a pinned contact"; flow
-//! F09).
+//! The mark of an identity change of a held contact (spec section 3.2, "Verification"; flow F09).
 //!
-//! An identity change is an `IdentityDoc` of the contact's account, signed by
-//! its pinned identity key, that carries another post-quantum key. The contact
-//! rules refuse such a record and keep refusing it: the pin never moves. This
-//! module only decides whether a refused record **proves** such a change, so the
-//! profile can mark the contact as changed. The decision is pure: the caller
-//! reads the trust record before the acceptance and writes the mark after it.
+//! An identity change is an `IdentityDoc` of the contact's account with another post-quantum key,
+//! signed by the pinned identity key. The contact rules refuse it and the pin never moves; this
+//! module decides, purely, whether a refused record proves a change, so the profile can mark the
+//! contact. [`decide`] runs on every refusal of an `IdentityDoc` for a held contact. A contact
+//! already marked, and a record that does not decode canonically or carries the pinned or
+//! acknowledged post-quantum key, ask no proof; otherwise only the `Ok` of
+//! `IdentityConflict::prove` makes an [`IdentityChange`]. The proof never recomputes an account:
+//! under `AccountId` v2 (spec section 3.13.7) the keys of a conflicting record do not hash to its
+//! account.
 //!
-//! [`decide`] runs on **every** refusal of a received `IdentityDoc` for a held
-//! contact, whatever the refusal was (a pin that changed, a version that is
-//! not newer, an equivocation): `IdentityConflict::prove` has no version rule,
-//! so an older conflicting record proves the change as well as a newer one. A
-//! first sight has no pin and proves nothing (trust on first use). The steps,
-//! cheapest first:
-//!
-//! 1. a contact already marked changed asks for no proof: nothing to write and
-//!    no signature;
-//! 2. the received bytes are decoded in canonical form, and a record that does
-//!    not decode, or whose post-quantum key is the pinned key or the key the user
-//!    last acknowledged, asks for no proof either (no signature);
-//! 3. `IdentityConflict::prove` against the pinned keys of the held contact;
-//!    only its `Ok` makes an [`IdentityChange`], never one of its errors and
-//!    never step 2 alone.
-//!
-//! Cost (spec section 1 row 165): at most one `XEdDSA` check, no check of a
-//! post-quantum signature and no hash per acceptance of a contact that is not
-//! yet marked. The proof compares the record's account id and identity key with
-//! the pinned ones byte for byte and never recomputes an account: under
-//! `AccountId` v2 (spec section 3.13.7) the keys of a conflicting record do not
-//! hash to its account. A fold of several answers proves at most once
-//! (`fold.rs`).
-//!
-//! [`SendGate`] is what the mark means for a send (spec section 3.2 and section
-//! 3.6.6 item 3): a verified contact marked changed gets no send, an unverified
-//! one gets the send and a warning. An identity change never clears the
-//! Verified bit, so the block holds until the user reconfirms.
+//! [`SendGate`]: a verified contact marked changed gets no send until the user reconfirms, an
+//! unverified one gets the send and a warning (spec section 3.2 and 3.6.6 item 3). Further
+//! reasoning: ADR 0011 section 2.8.
 
 use std::fmt;
 

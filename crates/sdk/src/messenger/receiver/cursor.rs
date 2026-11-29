@@ -1,27 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the receiver remembers about the blobs of one source, in memory only.
 //!
-//! The node returns the whole queue, oldest first, and deletes only what a
-//! confirm names, so the receiver cannot count blobs: an index cursor skips an
-//! honest blob after the node drops an older one (expiry, or another reader's
-//! confirm). The receiver names every blob by the digest of the exact bytes it
-//! read (the `SHA-256` the write proof of its `Put` signs, spec section 4.5.9)
-//! and never by a name the node told it.
+//! The node returns the whole queue, oldest first, and deletes only what a confirm names, so the
+//! receiver cannot count blobs: an index cursor would skip an honest blob after the node drops an
+//! older one. The receiver names every blob by the digest of the exact bytes it read (the `SHA-256`
+//! the write proof of its `Put` signs, spec section 4.5.9), never by a name the node told it. Three
+//! sets of digests per source, each pruned to the latest answer, so none holds more than
+//! [`MAX_GET_BLOBS`]:
+//! - `handled`: opened, or refused for good, and not opened again while the node still serves them;
+//! - `due`: handled blobs whose confirm is to be sent;
+//! - `delivered`: outcome returned by [`Receiver::poll`](super::Receiver::poll), confirm waiting
+//!   until the caller has the message stored or shown.
 //!
-//! Three sets of digests per source, each pruned to the digests of the latest
-//! answer, so none holds more than [`MAX_GET_BLOBS`] digests:
-//!
-//! - `handled`: blobs that were opened, or refused for good, and are not
-//!   opened again while the node still serves them (a confirm may be pending or
-//!   lost);
-//! - `due`: handled blobs whose confirm is to be sent: the ones refused for
-//!   good, and the ones whose outcome the caller has taken;
-//! - `delivered`: blobs whose outcome [`Receiver::poll`](super::Receiver::poll)
-//!   returned and whose confirm waits for the caller to have the message
-//!   stored or shown.
-//!
-//! A blob refused for a local cause is in none of them: it is opened again on
-//! every poll. No digest is written to disk or to a log.
+//! A blob refused for a local cause is in none and is opened again on every poll. No digest reaches
+//! disk or log.
 
 use std::collections::BTreeSet;
 

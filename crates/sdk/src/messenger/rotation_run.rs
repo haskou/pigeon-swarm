@@ -1,65 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The run of the own-device revoke rotation (spec section 4.5.7, "When the
-//! rotation runs"; state table rows W3, W5, W8, W9, W10, W11 and D16 of section
+//! The run of the own-device revoke rotation (spec section 4.5.7; rows W3 to W11 and D16 of section
 //! 3.2.1; ADR 0021 section 2.6).
 //!
-//! One run is for one network, the one whose nodes the caller passes as the
-//! roles: it takes the rounds of the mailbox in that network that are due now
-//! (`Profile::due_rotation_rounds`, row W3), in stored order. A round of another
-//! network stays due and untouched for a run over the nodes of its own network:
-//! the registration of a mailbox goes to a node of its network, and no node
-//! learns a mailbox or a grantee of another network (spec section 4.5.7 draws a
-//! deadline per mailbox so that the rotations of two networks are not linked).
+//! One run is for one network, the one whose nodes the caller passes. It takes the rounds of that
+//! network that are due (`Profile::due_rotation_rounds`, row W3) in stored order; a round of
+//! another network stays untouched, so no node learns a mailbox or a grantee of another network.
 //! Per round:
-//!
-//! 1. **The new write key** (row W5): the mailbox moves to version + 1 with a
-//!    new write key and the round is linked to that version, in one
-//!    transaction (`Profile::round_mailbox`). A round linked by an earlier run
-//!    makes no second key: the stored version decides.
-//! 2. **The registration** (row W5; spec section 4.5.3; ADR 0021 section 2.13):
-//!    on a class U connection of its own to `roles.own()`, which carries
-//!    nothing else (`RotationRegisterRetry`, over
-//!    `registration::ensure_registered_with`: a version the node accepted is
-//!    not sent again; a `DENIED` rotates once more). A node that cannot be
-//!    reached, a refusal, `QUOTA_EXCEEDED` or `REGISTRATION_CLOSED` leave the
-//!    round [`PendingStep::Registration`], and the later rounds of that
-//!    mailbox wait with it. When it will be tried again is `pacing`: a
-//!    `Register` that got `QUOTA_EXCEEDED` or no answer on a 60 s doubling
-//!    schedule with a status ([`Messenger::rotation_status`]), every other end
-//!    at the next open, never on every tick.
-//! 3. **The grant-only messages** (rows W8 and W10): on a class N directory
-//!    connection to `roles.named()`, never the class U one, for every account
-//!    of `Profile::grantees` (the one enumeration of the accepted
-//!    correspondents; `grant_seal.rs`): first the grant gate on the contact
-//!    the profile holds (`Profile::held_contact_grant_refusal`), so an account
-//!    no grant of this
-//!    mailbox may go to (its `IdentityDoc` does not list the network) causes no
-//!    request; then one learning fetch of its `DeviceList` (a list the contact
-//!    rules refuse, an older one included, leaves the held verified list), then
-//!    one message per active device of that list, sealed by the
-//!    one send path of the profile (`Profile::seal_grant_only_for_device`: the
-//!    send gate, rule R4 and the session floor, PQXDH with ML-KEM-1024
-//!    then SPQR, apply as to any message; a session-starting message travels
-//!    in the 16 KiB bucket at least, or a larger one by the padding rule of
-//!    spec section 3.11.1). A device that cannot be sealed for, or that a node
-//!    refused, is skipped and the round goes on; so is an account whose stored
-//!    contact can no longer be read, which the report counts
-//!    ([`RoundReport::unreadable_contacts`]); a node that does not answer
-//!    with a refusal (`TransportError::is_refusal`: no connection, a timeout,
-//!    an internal failure, the own clock outside its window) leaves it
-//!    [`PendingStep::GrantMessages`].
-//! 4. **The queue**: the messages of the round go to the [`GrantQueue`], all or
-//!    none; a refusal leaves the round [`PendingStep::GrantMessages`], which
-//!    the runs of this open then pass over (`pacing`, row W8).
-//! 5. **The siblings** (row W9; spec section 4.5.7, "The account's own remaining
-//!    devices"): the grant of the new version goes to the active siblings
-//!    (`Profile::send_sibling_grants`); its outcome does not hold the round.
-//! 6. **The completion**: the round goes, its keys rotated for.
-//!
-//! A removed device runs nothing and sends nothing (rows W11 and D16): the run
-//! refuses before any node is asked, and every send takes its own permit. No
-//! log line or error of the run carries an account, a device, a grant or a
-//! blob.
+//! 1. the new write key (W5): version + 1 and the link of the round, in one transaction;
+//! 2. the registration (W5) on a class U connection of its own to `roles.own()`;
+//! 3. the grant-only messages (W8, W10) on a class N connection to `roles.named()`, never the class
+//!    U one;
+//! 4. the queue ([`GrantQueue`]), all or none; 5. the siblings (W9); 6. the completion. A removed
+//!    device runs nothing (W11, D16): the run refuses before any node is asked, and every send
+//!    takes its own permit. No log line or error carries an account, a device, a grant or a blob.
+//!    Further reasoning: ADR 0021 section 2.15.
 
 use std::sync::Arc;
 

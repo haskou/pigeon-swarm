@@ -1,21 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The terminal side of `create-identity`: show the seed once, ask for one
-//! group of it back, and start again with a new seed after a wrong answer
-//! (spec section 3.5, ADR 0001 section 2.5).
+//! The terminal side of `create-identity`: show the seed once, ask for one group of it back, and
+//! start again with a new seed after a wrong answer (spec section 3.5, ADR 0001 section 2.5).
 //!
-//! The seed is written to the output stream straight from the borrowed text, in
-//! groups, and never to the log. In production the stream is
-//! `pigeon_platform::terminal::UnbufferedStdout`, a duplicate of the standard
-//! output descriptor written with `write(2)`: the `LineWriter` of
-//! `std::io::stdout()` would keep a copy of the bytes that pass through it, and
-//! nothing wipes that. A standard output that is not a terminal is refused
-//! unless the caller allows it ([`check_seed_destination`]), because a file or
-//! a pipe keeps the seed where this program cannot reach it. The answer is not
-//! shown as it is typed and goes through no buffer of `std`: it is read without
-//! echo straight from standard input (`pigeon_platform::terminal`). What is
-//! said to the user (the instructions, the question) goes to the other stream
-//! (standard error), so the output of a run that is piped holds the seed and
-//! nothing else.
+//! The seed is written to the output stream straight from the borrowed text, in groups, and never
+//! to the log. In production the stream is `pigeon_platform::terminal::UnbufferedStdout`, a
+//! duplicate of the standard output descriptor written with `write(2)`: the `LineWriter` of
+//! `std::io::stdout()` would keep a copy of the bytes, and nothing wipes that. A standard output
+//! that is not a terminal is refused unless the caller allows it ([`check_seed_destination`]),
+//! because a file or a pipe keeps the seed where this program cannot reach it. The answer is read
+//! without echo straight from standard input, through no buffer of `std`. What is said to the user
+//! goes to standard error, so the output of a piped run holds the seed and nothing else.
 
 use std::io::Write;
 

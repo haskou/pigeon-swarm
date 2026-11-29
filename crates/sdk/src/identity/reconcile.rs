@@ -1,51 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The owner device publishes the merged `DeviceList` v+1 (ADR 0014 section
-//! 2.4, "Revocations that arrive below the floor" and "Revocations carried by a
-//! list refused as `CONFLICT`"; follow-up F6 of section 5).
+//! The owner device publishes the merged `DeviceList` v+1 (ADR 0014 section 2.4, "Revocations that
+//! arrive below the floor" and "Revocations carried by a list refused as `CONFLICT`"). A node never
+//! merges, so a revocation can sit in a list that is not the one served; `STALE` or `CONFLICT` then
+//! says "fetch, merge and publish the next version". This module is that instruction.
 //!
-//! A node serves the signed bytes of the highest accepted version and never
-//! merges: the account's devices join on their own side. A revocation can
-//! therefore sit in a list that is not the one served (a stale list a relay
-//! delivered, a list refused as `CONFLICT`), and the node's answer to the list
-//! that carries it is `STALE` or `CONFLICT` with the instruction "fetch, merge
-//! and publish the next version". This module is that instruction.
+//! It signs, so it runs behind the gate of spec section 3.2 (ADR 0025 section 2.8.4): it takes the
+//! [`UserAuthorization`] by value. [`DeviceIdentity::reconcile_device_list`] joins the served list
+//! with every received list and with the kept one (`Profile::next_list_base`) and publishes the
+//! join as v+1 only when it differs from the served list.
 //!
-//! The reconcile signs, so it runs behind the gate of spec section 3.2 (ADR 0025
-//! section 2.8.4: no signature of a `DeviceList` without the password or
-//! presence): it takes the [`UserAuthorization`] by value, and it is the
-//! finishing operation of a revocation that was kept and that no node
-//! confirmed. A standby, removed or unconfirmed device is refused before any
-//! request; a removed device sends nothing for its own kept revocation (ADR
-//! 0027 section 2.4).
-//!
-//! [`DeviceIdentity::reconcile_device_list`] fetches the list the node serves,
-//! joins it with every list the caller received and with the list this device
-//! kept (`Profile::next_list_base`, which also revokes every key whose linking
-//! did not settle), and **publishes the join as v+1 only when it differs from
-//! the served list**: a tombstone the served list lacks, or an entry it does
-//! not hold. A join equal to the served list publishes nothing, so calling it
-//! again after a success is free.
-//!
-//! **Received** means every list whose two signatures verify against the
-//! account's `IdentityDoc`, whatever the node answered: accepted, `STALE` or
-//! `CONFLICT`. A list that does not decode or verify teaches nothing: it is
-//! left out of the join, counted in [`Reconciled::ignored_lists`], and cannot
-//! start a publication.
-//!
-//! **The bound.** A refusal is followed by a fresh fetch and, if the join still
-//! differs, another publication, at most [`MAX_LISTING_ATTEMPTS`](crate::profile::own_records::MAX_LISTING_ATTEMPTS) in all (the
-//! one value for every loop that publishes the own list, ADR 0025 LV15): a
-//! second owner device that publishes between every fetch and publish of this
-//! one cannot keep it signing forever. A refusal is believed no further than a
-//! verified served list shows: the `current` of a `STALE` is not signed. After a
-//! `STALE`, a served list that is not above the version floor the refused list
-//! was signed over ends the loop ([`ReconcileError::StaleNotConfirmed`], the
-//! floor rule of `own_list::proof`); after a `CONFLICT`, a served list that is
-//! not newer than the one the round was built from, or that adds nothing to the
-//! join, ends it ([`ReconcileError::ConflictNotResolved`]). Another publication
-//! would only sign the same join at the next version. Every list is kept in the
-//! profile before its request leaves, so one version is never signed
-//! twice.
+//! The bound is [`MAX_LISTING_ATTEMPTS`](crate::profile::own_records::MAX_LISTING_ATTEMPTS) (ADR
+//! 0025 LV15): a second owner device cannot keep this one signing forever and a refusal counts no
+//! further than a verified served list shows ([`ReconcileError::StaleNotConfirmed`],
+//! [`ReconcileError::ConflictNotResolved`]). Each list is kept before its request leaves: one
+//! version is never signed twice. Further reasoning: ADR 0014 section 2.13.
 
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
 use pigeon_crypto::identity_records::AccountKeys;

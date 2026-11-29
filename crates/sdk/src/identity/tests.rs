@@ -7,10 +7,14 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use pigeon_core::registration::{FIRST_VERSION, network_ids, one_time_prekey_batch};
+use pigeon_core::{
+    error::CoreError,
+    registration::{FIRST_VERSION, network_ids, one_time_prekey_batch},
+};
 use pigeon_crypto::{
     creation::GROUP_LEN,
     device_bundle::{VerifiedDeviceBundle, sign_device_bundle},
+    error::RecordError,
     identity_records::{
         RecordSigner, device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc,
     },
@@ -21,6 +25,7 @@ use pigeon_crypto::{
 };
 use pigeon_platform::keystore::{Availability, TemporaryReason};
 use pigeon_proto::directory::{DirectoryRequest, RecordKind};
+use pigeon_proto::identity_records::{RecordEncodingError, RecordField};
 use pigeon_store::error::{OwnRecordError, PrekeyError, StoreError};
 
 use super::*;
@@ -312,7 +317,12 @@ async fn more_prekeys_than_one_batch_holds_publish_nothing() {
     let result = identity
         .publish_through(&mut directory, &request(101), &TestClock)
         .await;
-    assert!(matches!(result, Err(SdkError::Core(_))));
+    assert!(matches!(
+        result,
+        Err(SdkError::Store(StoreError::Prekey(
+            PrekeyError::HeldPrekeysOverCap
+        )))
+    ));
     assert_eq!(
         directory.into_node().requests,
         Vec::<DirectoryRequest>::new()
@@ -331,7 +341,15 @@ async fn an_empty_network_id_publishes_nothing() {
     let result = identity
         .publish_through(&mut directory, &bad, &TestClock)
         .await;
-    assert!(matches!(result, Err(SdkError::Core(_))));
+    assert!(matches!(
+        result,
+        Err(SdkError::Core(CoreError::Record(RecordError::Encoding(
+            RecordEncodingError::FieldLength {
+                field: RecordField::NetworkId,
+                len: 0
+            }
+        ))))
+    ));
     assert_eq!(
         directory.into_node().requests,
         Vec::<DirectoryRequest>::new()

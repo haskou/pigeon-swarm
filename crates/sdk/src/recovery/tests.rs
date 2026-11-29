@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Tests of the first half of a recovery over a directory double that replaces
-//! the transport only: seeds, keys, records and signatures are real. The
-//! second half, which makes a profile (Argon2id) and publishes, runs against
-//! the real node in `tests/it/recovery.rs`.
+//! Tests of a recovery over a directory double that replaces the transport
+//! only: seeds, keys, records and signatures are real, and the submodules that
+//! activate, settle or resume make real profiles (Argon2id and a `SQLCipher`
+//! file) over the double. The recovery against the real node stays in
+//! `tests/it/recovery.rs`.
 
 use std::sync::{
     Mutex,
@@ -25,16 +26,23 @@ use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 
 mod key_protection;
 mod leftover;
+mod over_cap;
 mod removed;
 mod resend;
 mod room;
 mod stale_node;
 
 use super::*;
-use crate::{error::TransportError, port::DirectoryConnector, scripted::ScriptedNode};
+use crate::{
+    error::{SdkError, TransportError},
+    port::DirectoryConnector,
+    scripted::ScriptedNode,
+};
 
 const SEED: &str = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const OTHER_SEED: &str = "0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+/// The suffix of the key file beside the database (ADR 0008 section 2.10).
+const KEY_FILE: &str = ".rootkey";
 
 struct TestClock;
 
@@ -56,6 +64,14 @@ impl OneNode {
             node: Mutex::new(Some(ScriptedNode::answering(answers))),
             connections: AtomicUsize::new(0),
         }
+    }
+
+    /// A connector whose node cannot be reached: a connection is counted and
+    /// fails.
+    fn unreachable() -> Self {
+        let node = Self::answering(vec![]);
+        drop(node.node.lock().unwrap().take());
+        node
     }
 
     fn connections(&self) -> usize {
@@ -125,6 +141,18 @@ fn record(bytes: Vec<u8>) -> DirectoryResponse {
     DirectoryResponse::FetchRecord { record: bytes }
 }
 
+/// The file beside `database` that ends in `suffix`.
+fn sibling(database: &std::path::Path, suffix: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(format!("{}{suffix}", database.display()))
+}
+
+/// A candidate of the account of `SEED` that found its first device listed.
+async fn candidate() -> RecoveryCandidate {
+    let (doc, list) = records(SEED, 1, &[1]);
+    let node = OneNode::answering(vec![record(doc), record(list)]);
+    begin(&node, SEED).await.unwrap()
+}
+
 async fn begin(node: &OneNode, seed: &str) -> Result<RecoveryCandidate, RecoveryError> {
     begin_recovery(node, "unused: the double needs no address", seed).await
 }
@@ -158,15 +186,23 @@ async fn an_account_the_node_never_saw_is_refused_the_same_way() {
 async fn a_refusal_that_is_not_a_missing_record_is_not_taken_for_one() {
     let node = OneNode::answering(vec![DirectoryResponse::error(ErrorCode::Internal)]);
     let error = begin(&node, SEED).await.err().unwrap();
-    assert!(matches!(error, RecoveryError::Sdk(_)));
+    assert!(matches!(
+        error,
+        RecoveryError::Sdk(SdkError::Transport(TransportError::DirectoryRefused {
+            code: ErrorCode::Internal,
+            ..
+        }))
+    ));
 }
 
 #[tokio::test]
 async fn a_node_that_cannot_be_reached_is_a_transport_error_and_not_a_missing_identity() {
-    let node = OneNode::answering(vec![]);
-    drop(node.node.lock().unwrap().take());
+    let node = OneNode::unreachable();
     let error = begin(&node, SEED).await.err().unwrap();
-    assert!(matches!(error, RecoveryError::Sdk(_)));
+    assert!(matches!(
+        error,
+        RecoveryError::Sdk(SdkError::Transport(TransportError::Connect(_)))
+    ));
 }
 
 #[tokio::test]

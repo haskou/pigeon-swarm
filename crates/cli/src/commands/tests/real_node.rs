@@ -9,21 +9,25 @@
 //! is `tests/notice_support`, which starts the prebuilt node (`PIGEON_NODE_BIN`) and
 //! makes its profiles at the same cost.
 
-use pigeon_crypto::log_forms::{self, Watched};
+use pigeon_crypto::{
+    error::LocalProtectionError,
+    log_forms::{self, Watched},
+};
+use pigeon_platform::clock::FixedClock;
 use pigeon_sdk::{DeviceAccount, RegistrationId};
 
-use super::super::{CommandError, finish, give_up, recover, resume};
+use super::super::{CommandError, finish, give_up, identity::recover_at, recover, resume};
 use crate::{
     args::{ProfileArgs, RecoverArgs, RecoverMode},
     hex,
     notice_support::{OneDevice, PASSWORD, account_with_one_device},
 };
-use pigeon_sdk::{RecoveryError, error::SdkError};
+use pigeon_sdk::{ProfileError, RecoveryError, error::SdkError};
 use zeroize::Zeroizing;
 
 /// The password of the profiles these tests make. Distinct from the fixture's
 /// own, so a test that uses the wrong one is plain to see.
-const NEW_PASSWORD: &[u8] = b"PS692 recovered device password";
+const NEW_PASSWORD: &[u8] = b"recovered device password";
 
 fn args(account: &OneDevice, profile: std::path::PathBuf, mode: RecoverMode) -> RecoverArgs {
     RecoverArgs {
@@ -128,8 +132,13 @@ fn the_account_is_shown_before_the_profile_is_made_even_when_making_it_fails() {
 
     let shown = String::from_utf8(notes).unwrap();
     assert!(shown.contains(&account_id_text(&account)), "{shown}");
+    // The store error names the missing folder by its kind only.
     assert!(
-        matches!(error, CommandError::Recovery(RecoveryError::Profile(_))),
+        matches!(
+            &error,
+            CommandError::Recovery(RecoveryError::Profile(ProfileError::Store(refused)))
+                if refused.to_string() == "file system error: NotFound"
+        ),
         "{error}"
     );
     assert!(files_in(&directory).is_empty(), "no profile was made");
@@ -198,25 +207,22 @@ fn finishing_and_giving_up_a_profile_that_is_confirmed_are_refused_and_keep_it()
     crate::notice_support::reopen(&profile, NEW_PASSWORD);
 }
 
-/// One more one-time prekey than a batch holds (the limit of `--one-time-prekeys`):
-/// the SDK builds the batch after the list is taken and before the bundle is
-/// sent, so a recovery asked for this many stops there. The node holds the list;
-/// the profile is kept with the listing confirmed and no key published.
-const MORE_PREKEYS_THAN_A_BATCH_HOLDS: usize = 101;
-
-/// Runs a recovery on `profile` that stops at the bundle step (see
-/// [`MORE_PREKEYS_THAN_A_BATCH_HOLDS`]) and returns the error `recover` gave.
+/// Runs a recovery on `profile` that stops at the bundle step and returns the
+/// error `recover` gave. The listing needs no clock, so it is published and
+/// confirmed; the bundle is then signed at a clock one second before the epoch,
+/// which the SDK refuses before anything of it is sent. The node holds the
+/// list; the profile is kept with the listing confirmed and no key published.
 fn recovery_that_stopped_at_the_bundle_step(
     account: &OneDevice,
     profile: &std::path::Path,
 ) -> CommandError {
-    let mut recovering = args(account, profile.to_path_buf(), RecoverMode::Recover);
-    recovering.one_time_prekeys = MORE_PREKEYS_THAN_A_BATCH_HOLDS;
-    run(recover(
+    let recovering = args(account, profile.to_path_buf(), RecoverMode::Recover);
+    run(recover_at(
         &recovering,
         NEW_PASSWORD,
         seed_bytes(account),
         &mut Vec::new(),
+        &FixedClock::at(std::time::UNIX_EPOCH - std::time::Duration::from_secs(1)),
     ))
     .unwrap_err()
 }
@@ -271,11 +277,14 @@ fn recover_resume_on_a_finished_profile_sends_nothing() {
 
     // The keys are held and no publication is pending: the profile published
     // already, and the refusal comes before any request (SDK tests prove the
-    // count; here the typed refusal and the profile that still opens).
+    // count; here the refusal that says a set is already held, and the profile
+    // that still opens). The store error type is not named by this crate, so
+    // the refusal is told by its text.
     assert!(
         matches!(
-            error,
-            CommandError::Recovery(RecoveryError::Sdk(SdkError::Store(_)))
+            &error,
+            CommandError::Recovery(RecoveryError::Sdk(SdkError::Store(refused)))
+                if refused.to_string() == "the profile already holds private prekeys"
         ),
         "{error}"
     );
@@ -335,7 +344,12 @@ fn a_wrong_password_signs_nothing_for_finish_or_give_up() {
         .unwrap_err();
 
         assert!(
-            matches!(error, CommandError::Recovery(RecoveryError::Profile(_))),
+            matches!(
+                error,
+                CommandError::Recovery(RecoveryError::Profile(ProfileError::Protection(
+                    LocalProtectionError::WrongPasswordOrFactor
+                )))
+            ),
             "{error}"
         );
     }
@@ -493,7 +507,7 @@ mod receive_rotation {
         });
         let (outcome, ()) = ended.expect("the command ends with its wait");
         assert!(
-            outcome.is_err(),
+            matches!(outcome, Err(CommandError::Sdk(SdkError::NothingReceived))),
             "no message was sent, so the wait ends at its timeout: {outcome:?}"
         );
     }

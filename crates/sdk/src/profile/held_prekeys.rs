@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The private prekeys the profile keeps for the device (PS-421), kept apart
+//! The private prekeys the profile keeps for the device, kept apart
 //! from the open chain: what `create-identity` hands the profile to hold, the
 //! check that a publication still fits under the cap, and the step that makes
 //! every held id a used id.
@@ -21,10 +21,11 @@ impl Profile {
     /// Checks, before any id is drawn, that this device can publish
     /// `requested` more one-time prekeys.
     ///
-    /// A profile that holds no private prekeys yet can: the batch size is
-    /// checked where the batch is made. A profile that holds some cannot take a
-    /// second set (see `pigeon_store::private_prekeys`), and says so with the
-    /// cap error first when `requested` would also go above the cap.
+    /// A profile that holds no private prekeys yet can, up to the cap: a batch
+    /// above it is refused here, before the list that carries it is built or
+    /// sent. A profile that holds some cannot take a second set (see
+    /// `pigeon_store::private_prekeys`), and says so with the cap error first
+    /// when `requested` would also go above the cap.
     ///
     /// # Errors
     /// [`PrekeyError::HeldPrekeysOverCap`], [`PrekeyError::PrivatePrekeysAlreadyHeld`],
@@ -37,7 +38,7 @@ impl Profile {
             self.device_id,
         )?;
         match held {
-            None => Ok(()),
+            None => private_prekeys::ensure_room(0, requested),
             Some(held) => {
                 private_prekeys::ensure_room(held.one_time_prekey_ids().len(), requested)?;
                 Err(StoreError::Prekey(PrekeyError::PrivatePrekeysAlreadyHeld))
@@ -46,7 +47,7 @@ impl Profile {
     }
 
     /// The private prekeys the profile holds, opened, for a publication that is
-    /// sent again (card PS-738): the set whose public halves the kept batch
+    /// sent again: the set whose public halves the kept batch
     /// names. Read before the first request, so a set that does not open sends
     /// nothing.
     ///

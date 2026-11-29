@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use pigeon_platform::clock::SystemClock;
+use pigeon_platform::clock::{Clock, SystemClock};
 use pigeon_sdk::{
     ChangeId, DeviceIdentity, Libp2pConnector, NoticeAnswer, Profile, ProfileError, PublishRequest,
     RecoveryCandidate, RecoveryError,
@@ -155,6 +155,21 @@ pub async fn recover(
     typed_seed: Zeroizing<Vec<u8>>,
     notes: &mut impl std::io::Write,
 ) -> Result<(), CommandError> {
+    recover_at(args, password, typed_seed, notes, &SystemClock).await
+}
+
+/// [`recover`] with the clock the bundle and the prekeys are signed at, so a
+/// test can stop a recovery after its list is published.
+///
+/// # Errors
+/// As [`recover`].
+pub(super) async fn recover_at(
+    args: &RecoverArgs,
+    password: &[u8],
+    typed_seed: Zeroizing<Vec<u8>>,
+    notes: &mut impl std::io::Write,
+    clock: &dyn Clock,
+) -> Result<(), CommandError> {
     let (candidate, account_id) = find_account(args, typed_seed, notes).await?;
     // The lowest free id of the fetched list: the id `activate` gives the
     // device, read before the candidate is consumed.
@@ -165,7 +180,7 @@ pub async fn recover(
             &args.profile.profile,
             password,
             args.one_time_prekeys,
-            &SystemClock,
+            clock,
         )
         .await
         .map_err(|error| settled_or_failed(error, &args.profile.profile))?;

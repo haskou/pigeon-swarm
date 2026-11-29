@@ -29,8 +29,11 @@ use super::{
     publication::{KeysRequest, publish_device_keys, to_publish},
 };
 use crate::{
-    directory::DirectoryClient, error::SdkError, identity::DeviceIdentity,
-    port::DirectoryConnector, profile::Profile,
+    directory::DirectoryClient,
+    error::SdkError,
+    identity::DeviceIdentity,
+    port::DirectoryConnector,
+    profile::{Profile, pending_publication::PublicationState},
 };
 
 mod rounds;
@@ -95,6 +98,11 @@ impl RecoveryCandidate {
     /// Every round after `STALE` decides again on the new join. A profile that
     /// never kept a list is removed ([`Removal::NothingWasSent`]).
     ///
+    /// A profile that has not made its bundle and batch yet checks, before any
+    /// round signs or sends a list, that `one_time_prekeys` fit under the cap
+    /// of a batch (spec section 4.5): a batch above it is refused with nothing
+    /// sent, and the profile and the mark are kept.
+    ///
     /// # Errors
     /// [`RecoveryError::GateRefused`]; [`RecoveryError::ListingAlreadyConfirmed`]
     /// when the profile is not unconfirmed; [`RecoveryError::Profile`] for the
@@ -104,8 +112,10 @@ impl RecoveryCandidate {
     /// [`RecoveryError::VersionFloorNotReached`] and
     /// [`RecoveryError::StaleNotConfirmed`] as in
     /// [`activate`](Self::activate); [`RecoveryError::Sdk`] for the transport
-    /// and the bundle. **Every error keeps the profile and the mark**; the next
-    /// start runs the operation again, nothing retries in the background.
+    /// and the bundle; [`RecoveryError::Sdk`] with the store error
+    /// `HeldPrekeysOverCap` for a batch above the cap. **Every error keeps the
+    /// profile and the mark**; the next start runs the operation again, nothing
+    /// retries in the background.
     pub async fn finish<C: DirectoryConnector>(
         self,
         connector: &C,
@@ -123,6 +133,12 @@ impl RecoveryCandidate {
         else {
             return Ok(Finish::Removed(Removal::NothingWasSent));
         };
+        // Before `settle` signs a list: a batch that cannot be published is
+        // refused while nothing has left the device. A resend ignores the count
+        // and a published profile is refused where it is now (`to_publish`).
+        if matches!(profile.publication_state()?, PublicationState::Fresh) {
+            profile.check_room_for_publication(one_time_prekeys)?;
+        }
         let settled = settle(
             &mut directory,
             &unfinished.context(&profile),

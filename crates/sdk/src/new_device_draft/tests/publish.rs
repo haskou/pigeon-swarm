@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
+use pigeon_store::error::{PrekeyError, StoreError};
 
 use self::{
     node::Kind,
@@ -70,7 +71,9 @@ async fn the_largest_batch_is_published_and_one_above_it_is_refused_before_anyth
     let refused = scene.publish(MAX_ONE_TIME_PREKEYS_PER_PUBLISH + 1).await;
     assert!(matches!(
         refused,
-        Err(PublishKeysError::Sdk(SdkError::Core(_)))
+        Err(PublishKeysError::Sdk(SdkError::Store(StoreError::Prekey(
+            PrekeyError::HeldPrekeysOverCap
+        ))))
     ));
     assert!(matches!(
         scene.profile.publication_state().unwrap(),

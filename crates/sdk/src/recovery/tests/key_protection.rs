@@ -26,19 +26,6 @@ const PASSWORD: &[u8] = b"a password for the recovery key protection tests";
 
 /// The suffix of the T1 attempt list beside the database.
 const ATTEMPT_LIST: &str = ".t1-attempts";
-/// The suffix of the key file beside the database (ADR 0008 section 2.10).
-const KEY_FILE: &str = ".rootkey";
-
-fn sibling(path: &std::path::Path, suffix: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(format!("{}{suffix}", path.display()))
-}
-
-/// A candidate of the account of `SEED` that found its first device listed.
-fn candidate_on(runtime: &tokio::runtime::Runtime) -> RecoveryCandidate {
-    let (doc, list) = records(SEED, 1, &[1]);
-    let node = OneNode::answering(vec![record(doc), record(list)]);
-    runtime.block_on(begin(&node, SEED)).unwrap()
-}
 
 #[test]
 fn a_recovery_follows_the_selection_and_a_refused_t1_record_is_an_error_not_a_t2_profile() {
@@ -54,7 +41,7 @@ fn a_recovery_follows_the_selection_and_a_refused_t1_record_is_an_error_not_a_t2
     let node = OneNode::answering(vec![]);
 
     let activated = with_key_store(&store, || {
-        let candidate = candidate_on(&runtime);
+        let candidate = runtime.block_on(candidate());
         runtime.block_on(candidate.activate(&node, &path, PASSWORD, 0, &TestClock))
     });
 

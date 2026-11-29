@@ -11,7 +11,21 @@ all-features = true
 [advisories]
 unmaintained = "workspace"
 yanked = "warn"
-ignore = []
+# The same entry as the root deny.toml. An ignore entry that no longer matches the lock
+# fails the check, so it goes in the same change that drops the affected version.
+unused-ignored-advisory = "deny"
+# Every ignored advisory needs an ID, a reason and a follow-up card.
+ignore = [
+    # curve25519-dalek 4.1.3 (AVX-512 backend miscomputes a scalar multiplication
+    # of an attacker-chosen point) is pulled only by snow 0.10.0 (libp2p-noise
+    # 0.47.0, libp2p 0.57.1) and has no fixed release (the fix is 5.1.0). 4.x
+    # builds that backend only under a nightly rustc; every build here is the
+    # stable pin of rust-toolchain.toml. snow uses only x-only and fixed-base
+    # multiplication, which the advisory does not affect. Closes when snow moves
+    # to curve25519-dalek >= 5.1.0: the entry stops matching and fails the check.
+    # Threat model section 2.8.
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 via snow 0.10.0 only; affected backend needs a nightly build, all builds are stable; snow uses x-only and fixed-base multiplication; closes when snow uses dalek >= 5.1.0 (closing card PS-1688, threat model 2.8)" },
+]
 
 [licenses]
 # Licences whose terms allow distribution of the combined work under

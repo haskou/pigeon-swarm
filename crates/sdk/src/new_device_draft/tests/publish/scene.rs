@@ -60,6 +60,8 @@ pub(super) struct Scene {
     new_key: DeviceAuthPublicKey,
     /// The key the facts name as the device key of the linking.
     facts_key: DeviceAuthPublicKey,
+    /// The device id the facts name for the linked device.
+    facts_device_id: DeviceId,
     listed_version: u64,
 }
 
@@ -121,6 +123,7 @@ impl Scene {
             account_id,
             new_key,
             facts_key: new_key,
+            facts_device_id: id(NEW_DEVICE),
             listed_version: 2,
         };
         scene
@@ -201,7 +204,7 @@ impl Scene {
             seed: &self.seed,
             account_id: &self.account_id,
             keys: self.doc.keys(),
-            device_id: id(NEW_DEVICE),
+            device_id: self.facts_device_id,
             device_key: self.facts_key,
             listed_version: self.listed_version,
         }
@@ -218,6 +221,12 @@ impl Scene {
             .unwrap()
             .public_key()
             .unwrap();
+    }
+
+    /// The facts name a device id that is not the profile's, with the
+    /// profile's own key.
+    pub(super) fn facts_name_another_device_id(&mut self) {
+        self.facts_device_id = id(NEW_DEVICE + 1);
     }
 
     /// The tail over this scene's node.

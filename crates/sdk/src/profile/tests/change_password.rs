@@ -220,6 +220,25 @@ fn a_new_password_that_is_not_utf8_changes_nothing() {
 }
 
 #[test]
+fn a_current_password_that_is_not_utf8_changes_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    let mut profile = t2_profile(&path);
+    let before = files_of(directory.path());
+
+    let refused = profile.change_password(&[0xff, 0xfe], NEW_PASSWORD.as_bytes());
+
+    assert!(matches!(refused, Err(ProfileError::PasswordEncoding)));
+    assert_eq!(files_of(directory.path()), before);
+    drop(profile);
+    assert!(
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+            .is_ok(),
+        "the old password still opens the profile"
+    );
+}
+
+#[test]
 fn a_failed_key_file_write_keeps_the_old_password_valid() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
@@ -388,6 +407,23 @@ fn a_new_password_that_cannot_be_set_asks_the_store_nothing() {
         refused,
         Err(ProfileError::Password(PasswordError::Empty))
     ));
+    assert_eq!(store.calls(), calls_before);
+}
+
+#[test]
+fn a_t1_current_password_that_is_not_utf8_asks_the_store_nothing_and_changes_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    let (mut profile, store) = t1_profile(&path);
+    let before = files_of(directory.path());
+    let calls_before = store.calls();
+
+    let refused = with_key_store(&store, || {
+        profile.change_password(&[0xff, 0xfe], NEW_PASSWORD.as_bytes())
+    });
+
+    assert!(matches!(refused, Err(ProfileError::PasswordEncoding)));
+    assert_eq!(files_of(directory.path()), before);
     assert_eq!(store.calls(), calls_before);
 }
 

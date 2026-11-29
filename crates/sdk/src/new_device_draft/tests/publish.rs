@@ -170,6 +170,26 @@ async fn a_profile_of_another_device_sends_nothing() {
 }
 
 #[tokio::test]
+async fn facts_that_name_another_device_id_for_the_profile_send_and_keep_nothing() {
+    let mut scene = Scene::listed(2).await;
+    scene.facts_name_another_device_id();
+
+    let outcome = scene.publish(3).await;
+
+    assert!(matches!(
+        outcome,
+        Err(PublishKeysError::NotTheLinkedProfile)
+    ));
+    assert_eq!(scene.node.kinds(), Vec::<Kind>::new());
+    assert!(matches!(
+        scene.profile.publication_state().unwrap(),
+        PublicationState::Fresh
+    ));
+    assert_eq!(scene.profile.held_one_time_prekey_ids().unwrap().len(), 0);
+    assert!(scene.profile.used_prekey_ids().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_second_publication_is_refused_after_the_node_took_the_first() {
     let scene = Scene::listed(2).await;
     scene.publish(3).await.unwrap();

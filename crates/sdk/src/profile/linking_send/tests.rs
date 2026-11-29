@@ -5,6 +5,8 @@
 //! real mailbox; nothing is a double. The send itself, with the node, is in
 //! `tests/it/linking_from_profile.rs`.
 
+mod refusals;
+
 use pigeon_proto::identity_records::NetworkId;
 
 use crate::linking::GrantSender;

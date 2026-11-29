@@ -27,6 +27,7 @@ mod key_protection;
 mod leftover;
 mod removed;
 mod resend;
+mod room;
 mod stale_node;
 
 use super::*;

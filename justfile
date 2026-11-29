@@ -1442,13 +1442,6 @@ flows:
 flows-board:
     ./kw list --json | python3 -B tools/flows/check_flows.py --kw-json -
 
-# Builds a clean clone (git ls-files --cached --others --exclude-standard, so ignored
-# and studio-only files are absent) in /tmp, runs `./dev just ci` there, removes it.
-# HOST ONLY: inside ./dev git cannot see the worktree and the script stops with a
-# message (tools/dev/clean-clone-ci.sh). Without just on the host: `bash tools/dev/clean-clone-ci.sh`.
-clean-clone-ci:
-    bash tools/dev/clean-clone-ci.sh
-
 # Public API of one crate, sorted, for a before/after diff of a refactor (PS-138):
 # `just public-api pigeon-crypto > before.txt`. HOST ONLY (starts a derived Docker image,
 # tools/refactor/Dockerfile). Without just: `bash tools/refactor/public-api.sh <package>`.

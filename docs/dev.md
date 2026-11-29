@@ -289,7 +289,6 @@ stage alone while iterating:
 | `./dev just reuse` | REUSE 3.3 compliance of the repository (`tools/guards/reuse-lint.sh`: scope list, negative controls; `e2e/artifacts` and `e2e/.cache` are left out) |
 | `./dev just wasm` | Crypto on the web target (spec §2.2.2 gate G1): `cargo test --target wasm32-unknown-unknown -p pigeon-crypto` on Node 22 or later and in headless Chromium, with real libsignal cryptography. Runs in a derived image that `./dev` selects by itself (see "The wasm stage" below); the checks' own tests run first |
 | `./dev just flows` | Flow registry `e2e/flows.yaml` against `e2e/flows/` and the flow table of `e2e/README.md` (`tools/flows/check_flows.py`), no generated output in the tree, Markdown and HTML links resolve (`tools/flows/links_gate.py`: `lychee` offline with `tools/flows/lychee.toml`, so local targets exist and `#fragments` match a heading slug or an `id`, in Markdown and in `site/*.html`; external links are allowed, never fetched; the wrapper adds the rules lychee passes silently: an undefined `[text][label]` or an unused `[label]: target`, an empty or absent scope entry, a file that is not UTF-8 or has glob characters in its path, a `<base>` element, a target outside the repository, an exit code of lychee that disagrees with its report, a `.lycheeignore` in the root, an HTML link that lychee skips silently: in `script`, `noscript`, `pre` or `code`, with `rel=nofollow`, a `prefix` attribute or a disabled stylesheet), no Spanish or unknown file types in README, CONTRIBUTING, SECURITY, docs, `design/`, `site/`, `e2e/flows.yaml` and `e2e/README.md` (`site/` is a required scope; `.figcraft` and images are binary), no internal card ids in README, CONTRIBUTING, SECURITY and the top-level `docs/*.md` (`check_card_ids.py`), `site/check_site.py` static checks; the checkers' unit tests run first |
-| `just clean-clone-ci` | Host only (needs git and Docker): copies the files `git ls-files --cached --others --exclude-standard` lists (tracked plus untracked-not-ignored, so it works before the first commit) into `/tmp/pigeon-clean-clone.XXXXXX`, runs `./dev just ci` there, removes the clone and exits with the CI exit code. Catches a CI that only passes because of ignored or untracked files. Without `just` on the host: `bash tools/dev/clean-clone-ci.sh`. Inside `./dev` git cannot see the worktree, so the script stops with an explicit message instead of copying everything. `CLEAN_CLONE_KEEP=1` keeps the clone; the cargo volumes are shared with the working tree unless `DEV_VOL_TARGET` says otherwise. Its self-test (host, git only): `bash tools/dev/clean-clone-ci-selftest.sh` |
 | `bash tools/dev/secret-service/cross-ns.sh --prefix pigeon-<card>` | Host only (needs Docker and the caller's `./dev` image; it starts containers, so it cannot run inside `./dev`): the Secret Service adapter against a bus in another pid namespace. A step of every slice end and every gate, and of the card tier of a card that touches `zbus`, `rustix`, `nix` or the bus adapter ("The cross-namespace test" and "Host steps at the slice end and the gate" below). Not part of `just ci` |
 | `just public-api <package>` | Host only (needs Docker). Prints the public API of one crate, one item per line, sorted, for a before/after diff of a refactor: `just public-api pigeon-crypto > before.txt`, refactor, `just public-api pigeon-crypto > after.txt`, `diff before.txt after.txt` (empty = same API). Uses `cargo-public-api` 0.52.0 and `nightly-2026-10-01` (rustdoc JSON is nightly-only), both pinned in `tools/refactor/Dockerfile`, a derived image built on first use on top of the `./dev` image (main image untouched; first build takes several minutes). The nightly is the `minimal` profile for the host triple only (no `rust-docs-json` component, no cross-target rust-std), and `cargo-public-api` builds in its own folder that the same layer removes, so `/target` of the image stays empty. Build output goes to its own volume `pigeon-target-refactor`. Without `just`: `bash tools/refactor/public-api.sh <package>`. `PUBLIC_API_ARGS` overrides the default `--omit blanket-impls,auto-trait-impls` |
 | Generated clippy sets (removed 2026-11-02) | Gone: `just clippy-sets-check`, `just clippy-sets-regenerate`, the `clippy-sets*.sh` scripts, the `[[generated]]`, `[[generated-closure]]` and `[[generated-stamp]]` tables of `tools/guards/clippy-bans.toml`, the `pigeon-guards clippy-sets` command and their tests. All 51 generated blocks were staged (`applies-to = "none"`) and none was applied, so they banned nothing, while every `Cargo.lock` change turned `just guards` red. Every `clippy.toml` of the repository was byte-identical before and after the removal. The `[[ban]]` entries and the reviewed pin table are unchanged, and the list reader still refuses a table it does not know, so a leftover `[[generated]]` fails `just guards`. The pinned nightly of `tools/refactor/Dockerfile` stays for `just public-api` and the key-type lint |
@@ -356,7 +355,7 @@ in 374 s, 2 slow); 23 GB in the volume after the run; 8492 tests, all passed.
 
 ## Residual outside the repository
 
-The guards and the gate scripts hold against a careless contributor (the T1 class of ADR 0004 section 10): a shape that such a contributor can produce is an escape, it fails the gate and is closed in code, and so is a fact that the diff cannot show (dependency or macro output, feature unification, the compiled set, shipped artifacts). They cannot hold what runs before or beneath them, or a deliberate writer to the repository, and they are not read as a proof about these. A check-gaming edit of a gate file is held by the `GATE-CHANGE` verdict, the approve of the security-lead or the technical-director and the diff-tree hash of ADR 0004 section 10, row 8; a check-gaming shape in product source is held only where a compiler-level holder sees it, and every other such shape (the module-tree reference shapes that the tracked-file walk no longer follows) is row 6 of that section. Three things sit outside the repository, and a change in one of them changes what every row runs: the host shell that starts the wrapper (`./dev` forwards into the container the names of its own list, and it appends `DEV_DOCKER_ARGS` raw to `docker run`, so `-e RUSTFLAGS=...` set there reaches the container; a shell function or alias on the host that replaces the wrapper or `docker` itself runs before any file of the repository), the Docker daemon (its configuration, a registry mirror, an image tag that is rebuilt under the same name), and the base images that the Dockerfiles pin by digest (trust in a base image is trust in its publisher at that digest). Five more are named in ADR 0004 section 10: the fetches of an image build (the rustup components, targets and toolchain installs, `cargo install` and the apt mirrors in the four Dockerfiles `tools/dev/Dockerfile`, `tools/guards/keylint/Dockerfile`, `tools/refactor/Dockerfile` and `tools/dev/wasm/Dockerfile` are not pinned by digest, and a digest-pinned base image does not cover them), the named volumes (the extracted registry source is not re-verified), an edit of a gate file (the `justfile` stage list and recipe bodies, `deny.toml`, `clippy.toml`, a script no self-test reads: no test pins them, so one edit turns nothing red, in the working tree or in a clean clone; review holds it, and the two-step lane has one reviewer), the Forgejo gate executor (the runner as the host user, the token file that can write a commit status, the reused volumes, the host steps that run scripts of the head tree with the Docker socket; "Done evidence and the Forgejo gate executor" below), and a `--cap-lints` flag in the environment of the build (`--cap-lints allow` or `warn` in `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS` or `CARGO_TARGET_<host>_RUSTFLAGS` lifts `forbid(unsafe_code)` for every member, `deny` does so for a source that carries `allow(unsafe_code)`, and only code or configuration on the gate can set it; the files of the repository that can carry it (the `justfile`, `dev`, the Dockerfiles, everything under `tools/` and `e2e/`) are gate paths, so an edit of one needs the `GATE-CHANGE` approve and is row 6, the "edit of a gate file" row, whatever the spelling of the flag, and a cargo configuration file is refused anywhere by the clippy-cfg rule while `tools/guards/keylint/lib-holders.sh` requires the root configuration to decode empty; every other route of the environment, a flag held in a file that an exported variable names, and a configuration file in `CARGO_HOME` or `.cargo`, is refused at the clippy stage by the compiler oracle `tools/dev/lint-oracle.sh`, a dependency of the `clippy` recipe: a flag that reaches `CARGO_ENCODED_RUSTFLAGS` of a build script is refused whatever its kind, a profile flag needs a cargo that accepts unstable features and the `stable` case refuses such a cargo, and every stage starts with no `JUST_` variable, so no variable can skip the oracle (code that a shell of the gate runs from a file or a variable is the "edit of a gate file" row); a compiler wrapper is held there for caps and lint lowering only, and its other flags are the "edit of a gate file" row; what sets the environment of the outer `just ci` process itself (the host shell, `DEV_DOCKER_ARGS`, for example `JUST_DRY_RUN` or `JUST_JUSTFILE` on that one process) is the host shell row; ADR 0004 section 10, rows 1, 6, 7 and 8, names the closing card of each). They are accepted as residual only by a decision recorded in that ADR with the user's sign-off on each row, not by a guard; the milestone gate runs from a clean clone with a new target volume (`bash tools/dev/clean-clone-ci.sh` on the host, the recipe `just clean-clone-ci` above) so that it does not rely on the state of the working tree or of an earlier build.
+The guards and the gate scripts hold against a careless contributor (the T1 class of ADR 0004 section 10): a shape that such a contributor can produce is an escape, it fails the gate and is closed in code, and so is a fact that the diff cannot show (dependency or macro output, feature unification, the compiled set, shipped artifacts). They cannot hold what runs before or beneath them, or a deliberate writer to the repository, and they are not read as a proof about these. A check-gaming edit of a gate file is held by the `GATE-CHANGE` verdict, the approve of the security-lead or the technical-director and the diff-tree hash of ADR 0004 section 10, row 8; a check-gaming shape in product source is held only where a compiler-level holder sees it, and every other such shape (the module-tree reference shapes that the tracked-file walk no longer follows) is row 6 of that section. Three things sit outside the repository, and a change in one of them changes what every row runs: the host shell that starts the wrapper (`./dev` forwards into the container the names of its own list, and it appends `DEV_DOCKER_ARGS` raw to `docker run`, so `-e RUSTFLAGS=...` set there reaches the container; a shell function or alias on the host that replaces the wrapper or `docker` itself runs before any file of the repository), the Docker daemon (its configuration, a registry mirror, an image tag that is rebuilt under the same name), and the base images that the Dockerfiles pin by digest (trust in a base image is trust in its publisher at that digest). Five more are named in ADR 0004 section 10: the fetches of an image build (the rustup components, targets and toolchain installs, `cargo install` and the apt mirrors in the four Dockerfiles `tools/dev/Dockerfile`, `tools/guards/keylint/Dockerfile`, `tools/refactor/Dockerfile` and `tools/dev/wasm/Dockerfile` are not pinned by digest, and a digest-pinned base image does not cover them), the named volumes (the extracted registry source is not re-verified), an edit of a gate file (the `justfile` stage list and recipe bodies, `deny.toml`, `clippy.toml`, a script no self-test reads: no test pins them, so one edit turns nothing red, in the working tree or at the gate; review holds it, and the two-step lane has one reviewer), the Forgejo gate executor (the runner as the host user, the token file that can write a commit status, the reused volumes, the host steps that run scripts of the head tree with the Docker socket; "Done evidence and the Forgejo gate executor" below), and a `--cap-lints` flag in the environment of the build (`--cap-lints allow` or `warn` in `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS` or `CARGO_TARGET_<host>_RUSTFLAGS` lifts `forbid(unsafe_code)` for every member, `deny` does so for a source that carries `allow(unsafe_code)`, and only code or configuration on the gate can set it; the files of the repository that can carry it (the `justfile`, `dev`, the Dockerfiles, everything under `tools/` and `e2e/`) are gate paths, so an edit of one needs the `GATE-CHANGE` approve and is row 6, the "edit of a gate file" row, whatever the spelling of the flag, and a cargo configuration file is refused anywhere by the clippy-cfg rule while `tools/guards/keylint/lib-holders.sh` requires the root configuration to decode empty; every other route of the environment, a flag held in a file that an exported variable names, and a configuration file in `CARGO_HOME` or `.cargo`, is refused at the clippy stage by the compiler oracle `tools/dev/lint-oracle.sh`, a dependency of the `clippy` recipe: a flag that reaches `CARGO_ENCODED_RUSTFLAGS` of a build script is refused whatever its kind, a profile flag needs a cargo that accepts unstable features and the `stable` case refuses such a cargo, and every stage starts with no `JUST_` variable, so no variable can skip the oracle (code that a shell of the gate runs from a file or a variable is the "edit of a gate file" row); a compiler wrapper is held there for caps and lint lowering only, and its other flags are the "edit of a gate file" row; what sets the environment of the outer `just ci` process itself (the host shell, `DEV_DOCKER_ARGS`, for example `JUST_DRY_RUN` or `JUST_JUSTFILE` on that one process) is the host shell row; ADR 0004 section 10, rows 1, 6, 7 and 8, names the closing card of each). They are accepted as residual only by a decision recorded in that ADR with the user's sign-off on each row, not by a guard; the milestone gate runs on the Forgejo runner in a checkout of the milestone tip with a new target volume (the milestone mode of the job, "Done evidence and the Forgejo gate executor" below) so that it does not rely on the state of the working tree or of an earlier build.
 
 ## Key-type lint: libsignal key types only inside `crates/crypto/src/keys`
 
@@ -558,7 +557,7 @@ Owner mode checks the packages you name and everything that depends on them:
    base commit, the number of changed files, one `RAN` or `SKIP` line per family (paths
    only, never git configuration, remote URLs or git's own messages) and the seconds each
    family took, and the cross-namespace reminder when a changed path asks for it (item 7). The gate does not select: `just guards`, and with it `just ci` and the
-   clean-clone run, runs all three families whatever changed, so a skip on a card is a
+   milestone gate, runs all three families whatever changed, so a skip on a card is a
    deferral to the gate and never an exemption.
 
    The selection is a closed table over the changed paths, first row wins, and a path that
@@ -720,7 +719,7 @@ Owner mode checks the packages you name and everything that depends on them:
    A tracked file at one of those names, or a path below one, is an unknown path and selects
    every family.
 
-   What a skip defers to the gate (`just guards`, or the clean-clone run):
+   What a skip defers to the gate (`just guards`, or the milestone gate):
    - Self-tests skipped (a source change under a member other than `core`, `crypto`,
      `platform`; a change under `docs`, `design`, `site` or `.config/nextest.toml`): the guard
      tool's own `cargo fmt`, `clippy` and tests are not run, including its tests of the
@@ -1115,18 +1114,16 @@ DEV_VOL_TARGET=pigeon-target-<card> bash tools/dev/secret-service/cross-ns.sh --
 
 ### Host steps at the slice end and the gate
 
-Two steps need the host and are in no recipe: they are done by hand, and their result goes into the gate report or the
-card's hand-back.
-
-1. `bash tools/dev/clean-clone-ci.sh` (`just clean-clone-ci`): the full `just ci` from a clean clone, on a new target volume.
-2. `bash tools/dev/secret-service/cross-ns.sh --prefix pigeon-<name>` as above, with a target volume of the run.
-
-Both run at **every slice end and at every gate** (milestone and release), after the last card of the slice or milestone is
-integrated, whether or not a card of it touched the Secret Service. The report names the result of each.
+One step needs the host and is in no recipe: it is done by hand, and its result goes into the gate report or the card's
+hand-back: `DEV_VOL_TARGET=pigeon-target-<name> bash tools/dev/secret-service/cross-ns.sh --prefix pigeon-<name>` as above, with a target
+volume of the run. It runs at **every slice end**, after the last card of the slice is integrated, whether or not a card of it touched the
+Secret Service. At a **milestone gate** nothing is run by hand: the milestone mode of the Forgejo job runs the full `just ci`,
+`just ci-selftest`, this step and the e2e step on one new target volume ("Done evidence and the Forgejo gate executor" below), and
+its verdict line is the gate's result.
 
 ### Done evidence and the Forgejo gate executor
 
-The local Forgejo runs every group run. `.forgejo/workflows/group-run.yml` (`pull_request_target`) takes `.forgejo/scripts/ci-job.sh` from the
+The local Forgejo runs every group run and the milestone gate. `.forgejo/workflows/group-run.yml` (`pull_request_target`) takes `.forgejo/scripts/ci-job.sh` from the
 base commit of the pull request `group-run PS-NNN [PS-MMM ...]`; the head commit is only the tree under test. The job runs host steps 1 and 2 of
 "Group run: `just group-run`", then the host steps that the summary names as pending (the e2e step and the cross-namespace step), each on the tree
 hash the group run printed, and ends with `CI-VERDICT GREEN`, `RED`, `GATE-CHANGE` or `REFUSED`. The commit status of the head is what the
@@ -1135,7 +1132,45 @@ flow) is a path of `.forgejo/gate-paths.txt` like `tools/` and `.forgejo/`: a di
 approve of `security-lead` or `technical-director` given after the card's last rework (only the card's reviewer can approve, so a card whose diff
 touches a gate path names one of these two as its reviewer at definition, else Done is refused). The approve names the gate files it covers (the
 security-lead's, or the technical-director's when the security-lead wrote the change). What the executor trusts, and what no test can hold, is
-ADR 0004 section 10, row 8.
+ADR 0004 section 10, row 8. The CI tree is a worktree of the head commit: it holds the files of the commit and nothing else (no `internal/`,
+no `spikes/`, no studio file); the guards read tracked files only and the flows checks skip `internal/` when it is absent. The job hands its
+token to the one `git` process that fetches, through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0` and `GIT_CONFIG_VALUE_0` in that process's
+environment only (never in an argument), and unsets it after the fetch, so no script of the head tree sees it.
+
+**Milestone mode.** A pull request titled `milestone-gate <milestone>` (the title matches `^milestone-gate M[0-9A-Z]+(\.[0-9]+)?$`, for
+example `milestone-gate M1.5`), from the branch `gate/<milestone>` of the same repository into the milestone branch, runs the gate of the
+milestone in place of a group run. The producer opens it, as the gate card says; mechanically any holder of a Forgejo token can, the job
+cannot authenticate the opener and claims no identity, and `tools/kanban/ci.mjs` never matches this title, so the run is never the Done
+evidence of a card. The producer first commits the `closed:` line of `e2e/flows.yaml` (the gate guide), then makes the head from the tip
+with `git commit-tree <tip>^{tree} -p <tip>`: an empty commit (Forgejo needs a head that differs from the base) whose tree is the tip tree.
+The job (`.forgejo/scripts/ci-job.sh` of the base, which is a file of the tested tree, so the tree hash binds the judge too):
+
+1. Refuses (`CI-VERDICT REFUSED`, exit 2, before any build) a title or a head branch that does not match (the branch is exactly
+   `gate/<milestone>` of the title), a head from another repository, a head that has not exactly one parent equal to the base, a head
+   tree that is not the base tree, a CI tree that holds anything but the files of the commit (`git status --porcelain=v1 --ignored=matching --untracked-files=all`
+   prints nothing) or whose `./dev @where` prints a `studio_mount` line, and a target volume `pigeon-target-<name>-gate` or an e2e volume
+   `pigeon-<name>-gate-e2e-other` that exists, where `<name>` is the milestone lower-cased with every character but letters and digits
+   dropped (`M1.5` gives `m15`). It takes the lock `scratch/ci-<name>-gate.lock` before it fetches or looks at a volume, so two runs of one milestone never overlap.
+2. Creates the volume itself (label `pigeon.gate.head=<head sha>`), checks inside the container that none of `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, `CARGO_BUILD_RUSTC_WRAPPER`,
+   `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER`, `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS` and `CARGO_TARGET_<triple>_RUSTFLAGS` is set,
+   and that the volume carries the label of this run (a volume that already existed is refused), and prints the stage list of `just ci` and the steps of `just ci-selftest`, so the gate report can compare
+   the stages with the previous gate.
+3. Runs four steps, all of them, with no early stop and no condition: `./dev just ci`, `./dev just ci-selftest`, the cross-namespace step
+   and the e2e step ("The e2e host step", on the gate volume for F06, the other runners on `pigeon-<name>-gate-e2e-other`, prefixes
+   `pigeon-<name>-gate-...`). Every `./dev` and host-step call runs under `env -i` with a literal list of names (`PATH`, `HOME`, the Docker
+   client variables, `DEV_MIN_FREE_GB`, `CARGO_BUILD_JOBS` when set, `DEV_VOL_TARGET`, `DEV_SCCACHE=0`), so `DEV_DOCKER_ARGS`, a `RUSTFLAGS` or
+   a compiler cache of the runner never reaches a step, and `DEV_SCCACHE=0` has no override. The tree hash of `tools/dev/tree-hash.py` is
+   taken at checkout and compared before and after every step; a step whose check fails is red whatever its exit status.
+4. Prints one line per step, `milestone step <name>: exit <n>`, and ends `CI-VERDICT GREEN: milestone <milestone>, head <head sha>, tree <tree id>, tree hash <hash>` only when
+   the four exits are 0 and every hash was equal; otherwise `CI-VERDICT RED`. It never ends `GATE-CHANGE`: the tested tree is the judge's own tree.
+   Its worktree, its branch `ci/<name>-gate` and its `refs/ci/<name>-gate/` are removed on every path out. The two volumes are kept: the producer removes
+   them when the gate closes, and a rerun for the same milestone is refused until then.
+
+What this mode holds: each refusal and each red above was proved by a planted edit on a probe pull request when the mode was built (an unclean
+tree, a changed tree, a wrong parent, a wrong title, an existing volume, a deleted tracked file, the compiler cache, a `RUSTFLAGS` through
+`DEV_DOCKER_ARGS`, a write after the tree hash, and planted failures in each of the four steps). A later edit of the milestone mode is a change of `.forgejo/`, so it
+needs the approve of the security-lead or the technical-director and reruns the probes of the hunks it touches. The coverage report of the
+gate is a separate step of the gate card, on a tree that equals the tree of the verdict.
 
 The board refuses `./kw done` unless the most recently updated `group-run` pull request that names the card has a green status on its head and the
 card has had no claim, submit, changes or reject since; a later push to the pull request is a new head with no status. That check stays as it is.
@@ -1158,8 +1193,13 @@ On top of it, the done note of every card carries, and the producer checks befor
    board event, so this hash is what ties the approve to the tested head.
 
 A later push voids the evidence. A Forgejo re-run counts only with a note on a flake card. A landed commit that fails 2 to 4, or a card that
-reached Done without a run, is `NO-CI` in the milestone audit, which reruns checks 2 and 4 for every Done commit. At a squash to `main` the producer
-checks `git merge-base --is-ancestor main <tip>` and that the tree of the squash commit equals `<tip>^{tree}` before the push counts.
+reached Done without a run, is `NO-CI` in the milestone audit, which reruns checks 2 and 4 for every Done commit.
+
+**The squash of a milestone** counts only with the milestone mode of the job on the tree that is squashed. Before the push the producer checks, and a
+mismatch means a new snapshot and a new run: the commit status of the head `H` of the `milestone-gate` pull request is `success`; the job log of that run
+ends with the `CI-VERDICT GREEN` line that names `H` and a tree `T`; `git rev-parse H^{tree}` equals `T`, `<tip>^{tree}` and `<squash>^{tree}`; and
+`git merge-base --is-ancestor main <tip>` exits 0. Because the `closed:` line of `e2e/flows.yaml` is committed before the snapshot and only
+`internal/gates/` (not tracked) changes after the gate tree, no tracked file differs between the tested tree and the squash.
 
 ## The fuzz stages
 
@@ -1437,12 +1477,12 @@ no remote or cloud backend is configured and nothing is sent anywhere.
   run `./dev` on it, like the cargo registry volume; a process in a `./dev`
   container can write any entry. Entries are checked by their key only, so this
   is a convenience cache for a developer machine, not a build-provenance
-  store: a release or an audit build uses `DEV_SCCACHE=0`. The clean-clone gate
-  (`tools/dev/clean-clone-ci.sh`, `just clean-clone-ci`) follows that rule: it
-  defaults `DEV_SCCACHE=0` for the `./dev just ci` run in the clone, so the gate
-  compiles from source. A `DEV_SCCACHE` set by the caller wins (for example
-  `DEV_SCCACHE=1` to warm a throwaway run);
-  `tools/dev/clean-clone-ci-selftest.sh` asserts both.
+  store: a release or an audit build uses `DEV_SCCACHE=0`. The milestone gate
+  (the milestone mode of `.forgejo/scripts/ci-job.sh`) follows that rule: its step
+  environment forces `DEV_SCCACHE=0` and no caller value overrides it (the runner has no
+  caller), and it refuses to start when a compiler wrapper or a rustc flag reaches the
+  container, so the gate compiles from source. The gate probes assert both (the
+  planted `DEV_SCCACHE=1` and the planted `DEV_DOCKER_ARGS` are refused).
 - **Statistics are per container.** The server dies with the container, so read
   the hit rate in the same run:
   `./dev sh -c 'cargo test -p pigeon-crypto; sccache --show-stats'`. A second
@@ -1725,7 +1765,7 @@ mkdir -p "$out" || { echo "e2e host step: refused, cannot make $out"; exit 1; }
 tree() { h=$(python3 -I tools/dev/tree-hash.py "$PWD" "$out/tree-$1.txt") || return 1; echo "e2e host step: tree hash at $1: $h"; [ "$h" = "$hash" ]; }
 tree start || { echo "e2e host step: VOID, the tree is not the one the group run tested"; exit 1; }
 keep=(PATH="$PATH" HOME="$HOME")
-for v in DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG XDG_RUNTIME_DIR DEV_MIN_FREE_GB CARGO_BUILD_JOBS; do [ -z "${!v+x}" ] || keep+=("$v=${!v}"); done
+for v in DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG XDG_RUNTIME_DIR DEV_MIN_FREE_GB CARGO_BUILD_JOBS DEV_SCCACHE; do [ -z "${!v+x}" ] || keep+=("$v=${!v}"); done
 source tools/dev/guards-select.sh || { echo "e2e host step: refused, cannot read tools/dev/guards-select.sh"; exit 1; }
 mapfile -t runners < <(gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh)
 names=; for run in "${runners[@]}"; do names+=" $(basename "$(dirname "$run")")"; done
@@ -1761,10 +1801,10 @@ runner, and a tree with no F06 folder is not an error and drops no runner. F06 i
 (about 4.5 minutes) run while the group run is still going, so they are off the critical path.
 `env -i` with an allow list: a runner gets no variable of the producer's shell, so nothing narrows or bends the run (`E2E_SKIP_BUILD`,
 `E2E_ALLOW_STALE_IMAGES`, `E2E_NODE_MODE`, `E2E_NODES`, `E2E_KEEP`, `E2E_CAPTURE_GRACE`, `E2E_HEALTH_DISABLE`, `E2E_DHT_*`, `E2E_SUBNET`,
-`E2E_RUN_ID`, `CANARY_ORACLE`, `PIGEON_NODE_IMAGE`, `TMPDIR`, a stray `DEV_*` and every other name stay out). Kept: `PATH` (the tools) and `HOME`
+`E2E_RUN_ID`, `CANARY_ORACLE`, `PIGEON_NODE_IMAGE`, `TMPDIR`, a stray `DEV_*` other than the one kept below, and every other name stay out). Kept: `PATH` (the tools) and `HOME`
 (the Docker client configuration and the `./dev` home); `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG` and `XDG_RUNTIME_DIR` when set (the
 way to the daemon); `DEV_MIN_FREE_GB` and `CARGO_BUILD_JOBS` when set (the session's disk floor and build cap for the `./dev` call of the F06 runner,
-never lower or wider than the session's). Each runner builds its images from the tree and checks the inputs digest. The values the step sets are the
+never lower or wider than the session's); `DEV_SCCACHE` when set (the compiler-cache switch of the same `./dev` call: the milestone gate sets 0 there, so the F06 and F07 builds compile from source; unset leaves the default of `./dev`, on). Each runner builds its images from the tree and checks the inputs digest. The values the step sets are the
 variables of the command itself. The private tags (`pigeon-node:psNNN-e2e`, `pigeon-cli:psNNN-e2e`, the sidecar and tool images) and the container prefixes
 (`pigeon-psNNN-<flow>`) keep the images and containers of two trees apart. The image builds have no shared target cache (the
 `/build/target` BuildKit cache mounts, shared by every checkout through a fixed id, let cargo reuse crates another tree compiled and gave a
@@ -2454,8 +2494,8 @@ copy, and that copy behaves like this:
   `studio_mount=<path>:ro`.
 - `./dev @where` prints the tree kind, the `/w` mount and the target volume.
 - Git does not work inside the container of a worktree: its `.git` file points
-  to a folder outside the mount. Commands that need git (`just clean-clone-ci`,
-  commits) run on the host.
+  to a folder outside the mount. Commands that need git (commits, `git worktree`)
+  run on the host.
 
 The worktrees are made and removed by the maintainer who integrates the work,
 with `tools/studio/worktree.sh create PS-NNN`, `remove PS-NNN [--volume]

@@ -3,8 +3,11 @@
 //! are really signed and the list a node serves is really observed, so a due
 //! check shows as a raised notice. The draws are a script of chosen values and
 //! the clock is moved by hand; only the node connection is a double, which
-//! serves one list and counts the connections opened. The loops of `run` wait
-//! on real time with a short tick, always under a deadline.
+//! serves one list and counts the connections opened. The tests of `run` pause
+//! the tokio clock (`start_paused`): a sleep ends only when the runtime has
+//! nothing else to do, so every tick of the loop that falls inside a window runs
+//! before the window ends, whatever the load of the host, and a deadline that
+//! expires means the loop did not do the work.
 
 use std::{
     cell::RefCell,
@@ -29,14 +32,12 @@ use crate::{
     profile::own_observation::tests::{Scene, device, new_key},
 };
 
-/// The longest a test waits for the loop: a failing test ends, it never hangs.
-/// A passing wait takes milliseconds (the test tick is 5 ms), and a mutant of
-/// the loop must fail inside the 20 s that `cargo-mutants` allows a run, so the
-/// deadline is far below it (a mutant that waits it out would end as TIMEOUT,
-/// not as a kill).
+/// The longest a test waits for the loop, in virtual time: a failing test ends,
+/// it never hangs. The clock is paused, so an expired deadline costs no real time
+/// and a mutant of the loop ends as a failed assertion, never as a TIMEOUT.
 const DEADLINE: Duration = Duration::from_secs(5);
 
-/// The tick of the loop in a test.
+/// The tick of the loop in a test (virtual time: the tokio clock is paused).
 const TEST_TICK: Duration = Duration::from_millis(5);
 
 /// Answers `below(bound)` from a script and remembers every bound it was asked.
@@ -353,7 +354,7 @@ async fn until(mut condition: impl FnMut() -> bool) {
     .expect("the condition held before the deadline");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn run_checks_a_due_network_and_stops_at_the_stop_signal() {
     let (scene, added, list) = scene_with_a_newer_list();
     let directory = Directory::serving(list);
@@ -370,6 +371,8 @@ async fn run_checks_a_due_network_and_stops_at_the_stop_signal() {
 
     let control = async {
         until(|| recheck.schedule().is_running()).await;
+        // Ten ticks of the loop run in this sleep, each one reading the clock.
+        tokio::time::sleep(TEST_TICK * 10).await;
         assert!(
             directory.asked().is_empty(),
             "no check before the first draw is due"
@@ -398,7 +401,7 @@ async fn run_checks_a_due_network_and_stops_at_the_stop_signal() {
     assert_eq!(directory.asked().len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_run_after_a_lock_draws_again() {
     let (scene, _added, list) = scene_with_a_newer_list();
     let directory = Directory::serving(list);

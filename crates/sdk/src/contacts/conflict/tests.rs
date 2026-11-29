@@ -176,6 +176,10 @@ fn with_forged_classical_signature(doc: &[u8]) -> Vec<u8> {
     signed.encode().unwrap()
 }
 
+/// The result of every conflicting record: refused at the account step (see the
+/// module doc), whatever the mark that is decided apart from it.
+const ACCOUNT_REFUSED: SdkError = SdkError::PeerRecord(RecordError::WrongAccount);
+
 fn record(
     verified: bool,
     conflict: Option<&PqKeyBytes>,
@@ -244,7 +248,7 @@ fn a_forged_classical_signature_marks_nothing() {
 
     let (result, change, counts) = held.accept(Source::Served, KnownTrust::default(), &forged);
 
-    assert!(result.is_err());
+    assert_eq!(result.err(), Some(ACCOUNT_REFUSED));
     assert!(change.is_none(), "no proof, no mark");
     assert_eq!(
         counts.classical_signature_checks, 1,
@@ -260,7 +264,7 @@ fn another_account_with_the_same_pq_key_marks_nothing() {
 
     let (result, change, counts) = held.accept(Source::Served, KnownTrust::default(), &bobs);
 
-    assert!(result.is_err());
+    assert_eq!(result.err(), Some(ACCOUNT_REFUSED));
     assert!(change.is_none());
     assert_eq!(counts.classical_signature_checks, 0);
 }
@@ -276,7 +280,7 @@ fn another_account_with_another_pq_key_marks_nothing() {
 
     let (result, change, counts) = held.accept(Source::Served, KnownTrust::default(), &bobs);
 
-    assert!(result.is_err());
+    assert_eq!(result.err(), Some(ACCOUNT_REFUSED));
     assert!(change.is_none());
     assert_eq!(counts.classical_signature_checks, 0);
 }
@@ -292,7 +296,7 @@ fn a_second_sight_of_a_marked_conflict_costs_no_signature_and_writes_nothing() {
             &held.conflicting_doc(seed, 1),
         );
 
-        assert!(result.is_err());
+        assert_eq!(result.err(), Some(ACCOUNT_REFUSED));
         assert!(change.is_none(), "already marked: nothing to write");
         assert_eq!(counts.classical_signature_checks, 0);
         assert_eq!(counts.post_quantum_signature_checks, 0);
@@ -310,8 +314,9 @@ fn an_acknowledged_key_is_not_marked_again() {
         &held.conflicting_doc(BOB_SEED, 1),
     );
 
-    assert!(
-        result.is_err(),
+    assert_eq!(
+        result.err(),
+        Some(ACCOUNT_REFUSED),
         "the acknowledged key is still never adopted"
     );
     assert!(change.is_none());
@@ -366,7 +371,7 @@ fn an_attached_conflicting_doc_marks_the_contact() {
         &held.conflicting_doc(BOB_SEED, 1),
     );
 
-    assert!(result.is_err());
+    assert_eq!(result.err(), Some(ACCOUNT_REFUSED));
     assert!(change.is_some());
 }
 
@@ -384,7 +389,7 @@ fn a_first_sight_proves_nothing() {
         &held.list,
     );
 
-    assert!(accepted.result.is_err());
+    assert_eq!(accepted.result.err(), Some(ACCOUNT_REFUSED));
     assert!(accepted.change.is_none(), "no pin: trust on first use");
 }
 

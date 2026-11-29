@@ -62,6 +62,9 @@ pigeon-crypto = { workspace = true, features = ["test-support"] }
 # rule `direction`).
 pigeon-sdk = { path = ".", features = ["test-support"] }
 pigeon-platform = { workspace = true, features = ["test-support"] }
+# `start_paused` and `advance` for the driver tests: a paused clock runs every tick of a
+# loop inside a sleep window, whatever the host load. Never under `[dependencies]`.
+tokio = { workspace = true, features = ["test-util"] }
 # Only the `Serialize` and `Deserialize` trait paths, for the compile-fail tests
 # and the not-implemented assertions of the secret types: no derive, no
 # `serde_json`, never a normal dependency.

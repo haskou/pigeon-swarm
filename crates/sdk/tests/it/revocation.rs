@@ -17,13 +17,19 @@ use pigeon_core::account::Account;
 use pigeon_crypto::{
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    error::RecordError,
     identity_records::{RecordSigner, device_list::DeviceSet},
     mothers,
     registration_id::RegistrationId,
 };
-use pigeon_net::directory::RecordKind;
+use pigeon_net::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_sdk::{Libp2pConnector, Profile, directory::DirectoryClient, port::DirectoryConnector};
+use pigeon_sdk::{
+    Libp2pConnector, Profile,
+    directory::DirectoryClient,
+    error::{SdkError, TransportError},
+    port::DirectoryConnector,
+};
 
 use crate::support::{self, node_process::NodeProcess};
 
@@ -115,13 +121,26 @@ async fn a_revocation_signed_by_the_classical_key_alone_is_refused_by_a_contact_
         .await;
     let at_the_contact = contact.accept_contact(&account_id, &doc, &forged);
 
-    assert!(at_the_node.is_err(), "the node took {at_the_node:?}");
+    assert!(
+        matches!(
+            at_the_node,
+            Err(TransportError::DirectoryRefused {
+                code: DirectoryErrorCode::Invalid,
+                current: None
+            })
+        ),
+        "the node refused it as invalid, got {at_the_node:?}"
+    );
     let served = directory
         .fetch_device_list(*account_id.as_bytes())
         .await
         .unwrap();
     assert!(served.is(&first_list), "the node still serves version 1");
-    assert!(at_the_contact.is_err(), "the contact took the forged list");
+    assert_eq!(
+        at_the_contact.err(),
+        Some(SdkError::PeerRecord(RecordError::InvalidSignature)),
+        "the contact refused the forged list for its signature"
+    );
     let held = contact.contact(&account_id).unwrap().unwrap();
     assert_eq!(held.device_list().version(), 1);
     assert!(held.device_list().active_device(device(2)).is_some());

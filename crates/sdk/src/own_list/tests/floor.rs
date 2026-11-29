@@ -3,10 +3,22 @@
 //! every verified list seen, and nothing else. A list that may have reached a
 //! node is never signed again at its version, whichever operation comes next.
 
+use pigeon_core::error::CoreError;
+use pigeon_crypto::error::RecordError;
 use pigeon_net::directory::ErrorCode;
 
 use super::{Bench, OPS, Op, new_key};
-use crate::linking::Publish;
+use crate::{error::TransportError, linking::Publish, own_list::OwnListError};
+
+/// Whether `result` ended with the refusal of the directory with `code`, which
+/// served no list (`current` is `None`).
+pub(super) fn is_directory_refusal<T>(result: &Result<T, OwnListError>, code: ErrorCode) -> bool {
+    matches!(
+        result,
+        Err(OwnListError::Refused(TransportError::DirectoryRefused { code: refused, current: None }))
+            if *refused == code
+    )
+}
 
 fn distinct(versions: &[u64]) -> bool {
     let mut sorted = versions.to_vec();
@@ -82,7 +94,21 @@ async fn every_refusal_code_leaves_the_kept_list_as_the_floor_of_the_next_list()
     for code in CODES {
         let mut bench = Bench::with_second().await;
         bench.node.script(&[refusal(code)]);
-        assert!(bench.run(Op::Linking).await.is_err(), "{code:?} refuses");
+        let ended = bench.run(Op::Linking).await;
+        // `STALE` and `CONFLICT` are answered by a re-sign when a newer list
+        // shows; here none does, so each ends on its own variant.
+        let ended_as_expected = if code == ErrorCode::Stale {
+            matches!(ended, Err(OwnListError::StaleNotConfirmed))
+        } else if code == ErrorCode::Conflict {
+            matches!(ended, Err(OwnListError::ConflictNotResolved))
+        } else {
+            is_directory_refusal(&ended, code)
+        };
+        assert!(
+            ended_as_expected,
+            "{code:?} ends as its own refusal: {:?}",
+            ended.as_ref().err()
+        );
         let refused = bench.kept_version();
         bench.node.script(&[]);
 
@@ -162,6 +188,15 @@ async fn a_key_the_list_does_not_hold_is_refused_before_anything_is_signed() {
 
     let refused = bench.run(Op::RevokeDevice).await;
 
-    assert!(refused.is_err(), "a key in no list cannot be revoked");
+    assert!(
+        matches!(
+            refused,
+            Err(OwnListError::Signing(CoreError::Record(
+                RecordError::UnknownDevice
+            )))
+        ),
+        "a key in no list cannot be revoked: {:?}",
+        refused.as_ref().err()
+    );
     assert_eq!(bench.published_versions(), [2], "nothing was signed for it");
 }

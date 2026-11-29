@@ -45,7 +45,7 @@ async fn the_rotation_due_at_the_open_ends_before_the_work_starts() {
     assert_eq!(scene.mailbox().registration_version(), 2);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_rotation_runs_every_tick_beside_the_work_and_stops_when_it_ends() {
     let mut scene = Scene::new(b"public", &[(SEED_B, 1)]);
     scene.revoke_a_sibling();

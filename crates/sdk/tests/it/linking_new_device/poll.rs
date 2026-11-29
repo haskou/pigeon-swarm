@@ -213,9 +213,26 @@ async fn a_cancel_during_the_poll_wipes_and_withdraws_the_invitation() {
 
 /// The pause between two sends of the record that the node dropped.
 const REFILL_RETRY: Duration = Duration::from_millis(100);
-/// A guard against a hang, not a pace: a token comes back within a second, so
-/// these sends span about 10 s.
-const REFILL_ATTEMPTS: usize = 100;
+/// The rate the node is started with: one token every 4 s. The second `Register`
+/// is dropped only while the bucket is empty, so this is how long a stall of the
+/// host may delay it before the test would see an accepted record (the clock
+/// rule leaves a test no real clock to measure the delay with).
+const REGISTERS_PER_HOUR: &str = "900";
+/// A guard against a hang, not a pace: a token comes back within 4 s, so the
+/// sends span about that long; the 100 ms pauses of 150 attempts last over 15 s.
+const REFILL_ATTEMPTS: usize = 150;
+
+fn signed_record() -> MailboxRegistration {
+    MailboxRegistration::sign(
+        &pigeon_crypto::mailbox_key::MailboxKey::generate_for_tests().unwrap(),
+        1,
+        &MailboxWriteKey::generate_for_tests()
+            .unwrap()
+            .public_key()
+            .unwrap(),
+    )
+    .unwrap()
+}
 
 /// A `Register` that the node drops unanswered (the source prefix is over its
 /// rate; ADR 0021 section 2.3, "A `Register` that gets no answer") ends on the
@@ -228,24 +245,14 @@ async fn a_register_the_node_drops_ends_as_no_answer_and_the_same_record_is_acce
         "--register-burst-per-prefix",
         "1",
         "--registers-per-hour-per-prefix",
-        "3600",
+        REGISTERS_PER_HOUR,
     ]);
     let sender = support::TestSender::new();
-    let signed_record = || {
-        MailboxRegistration::sign(
-            &pigeon_crypto::mailbox_key::MailboxKey::generate_for_tests().unwrap(),
-            1,
-            &MailboxWriteKey::generate_for_tests()
-                .unwrap()
-                .public_key()
-                .unwrap(),
-        )
-        .unwrap()
-    };
-    let first = signed_record();
     let held_back = signed_record();
     let mut node = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
-    node.register(&first, sender.permit()).await.unwrap();
+    node.register(&signed_record(), sender.permit())
+        .await
+        .unwrap();
 
     let dropped = node.register(&held_back, sender.permit()).await;
 
@@ -256,7 +263,7 @@ async fn a_register_the_node_drops_ends_as_no_answer_and_the_same_record_is_acce
         ),
         "the dropped Register ends with no answer, got {dropped:?}"
     );
-    // The bucket refills one token a second: the record is sent again, on a new
+    // The bucket refills one token every 4 s: the record is sent again, on a new
     // connection each time, until the node accepts it.
     for attempt in 1..=REFILL_ATTEMPTS {
         let mut again = Libp2pNode::<ClassU>::connect(&address).await.unwrap();

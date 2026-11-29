@@ -43,6 +43,9 @@ FUZZ_PRODUCT_ONLY_FEATURES=(
     rustix:pty
     # `alloc` is implied by `std`, which both workspaces resolve (used by a proc-macro of hax-lib).
     serde_json:alloc
+    # Dev-dependency of the pigeon-sdk tests for the paused clock; resolver 3 keeps it out of normal
+    # builds, and no fuzzed parser runs a tokio timer.
+    tokio:test-util
     # Serde impls of TOML datetimes for proc-macro-crate, a build-time macro helper; no shipped parser.
     toml_datetime:serde
     # `default` is `std` of tracing-core, logging only.

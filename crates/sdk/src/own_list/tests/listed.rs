@@ -13,7 +13,7 @@ use pigeon_crypto::{
 };
 use pigeon_net::directory::ErrorCode;
 
-use super::{Bench, Op, device, new_key};
+use super::{Bench, Op, device, floor::is_directory_refusal, new_key};
 use crate::{
     linking::Publish,
     own_list::{OwnListError, OwnListOutcome},
@@ -41,7 +41,12 @@ async fn a_key_offered_by_an_earlier_failed_linking_is_never_listed_again_by_a_n
     let mut bench = Bench::with_second().await;
     let offered = new_key();
     bench.node.script(&[Publish::Refuse(ErrorCode::Internal)]);
-    assert!(bench.link(offered).await.is_err(), "the node refused");
+    let refused = bench.link(offered).await;
+    assert!(
+        is_directory_refusal(&refused, ErrorCode::Internal),
+        "the node refused: {:?}",
+        refused.as_ref().err()
+    );
     let kept = bench.kept_bytes();
     let sent = bench.node.published().len();
     bench.node.script(&[]);

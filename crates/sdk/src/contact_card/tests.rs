@@ -195,9 +195,10 @@ fn trailing_byte_is_refused() {
 fn every_truncation_is_refused() {
     let encoded = card_of(3).encode();
     for length in 0..encoded.len() {
-        assert!(
-            ContactCard::decode(&encoded[..length]).is_err(),
-            "a card cut at {length} bytes was accepted"
+        assert_eq!(
+            ContactCard::decode(&encoded[..length]),
+            Err(ContactCardError::Truncated),
+            "a card cut at {length} bytes was not refused as truncated"
         );
     }
 }

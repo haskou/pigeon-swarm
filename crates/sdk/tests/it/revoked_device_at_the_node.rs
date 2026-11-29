@@ -357,7 +357,16 @@ async fn a_revoking_list_the_node_refuses_as_stale_still_revokes_the_device() {
 
     let refused = household.publish(2, &household.revoking_second()).await;
 
-    assert!(refused.is_err(), "the stale list is refused: {refused:?}");
+    assert!(
+        matches!(
+            refused,
+            Err(TransportError::DirectoryRefused {
+                code: DirectoryErrorCode::Stale,
+                current: Some(3)
+            })
+        ),
+        "the stale list is refused as stale at version 3: {refused:?}"
+    );
     assert_eq!(
         household.second_reads_intro().await,
         Answer::Denied,
@@ -389,8 +398,14 @@ async fn a_later_list_that_lists_the_revoked_key_active_again_does_not_readmit_i
     let revived = household.publish(4, &household.both()).await;
 
     assert!(
-        revived.is_err(),
-        "the reviving list is refused: {revived:?}"
+        matches!(
+            revived,
+            Err(TransportError::DirectoryRefused {
+                code: DirectoryErrorCode::Conflict,
+                current: None
+            })
+        ),
+        "the reviving list is refused as a conflict: {revived:?}"
     );
     assert_eq!(
         household.second_reads_intro().await,
@@ -424,8 +439,14 @@ async fn a_conflict_list_that_also_revokes_a_device_still_revokes_it() {
     let refused = household.publish(5, &conflict).await;
 
     assert!(
-        refused.is_err(),
-        "the conflict list is refused: {refused:?}"
+        matches!(
+            refused,
+            Err(TransportError::DirectoryRefused {
+                code: DirectoryErrorCode::Conflict,
+                current: None
+            })
+        ),
+        "the conflict list is refused as a conflict: {refused:?}"
     );
     assert_eq!(
         household.second_reads_intro().await,

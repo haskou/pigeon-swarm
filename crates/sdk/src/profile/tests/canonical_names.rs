@@ -13,6 +13,17 @@
 use super::*;
 use crate::profile::environment::DraftEnvironment;
 
+/// Whether the open refused the database name the way the store does for a name it
+/// cannot make safe: an invalid input, before any file is written.
+fn is_name_refusal(opened: &Result<Profile, ProfileError>) -> bool {
+    matches!(
+        opened,
+        Err(ProfileError::Store(StoreError::Io(
+            io::ErrorKind::InvalidInput
+        )))
+    )
+}
+
 /// Makes `link` a symbolic link to `target` with the system's `ln -s`, so this
 /// crate carries no platform cfg (spec section 2.2). `false` where the system
 /// has no `ln` (Windows): the caller then has nothing to check and returns.
@@ -97,7 +108,7 @@ fn a_profile_is_not_created_through_a_dangling_link() {
 
     let refused = { Profile::open_or_create(&link, PASSWORD.as_bytes(), SEED) };
 
-    assert!(refused.is_err());
+    assert!(is_name_refusal(&refused), "{:?}", refused.as_ref().err());
     assert_eq!(file_names(directory.path()), ["link.db"]);
 }
 
@@ -154,7 +165,11 @@ fn a_profile_is_not_created_at_the_name_of_a_file_beside_another_profile() {
         name.push(suffix);
         let refused = { Profile::open_or_create(Path::new(&name), PASSWORD.as_bytes(), SEED) };
 
-        assert!(refused.is_err(), "{suffix}");
+        assert!(
+            is_name_refusal(&refused),
+            "{suffix}: {:?}",
+            refused.as_ref().err()
+        );
     }
     assert_eq!(every_entry(directory.path()), before);
 }
@@ -170,7 +185,11 @@ fn a_profile_is_not_created_at_a_name_a_file_system_folds_into_another() {
         let refused =
             { Profile::open_or_create(&directory.path().join(name), PASSWORD.as_bytes(), SEED) };
 
-        assert!(refused.is_err(), "{name}");
+        assert!(
+            is_name_refusal(&refused),
+            "{name}: {:?}",
+            refused.as_ref().err()
+        );
         assert_eq!(
             every_entry(directory.path()),
             Vec::<String>::new(),

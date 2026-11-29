@@ -290,7 +290,7 @@ async fn a_node_that_cannot_be_reached_is_not_dialled_again_before_the_next_open
     assert_eq!(scene.mesh.registered_versions(), Vec::<u64>::new());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_driver_waits_on_the_schedule_and_not_on_its_tick() {
     let scene = due_scene();
     scene
@@ -300,7 +300,8 @@ async fn the_driver_waits_on_the_schedule_and_not_on_its_tick() {
     let (attempts_while_waiting, reached) = driven(&scene, TEST_TICK, async |scene| {
         let first = timeout_for(|| scene.mesh.register_attempts().len() == 1).await;
         assert!(first, "the call at the open sent the Register");
-        // Ten ticks of the driver, the clock at 30 s of the 60 s wait.
+        // Ten ticks of the driver (the tokio clock is paused, so the sleep ends
+        // only after the driver's own ticks ran), the clock at 30 s of the 60 s wait.
         scene.advance(Duration::from_secs(30));
         tokio::time::sleep(TEST_TICK * 10).await;
         let waiting = scene.mesh.register_attempts().len();
@@ -315,7 +316,7 @@ async fn the_driver_waits_on_the_schedule_and_not_on_its_tick() {
     assert_eq!(scene.mesh.registered_versions(), vec![2]);
 }
 
-/// Whether `condition` came true within [`DEADLINE`].
+/// Whether `condition` came true within [`DEADLINE`] of virtual time.
 async fn timeout_for(condition: impl Fn() -> bool) -> bool {
     tokio::time::timeout(DEADLINE, async {
         while !condition() {

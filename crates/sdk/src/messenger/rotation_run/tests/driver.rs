@@ -5,8 +5,11 @@
 //! it starts, which is the call at the open, and again every tick until its
 //! stop future completes, so a round whose deadline passes while the app is
 //! open is rotated with no further call. The clock of the profile is moved by
-//! hand while the driver runs; the loop waits on real time with a short tick,
-//! always under a deadline.
+//! hand while the driver runs. The tokio clock is paused (`start_paused`): a
+//! sleep ends only when the runtime has nothing else to do, which moves the
+//! clock to the next timer, so every tick of the driver that falls inside a
+//! window runs before the window ends, whatever the load of the host, and a
+//! deadline that expires means the driver did not do the work.
 
 use std::time::Duration;
 
@@ -21,10 +24,10 @@ use super::{
     scene::{Scene, two_node_roles},
 };
 
-/// The tick of the loop in a test.
+/// The tick of the loop in a test (virtual time: the tokio clock is paused).
 pub(super) const TEST_TICK: Duration = Duration::from_millis(5);
 
-/// The longest a test waits for the loop: a failing test ends, it never hangs.
+/// The longest a test waits for the loop in virtual time: a failing test ends, it never hangs.
 pub(super) const DEADLINE: Duration = Duration::from_secs(3);
 
 /// How long after the script ended the driver may still run before the test
@@ -87,7 +90,7 @@ pub(super) async fn registered(scene: &Scene, count: usize) -> bool {
     .is_ok()
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_deadline_passes_while_the_driver_runs_and_the_next_version_is_registered_with_no_further_call()
  {
     let scene = scene_with_a_round_that_is_not_due();
@@ -103,7 +106,7 @@ async fn the_deadline_passes_while_the_driver_runs_and_the_next_version_is_regis
     assert_eq!(scene.due_rounds(), Vec::new(), "the round completed");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_driver_registers_nothing_before_the_deadline_and_the_version_once_it_passed() {
     let scene = scene_with_a_round_that_is_not_due();
 
@@ -121,7 +124,7 @@ async fn the_driver_registers_nothing_before_the_deadline_and_the_version_once_i
     assert_eq!(scene.mesh.registered_versions(), vec![2]);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_driver_runs_once_when_it_starts_without_waiting_for_a_tick() {
     // The deadline has passed already and the tick is an hour: only the call at
     // the open can rotate within the wait.
@@ -137,7 +140,7 @@ async fn the_driver_runs_once_when_it_starts_without_waiting_for_a_tick() {
     assert_eq!(scene.mesh.registered_versions(), vec![2]);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_driver_ends_when_the_stop_future_completes_and_runs_nothing_after() {
     let mut scene = scene_with_a_round_that_is_not_due();
     scene.advance(AFTER_EVERY_DEADLINE);

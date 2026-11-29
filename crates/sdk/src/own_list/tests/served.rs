@@ -6,8 +6,11 @@
 use std::time::SystemTime;
 
 use pigeon_core::account::Account;
-use pigeon_crypto::{identity_records::device_list::DeviceSet, registration_id::RegistrationId};
+use pigeon_crypto::{
+    error::RecordError, identity_records::device_list::DeviceSet, registration_id::RegistrationId,
+};
 use pigeon_platform::clock::ManualClock;
+use pigeon_proto::identity_records::RecordEncodingError;
 
 use super::{
     Bench, MULTI_ROUND, OPS, OwnListOperation, fetch_served, new_key, publish_own_device_list,
@@ -42,8 +45,12 @@ async fn a_valid_list_of_another_account_served_after_a_refusal_signs_nothing_on
         let result = bench.run(op).await;
 
         assert!(
-            result.is_err(),
-            "{op:?}: a list of another account is not believed"
+            matches!(
+                result,
+                Err(OwnListError::ServedInvalid(RecordError::WrongAccount))
+            ),
+            "{op:?}: a list of another account is not believed: {:?}",
+            result.as_ref().err()
         );
         assert_eq!(bench.node.published().len() - before, 1, "{op:?}");
     }
@@ -63,7 +70,16 @@ async fn a_non_canonical_served_list_teaches_nothing_and_signs_nothing() {
 
         let result = bench.run(op).await;
 
-        assert!(result.is_err(), "{op:?}");
+        assert!(
+            matches!(
+                result,
+                Err(OwnListError::ServedInvalid(RecordError::Encoding(
+                    RecordEncodingError::NotCanonical
+                )))
+            ),
+            "{op:?}: {:?}",
+            result.as_ref().err()
+        );
         assert_eq!(bench.node.published().len() - before, 1, "{op:?}");
         let learned = bench
             .scene

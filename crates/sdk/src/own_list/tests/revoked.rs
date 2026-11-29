@@ -12,7 +12,7 @@ use pigeon_crypto::identity_records::device_list::{
 };
 use pigeon_net::directory::ErrorCode;
 
-use super::{Bench, Op, new_key};
+use super::{Bench, Op, floor::is_directory_refusal, new_key};
 use crate::{
     error::SdkError,
     linking::Publish,
@@ -103,9 +103,11 @@ async fn the_tombstone_of_the_failure_rule_is_this_devices_own_change_and_raises
     let mut bench = Bench::with_second().await;
     let offered = new_key();
     bench.node.script(&[Publish::Refuse(ErrorCode::Internal)]);
+    let refused = bench.link(offered).await;
     assert!(
-        bench.link(offered).await.is_err(),
-        "the node refused the list"
+        is_directory_refusal(&refused, ErrorCode::Internal),
+        "the node refused the list: {:?}",
+        refused.as_ref().err()
     );
     assert_eq!(
         bench.scene.pending(),

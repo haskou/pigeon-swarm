@@ -77,7 +77,7 @@ check "a planted unknown stage is refused" REFUSED "$(verdict keylint_stages_val
 check "an unknown stage among known ones is refused" REFUSED "$(verdict keylint_stages_valid "selftest nonsense doctests")"
 check "an empty stage list is refused" REFUSED "$(verdict keylint_stages_valid "  ")"
 check "a full run skips nothing" "" "$(keylint_skipped_stages "$KEYLINT_ALL_STAGES")"
-check "a subset run names what it skipped" "toolchain cargo-config workspace release-clippy audit merge" "$(keylint_skipped_stages "selftest build doctests")"
+check "a subset run names what it skipped" "toolchain cargo-config workspace audit merge" "$(keylint_skipped_stages "selftest build doctests")"
 finish_quietly() { keylint_finish "$1" > /dev/null; }
 check "a full run finishes green" OK "$(verdict finish_quietly "")"
 check "a subset run finishes PARTIAL and fails" REFUSED "$(verdict finish_quietly "merge")"
@@ -227,13 +227,6 @@ check "a refusal with the exact text counts one" 1 "$(counted judged_refusals ke
 check "an allowed crate that builds counts one" 1 "$(counted judged_refusals keylint_refusal_verdict ok 0 '' OK)"
 check "a crate that compiles when it must be refused counts none" 0 "$(counted judged_refusals keylint_refusal_verdict n2 0 '' 'error[E0725]')"
 check "a refusal with another text counts none" 0 "$(counted judged_refusals keylint_refusal_verdict n2 101 'error[E0425]: y' 'error[E0725]')"
-# The log of one row of the release-clippy stage must end in the release profile (a row that lost its `--release` is not the row it stands for).
-release_log=$'    Checking pigeon-core v0.0.0\n    Finished `release` profile [optimized] target(s) in 1.2s'
-check "a row that finished the release profile passes" OK "$(verdict keylint_release_row_verdict workspace "$release_log")"
-check "a row that finished the dev profile is refused" "REFUSED (did not run over the release profile)" "$(reason_of 'did not run over the release profile' keylint_release_row_verdict workspace "${release_log//release/dev}")"
-check "an empty log is refused as a release row" REFUSED "$(verdict keylint_release_row_verdict workspace '')"
-check "a release row that passes counts one" 1 "$(counted judged_release_rows keylint_release_row_verdict workspace "$release_log")"
-check "a release row that is refused counts none" 0 "$(counted judged_release_rows keylint_release_row_verdict workspace "${release_log//release/dev}")"
 # The verbose log of a build run: every compile line starts with the holder's wrapper, and the units the run is for were compiled (a fresh unit prints none).
 held_wrapper='/w/tools/guards/keylint/rustc-held.sh '
 build_log=$'   Compiling keylint v0.0.0\n     Running `'"$held_wrapper"$'rustc --crate-name keylint_driver --edition=2024 driver/src/main.rs`\n     Running `'"$held_wrapper"$'rustc --crate-name pigeon_keylint --edition=2024 support/src/main.rs`\n     Running `/target/debug/build/x/build-script-build`\n    Finished `dev` profile'
@@ -261,29 +254,6 @@ check "the host rows build and clippy both" 6 "$(awk -F'\t' '!/^#/ && ($1 ~ /^(h
 check "the clippy-program rows run clippy with a lint that fails" 3 "$(awk -F'\t' '!/^#/ && $2 == "clippy-warn" && $3 == "clippy" && $4 == "-- -D warnings"' "$cases" | grep -c .)"
 check "the planted wrapper scripts are executable" 0 "$(for script in strip.sh strip-rustc.sh; do [ -x "$fixtures/unstable-features/$script" ] || echo "$script"; done | grep -c . || true)"
 check "every host row's crate holds the unstable feature in a unit that cargo may treat as a host unit" 6 "$(grep -l 'feature(macro_attr)' "$fixtures"/unstable-features/host-build-script*/build.rs "$fixtures"/unstable-features/proc-macro-feature*/src/lib.rs | grep -c .)"
-
-cells=$fixtures/stable-canary/cells.tsv
-check "every cell of cells.tsv has eight columns" 0 "$(grep -v '^#' "$cells" | awk -F'\t' 'NF != 8' | grep -c . || true)"
-check "every cell names a crate folder with a manifest" 0 "$(grep -v '^#' "$cells" | awk -F'\t' '{print $2}' | sort -u | while read -r crate; do [ -f "$fixtures/stable-canary/$crate/Cargo.toml" ] || echo "$crate"; done | grep -c . || true)"
-check "every cell has a known target, layout and proof" 0 "$(grep -v '^#' "$cells" | awk -F'\t' '($3 != "host" && $3 != "wasm32-unknown-unknown") || ($4 != "plain" && $4 != "toolchain" && $4 != "subdir") || ($7 != "-" && $7 != "plain" && $7 != "direct" && $7 != "fresh")' | grep -c . || true)"
-check "no cell is left without an expected text" 0 "$(grep -v '^#' "$cells" | awk -F'\t' '$8 == "" || $8 == "?"' | grep -c . || true)"
-check "every cell name ends with the short name of its target" 0 "$(awk -F'\t' '!/^#/ && !(($1 ~ /-host$/ && $3 == "host") || ($1 ~ /-wasm$/ && $3 == "wasm32-unknown-unknown"))' "$cells" | grep -c . || true)"
-check "no row has two cells for one crate and target" 0 "$(awk -F'\t' '!/^#/ { row = $1; sub(/-(feature|macro-attr|build-script)-(host|wasm)$/, "", row); print row "|" $2 "|" $3 }' "$cells" | sort | uniq -d | grep -c . || true)"
-for row in none bootstrap-1 bootstrap-scoped target-rustflags wrapper alias cargo-noop toolchain primed subdir; do
-  expected_cells=6
-  [ "$row" != primed ] || expected_cells=4
-  [ "$row" != target-rustflags ] || expected_cells=2
-  check "the canary row $row has a cell per crate and target ($expected_cells)" "$expected_cells" "$(grep -c "^$row-" "$cells" || true)"
-  check "the canary row $row covers the host and wasm32 targets" 2 "$(grep "^$row-" "$cells" | awk -F'\t' '{print $3}' | sort -u | grep -c .)"
-done
-check "only the baseline row has no proof" 6 "$(awk -F'\t' '!/^#/ && $7 == "-"' "$cells" | grep -c .)"
-check "the baseline row is the one without a proof" 6 "$(awk -F'\t' '!/^#/ && $7 == "-" && $1 ~ /^none-/' "$cells" | grep -c .)"
-check "the primed row primes and the others do not" 4 "$(awk -F'\t' '!/^#/ && $6 == "prime" && $1 ~ /^primed-/' "$cells" | grep -c .)"
-check "the cargo-noop row proves through the direct clippy and no other row does" 6 "$(awk -F'\t' '!/^#/ && $7 == "direct" && $1 ~ /^cargo-noop-/' "$cells" | grep -c .)"
-check "the primed row proves on the primed target dir" 4 "$(awk -F'\t' '!/^#/ && $7 == "fresh" && $1 ~ /^primed-/' "$cells" | grep -c .)"
-check "the canary scripts are executable" 0 "$(for script in noop-cargo.sh bootstrap-wrapper.sh; do [ -x "$fixtures/stable-canary/$script" ] || echo "$script"; done | grep -c . || true)"
-check "the macro_attr canary has no feature line of its own" 0 "$(grep -c 'feature(' "$fixtures/stable-canary/canary-macro-attr/src/main.rs" || true)"
-check "the feature canary and the build-script canary hold the feature" 2 "$(grep -l '#!\[feature(macro_attr)\]' "$fixtures/stable-canary/canary-feature/src/main.rs" "$fixtures/stable-canary/canary-build-script/build.rs" | grep -c .)"
 
 configs=$fixtures/cargo-config/cases.tsv
 check "every planted cargo configuration has four columns" 0 "$(grep -v '^#' "$configs" | awk -F'\t' 'NF != 4' | grep -c . || true)"
@@ -376,7 +346,7 @@ check "an unknown stage is refused with exit 2" 2 "$(seq_go none "$here" KEYLINT
 check "the refusal names the unknown stage" 1 "$(out_count "unknown stage 'nonsense'")"
 check "an unknown stage runs no stage" "" "$(seen_stages)"
 check "a subset run ends PARTIAL with exit 3" 3 "$(seq_go none "$here" KEYLINT_STAGES=selftest)"
-check "the PARTIAL line names the stages not run" 1 "$(out_count 'PARTIAL.*toolchain cargo-config build workspace release-clippy audit doctests merge')"
+check "the PARTIAL line names the stages not run" 1 "$(out_count 'PARTIAL.*toolchain cargo-config build workspace audit doctests merge')"
 check "a subset run runs the stage it asked for" selftest "$(seen_stages)"
 check "the stages run in the order of KEYLINT_ALL_STAGES, whatever the order asked" 3 "$(seq_go none "$here" KEYLINT_STAGES="doctests selftest build")"
 check "the stages asked for ran in run order" "selftest build doctests" "$(seen_stages)"
@@ -425,7 +395,7 @@ check "a package subset of every stage with KEYLINT_RESULT still finishes with e
 check "a package subset of every stage writes ran and packages" "ran $KEYLINT_ALL_STAGES"$'\n'"packages pigeon-sdk"$'\n'x "$(result_bytes "$result")"
 : > "$result"
 check "a package subset of some stages with KEYLINT_RESULT finishes with exit 3" 3 "$(KEYLINT_RESULT=$result exit_of keylint_finish "merge" "pigeon-cli pigeon-sdk")"
-check "a package subset of some stages writes its stages and its packages" "ran selftest toolchain cargo-config build workspace release-clippy audit doctests"$'\n'"packages pigeon-cli pigeon-sdk"$'\n'x "$(result_bytes "$result")"
+check "a package subset of some stages writes its stages and its packages" "ran selftest toolchain cargo-config build workspace audit doctests"$'\n'"packages pigeon-cli pigeon-sdk"$'\n'x "$(result_bytes "$result")"
 : > "$result"
 check "a sequence with KEYLINT_PACKAGES and KEYLINT_RESULT ends PARTIAL with exit 3" 3 "$(seq_go none "$here" KEYLINT_STAGES=selftest KEYLINT_PACKAGES="pigeon-sdk pigeon-cli pigeon-sdk" KEYLINT_RESULT="$result")"
 check "the sequence writes the stages and the normalised packages" "ran selftest"$'\n'"packages pigeon-cli pigeon-sdk"$'\n'x "$(result_bytes "$result")"
@@ -547,9 +517,8 @@ check "a marker that names another stage is refused" "REFUSED (is not the marker
 check "a stage without planted controls has no count" "" "$(keylint_expected_count audit "$here")"
 check "the root of the cargo-config stage has its two channels" 1 "$(grep -c '^root-config-channels 2$' <<< "$(keylint_expected_count cargo-config "$here")" || true)"
 check "the build stage has its three build runs" 1 "$(grep -c '^build-runs 3$' <<< "$(keylint_expected_count build "$here")" || true)"
-check "the release-clippy stage has its two release rows" 1 "$(grep -c '^release-rows 2$' <<< "$(keylint_expected_count release-clippy "$here")" || true)"
 counts_text() { awk -v skip="${2:-}" -v fewer="${3:-}" '$1 != skip { n = $2; if ($1 == fewer) n = $2 - 1; printf " %s=%s", $1, n }' <<< "$1"; } # counts_text <counts> [key to leave out] [key to count one fewer]
-for stage in cargo-config build release-clippy; do
+for stage in cargo-config build; do
   counts=$(keylint_expected_count "$stage" "$here")
   fresh_marks
   marker "$merge_dir" "$stage" "ok$(counts_text "$counts")"
@@ -668,21 +637,13 @@ stand_in_held_cargo() { # answers as the row of the planted crate says: the expe
   echo "$expected"
   return 101
 }
-stand_in_held_stable_clippy() { # the exact refusal of the cell
-  local name=${1##*/cell-}
-  awk -F'\t' -v name="$name" '$1 == name { print $8 }' "$here/fixtures/stable-canary/cells.tsv"
-  return 101
-}
 table_count() { keylint_expected_count "$1" "$here" | awk -v key="$2" '$1 == key { print $2 }'; } # table_count <stage> <key>: the count of the table
 config_stand_ins='check_cargo_config() { stand_in_config "$@"; }'
 crate_stand_ins='rustc() { echo "host: x86_64-unknown-linux-gnu"; }; held_cargo() { stand_in_held_cargo "$@"; }'
-canary_stand_ins='rustc() { echo "host: x86_64-unknown-linux-gnu"; }; held_stable_clippy() { stand_in_held_stable_clippy "$@"; }; canary_plain_clippy() { echo open; }'
 check "the cargo-config stage reports the rows of its table" " planted-cargo-configurations=$(table_count cargo-config planted-cargo-configurations)" "$(stage_report "$config_stand_ins" check_cargo_config_controls)"
 check "planted: a configuration verdict that accepts everything reports none" " planted-cargo-configurations=0" "$(stage_report "$config_stand_ins; keylint_config_control_verdict() { return 0; }" check_cargo_config_controls)"
 check "the build stage reports the planted-crate runs of its table" " planted-crate-runs=$(table_count build planted-crate-runs)" "$(stage_report "$crate_stand_ins" check_unstable_features)"
 check "planted: a refusal verdict that accepts everything reports none" " planted-crate-runs=0" "$(stage_report "$crate_stand_ins; keylint_refusal_verdict() { return 0; }" check_unstable_features)"
-check "the release-clippy stage reports the verdicts of its canary" " canary-verdicts=$(table_count release-clippy canary-verdicts)" "$(stage_report "$canary_stand_ins" check_stable_canary)"
-check "planted: a canary verdict that accepts everything reports none" " canary-verdicts=0" "$(stage_report "$canary_stand_ins; keylint_refusal_verdict() { return 0; }" check_stable_canary)"
 
 # The parts of the library (the size rule of code-style.md; SL-HOLD-1406 items 3 to 6 of PS-1407, canonical form of PS-1406). lib.sh is an
 # entry and the parts that its literal source lines name (keylint_files). A part is judged before anything of it
@@ -728,7 +689,7 @@ parts_reprint() { # parts_reprint <file> <dir>: the file sourced alone in `env -
     { compgen -v KEYLINT_; compgen -A function; } > names
     cat variables bodies > reprint' _ "$1")
 }
-PARTS_NAMES_LIB='^(keylint_[a-z0-9_]+|nightly_cargo|held_cargo|held_stable_clippy|canary_plain_clippy|cargo_config_get|check_[a-z0-9_]+|product_run|run_selected|require_selected_members|unit_graph|subset_parity)$'
+PARTS_NAMES_LIB='^(keylint_[a-z0-9_]+|nightly_cargo|held_cargo|cargo_config_get|check_[a-z0-9_]+|product_run|run_selected|require_selected_members|unit_graph|subset_parity)$'
 parts_judge() { # parts_judge <folder> <work dir>: prints the first reason a part of the folder is not a canonical part and fails; silent and 0 when every part is
   local folder=$1 work=$2 files file part idx=0 status names='' stub other count err lines
   rm -rf "$work"
@@ -779,7 +740,7 @@ parts_judge() { # parts_judge <folder> <work dir>: prints the first reason a par
 parts_tree() { rm -rf "$1"; mkdir -p "$1"; keylint_copy_files "$here" "$1" lib; }
 parts_tree "$sandbox/parts-real"
 check "every part of lib.sh is a canonical part, defined once" "" "$(parts_judge "$sandbox/parts-real" "$sandbox/parts-work" || true)"
-check "lib.sh names its eight parts (toolchain, verdicts, holders, planted, stable, passes, merge, stages)" 9 "$(keylint_files "$here" lib | grep -c . || true)"
+check "lib.sh names its seven parts (toolchain, verdicts, holders, planted, passes, merge, stages)" 8 "$(keylint_files "$here" lib | grep -c . || true)"
 # Controls: each planted change makes parts_judge refuse for its own reason (a refusal for another reason passes nothing).
 plant_extra_line() { printf 'echo planted\n' >> "$1"; }
 plant_integer() { printf 'declare -i KEYLINT_PLANTED=1\n' >> "$1"; }
@@ -812,9 +773,9 @@ check "planted: an integer attribute declared by a part" "REFUSED (a line outsid
 check "planted: a redirection after a body closed by ': }' hides top-level code" "REFUSED (a line outside the allowlist)" "$(planted_part x lib-planted.sh plant_hidden_redirection 'a line outside the allowlist')"
 check "planted: a comment led by a vertical tab runs code" "REFUSED (a line outside the allowlist)" "$(planted_part x lib-verdicts.sh plant_vertical_tab 'a line outside the allowlist')"
 check "planted: a comment led by a form feed runs code" "REFUSED (a line outside the allowlist)" "$(planted_part x lib-verdicts.sh plant_form_feed 'a line outside the allowlist')"
-check "planted: a comment led by a carriage return runs code" "REFUSED (a line outside the allowlist)" "$(planted_part x lib-stable.sh plant_carriage_return 'a line outside the allowlist')"
+check "planted: a comment led by a carriage return runs code" "REFUSED (a line outside the allowlist)" "$(planted_part x lib-merge.sh plant_carriage_return 'a line outside the allowlist')"
 check "planted: an exec that writes the reprint of the part itself" "REFUSED (a line outside the allowlist)" "$(planted_part x lib-passes.sh plant_exec_payload 'a line outside the allowlist')"
-check "planted: a function that shadows a command of the measuring shell" "REFUSED (function name outside the allowlist)" "$(planted_part x lib-stable.sh plant_shadowing_function 'function name outside the allowlist')"
+check "planted: a function that shadows a command of the measuring shell" "REFUSED (function name outside the allowlist)" "$(planted_part x lib-merge.sh plant_shadowing_function 'function name outside the allowlist')"
 check "planted: a function closed with a redirection hides top-level code" "REFUSED (a line outside the allowlist)" "$(planted_part x lib-toolchain.sh plant_close_with_redirection 'a line outside the allowlist')"
 check "planted: a NUL byte before code on a declare line" "REFUSED (holds a NUL byte)" "$(planted_part x lib-holders.sh plant_nul_byte 'holds a NUL byte')"
 check "planted: a name defined by the entry and by a part" "REFUSED (a name is defined by two files)" "$(planted_part x lib.sh plant_second_definition 'a name is defined by two files')"
@@ -841,31 +802,11 @@ for file in $(keylint_files "$here" lib); do
   check "lib.sh without $file names it" OK "$(named_in "$file" bash -c 'source "$1"; exit 0' _ "$sandbox/missing/lib.sh")"
 done
 
-
-# Pipes into a grep that stops at its first match (PS-965; the reason is in lib.sh above
-# keylint_quiet_grep_scripts). Two parts: a deterministic control that every refusal of lib.sh survives a
-# text of 1 MiB with the match first (no statistics: the writer cannot finish while the pipe holds 64 KiB,
-# so under a quiet grep it always dies of SIGPIPE), and the scan that keeps the shape out of tools/.
-# The long text is many short lines: the code paths read lines, and a function body can hold it.
+# Presence checks under a long input: a verdict reads a text of 1 MiB whose needle sits in the first lines. Under `pipefail` a reader
+# that stops early would lose the match; the long text is many short lines, the code paths read lines.
 long_tail=$(awk 'BEGIN { for (line = 0; line < 22000; line++) print "true # tail line of the long text, not a keylint row" }')
 check "the long tail is at least 1 MiB" OK "$(verdict test "${#long_tail}" -ge 1048576)"
 padded() { printf '%s\n%s\n' "$1" "$long_tail"; } # padded <text>: the text first, the long tail after it
-match_first=$(padded 'match-first-line')
-# pipe_statuses <grep flags>: "writer-failed" or "writer-ok", then the grep status, for a text of 1 MiB whose first
-# line matches. A writer that loses its reader ends with 141 (SIGPIPE) or with 1 (bash 3.2: the builtin gets EPIPE).
-pipe_statuses() {
-  local writer grep_status
-  set +e
-  printf '%s\n' "$match_first" 2>/dev/null | grep "$@" 'match-first-line' > /dev/null
-  set -- "${PIPESTATUS[@]}"
-  writer=$1
-  grep_status=$2
-  if [ "$writer" -eq 0 ]; then printf 'writer-ok %s' "$grep_status"; else printf 'writer-failed %s' "$grep_status"; fi
-}
-check "the premise: a quiet grep that matches on the first line makes the writer of 1 MiB fail" "writer-failed 0" "$(pipe_statuses -q)"
-check "the_drain_form_keeps_the_writer_alive: the grep without -q reads to the end" "writer-ok 0" "$(pipe_statuses)"
-
-# Presence checks: the needle is in the first lines, a long tail follows; each must stay OK.
 check "the wasm32 target first in a long text is accepted" OK "$(verdict keylint_wasm_target_present "$(padded wasm32-unknown-unknown)")"
 check "the three components first in a long text are accepted" OK "$(verdict keylint_components_present "$(padded "$components")")"
 check "a doctest section first in a long log is accepted" OK "$(verdict keylint_log_ran_doctests "$(padded '   Doc-tests pigeon_crypto')")"
@@ -877,301 +818,6 @@ check "a_printed_marker_before_a_long_tail is refused for the printed value" "RE
 comment_tail=$(awk 'BEGIN { for (line = 0; line < 22000; line++) print "    # tail line of the long text, not a recipe line" }')
 members_rows=$(keylint_product_runs_expected "product:"$'\n    bash tools/dev/product-member-check.sh\n    bash tools/dev/product-artifact-check.sh build -p pigeon-node\n'"$comment_tail"$'\n\nwasm:\n    bash tools/dev/wasm/wasm-test.sh' "$wasm_text") || true
 check "a_member_check_line_before_a_long_tail_derives_the_members_row" 1 "$(grep -c '^members' <<<"$members_rows" || true)"
-
-# The scan (rules 1 and 2 of lib.sh, shell_pipes.py). The plants are text, the scan reads them like a script.
-plants=$sandbox/plants
-mkdir -p "$plants"
-scanner=$KEYLINT_LIB_DIR/shell_pipes.py
-scan_count() { # scan_count <script text> [scanner arguments]: how many problems the scan prints for the text
-  local text=$1
-  shift
-  printf '%s\n' "$text" > "$plants/script.sh"
-  python3 -B -I "$scanner" "$@" "$plants/script.sh" | wc -l | tr -d ' '
-}
-scan_verdict() { if [ "$(scan_count "$@")" -gt 0 ]; then printf FLAGGED; else printf CLEAN; fi; }
-flagged() { check "$1 is flagged" FLAGGED "$(scan_verdict "$2")"; }
-passes() { check "$1 is not flagged" CLEAN "$(scan_verdict "$2")"; }
-
-# shellcheck disable=SC2016 # the plants are literal shell text, `$` must not expand
-check_scan_plants() {
-# Rule 1: a grep that stops at its first match names its input.
-flagged "-q on a pipe" 'cat f | grep -q x'
-flagged "-q with no pipe at all" 'grep -q x'
-flagged "-Eq" 'cat f | grep -Eq x'
-flagged "-q -F" 'cat f | grep -q -F x'
-flagged "-qxF" 'cat f | grep -qxF x'
-flagged "-sq" 'cat f | grep -sq x'
-flagged "--quiet" 'cat f | grep --quiet x'
-flagged "--silent" 'cat f | grep --silent x'
-flagged "an abbreviated long option" 'cat f | grep --qui x'
-flagged "-l" 'cat f | grep -l x'
-flagged "-L" 'cat f | grep -L x'
-flagged "--files-with-matches" 'cat f | grep --files-with-matches x'
-flagged "-m1" 'cat f | grep -m1 x'
-flagged "-m 1" 'cat f | grep -m 1 x'
-flagged "--max-count=1" 'cat f | grep --max-count=1 x'
-flagged "-nm1 in a cluster" 'cat f | grep -nm1 x'
-flagged "a flag after the pattern" 'cat f | grep x -q'
-flagged "a quoted flag" 'cat f | grep "-q" x'
-flagged "a flag after a quoted pattern with a separator" "cat f | grep 'a;b' -q"
-flagged "-ce pat -q" 'cat f | grep -ce pat -q'
-flagged "-A 1 -q" 'cat f | grep -A 1 -q x'
-flagged "--regexp=q -q" 'cat f | grep --regexp=q -q'
-flagged "--regexp q -q" 'cat f | grep --regexp q -q'
-flagged "-e pat with the pipe as the file (-)" 'cat f | grep -q -e x -'
-flagged "- as the file operand" 'cat f | grep -q x -'
-flagged "/dev/stdin as the file operand" 'cat f | grep -q x /dev/stdin'
-flagged "egrep -q" 'cat f | egrep -q x'
-flagged "fgrep -q" 'cat f | fgrep -q x'
-flagged "command grep -q" 'cat f | command grep -q x'
-flagged "/usr/bin/grep -q" 'cat f | /usr/bin/grep -q x'
-flagged "a pipe with stderr and -q" 'cat f |& grep -q x'
-flagged "a command in a variable" 'cat f | $GREP -q x'
-flagged "LC_ALL=C grep -q" 'cat f | LC_ALL=C grep -q x'
-flagged "env grep -q" 'cat f | env grep -q x'
-flagged "env with an option and an assignment" 'cat f | env -i LC_ALL=C grep -q x'
-flagged "env -u VAR grep -q" 'cat f | env -u VAR grep -q x'
-flagged "command -p grep -q" 'cat f | command -p grep -q x'
-flagged "exec grep -q" 'cat f | exec grep -q x'
-flagged "timeout 5 grep -q" 'cat f | timeout 5 grep -q x'
-flagged "stdbuf -oL grep -q" 'cat f | stdbuf -oL grep -q x'
-flagged "nice -n 5 grep -q" 'cat f | nice -n 5 grep -q x'
-flagged "time -p grep -q" 'cat f | time -p grep -q x'
-flagged "a grep in a subshell" 'cat f | (grep -q x)'
-flagged "a grep in a group" 'cat f | { grep -q x; }'
-flagged "a group that reads a line first" 'cat f | { read -r head; grep -q x; }'
-flagged "a negated grep" 'cat f | ! grep -q x'
-flagged "an if consumer" 'cat f | if grep -q x; then echo y; fi'
-flagged "a while consumer" 'cat f | while read -r line; do grep -q x; done'
-flagged "a redirect before the flag" 'cat f | grep >/dev/null -q x'
-flagged "a stderr redirect before the flag" 'cat f | grep 2>/dev/null -q x'
-flagged "a stderr redirect after the pattern" 'cat f | grep -q x 2>&1'
-flagged "bash -c" "cat f | bash -c 'grep -q x'"
-flagged "eval" "cat f | eval 'grep -q x'"
-flagged "a grep on the line after a trailing pipe" $'cat f |\n  grep -q x'
-flagged "a comment after a trailing pipe" $'cat f | # why\n  grep -q x'
-flagged "a blank line after a trailing pipe" $'cat f |\n\n  grep -q x'
-flagged "a comment line after a trailing pipe" $'cat f |\n  # why\n  grep -q x'
-flagged "a grep after a backslash continuation" $'cat f \\\n  | grep -q x'
-flagged "-q on the line after a continued grep" $'cat f | grep \\\n  -q x'
-flagged "a quoted # before the pipe" 'echo "#"; cat f | grep -q x'
-flagged "a pipe inside a command substitution in double quotes" 'echo "$(cat f | grep -q x)"'
-flagged "a pipe inside a command substitution" 'value=$(cat f | grep -q x)'
-flagged "a pipe inside a backquoted text" 'echo `cat f | grep -q x`'
-flagged "a pipe inside a test" '[[ $(grep -n . f | grep -m1 -E x | cut -d: -f1) -gt 1 ]]'
-flagged "-q after a command substitution word" 'cat f | grep $(pattern) -q'
-flagged "-q after a parameter expansion word" 'cat f | grep ${pattern:-a} -q'
-flagged "-q after a backquoted word" 'cat f | grep `pattern` -q'
-flagged "a quiet grep in a function body" $'has_x() { grep -q x; }\nhas_x'
-flagged "a function wrapper over grep -q" $'quiet() { grep -q "$@"; }\ncat f | quiet x'
-flagged "a function wrapper over grep -q, not piped into" 'quiet() { grep -q "$@"; }'
-passes "a function wrapper over grep -q that names its file" 'quiet() { grep -q "$1" "$2"; }'
-flagged "-q after an or-list" 'a || cat f | grep -q x'
-flagged "flock lock grep -q (a wrapper no list names)" 'cat f | flock /tmp/lock grep -q x'
-flagged "ionice -c3 grep -q" 'cat f | ionice -c3 grep -q x'
-flagged "setsid grep -q" 'cat f | setsid grep -q x'
-flagged "an unknown wrapper with an option and an argument" 'cat f | wrapper --opt value grep -q x'
-flagged "flock lock bash -c with a grep -q inside" "cat f | flock /tmp/lock bash -c 'grep -q x'"
-passes "flock lock grep -q with a file" 'flock /tmp/lock grep -q x file'
-passes "command -v bash" 'command -v bash > /dev/null'
-passes "flock lock bash -c with a named input" "flock /tmp/lock bash -c 'grep -q x file'"
-# A text the scan cannot read to its end is a problem, never a pass.
-flagged "an unterminated single quote" $'echo \'oops\ncat f | grep x'
-flagged "an unterminated double quote" $'echo "oops\ncat f | grep x'
-flagged "an unterminated ANSI-C quote" $'echo $\'oops\ncat f | grep x'
-flagged "an unterminated command substitution" $'v=$(echo oops\ncat f | grep x'
-flagged "an unterminated process substitution" $'cat <(echo oops\ncat f | grep x'
-flagged "an unterminated backquote" $'v=`echo oops\ncat f | grep x'
-flagged "an unterminated parameter expansion" $'v=${x:-oops\ncat f | grep x'
-flagged "an unterminated single quote inside a substitution" $'v=$(echo \'oops)\ncat f | grep x'
-flagged "a here-document without its delimiter" $'cat <<EOF\nbody\ncat f | grep x'
-flagged "a here-document opened on the last line" 'cat <<EOF'
-flagged "substitutions nested deeper than the limit" 'v=$(a $(b $(c $(d $(e true)))))'
-passes "substitutions nested to the limit" 'v=$(a $(b $(c $(d true))))'
-nested_script=true
-for _ in 1 2 3 4 5 6; do nested_script="bash -c $(printf '%q' "$nested_script")"; done
-flagged "bash -c texts nested deeper than the limit" "$nested_script"
-nested_script=true
-for _ in 1 2; do nested_script="bash -c $(printf '%q' "$nested_script")"; done
-passes "bash -c texts nested twice" "$nested_script"
-flagged "a bash -c text with an unterminated quote" "bash -c 'echo \"oops'"
-# A shell that reads its script from input is not scanned, so it is refused.
-flagged "a here-document fed to bash" $'bash <<EOF\ncat f | grep -q x\nEOF'
-flagged "a quoted here-document fed to bash -s" $'bash -s <<\'EOF\'\ncat f | grep -q x\nEOF'
-flagged "a here-document fed to sh" $'sh <<EOF\ntrue\nEOF'
-flagged "a here-string fed to bash" 'bash <<<"$script"'
-flagged "a pipe into bash" 'cat f | bash'
-flagged "bash -s with arguments" 'cat f | bash -s -- a b'
-flagged "bash -o pipefail -s" 'cat f | bash -o pipefail -s'
-passes "bash with a script file" 'bash tools/x.sh a b'
-passes "bash -o pipefail with a script file" 'bash -o pipefail tools/x.sh'
-passes "bash -eu -c with a text" "bash -eu -c 'true'"
-passes "bash -- with a script file" 'bash -- tools/x.sh'
-passes "an or-list with a file" 'cat f || grep -q x file'
-passes "a here-string" 'grep -q x <<<"$text"'
-passes "a file redirect" 'grep -q x < file'
-passes "a process substitution as the input" 'grep -q x < <(cmd)'
-passes "a process substitution as the file" 'grep -q x <(cmd)'
-passes "a file operand" 'grep -q x file'
-passes "-e with a file" 'grep -q -e x file'
-passes "-q after -- with a file" 'grep -q -- x file'
-passes "-A 1 -q with a file" 'grep -A 1 -q x file'
-passes "-m 1 with a file" 'grep -m 1 x file'
-passes "a quiet grep with a variable file" 'grep -q "$pattern" "$file"'
-passes "a grep that drains" 'cat f | grep -c x'
-passes "a grep that drains to /dev/null" 'cat f | grep -E x >/dev/null'
-passes "grep -vn" 'cat f | grep -vn x'
-passes "a full-line comment" '# cat f | grep -q x'
-passes "a pipe inside a trailing comment" 'echo x # cat f | grep -q x'
-passes "-eq (the pattern q)" 'cat f | grep -eq'
-passes "--file=" 'cat f | grep --file=patterns'
-passes "a pattern after --" 'cat f | grep -- -q'
-passes "a shape inside a double-quoted string" 'echo "cat f | grep -q x"'
-passes "a shape inside a single-quoted string" "echo 'cat f | grep -q x'"
-passes "a shape inside a here-document" $'cat <<EOF\ncat f | grep -q x\nEOF'
-passes "a shape inside an indented here-document" $'cat <<-EOF\n\tcat f | grep -q x\n\tEOF'
-passes "arithmetic with a pipe character" 'echo $((1 | 2))'
-passes "a case pattern with a pipe" $'case x in a|b) grep -q x f;; esac'
-passes "command -v grep" 'command -v grep > /dev/null'
-flagged "xargs grep -q without a file (the positive form: the first word that is grep starts it)" 'cat f | xargs grep -q x'
-passes "xargs grep -q with a file" 'cat f | xargs grep -q x file'
-passes "which grep" 'which grep'
-passes "echo grep" 'echo grep'
-passes "LC_ALL=C sort" 'cat f | LC_ALL=C sort -u'
-passes "grep -c in a test" '[ $(cat f | grep -c x) -eq 0 ]'
-passes "a here-string after a continued line" $'grep -q \\\n  x <<<"$text"'
-
-# Rule 2: a function that reads a pipe is reviewed. `scan_count text --allow name` is the reviewed list of the text.
-reader_def=$'reader() {\n  text=$(cat)\n}\n'
-flagged "an unreviewed function that reads a pipe" "${reader_def}cat f | reader"
-flagged "an unreviewed function with the keyword" $'function reader {\n  text=$(cat)\n}\ncat f | reader'
-flagged "an unreviewed function with the brace on the next line" $'reader()\n{\n  text=$(cat)\n}\ncat f | reader'
-flagged "an unreviewed one-line function" $'reader() { [ x ] && return 0; cat; }\ncat f | reader'
-flagged "an unreviewed function that returns before it reads" $'reader() {\n  return 0\n  text=$(cat)\n}\ncat f | reader'
-flagged "an unreviewed function that reads with cat -" $'reader() {\n  text=$(cat -)\n}\ncat f | reader'
-flagged "an unreviewed function that reads /dev/stdin" $'reader() {\n  text=$(cat /dev/stdin)\n}\ncat f | reader'
-flagged "an unreviewed function that reads with read" $'reader() {\n  read -r line\n}\ncat f | reader'
-flagged "an unreviewed function that reads with awk" $'reader() {\n  awk 1\n}\ncat f | reader'
-flagged "an unreviewed function in a group after a pipe" "${reader_def}cat f | { reader; }"
-flagged "an unreviewed function in a subshell after a pipe" "${reader_def}cat f | (reader)"
-flagged "an unreviewed function after a pipe in a command substitution" "${reader_def}"'value=$(cat f | reader)'
-flagged "an unreviewed function after a continued pipe" "${reader_def}"$'cat f |\n  reader'
-check "a reviewed function that is piped into is accepted" CLEAN "$(if [ "$(scan_count "${reader_def}cat f | reader" --allow reader)" -eq 0 ]; then printf CLEAN; else printf FLAGGED; fi)"
-check "a stale reviewed row (never piped into) is refused" FLAGGED "$(if [ "$(scan_count "$reader_def" --allow reader)" -eq 0 ]; then printf CLEAN; else printf FLAGGED; fi)"
-check "a reviewed row of a function that is not defined is refused" FLAGGED "$(if [ "$(scan_count 'cat f | other' --allow reader)" -eq 0 ]; then printf CLEAN; else printf FLAGGED; fi)"
-check "a row allowed to be absent may be undefined" CLEAN "$(if [ "$(scan_count 'true' --allow-absent reader)" -eq 0 ]; then printf CLEAN; else printf FLAGGED; fi)"
-passes "a function that is defined and not piped into" "$reader_def"
-flagged "an unreviewed function in an if body after a pipe" "${reader_def}"$'cat f | if true; then reader; fi'
-flagged "an unreviewed function in a case arm after a pipe" "${reader_def}"$'cat f | case x in x) reader ;; esac'
-flagged "an unreviewed function in the second case arm after a pipe" "${reader_def}"$'cat f | case x in y) : ;; x) reader ;; esac'
-flagged "an unreviewed function behind time" "${reader_def}"$'cat f | time reader'
-flagged "an unreviewed function behind time -p" "${reader_def}"$'cat f | time -p reader'
-flagged "an unreviewed function behind a negation" "${reader_def}"$'cat f | ! reader'
-flagged "an unreviewed function in a while body after a pipe" "${reader_def}"$'cat f | while read -r line; do reader; done'
-flagged "an unreviewed function in a for body after a pipe" "${reader_def}"$'cat f | for x in 1; do reader; done'
-flagged "an unreviewed function in an until body after a pipe" "${reader_def}"$'cat f | until false; do reader; done'
-flagged "an unreviewed function in a case inside an if after a pipe" "${reader_def}"$'cat f | if true; then case x in x) reader ;; esac; fi'
-flagged "an unreviewed function after a case in a group after a pipe" "${reader_def}"$'cat f | { case x in x) : ;; esac; reader; }'
-flagged "an unreviewed function after a nested if in a group after a pipe" "${reader_def}"$'cat f | { if true; then :; fi; reader; }'
-flagged "an unreviewed function with grep as its argument" "${reader_def}"'cat f | reader grep -q x file'
-passes "a function with an input of its own in a loop body after a pipe" "${reader_def}"'cat f | while read -r line; do reader "$line" </dev/null; done'
-passes "a function with a here-string in a loop body after a pipe" "${reader_def}"'cat f | while read -r line; do reader <<<"$line"; done'
-passes "a function after a case that closed, in a group after a pipe" "${reader_def}"$'cat f | { case x in x) : ;; esac; }\nreader'
-passes "a function after an if that closed" "${reader_def}"$'cat f | if true; then :; fi\nreader'
-passes "a function named in a case pattern" "${reader_def}"$'case x in a | reader) :;; esac'
-passes "a function called after an or-list" "${reader_def}"'cat f || reader'
-
-}
-check_scan_plants
-
-# Drain proofs of the reviewed list (rule 2): a writer of 1 MiB must finish at every early return of the function.
-# shellcheck source=tools/dev/disk-guard.sh
-source "$here/../../dev/disk-guard.sh"
-writer_status() { # writer_status <function> <args...>: "writer-ok" or "writer-failed" for 1 MiB piped into the function
-  local writer
-  set +e
-  printf '%s\n' "$long_tail" | "$@" > /dev/null 2>&1
-  writer=${PIPESTATUS[0]}
-  if [ "$writer" -eq 0 ]; then printf 'writer-ok'; else printf 'writer-failed'; fi
-}
-planted_early_reader() { return 0; }
-check "the drain proof catches a function that returns before it reads (control)" "writer-failed" "$(writer_status planted_early_reader)"
-studio_has_path=
-if [ -f "$here/../../studio/worktree.sh" ]; then
-  studio_has_path=$(keylint_function_code "$(cat "$here/../../studio/worktree.sh")" has_path)
-  eval "$studio_has_path"
-fi
-drain_proof() { # drain_proof <reviewed function>: the writer status at each early return, or a missing proof
-  case $1 in
-    disk_guard_evaluate) printf '%s %s %s' "$(writer_status disk_guard_evaluate 0 volume)" "$(writer_status disk_guard_evaluate abc volume)" "$(writer_status disk_guard_evaluate 10 volume)" ;;
-    disk_guard_free_kib) printf '%s' "$(writer_status disk_guard_free_kib)" ;;
-    keylint_config_offenders) printf '%s' "$(writer_status keylint_config_offenders)" ;;
-    has_path) if [ -n "$studio_has_path" ]; then printf '%s' "$(writer_status has_path some/path)"; else printf 'writer-ok'; fi ;;
-    *) printf 'no drain proof for %s' "$1" ;;
-  esac
-}
-proof_verdict() { # proof_verdict <proof text>: OK when no writer failed and the proof exists
-  case $1 in
-    *writer-failed* | 'no drain proof'*) printf '%s' "$1" ;;
-    *) printf OK ;;
-  esac
-}
-for reader in "${KEYLINT_PIPE_READERS[@]}" "${KEYLINT_PIPE_READERS_OF_STUDIO[@]}"; do
-  check "the drain proof of the reviewed pipe reader $reader" OK "$(proof_verdict "$(drain_proof "$reader")")"
-done
-check "a reviewed pipe reader without a drain proof is refused" "no drain proof for unproven" "$(proof_verdict "$(drain_proof unproven)")"
-
-# keylint_quiet_grep_scan over planted trees of the same layout as the repository (tools/studio is no part of a
-# clean checkout: it is gitignored).
-tree=$sandbox/tree
-make_tree() { # make_tree: tools/guards/keylint and tools/dev, one clean script each, and the three reviewed readers
-  rm -rf "$tree"
-  mkdir -p "$tree/tools/guards/keylint" "$tree/tools/dev"
-  printf 'true\n' > "$tree/tools/guards/keylint/a.sh"
-  printf 'true\n' > "$tree/tools/dev/b.sh"
-  printf '%s\n' 'disk_guard_evaluate() { cat; }' 'disk_guard_free_kib() { cat; }' 'keylint_config_offenders() { cat; }' \
-    'cat f | disk_guard_evaluate' 'cat f | disk_guard_free_kib' 'cat f | keylint_config_offenders' > "$tree/tools/dev/readers.sh"
-}
-make_tree
-check "a clean tree without tools/studio (a clean checkout) is accepted" OK "$(verdict keylint_quiet_grep_scan "$tree")"
-mkdir -p "$tree/tools/studio"
-printf 'true\n' > "$tree/tools/studio/c.sh"
-check "a clean tree with tools/studio is accepted" OK "$(verdict keylint_quiet_grep_scan "$tree")"
-rm "$tree/tools/studio/c.sh"
-check "a_tools_studio_folder_without_a_script is refused" "REFUSED (no shell script in tools/studio)" "$(reason_of 'no shell script in tools/studio' keylint_quiet_grep_scan "$tree")"
-rm -rf "$tree/tools/studio"
-ln -s "$sandbox/no-such-studio" "$tree/tools/studio"
-check "a_tools_studio_link_that_does_not_resolve is refused" "REFUSED (does not resolve)" "$(reason_of 'does not resolve' keylint_quiet_grep_scan "$tree")"
-rm "$tree/tools/studio"
-printf '%s\n' 'cat f | grep -q x' > "$tree/tools/guards/keylint/a.sh"
-check "a_planted_pipe_in_keylint is refused and named" "REFUSED (tools/guards/keylint/a.sh:1:)" "$(reason_of 'tools/guards/keylint/a.sh:1:' keylint_quiet_grep_scan "$tree")"
-make_tree
-mkdir -p "$tree/tools/dev/nested/deeper"
-printf 'true\n%s\n' 'cat f | grep -l x' > "$tree/tools/dev/nested/deeper/d.sh"
-check "a_planted_pipe_in_a_nested_tools_dev_folder is refused and named" "REFUSED (tools/dev/nested/deeper/d.sh:2:)" "$(reason_of 'tools/dev/nested/deeper/d.sh:2:' keylint_quiet_grep_scan "$tree")"
-make_tree
-mkdir -p "$sandbox/studio-real"
-printf '%s\n' 'cat f | grep -m1 x' > "$sandbox/studio-real/linked.sh"
-ln -s "$sandbox/studio-real" "$tree/tools/studio"
-check "a_planted_pipe_behind_the_tools_studio_link is refused and named" "REFUSED (tools/studio/linked.sh:1:)" "$(reason_of 'tools/studio/linked.sh:1:' keylint_quiet_grep_scan "$tree")"
-make_tree
-printf '%s\n' 'reader() { cat; }' 'cat f | reader' > "$tree/tools/dev/unlisted.sh"
-check "an_unlisted_pipe_reader is refused and named" "REFUSED (tools/dev/unlisted.sh:2:)" "$(reason_of 'tools/dev/unlisted.sh:2:' keylint_quiet_grep_scan "$tree")"
-make_tree
-rm "$tree/tools/dev/readers.sh"
-check "a_stale_reviewed_row is refused" "REFUSED (is not defined under the scanned scripts)" "$(reason_of 'is not defined under the scanned scripts' keylint_quiet_grep_scan "$tree")"
-check "a root without folders is refused" "REFUSED (no folder tools/guards/keylint)" "$(reason_of 'no folder tools/guards/keylint' keylint_quiet_grep_scan "$sandbox/no-such-root")"
-make_tree
-rm "$tree/tools/dev/b.sh" "$tree/tools/dev/readers.sh"
-check "a_folder_without_a_script is refused: an empty list scans nothing" "REFUSED (no shell script in tools/dev)" "$(reason_of 'no shell script in tools/dev' keylint_quiet_grep_scan "$tree")"
-scripts_listed=$(keylint_quiet_grep_scripts "$repo_root")
-for script in tools/guards/keylint/lib.sh tools/guards/keylint/lib-merge.sh tools/guards/keylint/lib-stages.sh tools/dev/clippy-conf-dir-selftest.sh tools/dev/wasm/image.sh; do
-  check "the scan reads $script" 1 "$(grep -cxF -- "$repo_root/$script" <<<"$scripts_listed" || true)"
-done
-if [ -d "$repo_root/tools/studio" ]; then
-  check "the scan reads tools/studio/worktree.sh when the folder is there" 1 "$(grep -cxF -- "$repo_root/tools/studio/worktree.sh" <<<"$scripts_listed" || true)"
-fi
-check "no script under tools has a grep that stops early without a named input, or an unreviewed pipe reader" OK "$(reason_of x keylint_quiet_grep_scan "$repo_root")"
 
 # image.sh: the same pin parser, on the real file.
 check "image pin" "$(keylint_pin_value "$(cat "$here/pin.env")" NIGHTLY)" "$(pin_value "$here/pin.env" NIGHTLY)"

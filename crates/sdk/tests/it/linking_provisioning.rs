@@ -112,15 +112,9 @@ fn shown_by(new: &NewDevice) -> String {
     CheckCode::of_temporary_id(&new.identity.temporary_id()).to_display_text()
 }
 
-fn node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn();
-    let address = node.address();
-    (node, address)
-}
-
 #[tokio::test]
 async fn the_new_device_reads_and_opens_the_provisioning_the_existing_device_put() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let new = new_device_publishing(&address).await;
     let existing = Existing::new();
     let clock = manual_clock();
@@ -177,7 +171,7 @@ async fn the_new_device_reads_and_opens_the_provisioning_the_existing_device_put
 
 #[tokio::test]
 async fn a_code_for_a_bundle_the_node_does_not_hold_is_unknown_or_expired() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let identity = TemporaryIdentity::generate(&SystemClock).unwrap();
     let bundle = sign_linking_bundle(&identity, now_ms()).unwrap();
     let code = identity.with_nonce(|nonce| {
@@ -198,7 +192,7 @@ async fn a_code_for_a_bundle_the_node_does_not_hold_is_unknown_or_expired() {
 
 #[tokio::test]
 async fn a_code_that_names_another_node_than_the_one_reached_is_refused() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let new = new_device_publishing(&address).await;
     let mut other: Multiaddr = address.parse().unwrap();
     other.pop();
@@ -221,7 +215,7 @@ async fn a_code_that_names_another_node_than_the_one_reached_is_refused() {
 
 #[tokio::test]
 async fn a_code_with_the_fingerprint_of_another_bundle_is_refused_at_e4() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let new = new_device_publishing(&address).await;
     let other = new_device_publishing(&address).await;
     let code = new.identity.with_nonce(|nonce| {
@@ -245,7 +239,7 @@ async fn a_code_with_the_fingerprint_of_another_bundle_is_refused_at_e4() {
 /// put.
 #[tokio::test]
 async fn a_pasted_code_confirmed_by_the_users_yes_is_sent_and_the_new_device_accepts_it() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let new = new_device_publishing(&address).await;
     let existing = Existing::new();
     let holder = device(&manual_clock());
@@ -283,7 +277,7 @@ async fn a_pasted_code_confirmed_by_the_users_yes_is_sent_and_the_new_device_acc
 
 #[tokio::test]
 async fn a_typed_check_code_of_another_device_is_refused_and_nothing_is_put() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let new = new_device_publishing(&address).await;
     let attacker = new_device_publishing(&address).await;
     let holder = device(&manual_clock());
@@ -303,7 +297,7 @@ async fn a_typed_check_code_of_another_device_is_refused_and_nothing_is_put() {
 
 #[tokio::test]
 async fn the_same_code_cannot_be_provisioned_twice() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let new = new_device_publishing(&address).await;
     let existing = Existing::new();
     let clock = manual_clock();
@@ -336,7 +330,7 @@ async fn the_same_code_cannot_be_provisioned_twice() {
 
 #[tokio::test]
 async fn a_second_linking_is_refused_while_one_is_pending_and_allowed_after_the_timeout() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let first = new_device_publishing(&address).await;
     let second = new_device_publishing(&address).await;
     let existing = Existing::new();
@@ -374,7 +368,7 @@ async fn a_second_linking_is_refused_while_one_is_pending_and_allowed_after_the_
 
 #[tokio::test]
 async fn a_node_that_refuses_the_ticket_leaves_no_state_and_the_code_usable() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let new = new_device_publishing(&address).await;
     let holder = device(&manual_clock());
     let mut linking = holder.lock().await;

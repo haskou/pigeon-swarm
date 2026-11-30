@@ -6,14 +6,15 @@
 
 use std::fmt::Write as _;
 
-use pigeon_core::{account::Account, registration::network_ids};
+use pigeon_core::{account::Account, contacts::trust::TrustState, registration::network_ids};
 use pigeon_crypto::{
     device_auth::DeviceAuthKey,
     identity_records::{RecordSigner, device_list::DeviceSet},
     mothers,
     registration_id::RegistrationId,
+    safety_number::SafetyNumber,
 };
-use pigeon_store::correspondents::trust::PqKeyBytes;
+use pigeon_store::correspondents::trust::{PqKeyBytes, encode_state};
 
 use crate::hook_slot::{self, Armed, Hook, HookSlot};
 
@@ -132,9 +133,10 @@ impl Profile {
         conflict: Option<&PqKeyBytes>,
         acknowledged: Option<&PqKeyBytes>,
     ) {
-        let current = trust::load(&self.database, peer).unwrap();
-        let new = TrustRecord::new(verified, conflict, acknowledged).unwrap();
-        trust::replace(&self.database, peer, current.as_ref(), &new).unwrap();
+        let new = TrustState::new(verified, conflict, acknowledged).unwrap();
+        self.database
+            .put(&trust_name(peer), &encode_state(&new))
+            .unwrap();
     }
 }
 
@@ -353,9 +355,8 @@ fn reconfirm_clears_changed_keeps_verified_and_acknowledges_the_key() {
             changed: false
         }
     );
-    let stored = trust::load(&scene.profile.database, &alice.id)
-        .unwrap()
-        .unwrap();
+    let read = trust::load(&scene.profile.database, &alice.id).unwrap();
+    let stored = read.state().unwrap();
     assert_eq!(stored.conflict(), None);
     assert_eq!(stored.acknowledged(), Some(&changed_key));
 }
@@ -396,9 +397,8 @@ fn a_mark_between_the_read_and_the_write_of_reconfirm_is_a_retry_and_keeps_chang
     let outcome = scene.reconfirm(&alice, &scene.number_of(&alice).to_string());
 
     assert_eq!(outcome, Err(TrustError::Retry));
-    let stored = trust::load(&scene.profile.database, &alice.id)
-        .unwrap()
-        .unwrap();
+    let read = trust::load(&scene.profile.database, &alice.id).unwrap();
+    let stored = read.state().unwrap();
     assert_eq!(stored.conflict(), Some(&second_key));
     assert_eq!(stored.acknowledged(), None);
     assert!(scene.trust(&alice).changed());

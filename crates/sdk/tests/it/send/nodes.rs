@@ -24,8 +24,8 @@ use pigeon_sdk::{
 
 use super::{Device, bob_has_granted_alice, roles_of};
 use crate::{
-    grants::{Contact, node},
-    support::{mailboxes::network, recording_connector::Recording},
+    grants::Contact,
+    support::{mailboxes::network, node_process::NodeProcess, recording_connector::Recording},
 };
 
 /// An address no node listens on: the connection is refused at once.
@@ -80,7 +80,7 @@ where
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_denied_put_reads_the_own_mailbox_on_a_class_u_connection_then_falls_back_to_intro() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,
@@ -114,7 +114,7 @@ async fn a_denied_put_reads_the_own_mailbox_on_a_class_u_connection_then_falls_b
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_denied_put_whose_own_mailbox_read_brings_a_new_grant_is_retried_by_put() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,
@@ -160,7 +160,7 @@ async fn a_denied_put_whose_own_mailbox_read_brings_a_new_grant_is_retried_by_pu
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_put_to_a_node_that_cannot_be_reached_is_a_retryable_failure_and_asks_no_ticket() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,
@@ -193,8 +193,8 @@ async fn a_put_to_a_node_that_cannot_be_reached_is_a_retryable_failure_and_asks_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_directory_is_asked_of_the_first_intro_node_that_answers_and_never_of_card_zero() {
-    let (_node, address) = node();
-    let (_empty_node, empty_address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let (_empty_node, empty_address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,
@@ -235,8 +235,8 @@ async fn the_directory_is_asked_of_the_first_intro_node_that_answers_and_never_o
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_starts_with_the_bundle_of_the_node_the_intro_is_sent_to() {
-    let (_bundle_node, bundle_address) = node();
-    let (_records_node, records_address) = node();
+    let (_bundle_node, bundle_address) = NodeProcess::identities_and_mailboxes();
+    let (_records_node, records_address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&bundle_address).await,
         Contact::published_at(&bundle_address).await,
@@ -283,9 +283,9 @@ async fn a_session_starts_with_the_bundle_of_the_node_the_intro_is_sent_to() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_split_card_takes_the_intro_at_the_intro_node_and_the_reply_by_put_at_the_mailbox_node() {
-    let (_mailbox_node, mailbox_address) = node();
-    let (_intro_node, intro_address) = node();
-    let (_own_node, own_address) = node();
+    let (_mailbox_node, mailbox_address) = NodeProcess::identities_and_mailboxes();
+    let (_intro_node, intro_address) = NodeProcess::identities_and_mailboxes();
+    let (_own_node, own_address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&intro_address).await,
         Contact::published_at(&intro_address).await,
@@ -364,8 +364,8 @@ async fn a_split_card_takes_the_intro_at_the_intro_node_and_the_reply_by_put_at_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn receive_lists_only_nodes_that_hold_its_bundle_and_prekeys() {
-    let (_mailbox_node, mailbox_address) = node();
-    let (_intro_node, intro_address) = node();
+    let (_mailbox_node, mailbox_address) = NodeProcess::identities_and_mailboxes();
+    let (_intro_node, intro_address) = NodeProcess::identities_and_mailboxes();
     let bob = Contact::published_at(&intro_address).await;
     let messenger = Messenger::new(Libp2pConnector, &bob.profile, Arc::new(SystemClock)).unwrap();
 
@@ -402,7 +402,7 @@ async fn receive_lists_only_nodes_that_hold_its_bundle_and_prekeys() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_contact_card_spends_no_one_time_prekey() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let bob = Contact::published_at(&address).await;
     let published = 3;
     let messenger = Messenger::new(Libp2pConnector, &bob.profile, Arc::new(SystemClock)).unwrap();

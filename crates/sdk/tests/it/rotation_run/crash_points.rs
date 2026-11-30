@@ -48,8 +48,8 @@ use pigeon_sdk::{
 use super::{
     MESSAGE_WAIT, PAST_EVERY_DEADLINE, Rotating, add_each_others_card, kept_versions, run_outcomes,
 };
-use crate::grants::{Contact, node};
-use crate::support::{self, mailboxes::network};
+use crate::grants::Contact;
+use crate::support::{self, mailboxes::network, node_process::NodeProcess};
 
 /// The size of the blob a probe puts: one bucket of a mailbox blob.
 const BLOB_BYTES: usize = 4096;
@@ -158,7 +158,7 @@ impl<Q: GrantQueue> GrantQueue for DeliveredThenLost<'_, Q> {
 /// The node of the test, device `A` with a revoked sibling and a due round,
 /// and correspondent `B` holding the grant of version 1 of `A`'s mailbox.
 struct Due {
-    _node: crate::support::node_process::NodeProcess,
+    _node: NodeProcess,
     address: String,
     roles: NodeRoles,
     rotating: Rotating,
@@ -167,7 +167,7 @@ struct Due {
 
 impl Due {
     async fn new() -> Self {
-        let (node, address) = node();
+        let (node, address) = NodeProcess::identities_and_mailboxes();
         let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
         let rotating = Rotating::published_at(&address).await;
         let correspondent = Contact::published_at(&address).await;

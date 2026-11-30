@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `verdict`
+ --> tests/trust_verdict_ui/fail/trust_verdict_applied_twice.rs:9:29
+  |
+7 | fn probe(database: &Database, verdict: TrustVerdict) {
+  |                               ------- move occurs because `verdict` has type `TrustVerdict`, which does not implement the `Copy` trait
+8 |     let _ = apply(database, verdict);
+  |                             ------- value moved here
+9 |     let _ = apply(database, verdict);
+  |                             ^^^^^^^ value used here after move

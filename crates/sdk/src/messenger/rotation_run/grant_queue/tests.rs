@@ -5,7 +5,8 @@
 //!
 //! They live beside the delivery of the rotation; the scene of the acceptance
 //! tests of the run (`rotation_run/tests/`) is private to that module, so
-//! these tests bring their own (`nodes`, `people`). Real profiles on
+//! these tests bring their own (`people`) and use the shared network of
+//! `crate::test_mesh`. Real profiles on
 //! `SQLCipher` files, real keys, real signed records, real bundles and real
 //! libsignal sessions; only the transport and, where a test says so, the queue
 //! are doubles.
@@ -33,7 +34,6 @@
 
 mod answers;
 mod delivery;
-mod nodes;
 mod people;
 mod receipt;
 mod removal;

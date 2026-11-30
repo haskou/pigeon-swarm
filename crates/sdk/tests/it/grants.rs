@@ -33,25 +33,7 @@ use crate::support::node_process::NodeProcess;
 use crate::support::{self, displayed_seed::confirm_new_identity};
 
 const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
-const NETWORK_HEX: &str = "7075626c6963";
 const PASSWORD: &str = "grants test password";
-
-/// A node that takes the records of new identities of the network `public`.
-pub(crate) fn node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
-        "--allow-new-mailboxes",
-        "--max-mailboxes",
-        "16",
-        "--allow-new-identities",
-        "--max-identities",
-        "10",
-        "--served-network",
-        NETWORK_HEX,
-    ]);
-    let address = node.address();
-    (node, address)
-}
 
 async fn directory_of(
     address: &str,
@@ -167,7 +149,7 @@ impl Contact {
 
 #[tokio::test]
 async fn an_inline_grant_on_a_send_ready_session_is_stored_by_the_receiver() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let alice = Contact::published_at(&address).await;
     let bob = Contact::published_at(&address).await;
     alice.profile.add_correspondent(&bob.account_id).unwrap();
@@ -195,7 +177,7 @@ async fn an_inline_grant_on_a_send_ready_session_is_stored_by_the_receiver() {
 
 #[tokio::test]
 async fn a_grant_only_message_on_a_send_ready_session_is_stored_and_yields_control() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let alice = Contact::published_at(&address).await;
     let bob = Contact::published_at(&address).await;
     let mut directory = directory_of(&address).await;

@@ -188,23 +188,32 @@ mod tests {
 
     use super::*;
 
+    /// An error that wraps a reply error names only its own level in its
+    /// `Display` and keeps the cause as its `source`, so a chain printer shows
+    /// it once.
     #[test]
-    fn an_unreadable_reply_names_itself_and_leaves_the_reply_error_to_the_source() {
-        let error = LinkingError::ReplyUnreadable(ReplyError::KeyNotCanonical);
-        assert_eq!(error.to_string(), "the linking reply is not valid");
-        assert_eq!(
-            error.source().map(ToString::to_string),
-            Some(ReplyError::KeyNotCanonical.to_string())
-        );
-    }
-
-    #[test]
-    fn an_unwritable_reply_names_itself_and_leaves_the_reply_error_to_the_source() {
-        let error = LinkingError::ReplyNotWritable(ReplyError::TooManyGrants);
-        assert_eq!(error.to_string(), "the linking reply could not be written");
-        assert_eq!(
-            error.source().map(ToString::to_string),
-            Some(ReplyError::TooManyGrants.to_string())
-        );
+    fn an_error_that_wraps_a_reply_error_names_itself_and_leaves_it_to_the_source() {
+        let table = [
+            (
+                "an_unreadable_reply_names_itself_and_leaves_the_reply_error_to_the_source",
+                LinkingError::ReplyUnreadable(ReplyError::KeyNotCanonical),
+                "the linking reply is not valid",
+                ReplyError::KeyNotCanonical.to_string(),
+            ),
+            (
+                "an_unwritable_reply_names_itself_and_leaves_the_reply_error_to_the_source",
+                LinkingError::ReplyNotWritable(ReplyError::TooManyGrants),
+                "the linking reply could not be written",
+                ReplyError::TooManyGrants.to_string(),
+            ),
+        ];
+        for (case, error, display, cause) in table {
+            assert_eq!(error.to_string(), display, "{case}");
+            assert_eq!(
+                error.source().map(ToString::to_string),
+                Some(cause),
+                "{case}"
+            );
+        }
     }
 }

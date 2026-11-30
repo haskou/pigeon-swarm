@@ -380,34 +380,33 @@ async fn a_one_time_prekey_that_is_not_a_canonical_key_is_refused() {
     );
 }
 
+/// An id of zero and an id one above the 24-bit maximum are both outside the
+/// range of a one-time prekey id.
 #[tokio::test]
 async fn a_one_time_prekey_id_outside_the_24_bit_range_is_refused() {
-    let alice = Person::new(ALICE_SEED);
-    let mut served = alice.served();
-    let good = served.one_time_prekey.unwrap();
-    served.one_time_prekey = Some(OneTimePrekey {
-        id: 0,
-        public_key: good.public_key,
-    });
-    let outcome = served.resolve(&alice.account_id(), 1).await;
-    assert_eq!(
-        outcome.error(),
-        Some(&SdkError::PeerBundle(DirectoryError::InvalidKey))
-    );
-}
-
-#[tokio::test]
-async fn a_one_time_prekey_id_just_above_the_24_bit_maximum_is_refused() {
-    let alice = Person::new(ALICE_SEED);
-    let mut served = alice.served();
-    let good = served.one_time_prekey.unwrap();
-    served.one_time_prekey = Some(OneTimePrekey {
-        id: MAX_PREKEY_ID + 1,
-        public_key: good.public_key,
-    });
-    let outcome = served.resolve(&alice.account_id(), 1).await;
-    assert_eq!(
-        outcome.error(),
-        Some(&SdkError::PeerBundle(DirectoryError::InvalidKey))
-    );
+    let cases = [
+        (
+            "a_one_time_prekey_id_outside_the_24_bit_range_is_refused",
+            0,
+        ),
+        (
+            "a_one_time_prekey_id_just_above_the_24_bit_maximum_is_refused",
+            MAX_PREKEY_ID + 1,
+        ),
+    ];
+    for (case, id) in cases {
+        let alice = Person::new(ALICE_SEED);
+        let mut served = alice.served();
+        let good = served.one_time_prekey.unwrap();
+        served.one_time_prekey = Some(OneTimePrekey {
+            id,
+            public_key: good.public_key,
+        });
+        let outcome = served.resolve(&alice.account_id(), 1).await;
+        assert_eq!(
+            outcome.error(),
+            Some(&SdkError::PeerBundle(DirectoryError::InvalidKey)),
+            "{case}"
+        );
+    }
 }

@@ -5,7 +5,11 @@
 //! the signature checks counted by `work_count`. Under `AccountId` v2 the contact rules refuse such
 //! a record at the account step (`WrongAccount`), before any signature; only the proof reads it.
 
-use pigeon_core::{account::Account, registration::network_ids};
+use pigeon_core::{
+    account::Account,
+    contacts::trust::{TrustRead, TrustState},
+    registration::network_ids,
+};
 use pigeon_crypto::{
     account::AccountId,
     device_auth::DeviceAuthKey,
@@ -17,7 +21,7 @@ use pigeon_crypto::{
     work_count::{self, WorkCounts},
 };
 use pigeon_proto::identity_records::{IdentityDoc, RecordSignature, Signed};
-use pigeon_store::correspondents::trust::{PqKeyBytes, TrustRecord};
+use pigeon_store::correspondents::trust::{PqKeyBytes, decode_state, encode_state};
 
 use super::*;
 use crate::contacts::{Acceptance, Folded, Source, accept_from, fold_answers};
@@ -180,12 +184,16 @@ fn with_forged_classical_signature(doc: &[u8]) -> Vec<u8> {
 /// module doc), whatever the mark that is decided apart from it.
 const ACCOUNT_REFUSED: SdkError = SdkError::PeerRecord(RecordError::WrongAccount);
 
+/// The read of the record "verified, conflict, acknowledged" of test account B, as the store
+/// makes it from the canonical bytes.
 fn record(
     verified: bool,
     conflict: Option<&PqKeyBytes>,
     acknowledged: Option<&PqKeyBytes>,
-) -> TrustRecord {
-    TrustRecord::new(verified, conflict, acknowledged).unwrap()
+) -> TrustRead {
+    let held = TrustState::new(verified, conflict, acknowledged).unwrap();
+    let subject = *mothers::account_keys_b().unwrap().account_id();
+    TrustRead::stored(subject, encode_state(&held), decode_state).unwrap()
 }
 
 #[test]
@@ -221,7 +229,7 @@ fn the_proof_costs_one_classical_check_and_no_hash() {
     let doc = held.conflicting_doc(BOB_SEED, 1);
     let marked = record(false, Some(&pq_key_of(CAROL_SEED)), None);
 
-    let (_, _, without_proof) = held.accept(Source::Served, KnownTrust::of(Some(&marked)), &doc);
+    let (_, _, without_proof) = held.accept(Source::Served, KnownTrust::of(&marked), &doc);
     let (_, change, with_proof) = held.accept(Source::Served, KnownTrust::default(), &doc);
 
     assert!(change.is_some());
@@ -292,7 +300,7 @@ fn a_second_sight_of_a_marked_conflict_costs_no_signature_and_writes_nothing() {
     for seed in [BOB_SEED, CAROL_SEED] {
         let (result, change, counts) = held.accept(
             Source::Served,
-            KnownTrust::of(Some(&marked)),
+            KnownTrust::of(&marked),
             &held.conflicting_doc(seed, 1),
         );
 
@@ -310,7 +318,7 @@ fn an_acknowledged_key_is_not_marked_again() {
 
     let (result, change, counts) = held.accept(
         Source::Served,
-        KnownTrust::of(Some(&reconfirmed)),
+        KnownTrust::of(&reconfirmed),
         &held.conflicting_doc(BOB_SEED, 1),
     );
 
@@ -330,7 +338,7 @@ fn another_key_after_reconfirm_marks_again() {
 
     let (_, change, _) = held.accept(
         Source::Served,
-        KnownTrust::of(Some(&reconfirmed)),
+        KnownTrust::of(&reconfirmed),
         &held.conflicting_doc(CAROL_SEED, 1),
     );
 
@@ -447,30 +455,6 @@ fn a_fold_with_one_honest_answer_still_carries_the_change() {
 }
 
 #[test]
-fn the_gate_blocks_a_verified_changed_contact_and_warns_an_unverified_one() {
-    let key = pq_key_of(BOB_SEED);
-
-    assert_eq!(SendGate::of(None), Ok(SendGate::Clear));
-    assert_eq!(
-        SendGate::of(Some(&record(true, None, None))),
-        Ok(SendGate::Clear)
-    );
-    assert_eq!(
-        SendGate::of(Some(&record(true, None, Some(&key)))),
-        Ok(SendGate::Clear),
-        "a reconfirmed contact sends"
-    );
-    assert_eq!(
-        SendGate::of(Some(&record(false, Some(&key), None))),
-        Ok(SendGate::Warn)
-    );
-    assert_eq!(
-        SendGate::of(Some(&record(true, Some(&key), None))),
-        Err(SdkError::VerifiedIdentityChanged)
-    );
-}
-
-#[test]
 fn a_first_sight_fold_of_an_honest_and_a_conflicting_answer_marks_the_change() {
     let held = Held::new();
     let honest = held.contact.identity_doc_bytes().to_vec();
@@ -511,29 +495,17 @@ fn a_first_sight_fold_of_an_honest_and_a_conflicting_answer_marks_the_change() {
 }
 
 #[test]
-fn only_a_warning_gate_warns() {
-    assert!(SendGate::Warn.warns());
-    assert!(!SendGate::Clear.warns());
-}
-
-#[test]
 fn a_refused_send_to_a_verified_changed_contact_returns_the_block() {
     let refused = || SdkError::PeerRecord(RecordError::WrongAccount);
 
     assert_eq!(
-        SendGate::block_or(&Err(SdkError::VerifiedIdentityChanged), refused()),
+        block_or(&Err(SdkError::VerifiedIdentityChanged), refused()),
         SdkError::VerifiedIdentityChanged
     );
+    assert_eq!(block_or(&Ok(SendGate::Warn), refused()), refused());
+    assert_eq!(block_or(&Ok(SendGate::Clear), refused()), refused());
     assert_eq!(
-        SendGate::block_or(&Ok(SendGate::Warn), refused()),
-        refused()
-    );
-    assert_eq!(
-        SendGate::block_or(&Ok(SendGate::Clear), refused()),
-        refused()
-    );
-    assert_eq!(
-        SendGate::block_or(&Err(SdkError::OwnRecordsNotPublished), refused()),
+        block_or(&Err(SdkError::OwnRecordsNotPublished), refused()),
         refused(),
         "a gate that cannot be read keeps the refusal"
     );
@@ -544,7 +516,7 @@ fn the_debug_of_a_known_trust_prints_no_key_byte() {
     let key = pq_key_of(BOB_SEED);
     let reconfirmed = record(true, None, Some(&key));
 
-    let printed = format!("{:?}", KnownTrust::of(Some(&reconfirmed)));
+    let printed = format!("{:?}", KnownTrust::of(&reconfirmed));
 
     assert_eq!(printed, "KnownTrust { changed: false, acknowledged: true }");
 }

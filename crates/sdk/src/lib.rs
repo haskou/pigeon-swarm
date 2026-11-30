@@ -51,6 +51,8 @@ mod test_file_system;
 #[cfg(test)]
 mod test_files;
 #[cfg(test)]
+mod test_mesh;
+#[cfg(test)]
 mod test_network;
 #[cfg(test)]
 mod test_seed;

@@ -4,6 +4,7 @@
 use pigeon_sdk::linking::Withdrawal;
 
 use super::*;
+use crate::support::node_process::NodeProcess;
 
 /// A connector to the real node whose queue reads count themselves and run a
 /// hook, to play a cancel that arrives while the read is in flight.
@@ -241,7 +242,7 @@ fn signed_record() -> MailboxRegistration {
 /// the bucket refilled is accepted, with no second signature.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_register_the_node_drops_ends_as_no_answer_and_the_same_record_is_accepted_later() {
-    let (_node, address) = spawn_node(&[
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes_with(&[
         "--register-burst-per-prefix",
         "1",
         "--registers-per-hour-per-prefix",

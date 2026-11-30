@@ -291,8 +291,8 @@ fn the_audit_fixture_carries_the_self_dev_dependency_of_the_real_crate() {
     }
 }
 
-/// `cargo clippy --workspace --all-targets` of the scratch workspace, the shape of the `clippy` recipe
-/// and of the `release-clippy` stage (`lib-stages.sh`), with the committed `clippy.toml` of the crate.
+/// `cargo clippy --workspace --all-targets` of the scratch workspace, the shape of the `workspace` and
+/// `workspace-release` rows of the `clippy` recipe, with the committed `clippy.toml` of the crate.
 fn workspace_clippy(workspace: &Path, target: &Path, release: bool) -> Output {
     std::process::Command::new("cargo")
         .current_dir(workspace)
@@ -307,9 +307,9 @@ fn workspace_clippy(workspace: &Path, target: &Path, release: bool) -> Output {
 #[test]
 fn a_banned_call_in_release_only_code_outside_the_adapter_is_reported_only_by_the_release_clippy_run()
  {
-    // The `clippy` recipe compiles the dev profile, where `cfg(not(debug_assertions))` is off: the
-    // clippy rows never see this function. The `release-clippy` stage runs the same command with
-    // `--release` (PS-796 criterion 15; `lib-stages.sh` holds that flag).
+    // The dev rows of the `clippy` recipe compile the dev profile, where `cfg(not(debug_assertions))`
+    // is off: they never see this function. The `workspace-release` row runs the same command with
+    // `--release`.
     let scratch = Scratch::new("audit-release-clippy");
     let workspace = scratch.workspace("audit");
     append(

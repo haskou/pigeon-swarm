@@ -68,35 +68,9 @@ use crate::support::{
 };
 
 const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
-const NETWORK_HEX: &str = "7075626c6963";
-/// The requests a second, and the burst, the test node serves to one
-/// connection: no test of this module is about the limiter, and every
-/// connection of a test comes from the one loopback prefix.
-const REQUESTS_PER_SECOND: &str = "200";
 const PASSWORD: &str = "intro answer test password";
 /// How long a device waits for a message in its mailbox or intro queue.
 const WAIT: Duration = Duration::from_secs(30);
-
-/// A node that takes mailboxes and the records of new identities of `public`.
-fn node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
-        "--allow-new-mailboxes",
-        "--max-mailboxes",
-        "16",
-        "--allow-new-identities",
-        "--max-identities",
-        "10",
-        "--served-network",
-        NETWORK_HEX,
-        "--requests-per-second",
-        REQUESTS_PER_SECOND,
-        "--request-burst",
-        REQUESTS_PER_SECOND,
-    ]);
-    let address = node.address();
-    (node, address)
-}
 
 fn roles_of(addresses: &[&str]) -> NodeRoles {
     let owned: Vec<String> = addresses
@@ -589,7 +563,7 @@ async fn two_parties(address: &str) -> (Party, Party) {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_accepted_correspondents_intro_message_gets_one_grant_only_answer_that_heals_its_next_put()
  {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = two_parties(&address).await;
     let roles = roles_of(&[&address]);
     let mut alice_device = Device::start(&alice, &Net::default(), &roles).await;
@@ -623,7 +597,7 @@ async fn an_accepted_correspondents_intro_message_gets_one_grant_only_answer_tha
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_same_message_from_the_own_mailbox_gets_no_answer() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = two_parties(&address).await;
     let roles = roles_of(&[&address]);
     let mut alice_device = Device::start(&alice, &Net::default(), &roles).await;
@@ -657,7 +631,7 @@ async fn the_same_message_from_the_own_mailbox_gets_no_answer() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_strangers_intro_message_gets_no_answer_no_list_fetch_and_no_seal() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = two_parties(&address).await;
     let roles = roles_of(&[&address]);
     let mut alice_device = Device::start(&alice, &Net::default(), &roles).await;
@@ -699,7 +673,7 @@ struct FirstMessage {
 }
 
 async fn alices_first_message_reaches_an_accepting_bob(without_directory: bool) -> FirstMessage {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = two_parties(&address).await;
     bob.profile().add_correspondent(&alice.account_id).unwrap();
     let roles = roles_of(&[&address]);
@@ -782,7 +756,7 @@ async fn the_answer_comes_after_the_receive_side_r3_of_the_same_blob_in_the_same
 
 #[tokio::test(flavor = "multi_thread")]
 async fn two_intro_messages_of_one_device_in_one_open_get_one_answer() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = two_parties(&address).await;
     let roles = roles_of(&[&address]);
     let mut alice_device = Device::start(&alice, &Net::default(), &roles).await;
@@ -810,7 +784,7 @@ async fn two_intro_messages_of_one_device_in_one_open_get_one_answer() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn when_the_first_delivery_is_refused_by_every_node_the_second_message_is_answered() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = two_parties(&address).await;
     let roles = roles_of(&[&address]);
     let mut alice_device = Device::start(&alice, &Net::default(), &roles).await;
@@ -843,7 +817,7 @@ async fn when_the_first_delivery_is_refused_by_every_node_the_second_message_is_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn after_a_rotation_in_the_same_open_the_device_is_answered_again_at_the_new_version() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = two_parties(&address).await;
     let roles = roles_of(&[&address]);
     let mut alice_device = Device::start(&alice, &Net::default(), &roles).await;
@@ -882,7 +856,7 @@ async fn after_a_rotation_in_the_same_open_the_device_is_answered_again_at_the_n
 
 #[tokio::test(flavor = "multi_thread")]
 async fn two_profiles_with_refused_grants_exchange_at_most_one_answer_each_and_it_stops() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = two_parties(&address).await;
     bob.profile().add_correspondent(&alice.account_id).unwrap();
     let roles = roles_of(&[&address]);
@@ -916,8 +890,8 @@ async fn two_profiles_with_refused_grants_exchange_at_most_one_answer_each_and_i
 async fn the_answer_goes_on_a_class_n_connection_and_the_class_u_node_sees_no_put_or_intro() {
     // Node A keeps Bob's own mailbox (class U); node B takes every class N
     // request of both.
-    let (_node_a, own_node) = node();
-    let (_node_b, named_node) = node();
+    let (_node_a, own_node) = NodeProcess::busy_identities_and_mailboxes();
+    let (_node_b, named_node) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = two_parties(&named_node).await;
     let bob_roles = roles_of(&[&own_node, &named_node]);
     let alice_roles = roles_of(&[&named_node]);
@@ -951,7 +925,7 @@ async fn the_answer_goes_on_a_class_n_connection_and_the_class_u_node_sees_no_pu
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_denied_put_of_the_answer_falls_to_one_intro_and_reads_no_own_mailbox() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = two_parties(&address).await;
     let roles = roles_of(&[&address]);
     let mut alice_device = Device::start(&alice, &Net::default(), &roles).await;
@@ -1051,7 +1025,7 @@ impl tracing::Subscriber for Capture {
 #[tokio::test]
 async fn an_answer_both_nodes_refuse_is_not_an_error_keeps_the_confirm_class_and_logs_no_secret() {
     let capture = Capture::install();
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = two_parties(&address).await;
     let roles = roles_of(&[&address]);
     let mut alice_device = Device::start(&alice, &Net::default(), &roles).await;
@@ -1124,7 +1098,7 @@ async fn an_answer_both_nodes_refuse_is_not_an_error_keeps_the_confirm_class_and
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_answered_blob_served_again_after_a_restart_opens_as_a_replay_and_gets_no_answer() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, mut bob) = (
         Party::published_at(&address).await,
         Party::published_at(&address).await,

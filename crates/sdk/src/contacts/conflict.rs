@@ -11,66 +11,26 @@
 //! under `AccountId` v2 (spec section 3.13.7) the keys of a conflicting record do not hash to its
 //! account.
 //!
-//! [`SendGate`]: a verified contact marked changed gets no send until the user reconfirms, an
-//! unverified one gets the send and a warning (spec section 3.2 and 3.6.6 item 3). Further
-//! reasoning: ADR 0011 section 2.8.
+//! The send gate of a contact marked changed is `pigeon_core::contacts::trust::send_gate` (spec
+//! section 3.2 and 3.6.6 item 3). Further reasoning: ADR 0011 section 2.8.
 
 use std::fmt;
 
+use pigeon_core::contacts::trust::{PqKeyBytes, SendGate, TrustRead};
 use pigeon_crypto::identity_records::identity_conflict::IdentityConflict;
 use pigeon_proto::identity_records::{IdentityDoc, Signed};
-use pigeon_store::correspondents::trust::{PqKeyBytes, TrustRecord};
 
 use super::StoredContact;
 use crate::error::SdkError;
 
-/// What the trust state of a contact lets a send to it do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SendGate {
-    /// No identity change is marked: the send goes on as before.
-    Clear,
-    /// The contact is marked changed and the user never verified it: the send
-    /// goes on and its report carries a warning.
-    Warn,
-}
-
-impl SendGate {
-    /// The gate of the trust record `record` (`None`: unverified, not changed).
-    /// Reads the record only: no hash, no signature, no safety number.
-    ///
-    /// # Errors
-    ///
-    /// [`SdkError::VerifiedIdentityChanged`] for a verified contact marked
-    /// changed.
-    pub(crate) fn of(record: Option<&TrustRecord>) -> Result<Self, SdkError> {
-        match record {
-            Some(record) if record.conflict().is_some() => {
-                if record.verified() {
-                    Err(SdkError::VerifiedIdentityChanged)
-                } else {
-                    Ok(Self::Warn)
-                }
-            }
-            _ => Ok(Self::Clear),
-        }
-    }
-
-    /// Whether a send through this gate carries the warning of spec section
-    /// 3.2 (`SendReport::identity_changed`).
-    pub(crate) const fn warns(self) -> bool {
-        matches!(self, Self::Warn)
-    }
-
-    /// The error of a send whose served records were refused, from `gate`, the
-    /// gate read after that refusal: the block when the contact is verified and
-    /// marked changed (the refused records may be the ones that marked it),
-    /// else `refused` as it is. A gate that could not be read keeps `refused`:
-    /// the send fails either way.
-    pub(crate) fn block_or(gate: &Result<Self, SdkError>, refused: SdkError) -> SdkError {
-        match gate {
-            Err(SdkError::VerifiedIdentityChanged) => SdkError::VerifiedIdentityChanged,
-            _ => refused,
-        }
+/// The error of a send whose served records were refused, from `gate`, the gate read after that
+/// refusal: the block when the contact is verified and marked changed (the refused records may be
+/// the ones that marked it), else `refused` as it is. A gate that could not be read keeps
+/// `refused`: the send fails either way.
+pub(crate) fn block_or(gate: &Result<SendGate, SdkError>, refused: SdkError) -> SdkError {
+    match gate {
+        Err(SdkError::VerifiedIdentityChanged) => SdkError::VerifiedIdentityChanged,
+        _ => refused,
     }
 }
 
@@ -94,11 +54,11 @@ impl fmt::Debug for KnownTrust<'_> {
 }
 
 impl<'record> KnownTrust<'record> {
-    /// The state `record` stands for; no record is unverified and not changed.
-    pub(crate) fn of(record: Option<&'record TrustRecord>) -> Self {
+    /// The state `read` stands for; no record is unverified and not changed.
+    pub(crate) fn of(read: &'record TrustRead) -> Self {
         Self {
-            changed: record.is_some_and(|record| record.conflict().is_some()),
-            acknowledged: record.and_then(TrustRecord::acknowledged),
+            changed: read.changed(),
+            acknowledged: read.acknowledged(),
         }
     }
 

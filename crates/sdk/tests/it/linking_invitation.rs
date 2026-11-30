@@ -79,13 +79,6 @@ fn manual_clock_now() -> Arc<ManualClock> {
     Arc::new(ManualClock::at(SystemTime::now()))
 }
 
-/// A node on a loopback port and its address.
-fn node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn();
-    let address = node.address();
-    (node, address)
-}
-
 async fn publish(address: &str, clock: Arc<dyn Clock>) -> Invitation<Libp2pConnector> {
     Invitation::publish(Libp2pConnector, &[address.to_owned()], clock)
         .await
@@ -132,7 +125,7 @@ async fn existing_device_puts(code: &LinkingCode, fill: u8) {
 
 #[tokio::test]
 async fn the_code_names_the_node_that_holds_the_published_bundle() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let invitation = publish(&address, Arc::new(SystemClock)).await;
     let code = invitation.code().unwrap();
     assert_eq!(code.node_peer_id().to_bytes(), peer_of(&address));
@@ -171,7 +164,7 @@ async fn a_node_that_refuses_the_publish_gives_no_invitation_and_no_code() {
 async fn a_refusal_makes_the_next_node_run_and_the_code_names_the_one_that_accepted() {
     let full = NodeProcess::spawn_with(&ONE_PUBLISH);
     let full_address = full.address();
-    let (_open, open_address) = node();
+    let (_open, open_address) = NodeProcess::mailboxes();
     let _taken = publish(&full_address, Arc::new(SystemClock)).await;
     let second = Invitation::publish(
         Libp2pConnector,
@@ -204,7 +197,7 @@ async fn an_address_that_cannot_go_into_a_code_is_refused_before_anything_is_sen
 
 #[tokio::test]
 async fn a_clock_that_is_an_hour_slow_is_corrected_once_with_the_node_time() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let slow = Arc::new(ManualClock::at(
         SystemTime::now() - Duration::from_secs(3600),
     ));
@@ -223,7 +216,7 @@ async fn a_clock_that_is_an_hour_slow_is_corrected_once_with_the_node_time() {
 
 #[tokio::test]
 async fn the_existing_device_sees_what_it_put_once_and_a_later_blob_when_it_comes() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let mut invitation = publish(&address, Arc::new(SystemClock)).await;
     let code = invitation.code().unwrap().clone();
     assert_eq!(invitation.poll().await.unwrap(), PollOutcome::Empty);
@@ -243,7 +236,7 @@ async fn the_existing_device_sees_what_it_put_once_and_a_later_blob_when_it_come
 
 #[tokio::test]
 async fn a_node_that_proves_another_peer_id_is_refused_before_a_request() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let mut other: Multiaddr = address.parse().unwrap();
     other.pop();
     let wrong = other.with(Protocol::P2p(libp2p::PeerId::random()));
@@ -253,7 +246,7 @@ async fn a_node_that_proves_another_peer_id_is_refused_before_a_request() {
 
 #[tokio::test]
 async fn a_connection_that_reports_another_peer_id_is_refused_by_the_sdk_itself() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let hooks = Hooks::default();
     hooks.report_another_peer_id.store(true, Ordering::SeqCst);
     let connector = Hooked::new(&hooks);
@@ -276,7 +269,7 @@ async fn an_address_without_a_peer_id_is_refused_by_the_peer_check() {
 
 #[tokio::test]
 async fn completing_withdraws_the_invitation_and_the_code_works_no_more() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let invitation = publish(&address, Arc::new(SystemClock)).await;
     let code = invitation.code().unwrap().clone();
     let (mut existing, verified) = existing_device_verifies(&code).await;
@@ -313,7 +306,7 @@ async fn completing_withdraws_the_invitation_and_the_code_works_no_more() {
 
 #[tokio::test]
 async fn cancelling_withdraws_the_invitation_at_the_node() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let invitation = publish(&address, Arc::new(SystemClock)).await;
     let code = invitation.code().unwrap().clone();
     invitation.cancel().await.unwrap();
@@ -348,7 +341,7 @@ async fn a_cancelled_invitation_does_not_reset_the_publish_rate() {
 
 #[tokio::test]
 async fn the_code_is_shown_for_two_minutes_and_the_invitation_reads_for_one_more() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let clock = manual_clock_now();
     let mut invitation = publish(&address, clock.clone()).await;
     assert_eq!(invitation.phase(), Phase::Showing);
@@ -378,7 +371,7 @@ async fn the_code_is_shown_for_two_minutes_and_the_invitation_reads_for_one_more
 
 #[tokio::test]
 async fn at_the_end_of_the_grace_the_invitation_is_wiped_and_closed() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let clock = manual_clock_now();
     let mut invitation = publish(&address, clock.clone()).await;
     let code = invitation.code().unwrap().clone();
@@ -401,7 +394,7 @@ async fn at_the_end_of_the_grace_the_invitation_is_wiped_and_closed() {
 
 #[tokio::test]
 async fn a_denied_read_restarts_the_invitation_with_new_values() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let hooks = Hooks::default();
     let mut invitation = Invitation::publish(
         Hooked::new(&hooks),
@@ -463,7 +456,7 @@ async fn a_restart_that_finds_no_node_ends_the_invitation() {
 
 #[tokio::test]
 async fn a_failed_stream_drops_the_connection_and_the_next_read_dials_again() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::mailboxes();
     let hooks = Hooks::default();
     let mut invitation =
         Invitation::publish(Hooked::new(&hooks), &[address], Arc::new(SystemClock))

@@ -12,13 +12,13 @@
 //! refused message taught stores the mark in its own transaction.
 
 use pigeon_core::{
+    contacts::trust::TrustRead,
     error::CoreError,
     inbox::{BoundMessage, ClaimedSender, Inbox, OpenOutcome, PendingFirstMessage},
 };
 use pigeon_crypto::{
     account::AccountId, identity_records::device_list::RemoteDevice, session::peer::SessionPeer,
 };
-use pigeon_store::correspondents::trust::TrustRecord;
 
 use super::{Failure, OPEN_ATTEMPTS, ProfileInbox, ReceiveError, contention, store::CommitScope};
 use crate::{
@@ -34,7 +34,7 @@ pub(super) struct AttachedAcceptance {
     /// What the records make of the contact.
     pub(super) acceptance: Acceptance,
     change: Option<IdentityChange>,
-    trust: Option<TrustRecord>,
+    trust: TrustRead,
 }
 
 /// The records a first message attached, kept as bytes past the bind (which
@@ -167,7 +167,7 @@ impl ProfileInbox<'_> {
     ) -> Result<Result<AttachedAcceptance, SdkError>, Failure> {
         let held = read.map(|read| &read.contact);
         let trust = self.profile.trust_before_acceptance(account_id, held)?;
-        let known = KnownTrust::of(trust.as_ref());
+        let known = KnownTrust::of(&trust);
         let accepted = accept_from(
             Source::Attached,
             held,
@@ -184,7 +184,7 @@ impl ProfileInbox<'_> {
             })),
             Err(refused) => {
                 self.profile
-                    .mark_identity_change(account_id, trust.as_ref(), accepted.change.as_ref())
+                    .mark_identity_change(&trust, accepted.change.as_ref())
                     .map_err(|error| Failure::InboxIntact(contention(error)))?;
                 Ok(Err(refused))
             }
@@ -224,17 +224,17 @@ impl ProfileInbox<'_> {
         read: Option<&ReadContact>,
         attached: &AttachedAcceptance,
     ) -> Result<(), Failure> {
-        let (trust, change) = (attached.trust.as_ref(), attached.change.as_ref());
+        let (trust, change) = (&attached.trust, attached.change.as_ref());
         if !attached.acceptance.learned {
             return self
                 .profile
-                .mark_identity_change(account_id, trust, change)
+                .mark_identity_change(trust, change)
                 .map_err(|error| Failure::InboxIntact(contention(error)));
         }
         before_keep();
         self.profile
             .store_contact_with(account_id, read, &attached.acceptance.contact, |writes| {
-                mark_identity_change_in(writes, account_id, trust, change)
+                mark_identity_change_in(writes, trust, change)
             })
             .map(drop)
             .map_err(|error| Failure::InboxIntact(contention(error)))

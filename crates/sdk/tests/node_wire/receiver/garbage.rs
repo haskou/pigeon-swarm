@@ -23,10 +23,9 @@ use pigeon_sdk::{
 };
 
 use super::support::{
-    Contact, Device, bob_has_granted_alice, intro_blobs, mailbox_blobs, node, roles_of,
-    write_as_grantee,
+    Contact, Device, bob_has_granted_alice, intro_blobs, mailbox_blobs, roles_of, write_as_grantee,
 };
-use crate::support::TestSender;
+use crate::support::{TestSender, node_process::NodeProcess};
 
 /// `len` bytes from a fixed xorshift stream: no two shapes share bytes, and no
 /// test draws from the system generator.
@@ -78,7 +77,7 @@ fn remote_device_of(contact: &Contact) -> RemoteDevice {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_garbage_blob_from_a_grantee_is_confirmed_and_deleted() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,
@@ -113,7 +112,7 @@ async fn a_garbage_blob_from_a_grantee_is_confirmed_and_deleted() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_garbage_intro_blob_is_confirmed_and_deleted_by_the_device_key_confirm() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let bob = Contact::published_at(&address).await;
     let mut bob_device = Device::start(&bob, Libp2pConnector, &roles_of(&address)).await;
     let garbage = noise(5_000, 5);
@@ -137,7 +136,7 @@ async fn a_garbage_intro_blob_is_confirmed_and_deleted_by_the_device_key_confirm
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_confirm_refused_for_its_time_is_sent_once_more_at_the_node_time() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let bob = Contact::published_at(&address).await;
     // A device whose clock is an hour ahead of the node: the node refuses the
     // time of the confirm and names its own, and the receiver signs again at it.

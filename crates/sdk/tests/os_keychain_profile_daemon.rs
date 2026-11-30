@@ -361,8 +361,6 @@ fn the_t1_value_is_in_no_profile_file_or_log() {
 
 /// The network of the link test.
 const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
-const NETWORK_HEX: &str = "7075626c6963";
 /// The password of the existing device of the link test.
 const EXISTING_PASSWORD: &str = "a long test password for the existing device";
 /// The password of the linked device.
@@ -371,23 +369,6 @@ const NEW_DEVICE_PASSWORD: &str = "a long test password for the linked device";
 const NEW_DEVICE_NODE: usize = 0;
 /// The node that holds the mailbox of the existing device.
 const EXISTING_DEVICE_NODE: usize = 1;
-
-/// A node that takes mailboxes and the records of new identities of the
-/// network `public`.
-fn spawn_node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
-        "--allow-new-mailboxes",
-        "--max-mailboxes",
-        "16",
-        "--allow-new-identities",
-        "--max-identities",
-        "10",
-        "--served-network",
-        NETWORK_HEX,
-    ]);
-    let address = node.address();
-    (node, address)
-}
 
 async fn directory_of(
     address: &str,
@@ -627,7 +608,9 @@ async fn link_a_new_device(directory: &Path, addresses: &[String]) -> PathBuf {
 #[ignore = "needs the test daemons: just secret-service"]
 async fn a_linked_profile_on_a_real_keyring_is_t1_and_reopens() {
     in_the_stage();
-    let spawned: Vec<(NodeProcess, String)> = (0..2).map(|_| spawn_node()).collect();
+    let spawned: Vec<(NodeProcess, String)> = (0..2)
+        .map(|_| NodeProcess::identities_and_mailboxes())
+        .collect();
     let addresses: Vec<String> = spawned.iter().map(|(_, address)| address.clone()).collect();
     let directory = tempfile::tempdir().unwrap();
 

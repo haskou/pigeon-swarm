@@ -16,34 +16,55 @@ fn adapter() -> Adapter {
     Adapter(io::Error::other("the socket level"))
 }
 
+/// An error that wraps a cause names only its own level in its `Display` and
+/// keeps the cause as its `source`, so a chain printer shows it once.
 #[test]
-fn a_build_failure_names_itself_and_leaves_the_adapter_error_to_the_source() {
-    let error = TransportError::build(adapter());
-    assert_eq!(error.to_string(), "cannot build the transport");
-    assert_eq!(
-        error.source().map(ToString::to_string),
-        Some("the adapter level".to_owned())
-    );
-}
-
-#[test]
-fn a_connect_failure_names_itself_and_leaves_the_adapter_error_to_the_source() {
-    let error = TransportError::connect(adapter());
-    assert_eq!(error.to_string(), "cannot connect to the node");
-    assert_eq!(
-        error.source().map(ToString::to_string),
-        Some("the adapter level".to_owned())
-    );
-}
-
-#[test]
-fn a_request_failure_names_itself_and_leaves_the_adapter_error_to_the_source() {
-    let error = TransportError::request(adapter());
-    assert_eq!(error.to_string(), "the request failed");
-    assert_eq!(
-        error.source().map(ToString::to_string),
-        Some("the adapter level".to_owned())
-    );
+fn an_error_that_wraps_a_cause_names_itself_and_leaves_the_cause_to_the_source() {
+    let build = TransportError::build(adapter());
+    let connect = TransportError::connect(adapter());
+    let request = TransportError::request(adapter());
+    let proof = TransportError::Proof(MailboxProofError::Internal);
+    let reply = LinkingError::ReplyNotWritable(ReplyError::Truncated);
+    let table: [(&str, &dyn std::error::Error, &str, String); 5] = [
+        (
+            "a_build_failure_names_itself_and_leaves_the_adapter_error_to_the_source",
+            &build,
+            "cannot build the transport",
+            "the adapter level".to_owned(),
+        ),
+        (
+            "a_connect_failure_names_itself_and_leaves_the_adapter_error_to_the_source",
+            &connect,
+            "cannot connect to the node",
+            "the adapter level".to_owned(),
+        ),
+        (
+            "a_request_failure_names_itself_and_leaves_the_adapter_error_to_the_source",
+            &request,
+            "the request failed",
+            "the adapter level".to_owned(),
+        ),
+        (
+            "a_proof_failure_names_itself_and_leaves_the_proof_error_to_the_source",
+            &proof,
+            "cannot build the proof",
+            MailboxProofError::Internal.to_string(),
+        ),
+        (
+            "an_unwritable_reply_names_itself_and_leaves_the_reply_error_to_the_source",
+            &reply,
+            "the linking reply could not be written",
+            ReplyError::Truncated.to_string(),
+        ),
+    ];
+    for (case, error, display, cause) in table {
+        assert_eq!(error.to_string(), display, "{case}");
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some(cause),
+            "{case}"
+        );
+    }
 }
 
 #[test]
@@ -69,24 +90,4 @@ fn a_cause_equals_its_clone_and_no_other_cause() {
     let cause = TransportCause::new(adapter());
     assert_eq!(cause, cause.clone());
     assert_ne!(cause, TransportCause::new(adapter()));
-}
-
-#[test]
-fn a_proof_failure_names_itself_and_leaves_the_proof_error_to_the_source() {
-    let error = TransportError::Proof(MailboxProofError::Internal);
-    assert_eq!(error.to_string(), "cannot build the proof");
-    assert_eq!(
-        error.source().map(ToString::to_string),
-        Some(MailboxProofError::Internal.to_string())
-    );
-}
-
-#[test]
-fn an_unwritable_reply_names_itself_and_leaves_the_reply_error_to_the_source() {
-    let error = LinkingError::ReplyNotWritable(ReplyError::Truncated);
-    assert_eq!(error.to_string(), "the linking reply could not be written");
-    assert_eq!(
-        error.source().map(ToString::to_string),
-        Some(ReplyError::Truncated.to_string())
-    );
 }

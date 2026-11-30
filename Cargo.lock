@@ -3181,6 +3181,7 @@ dependencies = [
  "pigeon-crypto",
  "pigeon-proto",
  "thiserror 2.0.21",
+ "trybuild",
  "zeroize",
 ]
 
@@ -3333,6 +3334,7 @@ version = "0.0.0"
 name = "pigeon-store"
 version = "0.0.0"
 dependencies = [
+ "pigeon-core",
  "pigeon-crypto",
  "pigeon-platform",
  "pigeon-proto",
@@ -3340,6 +3342,7 @@ dependencies = [
  "rusqlite",
  "tempfile",
  "thiserror 2.0.21",
+ "trybuild",
  "zeroize",
 ]
 

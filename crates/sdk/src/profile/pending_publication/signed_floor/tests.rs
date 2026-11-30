@@ -115,68 +115,52 @@ fn a_raise_whose_read_was_overtaken_fails_and_writes_nothing() {
     assert_eq!(SignedFloor::decode(&stored).unwrap(), floor(3, 3));
 }
 
+/// The floor read is (2, 2): a raise to (3, 3) lifts it, a raise to (1, 1)
+/// lifts nothing. Both still compare the bytes they read, so the record the
+/// other writer put in between wins.
 #[test]
 fn a_raise_over_a_record_that_changed_after_the_read_fails_and_keeps_the_other_write() {
-    let disk = disk();
-    let first = StoredFloor::read(&disk.profile, SignedFloor::NOTHING).unwrap();
-    disk.profile
-        .database
-        .transaction(|transaction| first.raise_in(transaction, floor(2, 2)))
-        .unwrap();
-    let read = StoredFloor::read(&disk.profile, SignedFloor::NOTHING).unwrap();
-    disk.profile
-        .database
-        .put(SIGNED_FLOOR_RECORD_NAME, &floor(5, 5).encode())
-        .unwrap();
+    let cases = [
+        (
+            "a_raise_over_a_record_that_changed_after_the_read_fails_and_keeps_the_other_write",
+            floor(3, 3),
+        ),
+        (
+            "a_raise_that_does_not_lift_the_floor_fails_when_the_record_changed_after_the_read",
+            floor(1, 1),
+        ),
+    ];
+    for (case, raised) in cases {
+        let disk = disk();
+        let first = StoredFloor::read(&disk.profile, SignedFloor::NOTHING).unwrap();
+        disk.profile
+            .database
+            .transaction(|transaction| first.raise_in(transaction, floor(2, 2)))
+            .unwrap();
+        let read = StoredFloor::read(&disk.profile, SignedFloor::NOTHING).unwrap();
+        disk.profile
+            .database
+            .put(SIGNED_FLOOR_RECORD_NAME, &floor(5, 5).encode())
+            .unwrap();
 
-    let outcome = disk
-        .profile
-        .database
-        .transaction(|transaction| read.raise_in(transaction, floor(3, 3)));
+        let outcome = disk
+            .profile
+            .database
+            .transaction(|transaction| read.raise_in(transaction, raised));
 
-    assert!(matches!(
-        outcome,
-        Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
-    ));
-    let stored = disk
-        .profile
-        .database
-        .get(SIGNED_FLOOR_RECORD_NAME)
-        .unwrap()
-        .unwrap();
-    assert_eq!(SignedFloor::decode(&stored).unwrap(), floor(5, 5));
-}
-
-#[test]
-fn a_raise_that_does_not_lift_the_floor_fails_when_the_record_changed_after_the_read() {
-    let disk = disk();
-    let first = StoredFloor::read(&disk.profile, SignedFloor::NOTHING).unwrap();
-    disk.profile
-        .database
-        .transaction(|transaction| first.raise_in(transaction, floor(2, 2)))
-        .unwrap();
-    let read = StoredFloor::read(&disk.profile, SignedFloor::NOTHING).unwrap();
-    disk.profile
-        .database
-        .put(SIGNED_FLOOR_RECORD_NAME, &floor(5, 5).encode())
-        .unwrap();
-
-    // The floor read is (2, 2), so a raise to (1, 1) lifts nothing; it still
-    // compares the bytes it read, and the other writer's record wins.
-    let outcome = disk
-        .profile
-        .database
-        .transaction(|transaction| read.raise_in(transaction, floor(1, 1)));
-
-    assert!(matches!(
-        outcome,
-        Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
-    ));
-    let stored = disk
-        .profile
-        .database
-        .get(SIGNED_FLOOR_RECORD_NAME)
-        .unwrap()
-        .unwrap();
-    assert_eq!(SignedFloor::decode(&stored).unwrap(), floor(5, 5));
+        assert!(
+            matches!(
+                outcome,
+                Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
+            ),
+            "{case}"
+        );
+        let stored = disk
+            .profile
+            .database
+            .get(SIGNED_FLOOR_RECORD_NAME)
+            .unwrap()
+            .unwrap();
+        assert_eq!(SignedFloor::decode(&stored).unwrap(), floor(5, 5), "{case}");
+    }
 }

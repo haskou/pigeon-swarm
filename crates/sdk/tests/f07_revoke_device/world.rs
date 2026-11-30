@@ -55,13 +55,8 @@ use super::{
 
 /// The network of the flow.
 pub const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
-const NETWORK_HEX: &str = "7075626c6963";
 /// One-time prekeys each device publishes.
 pub const PREKEYS: usize = 3;
-/// The requests a second, and the burst, the test nodes serve to one connection
-/// (the limit is raised for the same reason as in `sibling_rotation.rs`).
-const REQUESTS_PER_SECOND: &str = "200";
 /// The node that holds bundles, prekeys, intro queues and the first copy of the
 /// records.
 pub const BUNDLE_NODE: usize = 0;
@@ -199,27 +194,6 @@ pub fn contact_roles(addresses: &[String]) -> NodeRoles {
         addresses[BUNDLE_NODE].clone(),
     ])
     .unwrap()
-}
-
-/// A node that takes mailboxes and the records of new identities of the network
-/// `public`, and its address.
-fn spawn_node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
-        "--allow-new-mailboxes",
-        "--max-mailboxes",
-        "16",
-        "--allow-new-identities",
-        "--max-identities",
-        "10",
-        "--served-network",
-        NETWORK_HEX,
-        "--requests-per-second",
-        REQUESTS_PER_SECOND,
-        "--request-burst",
-        REQUESTS_PER_SECOND,
-    ]);
-    let address = node.address();
-    (node, address)
 }
 
 /// A new account whose derived keys are not their own clamping (the oracle would
@@ -394,7 +368,7 @@ impl World {
         let mut nodes = Vec::new();
         let mut relays = Vec::new();
         for _ in 0..3 {
-            let (node, address) = spawn_node();
+            let (node, address) = NodeProcess::busy_identities_and_mailboxes();
             relays.push(Relay::in_front_of(&address));
             nodes.push(node);
         }

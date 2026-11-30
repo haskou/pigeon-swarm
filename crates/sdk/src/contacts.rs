@@ -31,7 +31,7 @@ use pigeon_crypto::{
 };
 
 pub(crate) use self::accept::{Acceptance, Source, accept_from, accept_served_list};
-pub(crate) use self::conflict::{IdentityChange, KnownTrust, SendGate};
+pub(crate) use self::conflict::{IdentityChange, KnownTrust, block_or};
 pub(crate) use self::fold::{FoldOutcome, Folded, fold_answers};
 
 /// A contact whose records were verified: public data.

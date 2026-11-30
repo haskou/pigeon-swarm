@@ -15,6 +15,9 @@ workspace = true
 # The database key and the wrapped root key come from the crypto facade; this
 # crate never names a cryptographic library (spec section 2.2, ADR 0004).
 pigeon-crypto = { workspace = true }
+# The verdict token of the contact trust rules, which the trust record applies
+# (ADR 0004 edge `pigeon-store` -> `pigeon-core`, ADR 0028 section 2.6).
+pigeon-core = { workspace = true }
 # Owner-only, atomic key files (ADR 0008 section 2.10).
 pigeon-platform = { workspace = true }
 # The mailbox id and the network id the mailbox records are keyed by, and the
@@ -48,3 +51,5 @@ pigeon-platform = { workspace = true, features = ["test-support"] }
 # The property test of the rounds of the rotation schedule.
 proptest = { version = "1.7", default-features = false, features = ["std"] }
 tempfile = { workspace = true }
+# The compile-fail probes of the trust verdict (`tests/trust_verdict_ui.rs`).
+trybuild = { workspace = true }

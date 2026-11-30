@@ -245,7 +245,7 @@ keylint_recipe_body ()
 
 # The verdict on one planted crate: `expected` is OK (the crate must build) or the exact text of the
 # refusal. A crate that builds when it must be refused, or that fails with another error, fails the run:
-# the canary of the stable clippy run and the planted crates of the holder both end here. A passing verdict counts itself
+# the planted crates of the holder end here. A passing verdict counts itself
 # (`judged_refusals`): the stage reports how many it judged and the merge stage compares that with its table.
 keylint_refusal_verdict () 
 { 
@@ -269,19 +269,6 @@ keylint_refusal_verdict ()
         return 1;
     fi;
     judged_refusals=$((${judged_refusals:-0} + 1))
-}
-
-# The verdict on the cargo log of one row of the release-clippy stage: the row ran over the release profile (cargo ends it with the line
-# `Finished `release` profile`), so a row that lost its `--release` is not judged as the release row it stands for.
-# `keylint_release_row_verdict <label> <cargo log>`. A passing verdict counts itself (`judged_release_rows`).
-keylint_release_row_verdict () 
-{ 
-    local label=$1 log=$2;
-    if ! grep -qF -- "Finished \`release\` profile" <<< "$log"; then
-        echo "keylint: the release row '$label' did not run over the release profile (its cargo log has no 'Finished \`release\` profile' line)" 1>&2;
-        return 1;
-    fi;
-    judged_release_rows=$((${judged_release_rows:-0} + 1))
 }
 
 # `keylint_unclassified_lines <lines> <regex>...`: fails, naming each line, for a line that matches none of the regular expressions (each is

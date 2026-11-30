@@ -23,7 +23,7 @@ use pigeon_crypto::{
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 
-use super::nodes::Nodes;
+use crate::test_mesh::Mesh;
 use crate::test_network::network;
 use crate::{
     error::SdkError,
@@ -107,7 +107,7 @@ impl GrantQueue for TakingQueue {
 /// The rotating device, the nodes it talks to and the state of its own list.
 pub(super) struct Rotating {
     pub(super) scene: Scene,
-    pub(super) nodes: Nodes,
+    pub(super) nodes: Mesh,
     devices: DeviceSet,
     version: u64,
     /// The signed bytes of the last own list: a second signature at one
@@ -125,7 +125,7 @@ impl Rotating {
         let last_list = scene.list(1, &devices);
         Self {
             scene,
-            nodes: Nodes::default(),
+            nodes: Mesh::default(),
             devices,
             version: 1,
             last_list,
@@ -161,7 +161,7 @@ impl Rotating {
         self.scene.clock.advance(PAST_EVERY_DEADLINE);
     }
 
-    pub(super) fn messenger(&self) -> Messenger<'_, Nodes> {
+    pub(super) fn messenger(&self) -> Messenger<'_, Mesh> {
         let clock: Arc<dyn Clock> = Arc::new(self.scene.clock.clone());
         Messenger::new(self.nodes.clone(), &self.scene.profile, clock).unwrap()
     }

@@ -7,31 +7,6 @@
 # variable, then `declare -f` of each function, both sorted by name (hence the shape of the code); comments are whole lines.
 # It runs nothing when sourced and reads at call time the variables that `keylint_init` sets (lib.sh).
 
-# The plain stable clippy of a canary cell, which the proof column compares with the held one:
-# `canary_plain_clippy <plain|direct> <cell> <starting folder> <target dir> <environment> <clippy arguments>`.
-# `plain` is `cargo clippy`, `direct` is `cargo-clippy clippy` (which inherits CARGO); the environment is `-` or
-# `NAME=value` assignments joined by `|`, exported first. Nothing is pinned or unset: this is the run that an
-# attacker's environment would get.
-canary_plain_clippy () 
-{ 
-    ( kind=$1;
-    cell=$2;
-    starting_folder=$3;
-    target_dir=$4;
-    environment=$5;
-    shift 5;
-    cd "$starting_folder" || exit 1;
-    if [ "$environment" != - ]; then
-        IFS='|' read -ra assignments <<< "$environment";
-        export "${assignments[@]}";
-    fi;
-    if [ "$kind" = direct ]; then
-        cargo-clippy clippy --manifest-path "$cell/Cargo.toml" --target-dir "$target_dir" --release "$@" 2>&1;
-    else
-        cargo clippy --manifest-path "$cell/Cargo.toml" --target-dir "$target_dir" --release "$@" 2>&1;
-    fi )
-}
-
 # The cargo configuration. Cargo reads `.cargo/config.toml` from the directory it runs in and from
 # every ancestor, plus `$CARGO_HOME/config.toml`, and almost any key of it changes what a build or a clippy run
 # does: `[alias] clippy` turns `cargo clippy` into any program, `[env] RUSTC_BOOTSTRAP` (plain, forced or
@@ -44,9 +19,9 @@ canary_plain_clippy ()
 #
 # `cargo_config_get <root> <stable|pinned> <config get arguments>`: the unstable `config get` command, which
 # stable cargo runs only with RUSTC_BOOTSTRAP set (this variable opens nothing else here: it is the command's own).
-# shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
 cargo_config_get () 
 { 
+    # shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
     ( cd "$1" || exit 1;
     [ "$2" = stable ] || export RUSTUP_TOOLCHAIN="$nightly";
     shift 2;
@@ -97,50 +72,6 @@ held_cargo ()
     shift;
     [ "$subcommand" != clippy ] || program=cargo-clippy;
     env RUSTC_WRAPPER="$here/rustc-held.sh" KEYLINT_ALLOWED_FEATURES="$allowed_features" RUSTC_WORKSPACE_WRAPPER= RUSTC=rustc RUSTUP_TOOLCHAIN="$nightly" CARGO="$(RUSTUP_TOOLCHAIN="$nightly" rustup which cargo)" "$program" "$subcommand" "$@"
-}
-
-# Stable clippy for the release-clippy stage: `held_stable_clippy <root> <target dir> <clippy arguments>`.
-# Stable code that may enable an unstable feature can use a `macro_attr` rule to split the clippy atom out of an
-# allowed lint attribute (no source rule reads feature gates; these runs are their holder), and the environment can open that channel in
-# more ways than any text rule reads. So these runs refuse the channel itself. Each element has a canary cell
-# that compiles without it (fixtures/stable-canary/cells.tsv, probed on stable 1.99.1; docs/dev.md):
-#   cd "$1"                  cargo reads its configuration from the working directory and its ancestors, and a
-#                            forced `[env] RUSTC_BOOTSTRAP` in a configuration beats the variable below
-#   RUSTC_BOOTSTRAP=-1       rustc then refuses every `#![feature]` and every -Z flag of every unit, on a
-#                            stable compiler and on a nightly reached by a toolchain switch
-#   RUSTC_WRAPPER=           a wrapper (environment or configuration) could open the channel for the compiler
-#   cargo-clippy clippy      the program itself: `cargo clippy` runs any program an `[alias] clippy` or the
-#                            environment variable `CARGO_ALIAS_CLIPPY` names
-#   CARGO=<this toolchain's cargo>  cargo-clippy runs the cargo that CARGO names, which `cargo clippy` would overwrite
-#   clean slate              cargo's fingerprint ignores RUSTC_BOOTSTRAP, so a unit that an earlier unpinned
-#                            compile built would be reported fresh: every package of the workspace is removed from
-#                            the target dir first, for the host and for the `--target` of the run
-# The configuration files themselves are held by the `cargo-config` stage, which this relies on: a forced
-# `[env]` in the root's own configuration would beat the variable.
-held_stable_clippy () 
-{ 
-    ( config_root=$1;
-    target_dir=$2;
-    shift 2;
-    cd "$config_root" || exit 1;
-    cargo_path=$(rustup which cargo);
-    triple=;
-    previous=;
-    for argument in "$@";
-    do
-        [ "$previous" != --target ] || triple=$argument;
-        previous=$argument;
-    done;
-    lock=();
-    [ ! -f Cargo.lock ] || lock=(--locked);
-    keylint_tag_target "$target_dir" || exit 1;
-    packages=$(cargo metadata --no-deps --format-version 1 "${lock[@]}" | grep -o '"name":"[^"]*","version"' | sed 's/^"name":"//; s/","version"$//');
-    for package in $packages;
-    do
-        cargo clean --quiet --package "$package" --release --target-dir "$target_dir" || keylint_die "cargo clean of $package in $target_dir failed";
-        [ -z "$triple" ] || cargo clean --quiet --package "$package" --release --target "$triple" --target-dir "$target_dir" || keylint_die "cargo clean of $package for $triple in $target_dir failed";
-    done;
-    env RUSTC_BOOTSTRAP=-1 RUSTC_WRAPPER= CARGO="$cargo_path" cargo-clippy clippy --target-dir "$target_dir" "$@" )
 }
 
 # Cargo with the pinned nightly and without a compiler cache: sccache in front of the driver would

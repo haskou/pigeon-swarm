@@ -337,21 +337,18 @@ impl Profile {
             let read = self.read_contact(account_id)?;
             let held = read.as_ref().map(|read| &read.contact);
             let trust = self.trust_before_acceptance(account_id, held)?;
-            let known = KnownTrust::of(trust.as_ref());
+            let known = KnownTrust::of(&trust);
             let FoldOutcome { result, change } =
                 fold_answers(source, held, known, account_id, answers);
-            let mark = |writes: &Transaction<'_>| {
-                mark_identity_change_in(writes, account_id, trust.as_ref(), change.as_ref())
-            };
+            let mark =
+                |writes: &Transaction<'_>| mark_identity_change_in(writes, &trust, change.as_ref());
             let folded = match result {
                 Ok(folded) => folded,
-                Err(refused) => {
-                    match self.mark_identity_change(account_id, trust.as_ref(), change.as_ref()) {
-                        Ok(()) => return Err(refused),
-                        Err(StoreError::Contact(ContactError::TrustChanged)) => continue,
-                        Err(other) => return Err(other.into()),
-                    }
-                }
+                Err(refused) => match self.mark_identity_change(&trust, change.as_ref()) {
+                    Ok(()) => return Err(refused),
+                    Err(StoreError::Contact(ContactError::TrustChanged)) => continue,
+                    Err(other) => return Err(other.into()),
+                },
             };
             let (contact, refusal) = match folded {
                 Folded::Changed { contact, refusal } => (contact, refusal),

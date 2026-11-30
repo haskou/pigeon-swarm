@@ -24,8 +24,8 @@ fn stored_blob(home: &Household, id: u8) -> Vec<u8> {
         .mesh
         .stored_intros()
         .into_iter()
-        .find(|(device_id, ..)| *device_id == id)
-        .map(|(.., blob)| blob);
+        .find(|intro| intro.device_id == id)
+        .map(|intro| intro.blob);
     assert!(blob.is_some(), "no blob stored for device {id}");
     blob.unwrap_or_default()
 }
@@ -38,10 +38,10 @@ async fn a_run_leaves_one_blob_in_the_intro_queue_of_the_one_active_sibling() {
 
     let stored = home.mesh.stored_intros();
     assert_eq!(stored.len(), 1, "one blob stored");
-    let (device_id, key_hash, address, _) = &stored[0];
-    assert_eq!(*device_id, 2);
-    assert_eq!(*key_hash, home.device(2).key_hash(), "the key of the list");
-    assert_eq!(address, NODE);
+    let intro = &stored[0];
+    assert_eq!(intro.device_id, 2);
+    assert_eq!(intro.key, home.device(2).key_hash(), "the key of the list");
+    assert_eq!(intro.address, NODE);
     assert_eq!((report.sent(), report.pending()), (1, 0));
 }
 
@@ -55,7 +55,7 @@ async fn a_run_leaves_one_blob_for_each_of_two_active_siblings() {
         .mesh
         .stored_intros()
         .iter()
-        .map(|(device_id, ..)| *device_id)
+        .map(|intro| intro.device_id)
         .collect();
     devices.sort_unstable();
     assert_eq!(devices, [2, 3]);
@@ -83,7 +83,7 @@ async fn the_step_never_puts_into_a_mailbox_and_opens_no_class_u_connection() {
         2,
         "the blobs went by intro"
     );
-    assert_eq!(home.mesh.puts(), 0, "no Put into any mailbox");
+    assert_eq!(home.mesh.all_put_attempts(), 0, "no Put into any mailbox");
     assert!(home.mesh.own_connections().is_empty(), "no class U node");
 }
 
@@ -134,7 +134,7 @@ async fn a_run_makes_one_attempt_per_sibling_when_the_first_node_stores_the_blob
 #[tokio::test]
 async fn a_node_that_refuses_the_ticket_makes_the_run_try_the_next_class_n_node() {
     let home = Household::new(2);
-    home.mesh.script_intros(&[Answer::Refused]);
+    home.mesh.answer_intros([Answer::Refused]);
 
     let report = home
         .run_with(&[NODE, OTHER_NODE], &Household::new_grant())
@@ -144,14 +144,14 @@ async fn a_node_that_refuses_the_ticket_makes_the_run_try_the_next_class_n_node(
     assert_eq!(home.mesh.intro_addresses(), [NODE, OTHER_NODE]);
     let stored = home.mesh.stored_intros();
     assert_eq!(stored.len(), 1);
-    assert_eq!(stored[0].2, OTHER_NODE);
+    assert_eq!(stored[0].address, OTHER_NODE);
     assert_eq!((report.sent(), report.pending()), (1, 0));
 }
 
 #[tokio::test]
 async fn a_sibling_no_node_answers_for_is_pending_and_the_next_run_stores_its_blob() {
     let home = Household::new(2);
-    home.mesh.script_intros(&[Answer::Dropped]);
+    home.mesh.answer_intros([Answer::Dropped]);
 
     let first = home.run().await.unwrap();
     let after_the_first = home.mesh.stored_intros().len();
@@ -199,7 +199,7 @@ async fn a_second_blob_of_the_same_grant_is_ignored_and_the_sibling_holds_one_re
         .mesh
         .stored_intros()
         .into_iter()
-        .map(|(.., blob)| blob)
+        .map(|intro| intro.blob)
         .collect();
     assert_eq!(blobs.len(), 2, "a blob in each run");
 
@@ -211,52 +211,45 @@ async fn a_second_blob_of_the_same_grant_is_ignored_and_the_sibling_holds_one_re
     assert_eq!(home.kept_version(2), Some(2));
 }
 
+/// Two runs deliver a grant to the sibling in turn and the sibling keeps what
+/// each blob carries: a lower version does not replace the kept grant (store
+/// rule 3) and a higher one does (store rule 5).
 #[tokio::test]
-async fn a_blob_of_a_lower_version_does_not_replace_the_kept_grant() {
-    let home = Household::new(2);
-    home.run_with(&[NODE], &Household::grant_at(3))
-        .await
-        .unwrap();
-    home.run_with(&[NODE], &Household::grant_at(2))
-        .await
-        .unwrap();
-    let blobs: Vec<Vec<u8>> = home
-        .mesh
-        .stored_intros()
-        .into_iter()
-        .map(|(.., blob)| blob)
-        .collect();
-    assert_eq!(blobs.len(), 2, "a blob in each run");
+async fn a_blob_of_another_version_keeps_the_grant_by_the_store_rules() {
+    let cases = [
+        (
+            "a_blob_of_a_lower_version_does_not_replace_the_kept_grant",
+            (3, 2),
+            "store rule 3",
+        ),
+        (
+            "a_blob_of_a_higher_version_replaces_the_kept_grant",
+            (2, 3),
+            "store rule 5",
+        ),
+    ];
+    for (case, (first, second), rule) in cases {
+        let home = Household::new(2);
+        home.run_with(&[NODE], &Household::grant_at(first))
+            .await
+            .unwrap();
+        home.run_with(&[NODE], &Household::grant_at(second))
+            .await
+            .unwrap();
+        let blobs: Vec<Vec<u8>> = home
+            .mesh
+            .stored_intros()
+            .into_iter()
+            .map(|intro| intro.blob)
+            .collect();
+        assert_eq!(blobs.len(), 2, "{case}: a blob in each run");
 
-    for blob in &blobs {
-        home.reads_and_keeps(2, blob);
+        for blob in &blobs {
+            home.reads_and_keeps(2, blob);
+        }
+
+        assert_eq!(home.kept_version(2), Some(3), "{case}: {rule}");
     }
-
-    assert_eq!(home.kept_version(2), Some(3), "store rule 3");
-}
-
-#[tokio::test]
-async fn a_blob_of_a_higher_version_replaces_the_kept_grant() {
-    let home = Household::new(2);
-    home.run_with(&[NODE], &Household::grant_at(2))
-        .await
-        .unwrap();
-    home.run_with(&[NODE], &Household::grant_at(3))
-        .await
-        .unwrap();
-    let blobs: Vec<Vec<u8>> = home
-        .mesh
-        .stored_intros()
-        .into_iter()
-        .map(|(.., blob)| blob)
-        .collect();
-    assert_eq!(blobs.len(), 2, "a blob in each run");
-
-    for blob in &blobs {
-        home.reads_and_keeps(2, blob);
-    }
-
-    assert_eq!(home.kept_version(2), Some(3), "store rule 5");
 }
 
 #[tokio::test]

@@ -16,58 +16,47 @@ fn stored_devices(home: &Household) -> Vec<u8> {
         .mesh
         .stored_intros()
         .iter()
-        .map(|(device_id, ..)| *device_id)
+        .map(|intro| intro.device_id)
         .collect();
     devices.sort_unstable();
     devices
 }
 
+/// A revocation of sibling 2 that the step knows from the served list, from
+/// the observed set (a stale node lists the sibling active) or from the kept
+/// list leaves the sibling without a blob and without a one-time prekey spent,
+/// and the active sibling gets its blob.
 #[tokio::test]
-async fn a_sibling_the_served_list_revokes_gets_no_blob_and_the_active_one_does() {
-    let home = Household::new(3);
-    home.serve(home.sign_list(3, &home.listing_without(2)));
+async fn a_sibling_the_account_revokes_gets_no_blob_and_the_active_one_does() {
+    type Learn = fn(&Household, Vec<u8>);
+    let cases: [(&str, Learn); 3] = [
+        (
+            "a_sibling_the_served_list_revokes_gets_no_blob_and_the_active_one_does",
+            |home, list| home.serve(list),
+        ),
+        (
+            "a_sibling_the_observed_set_revokes_gets_no_blob_when_a_stale_node_lists_it_active",
+            |home, list| home.learn(&list),
+        ),
+        (
+            "a_sibling_the_kept_list_revokes_gets_no_blob_when_a_stale_node_lists_it_active",
+            |home, list| home.keep(&list),
+        ),
+    ];
+    for (case, learn) in cases {
+        let home = Household::new(3);
+        learn(&home, home.sign_list(3, &home.listing_without(2)));
 
-    let report = home.run().await.unwrap();
+        let report = home.run().await.unwrap();
 
-    assert_eq!(stored_devices(&home), [3]);
-    assert_eq!(
-        home.mesh.bundle_fetches_of(2),
-        0,
-        "no one-time prekey spent"
-    );
-    assert_eq!(report.sent(), 1);
-}
-
-#[tokio::test]
-async fn a_sibling_the_observed_set_revokes_gets_no_blob_when_a_stale_node_lists_it_active() {
-    let home = Household::new(3);
-    home.learn(&home.sign_list(3, &home.listing_without(2)));
-
-    let report = home.run().await.unwrap();
-
-    assert_eq!(stored_devices(&home), [3]);
-    assert_eq!(
-        home.mesh.bundle_fetches_of(2),
-        0,
-        "no one-time prekey spent"
-    );
-    assert_eq!(report.sent(), 1);
-}
-
-#[tokio::test]
-async fn a_sibling_the_kept_list_revokes_gets_no_blob_when_a_stale_node_lists_it_active() {
-    let home = Household::new(3);
-    home.keep(&home.sign_list(3, &home.listing_without(2)));
-
-    let report = home.run().await.unwrap();
-
-    assert_eq!(stored_devices(&home), [3]);
-    assert_eq!(
-        home.mesh.bundle_fetches_of(2),
-        0,
-        "no one-time prekey spent"
-    );
-    assert_eq!(report.sent(), 1);
+        assert_eq!(stored_devices(&home), [3], "{case}");
+        assert_eq!(
+            home.bundle_fetches_of(2),
+            0,
+            "{case}: no one-time prekey spent"
+        );
+        assert_eq!(report.sent(), 1, "{case}");
+    }
 }
 
 #[tokio::test]
@@ -88,7 +77,11 @@ async fn a_standby_key_of_a_sibling_id_gets_nothing_and_the_active_holder_gets_t
 
     let stored = home.mesh.stored_intros();
     assert_eq!(stored.len(), 1, "one blob for the id 2");
-    assert_eq!(stored[0].1, home.device(2).key_hash(), "the active holder");
+    assert_eq!(
+        stored[0].key,
+        home.device(2).key_hash(),
+        "the active holder"
+    );
 }
 
 #[tokio::test]
@@ -102,20 +95,17 @@ async fn the_own_key_of_the_rotating_device_gets_no_blob() {
     assert!(
         stored
             .iter()
-            .all(|(_, hash, ..)| *hash != home.rotating().key_hash()),
+            .all(|intro| intro.key != home.rotating().key_hash()),
         "no blob for the own key"
     );
-    assert_eq!(
-        home.mesh.bundle_fetches_of(1),
-        0,
-        "no bundle of the own key"
-    );
+    assert_eq!(home.bundle_fetches_of(1), 0, "no bundle of the own key");
 }
 
 #[tokio::test]
 async fn a_sibling_bundle_below_the_session_floor_gets_no_blob_and_the_other_sibling_does() {
     let home = Household::new(3);
-    home.mesh.serve_a_bundle_below_the_floor(2);
+    home.mesh
+        .serve_a_bundle_below_the_floor(home.account_bytes(), 2);
 
     let report = home.run().await.unwrap();
 
@@ -131,8 +121,8 @@ async fn a_removed_device_sends_nothing_and_asks_no_node() {
     let refused = home.run().await;
 
     assert_eq!(refused.err(), Some(SdkError::OwnDeviceRemoved));
-    assert_eq!(home.mesh.connections(), 0, "no connection opened");
-    assert_eq!(home.mesh.requests(), 0, "no directory request");
+    assert_eq!(home.mesh.node_connections(), 0, "no connection opened");
+    assert_eq!(home.mesh.asks().len(), 0, "no directory request");
 }
 
 #[tokio::test]
@@ -147,11 +137,7 @@ async fn a_sibling_bundle_of_another_account_gets_no_blob_and_the_other_sibling_
         [3],
         "no session to the other account"
     );
-    assert_eq!(
-        home.mesh.bundle_fetches_of(2),
-        1,
-        "the bundle was asked for"
-    );
+    assert_eq!(home.bundle_fetches_of(2), 1, "the bundle was asked for");
     assert_eq!((report.sent(), report.pending()), (1, 1));
 }
 

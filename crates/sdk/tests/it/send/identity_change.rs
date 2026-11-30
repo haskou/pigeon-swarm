@@ -38,9 +38,9 @@ use pigeon_sdk::{
 };
 
 use super::roles_of;
-use crate::{
-    grants::node,
-    support::{self, displayed_seed::confirm_new_identity, mailboxes::network, message},
+use crate::support::{
+    self, displayed_seed::confirm_new_identity, mailboxes::network, message,
+    node_process::NodeProcess,
 };
 
 const PASSWORD: &str = "identity change test password";
@@ -364,8 +364,8 @@ impl<'profile> Device<'profile> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_real_node_refuses_to_publish_a_conflict_doc() {
-    let (_node, address) = node();
-    let (_other_node, other_address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let (_other_node, other_address) = NodeProcess::identities_and_mailboxes();
     let alice = Person::published_at(&address).await;
     let bob = Person::published_at(&address).await;
     let roles = roles_of(&address);
@@ -427,7 +427,7 @@ async fn a_real_node_refuses_to_publish_a_conflict_doc() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_conflict_served_by_a_hostile_node_marks_and_blocks_after_reopen() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let alice = Person::published_at(&address).await;
     let bob = Person::published_at(&address).await;
     let roles = roles_of(&address);
@@ -467,7 +467,7 @@ async fn a_conflict_served_by_a_hostile_node_marks_and_blocks_after_reopen() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn every_outbound_path_refuses_a_verified_changed_contact() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let alice = Person::published_at(&address).await;
     let bob = Person::published_at(&address).await;
     let roles = roles_of(&address);
@@ -556,7 +556,7 @@ async fn every_outbound_path_refuses_a_verified_changed_contact() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unverified_changed_contact_is_sent_to_with_the_warning() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let alice = Person::published_at(&address).await;
     let bob = Person::published_at(&address).await;
     let roles = roles_of(&address);

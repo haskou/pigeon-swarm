@@ -8,23 +8,23 @@
 # tools/guards/keylint/image.sh`; docs/dev.md, "Key-type lint"). In any other image the toolchain stage FAILS: a lint that cannot run never passes.
 #
 # This file holds the stage list, the sequence of a run and its finish, the state every stage starts from (`keylint_init`), the marker a
-# stage files, the clean-first rule, the scan of the shell scripts of tools/ and the listing of its own files (`keylint_files`);
+# stage files, the clean-first rule and the listing of its own files (`keylint_files`);
 # the checks and the stages themselves are in its parts, tools/guards/keylint/lib-*.sh (the size rule of code-style.md): lib-toolchain.sh
 # (the pin, the nightly, the compiler, the components), lib-verdicts.sh (the verdicts on planted crates and configurations and the run list),
-# lib-holders.sh (the holders of every cargo and clippy run), lib-planted.sh and lib-stable.sh (their planted controls), lib-passes.sh
+# lib-holders.sh (the holders of every cargo run), lib-planted.sh (their planted controls), lib-passes.sh
 # (the plan and the passes), lib-merge.sh (the merge stage) and lib-stages.sh (the stages). Each part is sourced by one literal line at
 # the end of this file; a part that cannot be read makes `source lib.sh` fail (the callers refuse it), never a library with a check missing.
-# The parts sit beside this file, not in a folder: the scan of the shell scripts of tools/ reads tools/guards/keylint/*.sh only. Each part is in
+# The parts sit beside this file, not in a folder: the shell scan of tools/dev/shell-pipes.sh reads tools/guards/keylint/*.sh only. Each part is in
 # canonical form (its code lines are the bash reprint of the part itself, which the self-test compares), so a part runs nothing when it is
 # sourced. Sourced inside a function (`gs_keylint_select` of tools/dev/guards-select-keylint.sh does), the `declare` of a part makes its
 # constants local to that function: that caller reads only KEYLINT_ALL_STAGES, which this file assigns.
 
-# The folder of this file, for the python scanner below and for the parts.
+# The folder of this file, for the parts.
 KEYLINT_LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
 # The stages, in the order they run. `merge` judges every pass of the run once, after the last stage that runs a pass (the workspace
 # passes and the doctests).
-KEYLINT_ALL_STAGES="selftest toolchain cargo-config build workspace release-clippy audit doctests merge"
+KEYLINT_ALL_STAGES="selftest toolchain cargo-config build workspace audit doctests merge"
 
 # The stage list a run asked for must name only known stages and at least one: a typo that selects no
 # stage would otherwise run nothing and report success.
@@ -150,79 +150,6 @@ keylint_clean_members() {
     "$cargo_function" clean --locked --manifest-path "$manifest" --package "$name" --target-dir "$target_dir" \
       || { echo "keylint: cargo clean of $name in $target_dir failed" >&2; return 1; }
   done
-}
-
-# The shell scripts under tools/ run with `set -o pipefail`, and a reader that stops before the end of its input
-# closes the pipe: the writer is killed by SIGPIPE, the pipeline status is the writer's, and a refusal reads a match
-# as no match (PS-965). A writer of more than the pipe buffer (64 KiB) decides it by timing: 24 of 1500 runs in the
-# dev image, and a planted shape passed a refusal about 1 run in 300. The silent harm is a refusal that lets a
-# planted shape through, which a review reads as correct, so a scan keeps the shape out (holder B3 of SL-PS964,
-# amended by SL-PS965 to a positive form rule). tools/guards/keylint/shell_pipes.py reads the scripts with a small
-# shell lexer, so quotes, `$(...)`, here-documents and comments are read as the shell reads them, and holds two rules:
-#
-# 1. Every grep that stops at its first match (-q, --quiet, --silent, -l, -L, -m, --max-count, --files-with-matches,
-#    --files-without-match) names its input: a file operand, a `<` redirect or a `<<<` here-string. Text in a variable
-#    is read with a here-string, the output of a command with `grep <flags> >/dev/null`. No pipe is needed for the
-#    rule to hold: a wrapper, a redirect before the flag, a loop or a function body cannot hide the shape.
-# 2. A shell function defined under the scanned scripts that reads a pipe is on the list below, and each listed
-#    function has a drain proof in the selftest (a writer of 1 MiB finishes at every early return of the function).
-#    An unlisted function is refused; a listed function that is no longer piped into is refused (a stale row). A
-#    function in the body of a group, loop, `if` or `case` after a pipe reads it too, unless the call has a `<`
-#    redirect of its own.
-# A text the scan cannot read to its end is a problem, never a pass: an unterminated quote or substitution, a
-# nesting deeper than the limit, and a shell that reads its script from input (`bash <<EOF`, `bash -s`).
-
-# The reviewed pipe readers (rule 2), each with its drain proof in selftest.sh: disk_guard_evaluate reads its input
-# before any return (tools/dev/disk-guard.sh), disk_guard_free_kib starts with `cat`, keylint_config_offenders is one
-# awk program that reads to the end.
-KEYLINT_PIPE_READERS=(disk_guard_evaluate disk_guard_free_kib keylint_config_offenders)
-# Defined in tools/studio, which is no part of a clean checkout (.gitignore): listed, and allowed to be absent.
-KEYLINT_PIPE_READERS_OF_STUDIO=(has_path)
-
-# The scripts the rules cover, one per line: tools/guards/keylint/*.sh and tools/dev/**/*.sh of the repository root
-# $1, and tools/studio/*.sh when that folder is there. tools/studio is gitignored (a clean clone has none) and is a
-# link to the one real folder in a card worktree: absent is accepted, a link that does not resolve or a folder
-# without a script is refused. A missing keylint or dev folder, or one without a script, is refused too, so an empty
-# list cannot pass.
-keylint_quiet_grep_scripts() {
-  local root=$1 found
-  [ -d "$root/tools/guards/keylint" ] || { echo "keylint: no folder tools/guards/keylint under '$root'" >&2; return 1; }
-  found=$(find -L "$root/tools/guards/keylint" -maxdepth 1 -type f -name '*.sh' | LC_ALL=C sort)
-  [ -n "$found" ] || { echo "keylint: no shell script in tools/guards/keylint" >&2; return 1; }
-  printf '%s\n' "$found"
-  [ -d "$root/tools/dev" ] || { echo "keylint: no folder tools/dev under '$root'" >&2; return 1; }
-  found=$(find -L "$root/tools/dev" -type f -name '*.sh' | LC_ALL=C sort)
-  [ -n "$found" ] || { echo "keylint: no shell script in tools/dev" >&2; return 1; }
-  printf '%s\n' "$found"
-  if [ -L "$root/tools/studio" ] && [ ! -e "$root/tools/studio" ]; then
-    echo "keylint: tools/studio is a link that does not resolve" >&2
-    return 1
-  fi
-  if [ -d "$root/tools/studio" ]; then
-    found=$(find -L "$root/tools/studio" -maxdepth 1 -type f -name '*.sh' | LC_ALL=C sort)
-    [ -n "$found" ] || { echo "keylint: no shell script in tools/studio" >&2; return 1; }
-    printf '%s\n' "$found"
-  fi
-}
-
-# Scans the scripts of the repository root $1 (keylint_quiet_grep_scripts) with shell_pipes.py and fails, naming
-# `file:line: reason: command`, on every problem it prints.
-keylint_quiet_grep_scan() {
-  local root=$1 scripts script problems arguments=() files=() name
-  command -v python3 > /dev/null || { echo "keylint: python3 is not installed; the scan of tools/ needs it" >&2; return 1; }
-  scripts=$(keylint_quiet_grep_scripts "$root") || return 1
-  while IFS= read -r script; do files+=("$script"); done <<< "$scripts"
-  for name in "${KEYLINT_PIPE_READERS[@]}"; do arguments+=(--allow "$name"); done
-  for name in "${KEYLINT_PIPE_READERS_OF_STUDIO[@]}"; do arguments+=(--allow-absent "$name"); done
-  problems=$(python3 -B -I "$KEYLINT_LIB_DIR/shell_pipes.py" "${arguments[@]}" "${files[@]}") || {
-    echo "keylint: the scan of tools/ failed to run" >&2
-    return 1
-  }
-  if [ -n "$problems" ]; then
-    printf '%s\n' "${problems//"$root"\//}" >&2
-    echo "keylint: a grep that stops at its first match must name its input (a file, < or <<<), and a function that reads a pipe must be reviewed: under pipefail the writer dies of SIGPIPE and a match reads as no match" >&2
-    return 1
-  fi
 }
 
 # `keylint_files <folder> lib`: the files that make up the library (lib.sh) in <folder>, one name per line: the script, then the parts its
@@ -383,8 +310,6 @@ source "$KEYLINT_LIB_DIR/lib-verdicts.sh" || return 1
 source "$KEYLINT_LIB_DIR/lib-holders.sh" || return 1
 # shellcheck source=tools/guards/keylint/lib-planted.sh
 source "$KEYLINT_LIB_DIR/lib-planted.sh" || return 1
-# shellcheck source=tools/guards/keylint/lib-stable.sh
-source "$KEYLINT_LIB_DIR/lib-stable.sh" || return 1
 # shellcheck source=tools/guards/keylint/lib-passes.sh
 source "$KEYLINT_LIB_DIR/lib-passes.sh" || return 1
 # shellcheck source=tools/guards/keylint/lib-merge.sh

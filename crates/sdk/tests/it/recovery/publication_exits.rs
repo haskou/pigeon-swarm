@@ -35,17 +35,15 @@ async fn stopped(
 #[tokio::test]
 async fn a_floor_at_the_end_of_the_window_is_signed_above_and_a_second_stale_answer_is_a_node_fault()
  {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    let (bundle, _) = stopped(&address, &first, &directory).await;
+    let scene = RecoveryScene::start().await;
+    let (bundle, _) = stopped(&scene.address, &scene.first, &scene.directory).await;
     let connector = FaultConnector::new(Fault::BundleStaleAt(END_OF_THE_WINDOW));
 
     let error = resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .err()
@@ -58,7 +56,7 @@ async fn a_floor_at_the_end_of_the_window_is_signed_above_and_a_second_stale_ans
     else {
         panic!("the second stale answer is a node fault: {error}");
     };
-    assert_eq!(node_address, address);
+    assert_eq!(node_address, scene.address);
     assert_eq!(cause, NodeFaultCause::StaleAfterResign);
     let bundles = connector.bundles_sent();
     assert_eq!(bundles.len(), 2, "the kept bundle, then one signed again");
@@ -74,16 +72,19 @@ async fn a_floor_at_the_end_of_the_window_is_signed_above_and_a_second_stale_ans
 #[tokio::test]
 async fn a_floor_one_above_the_window_is_a_node_fault_that_signs_nothing_and_the_next_resume_sends_the_kept_bytes()
  {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    let (bundle, batch) = stopped(&address, &first, &directory).await;
+    let scene = RecoveryScene::start().await;
+    let (bundle, batch) = stopped(&scene.address, &scene.first, &scene.directory).await;
     let beyond = FaultConnector::new(Fault::BundleStaleAt(END_OF_THE_WINDOW + 1));
 
-    let error = resume_over(&beyond, &address, &first.seed, &recovered_path(&directory))
-        .await
-        .err()
-        .unwrap();
+    let error = resume_over(
+        &beyond,
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
+    )
+    .await
+    .err()
+    .unwrap();
 
     let RecoveryError::Profile(ProfileError::PublicationNodeFault {
         node_address,
@@ -92,7 +93,7 @@ async fn a_floor_one_above_the_window_is_a_node_fault_that_signs_nothing_and_the
     else {
         panic!("a floor beyond the window is a node fault: {error}");
     };
-    assert_eq!(node_address, address);
+    assert_eq!(node_address, scene.address);
     assert_eq!(cause, NodeFaultCause::BeyondWindow);
     assert_eq!(
         beyond.bundles_sent(),
@@ -102,9 +103,14 @@ async fn a_floor_one_above_the_window_is_a_node_fault_that_signs_nothing_and_the
     // The record and the profile stayed: the next resume, at a node that agrees
     // with the floor it holds, sends the same bytes.
     let next = FaultConnector::new(Fault::Forward);
-    let recovered = resume_over(&next, &address, &first.seed, &recovered_path(&directory))
-        .await
-        .unwrap();
+    let recovered = resume_over(
+        &next,
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
+    )
+    .await
+    .unwrap();
     assert_eq!(next.bundles_sent(), vec![bundle]);
     assert_eq!(next.batches_sent(), vec![batch]);
     assert_eq!(recovered.published.one_time_prekeys_stored, 5);
@@ -112,17 +118,15 @@ async fn a_floor_one_above_the_window_is_a_node_fault_that_signs_nothing_and_the
 
 #[tokio::test]
 async fn a_stale_answer_with_no_floor_is_a_node_fault_that_signs_nothing() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    let (bundle, _) = stopped(&address, &first, &directory).await;
+    let scene = RecoveryScene::start().await;
+    let (bundle, _) = stopped(&scene.address, &scene.first, &scene.directory).await;
     let connector = FaultConnector::new(Fault::BundleStaleWithoutCurrent);
 
     let error = resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .err()
@@ -143,19 +147,17 @@ async fn a_stale_answer_with_no_floor_is_a_node_fault_that_signs_nothing() {
 
 #[tokio::test]
 async fn a_stale_batch_is_signed_again_with_new_keys_and_the_bundle_is_not() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    let (bundle, batch) = stopped(&address, &first, &directory).await;
+    let scene = RecoveryScene::start().await;
+    let (bundle, batch) = stopped(&scene.address, &scene.first, &scene.directory).await;
     // The node reports a batch floor of 1 for the resent batch; the first batch
     // of the stop is the one whose answer was lost.
     let connector = FaultConnector::new(Fault::BatchStaleAt(1));
 
     let error = resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .err()
@@ -179,18 +181,16 @@ async fn a_stale_batch_is_signed_again_with_new_keys_and_the_bundle_is_not() {
 
 #[tokio::test]
 async fn a_publication_signed_again_after_a_purge_is_the_one_a_later_resume_sends() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    purged_after_a_stop(&address, &first, &directory).await;
+    let scene = RecoveryScene::start().await;
+    purged_after_a_stop(&scene.address, &scene.first, &scene.directory).await;
     // The node answers the bundle signed again `STALE` too, so the call ends in a
     // node fault after the re-sign was written.
     let refusing = FaultConnector::new(Fault::BundleStaleAt(1));
     let error = resume_over(
         &refusing,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .err()
@@ -207,9 +207,9 @@ async fn a_publication_signed_again_after_a_purge_is_the_one_a_later_resume_send
 
     let recovered = resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .unwrap();

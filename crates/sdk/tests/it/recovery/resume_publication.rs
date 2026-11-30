@@ -81,10 +81,14 @@ pub(super) fn bundle_and_batch(connector: &FaultConnector) -> (DirectoryRequest,
 #[tokio::test]
 async fn a_recovery_stopped_after_the_bundle_was_refused_resumes_with_the_same_bytes_and_ends_with_bundle_and_prekeys_served()
  {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    let stopped = stopped_by(Fault::RefuseBundle, &address, &first, &directory).await;
+    let scene = RecoveryScene::start().await;
+    let stopped = stopped_by(
+        Fault::RefuseBundle,
+        &scene.address,
+        &scene.first,
+        &scene.directory,
+    )
+    .await;
     let refused = stopped.bundles_sent();
     assert_eq!(refused.len(), 1);
     assert!(stopped.batches_sent().is_empty(), "the refusal came first");
@@ -92,9 +96,9 @@ async fn a_recovery_stopped_after_the_bundle_was_refused_resumes_with_the_same_b
 
     let recovered = resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .unwrap();
@@ -104,8 +108,8 @@ async fn a_recovery_stopped_after_the_bundle_was_refused_resumes_with_the_same_b
     assert_eq!(connector.list_publishes.load(Ordering::SeqCst), 0);
     assert_eq!(recovered.published.one_time_prekeys_stored, 5);
     assert_eq!(recovered.published.one_time_prekeys_rejected, 0);
-    let account_id = account_of(&first.seed).account_id().unwrap();
-    let resolved = resolved_device(&address, &account_id, id(2)).await;
+    let account_id = account_of(&scene.first.seed).account_id().unwrap();
+    let resolved = resolved_device(&scene.address, &account_id, id(2)).await;
     assert_eq!(resolved.device().device_id(), id(2));
 }
 
@@ -113,19 +117,23 @@ async fn a_recovery_stopped_after_the_bundle_was_refused_resumes_with_the_same_b
 async fn a_restart_between_the_two_publishes_sends_the_same_bundle_and_the_same_batch() {
     // The bundle is at the node and the batch never left; every handle is
     // dropped and a fresh `begin_recovery` starts the resume, as after a restart.
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    let stopped = stopped_by(Fault::LoseBatchRequest, &address, &first, &directory).await;
+    let scene = RecoveryScene::start().await;
+    let stopped = stopped_by(
+        Fault::LoseBatchRequest,
+        &scene.address,
+        &scene.first,
+        &scene.directory,
+    )
+    .await;
     let (bundle, batch) = bundle_and_batch(&stopped);
     drop(stopped);
     let connector = FaultConnector::new(Fault::Forward);
 
     let recovered = resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .unwrap();
@@ -137,10 +145,14 @@ async fn a_restart_between_the_two_publishes_sends_the_same_bundle_and_the_same_
 
 #[tokio::test]
 async fn a_lost_answer_to_the_bundle_is_finished_by_the_same_bundle() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    let stopped = stopped_by(Fault::LoseBundleAnswer, &address, &first, &directory).await;
+    let scene = RecoveryScene::start().await;
+    let stopped = stopped_by(
+        Fault::LoseBundleAnswer,
+        &scene.address,
+        &scene.first,
+        &scene.directory,
+    )
+    .await;
     let bundles = stopped.bundles_sent();
     assert_eq!(bundles.len(), 1);
     assert_eq!(stopped.batches_sent().len(), 0);
@@ -148,9 +160,9 @@ async fn a_lost_answer_to_the_bundle_is_finished_by_the_same_bundle() {
 
     let recovered = resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .unwrap();
@@ -165,18 +177,22 @@ async fn a_lost_answer_to_the_bundle_is_finished_by_the_same_bundle() {
 
 #[tokio::test]
 async fn a_lost_answer_to_the_batch_is_finished_by_the_same_batch_and_adds_no_key() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    let stopped = stopped_by(Fault::LoseBatchAnswer, &address, &first, &directory).await;
+    let scene = RecoveryScene::start().await;
+    let stopped = stopped_by(
+        Fault::LoseBatchAnswer,
+        &scene.address,
+        &scene.first,
+        &scene.directory,
+    )
+    .await;
     let (bundle, batch) = bundle_and_batch(&stopped);
     let connector = FaultConnector::new(Fault::Forward);
 
     let recovered = resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .unwrap();
@@ -189,12 +205,19 @@ async fn a_lost_answer_to_the_batch_is_finished_by_the_same_batch_and_adds_no_ke
 
 #[tokio::test]
 async fn a_resent_batch_does_not_put_back_a_prekey_a_sender_took() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    stopped_by(Fault::LoseBatchAnswer, &address, &first, &directory).await;
-    let account_id = *account_of(&first.seed).account_id().unwrap().as_bytes();
-    let mut sender = directory_of(&address).await;
+    let scene = RecoveryScene::start().await;
+    stopped_by(
+        Fault::LoseBatchAnswer,
+        &scene.address,
+        &scene.first,
+        &scene.directory,
+    )
+    .await;
+    let account_id = *account_of(&scene.first.seed)
+        .account_id()
+        .unwrap()
+        .as_bytes();
+    let mut sender = directory_of(&scene.address).await;
     let taken = sender
         .fetch_bundle(account_id, 2)
         .await
@@ -205,9 +228,9 @@ async fn a_resent_batch_does_not_put_back_a_prekey_a_sender_took() {
 
     let recovered = resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .unwrap();
@@ -230,17 +253,21 @@ async fn a_resent_batch_does_not_put_back_a_prekey_a_sender_took() {
 
 #[tokio::test]
 async fn the_private_halves_returned_are_the_ones_the_resent_batch_names() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    let stopped = stopped_by(Fault::LoseBatchAnswer, &address, &first, &directory).await;
+    let scene = RecoveryScene::start().await;
+    let stopped = stopped_by(
+        Fault::LoseBatchAnswer,
+        &scene.address,
+        &scene.first,
+        &scene.directory,
+    )
+    .await;
     let (_, batch) = bundle_and_batch(&stopped);
 
     let recovered = resume_over(
         &FaultConnector::new(Fault::Forward),
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .unwrap();
@@ -255,18 +282,22 @@ async fn the_private_halves_returned_are_the_ones_the_resent_batch_names() {
 
 #[tokio::test]
 async fn a_resume_ignores_a_new_prekey_count_and_sends_the_kept_batch() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    let stopped = stopped_by(Fault::LoseBatchRequest, &address, &first, &directory).await;
+    let scene = RecoveryScene::start().await;
+    let stopped = stopped_by(
+        Fault::LoseBatchRequest,
+        &scene.address,
+        &scene.first,
+        &scene.directory,
+    )
+    .await;
     let (_, batch) = bundle_and_batch(&stopped);
     let connector = FaultConnector::new(Fault::Forward);
 
     let recovered = resume_with(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
         PREKEYS - 3,
     )
     .await
@@ -319,8 +350,8 @@ pub(super) async fn relay_account(from: &str, to: &str, seed: &str) {
 
 #[tokio::test]
 async fn a_publication_signed_for_another_node_is_refused_and_no_request_reaches_it() {
-    let (_node, address) = node();
-    let (_other_node, other_address) = node();
+    let (_node, address) = NodeProcess::busy_identities();
+    let (_other_node, other_address) = NodeProcess::busy_identities();
     let first = first_device(&address).await;
     let directory = tempfile::tempdir().unwrap();
     stopped_by(Fault::LoseBatchRequest, &address, &first, &directory).await;
@@ -382,15 +413,19 @@ async fn a_publication_signed_for_another_node_is_refused_and_no_request_reaches
 
 #[tokio::test]
 async fn a_resume_after_a_resumed_publication_finished_is_refused_before_any_request() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    stopped_by(Fault::LoseBatchAnswer, &address, &first, &directory).await;
+    let scene = RecoveryScene::start().await;
+    stopped_by(
+        Fault::LoseBatchAnswer,
+        &scene.address,
+        &scene.first,
+        &scene.directory,
+    )
+    .await;
     resume_over(
         &FaultConnector::new(Fault::Forward),
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .unwrap();
@@ -398,9 +433,9 @@ async fn a_resume_after_a_resumed_publication_finished_is_refused_before_any_req
 
     let error = resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .err()
@@ -417,19 +452,21 @@ async fn a_resume_after_a_resumed_publication_finished_is_refused_before_any_req
 
 #[tokio::test]
 async fn a_resume_after_a_complete_activation_is_refused_before_any_request() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    activate(&address, &first.seed, &recovered_path(&directory))
-        .await
-        .unwrap();
+    let scene = RecoveryScene::start().await;
+    activate(
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
+    )
+    .await
+    .unwrap();
     let connector = FaultConnector::new(Fault::Forward);
 
     let error = resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .err()
@@ -447,9 +484,9 @@ async fn a_resume_after_a_complete_activation_is_refused_before_any_request() {
     // prekeys would read as an interrupted publication and send a bundle.
     let again = resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .err()
@@ -465,38 +502,46 @@ async fn a_resume_after_a_complete_activation_is_refused_before_any_request() {
 
 #[tokio::test]
 async fn a_list_that_revokes_the_key_during_the_stop_resends_nothing_and_keeps_the_record() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    stopped_by(Fault::LoseBatchAnswer, &address, &first, &directory).await;
-    let served = served_list(&address, &first.seed).await;
+    let scene = RecoveryScene::start().await;
+    stopped_by(
+        Fault::LoseBatchAnswer,
+        &scene.address,
+        &scene.first,
+        &scene.directory,
+    )
+    .await;
+    let served = served_list(&scene.address, &scene.first.seed).await;
     let own_key = served.devices().active_key(id(2)).unwrap();
     let mut revoking = served.devices().clone();
     revoking.revoke(&own_key).unwrap();
-    publish_list(&address, &first.seed, 3, &revoking).await;
+    publish_list(&scene.address, &scene.first.seed, 3, &revoking).await;
     let connector = FaultConnector::new(Fault::Forward);
 
     let outcome = resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await;
 
     assert!(matches!(outcome, Err(RecoveryError::ListingNotConfirmed)));
     assert_eq!(connector.requests_sent(), 0);
-    assert!(recovered_path(&directory).exists());
+    assert!(recovered_path(&scene.directory).exists());
 }
 
 /// A list that gives `sibling_is_smaller`'s sibling key the id of the profile
 /// during the stop: a resume resends nothing.
 async fn assert_sibling_during_the_stop_resends_nothing(sibling_is_smaller: bool) {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    stopped_by(Fault::LoseBatchAnswer, &address, &first, &directory).await;
-    let served = served_list(&address, &first.seed).await;
+    let scene = RecoveryScene::start().await;
+    stopped_by(
+        Fault::LoseBatchAnswer,
+        &scene.address,
+        &scene.first,
+        &scene.directory,
+    )
+    .await;
+    let served = served_list(&scene.address, &scene.first.seed).await;
     let own_key = served.devices().active_key(id(2)).unwrap();
     let first_key = served.devices().active_key(id(1)).unwrap();
     let sibling = loop {
@@ -509,14 +554,14 @@ async fn assert_sibling_during_the_stop_resends_nothing(sibling_is_smaller: bool
     other.add(id(1), first_key).unwrap();
     other.add(id(2), sibling).unwrap();
     let both = served.devices().merge(&other).unwrap();
-    publish_list(&address, &first.seed, 3, &both).await;
+    publish_list(&scene.address, &scene.first.seed, 3, &both).await;
     let connector = FaultConnector::new(Fault::Forward);
 
     let outcome = resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await;
 
@@ -537,18 +582,22 @@ async fn a_larger_key_beside_it_under_the_id_during_the_stop_resends_nothing() {
 #[tokio::test]
 async fn a_refused_resend_keeps_the_record_and_the_profile_and_the_next_resume_sends_the_same_bytes()
  {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    let stopped = stopped_by(Fault::LoseBatchAnswer, &address, &first, &directory).await;
+    let scene = RecoveryScene::start().await;
+    let stopped = stopped_by(
+        Fault::LoseBatchAnswer,
+        &scene.address,
+        &scene.first,
+        &scene.directory,
+    )
+    .await;
     let (bundle, batch) = bundle_and_batch(&stopped);
     let refusing = FaultConnector::new(Fault::RefuseBundle);
 
     let refused = resume_over(
         &refusing,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await;
 
@@ -557,9 +606,9 @@ async fn a_refused_resend_keeps_the_record_and_the_profile_and_the_next_resume_s
     let connector = FaultConnector::new(Fault::Forward);
     let recovered = resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .unwrap();
@@ -570,16 +619,20 @@ async fn a_refused_resend_keeps_the_record_and_the_profile_and_the_next_resume_s
 
 #[tokio::test]
 async fn a_finishing_stopped_at_the_bundle_is_ended_by_a_resume_with_the_same_bytes() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
+    let scene = RecoveryScene::start().await;
     // The list is at the node, its answer was lost: the listing is unconfirmed.
-    stopped_by(Fault::LoseListAnswer, &address, &first, &directory).await;
+    stopped_by(
+        Fault::LoseListAnswer,
+        &scene.address,
+        &scene.first,
+        &scene.directory,
+    )
+    .await;
     let finishing = FaultConnector::new(Fault::RefuseBundle);
     let candidate = begin_recovery_in(
         &Libp2pConnector,
-        &address,
-        &first.seed,
+        &scene.address,
+        &scene.first.seed,
         support::test_cost_environment(),
     )
     .await
@@ -587,7 +640,7 @@ async fn a_finishing_stopped_at_the_bundle_is_ended_by_a_resume_with_the_same_by
     let error = candidate
         .finish(
             &finishing,
-            &recovered_path(&directory),
+            &recovered_path(&scene.directory),
             PASSWORD.as_bytes(),
             GateResult::PasswordVerified,
             PREKEYS,
@@ -602,15 +655,15 @@ async fn a_finishing_stopped_at_the_bundle_is_ended_by_a_resume_with_the_same_by
     // The listing was confirmed on the way: the finishing no longer applies.
     let again = begin_recovery_in(
         &Libp2pConnector,
-        &address,
-        &first.seed,
+        &scene.address,
+        &scene.first.seed,
         support::test_cost_environment(),
     )
     .await
     .unwrap()
     .finish(
         &FaultConnector::new(Fault::Forward),
-        &recovered_path(&directory),
+        &recovered_path(&scene.directory),
         PASSWORD.as_bytes(),
         GateResult::PasswordVerified,
         PREKEYS,
@@ -624,9 +677,9 @@ async fn a_finishing_stopped_at_the_bundle_is_ended_by_a_resume_with_the_same_by
 
     resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .unwrap();
@@ -636,16 +689,14 @@ async fn a_finishing_stopped_at_the_bundle_is_ended_by_a_resume_with_the_same_by
 
 #[tokio::test]
 async fn a_resume_on_a_profile_no_recovery_made_is_refused_before_any_request() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
+    let scene = RecoveryScene::start().await;
     // The profile of a device that was not made by a recovery (a linked new
     // device, for example), at the id the list gives a new device.
     drop(
         Profile::open_or_create_as_device_in(
-            &recovered_path(&directory),
+            &recovered_path(&scene.directory),
             PASSWORD.as_bytes(),
-            first.seed.as_bytes(),
+            scene.first.seed.as_bytes(),
             id(2),
             &support::test_cost_environment(),
         )
@@ -655,9 +706,9 @@ async fn a_resume_on_a_profile_no_recovery_made_is_refused_before_any_request() 
 
     let error = resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .err()
@@ -723,17 +774,15 @@ pub(super) fn batch_sequence(request: &DirectoryRequest) -> u64 {
 #[tokio::test]
 async fn a_stale_answer_to_a_resend_after_a_purge_is_signed_again_and_the_node_serves_the_new_bundle_and_a_new_key()
  {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    let (bundle, batch) = purged_after_a_stop(&address, &first, &directory).await;
+    let scene = RecoveryScene::start().await;
+    let (bundle, batch) = purged_after_a_stop(&scene.address, &scene.first, &scene.directory).await;
     let connector = FaultConnector::new(Fault::Forward);
 
     let recovered = resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .unwrap();
@@ -774,8 +823,11 @@ async fn a_stale_answer_to_a_resend_after_a_purge_is_signed_again_and_the_node_s
         held, expected,
         "the private halves of both batches are held"
     );
-    let account_id = *account_of(&first.seed).account_id().unwrap().as_bytes();
-    let fetched = directory_of(&address)
+    let account_id = *account_of(&scene.first.seed)
+        .account_id()
+        .unwrap()
+        .as_bytes();
+    let fetched = directory_of(&scene.address)
         .await
         .fetch_bundle(account_id, 2)
         .await
@@ -790,17 +842,21 @@ async fn a_stale_answer_to_a_resend_after_a_purge_is_signed_again_and_the_node_s
 
 #[tokio::test]
 async fn a_profile_with_a_publication_in_progress_opens_as_an_identity_and_still_resumes() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    let stopped = stopped_by(Fault::LoseBatchAnswer, &address, &first, &directory).await;
+    let scene = RecoveryScene::start().await;
+    let stopped = stopped_by(
+        Fault::LoseBatchAnswer,
+        &scene.address,
+        &scene.first,
+        &scene.directory,
+    )
+    .await;
     let (bundle, _) = bundle_and_batch(&stopped);
 
     // The listing is confirmed, so the profile opens as the identity of a
     // device; the publication in progress does not stand in the way.
     drop(
         Profile::open_existing_in(
-            &recovered_path(&directory),
+            &recovered_path(&scene.directory),
             PASSWORD.as_bytes(),
             &support::test_cost_environment(),
         )
@@ -809,9 +865,9 @@ async fn a_profile_with_a_publication_in_progress_opens_as_an_identity_and_still
     let connector = FaultConnector::new(Fault::Forward);
     let recovered = resume_over(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .unwrap();

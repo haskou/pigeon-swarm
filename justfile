@@ -1260,7 +1260,8 @@ fmt:
 # - `--workspace --all-targets` unifies the dev-dependency features (`test-support`), so code under
 #   `cfg(not(feature = "test-support"))` is compiled out of it: the `-p pigeon-node` and `-p pigeon-cli`
 #   rows lint each product alone, the way `product` and the Dockerfiles build it (no dev targets).
-# - No dev profile compiles `cfg(not(debug_assertions))`: the same two rows again with `--release`.
+# - No dev profile compiles `cfg(not(debug_assertions))`: the node and cli rows, the workspace row and the wasm row
+#   again with `--release` (`cfg(not(debug_assertions))` code meets every clippy row, key-type rows of `clippy.toml` included).
 # - `cfg(not(unix))` and `cfg(windows)` code of `pigeon-platform` is not compiled on the host target:
 #   the wasm row, the Windows row and the macOS row (`--no-deps`: only `pigeon-platform` itself). The
 #   Windows and macOS rows add `--all-targets`: the `cfg(all(test, windows))` and macOS test code is
@@ -1277,6 +1278,8 @@ clippy: lint-oracle
     cargo clippy -p pigeon-cli --locked -- -D warnings
     cargo clippy -p pigeon-node --release --locked -- -D warnings
     cargo clippy -p pigeon-cli --release --locked -- -D warnings
+    cargo clippy --workspace --all-targets --release --locked -- -D warnings
+    cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --release --locked --no-deps -- -D warnings
     cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings
     cargo clippy -p pigeon-platform --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings
     cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings
@@ -1559,8 +1562,6 @@ keylint-build: (_keylint-stage "build")
 
 keylint-workspace: (_keylint-stage "workspace")
 
-keylint-release-clippy: (_keylint-stage "release-clippy")
-
 keylint-audit: (_keylint-stage "audit")
 
 keylint-doctests: (_keylint-stage "doctests")
@@ -1591,7 +1592,10 @@ guards-card-families:
 # Shell lint (shellcheck, pinned in the ./dev image) over `dev` and every script
 # under e2e/ and tools/ (PS-070; scope and exclusions: tools/dev/shellcheck.sh).
 # The stage's own tests run first, with planted bad scripts, so a broken stage
-# cannot pass.
+# cannot pass. Then the scan of the shell scripts of tools/ for a reader that stops early under
+# `pipefail` (tools/dev/shell-pipes.sh, its self-test first).
 shellcheck:
     bash tools/dev/shellcheck-selftest.sh
     bash tools/dev/shellcheck.sh
+    bash tools/dev/shell-pipes-selftest.sh
+    bash tools/dev/shell-pipes.sh

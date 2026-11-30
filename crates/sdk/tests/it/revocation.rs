@@ -37,8 +37,6 @@ mod counterexamples;
 mod kept;
 
 const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
-const NETWORK_HEX: &str = "7075626c6963";
 const PASSWORD: &[u8] = b"revocation signatures test password";
 
 fn device(id: u8) -> DeviceId {
@@ -54,14 +52,7 @@ fn new_key() -> DeviceAuthPublicKey {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_revocation_signed_by_the_classical_key_alone_is_refused_by_a_contact_and_a_real_node() {
-    let node = NodeProcess::spawn_with(&[
-        "--allow-new-identities",
-        "--max-identities",
-        "10",
-        "--served-network",
-        NETWORK_HEX,
-    ]);
-    let address = node.address();
+    let (_node, address) = NodeProcess::identities();
     // Test account A, whose devices 1 and 2 are listed in version 1.
     let account =
         Account::from_seed_bytes(mothers::provisioning_a(), RegistrationId::generate()).unwrap();

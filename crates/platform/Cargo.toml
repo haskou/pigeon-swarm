@@ -23,6 +23,12 @@ workspace = true
 # crates. Enable it under `[dev-dependencies]` only, never in a product build.
 test-support = ["dep:tempfile", "dep:seccompiler"]
 
+# The native `timer::TokioTimer` adapter of the `Timer` port. Only `pigeon-sdk` enables it: the
+# crates that re-export the port (`pigeon-crypto`) have no async runtime in their product closure
+# (ADR 0004 section 4 item 5). The `wasm32` target has no adapter yet and fails to compile where
+# one is needed.
+tokio-timer = ["dep:tokio"]
+
 # `terminal` wipes the lines it reads and reports typed errors.
 [dependencies]
 thiserror = { workspace = true }
@@ -74,6 +80,10 @@ pigeon-win32 = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
 
+# `timer::TokioTimer` (feature `tokio-timer`): a sleep on the tokio clock. `time` is on at the workspace root.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { workspace = true, optional = true }
+
 # Temporary cgroup v2 trees for the memory-probe tests.
 [dev-dependencies]
 tempfile = { workspace = true }
@@ -85,9 +95,11 @@ trybuild = { workspace = true }
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { workspace = true, features = ["termios", "pty"] }
 
-# An adapter call on a task of another runtime.
-[target.'cfg(target_os = "linux")'.dev-dependencies]
+# An adapter call on a task of another runtime, and the tests of `timer::TokioTimer`.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 # The unit tests of `hardening::denying` build the filter themselves (the one use of this crate;
 # the `test-support` feature is not on in this crate's own test build).
 seccompiler = { workspace = true }

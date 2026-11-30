@@ -52,7 +52,7 @@ keylint_stage ()
     esac;
     stage_verdict=;
     # shellcheck disable=SC2034 # the counters are read by the verdict functions and the stage reports of the other parts
-    judged_config_channels=0 judged_config_controls=0 judged_refusals=0 judged_release_rows=0 judged_builds=0;
+    judged_config_channels=0 judged_config_controls=0 judged_refusals=0 judged_builds=0;
     keylint_init || return 1;
     keylint_stage_begin "$1" || return 1;
     "keylint_stage_${1//-/_}";
@@ -134,23 +134,7 @@ keylint_stage_merge ()
     keylint_merge
 }
 
-# The release clippy: the workspace row and the wasm row of `just clippy` over the release profile (the node and cli rows of the
-# recipe have their own --release rows), on the stable toolchain under `held_stable_clippy`: clippy never sees cfg(not(debug_assertions))
-# code otherwise. No clippy configuration override: every member keeps its own clippy.toml. Each row is judged from its cargo log
-# (`keylint_release_row_verdict`: it ran over the release profile), and the two verdicts are counted. Then the canary of the holder.
-# shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
-keylint_stage_release_clippy () 
-{ 
-    local log=$passes/release-clippy.log;
-    held_stable_clippy "$root" "$stable_target" --workspace --all-targets --release --locked -- -D warnings 2>&1 | tee "$log";
-    keylint_release_row_verdict "the workspace row" "$(cat "$log")" || return 1;
-    held_stable_clippy "$root" "$stable_target" -p pigeon-platform --target wasm32-unknown-unknown --release --locked --no-deps -- -D warnings 2>&1 | tee "$log";
-    keylint_release_row_verdict "the wasm row" "$(cat "$log")" || return 1;
-    stage_verdict+=" release-rows=${judged_release_rows:-0}";
-    check_stable_canary
-}
-
-# The selftest: docker-free checks of lib.sh and image.sh with planted bad input, and the scan of the shell scripts of tools/.
+# The selftest: docker-free checks of lib.sh and image.sh with planted bad input.
 keylint_stage_selftest () 
 { 
     bash "$here/selftest.sh"

@@ -4,6 +4,8 @@
 //! activation. No doubles for crypto.
 
 mod activation;
+mod activation_failure_order;
+mod activation_listing;
 mod activation_lock;
 mod baseline;
 mod binding;

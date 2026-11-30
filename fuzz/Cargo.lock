@@ -3157,6 +3157,7 @@ dependencies = [
 name = "pigeon-store"
 version = "0.0.0"
 dependencies = [
+ "pigeon-core",
  "pigeon-crypto",
  "pigeon-platform",
  "pigeon-proto",

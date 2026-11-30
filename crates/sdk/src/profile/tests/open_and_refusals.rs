@@ -88,31 +88,33 @@ fn a_wrong_password_is_refused_and_changes_no_file() {
     assert_eq!(std::fs::read(&path).unwrap(), database);
 }
 
+/// A password that cannot be a password is refused before the profile writes
+/// its first file.
 #[test]
-fn an_empty_password_is_refused_before_any_file_is_written() {
-    let directory = tempfile::tempdir().unwrap();
+fn a_password_that_cannot_be_used_is_refused_before_any_file_is_written() {
+    type Refusal = fn(&ProfileError) -> bool;
+    let cases: [(&str, &[u8], Refusal); 2] = [
+        (
+            "an_empty_password_is_refused_before_any_file_is_written",
+            b"",
+            |error| matches!(error, ProfileError::Password(PasswordError::Empty)),
+        ),
+        (
+            "a_password_that_is_not_text_is_refused_before_any_file_is_written",
+            &[0xff, 0xfe],
+            |error| matches!(error, ProfileError::PasswordEncoding),
+        ),
+    ];
+    for (case, password, is_expected) in cases {
+        let directory = tempfile::tempdir().unwrap();
 
-    let error = Profile::open_or_create(&database_path(&directory), b"", SEED)
-        .err()
-        .unwrap();
+        let error = Profile::open_or_create(&database_path(&directory), password, SEED)
+            .err()
+            .unwrap();
 
-    assert!(matches!(
-        error,
-        ProfileError::Password(PasswordError::Empty)
-    ));
-    assert_eq!(file_names(directory.path()), Vec::<String>::new());
-}
-
-#[test]
-fn a_password_that_is_not_text_is_refused_before_any_file_is_written() {
-    let directory = tempfile::tempdir().unwrap();
-
-    let error = Profile::open_or_create(&database_path(&directory), &[0xff, 0xfe], SEED)
-        .err()
-        .unwrap();
-
-    assert!(matches!(error, ProfileError::PasswordEncoding));
-    assert_eq!(file_names(directory.path()), Vec::<String>::new());
+        assert!(is_expected(&error), "{case}: {error:?}");
+        assert_eq!(file_names(directory.path()), Vec::<String>::new(), "{case}");
+    }
 }
 
 #[test]

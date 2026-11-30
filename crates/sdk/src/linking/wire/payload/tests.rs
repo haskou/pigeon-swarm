@@ -294,24 +294,29 @@ fn an_empty_carried_set_is_valid() {
     assert_eq!(read_back_after_sealing(Vec::new()), Vec::<[u8; 32]>::new());
 }
 
+/// A carried set that is not strictly ascending, out of order or with a
+/// repeated account, refuses the payload.
 #[test]
-fn a_carried_set_out_of_order_refuses_the_payload() {
-    let (payload, _entry, _nonce) = sample();
-    let refused = with_section(&payload, &section_of(&[[0x40; 32], [0x10; 32]]));
-    assert_eq!(
-        parse(&refused).err(),
-        Some(PayloadError::CorrespondentsNotAscending)
-    );
-}
-
-#[test]
-fn a_carried_set_with_a_repeated_account_refuses_the_payload() {
-    let (payload, _entry, _nonce) = sample();
-    let refused = with_section(&payload, &section_of(&[[0x10; 32], [0x10; 32]]));
-    assert_eq!(
-        parse(&refused).err(),
-        Some(PayloadError::CorrespondentsNotAscending)
-    );
+fn a_carried_set_that_is_not_strictly_ascending_refuses_the_payload() {
+    let cases = [
+        (
+            "a_carried_set_out_of_order_refuses_the_payload",
+            [[0x40; 32], [0x10; 32]],
+        ),
+        (
+            "a_carried_set_with_a_repeated_account_refuses_the_payload",
+            [[0x10; 32], [0x10; 32]],
+        ),
+    ];
+    for (case, accounts) in cases {
+        let (payload, _entry, _nonce) = sample();
+        let refused = with_section(&payload, &section_of(&accounts));
+        assert_eq!(
+            parse(&refused).err(),
+            Some(PayloadError::CorrespondentsNotAscending),
+            "{case}"
+        );
+    }
 }
 
 #[test]

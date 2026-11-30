@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+ --> tests/trust_verdict_ui/fail/trust_verdict_cannot_be_cloned.rs:6:5
+  |
+5 | fn probe(verdict: &TrustVerdict) -> TrustVerdict {
+  |                                     ------------ expected `TrustVerdict` because of return type
+6 |     verdict.clone()
+  |     ^^^^^^^^^^^^^^^ expected `TrustVerdict`, found `&TrustVerdict`
+  |
+note: `TrustVerdict` does not implement `Clone`, so `&TrustVerdict` was cloned instead
+ --> tests/trust_verdict_ui/fail/trust_verdict_cannot_be_cloned.rs:6:5
+  |
+6 |     verdict.clone()
+  |     ^^^^^^^

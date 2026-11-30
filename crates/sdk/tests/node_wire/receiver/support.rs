@@ -22,56 +22,12 @@ use pigeon_sdk::{
 };
 
 use crate::support::mailboxes::network;
-use crate::support::{
-    self, TestSender, displayed_seed::confirm_new_identity, message, node_process::NodeProcess,
-};
+use crate::support::{self, TestSender, displayed_seed::confirm_new_identity, message};
 
 const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
-const NETWORK_HEX: &str = "7075626c6963";
 const PASSWORD: &str = "receiver confirm test password";
 /// How long a test waits for a message that was sent.
 pub const WAIT: Duration = Duration::from_secs(30);
-
-/// A node that takes the records of new identities of the network `public`.
-pub fn node() -> (NodeProcess, String) {
-    node_with(&[])
-}
-
-/// [`node`] that serves `requests` requests a second to one connection, with a
-/// burst of as many (`--requests-per-second`, `--request-burst`, spec section
-/// 4.5). The node drops, unanswered, every request of a connection over its
-/// bucket (default 10 a second, burst 20), and a connection of a source prefix
-/// takes over the bucket that an earlier connection of the same prefix left
-/// parked, spent as it was; every connection of a test comes from the one
-/// loopback prefix. A test that writes many blobs on one connection raises the
-/// limit, so the node answers every write whatever the speed of its disk.
-pub fn node_serving(requests: usize) -> (NodeProcess, String) {
-    let requests = requests.to_string();
-    node_with(&[
-        "--requests-per-second",
-        &requests,
-        "--request-burst",
-        &requests,
-    ])
-}
-
-fn node_with(extra: &[&str]) -> (NodeProcess, String) {
-    let mut flags = vec![
-        "--allow-new-mailboxes",
-        "--max-mailboxes",
-        "16",
-        "--allow-new-identities",
-        "--max-identities",
-        "10",
-        "--served-network",
-        NETWORK_HEX,
-    ];
-    flags.extend_from_slice(extra);
-    let node = NodeProcess::spawn_with(&flags);
-    let address = node.address();
-    (node, address)
-}
 
 pub fn roles_of(address: &str) -> NodeRoles {
     NodeRoles::choose(&[address.to_owned()]).unwrap()

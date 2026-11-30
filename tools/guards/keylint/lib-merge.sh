@@ -18,9 +18,7 @@
 # judged (a passing verdict counts itself, lib-verdicts.sh), never from the loops that call them, and are compared with:
 #   cargo-config    the two channels of the root (the stable and the pinned cargo) and the rows of the table of planted configurations;
 #   build           the three build runs (the held build, the held clippy and the test build) and the planted-crate runs (each row of
-#                   the table with mode `both` runs twice);
-#   release-clippy  the two real rows (the workspace row and the wasm row of `just clippy` over the release profile) and the verdicts of
-#                   the canary (one per cell, one more for each cell that has a proof).
+#                   the table with mode `both` runs twice).
 keylint_expected_count () 
 { 
     local here=$2;
@@ -32,10 +30,6 @@ keylint_expected_count ()
         build)
             printf 'build-runs 3\n';
             printf 'planted-crate-runs %s\n' "$(awk -F'\t' '!/^#/ && NF { n += ($3 == "both") ? 2 : 1 } END { print n + 0 }' "$here/fixtures/unstable-features/cases.tsv")"
-        ;;
-        release-clippy)
-            printf 'release-rows 2\n';
-            printf 'canary-verdicts %s\n' "$(awk -F'\t' '!/^#/ && NF { n += ($7 == "-") ? 1 : 2 } END { print n + 0 }' "$here/fixtures/stable-canary/cells.tsv")"
         ;;
         *)
 

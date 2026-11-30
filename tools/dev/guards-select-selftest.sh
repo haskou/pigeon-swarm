@@ -2369,7 +2369,7 @@ case_k8_a_card_with_no_stage_input_skips_two_and_runs_the_workspace_passes() {
     source "$SELECTOR"
     local want stage path
     want=$(kl_without "$KL_SELECTABLE")
-    for stage in toolchain cargo-config build workspace release-clippy doctests; do
+    for stage in toolchain cargo-config build workspace doctests; do
         case " $want " in *" $stage "*) ;; *) fail "k8: the always-run set '$want' lacks $stage" ;; esac
     done
     for path in docs/a.md docs/adr/0004-crate-graph.md design/a.html site/a.html crates/sdk/src/x.rs crates/sdk/tests/a.rs \
@@ -3406,12 +3406,12 @@ planted_keylint_stage_controls() {
         $'\'guards-card: SKIP keylint/%s (deferred to the gate: just guards)\\n\' "$stage"'
     planted keylint-run-set-hardcoded case_k9_a_new_keylint_stage_runs_on_every_card \
         $'    for stage in $KEYLINT_ALL_STAGES; do\n        variable=GS_KL_REASON_$stage\n        case " $GS_KEYLINT_SELECTABLE " in\n            *" $stage "*) if' \
-        $'    for stage in selftest toolchain cargo-config build workspace release-clippy audit doctests; do\n        variable=GS_KL_REASON_$stage\n        case " $GS_KEYLINT_SELECTABLE " in\n            *" $stage "*) if'
+        $'    for stage in selftest toolchain cargo-config build workspace audit doctests; do\n        variable=GS_KL_REASON_$stage\n        case " $GS_KEYLINT_SELECTABLE " in\n            *" $stage "*) if'
     planted keylint-report-list-hardcoded case_k9_a_new_keylint_stage_runs_on_every_card \
         $'    for stage in $KEYLINT_ALL_STAGES; do\n        variable=GS_KL_REASON_$stage\n        case " $GS_KEYLINT_SELECTABLE " in\n            *" $stage "*)\n' \
-        $'    for stage in selftest toolchain cargo-config build workspace release-clippy audit doctests; do\n        variable=GS_KL_REASON_$stage\n        case " $GS_KEYLINT_SELECTABLE " in\n            *" $stage "*)\n'
+        $'    for stage in selftest toolchain cargo-config build workspace audit doctests; do\n        variable=GS_KL_REASON_$stage\n        case " $GS_KEYLINT_SELECTABLE " in\n            *" $stage "*)\n'
     planted keylint-stage-list-not-read-from-the-tree case_k9_a_new_keylint_stage_runs_on_every_card \
-        '    source "$lib"' '    KEYLINT_ALL_STAGES="selftest toolchain cargo-config build workspace release-clippy audit doctests"'
+        '    source "$lib"' '    KEYLINT_ALL_STAGES="selftest toolchain cargo-config build workspace audit doctests"'
     planted keylint-unreadable-lib-not-refused case_k9_a_new_keylint_stage_runs_on_every_card \
         '    if [[ ! -r $lib ]]; then' '    if false; then'
     planted keylint-any-exit-3-accepted case_k10_only_a_partial_run_with_the_selector_own_result_is_green \

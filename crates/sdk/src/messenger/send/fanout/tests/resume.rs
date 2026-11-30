@@ -12,7 +12,7 @@ async fn a_restart_after_a_dropped_request_resumes_with_the_device_it_did_not_re
     let mut scene = Scene::new(&[(SEED_B, 2)]);
     let correspondent = &scene.correspondents[0];
     let (first, second) = (correspondent.mailbox(1), correspondent.mailbox(2));
-    scene.mesh.script_puts(second, &[Answer::Dropped]);
+    scene.mesh.answer_puts_into(second, [Answer::Dropped]);
 
     let stopped = run(&scene).await;
 
@@ -46,7 +46,7 @@ async fn a_dropped_request_ends_the_run_and_leaves_the_rest_pending() {
     let first_account = if b.bytes() < c.bytes() { b } else { c };
     scene
         .mesh
-        .script_puts(first_account.mailbox(1), &[Answer::Dropped]);
+        .answer_puts_into(first_account.mailbox(1), [Answer::Dropped]);
 
     let report = run(&scene).await;
 
@@ -71,7 +71,7 @@ async fn a_put_a_node_refuses_keeps_that_device_pending_and_the_run_goes_on() {
     let (first, second) = (correspondent.mailbox(1), correspondent.mailbox(2));
     scene
         .mesh
-        .script_puts(first, &[Answer::Refused(ErrorCode::QuotaExceeded)]);
+        .answer_puts_into(first, [Answer::Refused(ErrorCode::QuotaExceeded)]);
 
     let report = run(&scene).await;
 
@@ -94,19 +94,19 @@ async fn a_put_a_node_refuses_keeps_that_device_pending_and_the_run_goes_on() {
 async fn a_denied_carried_grant_falls_to_the_intro_queue_and_is_done() {
     let scene = Scene::new(&[(SEED_B, 1)]);
     let correspondent = &scene.correspondents[0];
-    scene.mesh.script_puts(
+    scene.mesh.answer_puts_into(
         correspondent.mailbox(1),
-        &[Answer::Refused(ErrorCode::Denied)],
+        [Answer::Refused(ErrorCode::Denied)],
     );
 
     let report = run(&scene).await;
 
     let intros = scene.mesh.stored_intros();
     assert_eq!(intros.len(), 1);
-    assert_eq!(intros[0].0, correspondent.bytes());
-    assert_eq!(intros[0].1, 1);
+    assert_eq!(intros[0].account, correspondent.bytes());
+    assert_eq!(intros[0].device_id, 1);
     assert!(
-        super::in_16_kib_bucket(&intros[0].2),
+        super::in_16_kib_bucket(&intros[0].blob),
         "an intro blob is at least the 16 KiB bucket"
     );
     assert_eq!(report.sent(), 1);
@@ -122,13 +122,13 @@ async fn a_denied_carried_grant_falls_to_the_intro_queue_and_is_done() {
 async fn an_intro_queue_that_does_not_take_the_blob_leaves_the_device_pending() {
     let scene = Scene::new(&[(SEED_B, 1)]);
     let correspondent = &scene.correspondents[0];
-    scene.mesh.script_puts(
+    scene.mesh.answer_puts_into(
         correspondent.mailbox(1),
-        &[Answer::Refused(ErrorCode::Denied)],
+        [Answer::Refused(ErrorCode::Denied)],
     );
     scene
         .mesh
-        .script_intros(&[Answer::Refused(ErrorCode::Denied)]);
+        .answer_intros([Answer::Refused(ErrorCode::Denied)]);
 
     let report = run(&scene).await;
 
@@ -144,11 +144,11 @@ async fn an_intro_queue_that_does_not_take_the_blob_leaves_the_device_pending() 
 async fn an_intro_request_that_is_dropped_ends_the_run_and_leaves_the_rest_pending() {
     let scene = Scene::new(&[(SEED_B, 2)]);
     let correspondent = &scene.correspondents[0];
-    scene.mesh.script_puts(
+    scene.mesh.answer_puts_into(
         correspondent.mailbox(1),
-        &[Answer::Refused(ErrorCode::Denied)],
+        [Answer::Refused(ErrorCode::Denied)],
     );
-    scene.mesh.script_intros(&[Answer::Dropped]);
+    scene.mesh.answer_intros([Answer::Dropped]);
 
     let report = run(&scene).await;
 
@@ -171,7 +171,7 @@ async fn a_dropped_request_at_the_higher_account_counts_only_the_accounts_not_ye
     };
     scene
         .mesh
-        .script_puts(higher.mailbox(1), &[Answer::Dropped]);
+        .answer_puts_into(higher.mailbox(1), [Answer::Dropped]);
 
     let report = run(&scene).await;
 
@@ -193,8 +193,12 @@ async fn a_device_the_list_revokes_between_two_runs_is_dropped_from_the_done_ent
     let scene = Scene::new(&[(SEED_B, 3)]);
     let correspondent = &scene.correspondents[0];
     let quota = || [Answer::Refused(ErrorCode::QuotaExceeded)];
-    scene.mesh.script_puts(correspondent.mailbox(1), &quota());
-    scene.mesh.script_puts(correspondent.mailbox(3), &quota());
+    scene
+        .mesh
+        .answer_puts_into(correspondent.mailbox(1), quota());
+    scene
+        .mesh
+        .answer_puts_into(correspondent.mailbox(3), quota());
 
     let first = run(&scene).await;
 
@@ -205,7 +209,9 @@ async fn a_device_the_list_revokes_between_two_runs_is_dropped_from_the_done_ent
     let mut devices = Scene::devices_of(correspondent);
     devices.revoke(&correspondent.key(2)).unwrap();
     scene.serve_list(correspondent, FIRST_VERSION + 1, &devices);
-    scene.mesh.script_puts(correspondent.mailbox(3), &quota());
+    scene
+        .mesh
+        .answer_puts_into(correspondent.mailbox(3), quota());
 
     let second = run(&scene).await;
 

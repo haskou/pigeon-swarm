@@ -10,12 +10,11 @@
 # read inputs that a card rarely changes and cost most of the run, so a card runs them only when a changed path can turn them red:
 GS_KEYLINT_SELECTABLE="selftest audit"
 # The selectable set is closed. Every other stage (the toolchain, the cargo configuration, the build, the four workspace passes, the
-# release clippy, the doctests) runs on every card: the always-run stages are KEYLINT_ALL_STAGES minus the selectable set, computed
+# doctests) runs on every card: the always-run stages are KEYLINT_ALL_STAGES minus the selectable set, computed
 # in `gs_keylint_select` and never kept as a second list, so a stage added to KEYLINT_ALL_STAGES runs on every card until a row below names it.
 # What each selectable stage reads (from its code in tools/guards/keylint/lib-stages.sh; never from traces):
-#   selftest   tools/guards/keylint/**, the justfile, tools/dev/wasm and tools/dev/disk-guard.sh, tools/refactor/Dockerfile and every
-#              script under tools/dev, tools/guards/keylint and tools/studio (the quiet-grep scan; tools/studio is gitignored and so
-#              never in the changed set: the gate in the main checkout catches it)
+#   selftest   tools/guards/keylint/**, the justfile, tools/dev/wasm and tools/refactor/Dockerfile (the scan of the shell scripts is a step
+#              of the `shellcheck` recipe, not of this stage)
 #   audit      `cargo clippy -p pigeon-crypto --all-targets -D warnings` under the audit cfg: all of crates/crypto, the members of its
 #              closure (their macros expand in src/keys, their signatures feed lints), every manifest, the lock, the toolchain file
 # The table is `gs_keylint_stages_for_path`; the run and its result contract are `gs_run_keylint`.
@@ -99,7 +98,7 @@ gs_keylint_member_of_path() {
 #   a  an unreadable path                                            every, whole
 #   b  a build shape (`gs_is_build_shape`, crates/crypto/clippy.toml among them)   every, whole
 #   c  Cargo.lock, the justfile, anything under tools/ (pin.env, the Dockerfile, the image script, the
-#      driver and the helper sources, the scripts the selftest scans)  every, whole
+#      driver and the helper sources)  every, whole
 #   d  a member of GS_CRYPTO_CLOSURE_DIRS                            audit (every while the closure is unknown); member when the path is
 #                                                                    under its src, tests, benches or examples, else whole
 #   e  another workspace member, under src, tests, benches or examples  none (every while the closure is unknown); member

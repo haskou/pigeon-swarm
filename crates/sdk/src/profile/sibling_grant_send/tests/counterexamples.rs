@@ -51,7 +51,7 @@ fn stored_devices(home: &Household) -> Vec<u8> {
         .mesh
         .stored_intros()
         .iter()
-        .map(|(device_id, ..)| *device_id)
+        .map(|intro| intro.device_id)
         .collect();
     devices.sort_unstable();
     devices
@@ -87,8 +87,12 @@ fn serve_a_bundle_made_by(
         &|_| false,
     )
     .unwrap();
-    home.mesh
-        .serve_bundle(id, records.device_bundle.clone(), batch.one_time_prekeys);
+    home.mesh.serve_bundle(
+        home.account_bytes(),
+        id,
+        records.device_bundle.clone(),
+        batch.one_time_prekeys,
+    );
     records
 }
 
@@ -234,11 +238,7 @@ async fn a_foreign_bundle_with_its_own_records_served_beside_it_gets_no_blob() {
         [3],
         "no session to the other account"
     );
-    assert_eq!(
-        home.mesh.bundle_fetches_of(2),
-        1,
-        "the bundle was asked for"
-    );
+    assert_eq!(home.bundle_fetches_of(2), 1, "the bundle was asked for");
     assert_eq!((report.sent(), report.pending()), (1, 1));
 }
 
@@ -254,10 +254,6 @@ async fn an_own_account_bundle_for_a_key_the_list_does_not_name_gets_no_blob() {
     let report = home.run().await.unwrap();
 
     assert_eq!(stored_devices(&home), [3], "no session to an unlisted key");
-    assert_eq!(
-        home.mesh.bundle_fetches_of(2),
-        1,
-        "the bundle was asked for"
-    );
+    assert_eq!(home.bundle_fetches_of(2), 1, "the bundle was asked for");
     assert_eq!((report.sent(), report.pending()), (1, 1));
 }

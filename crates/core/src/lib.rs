@@ -8,6 +8,8 @@
 //!   [`registration`] (the records and prekeys a new device publishes, F01, and
 //!   the rules of their upkeep), [`recovery`] (F08), [`rotation`] (the delay of
 //!   the write-key rotation and the silent bound of a retired pair).
+//! - Contacts: [`contacts`] (the Verified and changed rules of a contact and the verdict the store
+//!   applies, F09).
 //! - Records: [`record`] (fixed-layout stored record codec), [`held_record`]
 //!   (version floor and verdict on a served list), [`own_list`] (the one signer
 //!   of the own `DeviceList`, F06 to F08).
@@ -15,8 +17,8 @@
 //!   [`padding`] (spec section 4.5 buckets), [`payload`] (text and write grants
 //!   in a `SecretPayload`), [`error`].
 //! - State machines: [`outbound`] and [`inbox`]; [`send`] holds what one open
-//!   fetched, and [`inbox::intro_answers`] bounds the intro answers of one
-//!   open.
+//!   fetched, [`inbox::intro_answers`] bounds the intro answers of one
+//!   open, and [`inbox::route`] decides the branch a blob takes.
 //!
 //! Module graph, without cycles: [`padding`], [`envelope`], [`frame`] ←
 //! [`error`] ← [`payload`], [`account`] ← [`outbound`], [`inbox`].
@@ -24,6 +26,7 @@
 #![deny(missing_docs)]
 
 pub mod account;
+pub mod contacts;
 pub mod device_id;
 pub mod envelope;
 pub mod error;

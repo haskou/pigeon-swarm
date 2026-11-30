@@ -62,7 +62,7 @@ const MESSAGES_PENDING: RoundOutcome = RoundOutcome::Pending(PendingStep::GrantM
 /// second try, which comes after 60 s and not on any tick before.
 async fn retried_after_60_seconds(failure: TransportError, cause: RotationRetryCause) {
     let scene = due_scene();
-    scene.mesh.answer_registrations_with(vec![Err(failure)]);
+    scene.mesh.answer_registrations(vec![Err(failure)]);
     let messenger = scene.messenger();
 
     let first = run_on(&scene, &messenger).await;
@@ -123,7 +123,7 @@ async fn a_register_with_no_answer_is_sent_again_as_the_same_signed_bytes() {
     let scene = due_scene();
     scene
         .mesh
-        .answer_registrations_with(vec![Err(TransportError::TimedOut)]);
+        .answer_registrations(vec![Err(TransportError::TimedOut)]);
     let messenger = scene.messenger();
     run_on(&scene, &messenger).await;
     scene.advance(Duration::from_secs(60));
@@ -142,7 +142,7 @@ async fn a_register_with_no_answer_is_sent_again_as_the_same_signed_bytes() {
 #[tokio::test]
 async fn the_wait_doubles_on_every_failure_up_to_the_cap() {
     let scene = due_scene();
-    scene.mesh.answer_registrations_with(vec![
+    scene.mesh.answer_registrations(vec![
         Err(quota_exceeded()),
         Err(quota_exceeded()),
         Err(quota_exceeded()),
@@ -244,7 +244,7 @@ async fn a_registration_that_ended_with_a_refusal_is_not_tried_again_before_the_
     let scene = due_scene();
     scene
         .mesh
-        .answer_registrations_with(vec![Err(TransportError::Rejected(
+        .answer_registrations(vec![Err(TransportError::Rejected(
             ErrorCode::RegistrationClosed,
         ))]);
     let messenger = scene.messenger();
@@ -293,9 +293,7 @@ async fn a_node_that_cannot_be_reached_is_not_dialled_again_before_the_next_open
 #[tokio::test(start_paused = true)]
 async fn the_driver_waits_on_the_schedule_and_not_on_its_tick() {
     let scene = due_scene();
-    scene
-        .mesh
-        .answer_registrations_with(vec![Err(quota_exceeded())]);
+    scene.mesh.answer_registrations(vec![Err(quota_exceeded())]);
 
     let (attempts_while_waiting, reached) = driven(&scene, TEST_TICK, async |scene| {
         let first = timeout_for(|| scene.mesh.register_attempts().len() == 1).await;

@@ -24,11 +24,11 @@ async fn denied_then(intro: Answer) -> Result<Delivery, SdkError> {
     let scene = Scene::new(&[(SEED_B, 1)]);
     let correspondent = &scene.correspondents[0];
     run(&scene).await;
-    scene.mesh.script_puts(
+    scene.mesh.answer_puts_into(
         correspondent.mailbox(1),
-        &[Answer::Refused(ErrorCode::Denied)],
+        [Answer::Refused(ErrorCode::Denied)],
     );
-    scene.mesh.script_intros(&[intro]);
+    scene.mesh.answer_intros([intro]);
     let addresses = [NAMED_NODE];
 
     scene
@@ -79,13 +79,13 @@ async fn the_route_is_done_when_the_intro_queue_takes_the_blob() {
 async fn the_fan_out_leaves_the_device_pending_and_goes_on_when_the_intro_send_fails_with_a_code() {
     let scene = Scene::new(&[(SEED_B, 2)]);
     let correspondent = &scene.correspondents[0];
-    scene.mesh.script_puts(
+    scene.mesh.answer_puts_into(
         correspondent.mailbox(1),
-        &[Answer::Refused(ErrorCode::Denied)],
+        [Answer::Refused(ErrorCode::Denied)],
     );
     scene
         .mesh
-        .script_intros(&[Answer::Failed(ErrorCode::QuotaExceeded)]);
+        .answer_intros([Answer::Failed(ErrorCode::QuotaExceeded)]);
 
     let report = run(&scene).await;
 

@@ -57,10 +57,11 @@
 //! own account) share the setup and the open of step 3 (`begin.rs`), the open
 //! of a message that is not session-starting (`established.rs`, step 2) and the
 //! transaction of step 6 with its one prekey spend (`store.rs`); the claimed
-//! account of step 1 is read in `open_once` (`peek_sender`, `route_of`). The
-//! contact branch is `contact.rs` (with the acceptance of the attached
-//! records, the bind to the holder they name and the keep of what a refused
-//! message taught in `commit.rs`); the own branch is `own_account.rs`.
+//! account of step 1 is read in `open_once` (`peek_sender`, then
+//! `inbox::route::route`). The contact branch is `contact.rs` (with the
+//! acceptance of the attached records, the bind to the holder they name and the
+//! keep of what a refused message taught in `commit.rs`); the own branch is
+//! `own_account.rs`.
 //!
 //! A crash before the transaction of step 6 leaves the prekey held and
 //! nothing delivered: the mailbox blob was never acknowledged, so it is read
@@ -104,7 +105,14 @@ use crate::profile::devices::grants::{
     gate::{Held, IntroAnswer},
     receive::Received,
 };
-use pigeon_core::{account::Account, inbox::Inbox, payload::BlobSource};
+use pigeon_core::{
+    account::Account,
+    inbox::{
+        Inbox,
+        route::{self, Route},
+    },
+    payload::BlobSource,
+};
 use pigeon_crypto::clock::Clock;
 use pigeon_store::private_prekeys;
 
@@ -118,7 +126,6 @@ mod store;
 
 pub use error::ReceiveError;
 use error::contention;
-use own_account::Route;
 
 /// What an open hands out: the text or control message, the grant held for the
 /// receiver's gate, and the token of the answer to an accepted correspondent's
@@ -260,7 +267,7 @@ impl ProfileInbox<'_> {
         // Before the ciphertext is read, the inbox built or any record looked
         // up: the own account has its own branch, and a foreign claim under
         // the own key is refused here (spec section 3.11.3 step 1).
-        let route = Self::route_of(account, &claimed)?;
+        let branch = route::route(account, &claimed)?;
         let starts_session = Inbox::starts_session(blob)?;
         // A session-starting blob is opened on the held set as the store has it
         // now (ADR 0014 section 2.6.1): a key another handle added opens, and one
@@ -271,7 +278,7 @@ impl ProfileInbox<'_> {
         };
         // A message of the own account hands no answer token.
         let unanswered = |(received, held)| (received, held, None);
-        let opened = match (route, starts_session) {
+        let opened = match (branch, starts_session) {
             (Route::Own, true) => self
                 .open_own_first_message(&mut inbox, account, blob, &claimed)
                 .map(unanswered),

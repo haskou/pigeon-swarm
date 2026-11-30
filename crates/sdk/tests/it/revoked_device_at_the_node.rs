@@ -57,7 +57,7 @@ use pigeon_sdk::{
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 
-use crate::grants::{Contact, node};
+use crate::grants::Contact;
 use crate::support::{
     self, displayed_seed::confirm_new_identity, mailboxes::network, node_process::NodeProcess,
 };
@@ -160,7 +160,7 @@ impl Household {
     /// published a prekey batch there). The control every refusal below is
     /// read against is that `B` then reads its intro queue.
     async fn with_second_listed() -> Self {
-        let (node, address) = node();
+        let (node, address) = NodeProcess::identities_and_mailboxes();
         let (confirmed, texts) = confirm_new_identity();
         let folder = tempfile::tempdir().unwrap();
         let first_path = folder.path().join("first.db");
@@ -309,7 +309,7 @@ impl Household {
 /// signed with the key of version 3.
 #[tokio::test(flavor = "multi_thread")]
 async fn once_the_node_holds_a_later_version_every_superseded_write_key_is_denied() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
     let owner = Contact::published_at(&address).await;
     let messenger = Messenger::new(Libp2pConnector, &owner.profile, Arc::new(SystemClock)).unwrap();

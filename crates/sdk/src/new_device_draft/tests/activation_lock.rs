@@ -28,8 +28,8 @@ use pigeon_store::key_files::{FileSystem, PlatformFiles};
 
 use super::{
     activation::{
-        activate, activate_through, database_path, key_file_path, names, real_stat,
-        still_holds_everything,
+        Failing, Promotion, activate, activate_through, activate_with, database_path,
+        key_file_path, names, real_stat, still_holds_everything,
     },
     drafted, seed,
 };
@@ -264,5 +264,65 @@ fn a_database_that_appears_before_the_lock_is_taken_is_refused_under_it() {
         fs::read(key_file_path(&database)).unwrap(),
         b"their key file"
     );
+    assert!(still_holds_everything(&drafted));
+}
+
+#[test]
+fn losing_the_key_file_race_is_already_exists_and_leaves_no_staging_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database_path(&directory);
+    let drafted = drafted();
+    let failing = Forwarding(Failing {
+        create_new: Some(io::ErrorKind::AlreadyExists),
+        promote: Promotion::Real,
+    });
+
+    let result = activate_with(&drafted, &database, &failing);
+
+    assert!(matches!(result, Err(ActivationError::AlreadyExists)));
+    assert_eq!(names(&directory), Vec::<String>::new());
+    assert!(still_holds_everything(&drafted));
+}
+
+/// What the creator that wins the race for the key file has written.
+const KEY_FILE_OF_THE_WINNER: &[u8] = b"the key file of the winner";
+
+/// The real file system, except that another creator wins the race for the key
+/// file: its file appears right before the exclusive create of this one, which
+/// then finds it there.
+struct AnotherCreatorWinsTheKeyFile;
+
+impl FileOverrides for AnotherCreatorWinsTheKeyFile {
+    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        if target.role() == TargetRole::Sibling(SiblingFile::KeyFile) {
+            PlatformFiles.create_new_atomically(target, KEY_FILE_OF_THE_WINNER)?;
+            return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+        }
+        PlatformFiles.create_new_atomically(target, bytes)
+    }
+}
+
+/// At the lost race: the key file that is there
+/// is the one of the winner, so the activation removes only its own staging
+/// file; the cleanup of a creation that did not finish would remove the key
+/// file of the winner.
+#[test]
+fn losing_the_key_file_race_leaves_the_key_file_of_the_winner() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database_path(&directory);
+    let drafted = drafted();
+
+    let result = activate_with(
+        &drafted,
+        &database,
+        &Forwarding(AnotherCreatorWinsTheKeyFile),
+    );
+
+    assert!(matches!(result, Err(ActivationError::AlreadyExists)));
+    assert_eq!(
+        fs::read(key_file_path(&database)).unwrap(),
+        KEY_FILE_OF_THE_WINNER
+    );
+    assert_eq!(names(&directory), ["profile.db.rootkey"]);
     assert!(still_holds_everything(&drafted));
 }

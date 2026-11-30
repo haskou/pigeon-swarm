@@ -43,8 +43,8 @@ impl Moving {
 
     /// The kept publication holds a batch of `count` one-time prekeys.
     async fn with_batch_of(count: usize) -> Self {
-        let (kept_node, kept_address) = node();
-        let (other_node, other_address) = node();
+        let (kept_node, kept_address) = NodeProcess::busy_identities();
+        let (other_node, other_address) = NodeProcess::busy_identities();
         let first = first_device(&kept_address).await;
         let directory = tempfile::tempdir().unwrap();
         let stopped = FaultConnector::new(Fault::LoseBatchRequest);

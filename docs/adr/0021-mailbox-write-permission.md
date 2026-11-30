@@ -2179,7 +2179,7 @@ The list fetch of step 1 happens on every send, so it is also the fetch that the
 profile open owes (spec section 3.11.4, R4): the profile is told which devices it covered and the seal of each device
 asks no second time (`Profile::fetch_and_accept_contact`); a send never makes fewer list fetches than the profile
 alone would. `Messenger::confirm_senders` is step 1 alone, for a program that receives from a contact it has not sent
-to in this open. The identity-change gate (`contacts::SendGate`) is read after step 1 and before the recipient becomes
+to in this open. The identity-change gate (`pigeon_core::contacts::trust::send_gate`) is read after step 1 and before the recipient becomes
 a correspondent: a verified contact marked changed is refused with `SdkError::VerifiedIdentityChanged` and nothing is
 sealed; an unverified one is sent to and `SendReport::identity_changed` carries the warning. Step 1 is also where a
 node can show the change: its answer is marked by the contact rules and refused, and the send returns the block for a

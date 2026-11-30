@@ -40,106 +40,23 @@ use pigeon_crypto::{
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_sdk::{
-    DeviceIdentity, Libp2pConnector, Profile, ProfileError, PublishRequest, RecoveryError,
-    begin_recovery,
+    Libp2pConnector, Profile, ProfileError, RecoveryError, begin_recovery,
     directory::{DirectoryClient, FetchKind, OwnAccount},
     error::{SdkError, TransportError},
-    new_device_draft::DraftEnvironment,
     port::{DirectoryConnector, DirectoryNode, ViaClient},
     recovery::{MAX_LISTING_ATTEMPTS, begin_recovery_in},
 };
-use support::displayed_seed::{SeedTexts, confirm_new_identity, new_seed_texts};
+use support::displayed_seed::{confirm_new_identity, new_seed_texts};
 use support::node_process::NodeProcess;
 
+use scene::{FirstDevice, RecoveryScene, first_device, first_device_in};
+
 const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
-const NETWORK_HEX: &str = "7075626c6963";
 const PASSWORD: &str = "recovery test password";
 const PREKEYS: usize = 5;
-/// The request rate and burst of the node of these tests, per source prefix
-/// (see [`node`]).
-const REQUESTS_PER_SECOND: &str = "200";
 
 fn id(value: u8) -> DeviceId {
     DeviceId::new(value).unwrap()
-}
-
-/// A node that takes new identities of the network the tests serve.
-///
-/// It serves [`REQUESTS_PER_SECOND`] requests a second to one connection, with
-/// a burst of as many (`--requests-per-second`, `--request-burst`, spec section
-/// 4.5). The node drops, unanswered, every request of a connection over its
-/// bucket (default 10 a second, burst 20), and a connection that closes keeps
-/// its bucket parked under its source prefix until the bucket is full again,
-/// so the next connection of that prefix takes it over as it was spent; every
-/// connection of a test comes from the one loopback prefix. At the test cost a
-/// recovery and its checks send their requests faster than the default bucket
-/// refills (the `restored_beyond_window` tests met unanswered requests at the
-/// default), so the limit is raised; no test of this module is about the
-/// limiter, which has its own tests in `pigeon-node`.
-fn node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
-        "--allow-new-identities",
-        "--max-identities",
-        "10",
-        "--served-network",
-        NETWORK_HEX,
-        "--requests-per-second",
-        REQUESTS_PER_SECOND,
-        "--request-burst",
-        REQUESTS_PER_SECOND,
-    ]);
-    let address = node.address();
-    (node, address)
-}
-
-/// The account's first device, created and published the way F01 does.
-struct FirstDevice {
-    /// The seed as the account's records are signed under it: 64 characters.
-    seed: String,
-    /// The seed as the user saw it on creation: 80 characters with check letters.
-    checked_seed: String,
-    identity: DeviceIdentity,
-    directory: tempfile::TempDir,
-}
-
-async fn first_device(address: &str) -> FirstDevice {
-    first_device_in(address, support::test_cost_environment()).await
-}
-
-/// As `first_device`, with its profile in `environment`: the race of
-/// `resume::race::two_activations_on_one_path_leave_one_profile_and_the_loser_removes_nothing`
-/// keeps every profile at the product cost (R-REAL 6).
-async fn first_device_in(address: &str, environment: DraftEnvironment) -> FirstDevice {
-    let (confirmed, SeedTexts { checked, canonical }) = confirm_new_identity();
-    let directory = tempfile::tempdir().unwrap();
-    let identity = {
-        confirmed
-            .open_profile_in(
-                &directory.path().join("first.db"),
-                PASSWORD.as_bytes(),
-                &environment,
-            )
-            .unwrap()
-    };
-    identity
-        .publish(
-            &Libp2pConnector,
-            &PublishRequest {
-                node_address: address.to_owned(),
-                networks: vec![NETWORK.to_vec()],
-                one_time_prekeys: PREKEYS,
-            },
-            &SystemClock,
-        )
-        .await
-        .unwrap();
-    FirstDevice {
-        seed: canonical,
-        checked_seed: checked,
-        identity,
-        directory,
-    }
 }
 
 async fn directory_of(
@@ -637,22 +554,20 @@ async fn assert_profile_is_kept_and_listed(
 #[tokio::test]
 async fn a_second_device_recovers_the_account_and_is_listed_under_id_two_with_its_bundle_and_prekeys()
  {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
+    let scene = RecoveryScene::start().await;
 
     // The seed as it was shown at creation, with its check letters.
     let candidate = begin_recovery_in(
         &Libp2pConnector,
-        &address,
-        &first.checked_seed,
+        &scene.address,
+        &scene.first.checked_seed,
         support::test_cost_environment(),
     )
     .await
     .unwrap();
     assert_eq!(
         *candidate.account_id().as_bytes(),
-        first.identity.account_id().unwrap()
+        scene.first.identity.account_id().unwrap()
     );
     assert_eq!(candidate.networks()[0].as_bytes(), NETWORK);
     assert_eq!(candidate.device_id().unwrap(), id(2));
@@ -660,7 +575,7 @@ async fn a_second_device_recovers_the_account_and_is_listed_under_id_two_with_it
         candidate
             .activate(
                 &Libp2pConnector,
-                &recovered_path(&directory),
+                &recovered_path(&scene.directory),
                 PASSWORD.as_bytes(),
                 PREKEYS,
                 &SystemClock,
@@ -674,25 +589,25 @@ async fn a_second_device_recovers_the_account_and_is_listed_under_id_two_with_it
     assert_eq!(recovered.published.one_time_prekeys_rejected, 0);
     // The node serves a list that holds both devices, and what the device
     // keeps as its own published list is that list.
-    let list = served_list(&address, &first.seed).await;
+    let list = served_list(&scene.address, &scene.first.seed).await;
     assert_eq!(list.version(), 2);
     assert_eq!(list.devices().active().len(), 2);
     let own = recovered.identity.published_records().unwrap().unwrap();
     assert_eq!(own.device_list().version(), 2);
     // Both devices resolve as peers: the bundle of the new one verifies under
     // the key the list names for id 2, and the first device is untouched.
-    let account_id = account_of(&first.seed).account_id().unwrap();
+    let account_id = account_of(&scene.first.seed).account_id().unwrap();
     for device in [1, 2] {
-        let resolved = resolved_device(&address, &account_id, id(device)).await;
+        let resolved = resolved_device(&scene.address, &account_id, id(device)).await;
         assert_eq!(resolved.device().device_id(), id(device));
     }
     // The profile kept the id it was made with: reopening it as another
     // device is refused, as the same device it opens.
     drop(recovered);
     let reopened = Profile::open_or_create_as_device_in(
-        &recovered_path(&directory),
+        &recovered_path(&scene.directory),
         PASSWORD.as_bytes(),
-        first.seed.as_bytes(),
+        scene.first.seed.as_bytes(),
         id(2),
         &support::test_cost_environment(),
     )
@@ -700,9 +615,9 @@ async fn a_second_device_recovers_the_account_and_is_listed_under_id_two_with_it
     assert_eq!(reopened.device_id(), id(2));
     drop(reopened);
     let as_another = Profile::open_or_create_as_device_in(
-        &recovered_path(&directory),
+        &recovered_path(&scene.directory),
         PASSWORD.as_bytes(),
-        first.seed.as_bytes(),
+        scene.first.seed.as_bytes(),
         id(3),
         &support::test_cost_environment(),
     );
@@ -711,25 +626,23 @@ async fn a_second_device_recovers_the_account_and_is_listed_under_id_two_with_it
 
 #[tokio::test]
 async fn a_typo_in_the_seed_is_refused_and_no_profile_is_created() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
+    let scene = RecoveryScene::start().await;
     // One character of the seed changed: another valid seed, another account.
-    let mut typo = first.seed.clone().into_bytes();
+    let mut typo = scene.first.seed.clone().into_bytes();
     typo[0] = if typo[0] == b'a' { b'b' } else { b'a' };
     let typo = String::from_utf8(typo).unwrap();
 
     // The whole flow, with the path a profile would be made at.
-    let error = activate(&address, &typo, &recovered_path(&directory))
+    let error = activate(&scene.address, &typo, &recovered_path(&scene.directory))
         .await
         .err()
         .unwrap();
 
     assert!(matches!(error, RecoveryError::NoIdentity));
-    assert_no_profile_at(&directory);
+    assert_no_profile_at(&scene.directory);
     // Nothing was published for the account of the typo either.
     let derived = account_of(&typo).account_id().unwrap();
-    let missing = directory_of(&address)
+    let missing = directory_of(&scene.address)
         .await
         .fetch_record(FetchKind::IdentityDoc, *derived.as_bytes())
         .await
@@ -745,13 +658,11 @@ async fn a_typo_in_the_seed_is_refused_and_no_profile_is_created() {
 
 #[tokio::test]
 async fn a_list_published_meanwhile_is_joined_and_the_new_list_is_signed_above_the_floor() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
+    let scene = RecoveryScene::start().await;
     let candidate = begin_recovery_in(
         &Libp2pConnector,
-        &address,
-        &first.seed,
+        &scene.address,
+        &scene.first.seed,
         support::test_cost_environment(),
     )
     .await
@@ -761,13 +672,13 @@ async fn a_list_published_meanwhile_is_joined_and_the_new_list_is_signed_above_t
     let sibling = sibling_key();
     let mut sibling_list = DeviceSet::new();
     sibling_list.add(id(3), sibling).unwrap();
-    publish_list(&address, &first.seed, 2, &sibling_list).await;
+    publish_list(&scene.address, &scene.first.seed, 2, &sibling_list).await;
 
     let recovered = {
         candidate
             .activate(
                 &Libp2pConnector,
-                &recovered_path(&directory),
+                &recovered_path(&scene.directory),
                 PASSWORD.as_bytes(),
                 PREKEYS,
                 &SystemClock,
@@ -777,7 +688,7 @@ async fn a_list_published_meanwhile_is_joined_and_the_new_list_is_signed_above_t
     };
 
     assert_eq!(recovered.device_list_version, 3);
-    let list = served_list(&address, &first.seed).await;
+    let list = served_list(&scene.address, &scene.first.seed).await;
     assert_eq!(list.version(), 3);
     let active: Vec<u8> = list
         .devices()
@@ -794,20 +705,19 @@ async fn a_list_published_meanwhile_is_joined_and_the_new_list_is_signed_above_t
 
 #[tokio::test]
 async fn a_device_that_takes_the_chosen_id_meanwhile_ends_the_recovery_with_device_id_taken() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
+    let scene = RecoveryScene::start().await;
     let candidate = begin_recovery_in(
         &Libp2pConnector,
-        &address,
-        &first.seed,
+        &scene.address,
+        &scene.first.seed,
         support::test_cost_environment(),
     )
     .await
     .unwrap();
     assert_eq!(candidate.device_id().unwrap(), id(2));
     // The sibling's list keeps the first device and takes id 2.
-    let first_key = first
+    let first_key = scene
+        .first
         .identity
         .published_records()
         .unwrap()
@@ -819,13 +729,13 @@ async fn a_device_that_takes_the_chosen_id_meanwhile_ends_the_recovery_with_devi
     let mut sibling_list = DeviceSet::new();
     sibling_list.add(id(1), first_key).unwrap();
     sibling_list.add(id(2), sibling_key()).unwrap();
-    publish_list(&address, &first.seed, 2, &sibling_list).await;
+    publish_list(&scene.address, &scene.first.seed, 2, &sibling_list).await;
 
     let error = {
         candidate
             .activate(
                 &Libp2pConnector,
-                &recovered_path(&directory),
+                &recovered_path(&scene.directory),
                 PASSWORD.as_bytes(),
                 PREKEYS,
                 &SystemClock,
@@ -837,18 +747,23 @@ async fn a_device_that_takes_the_chosen_id_meanwhile_ends_the_recovery_with_devi
 
     assert!(matches!(error, RecoveryError::DeviceIdTaken));
     // The sibling's list is what the node serves; this device was not added.
-    assert_eq!(served_list(&address, &first.seed).await.version(), 2);
+    assert_eq!(
+        served_list(&scene.address, &scene.first.seed)
+            .await
+            .version(),
+        2
+    );
     // A list of this recovery was kept before the `STALE` that showed the taken
     // id, and a node may hold it: the profile stays, unconfirmed (it is
     // finished in `finish.rs`).
-    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(2));
+    assert_profile_is_kept_unconfirmed(&scene.directory, &scene.first.seed, id(2));
 }
 
 #[tokio::test]
 async fn the_id_of_a_revoked_first_device_is_taken_again_and_its_key_stays_revoked() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let first_key = first
+    let scene = RecoveryScene::start().await;
+    let first_key = scene
+        .first
         .identity
         .published_records()
         .unwrap()
@@ -862,13 +777,13 @@ async fn the_id_of_a_revoked_first_device_is_taken_again_and_its_key_stays_revok
     after_revocation.add(id(1), first_key).unwrap();
     after_revocation.revoke(&first_key).unwrap();
     after_revocation.add(id(2), sibling_key()).unwrap();
-    publish_list(&address, &first.seed, 2, &after_revocation).await;
+    publish_list(&scene.address, &scene.first.seed, 2, &after_revocation).await;
     let directory = tempfile::tempdir().unwrap();
 
     let candidate = begin_recovery_in(
         &Libp2pConnector,
-        &address,
-        &first.seed,
+        &scene.address,
+        &scene.first.seed,
         support::test_cost_environment(),
     )
     .await
@@ -888,14 +803,14 @@ async fn the_id_of_a_revoked_first_device_is_taken_again_and_its_key_stays_revok
     };
 
     assert_eq!(recovered.device_list_version, 3);
-    let list = served_list(&address, &first.seed).await;
+    let list = served_list(&scene.address, &scene.first.seed).await;
     assert_eq!(
         list.devices().status(&first_key),
         Some(DeviceStatus::Revoked(id(1)))
     );
     let resolved = resolved_device(
-        &address,
-        &account_of(&first.seed).account_id().unwrap(),
+        &scene.address,
+        &account_of(&scene.first.seed).account_id().unwrap(),
         id(1),
     )
     .await;
@@ -904,22 +819,29 @@ async fn the_id_of_a_revoked_first_device_is_taken_again_and_its_key_stays_revok
 
 #[tokio::test]
 async fn a_path_that_holds_a_profile_is_refused_before_anything_is_published() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let taken = first.directory.path().join("first.db");
+    let scene = RecoveryScene::start().await;
+    let taken = scene.first.directory.path().join("first.db");
 
-    let error = activate(&address, &first.seed, &taken).await.err().unwrap();
+    let error = activate(&scene.address, &scene.first.seed, &taken)
+        .await
+        .err()
+        .unwrap();
 
     assert!(matches!(
         error,
         RecoveryError::Profile(ProfileError::AlreadyExists)
     ));
-    assert_eq!(served_list(&address, &first.seed).await.version(), 1);
+    assert_eq!(
+        served_list(&scene.address, &scene.first.seed)
+            .await
+            .version(),
+        1
+    );
 }
 
 #[tokio::test]
 async fn a_node_that_holds_the_document_and_not_the_list_is_refused_and_creates_nothing() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities();
     // Only the IdentityDoc of a seed reaches the node (an interrupted F01).
     let (_confirmed, seed) = confirm_new_identity();
     let account = account_of(&seed.canonical);
@@ -966,23 +888,26 @@ async fn a_node_that_holds_the_document_and_not_the_list_is_refused_and_creates_
 
 #[tokio::test]
 async fn a_conflict_from_the_node_ends_the_recovery_and_keeps_the_profile_unconfirmed() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
+    let scene = RecoveryScene::start().await;
 
     let error = activate_via(
         &FaultConnector::new(Fault::Conflict),
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .err()
     .unwrap();
 
     assert!(matches!(error, RecoveryError::DeviceListConflict));
-    assert_eq!(served_list(&address, &first.seed).await.version(), 1);
-    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(2));
+    assert_eq!(
+        served_list(&scene.address, &scene.first.seed)
+            .await
+            .version(),
+        1
+    );
+    assert_profile_is_kept_unconfirmed(&scene.directory, &scene.first.seed, id(2));
 }
 
 /// Lists of the account signed at each of `versions` with the devices of its
@@ -1009,17 +934,16 @@ fn sibling_lists(first: &FirstDevice, versions: &[u64]) -> Vec<(u64, Vec<u8>)> {
 #[tokio::test]
 async fn a_node_that_keeps_serving_newer_lists_stops_at_the_bound_and_keeps_the_profile_unconfirmed()
  {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
+    let scene = RecoveryScene::start().await;
     let versions: Vec<u64> = (2..).take(MAX_LISTING_ATTEMPTS).collect();
-    let connector = FaultConnector::new(Fault::StaleServing(sibling_lists(&first, &versions)));
+    let connector =
+        FaultConnector::new(Fault::StaleServing(sibling_lists(&scene.first, &versions)));
 
     let error = activate_via(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .err()
@@ -1034,24 +958,27 @@ async fn a_node_that_keeps_serving_newer_lists_stops_at_the_bound_and_keeps_the_
         connector.list_publishes.load(Ordering::SeqCst),
         MAX_LISTING_ATTEMPTS
     );
-    assert_eq!(served_list(&address, &first.seed).await.version(), 1);
-    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(2));
+    assert_eq!(
+        served_list(&scene.address, &scene.first.seed)
+            .await
+            .version(),
+        1
+    );
+    assert_profile_is_kept_unconfirmed(&scene.directory, &scene.first.seed, id(2));
 }
 
 #[tokio::test]
 async fn a_stale_version_the_served_list_does_not_have_signs_and_sends_nothing_more() {
     // The `current` of a refusal is not signed (HIGH): believed, it would make
     // this device sign `u64::MAX`, which has no successor.
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
+    let scene = RecoveryScene::start().await;
     let connector = FaultConnector::new(Fault::StaleAt(u64::MAX - 1));
 
     let error = activate_via(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .err()
@@ -1064,8 +991,13 @@ async fn a_stale_version_the_served_list_does_not_have_signs_and_sends_nothing_m
         1,
         "no second list is signed or sent"
     );
-    assert_eq!(served_list(&address, &first.seed).await.version(), 1);
-    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(2));
+    assert_eq!(
+        served_list(&scene.address, &scene.first.seed)
+            .await
+            .version(),
+        1
+    );
+    assert_profile_is_kept_unconfirmed(&scene.directory, &scene.first.seed, id(2));
 }
 
 #[tokio::test]
@@ -1073,18 +1005,16 @@ async fn a_stale_version_above_the_list_the_node_serves_ends_the_recovery_even_w
  {
     // The node serves v3 and reports 9: the floor rises to what the verified
     // list shows, never to the report.
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    let mut lists = sibling_lists(&first, &[3]);
+    let scene = RecoveryScene::start().await;
+    let mut lists = sibling_lists(&scene.first, &[3]);
     lists[0].0 = 9;
     let connector = FaultConnector::new(Fault::StaleServing(lists));
 
     let error = activate_via(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .err()
@@ -1092,21 +1022,19 @@ async fn a_stale_version_above_the_list_the_node_serves_ends_the_recovery_even_w
 
     assert!(matches!(error, RecoveryError::StaleNotConfirmed));
     assert_eq!(connector.list_publishes.load(Ordering::SeqCst), 1);
-    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(2));
+    assert_profile_is_kept_unconfirmed(&scene.directory, &scene.first.seed, id(2));
 }
 
 #[tokio::test]
 async fn a_stale_answer_while_the_served_list_is_no_newer_than_the_floor_ends_the_recovery() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
+    let scene = RecoveryScene::start().await;
     let connector = FaultConnector::new(Fault::StaleAt(1));
 
     let error = activate_via(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .err()
@@ -1114,21 +1042,19 @@ async fn a_stale_answer_while_the_served_list_is_no_newer_than_the_floor_ends_th
 
     assert!(matches!(error, RecoveryError::StaleNotConfirmed));
     assert_eq!(connector.list_publishes.load(Ordering::SeqCst), 1);
-    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(2));
+    assert_profile_is_kept_unconfirmed(&scene.directory, &scene.first.seed, id(2));
 }
 
 #[tokio::test]
 async fn a_stale_answer_from_a_node_that_then_serves_no_list_ends_the_recovery() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
+    let scene = RecoveryScene::start().await;
     let connector = FaultConnector::new(Fault::StaleWithoutList);
 
     let error = activate_via(
         &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .err()
@@ -1136,20 +1062,18 @@ async fn a_stale_answer_from_a_node_that_then_serves_no_list_ends_the_recovery()
 
     assert!(matches!(error, RecoveryError::StaleNotConfirmed));
     assert_eq!(connector.list_publishes.load(Ordering::SeqCst), 1);
-    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(2));
+    assert_profile_is_kept_unconfirmed(&scene.directory, &scene.first.seed, id(2));
 }
 
 #[tokio::test]
 async fn a_connection_that_cannot_be_opened_removes_the_profile_the_recovery_made() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
+    let scene = RecoveryScene::start().await;
 
     let error = activate_via(
         &FaultConnector::new(Fault::RefuseConnection),
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .err()
@@ -1159,40 +1083,37 @@ async fn a_connection_that_cannot_be_opened_removes_the_profile_the_recovery_mad
         error,
         RecoveryError::Sdk(SdkError::Transport(TransportError::Connect(_)))
     ));
-    assert_path_is_free_for_a_retry(&address, &first.seed, &directory, id(2)).await;
+    assert_path_is_free_for_a_retry(&scene.address, &scene.first.seed, &scene.directory, id(2))
+        .await;
 }
 
 #[tokio::test]
 async fn a_list_the_node_does_not_serve_back_keeps_the_profile() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
+    let scene = RecoveryScene::start().await;
 
     let error = activate_via(
         &FaultConnector::new(Fault::ServeOtherListBack),
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .err()
     .unwrap();
 
     assert!(matches!(error, RecoveryError::Sdk(SdkError::NotServedBack)));
-    assert_profile_is_kept_and_listed(&address, &first.seed, &directory).await;
+    assert_profile_is_kept_and_listed(&scene.address, &scene.first.seed, &scene.directory).await;
 }
 
 #[tokio::test]
 async fn a_lost_answer_to_the_list_keeps_the_profile_because_the_node_may_hold_it() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
+    let scene = RecoveryScene::start().await;
 
     let error = activate_via(
         &FaultConnector::new(Fault::LoseListAnswer),
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .err()
@@ -1202,20 +1123,18 @@ async fn a_lost_answer_to_the_list_keeps_the_profile_because_the_node_may_hold_i
         error,
         RecoveryError::Sdk(SdkError::Transport(TransportError::TimedOut))
     ));
-    assert_profile_is_kept_and_listed(&address, &first.seed, &directory).await;
+    assert_profile_is_kept_and_listed(&scene.address, &scene.first.seed, &scene.directory).await;
 }
 
 #[tokio::test]
 async fn a_bundle_the_node_refuses_after_the_list_keeps_the_profile() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
+    let scene = RecoveryScene::start().await;
 
     let error = activate_via(
         &FaultConnector::new(Fault::RefuseBundle),
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
+        &scene.address,
+        &scene.first.seed,
+        &recovered_path(&scene.directory),
     )
     .await
     .err()
@@ -1228,7 +1147,7 @@ async fn a_bundle_the_node_refuses_after_the_list_keeps_the_profile() {
             ..
         }))
     ));
-    assert_profile_is_kept_and_listed(&address, &first.seed, &directory).await;
+    assert_profile_is_kept_and_listed(&scene.address, &scene.first.seed, &scene.directory).await;
 }
 
 /// The canary of the default entries, in a module of its own so the
@@ -1277,3 +1196,4 @@ mod publication_move;
 mod restored_beyond_window;
 mod resume;
 mod resume_publication;
+mod scene;

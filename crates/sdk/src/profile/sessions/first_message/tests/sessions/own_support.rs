@@ -197,9 +197,9 @@ pub(super) fn assert_no_own_contact_or_trust(owner: &Party) {
         "no contact row for the own account"
     );
     assert!(
-        trust::load(&owner.profile.database, &own)
+        !trust::load(&owner.profile.database, &own)
             .unwrap()
-            .is_none(),
+            .is_stored(),
         "no trust record for the own account"
     );
 }

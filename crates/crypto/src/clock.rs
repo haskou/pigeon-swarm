@@ -10,18 +10,28 @@
 //! The trait itself lives in `pigeon-platform` (ADR 0004 section 4), next to
 //! `pigeon_platform::clock::SystemClock`, the adapter that reads the real clock
 //! (native or browser); it is re-exported here so callers of this crate keep
-//! the path `pigeon_crypto::clock::Clock`.
+//! the path `pigeon_crypto::clock::Clock`. The timer port ([`Timer`],
+//! [`TimerSleep`], [`Elapsed`], [`timeout`]) and the [`MaybeSend`] bound
+//! follow the same route; the `TokioTimer` adapter is not re-exported, so a
+//! crate that may not name `pigeon-platform` cannot name an adapter.
 // Module-wide because clippy refuses lint attributes on a `use` item
-// (`useless_attribute`); this module holds the crate's only `pub use`.
+// (`useless_attribute`); `tests/it/public_inventory.rs` fails on any `pub use`
+// that `public_items.txt` does not list.
 #![expect(
     clippy::pub_use,
-    reason = "ADR 0004 section 4: `Clock` lives in pigeon-platform and keeps its \
-              public path here; `public_items.txt` lists the re-export"
+    reason = "ADR 0004 section 4: `Clock`, the timer port and `MaybeSend` live in \
+              pigeon-platform and keep their public path here; `public_items.txt` lists \
+              the re-exports"
 )]
 
 use std::time::{Duration, UNIX_EPOCH};
 
 pub use pigeon_platform::clock::Clock;
+pub use pigeon_platform::maybe_send::MaybeSend;
+pub use pigeon_platform::timer::Elapsed;
+pub use pigeon_platform::timer::Timer;
+pub use pigeon_platform::timer::TimerSleep;
+pub use pigeon_platform::timer::timeout;
 
 use crate::error::CryptoError;
 

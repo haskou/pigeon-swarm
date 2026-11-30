@@ -335,30 +335,33 @@ mod tests {
         assert!(!failures.iter().any(is_refusal));
     }
 
+    /// An error that wraps a cause names only its own level in its `Display`
+    /// and keeps the cause as its `source`, so a chain printer shows it once.
     #[test]
-    fn an_own_record_that_does_not_verify_names_itself_and_leaves_the_cause_to_the_source() {
+    fn an_error_that_wraps_a_cause_names_itself_and_leaves_the_cause_to_the_source() {
         use std::error::Error as _;
 
-        let error = SdkError::OwnRecordInvalid(RecordError::WrongAccount);
-        assert_eq!(
-            error.to_string(),
-            "a record of this account's own does not verify"
-        );
-        assert_eq!(
-            error.source().map(ToString::to_string),
-            Some(RecordError::WrongAccount.to_string())
-        );
-    }
-
-    #[test]
-    fn a_grant_that_may_not_go_names_itself_and_leaves_the_refusal_to_the_source() {
-        use std::error::Error as _;
-
-        let error = SdkError::GrantNotSent(GrantRefusal::NoOwnMailbox);
-        assert_eq!(error.to_string(), "no write grant may go to this device");
-        assert_eq!(
-            error.source().map(ToString::to_string),
-            Some(GrantRefusal::NoOwnMailbox.to_string())
-        );
+        let table = [
+            (
+                "an_own_record_that_does_not_verify_names_itself_and_leaves_the_cause_to_the_source",
+                SdkError::OwnRecordInvalid(RecordError::WrongAccount),
+                "a record of this account's own does not verify",
+                RecordError::WrongAccount.to_string(),
+            ),
+            (
+                "a_grant_that_may_not_go_names_itself_and_leaves_the_refusal_to_the_source",
+                SdkError::GrantNotSent(GrantRefusal::NoOwnMailbox),
+                "no write grant may go to this device",
+                GrantRefusal::NoOwnMailbox.to_string(),
+            ),
+        ];
+        for (case, error, display, cause) in table {
+            assert_eq!(error.to_string(), display, "{case}");
+            assert_eq!(
+                error.source().map(ToString::to_string),
+                Some(cause),
+                "{case}"
+            );
+        }
     }
 }

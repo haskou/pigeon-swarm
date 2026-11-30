@@ -38,29 +38,8 @@ use crate::linking_support::{self, Carried, ExistingDevice};
 use crate::support::{self, displayed_seed::confirm_new_identity, node_process::NodeProcess};
 
 const NETWORK: &[u8] = b"public";
-const NETWORK_HEX: &str = "7075626c6963";
-const REQUESTS_PER_SECOND: &str = "200";
 const PASSWORD: &str = "linking from profile test password";
 const NEW_DEVICE_PASSWORD: &str = "linking from profile new device password";
-
-fn node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
-        "--allow-new-mailboxes",
-        "--max-mailboxes",
-        "16",
-        "--allow-new-identities",
-        "--max-identities",
-        "10",
-        "--served-network",
-        NETWORK_HEX,
-        "--requests-per-second",
-        REQUESTS_PER_SECOND,
-        "--request-burst",
-        REQUESTS_PER_SECOND,
-    ]);
-    let address = node.address();
-    (node, address)
-}
 
 /// The first device of an account, published at a node, with its own mailbox
 /// in the public network.
@@ -173,7 +152,7 @@ async fn new_device_at(address: &str) -> NewDeviceLinking<Libp2pConnector> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_profile_sends_its_account_with_its_own_grant_and_the_new_device_accepts_it() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let existing = Existing::published_at(&address).await;
     let mut linking = new_device_at(&address).await;
 
@@ -199,7 +178,7 @@ async fn a_profile_sends_its_account_with_its_own_grant_and_the_new_device_accep
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_send_from_a_profile_carries_the_grants_the_account_received() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let existing = Existing::published_at(&address).await;
     let folder = tempfile::tempdir().unwrap();
     // A first linked device answers with grants of its own mailboxes, which
@@ -225,7 +204,7 @@ async fn the_send_from_a_profile_carries_the_grants_the_account_received() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_standby_device_is_refused_before_the_first_ticket_and_puts_no_provisioning() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let existing = Existing::published_at(&address).await;
     // Another device of the account lists a larger key at the id of this
     // device, and this device keeps the join behind its password: its own key

@@ -167,75 +167,89 @@ fn a_changed_password_refuses_the_old_password() {
     assert!(is_wrong_password_or_factor(&refused));
 }
 
+/// A change that is refused for its current password or its new password
+/// writes nothing, and where the current password is the one that failed the
+/// old password still opens the profile.
 #[test]
-fn a_wrong_current_password_changes_nothing() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = database_path(&directory);
-    let mut profile = t2_profile(&path);
-    let before = files_of(directory.path());
+fn a_refused_change_changes_nothing() {
+    /// One refused change: what it passes, what refuses it, and whether the
+    /// old password still opens the profile afterwards.
+    struct Case {
+        name: &'static str,
+        current: &'static [u8],
+        new: &'static [u8],
+        is_expected: fn(&ProfileError) -> bool,
+        still_opens: bool,
+    }
+    let cases = [
+        Case {
+            name: "a_wrong_current_password_changes_nothing",
+            current: b"not the password",
+            new: NEW_PASSWORD.as_bytes(),
+            is_expected: |error| {
+                matches!(
+                    error,
+                    ProfileError::Protection(LocalProtectionError::WrongPasswordOrFactor)
+                )
+            },
+            still_opens: true,
+        },
+        Case {
+            name: "a_new_password_that_cannot_be_set_changes_nothing",
+            current: PASSWORD.as_bytes(),
+            new: b"",
+            is_expected: |error| matches!(error, ProfileError::Password(PasswordError::Empty)),
+            still_opens: false,
+        },
+        Case {
+            name: "a_new_password_that_is_not_utf8_changes_nothing",
+            current: PASSWORD.as_bytes(),
+            new: &[0xff, 0xfe],
+            is_expected: |error| matches!(error, ProfileError::PasswordEncoding),
+            still_opens: false,
+        },
+        Case {
+            name: "a_current_password_that_is_not_utf8_changes_nothing",
+            current: &[0xff, 0xfe],
+            new: NEW_PASSWORD.as_bytes(),
+            is_expected: |error| matches!(error, ProfileError::PasswordEncoding),
+            still_opens: true,
+        },
+    ];
+    for Case {
+        name: case,
+        current,
+        new,
+        is_expected,
+        still_opens,
+    } in cases
+    {
+        let directory = tempfile::tempdir().unwrap();
+        let path = database_path(&directory);
+        let mut profile = t2_profile(&path);
+        let before = files_of(directory.path());
 
-    let refused = profile.change_password(b"not the password", NEW_PASSWORD.as_bytes());
+        let refused = profile.change_password(current, new);
 
-    assert!(matches!(
-        refused,
-        Err(ProfileError::Protection(
-            LocalProtectionError::WrongPasswordOrFactor
-        ))
-    ));
-    assert_eq!(files_of(directory.path()), before);
-    drop(profile);
-    assert!(
-        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
-            .is_ok()
-    );
-}
-
-#[test]
-fn a_new_password_that_cannot_be_set_changes_nothing() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = database_path(&directory);
-    let mut profile = t2_profile(&path);
-    let before = files_of(directory.path());
-
-    let refused = profile.change_password(PASSWORD.as_bytes(), b"");
-
-    assert!(matches!(
-        refused,
-        Err(ProfileError::Password(PasswordError::Empty))
-    ));
-    assert_eq!(files_of(directory.path()), before);
-}
-
-#[test]
-fn a_new_password_that_is_not_utf8_changes_nothing() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = database_path(&directory);
-    let mut profile = t2_profile(&path);
-    let before = files_of(directory.path());
-
-    let refused = profile.change_password(PASSWORD.as_bytes(), &[0xff, 0xfe]);
-
-    assert!(matches!(refused, Err(ProfileError::PasswordEncoding)));
-    assert_eq!(files_of(directory.path()), before);
-}
-
-#[test]
-fn a_current_password_that_is_not_utf8_changes_nothing() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = database_path(&directory);
-    let mut profile = t2_profile(&path);
-    let before = files_of(directory.path());
-
-    let refused = profile.change_password(&[0xff, 0xfe], NEW_PASSWORD.as_bytes());
-
-    assert!(matches!(refused, Err(ProfileError::PasswordEncoding)));
-    assert_eq!(files_of(directory.path()), before);
-    drop(profile);
-    assert!(
-        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
-            .is_ok(),
-        "the old password still opens the profile"
-    );
+        assert!(
+            refused.as_ref().err().is_some_and(is_expected),
+            "{case}: {:?}",
+            refused.err()
+        );
+        assert_eq!(files_of(directory.path()), before, "{case}");
+        if still_opens {
+            drop(profile);
+            assert!(
+                Profile::open_existing_in(
+                    &path,
+                    PASSWORD.as_bytes(),
+                    &DraftEnvironment::for_open()
+                )
+                .is_ok(),
+                "{case}: the old password still opens the profile"
+            );
+        }
+    }
 }
 
 #[test]

@@ -67,7 +67,7 @@ impl Profile {
     /// error.
     fn has_trust_record(&self, account: &AccountId) -> Result<bool, SdkError> {
         match trust::load(&self.database, account) {
-            Ok(record) => Ok(record.is_some()),
+            Ok(read) => Ok(read.is_stored()),
             Err(StoreError::Contact(ContactError::TrustMalformed)) => Ok(true),
             Err(other) => Err(other.into()),
         }

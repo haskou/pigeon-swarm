@@ -141,9 +141,10 @@ fn assert_no_configuration_problems(
 /// this file, not in the list, so [`assert_no_configuration_problems`] words its stale message itself.
 const FOREIGN_ROW_LINE: usize = 0;
 
-/// The paths of one row of `just clippy` that its `clippy.toml` names and that this row alone cannot
-/// reach, because the item does not exist on the row's target. The row is found by its package and its
-/// target, read from the recipe: the table holds no copy of the row.
+/// The paths of the rows of `just clippy` that its `clippy.toml` names and that these rows cannot
+/// reach, because the item does not exist on their target. The rows are found by their package and
+/// their target, read from the recipe (a dev row and a release row of one target share an entry): the
+/// table holds no copy of a row.
 struct ForeignRow {
     /// `-p <package>` of the row.
     package: &'static str,
@@ -348,16 +349,16 @@ fn is_row_of(foreign: &ForeignRow, row: &[String]) -> bool {
         && value_of(row, "--target") == Some(foreign.target)
 }
 
-/// The entries of `table` that are not the entry of exactly one row of `rows`, one line each. An
-/// entry that matches no row is stale: its paths would excuse a warning of no row.
+/// The entries of `table` that are the entry of no row of `rows`, one line each. Such an entry is
+/// stale: its paths would excuse a warning of no row.
 fn foreign_row_problems(table: &[ForeignRow], rows: &[Vec<String>]) -> Vec<String> {
     table
         .iter()
         .filter_map(|foreign| {
             let matching = rows.iter().filter(|row| is_row_of(foreign, row)).count();
-            (matching != 1).then(|| {
+            (matching == 0).then(|| {
                 format!(
-                    "FOREIGN_ROWS names ({}, {}) and the recipe has {matching} such rows: fix the table",
+                    "FOREIGN_ROWS names ({}, {}) and the recipe has no such row: fix the table",
                     foreign.package, foreign.target
                 )
             })
@@ -373,8 +374,14 @@ fn the_real_workspace_has_no_unexpected_configuration_warning() {
         .iter()
         .filter(|row| row.iter().any(|word| word == "--workspace"))
         .collect();
-    assert_eq!(workspace.len(), 1, "the recipe has one workspace row");
-    assert_no_configuration_problems(workspace[0], &list, &list);
+    assert_eq!(
+        workspace.len(),
+        2,
+        "the recipe has a dev and a release workspace row"
+    );
+    for row in workspace {
+        assert_no_configuration_problems(row, &list, &list);
+    }
 }
 
 #[test]
@@ -423,6 +430,44 @@ fn a_table_entry_that_matches_no_recipe_row_is_named() {
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(
         problems[0].contains("x86_64-pc-windows-msvc"),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_target_with_a_dev_row_and_a_release_row_keeps_its_entry_until_both_rows_are_gone() {
+    let rows = recipe_rows();
+    let wasm_rows = |rows: &[Vec<String>]| {
+        rows.iter()
+            .filter(|row| value_of(row, "--target") == Some("wasm32-unknown-unknown"))
+            .count()
+    };
+    assert_eq!(
+        wasm_rows(&rows),
+        2,
+        "the recipe has a dev and a release wasm row"
+    );
+    let release_only: Vec<Vec<String>> = rows
+        .iter()
+        .filter(|row| {
+            value_of(row, "--target") != Some("wasm32-unknown-unknown")
+                || row.iter().any(|word| word == "--release")
+        })
+        .cloned()
+        .collect();
+    assert_eq!(
+        foreign_row_problems(&FOREIGN_ROWS, &release_only),
+        Vec::<String>::new()
+    );
+    let neither: Vec<Vec<String>> = rows
+        .iter()
+        .filter(|row| value_of(row, "--target") != Some("wasm32-unknown-unknown"))
+        .cloned()
+        .collect();
+    let problems = foreign_row_problems(&FOREIGN_ROWS, &neither);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].contains("wasm32-unknown-unknown"),
         "{problems:?}"
     );
 }

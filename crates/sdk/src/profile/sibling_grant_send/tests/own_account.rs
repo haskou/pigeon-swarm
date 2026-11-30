@@ -35,6 +35,6 @@ async fn a_grant_only_message_to_the_own_account_is_refused_before_any_directory
         .await;
 
     assert_eq!(refused.err(), Some(SdkError::OwnListAsContactList));
-    assert_eq!(home.mesh.requests(), 0, "no directory request");
-    assert_eq!(home.mesh.bundle_fetches_of(2), 0, "no bundle, no prekey");
+    assert_eq!(home.mesh.asks().len(), 0, "no directory request");
+    assert_eq!(home.bundle_fetches_of(2), 0, "no bundle, no prekey");
 }

@@ -38,8 +38,6 @@ use pigeon_sdk::{
 use crate::support::{self, displayed_seed::confirm_new_identity, node_process::NodeProcess};
 
 const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
-const NETWORK_HEX: &str = "7075626c6963";
 const PASSWORD: &str = "intro queue test password";
 /// The seed of an account that is never published.
 const STRANGER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_c();
@@ -54,19 +52,6 @@ fn denied() -> TransportError {
 
 fn blob(len: usize, fill: u8) -> Vec<u8> {
     vec![fill; len]
-}
-
-/// A node that takes the records of a new identity and serves the network.
-fn node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
-        "--allow-new-identities",
-        "--max-identities",
-        "10",
-        "--served-network",
-        NETWORK_HEX,
-    ]);
-    let address = node.address();
-    (node, address)
 }
 
 /// The device that owns an intro queue: the first device of an account,
@@ -171,7 +156,7 @@ async fn read(address: &str, own: &OwnIntroQueue<'_>) -> Result<Vec<Vec<u8>>, Tr
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_intro_put_to_a_verified_device_is_returned_by_its_own_read() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let receiver = Receiver::published_at(&address).await;
     let sent = blob(5000, 0xA1);
 
@@ -185,7 +170,7 @@ async fn an_intro_put_to_a_verified_device_is_returned_by_its_own_read() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn reading_the_own_intro_queue_twice_returns_the_blob_twice() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let receiver = Receiver::published_at(&address).await;
     let sent = blob(5000, 0xA2);
     send(&address, &receiver.remote(), sent.clone())
@@ -201,7 +186,7 @@ async fn reading_the_own_intro_queue_twice_returns_the_blob_twice() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_intro_read_proved_by_another_key_for_the_same_device_id_is_denied() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let receiver = Receiver::published_at(&address).await;
     let sent = blob(5000, 0xA3);
     send(&address, &receiver.remote(), sent.clone())
@@ -227,7 +212,7 @@ async fn an_intro_read_proved_by_another_key_for_the_same_device_id_is_denied() 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_intro_read_by_a_revoked_key_is_denied() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let receiver = Receiver::published_at(&address).await;
     let sent = blob(5000, 0xA4);
     send(&address, &receiver.remote(), sent.clone())
@@ -250,7 +235,7 @@ async fn an_intro_read_by_a_revoked_key_is_denied() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sixth_intro_to_one_device_within_the_burst_is_a_ticket_refusal() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let receiver = Receiver::published_at(&address).await;
     let device = receiver.remote();
 
@@ -265,7 +250,7 @@ async fn a_sixth_intro_to_one_device_within_the_burst_is_a_ticket_refusal() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_second_largest_intro_blob_from_one_prefix_to_one_queue_is_queue_full() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let receiver = Receiver::published_at(&address).await;
     let device = receiver.remote();
 
@@ -280,7 +265,7 @@ async fn a_second_largest_intro_blob_from_one_prefix_to_one_queue_is_queue_full(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_intro_blob_of_exactly_4_kib_is_refused_before_a_ticket_is_taken() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let receiver = Receiver::published_at(&address).await;
     let device = receiver.remote();
 
@@ -298,7 +283,7 @@ async fn an_intro_blob_of_exactly_4_kib_is_refused_before_a_ticket_is_taken() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_intro_blob_of_4_kib_plus_one_is_stored() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let receiver = Receiver::published_at(&address).await;
     let sent = blob(SMALLEST_STORED_BLOB, 0xA7);
 
@@ -312,7 +297,7 @@ async fn an_intro_blob_of_4_kib_plus_one_is_stored() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_intro_blob_over_the_largest_blob_is_refused_before_a_ticket_is_taken() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let receiver = Receiver::published_at(&address).await;
     let device = receiver.remote();
 
@@ -328,7 +313,7 @@ async fn an_intro_blob_over_the_largest_blob_is_refused_before_a_ticket_is_taken
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_intro_read_before_the_device_is_served_is_denied() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let directory = tempfile::tempdir().unwrap();
     let unpublished = Profile::open_or_create_in(
         &directory.path().join("unpublished.db"),

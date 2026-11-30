@@ -62,7 +62,7 @@ impl Stuck {
 /// A recovery whose batch answer was lost, and nothing else: the kept
 /// publication is the one the node took.
 async fn stopped_at_the_bundle_step() -> Stuck {
-    let (node, address) = node();
+    let (node, address) = NodeProcess::busy_identities();
     let first = first_device(&address).await;
     let directory = tempfile::tempdir().unwrap();
     let stopped = stopped_by(Fault::LoseBatchAnswer, &address, &first, &directory).await;
@@ -348,24 +348,26 @@ async fn the_stuck_key_stays_revoked_after_the_exit() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_published_profile_is_not_stuck() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
+    let scene = RecoveryScene::start().await;
     drop(
-        activate(&address, &first.seed, &recovered_path(&directory))
-            .await
-            .unwrap(),
+        activate(
+            &scene.address,
+            &scene.first.seed,
+            &recovered_path(&scene.directory),
+        )
+        .await
+        .unwrap(),
     );
 
     let error = begin_recovery_in(
         &Libp2pConnector,
-        &address,
-        &first.seed,
+        &scene.address,
+        &scene.first.seed,
         support::test_cost_environment(),
     )
     .await
     .unwrap()
-    .preview_stuck_publication(&recovered_path(&directory), PASSWORD.as_bytes())
+    .preview_stuck_publication(&recovered_path(&scene.directory), PASSWORD.as_bytes())
     .err()
     .unwrap();
 
@@ -373,7 +375,7 @@ async fn a_published_profile_is_not_stuck() {
         matches!(error, RecoveryError::PublicationNotStuck),
         "{error}"
     );
-    assert!(recovered_path(&directory).exists());
+    assert!(recovered_path(&scene.directory).exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]

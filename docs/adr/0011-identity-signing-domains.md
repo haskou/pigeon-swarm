@@ -1217,10 +1217,15 @@ and stays visible, as for `ContactError::CorrespondentMalformed`.
 
 **Writes.**
 
-A new record is written by `put_if_absent` and a changed one by `replace_if`
-against the exact bytes the caller read, one statement each: of two writers
-that read the same state, exactly one wins and the other gets
-`ContactError::TrustChanged` and decides again.
+A write applies a `TrustVerdict` that `pigeon_core::contacts::trust::decide`
+made and the store never builds one. The verdict carries the bytes it was
+decided from and names the record by its subject, so one verdict can write only
+the record of the contact it was decided for. A new record is written by
+`put_if_absent` (the read found none) and a changed one by `replace_if` against
+the bytes the verdict carries, one statement each: of two writers that read the
+same state, exactly one wins and the other gets `ContactError::TrustChanged`
+and decides again. A verdict is consumed by the write, and a verdict that
+changes nothing (`Transition::Unchanged`) writes nothing.
 
 **Module notes: `crates/store/src/sessions.rs`.**
 

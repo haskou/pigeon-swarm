@@ -57,7 +57,7 @@ async fn sibling_two_bound_by_its_first_message(home: &Household) {
 async fn a_first_run_starts_a_send_ready_record_from_one_bundle_and_one_prekey() {
     let home = Household::new(2);
     assert_eq!(provenance(home.rotating(), home.device(2)), None);
-    let prekeys = home.mesh.one_time_prekeys_left(2);
+    let prekeys = home.one_time_prekeys_left(2);
 
     home.run().await.unwrap();
 
@@ -65,40 +65,36 @@ async fn a_first_run_starts_a_send_ready_record_from_one_bundle_and_one_prekey()
         provenance(home.rotating(), home.device(2)),
         Some(SEND_READY)
     );
-    assert_eq!(home.mesh.bundle_fetches_of(2), 1);
-    assert_eq!(home.mesh.one_time_prekeys_left(2), prekeys - 1);
+    assert_eq!(home.bundle_fetches_of(2), 1);
+    assert_eq!(home.one_time_prekeys_left(2), prekeys - 1);
 }
 
 #[tokio::test]
 async fn a_second_run_continues_the_send_ready_record_and_fetches_no_second_bundle() {
     let home = Household::new(2);
     home.run().await.unwrap();
-    let prekeys = home.mesh.one_time_prekeys_left(2);
+    let prekeys = home.one_time_prekeys_left(2);
 
     home.run_with(&[NODE], &Household::new_grant())
         .await
         .unwrap();
 
     assert_eq!(home.mesh.stored_intros().len(), 2, "a blob in each run");
-    assert_eq!(home.mesh.bundle_fetches_of(2), 1, "one bundle in all");
-    assert_eq!(home.mesh.one_time_prekeys_left(2), prekeys);
+    assert_eq!(home.bundle_fetches_of(2), 1, "one bundle in all");
+    assert_eq!(home.one_time_prekeys_left(2), prekeys);
 }
 
 #[tokio::test]
 async fn a_bound_record_that_is_not_send_ready_starts_a_new_state_from_the_bundle() {
     let home = Household::new(2);
     sibling_two_bound_by_its_first_message(&home).await;
-    let prekeys = home.mesh.one_time_prekeys_left(2);
+    let prekeys = home.one_time_prekeys_left(2);
 
     home.run().await.unwrap();
 
     assert_eq!(home.mesh.stored_intros().len(), 1);
-    assert_eq!(
-        home.mesh.bundle_fetches_of(2),
-        1,
-        "the bundle of the sibling"
-    );
-    assert_eq!(home.mesh.one_time_prekeys_left(2), prekeys - 1);
+    assert_eq!(home.bundle_fetches_of(2), 1, "the bundle of the sibling");
+    assert_eq!(home.one_time_prekeys_left(2), prekeys - 1);
     assert_eq!(
         provenance(home.rotating(), home.device(2)),
         Some(SEND_READY),

@@ -197,41 +197,14 @@ fn deleting_this_device_profile_removes_the_database_and_the_key_file() {
     drop(directory);
 }
 
-/// Cases E6 and S4: the deletion takes the locator of
-/// every hardware kind too (here the stray locator of a T0 kind a crashed kind
-/// change left), asks the store nothing for a profile with no T1 locator, and
-/// leaves only the lock sidecar, which is never removed. A T1 locator that
-/// names no item is kept: S3.
-#[test]
-fn deleting_this_device_profile_leaves_no_locator_and_only_the_lock_sidecar() {
+/// Deletes the profile of a scene that a crash left `strays` beside, and
+/// returns the names that are left in its directory.
+fn left_after_deleting_with(strays: &[&str]) -> Vec<String> {
     let scene = Scene::new();
     scene.baseline();
     let authorization = authorization(&scene);
     let path = scene.path.clone();
-    test_files::write(path.with_extension("db.locator-01"), b"left by a crash").unwrap();
-    let Scene {
-        profile, directory, ..
-    } = scene;
-
-    profile.delete_this_device_profile(authorization).unwrap();
-
-    let mut left: Vec<String> = std::fs::read_dir(directory.path())
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    left.sort();
-    assert_eq!(left, ["profile.db.lock"]);
-}
-
-/// The temporaries a crash left beside the key file and a locator
-/// hold sealed wraps, and the deletion takes them too.
-#[test]
-fn deleting_this_device_profile_leaves_no_temporary_and_only_the_lock_sidecar() {
-    let scene = Scene::new();
-    scene.baseline();
-    let authorization = authorization(&scene);
-    let path = scene.path.clone();
-    for tail in ["db.rootkey.tmp", "db.rootkey.tmp-12", "db.locator-10.tmp-3"] {
+    for tail in strays {
         test_files::write(path.with_extension(tail), b"left by a crash").unwrap();
     }
     let Scene {
@@ -245,7 +218,30 @@ fn deleting_this_device_profile_leaves_no_temporary_and_only_the_lock_sidecar() 
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     left.sort();
-    assert_eq!(left, ["profile.db.lock"]);
+    left
+}
+
+/// Cases E6 and S4: the deletion takes the locator of
+/// every hardware kind too (here the stray locator of a T0 kind a crashed kind
+/// change left), asks the store nothing for a profile with no T1 locator, and
+/// leaves only the lock sidecar, which is never removed. A T1 locator that
+/// names no item is kept: S3.
+#[test]
+fn deleting_this_device_profile_leaves_no_locator_and_only_the_lock_sidecar() {
+    assert_eq!(
+        left_after_deleting_with(&["db.locator-01"]),
+        ["profile.db.lock"]
+    );
+}
+
+/// The temporaries a crash left beside the key file and a locator
+/// hold sealed wraps, and the deletion takes them too.
+#[test]
+fn deleting_this_device_profile_leaves_no_temporary_and_only_the_lock_sidecar() {
+    assert_eq!(
+        left_after_deleting_with(&["db.rootkey.tmp", "db.rootkey.tmp-12", "db.locator-10.tmp-3"]),
+        ["profile.db.lock"]
+    );
 }
 
 #[test]

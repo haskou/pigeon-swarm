@@ -5,8 +5,9 @@
 //!
 //! - [`harden_process`] (spec section 3.4.4) and the start-up refusal of
 //!   `SSLKEYLOGFILE` ([`refuse_key_log_env`]);
-//! - the clocks ([`clock`], [`monotonic`]), the memory probe of the password
-//!   KDF ([`memory`]) and the key-protection capabilities ([`capability`]);
+//! - the clocks ([`clock`], [`monotonic`]), the timer port ([`timer`]) and the
+//!   [`maybe_send`] bound, the memory probe of the password KDF ([`memory`])
+//!   and the key-protection capabilities ([`capability`]);
 //! - the key files ([`key_files`]), the profile lock ([`profile_lock`]), the
 //!   keystore factor port ([`keystore`]), secret terminal input ([`terminal`])
 //!   and the data directory of the node ([`data_dir`]);
@@ -23,6 +24,7 @@ mod hardening;
 pub mod key_files;
 mod key_log;
 pub mod keystore;
+pub mod maybe_send;
 pub mod memory;
 pub mod monotonic;
 pub mod profile_lock;
@@ -30,6 +32,7 @@ pub mod target_gate;
 pub mod terminal;
 #[cfg(test)]
 mod test_files;
+pub mod timer;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use hardening::denying;

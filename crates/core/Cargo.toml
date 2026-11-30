@@ -28,3 +28,6 @@ zeroize = { workspace = true }
 # `[dependencies]` (`tools/guards` rule `crypto-test-support`;
 # `tools/dev/nextest-groups-check.py` requires this entry).
 pigeon-crypto = { workspace = true, features = ["test-support"] }
+# Compile-fail probes of `TrustVerdict`: a value only `contacts::trust::decide` makes
+# (`tests/trust_verdict_ui.rs`, a nested-cargo test in `.config/nextest.toml`).
+trybuild = { workspace = true }

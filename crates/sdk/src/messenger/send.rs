@@ -30,7 +30,7 @@ pub use self::report::{Delivery, DeviceUnreachable, SendReport};
 use super::{Messenger, Receiver};
 use crate::{
     contact_card::{CardNodes, ContactCard},
-    contacts::{SendGate, StoredContact},
+    contacts::{StoredContact, block_or},
     directory::{DirectoryClient, FetchKind},
     error::SdkError,
     mailbox_vault::MailboxVault as _,
@@ -177,7 +177,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// block when `peer` is a verified contact marked changed (the refused
     /// records may be the ones that marked it), else `refused` as it is.
     fn block_or(&self, peer: &AccountId, refused: SdkError) -> SdkError {
-        SendGate::block_or(&self.profile.send_gate(peer), refused)
+        block_or(&self.profile.send_gate(peer), refused)
     }
 
     /// Step 1 of a send (see the module documentation): the account `card`

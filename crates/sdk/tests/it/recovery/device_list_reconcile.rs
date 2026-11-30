@@ -40,8 +40,6 @@ use pigeon_sdk::{
 };
 
 const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
-const NETWORK_HEX: &str = "7075626c6963";
 const PASSWORD: &str = "device list reconcile test password";
 
 fn id(value: u8) -> DeviceId {
@@ -53,20 +51,6 @@ fn fresh_key() -> DeviceAuthPublicKey {
         .unwrap()
         .public_key()
         .unwrap()
-}
-
-/// A node that takes the records of new identities of the network the tests
-/// serve.
-fn node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
-        "--allow-new-identities",
-        "--max-identities",
-        "10",
-        "--served-network",
-        NETWORK_HEX,
-    ]);
-    let address = node.address();
-    (node, address)
 }
 
 /// The owner device: the first device of an account, created and published the
@@ -278,7 +262,7 @@ fn status_of(list: &VerifiedDeviceList, key: &DeviceAuthPublicKey) -> Option<Dev
 /// that lists `listed` and `added`. The arrival order of the two is the
 /// parameter.
 async fn missing_tombstone_in_order(reversed: bool) {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let owner = Owner::published_at(&address).await;
     let listed = fresh_key();
     let added = fresh_key();
@@ -344,7 +328,7 @@ async fn a_tombstone_the_served_list_lacks_is_published_in_v_plus_1_and_no_key_c
 
 #[tokio::test]
 async fn a_single_tombstone_the_served_list_lacks_is_published_alone_in_v_plus_1() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let owner = Owner::published_at(&address).await;
     let listed = fresh_key();
     let served_devices = with(&owner.first, 2, &listed);
@@ -381,7 +365,7 @@ async fn a_single_tombstone_the_served_list_lacks_is_published_alone_in_v_plus_1
 
 #[tokio::test]
 async fn a_stale_answer_to_the_list_of_the_owner_is_followed_by_one_merged_v_plus_1() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let owner = Owner::published_at(&address).await;
     let listed = fresh_key();
     let added = fresh_key();
@@ -433,7 +417,7 @@ async fn a_stale_answer_to_the_list_of_the_owner_is_followed_by_one_merged_v_plu
 
 #[tokio::test]
 async fn a_conflict_answer_to_the_list_of_the_owner_is_followed_by_one_merged_v_plus_1() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let owner = Owner::published_at(&address).await;
     let listed = fresh_key();
     let added = fresh_key();
@@ -485,7 +469,7 @@ async fn a_conflict_answer_to_the_list_of_the_owner_is_followed_by_one_merged_v_
 
 #[tokio::test]
 async fn a_list_that_does_not_verify_teaches_nothing_and_publishes_nothing() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let owner = Owner::published_at(&address).await;
     let listed = fresh_key();
     let served_devices = with(&owner.first, 2, &listed);
@@ -527,7 +511,7 @@ async fn a_list_that_does_not_verify_teaches_nothing_and_publishes_nothing() {
 
 #[tokio::test]
 async fn a_second_owner_device_that_wins_every_race_stops_the_owner_after_the_bound() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let owner = Owner::published_at(&address).await;
     let served_devices = with(&owner.first, 2, &fresh_key());
     owner
@@ -577,7 +561,7 @@ async fn a_second_owner_device_that_wins_every_race_stops_the_owner_after_the_bo
 
 #[tokio::test]
 async fn a_conflict_the_served_list_does_not_explain_ends_after_one_publication() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let owner = Owner::published_at(&address).await;
     let listed = fresh_key();
     let served_devices = with(&owner.first, 2, &listed);
@@ -609,7 +593,7 @@ async fn a_conflict_the_served_list_does_not_explain_ends_after_one_publication(
 
 #[tokio::test]
 async fn a_stale_answer_that_reports_a_floor_no_served_list_shows_ends_after_one_publication() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let owner = Owner::published_at(&address).await;
     let listed = fresh_key();
     let served_devices = with(&owner.first, 2, &listed);
@@ -641,7 +625,7 @@ async fn a_stale_answer_that_reports_a_floor_no_served_list_shows_ends_after_one
 
 #[tokio::test]
 async fn a_device_that_published_nothing_has_no_list_to_merge() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities();
     let (confirmed, _) = confirm_new_identity();
     let directory_path = tempfile::tempdir().unwrap();
     let identity = confirmed

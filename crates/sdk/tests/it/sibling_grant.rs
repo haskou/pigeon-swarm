@@ -38,36 +38,10 @@ use crate::support::mailboxes::network;
 use crate::support::{self, displayed_seed::confirm_new_identity, node_process::NodeProcess};
 
 const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
-const NETWORK_HEX: &str = "7075626c6963";
-/// The requests a second, and the burst, the test node serves to one connection
-/// (the limit is raised for the same reason as in `linked_correspondents.rs`).
-const REQUESTS_PER_SECOND: &str = "200";
 const PASSWORD: &str = "sibling grant test password";
 const NEW_DEVICE_PASSWORD: &str = "sibling grant new device password";
 /// How long the linked device waits for the blob in its intro queue.
 const MESSAGE_WAIT: Duration = Duration::from_secs(20);
-
-/// A node that takes mailboxes and the records of new identities of the network
-/// `public`.
-fn node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
-        "--allow-new-mailboxes",
-        "--max-mailboxes",
-        "16",
-        "--allow-new-identities",
-        "--max-identities",
-        "10",
-        "--served-network",
-        NETWORK_HEX,
-        "--requests-per-second",
-        REQUESTS_PER_SECOND,
-        "--request-burst",
-        REQUESTS_PER_SECOND,
-    ]);
-    let address = node.address();
-    (node, address)
-}
 
 /// The existing device: a new account created and published at `address` the
 /// way F01 does, then reopened with its password alone, with a mailbox in
@@ -151,7 +125,7 @@ async fn link_new_device(existing: &Existing, address: &str, folder: &Path) -> P
 /// sibling's mailbox, and the sibling reads it and keeps it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rotating_device_hands_its_new_grant_to_a_linked_sibling_through_the_intro_queue() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let existing = Existing::published_at(&address).await;
     let folder = tempfile::tempdir().unwrap();
     let path = link_new_device(&existing, &address, folder.path()).await;

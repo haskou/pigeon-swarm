@@ -2,12 +2,16 @@
 //! Verifying and reconfirming a contact by its safety number (spec section 3.2,
 //! "Verification", and section 3.6.6 item 3; flow F09).
 //!
-//! The state is a record of the store (`pigeon_store::correspondents::trust`)
-//! keyed by the contact's `AccountId` and by nothing else: there is no name in
-//! it, so a rename keeps it, and a new account of the same person is a new
-//! contact that starts unverified. An identity change never moves the Verified
-//! bit: it only marks the contact changed, which is what lets the send of a
-//! later card block a verified contact.
+//! The Verified and changed rules are one pure function,
+//! `pigeon_core::contacts::trust::decide`; this module reads the store, hands
+//! the rules the keys and the typed number, maps their refusals and has the
+//! store apply the verdict. The state is a record of the store
+//! (`pigeon_store::correspondents::trust`) keyed by the contact's `AccountId`
+//! and by nothing else: there is no name in it, so a rename keeps it, and a new
+//! account of the same person is a new contact that starts unverified. An
+//! identity change never moves the Verified bit: it only marks the contact
+//! changed, which is what lets the send of a later card block a verified
+//! contact.
 //!
 //! # The commands
 //!
@@ -46,16 +50,21 @@
 //! The mark of an identity change is written here and nowhere else, with the
 //! store's compare-and-swap against the record read before the acceptance that
 //! proved it (`contacts::conflict` decides; `settle_answers` of
-//! `stored_contacts.rs` and the attached-records receive of `sessions/first_message`
-//! write). The mark keeps the Verified bit and the acknowledged key: only a
-//! reconfirm clears it. The send reads the gate here (`contacts::SendGate`):
-//! once before anything is asked of a node, and again in the transaction that
-//! commits the session (`device_send`).
+//! `stored_contacts.rs` and the attached-records receive of
+//! `sessions/first_message` write). The mark keeps the Verified bit and the
+//! acknowledged key: only a reconfirm clears it. The send reads the gate here
+//! (`pigeon_core::contacts::trust::send_gate`): once before anything is asked
+//! of a node, and again in the transaction that commits the session
+//! (`device_send`).
 
-use pigeon_crypto::{account::AccountId, safety_number::SafetyNumber};
+use pigeon_core::contacts::trust::{
+    self as rules, NumberCheck, SendGate, TrustRead, TrustRefusal, TrustStep, TrustVerdict,
+    VerifiedIdentityChanged,
+};
+use pigeon_crypto::account::AccountId;
 use pigeon_store::{
     contacts::held_account_of_claim,
-    correspondents::trust::{self, TrustRecord},
+    correspondents::trust,
     database::Transaction,
     error::{ContactError, StoreError},
 };
@@ -63,7 +72,7 @@ use pigeon_store::{
 use crate::profile::Profile;
 use crate::{
     contact_card::ContactCard,
-    contacts::{IdentityChange, SendGate, StoredContact},
+    contacts::{IdentityChange, StoredContact},
     device_account::DeviceAccount,
     error::{SdkError, TrustError},
 };
@@ -94,12 +103,12 @@ impl ContactTrust {
         self.changed
     }
 
-    /// The state a stored record stands for; no record is the default state.
-    fn of_record(record: Option<&TrustRecord>) -> Self {
-        record.map_or_else(Self::default, |record| Self {
-            verified: record.verified(),
-            changed: record.conflict().is_some(),
-        })
+    /// The state the read stands for; no record is the default state.
+    fn of_read(read: &TrustRead) -> Self {
+        Self {
+            verified: read.verified(),
+            changed: read.changed(),
+        }
     }
 }
 
@@ -112,8 +121,8 @@ impl Profile {
     /// [`SdkError::Store`]: `TrustMalformed` for a stored record that is not
     /// canonical (never read as unverified), `Sqlite`.
     pub fn contact_trust(&self, peer: &AccountId) -> Result<ContactTrust, SdkError> {
-        let record = trust::load(&self.database, peer)?;
-        Ok(ContactTrust::of_record(record.as_ref()))
+        let read = trust::load(&self.database, peer)?;
+        Ok(ContactTrust::of_read(&read))
     }
 
     /// The account of the contact this profile holds for the account `card`
@@ -141,12 +150,13 @@ impl Profile {
     /// changes nothing. The Verified bit set here survives an identity change.
     ///
     /// # Errors
-    /// [`TrustError::NotAContact`] when the profile holds no contact for `peer`;
-    /// [`TrustError::ReconfirmRequired`] for a contact marked changed;
-    /// [`TrustError::NumberMismatch`] when `typed` is not the number (nothing is
-    /// written); [`TrustError::Retry`] when another handle wrote the state in
-    /// between; [`TrustError::Sdk`] for a contact or record that cannot be read
-    /// (`TrustMalformed` included) and a number that cannot be derived.
+    /// [`TrustError::NotAContact`] when the profile holds no contact for `peer`
+    /// or its keys are not those of `peer`; [`TrustError::ReconfirmRequired`]
+    /// for a contact marked changed; [`TrustError::NumberMismatch`] when
+    /// `typed` is not the number (nothing is written); [`TrustError::Retry`]
+    /// when another handle wrote the state in between; [`TrustError::Sdk`] for
+    /// a contact or record that cannot be read (`TrustMalformed` included) and
+    /// a number that cannot be derived.
     pub fn verify_contact(
         &self,
         account: &DeviceAccount,
@@ -154,20 +164,10 @@ impl Profile {
         typed: &str,
     ) -> Result<(), TrustError> {
         let contact = self.contact(peer)?.ok_or(TrustError::NotAContact)?;
-        let stored = trust::load(&self.database, peer).map_err(SdkError::from)?;
-        if stored
-            .as_ref()
-            .is_some_and(|record| record.conflict().is_some())
-        {
-            return Err(TrustError::ReconfirmRequired);
-        }
-        check_number(account, &contact, typed)?;
-        if stored.as_ref().is_some_and(TrustRecord::verified) {
-            return Ok(());
-        }
-        let acknowledged = stored.as_ref().and_then(|record| record.acknowledged());
-        let verified = TrustRecord::new(true, None, acknowledged).map_err(SdkError::from)?;
-        self.write_trust(peer, stored.as_ref(), &verified)
+        let read = trust::load(&self.database, peer).map_err(SdkError::from)?;
+        let check = number_check(account, &contact, typed)?;
+        let verdict = rules::decide(&read, TrustStep::Verify(check)).map_err(trust_error)?;
+        self.write_trust(verdict)
     }
 
     /// The user reconfirms a contact marked changed: if `typed` is its safety
@@ -176,12 +176,12 @@ impl Profile {
     /// number is the one the contact had before (see the module documentation).
     ///
     /// # Errors
-    /// [`TrustError::NotAContact`] when the profile holds no contact for `peer`;
-    /// [`TrustError::NotChanged`] for a contact that is not marked changed;
-    /// [`TrustError::NumberMismatch`] when `typed` is not the number (the mark is
-    /// kept and nothing is written); [`TrustError::Retry`] when another handle
-    /// wrote the state in between (the mark is kept); [`TrustError::Sdk`] as for
-    /// [`Profile::verify_contact`].
+    /// [`TrustError::NotAContact`] when the profile holds no contact for
+    /// `peer`; [`TrustError::NotChanged`] for a contact that is not marked
+    /// changed; [`TrustError::NumberMismatch`] when `typed` is not the number
+    /// (the mark is kept and nothing is written); [`TrustError::Retry`] when
+    /// another handle wrote the state in between (the mark is kept);
+    /// [`TrustError::Sdk`] as for [`Profile::verify_contact`].
     pub fn reconfirm_contact(
         &self,
         account: &DeviceAccount,
@@ -189,17 +189,13 @@ impl Profile {
         typed: &str,
     ) -> Result<(), TrustError> {
         let contact = self.contact(peer)?.ok_or(TrustError::NotAContact)?;
-        let stored = trust::load(&self.database, peer).map_err(SdkError::from)?;
-        let Some(changed_key) = stored.as_ref().and_then(|record| record.conflict()) else {
-            return Err(TrustError::NotChanged);
-        };
-        check_number(account, &contact, typed)?;
-        let reconfirmed =
-            TrustRecord::new(true, None, Some(changed_key)).map_err(SdkError::from)?;
-        self.write_trust(peer, stored.as_ref(), &reconfirmed)
+        let read = trust::load(&self.database, peer).map_err(SdkError::from)?;
+        let check = number_check(account, &contact, typed)?;
+        let verdict = rules::decide(&read, TrustStep::Reconfirm(check)).map_err(trust_error)?;
+        self.write_trust(verdict)
     }
 
-    /// The gate of a send to `peer` (`contacts::SendGate`): one read of the
+    /// The gate of a send to `peer` (`rules::send_gate`): one read of the
     /// store, no hash and no safety number.
     ///
     /// # Errors
@@ -207,13 +203,13 @@ impl Profile {
     /// changed; [`SdkError::Store`] with `TrustMalformed` (the send is refused,
     /// never let through) or `Sqlite`.
     pub(crate) fn send_gate(&self, peer: &AccountId) -> Result<SendGate, SdkError> {
-        SendGate::of(trust::load(&self.database, peer)?.as_ref())
+        gate_of(&trust::load(&self.database, peer)?)
     }
 
-    /// The trust record of `account_id`, read before an acceptance of its
-    /// records decides on the contact `held`: the state the mark is decided on
-    /// and written against. A first sight (`held` is `None`) has no pin, so
-    /// nothing can be marked and nothing is read.
+    /// The trust read of `account_id`, made before an acceptance of its records
+    /// decides on the contact `held`: the state the mark is decided on and
+    /// written against. A first sight (`held` is `None`) has no pin, so nothing
+    /// can be marked and nothing is read.
     ///
     /// # Errors
     /// [`SdkError::Store`] with `TrustMalformed` (the acceptance is refused) or
@@ -222,9 +218,9 @@ impl Profile {
         &self,
         account_id: &AccountId,
         held: Option<&StoredContact>,
-    ) -> Result<Option<TrustRecord>, SdkError> {
+    ) -> Result<TrustRead, SdkError> {
         if held.is_none() {
-            return Ok(None);
+            return Ok(TrustRead::absent(*account_id));
         }
         Ok(trust::load(&self.database, account_id)?)
     }
@@ -233,30 +229,25 @@ impl Profile {
     /// record `read` (see the module documentation); nothing for no change.
     ///
     /// # Errors
-    /// [`ContactError::TrustChanged`] when the record moved since `read` (nothing
-    /// was written; read again and decide again); [`StoreError::Sqlite`].
+    /// [`ContactError::TrustChanged`] when the record moved since `read`
+    /// (nothing was written; read again and decide again);
+    /// [`StoreError::Sqlite`].
     pub(in crate::profile) fn mark_identity_change(
         &self,
-        account_id: &AccountId,
-        read: Option<&TrustRecord>,
+        read: &TrustRead,
         change: Option<&IdentityChange>,
     ) -> Result<(), StoreError> {
         let Some(change) = change else {
             return Ok(());
         };
-        trust::replace(&self.database, account_id, read, &marked(read, change)?)
+        trust::apply(&self.database, marked(read, change)?)
     }
 
-    /// Writes `new` over the record `expected` was read from, by
-    /// compare-and-swap; a lost swap is [`TrustError::Retry`].
-    fn write_trust(
-        &self,
-        peer: &AccountId,
-        expected: Option<&TrustRecord>,
-        new: &TrustRecord,
-    ) -> Result<(), TrustError> {
+    /// Applies `verdict` to the record it was decided from; a lost swap is
+    /// [`TrustError::Retry`].
+    fn write_trust(&self, verdict: TrustVerdict) -> Result<(), TrustError> {
         before_trust_write();
-        match trust::replace(&self.database, peer, expected, new) {
+        match trust::apply(&self.database, verdict) {
             Ok(()) => Ok(()),
             Err(StoreError::Contact(ContactError::TrustChanged)) => Err(TrustError::Retry),
             Err(other) => Err(SdkError::from(other).into()),
@@ -271,25 +262,26 @@ impl Profile {
 /// As [`Profile::mark_identity_change`].
 pub(in crate::profile) fn mark_identity_change_in(
     transaction: &Transaction<'_>,
-    account_id: &AccountId,
-    read: Option<&TrustRecord>,
+    read: &TrustRead,
     change: Option<&IdentityChange>,
 ) -> Result<(), StoreError> {
     let Some(change) = change else {
         return Ok(());
     };
-    trust::replace_in(transaction, account_id, read, &marked(read, change)?)
+    trust::apply_in(transaction, marked(read, change)?)
 }
 
-/// The record `read` becomes once `change` is marked: the Verified bit and the
-/// acknowledged key are kept (spec section 3.6.6 item 3), the conflict is the
-/// changed key.
-fn marked(read: Option<&TrustRecord>, change: &IdentityChange) -> Result<TrustRecord, StoreError> {
-    TrustRecord::new(
-        read.is_some_and(TrustRecord::verified),
-        Some(change.conflicting_key()),
-        read.and_then(TrustRecord::acknowledged),
-    )
+/// The verdict that marks `change` over `read`. A mark asks for no number and
+/// no command check, so the only refusal is a state no writer produces, which
+/// the store reports as a malformed record.
+fn marked(read: &TrustRead, change: &IdentityChange) -> Result<TrustVerdict, StoreError> {
+    rules::decide(read, TrustStep::Mark(change.conflicting_key()))
+        .map_err(|_| StoreError::Contact(ContactError::TrustMalformed))
+}
+
+/// The gate of a send for `read`, the block as the SDK error.
+fn gate_of(read: &TrustRead) -> Result<SendGate, SdkError> {
+    rules::send_gate(read).map_err(|VerifiedIdentityChanged| SdkError::VerifiedIdentityChanged)
 }
 
 /// The gate of a send to `peer` read inside `transaction`, the one that commits
@@ -303,24 +295,36 @@ pub(in crate::profile) fn send_gate_in(
     transaction: &Transaction<'_>,
     peer: &AccountId,
 ) -> Result<Result<SendGate, SdkError>, StoreError> {
-    Ok(SendGate::of(trust::load_in(transaction, peer)?.as_ref()))
+    Ok(gate_of(&trust::load_in(transaction, peer)?))
 }
 
-/// Whether `typed` is the safety number of the own account and `contact`: the
-/// one place of this module that computes a number, from the own keys of the
-/// seed and the verified keys of the stored contact (both `AccountId`s).
-fn check_number(
-    account: &DeviceAccount,
-    contact: &StoredContact,
-    typed: &str,
-) -> Result<(), TrustError> {
-    let own_keys = account.account().keys().map_err(SdkError::from)?;
-    let number =
-        SafetyNumber::between(own_keys, contact.identity_doc().keys()).map_err(SdkError::from)?;
-    if number.matches_typed(typed) {
-        Ok(())
-    } else {
-        Err(TrustError::NumberMismatch)
+/// The own keys, the keys of the stored contact and the number the user typed:
+/// what the rules compare. The own keys come from the seed and the contact's
+/// from its verified `IdentityDoc`.
+fn number_check<'a>(
+    account: &'a DeviceAccount,
+    contact: &'a StoredContact,
+    typed: &'a str,
+) -> Result<NumberCheck<'a>, TrustError> {
+    let own = account.account().keys().map_err(SdkError::from)?;
+    Ok(NumberCheck {
+        own,
+        contact: contact.identity_doc().keys(),
+        typed,
+    })
+}
+
+/// The refusal of the rules as the error of the command.
+fn trust_error(refusal: TrustRefusal) -> TrustError {
+    match refusal {
+        TrustRefusal::NotTheContact => TrustError::NotAContact,
+        TrustRefusal::ReconfirmRequired => TrustError::ReconfirmRequired,
+        TrustRefusal::NotChanged => TrustError::NotChanged,
+        TrustRefusal::NumberMismatch => TrustError::NumberMismatch,
+        TrustRefusal::Number(error) => SdkError::from(error).into(),
+        TrustRefusal::Malformed(_) => {
+            SdkError::from(StoreError::Contact(ContactError::TrustMalformed)).into()
+        }
     }
 }
 

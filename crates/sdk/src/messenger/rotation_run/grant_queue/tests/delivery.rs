@@ -67,7 +67,11 @@ async fn with_no_grant_held_the_message_goes_to_the_intro_queue_and_the_round_co
     let report = run_delivering(&rotating).await;
 
     assert_eq!(outcomes(&report), vec![RoundOutcome::Completed]);
-    assert_eq!(rotating.nodes.puts(), Vec::new(), "no grant, no put");
+    assert_eq!(
+        rotating.nodes.put_mailboxes(),
+        Vec::new(),
+        "no grant, no put"
+    );
     assert_eq!(
         rotating.nodes.intro_recipients(),
         vec![(*correspondent.id().as_bytes(), 1)]
@@ -83,7 +87,7 @@ async fn with_a_grant_held_the_message_is_put_into_that_mailbox_and_not_sent_to_
 
     assert_eq!(outcomes(&report), vec![RoundOutcome::Completed]);
     assert_eq!(
-        rotating.nodes.puts(),
+        rotating.nodes.put_mailboxes(),
         vec![*received_write_grant(b"public").mailbox_id()]
     );
     assert_eq!(rotating.nodes.intro_recipients(), Vec::new());
@@ -100,7 +104,7 @@ async fn a_denied_put_sends_the_message_to_the_intro_queue_and_the_round_complet
     let report = run_delivering(&rotating).await;
 
     assert_eq!(outcomes(&report), vec![RoundOutcome::Completed]);
-    assert_eq!(rotating.nodes.puts().len(), 1, "one put, no retry");
+    assert_eq!(rotating.nodes.put_mailboxes().len(), 1, "one put, no retry");
     assert_eq!(
         rotating.nodes.intro_recipients(),
         vec![(*correspondent.id().as_bytes(), 1)]
@@ -139,7 +143,7 @@ async fn a_put_the_node_refuses_with_another_code_than_denied_passes_the_device_
         vec![RoundOutcome::Completed],
         "a refusal is an answer: the device is passed over, the round does not wait"
     );
-    assert_eq!(rotating.nodes.puts().len(), 1, "one put, no retry");
+    assert_eq!(rotating.nodes.put_mailboxes().len(), 1, "one put, no retry");
     assert_eq!(
         rotating.nodes.intro_recipients(),
         Vec::new(),
@@ -161,7 +165,7 @@ async fn a_put_the_node_does_not_answer_leaves_the_round_waiting_for_its_message
     let report = run_delivering(&rotating).await;
 
     assert_eq!(outcomes(&report), vec![RoundOutcome::Completed]);
-    assert_eq!(rotating.nodes.puts().len(), 2, "sent again");
+    assert_eq!(rotating.nodes.put_mailboxes().len(), 2, "sent again");
     assert_eq!(rotating.nodes.registrations_sent(), vec![2], "one version");
 }
 

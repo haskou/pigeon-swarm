@@ -55,47 +55,10 @@ use crate::support::{
 };
 
 const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
-const NETWORK_HEX: &str = "7075626c6963";
-/// The requests a second, and the burst, the test node serves to one connection.
-const REQUESTS_PER_SECOND: &str = "200";
 const PASSWORD: &str = "linked correspondents test password";
 const NEW_DEVICE_PASSWORD: &str = "linked correspondents new device password";
 /// How long a device waits for a message in its mailbox or intro queue.
 const MESSAGE_WAIT: Duration = Duration::from_secs(30);
-
-/// A node that takes mailboxes and the records of new identities of the network
-/// `public`.
-///
-/// It serves [`REQUESTS_PER_SECOND`] requests a second to one connection, with a
-/// burst of as many (`--requests-per-second`, `--request-burst`, spec section
-/// 4.5). The node drops, unanswered, every request of a connection over its
-/// bucket (default 10 a second, burst 20), and a connection that closes keeps
-/// its bucket parked under its source prefix until the bucket is full again, so
-/// the next connection of that prefix takes it over as it was spent; every
-/// connection of a test comes from the one loopback prefix. At the test cost the
-/// linking, the seals and the sends of a test follow one another faster than the
-/// default bucket refills (the first test failed with an unanswered request in a
-/// full run), so the limit is raised; no test of this module is about the
-/// limiter, which has its own tests in `pigeon-node`.
-fn node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
-        "--allow-new-mailboxes",
-        "--max-mailboxes",
-        "16",
-        "--allow-new-identities",
-        "--max-identities",
-        "10",
-        "--served-network",
-        NETWORK_HEX,
-        "--requests-per-second",
-        REQUESTS_PER_SECOND,
-        "--request-burst",
-        REQUESTS_PER_SECOND,
-    ]);
-    let address = node.address();
-    (node, address)
-}
 
 async fn directory_of(
     address: &str,
@@ -302,7 +265,7 @@ async fn accept_only(
 /// else. E accepted C and never accepted D, who is a contact of E all the same.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let existing = Party::published_at(&address).await;
     let friend = Party::published_at(&address).await;
     let stranger = Party::published_at(&address).await;
@@ -401,7 +364,7 @@ async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
 /// signs that version again.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_activated_device_keeps_the_activation_list_as_its_own_records() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let existing = Party::published_at(&address).await;
     let folder = tempfile::tempdir().unwrap();
     let path = link_new_device(&existing, &address, folder.path(), 0).await;
@@ -447,7 +410,7 @@ async fn the_activated_device_keeps_the_activation_list_as_its_own_records() {
 /// reported as unreachable, with no cause, and the other devices are sent.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_no_card_node_delivers_is_device_unreachable_and_the_others_are_sent() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let existing = Party::published_at(&address).await;
     let sender = Party::published_at(&address).await;
     let folder = tempfile::tempdir().unwrap();
@@ -510,7 +473,7 @@ async fn a_device_no_card_node_delivers_is_device_unreachable_and_the_others_are
 /// bundle of the contact was fetched for it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_linked_device_with_its_own_records_sends_a_first_message_the_contact_reads() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let existing = Party::published_at(&address).await;
     let friend = Party::published_at(&address).await;
     let folder = tempfile::tempdir().unwrap();
@@ -581,7 +544,7 @@ async fn a_linked_device_with_its_own_records_sends_a_first_message_the_contact_
 /// the correspondent's receiver stores of it is the next test's.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_linked_device_sends_its_grant_to_a_carried_correspondent_once_across_a_restart() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let existing = Party::published_at(&address).await;
     let friend = Party::published_at(&address).await;
     let mut directory = directory_of(&address).await;
@@ -678,7 +641,7 @@ async fn a_linked_device_sends_its_grant_to_a_carried_correspondent_once_across_
 #[tokio::test(flavor = "multi_thread")]
 async fn a_correspondent_keeps_the_grant_of_the_linked_device_and_its_put_reaches_it_with_no_intro()
 {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let existing = Party::published_at(&address).await;
     let friend = Party::published_at(&address).await;
     let mut directory = directory_of(&address).await;

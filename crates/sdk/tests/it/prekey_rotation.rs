@@ -51,11 +51,6 @@ use crate::support::{
 };
 
 const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
-const NETWORK_HEX: &str = "7075626c6963";
-/// The requests a second, and the burst, the test node serves to one
-/// connection: no test of this module is about the limiter.
-const REQUESTS_PER_SECOND: &str = "200";
 const PASSWORD: &str = "static prekey rotation test password";
 /// How long Bob waits for a message in his intro queue.
 const WAIT: Duration = Duration::from_secs(30);
@@ -64,26 +59,6 @@ const WAIT: Duration = Duration::from_secs(30);
 const PERIOD: Duration = Duration::from_hours(30 * 24);
 const GRACE: Duration = Duration::from_hours(30 * 24);
 const DAY: Duration = Duration::from_hours(24);
-
-/// A node that takes mailboxes and the records of new identities of `public`.
-fn node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
-        "--allow-new-mailboxes",
-        "--max-mailboxes",
-        "16",
-        "--allow-new-identities",
-        "--max-identities",
-        "10",
-        "--served-network",
-        NETWORK_HEX,
-        "--requests-per-second",
-        REQUESTS_PER_SECOND,
-        "--request-burst",
-        REQUESTS_PER_SECOND,
-    ]);
-    let address = node.address();
-    (node, address)
-}
 
 fn roles_of(address: &str) -> NodeRoles {
     NodeRoles::choose(&[address.to_owned()]).unwrap()
@@ -376,7 +351,7 @@ struct Scene {
 
 impl Scene {
     fn new() -> Self {
-        let (node, address) = node();
+        let (node, address) = NodeProcess::busy_identities_and_mailboxes();
         Self {
             _node: node,
             address,

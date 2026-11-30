@@ -119,23 +119,6 @@ fn id(value: u8) -> DeviceId {
     DeviceId::new(value).unwrap()
 }
 
-/// A node that takes mailboxes and the records of new identities of the
-/// network `public`.
-fn spawn_node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
-        "--allow-new-mailboxes",
-        "--max-mailboxes",
-        "16",
-        "--allow-new-identities",
-        "--max-identities",
-        "10",
-        "--served-network",
-        NETWORK_HEX,
-    ]);
-    let address = node.address();
-    (node, address)
-}
-
 async fn directory_of(
     address: &str,
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
@@ -305,7 +288,9 @@ impl Flow {
     /// The nodes, and the two accounts published on the first one and copied to
     /// the others.
     async fn start() -> Self {
-        let spawned: Vec<(NodeProcess, String)> = (0..3).map(|_| spawn_node()).collect();
+        let spawned: Vec<(NodeProcess, String)> = (0..3)
+            .map(|_| NodeProcess::identities_and_mailboxes())
+            .collect();
         let addresses: Vec<String> = spawned.iter().map(|(_, address)| address.clone()).collect();
         let nodes = spawned.into_iter().map(|(node, _)| node).collect();
         let directory = tempfile::tempdir().unwrap();

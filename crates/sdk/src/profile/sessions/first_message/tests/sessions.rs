@@ -402,6 +402,7 @@ async fn an_established_message_opens_on_the_cached_inbox_without_reading_the_he
 /// must refuse, and the next send starts from a bundle: the row is never used
 /// to send and a new `0x02` record replaces it.
 async fn a_refused_row_is_replaced_by_a_send_from_a_bundle(
+    case: &str,
     damage: impl FnOnce(Vec<u8>) -> Vec<u8>,
 ) {
     let alice = party("alice", 3).await;
@@ -415,40 +416,45 @@ async fn a_refused_row_is_replaced_by_a_send_from_a_bundle(
     assert_eq!(
         bundle_fetches(&bob.served),
         2,
-        "the damaged row did not send"
+        "{case}: the damaged row did not send"
     );
     let replacement = alice.row_for(&bob).unwrap();
-    assert_ne!(replacement, damaged);
-    assert_eq!(replacement[0], SEND_READY);
-    assert_eq!(open(&bob, &next).unwrap().as_slice(), b"next");
+    assert_ne!(replacement, damaged, "{case}");
+    assert_eq!(replacement[0], SEND_READY, "{case}");
+    assert_eq!(open(&bob, &next).unwrap().as_slice(), b"next", "{case}");
 }
 
+/// Each damage to a send-ready row makes the reader refuse it, and the next
+/// send replaces it from a bundle.
 #[tokio::test]
-async fn a_row_with_the_byte_zero_is_replaced_by_a_send_from_a_bundle() {
-    a_refused_row_is_replaced_by_a_send_from_a_bundle(|mut row| {
-        row[0] = 0x00;
-        row
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn a_row_with_an_unknown_byte_is_replaced_by_a_send_from_a_bundle() {
-    a_refused_row_is_replaced_by_a_send_from_a_bundle(|mut row| {
-        row[0] = 0x03;
-        row
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn an_empty_row_is_replaced_by_a_send_from_a_bundle() {
-    a_refused_row_is_replaced_by_a_send_from_a_bundle(|_| Vec::new()).await;
-}
-
-#[tokio::test]
-async fn a_row_cut_short_is_replaced_by_a_send_from_a_bundle() {
-    a_refused_row_is_replaced_by_a_send_from_a_bundle(|row| row[..40].to_vec()).await;
+async fn a_damaged_row_is_replaced_by_a_send_from_a_bundle() {
+    type Damage = fn(Vec<u8>) -> Vec<u8>;
+    let cases: [(&str, Damage); 4] = [
+        (
+            "a_row_with_the_byte_zero_is_replaced_by_a_send_from_a_bundle",
+            |mut row| {
+                row[0] = 0x00;
+                row
+            },
+        ),
+        (
+            "a_row_with_an_unknown_byte_is_replaced_by_a_send_from_a_bundle",
+            |mut row| {
+                row[0] = 0x03;
+                row
+            },
+        ),
+        ("an_empty_row_is_replaced_by_a_send_from_a_bundle", |_| {
+            Vec::new()
+        }),
+        (
+            "a_row_cut_short_is_replaced_by_a_send_from_a_bundle",
+            |row| row[..40].to_vec(),
+        ),
+    ];
+    for (case, damage) in cases {
+        a_refused_row_is_replaced_by_a_send_from_a_bundle(case, damage).await;
+    }
 }
 
 #[tokio::test]

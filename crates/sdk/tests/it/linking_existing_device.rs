@@ -59,28 +59,10 @@ use support::displayed_seed::confirm_new_identity;
 use support::node_process::NodeProcess;
 
 const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
-const NETWORK_HEX: &str = "7075626c6963";
 const PASSWORD: &str = "linking existing device test password";
 
 fn id(value: u8) -> DeviceId {
     DeviceId::new(value).unwrap()
-}
-
-/// A node that takes the records of a new identity and serves linking.
-fn node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
-        "--allow-new-mailboxes",
-        "--max-mailboxes",
-        "16",
-        "--allow-new-identities",
-        "--max-identities",
-        "10",
-        "--served-network",
-        NETWORK_HEX,
-    ]);
-    let address = node.address();
-    (node, address)
 }
 
 /// The existing device: the first device of an account, created and published
@@ -293,7 +275,7 @@ fn reply_blob(
 
 #[tokio::test]
 async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_before_the_new_bundle() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let existing = Existing::published_at(&address).await;
     let new = new_device_publishing(&address).await;
     let clock = Arc::new(ManualClock::at(SystemTime::now()));
@@ -384,7 +366,7 @@ async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_befor
 
 #[tokio::test]
 async fn a_blob_that_names_the_pending_identity_and_is_dropped_never_reaches_the_inbox() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let existing = Existing::published_at(&address).await;
     let new = new_device_publishing(&address).await;
     let clock = Arc::new(ManualClock::at(SystemTime::now()));
@@ -459,7 +441,7 @@ async fn served_list(
 #[tokio::test]
 async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linking_revoking_the_offered_key()
  {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let existing = Existing::published_at(&address).await;
     let clock = Arc::new(ManualClock::at(SystemTime::now()));
 

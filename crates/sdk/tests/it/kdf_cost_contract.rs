@@ -262,7 +262,6 @@ fn is_malformed_key_file<T>(result: &Result<T, ProfileError>) -> bool {
 /// The network the node of the recovery canaries serves, and its hexadecimal
 /// for the node's `--served-network` flag.
 const NETWORK: &[u8] = b"public";
-const NETWORK_HEX: &str = "7075626c6963";
 /// One-time prekeys a recovery of these tests publishes.
 const RECOVERY_PREKEYS: usize = 1;
 
@@ -277,14 +276,7 @@ fn typed_seed_a() -> &'static str {
 /// recovery of that account finds. The records are signed with the account's
 /// keys, as any holder of the seed can.
 fn node_with_account_a(runtime: &tokio::runtime::Runtime) -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
-        "--allow-new-identities",
-        "--max-identities",
-        "10",
-        "--served-network",
-        NETWORK_HEX,
-    ]);
-    let address = node.address();
+    let (node, address) = NodeProcess::identities();
     let account =
         Account::from_seed_bytes(mothers::provisioning_a(), RegistrationId::generate()).unwrap();
     let identity = account.identity().unwrap();

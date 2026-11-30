@@ -10,10 +10,12 @@
 
 use super::{
     delivery::{MESSAGES_WAIT, due_with_correspondent, run_delivering},
-    nodes::{Fetch, FetchAnswer},
     people::outcomes,
 };
-use crate::messenger::RoundOutcome;
+use crate::{
+    messenger::RoundOutcome,
+    test_mesh::{Fetch, FetchAnswer},
+};
 
 #[tokio::test]
 async fn a_device_list_fetch_no_node_answers_leaves_the_round_waiting_for_its_messages() {

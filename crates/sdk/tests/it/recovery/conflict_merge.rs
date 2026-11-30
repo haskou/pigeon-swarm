@@ -216,16 +216,16 @@ async fn node_that_holds_a_hidden_revocation(
 
 #[tokio::test]
 async fn a_conflict_the_recovery_meets_ends_with_one_merged_v_plus_1_and_no_revoked_key_back() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let (sibling, _served, merge) = node_that_holds_a_hidden_revocation(&address, &first).await;
+    let scene = RecoveryScene::start().await;
+    let (sibling, _served, merge) =
+        node_that_holds_a_hidden_revocation(&scene.address, &scene.first).await;
     let connector = SiblingConnector::new(Some(merge));
     let directory = tempfile::tempdir().unwrap();
 
     let recovered = activate_via(
         &connector,
-        &address,
-        &first.seed,
+        &scene.address,
+        &scene.first.seed,
         &recovered_path(&directory),
     )
     .await
@@ -234,7 +234,7 @@ async fn a_conflict_the_recovery_meets_ends_with_one_merged_v_plus_1_and_no_revo
     // The refused v3 and the one merge: exactly two lists from the recovery.
     assert_eq!(connector.publishes(), 2);
     assert_eq!(recovered.device_list_version, 4);
-    let list = served_list(&address, &first.seed).await;
+    let list = served_list(&scene.address, &scene.first.seed).await;
     assert_eq!(list.version(), 4);
     assert_eq!(
         list.devices().status(&sibling),
@@ -250,23 +250,22 @@ async fn a_conflict_the_recovery_meets_ends_with_one_merged_v_plus_1_and_no_revo
     assert_eq!(own.device_list().devices().active_key(id(3)), Some(own_key));
     assert!(own.is_settled());
     assert_eq!(recovered.published.one_time_prekeys_stored, 5);
-    let account_id = account_of(&first.seed).account_id().unwrap();
-    let resolved = resolved_device(&address, &account_id, id(3)).await;
+    let account_id = account_of(&scene.first.seed).account_id().unwrap();
+    let resolved = resolved_device(&scene.address, &account_id, id(3)).await;
     assert_eq!(resolved.device().device_id(), id(3));
 }
 
 #[tokio::test]
 async fn a_conflict_no_served_list_explains_ends_the_recovery_at_once_and_keeps_the_profile() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let _hidden = node_that_holds_a_hidden_revocation(&address, &first).await;
+    let scene = RecoveryScene::start().await;
+    let _hidden = node_that_holds_a_hidden_revocation(&scene.address, &scene.first).await;
     let connector = SiblingConnector::new(None);
     let directory = tempfile::tempdir().unwrap();
 
     let error = activate_via(
         &connector,
-        &address,
-        &first.seed,
+        &scene.address,
+        &scene.first.seed,
         &recovered_path(&directory),
     )
     .await
@@ -277,20 +276,25 @@ async fn a_conflict_no_served_list_explains_ends_the_recovery_at_once_and_keeps_
     // and signing the same join again would only burn a version.
     assert!(matches!(error, RecoveryError::DeviceListConflict));
     assert_eq!(connector.publishes(), 1);
-    assert_eq!(served_list(&address, &first.seed).await.version(), 2);
-    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(3));
+    assert_eq!(
+        served_list(&scene.address, &scene.first.seed)
+            .await
+            .version(),
+        2
+    );
+    assert_profile_is_kept_unconfirmed(&directory, &scene.first.seed, id(3));
 }
 
 #[tokio::test]
 async fn a_recovery_that_ended_unexplained_is_finished_once_a_sibling_publishes_the_merge() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let (sibling, _served, merge) = node_that_holds_a_hidden_revocation(&address, &first).await;
+    let scene = RecoveryScene::start().await;
+    let (sibling, _served, merge) =
+        node_that_holds_a_hidden_revocation(&scene.address, &scene.first).await;
     let directory = tempfile::tempdir().unwrap();
     let error = activate_via(
         &SiblingConnector::new(None),
-        &address,
-        &first.seed,
+        &scene.address,
+        &scene.first.seed,
         &recovered_path(&directory),
     )
     .await
@@ -298,7 +302,7 @@ async fn a_recovery_that_ended_unexplained_is_finished_once_a_sibling_publishes_
     .unwrap();
     assert!(matches!(error, RecoveryError::DeviceListConflict));
     // The sibling now publishes the list that holds the revocation.
-    directory_of(&address)
+    directory_of(&scene.address)
         .await
         .publish_record(
             RecordKind::DeviceList,
@@ -310,8 +314,8 @@ async fn a_recovery_that_ended_unexplained_is_finished_once_a_sibling_publishes_
 
     let finished = begin_recovery_in(
         &Libp2pConnector,
-        &address,
-        &first.seed,
+        &scene.address,
+        &scene.first.seed,
         support::test_cost_environment(),
     )
     .await
@@ -330,7 +334,7 @@ async fn a_recovery_that_ended_unexplained_is_finished_once_a_sibling_publishes_
     let pigeon_sdk::recovery::Finish::Recovered(recovered) = finished else {
         panic!("the profile was removed");
     };
-    let list = served_list(&address, &first.seed).await;
+    let list = served_list(&scene.address, &scene.first.seed).await;
     assert_eq!(list.version(), recovered.device_list_version);
     assert_eq!(
         list.devices().status(&sibling),
@@ -389,15 +393,14 @@ async fn unexplained_recovery(
 
 #[tokio::test]
 async fn a_finishing_that_meets_a_conflict_goes_on_with_the_list_the_sibling_then_publishes() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let (merge, sibling, directory) = unexplained_recovery(&address, &first).await;
+    let scene = RecoveryScene::start().await;
+    let (merge, sibling, directory) = unexplained_recovery(&scene.address, &scene.first).await;
     let connector = SiblingConnector::new(Some(merge));
 
     let finished = finish_over(
         &connector,
-        &address,
-        &first.seed,
+        &scene.address,
+        &scene.first.seed,
         &recovered_path(&directory),
     )
     .await
@@ -408,7 +411,7 @@ async fn a_finishing_that_meets_a_conflict_goes_on_with_the_list_the_sibling_the
     };
     // The refused list and the one signed on the list the sibling published.
     assert_eq!(connector.publishes(), 2);
-    let list = served_list(&address, &first.seed).await;
+    let list = served_list(&scene.address, &scene.first.seed).await;
     assert_eq!(list.version(), recovered.device_list_version);
     assert_eq!(
         list.devices().status(&sibling),
@@ -420,15 +423,14 @@ async fn a_finishing_that_meets_a_conflict_goes_on_with_the_list_the_sibling_the
 
 #[tokio::test]
 async fn a_finishing_that_meets_a_conflict_nothing_explains_signs_once_and_keeps_the_profile() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let (_merge, _sibling, directory) = unexplained_recovery(&address, &first).await;
+    let scene = RecoveryScene::start().await;
+    let (_merge, _sibling, directory) = unexplained_recovery(&scene.address, &scene.first).await;
     let connector = FaultConnector::new(Fault::Conflict);
 
     let error = finish_over(
         &connector,
-        &address,
-        &first.seed,
+        &scene.address,
+        &scene.first.seed,
         &recovered_path(&directory),
     )
     .await
@@ -437,7 +439,7 @@ async fn a_finishing_that_meets_a_conflict_nothing_explains_signs_once_and_keeps
 
     assert!(matches!(error, RecoveryError::DeviceListConflict));
     assert_eq!(connector.list_publishes.load(Ordering::SeqCst), 1);
-    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(3));
+    assert_profile_is_kept_unconfirmed(&directory, &scene.first.seed, id(3));
 }
 
 /// A list at version 9 that lists only the first device, signed by `seed`.
@@ -456,16 +458,16 @@ fn forged_v9(seed: &str, first: &FirstDevice) -> Vec<u8> {
 /// The node serves `forged` after the `CONFLICT`: the recovery must believe
 /// nothing of it, sign nothing above it, and move no floor.
 async fn forged_list_after_a_conflict_moves_nothing(forged: impl FnOnce(&FirstDevice) -> Vec<u8>) {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let (_sibling, _served, merge) = node_that_holds_a_hidden_revocation(&address, &first).await;
-    let connector = SiblingConnector::serving(None, Some(forged(&first)));
+    let scene = RecoveryScene::start().await;
+    let (_sibling, _served, merge) =
+        node_that_holds_a_hidden_revocation(&scene.address, &scene.first).await;
+    let connector = SiblingConnector::serving(None, Some(forged(&scene.first)));
     let directory = tempfile::tempdir().unwrap();
 
     let error = activate_via(
         &connector,
-        &address,
-        &first.seed,
+        &scene.address,
+        &scene.first.seed,
         &recovered_path(&directory),
     )
     .await
@@ -476,11 +478,16 @@ async fn forged_list_after_a_conflict_moves_nothing(forged: impl FnOnce(&FirstDe
     // forged version 9, and the node still serves v2.
     assert!(matches!(error, RecoveryError::DeviceList(_)), "{error:?}");
     assert_eq!(connector.publishes(), 1);
-    assert_eq!(served_list(&address, &first.seed).await.version(), 2);
-    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(3));
+    assert_eq!(
+        served_list(&scene.address, &scene.first.seed)
+            .await
+            .version(),
+        2
+    );
+    assert_profile_is_kept_unconfirmed(&directory, &scene.first.seed, id(3));
     // The forged version raised no floor: once the sibling publishes the merge
     // (v3), the finishing signs v4, not v10.
-    directory_of(&address)
+    directory_of(&scene.address)
         .await
         .publish_record(
             RecordKind::DeviceList,
@@ -491,8 +498,8 @@ async fn forged_list_after_a_conflict_moves_nothing(forged: impl FnOnce(&FirstDe
         .unwrap();
     let finished = finish_over(
         &Libp2pConnector,
-        &address,
-        &first.seed,
+        &scene.address,
+        &scene.first.seed,
         &recovered_path(&directory),
     )
     .await
@@ -501,7 +508,12 @@ async fn forged_list_after_a_conflict_moves_nothing(forged: impl FnOnce(&FirstDe
         finished,
         pigeon_sdk::recovery::Finish::Recovered(_)
     ));
-    assert_eq!(served_list(&address, &first.seed).await.version(), 4);
+    assert_eq!(
+        served_list(&scene.address, &scene.first.seed)
+            .await
+            .version(),
+        4
+    );
 }
 
 #[tokio::test]
@@ -558,22 +570,22 @@ async fn assert_no_list_shares_an_id(address: &str, seed: &str, sent: &[Vec<u8>]
 
 #[tokio::test]
 async fn a_merge_never_lists_the_recovering_key_beside_another_active_key_under_its_id() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let (sibling, served, _merge) = node_that_holds_a_hidden_revocation(&address, &first).await;
+    let scene = RecoveryScene::start().await;
+    let (sibling, served, _merge) =
+        node_that_holds_a_hidden_revocation(&scene.address, &scene.first).await;
     // After the first `CONFLICT` a sibling publishes v3 with the revocation of
     // `J` and its own key `L` under id 3, the id the recovery chose.
     let holder = fresh_key();
     let mut sibling_list = served;
     sibling_list.revoke(&sibling).unwrap();
     sibling_list.add(id(3), holder).unwrap();
-    let connector = SiblingConnector::new(Some(sign(&first.seed, 3, &sibling_list)));
+    let connector = SiblingConnector::new(Some(sign(&scene.first.seed, 3, &sibling_list)));
     let directory = tempfile::tempdir().unwrap();
 
     let error = activate_via(
         &connector,
-        &address,
-        &first.seed,
+        &scene.address,
+        &scene.first.seed,
         &recovered_path(&directory),
     )
     .await
@@ -584,18 +596,18 @@ async fn a_merge_never_lists_the_recovering_key_beside_another_active_key_under_
     // list lists it beside `L`.
     assert!(matches!(error, RecoveryError::DeviceIdTaken), "{error:?}");
     assert_eq!(connector.publishes(), 2);
-    assert_no_list_shares_an_id(&address, &first.seed, &connector.sent()).await;
-    let list = served_list(&address, &first.seed).await;
+    assert_no_list_shares_an_id(&scene.address, &scene.first.seed, &connector.sent()).await;
+    let list = served_list(&scene.address, &scene.first.seed).await;
     assert_eq!(list.version(), 4);
     assert_eq!(list.devices().active_key(id(3)), Some(holder));
     assert_eq!(list.devices().revoked().len(), 2);
     assert!(list.devices().revoked().contains(&sibling));
-    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(3));
+    assert_profile_is_kept_unconfirmed(&directory, &scene.first.seed, id(3));
     // The next start removes the profile: a verified served list revokes it.
     let finished = finish_over(
         &Libp2pConnector,
-        &address,
-        &first.seed,
+        &scene.address,
+        &scene.first.seed,
         &recovered_path(&directory),
     )
     .await
@@ -681,12 +693,12 @@ impl DirectoryNode for RacingNode {
 
 #[tokio::test]
 async fn a_recovery_signs_at_most_the_bound_in_all_when_stale_rounds_end_in_a_conflict() {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
+    let scene = RecoveryScene::start().await;
     // Three genuine newer lists, one published before each of the first three
     // publications of the device: v2 adds a sibling under id 3, v3 another
     // under id 4, v4 another under id 5. The device chose id 2 and keeps it.
-    let mut v2 = first
+    let mut v2 = scene
+        .first
         .identity
         .published_records()
         .unwrap()
@@ -701,9 +713,9 @@ async fn a_recovery_signs_at_most_the_bound_in_all_when_stale_rounds_end_in_a_co
     v4.add(id(5), fresh_key()).unwrap();
     let connector = RacingConnector {
         before_publication: Arc::new(Mutex::new(VecDeque::from([
-            sign(&first.seed, 2, &v2),
-            sign(&first.seed, 3, &v3),
-            sign(&first.seed, 4, &v4),
+            sign(&scene.first.seed, 2, &v2),
+            sign(&scene.first.seed, 3, &v3),
+            sign(&scene.first.seed, 4, &v4),
         ]))),
         publishes: Arc::new(AtomicUsize::new(0)),
     };
@@ -711,8 +723,8 @@ async fn a_recovery_signs_at_most_the_bound_in_all_when_stale_rounds_end_in_a_co
 
     let error = activate_via(
         &connector,
-        &address,
-        &first.seed,
+        &scene.address,
+        &scene.first.seed,
         &recovered_path(&directory),
     )
     .await
@@ -731,6 +743,11 @@ async fn a_recovery_signs_at_most_the_bound_in_all_when_stale_rounds_end_in_a_co
         connector.publishes.load(Ordering::SeqCst),
         MAX_LISTING_ATTEMPTS
     );
-    assert_eq!(served_list(&address, &first.seed).await.version(), 4);
-    assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(2));
+    assert_eq!(
+        served_list(&scene.address, &scene.first.seed)
+            .await
+            .version(),
+        4
+    );
+    assert_profile_is_kept_unconfirmed(&directory, &scene.first.seed, id(2));
 }

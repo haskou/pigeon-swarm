@@ -59,13 +59,7 @@ use pigeon_sdk::{
 use crate::support::{self, displayed_seed::confirm_new_identity, node_process::NodeProcess};
 
 const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
-const NETWORK_HEX: &str = "7075626c6963";
 const PASSWORD: &str = "kept revocation counterexample password";
-/// The request rate and burst of the node: every connection of a test comes
-/// from one loopback prefix, and the default bucket is a limiter these tests
-/// are not about.
-const REQUESTS_PER_SECOND: &str = "200";
 /// The version the lying node names in its `STALE`: the one the device just
 /// sent, which the node does not serve.
 const LIED_CURRENT: u64 = 4;
@@ -234,18 +228,7 @@ struct Scene {
 
 impl Scene {
     async fn start() -> Self {
-        let node = NodeProcess::spawn_with(&[
-            "--allow-new-identities",
-            "--max-identities",
-            "10",
-            "--served-network",
-            NETWORK_HEX,
-            "--requests-per-second",
-            REQUESTS_PER_SECOND,
-            "--request-burst",
-            REQUESTS_PER_SECOND,
-        ]);
-        let address = node.address();
+        let (node, address) = NodeProcess::busy_identities();
         let (confirmed, texts) = confirm_new_identity();
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.db");

@@ -511,51 +511,48 @@ fn the_parser_reads_the_valid_encoding_back_as_the_publication_that_was_written(
     assert_eq!(PendingPublication::parse(&valid).unwrap(), pending);
 }
 
+/// A stored record whose format byte, peer id or address is not one the
+/// writer makes is refused as malformed.
 #[test]
-fn the_parser_refuses_a_format_byte_other_than_the_current_one() {
-    let disk = disk();
-    let (pending, _private) = publication(&disk.profile);
-    let mut record = pending.encode().unwrap();
-    record[0] = FORMAT + 1;
+fn the_parser_refuses_a_record_the_writer_does_not_make() {
+    type Damage = fn(Vec<u8>) -> Vec<u8>;
+    let cases: [(&str, Damage); 3] = [
+        (
+            "the_parser_refuses_a_format_byte_other_than_the_current_one",
+            |mut record| {
+                record[0] = FORMAT + 1;
+                record
+            },
+        ),
+        (
+            // The peer id is cut out, so every length that follows still lines
+            // up and only the empty peer id is wrong.
+            "the_parser_refuses_an_empty_peer_id",
+            |mut record| {
+                record[1] = 0;
+                record.drain(2..2 + NODE.len());
+                record
+            },
+        ),
+        ("the_parser_refuses_an_address_of_length_zero", |record| {
+            record_with_address(&record, b"")
+        }),
+    ];
+    for (case, damage) in cases {
+        let disk = disk();
+        let (pending, _private) = publication(&disk.profile);
+        let record = damage(pending.encode().unwrap());
 
-    assert!(matches!(
-        PendingPublication::parse(&record),
-        Err(ProfileError::StoredRecordMalformed(
-            StoredRecord::PendingPublication
-        ))
-    ));
-}
-
-#[test]
-fn the_parser_refuses_an_empty_peer_id() {
-    let disk = disk();
-    let (pending, _private) = publication(&disk.profile);
-    // The peer id is cut out, so every length that follows still lines up and
-    // only the empty peer id is wrong.
-    let mut record = pending.encode().unwrap();
-    record[1] = 0;
-    record.drain(2..2 + NODE.len());
-
-    assert!(matches!(
-        PendingPublication::parse(&record),
-        Err(ProfileError::StoredRecordMalformed(
-            StoredRecord::PendingPublication
-        ))
-    ));
-}
-
-#[test]
-fn the_parser_refuses_an_address_of_length_zero() {
-    let disk = disk();
-    let (pending, _private) = publication(&disk.profile);
-    let record = record_with_address(&pending.encode().unwrap(), b"");
-
-    assert!(matches!(
-        PendingPublication::parse(&record),
-        Err(ProfileError::StoredRecordMalformed(
-            StoredRecord::PendingPublication
-        ))
-    ));
+        assert!(
+            matches!(
+                PendingPublication::parse(&record),
+                Err(ProfileError::StoredRecordMalformed(
+                    StoredRecord::PendingPublication
+                ))
+            ),
+            "{case}"
+        );
+    }
 }
 
 #[test]

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Self-test of the clippy rows of `just clippy` (spec section 2.2, ADR 0004 section 8): the one reviewed
-# table of the nine rows (`CLIPPY_ROWS`), its comparison with the justfile, the red-row and oracle-order
+# table of the eleven rows (`CLIPPY_ROWS`), its comparison with the justfile, the red-row and oracle-order
 # checks of the recipe, and the probe workspace that runs every row against code planted where only that
 # row can see it.
 #
@@ -43,6 +43,8 @@ CLIPPY_ROWS=(
     'cli|cargo clippy -p pigeon-cli --locked -- -D warnings'
     'node-release|cargo clippy -p pigeon-node --release --locked -- -D warnings'
     'cli-release|cargo clippy -p pigeon-cli --release --locked -- -D warnings'
+    'workspace-release|cargo clippy --workspace --all-targets --release --locked -- -D warnings'
+    'wasm-release|cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --release --locked --no-deps -- -D warnings'
     'windows|cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings'
     'macos|cargo clippy -p pigeon-platform --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings'
     'win32|cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings'
@@ -339,9 +341,13 @@ clippy_rows_probe_checks() {
     rows_probe_case "cli: banned call outside test-support" \
         "cli cli-release" "planted ban" rows_plant_call cli '#[cfg(not(feature = "test-support"))]'
     rows_probe_case "node: banned call in release-only code" \
-        "node-release" "planted ban" rows_plant_call node '#[cfg(not(debug_assertions))]'
+        "node-release workspace-release" "planted ban" rows_plant_call node '#[cfg(not(debug_assertions))]'
     rows_probe_case "cli: banned call in release-only code" \
-        "cli-release" "planted ban" rows_plant_call cli '#[cfg(not(debug_assertions))]'
+        "cli-release workspace-release" "planted ban" rows_plant_call cli '#[cfg(not(debug_assertions))]'
+    rows_probe_case "platform: banned call in release-only code (every release row that builds the platform)" \
+        "node-release cli-release workspace-release wasm-release" "planted ban" rows_plant_call platform '#[cfg(not(debug_assertions))]'
+    rows_probe_case "platform: banned call in release-only code of the wasm target: the wasm release row alone" \
+        "wasm-release" "planted ban" rows_plant_call platform '#[cfg(all(target_family = "wasm", not(debug_assertions)))]'
     rows_probe_case "platform: banned call under cfg(windows)" \
         "windows" "planted ban" rows_plant_call platform '#[cfg(windows)]'
     rows_probe_case "platform: banned call under cfg(target_os = macos)" \
@@ -351,7 +357,7 @@ clippy_rows_probe_checks() {
     rows_probe_case "platform: type error in a test under cfg(all(test, target_os = macos)): the macOS row alone reads it" \
         "macos" "E0308" rows_plant_test_error platform '#[cfg(all(test, target_os = "macos"))]'
     rows_probe_case "platform: type error in a test under cfg(test): every row with --all-targets reads it" \
-        "workspace windows macos" "E0308" rows_plant_test_error platform '#[cfg(test)]'
+        "workspace workspace-release windows macos" "E0308" rows_plant_test_error platform '#[cfg(test)]'
     rows_probe_case "win32: unsafe block without a SAFETY comment in src/sys" \
         "win32" "undocumented_unsafe_blocks" rows_plant_win32_unsafe
     # The cap oracle of ADR 0029 row 7: the inherited forbid refuses the source
@@ -359,7 +365,7 @@ clippy_rows_probe_checks() {
     # `@argfile` in RUSTFLAGS that holds it) turns a row green, and rows_probe_case then fails: that is
     # the negative control, not a second way to pass.
     rows_probe_case "platform: a source allow(unsafe_code) under the inherited forbid" \
-        "workspace wasm node cli node-release cli-release windows macos" "E0453" rows_plant_platform_allow_unsafe
+        "workspace wasm node cli node-release cli-release workspace-release wasm-release windows macos" "E0453" rows_plant_platform_allow_unsafe
     # The flag is assembled at run time, so this file never spells a cap that a reader could take for a cap of
     # the build (ADR 0029, row 6: a flag assembled at run time).
     cap_flag="--cap-$(printf '%s' lints)"
@@ -402,6 +408,8 @@ clippy_rows_selftest_main() {
     plant_clippy_env rows-lose-the-windows-row assert_clippy_rows_listed "$root/justfile" '    cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --all-targets --locked --no-deps -- -D warnings
 ' ''
     plant_clippy_env rows-lose-the-release-flag assert_clippy_rows_listed "$root/justfile" 'cargo clippy -p pigeon-cli --release --locked' 'cargo clippy -p pigeon-cli --locked'
+    plant_clippy_env rows-lose-the-release-flag-of-the-workspace-row assert_clippy_rows_listed "$root/justfile" 'cargo clippy --workspace --all-targets --release --locked' 'cargo clippy --workspace --all-targets --locked'
+    plant_clippy_env rows-lose-the-release-flag-of-the-wasm-row assert_clippy_rows_listed "$root/justfile" 'wasm32-unknown-unknown --release --locked' 'wasm32-unknown-unknown --locked'
     plant_clippy_env rows-gain-all-targets assert_clippy_rows_listed "$root/justfile" '    cargo clippy -p pigeon-node --locked -- -D warnings' '    cargo clippy -p pigeon-node --all-targets --locked -- -D warnings'
     plant_clippy_env rows-lint-the-wrong-package assert_clippy_rows_listed "$root/justfile" 'cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets' 'cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --all-targets'
     plant_clippy_env rows-lose-all-targets-of-the-macos-row assert_clippy_rows_listed "$root/justfile" 'aarch64-apple-darwin --all-targets --locked' 'aarch64-apple-darwin --locked'

@@ -48,11 +48,6 @@ use crate::linking_support::{self, Carried, ExistingDevice, blobs_of};
 use crate::support::mailboxes::network;
 use crate::support::{self, displayed_seed::confirm_new_identity, node_process::NodeProcess};
 
-/// `public` as the hexadecimal the node's `--served-network` flag takes.
-const NETWORK_HEX: &str = "7075626c6963";
-/// The requests a second, and the burst, the test node serves to one connection
-/// (the limit is raised for the same reason as in `linked_correspondents.rs`).
-const REQUESTS_PER_SECOND: &str = "200";
 const PASSWORD: &str = "sibling rotation test password";
 const NEW_DEVICE_PASSWORD: &str = "sibling rotation new device password";
 /// How long the linked device waits for the blob in its intro queue.
@@ -60,27 +55,6 @@ const MESSAGE_WAIT: Duration = Duration::from_secs(20);
 /// Past every deadline the delay setting can draw (spec section 4.5.7: 48 h
 /// at most).
 const PAST_EVERY_DEADLINE: Duration = Duration::from_hours(49);
-
-/// A node that takes mailboxes and the records of new identities of the network
-/// `public`.
-fn node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
-        "--allow-new-mailboxes",
-        "--max-mailboxes",
-        "16",
-        "--allow-new-identities",
-        "--max-identities",
-        "10",
-        "--served-network",
-        NETWORK_HEX,
-        "--requests-per-second",
-        REQUESTS_PER_SECOND,
-        "--request-burst",
-        REQUESTS_PER_SECOND,
-    ]);
-    let address = node.address();
-    (node, address)
-}
 
 /// Device E: a new account published at `address` the way F01 does, reopened
 /// with its password on a wall clock the test moves, with a mailbox in
@@ -233,7 +207,7 @@ fn kept_versions(profile: &Profile, mailbox: &OwnMailbox) -> Vec<u64> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_due_rotation_leaves_the_grant_of_the_next_version_in_the_intro_queue_of_a_linked_sibling()
  {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
     let rotating = Rotating::published_at(&address).await;
     let folder = tempfile::tempdir().unwrap();

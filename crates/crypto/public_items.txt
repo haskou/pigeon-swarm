@@ -1485,6 +1485,11 @@ trait-item session::record::SessionRecordStore::fn read_record(&self,address:&Se
 trait-item session::record::SessionRecordStore::fn write_record(&mut self,address:&SessionRecordAddress,record:&[u8])->Result<(),SessionStoreFailure>
 trait-item session::seen_base_key::SeenBaseKeys::fn contains(&self,base_key:&SeenBaseKey)->Result<bool,CryptoError>
 use clock::Clock=pigeon_platform::clock::Clock
+use clock::Elapsed=pigeon_platform::timer::Elapsed
+use clock::MaybeSend=pigeon_platform::maybe_send::MaybeSend
+use clock::Timer=pigeon_platform::timer::Timer
+use clock::TimerSleep=pigeon_platform::timer::TimerSleep
+use clock::timeout=pigeon_platform::timer::timeout
 use local_protection::MonotonicClock=pigeon_platform::monotonic::MonotonicClock
 use local_protection::PasswordRule=pigeon_platform::capability::PasswordRule
 variant error::ConfirmError::Mismatch

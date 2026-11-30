@@ -54,12 +54,12 @@ async fn a_second_run_after_a_completed_one_asks_no_node_for_anything() {
     let scene = Scene::new(&[(SEED_B, 1)]);
     run(&scene).await;
     let asked = scene.mesh.asks().len();
-    let connections = scene.mesh.connections();
+    let connections = scene.mesh.node_connections();
 
     let report = run(&scene).await;
 
     assert_eq!(scene.mesh.asks().len(), asked);
-    assert_eq!(scene.mesh.connections(), connections);
+    assert_eq!(scene.mesh.node_connections(), connections);
     assert_eq!(report.sent() + report.completed() + report.pending(), 0);
 }
 
@@ -107,7 +107,7 @@ async fn a_removed_device_sends_nothing_and_opens_no_connection() {
         .await;
 
     assert_eq!(refused.err(), Some(SdkError::OwnDeviceRemoved));
-    assert_eq!(scene.mesh.connections(), 0);
+    assert_eq!(scene.mesh.node_connections(), 0);
     assert_eq!(scene.mesh.asks().len(), 0);
     assert_eq!(scene.profile.pending_fanouts().unwrap().records.len(), 1);
 }
@@ -136,7 +136,7 @@ async fn with_two_nodes_no_request_goes_to_the_class_u_node() {
     assert!(
         scene
             .mesh
-            .connection_addresses()
+            .node_connection_addresses()
             .iter()
             .all(|address| address == NAMED_NODE)
     );
@@ -192,7 +192,7 @@ async fn publishing_the_inbox_returns_its_receiver_when_the_fan_out_fails() {
     let scene = Scene::new(&[(SEED_B, 1)]);
     scene
         .mesh
-        .script_puts(scene.correspondents[0].mailbox(1), &[Answer::Dropped]);
+        .answer_puts_into(scene.correspondents[0].mailbox(1), [Answer::Dropped]);
     let messenger = scene.messenger();
 
     let receiver = messenger

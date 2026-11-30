@@ -76,13 +76,7 @@ use pigeon_sdk::{
 use crate::support::{self, displayed_seed::confirm_new_identity, node_process::NodeProcess};
 
 const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
-const NETWORK_HEX: &str = "7075626c6963";
 const PASSWORD: &str = "kept revocation test password";
-/// The request rate and burst of the node of these tests: every connection of
-/// a test comes from one loopback prefix, and the default bucket (10 a second)
-/// is a limiter these tests are not about.
-const REQUESTS_PER_SECOND: &str = "200";
 
 fn id(value: u8) -> DeviceId {
     DeviceId::new(value).unwrap()
@@ -235,24 +229,6 @@ impl UniformDraw for OnlyNode {
     }
 }
 
-/// A node that takes the records of new identities of the network the tests
-/// serve.
-fn node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
-        "--allow-new-identities",
-        "--max-identities",
-        "10",
-        "--served-network",
-        NETWORK_HEX,
-        "--requests-per-second",
-        REQUESTS_PER_SECOND,
-        "--request-burst",
-        REQUESTS_PER_SECOND,
-    ]);
-    let address = node.address();
-    (node, address)
-}
-
 /// The first device of a new account, created and published the way F01 does,
 /// with its identity still open.
 struct Founded {
@@ -272,7 +248,7 @@ struct Founded {
 
 impl Founded {
     async fn new() -> Self {
-        let (node, address) = node();
+        let (node, address) = NodeProcess::busy_identities();
         let (confirmed, texts) = confirm_new_identity();
         let folder = tempfile::tempdir().unwrap();
         let identity = confirmed

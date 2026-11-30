@@ -30,6 +30,23 @@ use binary_path::{NODE_BINARY_VARIABLE, TARGET_DIRECTORY_VARIABLE, resolve_node_
 /// How long to wait for a node to say where it listens.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The flags of a node that takes new mailboxes, up to 16.
+const MAILBOX_FLAGS: [&str; 3] = ["--allow-new-mailboxes", "--max-mailboxes", "16"];
+
+/// The flags of a node that takes the records of new identities, up to 10, of
+/// the network `public` (`7075626c6963` is `public` in the hexadecimal the
+/// `--served-network` flag takes).
+const IDENTITY_FLAGS: [&str; 5] = [
+    "--allow-new-identities",
+    "--max-identities",
+    "10",
+    "--served-network",
+    "7075626c6963",
+];
+
+/// The request rate and burst of the busy presets.
+const BUSY_REQUESTS_PER_SECOND: usize = 200;
+
 /// Path of the prebuilt `pigeon-node` (`PIGEON_NODE_BIN`). Panics, naming the
 /// reason, when it is unset, missing or not `<CARGO_TARGET_DIR>/prebuilt/pigeon-node`.
 fn node_binary() -> &'static Path {
@@ -77,7 +94,7 @@ impl NodeProcess {
     /// Starts a node that takes new mailboxes (up to 16) on a loopback TCP
     /// port of its choosing.
     pub fn spawn() -> Self {
-        Self::spawn_with(&["--allow-new-mailboxes", "--max-mailboxes", "16"])
+        Self::spawn_with(&MAILBOX_FLAGS)
     }
 
     /// Starts a node with `extra` flags on a loopback TCP port of its choosing.
@@ -109,6 +126,76 @@ impl NodeProcess {
             log,
             data,
         }
+    }
+
+    /// A node that takes new mailboxes, and its address.
+    pub fn mailboxes() -> (Self, String) {
+        Self::serving(&[&MAILBOX_FLAGS], None)
+    }
+
+    /// A node that takes the records of new identities of the network
+    /// `public`, and its address.
+    pub fn identities() -> (Self, String) {
+        Self::serving(&[&IDENTITY_FLAGS], None)
+    }
+
+    /// A node that takes new mailboxes and the records of new identities of
+    /// the network `public`, and its address.
+    pub fn identities_and_mailboxes() -> (Self, String) {
+        Self::serving(&[&MAILBOX_FLAGS, &IDENTITY_FLAGS], None)
+    }
+
+    /// [`NodeProcess::identities`] at the busy request rate of
+    /// [`NodeProcess::busy_identities_and_mailboxes_at`].
+    pub fn busy_identities() -> (Self, String) {
+        Self::serving(&[&IDENTITY_FLAGS], Some(BUSY_REQUESTS_PER_SECOND))
+    }
+
+    /// [`NodeProcess::identities_and_mailboxes`] at the busy request rate of
+    /// [`NodeProcess::busy_identities_and_mailboxes_at`].
+    pub fn busy_identities_and_mailboxes() -> (Self, String) {
+        Self::busy_identities_and_mailboxes_at(BUSY_REQUESTS_PER_SECOND)
+    }
+
+    /// [`NodeProcess::identities_and_mailboxes`] that serves `requests` requests
+    /// a second to one connection, with a burst of as many
+    /// (`--requests-per-second`, `--request-burst`, spec section 4.5). The node
+    /// drops, unanswered, every request of a connection over its bucket (default
+    /// 10 a second, burst 20), and a connection of a source prefix takes over the
+    /// bucket that an earlier connection of the same prefix left parked, spent as
+    /// it was; every connection of a test comes from the one loopback prefix. A
+    /// test that sends its requests faster than the default bucket refills raises
+    /// the limit, so the node answers every request whatever the speed of its
+    /// disk.
+    pub fn busy_identities_and_mailboxes_at(requests: usize) -> (Self, String) {
+        Self::serving(&[&MAILBOX_FLAGS, &IDENTITY_FLAGS], Some(requests))
+    }
+
+    /// [`NodeProcess::busy_identities_and_mailboxes`] with the flags `extra`
+    /// besides, for the test that is about one of them.
+    pub fn busy_identities_and_mailboxes_with(extra: &[&str]) -> (Self, String) {
+        Self::serving(
+            &[&MAILBOX_FLAGS, &IDENTITY_FLAGS, extra],
+            Some(BUSY_REQUESTS_PER_SECOND),
+        )
+    }
+
+    /// Starts a node with `flag_groups` and, when `requests` is set, that request
+    /// rate and burst, and waits for its address.
+    fn serving(flag_groups: &[&[&str]], requests: Option<usize>) -> (Self, String) {
+        let requests = requests.map(|requests| requests.to_string());
+        let mut flags: Vec<&str> = flag_groups.iter().copied().flatten().copied().collect();
+        if let Some(requests) = &requests {
+            flags.extend([
+                "--requests-per-second",
+                requests,
+                "--request-burst",
+                requests,
+            ]);
+        }
+        let node = Self::spawn_with(&flags);
+        let address = node.address();
+        (node, address)
     }
 
     /// The loopback TCP address of the node, ending in `/p2p/<peer-id>`.

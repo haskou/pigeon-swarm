@@ -21,8 +21,10 @@ use pigeon_sdk::{
     port::{DirectoryConnector, NodeConnector},
 };
 
-use super::grants::{Contact, node};
-use crate::support::{mailboxes::network, message, recording_connector::Recording};
+use super::grants::Contact;
+use crate::support::{
+    mailboxes::network, message, node_process::NodeProcess, recording_connector::Recording,
+};
 
 mod identity_change;
 mod nodes;
@@ -135,7 +137,7 @@ where
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_that_gave_no_grant_gets_the_message_in_its_intro_queue_and_reads_it() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,
@@ -156,8 +158,8 @@ async fn a_device_that_gave_no_grant_gets_the_message_in_its_intro_queue_and_rea
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_card_for_an_account_its_node_does_not_serve_sends_nothing() {
-    let (_node, address) = node();
-    let (_other_node, other_address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let (_other_node, other_address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,
@@ -189,7 +191,7 @@ async fn a_card_for_an_account_its_node_does_not_serve_sends_nothing() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn after_the_recipient_accepts_the_sender_writes_with_put_to_the_granted_mailbox() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,
@@ -207,7 +209,7 @@ async fn after_the_recipient_accepts_the_sender_writes_with_put_to_the_granted_m
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_first_send_adds_the_recipient_to_accepted_correspondents_before_the_grant_is_sealed() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,
@@ -241,7 +243,7 @@ async fn a_first_send_adds_the_recipient_to_accepted_correspondents_before_the_g
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_undelivered_grant_only_returns_a_retryable_error_and_writes_no_record() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,
@@ -286,7 +288,7 @@ async fn an_undelivered_grant_only_returns_a_retryable_error_and_writes_no_recor
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_receiver_of_another_profile_is_refused_before_anything_is_sent() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,
@@ -318,7 +320,7 @@ async fn a_receiver_of_another_profile_is_refused_before_anything_is_sent() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_receiver_names_the_sender_once_its_open_fetched_the_senders_list() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,
@@ -354,7 +356,7 @@ async fn a_receiver_names_the_sender_once_its_open_fetched_the_senders_list() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_receiver_names_no_sender_whose_list_its_open_did_not_fetch() {
-    let (_node, address) = node();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,

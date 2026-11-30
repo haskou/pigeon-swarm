@@ -140,7 +140,7 @@ async fn the_own_account_in_a_record_is_settled_without_a_request() {
     let report = run(&scene).await;
 
     assert_eq!(report.completed(), 1);
-    assert_eq!(scene.mesh.connections(), 0);
+    assert_eq!(scene.mesh.node_connections(), 0);
     assert_eq!(scene.profile.pending_fanouts().unwrap().records.len(), 0);
 }
 

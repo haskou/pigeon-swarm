@@ -75,7 +75,7 @@ shellcheck_collect() {
         fi
     ) | while IFS= read -r -d '' file; do
         # </dev/null: the function reads no pipe; it has an input of its own, so it cannot take the list from the
-        # loop (PS-965, rule 2 of tools/guards/keylint/shell_pipes.py).
+        # loop (rule 2 of tools/dev/shell_pipes.py).
         if (cd "$root" && shellcheck_is_shell_script "$file" </dev/null); then
             printf '%s\0' "$file"
         fi

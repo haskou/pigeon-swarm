@@ -1,26 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The trust record of a contact: whether the user verified its safety number, whether its
-//! identity was marked as changed, and the changed identity the user last acknowledged (spec
-//! section 3.2, "Verification", and section 3.6.6 item 3; flow F09).
+//! The trust record of a contact: verified or not, marked changed or not, and
+//! the changed identity the user last acknowledged (spec section 3.2 and 3.6.6
+//! item 3; flow F09). The rules are `pigeon_core::contacts::trust`; this module
+//! keeps the layout, the [`TrustRead`] load and the [`TrustVerdict`] write.
 //!
-//! The record lives beside the correspondent record and is no format byte of it: a mark is written
-//! for a held contact that is not a correspondent, no receive path may write the correspondent
-//! record, and it is never the contact record, so replacing a contact keeps its trust state. Record
-//! `trust.v1.<account id>`; an absent record is the default state (unverified, no conflict, no
-//! acknowledged key); it holds public keys only. One state has one encoding: a tag is 0 or 1, a key
-//! is present only with its tag, the length is exact. Three states are refused as malformed because
-//! no writer produces them: the default state, an acknowledged key without the verified bit, and a
-//! conflict equal to the acknowledged key ([`ContactError::TrustMalformed`], never read as
-//! "absent", never written over). Writes are `put_if_absent` or `replace_if` against the bytes read
-//! ([`ContactError::TrustChanged`]). Layout and reasons: ADR 0011 section 2.6.7, `trust.rs`.
+//! Record `trust.v1.<account id>`, beside the correspondent record (a mark is
+//! written for a held contact that is not a correspondent; no receive path may
+//! write the correspondent record) and never the contact record, so replacing a
+//! contact keeps its state. Absent is the default state; public keys only. One
+//! state has one encoding: tag 0 or 1, a key only with its tag, exact length. A
+//! state no writer produces ([`TrustStateMalformed`]) is
+//! [`ContactError::TrustMalformed`], never read as absent, never written over.
+//! A verdict is applied by `put_if_absent` or `replace_if` against the bytes it
+//! carries, on the record of its subject ([`ContactError::TrustChanged`]).
+//! ADR 0011 section 2.6.7.
 
-use std::fmt;
-
+use pigeon_core::contacts::trust::{TrustRead, TrustState, TrustStateMalformed, TrustVerdict};
 use pigeon_crypto::{account::AccountId, identity_pq::PQ_PUBLIC_KEY_LEN};
 
 use crate::database::{Database, RecordWriter, Transaction};
 use crate::error::{ContactError, StoreError};
 use crate::mailbox_names::hex;
+
+/// A public ML-DSA-87 identity key, as the contact pins it (the type of the core rules).
+pub use pigeon_core::contacts::trust::PqKeyBytes;
 
 /// The prefix of a trust record name; the account id in lower-case hex follows.
 const NAME_PREFIX: &str = "trust.v1.";
@@ -34,101 +37,36 @@ const NO: u8 = 0;
 /// The tag of a present optional key and the trust byte of a verified contact.
 const YES: u8 = 1;
 
-/// A public ML-DSA-87 identity key, as the contact pins it.
-pub type PqKeyBytes = [u8; PQ_PUBLIC_KEY_LEN];
-
-/// The trust state of one contact. Public keys only; see the module
-/// documentation for the canonical form.
-#[derive(Clone, PartialEq, Eq)]
-pub struct TrustRecord {
-    verified: bool,
-    conflict: Option<PqKeyBytes>,
-    acknowledged: Option<PqKeyBytes>,
+/// The canonical bytes of `state`.
+#[must_use]
+pub fn encode_state(state: &TrustState) -> Vec<u8> {
+    let mut bytes = vec![FORMAT, u8::from(state.verified())];
+    push_optional_key(&mut bytes, state.conflict());
+    push_optional_key(&mut bytes, state.acknowledged());
+    bytes
 }
 
-impl TrustRecord {
-    /// The state of `verified`, `conflict` (the changed identity marked) and
-    /// `acknowledged` (the changed identity the user last reconfirmed).
-    ///
-    /// # Errors
-    ///
-    /// [`ContactError::TrustMalformed`] for a state the store refuses: the
-    /// default one, an acknowledged key without `verified`, a conflict equal to
-    /// the acknowledged key.
-    pub fn new(
-        verified: bool,
-        conflict: Option<&PqKeyBytes>,
-        acknowledged: Option<&PqKeyBytes>,
-    ) -> Result<Self, StoreError> {
-        let is_default = !verified && conflict.is_none() && acknowledged.is_none();
-        let acknowledged_unverified = !verified && acknowledged.is_some();
-        let conflict_is_acknowledged = conflict.is_some() && conflict == acknowledged;
-        if is_default || acknowledged_unverified || conflict_is_acknowledged {
-            return Err(StoreError::Contact(ContactError::TrustMalformed));
-        }
-        Ok(Self {
-            verified,
-            conflict: conflict.copied(),
-            acknowledged: acknowledged.copied(),
-        })
+/// The state of canonical bytes.
+///
+/// # Errors
+///
+/// [`ContactError::TrustMalformed`] for anything that is not the encoding of a state the store
+/// writes.
+pub fn decode_state(bytes: &[u8]) -> Result<TrustState, StoreError> {
+    let mut reader = Reader(bytes);
+    if reader.byte()? != FORMAT {
+        return Err(malformed());
     }
-
-    /// Whether the user verified the safety number of the contact.
-    #[must_use]
-    pub const fn verified(&self) -> bool {
-        self.verified
-    }
-
-    /// The identity key marked as a conflict, if the contact is marked changed.
-    #[must_use]
-    pub const fn conflict(&self) -> Option<&PqKeyBytes> {
-        self.conflict.as_ref()
-    }
-
-    /// The changed identity key the user last acknowledged, if any.
-    #[must_use]
-    pub const fn acknowledged(&self) -> Option<&PqKeyBytes> {
-        self.acknowledged.as_ref()
-    }
-
-    /// The canonical bytes of the record.
-    #[must_use]
-    pub fn encode(&self) -> Vec<u8> {
-        let mut bytes = vec![FORMAT, u8::from(self.verified)];
-        push_optional_key(&mut bytes, self.conflict.as_ref());
-        push_optional_key(&mut bytes, self.acknowledged.as_ref());
-        bytes
-    }
-
-    /// The state of canonical bytes.
-    ///
-    /// # Errors
-    ///
-    /// [`ContactError::TrustMalformed`] for anything that is not the encoding of
-    /// a state the store writes.
-    pub fn decode(bytes: &[u8]) -> Result<Self, StoreError> {
-        let mut reader = Reader(bytes);
-        if reader.byte()? != FORMAT {
-            return Err(StoreError::Contact(ContactError::TrustMalformed));
-        }
-        let verified = reader.flag()?;
-        let conflict = reader.optional_key()?;
-        let acknowledged = reader.optional_key()?;
-        reader.finish()?;
-        Self::new(verified, conflict.as_ref(), acknowledged.as_ref())
-    }
+    let verified = reader.flag()?;
+    let conflict = reader.optional_key()?;
+    let acknowledged = reader.optional_key()?;
+    reader.finish()?;
+    TrustState::new(verified, conflict.as_ref(), acknowledged.as_ref())
+        .map_err(|TrustStateMalformed| malformed())
 }
 
-/// No key byte: the keys are public but long, and a log line has no use for them.
-impl fmt::Debug for TrustRecord {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("TrustRecord")
-            .field("verified", &self.verified)
-            .field("conflict", &self.conflict.is_some())
-            .field("acknowledged", &self.acknowledged.is_some())
-            .finish()
-    }
+fn malformed() -> StoreError {
+    StoreError::Contact(ContactError::TrustMalformed)
 }
 
 /// Appends the tag of `key` and, when there is one, the key.
@@ -147,10 +85,7 @@ struct Reader<'a>(&'a [u8]);
 
 impl Reader<'_> {
     fn byte(&mut self) -> Result<u8, StoreError> {
-        let (first, rest) = self
-            .0
-            .split_first()
-            .ok_or(StoreError::Contact(ContactError::TrustMalformed))?;
+        let (first, rest) = self.0.split_first().ok_or_else(malformed)?;
         self.0 = rest;
         Ok(*first)
     }
@@ -160,7 +95,7 @@ impl Reader<'_> {
         match self.byte()? {
             NO => Ok(false),
             YES => Ok(true),
-            _ => Err(StoreError::Contact(ContactError::TrustMalformed)),
+            _ => Err(malformed()),
         }
     }
 
@@ -172,7 +107,7 @@ impl Reader<'_> {
         let (key, rest) = self
             .0
             .split_first_chunk::<PQ_PUBLIC_KEY_LEN>()
-            .ok_or(StoreError::Contact(ContactError::TrustMalformed))?;
+            .ok_or_else(malformed)?;
         self.0 = rest;
         Ok(Some(*key))
     }
@@ -182,22 +117,19 @@ impl Reader<'_> {
         if self.0.is_empty() {
             Ok(())
         } else {
-            Err(StoreError::Contact(ContactError::TrustMalformed))
+            Err(malformed())
         }
     }
 }
 
-/// The trust record of `account_id`, or `None` for the default state (no
-/// record).
+/// What the store holds for `account_id`: its record with the state it decodes to, or the
+/// absent read (the default state).
 ///
 /// # Errors
 ///
-/// [`ContactError::TrustMalformed`] for a stored value that is not canonical
-/// (never read as "absent"); [`StoreError::Sqlite`].
-pub fn load(
-    database: &Database,
-    account_id: &AccountId,
-) -> Result<Option<TrustRecord>, StoreError> {
+/// [`ContactError::TrustMalformed`] for a stored value that is not canonical (never read as
+/// "absent"); [`StoreError::Sqlite`].
+pub fn load(database: &Database, account_id: &AccountId) -> Result<TrustRead, StoreError> {
     load_from(database, account_id)
 }
 
@@ -210,66 +142,58 @@ pub fn load(
 pub fn load_in(
     transaction: &Transaction<'_>,
     account_id: &AccountId,
-) -> Result<Option<TrustRecord>, StoreError> {
+) -> Result<TrustRead, StoreError> {
     load_from(transaction, account_id)
 }
 
-fn load_from(
-    writer: &impl RecordWriter,
-    account_id: &AccountId,
-) -> Result<Option<TrustRecord>, StoreError> {
-    writer
-        .get(&record_name(account_id))?
-        .map(|stored| TrustRecord::decode(&stored))
-        .transpose()
+fn load_from(writer: &impl RecordWriter, account_id: &AccountId) -> Result<TrustRead, StoreError> {
+    match writer.get(&record_name(account_id))? {
+        None => Ok(TrustRead::absent(*account_id)),
+        Some(stored) => TrustRead::stored(*account_id, stored.to_vec(), decode_state),
+    }
 }
 
-/// Writes `new` as the trust record of `account_id`, if the stored state is
-/// still `expected` (`None`: no record): a compare-and-swap.
+/// Applies `verdict` to the record of its subject, if the stored bytes are still those it was
+/// decided from (`None`: no record): a compare-and-swap. A verdict whose transition writes
+/// nothing writes nothing.
 ///
 /// # Errors
 ///
-/// [`ContactError::TrustChanged`] when another writer moved the state since it
-/// was read (read again and decide again; nothing was written);
-/// [`StoreError::Sqlite`].
-pub fn replace(
-    database: &Database,
-    account_id: &AccountId,
-    expected: Option<&TrustRecord>,
-    new: &TrustRecord,
-) -> Result<(), StoreError> {
-    replace_with(database, account_id, expected, new)
+/// [`ContactError::TrustChanged`] when another writer moved the state since it was read (read
+/// again and decide again; nothing was written); [`StoreError::Sqlite`].
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the verdict is consumed so one decision writes once (tests/trust_verdict_ui)"
+)]
+pub fn apply(database: &Database, verdict: TrustVerdict) -> Result<(), StoreError> {
+    apply_with(database, &verdict)
 }
 
-/// As [`replace`], inside a [`Transaction`]: the write is stored with the other
+/// As [`apply`], inside a [`Transaction`]: the write is stored with the other
 /// writes of the transaction or not at all. A lost compare-and-swap is the same
 /// [`ContactError::TrustChanged`], which the caller may return from its closure to
 /// roll the transaction back.
 ///
 /// # Errors
 ///
-/// As [`replace`].
-pub fn replace_in(
-    transaction: &Transaction<'_>,
-    account_id: &AccountId,
-    expected: Option<&TrustRecord>,
-    new: &TrustRecord,
-) -> Result<(), StoreError> {
-    replace_with(transaction, account_id, expected, new)
+/// As [`apply`].
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the verdict is consumed so one decision writes once (tests/trust_verdict_ui)"
+)]
+pub fn apply_in(transaction: &Transaction<'_>, verdict: TrustVerdict) -> Result<(), StoreError> {
+    apply_with(transaction, &verdict)
 }
 
-fn replace_with(
-    writer: &impl RecordWriter,
-    account_id: &AccountId,
-    expected: Option<&TrustRecord>,
-    new: &TrustRecord,
-) -> Result<(), StoreError> {
-    let name = record_name(account_id);
-    // The bytes of `expected` are the bytes that were read: a record decodes
-    // only from its own canonical encoding.
-    let written = match expected {
-        None => writer.put_if_absent(&name, &new.encode())?,
-        Some(expected) => writer.replace_if(&name, &expected.encode(), &new.encode())?,
+fn apply_with(writer: &impl RecordWriter, verdict: &TrustVerdict) -> Result<(), StoreError> {
+    let Some(next) = verdict.next_state() else {
+        return Ok(());
+    };
+    let name = record_name(verdict.subject());
+    let new = encode_state(next);
+    let written = match verdict.read_bytes() {
+        None => writer.put_if_absent(&name, &new)?,
+        Some(read) => writer.replace_if(&name, read, &new)?,
     };
     if written {
         Ok(())

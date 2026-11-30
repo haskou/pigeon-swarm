@@ -10,6 +10,7 @@
 //! that serves it on the send path is the double of a hostile node (holder
 //! SL-HOLD-PS1179-r2, T-H2).
 
+use pigeon_core::contacts::trust::SendGate;
 use pigeon_crypto::{
     error::RecordError, identity_pq::IdentityPqKey, mothers, safety_number::SafetyNumber,
     work_count,
@@ -18,7 +19,7 @@ use pigeon_crypto::{
 use super::grants::{grant_only, may_grant};
 use super::send_conflict::OtherHandle;
 use super::*;
-use crate::{contacts::SendGate, profile::sessions::device_send::test_hook};
+use crate::profile::sessions::device_send::test_hook;
 
 /// The post-quantum key of test account C of the shared mothers, which no party
 /// of these tests is: the key an identity change carries.

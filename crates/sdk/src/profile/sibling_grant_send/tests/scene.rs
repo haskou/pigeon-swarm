@@ -102,7 +102,7 @@ impl Household {
             .unwrap()
             .account_id()
             .unwrap();
-        let mesh = Mesh::for_account(*own_id.as_bytes());
+        let mesh = Mesh::default();
         let mut devices = Vec::new();
         let mut firsts = Vec::new();
         for id in 1..=count {
@@ -138,7 +138,12 @@ impl Household {
             // A mailbox in `public`: the keep of a sibling's grant needs one
             // (spec section 4.5.5, step 4 of the own-device keep rule).
             profile.create(&public(), &TestClock).unwrap();
-            mesh.serve_bundle(id, records.device_bundle.clone(), batch.one_time_prekeys);
+            mesh.serve_bundle(
+                *own_id.as_bytes(),
+                id,
+                records.device_bundle.clone(),
+                batch.one_time_prekeys,
+            );
             let key = profile.device().auth_key().public_key().unwrap();
             firsts.push((records.identity_doc, records.device_list));
             devices.push(Device {
@@ -171,10 +176,11 @@ impl Household {
                 .keep_published_records(&household.account_id(), doc, &joint)
                 .unwrap();
         }
-        household
-            .mesh
-            .serve_record(RecordKind::IdentityDoc, household.identity_doc.clone());
-        household.mesh.serve_record(RecordKind::DeviceList, joint);
+        household.mesh.serve_records(
+            household.account_bytes(),
+            household.identity_doc.clone(),
+            joint,
+        );
         household
     }
 
@@ -221,7 +227,24 @@ impl Household {
 
     /// The node serves `list` as the own `DeviceList` from now on.
     pub(super) fn serve(&self, list: Vec<u8>) {
-        self.mesh.serve_record(RecordKind::DeviceList, list);
+        self.mesh
+            .serve_record(self.account_bytes(), RecordKind::DeviceList, list);
+    }
+
+    /// The account of the household as the node names it.
+    pub(super) fn account_bytes(&self) -> [u8; 32] {
+        *self.account_id().as_bytes()
+    }
+
+    /// How many bundle fetches asked for device `id`, whichever account the
+    /// request named: the step asks the own account only.
+    pub(super) fn bundle_fetches_of(&self, id: u8) -> usize {
+        self.mesh.bundle_fetches_by_device(id)
+    }
+
+    /// The one-time prekeys of device `id` the node still holds.
+    pub(super) fn one_time_prekeys_left(&self, id: u8) -> usize {
+        self.mesh.one_time_prekeys_left(self.account_bytes(), id)
     }
 
     /// The rotating device keeps `list` as a list it signed (a plain keep).
@@ -319,8 +342,12 @@ impl Household {
             &|_| false,
         )
         .unwrap();
-        self.mesh
-            .serve_bundle(id, records.device_bundle, batch.one_time_prekeys);
+        self.mesh.serve_bundle(
+            self.account_bytes(),
+            id,
+            records.device_bundle,
+            batch.one_time_prekeys,
+        );
     }
 
     /// The own list grows to thirty devices (ids 3 to 30 are keys no device

@@ -3,18 +3,12 @@
 //! route is step 1 of the decrypt-then-bind list (spec section 3.11.3; ADR 0011
 //! section 2.6); the own lists follow the merge list (spec section 3.10.4).
 //!
-//! **The route.** [`ProfileInbox::route_of`] runs once per blob, right after the
-//! envelope is peeked and before anything is read, decrypted or built:
-//!
-//! - the account the envelope names (its identity key and its `pq_key_hash`
-//!   claim together) is the own account: [`Route::Own`];
-//! - the envelope carries the own classical identity key with another claim: it
-//!   names another account (one classical key belongs to many accounts, so the
-//!   key alone never decides) and is refused with
-//!   [`ReceiveError::OwnKeyForeignClaim`], at the price of one compare. No
-//!   notice is raised: the claim is unsigned, so a notice built on it would be a
-//!   forgeable alarm;
-//! - anything else is a contact's message: [`Route::Contact`].
+//! **The route** is `pigeon_core::inbox::route::route`, which runs once per blob,
+//! right after the envelope is peeked and before anything is read, decrypted or
+//! built: the own account takes this branch, the own key under another claim is
+//! refused with [`ReceiveError::OwnKeyForeignClaim`] (no notice: the claim is
+//! unsigned), anything else is a contact's message. This module maps its
+//! refusals and reads whether a learning fetch could change an answer.
 //!
 //! **The own branch** never reads a contact row and never stores one. The holder
 //! of the claimed device id is read from the own lists (`Profile::own_holder`:
@@ -46,54 +40,41 @@ use super::{
     Failure, ProfileInbox, ReceiveError,
     store::{CommitScope, before_commit},
 };
-use crate::{
-    directory::OwnAccount,
-    profile::{
-        VerifiedListFetch,
-        devices::grants::{gate::Held, receive::Received},
-    },
+use crate::profile::{
+    VerifiedListFetch,
+    devices::grants::{gate::Held, receive::Received},
 };
 use pigeon_core::{
     account::Account,
     error::CoreError,
-    inbox::{ClaimedSender, Inbox, OpenOutcome},
+    inbox::{
+        ClaimedSender, Inbox, OpenOutcome,
+        route::{OwnRefusal, RouteError, failed_bind, unkept_holder},
+    },
     payload::BlobSource,
     send::fetched_lists::ConfirmedSender,
 };
-use pigeon_crypto::{
-    identity_records::device_list::RemoteDevice,
-    session::{binding::BindingError, peer::SessionPeer},
-};
+use pigeon_crypto::{identity_records::device_list::RemoteDevice, session::peer::SessionPeer};
 
-/// Which branch a blob takes, decided by [`ProfileInbox::route_of`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Route {
-    /// The blob names a contact's account: the rules of `contact.rs`.
-    Contact,
-    /// The blob names the own account: the branch of this module.
-    Own,
+impl From<RouteError> for ReceiveError {
+    fn from(error: RouteError) -> Self {
+        match error {
+            RouteError::OwnKeyForeignClaim => Self::OwnKeyForeignClaim,
+            RouteError::OwnKeys(error) => Self::Core(error),
+        }
+    }
+}
+
+impl From<OwnRefusal> for ReceiveError {
+    fn from(refusal: OwnRefusal) -> Self {
+        match refusal {
+            OwnRefusal::HolderNotKept => Self::OwnHolderNotKept,
+            OwnRefusal::NoActiveHolder => Self::NoActiveHolder,
+        }
+    }
 }
 
 impl ProfileInbox<'_> {
-    /// The branch `claimed` takes (module documentation).
-    ///
-    /// # Errors
-    /// [`ReceiveError::OwnKeyForeignClaim`] for the own identity key under
-    /// another claim; [`ReceiveError::Records`] and [`ReceiveError::Core`] when
-    /// the keys of `account` cannot be derived.
-    pub(super) fn route_of(
-        account: &Account,
-        claimed: &ClaimedSender,
-    ) -> Result<Route, ReceiveError> {
-        if OwnAccount::of_account(account)?.is(&claimed.account_id) {
-            return Ok(Route::Own);
-        }
-        if claimed.identity_key == *account.keys()?.identity_public_key() {
-            return Err(ReceiveError::OwnKeyForeignClaim);
-        }
-        Ok(Route::Contact)
-    }
-
     /// A message of a sibling that is not session-starting, on the record its
     /// first message made.
     pub(super) fn open_own_established(
@@ -190,26 +171,15 @@ impl ProfileInbox<'_> {
     /// The refusal for a claimed id the held own list gives to no usable
     /// holder: the one the receiver answers with a learning fetch
     /// ([`ReceiveError::OwnHolderNotKept`]), or [`ReceiveError::NoActiveHolder`]
-    /// for a device that cannot learn.
+    /// for a device that cannot learn (`pigeon_core::inbox::route`).
     fn unkept_refusal(&self) -> ReceiveError {
-        if self.may_learn() {
-            ReceiveError::OwnHolderNotKept
-        } else {
-            ReceiveError::NoActiveHolder
-        }
+        unkept_holder(self.may_learn()).into()
     }
 
-    /// The refusal of a failed bind: a binding that does not verify under the
-    /// held holder may mean that the sender is a key the held list does not
-    /// know under a reused id ([`ReceiveError::OwnHolderNotKept`]); every other
-    /// error is returned as it is.
+    /// The refusal of a failed bind (`pigeon_core::inbox::route::failed_bind`);
+    /// every error that is not one of the own branch is returned as it is.
     fn bind_refusal(&self, error: CoreError) -> ReceiveError {
-        match error {
-            CoreError::Binding(BindingError::Invalid) if self.may_learn() => {
-                ReceiveError::OwnHolderNotKept
-            }
-            other => ReceiveError::from(other),
-        }
+        failed_bind(&error, self.may_learn()).map_or_else(|| ReceiveError::from(error), Into::into)
     }
 
     /// Asks for the holder again: `holder` must still be the holder of its id

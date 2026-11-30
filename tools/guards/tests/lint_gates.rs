@@ -53,10 +53,12 @@ const MODULE_LEVEL: &str = "wildcard_enum_match_arm";
 /// a module outside this list: review holds that (`code-style.md`, "Device and grant states"). Error
 /// enums are not states: a catch-all over one inside these modules takes a reasoned `#[expect]` on
 /// its function.
-const STATE_TABLE_MODULES: [&str; 27] = [
+const STATE_TABLE_MODULES: [&str; 29] = [
     "crates/cli/src/commands/revoke_device/handoff.rs",
+    "crates/core/src/contacts/trust.rs",
     "crates/core/src/grants/gate.rs",
     "crates/core/src/held_record.rs",
+    "crates/core/src/inbox/route.rs",
     "crates/core/src/own_list.rs",
     "crates/core/src/own_list/adoption.rs",
     "crates/core/src/own_list/standing.rs",
@@ -315,11 +317,7 @@ fn run_clippy_with(
 }
 
 fn report(lint: &str, level: &str) -> Report {
-    Report {
-        file: format!("src/{lint}.rs"),
-        code: format!("clippy::{lint}"),
-        level: level.to_owned(),
-    }
+    report_in(lint, lint, level)
 }
 
 /// The reports the live tables must give: each gated file once at level error, the module-level

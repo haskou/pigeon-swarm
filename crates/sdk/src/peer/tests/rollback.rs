@@ -102,22 +102,34 @@ fn check_list(
 
 // The version rules of verify_identity_doc
 
+/// A served identity document of a version below the held one is refused,
+/// whether it is one version older or the oldest after many versions.
 #[test]
 fn an_identity_doc_older_than_the_held_one_is_refused() {
-    let alice = Person::new(ALICE_SEED);
-    let held = alice.identity_doc(3, &[PUBLIC]);
-    let served = alice.identity_doc(2, &[PUBLIC]);
-    let outcome = check_doc(&alice, &served, None, Some(HeldIdentityDoc::new(3, &held)));
-    assert_eq!(outcome.err(), Some(not_newer(2, 3)));
-}
-
-#[test]
-fn the_oldest_identity_doc_is_refused_after_many_versions() {
-    let alice = Person::new(ALICE_SEED);
-    let held = alice.identity_doc(40, &[PUBLIC]);
-    let served = alice.identity_doc(1, &[PUBLIC]);
-    let outcome = check_doc(&alice, &served, None, Some(HeldIdentityDoc::new(40, &held)));
-    assert_eq!(outcome.err(), Some(not_newer(1, 40)));
+    let cases = [
+        ("an_identity_doc_older_than_the_held_one_is_refused", 3, 2),
+        (
+            "the_oldest_identity_doc_is_refused_after_many_versions",
+            40,
+            1,
+        ),
+    ];
+    for (case, held_version, served_version) in cases {
+        let alice = Person::new(ALICE_SEED);
+        let held = alice.identity_doc(held_version, &[PUBLIC]);
+        let served = alice.identity_doc(served_version, &[PUBLIC]);
+        let outcome = check_doc(
+            &alice,
+            &served,
+            None,
+            Some(HeldIdentityDoc::new(held_version, &held)),
+        );
+        assert_eq!(
+            outcome.err(),
+            Some(not_newer(served_version, held_version)),
+            "{case}"
+        );
+    }
 }
 
 #[test]

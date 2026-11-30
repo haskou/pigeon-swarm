@@ -13,10 +13,8 @@ use pigeon_sdk::{
     libp2p_node::{ClassN, Libp2pNode},
 };
 
-use super::support::{
-    Contact, Device, bob_has_granted_alice, mailbox_blobs, node_serving, roles_of, write_on,
-};
-use crate::support::mailboxes::network;
+use super::support::{Contact, Device, bob_has_granted_alice, mailbox_blobs, roles_of, write_on};
+use crate::support::{mailboxes::network, node_process::NodeProcess};
 
 /// The requests a second the node serves to one connection: four pages of a
 /// read, so the 64 writes of the grantee are never over the bucket.
@@ -25,7 +23,7 @@ const REQUESTS_SERVED: usize = 4 * MAX_GET_BLOBS;
 #[tokio::test(flavor = "multi_thread")]
 async fn an_ordinary_message_is_left_at_the_node_by_the_linking_only_read_and_shown_by_the_next_poll()
  {
-    let (_node, address) = node_serving(REQUESTS_SERVED);
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes_at(REQUESTS_SERVED);
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,
@@ -56,7 +54,7 @@ async fn an_ordinary_message_is_left_at_the_node_by_the_linking_only_read_and_sh
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_full_page_without_a_linking_blob_is_refused_and_a_normal_poll_confirms_it() {
-    let (_node, address) = node_serving(REQUESTS_SERVED);
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes_at(REQUESTS_SERVED);
     let (alice, bob) = (
         Contact::published_at(&address).await,
         Contact::published_at(&address).await,

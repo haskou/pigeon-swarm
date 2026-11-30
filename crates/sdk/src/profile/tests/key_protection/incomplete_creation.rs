@@ -104,7 +104,10 @@ fn a_clearing_refused_before_any_removal_runs_no_clean_up() {
     let refused = create_on(&pending, &path);
 
     assert!(
-        matches!(refused, Err(ProfileError::Store(StoreError::DatabaseFile))),
+        matches!(
+            refused,
+            Err(ProfileError::Store(StoreError::StorageMissingOrPresent))
+        ),
         "{:?}",
         refused.err()
     );

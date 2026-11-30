@@ -104,7 +104,7 @@ pub fn advance_with(
 /// - [`MailboxError::OwnMailboxAlreadyExists`]: the mailbox is unchanged but a
 ///   stray record of version `v + 1` exists.
 /// - [`StoreError::Protection`], [`StoreError::Crypto`]: sealing failed.
-/// - [`StoreError::Sqlite`]: the database failed.
+/// - [`StoreError::BackendFault`]: the database failed.
 ///
 /// The caller returns the error from its closure to roll back.
 pub fn advance_in(
@@ -157,7 +157,7 @@ pub fn advance_in(
 ///
 /// # Errors
 ///
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn discard_superseded_write_key_in(
     transaction: &Transaction<'_>,
     advance: &Advance,

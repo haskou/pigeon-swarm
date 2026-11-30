@@ -758,7 +758,7 @@ D2 exists so that the salt dependence is itself a known answer. The unit test al
 
 #### 3.3.10 The `SQLCipher` database settings
 
-The client profile database is `SQLCipher` built from bundled sources with a vendored OpenSSL, opened with the raw database key (§3.3, so no PBKDF2). On every open `crates/store` applies, in this order: `cipher_memory_security` `ON` (process-wide, proved before the key statement, so `SQLCipher` wipes its own key and page buffers), the key, the `cipher_version` check (an empty one, a plain `SQLite`, fails the open before any data is written), then `cipher_log_level` `NONE`, `secure_delete` `ON` (a deleted secret is not left in a free page), `journal_mode` `DELETE` (a rollback journal; no WAL, whose old frames keep superseded pages), `temp_store` `MEMORY`, `synchronous` `EXTRA` and `fullfsync` `ON`. Every value is read back, and a value that does not read back as set fails the open. Code and the reason for each value: `crates/store/src/database.rs`, ADR 0006 §2.3. A test decrypts every page with the `openssl` command, independently of `SQLCipher`, to show that a deleted secret cannot be recovered (`a_deleted_secret_cannot_be_recovered_from_the_file`, `crates/store/tests/it/database/sqlcipher.rs`). After every statement `crates/store` reads `PRAGMA cipher_status`, and a page that failed its HMAC fails the operation with `StoreError::PageAuthentication` and every later one on that connection (`SQLCipher` zeroes such a page and hands it to `SQLite` as read, so an overflow page would otherwise come back as a zero value tail with no error).
+The client profile database is `SQLCipher` built from bundled sources with a vendored OpenSSL, opened with the raw database key (§3.3, so no PBKDF2). On every open `crates/store` applies, in this order: `cipher_memory_security` `ON` (process-wide, proved before the key statement, so `SQLCipher` wipes its own key and page buffers), the key, the `cipher_version` check (an empty one, a plain `SQLite`, fails the open before any data is written), then `cipher_log_level` `NONE`, `secure_delete` `ON` (a deleted secret is not left in a free page), `journal_mode` `DELETE` (a rollback journal; no WAL, whose old frames keep superseded pages), `temp_store` `MEMORY`, `synchronous` `EXTRA` and `fullfsync` `ON`. Every value is read back, and a value that does not read back as set fails the open. Code and the reason for each value: `crates/store/src/database.rs`, ADR 0006 §2.3. A test decrypts every page with the `openssl` command, independently of `SQLCipher`, to show that a deleted secret cannot be recovered (`a_deleted_secret_cannot_be_recovered_from_the_file`, `crates/store/tests/it/database/sqlcipher.rs`). After every statement `crates/store` reads `PRAGMA cipher_status`, and a page that failed its HMAC fails the operation with `StoreError::ContainerAuthentication` and every later one on that connection (`SQLCipher` zeroes such a page and hands it to `SQLite` as read, so an overflow page would otherwise come back as a zero value tail with no error).
 
 ### 3.4 Invariants on secrets
 
@@ -3137,7 +3137,7 @@ ADR 0008 §2.11 enables it only to compute the chain vectors. `crates/crypto/Car
     Both product sites pass `os_keychain_source()` inline.
   - *Clearing order* (H4r): (1) the lock of another database, before any file operation; (2) the proof of an incomplete
     creation, read only (`KeyFiles::find_incomplete_creation`, at most three port reads): a regular file at the database
-    path (a symlink to one counts) is `DatabaseFile`; a key-file name that holds an entry (absent only on `NotFound`;
+    path (a symlink to one counts) is `StorageMissingOrPresent`; a key-file name that holds an entry (absent only on `NotFound`;
     any bytes, malformed or oversized, count, and are never decoded) with no regular file at the staging name
     `<db>.creating` (its journal alone, or a directory there, is none) is `KeyFileWithoutDatabase`; a name that cannot
     be read is `Io`. Each of these removes and writes nothing. An incomplete creation is no database file and either no
@@ -3156,7 +3156,7 @@ ADR 0008 §2.11 enables it only to compute the chain vectors. `crates/crypto/Car
     next unlock), so a creation at a free path runs no clean-up beyond its own. What it leaves there holds no live
     secret and blocks no creation: key-file temporaries of a crash before the link (dead wraps, at most one of
     `KEY_FILE_MAX_LEN` per crash) stay until the next rewrite or removal of the key file, and hardware locator files
-    stay until a later locator write of their kind overwrites them or the profile removal removes them. A `DatabaseFile`
+    stay until a later locator write of their kind overwrites them or the profile removal removes them. A `StorageMissingOrPresent`
     or `KeyFileWithoutDatabase` refusal runs no clean-up: the open goes on as before (`CreateNew` answers
     `AlreadyExists`, `OpenOrCreate` unlocks), and the activation answers `AlreadyExists`. The three T1 listing errors
     are logged by class and the creation or activation goes on; any other error refuses the creation with nothing

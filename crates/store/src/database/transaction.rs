@@ -90,7 +90,7 @@ impl Transaction<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`],
+    /// [`StoreError::BackendFault`], [`StoreError::ContainerAuthentication`],
     /// [`StoreError::RecordAuthentication`] when the row does not match its
     /// tag.
     pub fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
@@ -103,8 +103,8 @@ impl Transaction<'_> {
     ///
     /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) when `name` is in the namespace of
     /// the sessions table (nothing is written; a closure that returns the
-    /// error rolls the whole transaction back), [`StoreError::Sqlite`],
-    /// [`StoreError::PageAuthentication`], [`StoreError::RecordAuthentication`]
+    /// error rolls the whole transaction back), [`StoreError::BackendFault`],
+    /// [`StoreError::ContainerAuthentication`], [`StoreError::RecordAuthentication`]
     /// when the row already there does not match its tag.
     pub fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
         refuse_reserved_writer_name(name)?;
@@ -116,7 +116,7 @@ impl Transaction<'_> {
     /// # Errors
     ///
     /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) as for [`Transaction::put_if_absent`],
-    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`],
+    /// [`StoreError::BackendFault`], [`StoreError::ContainerAuthentication`],
     /// [`StoreError::RecordAuthentication`] when the stored row does not
     /// match its tag.
     pub fn replace_if(
@@ -139,7 +139,7 @@ impl Transaction<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`],
+    /// [`StoreError::BackendFault`], [`StoreError::ContainerAuthentication`],
     /// [`StoreError::RecordAuthentication`] when the row does not match its
     /// tag (nothing is removed).
     pub fn delete(&self, name: &str) -> Result<bool, StoreError> {
@@ -154,7 +154,7 @@ impl Transaction<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`],
+    /// [`StoreError::BackendFault`], [`StoreError::ContainerAuthentication`],
     /// [`StoreError::RecordAuthentication`] when the row `name` or the row
     /// `required` does not match its tag (nothing is removed).
     pub fn delete_if_present(&self, name: &str, required: &str) -> Result<bool, StoreError> {
@@ -168,7 +168,7 @@ impl Transaction<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`],
+    /// [`StoreError::BackendFault`], [`StoreError::ContainerAuthentication`],
     /// [`StoreError::RecordAuthentication`] when one of the rows does not
     /// match its tag (nothing is removed).
     pub(crate) fn delete_name_range(&self, first: &str, end: &str) -> Result<usize, StoreError> {
@@ -188,10 +188,10 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// The error of `work`; [`StoreError::Sqlite`], converted through
+    /// The error of `work`; [`StoreError::BackendFault`], converted through
     /// `E: From<StoreError>`, if the transaction cannot be opened (for example
     /// a busy database past the timeout) or committed, in which case nothing
-    /// was stored; [`StoreError::PageAuthentication`] (as `E`) when a page
+    /// was stored; [`StoreError::ContainerAuthentication`] (as `E`) when a page
     /// failed its authentication during the transaction, whatever `work`
     /// returned. The row changes `work` makes return
     /// [`StoreError::RecordAuthentication`] for a row that does not match its
@@ -353,10 +353,10 @@ mod tests {
             RawRecords::put(transaction, "rolled back", b"dropped")?;
             let inside = RawRecords::get(transaction, "rolled back")?.map(|value| value.to_vec());
             assert_eq!(inside, Some(b"dropped".to_vec()), "seen inside");
-            Err(StoreError::DatabaseFile)
+            Err(StoreError::StorageMissingOrPresent)
         });
 
-        assert_eq!(rolled_back, Err(StoreError::DatabaseFile));
+        assert_eq!(rolled_back, Err(StoreError::StorageMissingOrPresent));
         assert_eq!(stored(&database, "rolled back"), None);
     }
 }

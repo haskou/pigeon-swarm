@@ -35,7 +35,7 @@ pub(super) fn create(
     // A database file without a key file cannot be opened by anyone: refuse
     // before anything is written, instead of stranding a new key file.
     if database_path.exists() {
-        return Err(StoreError::DatabaseFile.into());
+        return Err(StoreError::StorageMissingOrPresent.into());
     }
     let password = Password::for_set(typed)?;
     let device_id = device_id::of_a_new_profile(requested)?;

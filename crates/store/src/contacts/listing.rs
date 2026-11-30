@@ -33,7 +33,7 @@ use crate::error::{ContactError, StoreError};
 ///
 /// # Errors
 ///
-/// [`StoreError::Sqlite`]. An entry is [`ContactError::ContactMalformed`].
+/// [`StoreError::BackendFault`]. An entry is [`ContactError::ContactMalformed`].
 pub fn stored_account_ids(
     database: &Database,
 ) -> Result<Vec<Result<AccountId, StoreError>>, StoreError> {
@@ -74,7 +74,7 @@ pub(super) fn hex_of_account_bytes(bytes: &[u8; ACCOUNT_ID_LEN]) -> String {
 /// # Errors
 ///
 /// [`ContactError::ContactMalformed`] for a contact record this cannot read or
-/// that is not the one of the account its name says; [`StoreError::Sqlite`].
+/// that is not the one of the account its name says; [`StoreError::BackendFault`].
 pub(crate) fn account_of_contact_named(
     database: &Database,
     account_hex: &str,
@@ -101,7 +101,7 @@ pub(crate) fn account_of_contact_named(
 ///
 /// [`ContactError::ContactMalformed`] for a row of that name that does not give its own
 /// account (never `None`, never another account);
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn held_account_of_claim(
     database: &Database,
     claim: &[u8; ACCOUNT_ID_LEN],

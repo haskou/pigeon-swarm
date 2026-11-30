@@ -416,7 +416,7 @@ fn a_record_that_cannot_be_written_rolls_the_grants_back() {
         &records,
     );
 
-    assert_eq!(outcome, Err(StoreError::DatabaseFile));
+    assert_eq!(outcome, Err(StoreError::StorageMissingOrPresent));
     assert_eq!(
         grant_records(&database),
         Vec::<String>::new(),

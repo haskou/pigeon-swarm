@@ -80,7 +80,7 @@ impl StoredLedger {
     /// Writes `new` (as [`Self::encoded`] gave it) inside `transaction` only if
     /// the stored bytes are still those read; an empty ledger deletes the
     /// record. Errors: [`PrekeyError::PrivatePrekeysChanged`] when they
-    /// changed, [`StoreError::Sqlite`].
+    /// changed, [`StoreError::BackendFault`].
     pub(super) fn write_in(
         &self,
         transaction: &Transaction<'_>,

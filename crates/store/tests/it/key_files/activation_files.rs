@@ -99,7 +99,7 @@ fn a_database_file_the_port_reports_keeps_the_key_file_and_the_staging_files() {
         KeyFiles::new(&database, &files)
             .unwrap()
             .clear_incomplete_creation(&mut profile_lock),
-        Err(StoreError::DatabaseFile)
+        Err(StoreError::StorageMissingOrPresent)
     );
     assert_eq!(directory_listing(directory.path()), before);
 }
@@ -219,7 +219,7 @@ fn promoting_onto_a_database_file_is_refused_and_replaces_nothing() {
         KeyFiles::new(&database, &counting)
             .unwrap()
             .promote_staging(&mut profile_lock),
-        Err(StoreError::DatabaseFile)
+        Err(StoreError::StorageMissingOrPresent)
     );
     assert_eq!(counting.promotions.get(), 0);
     assert_eq!(

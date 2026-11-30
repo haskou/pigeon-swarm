@@ -30,7 +30,7 @@ use crate::profile::directory::{address::sender_address, revoked_rows::delete_ro
 /// and grants of every key `new` revokes that the replaced list (`held`) did
 /// not (spec section 3.10.4, point 6.5). A profile with an anchor has its keep
 /// observed and `rotation_join.rs` deletes them. Compared by key. Errors:
-/// `StoreError::Sqlite`.
+/// `StoreError::BackendFault`.
 pub(in crate::profile) fn delete_keep_revocations(
     transaction: &Transaction<'_>,
     held: Option<&PublishedRecords>,

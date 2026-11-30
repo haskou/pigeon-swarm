@@ -40,11 +40,11 @@ fn a_contact_that_is_not_canonical_is_skipped_not_reported_as_notices_corruption
 #[test]
 fn a_database_failure_stays_a_store_error() {
     assert_eq!(
-        attributed_account(Err(StoreError::Sqlite(10))),
-        Err(StoreError::Sqlite(10))
+        attributed_account(Err(StoreError::BackendFault(Some(10)))),
+        Err(StoreError::BackendFault(Some(10)))
     );
     assert_eq!(
-        attributed_account(Err(StoreError::SqliteDriver)),
-        Err(StoreError::SqliteDriver)
+        attributed_account(Err(StoreError::BackendFault(None))),
+        Err(StoreError::BackendFault(None))
     );
 }

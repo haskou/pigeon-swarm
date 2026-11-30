@@ -47,7 +47,7 @@ fn the_database_file_does_not_open_without_its_key() {
         Database::open(&path, &other_key)
             .err()
             .map(|e| e.to_string()),
-        Some(StoreError::WrongDatabaseKey.to_string())
+        Some(StoreError::KeyRefused.to_string())
     );
     // Its own key.
     let reopened = Database::open(&path, &key).unwrap();
@@ -247,12 +247,12 @@ fn all_state_is_in_the_database_and_a_password_change_only_rewrites_the_key_file
 /// database holds, on every kind of page. A real `SQLCipher` file is read with
 /// the right key after (a) one page is copied over another page and (b) one byte
 /// of a page is flipped, in its ciphertext, in its IV and in its HMAC. Every
-/// such read fails with `StoreError::PageAuthentication` and returns no row; the
+/// such read fails with `StoreError::ContainerAuthentication` and returns no row; the
 /// file as written reads every row. Three files: 120 rows of 200 bytes (every
 /// page is a b-tree page), 64 rows of 1000 bytes (each row has an overflow page)
 /// and 16 rows of 5000 bytes (each row has a chain of two). A bad page 1 is a
 /// different failure: the header is not plain in this store (no plaintext header
-/// size), so it fails the open as `WrongDatabaseKey`.
+/// size), so it fails the open as `KeyRefused`.
 #[test]
 fn a_page_copied_over_another_page_or_one_flipped_byte_fails_the_read_with_the_right_key() {
     for (rows, value_len) in [(120, 200), (64, 1000), (16, 5000)] {
@@ -295,7 +295,7 @@ fn every_tampered_page_fails_the_read(rows: usize, value_len: usize) {
         "control: every row of {what}"
     );
 
-    let refused = Err(StoreError::PageAuthentication);
+    let refused = Err(StoreError::ContainerAuthentication);
     let page = |index: usize| index * PAGE_SIZE..(index + 1) * PAGE_SIZE;
     // Page index 0 holds the header; every other page is a b-tree page or an
     // overflow page of a row.
@@ -330,9 +330,5 @@ fn every_tampered_page_fails_the_read(rows: usize, value_len: usize) {
     // The header page: no read is possible, the open itself fails.
     let mut header = original.clone();
     header[100] ^= 0x01;
-    assert_eq!(
-        read_all(&header),
-        Err(StoreError::WrongDatabaseKey),
-        "{what}"
-    );
+    assert_eq!(read_all(&header), Err(StoreError::KeyRefused), "{what}");
 }

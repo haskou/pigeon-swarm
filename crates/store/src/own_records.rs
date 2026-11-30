@@ -221,7 +221,7 @@ impl<'record> Reader<'record> {
 /// # Errors
 ///
 /// [`OwnRecordError::OwnRecordsMalformed`] for a record that is not exactly what
-/// this module writes (nothing is rewritten over it), [`StoreError::Sqlite`].
+/// this module writes (nothing is rewritten over it), [`StoreError::BackendFault`].
 pub fn load(database: &Database) -> Result<Option<OwnRecords>, StoreError> {
     database
         .get(RECORD_NAME)?
@@ -265,7 +265,7 @@ pub enum Observed<'a> {
 /// [`OwnRecordError::OwnRecordsChanged`] when the stored value is no longer
 /// `expected` (read again and decide again; nothing was written);
 /// [`OwnRecordError::OwnRecordsUnobserved`] when the stored observation does not
-/// match `observed`; [`StoreError::Sqlite`].
+/// match `observed`; [`StoreError::BackendFault`].
 pub fn replace(
     database: &Database,
     expected: Option<&OwnRecords>,

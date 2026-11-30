@@ -38,7 +38,7 @@ impl UsedPrekeyIds {
     /// # Errors
     ///
     /// [`PrekeyError::PrekeyIdsMalformed`] for a record name that is not the
-    /// canonical form of an id in range, [`StoreError::Sqlite`].
+    /// canonical form of an id in range, [`StoreError::BackendFault`].
     pub fn load(database: &Database) -> Result<Self, StoreError> {
         let ids = database
             .names_with_prefix(NAME_PREFIX)?
@@ -81,7 +81,7 @@ impl UsedPrekeyIds {
     /// # Errors
     ///
     /// [`PrekeyError::PrekeyIdOutOfRange`] for an id outside `1..=MAX_PREKEY_ID`,
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::BackendFault`].
     pub fn claim(&mut self, database: &Database, id: u32) -> Result<bool, StoreError> {
         if !(1..=MAX_PREKEY_ID).contains(&id) {
             return Err(StoreError::Prekey(PrekeyError::PrekeyIdOutOfRange));
@@ -102,7 +102,7 @@ impl UsedPrekeyIds {
     /// # Errors
     ///
     /// [`PrekeyError::PrekeyIdOutOfRange`] for an id outside `1..=MAX_PREKEY_ID`,
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::BackendFault`].
     pub fn record(
         &mut self,
         database: &Database,

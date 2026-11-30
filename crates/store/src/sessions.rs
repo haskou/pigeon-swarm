@@ -82,7 +82,7 @@ pub(crate) fn refuse_reserved_name(name: &str) -> Result<(), StoreError> {
 ///
 /// # Errors
 ///
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn plant_row_for_a_test(
     database: &Database,
     name: &str,
@@ -194,7 +194,7 @@ impl SessionRecordStore for SessionRows<'_, '_> {
 ///
 /// # Errors
 ///
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn delete_in(
     transaction: &Transaction<'_>,
     address: &SessionRecordAddress,
@@ -215,7 +215,7 @@ pub fn delete_in(
 ///
 /// # Errors
 ///
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn delete_key_rows_in(
     transaction: &Transaction<'_>,
     prefix: &SessionRecordKeyPrefix,
@@ -253,7 +253,7 @@ pub struct HeldSessionKeys {
 ///
 /// # Errors
 ///
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn held_session_keys(database: &Database) -> Result<HeldSessionKeys, StoreError> {
     let mut held = HeldSessionKeys {
         accounts: BTreeSet::new(),

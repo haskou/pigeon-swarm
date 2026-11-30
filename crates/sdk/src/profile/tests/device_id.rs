@@ -283,7 +283,10 @@ fn a_creation_over_a_directory_at_the_database_path_is_refused_before_it_writes_
     let refused = create_database(&new_path, Some(id(2)));
 
     assert!(
-        matches!(refused, Err(ProfileError::Store(StoreError::DatabaseFile))),
+        matches!(
+            refused,
+            Err(ProfileError::Store(StoreError::StorageMissingOrPresent))
+        ),
         "{:?}",
         refused.err()
     );

@@ -79,7 +79,7 @@ impl Profile {
             outcome = Some(
                 bound
                     .commit(&mut SessionRows::new(transaction))
-                    .map_err(|_| StoreError::WrongDatabaseKey)?,
+                    .map_err(|_| StoreError::KeyRefused)?,
             );
             Ok(())
         })

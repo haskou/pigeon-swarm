@@ -50,7 +50,7 @@ const ANCHOR_RECORD: &str = "own.observation_anchor.v1";
 /// [`OwnDeviceError::ObservedSetMalformed`] for a set or an anchor that is not
 /// canonical, an anchor that does not match the set, or one of the two
 /// without the other; [`OwnDeviceError::OwnDeviceNoticesMalformed`],
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn load_observed_set(
     database: &Database,
     account_id: &AccountId,
@@ -102,7 +102,7 @@ pub fn load_own_anchor_in(
 ///
 /// # Errors
 ///
-/// [`OwnDeviceError::OwnDeviceNoticesMalformed`], [`StoreError::Sqlite`].
+/// [`OwnDeviceError::OwnDeviceNoticesMalformed`], [`StoreError::BackendFault`].
 pub fn notices(database: &Database) -> Result<Vec<StoredNotice>, StoreError> {
     Ok(notices_on(database)?.stored)
 }
@@ -145,7 +145,7 @@ pub fn pending_notices(database: &Database) -> Result<Vec<StoredNotice>, StoreEr
 /// [`OwnDeviceError::OwnDeviceNoticesFull`] past the bound of ADR 0027 section
 /// 2.4, which the observation step cannot reach (a stored record that does
 /// not keep it is corruption);
-/// [`OwnDeviceError::OwnDeviceNoticesMalformed`], [`StoreError::Sqlite`].
+/// [`OwnDeviceError::OwnDeviceNoticesMalformed`], [`StoreError::BackendFault`].
 pub fn commit_in(
     transaction: &Transaction<'_>,
     transition: &ObservedTransition,
@@ -351,7 +351,7 @@ fn add_to_aggregate(notices: &mut Notices, count: u32, at: Stamp) -> Result<(), 
 /// [`OwnDeviceError::NoticeChangeAnswered`] when the change is already answered
 /// (nothing changes); [`OwnDeviceError::OwnDeviceNoticesChanged`] when the record
 /// changed between the read and the write; [`OwnDeviceError::OwnDeviceNoticesMalformed`],
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn answer(
     database: &Database,
     change_id: ChangeId,

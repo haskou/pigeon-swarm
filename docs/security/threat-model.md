@@ -129,7 +129,7 @@ opens as the key it is. This is accepted on the native `SQLCipher` store, for tw
   any registration or `Put`. Binding the version, network or sender into the seal would add no protection.
 - An attacker **without the database key** cannot move or edit a row unnoticed, and a part of the file restored on its
   own is refused at the open or, for an overflow page, at the read of its record. A page that fails its HMAC fails the operation with
-  `StoreError::PageAuthentication`, also on an overflow page, because the store reads `PRAGMA cipher_status` after every
+  `StoreError::ContainerAuthentication`, also on an overflow page, because the store reads `PRAGMA cipher_status` after every
   statement (spec §3.3.10; `every_op_on_a_tampered_page_fails_and_never_returns_a_changed_value`,
   `crates/store/tests/it/database/page_authentication.rs`). The page HMAC covers the page ciphertext, its IV and its
   page number only, so a page of an older copy put back at its own place passes it. Two attacks follow from that: a

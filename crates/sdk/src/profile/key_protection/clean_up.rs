@@ -124,7 +124,8 @@ pub(crate) fn find_a_leftover(
     match files.find_incomplete_creation() {
         Ok(found) => Ok(Some(found)),
         Err(
-            StoreError::DatabaseFile | StoreError::KeyFile(KeyFileError::KeyFileWithoutDatabase),
+            StoreError::StorageMissingOrPresent
+            | StoreError::KeyFile(KeyFileError::KeyFileWithoutDatabase),
         ) => Ok(None),
         Err(error) => Err(error),
     }

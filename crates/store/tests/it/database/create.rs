@@ -22,7 +22,10 @@ fn a_create_whose_open_fails_leaves_no_file_and_a_retry_succeeds() {
 
     let refused = Database::create(&path, &key).err().unwrap();
 
-    assert!(matches!(refused, StoreError::Sqlite(_)), "{refused:?}");
+    assert!(
+        matches!(refused, StoreError::BackendFault(Some(_))),
+        "{refused:?}"
+    );
     assert!(!path.exists(), "the new file is removed again");
 
     crate::test_files::remove_dir(&journal).unwrap();

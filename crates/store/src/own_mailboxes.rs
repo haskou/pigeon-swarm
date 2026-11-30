@@ -146,7 +146,7 @@ impl OwnMailbox {
 ///
 /// [`MailboxError::OwnMailboxAlreadyExists`] when the network already has a
 /// mailbox (nothing is written), [`StoreError::Protection`] or
-/// [`StoreError::Crypto`] when a key cannot be sealed, [`StoreError::Sqlite`].
+/// [`StoreError::Crypto`] when a key cannot be sealed, [`StoreError::BackendFault`].
 pub fn create(
     database: &Database,
     root_key: &RootKey,
@@ -213,7 +213,7 @@ pub fn create_in(
 /// this module writes, or a mailbox without the write key of its current
 /// version; [`MailboxError::MailboxKeyDoesNotOpen`] for a sealed key that does
 /// not open for its mailbox; [`StoreError::Protection`] for a format version or
-/// length the writer cannot produce; [`StoreError::Sqlite`].
+/// length the writer cannot produce; [`StoreError::BackendFault`].
 pub fn load(
     database: &Database,
     root_key: &RootKey,
@@ -243,7 +243,7 @@ pub fn load(
 /// # Errors
 ///
 /// [`MailboxError::OwnMailboxMalformed`] for a record name that is not the
-/// canonical name of a network, [`StoreError::Sqlite`].
+/// canonical name of a network, [`StoreError::BackendFault`].
 pub fn networks(database: &Database) -> Result<Vec<NetworkId>, StoreError> {
     database
         .names_with_prefix(MAILBOX_PREFIX)?

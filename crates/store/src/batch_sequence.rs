@@ -76,7 +76,7 @@ fn decode(record: &[u8]) -> Result<u64, StoreError> {
 ///
 /// [`BatchSequenceError::NodePeerIdInvalid`], [`BatchSequenceError::BatchSequenceMalformed`]
 /// for a record that is not exactly what this module writes (nothing is
-/// rewritten over it), [`StoreError::Sqlite`].
+/// rewritten over it), [`StoreError::BackendFault`].
 pub fn highest_sent(database: &Database, node_peer_id: &[u8]) -> Result<Option<u64>, StoreError> {
     database
         .get(&record_name(node_peer_id)?)?
@@ -112,7 +112,7 @@ pub fn record_sent(
 /// [`BatchSequenceError::BatchSequenceChanged`] when the stored value is no longer
 /// `expected`, which includes a record that is not the canonical encoding of
 /// it (read again and decide again; nothing was written);
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn raise_if(
     database: &Database,
     node_peer_id: &[u8],

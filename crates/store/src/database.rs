@@ -2,15 +2,16 @@
 //! The `SQLCipher` database and its fixed policy (spec §3.3, ADR 0006 section 2.3).
 //!
 //! Pragmas, each set and read back (a value that does not read back fails the open,
-//! [`StoreError::PolicyNotApplied`]): `key` in raw-key mode (no PBKDF2), `cipher_memory_security`
-//! ON (process-wide, switched on once and checked on each connection before the key statement),
-//! `cipher_log_level` NONE, `secure_delete` ON, `journal_mode` DELETE (no WAL), `temp_store`
-//! MEMORY, `synchronous` EXTRA and `fullfsync` ON. The reasons per pragma are in ADR 0006
-//! section 2.3.1, `database.rs`.
+//! [`StoreError::BackendPolicyNotApplied`]): `key` in raw-key mode (no PBKDF2),
+//! `cipher_memory_security` ON (process-wide, switched on once and checked on each connection
+//! before the key statement), `cipher_log_level` NONE, `secure_delete` ON, `journal_mode` DELETE
+//! (no WAL), `temp_store` MEMORY, `synchronous` EXTRA and `fullfsync` ON. The reasons per pragma
+//! are in ADR 0006 section 2.3.1, `database.rs`.
 //! After every statement the store reads `cipher_status`; a page that failed its HMAC reads `0`
-//! and the statement fails with [`StoreError::PageAuthentication`]. The rows carry their own tags
-//! and the file a keyed sum of them (ADR 0002 section 2.12): [`StoreError::RecordAuthentication`]
-//! (module `rows`), [`StoreError::RecordSetAuthentication`] (module `record_set`).
+//! and the statement fails with [`StoreError::ContainerAuthentication`]. The rows carry their own
+//! tags and the file a keyed sum of them (ADR 0002 section 2.12):
+//! [`StoreError::RecordAuthentication`] (module `rows`), [`StoreError::RecordSetAuthentication`]
+//! (module `record_set`).
 //! Order on every open: attached-database limit 0, memory security, key, `cipher_version` check
 //! (an empty one is a plain `SQLite` and fails before data is written), the rest of the policy,
 //! the tables, the record-set check, the format record.
@@ -81,7 +82,7 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::DatabaseFile`] when the file already exists, and the
+    /// [`StoreError::StorageMissingOrPresent`] when the file already exists, and the
     /// errors of [`Database::open`]; after such an error the new, empty file
     /// is removed again.
     pub fn create(path: &Path, key: &DatabaseKey) -> Result<Self, StoreError> {
@@ -92,7 +93,7 @@ impl Database {
         // depth for a database whose key an attacker cannot get (ADR 0008
         // section 2.10).
         create_new_private(path).map_err(|error| match error.kind() {
-            std::io::ErrorKind::AlreadyExists => StoreError::DatabaseFile,
+            std::io::ErrorKind::AlreadyExists => StoreError::StorageMissingOrPresent,
             _ => StoreError::from(error),
         })?;
         Self::connect(path, key, Tables::Create).inspect_err(|_| {
@@ -111,10 +112,10 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::DatabaseFile`] when the file is missing,
-    /// [`StoreError::WrongDatabaseKey`], [`StoreError::NotSqlcipher`],
-    /// [`StoreError::PolicyNotApplied`], [`StoreError::Sqlite`],
-    /// [`StoreError::PageAuthentication`], and
+    /// [`StoreError::StorageMissingOrPresent`] when the file is missing,
+    /// [`StoreError::KeyRefused`], [`StoreError::NoEncryption`],
+    /// [`StoreError::BackendPolicyNotApplied`], [`StoreError::BackendFault`],
+    /// [`StoreError::ContainerAuthentication`], and
     /// [`StoreError::RecordSetAuthentication`] when the file lacks a table or
     /// its head, when its pages fail `PRAGMA quick_check`, when the tags of
     /// its rows do not sum to its head, or when its rows are not in strictly
@@ -123,7 +124,7 @@ impl Database {
     /// record or one this build does not write (nothing is migrated).
     pub fn open(path: &Path, key: &DatabaseKey) -> Result<Self, StoreError> {
         if !path.is_file() {
-            return Err(StoreError::DatabaseFile);
+            return Err(StoreError::StorageMissingOrPresent);
         }
         Self::connect(path, key, Tables::Require)
     }
@@ -133,12 +134,14 @@ impl Database {
         let connection = open_connection(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let keyed = check_memory_security(&connection)
             .and_then(|()| apply_key(&connection, key, memory_security))
-            .and_then(|()| check_sqlcipher(&connection))
+            // A failing read of the version is reported as itself, not hidden.
+            .and_then(|()| read_pragma(&connection, "cipher_version"))
+            .and_then(|cipher_version| require_cipher(&cipher_version))
             .and_then(|()| apply_policy(&connection))
             // Making or requiring the tables reads page 1 at the latest: a wrong
             // key fails here if no pragma above touched the file. The
             // authentication check is last, so a wrong key stays
-            // `WrongDatabaseKey` (mapped below).
+            // `KeyRefused` (mapped below).
             .and_then(|()| match tables {
                 Tables::Create => record_set::create(&connection),
                 Tables::Require => record_set::require_tables(&connection),
@@ -157,7 +160,7 @@ impl Database {
                 Ok(database)
             }
             // SQLCipher reports a page that does not decrypt as "not a database".
-            Err(StoreError::Sqlite(ffi::SQLITE_NOTADB)) => Err(StoreError::WrongDatabaseKey),
+            Err(StoreError::BackendFault(Some(ffi::SQLITE_NOTADB))) => Err(StoreError::KeyRefused),
             Err(error) => Err(error),
         }
     }
@@ -176,8 +179,8 @@ impl Database {
     /// # Errors
     ///
     /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) when `name` is in the namespace of
-    /// the sessions table (nothing is written), [`StoreError::Sqlite`],
-    /// [`StoreError::PageAuthentication`], [`StoreError::RecordAuthentication`]
+    /// the sessions table (nothing is written), [`StoreError::BackendFault`],
+    /// [`StoreError::ContainerAuthentication`], [`StoreError::RecordAuthentication`]
     /// when the row it replaces does not match its tag (nothing is written).
     pub fn put(&self, name: &str, value: &[u8]) -> Result<(), StoreError> {
         refuse_reserved_writer_name(name)?;
@@ -196,8 +199,8 @@ impl Database {
     /// # Errors
     ///
     /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) when `name` is in the namespace of
-    /// the sessions table (nothing is written), [`StoreError::Sqlite`],
-    /// [`StoreError::PageAuthentication`], [`StoreError::RecordAuthentication`]
+    /// the sessions table (nothing is written), [`StoreError::BackendFault`],
+    /// [`StoreError::ContainerAuthentication`], [`StoreError::RecordAuthentication`]
     /// when the row already there does not match its tag.
     pub fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
         refuse_reserved_writer_name(name)?;
@@ -216,8 +219,8 @@ impl Database {
     /// # Errors
     ///
     /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) when `name` is in the namespace of
-    /// the sessions table (nothing is written), [`StoreError::Sqlite`],
-    /// [`StoreError::PageAuthentication`], [`StoreError::RecordAuthentication`]
+    /// the sessions table (nothing is written), [`StoreError::BackendFault`],
+    /// [`StoreError::ContainerAuthentication`], [`StoreError::RecordAuthentication`]
     /// when the stored row does not match its tag (nothing is written).
     pub fn replace_if(
         &self,
@@ -234,7 +237,7 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`],
+    /// [`StoreError::BackendFault`], [`StoreError::ContainerAuthentication`],
     /// [`StoreError::RecordAuthentication`] when the row does not match its
     /// tag (nothing is returned).
     pub fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
@@ -247,7 +250,7 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`].
+    /// [`StoreError::BackendFault`], [`StoreError::ContainerAuthentication`].
     pub fn names_with_prefix(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
         let names = self
             .connection
@@ -268,7 +271,7 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`],
+    /// [`StoreError::BackendFault`], [`StoreError::ContainerAuthentication`],
     /// [`StoreError::RecordAuthentication`] when the row does not match its
     /// tag (nothing is removed).
     pub fn delete(&self, name: &str) -> Result<(), StoreError> {
@@ -281,7 +284,7 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`].
+    /// [`StoreError::BackendFault`], [`StoreError::ContainerAuthentication`].
     pub fn pragma(&self, pragma: &'static str) -> Result<String, StoreError> {
         authenticated(&self.connection, read_pragma(&self.connection, pragma))
     }
@@ -298,7 +301,7 @@ fn refuse_reserved_writer_name(name: &str) -> Result<(), StoreError> {
 /// The one authentication check, run after every statement of the store.
 /// `SQLCipher` zeroes a page whose HMAC fails, hands it to `SQLite` as read and
 /// keeps `cipher_status` at `0` on the connection from then on. A status that
-/// is not `1` fails the statement with [`StoreError::PageAuthentication`],
+/// is not `1` fails the statement with [`StoreError::ContainerAuthentication`],
 /// whatever `result` holds; a status that cannot be read is that read's error.
 fn authenticated<T>(
     connection: &Connection,
@@ -307,7 +310,7 @@ fn authenticated<T>(
     if read_pragma(connection, "cipher_status")? == "1" {
         result
     } else {
-        Err(StoreError::PageAuthentication)
+        Err(StoreError::ContainerAuthentication)
     }
 }
 
@@ -387,11 +390,11 @@ fn apply_key(
     })
 }
 
-/// A non-empty `cipher_version`: the linked library is `SQLCipher`. A
-/// failing query is reported as itself, not hidden.
-fn check_sqlcipher(connection: &Connection) -> Result<(), StoreError> {
-    if read_pragma(connection, "cipher_version")?.is_empty() {
-        Err(StoreError::NotSqlcipher)
+/// A non-empty `cipher_version` is a library with encryption; an empty one is
+/// a plain `SQLite`, refused with [`StoreError::NoEncryption`].
+fn require_cipher(cipher_version: &str) -> Result<(), StoreError> {
+    if cipher_version.is_empty() {
+        Err(StoreError::NoEncryption)
     } else {
         Ok(())
     }
@@ -413,7 +416,7 @@ fn set_and_check(
     if read_pragma(connection, pragma)?.eq_ignore_ascii_case(expected) {
         Ok(())
     } else {
-        Err(StoreError::PolicyNotApplied(pragma))
+        Err(StoreError::BackendPolicyNotApplied(pragma))
     }
 }
 
@@ -509,6 +512,21 @@ mod tests {
         let _ = proof;
     }
 
+    /// The linked `SQLCipher` always reports a version, so the refusal of a
+    /// plain `SQLite` is driven here with the empty version it would report.
+    #[test]
+    fn a_library_without_a_cipher_version_is_refused_as_no_encryption() {
+        assert_eq!(require_cipher(""), Err(StoreError::NoEncryption));
+    }
+
+    #[test]
+    fn the_cipher_version_of_the_linked_library_is_accepted() {
+        let connection = open_memory_connection().expect("in-memory");
+        let version = read_pragma(&connection, "cipher_version").expect("read");
+        assert_ne!(version, "");
+        assert_eq!(require_cipher(&version), Ok(()));
+    }
+
     #[test]
     fn the_memory_security_setting_is_not_part_of_the_after_key_policy() {
         assert!(
@@ -530,7 +548,7 @@ mod tests {
     }
 
     /// A value that reads back differently from what the policy expects
-    /// refuses the open (`PolicyNotApplied`): the same check `apply_policy`
+    /// refuses the open (`BackendPolicyNotApplied`): the same check `apply_policy`
     /// runs on every open, driven here with a wrong expectation for the
     /// pragma, so a pragma that would not read back as set cannot pass.
     fn mismatch_is_refused(pragma: &'static str) {
@@ -538,7 +556,7 @@ mod tests {
         let connection = open_memory_connection().expect("in-memory");
         let refused = set_and_check(&connection, (pragma, value, "not-the-read-back"));
         assert!(
-            matches!(refused, Err(StoreError::PolicyNotApplied(name)) if name == pragma),
+            matches!(refused, Err(StoreError::BackendPolicyNotApplied(name)) if name == pragma),
             "{pragma}: {refused:?}"
         );
     }

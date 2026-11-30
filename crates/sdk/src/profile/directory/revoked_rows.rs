@@ -80,7 +80,7 @@ pub(in crate::profile) fn newly_revoked(
 
 /// Deletes, inside `transaction`, every session row of each of `keys` of the
 /// account `account_id`, under any device id, and the write grant each key gave
-/// in every network. Errors: `StoreError::Sqlite`.
+/// in every network. Errors: `StoreError::BackendFault`.
 pub(in crate::profile) fn delete_rows(
     transaction: &Transaction<'_>,
     account_id: &AccountId,
@@ -98,7 +98,7 @@ pub(in crate::profile) fn delete_rows(
 /// transaction per contact. A contact whose account holds no session row is not
 /// read ([`sessions::held_session_keys`]). A contact the store cannot read is
 /// skipped (the sweep only removes rows; its refusal comes when it is read); a
-/// database failure stops the open. Errors: `StoreError::Sqlite`.
+/// database failure stops the open. Errors: `StoreError::BackendFault`.
 pub(in crate::profile) fn sweep(database: &Database) -> Result<(), StoreError> {
     let held = sessions::held_session_keys(database)?;
     for listed in contacts::stored_account_ids(database)? {

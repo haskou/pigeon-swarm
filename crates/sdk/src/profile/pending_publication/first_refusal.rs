@@ -102,7 +102,7 @@ pub(super) fn record_first_refusal(
 
 /// Deletes the first refusal inside `transaction`, if there is one: the
 /// publication it was about moved, finished or was replaced. Errors:
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub(super) fn clear_in(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     transaction.delete(FIRST_REFUSAL_RECORD_NAME)?;
     Ok(())

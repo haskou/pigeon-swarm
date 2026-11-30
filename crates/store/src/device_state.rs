@@ -49,7 +49,7 @@ impl DeviceState {
     /// concurrent creator is gone again at the read-back,
     /// [`StoreError::Protection`] when the key does not open under
     /// `root_key` (another profile's root key, an edited record, a format
-    /// version this build does not read), and [`StoreError::Sqlite`].
+    /// version this build does not read), and [`StoreError::BackendFault`].
     pub fn load_or_create(database: &Database, root_key: &RootKey) -> Result<Self, StoreError> {
         match Self::load(database, root_key)? {
             Some(state) => Ok(state),

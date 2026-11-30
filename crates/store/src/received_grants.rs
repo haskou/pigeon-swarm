@@ -58,7 +58,7 @@ pub enum GrantOutcome {
 /// [`MailboxError::ReceivedGrantMalformed`] for a held record that is not
 /// exactly what this module writes (it is not overwritten),
 /// [`StoreError::Protection`] or [`StoreError::Crypto`] when the key cannot be
-/// sealed, [`StoreError::Sqlite`]. Nothing is written on any error.
+/// sealed, [`StoreError::BackendFault`]. Nothing is written on any error.
 pub fn store(
     database: &Database,
     root_key: &RootKey,
@@ -185,7 +185,7 @@ const fn count_key_work(_work: KeyWork) {}
 /// this module writes, [`MailboxError::MailboxKeyDoesNotOpen`] for a sealed key
 /// that does not open for its record (another root key, an edit, a key of
 /// another kind or mailbox), [`StoreError::Protection`] for a format version
-/// or length the writer cannot produce, [`StoreError::Sqlite`].
+/// or length the writer cannot produce, [`StoreError::BackendFault`].
 pub fn load(
     database: &Database,
     root_key: &RootKey,
@@ -219,7 +219,7 @@ pub fn load(
 ///
 /// # Errors
 ///
-/// [`MailboxError::ReceivedGrantMalformed`], [`StoreError::Sqlite`].
+/// [`MailboxError::ReceivedGrantMalformed`], [`StoreError::BackendFault`].
 pub fn held_version(
     database: &Database,
     sender: &SenderDeviceAddress,
@@ -237,7 +237,7 @@ pub fn held_version(
 /// # Errors
 ///
 /// [`MailboxError::ReceivedGrantMalformed`] for a record name that is not the
-/// canonical name of a grant, [`StoreError::Sqlite`].
+/// canonical name of a grant, [`StoreError::BackendFault`].
 pub fn held(database: &Database) -> Result<Vec<(SenderDeviceAddress, NetworkId)>, StoreError> {
     database
         .names_with_prefix(GRANT_PREFIX)?
@@ -255,7 +255,7 @@ pub fn held(database: &Database) -> Result<Vec<(SenderDeviceAddress, NetworkId)>
 ///
 /// # Errors
 ///
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn delete_sender_in(
     transaction: &Transaction<'_>,
     sender: &SenderDeviceAddress,

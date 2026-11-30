@@ -47,7 +47,7 @@ fn registered_name(network_hex: &str, node_address: &str) -> String {
 /// [`MailboxError::OwnMailboxNotStored`] for a mailbox built in memory (nothing
 /// is read); [`MailboxError::OwnMailboxMalformed`] when the record is not exactly
 /// what [`mark_registered`] writes (format byte, exact length) or names another
-/// mailbox; [`StoreError::Sqlite`].
+/// mailbox; [`StoreError::BackendFault`].
 pub fn registered_version(
     database: &Database,
     mailbox: &OwnMailbox,
@@ -78,7 +78,7 @@ pub fn registered_version(
 /// # Errors
 ///
 /// [`MailboxError::OwnMailboxNotStored`] for a mailbox built in memory (nothing
-/// is written); [`StoreError::Sqlite`].
+/// is written); [`StoreError::BackendFault`].
 pub fn mark_registered(
     database: &Database,
     mailbox: &OwnMailbox,
@@ -150,7 +150,7 @@ impl StaleRegistrations {
 ///
 /// [`MailboxError::OwnMailboxNotStored`] for a mailbox built in memory (nothing
 /// is read); [`MailboxError::OwnMailboxMalformed`] for a record name whose node
-/// part is not canonical lower-case hex of UTF-8 text; [`StoreError::Sqlite`].
+/// part is not canonical lower-case hex of UTF-8 text; [`StoreError::BackendFault`].
 pub fn stale_registrations(
     database: &Database,
     mailbox: &OwnMailbox,
@@ -178,7 +178,7 @@ pub fn stale_registrations(
 ///
 /// # Errors
 ///
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn discard_stale_registrations_in(
     transaction: &Transaction<'_>,
     stale: &StaleRegistrations,

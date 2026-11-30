@@ -41,7 +41,7 @@ const ACCEPTED_RECORD: [u8; 1] = [FORMAT_ACCEPTED];
 ///
 /// [`ContactError::CorrespondentMalformed`] when the stored record of the account
 /// is not the one this module writes (it is not overwritten);
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn add(database: &Database, account_id: &AccountId) -> Result<(), StoreError> {
     add_named(database, &record_name(account_id))
 }
@@ -81,7 +81,7 @@ pub fn add_carried_in(
 /// [`ContactError::CorrespondentMalformed`] for a stored record that is not the
 /// one this module writes: a damaged record is never read as "not a
 /// correspondent", so the caller refuses instead of guessing;
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn contains(database: &Database, account_id: &AccountId) -> Result<bool, StoreError> {
     database
         .get(&record_name(account_id))?

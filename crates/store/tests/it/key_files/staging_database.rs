@@ -130,7 +130,7 @@ fn a_stale_staging_database_is_refused_until_it_is_removed() {
 
     let refused = files.create_staging_database(&mut lock, &database_key());
 
-    assert_eq!(refused.err(), Some(StoreError::DatabaseFile));
+    assert_eq!(refused.err(), Some(StoreError::StorageMissingOrPresent));
     assert_eq!(
         std::fs::read(sibling(&database, ".creating")).unwrap(),
         b"a half-written database"

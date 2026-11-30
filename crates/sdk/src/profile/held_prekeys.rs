@@ -96,7 +96,7 @@ impl Profile {
     /// the public halves are sent: if this fails nothing is sent, and a failed
     /// send afterwards keeps the keys, which is safe. Errors:
     /// `PrivatePrekeysAlreadyHeld`, [`StoreError::Protection`],
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::BackendFault`].
     pub(crate) fn keep_private_prekeys(&self, prekeys: &PrivatePrekeys) -> Result<(), StoreError> {
         private_prekeys::keep(&self.database, &self.root_key, prekeys)
     }

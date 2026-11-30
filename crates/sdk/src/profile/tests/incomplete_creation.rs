@@ -133,7 +133,10 @@ fn a_creation_beside_a_key_file_whose_database_moved_away_keeps_every_file() {
         });
 
         assert!(
-            matches!(identity, Err(ProfileError::Store(StoreError::DatabaseFile))),
+            matches!(
+                identity,
+                Err(ProfileError::Store(StoreError::StorageMissingOrPresent))
+            ),
             "{tier:?}: {:?}",
             identity.err()
         );
@@ -268,14 +271,17 @@ fn an_existing_open_beside_a_database_moved_away_reports_as_before() {
     });
 
     assert!(
-        matches!(existing, Err(ProfileError::Store(StoreError::DatabaseFile))),
+        matches!(
+            existing,
+            Err(ProfileError::Store(StoreError::StorageMissingOrPresent))
+        ),
         "{:?}",
         existing.err()
     );
     assert!(
         matches!(
             unconfirmed,
-            Err(ProfileError::Store(StoreError::DatabaseFile))
+            Err(ProfileError::Store(StoreError::StorageMissingOrPresent))
         ),
         "{:?}",
         unconfirmed.err()

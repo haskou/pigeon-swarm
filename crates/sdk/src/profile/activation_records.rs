@@ -192,7 +192,7 @@ fn insert(transaction: &Transaction<'_>, name: &str, value: &[u8]) -> Result<(),
     if transaction.put_if_absent(name, value)? {
         Ok(())
     } else {
-        Err(StoreError::DatabaseFile)
+        Err(StoreError::StorageMissingOrPresent)
     }
 }
 

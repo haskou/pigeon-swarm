@@ -175,7 +175,7 @@ impl Profile {
     /// record `read` (see the module documentation); nothing for no change.
     /// Errors: [`ContactError::TrustChanged`] when the record moved since
     /// `read` (nothing was written; read again and decide again);
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::BackendFault`].
     pub(in crate::profile) fn mark_identity_change(
         &self,
         read: &TrustRead,

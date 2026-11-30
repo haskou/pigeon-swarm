@@ -220,7 +220,7 @@ pub struct Pending {
 /// # Errors
 ///
 /// [`ContactError::FanoutRecordMalformed`] for a stored value under the name
-/// that does not read canonically; [`StoreError::Sqlite`].
+/// that does not read canonically; [`StoreError::BackendFault`].
 pub fn add_pending_in(
     transaction: &Transaction<'_>,
     account: &[u8; ACCOUNT_ID_LEN],
@@ -240,7 +240,7 @@ pub fn add_pending_in(
 ///
 /// # Errors
 ///
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn list(database: &Database) -> Result<Pending, StoreError> {
     let mut pending = Pending {
         records: Vec::new(),
@@ -269,7 +269,7 @@ pub fn list(database: &Database) -> Result<Pending, StoreError> {
 /// [`ContactError::FanoutChanged`] when another writer moved the record since it
 /// was read, or it is no longer stored (nothing is written; read it again);
 /// [`ContactError::FanoutRecordMalformed`] when the new record would exceed its
-/// bound; [`StoreError::Sqlite`].
+/// bound; [`StoreError::BackendFault`].
 pub fn mark_done(
     database: &Database,
     record: &FanoutRecord,
@@ -292,7 +292,7 @@ pub fn mark_done(
 /// # Errors
 ///
 /// [`ContactError::FanoutChanged`] when the stored value is not those bytes
-/// (nothing is deleted); [`StoreError::Sqlite`].
+/// (nothing is deleted); [`StoreError::BackendFault`].
 pub fn finish(database: &Database, record: &FanoutRecord) -> Result<(), StoreError> {
     let name = record_name(&record.account);
     let expected = record.encode()?;

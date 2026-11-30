@@ -316,7 +316,7 @@ fn an_incomplete_creation_is_removed_only_while_no_database_file_is_there() {
 
     assert_eq!(
         files.clear_incomplete_creation(&mut profile_lock),
-        Err(StoreError::DatabaseFile)
+        Err(StoreError::StorageMissingOrPresent)
     );
     assert!(key_file_path(&database).exists());
     assert!(locator_path(&database, 0x10).exists());

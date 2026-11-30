@@ -186,7 +186,10 @@ fn a_clearing_beside_a_database_file_lists_nothing() {
     let log = Log::default();
     let files = Files::logging(&profile, &log);
 
-    assert_eq!(clear(&profile, &files), Err(StoreError::DatabaseFile));
+    assert_eq!(
+        clear(&profile, &files),
+        Err(StoreError::StorageMissingOrPresent)
+    );
 
     assert_eq!(log.events(), NO_EVENT);
     assert_eq!(profile.snapshot(), before);

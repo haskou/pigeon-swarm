@@ -110,7 +110,7 @@ fn read_optional_key(reader: &mut RecordReader<'_>) -> Result<Option<PqKeyBytes>
 /// # Errors
 ///
 /// [`ContactError::TrustMalformed`] for a stored value that is not canonical
-/// (never read as "absent"); [`StoreError::Sqlite`].
+/// (never read as "absent"); [`StoreError::BackendFault`].
 pub fn load(database: &Database, account_id: &AccountId) -> Result<TrustRead, StoreError> {
     load_from(database, account_id)
 }
@@ -143,7 +143,7 @@ fn load_from(writer: &impl RawRecords, account_id: &AccountId) -> Result<TrustRe
 ///
 /// [`ContactError::TrustChanged`] when another writer moved the state since it
 /// was read (read again and decide again; nothing was written);
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 #[expect(
     clippy::needless_pass_by_value,
     reason = "the verdict is consumed so one decision writes once (tests/trust_verdict_ui)"

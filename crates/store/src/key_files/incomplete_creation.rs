@@ -39,7 +39,7 @@ impl KeyFiles<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::DatabaseFile`] when a database file is there;
+    /// [`StoreError::StorageMissingOrPresent`] when a database file is there;
     /// [`KeyFileError::KeyFileWithoutDatabase`] when a key file is there without
     /// its staging database; [`StoreError::Io`] when the database path, the key
     /// file or the staging name cannot be read (never taken for an absence).

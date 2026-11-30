@@ -173,7 +173,7 @@ fn record_name(account_hex: &str) -> String {
 /// canonical; [`ContactError::ContactDeviceNoticesFull`] when more than
 /// [`MAX_REVOKED_KEYS`] notices would name a device, which the revoked set of
 /// `record` bounds; [`ContactError::ContactDeviceNoticesChanged`] when the stored
-/// record changed during the call; [`StoreError::Sqlite`].
+/// record changed during the call; [`StoreError::BackendFault`].
 pub fn raise_in(
     transaction: &Transaction<'_>,
     account_id: &AccountId,
@@ -281,7 +281,7 @@ fn fold_unheld(notices: &mut Notices, record: &ContactRecord, raised_at: u64) ->
 /// # Errors
 ///
 /// [`ContactError::ContactDeviceNoticesMalformed`] for a record that is not
-/// canonical or that belongs to no stored contact; [`StoreError::Sqlite`].
+/// canonical or that belongs to no stored contact; [`StoreError::BackendFault`].
 pub fn pending(database: &Database) -> Result<ContactNotices, StoreError> {
     let mut pending = ContactNotices::default();
     for name in database.names_with_prefix(NAME_PREFIX)? {
@@ -346,7 +346,7 @@ struct Acknowledged {
 ///
 /// [`ContactError::ContactDeviceNoticesMalformed`] for a stored record that is not
 /// canonical (nothing is changed); [`ContactError::ContactDeviceNoticesChanged`]
-/// when a record changed during the call; [`StoreError::Sqlite`].
+/// when a record changed during the call; [`StoreError::BackendFault`].
 pub fn acknowledge(
     database: &Database,
     notices: &[ContactDeviceNotice],

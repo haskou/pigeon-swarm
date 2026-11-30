@@ -79,7 +79,7 @@ fn a_destination_that_appears_at_the_promotion_is_a_database_file_error() {
 
     let result = promote_through(&database, &failing);
 
-    assert_eq!(result, Err(StoreError::DatabaseFile));
+    assert_eq!(result, Err(StoreError::StorageMissingOrPresent));
     assert_eq!(files_left(&database), [".creating", ".lock", ".rootkey"]);
 }
 
@@ -105,7 +105,7 @@ fn a_directory_sync_that_fails_after_the_rename_keeps_the_key_file() {
         KeyFiles::new(&database, &PlatformFiles)
             .unwrap()
             .clear_incomplete_creation(&mut profile_lock),
-        Err(StoreError::DatabaseFile)
+        Err(StoreError::StorageMissingOrPresent)
     );
     assert_eq!(
         std::fs::read(key_file_path(&database)).unwrap(),

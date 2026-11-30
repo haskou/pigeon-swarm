@@ -162,7 +162,7 @@ impl OfferedKeys {
 /// # Errors
 ///
 /// [`OwnRecordError::OfferedKeysMalformed`] for a record that is not exactly what
-/// this module writes (nothing is rewritten over it), [`StoreError::Sqlite`].
+/// this module writes (nothing is rewritten over it), [`StoreError::BackendFault`].
 pub fn load(database: &Database) -> Result<Option<OfferedKeys>, StoreError> {
     database
         .get(RECORD_NAME)?
@@ -177,7 +177,7 @@ pub fn load(database: &Database) -> Result<Option<OfferedKeys>, StoreError> {
 ///
 /// [`OwnRecordError::OfferedKeysChanged`] when the stored value is no longer
 /// `expected` (read again and decide again; nothing was written);
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn replace(
     database: &Database,
     expected: Option<&OfferedKeys>,

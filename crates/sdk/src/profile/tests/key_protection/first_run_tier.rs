@@ -95,7 +95,7 @@ fn a_refused_password_or_database_file_asks_the_store_nothing() {
     assert!(empty_check.is_err());
     assert!(matches!(
         database_file,
-        Err(ProfileError::Store(StoreError::DatabaseFile))
+        Err(ProfileError::Store(StoreError::StorageMissingOrPresent))
     ));
     assert_eq!(store.calls(), Vec::<StoreCall>::new());
 }

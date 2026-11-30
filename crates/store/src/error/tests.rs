@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Each family of [`StoreError`] converts into it with `From`, and the wrapper
-//! shows the text of the family variant unchanged.
+//! Each family of [`StoreError`] converts into it with `From`, the wrapper
+//! shows the text of the family variant unchanged, and the database classes
+//! name no backend and carry no key, path or value (ADR 0028 section 2.1,
+//! rule 7).
 
 use super::*;
 
@@ -58,4 +60,68 @@ fn the_wrapper_shows_the_text_of_the_family_variant_and_nothing_else() {
         StoreError::Mailbox(MailboxError::SenderAddressInvalid).to_string(),
         "the sender device address is not canonical"
     );
+}
+
+#[test]
+fn each_database_class_shows_a_fixed_text_that_names_no_backend() {
+    let shown = [
+        (
+            StoreError::KeyRefused,
+            "the database does not open with this key",
+        ),
+        (
+            StoreError::ContainerAuthentication,
+            "a page of the database failed its authentication",
+        ),
+        (
+            StoreError::NoEncryption,
+            "the database library has no encryption",
+        ),
+        (
+            StoreError::BackendPolicyNotApplied("secure_delete"),
+            "the database policy `secure_delete` could not be applied",
+        ),
+        (
+            StoreError::StorageMissingOrPresent,
+            "the database file is missing or already present",
+        ),
+        (StoreError::BackendFault(Some(26)), "backend fault 26"),
+        (StoreError::BackendFault(None), "backend fault"),
+    ];
+    for (error, text) in shown {
+        assert_eq!(error.to_string(), text);
+        assert!(!text.to_ascii_lowercase().contains("sqlite"), "{text}");
+        assert!(!text.to_ascii_lowercase().contains("sqlcipher"), "{text}");
+    }
+}
+
+#[test]
+fn a_driver_failure_keeps_its_result_code_and_drops_its_message() {
+    let message = "unable to open /home/someone/profile.db".to_owned();
+    let failure = rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+        Some(message),
+    );
+
+    let error = StoreError::from(failure);
+
+    assert_eq!(
+        error,
+        StoreError::BackendFault(Some(rusqlite::ffi::SQLITE_CANTOPEN))
+    );
+    let shown = format!("{error} {error:?}");
+    assert!(!shown.contains('/'), "{shown}");
+    assert!(!shown.contains("profile.db"), "{shown}");
+}
+
+#[test]
+fn a_driver_failure_without_a_result_code_is_a_fault_with_no_code_and_no_value() {
+    let failure = rusqlite::Error::InvalidParameterName("/home/someone/secret".to_owned());
+
+    let error = StoreError::from(failure);
+
+    assert_eq!(error, StoreError::BackendFault(None));
+    let shown = format!("{error} {error:?}");
+    assert!(!shown.contains('/'), "{shown}");
+    assert!(!shown.contains("secret"), "{shown}");
 }

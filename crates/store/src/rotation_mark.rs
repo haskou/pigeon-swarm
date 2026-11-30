@@ -45,7 +45,7 @@ impl From<RoundRefusal> for StoreError {
 /// # Errors
 ///
 /// [`OwnDeviceError::RotationMarkMalformed`] for a record that is not exactly
-/// what this module writes (nothing is rewritten over it), [`StoreError::Sqlite`].
+/// what this module writes (nothing is rewritten over it), [`StoreError::BackendFault`].
 pub fn load(database: &Database) -> Result<Option<RotationMark>, StoreError> {
     database
         .get(RECORD_NAME)?
@@ -64,7 +64,7 @@ pub fn load(database: &Database) -> Result<Option<RotationMark>, StoreError> {
 /// # Errors
 ///
 /// [`OwnDeviceError::RotationMarkMalformed`] for a stored record that is not
-/// canonical; [`StoreError::Sqlite`].
+/// canonical; [`StoreError::BackendFault`].
 pub fn unfinished(
     database: &Database,
     mailboxes: &[NetworkId],
@@ -90,7 +90,7 @@ pub fn unfinished(
 ///
 /// [`OwnDeviceError::RotationMarkMalformed`] for a stored record that is not
 /// canonical (nothing is decided from it, nothing is written over it);
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn read_in(transaction: &Transaction<'_>) -> Result<RoundRead, StoreError> {
     match transaction.get(RECORD_NAME)? {
         None => Ok(RoundRead::absent()),
@@ -110,7 +110,7 @@ pub fn read_in(transaction: &Transaction<'_>) -> Result<RoundRead, StoreError> {
 /// [`OwnDeviceError::RotationMarkChanged`] when the record is not the bytes the
 /// verdict was decided from, or changes before the write (read and decide again;
 /// nothing was written); [`OwnDeviceError::RotationMarkMalformed`];
-/// [`StoreError::Sqlite`]. The caller returns an error from its closure, which
+/// [`StoreError::BackendFault`]. The caller returns an error from its closure, which
 /// rolls the transaction back.
 #[expect(
     clippy::needless_pass_by_value,

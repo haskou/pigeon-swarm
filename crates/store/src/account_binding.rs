@@ -34,7 +34,7 @@ const SEALED_SEED_RECORD_NAME: &str = "seed.sealed.v1";
 ///
 /// [`IdentityError::AccountMismatch`] when the profile is bound to another
 /// account, [`IdentityError::AccountRecordMalformed`] when the stored record is
-/// not 32 bytes (nothing is rewritten over it), [`StoreError::Sqlite`].
+/// not 32 bytes (nothing is rewritten over it), [`StoreError::BackendFault`].
 pub fn bind_or_check(database: &Database, account_id: &AccountId) -> Result<(), StoreError> {
     bind_or_check_on(database, account_id)
 }
@@ -51,7 +51,7 @@ pub fn bind_or_check(database: &Database, account_id: &AccountId) -> Result<(), 
 ///
 /// [`IdentityError::AccountMismatch`] when the profile is bound to another
 /// account (nothing is stored), [`IdentityError::AccountRecordMalformed`],
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn bind_with_sealed_seed(
     database: &Database,
     account_id: &AccountId,
@@ -70,7 +70,7 @@ pub fn bind_with_sealed_seed(
 /// # Errors
 ///
 /// [`IdentityError::AccountRecordMalformed`] when the record is not 32 bytes,
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn stored_account(database: &Database) -> Result<Option<[u8; ACCOUNT_ID_LEN]>, StoreError> {
     let Some(stored) = database.get(RECORD_NAME)? else {
         return Ok(None);
@@ -86,7 +86,7 @@ pub fn stored_account(database: &Database) -> Result<Option<[u8; ACCOUNT_ID_LEN]
 ///
 /// [`StoreError::Protection`] with the version or length error of
 /// `SealedSeed::from_bytes` for a record that is not one sealed seed;
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn sealed_seed(database: &Database) -> Result<Option<SealedSeed>, StoreError> {
     database
         .get(SEALED_SEED_RECORD_NAME)?

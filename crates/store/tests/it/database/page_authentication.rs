@@ -6,7 +6,7 @@
 //! an overflow page comes back as a zero value tail with no error, and the
 //! connection reads zeros from then on. The store reads `PRAGMA cipher_status`
 //! after every statement and fails the statement with
-//! `StoreError::PageAuthentication` when it is not `1`. These tests tamper with
+//! `StoreError::ContainerAuthentication` when it is not `1`. These tests tamper with
 //! a real file (a real `SQLCipher` database, real keys) whose values are large
 //! enough to spill into overflow pages: 1000 bytes (one overflow page) and 5000
 //! bytes (a chain of two). The open runs `PRAGMA quick_check` and reads the
@@ -14,7 +14,7 @@
 //! it reads every page in use (b-tree, overflow and freelist trunk pages; a
 //! free leaf page is listed, not read, and holds no row), and a page in use
 //! tampered at rest already fails the open with
-//! `StoreError::PageAuthentication`; such a failed open counts as the refusal
+//! `StoreError::ContainerAuthentication`; such a failed open counts as the refusal
 //! of the operation. The pages the open read stay in the page cache of the
 //! connection, so the cases of a page changed while a connection is open (3.3,
 //! 3.4) also commit through a second handle on the file, as any other writer
@@ -180,7 +180,7 @@ fn refused_or_untampered<T: PartialEq + std::fmt::Debug>(
             assert_eq!(&seen, untampered, "{what}: a changed result");
             false
         }
-        Err(StoreError::PageAuthentication) => true,
+        Err(StoreError::ContainerAuthentication) => true,
         Err(other) => panic!("{what}: {other:?} instead of the page authentication error"),
     }
 }
@@ -313,10 +313,10 @@ fn after_one_page_authentication_failure_every_later_op_fails() {
     );
     assert_eq!(
         refusal(database.get(target)),
-        Some(StoreError::PageAuthentication)
+        Some(StoreError::ContainerAuthentication)
     );
 
-    let refused = Some(StoreError::PageAuthentication);
+    let refused = Some(StoreError::ContainerAuthentication);
     assert_eq!(refusal(database.get(intact)), refused, "get");
     assert_eq!(refusal(database.names_with_prefix("row-")), refused, "list");
     assert_eq!(refusal(database.put("row-new", b"value")), refused, "put");
@@ -385,7 +385,7 @@ fn a_wrong_key_still_reads_as_wrong_database_key() {
     let (_, other_key, _) = real_keys();
     assert_eq!(
         Database::open(&path, &other_key).err(),
-        Some(StoreError::WrongDatabaseKey)
+        Some(StoreError::KeyRefused)
     );
     for offset in [3, 100] {
         let mut bytes = profile.original.clone();
@@ -393,7 +393,7 @@ fn a_wrong_key_still_reads_as_wrong_database_key() {
         crate::test_files::write(&path, &bytes).unwrap();
         assert_eq!(
             Database::open(&path, &profile.key).err(),
-            Some(StoreError::WrongDatabaseKey),
+            Some(StoreError::KeyRefused),
             "byte {offset} of page 1 flipped"
         );
     }

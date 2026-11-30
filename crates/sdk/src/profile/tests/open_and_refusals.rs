@@ -142,7 +142,7 @@ fn a_database_file_without_a_key_file_is_refused_and_no_key_file_is_written() {
 
     assert!(matches!(
         error,
-        ProfileError::Store(StoreError::DatabaseFile)
+        ProfileError::Store(StoreError::StorageMissingOrPresent)
     ));
     assert_eq!(file_names(directory.path()), ["profile.db"]);
 }
@@ -173,7 +173,7 @@ fn a_missing_database_file_is_refused_and_not_silently_recreated() {
 
     assert!(matches!(
         error,
-        ProfileError::Store(StoreError::DatabaseFile)
+        ProfileError::Store(StoreError::StorageMissingOrPresent)
     ));
 }
 

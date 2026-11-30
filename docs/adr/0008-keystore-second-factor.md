@@ -797,7 +797,7 @@ The reasons:
     Both product sites pass `os_keychain_source()` inline.
   - *Clearing order* (H4r): (1) the lock of another database, before any file operation; (2) the proof of an incomplete
     creation, read only (`KeyFiles::find_incomplete_creation`, at most three port reads): a regular file at the database
-    path (a symlink to one counts) is `DatabaseFile`; a key-file name that holds an entry (absent only on `NotFound`;
+    path (a symlink to one counts) is `StorageMissingOrPresent`; a key-file name that holds an entry (absent only on `NotFound`;
     any bytes, malformed or oversized, count, and are never decoded) with no regular file at the staging name
     `<db>.creating` (its journal alone, or a directory there, is none) is `KeyFileWithoutDatabase`; a name that cannot
     be read is `Io`. Each of these removes and writes nothing. An incomplete creation is no database file and either no
@@ -816,7 +816,7 @@ The reasons:
     next unlock), so a creation at a free path runs no clean-up beyond its own. What it leaves there holds no live
     secret and blocks no creation: key-file temporaries of a crash before the link (dead wraps, at most one of
     `KEY_FILE_MAX_LEN` per crash) stay until the next rewrite or removal of the key file, and hardware locator files
-    stay until a later locator write of their kind overwrites them or the profile removal removes them. A `DatabaseFile`
+    stay until a later locator write of their kind overwrites them or the profile removal removes them. A `StorageMissingOrPresent`
     or `KeyFileWithoutDatabase` refusal runs no clean-up: the open goes on as before (`CreateNew` answers
     `AlreadyExists`, `OpenOrCreate` unlocks), and the activation answers `AlreadyExists`. The three T1 listing errors
     are logged by class and the creation or activation goes on; any other error refuses the creation with nothing

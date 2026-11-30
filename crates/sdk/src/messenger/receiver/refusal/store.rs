@@ -119,15 +119,14 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
         )
         | StoreError::Protection(_)
         | StoreError::Crypto(_)
-        | StoreError::WrongDatabaseKey
-        | StoreError::NotSqlcipher
-        | StoreError::PolicyNotApplied(_)
-        | StoreError::DatabaseFile
-        | StoreError::Sqlite(_)
-        | StoreError::PageAuthentication
+        | StoreError::KeyRefused
+        | StoreError::NoEncryption
+        | StoreError::BackendPolicyNotApplied(_)
+        | StoreError::StorageMissingOrPresent
+        | StoreError::BackendFault(_)
+        | StoreError::ContainerAuthentication
         | StoreError::RecordAuthentication
         | StoreError::RecordSetAuthentication
-        | StoreError::SqliteDriver
         | StoreError::Io(_)
         | StoreError::ProfileFormat(
             ProfileFormatError::Missing

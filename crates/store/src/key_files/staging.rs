@@ -42,7 +42,7 @@ impl KeyFiles<'_> {
     /// `lock` is not the lock of this database;
     /// [`KeyFileError::AlreadyExists`](crate::error::KeyFileError::AlreadyExists)
     /// with no file created when the key-file name holds an entry of any bytes,
-    /// or cannot be read; [`StoreError::DatabaseFile`] with the existing file or
+    /// or cannot be read; [`StoreError::StorageMissingOrPresent`] with the existing file or
     /// directory untouched when the staging name is taken; otherwise the errors of
     /// [`Database::create`] (the new file is removed again).
     pub fn create_staging_database(
@@ -98,7 +98,7 @@ impl KeyFiles<'_> {
     /// # Errors
     ///
     /// [`KeyFileError::LockOfAnotherDatabase`](crate::error::KeyFileError::LockOfAnotherDatabase) before any file operation, when
-    /// `lock` is not the lock of this database; [`StoreError::DatabaseFile`]
+    /// `lock` is not the lock of this database; [`StoreError::StorageMissingOrPresent`]
     /// with nothing renamed when a database file is there, or appears at the
     /// rename (`AlreadyExists` of the port); [`StoreError::Io`] when the
     /// database path cannot be read or the promotion fails. A failure before
@@ -111,7 +111,7 @@ impl KeyFiles<'_> {
         self.files
             .promote_staging(lock.staging_promotion())
             .map_err(|error| match error.kind() {
-                io::ErrorKind::AlreadyExists => StoreError::DatabaseFile,
+                io::ErrorKind::AlreadyExists => StoreError::StorageMissingOrPresent,
                 _ => StoreError::from(error),
             })
     }
@@ -128,12 +128,12 @@ impl KeyFiles<'_> {
         first_failure.map_or(Ok(()), |failure| Err(failure.into()))
     }
 
-    /// [`StoreError::DatabaseFile`] when a regular file is at the database
+    /// [`StoreError::StorageMissingOrPresent`] when a regular file is at the database
     /// path, read through the port; [`StoreError::Io`] when the path cannot
     /// be read (never taken for a free path).
     pub(super) fn refuse_a_database_file(&self) -> Result<(), StoreError> {
         if self.files.is_regular_file(&self.database)? {
-            Err(StoreError::DatabaseFile)
+            Err(StoreError::StorageMissingOrPresent)
         } else {
             Ok(())
         }

@@ -122,8 +122,8 @@ fn retryable_refusals() -> Vec<NamedRefusal> {
     vec![
         ("Contended", || ReceiveError::Contended),
         ("NoHeldPrekeys", || ReceiveError::NoHeldPrekeys),
-        ("Store(Sqlite)", || {
-            ReceiveError::Store(StoreError::Sqlite(5))
+        ("Store(BackendFault)", || {
+            ReceiveError::Store(StoreError::BackendFault(Some(5)))
         }),
         ("Store(Io)", || {
             ReceiveError::Store(StoreError::Io(std::io::ErrorKind::PermissionDenied))
@@ -215,7 +215,7 @@ async fn a_store_fault_keeps_the_blob_and_a_later_read_opens_it() {
     opens.script(
         &blob,
         &[Step::Refuses(|| {
-            ReceiveError::Store(StoreError::SqliteDriver)
+            ReceiveError::Store(StoreError::BackendFault(None))
         })],
     );
     let mut receiver = fixture.receiver_opening(&node, Box::new(opens));

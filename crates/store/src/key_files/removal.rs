@@ -158,7 +158,7 @@ impl KeyFiles<'_> {
     /// [`KeyFileError::LockOfAnotherDatabase`] before any file operation, when
     /// `lock` is not the lock of this database. With nothing removed or written:
     /// the refusals of [`KeyFiles::find_incomplete_creation`]
-    /// ([`StoreError::DatabaseFile`], [`KeyFileError::KeyFileWithoutDatabase`],
+    /// ([`StoreError::StorageMissingOrPresent`], [`KeyFileError::KeyFileWithoutDatabase`],
     /// [`StoreError::Io`] of a name that cannot be read). Then [`StoreError::Io`]
     /// when the key file cannot go, with every locator and the staging files kept;
     /// then the first failure of the staging files, each tried, as

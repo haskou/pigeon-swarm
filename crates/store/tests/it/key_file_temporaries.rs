@@ -219,7 +219,7 @@ fn clearing_beside_a_database_file_removes_no_temporary() {
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
     let cleared = files.clear_incomplete_creation(&mut lock);
 
-    assert_eq!(cleared, Err(StoreError::DatabaseFile));
+    assert_eq!(cleared, Err(StoreError::StorageMissingOrPresent));
     assert_eq!(listing(directory.path()).unwrap(), before);
 }
 

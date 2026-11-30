@@ -62,7 +62,7 @@ impl SeenBaseKeys for SeenBaseKeyTable<'_> {
 ///
 /// [`SessionError::SeenBaseKeyMalformed`] for a stored record that is not the one
 /// this module writes: a damaged record is never read as "not seen";
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn contains(database: &Database, base_key: &SeenBaseKey) -> Result<bool, StoreError> {
     contains_named(database, &record_name(base_key))
 }
@@ -77,7 +77,7 @@ pub fn contains(database: &Database, base_key: &SeenBaseKey) -> Result<bool, Sto
 /// # Errors
 ///
 /// [`SessionError::SeenBaseKeyMalformed`] when the stored record is not the one
-/// this module writes; [`StoreError::Sqlite`].
+/// this module writes; [`StoreError::BackendFault`].
 pub fn insert_in(
     transaction: &Transaction<'_>,
     base_key: &SeenBaseKey,
@@ -92,7 +92,7 @@ pub fn insert_in(
 ///
 /// # Errors
 ///
-/// [`StoreError::Sqlite`], [`StoreError::PageAuthentication`],
+/// [`StoreError::BackendFault`], [`StoreError::ContainerAuthentication`],
 /// [`StoreError::RecordAuthentication`] (nothing is deleted).
 pub(crate) fn delete_pair_in(
     transaction: &Transaction<'_>,

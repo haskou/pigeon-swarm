@@ -41,14 +41,15 @@ pub enum StoreError {
     /// A device key could not be made in the crypto facade.
     #[error(transparent)]
     Crypto(#[from] CryptoError),
-    /// The database file did not open with this key (wrong key or not a
-    /// `SQLCipher` database of this profile).
+    /// The storage did not open with this key (a wrong key, or a container
+    /// that is not a database of this profile).
     #[error("the database does not open with this key")]
-    WrongDatabaseKey,
-    /// A page of the database failed its `SQLCipher` authentication; this
-    /// connection is not used again.
+    KeyRefused,
+    /// A page or block of the container failed the backend's own
+    /// authentication (a page HMAC of `SQLCipher`); this connection is not used
+    /// again.
     #[error("a page of the database failed its authentication")]
-    PageAuthentication,
+    ContainerAuthentication,
     /// A row of the database does not match its record tag (ADR 0002 section
     /// 2.12): its value, sequence number or name is not the one the store
     /// wrote together, for example an old leaf page joined to the overflow tail
@@ -61,23 +62,22 @@ pub enum StoreError {
     /// come from an older copy of the file. The open is refused.
     #[error("the record set of the database failed its authentication")]
     RecordSetAuthentication,
-    /// The library is not `SQLCipher` (empty `cipher_version`): refusing to
-    /// write unencrypted data.
+    /// The backend has no encryption of its own (`SQLCipher`: an empty
+    /// `cipher_version`): refusing to write unencrypted data.
     #[error("the database library has no encryption")]
-    NotSqlcipher,
-    /// A pragma of the fixed policy did not read back as set.
+    NoEncryption,
+    /// A setting of the fixed policy did not read back as set; carries the
+    /// fixed name of the setting only.
     #[error("the database policy `{0}` could not be applied")]
-    PolicyNotApplied(&'static str),
-    /// The database file is missing (open) or already present (create).
+    BackendPolicyNotApplied(&'static str),
+    /// The storage of the database is missing (open) or already present
+    /// (create).
     #[error("the database file is missing or already present")]
-    DatabaseFile,
-    /// Any other `SQLite` failure; carries the extended result code only.
-    #[error("database error {0}")]
-    Sqlite(i32),
-    /// A database call failed without an `SQLite` result code (a type
-    /// conversion or a misuse of the driver).
-    #[error("database driver error")]
-    SqliteDriver,
+    StorageMissingOrPresent,
+    /// Any other failure of the backend; carries the backend's own result code
+    /// when it gave one (`SQLite`: the extended result code), and nothing else.
+    #[error("backend fault{}", BackendCode(*.0))]
+    BackendFault(Option<i32>),
     /// A file-system failure; carries the error kind only.
     #[error("file system error: {0:?}")]
     Io(std::io::ErrorKind),
@@ -113,6 +113,19 @@ pub enum StoreError {
     /// The batch sequence sent to a node peer.
     #[error(transparent)]
     BatchSequence(#[from] BatchSequenceError),
+}
+
+/// The code of a [`StoreError::BackendFault`] as the end of its text: ` <code>`
+/// when there is one, nothing otherwise.
+struct BackendCode(Option<i32>);
+
+impl std::fmt::Display for BackendCode {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            Some(code) => write!(formatter, " {code}"),
+            None => Ok(()),
+        }
+    }
 }
 
 mod conversions;

@@ -69,7 +69,7 @@ fn a_failure_of_the_disk_is_a_key_file_that_may_be_there() {
         FailedAt::KeyFileBegun
     );
     assert_eq!(
-        step_of_the_key_file_write(&StoreError::DatabaseFile),
+        step_of_the_key_file_write(&StoreError::StorageMissingOrPresent),
         FailedAt::KeyFileBegun
     );
 }
@@ -277,7 +277,7 @@ fn a_staging_database_that_cannot_be_created_removes_what_is_in_its_way_and_writ
         assert!(
             matches!(
                 run.result,
-                Err(ProfileError::Store(StoreError::DatabaseFile))
+                Err(ProfileError::Store(StoreError::StorageMissingOrPresent))
             ),
             "{tier:?}: {:?}",
             run.result.as_ref().err()

@@ -233,7 +233,7 @@ fn name_of_account_bytes(bytes: &[u8; ACCOUNT_ID_LEN]) -> String {
 /// # Errors
 ///
 /// [`ContactError::ContactMalformed`] for a record that is not exactly what
-/// this module writes (nothing is rewritten over it), [`StoreError::Sqlite`].
+/// this module writes (nothing is rewritten over it), [`StoreError::BackendFault`].
 pub fn load(
     database: &Database,
     account_id: &AccountId,
@@ -259,7 +259,7 @@ pub fn load(
 /// (the rule is `ReloadGuard::is_followed_by`) that its floor does not revoke;
 /// [`ContactError::ContactChanged`] when the stored value is no longer
 /// `expected` (read again and decide again; nothing was written);
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn replace(
     database: &Database,
     account_id: &AccountId,

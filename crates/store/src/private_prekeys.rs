@@ -38,7 +38,7 @@ const RECORD_NAME: &str = "prekeys.private.v1";
 /// [`PrekeyError::PrivatePrekeysDoNotOpen`] when the record was sealed for
 /// another pair of ids (or edited), [`StoreError::Protection`] for any other
 /// reason it does not open (format version, length, canonical form),
-/// [`StoreError::Sqlite`].
+/// [`StoreError::BackendFault`].
 pub fn load(
     database: &Database,
     root_key: &RootKey,
@@ -104,7 +104,7 @@ fn open_sealed(
 ///
 /// [`PrekeyError::PrivatePrekeysAlreadyHeld`] when a record is there (it is not
 /// touched), [`StoreError::Protection`] when the set cannot be sealed (more
-/// than the cap, a repeated id), [`StoreError::Sqlite`].
+/// than the cap, a repeated id), [`StoreError::BackendFault`].
 pub fn keep(
     database: &Database,
     root_key: &RootKey,
@@ -158,7 +158,7 @@ fn keep_with(
 /// other ids; [`StoreError::Protection`] when it cannot be sealed (more than
 /// the cap, a repeated id); [`PrekeyError::PrivatePrekeysChanged`] when the
 /// stored record is no longer `expected_sealed`, or is gone (read again and
-/// decide again; nothing was written); [`StoreError::Sqlite`].
+/// decide again; nothing was written); [`StoreError::BackendFault`].
 pub fn replace(
     database: &Database,
     root_key: &RootKey,

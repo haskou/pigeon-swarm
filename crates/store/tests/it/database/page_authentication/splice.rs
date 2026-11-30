@@ -17,7 +17,7 @@
 //! (real `SQLCipher`, real keys), put pages of the old version into the new
 //! one, and require that the open is refused by the record layer
 //! (`RecordSetAuthentication` or `RecordAuthentication`). A
-//! `PageAuthentication` would mean that the splice never reached the record
+//! `ContainerAuthentication` would mean that the splice never reached the record
 //! layer, so it fails the test too. The positive controls open the whole newer
 //! file, the whole older file (a whole-file rollback is still accepted risk R7
 //! of ADR 0002 section 2.10) and the newer file with every rewritten page put

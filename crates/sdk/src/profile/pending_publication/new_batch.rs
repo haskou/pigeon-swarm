@@ -29,16 +29,10 @@ pub(in crate::profile::pending_publication) struct BatchFor<'a> {
 }
 
 /// Draws up to `batch_for.count` one-time keys, as many as the cap leaves room
-/// for a device that holds `held` private keys, with random ids that this
-/// device never held or published, signs their public halves for the node of `batch_for`,
-/// and returns the batch with the private halves.
-///
-/// The ids are claimed before the batch is signed (a burned id is safe, 2.6
-/// rule 4). Nothing is written to the sealed set here.
-///
-/// # Errors
-/// [`SdkError`] for a store failure while claiming ids, for no unused id found,
-/// for a count above one batch and for a signing failure.
+/// for a device holding `held` private keys, with random ids it never held or
+/// published, signs their public halves for the node of `batch_for` and returns
+/// the batch with the private halves. The ids are claimed before signing (2.6
+/// rule 4); nothing is written to the sealed set.
 pub(in crate::profile::pending_publication) fn signed_new_batch(
     profile: &Profile,
     account_id: &AccountId,
@@ -48,13 +42,10 @@ pub(in crate::profile::pending_publication) fn signed_new_batch(
     signed_batch_offering(profile, account_id, batch_for, held, &[])
 }
 
-/// As [`signed_new_batch`], with the public halves `again` of keys the device
-/// already holds in front of the new keys, in their order: no key is drawn for
-/// them and no private half is made or returned for them. The caller bounds
-/// `again` and the new count by the one batch (ADR 0014 section 2.6.1).
-///
-/// # Errors
-/// As [`signed_new_batch`]; more keys than one batch holds is a signing failure.
+/// As [`signed_new_batch`], with the public halves `again` of held keys in
+/// front of the new keys, in order: no key is drawn or made for them. The
+/// caller bounds `again` and the new count by the one batch (ADR 0014 section
+/// 2.6.1); more is a signing failure.
 pub(in crate::profile::pending_publication) fn signed_batch_offering(
     profile: &Profile,
     account_id: &AccountId,
@@ -78,14 +69,9 @@ pub(in crate::profile::pending_publication) fn signed_batch_offering(
 
 /// Runs `build`, which draws one-time prekey ids, with the predicate that
 /// claims each id it lets through in the profile before the batch is sent (ADR
-/// 0014 section 2.6 rule 4). Every path that signs a batch goes through here,
-/// so the id rule is written once. A store failure inside the predicate shows
-/// up as a failed draw; the failure itself is the better error and is the one
-/// returned.
-///
-/// # Errors
-/// [`SdkError`] for a store failure while claiming ids, and the error of
-/// `build` otherwise.
+/// 0014 section 2.6 rule 4); every signing path goes through here, so the id
+/// rule is written once. A store failure in the predicate shows as a failed
+/// draw, and the failure itself is returned.
 pub(crate) fn with_claimed_ids<T>(
     profile: &Profile,
     build: impl FnOnce(&dyn Fn(u32) -> bool) -> Result<T, CoreError>,

@@ -1,29 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The commit of a send (ADR 0011 section 2.6, R4 and point 6.5): the
-//! session row is written in the transaction that checks the stored contact
-//! against the record the holder of the device id was read from, so a revocation
-//! that another handle stored after that read stops the blob.
+//! The commit of a send (ADR 0011 section 2.6, R4 and point 6.5): the session
+//! row is written in the transaction that checks the stored contact against the
+//! record the holder of the device id was read from, so a revocation that
+//! another handle stored after that read stops the blob.
 //!
-//! Two rules, one for each gap a revocation can use:
-//!
-//! - **The holder is checked on the contact the commit compares against.** A
-//!   send that waits for a bundle can meet a revocation that lands during the
-//!   wait; the contact it stores afterwards already carries it, so a
-//!   compare-and-swap against that very contact would pass. [`ensure_holder`]
-//!   asks that the device the session is for still is the active holder of its
-//!   id in that contact.
-//! - **The holder is the same in every round** ([`pin_holder`]). A round that
-//!   loses the swap reads the contact again; when the list that won gives the
-//!   id to another key, the retry of the same call must not follow it. The
-//!   caller decides what to send to a new holder with a call of its own.
-//!
-//! A blob whose commit fails is dropped, with nothing written, and the caller
-//! reads again (`SEND_ATTEMPTS` rounds).
-//!
-//! The same transaction reads the trust record of the contact again (spec
-//! section 3.2, `trust.rs`): an identity change marked while the message was
-//! sealed blocks a verified contact here, and the blob is dropped with no
-//! session step stored.
+//! [`ensure_holder`] checks the holder on the contact the commit compares
+//! against: a send that waits for a bundle can meet a revocation that lands
+//! during the wait, and the contact it stores afterwards already carries it, so
+//! a compare-and-swap alone would pass. [`pin_holder`] keeps the holder the
+//! same in every round: when the list that won the swap gives the id to another
+//! key, the retry must not follow it, and the caller decides what to send to a
+//! new holder. The same transaction reads the trust record again (spec section
+//! 3.2, `trust.rs`): an identity change marked while the message was sealed
+//! blocks a verified contact. A blob whose commit fails is dropped with nothing
+//! written, and the caller reads again (`SEND_ATTEMPTS` rounds).
 
 use pigeon_core::outbound::OutboundConversation;
 use pigeon_crypto::{error::DirectoryError, identity_records::device_list::RemoteDevice};
@@ -40,9 +30,7 @@ use crate::{
 };
 
 /// Fixes the device a send is for at its first round, and refuses a later round
-/// whose holder of the id is another key.
-///
-/// # Errors
+/// whose holder of the id is another key. Errors:
 /// [`DirectoryError::DeviceNotActive`] (as [`SdkError::PeerBundle`]) when
 /// `holder` is not the device the first round chose.
 pub(super) fn pin_holder(
@@ -62,9 +50,7 @@ pub(super) fn pin_holder(
 }
 
 /// Checks that `device` still is the active holder of its id in `basis`
-/// (`StoredContact::ensure_holder`).
-///
-/// # Errors
+/// (`StoredContact::ensure_holder`). Errors:
 /// [`DirectoryError::DeviceNotActive`] (as [`SdkError::PeerBundle`]) when the
 /// contact lists no active key under that id, or another key.
 fn ensure_holder(basis: &ReadContact, device: &RemoteDevice) -> Result<(), SdkError> {
@@ -77,13 +63,10 @@ fn ensure_holder(basis: &ReadContact, device: &RemoteDevice) -> Result<(), SdkEr
 
 impl Profile {
     /// Seals on `conversation`, then writes its record in one transaction that
-    /// also checks the stored contact is still `basis`. The blob is returned only
-    /// after the write succeeded: when the record or the contact moved the blob
-    /// is dropped and the caller reads again.
-    ///
-    /// `device` is the key the session is for; it must still be the active
-    /// holder of its id in `basis` (see the module documentation), and only
-    /// then may a write grant go with `content` (`devices/grants/send.rs`).
+    /// also checks the stored contact is still `basis`; the blob is returned
+    /// only after the write succeeded, else the caller reads again. `device`
+    /// must still be the active holder of its id in `basis`, and only then may
+    /// a write grant go with `content` (`devices/grants/send.rs`).
     pub(super) fn seal_and_commit(
         &self,
         conversation: &mut OutboundConversation,

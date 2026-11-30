@@ -53,12 +53,11 @@ struct Unlocked {
 }
 
 impl Profile {
-    /// As [`Profile::open_in_as`], with the seed from `source`: the caller's,
-    /// or the one the profile keeps (`stored_seed`, spec section 3.13.10,
-    /// A27). Only a caller's seed can create a profile. `lock` is the profile
-    /// lock of `database_path`, taken (or, for the activation of a new device,
-    /// handed over, ADR 0025 section 2.8.5) by the caller before any file of the
-    /// profile is read; the profile keeps it.
+    /// As [`Profile::open_in_as`], with the seed from `source`: the caller's or
+    /// the one the profile keeps (spec section 3.13.10, A27); only a caller's
+    /// seed can create a profile. `lock` is the profile lock of
+    /// `database_path`, taken or handed over (ADR 0025 section 2.8.5) before
+    /// any file is read; the profile keeps it.
     pub(in crate::profile) fn open_from(
         mut lock: HeldLock,
         (database_path, password): (&Path, &[u8]),
@@ -138,12 +137,10 @@ impl Profile {
     }
 }
 
-/// The notices that are reported at every unlock and the sweeps of revoked rows,
-/// all from the store only, before the profile is returned and before the key
-/// files are cleaned up. Returns the two event hubs of the profile.
-///
-/// # Errors
-/// The store errors of a read or of a sweep.
+/// The notices reported at every unlock and the sweeps of revoked rows, from
+/// the store only, before the profile is returned and the key files are cleaned
+/// up; returns the two event hubs. Errors: the store errors of a read or a
+/// sweep.
 fn read_notices_and_sweep(
     database: &Database,
     account_id: &AccountId,
@@ -185,21 +182,11 @@ fn clean_up_key_files(
     }
 }
 
-/// The first half of an open: unlocks the key files that are there, or, for a
-/// mode that may create and a caller's seed, creates the profile. A creation
-/// first clears the key file an earlier creation left beside its staging
-/// database (`clear_before_a_creation`), a mode that never creates refuses it
-/// (`refuse_an_incomplete_creation`), and the files decide, never an unlock
-/// that failed.
-///
-/// # Errors
-/// [`ProfileError::AlreadyExists`] for [`OpenMode::CreateNew`] on a path that
-/// holds a profile; [`ProfileError::Store`] with `NoProfile` for a mode that
-/// never creates on a path with none, or for a stored seed with no profile to
-/// open; [`ProfileError::IncompleteCreation`] for a mode that never creates on
-/// the files of a creation that did not finish; [`ProfileError::AlreadyOpen`] for
-/// a handle without the lock (a unit test only); otherwise the errors of the
-/// unlock and of the creation.
+/// The first half of an open: unlocks the key files that are there or, for a
+/// mode that may create and a caller's seed, creates the profile; a creation
+/// first clears an earlier one's key file (`clear_before_a_creation`), a mode
+/// that never creates refuses it (`refuse_an_incomplete_creation`). The files
+/// decide, never a failed unlock. Errors: those of the unlock and creation.
 fn unlock_or_create(
     files: &KeyFiles<'_>,
     lock: &mut HeldLock,
@@ -253,11 +240,8 @@ fn unlock_or_create(
 }
 
 /// The creation of a new profile under the lock of its path, for the arm of
-/// [`unlock_or_create`] that found no profile.
-///
-/// # Errors
-/// [`ProfileError::AlreadyOpen`] for a handle without the lock (a unit test
-/// only); otherwise the errors of the creation.
+/// [`unlock_or_create`] that found no profile. Errors: `AlreadyOpen` for a
+/// handle without the lock (a unit test only), else those of the creation.
 fn create_new(
     files: &KeyFiles<'_>,
     lock: &mut HeldLock,
@@ -290,16 +274,11 @@ fn create_new(
     })
 }
 
-/// The refusal of an incomplete creation by an open that never creates (spec section 3.15.7,
-/// *Clearing order*), before the key file is read and before any key is derived: the files of a
-/// creation or an activation that did not finish are told as their own error and nothing is
-/// removed. A profile at the path, a key file whose database moved away and a path with no key
-/// file go on to the open as they are.
-///
-/// # Errors
-///
-/// [`ProfileError::IncompleteCreation`] for a key file beside its staging database;
-/// [`ProfileError::Store`] when a name of the path cannot be read.
+/// Refuses an incomplete creation for an open that never creates (spec section
+/// 3.15.7, "Clearing order"), before the key file is read: the files of an
+/// unfinished creation are told as their own error and nothing is removed. A
+/// profile, a key file whose database moved and a path with no key file go on.
+/// Errors: [`ProfileError::IncompleteCreation`], [`ProfileError::Store`].
 fn refuse_an_incomplete_creation(files: &KeyFiles<'_>) -> Result<(), ProfileError> {
     match key_protection::find_a_leftover(files)? {
         Some(IncompleteCreation::KeyFileBesideItsStaging) => Err(ProfileError::IncompleteCreation),
@@ -307,18 +286,11 @@ fn refuse_an_incomplete_creation(files: &KeyFiles<'_>) -> Result<(), ProfileErro
     }
 }
 
-/// The clearing of a key file an earlier creation at this path left beside its
-/// staging database (spec section 3.15.7, "Lifetime"), for the modes that may
-/// create, before the key file is read and before any key is derived: the files
-/// decide, never an unlock that failed. A profile at the path (a database file,
-/// or a key file whose database moved away) is left to the open as it is, with
-/// nothing removed. A handle without the lock (only the play of a second process
-/// in a unit test) clears nothing.
-///
-/// # Errors
-///
-/// [`ProfileError::Store`] when the clearing failed: the creation is refused with
-/// nothing created.
+/// Clears a key file an earlier creation left beside its staging database (spec
+/// section 3.15.7, "Lifetime") for the modes that may create, before the key
+/// file is read: the files decide, never an unlock that failed. A profile at
+/// the path is left as it is; a handle without the lock clears nothing. Errors:
+/// [`ProfileError::Store`] when the clearing failed, with nothing created.
 fn clear_before_a_creation(
     files: &KeyFiles<'_>,
     lock: &mut HeldLock,

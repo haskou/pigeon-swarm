@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A stored anchor or record that is not what this profile wrote is local
 //! corruption: an own record that does not verify, never skipped (ADR 0027
-//! sections 2.4 and 2.6; SL-PS803-r4 C2-B).
+//! sections 2.4 and 2.6).
 
 use pigeon_crypto::{
     error::RecordError, identity_records::device_list::observation::transition::ObservedTransition,

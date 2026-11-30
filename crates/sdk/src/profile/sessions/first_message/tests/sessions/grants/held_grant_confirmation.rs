@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A grant that arrives on a `0x01` record is kept only after one receive-side
-//! R3 (spec section 4.5.5, "Rules for sending and accepting a grant"; ADR 0021
-//! section 2.5; card PS-1307, holder SL-HOLD-PS1307, tests T1 to T15). Real
-//! `SQLCipher` files, real libsignal sessions, real signed lists and real
-//! grants; the only double is the directory connection, which serves what a
-//! node would and counts what is asked of it.
+//! R3 (spec section 4.5.5, "Rules for sending and accepting a grant", ADR 0021
+//! section 2.5). Real `SQLCipher` files, real libsignal sessions, real signed
+//! lists and real grants; the only double is the directory connection, which
+//! serves what a node would and counts what is asked of it.
 //!
 //! The scene: Alice's account has two devices, the existing one (device 1) and
-//! the device N that was just linked (device 2). Bob accepted Alice and holds her
-//! list from before the linking, so N is not in it. N sends Bob its first
-//! message, which carries the grant of N's mailbox, and Bob opens it on a `0x01`
-//! record: the grant leaves the open as a `HeldGrant` and the confirmation
-//! (`device_send/grant_confirm.rs`) decides.
+//! the device N that was just linked (device 2). Bob accepted Alice and holds
+//! her list from before the linking, so N is not in it. N sends Bob its first
+//! message, which carries the grant of N's mailbox, and Bob opens it on a
+//! `0x01` record: the grant leaves the open as a `HeldGrant` and the
+//! confirmation (`device_send/grant_confirm.rs`) decides.
 
 use std::fmt::Write as _;
 

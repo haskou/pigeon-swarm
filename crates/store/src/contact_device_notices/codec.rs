@@ -2,6 +2,7 @@
 //! The notices record of one contact and its strict decoding (layout in the
 //! module documentation of `contact_device_notices`). Pure functions, no I/O.
 
+use pigeon_core::record::{LayoutError, RecordReader, RecordWriter, require_canonical};
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_proto::identity_records::DEVICE_AUTH_PUBLIC_KEY_BYTES;
@@ -15,8 +16,6 @@ const FORMAT: u8 = 0x02;
 const DEVICE_SUBJECT: u8 = 0x01;
 /// Subject byte of the aggregate notice: a count of removed devices follows.
 const AGGREGATE_SUBJECT: u8 = 0x02;
-/// Bytes before the first entry: the format byte and the count.
-const HEADER_LEN: usize = 1 + 2;
 /// Bytes of one notice that names a device: subject, id, key, raised-at time.
 const DEVICE_ENTRY_LEN: usize = 1 + 1 + DEVICE_AUTH_PUBLIC_KEY_BYTES + 8;
 /// Bytes of the aggregate notice: subject, count, raised-at time.
@@ -64,24 +63,22 @@ impl Notices {
 /// order, at most `MAX_REVOKED_KEYS` of them, an aggregate count of at least
 /// 1, not empty (the writer checks all of it first). The aggregate goes last.
 pub(super) fn encode(notices: &Notices) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.push(FORMAT);
+    let mut out = RecordWriter::new(FORMAT);
     let entries = notices.devices.len() + usize::from(notices.aggregate.is_some());
     // At most `MAX_ENTRIES`, which fits two bytes (asserted above).
-    let count = u16::try_from(entries).unwrap_or(u16::MAX);
-    out.extend_from_slice(&count.to_be_bytes());
+    out.put_u16(u16::try_from(entries).unwrap_or(u16::MAX));
     for entry in &notices.devices {
-        out.push(DEVICE_SUBJECT);
-        out.push(entry.device_id.get());
-        out.extend_from_slice(&entry.key.serialize());
-        out.extend_from_slice(&entry.raised_at_unix_seconds.to_be_bytes());
+        out.put_u8(DEVICE_SUBJECT);
+        out.put_u8(entry.device_id.get());
+        out.put(&entry.key.serialize());
+        out.put_u64(entry.raised_at_unix_seconds);
     }
     if let Some(aggregate) = notices.aggregate {
-        out.push(AGGREGATE_SUBJECT);
-        out.extend_from_slice(&aggregate.count.to_be_bytes());
-        out.extend_from_slice(&aggregate.raised_at_unix_seconds.to_be_bytes());
+        out.put_u8(AGGREGATE_SUBJECT);
+        out.put_u32(aggregate.count);
+        out.put_u64(aggregate.raised_at_unix_seconds);
     }
-    out
+    out.finish()
 }
 
 /// Reads a record back, refusing anything [`encode`] would not have written:
@@ -92,22 +89,18 @@ pub(super) fn encode(notices: &Notices) -> Vec<u8> {
 /// `MAX_REVOKED_KEYS` device notices; a device id out of range, a key that is
 /// not canonical, keys that are not strictly ascending.
 pub(super) fn decode(record: &[u8]) -> Result<Notices, StoreError> {
-    let (header, body) = record.split_at_checked(HEADER_LEN).ok_or_else(malformed)?;
-    let &[format, count_high, count_low] = header else {
-        return Err(malformed());
-    };
-    let count = usize::from(u16::from_be_bytes([count_high, count_low]));
-    if format != FORMAT || !(1..=MAX_ENTRIES).contains(&count) {
+    let mut reader = RecordReader::open(record, FORMAT).map_err(layout)?;
+    let count = usize::from(reader.u16().map_err(layout)?);
+    if !(1..=MAX_ENTRIES).contains(&count) {
         return Err(malformed());
     }
-    let (device_body, aggregate) = split_aggregate(body, count)?;
-    let device_entries = device_body.as_chunks::<DEVICE_ENTRY_LEN>().0;
-    if device_entries.len() > MAX_REVOKED_KEYS {
+    let device_count = count - usize::from(has_aggregate(reader.rest().len(), count)?);
+    if device_count > MAX_REVOKED_KEYS {
         return Err(malformed());
     }
     let mut devices: Vec<Entry> = Vec::new();
-    for bytes in device_entries {
-        let entry = read_device_entry(bytes)?;
+    for _ in 0..device_count {
+        let entry = read_device_entry(&mut reader)?;
         let ascending = devices
             .last()
             .is_none_or(|last| last.key.serialize() < entry.key.serialize());
@@ -116,65 +109,68 @@ pub(super) fn decode(record: &[u8]) -> Result<Notices, StoreError> {
         }
         devices.push(entry);
     }
+    let aggregate = if device_count < count {
+        Some(read_aggregate(&mut reader)?)
+    } else {
+        None
+    };
+    reader.finish().map_err(layout)?;
     Ok(Notices { devices, aggregate })
 }
 
-/// Splits `body`, of `count` entries (at least 1), into the device notices and
-/// the aggregate: the length says whether the last entry is the aggregate, and
-/// only the last one may be, so a second one or one not last is refused.
-fn split_aggregate(body: &[u8], count: usize) -> Result<(&[u8], Option<Aggregate>), StoreError> {
-    if count.checked_mul(DEVICE_ENTRY_LEN) == Some(body.len()) {
-        return Ok((body, None));
+/// Whether the last of `count` entries (at least 1) is the aggregate: the
+/// `body_len` bytes after the count say it, and only the last one may be, so a
+/// second one or one not last is refused.
+fn has_aggregate(body_len: usize, count: usize) -> Result<bool, StoreError> {
+    if count.checked_mul(DEVICE_ENTRY_LEN) == Some(body_len) {
+        return Ok(false);
     }
     let with_aggregate = count
         .checked_sub(1)
         .and_then(|devices| devices.checked_mul(DEVICE_ENTRY_LEN))
         .and_then(|devices| devices.checked_add(AGGREGATE_ENTRY_LEN));
-    if with_aggregate != Some(body.len()) {
-        return Err(malformed());
+    if with_aggregate == Some(body_len) {
+        Ok(true)
+    } else {
+        Err(malformed())
     }
-    let (devices, last) = body
-        .split_at_checked(body.len() - AGGREGATE_ENTRY_LEN)
-        .ok_or_else(malformed)?;
-    Ok((devices, Some(read_aggregate(last)?)))
 }
 
 /// One device notice of exactly [`DEVICE_ENTRY_LEN`] bytes.
-fn read_device_entry(bytes: &[u8]) -> Result<Entry, StoreError> {
-    let (&subject, rest) = bytes.split_first().ok_or_else(malformed)?;
-    let (id, rest) = rest.split_first().ok_or_else(malformed)?;
-    let (key_bytes, time) = rest
-        .split_at_checked(DEVICE_AUTH_PUBLIC_KEY_BYTES)
-        .ok_or_else(malformed)?;
-    if subject != DEVICE_SUBJECT {
+fn read_device_entry(reader: &mut RecordReader<'_>) -> Result<Entry, StoreError> {
+    if reader.u8().map_err(layout)? != DEVICE_SUBJECT {
         return Err(malformed());
     }
+    let device_id = DeviceId::new(reader.u8().map_err(layout)?).map_err(|_| malformed())?;
+    let key_bytes = reader.take(DEVICE_AUTH_PUBLIC_KEY_BYTES).map_err(layout)?;
     let key = DeviceAuthPublicKey::from_serialized(key_bytes).map_err(|_| malformed())?;
     // One key has one encoding: what parsed must serialize to the same bytes.
-    if key.serialize().as_slice() != key_bytes {
-        return Err(malformed());
-    }
+    require_canonical(key_bytes, &key.serialize()).map_err(layout)?;
     Ok(Entry {
-        device_id: DeviceId::new(*id).map_err(|_| malformed())?,
+        device_id,
         key,
-        raised_at_unix_seconds: u64::from_be_bytes(time.try_into().map_err(|_| malformed())?),
+        raised_at_unix_seconds: reader.u64().map_err(layout)?,
     })
 }
 
 /// The aggregate notice of exactly [`AGGREGATE_ENTRY_LEN`] bytes.
-fn read_aggregate(bytes: &[u8]) -> Result<Aggregate, StoreError> {
-    let (&subject, rest) = bytes.split_first().ok_or_else(malformed)?;
-    let (count, time) = rest.split_at_checked(4).ok_or_else(malformed)?;
-    let count = u32::from_be_bytes(count.try_into().map_err(|_| malformed())?);
+fn read_aggregate(reader: &mut RecordReader<'_>) -> Result<Aggregate, StoreError> {
+    let subject = reader.u8().map_err(layout)?;
+    let count = reader.u32().map_err(layout)?;
     if subject != AGGREGATE_SUBJECT || count == 0 {
         return Err(malformed());
     }
     Ok(Aggregate {
         count,
-        raised_at_unix_seconds: u64::from_be_bytes(time.try_into().map_err(|_| malformed())?),
+        raised_at_unix_seconds: reader.u64().map_err(layout)?,
     })
 }
 
 const fn malformed() -> StoreError {
     StoreError::Contact(ContactError::ContactDeviceNoticesMalformed)
+}
+
+/// Every layout refusal of the record is the one malformed error.
+const fn layout(_: LayoutError) -> StoreError {
+    malformed()
 }

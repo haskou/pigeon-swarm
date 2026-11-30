@@ -1,36 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sibling step of the rotation: the new grant of this device's mailbox goes
-//! to each active sibling of the own account through its intro queue (spec
-//! section 4.5.7, "The account's own remaining devices", and the row W9 of
-//! section 3.2.1; ADR 0021 section 2.6).
+//! The sibling step of the rotation: the new grant of this device's mailbox
+//! goes to each active sibling of the own account through its intro queue (spec
+//! section 4.5.7 and row W9 of section 3.2.1; ADR 0021 section 2.6).
 //!
-//! The step runs inside the run of the rotation, after the registration of
-//! version + 1 was accepted and after the grant-only messages of the
-//! correspondents (`messenger/rotation_run.rs` calls it once per round), so it
-//! gets the grant that the registration made and nothing else. Its outcome
-//! does not hold the completion of the round.
-//!
-//! **The order of one run** (the steps of `sessions/device_send/own_account.rs`
-//! for each sibling):
-//!
-//! 1. a removed device stops before any connection (rows W11 and D16);
-//! 2. the first class N node is asked for the own `DeviceList`, which goes
-//!    through the learning observation and is verified under the keys of the
-//!    account; a list that shows this device removed stops the run before any
-//!    bundle is fetched;
-//! 3. the siblings are the holders of the ids that list names active, by the
-//!    one holder rule (`Profile::own_holder_in`: a key the kept list or the
-//!    observed set holds as revoked is no holder, and a standby key never is
-//!    one), minus the own key;
-//! 4. for each sibling, one blob: the one-entry own-device grant batch, sealed
-//!    on the send-ready session of the sibling or on a new state from its
-//!    verified bundle at the floor of the session (PQXDH with ML-KEM-1024, then
-//!    SPQR), fetched from the same node, in the intro-queue size class;
-//! 5. the blob goes into the sibling's intro queue (`ReserveIntro` and
-//!    `PutIntro` on one connection), first at that node, then at the next class
-//!    N node after a refusal or no answer, and never by a `Put` into the
-//!    sibling's mailbox. A sibling no node took a blob for is pending: the step
-//!    sends nothing more for it in this run.
+//! It runs inside the rotation, after the registration of version + 1 and the
+//! correspondents' messages; its outcome does not hold the round. Order (the
+//! steps of `sessions/device_send/own_account.rs`): a removed device stops
+//! before any connection (rows W11 and D16); the own `DeviceList` is fetched,
+//! observed and verified, and a list that shows this device removed stops the
+//! run before any bundle is fetched; the siblings are the active holders by the
+//! one holder rule (`Profile::own_holder_in`) minus the own key; each gets one
+//! blob, the one-entry own grant batch in the intro-queue size class; the blob
+//! goes into its intro queue (`ReserveIntro`, `PutIntro`), at the next class N
+//! node after a refusal, and never by a `Put` into its mailbox. A sibling no
+//! node took a blob for is pending.
 
 use std::sync::Arc;
 
@@ -71,22 +54,16 @@ impl SiblingReport {
 }
 
 impl Profile {
-    /// Sends `grant`, the grant of this device's new mailbox write key in its
-    /// network, to every active sibling of the verified own `DeviceList`, one
-    /// blob per sibling in this run, into the sibling's intro queue on the class
-    /// N nodes `nodes` (the first one asked for the own list and the bundle, and
-    /// tried first for the blob; see the module documentation). With no node,
-    /// nothing is asked and nothing is sent.
+    /// Sends `grant`, the grant of this device's new mailbox write key, to
+    /// every active sibling of the verified own `DeviceList`, one blob per
+    /// sibling, into its intro queue on the class N nodes `nodes` (module
+    /// documentation). With no node nothing is asked or sent.
     ///
     /// # Errors
-    /// [`SdkError::OwnDeviceRemoved`] for a removed device: nothing is asked of a
-    /// node. Also when the list the step fetches itself shows this device
-    /// removed: no bundle is fetched and no blob is sent.
-    /// [`SdkError::OwnRecordsNotPublished`] before any request when the profile
-    /// published no records to attach; the errors of the connection to the
-    /// first node, of the own-list fetch, of the observation step and of the
-    /// verification of the list: no sibling is known, nothing is sent. Whatever
-    /// a node does to one sibling is in the report, not here.
+    /// `OwnDeviceRemoved` (also when the fetched list shows it; no bundle
+    /// fetched), `OwnRecordsNotPublished` (before any request), and the
+    /// own-list fetch's: no sibling is known, nothing is sent. Per-sibling
+    /// results are in the report.
     pub async fn send_sibling_grants<C: NodeConnector + DirectoryConnector>(
         &self,
         account: &DeviceAccount,
@@ -149,10 +126,8 @@ impl Profile {
 
     /// Step 5 of the module documentation: leaves `blob` in the intro queue of
     /// `sibling` at the first node of `nodes` that stores it. Whether one did.
-    ///
-    /// # Errors
-    /// [`SdkError::OwnDeviceRemoved`] for a removed device (each send takes its
-    /// own permit).
+    /// Errors: [`SdkError::OwnDeviceRemoved`] for a removed device (each send
+    /// takes its own permit).
     async fn leave_in_intro_queue<C: NodeConnector>(
         &self,
         connector: &C,

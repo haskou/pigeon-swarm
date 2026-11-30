@@ -2152,6 +2152,68 @@ collides with a libsignal signing context or decodes as protobuf, and
 `spec_identity_domains` keeps the record table of ADR 0011 §2.2 equal to the
 identity-key list.
 
+**Module notes: `crates/sdk/src/profile/sessions/first_message.rs` (accepting a message with the prekeys and the contacts the profile holds).**
+
+A `ProfileInbox` hands the held `PrivatePrekeys` to `pigeon-core`'s `Inbox::with_prekeys` and opens blobs with it; every
+"step" in the module and its children is a step of the decrypt-then-bind list of 2.6. A message that is not
+session-starting is opened on the stored record a bound first message made (read, decrypted on, and written back with the
+advanced ratchet in one transaction before the plaintext is returned). Every `PreKeySignalMessage`, also one from a held
+contact, is opened on copies, unpadded, and its attached records are verified by the contact rules (`contacts::accept_from`)
+with no lookup on a node; a message that does not bind spends nothing and stores nothing but the revocations its attached
+list taught (`commit.rs`, `keep_what_was_learned`), and the same holds for a bound message whose commit is refused. An
+attached `IdentityDoc` that proves an identity change of a held contact marks it before the refusal returns (spec section
+3.2).
+
+Order of a first message that binds. Steps 3 to 5 open and bind the blob and write nothing, so garbage cannot burn a
+prekey. Step 6: take the spent one-time prekey from the bound message, never from the wire (the id in a message-2 wrapper
+is not authenticated); read the prekey record again with its exact sealed bytes and remove the id from that copy (`false`
+means another handle spent it: no plaintext); then in one database transaction replace the contact (compare-and-swap of
+the record read at the start), replace the prekey record (compare-and-swap of the sealed bytes read just before), write
+the session record with its provenance byte (compare-and-swap against the record the message was opened on,
+`Session::commit_record`; spec section 3.11.4, R1 and R2) and store the base key of the state the message started
+(`seen_base_keys::insert_in`, refused when already stored). A lost swap in any of them rolls back the others: the contact
+is not stored when the prekey was not spent, the prekey is not spent when the session was not stored, no session is stored
+for a contact that was not, and none without its base key. Then the prekey leaves the inbox's held set and only then is the
+plaintext handed out. A crash before this transaction leaves the prekey held and nothing delivered: the blob was never
+acknowledged, so it opens again. Spending first would let a garbled first message burn a real prekey, and a crash after it
+would lose the message and the prekey together.
+
+The held set is read again for every session-starting blob, so a prekey another handle refilled, spent or wiped is seen as
+the store has it; the cached inbox serves the blobs that start no session. A failure once the prekey record is involved
+discards the whole inbox, because its held set may no longer agree with the store; the next open builds one from the
+record as it is. A lost compare-and-swap does that and retries the same blob up to `OPEN_ATTEMPTS` times; the other errors
+are returned. The inbox holds no session (the sessions table is the only copy), so dropping it loses none (spec section
+3.11.5, "Session persistence").
+
+Who sent it: a message names its sender only through the confirmation of this open (`pigeon_core::send::fetched_lists`,
+the receive side): the device it opened on must be in the set of addresses whose list a node served since the profile
+opened, else the text is returned with no sender. A sibling device of the own account follows the same rule (fail closed):
+the check of the own list adds no address, so its messages stay unconfirmed until a send of this open fetched a list that
+names it. A blob that names the own account takes the branch of `own_account.rs` (a sibling device: no contact row, the
+holder from the own lists), and one that carries the own identity key under another claim is refused before anything is
+read (`ReceiveError::OwnKeyForeignClaim`). Replays are refused at the open, before anything is verified or stored (2.6,
+"Replay and delivery order"): by libsignal while the sender's row holds the state, else by the seen-base-key table.
+
+**Module notes: `crates/sdk/src/profile/sessions/first_message/own_account.rs` (a message that names the own account).**
+
+The route is step 1 of the decrypt-then-bind list: `pigeon_core::inbox::route::route` runs once per blob, right after the
+envelope is peeked and before anything is read, decrypted or built. The own account takes this branch, the own key under
+another claim is refused with `ReceiveError::OwnKeyForeignClaim` (no notice: the claim is unsigned), anything else is a
+contact's message. The own branch never reads a contact row and never stores one. The holder of the claimed device id is
+read from the own lists (`Profile::own_holder`: the kept list, minus the keys the observed set holds as revoked), so a
+sibling that is revoked, on standby or unknown is refused with `OwnHolderNotKept` (the receiver then fetches the own list
+once per profile open, opens the blob again and takes the second result as final; spec section 3.10.4 point 4) or, for a
+device whose own key is revoked, `NoActiveHolder`, and nothing is stored. A first message carries the sender's own
+`DeviceList`; it goes through the observation step (`Profile::observe_received_own_list`, ADR 0027 section 2.2) and what
+that learns is stored whether the message is accepted or not, but it teaches the holder nothing: the kept list changes
+only by a keep or by the adoption of a list a node served on a learning fetch, never by a list attached to a message (ADR
+0027 section 2.1). The attached `IdentityDoc` is neither verified nor stored: the keys of the own account come from the
+seed. The commit asks for the holder again inside its transaction, so a revocation committed between the bind and the
+commit refuses the message and stores no session. A message of a sibling carries one own-device grant batch (spec section
+3.8.11); once accepted, the grant gate reads it (`Profile::hold_own_grant`), the open hands out what passes as a held
+grant and the receiver keeps it. The record the message came on, `0x01` or `0x02`, is never promoted by it, and the
+message outcome never depends on the grant.
+
 ### 2.7 Governance log: spine, epochs and fork choice with finality (spec §4.6.1 to §4.6.9)
 
 Status: **Accepted as a design**. Custom construction: spec §4.6 marks the governance log for external

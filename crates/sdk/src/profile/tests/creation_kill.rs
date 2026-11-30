@@ -1,20 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A creation killed at each step of its order (spec section 3.15.7, *Order*
-//! and *Clearing order*; ADR 0008 section 2.10): the staging database is built
+//! A creation killed at each step of its order (spec section 3.15.7, "Order"
+//! and "Clearing order"; ADR 0008 section 2.10): the staging database is built
 //! and closed, the key file is written beside it, then the staging database is
 //! renamed onto the database path. A kill before the rename leaves nothing that
-//! opens, and the next creation at the path clears it and makes a profile of
-//! its own; a kill after the rename leaves the profile, which opens. This is
-//! order proof, not lost-write proof: a kill stops the process, and the kernel
-//! keeps every write it was given.
+//! opens, and the next creation at the path clears it; a kill after it leaves
+//! the profile, which opens. This is order proof, not lost-write proof: the
+//! kernel keeps every write it was given.
 //!
-//! The creation runs in a second process, this test binary started again (the
-//! pattern of `new_device_draft::tests::activation_lock`), over the real file
-//! system wrapped by [`StopsAtTheStep`]: at the named step it reports the step
-//! on standard output and waits on standard input. The test reads that report,
-//! so the step is reached before the kill whatever the scheduling, and kills
-//! the process with `Child::kill`. Real Argon2id at the test cost, real
-//! AES-256-GCM wraps and real `SQLCipher` databases.
+//! The creation runs in a second process, this test binary started again, over
+//! the real file system wrapped by [`StopsAtTheStep`]: at the named step it
+//! reports the step on standard output and waits on standard input, so the step
+//! is reached before the kill whatever the scheduling. Real Argon2id at the
+//! test cost, real AES-256-GCM wraps and real `SQLCipher` databases.
 
 use crate::profile::environment::DraftEnvironment;
 use std::{

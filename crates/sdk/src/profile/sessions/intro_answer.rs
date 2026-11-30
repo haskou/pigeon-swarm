@@ -1,40 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The grant-only answer to an accepted correspondent's message from the intro
-//! queue (spec section 4.5.5, way 2, third bullet; section 4.5.8, "A contact
-//! that lost its grant"; state-table row W10, the trigger that row G13 heals
-//! through): bound B1 and the one function that runs the answer. The token, the
-//! refusal of row W10 and the port the answer goes out on are the gate's
-//! (`devices/grants/gate/answer.rs`); this module is above `devices` because it
-//! seals on a stored session.
+//! queue (spec sections 4.5.5 and 4.5.8; state-table row W10, which row G13
+//! heals through): bound B1 and the one function that runs the answer. The
+//! token, the refusal of W10 and the port are the gate's
+//! (`devices/grants/gate/answer.rs`).
 //!
-//! **The answer** ([`Profile::answer_intro`]), in order; the first step that
-//! fails ends it, unmarked and with nothing logged:
-//!
-//! 1. row W10 for the answer, [`Profile::intro_answer_refusal`], which composes
-//!    the checks of `gate.rs`:
-//!    another account, an accepted correspondent, the network listed by its
-//!    held verified `IdentityDoc`, a mailbox of this device there; no key is
-//!    opened and no node is asked before it passed;
-//! 2. bound B1: at most one answer per (sender device address, network, own
-//!    registration version) per profile open, in memory only. The version is
-//!    read from the store now, never from a copy a receiver holds, so a
-//!    rotation in this open allows one answer more. A key that is answered, or
-//!    whose answer is running on another receiver, ends the answer. Without B1
-//!    two devices whose grants both fail would answer each other forever;
-//! 3. with a grant of the device in the network: one grant-only blob of class
-//!    `MailboxPut` sealed on the session stored for the device (never a new
-//!    one: no bundle, no one-time prekey) and one `Put`. `DENIED` goes on to
-//!    step 4; any other failure ends the answer;
-//! 4. one grant-only blob of class `IntroQueue`, sealed the same way, and one
-//!    `ReserveIntro` with `PutIntro` into the device's intro queue;
-//! 5. once a node stored a blob, the key of step 2 is marked. A blob no node
-//!    stored is not marked, so the next message of the device is answered.
-//!
-//! Each seal is the one send path (`device_send/rounds.rs`), with its rules R4
-//! (the holder re-read in the transaction of its commit), its send gate and its
-//! grant offer. The two classes need two seals (spec section 4.5.8, "Padding of
-//! intro blobs"); a seal that is not delivered is one skipped ratchet step for
-//! the peer. The answer reads no own mailbox and never fails a poll.
+//! [`Profile::answer_intro`] runs in order and the first failing step ends it,
+//! unmarked and with nothing logged: the refusal of W10 first, so no key is
+//! opened and no node asked before it passed; bound B1, at most one answer per
+//! (sender device address, network, own registration version) per open, in
+//! memory, with the version read from the store now (without B1 two devices
+//! whose grants both fail would answer each other forever); a `MailboxPut` blob
+//! on the stored session, then on `DENIED` an `IntroQueue` blob into the intro
+//! queue (two classes need two seals, spec section 4.5.8). The key is marked
+//! only once a node stored a blob.
 
 use std::sync::Arc;
 
@@ -65,11 +44,10 @@ use crate::{
 
 impl Profile {
     /// Answers the message the token `answer` stands for with one grant-only
-    /// send of this device's mailbox grant in `network`, the network of the
-    /// mailbox the receiver reads (module documentation). `directory` is the
-    /// receiver's class N directory connection, `node` its class N connection.
-    /// Nothing is returned and nothing is logged: an answer that cannot go is
-    /// dropped, and the next intro message of the device tries again.
+    /// send of this device's mailbox grant in `network` (module documentation);
+    /// `directory` and `node` are the receiver's class N connections. Nothing
+    /// is returned or logged: an answer that cannot go is dropped, the next
+    /// intro message retries.
     pub(in crate::profile) async fn answer_intro<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,

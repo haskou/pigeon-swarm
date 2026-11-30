@@ -165,34 +165,7 @@ impl Device {
     /// add the last `rejected` keys of the batch.
     fn published_answered(count: usize, rejected: usize) -> Self {
         let mut device = Self::empty();
-        let profile = &device.profile;
-        let identity = crate::test_seed::from_provisioning(seed_bytes())
-            .unwrap()
-            .identity()
-            .unwrap();
-        let (_public, mut private) = generate_static_prekeys_with_registration_id(
-            &identity,
-            profile.device_id(),
-            profile.device().registration_id(),
-            &SystemClock,
-        )
-        .unwrap();
-        let first = BatchFor {
-            node_peer_id: PEER,
-            count,
-            sequence: FIRST_SIGNED.batch_sequence,
-        };
-        let (batch, secrets) = signed_new_batch(profile, &profile.account_id, &first, 0).unwrap();
-        private.add_one_time_prekeys(secrets).unwrap();
-        profile.keep_first_keys(&private, PEER, &batch).unwrap();
-        let receipt = PrekeyReceipt {
-            stored: u32::try_from(count - rejected).unwrap(),
-            rejected: u32::try_from(rejected).unwrap(),
-        };
-        profile
-            .confirm_published_batch(PEER, &batch, receipt)
-            .unwrap();
-        device.first_batch = ids_of(&batch);
+        device.first_batch = keep_published_batch(&device.profile, count, rejected);
         device
     }
 
@@ -229,7 +202,7 @@ impl Device {
     }
 
     fn held(&self) -> Vec<u32> {
-        sorted(self.profile.held_one_time_prekey_ids().unwrap())
+        held_ids(&self.profile)
     }
 
     fn highest_sent(&self, node_peer_id: &[u8]) -> Option<u64> {
@@ -244,9 +217,7 @@ impl Device {
 
     /// The custody ledger, pruned to the held keys.
     fn ledger(&self) -> Ledger {
-        StoredLedger::read(&self.profile.database, &self.held())
-            .unwrap()
-            .ledger
+        ledger_of(&self.profile)
     }
 
     /// The keys the ledger holds back for [`PEER`] and the sequence they are
@@ -280,14 +251,90 @@ impl Device {
 
     /// The retired one-time keys and their stamps.
     fn retired(&self) -> Vec<(u32, u64)> {
-        StoredRetired::read(&self.profile.database)
-            .unwrap()
-            .list
-            .entries()
-            .iter()
-            .map(|entry| (entry.id, entry.stamp))
-            .collect()
+        retired_entries(&self.profile)
     }
+}
+
+/// Signs a first batch of `count` keys for [`PEER`], keeps its private halves in
+/// `profile` and records the answer that the node did not add the last
+/// `rejected` keys; returns the ids in the order of the batch.
+fn keep_published_batch(profile: &Profile, count: usize, rejected: usize) -> Vec<u32> {
+    let identity = crate::test_seed::from_provisioning(seed_bytes())
+        .unwrap()
+        .identity()
+        .unwrap();
+    let (_public, mut private) = generate_static_prekeys_with_registration_id(
+        &identity,
+        profile.device_id(),
+        profile.device().registration_id(),
+        &SystemClock,
+    )
+    .unwrap();
+    let first = BatchFor {
+        node_peer_id: PEER,
+        count,
+        sequence: FIRST_SIGNED.batch_sequence,
+    };
+    let (batch, secrets) = signed_new_batch(profile, &profile.account_id, &first, 0).unwrap();
+    private.add_one_time_prekeys(secrets).unwrap();
+    profile.keep_first_keys(&private, PEER, &batch).unwrap();
+    let receipt = PrekeyReceipt {
+        stored: u32::try_from(count - rejected).unwrap(),
+        rejected: u32::try_from(rejected).unwrap(),
+    };
+    profile
+        .confirm_published_batch(PEER, &batch, receipt)
+        .unwrap();
+    ids_of(&batch)
+}
+
+/// Plants in `profile`, which holds no private prekeys, a first batch of
+/// `count` keys that a node of the public network took at the time of the
+/// profile's wall clock; the receiver tests read what the custody step does to
+/// it through [`ledgered_ids`] and [`retired_ids`].
+pub(crate) fn plant_published_node(profile: &Profile, count: usize) -> Vec<u32> {
+    let ids = keep_published_batch(profile, count, 0);
+    profile
+        .settle(|state| state.attribute(PEER, PUBLIC))
+        .unwrap();
+    ids
+}
+
+/// The ids the custody ledger of `profile` still holds back for nodes.
+pub(crate) fn ledgered_ids(profile: &Profile) -> Vec<u32> {
+    sorted(ledger_of(profile).all_ids())
+}
+
+/// The ids on the retired list of `profile`, in id order.
+pub(crate) fn retired_ids(profile: &Profile) -> Vec<u32> {
+    sorted(
+        retired_entries(profile)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect(),
+    )
+}
+
+fn held_ids(profile: &Profile) -> Vec<u32> {
+    sorted(profile.held_one_time_prekey_ids().unwrap())
+}
+
+/// The custody ledger of `profile`, pruned to the held keys.
+fn ledger_of(profile: &Profile) -> Ledger {
+    StoredLedger::read(&profile.database, &held_ids(profile))
+        .unwrap()
+        .ledger
+}
+
+/// The retired one-time keys of `profile` and their stamps.
+fn retired_entries(profile: &Profile) -> Vec<(u32, u64)> {
+    StoredRetired::read(&profile.database)
+        .unwrap()
+        .list
+        .entries()
+        .iter()
+        .map(|entry| (entry.id, entry.stamp))
+        .collect()
 }
 
 fn sorted(mut ids: Vec<u32>) -> Vec<u32> {

@@ -12,9 +12,11 @@
 //! database's root key, so it is never taken for a leftover. The reads run in that order, at most
 //! three, and none writes. Rules: ADR 0008 section 2.10.
 
+use std::{ffi::OsString, path::Path};
+
 use pigeon_platform::key_files::{ReadError, SiblingFile};
 
-use super::{KEY_FILE_MAX_LEN, KeyFiles};
+use super::{KEY_FILE_MAX_LEN, KeyFiles, staging::STAGING_FILES};
 use crate::error::{KeyFileError, StoreError};
 
 /// What a creation that did not finish left at a database path, by the rule of
@@ -54,6 +56,29 @@ impl KeyFiles<'_> {
         } else {
             Err(StoreError::KeyFile(KeyFileError::KeyFileWithoutDatabase))
         }
+    }
+
+    /// The file names, with no directory, that [`KeyFiles::clear_incomplete_creation`]
+    /// removes at this database path besides the locators: the key file, the
+    /// staging database and its journal, in the order of the clearing. A caller
+    /// that tells the user which files a failed clearing left names these, so
+    /// the list follows the name of each file and never a copy of its suffix.
+    #[must_use]
+    pub fn incomplete_creation_file_names(&self) -> Vec<OsString> {
+        [SiblingFile::KeyFile]
+            .into_iter()
+            .chain(STAGING_FILES)
+            .filter_map(|file| self.sibling(file).file_name().map(OsString::from))
+            .collect()
+    }
+
+    /// The directory that holds the files of [`KeyFiles::incomplete_creation_file_names`]: the
+    /// parent of the canonical database path, the same base the names are built on, so a caller
+    /// never tells one directory with the names of another (a database path that is a symlink
+    /// to a file elsewhere).
+    #[must_use]
+    pub fn profile_directory(&self) -> &Path {
+        self.database.parent().unwrap_or_else(|| Path::new("/"))
     }
 
     /// [`KeyFileError::AlreadyExists`] unless the key file is absent: any other

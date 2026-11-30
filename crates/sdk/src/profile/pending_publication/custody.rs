@@ -55,11 +55,8 @@ pub(super) struct StoredLedger {
 
 impl StoredLedger {
     /// Reads the ledger of `database`, pruned to the ids of `keep` (the held
-    /// keys that are not retired).
-    ///
-    /// # Errors
-    /// [`damaged`] for a record that is not exactly what the SDK writes;
-    /// [`ProfileError::Store`].
+    /// keys that are not retired). Errors: [`damaged`] for a record that is not
+    /// exactly what the SDK writes, [`ProfileError::Store`].
     pub(super) fn read(database: &Database, keep: &[u32]) -> Result<Self, ProfileError> {
         let expected = database.get(LEDGER_RECORD_NAME)?;
         let ledger = match &expected {
@@ -70,10 +67,8 @@ impl StoredLedger {
     }
 
     /// The bytes `new` is written as, or `None` for an empty ledger (no
-    /// record). Encoded before the transaction.
-    ///
-    /// # Errors
-    /// [`damaged`] for a ledger over the cap or one that cannot be encoded.
+    /// record). Encoded before the transaction. Errors: [`damaged`] for a
+    /// ledger over the cap or one that cannot be encoded.
     pub(super) fn encoded(new: &Ledger) -> Result<Option<Vec<u8>>, ProfileError> {
         if new.is_empty() {
             Ok(None)
@@ -82,13 +77,10 @@ impl StoredLedger {
         }
     }
 
-    /// Writes `new` (as [`Self::encoded`] gave it) inside `transaction`, only
-    /// if the stored bytes are still those that were read; an empty ledger
-    /// deletes the record.
-    ///
-    /// # Errors
-    /// [`PrekeyError::PrivatePrekeysChanged`] when the stored bytes changed (the
-    /// caller maps it to `ProfileError::PublicationChanged`); [`StoreError::Sqlite`].
+    /// Writes `new` (as [`Self::encoded`] gave it) inside `transaction` only if
+    /// the stored bytes are still those read; an empty ledger deletes the
+    /// record. Errors: [`PrekeyError::PrivatePrekeysChanged`] when they
+    /// changed, [`StoreError::Sqlite`].
     pub(super) fn write_in(
         &self,
         transaction: &Transaction<'_>,

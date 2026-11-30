@@ -19,7 +19,7 @@ use pigeon_crypto::error::CryptoError;
 use pigeon_crypto::prekeys::StaticPrekeyIds;
 use pigeon_crypto::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 
-use crate::database::{Database, RecordWriter, Transaction};
+use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{SessionError, StoreError};
 use crate::mailbox_names::hex;
 
@@ -126,7 +126,7 @@ fn pair_prefix(signed_prekey_id: u32, kyber_prekey_id: u32) -> String {
 
 /// Whether the record `name` is stored; a stored one must be the record of a
 /// seen base key.
-fn contains_named(reader: &impl RecordWriter, name: &str) -> Result<bool, StoreError> {
+fn contains_named(reader: &impl RawRecords, name: &str) -> Result<bool, StoreError> {
     match reader.get(name)? {
         Some(stored) => check_record(&stored).map(|()| true),
         None => Ok(false),
@@ -135,7 +135,7 @@ fn contains_named(reader: &impl RecordWriter, name: &str) -> Result<bool, StoreE
 
 /// Writes the record `name` unless one is stored, in one statement, and says
 /// whether this call wrote it.
-fn insert_named(writer: &impl RecordWriter, name: &str) -> Result<bool, StoreError> {
+fn insert_named(writer: &impl RawRecords, name: &str) -> Result<bool, StoreError> {
     if writer.put_if_absent(name, &SEEN_RECORD)? {
         return Ok(true);
     }

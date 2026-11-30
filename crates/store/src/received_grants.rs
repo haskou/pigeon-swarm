@@ -28,7 +28,7 @@ use pigeon_proto::identity_records::NetworkId;
 pub use self::address::{SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash};
 pub use self::loaded::ReceivedGrant;
 use self::records::{GRANT_PREFIX, GrantRecord, grant_name, name_parts, sender_range};
-use crate::database::{Database, RecordWriter, Transaction};
+use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{MailboxError, StoreError};
 use crate::mailbox_names::open_error;
 
@@ -89,7 +89,7 @@ pub fn store_in(
 }
 
 fn store_with(
-    writer: &impl RecordWriter,
+    writer: &impl RawRecords,
     root_key: &RootKey,
     sender: &SenderDeviceAddress,
     grant: &ReceivedWriteGrant,

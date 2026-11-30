@@ -1,54 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The grant gate of the profile: what loads the facts of a write grant of a
-//! received message, a sibling's batch or an outgoing grant, asks the verdict of
-//! `pigeon_core::grants::gate` and acts on it (spec section 3.2.1, rows G1, G2,
-//! G5, G6, G7 and W10; spec section 4.5.5; ADR 0021 section 2.5). The linking
-//! carriers (G8) and the overflow batch (G9) do not pass through it; the last
-//! table says where they stand. The listed-network check is the one function
-//! [`network_listed`], which every path calls, the gate and the linking carriers
-//! alike:
-//!
-//! | Row | Path | Function |
-//! |---|---|---|
-//! | G1, G2 | a grant in a message opened on a session record | [`Profile::receive_grant`], which runs [`Profile::keep_received_grant`] or [`Profile::hold_bound_record_grant`] by the provenance of the record |
-//! | G3, G4 | the receive-side R3 of a held grant | `device_send/grant_confirm.rs` keeps it with [`Profile::keep_grant`] |
-//! | G5 | a sibling device's one-entry batch | [`Profile::hold_own_grant`] |
-//! | G6, G7 | the keep of a sibling's grant | [`Profile::keep_own_grant`] |
-//! | W10 | a grant this device offers | [`Profile::seal_refusal`]; before any request for the peer, [`Profile::held_contact_grant_refusal`] asks it on the contact the profile holds |
-//! | W10 | the answer to an accepted correspondent's intro message | [`Profile::intro_answer_refusal`], `gate/answer.rs`; bound B1 and the answer in `sessions/intro_answer.rs` |
-//!
-//! The rows outside the gate, each with its own store step:
-//!
-//! | Row | Path | Where |
-//! |---|---|---|
-//! | G8 | the linking carriers: the provisioning on the new device at activation, the A8 grants of the reply on the existing device | the new device checks the networks with [`network_listed`] in `new_device_draft/carried.rs::check_networks` (the whole set is refused when one grant is unlisted) and stores in `carried.rs::store`; the existing device checks them in A8 (`linking/existing_side/existing/accept.rs`) and stores in `Profile::store_linked_device_grants` (`linked.rs`); the new device's N2 (`linking/new_device_side/receive.rs`) and the grant plan (`linking/wire/grants.rs::plan_grants`) call [`network_listed`] too. These stores are not behind the gate and have no own-mailbox half: the carrier is the user's own linking |
-//! | G9 | an overflow batch of a linking | missing (milestone M4); when it lands it calls [`network_listed`] and goes through this gate or is named here |
-//! | G10 | the store every kept grant reaches | `pigeon_store::received_grants::store` and `store_in`: the one implementation of the store rules |
-//!
-//! The checks of every row are one pure verdict in `pigeon_core::grants::gate`
-//! (`gate` for the received rows, `send_refusal` for W10), in the fixed order its
-//! module documentation names; this module loads the facts, calls it and acts
-//! on the verdict: a drop stores nothing and logs nothing, and a load that
-//! fails reads as a drop (the receive rows) or propagates (W10). The rows
-//! that keep a grant do it in the store step G10:
-//!
-//! - **G1, G2**: the loads are the accepted correspondent and the networks the
-//!   own mailboxes hold; the sender's networks and the holder of its id in the
-//!   list held before the message come in [`GrantSource`]. G2 holds the grant in
-//!   memory ([`HeldGrant`]) until the receive-side R3 keeps it (G3), so a
-//!   stranger causes no fetch.
-//! - **G5**: the batch is counted once and its one entry is judged against the
-//!   own `IdentityDoc` of the kept records; the grant is held ([`HeldOwnGrant`]).
-//! - **G6, G7**: the keep reads the holder of the sender's id (`Profile::own_holder`)
-//!   inside the transaction that stores the grant, so a revocation committed
-//!   since is seen by the write; the record the message came on is never
-//!   promoted.
-//! - **W10**: the loads are the correspondent, the own mailboxes and the held
-//!   contact; a grant-only message that fails seals nothing.
-//!
-//! The store's own rules (one grant per sender device and network, the mailbox
-//! id fixed, a lower version ignored; row G10) judge every grant that passes, in
-//! `pigeon_store::received_grants`.
+//! The grant gate of the profile: it loads the facts of a write grant (a
+//! received message, a sibling's batch or an outgoing grant), asks the verdict
+//! of `pigeon_core::grants::gate` and acts on it (spec section 3.2.1, rows G1,
+//! G2, G5, G6, G7 and W10; spec section 4.5.5; ADR 0021 section 2.5). A drop
+//! stores nothing and logs nothing; a load that fails reads as a drop on the
+//! receive rows and propagates on W10. The listed-network check is the one
+//! function [`network_listed`], which every path calls, the gate and the
+//! linking carriers (G8) alike; the carriers and the overflow batch (G9) do not
+//! pass through the gate. The row map and the store steps are in ADR 0021
+//! section 2.15 ("The grant gate of the profile"). Every grant that passes is
+//! judged by the store's own rules (row G10, `pigeon_store::received_grants`).
 
 use pigeon_core::{
     grants::gate::{
@@ -257,11 +218,7 @@ impl Profile {
 
     /// Row W10 at the seal: `Ok(Ok(()))` when a grant for `network` may go to
     /// `peer`, whose verified `IdentityDoc` the profile holds as `peer_doc`,
-    /// else why none may. Reads no key.
-    ///
-    /// # Errors
-    /// [`SdkError::Store`] when the correspondents or the own mailboxes cannot
-    /// be read.
+    /// else why none may. Reads no key. Errors: [`SdkError::Store`].
     pub(in crate::profile) fn seal_refusal(
         &self,
         peer: &AccountId,
@@ -280,16 +237,11 @@ impl Profile {
         }))
     }
 
-    /// Row W10 on the contact the profile holds for `peer` now: the check a
-    /// caller asks before it sends any request about `peer`, so a peer no grant
-    /// may go to causes no fetch (the rotation's learning `DeviceList` fetch,
-    /// the grant-only seal). With no contact held only the networks of the peer
-    /// stay unchecked: the seal asks them on the contact it stores.
-    ///
-    /// # Errors
-    /// [`SdkError::PeerRecord`] when a stored record of the contact no longer
-    /// verifies; [`SdkError::Store`] when the contact, the correspondents or
-    /// the own mailboxes cannot be read.
+    /// Row W10 on the contact the profile holds for `peer` now: asked before
+    /// any request about `peer`, so a peer no grant may go to causes no fetch.
+    /// With no contact held only the networks stay unchecked (the seal asks
+    /// them). Errors: `SdkError::PeerRecord` for a stored record that no longer
+    /// verifies, `Store`.
     pub(crate) fn held_contact_grant_refusal(
         &self,
         peer: &AccountId,
@@ -311,11 +263,8 @@ impl Profile {
 
     /// The networks a grant of this device may go to for a peer whose verified
     /// `IdentityDoc` lists `listed`: those this device has a mailbox in and the
-    /// peer lists (the network checks of row W10, for the work a fan-out still
-    /// has to do).
-    ///
-    /// # Errors
-    /// [`StoreError`] when the own mailboxes cannot be read.
+    /// peer lists (the network checks of row W10). Errors: [`StoreError`] on
+    /// the mailboxes.
     pub(in crate::profile) fn grantable_networks(
         &self,
         listed: &[NetworkId],

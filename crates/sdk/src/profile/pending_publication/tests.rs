@@ -208,14 +208,10 @@ fn every_truncation(valid: &[u8]) -> Vec<usize> {
 }
 
 /// The cut points a test that goes through the database tries: every length up
-/// to the end of the record's own fields (the peer id, the address and the
-/// bundle length), the lengths around the end of the bundle, the last length
-/// below the whole record, and one length in every [`SAMPLE_STRIDE`] of the
-/// rest. Each pass of the test below writes a record into the encrypted
-/// database and, with the keys kept, unseals them, so cutting the record at every
-/// byte made it run for minutes on a loaded host; the decoder
-/// itself is tried at every length by
-/// `every_truncation_of_a_record_is_refused_by_the_decoder`.
+/// to the end of the record's own fields, the lengths around the end of the
+/// bundle, the last length below the whole record, and one length in every
+/// [`SAMPLE_STRIDE`] of the rest (cutting at every byte ran for minutes on a
+/// loaded host). The decoder is tried at every length elsewhere.
 fn sampled_truncations(valid: &[u8]) -> Vec<usize> {
     /// A prime, so the sampled lengths do not line up with the fields.
     const SAMPLE_STRIDE: usize = 97;

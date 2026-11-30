@@ -87,7 +87,7 @@ fn a_failed_write_of_the_raised_wrap_only_warns_and_the_unlock_succeeds() {
     assert_eq!(public_key_of(&again), expected);
 }
 
-/// Card PS-867: a handle without the lock stores no raised wrap, on a profile
+/// A handle without the lock stores no raised wrap, on a profile
 /// that the injected environment would raise. No first handle is alive, so an
 /// arm that took a lock of its own would get one and store the raise; the
 /// control that this environment raises is

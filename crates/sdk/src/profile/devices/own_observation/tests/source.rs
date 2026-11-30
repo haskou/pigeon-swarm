@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Source rules of the own-device notice (ADR 0027 sections 2.2 to 2.4; card
-//! PS-804, reviews SL-PS803-r4 C2-A and SL-PS804 M1 to M3), and the reader
-//! they share.
+//! Source rules of the own-device notice (ADR 0027 sections 2.2 to 2.4), and
+//! the reader they share.
 //!
-//! Why a source scan and not the compiler (guide "Mechanism first"): these
-//! rules say that one function is the only caller of another, which
-//! visibility, a witness type and trybuild do not hold. What a type can hold
-//! is held by types: `ObservedTransition` and the `OfferedListing` witness
-//! (trybuild), the writers that take a transition (trybuild), and the two
-//! order rules that used to be read here, which the transport now holds (a
-//! send takes the `SendPermit` of the removed-state refusal, ADR 0027 section
-//! 2.4; an own `DeviceList` is fetched as a `ServedDeviceList` whose bytes
-//! leave only through the observation step or a named exit, section 2.2).
+//! Why a source scan and not the compiler: these rules say that one function is
+//! the only caller of another, which visibility, a witness type and trybuild do
+//! not hold. What a type can hold is held by types: `ObservedTransition` and
+//! the `OfferedListing` witness (trybuild), the writers that take a transition
+//! (trybuild), the `SendPermit` of the removed-state refusal (ADR 0027 section
+//! 2.4) and the `ServedDeviceList` whose bytes leave only through the
+//! observation step or a named exit (section 2.2).
 //!
 //! The reader is product code only: line comments and every item under
 //! `#[cfg(test)]` are dropped, and whitespace is collapsed so that a call split
@@ -324,7 +321,7 @@ fn arity_counts_top_level_arguments_only() {
     assert_eq!(arity("a,b,c,d,"), 4);
 }
 
-// ---- SL-PS803-r4 C2-A: who calls `observe_verified` and `observe_received` ----
+// ---- who calls `observe_verified` and `observe_received` ----
 
 #[test]
 fn observe_verified_is_called_by_the_keep_and_by_no_other_product_file() {

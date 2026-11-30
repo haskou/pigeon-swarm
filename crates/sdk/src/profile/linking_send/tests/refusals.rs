@@ -159,7 +159,7 @@ async fn a_profile_with_its_records_and_its_mailbox_sends_one_provisioning() {
     assert_eq!(scene.connector.put_blobs().len(), 1);
 }
 
-/// Killer: a send that carried on without the published records would hand the
+/// A send that carried on without the published records would hand the
 /// new device an account that has no device list to join.
 #[tokio::test]
 async fn a_profile_that_published_no_records_refuses_the_send_and_puts_nothing() {
@@ -178,7 +178,7 @@ async fn a_profile_that_published_no_records_refuses_the_send_and_puts_nothing()
     scene.assert_nothing_was_sent().await;
 }
 
-/// Killer: an own mailbox whose write key is gone must not be left out of the
+/// An own mailbox whose write key is gone must not be left out of the
 /// grants: the new device would hold an account that cannot write to it.
 #[tokio::test]
 async fn an_own_mailbox_whose_write_key_is_gone_refuses_the_send_and_puts_nothing() {
@@ -207,7 +207,7 @@ async fn an_own_mailbox_whose_write_key_is_gone_refuses_the_send_and_puts_nothin
     scene.assert_nothing_was_sent().await;
 }
 
-/// Killer: a received grant that does not open must not be dropped from the
+/// A received grant that does not open must not be dropped from the
 /// provisioning: the new device would silently lack the right to write to a
 /// contact's mailbox.
 #[tokio::test]

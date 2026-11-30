@@ -28,7 +28,9 @@ impl DeviceDrafter for Observing {
 }
 
 /// A task that counts a tick every millisecond until it is aborted.
-fn ticking(ticks: Arc<AtomicUsize>) -> tokio::task::JoinHandle<()> {
+pub(in crate::linking_new_device) fn ticking(
+    ticks: Arc<AtomicUsize>,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_millis(1)).await;
@@ -86,4 +88,4 @@ async fn a_second_task_keeps_running_while_the_reply_derives_the_keys() {
 
 /// A derivation of about a second lets a ticker of one tick per millisecond
 /// count hundreds; a derivation that holds the only worker lets it count none.
-const MIN_TICKS_DURING_DRAFT: usize = 5;
+pub(in crate::linking_new_device) const MIN_TICKS_DURING_DRAFT: usize = 5;

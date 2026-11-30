@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The change of the local password through `Profile::change_password` (card
-//! PS-023, flow F05; holder SL-HOLD-PS959 H1): the dispatch by the kind of the key
-//! file, the proof of the current password and factor, and the guarantee that a
-//! failure writes nothing and removes nothing.
+//! The change of the local password through `Profile::change_password` (flow
+//! F05): the dispatch by the kind of the key file, the proof of the current
+//! password and factor, and the guarantee that a failure writes nothing and
+//! removes nothing.
 //!
 //! Real files under a real profile lock, the real Argon2id, HKDF and wraps; the
 //! T1 store is the counting store of `test_environment`, installed on the thread

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A received list at the cap of 1 024 observed keys (ADR 0027 section 2.6,
-//! "At the cap"): the keys the set cannot hold are covered by the one
-//! `ObservationFull` record, which only `observe_received` can raise
-//! (SL-PS803-r4 C2-A). A verify-then-join drops those keys first.
+//! A received list at the cap of 1 024 observed keys (ADR 0027 section 2.6, "At
+//! the cap"): the keys the set cannot hold are covered by the one
+//! `ObservationFull` record, which only `observe_received` can raise. A
+//! verify-then-join drops those keys first.
 
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,

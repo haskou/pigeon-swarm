@@ -22,12 +22,9 @@ impl Profile {
     }
 
     /// The ledger with `batch` added for `node_peer_id`, pruned to `keep`, and
-    /// its encoding: what the writer puts in its own transaction. A batch of no
-    /// keys has no entry.
-    ///
-    /// # Errors
-    /// The damaged-record error for a stored ledger that is not exactly what
-    /// the SDK writes, and for a batch the ledger refuses.
+    /// its encoding, which the writer puts in its own transaction; a batch of
+    /// no keys has no entry. Errors: a stored ledger that is not exactly what
+    /// the SDK writes.
     pub(in crate::profile::pending_publication) fn ledger_with_signed_batch(
         &self,
         keep: &[u32],
@@ -55,16 +52,11 @@ impl Profile {
         Ok((stored, encoded))
     }
 
-    /// Seals and keeps `prekeys`, the private halves of the first batch of a
-    /// device, signed for `node_peer_id`, together with the ledger entry of that
-    /// batch, in one transaction: a profile that already holds a set refuses with
-    /// [`pigeon_store::error::PrekeyError::PrivatePrekeysAlreadyHeld`] and the ledger is left as it
-    /// was. The ledger is pruned to the keys now held, which are these.
-    ///
-    /// # Errors
-    /// [`pigeon_store::error::PrekeyError::PrivatePrekeysAlreadyHeld`] as [`ProfileError::Store`];
-    /// [`ProfileError::PublicationChanged`] when another handle wrote the ledger
-    /// meanwhile; as [`Self::ledger_with_signed_batch`]; the store's.
+    /// Seals and keeps `prekeys`, the private halves of a device's first batch
+    /// signed for `node_peer_id`, with the batch's ledger entry in one
+    /// transaction; a profile that already holds a set refuses with
+    /// `PrivatePrekeysAlreadyHeld` and the ledger is untouched. Errors also:
+    /// `PublicationChanged`, a refused batch, the store's.
     pub(crate) fn keep_first_keys(
         &self,
         prekeys: &PrivatePrekeys,

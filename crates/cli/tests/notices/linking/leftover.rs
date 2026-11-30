@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Test L12 (ADR 0025 R19): the files of an earlier device activation that cannot be removed
 //! make the activation of `link-device` fail with `Leftover`; the command wipes the draft, tells
-//! the user in one line which directory holds the files and which three files to remove, and
-//! ends with the refusal. The leftover is planted at the profile path: a key file beside its
-//! staging database, and a non-empty directory where the staging journal goes, which no clearing
-//! can remove.
+//! the user in one line which directory holds the files and which files to remove, and ends with
+//! the refusal. The names planted and told come from the list the SDK clears by
+//! (`leftover_file_names`), so a renamed file of the profile changes the plant and the line
+//! together. The leftover is planted at the profile path: a key file beside its staging
+//! database, and a non-empty directory where the staging journal goes, which no clearing can
+//! remove.
+
+use pigeon_sdk::new_device_draft::leftover_file_names;
 
 use super::{NEW_PASSWORD, Scene, memory_slot, shown_code, up_to_the_account_numbers};
 use crate::test_files;
@@ -14,9 +18,13 @@ fn a_link_whose_activation_cannot_remove_old_files_tells_the_user_which_files_re
     let scene = Scene::new();
     let profile = &scene.new_profile;
     let directory = profile.parent().unwrap();
-    let key_file = directory.join("new.db.rootkey");
-    let staging = directory.join("new.db.creating");
-    let journal = directory.join("new.db.creating-journal");
+    let names = leftover_file_names(profile).expect("the profile path resolves");
+    let [key_file_name, staging_name, journal_name] = names.as_slice() else {
+        panic!("the list names the key file, the staging database and its journal: {names:?}");
+    };
+    let key_file = directory.join(key_file_name);
+    let staging = directory.join(staging_name);
+    let journal = directory.join(journal_name);
     test_files::write(
         &key_file,
         b"the key file of an activation that did not finish",
@@ -37,11 +45,16 @@ fn a_link_whose_activation_cannot_remove_old_files_tells_the_user_which_files_re
     let run = new.finish();
 
     run.expect_code(1).expect_no_password();
+    // The told directory is the canonical parent of the profile path, as the code names it.
+    let told_directory = std::fs::canonicalize(directory).unwrap();
     let told = format!(
         "the files of a device activation that did not finish could not all be removed from {}: \
-         remove new.db.rootkey, new.db.creating and new.db.creating-journal there, or link this \
-         device again with the same --profile path, which removes them first",
-        directory.display()
+         remove {}, {} and {} there, or link this device again with the same --profile path, \
+         which removes them first",
+        told_directory.display(),
+        key_file_name.to_string_lossy(),
+        staging_name.to_string_lossy(),
+        journal_name.to_string_lossy(),
     );
     assert_eq!(
         run.stderr.lines().filter(|line| *line == told).count(),

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Write grants on real profiles (PS-502, ADR 0021 section 2.5, holder
-//! SL-HOLD-PS502 H1 to H5): which grant goes out with a message, which arrives
-//! and is stored, and what the inbox hands out. Real `SQLCipher` files, real
-//! libsignal sessions, real signed records, real mailbox keys; the only double
-//! is the directory connection, as in the other tests of the sessions.
+//! Write grants on real profiles (ADR 0021 section 2.5): which grant goes out
+//! with a message, which arrives and is stored, and what the inbox hands out.
+//! Real `SQLCipher` files, real libsignal sessions, real signed records, real
+//! mailbox keys; the only double is the directory connection, as in the other
+//! tests of the sessions.
 //!
 //! The receive gate is shown twice: end to end where a real scene reaches the
 //! step (a first message bound to a `0x01` record), and on

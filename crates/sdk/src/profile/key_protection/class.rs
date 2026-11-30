@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the user is told about a key-store failure (ADR 0008 section 2.3 rule
 //! 1): retry, or restore from the seed. Decided by the call site, not by the
-//! variant alone (holder SL-HOLD-PS959-r3 3/8 CLASSES; SL-HOLD-PS963-r2 6/7
-//! (e)): a store error of a creation is converted into a [`SetUpRefusal`]
-//! here, so an unusable stale T1 locator met at a creation is temporary (the
-//! choice still gives T2), while an unusable locator met at an unlock stays key
-//! loss.
+//! variant alone: a store error of a creation is converted into a
+//! [`SetUpRefusal`] here, so an unusable stale T1 locator met at a creation is
+//! temporary (the choice still gives T2), while an unusable locator met at an
+//! unlock stays key loss.
 
 use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
 use pigeon_store::error::{KeyFileError, StoreError};
@@ -24,9 +23,8 @@ pub enum KeyStoreClass {
 }
 
 /// Why a T1 set-up was refused before it wrote anything but the record of its
-/// attempt (holder SL-HOLD-PS959-r3 A3 and 3/8; SL-HOLD-PS963-r2 6/7 (a)).
-/// Data-free: it names no file and no item. Each one is temporary, and the
-/// explicit password-only choice creates a T2 profile instead.
+/// attempt. Data-free: it names no file and no item. Each one is temporary, and
+/// the explicit password-only choice creates a T2 profile instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum SetUpRefusal {
     /// The attempt list of this profile path holds its eight entries and the

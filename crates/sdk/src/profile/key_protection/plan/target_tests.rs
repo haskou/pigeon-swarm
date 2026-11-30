@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The target refusal at the one lock-free read of a profile
-//! ([`Profile::check_new_in`](crate::Profile::check_new_in); card
-//! PS-1469, holder note SL-HOLD-M15-UNIX choke point C3): a refused target
-//! gets [`ProfileError::TargetRefused`] before the password is read, before
-//! the key file or the database is looked at and before the credential store
-//! is asked.
+//! ([`Profile::check_new_in`](crate::Profile::check_new_in)): a refused target
+//! gets [`ProfileError::TargetRefused`] before the password is read, before the
+//! key file or the database is looked at and before the credential store is
+//! asked.
 //!
 //! Driven through the seam `check_first_run_after`, which takes the clearance
-//! `check_first_run` reads from `pigeon_platform::target_gate::clear_this_build`;
-//! a refused clearance is the unit value `Err(TargetRefused)`, so the cases run
-//! natively on Linux.
+//! `check_first_run` reads from
+//! `pigeon_platform::target_gate::clear_this_build`; a refused clearance is the
+//! unit value `Err(TargetRefused)`, so the cases run natively on Linux.
 
 use std::path::Path;
 
@@ -83,12 +82,10 @@ fn a_refused_target_is_refused_before_the_password_is_read() {
     );
 }
 
-/// The clearance of this build checks as before the refusal existed: a
-/// database file with no key file is an existing profile (the check returns
-/// before it asks the credential store, so the case does not depend on the
-/// host having one). No platform `cfg` here (only `pigeon-platform` has one):
-/// the sdk tests run on Linux, the one admitted target, like every test of
-/// this crate that opens a profile.
+/// The clearance of this build checks as before the refusal existed: a database
+/// file with no key file is an existing profile (checked before the credential
+/// store is asked). No platform `cfg` here: the sdk tests run on Linux, the one
+/// admitted target.
 #[test]
 fn a_cleared_target_still_refuses_an_existing_database() {
     let directory = tempfile::tempdir().expect("tempdir");

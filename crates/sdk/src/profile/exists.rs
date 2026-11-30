@@ -18,17 +18,12 @@ use super::{Profile, ProfileError, environment::DraftEnvironment};
 
 impl Profile {
     /// Whether a profile is made at `database_path`: `true` when its key file
-    /// is there and well formed at the Argon2id cost of `environment`
-    /// ([`DraftEnvironment::for_open`] for a product build), `false` when
-    /// there is none. A key file is only read, never unlocked: the answer says
-    /// nothing about a password.
+    /// is there and well formed at the Argon2id cost of `environment`. The key
+    /// file is only read, never unlocked.
     ///
     /// # Errors
-    /// [`ProfileError::Store`] for a path without a file name, a directory that
-    /// cannot be resolved, a key file that cannot be read, or one that is
-    /// malformed (also one written at another cost than `environment`'s), the
-    /// same refusals [`Profile::open_existing_in`] gives before it asks for
-    /// the password.
+    /// `ProfileError::Store` for the refusals of `open_existing_in` before the
+    /// password.
     pub fn exists_in(
         database_path: &Path,
         environment: &DraftEnvironment,

@@ -2,31 +2,18 @@
 //! The confirmed remove-anyway of the T1 attempt list, as one SDK entry (spec
 //! section 3.15.7, "Remove anyway"; ADR 0008 section 2.10).
 //!
-//! An entry stays on the attempt list of a profile path until its key store
-//! proves its item gone, so a key store that is gone for good leaves the path
-//! with pending entries. [`forget_key_store_attempts`] lets the unanswered ones
-//! go, after the user confirmed. It is the only product caller of
-//! `KeyFiles::remove_anyway`, `KeyFiles::remove_anyway_preview` and of the
-//! constructor of the confirmation value; the bans of `crates/sdk/clippy.toml`
-//! hold every other site of the crate out, and `pigeon-store` is a dependency of
-//! this crate alone, so no other crate can make the call.
-//!
-//! The order, each step before the next:
-//!
-//! 1. the profile lock is taken, the count of the entries a call could forget
-//!    is read (no store is asked, nothing is written), and the lock is released;
-//! 2. a count of 0 ends the call: `confirm` is never called, the lock is not
-//!    taken again and the store is not asked;
-//! 3. `confirm` is called with the count and no lock held, so a question that
-//!    waits for a person blocks no other process;
-//! 4. only for `Ok(true)` the lock is taken again, the confirmation value is
-//!    made right there, and `KeyFiles::remove_anyway` judges the list again under
-//!    the lock. The report carries the counts of that second call, never the
-//!    advisory count of the first.
-//!
-//! `Ok(false)` and `Err` from `confirm` make no confirmation value, take no
-//! second lock and write nothing. The caller that asks the user makes the one
-//! promise this module cannot check: that `Ok(true)` is the answer of a person.
+//! An entry stays on the attempt list until its key store proves its item gone,
+//! so a key store that is gone for good leaves pending entries.
+//! [`forget_key_store_attempts`] lets the unanswered ones go after the user
+//! confirmed. It is the only product caller of `KeyFiles::remove_anyway`,
+//! `KeyFiles::remove_anyway_preview` and the confirmation constructor; the bans
+//! of `crates/sdk/clippy.toml` hold every other site out, and `pigeon-store` is
+//! a dependency of this crate alone. Order: count under the lock, release it; a
+//! count of 0 ends the call; `confirm` runs with no lock held, so a question
+//! that waits for a person blocks no process; only `Ok(true)` takes the lock
+//! again, makes the value and lets `KeyFiles::remove_anyway` judge the list
+//! again. The caller makes the one promise this module cannot check: that
+//! `Ok(true)` is a person's answer.
 
 use std::path::Path;
 
@@ -142,20 +129,12 @@ pub enum ForgetError<E: std::error::Error + 'static> {
 }
 
 /// Forgets the unfinished key store set-ups of the profile at `database_path`
-/// whose key store no longer answers, after `confirm` returned `Ok(true)`.
-///
-/// `confirm` gets the count of the entries a call could forget now (at least 1,
-/// advisory: the call judges again) and no lock is held while it runs. It reads
-/// no password and opens no profile: the profile at the path may not open, or
-/// may not exist. The key store of this target is asked once for each entry the
-/// rule of spec section 3.15.7 lets go, within the operation bound of spec
-/// section 3.15.5 and for at most 8 entries.
+/// whose key store no longer answers, after `confirm` returned `Ok(true)` (no
+/// lock held, no password). Asked once per entry spec section 3.15.7 lets go
+/// (bound 3.15.5).
 ///
 /// # Errors
-///
-/// [`ForgetError::Lock`] when the lock is held by another handle or cannot be
-/// taken; [`ForgetError::Attempts`] when the list or the locator is unusable or
-/// a write failed; [`ForgetError::Confirm`] with the error of `confirm`.
+/// `Lock`, `Attempts`, `Confirm`.
 pub fn forget_key_store_attempts<E: std::error::Error + 'static>(
     database_path: &Path,
     confirm: impl FnOnce(usize) -> Result<bool, E>,

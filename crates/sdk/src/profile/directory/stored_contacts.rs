@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The contacts of the profile (PS-446): read back with their records verified,
+//! The contacts of the profile: read back with their records verified,
 //! and replaced by a newer accepted record in one compare-and-swap of the
 //! store. The rules that decide are in [`crate::contacts`]; this module only
 //! moves the records between them and the database.
@@ -69,18 +69,11 @@ impl Profile {
         Ok(Some(ReadContact { record, contact }))
     }
 
-    /// Writes `contact` over the record `read` came from (`None`: no contact
-    /// was stored) in one compare-and-swap. When the stored record already is
-    /// `contact` the swap rewrites the same bytes, so it still fails if another
-    /// handle changed the record since it was read.
-    ///
-    /// # Errors
-    /// [`SdkError::Store`] with `ContactMalformed` when the record would not
-    /// read back, or what it reads back would admit more than `contact`
-    /// (`StoredContact::to_record`; nothing was written);
-    /// [`SdkError::Store`] with `ContactChanged` when another handle wrote the
-    /// contact since it was read (nothing was written), and the other store
-    /// errors of [`contacts::replace`].
+    /// Writes `contact` over the record `read` came from (`None`: none stored)
+    /// in one compare-and-swap; equal bytes are rewritten, so it still fails if
+    /// another handle changed them. Errors: `ContactMalformed` (the record
+    /// would not read back or would admit more than `contact`; nothing
+    /// written), `ContactChanged`, the store's.
     pub(in crate::profile) fn store_contact(
         &self,
         account_id: &AccountId,
@@ -91,24 +84,11 @@ impl Profile {
             .map(drop)
     }
 
-    /// As [`Profile::store_contact`], in one database transaction with the
-    /// writes `also` makes: the contact and those writes are stored together or
-    /// not at all, and a lost compare-and-swap in either leaves neither
-    /// (PS-482, ADR 0011 section 2.6, decrypt-then-bind list, step 6).
-    ///
-    /// The same transaction deletes the session rows of every key that `contact`
-    /// newly revokes (`revoked_rows::newly_revoked_by_store`: a key it holds as
-    /// revoked and the record it replaces did not, or a key the replaced contact
-    /// held live that a floor revoked; point 6.5), after `also` has written, so
-    /// nothing `also` wrote under such a key survives, and raises one notice of a
-    /// removed device for each of those keys unless no contact was stored before
-    /// (first sight, `contact_device_notices`).
-    /// Returns the contact with the record exactly as stored: the
-    /// basis of a later compare-and-swap that checks nothing changed.
-    ///
-    /// # Errors
-    /// As [`Profile::store_contact`], and the error of `also` (the transaction
-    /// is rolled back, the contact, the deletion and the notices included).
+    /// As [`Profile::store_contact`], in one transaction with the writes `also`
+    /// makes: stored together or not at all (ADR 0011 section 2.6, step 6). The
+    /// same transaction deletes the session rows of every key `contact` newly
+    /// revokes (point 6.5) after `also` wrote, and raises one removed-device
+    /// notice for each unless no contact was stored before.
     pub(in crate::profile) fn store_contact_with(
         &self,
         account_id: &AccountId,
@@ -131,15 +111,11 @@ impl Profile {
         Ok(stored)
     }
 
-    /// Stores `basis` again, unchanged, in one transaction with the writes `also`
-    /// makes: the swap fails with `ContactChanged` when the stored contact no
-    /// longer is the record `basis` was read from, so what `also` commits was
-    /// decided on the contact as it still is. The record is not built again, so
-    /// no signature is verified.
-    ///
-    /// # Errors
-    /// [`SdkError::Store`] with `ContactChanged` when another handle wrote the
-    /// contact since `basis` was read, and the error of `also`.
+    /// Stores `basis` again, unchanged, in one transaction with the writes
+    /// `also` makes: the swap fails with `ContactChanged` when the stored
+    /// contact no longer is the record `basis` was read from, so what `also`
+    /// commits was decided on the contact as it still is. No signature is
+    /// verified. Errors: `ContactChanged`, and `also`'s.
     pub(in crate::profile) fn commit_on_unchanged_contact(
         &self,
         basis: &ReadContact,
@@ -156,11 +132,10 @@ impl Profile {
     }
 
     /// The transaction behind both: the swap of the contact, `also`, the
-    /// deletion of the rows of the keys `record` newly revokes
-    /// (`newly_revoked`, the diff of `revoked_rows::newly_revoked_by_store`)
-    /// and, when a contact was stored before, one notice for each of those
-    /// keys, the notices of keys `record` does not hold as revoked counted in
-    /// the aggregate. The event of the notices goes out after the commit.
+    /// deletion of the rows of the keys `record` newly revokes and, when a
+    /// contact was stored before, one notice for each of those keys (those
+    /// `record` does not hold as revoked are counted in the aggregate); the
+    /// event goes out after the commit.
     fn store_record_with(
         &self,
         account_id: &AccountId,
@@ -188,45 +163,15 @@ impl Profile {
         Ok(())
     }
 
-    /// Accepts the `IdentityDoc` and `DeviceList` bytes a node served for
-    /// `account_id` and stores them as the contact's last accepted records,
-    /// replacing the stored ones in one compare-and-swap.
-    ///
-    /// Every received `DeviceList` goes first to the stale step of the contact
-    /// rules (`contacts::accept_from`, ADR 0011 section 2.6, merge list, points
-    /// 6.1 and 6.2). A contact seen for the first time is pinned to the
-    /// ML-DSA-87 key of its `IdentityDoc`. A list **newer** than the stored one
-    /// is verified and joined to it. A list **older** than the stored one is not
-    /// stored as the contact's list, but when it is signed by the account and
-    /// revokes something the contact does not have revoked, the contact learns
-    /// the revocation and adds the key to its revoked set, so the revocation
-    /// survives a restart and a newer list that omits it (PS-449, PS-464); the
-    /// contact returned keeps its newest list. Another `DeviceList` signed for
-    /// the stored version (a fork) is handled the same way, with one difference:
-    /// after the revocation it taught is stored, the call still returns
-    /// [`SdkError::PeerEquivocation`]; read the contact back with
-    /// [`Profile::contact`]. A list that teaches nothing (the stored bytes
-    /// again, an older list, another list for the stored version) costs no
-    /// signature check and writes nothing: the same bytes again are accepted,
-    /// the others are refused as `RecordError::NotNewer`. The `IdentityDoc`
-    /// older than the stored one is refused, the same bytes again are accepted,
-    /// another one for the stored version is an equivocation; when the contact is
-    /// held, a refused `IdentityDoc` does not stop its list: the list is checked
-    /// under the keys of the stored `IdentityDoc`, stored, and the error of the
-    /// document is returned after it. Nothing is written when the records are
-    /// refused and teach nothing, so the two never go out of step. If another
-    /// handle of the profile wrote the contact in between, the contact is read
-    /// again and the decision made again (three rounds at most).
+    /// Stores the `IdentityDoc` and `DeviceList` bytes a node served for
+    /// `account_id` as the contact's last accepted records in one
+    /// compare-and-swap. A `DeviceList` goes first to the stale step (ADR 0011
+    /// section 2.6, points 6.1, 6.2): an older list or a fork stores only what
+    /// it revoked, a fork returns `PeerEquivocation`.
     ///
     /// # Errors
-    /// [`SdkError::PeerRecord`] when a record does not verify or is older than
-    /// the stored one (a `DeviceList` only when it revokes nothing new);
-    /// [`SdkError::PeerEquivocation`] when another `IdentityDoc` is signed for
-    /// the stored version, or another `DeviceList` taught a revocation (also
-    /// after storing what a fork taught); [`SdkError::Store`] for a stored record
-    /// the store cannot read, `ContactRevokedKeysFull` when the revoked set would
-    /// pass its cap (nothing is written; a verified list cannot carry that many),
-    /// and `ContactChanged` when the contact kept changing under every attempt.
+    /// `PeerRecord`, `PeerEquivocation`, `Store` (`ContactRevokedKeysFull`,
+    /// `ContactChanged`).
     pub fn accept_contact(
         &self,
         account_id: &AccountId,
@@ -237,25 +182,14 @@ impl Profile {
     }
 
     /// Every answer of a fetch that asked several nodes, accepted for
-    /// `account_id`: each answer is an `IdentityDoc` and a `DeviceList` of one
-    /// node. **Every** answer goes on to the contact rules, the lower ones
-    /// included (ADR 0011 section 2.6, merge list, point 6.1: keeping only the
-    /// highest answer would drop a revocation), in ascending order of the version
-    /// of their list and, at one version, of their bytes, so the result and the
-    /// stored bytes do not depend on the order the nodes answered in. An answer that is refused does not stop the ones after it.
-    /// What the answers teach is stored in **one** transaction, a compare-and-swap
-    /// against the contact the fold read; when another handle won that swap, every
-    /// answer is decided again from the contact that won.
+    /// `account_id`. **Every** answer goes to the contact rules, the lower ones
+    /// included (ADR 0011 section 2.6, point 6.1: keeping only the highest
+    /// would drop a revocation), in ascending order of version and bytes, so
+    /// the result does not depend on the answer order.
     ///
     /// # Errors
-    /// The first refusal in fold order when no answer was accepted, and
-    /// [`SdkError::Transport`] (`TimedOut`) when there is no answer at all (an
-    /// empty slice is a fetch that got no answer, rule R3; no request ran
-    /// here);
-    /// after the store, the first report an answer asked for
-    /// ([`SdkError::PeerEquivocation`] for a fork that taught, or the error of an
-    /// `IdentityDoc` that was refused beside a list that taught). Otherwise as
-    /// [`Profile::accept_contact`].
+    /// The first refusal when none was accepted; `Transport` for no answer at
+    /// all (rule R3).
     pub fn accept_contact_answers(
         &self,
         account_id: &AccountId,
@@ -279,28 +213,10 @@ impl Profile {
     }
 
     /// Adds the contact the answers of a card's nodes prove: as
-    /// [`Profile::accept_contact_answers`] for served records, and `account_id`
-    /// joins the accepted correspondents (ADR 0021 section 2.5) in the **same**
-    /// transaction as the contact, so the two are stored together or not at all.
-    ///
-    /// The correspondent is added only when the fold reports no refusal (an
-    /// equivocation, or a refused `IdentityDoc` beside a list that taught): a fold
-    /// that stored what a refused record still taught (the revocation of point
-    /// 6.1) returns its refusal and leaves the account no correspondent. An answer
-    /// refused outright beside an accepted one is one refused answer (rule C1) and
-    /// does not stop the add. A contact the
-    /// profile already holds (a stranger's first message stored it) and that the
-    /// answers leave unchanged is committed unchanged, with the correspondent,
-    /// so its pin and records stay as they were. Adding the same account again
-    /// changes nothing.
-    ///
-    /// Inside this crate only: the caller is the user action of
-    /// `Messenger::add_contact`, which also settles the safety number.
-    ///
-    /// # Errors
-    /// As [`Profile::accept_contact_answers`]; [`SdkError::Store`] with
-    /// `CorrespondentMalformed` for a stored correspondent record that is not the
-    /// one the store writes (nothing is written, the new contact included).
+    /// [`Profile::accept_contact_answers`], and `account_id` joins the accepted
+    /// correspondents (ADR 0021 section 2.5) in the **same** transaction, only
+    /// when the fold reports no refusal (point 6.1). Inside this crate only.
+    /// Errors: as there; `CorrespondentMalformed` writes nothing.
     pub(crate) fn add_contact_from_answers(
         &self,
         account_id: &AccountId,
@@ -317,15 +233,11 @@ impl Profile {
         .map(|stored| stored.contact)
     }
 
-    /// The decision and the store behind both: folds `answers`, stores what they
-    /// taught in one compare-and-swap and, when `when_accepted` is given and no
-    /// answer was refused, makes its writes in that transaction. A lost swap
-    /// decides again from the contact that won (`WRITE_ATTEMPTS` rounds).
-    ///
-    /// The identity change an answer proved (`contacts::conflict`) is marked on
-    /// every exit: in the transaction of the contact when one is written, and in
-    /// a transaction of its own before a refusal is returned (`trust.rs`). A
-    /// mark that loses its compare-and-swap decides again, as a contact does.
+    /// The decision and the store behind both: folds `answers`, stores what
+    /// they taught in one compare-and-swap and, when `when_accepted` is given
+    /// and none was refused, makes its writes in that transaction; a lost swap
+    /// decides again (`WRITE_ATTEMPTS`). A proved identity change
+    /// (`contacts::conflict`) is marked on every exit.
     fn settle_answers(
         &self,
         source: Source,

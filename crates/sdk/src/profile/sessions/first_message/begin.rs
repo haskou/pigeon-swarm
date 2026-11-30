@@ -18,19 +18,11 @@ use pigeon_store::{seen_base_keys::SeenBaseKeyTable, sessions::SessionTable};
 use super::{Failure, ProfileInbox};
 
 impl ProfileInbox<'_> {
-    /// Opens the session-starting `blob` on copies with the identity, the keys
-    /// and the device key of `account`, the stored sessions and the seen base
-    /// keys of the profile, and hands the pending message to `then`.
-    /// `provisional` is the holder of the claimed device id the caller already
-    /// knows, if any.
-    ///
-    /// The pending message borrows what this function builds, so the rest of
-    /// the open (accept, bind) runs inside `then` and returns what the commit
-    /// needs; the commit itself runs after this returns, on the inbox.
-    ///
-    /// # Errors
-    /// The failure of the keys or of the open (the inbox is intact: nothing was
-    /// changed), or the failure `then` returns.
+    /// Opens the session-starting `blob` on copies with the identity, keys and
+    /// device key of `account`, the stored sessions and the seen base keys, and
+    /// hands the pending message to `then` (`provisional`: the holder of the
+    /// claimed id, if known). The accept and bind run in `then`; the commit
+    /// runs after this returns.
     pub(super) fn with_pending_first_message<T>(
         &self,
         inbox: &Inbox,

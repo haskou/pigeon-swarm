@@ -10,11 +10,10 @@
 //! [`load_with_seal`] returned as `expected_sealed`, so the loser of two writers gets
 //! [`PrekeyError::PrivatePrekeysChanged`] and never drops the keys the winner kept.
 //! The cap is `MAX_HELD_ONE_TIME_PREKEYS` (spec section 4.5): `PrivatePrekeys::seal` refuses a
-//! set above it and nothing is evicted; the check of a publication before any id is drawn is
-//! `pigeon_core::registration::PublicationRoom`.
+//! set above it, nothing is evicted; `pigeon_core::registration::PublicationRoom` checks a
+//! publication before any id is drawn.
 //! [`drop_retired`] is the one place the retired signed and Kyber prekeys and their seen base
-//! keys leave, together, in one transaction (ADR 0014 section 2.6.1). Notes: ADR 0014 section
-//! 2.6.2, `private_prekeys.rs`.
+//! keys leave, together, in one transaction (ADR 0014 section 2.6.1; notes: section 2.6.2).
 
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device::DeviceId;
@@ -24,7 +23,7 @@ use pigeon_crypto::prekeys::{PrivatePrekeys, StaticPrekeyIds};
 use pigeon_crypto::registration_id::RegistrationId;
 use zeroize::Zeroizing;
 
-use crate::database::{Database, RecordWriter, Transaction};
+use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{PrekeyError, StoreError};
 use crate::seen_base_keys;
 
@@ -132,7 +131,7 @@ pub fn keep_in(
 }
 
 fn keep_with(
-    writer: &impl RecordWriter,
+    writer: &impl RawRecords,
     root_key: &RootKey,
     prekeys: &PrivatePrekeys,
 ) -> Result<(), StoreError> {
@@ -205,7 +204,7 @@ pub fn replace_in(
 }
 
 fn replace_with(
-    writer: &impl RecordWriter,
+    writer: &impl RawRecords,
     root_key: &RootKey,
     registration_id: RegistrationId,
     device_id: DeviceId,

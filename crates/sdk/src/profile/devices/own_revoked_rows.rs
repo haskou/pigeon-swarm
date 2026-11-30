@@ -27,13 +27,10 @@ use super::own_records::{PublishedRecords, holder::revoked_own_keys};
 use crate::profile::directory::{address::sender_address, revoked_rows::delete_rows};
 
 /// Deletes, inside the keep `transaction` of a profile with no anchor, the rows
-/// and grants of every key `new` revokes and the kept list it replaces (`held`)
-/// did not (spec section 3.10.4, point 6.5). A profile with an anchor has its
-/// keep observed, and `own_observation/rotation_join.rs` deletes them; with none
-/// no transition exists, so the keep deletes them here. Compared by key.
-///
-/// # Errors
-/// [`StoreError::Sqlite`].
+/// and grants of every key `new` revokes that the replaced list (`held`) did
+/// not (spec section 3.10.4, point 6.5). A profile with an anchor has its keep
+/// observed and `rotation_join.rs` deletes them. Compared by key. Errors:
+/// `StoreError::Sqlite`.
 pub(in crate::profile) fn delete_keep_revocations(
     transaction: &Transaction<'_>,
     held: Option<&PublishedRecords>,
@@ -50,17 +47,11 @@ pub(in crate::profile) fn delete_keep_revocations(
     delete_rows(transaction, new.device_list().account_id(), &newly)
 }
 
-/// The start-up sweep for the own account: deletes the session rows and the
+/// The start-up sweep for the own account: deletes the session rows and
 /// received grants of every key the own lists hold as revoked
-/// ([`revoked_own_keys`]: the kept list and the observed set), in one
-/// transaction. It covers a restored file and a profile of an older build, and
-/// is bounded like the contact sweep (`revoked_rows::sweep`): when no session
-/// row and no grant of the own account exists, no list is read at all. A list
-/// that cannot be read is skipped (the sweep only removes rows), and the next
-/// open tries again.
-///
-/// # Errors
-/// [`StoreError::Sqlite`] of the reads of the rows and grants and of the delete.
+/// ([`revoked_own_keys`]), in one transaction. Bounded like the contact sweep:
+/// with no row and no grant of the own account no list is read. A list that
+/// cannot be read is skipped; the next open retries.
 pub(in crate::profile) fn sweep_own(
     database: &Database,
     own: &AccountId,

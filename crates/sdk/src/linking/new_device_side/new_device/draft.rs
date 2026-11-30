@@ -39,6 +39,10 @@ pub trait DeviceDraft: Send + Sync {
 
     /// Erases the profile, the root key, the device key and the mailbox keys
     /// now. After this call the draft holds nothing of the account.
+    ///
+    /// **Blocking.** An implementation may remove files (the leftover of an
+    /// earlier activation) and call a key store: a caller on an async runtime
+    /// does not call it on a worker that other tasks need.
     fn erase(&mut self);
 }
 

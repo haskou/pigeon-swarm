@@ -1,55 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The held own list adopts a served newer superset (spec section 3.10.4 point
-//! 4, "An owner device adopts and never joins"; ADR 0027 section 2.1 and
-//! step 4 of the observation step list in its section 2.2, not a step of the
-//! decrypt-then-bind list).
+//! 4, "An owner device adopts and never joins"; ADR 0027 sections 2.1 and 2.2).
 //!
-//! A list a node served for the own account reaches the observed set, which only
-//! denies. It reaches the held list (the `DeviceList` of the own records) only
-//! here, and only on a **learning exit** (`ServedDeviceList::observe_to_learn`:
-//! the re-check, the fetch of a send to a sibling, the one fetch a refused
-//! sibling message triggers). A list attached to a message and the lists of a
-//! publication, linking or recovery never adopt.
-//!
-//! **One verification per answer.** The served bytes are verified once
-//! ([`VerifiedOwnList::verify`], `XEdDSA` then ML-DSA-87) before the transaction
-//! and outside the retry loop: a lost swap does not verify again. A failed
-//! verification changes nothing else: the observation of the same bytes
-//! commits as it always did, the held list stays and the served flag stays
-//! unset.
-//!
-//! **The rule** is row D17 of the state table (spec section 3.2.1). This
-//! module holds the checks that need the store and replaces the records; the
-//! checks that are facts of the two lists are the one function
-//! [`pigeon_core::own_list::adoption::decide`]. Inside the transaction of the
-//! observation, cheap checks first:
-//!
-//! 1. the profile has an anchor (the observation produced a transition);
-//! 2. own records are held and their listing is confirmed;
-//! 3. no offered key is held (no linking is in flight or unsettled);
-//! 4. the own key is not revoked in the observed set after this transition;
-//! 5. the held records are verified, once per attempt and only after the
-//!    checks above (`PublishedRecords::from_record` checks four signatures,
-//!    the `IdentityDoc` and the `DeviceList`, so a list that fails a cheap
-//!    check never pays them). The bound: at most [`OBSERVATION_ATTEMPTS`]
-//!    attempts, each retried only on a lost local swap, and only on the client
-//!    learning fetches above; a node chooses the content of an answer, never
-//!    how often this runs. Held records that no longer verify fail the call
-//!    with [`SdkError::OwnRecordInvalid`] and that observation does not commit;
-//! 6. `decide`: the lists are of one account, the served version is above the
-//!    held one, the held list joined with the served one is the served one,
-//!    and the served list lists the own key as the active holder of the
-//!    listing id of the anchor;
-//! 7. the list verified (the verification before the transaction; without it
-//!    nothing is adopted);
-//! 8. the own records are replaced by a compare-and-swap that shows the
-//!    transition of this very list ([`Observed::List`]).
-//!
-//! The `IdentityDoc` is never replaced. The notices, the rotation mark and the
-//! deletes of the rows of the keys the list revokes ran in the same
-//! transaction. A lost swap (`ObservedSetChanged`, `OwnRecordsChanged`) retries
-//! the whole transaction; any other error is returned and nothing is lost
-//! silently.
+//! A served list reaches the observed set, which only denies; it reaches the
+//! held list only here, and only on a learning exit (`observe_to_learn`: the
+//! re-check, the fetch of a send to a sibling, the fetch a refused sibling
+//! message triggers). The rule is row D17 (spec section 3.2.1): this module
+//! loads the store facts, runs the cheap checks first and replaces the records
+//! by a compare-and-swap; the facts of the two lists are the one function
+//! [`pigeon_core::own_list::adoption::decide`]. The bytes are verified once,
+//! outside the retry loop. At most [`OBSERVATION_ATTEMPTS`] attempts, retried
+//! only on a lost local swap: a node chooses the content of an answer, never
+//! how often this runs. Held records that no longer verify fail with
+//! [`SdkError::OwnRecordInvalid`]. The `IdentityDoc` is never replaced.
 
 use pigeon_core::own_list::{
     VerifiedOwnList,
@@ -87,15 +50,11 @@ const fn lost_swap(error: &SdkError) -> bool {
 }
 
 impl Profile {
-    /// Observes the raw bytes of an own `DeviceList` that a node served on a
+    /// Observes the raw bytes of an own `DeviceList` a node served on a
     /// learning exit, as [`Profile::observe_received_own_list`], and adopts it
-    /// into the held own list when the rule of the module documentation allows
-    /// it. Sets the served flag of this open when the list verified.
-    ///
-    /// # Errors
-    /// As [`Profile::observe_received_own_list`]; [`SdkError::Store`] for a
-    /// failure of the replacement other than a lost swap, and
-    /// [`SdkError::OwnRecordInvalid`] for held records that no longer verify.
+    /// into the held list when the module rule allows. Sets the served flag of
+    /// this open when the list verified. Errors: those of the observe call,
+    /// `Store`, `OwnRecordInvalid`.
     pub(crate) fn observe_served_own_list(
         &self,
         account_id: &AccountId,

@@ -1,24 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Who holds a device id of the own account, and which own keys are revoked
-//! (ADR 0011 section 2.6, merge list, point 6, for an owner device and its own
-//! account; ADR 0027 section 2.1).
+//! (ADR 0011 section 2.6, merge point 6; ADR 0027 section 2.1).
 //!
-//! A message or a send that names a sibling of this device reads the holder from
-//! the own lists, never from a contact row:
-//!
-//! - the **kept list** is the one source of an active holder. Only a keep of a
-//!   gated operation writes it (ADR 0027 section 2.1), so a received list,
-//!   attached or served, teaches the holder nothing;
-//! - the **observed set** may only deny: a key it holds as revoked is no holder,
-//!   from the commit of the observation that learned the revocation (spec
-//!   section 3.10.4, point 6.8). It never admits a key, lists one or signs, and
-//!   it is read as stored, with no signature check, like the revoked set of a
-//!   contact (`contacts::record::revoked`).
-//!
-//! With no anchor the observed set is empty and the kept list decides alone.
-//! The reads go through the one connection of the profile, so a call made inside
-//! a transaction of the profile sees the writes of that transaction: the commit
-//! of a receive and of a send asks again from inside it.
+//! A message or send that names a sibling reads the holder from the own lists,
+//! never from a contact row. The kept list is the one source of an active
+//! holder: only the keep of a gated operation writes it (ADR 0027 section 2.1),
+//! so a received list teaches no holder. The observed set may only deny: a key
+//! it holds as revoked is no holder from the commit of the observation that
+//! learned it (spec section 3.10.4 point 6.8); it never admits or signs, and is
+//! read as stored with no signature check, like a contact's revoked set. With
+//! no anchor the observed set is empty and the kept list decides alone. The
+//! reads go through the one connection of the profile, so a call inside a
+//! transaction sees its writes, which the commit of a receive and of a send
+//! rely on.
 
 use pigeon_crypto::{
     account::AccountId,
@@ -36,12 +30,8 @@ use crate::{
 
 impl Profile {
     /// The active holder of `device_id` for the own account in the kept list
-    /// ([`Profile::own_holder_in`] on it). `None` when no list was kept, the id
-    /// has no active holder, or its holder is revoked.
-    ///
-    /// # Errors
-    /// [`SdkError::OwnRecordInvalid`] for a kept record or an observed set that
-    /// does not verify or decode; [`SdkError::Store`] otherwise.
+    /// ([`Profile::own_holder_in`] on it); `None` when no list was kept, no
+    /// active holder, or it is revoked. Errors: `OwnRecordInvalid`, `Store`.
     pub(in crate::profile) fn own_holder(
         &self,
         device_id: DeviceId,
@@ -52,14 +42,10 @@ impl Profile {
         self.own_holder_in(kept.device_list(), device_id)
     }
 
-    /// The one rule of "who is the holder of `device_id`": the active holder of
-    /// the id in `list` (the kept list, or a list a node served) unless the own
-    /// lists hold its key as revoked ([`Profile::own_key_revoked`]: a tombstone
-    /// of the kept list or a revoked entry of the observed set). `None` when
-    /// the id has no active holder in `list` or its holder is revoked.
-    ///
-    /// # Errors
-    /// As [`Profile::own_holder`].
+    /// The one rule of "who is the holder of `device_id`": the active holder in
+    /// `list` (the kept list or a served one) unless the own lists hold its key
+    /// as revoked ([`Profile::own_key_revoked`]). `None` when there is no
+    /// active holder or it is revoked. Errors: as [`Profile::own_holder`].
     pub(in crate::profile) fn own_holder_in(
         &self,
         list: &VerifiedDeviceList,
@@ -71,12 +57,9 @@ impl Profile {
         Ok((!self.own_key_revoked(holder.key())?).then_some(holder))
     }
 
-    /// Whether the own lists hold `key` as revoked: a tombstone of the kept list
-    /// or a revoked entry of the observed set. The send to a sibling asks it of
-    /// the holder a served list names, which the kept list may not list yet.
-    ///
-    /// # Errors
-    /// As [`Profile::own_holder`].
+    /// Whether the own lists hold `key` as revoked: a tombstone of the kept
+    /// list or a revoked entry of the observed set. Errors: as
+    /// [`Profile::own_holder`].
     pub(in crate::profile) fn own_key_revoked(
         &self,
         key: &DeviceAuthPublicKey,
@@ -101,26 +84,10 @@ impl Profile {
 }
 
 /// Every key the own lists of `account_id` hold as revoked, for the start-up
-/// sweep: the revoked keys of the observed set and, for a profile with no
-/// anchor, those of the kept list.
-///
-/// Every keep of a profile with a baseline joins its list into the observed set
-/// in the same transaction (`Profile::observe_kept`), so for such a profile the
-/// set already holds what the kept list revokes and nothing is verified here.
-/// Only a profile with no anchor (an unconfirmed recovery, whose keeps observe
-/// nothing) has the kept list as the one source; the crypto crate has no decoder
-/// of a list that skips the signature, so that list is read through the
-/// verification that keeps it honest (`PublishedRecords`). The sweep calls this
-/// only when a session row or a received grant of the own account exists, so a
-/// profile with no sibling pays nothing.
-///
-/// Every source is read best effort: one that cannot be read (a record that does
-/// not verify or decode, a failing read) is skipped, because the sweep only
-/// removes rows and the next open tries again. The decisions of a receive and a
-/// send read the same records through [`Profile::own_holder`] and
-/// [`Profile::own_key_revoked`], which fail closed. An observed set that does not
-/// decode also fails the anchor load (both read the same record), so such a
-/// profile counts as having no anchor and the kept list is read.
+/// sweep: the observed set's and, for a profile with no anchor, the kept list's
+/// (read through `PublishedRecords`, which verifies). Each source is read best
+/// effort: one that cannot be read is skipped, since the sweep only removes
+/// rows and the next open retries; decisions use the fail-closed `own_holder`.
 pub(in crate::profile) fn revoked_own_keys(
     database: &Database,
     account_id: &AccountId,

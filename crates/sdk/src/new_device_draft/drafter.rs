@@ -117,6 +117,9 @@ impl MemoryDrafter {
     /// Erases `draft`, then clears the files that the activations of this drafter could not
     /// remove at the paths they recorded (ADR 0025 R19), under the profile lock of each path.
     /// Returns, by class, what is still there.
+    ///
+    /// **Blocking.** It may remove files and call the key store, so a caller on an async
+    /// runtime does not call it on a worker that other tasks need.
     #[must_use]
     pub fn wipe(&self, draft: Box<dyn DeviceDraft>) -> LeftoverReport {
         drop(draft);
@@ -222,6 +225,7 @@ impl DeviceDrafter for MemoryDrafter {
             slots: Arc::clone(&self.slots),
             device_key,
             vault,
+            erased: false,
         }))
     }
 }
@@ -233,6 +237,9 @@ pub struct MemoryDraft {
     slots: Arc<Slots>,
     device_key: DeviceAuthPublicKey,
     vault: SharedVault,
+    /// Whether `erase` ran: the drop then clears nothing again, so no second clearing runs on
+    /// the thread that drops the draft after the wipe handed the erase off the runtime worker.
+    erased: bool,
 }
 
 impl DeviceDraft for MemoryDraft {
@@ -244,16 +251,23 @@ impl DeviceDraft for MemoryDraft {
         &self.vault
     }
 
+    /// Erases the memory of the draft, then clears the recorded leftovers: it may remove files
+    /// (blocking, as [`DeviceDraft::erase`]).
     fn erase(&mut self) {
         locked(&self.shared).erase();
         self.slots.release(&self.shared);
         self.slots.clear_after_a_wipe();
+        self.erased = true;
     }
 }
 
 impl Drop for MemoryDraft {
+    /// The safety net: a draft that was not erased erases itself. A path that an erase could not
+    /// clear stays recorded for the next exit.
     fn drop(&mut self) {
-        self.erase();
+        if !self.erased {
+            self.erase();
+        }
     }
 }
 

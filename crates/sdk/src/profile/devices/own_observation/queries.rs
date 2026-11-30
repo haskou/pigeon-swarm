@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The queries and the answer of the own-device notice (ADR 0027 sections 2.4
-//! and 2.5; card PS-804): the event stream, the pending notices, the one
-//! answer per change and the observed set. Nothing here signs, sends or
-//! changes a list; the observation step that raises the notices is in the
-//! parent module.
+//! and 2.5): the event stream, the pending notices, the one answer per change
+//! and the observed set. Nothing here signs, sends or changes a list; the
+//! observation step that raises the notices is in the parent module.
 
 use pigeon_crypto::{
     account::AccountId,
@@ -64,21 +63,17 @@ impl Profile {
     /// store with no network request (ADR 0027 section 2.5).
     ///
     /// # Errors
-    /// [`SdkError::OwnRecordInvalid`] for a notices record that does not
-    /// decode; [`SdkError::Store`].
+    /// `OwnRecordInvalid` for a record that does not decode, `Store`.
     pub fn pending_own_device_notices(&self) -> Result<Vec<StoredNotice>, SdkError> {
         own_device_notices::pending_notices(&self.database).map_err(own_store_error)
     }
 
     /// Answers one change, every notice of it, `Mine` or `NotMine`: the only
-    /// way out of `pending` (ADR 0027 section 2.4). The answer is local: it
-    /// signs nothing, revokes nothing and sends nothing.
+    /// way out of `pending` (ADR 0027 section 2.4). Local: signs, revokes and
+    /// sends nothing.
     ///
     /// # Errors
-    /// [`AnswerError::UnknownChange`] when no notice has `change_id`;
-    /// [`AnswerError::AlreadyAnswered`] when the change was answered (nothing
-    /// changes); [`AnswerError::Own`] for a record that does not decode or a
-    /// store failure.
+    /// `UnknownChange`, `AlreadyAnswered` (nothing changes), `Own`.
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "`StoreError` is an error enum, not a state: two variants map by name and every other store error is kept as it is"
@@ -100,12 +95,11 @@ impl Profile {
     }
 
     /// The observed set of the own account: every device key any verified own
-    /// list has shown this device, with its state (ADR 0027 section 2.1). The
-    /// device list screen shows it. Empty while the profile has no baseline.
+    /// list has shown this device, with its state (ADR 0027 section 2.1). Empty
+    /// while the profile has no baseline.
     ///
     /// # Errors
-    /// [`SdkError::OwnRecordInvalid`] for a stored set or anchor that does not
-    /// decode; [`SdkError::Store`].
+    /// `OwnRecordInvalid` for a set or anchor that does not decode, `Store`.
     pub fn observed_device_set(&self, account_id: &AccountId) -> Result<ObservedSet, SdkError> {
         own_device_notices::load_observed_set(&self.database, account_id).map_err(own_store_error)
     }

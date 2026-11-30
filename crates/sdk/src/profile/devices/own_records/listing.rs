@@ -1,30 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The unconfirmed mark of a recovery from the seed (ADR 0025 section 2.8.4,
-//! the recovery paragraph, and risk R17).
+//! recovery, and risk R17).
 //!
-//! A recovery makes a profile, signs a `DeviceList` that lists the profile's
-//! own permanent key, keeps the list in the profile and publishes it. Any list
-//! it sent may have reached a node without the device learning so, and the
-//! key it lists has exactly one holder, this profile. So the profile is kept
-//! once a list was kept, and it says that its listing is **unconfirmed**:
-//!
-//! * the mark is written in the compare-and-swap of the first keep
-//!   ([`Profile::keep_first_unconfirmed_records`]), before the first request
-//!   leaves, so the mark *is* the persisted fact "a `DeviceList` request may
-//!   have left the device". No error variant adds to it or removes from it;
-//! * it is cleared only by [`Profile::confirm_listing`], which takes a verified
-//!   list that a node serves and requires it to list this profile's key as the
-//!   only non-revoked holder of its id;
-//! * while it is set the profile does not open as a [`DeviceIdentity`]
-//!   ([`ProfileError::ListingUnconfirmed`]): no send, receive, linking or
-//!   revocation. Only the recovery that made it opens it
-//!   ([`OpenMode::OpenUnconfirmed`]);
-//! * the store decodes it strictly (`pigeon_store::own_records`): a damaged
-//!   record is refused, never rewritten.
-//!
-//! [`DeviceIdentity`]: crate::identity::DeviceIdentity
-//! [`OpenMode::OpenUnconfirmed`]: crate::profile::OpenMode::OpenUnconfirmed
-//! [`ProfileError::ListingUnconfirmed`]: crate::profile::ProfileError::ListingUnconfirmed
+//! A recovery signs a `DeviceList` that lists the profile's own permanent key,
+//! keeps it and publishes it. A list it sent may have reached a node unnoticed,
+//! so the profile's listing is unconfirmed. The mark is written in the first
+//! keep ([`Profile::keep_first_unconfirmed_records`]) before the first request
+//! leaves, so it is the fact "a request may have left"; no error variant
+//! changes it. Only [`Profile::confirm_listing`] clears it, on a verified
+//! served list that shows this key as the only non-revoked holder of its id.
+//! While set, the profile opens only for the recovery that made it
+//! ([`OpenMode::OpenUnconfirmed`](crate::profile::OpenMode::OpenUnconfirmed)),
+//! else with
+//! [`ProfileError::ListingUnconfirmed`](crate::profile::ProfileError::ListingUnconfirmed).
 
 use pigeon_core::own_list::{
     VerifiedOwnList,
@@ -48,36 +36,25 @@ use crate::{
 
 impl Profile {
     /// Whether the unconfirmed mark is set: the listing of this profile's key
-    /// is not yet shown by a verified list a node serves.
-    ///
-    /// # Errors
-    /// [`SdkError::Store`] with `OwnRecordsMalformed` for a stored record that
-    /// is not exactly what the store writes (nothing is rewritten over it) and
-    /// with `Sqlite`.
+    /// is not yet shown by a verified list a node serves. Errors: `Store` with
+    /// `OwnRecordsMalformed` (nothing is rewritten over it) or `Sqlite`.
     pub(crate) fn listing_unconfirmed(&self) -> Result<bool, SdkError> {
         Ok(own_records::load(&self.database)?.is_some_and(|records| records.listing_unconfirmed()))
     }
 
     /// Whether this profile kept a `DeviceList` of its own: a request that
-    /// carries one may have left the device (the keep comes first). This is
-    /// the persisted fact that decides between removing a recovery profile and
-    /// keeping it, never the error variant the recovery ended with.
-    ///
-    /// # Errors
-    /// As [`Profile::listing_unconfirmed`].
+    /// carries one may have left the device. This persisted fact decides
+    /// between removing a recovery profile and keeping it, never the error
+    /// variant the recovery ended with. Errors: as
+    /// [`Profile::listing_unconfirmed`].
     pub(crate) fn has_kept_records(&self) -> Result<bool, SdkError> {
         Ok(own_records::load(&self.database)?.is_some())
     }
 
     /// As [`Profile::keep_published_records`], for the very first keep of a
     /// recovery: the records are stored **with the unconfirmed mark** in the
-    /// same compare-and-swap, before the first request carries them.
-    ///
-    /// # Errors
-    /// As [`Profile::keep_published_records`]; [`SdkError::Store`] with
-    /// `OwnRecordsChanged` when the profile holds records already (a first
-    /// keep is the first write, so a profile that kept any is not a profile
-    /// whose first request is still to come).
+    /// same compare-and-swap, before the first request. Errors: as there;
+    /// `OwnRecordsChanged` when the profile holds records already.
     pub(crate) fn keep_first_unconfirmed_records(
         &self,
         account_id: &AccountId,
@@ -87,19 +64,11 @@ impl Profile {
         self.keep_records(account_id, identity_doc, &Keep::RecoveryFirst(device_list))
     }
 
-    /// Whether `served`, a verified `DeviceList` that a node serves, shows this
+    /// Whether `served`, a verified `DeviceList` a node serves, shows this
     /// profile's key listed alone under its id **in the join of the kept list
     /// and the served one** (ADR 0025 2.8.4, point 2, case 4 after cases 1 to
-    /// 3). The served list alone is not enough: a kept list of this device that
-    /// revokes the key (a giving up whose publication did not settle) or a key
-    /// that shares the id only in the join decides cases 2 and 3, not 4.
-    ///
-    /// A profile that kept no records has nothing to join; the served list
-    /// alone decides.
-    ///
-    /// # Errors
-    /// The errors of [`Profile::published_records`]; [`SdkError::PeerRecord`]
-    /// with `DeviceListFull` when the join holds more keys than a list names.
+    /// 3); the served list alone is not enough. With no kept records it
+    /// decides. Errors: `published_records`', `PeerRecord` (`DeviceListFull`).
     pub(crate) fn listing_confirmable(
         &self,
         account_id: &AccountId,
@@ -121,21 +90,10 @@ impl Profile {
     }
 
     /// Clears the unconfirmed mark on the strength of `served`, a verified
-    /// `DeviceList` that a node serves, and leaves the kept records as they
-    /// are: **confirmation does not lower the kept version** (every list this
-    /// device signs later is signed above the kept version as well).
-    ///
-    /// Only a list for which [`Profile::listing_confirmable`] holds confirms
-    /// the listing. In the transaction that writes the baseline the served
-    /// list is then observed from its bytes under `keys` (ADR 0027 section
-    /// 2.2: it may carry more than the kept list the baseline comes from);
-    /// when the mark is already clear only that observation runs.
-    ///
-    /// # Errors
-    /// [`SdkError::OwnRecordInvalid`] with `UnknownDevice` when the listing is
-    /// not confirmable; the errors of [`Profile::listing_confirmable`] and of
-    /// [`Profile::observe_received_own_list`]; [`SdkError::Store`] with
-    /// `OwnRecordsChanged` when another handle wrote the records in between.
+    /// `DeviceList` a node serves, and keeps the kept records: **confirmation
+    /// does not lower the kept version**. Only a list for which
+    /// [`Profile::listing_confirmable`] holds confirms; its bytes are then
+    /// observed under `keys` (ADR 0027 section 2.2).
     pub(crate) fn confirm_listing(
         &self,
         account_id: &AccountId,
@@ -176,12 +134,9 @@ impl Profile {
     }
 
     /// Refuses a profile whose listing is unconfirmed: it is not a usable
-    /// identity (no send, receive, linking or revocation).
-    ///
-    /// # Errors
-    /// [`crate::profile::ProfileError::ListingUnconfirmed`] when the mark is
-    /// set; [`crate::profile::ProfileError::Store`] when the record is
-    /// damaged.
+    /// identity (no send, receive, linking or revocation). Errors:
+    /// `ProfileError::ListingUnconfirmed` when the mark is set,
+    /// `ProfileError::Store` when the record is damaged.
     pub(crate) fn refuse_unconfirmed_listing(&self) -> Result<(), crate::profile::ProfileError> {
         refuse_unconfirmed_listing(&self.database)
     }

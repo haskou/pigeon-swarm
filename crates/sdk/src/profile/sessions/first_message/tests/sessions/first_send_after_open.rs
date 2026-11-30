@@ -1,26 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The first send to a device after a profile opens (spec section 3.11.4, rule
-//! R4, row "First send after a profile open"; ADR 0011 section 2.6 "Freshness
-//! beyond R3"; finding S1 of SL-PS928; `device_send/first_send.rs`). Real
-//! profiles (`SQLCipher` files, Argon2id), real libsignal sessions, real signed
-//! records; the only double is the directory connection, which serves what a
-//! node would, or fails the way a node that does not answer does, and counts what
-//! is asked of it.
+//! R4; ADR 0011 section 2.6, "Freshness beyond R3";
+//! `device_send/first_send.rs`). Real profiles, real libsignal sessions, real
+//! signed records; the only double is the directory connection, which serves
+//! what a node would, fails as a silent node does and counts what is asked of
+//! it. Cases:
 //!
-//! The cases are the pins of the card:
-//!
-//! - a profile restored from a copy puts back rows a revocation deleted and an
-//!   older list, and its first send fetches the list before it seals anything
-//!   (every entry of the seal path);
-//! - no answer seals nothing, and an answer that fails to verify is no answer;
+//! - a profile restored from a copy puts back deleted rows and an older list, and
+//!   its first send fetches the list before it seals anything;
+//! - no answer seals nothing, and an unverifiable answer is no answer;
 //! - the set of fetched devices lives in memory: a second open asks again;
-//! - the exposure that stays, with its bound, until the closers of ADR 0014
-//!   section 2.9 land: a stale node, a seal that learns a newer list only at
-//!   the next open, and a list that a recovery signed over a stale node;
-//! - what the first send records as fetched, and what it never records
-//!   (`mint_paths.rs`: a list that hands the id to another key, a fork, a list that
-//!   verifies, a resolution);
-//! - who a received message is from after an open (`receive_standing.rs`).
+//! - the exposure that stays, bounded (ADR 0014 section 2.9): a stale node, and a
+//!   list that a recovery signed over a stale node;
+//! - what the first send records as fetched (`mint_paths.rs`) and who a received
+//!   message is from after an open (`receive_standing.rs`).
 
 use std::{fs, path::PathBuf};
 
@@ -151,8 +144,8 @@ impl Counts {
 }
 
 /// Alice sent to Bob (a `0x02` row, and she may grant her mailbox), copied her
-/// profile, then learned that Bob's key is revoked (the revocation took the row,
-/// PS-348), and put the copy back: the restored profile holds the older list and
+/// profile, then learned that Bob's key is revoked (the revocation took the
+/// row), and put the copy back: the restored profile holds the older list and
 /// the row. Bob's node serves the revoking list.
 async fn restored_before_a_revocation() -> (Party, Party) {
     let alice = party("alice", 3).await;
@@ -365,7 +358,7 @@ async fn a_first_send_whose_fetch_teaches_nothing_goes_on_from_the_held_list() {
     }
 }
 
-// The exposure that stays (ADR 0014 section 2.9, closed by PS-925).
+// The exposure that stays (ADR 0014 section 2.9).
 
 #[tokio::test]
 async fn a_direct_seal_learns_a_newer_list_only_at_the_next_open() {
@@ -393,7 +386,7 @@ async fn a_direct_seal_learns_a_newer_list_only_at_the_next_open() {
     assert_nothing_stored_for_the_key(&alice, &bob);
 }
 
-// A list a recovery signed over a stale node (ADR 0014 section 2.9, PS-694).
+// A list a recovery signed over a stale node (ADR 0014 section 2.9).
 
 /// A list of Bob's account at `version` with his key active and a recovered
 /// device under id 2: what a recovery signs above a stale node that serves a

@@ -16,13 +16,10 @@ use crate::profile::directory::address::sender_address;
 use crate::{error::SdkError, profile::Profile};
 
 impl Profile {
-    /// The grant of the mailbox of `device` in `network`, if this device holds
-    /// one. Its write key signs the `Put` proof; it zeroizes on drop and is
-    /// never copied out of the returned value.
-    ///
-    /// # Errors
-    /// [`SdkError::Store`] for a record that is not exactly what the store
-    /// writes or whose sealed key does not open: never read as "no grant".
+    /// The grant of the mailbox of `device` in `network`, if held. Its write
+    /// key signs the `Put` proof and zeroizes on drop. Errors:
+    /// `SdkError::Store` for a malformed record or a sealed key that does not
+    /// open, never read as "no grant".
     pub(crate) fn held_grant(
         &self,
         device: &RemoteDevice,
@@ -38,15 +35,10 @@ impl Profile {
     }
 
     /// Whether this device holds a grant of the mailbox of `device` in
-    /// `network`, read from the public header of the record: no write key is
-    /// opened, so no secret is in memory and a record whose sealed key does not
-    /// open still counts as held. For a decision that only needs presence (the
-    /// fan-out, `Profile::fanout_outstanding`); a send reads
-    /// [`Profile::held_grant`].
-    ///
-    /// # Errors
-    /// [`SdkError::Store`] for a record that is not exactly what the store
-    /// writes: never read as "no grant".
+    /// `network`, read from the public header: no write key is opened, so no
+    /// secret is in memory. For a decision that only needs presence; a send
+    /// reads [`Profile::held_grant`]. Errors: `SdkError::Store` for a malformed
+    /// record, never read as "no grant".
     pub(crate) fn holds_grant(
         &self,
         device: &RemoteDevice,

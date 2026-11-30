@@ -1,53 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The own-device notice in the SDK (ADR 0027 sections 2.2 to 2.6 and 2.8): the
 //! one place where an own `DeviceList` that reaches this device is observed,
-//! and where the notices it raises are stored, reported and answered.
+//! and where its notices are stored, reported and answered.
 //!
-//! # Two writers of the observed set, and only two
-//!
-//! 1. **A received list** (`Profile::observe_received_own_list`): the raw
-//!    bytes of a list that arrived on any path (a fetch, the answer of a
-//!    refusal, a reconcile input) go through
-//!    `ObservedTransition::observe_received` **before** they are verified or
-//!    joined with anything else. `observe_received` decides by the evidence
-//!    test whether a signature is verified at all, and it sees the keys a
-//!    verify-then-join would drop at the cap of 1 024 keys, so
-//!    `ObservationFull` is raised; a list that went through
-//!    `VerifiedDeviceList::verify` first has lost them. No received path may
-//!    call `observe_verified`.
-//! 2. **The keep** (`Profile::keep_records`, through `Profile::observe_kept`):
-//!    the list a gated operation signs is stored before its first request
-//!    leaves, and in the same transaction the observed set is joined with it
-//!    through `ObservedTransition::observe_kept` (its signatures are this
-//!    device's own, made by the gated operation that signed it). Only here is
-//!    a change exempt from notices, and only the intended change of the
-//!    operation (ADR 0027 section 2.3), which the list's signer recorded in
-//!    the `IntendedDeviceList` it returned (ADR 0027 section 2.3); a keep of a list
-//!    signed with no intent goes through `observe_verified` and exempts
-//!    nothing. The `Keep` says which operation it is.
-//!
-//! Both commit the `ObservedTransition` with its notices and the rotation
-//! mark of ADR 0027 section 2.8 in **one** transaction, and report the notices
-//! as an event only after that transaction committed.
-//!
-//! # Baselines
-//!
-//! The first observed set of a profile, with the anchor (the own key, its
-//! listing id L and the baseline tombstone set T), is written by exactly one
-//! of three operations (ADR 0027 section 2.6): the first keep of an account
-//! ([`AccountCreation`](crate::identity::AccountCreation)), the confirmation of
-//! a recovery's listing (`Profile::confirm_listing`) and the activation of a
-//! linked device (`new_device_draft`). While a profile has no anchor nothing is
-//! observed: an unconfirmed recovery signs rounds before its baseline exists.
-//!
-//! # What this module refuses
-//!
-//! A stored anchor whose own key is not this profile's device key, a stored
-//! observed set, anchor, notice or rotation record that does not decode, and a
-//! keep that would sign for a **removed** device (ADR 0027 section 2.4) are
-//! reported as an own record that does not verify
-//! ([`SdkError::OwnRecordInvalid`]) or as [`SdkError::OwnDeviceRemoved`];
-//! nothing is skipped or rebuilt.
+//! Two writers of the observed set, and only two. A received list goes through
+//! `ObservedTransition::observe_received` before it is verified or joined,
+//! since a verify-then-join would drop keys at the cap of 1 024; no received
+//! path may call `observe_verified`. The keep (`Profile::keep_records`) joins
+//! the list a gated operation signed, before its first request leaves; only
+//! there is a change exempt from notices, and only the intended change its
+//! signer recorded (ADR 0027 section 2.3). Both commit the transition, its
+//! notices and the rotation mark in one transaction and report the event after
+//! the commit. The anchor is written by one of three operations (section 2.6);
+//! with none, nothing is observed. Undecodable records and a keep for a removed
+//! device are refused.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::{
@@ -99,13 +65,9 @@ mod rotation_join;
 const OBSERVATION_ATTEMPTS: usize = 3;
 
 /// What a keep stores and what it means for the observation (ADR 0027 section
-/// 2.3): the signed list, and which operation signed it.
-///
-/// An exemption from the notices exists only inside the
-/// [`IntendedDeviceList`] that the signer of a gated operation returns
-/// (`RecordSigner::device_list_with_intent`, ADR 0027 section 2.3): this module can
-/// neither build nor widen one, and only reads it to check that it is the
-/// change the keep's own operation may intend.
+/// 2.3): the signed list and which operation signed it. An exemption from the
+/// notices exists only inside the [`IntendedDeviceList`] the signer of a gated
+/// operation returns; this module can neither build nor widen one.
 pub(in crate::profile) enum Keep<'a> {
     /// A list signed with no intended change: every change it carries raises
     /// its notice. The keeps of a recovery's listing rounds, which store a list
@@ -122,7 +84,7 @@ pub(in crate::profile) enum Keep<'a> {
     /// Linking step A9: the offered key is listed, which is the intended
     /// change of the operation, with the failure-rule tombstones of earlier
     /// offered keys. Only the witness step four makes carries the key (ADR
-    /// 0027 card C2), and the list's signer recorded the same change.
+    /// 0027 section 2.3), and the list's signer recorded the same change.
     Offering(&'a OfferedListing, &'a IntendedDeviceList),
     /// A revocation the user confirmed (spec section 3.2): the key of the
     /// witness, which only the spent authorization makes, is revoked, as the
@@ -182,22 +144,11 @@ pub(in crate::profile) struct Kept {
 }
 
 impl Profile {
-    /// Observes the raw bytes of an own `DeviceList` that arrived on any path
-    /// of ADR 0027 section 2.2 (a fetch, the list served after a refusal, a
-    /// reconcile input), **before** the caller verifies or joins it.
-    ///
-    /// A list that does not decode, belongs to another account or carries
-    /// evidence under a signature that does not verify teaches nothing and is
-    /// not an error here: the caller's own verification reports it as it did
-    /// before. A profile with no anchor yet (an unconfirmed recovery) observes
-    /// nothing. The notices the step raises are stored, the rotation mark is
-    /// joined and, after the commit, the event is queued.
-    ///
-    /// # Errors
-    /// [`SdkError::OwnRecordInvalid`] for a stored observed set, anchor,
-    /// notice record or rotation mark that does not decode, and for an anchor
-    /// whose own key is not this profile's device key; [`SdkError::Store`]
-    /// otherwise.
+    /// Observes the raw bytes of an own `DeviceList` from any path of ADR 0027
+    /// section 2.2, **before** the caller verifies or joins it. A list that
+    /// does not decode, belongs to another account or has a bad signature
+    /// teaches nothing and is no error here; with no anchor nothing is
+    /// observed. Errors: `OwnRecordInvalid`, `Store`.
     pub(crate) fn observe_received_own_list(
         &self,
         account_id: &AccountId,
@@ -207,17 +158,10 @@ impl Profile {
         self.observe_attempts(account_id, keys, (bytes, None))
     }
 
-    /// As [`Profile::observe_received_own_list`], inside `transaction`: the
-    /// form for a writer that must observe a received list in the transaction
-    /// of its own write (the confirmation of a recovery's listing observes the
-    /// served list that confirms it right after the baseline, the adoption of a
-    /// served list observes it and adopts it on the transition). Returns what
-    /// the step committed: the change id of the notices it raised, which the
-    /// caller reports with [`Profile::report`] after the commit, and the
-    /// transition (`None`: nothing was observed).
-    ///
-    /// # Errors
-    /// As [`Profile::observe_received_own_list`].
+    /// As [`Profile::observe_received_own_list`], inside `transaction`, for a
+    /// writer that observes a received list in the transaction of its own
+    /// write. Returns the change id of the notices raised (reported after the
+    /// commit) and the transition (`None`: nothing observed).
     pub(in crate::profile) fn observe_received_own_list_in(
         &self,
         transaction: &Transaction<'_>,
@@ -249,16 +193,11 @@ impl Profile {
         })
     }
 
-    /// Joins the observed set with the list a gated operation keeps, inside
-    /// the transaction of the keep (ADR 0027 section 2.3), and returns the
-    /// change id of the notices it raised, for [`Profile::report`] after the
-    /// commit.
-    ///
-    /// With no anchor only account creation observes (it writes the baseline);
-    /// every other keep of a profile without a baseline observes nothing. A
-    /// keep for a device whose own key the observed set holds as revoked is
-    /// refused: a removed device signs nothing (ADR 0027 section 2.4), except
-    /// the keep that revokes its own key while it is still standing.
+    /// Joins the observed set with the list a gated operation keeps, inside the
+    /// keep's transaction (ADR 0027 section 2.3); returns the notices' change
+    /// id. With no anchor only account creation observes. A keep for a device
+    /// whose own key is revoked in the observed set is refused (2.4), except
+    /// the keep that revokes it.
     pub(in crate::profile) fn observe_kept(
         &self,
         transaction: &Transaction<'_>,

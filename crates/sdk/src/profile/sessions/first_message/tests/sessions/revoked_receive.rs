@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A message from a device its contact holds as revoked or standby is refused
-//! (PS-348, ADR 0011 section 2.6, "Decrypt-then-bind" and R4; cases B7 and B8 of
-//! the holder of the card): not shown, no one-time prekey spent, nothing stored.
+//! (ADR 0011 section 2.6, "Decrypt-then-bind" and R4): not shown, no one-time prekey spent, nothing stored.
 //! The deletion of the rows of a revoked key is not what these tests rely on:
 //! the row is planted back under the key, so that only the holder check can
 //! refuse. Real profiles, real sessions, real signed lists.

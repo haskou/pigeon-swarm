@@ -1,73 +1,54 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+//! Doc-dense by design: a small file of three secret-holding types.
+//!
 //! The grants the gate holds in memory for one receive, until the receiver
-//! keeps or drops them: a correspondent's grant on a `0x01` record (G2) and a
-//! sibling's (G5); and the token of the answer to an accepted correspondent's
-//! intro message (W10). Their fields are visible to the gate alone, so only the
-//! gate makes one.
+//! keeps or drops them (a correspondent's on a `0x01` record, G2; a sibling's,
+//! G5), and the answer token of an accepted correspondent's intro message
+//! (W10). Their fields are visible to the gate alone, so only the gate makes
+//! one.
 
 use pigeon_crypto::{identity_records::device_list::RemoteDevice, write_grant::ReceivedWriteGrant};
 
-/// A grant that arrived on a `0x01` record and passed G2: held in memory for one
-/// receive, until the receive-side R3 (`device_send/grant_confirm.rs`) keeps or
-/// drops it (G3, G4).
-///
-/// Only the gate makes one (the fields are visible to the gate alone). No
-/// `Debug`, `Display`, `Clone` or `Serialize`: it holds a write key, which wipes
-/// itself on drop through the type of its field (`ReceivedWriteGrant`).
+/// A grant on a `0x01` record that passed G2, held until R3 keeps or drops it
+/// (G3, G4). No `Debug`, `Display`, `Clone` or `Serialize`: it holds a write
+/// key, wiped on drop through its field (`ReceivedWriteGrant`).
 pub(crate) struct HeldGrant {
     pub(super) grant: ReceivedWriteGrant,
-    /// The device the message was opened on.
     pub(super) sender: RemoteDevice,
 }
 
 impl HeldGrant {
-    /// The device that sent the grant, for the confirmation. The grant itself
-    /// stays inside: only [`Profile::keep_grant`] takes it out.
+    /// The sender, for the confirmation; only [`Profile::keep_grant`] takes the
+    /// grant out.
     pub(crate) const fn sender(&self) -> &RemoteDevice {
         &self.sender
     }
 }
 
-/// A grant a sibling device sent that passed G5, held in memory for one receive.
-///
-/// Only the gate makes one, in `Profile::hold_own_grant` (the fields are
-/// visible to the gate alone). No `Debug`, `Display`, `Clone` or `Serialize`: it
-/// holds a write key, which wipes itself on drop through the type of its field
-/// (`ReceivedWriteGrant`).
+/// A grant a sibling sent that passed G5, held for one receive
+/// (`Profile::hold_own_grant`). Same secrecy rules as [`HeldGrant`].
 pub(crate) struct HeldOwnGrant {
     pub(super) grant: ReceivedWriteGrant,
-    /// The sibling device the message was opened on.
     pub(super) sender: RemoteDevice,
 }
 
-/// What an open of the own mailbox held for the receiver, taken out once: the
-/// slot of the receive path holds one of two kinds of grant, and each kind has
-/// its own rows.
+/// What an open of the own mailbox held for the receiver, taken out once.
 pub(crate) enum Held {
-    /// G2: a grant on a `0x01` record from an accepted correspondent, kept after
-    /// the receive-side R3 (G3).
+    /// G2: from an accepted correspondent, kept after R3 (G3).
     Correspondent(HeldGrant),
-    /// G5: a grant from a sibling device, kept by `Profile::keep_own_grant`
-    /// (G6).
+    /// G5: from a sibling device, kept by `Profile::keep_own_grant` (G6).
     Own(HeldOwnGrant),
 }
 
-/// The answer an open of an accepted correspondent's message from the intro
-/// queue hands the receiver (spec section 4.5.5, way 2, third bullet): the
-/// device the decrypt-then-bind of that open bound, for the one grant-only send
-/// that answers it.
-///
-/// Only the gate makes one, in `IntroAnswer::minted` (`gate/answer.rs`): the
-/// field is visible to the gate alone, and the answer takes the device out once
-/// with [`IntroAnswer::into_sender`] (`Profile::answer_intro`,
-/// `sessions/intro_answer.rs`). No `Debug`, `Display`, `Clone` or `Serialize`.
+/// The answer an open of an accepted correspondent's intro-queue message hands
+/// the receiver (spec section 4.5.5, way 2): the device the decrypt-then-bind
+/// bound, for the one grant-only send that answers it; taken out once.
 pub(crate) struct IntroAnswer {
     pub(super) sender: RemoteDevice,
 }
 
 impl IntroAnswer {
-    /// The device the message was opened on, taking the token: the answer to it
-    /// is made once.
+    /// The device the message was opened on; consumes the token.
     pub(in crate::profile) const fn into_sender(self) -> RemoteDevice {
         self.sender
     }

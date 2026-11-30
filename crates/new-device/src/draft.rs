@@ -46,6 +46,10 @@ pub trait NewDeviceDraft: Send + Sync {
     /// now. After this call the draft holds nothing of the account. A draft
     /// that is dropped erases itself too: the order is the explicit statement
     /// of the rule, the drop is the safety net.
+    ///
+    /// **Blocking.** An implementation may remove files (the leftover of an
+    /// earlier activation) and call a key store, so a caller on an async
+    /// runtime runs it off the runtime worker, as the wipe of the linking does.
     fn erase(&mut self);
 }
 
@@ -100,12 +104,37 @@ where
     D: ?Sized,
     S: SeedDraft<D> + ?Sized,
 {
+    off_the_worker(|| seed.draft(drafter))
+}
+
+/// The erase of the linking's wipe: `draft`, if one was made, is erased off the runtime worker
+/// (the hand-over and its limits are those of [`draft_off_the_worker`]), and only then
+/// `end_session` ends the provisioning session, so the session outlives the erase (ADR 0025
+/// R19). Every wipe of the machine goes through it.
+pub(crate) fn erase_then_end_session<D: NewDeviceDraft + ?Sized>(
+    draft: Option<&mut D>,
+    end_session: impl FnOnce(),
+) {
+    if let Some(draft) = draft {
+        erase_off_the_worker(draft);
+    }
+    end_session();
+}
+
+/// Runs `draft.erase()` off the runtime worker, as [`erase_then_end_session`] does.
+fn erase_off_the_worker<D: NewDeviceDraft + ?Sized>(draft: &mut D) {
+    off_the_worker(|| draft.erase());
+}
+
+/// `call`, handed over by [`tokio::task::block_in_place`] on a multi-thread
+/// runtime and run in place anywhere else.
+fn off_the_worker<T>(call: impl FnOnce() -> T) -> T {
     let multi_thread = Handle::try_current()
         .is_ok_and(|handle| handle.runtime_flavor() == RuntimeFlavor::MultiThread);
     if multi_thread {
-        tokio::task::block_in_place(|| seed.draft(drafter))
+        tokio::task::block_in_place(call)
     } else {
-        seed.draft(drafter)
+        call()
     }
 }
 

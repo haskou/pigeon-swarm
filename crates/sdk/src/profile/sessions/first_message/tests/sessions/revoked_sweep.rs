@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sweep of the sessions of revoked keys when a profile opens (PS-348, ADR
-//! 0011 section 2.6 point 6.5; cases B10 to B12 of the holder of the card): a
-//! row under a key the stored contact holds as revoked is deleted before the
+//! The sweep of the sessions of revoked keys when a profile opens (ADR 0011
+//! section 2.6 point 6.5): a row
+//! under a key the stored contact holds as revoked is deleted before the
 //! profile is returned, whatever left it there. The sweep verifies no
 //! signature, and a contact it cannot read does not stop it.
 

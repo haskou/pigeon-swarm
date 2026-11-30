@@ -365,8 +365,11 @@ fn wipe_after_a_refusal(drafter: &MemoryDrafter, linked: Linked, notes: &mut imp
     drop(provisioning);
     let report = drafter.wipe(draft);
     for left in report.iter() {
-        let name = left.database_path().file_name().unwrap_or_default();
-        let line = LinkingFailure::leftover_line(left.class(), left.profile_directory(), name);
+        let line = LinkingFailure::leftover_line(
+            left.class(),
+            left.profile_directory(),
+            left.file_names(),
+        );
         // The refusal is what the command fails with: a standard error that cannot be written
         // has nowhere to tell more.
         let _unreported = writeln!(notes, "{line}");

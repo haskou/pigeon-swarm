@@ -74,15 +74,10 @@ pub(super) fn before_commit(fresh_state: Option<&SeenBaseKey>) {
 pub(super) const fn before_commit(_fresh_state: Option<&SeenBaseKey>) {}
 
 /// Stores the base key of the state the bound message started, in the
-/// transaction of step 6, so that a replay of the message is refused at its
-/// open from then on (ADR 0011 section 2.6, "Replay and delivery order"). A
-/// message that continued a held state started none and stores nothing.
-///
-/// # Errors
-/// [`SessionError::SeenBaseKeyStored`] when the key is already stored: another
-/// handle accepted the same message since it was opened, and the error rolls
-/// the whole transaction back (no session, contact or prekey change, no
-/// plaintext). The store error of the insert.
+/// transaction of step 6, so a replay is refused at its open from then on (ADR
+/// 0011 section 2.6, "Replay and delivery order"). A message that continued a
+/// held state stores nothing. `SeenBaseKeyStored`: the key is stored already,
+/// another handle accepted the message; the transaction rolls back.
 fn store_fresh_state(
     writes: &Transaction<'_>,
     fresh_state: Option<&SeenBaseKey>,
@@ -99,17 +94,10 @@ fn store_fresh_state(
 
 impl ProfileInbox<'_> {
     /// Step 6: in one database transaction, runs the guard of `scope`, writes
-    /// the session record of the bound message with its provenance byte, stores
-    /// the base key of the state it started and replaces the stored prekey
-    /// record by the set without the spent one-time prekey; then removes that
-    /// prekey from the held set of the inbox. Either all of them are stored or
-    /// none is (a lost compare-and-swap in one, or a base key already stored,
-    /// rolls the others back). The plaintext is handed out only after this
-    /// returns.
-    ///
-    /// A message that spent no one-time prekey leaves the inbox intact on a
-    /// failure; one that did leaves it stale, because its held set may no
-    /// longer agree with the store.
+    /// the session record, stores the base key of the state it started and
+    /// replaces the prekey record by the set without the spent one-time prekey,
+    /// then removes it from the held set: all or none. A failure leaves the
+    /// inbox intact, or stale when a one-time prekey was spent.
     pub(super) fn commit_first_message(
         &self,
         inbox: &mut Inbox,

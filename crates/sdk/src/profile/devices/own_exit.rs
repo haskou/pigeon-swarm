@@ -1,25 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The two ways a device leaves an account on its own say-so (ADR 0027
-//! sections 2.3 and 2.4; card PS-804), each behind the password confirmation
-//! of card PS-401:
-//!
-//! - [`Profile::publish_own_key_revocation`] signs, keeps and publishes the
-//!   `DeviceList` that revokes
-//!   **this device's own key**. It is the one revocation a standby device may
-//!   make; an active device may make it too; a removed device (its own key is
-//!   already revoked) signs nothing. The list records the revocation of the
-//!   own key as the intended change of the operation (ADR 0027 section 2.3),
-//!   so no notice is raised for it; this device is a removed one from the keep
-//!   on, and it rotates nothing (section 2.8, point 4).
-//! - [`Profile::delete_this_device_profile`] removes the profile of this
-//!   device: the database, its sidecars, the key file, every locator and its
-//!   T1 item, under the profile lock it holds (cards PS-865 and PS-963). The
-//!   identity itself
-//!   stays in the network: only the data of this device goes (ADR 0020, the
-//!   account deletion row of the store policies).
-//!
-//! A removed device keeps its data until the user asks for this deletion; the
-//! removed state itself wipes nothing (ADR 0027 section 2.4).
+//! The two ways a device leaves an account on its own say-so (ADR 0027 sections
+//! 2.3 and 2.4), each behind the password confirmation.
+//! [`Profile::publish_own_key_revocation`] signs, keeps and publishes the
+//! `DeviceList` that revokes this device's own key: the one revocation a
+//! standby device may make (an active one may too; a removed one signs
+//! nothing). It is the intended change, so no notice is raised; the device
+//! rotates nothing from the keep on (section 2.8, point 4).
+//! [`Profile::delete_this_device_profile`] removes the files, every locator and
+//! the T1 item under the profile lock; the identity stays in the network (ADR
+//! 0020).
 
 use pigeon_crypto::account::AccountId;
 use pigeon_platform::keystore::{FactorSource, os_keychain_source};
@@ -62,20 +51,20 @@ pub enum OwnExitError {
     FilesNotRemoved(std::io::ErrorKind),
     /// The key store is not ready (locked, not answering, or still holding an
     /// unfinished set-up of this profile): nothing was removed. Retry once it is
-    /// unlocked and answers (card PS-963).
+    /// unlocked and answers.
     #[error("the key store is not available right now; nothing was removed")]
     KeyStoreNotReady,
     /// The profile is removed, but its item in the key store may still be
     /// there: its name stays recorded beside the removed profile, and the next
-    /// clean-up at this path removes it (card PS-963).
+    /// clean-up at this path removes it.
     #[error("the profile is removed, but its key store item could not be removed yet")]
     KeyStoreItemKept,
     /// The profile is removed, and a key store locator that names no usable
-    /// item was kept as it was (card PS-963).
+    /// item was kept as it was.
     #[error("the profile is removed, but an unusable key store locator was kept")]
     UnusableLocatorKept,
     /// The profile is removed, and a locator file, which holds no secret, could
-    /// not be removed (card PS-963).
+    /// not be removed.
     #[error("the profile is removed, but a locator file could not be removed")]
     LocatorKept,
 }
@@ -127,24 +116,12 @@ impl OwnExitError {
 
 impl Profile {
     /// Signs, keeps and publishes the `DeviceList` that revokes this device's
-    /// own key, on top of the join of the list this profile kept and the one
-    /// `directory` serves (card PS-816, H8). It returns the version that holds
-    /// the revocation and no signed bytes: the list is kept before it leaves
-    /// and the rotation mark starts in the same keep (ADR 0027 section 2.8,
-    /// trigger b), so a second call reads it as its floor.
-    ///
-    /// Allowed for an active and for a standby device, refused for a removed
-    /// one (ADR 0027 section 2.4). The standing is checked before anything is
-    /// read from the network; `authorization` is spent first (it must be this
-    /// profile's), and a refused call consumes it all the same.
+    /// own key, kept before it leaves with the rotation mark (ADR 0027 section
+    /// 2.8 trigger b); active and standby devices only (2.4); `authorization`
+    /// is spent first.
     ///
     /// # Errors
-    /// [`OwnExitError::Refused`] with [`SdkError::OwnDeviceRemoved`] for a
-    /// removed device; [`OwnExitError::Revocation`] for another device's
-    /// confirmation, a refusal of the node that no verified list explains after
-    /// the keep ([`OwnExitError::kept`] is then true), or a list that cannot be
-    /// built; [`OwnExitError::Profile`] when the seed
-    /// cannot be opened.
+    /// `OwnExitError::Refused`, `Revocation`, `Profile`.
     pub async fn publish_own_key_revocation<N: DirectoryNode>(
         &self,
         authorization: UserAuthorization,
@@ -159,26 +136,13 @@ impl Profile {
             })
     }
 
-    /// Removes the profile of this device from the disk: the database, its
-    /// sidecars, the key file, the locator of every kind and its T1 item in the
-    /// key store (card PS-963). It is final for this device and changes nothing
-    /// in the network: the account stays, this device's key stays listed until
-    /// a remaining device revokes it.
-    ///
-    /// `authorization` is spent first (it must be this profile's), and a
-    /// refused call consumes it all the same. The database is closed before its
-    /// files go, and the profile lock is held until the last file went (card
-    /// PS-865): no other process opens or creates the profile in between.
+    /// Removes the profile of this device from the disk: database, key file,
+    /// locators and the T1 item. Final for this device; its key stays listed
+    /// until another device revokes it. `authorization` is spent first, even on
+    /// a refused call.
     ///
     /// # Errors
-    /// [`OwnExitError::Revocation`] with an authorization error for another
-    /// device's confirmation, [`OwnExitError::Profile`] when the seed cannot be
-    /// opened or the profile path cannot be resolved; with nothing removed,
-    /// [`OwnExitError::KeyStoreNotReady`] when the key store is not ready and
-    /// [`OwnExitError::FilesNotRemoved`] when a file stays before the key file
-    /// went; once the files are gone, [`OwnExitError::KeyStoreItemKept`],
-    /// [`OwnExitError::UnusableLocatorKept`] or [`OwnExitError::LocatorKept`]
-    /// for what is left.
+    /// `OwnExitError`, named per cause (nothing removed, or what is left).
     pub fn delete_this_device_profile(
         self,
         authorization: UserAuthorization,
@@ -193,7 +157,7 @@ impl Profile {
     /// [`Profile::delete_this_device_profile`] through the store's file-system
     /// port and a factor source, so a test can watch the removals and the
     /// store calls. The outcome is mapped arm by arm, with no catch-all for the
-    /// key-store classes (holder SL-HOLD-PS963-r2 3/7 H5r).
+    /// key-store classes.
     pub(crate) fn delete_this_device_profile_through(
         self,
         authorization: UserAuthorization,
@@ -226,13 +190,9 @@ impl Profile {
     }
 
     /// Whether this device was removed from the account: its own key is revoked
-    /// in the observed set (ADR 0027 section 2.4). A removed device sends
-    /// nothing for the account. Reads the observed set under the account id
-    /// the profile derived at open: the seed is not unsealed per send (review
-    /// SL-PS804 L4).
-    ///
-    /// # Errors
-    /// [`SdkError`] when the stored observed set cannot be read.
+    /// in the observed set (ADR 0027 section 2.4); a removed device sends
+    /// nothing. Reads the set under the account id derived at open. Errors:
+    /// [`SdkError`] on a read.
     pub(crate) fn own_device_is_removed(&self) -> Result<bool, SdkError> {
         let own_key = self.device().auth_key().public_key()?;
         Ok(self

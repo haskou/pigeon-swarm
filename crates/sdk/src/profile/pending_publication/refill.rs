@@ -1,23 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The refill of the one-time prekey pool of the intro node when the app opens
-//! (spec 3.2, "Prekey refresh"; ADR 0014 section 2.6.1): one batch per open, the
-//! room under the cap of held private keys (a batch of no keys when there is
-//! none), never on a timer, never deleting a held key to make room.
+//! (spec 3.2, "Prekey refresh"; ADR 0014 section 2.6.1): one batch per open,
+//! the room under the cap of held private keys (no keys when there is none),
+//! never on a timer, never deleting a held key to make room.
 //!
-//! One refill, in order: no publication in progress and the device not
-//! removed; a batch kept unconfirmed for this node is marked sent again and sent
-//! as the same bytes; the sequence is reserved (`sequence`); the new batch is
-//! drawn and signed, and the merged set, the ledger entry and the signed counter
-//! are written in one transaction; only then the batch leaves. The new batch
-//! offers the keys the node's list holds first (when nothing was signed since),
-//! then fresh keys for the room. What the answer means is in `outcome`: no
-//! answer frees a key, so a refusing node cannot make the device draw new ids
-//! again; an answer confirms the batch and stamps the keys it shows gone
-//! (`custody`), a refusal lists the keys of a first request, `STALE` signs the
-//! same keys once more above the floor it reports, and an answer that proves
-//! nothing keeps the keys and the signed bytes to be sent again first. A node
-//! that stayed silent for 30 days is stamped by `silent`, after the refills of
-//! the open.
+//! In order: no publication in progress and the device not removed; a batch
+//! kept unconfirmed for this node is sent again as the same bytes; the sequence
+//! is reserved (`sequence`); the new batch is drawn and signed, and the merged
+//! set, the ledger entry and the signed counter are written in one transaction;
+//! only then the batch leaves. It offers the keys the node's list holds first,
+//! then fresh keys. What an answer means is in `outcome`: no answer frees a
+//! key, so a refusing node cannot make the device draw new ids again. A node
+//! silent for 30 days is stamped by `silent`, after the refills of the open.
 
 use std::cell::RefCell;
 
@@ -51,9 +45,9 @@ mod state;
 
 use outcome::{Origin, Transmitted, transmit};
 use sequence::Start;
-#[cfg(test)]
-pub(crate) use silent::take_settled_calls;
 use state::{Raise, State};
+#[cfg(test)]
+pub(crate) use tests::{ledgered_ids, plant_published_node, retired_ids};
 
 /// How many times a write of the records is tried again after another handle
 /// replaced one of them between the read and the write.
@@ -165,14 +159,10 @@ impl Attempt {
 
 impl Profile {
     /// Sends the batch kept unconfirmed for the node of `directory`, if any,
-    /// and then a new batch of the room under the cap (the module
-    /// documentation gives the order). The node's ledger entry is attributed to
-    /// `network` before anything is sent to it.
-    ///
-    /// The result is an [`RefillError`] on failure. A failure before the send
-    /// leaves no key of this refill held but a burned sequence or id; a failure
-    /// that proves nothing leaves the keys and the signed bytes for the next
-    /// refill.
+    /// then a new batch of the room under the cap (the module documentation
+    /// gives the order); the node's ledger entry is attributed to `network`
+    /// before anything is sent. A failure that proves nothing leaves the keys
+    /// and signed bytes for the next refill.
     pub(crate) async fn refill_one_time_prekeys<N: DirectoryNode>(
         &self,
         network: &NetworkId,

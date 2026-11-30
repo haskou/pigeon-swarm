@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 
-use crate::database::{Database, RecordWriter, Transaction};
+use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{OwnRecordError, StoreError};
 
 /// The name of the record in the database.
@@ -203,7 +203,7 @@ pub fn replace_in(
 }
 
 fn replace_with(
-    writer: &impl RecordWriter,
+    writer: &impl RawRecords,
     expected: Option<&OfferedKeys>,
     new: &OfferedKeys,
 ) -> Result<(), StoreError> {

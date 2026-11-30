@@ -4,36 +4,16 @@
 //! [`create_staged`], and nothing else in the crate spells this order or the
 //! undoing of its failure.
 //!
-//! The order, under the profile lock the caller holds:
-//!
-//! 1. the caller's `begin` makes the keys at its tier and hands over what the
-//!    key file needs ([`KeyFileTier`]): T2 the wraps, T1 the recorded attempt,
-//!    which holds the lock until the key file is written;
-//! 2. the staging database is created under that lock (refused beside a key file
-//!    of any bytes);
-//! 3. the caller's `fill` writes the records the new profile holds from its first
-//!    moment into it, and it is closed;
-//! 4. the key file is created exclusively (T2 `KeyFiles::create`, T1
-//!    `KeyFiles::create_t1`);
-//! 5. the staging database is promoted onto the database path, the commit.
-//!
-//! No path writes a key file before its staging database exists. A failure is
-//! undone here, once, by the step it came from (spec section 3.15.7, "Order"):
-//!
-//! - before the key-file write began (a step 2 or 3 failure, a key file refused
-//!   before its first write, another creator's key file) only the staging
-//!   database goes ([`FailedAt::BeforeTheKeyFile`], [`FailedAt::KeyFileRefused`],
-//!   [`FailedAt::KeyFileLost`]);
-//! - once it began ([`FailedAt::KeyFileBegun`]: a key-file write that failed
-//!   after it started, a failed promotion) the one clearing of an incomplete
-//!   creation runs when a key file is beside the staging database, then the
-//!   staging database goes. A promotion whose sync failed after the rename leaves
-//!   the database at its path: the clearing refuses it, and the key file opens it
-//!   ([`Left::ProfileThere`]).
-//!
-//! The keys, the tier and the refusals before the staging database are the
-//! caller's: a `begin` that fails wrote nothing but, on T1, the entry of its
-//! attempt, so nothing is undone ([`StagedFailure::Begin`]).
+//! Under the profile lock the caller holds: `begin` makes the keys at its tier
+//! ([`KeyFileTier`]), the staging database is created, `fill` writes its first
+//! records, the key file is created exclusively, and the staging database is
+//! promoted (the commit). No path writes a key file before its staging database
+//! exists. A failure is undone here, once: before the key-file write began only
+//! the staging database goes; once it began ([`FailedAt::KeyFileBegun`]) the
+//! one clearing of an incomplete creation runs first. A promotion whose sync
+//! failed after the rename leaves the database at its path, and the key file
+//! opens it ([`Left::ProfileThere`]). A `begin` that fails undoes nothing
+//! ([`StagedFailure::Begin`]).
 
 use std::borrow::Borrow;
 
@@ -164,21 +144,10 @@ impl PendingKeyFile<'_> {
 }
 
 /// Creates the staging database of a new profile, fills it, writes its key file
-/// beside it and promotes it, undoing what it wrote when a step fails (the
-/// module documentation holds the order and the undoing).
-///
-/// `begin` makes the keys under `lock` and returns the tier of the key file with
-/// the value `M`, which holds the database key of the staging database
-/// (`Borrow<DatabaseKey>`) and comes back on success; `fill` writes the records
-/// into the open staging database with `&M`. `lock` is the profile lock of the
-/// database `files` names; the caller refused a database file and removed or
-/// cleared what an earlier attempt left first.
-///
-/// # Errors
-///
-/// [`StagedFailure::Begin`] with the error of `begin`, or
-/// [`StagedFailure::Staged`] with the step that failed, its store error and what
-/// the undoing left.
+/// beside it and promotes it, undoing a failed step (the module documentation
+/// holds the order). `begin` makes the keys under `lock` and returns the
+/// key-file tier with `M`, the staging database key; `fill` writes the records.
+/// Errors: [`StagedFailure::Begin`] or [`StagedFailure::Staged`].
 pub(crate) fn create_staged<M: Borrow<DatabaseKey>, E>(
     files: &KeyFiles<'_>,
     lock: &mut ProfileLock,

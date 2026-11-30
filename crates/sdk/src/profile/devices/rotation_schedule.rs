@@ -78,11 +78,9 @@ impl DelayDraw for HedgedDelayDraw<'_> {
 
 impl Profile {
     /// Sets the delay before a rotation for the draws that follow (spec section
-    /// 4.5.7, Q12). It is held in memory and is the default at every open; it
-    /// applies to new draws only and never moves a stored deadline later (a
-    /// stored deadline moves only earlier, by the clamp of a clock that was set
-    /// back). A pair that [`RotationDelay::new`] refused never gets here, so the
-    /// profile stays on its current value.
+    /// 4.5.7, Q12). Held in memory, the default at every open; it applies to
+    /// new draws only and never moves a stored deadline later (a deadline moves
+    /// only earlier, by the clamp of a clock set back).
     pub fn set_rotation_delay(&self, delay: RotationDelay) {
         *self
             .rotation_delay
@@ -101,21 +99,13 @@ impl Profile {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The rounds of the rotation that are due now, for the mailboxes this
-    /// device still holds, with the keys each covers: the first call of the
-    /// rotation. It sends nothing and registers nothing.
-    ///
-    /// In one transaction it stores the clamp of a clock that was set back, then
-    /// seals the rounds that are due, which is the start of their rotation (a
-    /// sealed round never takes another key). A round returned and not
-    /// completed is returned again at the next call. A device whose own key the
-    /// observed set holds as revoked gets nothing: it is not a remaining device.
+    /// The rounds of the rotation due now, for the mailboxes this device still
+    /// holds: the first call, it sends nothing. One transaction stores the
+    /// clock clamp and seals the rounds (a sealed round never takes another
+    /// key). A removed device gets none.
     ///
     /// # Errors
-    ///
-    /// [`SdkError::Crypto`] for a clock before 1970; [`SdkError::OwnRecordInvalid`]
-    /// for a stored schedule or observed set that does not decode;
-    /// [`SdkError::Store`] otherwise.
+    /// `Crypto` (clock before 1970), `OwnRecordInvalid`, `Store`.
     pub fn due_rotation_rounds(&self) -> Result<Vec<DueRound>, SdkError> {
         let now = unix_seconds(self.wall_clock.as_ref())?;
         let maximum = self.rotation_delay().maximum_seconds();
@@ -133,24 +123,11 @@ impl Profile {
     }
 
     /// The networks in which a rotation of this device's own mailbox is not
-    /// finished: the mailbox is held and the schedule still holds a round,
-    /// pending or sealed, in ascending byte order. It is what a front end shows
-    /// ("the mailbox rotation continues at the next run") where no run is
-    /// going, and it names only the network: no key, no mailbox id, no
-    /// version and no deadline.
-    ///
-    /// It only reads. [`Profile::due_rotation_rounds`] stores the clamp of a
-    /// clock that was set back and seals the rounds that are due, which starts
-    /// their rotation; this call reads no clock, seals nothing, and commits no
-    /// transaction, so a call changes neither the store nor what the next
-    /// call of [`Profile::due_rotation_rounds`] answers. A removed device (its
-    /// own key revoked in the observed set, `ObservedSet::is_revoked`)
-    /// rotates nothing and gets an empty list, as it gets no due round.
+    /// finished, in ascending byte order, for a front end: only the network, no
+    /// key, id or deadline; only reads. A removed device rotates nothing.
     ///
     /// # Errors
-    ///
-    /// [`SdkError::OwnRecordInvalid`] for a stored schedule or observed set that
-    /// does not decode; [`SdkError::Store`] otherwise.
+    /// `OwnRecordInvalid`, `Store`.
     pub fn rotations_not_finished(&self) -> Result<Vec<NetworkId>, SdkError> {
         if self.own_device_is_removed()? {
             return Ok(Vec::new());
@@ -159,46 +136,21 @@ impl Profile {
         rotation_mark::unfinished(&self.database, &mailboxes).map_err(own_store_error)
     }
 
-    /// The completion of a round: the last call of the rotation, once it has
-    /// rotated the write key of the mailbox for the keys of `round` and the
-    /// grant queue took the grant-only messages (spec section 4.5.7). They
-    /// become rotated for and the round goes with its link; the other rounds
-    /// stay.
+    /// The last call of the rotation: the write key of the mailbox was rotated
+    /// for the keys of `round` and the grant queue took the grant-only messages
+    /// (spec section 4.5.7). The round goes with its link; the others stay.
     ///
     /// # Errors
-    ///
-    /// [`SdkError::Store`] with [`OwnDeviceError::RotationRoundUnknown`] for a
-    /// round that is not sealed in the store (already completed, or never
-    /// handed out as due).
+    /// `Store` with `RotationRoundUnknown` for a round not sealed in the store.
     pub fn complete_rotation_round(&self, round: &DueRound) -> Result<(), SdkError> {
         rotation_mark::complete(&self.database, round).map_err(own_store_error)
     }
 
-    /// The mailbox of `round` with the new write key of the round, the middle
-    /// call of the rotation (spec section 4.5.7; row W5 of section 3.2.1). The
-    /// link of the round decides, so a restart never makes a second key:
-    ///
-    /// - no link: the stored mailbox moves to the next registration version
-    ///   with a new write key and the round is linked to that version, in one
-    ///   transaction (`mailbox_vault::rotate_mailbox_for_round`);
-    /// - a link at or below the stored version: an earlier run made the key
-    ///   (a refused registration may have moved the mailbox one version further
-    ///   since, ADR 0021 section 2.3), so the stored mailbox is the one;
-    /// - a link above the stored version: the two records disagree, which the
-    ///   one transaction never writes. Nothing is rotated.
-    ///
-    /// `None` when the device holds no mailbox in the network of the round, or
-    /// when another handle moved the mailbox between the read and the write:
-    /// the round stays due and the next run takes it up.
-    ///
-    /// # Errors
-    ///
-    /// [`SdkError::OwnRecordInvalid`] for a link above the stored version and
-    /// for a stored schedule that does not decode; [`SdkError::Store`] with
-    /// [`OwnDeviceError::RotationRoundUnknown`] or
-    /// [`OwnDeviceError::RotationLinkRefused`] for a round the store does not
-    /// hold sealed and unlinked, and the other store errors. Nothing is
-    /// written then.
+    /// The mailbox of `round` with its new write key, the middle call of the
+    /// rotation (spec section 4.5.7; row W5). The link decides, so a restart
+    /// never makes a second key: no link rotates and links in one transaction;
+    /// a link at or below the stored version reuses the mailbox (ADR 0021
+    /// section 2.3), above it is `OwnRecordInvalid`.
     pub(crate) fn round_mailbox(
         &self,
         round: &DueRound,

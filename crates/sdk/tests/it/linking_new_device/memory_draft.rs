@@ -24,7 +24,7 @@ use pigeon_store::error::{KeyFileError, StoreError};
 use super::*;
 
 mod no_file;
-mod race;
+pub(super) mod race;
 
 pub(super) const PASSWORD: &str = "linking new device memory password";
 
@@ -92,7 +92,10 @@ fn seed() -> Seed {
 
 /// The reply sent from a spawned task: the scene goes into the task and comes
 /// back, so the future of `send_reply` must be `Send`.
-pub(super) async fn replied_in_a_task(scene: Scene, drafter: &Arc<Capturing>) -> Scene {
+pub(super) async fn replied_in_a_task<D: DeviceDrafter + 'static>(
+    scene: Scene,
+    drafter: &Arc<D>,
+) -> Scene {
     let drafter = Arc::clone(drafter);
     let (scene, outcome) = tokio::spawn(async move {
         let mut scene = scene;

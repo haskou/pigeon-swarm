@@ -15,7 +15,7 @@ fn a_revocation_stored_by_another_handle_after_an_unchanged_read_stops_the_messa
         .open(&bob.device.account, &first)
         .unwrap();
     // The records of the second message are the ones Bob holds: the contact
-    // does not change, so the old code skipped the swap that checks it.
+    // does not change, but the transaction still checks it by compare-and-swap.
     let second = bob.first_message_from(&alice, 1, b"second, from a device revoked meanwhile");
     let held_after_first = sorted(bob.held_ids());
     let identity = alice.device.account.identity().unwrap();

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A first message to a real profile (PS-433, PS-482): a `SQLCipher` file,
+//! A first message to a real profile: a `SQLCipher` file,
 //! Argon2id at its production cost, real libsignal sessions, real signed
 //! records and prekey batches. The only doubles are the hooks that make another
 //! handle write in the gap between reading a record and replacing it.
@@ -75,7 +75,7 @@ pub(super) fn run_before_swap_hook() {
     hook_slot::run(&BEFORE_SWAP, |hook| hook());
 }
 
-/// Runs the contact hook of this test, if it set one (PS-484).
+/// Runs the contact hook of this test, if it set one.
 pub(super) fn run_before_contact_store_hook() {
     hook_slot::run(&BEFORE_CONTACT_STORE, |hook| hook());
 }
@@ -266,7 +266,7 @@ impl Receiver {
 
     /// The profile opened again from disk, the way the next run does. The
     /// receiver's own profile may still be open, so this handle plays another
-    /// process on the file and skips the single-open lock (card PS-730).
+    /// process on the file and skips the single-open lock.
     fn restarted(&self) -> Profile {
         Profile::sharing_the_file(|| {
             Profile::open_or_create(&self.database_path(), PASSWORD.as_bytes(), &self.seed)
@@ -785,7 +785,7 @@ fn a_swap_lost_to_a_handle_that_spent_the_same_id_for_the_same_blob_hands_out_no
     assert_eq!(bob.held_ids().len(), 3);
 }
 
-// PS-482: the contact, the records and the binding.
+// The contact, the records and the binding.
 
 #[test]
 fn a_first_message_stores_its_sender_as_a_contact_from_the_records_it_carries() {

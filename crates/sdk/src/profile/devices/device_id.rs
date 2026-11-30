@@ -35,18 +35,10 @@ impl Profile {
     }
 
     /// The account of `seed_bytes` (64 characters of `[0-9a-z]`) as this
-    /// device: the device id and the registration id of the profile, so every
-    /// bundle, session and first message of the account carries them. The seed
-    /// must be the one of the account the profile is bound to (a caller seed
-    /// never stands in for the stored one); `Profile::stored_account` needs no
-    /// seed at all. Only the unit tests of this crate use it: a dependent gets
-    /// [`Profile::device_account`], which holds no key out to the caller.
-    ///
-    /// # Errors
-    /// [`crate::error::SdkError::Core`] unless the seed is canonical;
-    /// [`crate::error::SdkError::Store`] with
-    /// `AccountMismatch` for the seed of another account. No error holds a seed
-    /// byte.
+    /// device. The seed must be the one the profile is bound to; only unit
+    /// tests use it, a dependent gets [`Profile::device_account`]. Errors:
+    /// `SdkError::Core` unless canonical, `Store` (`AccountMismatch`); none
+    /// holds a seed byte.
     #[cfg(test)]
     pub(crate) fn account(
         &self,
@@ -73,9 +65,7 @@ fn first() -> Result<DeviceId, ProfileError> {
 }
 
 /// The id a new profile takes: `requested`, or the first id when it names none.
-///
-/// # Errors
-/// [`ProfileError::Crypto`] only if the first id were out of range.
+/// Errors: [`ProfileError::Crypto`] only if the first id were out of range.
 pub(in crate::profile) fn of_a_new_profile(
     requested: Option<DeviceId>,
 ) -> Result<DeviceId, ProfileError> {
@@ -95,19 +85,11 @@ fn stored(database: &Database) -> Result<Option<DeviceId>, ProfileError> {
         .map_err(|_| StoredRecord::DeviceId.malformed())
 }
 
-/// Reads the device id of an **existing** profile: the id it holds, which
-/// `requested` must equal when it names one. Writes nothing.
-///
-/// A new profile gets its record from `open::staging::write_records` before it
-/// is renamed onto its path, so a profile without the record is damaged. Asking
-/// for another id than the held one is an error, so a seed is never opened as a
-/// device that its profile never was.
-///
-/// # Errors
-/// [`ProfileError::RecordMissing`] for a profile without the record;
-/// [`ProfileError::DeviceIdMismatch`] when `requested` differs from the id the
-/// profile holds; [`ProfileError::StoredRecordMalformed`] (`DeviceId`) for a stored
-/// record that is not one id; [`ProfileError::Store`] for the database.
+/// Reads the device id of an **existing** profile, which `requested` must equal
+/// when it names one; writes nothing. A profile without the record is damaged;
+/// asking for another id than the held one is an error, so a seed is never
+/// opened as a device its profile never was. Errors: `RecordMissing`,
+/// `DeviceIdMismatch`, `StoredRecordMalformed` (`DeviceId`), `Store`.
 pub(in crate::profile) fn check_held(
     database: &Database,
     requested: Option<DeviceId>,

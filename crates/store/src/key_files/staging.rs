@@ -23,7 +23,8 @@ use super::KeyFiles;
 use crate::{database::Database, error::StoreError};
 
 /// The staging database and its rollback journal.
-const STAGING_FILES: [SiblingFile; 2] = [SiblingFile::Staging, SiblingFile::StagingJournal];
+pub(super) const STAGING_FILES: [SiblingFile; 2] =
+    [SiblingFile::Staging, SiblingFile::StagingJournal];
 
 impl KeyFiles<'_> {
     /// Creates the staging database `<db>.creating` of this database, empty and

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The password confirmation of linking and revoking (spec section 3.2, card
-//! PS-401): a real profile, the production Argon2id, and the check that the only
-//! way to a [`UserAuthorization`] is the password typed again.
+//! The password confirmation of linking and revoking (spec section 3.2): a real
+//! profile, the production Argon2id, and the check that the only way to a
+//! [`UserAuthorization`] is the password typed again.
 
 use super::*;
 use crate::test_files;

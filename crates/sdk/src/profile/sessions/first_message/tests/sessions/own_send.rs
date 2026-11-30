@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A send to a sibling device of the own account (ADR 0011 section 2.6, R3 and
-//! R4, and point 6 for an owner device; ADR 0027 section 2.2; case F7 send and
-//! case F10 of the holder of the card). The holder is the active holder in the
+//! R4, and point 6 for an owner device; ADR 0027 section 2.2). The holder is the active holder in the
 //! served own list (observed first), and never a key the kept list or the
 //! observed set holds as revoked, also when a stale node still serves it as
 //! active. Real profiles of one account; the directory is the only double.

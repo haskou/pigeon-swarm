@@ -33,7 +33,7 @@ pub use self::listing::{held_account_of_claim, stored_account_ids};
 pub use self::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadGuard, ReloadPair};
 use self::revoked::RevokedKeys;
 pub use self::revoked::{MAX_REVOKED_KEYS, RevokedKey};
-use crate::database::{Database, RecordWriter, Transaction};
+use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{ContactError, StoreError};
 
 /// The prefix of a record name; the account id in hex follows.
@@ -287,7 +287,7 @@ pub fn replace_in(
 }
 
 fn replace_with(
-    writer: &impl RecordWriter,
+    writer: &impl RawRecords,
     account_id: &AccountId,
     expected: Option<&ContactRecord>,
     new: &ContactRecord,

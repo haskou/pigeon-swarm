@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one transaction helper on a real profile: a closure that fails rolls
 //! every write back and its error comes out unchanged, whatever the error type
-//! is; a closure that succeeds stores its writes together (PS-1411).
+//! is; a closure that succeeds stores its writes together.
 
 use pigeon_store::{
     database::Transaction,

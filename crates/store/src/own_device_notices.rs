@@ -25,7 +25,7 @@ use pigeon_crypto::identity_records::device_list::observation::transition::Obser
 
 use std::collections::BTreeSet;
 
-use crate::database::{Database, RecordWriter, Transaction};
+use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{OwnDeviceError, StoreError};
 
 mod codec;
@@ -390,7 +390,7 @@ pub fn answer(
 /// produced: the proof, inside the writer of the own records, that the list
 /// it stores was observed in this transaction.
 pub(crate) fn shows_observed(
-    reader: &impl RecordWriter,
+    reader: &impl RawRecords,
     transition: &ObservedTransition,
 ) -> Result<bool, StoreError> {
     let set = reader.get(OBSERVED_SET_RECORD)?;
@@ -403,7 +403,7 @@ pub(crate) fn shows_observed(
 }
 
 /// Whether no anchor is stored (the profile has no baseline yet).
-pub(crate) fn has_no_anchor(reader: &impl RecordWriter) -> Result<bool, StoreError> {
+pub(crate) fn has_no_anchor(reader: &impl RawRecords) -> Result<bool, StoreError> {
     Ok(reader.get(ANCHOR_RECORD)?.is_none())
 }
 
@@ -449,7 +449,7 @@ fn next(id: u64) -> Result<u64, StoreError> {
 /// `expected` is `None`, replaced only if the stored value is still
 /// `expected`; `lost` when it is not.
 fn write(
-    writer: &impl RecordWriter,
+    writer: &impl RawRecords,
     name: &str,
     expected: Option<&[u8]>,
     value: &[u8],
@@ -462,7 +462,7 @@ fn write(
     if written { Ok(()) } else { Err(lost) }
 }
 
-fn notices_on(reader: &impl RecordWriter) -> Result<Notices, StoreError> {
+fn notices_on(reader: &impl RawRecords) -> Result<Notices, StoreError> {
     reader
         .get(NOTICES_RECORD)?
         .map(|record| Notices::decode(&record))
@@ -473,7 +473,7 @@ fn notices_on(reader: &impl RecordWriter) -> Result<Notices, StoreError> {
 /// The stored observed set and its anchor, each strictly decoded, the
 /// anchor against the set; both absent while nothing was observed.
 fn observation_on(
-    reader: &impl RecordWriter,
+    reader: &impl RawRecords,
     account_id: &AccountId,
 ) -> Result<(ObservedSet, Option<OwnDeviceAnchor>), StoreError> {
     let full_version = notices_on(reader)?.observation_full_version();

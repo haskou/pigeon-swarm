@@ -23,7 +23,7 @@ use pigeon_proto::identity_records::DEVICE_AUTH_PUBLIC_KEY_BYTES;
 
 use self::codec::{Aggregate, Entry, Notices};
 use crate::contacts::{self, ContactRecord, MAX_REVOKED_KEYS, RevokedKey};
-use crate::database::{Database, RecordWriter, Transaction};
+use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{ContactError, StoreError};
 
 mod codec;
@@ -414,7 +414,7 @@ fn remove_from_record(
 /// A compare-and-swap write of `value` under `name`: inserted when `expected`
 /// is `None`, replaced only if the stored value is still `expected`.
 fn write(
-    writer: &impl RecordWriter,
+    writer: &impl RawRecords,
     name: &str,
     expected: Option<&[u8]>,
     value: &[u8],

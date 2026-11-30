@@ -24,12 +24,9 @@ use pigeon_store::{
 use super::super::{Environment, Profile, ProfileError};
 
 /// What a first run does when the OS credential store cannot answer now (ADR
-/// 0008 section 2.3 rules 1 and 3).
-///
-/// An explicit input of the caller, never derived from an error: it has no
-/// `Default`, is parsed from no text and is made from no error, so a caller
-/// that does not name it cannot get the password-only tier on a machine whose
-/// store answers. The entries that take no choice follow the selection.
+/// 0008 section 2.3 rules 1 and 3). An explicit input of the caller, never
+/// derived from an error: no `Default`, no parse, so a caller that does not
+/// name it cannot get the password-only tier on a machine whose store answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FirstRunChoice {
     /// Follow the selection: a store that cannot answer now is a temporary
@@ -66,15 +63,11 @@ pub(crate) enum FirstRunTier {
     PasswordOnly,
 }
 
-/// The tier of a first run under `choice`, asking the T1 store of
-/// `environment` once (`available`) when the hardware answer is `Absent`.
-///
-/// # Errors
-///
-/// [`ProfileError::Protection`] with a temporary factor error: `WrongAdapter`
-/// when the hardware reports a key (no T0 adapter is built yet, so nothing is
-/// made and T1 is not asked), and the reason of a store that cannot answer when
-/// `choice` follows the selection.
+/// The tier of a first run under `choice`, asking the T1 store of `environment`
+/// once (`available`) when the hardware answer is `Absent`. Errors:
+/// `Protection` with a temporary factor error: `WrongAdapter` when the hardware
+/// reports a key (no T0 adapter is built), or the reason of a store that cannot
+/// answer.
 pub(crate) fn first_run_tier(
     environment: &Environment,
     choice: FirstRunChoice,
@@ -105,18 +98,11 @@ fn tier_of(
     }
 }
 
-/// The checks of [`Profile::check_new_in`] (`open/check_new.rs`): a target the platform
-/// admits ([`target_gate`]), no profile and no database file at
-/// `database_path`, a password that can be set, then the selection (the store
-/// is asked `available` only, nothing is prepared or cleaned up, so a client
-/// refuses before it shows a seed no profile can hold).
-///
-/// The one read of a profile that takes no profile lock, so it asks for the
-/// clearance of the target itself, and removes nothing: a key file beside the
-/// staging database of its own creation (an incomplete creation, by the one
-/// predicate `KeyFiles::find_incomplete_creation`) is no profile here, since the
-/// creation clears it under its lock; the creation reads the files again and
-/// decides on its own read.
+/// The checks of [`Profile::check_new_in`]: a target the platform admits, no
+/// profile or database file at `database_path`, a password that can be set,
+/// then the selection (the store is asked `available` only). Takes no profile
+/// lock and removes nothing: a key file beside the staging database of its own
+/// creation is no profile here; the creation decides on its own read.
 pub(in crate::profile) fn check_first_run(
     database_path: &Path,
     password: &[u8],
@@ -171,13 +157,12 @@ pub(super) const fn temporary(reason: TemporaryReason) -> ProfileError {
 
 impl Profile {
     /// How the root key of this profile is protected, read from its key file
-    /// again (never from a selection): what the client tells the user (the T1
-    /// notice, the persistent T2 banner; ADR 0008 section 2.3 rules 5 and 6).
+    /// again (never from a selection): what the client tells the user (ADR 0008
+    /// section 2.3 rules 5 and 6).
     ///
     /// # Errors
-    /// [`ProfileError::Store`] when the key file cannot be read, and
-    /// [`ProfileError::Protection`] with `WrongAdapter` for a kind this build
-    /// does not write.
+    /// `Store`, `Protection` (`WrongAdapter` for a kind this build does not
+    /// write).
     pub fn key_protection(&self) -> Result<KeyProtection, ProfileError> {
         // At the cost the profile was opened at, like every other read of its
         // key files.

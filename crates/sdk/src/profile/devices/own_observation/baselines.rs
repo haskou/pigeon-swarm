@@ -56,20 +56,11 @@ impl Profile {
     }
 }
 
-/// The baseline of a newly linked device, written into the staging database
-/// of its activation (ADR 0027 section 2.6; ADR 0025 section 2.8.5): the
-/// provisioning list as the first observed set and the activation list
-/// observed with the new key as the exempt listing, with L and T from them.
-///
-/// The rotation schedule is written in the same transaction, with the draws
-/// hedged by `root_key`, the wall clock of the activation's environment and the
-/// default delay: the new device has no setting of its own yet.
-///
-/// # Errors
-/// [`SdkError::OwnRecordInvalid`] when the lists do not make a baseline (the
-/// activation list does not list `own_key`, the lists belong to two accounts);
-/// [`SdkError::Store`]; [`SdkError::Crypto`] for a clock before 1970 when the
-/// activation list revokes a key the provisioning list did not.
+/// The baseline of a newly linked device, written into the staging database of
+/// its activation (ADR 0027 section 2.6; ADR 0025 section 2.8.5): the
+/// provisioning list as the first observed set, the activation list with the
+/// new key as the exempt listing, and the rotation schedule in the same
+/// transaction. Errors: `OwnRecordInvalid` (no baseline), `Store`, `Crypto`.
 pub(crate) fn write_activation_baseline(
     database: &Database,
     lists: (&VerifiedDeviceList, &VerifiedDeviceList),
@@ -100,9 +91,9 @@ pub(super) fn write_activation_baseline_with(
     let transition = ObservedTransition::activation(provisioning, activation, own_key)
         .map_err(own_record_error)?;
     // The rotation schedule is written in the transaction of the baseline, as
-    // for every commit of a transition (ADR 0027 section 2.8 point 1; review
-    // SL-PS804 L5): a revocation the activation list carries that the
-    // provisioning list did not starts the rotation of the new device.
+    // for every commit of a transition (ADR 0027 section 2.8 point 1): a
+    // revocation the activation list carries that the provisioning list did not
+    // starts the rotation of the new device.
     transact_on(database, |transaction| {
         commit_transition(transaction, &transition, schedule, draw).map(drop)
     })

@@ -12,7 +12,7 @@
 
 use std::{
     fs, io,
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -25,8 +25,8 @@ use pigeon_store::key_files::{FileSystem, PlatformFiles};
 use super::{
     Drafted, PASSWORD,
     activation::{
-        activate, activate_through, database_path, holds_nothing, key_file_path, names, real_stat,
-        sibling,
+        activate, activate_through, database_path, holds_nothing, key_file_path, link_directory,
+        names, real_stat, sibling,
     },
     drafted,
     key_protection::{activate_on, drafted_on},
@@ -36,6 +36,7 @@ use crate::{
     linking::{DeviceDrafter, ProvisionedSeed},
     new_device_draft::{
         ActivationError, LeftoverClass, LeftoverFiles, LeftoverReport, activate::Ports,
+        leftover_file_names, leftovers::report_entry,
     },
     profile::{
         Profile,
@@ -107,6 +108,14 @@ fn assert_a_leftover(failed: Result<Profile, ActivationError>, database: &Path) 
 /// The classes of `report`, in order.
 fn classes_of(report: &LeftoverReport) -> Vec<LeftoverClass> {
     report.iter().map(LeftoverFiles::class).collect()
+}
+
+/// The names of the files a report entry lists, as text.
+fn listed_names(left: &LeftoverFiles) -> Vec<String> {
+    left.file_names()
+        .iter()
+        .map(|name| name.to_string_lossy().into_owned())
+        .collect()
 }
 
 /// A non-empty directory at the name of the staging journal of `database`: a clearing removes
@@ -327,7 +336,95 @@ fn a_wipe_at_a_path_another_handle_locks_reports_not_checked_and_removes_nothing
 
     assert_eq!(files_of(&directory), before);
     assert_eq!(classes_of(&report), [LeftoverClass::NotChecked]);
+    assert!(
+        report.iter().all(|left| left.file_names().is_empty()),
+        "a path that was not checked names no file to remove"
+    );
     drop(held);
+}
+
+/// An erase clears the recorded paths once; the drop of the erased draft, which the wipe runs
+/// on the worker after the erase, clears nothing again.
+#[test]
+fn a_draft_that_was_erased_clears_nothing_when_it_drops() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database_path(&directory);
+    let drafted = drafted();
+    leave_a_leftover(&drafted, &database);
+    plant_a_journal_that_cannot_be_removed(&database);
+    let Drafted {
+        drafter,
+        mut draft,
+        items: _items,
+    } = drafted;
+    let capture = Capture::install();
+
+    draft.erase();
+    let after_the_erase = capture.text().matches("class=NotRemoved").count();
+    drop(draft);
+
+    assert_eq!(after_the_erase, 1, "the erase clears once");
+    assert_eq!(
+        capture.text().matches("class=NotRemoved").count(),
+        1,
+        "the drop clears nothing again"
+    );
+    drop(drafter);
+}
+
+/// A path with no file name has no files to name.
+#[test]
+fn a_path_without_a_file_name_lists_no_names() {
+    assert_eq!(leftover_file_names(Path::new("/")), None);
+}
+
+/// A path that was proved the leftover but whose files cannot be named is told as not checked,
+/// with no file to remove, never as a removal the user should do by hand.
+#[test]
+fn a_not_removed_path_whose_names_cannot_be_built_is_reported_not_checked() {
+    let left = report_entry(PathBuf::from("/"), LeftoverClass::NotRemoved);
+
+    assert_eq!(left.class(), LeftoverClass::NotChecked);
+    assert_eq!(listed_names(&left), Vec::<String>::new());
+}
+
+/// A path that was not checked is told with the parent of the path as it was given, `.` for a
+/// bare file name.
+#[test]
+fn a_not_checked_path_is_told_with_the_directory_it_was_given_in() {
+    let in_a_directory = report_entry(PathBuf::from("/data/new.db"), LeftoverClass::NotChecked);
+    let bare = report_entry(PathBuf::from("new.db"), LeftoverClass::NotChecked);
+
+    assert_eq!(in_a_directory.profile_directory(), Path::new("/data"));
+    assert_eq!(bare.profile_directory(), Path::new("."));
+}
+
+/// The directory and the names come from one base: a database path that is a symlink to a file in
+/// another directory names the files of that file, in that directory, never its own directory.
+#[test]
+fn a_symlinked_database_path_names_the_files_beside_its_target() {
+    let directory = tempfile::tempdir().unwrap();
+    let (spelled, target_directory) = (directory.path().join("a"), directory.path().join("b"));
+    test_files::create_dir(&spelled).unwrap();
+    test_files::create_dir(&target_directory).unwrap();
+    test_files::write(target_directory.join("x"), b"").unwrap();
+    // A failed `ln -s` panics; only a system without `ln` (Windows) has nothing to check.
+    let target = target_directory.join("x");
+    if !link_directory(target.to_str().unwrap(), &spelled.join("new.db")) {
+        return;
+    }
+
+    let left = report_entry(spelled.join("new.db"), LeftoverClass::NotRemoved);
+
+    assert_eq!(left.class(), LeftoverClass::NotRemoved);
+    assert_eq!(
+        left.profile_directory(),
+        fs::canonicalize(&target_directory).unwrap()
+    );
+    assert_eq!(
+        listed_names(&left),
+        ["x.rootkey", "x.creating", "x.creating-journal"]
+    );
 }
 
 /// A key-file name that cannot be read (a directory at it) under a lock the wipe takes: the
@@ -484,7 +581,24 @@ fn a_report_names_the_database_and_its_directory_and_prints_only_the_class() {
     assert!(!report.is_empty(), "{report:?}");
     let [left] = <[&LeftoverFiles; 1]>::try_from(report.iter().collect::<Vec<_>>()).unwrap();
     assert_eq!(left.database_path(), database);
-    assert_eq!(left.profile_directory(), directory.path());
+    assert_eq!(
+        left.profile_directory(),
+        fs::canonicalize(directory.path()).unwrap()
+    );
+    let database_name = database.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(
+        listed_names(left),
+        [
+            format!("{database_name}.rootkey"),
+            format!("{database_name}.creating"),
+            format!("{database_name}.creating-journal"),
+        ]
+    );
+    assert_eq!(
+        Some(left.file_names().to_vec()),
+        leftover_file_names(&database),
+        "the report lists the names the one function builds"
+    );
     assert_eq!(
         format!("{left:?}"),
         "LeftoverFiles { class: NotRemoved, .. }"

@@ -1,28 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The seed a profile keeps (spec section 3.13.10, A27): sealed under the root
-//! key inside `SQLCipher` (spec §3.4 invariant 2), so a profile reopens with
-//! the password alone and builds its `Account` without the user typing the
-//! seed again.
-//!
-//! One construction for every kind of profile: [`bind_with_seed`] seals the
-//! seed (`SealedSeed::seal`) and writes it with the account binding in **one**
-//! transaction (`account_binding::bind_with_sealed_seed`). A new profile and
-//! the profile of a recovery call it while their database is staged
-//! (`open::staging::write_records`); the activation of a linked device (ADR
-//! 0025 section 2.8.5) calls it in its staged database too.
-//!
-//! Opening ([`SeedSource`]) never writes the seed: a profile without its
-//! binding or its sealed seed is refused with [`ProfileError::RecordMissing`],
-//! nothing written.
-//! - with the password only ([`Profile::open_existing_in`]): the stored seed is opened
-//!   with the root key and checked against the stored binding
-//!   (`SealedSeed::open`);
-//! - with a seed from the caller (open or create, recovery): the seed must
-//!   name the bound account, and the stored seed must open for it.
-//!
-//! The opened seed is never held by the [`Profile`]: [`Profile::stored_seed`]
-//! opens it again for each use, so the root key stays the only secret the
-//! profile keeps in memory for it.
+//! key inside `SQLCipher` (spec section 3.4 invariant 2), so a profile reopens
+//! with the password alone. [`bind_with_seed`] seals the seed and writes it
+//! with the account binding in one transaction while the database is staged (a
+//! new profile, a recovery, the activation of a linked device; ADR 0025 section
+//! 2.8.5). Opening never writes the seed: a profile without its binding or
+//! sealed seed is refused with `RecordMissing`. The stored seed is opened with
+//! the root key and checked against the binding; a caller's seed must name the
+//! bound account. The profile never holds the opened seed:
+//! [`Profile::stored_seed`] opens it for each use.
 
 use pigeon_core::account::{Account, seed_account_keys};
 use pigeon_crypto::{
@@ -64,31 +50,22 @@ impl<'a> SeedSource<'a> {
 impl Profile {
     /// The seed this profile keeps, opened with its root key and checked
     /// against its account binding. A new zeroizing `Seed` at every call.
-    ///
-    /// # Errors
-    /// As [`Profile::open_existing_in`] for the sealed seed.
+    /// Errors: As [`Profile::open_existing_in`] for the sealed seed.
     pub(crate) fn stored_seed(&self) -> Result<Seed, ProfileError> {
         open_stored(&self.database, &self.root_key)
     }
 
-    /// Checks that `account_id` is the account this profile is bound to. Reads
-    /// the binding and never writes it: every profile is bound, with its sealed
-    /// seed, at its creation, and an open refuses one without the binding.
-    ///
-    /// # Errors
-    /// [`ProfileError::AccountMismatch`] for another account;
-    /// [`ProfileError::Store`] when the binding cannot be read or is missing.
+    /// Checks that `account_id` is the account this profile is bound to; reads
+    /// the binding, never writes it (every profile is bound at creation).
+    /// Errors: [`ProfileError::AccountMismatch`], [`ProfileError::Store`] for a
+    /// missing binding.
     pub(crate) fn check_account(&self, account_id: &AccountId) -> Result<(), ProfileError> {
         check_bound(&self.database, account_id).map_err(account_error)
     }
 
-    /// The account of this device from the seed the profile keeps: no seed
-    /// from the caller. The device id and the registration id are the
-    /// profile's, so every bundle, session and first message of the account
-    /// carries them.
-    ///
-    /// # Errors
-    /// As [`Profile::open_existing_in`] for the sealed seed.
+    /// The account of this device from the kept seed, no seed from the caller;
+    /// the device id and registration id are the profile's. Errors as
+    /// [`Profile::open_existing_in`] for the sealed seed.
     pub(crate) fn stored_account(&self) -> Result<Account, ProfileError> {
         #[expect(
             clippy::disallowed_methods,
@@ -102,11 +79,9 @@ impl Profile {
         ))
     }
 
-    /// The handle of the account of this device, for a front end: it names the
-    /// account and the device and can be given to the operations of this crate
-    /// that sign, but it gives no key, no seed and no core account out (spec
-    /// section 3.2, "Revoking a device": the gate is in the SDK operation, so
-    /// no front end holds what signs without it).
+    /// The handle of the account of this device, for a front end: it can be
+    /// given to the operations that sign but gives no key, seed or core account
+    /// out (spec section 3.2, "Revoking a device").
     ///
     /// # Errors
     /// As [`Profile::open_existing_in`] for the sealed seed.
@@ -115,13 +90,10 @@ impl Profile {
     }
 }
 
-/// The account step of every open, before the device state is read: see the
-/// module documentation. Returns the account id of the
-/// profile, which the profile keeps for as long as it is open.
-///
-/// # Errors
-/// [`ProfileError::AccountMismatch`] for a caller seed of another account;
-/// the errors of [`open_stored`].
+/// The account step of every open, before the device state is read (module
+/// documentation); returns the account id the profile keeps while open. Errors:
+/// `AccountMismatch` for a caller seed of another account, and those of
+/// [`open_stored`].
 pub(super) fn check_open_account(
     database: &Database,
     root_key: &RootKey,
@@ -136,14 +108,10 @@ pub(super) fn check_open_account(
     }
 }
 
-/// Seals `seed` under `root_key` and stores it with the account binding, in one
-/// transaction (`account_binding::bind_with_sealed_seed`). A profile that holds
-/// a sealed seed already keeps it.
-///
-/// # Errors
-/// [`IdentityError::AccountMismatch`] when the profile is bound to another
-/// account, nothing stored; [`StoreError::Protection`] and
-/// [`StoreError::Crypto`] (unreachable in practice); [`StoreError::Sqlite`].
+/// Seals `seed` under `root_key` and stores it with the account binding in one
+/// transaction; a profile that holds a sealed seed already keeps it. Errors:
+/// `AccountMismatch` for another account (nothing stored), `Protection`,
+/// `Sqlite`.
 pub(crate) fn bind_with_seed(
     database: &Database,
     root_key: &RootKey,
@@ -155,9 +123,7 @@ pub(crate) fn bind_with_seed(
 }
 
 /// Checks that `seed` names the account the profile in `database` is bound to.
-///
-/// # Errors
-/// [`IdentityError::AccountMismatch`] for another account;
+/// Errors: [`IdentityError::AccountMismatch`] for another account;
 /// [`IdentityError::AccountRecordMalformed`] for a profile without a binding.
 pub(super) fn check_bound_to(database: &Database, seed: &Seed) -> Result<(), StoreError> {
     check_bound(database, &account_of(seed)?)
@@ -179,9 +145,7 @@ pub(in crate::profile) fn check_bound(
     }
 }
 
-/// The binding and the sealed seed of the profile in `database`.
-///
-/// # Errors
+/// The binding and the sealed seed of the profile in `database`. Errors:
 /// [`ProfileError::RecordMissing`] for a profile with no binding or no sealed
 /// seed; the store errors of a malformed record.
 fn stored_records(database: &Database) -> Result<([u8; ACCOUNT_ID_LEN], SealedSeed), ProfileError> {
@@ -191,9 +155,7 @@ fn stored_records(database: &Database) -> Result<([u8; ACCOUNT_ID_LEN], SealedSe
 }
 
 /// Opens the sealed seed of the profile in `database` for its stored binding.
-///
-/// # Errors
-/// [`ProfileError::RecordMissing`] as [`stored_records`];
+/// Errors: [`ProfileError::RecordMissing`] as [`stored_records`];
 /// [`ProfileError::Protection`] when it does not open.
 pub(super) fn open_stored(database: &Database, root_key: &RootKey) -> Result<Seed, ProfileError> {
     let (bound, sealed) = stored_records(database)?;
@@ -201,11 +163,8 @@ pub(super) fn open_stored(database: &Database, root_key: &RootKey) -> Result<See
 }
 
 /// A caller's seed: the profile must hold its records, `seed` must name the
-/// bound account, and the stored seed must open for it. Writes nothing.
-///
-/// # Errors
-/// [`ProfileError::RecordMissing`] first, then [`ProfileError::AccountMismatch`],
-/// then [`ProfileError::Protection`].
+/// bound account and the stored seed must open for it; writes nothing. Errors,
+/// in order: `RecordMissing`, `AccountMismatch`, `Protection`.
 fn check_caller_seed(
     database: &Database,
     root_key: &RootKey,

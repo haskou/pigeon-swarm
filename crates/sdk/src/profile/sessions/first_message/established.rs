@@ -21,21 +21,11 @@ use super::{Failure, ProfileInbox, ReceiveError, contention};
 use crate::profile::VerifiedListFetch;
 
 impl ProfileInbox<'_> {
-    /// Opens the established-session `blob` from `holder`, whose identity is in
-    /// `peer_keys`, on its stored record, and returns the outcome with the
-    /// confirmation of the holder, if a list served in this open gave one: the
-    /// sender is named only then (`pigeon_core::send::fetched_lists`, the receive side), never
-    /// from the envelope.
-    ///
-    /// `in_transaction` runs first inside the transaction that writes the
-    /// ratchet step, so a fact the caller read before (a holder of the own
-    /// lists) is asked again where the write sees it; an error from it rolls
-    /// the transaction back and is returned.
-    ///
-    /// # Errors
-    /// [`Failure::InboxIntact`]: the blob does not open on the record, the
-    /// guard refused, or a store error (a compare-and-swap lost to another
-    /// handle is [`ReceiveError::Contended`]); nothing is stored.
+    /// Opens the established-session `blob` from `holder` (identity in
+    /// `peer_keys`) on its stored record; returns the outcome with the holder's
+    /// confirmation if a list served in this open gave one: the sender is named
+    /// only then, never from the envelope. `in_transaction` runs in the
+    /// ratchet-step transaction; its error rolls it back.
     pub(super) fn open_established_with(
         &self,
         inbox: &Inbox,

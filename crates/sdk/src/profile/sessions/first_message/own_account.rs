@@ -1,40 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A message that names the own account: a sibling device of this account. The
-//! route is step 1 of the decrypt-then-bind list (spec section 3.11.3; ADR 0011
-//! section 2.6); the own lists follow the merge list (spec section 3.10.4).
-//!
-//! **The route** is `pigeon_core::inbox::route::route`, which runs once per blob,
-//! right after the envelope is peeked and before anything is read, decrypted or
-//! built: the own account takes this branch, the own key under another claim is
-//! refused with [`ReceiveError::OwnKeyForeignClaim`] (no notice: the claim is
-//! unsigned), anything else is a contact's message. This module maps its
-//! refusals and reads whether a learning fetch could change an answer.
-//!
-//! **The own branch** never reads a contact row and never stores one. The holder
-//! of the claimed device id is read from the own lists (`Profile::own_holder`:
-//! the kept list, minus the keys the observed set holds as revoked), so a
-//! sibling that is revoked, on standby or unknown is refused with
-//! [`ReceiveError::OwnHolderNotKept`] (the receiver then fetches the own list
-//! once per profile open, opens the blob again and takes the second result as
-//! final; spec section 3.10.4 point 4) or, for a device whose own key is
-//! revoked, [`ReceiveError::NoActiveHolder`], and nothing is stored. A first
-//! message carries the sender's own `DeviceList`; it goes through the
-//! observation step (`Profile::observe_received_own_list`, ADR 0027 section
-//! 2.2) and what that learns is stored whether the message is accepted or not,
-//! but it teaches the holder nothing: the kept list changes only by a keep or
-//! by the adoption of a list a node served on a learning fetch, never by a list
-//! attached to a message (ADR 0027 section 2.1). The attached `IdentityDoc`
-//! is neither verified nor stored: the keys of the own account come from the
-//! seed. The commit asks for the holder again inside its transaction, so a
-//! revocation committed between the bind and the commit refuses the message and
-//! stores no session.
-//!
-//! **The grant.** A message of a sibling carries one own-device grant batch
-//! (spec section 3.8.11). Once the message is accepted, the grant gate (`devices/grants/gate.rs`)
-//! reads it ([`Profile::hold_own_grant`]); the open hands out what passes as a
-//! held grant and the receiver keeps it. The record the message came on, `0x01`
-//! or `0x02`, is never promoted by it, and the message outcome never depends on
-//! the grant.
+//! A message that names the own account: a sibling device of this account (step
+//! 1 of the decrypt-then-bind list, spec section 3.11.3; ADR 0011 section 2.6,
+//! module notes of this file; the own lists follow the merge list, spec section
+//! 3.10.4). The own key under another claim is refused with
+//! [`ReceiveError::OwnKeyForeignClaim`] (no notice: the claim is unsigned). The
+//! own branch never reads or stores a contact row: the holder of the claimed
+//! device id is read from the own lists (`Profile::own_holder`), so a revoked,
+//! standby or unknown sibling is refused and nothing is stored. The attached
+//! `IdentityDoc` is neither verified nor stored (the own keys come from the
+//! seed) and an attached list teaches the holder nothing (ADR 0027 section
+//! 2.1); the commit asks for the holder again inside its transaction. The grant
+//! of a sibling's message goes through the gate (`Profile::hold_own_grant`) and
+//! never decides the outcome.
 
 use super::{
     Failure, ProfileInbox, ReceiveError,
@@ -183,10 +160,8 @@ impl ProfileInbox<'_> {
     }
 
     /// Asks for the holder again: `holder` must still be the holder of its id
-    /// in the own lists. Called inside the transaction that stores a message, so
-    /// a revocation committed since the read is seen by the write.
-    ///
-    /// # Errors
+    /// in the own lists. Called inside the transaction that stores a message,
+    /// so a revocation committed since the read is seen by the write. Errors:
     /// [`ReceiveError::NoActiveHolder`] when it is not.
     pub(super) fn ensure_own_holder(&self, holder: &RemoteDevice) -> Result<(), ReceiveError> {
         match self.profile.own_holder(holder.device_id())? {

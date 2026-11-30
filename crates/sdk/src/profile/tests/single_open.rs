@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A profile file has one open `Profile` at a time (card PS-730, review
-//! SL-PS730): the object owns the one linking state of the profile (rule A1 of
-//! ADR 0025 section 2.8.4), so a second open of the file, in this process or
-//! another, is refused. Real `SQLCipher` profiles with the production Argon2id.
+//! A profile file has one open `Profile` at a time: the object owns the one
+//! linking state of the profile (rule A1 of ADR 0025 section 2.8.4), so a
+//! second open of the file, in this process or another, is refused. Real
+//! `SQLCipher` profiles with the production Argon2id.
 
 use super::*;
 use crate::profile::environment::DraftEnvironment;
@@ -135,7 +135,7 @@ fn device_one() -> DeviceId {
     DeviceId::new(1).unwrap()
 }
 
-/// Card PS-866 (SL-HOLD865 E7): the open that is handed a held lock (the
+/// The open that is handed a held lock (the
 /// activation of a new device) refuses the lock of another database before it
 /// reads the profile: there is no key file at this path, so a read would say
 /// there is no profile, and no file is written next to the path.

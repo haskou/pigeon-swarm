@@ -3,34 +3,17 @@
 //! 2.5).
 //!
 //! A grant of this device's own mailbox goes inside the payload envelope of a
-//! message, beside its text or alone (a grant-only control message), and only
-//! through the one send path of the profile (`device_send.rs`), so it rides only
-//! on a bound session that is `0x02` send-ready (rule R4) and its bytes are
-//! written only into a `SecretPayload` (`pigeon_core::payload`).
-//!
-//! **The send gate, in order.** For every message the send path seals:
-//!
-//! 1. the session is `0x02` (the send path and the core seal refuse anything
-//!    else);
-//! 2. the device is the active holder of its id in the peer's held verified
-//!    `DeviceList` (`commit.rs`, `ensure_holder`, before the seal);
-//! 3. the peer is an accepted correspondent (`pigeon_store::correspondents`):
-//!    a stranger whose first message was never answered gets no grant;
-//! 4. the network the caller names (decision R5 of the holder note) is listed
-//!    by the peer's verified `IdentityDoc` the profile holds, and this device
-//!    has a mailbox there (steps 3 and 4 are row W10 of the grant gate,
-//!    `Profile::seal_refusal` in `gate.rs`);
-//! 5. the grant is appended inside the `SecretPayload` and leaves only through
-//!    its send-ready exits.
-//!
-//! When a step refuses, a text message goes without a grant and a grant-only
-//! message is refused with [`SdkError::GrantNotSent`]; nothing is sealed then
-//! and no session state moves. A grant-only message runs steps 3 and 4 once
-//! more before the send path starts, so a refused one confirms no record and,
-//! when the peer's contact is held, fetches nothing. No record of a sent grant
-//! exists, so nothing is recorded as sent and a
-//! later grant is never skipped. The sealed blob is returned, not delivered:
-//! the `Put` and the intro path (ADR 0021 section 2.7) are the caller's.
+//! message, beside its text or alone, and only through the one send path of the
+//! profile (`device_send.rs`), so it rides only on a `0x02` send-ready session
+//! (rule R4) and its bytes are written only into a `SecretPayload`. The send
+//! gate, in order: the session is `0x02`; the device is the active holder of
+//! its id in the peer's held `DeviceList` (`commit.rs`, `ensure_holder`); the
+//! peer is an accepted correspondent; the named network is listed by the peer's
+//! verified `IdentityDoc` and this device has a mailbox there (row W10,
+//! `Profile::seal_refusal` in `gate.rs`). When a step refuses, a text goes
+//! without a grant and a grant-only message is refused with
+//! [`SdkError::GrantNotSent`], with nothing sealed. No record of a sent grant
+//! exists, so a later grant is never skipped.
 
 use std::sync::Arc;
 
@@ -88,21 +71,12 @@ impl<'a> SendContent<'a> {
 }
 
 impl Profile {
-    /// Seals a grant-only control message for device `device_id` of `peer`
-    /// (ADR 0021 section 2.5, way 2) and stores the session's new state;
-    /// returns the blob of `class`. It goes through the one send path, so rule
-    /// R4 and the send gate of the module documentation apply as to any
-    /// message. This is the seal of the M1.3 grant-only sites: the acceptance
-    /// of a correspondent ([`Profile::accept_correspondent`]) and the answer to
-    /// a message an accepted device sent by the intro path because its `Put`
-    /// was refused (ADR 0021 section 2.7).
+    /// Seals a grant-only control message for device `device_id` of `peer` (ADR
+    /// 0021 section 2.5, way 2) through the one send path, so rule R4 and the
+    /// send gate apply; the session does not move when no grant may go.
     ///
     /// # Errors
-    /// [`SdkError::GrantNotSent`] when no grant may go to the device (the peer
-    /// is not an accepted correspondent, the peer does not list `network`, this
-    /// device has no mailbox there): nothing is sealed and the session state
-    /// does not move, and when the peer's contact is held nothing is asked of
-    /// `directory` either; otherwise the errors of [`Profile::seal_for_device`].
+    /// `GrantNotSent` (nothing sealed), those of the seal.
     #[expect(
         clippy::too_many_arguments,
         reason = "the send path's arguments and the grant's network and class"
@@ -130,23 +104,13 @@ impl Profile {
         .await
     }
 
-    /// The user accepted the request of `peer` (ADR 0021 section 2.5): makes
-    /// it an accepted correspondent, then seals a grant-only message of this
-    /// device's mailbox in `network` for each **active** device of the
-    /// `DeviceList` the profile holds for it, in the size class `class`. A
-    /// standby or revoked device gets none.
-    ///
-    /// Returns, for each active device id, its blob or why it was not sealed;
-    /// one device that fails does not stop the others, and none of them is
-    /// delivered here (the `Put` and the intro path are the caller's). A peer
-    /// whose contact the profile does not hold has no device to grant: the list
-    /// is empty and the peer is still a correspondent.
+    /// The user accepted the request of `peer` (ADR 0021 section 2.5): makes it
+    /// an accepted correspondent, then seals a grant-only message of this
+    /// device's mailbox in `network` for each **active** device of the held
+    /// list; none is delivered here.
     ///
     /// # Errors
-    /// [`SdkError::Store`] when the set or the contact cannot be read or
-    /// written; [`SdkError::PeerRecord`] for a stored contact that no longer
-    /// verifies. The errors of one device's seal are in its entry, as
-    /// [`Profile::seal_grant_only_for_device`] returns them.
+    /// `Store`, `PeerRecord`; one failed device does not stop the others.
     pub async fn accept_correspondent<N: DirectoryNode>(
         &self,
         account: &DeviceAccount,
@@ -180,13 +144,8 @@ impl Profile {
 
     /// Seals `content` on `conversation` for `device`, whose holder of the id
     /// in `basis` was checked: the payload carries a grant of the own mailbox
-    /// in the content's network when the send gate lets one go.
-    ///
-    /// # Errors
-    /// [`SdkError::GrantNotSent`] for a grant-only content whose grant may not
-    /// go (nothing is sealed); [`SdkError::Store`] when the correspondents or
-    /// the own mailbox cannot be read; [`SdkError::Core`] when the message does
-    /// not seal.
+    /// when the send gate lets one go. Errors: `GrantNotSent` (nothing sealed),
+    /// `Store`, `Core`.
     pub(in crate::profile) fn seal_content(
         &self,
         conversation: &mut OutboundConversation,

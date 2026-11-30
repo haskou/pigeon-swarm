@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A send against a revocation that another handle commits meanwhile (PS-348,
-//! ADR 0011 section 2.6 points 6.5 and R4; cases B5, B6 and B9 of the holder of
-//! the card). A blob must not leave for a key that was revoked after the send
-//! read the contact, and a row must not come back under it: the session row is
+//! A send against a revocation that another handle commits meanwhile (ADR 0011
+//! section 2.6 points 6.5 and R4). A blob must not leave for a key that was revoked after the send read
+//! the contact, and a row must not come back under it: the session row is
 //! committed in the transaction that checks the stored contact against the one
 //! the holder was read from.
 //!
@@ -388,7 +387,7 @@ async fn a_send_that_loses_a_round_to_a_reuse_of_its_id_does_not_go_to_the_new_h
 }
 
 // What a send does with the lists a node serves before it asks for a bundle
-// (ADR 0011 section 2.6, merge list, points 6.1 and 6.2; PS-921). The count of
+// (ADR 0011 section 2.6, merge list, points 6.1 and 6.2). The count of
 // `FetchBundle` requests is the proof that no one-time prekey was handed out:
 // the double hands one only on that request.
 
@@ -488,12 +487,11 @@ async fn a_send_that_fetches_a_newer_list_revoking_its_device_stores_it_and_fetc
     );
 }
 
-/// A send of Alice to Bob's key, which her contact holds active in version 3
-/// and has no session row for. Between the read of the contact and the decision
-/// on the answer another handle learns, from a lower list, that the key is
-/// revoked; `served` is what the node answers. The device must be taken from the
-/// **stored** contact (the fold re-reads it), not from the served list, which
-/// shows the key active.
+/// A send of Alice to Bob's key, held active in version 3 by her contact, with
+/// no session row. Between the contact read and the decision another handle
+/// learns from a lower list that the key is revoked; `served` is what the node
+/// answers. The device must be taken from the **stored** contact (the fold
+/// re-reads it), not from the served list, which shows the key active.
 async fn send_while_another_handle_revokes_the_key(
     served: impl FnOnce(&Party, &[u8]) -> Vec<u8>,
 ) -> (Party, Party, Vec<u8>, usize, Result<Vec<u8>, SdkError>) {
@@ -677,7 +675,7 @@ async fn a_refused_identity_doc_does_not_stop_its_list_on_a_send() {
     assert_eq!(stored_list(&alice, &bob), newer);
 }
 
-/// Case D1 of the notice of a removed contact device (PS-922): the revocation
+/// Case D1 of the notice of a removed contact device: the revocation
 /// of one device of a contact raises a notice and leaves the send to the
 /// contact's other active device working, with the same session.
 #[tokio::test]

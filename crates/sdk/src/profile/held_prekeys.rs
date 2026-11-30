@@ -29,18 +29,11 @@ fn over_cap(_: HeldPrekeysOverCap) -> StoreError {
 }
 
 impl Profile {
-    /// Checks, before any id is drawn, that this device can publish
-    /// `requested` more one-time prekeys, and returns the proof.
-    ///
-    /// A profile that holds no private prekeys yet can, up to the cap: a batch
-    /// above it is refused here, before the list that carries it is built or
-    /// sent. A profile that holds some cannot take a second set (see
-    /// `pigeon_store::private_prekeys`), and says so with the cap error first
-    /// when `requested` would also go above the cap.
-    ///
-    /// # Errors
-    /// [`PrekeyError::HeldPrekeysOverCap`], [`PrekeyError::PrivatePrekeysAlreadyHeld`],
-    /// and the errors of opening the held set.
+    /// Checks, before any id is drawn, that this device can publish `requested`
+    /// more one-time prekeys, and returns the proof: a profile with no private
+    /// prekeys can, up to the cap; one that holds some cannot take a second
+    /// set. Errors: `HeldPrekeysOverCap` (first when `requested` also exceeds
+    /// it), `PrivatePrekeysAlreadyHeld`, and those of opening the held set.
     pub(crate) fn check_room_for_publication(
         &self,
         requested: usize,
@@ -64,14 +57,11 @@ impl Profile {
         }
     }
 
-    /// Signs the first batch of the keys `room` was checked for for the node
-    /// `node_peer_id` as batch number `sequence`, adds their private halves to
-    /// `private`, and records every id drawn before the batch can be sent (ADR
-    /// 0014 section 2.6 rule 4). The one place a first batch is signed.
-    ///
-    /// # Errors
-    /// [`SdkError`] for a store failure while claiming ids, and the errors of
-    /// `pigeon_core::registration::one_time_prekey_batch`.
+    /// Signs the first batch of the keys `room` was checked for, for
+    /// `node_peer_id` as batch `sequence`, adds their private halves to
+    /// `private` and records every id drawn before the batch is sent (ADR 0014
+    /// section 2.6 rule 4); the one place a first batch is signed. Errors: a
+    /// store failure claiming ids, `one_time_prekey_batch`.
     pub(crate) fn signed_first_batch(
         &self,
         room: PublicationRoom,
@@ -84,15 +74,11 @@ impl Profile {
         })
     }
 
-    /// The private prekeys the profile holds, opened, for a publication that is
-    /// sent again: the set whose public halves the kept batch
-    /// names. Read before the first request, so a set that does not open sends
-    /// nothing.
-    ///
-    /// # Errors
-    /// [`PrekeyError::PrivatePrekeysChanged`] when none is held (the state said
-    /// there were, so another handle removed them), the errors of opening the
-    /// held set.
+    /// The private prekeys the profile holds, opened, for a publication sent
+    /// again: the set whose public halves the kept batch names, read before the
+    /// first request so a set that does not open sends nothing. Errors:
+    /// `PrivatePrekeysChanged` when none is held, and those of opening the held
+    /// set.
     pub(crate) fn load_held_private_prekeys(&self) -> Result<PrivatePrekeys, StoreError> {
         private_prekeys::load(
             &self.database,
@@ -106,13 +92,10 @@ impl Profile {
 
 #[cfg(test)]
 impl Profile {
-    /// Seals `prekeys` under the root key and keeps them in the profile. Call
-    /// it before the public halves are sent: if this fails nothing is sent, and
-    /// if the send fails afterwards the keys are kept, which is safe.
-    ///
-    /// # Errors
-    /// [`PrekeyError::PrivatePrekeysAlreadyHeld`] when the profile holds a set,
-    /// [`StoreError::Protection`] when the set cannot be sealed,
+    /// Seals `prekeys` under the root key and keeps them in the profile, before
+    /// the public halves are sent: if this fails nothing is sent, and a failed
+    /// send afterwards keeps the keys, which is safe. Errors:
+    /// `PrivatePrekeysAlreadyHeld`, [`StoreError::Protection`],
     /// [`StoreError::Sqlite`].
     pub(crate) fn keep_private_prekeys(&self, prekeys: &PrivatePrekeys) -> Result<(), StoreError> {
         private_prekeys::keep(&self.database, &self.root_key, prekeys)
@@ -132,13 +115,9 @@ impl Profile {
 }
 
 /// Makes every one-time prekey id the profile holds a used id, so an id whose
-/// private key is held is never drawn again even if its used record is gone.
-///
-/// Called when the profile opens, after the device state proved the root key.
-///
-/// # Errors
-/// [`PrekeyError::PrivatePrekeysDoNotOpen`] when the held set does not open for
-/// this device, and the other errors of opening it and of recording ids.
+/// private key is held is never drawn again even if its used record is gone;
+/// called at open, after the device state proved the root key. Errors:
+/// `PrivatePrekeysDoNotOpen`, and those of opening the set and recording ids.
 pub(super) fn mark_held_ids_used(
     database: &Database,
     root_key: &RootKey,

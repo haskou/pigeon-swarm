@@ -1,31 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the exit of a stuck publication would remove, counted from the profile
-//! and shown to the user before the exit runs (ADR 0014 section 2.9, "the exit
-//! of a publication beyond the re-sign window"; spec section 1, decision row
+//! and shown before the exit runs (ADR 0014 section 2.9; spec section 1, row
 //! "Re-sign window and publication exits").
 //!
 //! The exit gives up a key and removes its profile
 //! ([`RecoveryCandidate::give_up_stuck_publication`](crate::recovery::RecoveryCandidate::give_up_stuck_publication)).
-//! A recovery from the seed rebuilds the account, not the data this device
-//! kept, so the user confirms what goes: a [`RemovalPreview`] holds, for the
-//! profile it was read from, the account, the key and id of the device and one
-//! count per family of records a recovery does not rebuild:
-//!
-//! - the stored contacts;
-//! - the accepted correspondents (ADR 0021 section 2.5);
-//! - the write grants, received or carried by a linking (one store holds both);
-//! - the contacts that hold a session row (the store keeps no count of its
-//!   session rows, so a session with an account that is no stored contact is not
-//!   counted: a lower bound, never a silent zero for a contact that has one);
-//! - the mailboxes this device registered.
-//!
-//! The preview is made only by [`Profile::removal_preview`], so a caller cannot
-//! build one by hand (the fields are private; compile-fail probe
-//! `removal_preview_is_not_made_by_hand`). The exit reads the profile again and
-//! refuses a preview of another profile or another key, and a preview whose
-//! counts are below what the profile holds now: data that arrived after the user
-//! confirmed is never removed unconfirmed. It holds public data only (the key
-//! is shown by its fingerprint), has no `Serialize`, and formats without a key.
+//! A recovery does not rebuild this device's data, so the user confirms what
+//! goes: a [`RemovalPreview`] holds the account, the key and id, and one count
+//! per family a recovery does not rebuild (contacts, accepted correspondents,
+//! write grants, contacts with a session row, registered mailboxes). The
+//! session count is a lower bound (a session with a non-contact is not
+//! counted), never a silent zero. Only [`Profile::removal_preview`] makes one
+//! (probe `removal_preview_is_not_made_by_hand`). The exit refuses a preview of
+//! another profile or key, or with counts below the profile's now. It has
+//! public data only and no `Serialize`.
 
 use std::fmt;
 
@@ -186,9 +174,7 @@ impl fmt::Debug for RemovalPreview {
 
 impl Profile {
     /// Counts what giving this profile up would remove, for the user to confirm
-    /// first. Reads the store only; nothing is written or sent.
-    ///
-    /// # Errors
+    /// first. Reads the store only; nothing is written or sent. Errors:
     /// [`SdkError::Store`] for a record the store cannot read, `Sqlite`.
     pub(crate) fn removal_preview(&self) -> Result<RemovalPreview, SdkError> {
         Ok(RemovalPreview {

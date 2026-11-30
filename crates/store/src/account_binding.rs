@@ -17,7 +17,7 @@
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::local_protection::seed_wrap::SealedSeed;
 
-use crate::database::{Database, RecordWriter};
+use crate::database::{Database, RawRecords};
 use crate::error::{IdentityError, StoreError};
 
 /// The name of the record in the database.
@@ -96,7 +96,7 @@ pub fn sealed_seed(database: &Database) -> Result<Option<SealedSeed>, StoreError
 
 /// [`bind_or_check`] through `records`: the database itself, or the handle of
 /// an open transaction.
-fn bind_or_check_on(records: &impl RecordWriter, account_id: &AccountId) -> Result<(), StoreError> {
+fn bind_or_check_on(records: &impl RawRecords, account_id: &AccountId) -> Result<(), StoreError> {
     records.put_if_absent(RECORD_NAME, account_id.as_bytes())?;
     let stored = records
         .get(RECORD_NAME)?

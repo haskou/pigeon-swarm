@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A message that names the own account (point 6 for an owner device; spec
-//! sections 3.10.4 point 6 and 3.11.3 step 1; cases F1 to F4 and F7 to F10 of
-//! the holder of the card): the holder is read from the own lists, never from a
+//! sections 3.10.4 point 6 and 3.11.3 step 1): the holder is read from the own lists, never from a
 //! contact row; a revoked, standby or unknown sibling is refused and stores
 //! nothing; the own key under a foreign claim is refused before any decrypt.
 //! Real profiles of one account, real signed lists, real sessions; a row or a

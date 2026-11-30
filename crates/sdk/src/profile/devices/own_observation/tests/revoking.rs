@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The keep of a revocation the user confirmed (ADR 0027 section 2.3, rows
-//! "Revoking a device" and "A standby device revoking its own key"; card
-//! PS-025, review SL-PS804 I4). The revocation is the intended change of its
-//! operation, and the keep takes it only with the revocation witness that the
-//! spent authorization makes: a keep without it, or with a list whose signer
-//! recorded another change, is refused and writes nothing.
+//! "Revoking a device" and "A standby device revoking its own key"). The
+//! revocation is the intended change of its operation, and the keep takes it
+//! only with the revocation witness that the spent authorization makes: a keep
+//! without it, or with a list whose signer recorded another change, is refused
+//! and writes nothing.
 
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,

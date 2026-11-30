@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The send gate of an identity change (spec section 3.2, "Verification", and
-//! section 3.6.6 item 3; holder SL-HOLD-PS027-r2, M-2 and M-3): a verified
+//! section 3.6.6 item 3): a verified
 //! contact marked changed gets no send, an unverified one gets the send and a
 //! warning. Real profiles, real sessions, real records; the mark is written by
 //! the contact rules from a conflict `IdentityDoc` (mode (a): the contact's
 //! account and identity key with a foreign post-quantum key) really signed by
 //! the contact's identity key (the test-only signer of `pigeon-crypto`). An
 //! honest node refuses such a record (spec section 3.13.7), so the directory
-//! that serves it on the send path is the double of a hostile node (holder
-//! SL-HOLD-PS1179-r2, T-H2).
+//! that serves it on the send path is the double of a hostile node.
 
 use pigeon_core::contacts::trust::SendGate;
 use pigeon_crypto::{

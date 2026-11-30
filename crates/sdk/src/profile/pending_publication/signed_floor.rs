@@ -1,24 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The stored counter of the highest bundle version and batch sequence this
-//! device signed (ADR 0014 sections 2.6 rule (b) and 2.9; spec section 1,
-//! decision row "Re-sign window and publication exits"). The numbers, the
-//! layout of the record and the rule that it only goes up are
-//! `pigeon_core::registration::resign::SignedFloor`; this module reads and
-//! writes the record.
-//!
-//! # Rules
-//!
-//! - **A write compares and swaps the exact bytes that were read**, so a lost
-//!   race is an error and never a lower number.
-//! - **It is raised in the transaction that keeps the signed bytes**, before
-//!   the first request leaves ([`Profile::keep_publication`] and the re-sign of
-//!   `exits`), so a stop between the signature and the send never leaves a
-//!   signed value above the counter.
-//! - **Bootstrap.** A profile that holds no record starts from what it kept:
-//!   the bundle version and batch sequence of a publication in progress, or
-//!   nothing (`0`) when none was started ([`StoredFloor::read`]).
-//! - A record of any other shape is [`ProfileError::StoredRecordMalformed`]
-//!   (`SignedFloor`), never read as "no record".
+//! device signed (ADR 0014 sections 2.6.1 rule (b) and 2.9; spec section 1,
+//! "Re-sign window and publication exits"). The numbers and the rule that it
+//! only goes up are `pigeon_core::registration::resign::SignedFloor`; this
+//! module reads and writes the record. A write compares and swaps the exact
+//! bytes read, so a lost race is an error, never a lower number. It is raised
+//! in the transaction that keeps the signed bytes, before the first request
+//! leaves, so a stop never leaves a signed value above the counter. No record
+//! starts from the kept publication, or `0`; another shape is
+//! `StoredRecordMalformed`.
 
 use pigeon_core::registration::resign::SignedFloor;
 use pigeon_store::{
@@ -54,14 +44,11 @@ pub(crate) struct StoredFloor {
 }
 
 impl StoredFloor {
-    /// Reads the floor of `profile`. A profile without the record has
+    /// Reads the floor of `profile`; a profile without the record has
     /// `bootstrap`: the floor of the publication in progress it kept, or
-    /// [`SignedFloor::NOTHING`].
-    ///
-    /// # Errors
-    /// [`ProfileError::StoredRecordMalformed`] (`SignedFloor`) for a record that
-    /// is not exactly what the SDK writes; [`ProfileError::Store`] when it cannot
-    /// be read.
+    /// [`SignedFloor::NOTHING`]. Errors: `StoredRecordMalformed`
+    /// (`SignedFloor`) for a record that is not exactly what the SDK writes,
+    /// `Store`.
     pub(crate) fn read(profile: &Profile, bootstrap: SignedFloor) -> Result<Self, ProfileError> {
         let expected = profile.database.get(SIGNED_FLOOR_RECORD_NAME)?;
         let floor = match &expected {
@@ -74,13 +61,9 @@ impl StoredFloor {
     }
 
     /// Raises the floor to at least `signed`, inside `transaction`: the stored
-    /// bytes are compared and swapped (or inserted when there are none), so
-    /// another writer that changed them makes the whole transaction fail.
-    ///
-    /// # Errors
-    /// [`PrekeyError::PrivatePrekeysChanged`] when the stored bytes are no longer
-    /// those that were read (the caller maps every lost compare-and-swap of a
-    /// publication to [`ProfileError::PublicationChanged`]); [`StoreError::Sqlite`].
+    /// bytes are compared and swapped (or inserted), so another writer that
+    /// changed them makes the transaction fail with `PrivatePrekeysChanged`
+    /// (the caller maps every lost swap to `PublicationChanged`).
     pub(crate) fn raise_in(
         &self,
         transaction: &Transaction<'_>,

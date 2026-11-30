@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The rows of a newly revoked own key (point 6.5 for the own account; cases F5
-//! and F6 of the holder of the card): its session rows and the grants it gave go
+//! The rows of a newly revoked own key (point 6.5 for the own account): its session rows and the grants it gave go
 //! in the transaction that commits the revocation (a keep of the own list or an
 //! observed list), and at start-up for a revocation an older build or a
 //! restored file left behind. Real profiles of one account; a row or a grant is

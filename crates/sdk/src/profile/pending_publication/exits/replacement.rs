@@ -83,11 +83,10 @@ pub(in crate::profile::pending_publication::exits) enum Exit {
 }
 
 /// The one transaction of a re-sign or a move: the record `kept` becomes
-/// `signed`, the counter is raised to what `signed` holds, the sealed set takes
-/// the new private keys, the one-time ids of the replaced batch are retired at
-/// stamp 0 (only those the set holds; `retired` is the list read before any
-/// signature), and a move clears the first refusal. A lost compare-and-swap
-/// rolls all of it back.
+/// `signed`, the counter is raised, the sealed set takes the new private keys,
+/// the one-time ids of the replaced batch are retired at stamp 0 (only those
+/// the set holds; `retired` was read before any signature), and a move clears
+/// the first refusal. A lost compare-and-swap rolls all back.
 pub(in crate::profile::pending_publication::exits) fn write(
     profile: &Profile,
     kept: &PendingPublication,

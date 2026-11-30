@@ -1,26 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The notice of a removed contact device (ADR 0011 section 2.6, merge list,
-//! point 6.6): when a contact's revoked set gains a key, the profile keeps one
-//! notice, tells the front end after the commit, and tells it again at every
-//! unlock until the user acknowledges it. The safety number stays and sending
-//! to the contact's other devices goes on, so this notice is the only signal.
+//! Doc-dense by design: public API of the notice records.
 //!
-//! The pattern is the one of the own-device notice (ADR 0027 section 2.5): the
-//! store keeps the notices (`pigeon_store::contact_device_notices`), written in
-//! the transaction that stores the revocation, so a front end that never reads
-//! the stream (a command line, a bot, a client that was closed) loses nothing,
-//! and [`Profile::pending_contact_device_notices`] reports them from the store
-//! with no network request. The stream is a plain channel: no runtime flavour,
-//! no thread, no platform `cfg`. Nothing here is secret: keys and ids that every
-//! verified `DeviceList` shows.
+//! The notice of a removed contact device (ADR 0011 section 2.6, merge point
+//! 6.6): when a contact's revoked set gains a key, the profile keeps one
+//! notice, tells the front end after the commit and at every unlock until the
+//! user acknowledges it. The safety number stays and sending to the other
+//! devices goes on, so this notice is the only signal.
 //!
-//! One notice per key a store **newly** revokes for a contact that was
-//! already stored (`revoked_rows::newly_revoked_by_store`): none at the first
-//! sight of a contact (its list is the baseline), none for a replay (the diff
-//! is by key against the stored contact), never again after an acknowledge. A
-//! notice names its device only while the contact holds the key as revoked;
-//! the others are counted in the contact's one aggregate,
-//! [`ContactDevicesRemoved`] (spec section 3.10.4 point 6.6).
+//! Like the own-device notice (ADR 0027 section 2.5), the store keeps the
+//! notices, written in the transaction that stores the revocation, so a front
+//! end that never reads the stream loses nothing. One notice per key a store
+//! newly revokes for an already stored contact: none at first sight, none for a
+//! replay, never again after an acknowledge. The other keys are counted in
+//! [`ContactDevicesRemoved`].
 
 use std::sync::Mutex;
 
@@ -137,12 +129,10 @@ impl ContactEventHub {
 }
 
 /// The local time of a notice, in Unix seconds, read from `clock`: display
-/// only, never used for a decision (ADR 0027 section 2.4). A clock before 1970
-/// reads as 0 here, though `unix_seconds` refuses it: the notice is shown and
-/// never compared, so a skewed clock must not refuse an observation. The
-/// notice of a removed contact device and the own-device notice
-/// (`devices/own_observation`) both take their time from it; it lives here
-/// because `devices` may import `directory` and not the reverse.
+/// only, never a decision (ADR 0027 section 2.4). A clock before 1970 reads as
+/// 0 though `unix_seconds` refuses it: a skewed clock must not refuse an
+/// observation. It lives here because `devices` may import `directory` and not
+/// the reverse.
 pub(in crate::profile) fn notice_seconds(clock: &dyn Clock) -> u64 {
     unix_seconds(clock).unwrap_or(0)
 }
@@ -180,24 +170,22 @@ impl Profile {
         self.contact_events.take()
     }
 
-    /// The notices still pending that name a device, read from the store with
-    /// no network request: one per device a contact's list removed that the
-    /// user has not acknowledged, in ascending order of the contact and then of
-    /// the key. The removals they no longer name are in
-    /// [`Profile::pending_contact_devices_removed`].
+    /// The notices still pending that name a device, read with no network
+    /// request: one per device a contact's list removed that the user has not
+    /// acknowledged.
     ///
     /// # Errors
-    /// [`SdkError::Store`] with `ContactDeviceNoticesMalformed` for a record
-    /// that does not decode or belongs to no stored contact.
+    /// `Store` (`ContactDeviceNoticesMalformed`) for a record that does not
+    /// decode.
     pub fn pending_contact_device_notices(&self) -> Result<Vec<ContactDeviceNotice>, SdkError> {
         Ok(contact_device_notices::pending(&self.database)?
             .into_parts()
             .0)
     }
 
-    /// The aggregates still pending, at most one per contact in ascending order
-    /// of the contact: how many removed devices of it the user has not
-    /// acknowledged whose notice no longer names the device.
+    /// The aggregates still pending, at most one per contact: how many removed
+    /// devices of it the user has not acknowledged whose notice no longer names
+    /// the device.
     ///
     /// # Errors
     /// As [`Profile::pending_contact_device_notices`].
@@ -207,14 +195,13 @@ impl Profile {
             .1)
     }
 
-    /// Acknowledges `notices`: the user has seen that these devices were
-    /// removed. They are not pending any more and are not raised again, because
-    /// the contact keeps the key as revoked. A notice that is not pending is
-    /// ignored. Local only: it changes no contact, session or list.
+    /// Acknowledges `notices`: the user has seen these devices removed. They
+    /// are not raised again, because the contact keeps the key as revoked.
+    /// Local only.
     ///
     /// # Errors
-    /// [`SdkError::Store`] for a record that does not decode (nothing is
-    /// changed) or a store failure.
+    /// `Store` for a record that does not decode (nothing changed) or a store
+    /// failure.
     pub fn acknowledge_contact_device_notices(
         &self,
         notices: &[ContactDeviceNotice],

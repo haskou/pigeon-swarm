@@ -32,6 +32,7 @@ mod open_files;
 mod refused;
 mod restored_beyond_window;
 mod scripted;
+mod wipe_off_the_worker;
 
 mod cancel;
 mod harness;

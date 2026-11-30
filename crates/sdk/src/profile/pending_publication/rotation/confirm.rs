@@ -22,13 +22,11 @@ use crate::{
 };
 
 impl Profile {
-    /// Applies the node's `answer` to the bundle of `record` that was just sent:
-    /// stamps the retired pair for a confirmation (P3) or at the silent bound
-    /// (P4). An answer that does not confirm is logged without a key and is not
-    /// an error of the step: both pairs, the record and the counter stay.
-    ///
-    /// # Errors
-    /// The errors of writing the stamp.
+    /// Applies the node's `answer` to the bundle of `record` just sent: stamps
+    /// the retired pair for a confirmation (P3) or at the silent bound (P4). An
+    /// answer that does not confirm is logged without a key and is no error;
+    /// both pairs, the record and the counter stay. Errors: those of writing
+    /// the stamp.
     pub(super) fn settle_after_send(
         &self,
         record: &RotationRecord,

@@ -3,7 +3,7 @@
 //! (ADR 0027 section 2.3). Reconcile's signer records no intended change but
 //! the failure-rule tombstones, so what it re-signs from another device raises
 //! its notice once and is never absorbed; and a keep refuses a list whose
-//! signer recorded a change its operation may not intend (card PS-829).
+//! signer recorded a change its operation may not intend.
 
 use crate::linking::OfferedListing;
 use pigeon_crypto::identity_records::device_list::observation::notice::OwnDeviceNoticeKind;
@@ -149,7 +149,7 @@ fn a_removed_device_signs_nothing_and_keeps_its_data() {
     );
 }
 
-// ---- card PS-829: the keep checks the change the signer recorded ----
+// ---- the keep checks the change the signer recorded ----
 
 /// The observed set and the pending notices, to show a refused keep wrote
 /// nothing.

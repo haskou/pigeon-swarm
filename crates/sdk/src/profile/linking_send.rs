@@ -1,25 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The send of a confirmed linking offer from an open profile (spec section
-//! 3.2, step 2; ADR 0025 sections 2.7 and 2.8.2, E9): the one entry a front
-//! end calls to send its account, so that it holds no grant, key or seed.
+//! 3.2, step 2; ADR 0025 sections 2.7 and 2.8.2, E9): the one entry a front end
+//! calls to send its account, so that it holds no grant, key or seed.
 //!
-//! [`ExistingDevice::send`](crate::linking::ExistingDevice::send) takes the
-//! parts of a provisioning as arguments. [`Profile::send_linking`] builds them
-//! from this profile and runs that send on the profile's one linking state
-//! ([`Profile::linking`]):
-//!
-//! - the [`OwnDevice`]: the account of this device from the seed the profile
-//!   keeps ([`Profile::device_account`]), its device key, and the records it
-//!   published, handed out only while they are settled (ADR 0025 A9);
-//! - the own write grant of every mailbox this device holds, one per network,
-//!   whose sender is this device ([`OwnDevice::grant_sender`]; spec section
-//!   3.8.7); the send drops those of a network the `IdentityDoc` does not list;
-//! - every grant the account received ([`Profile::received_grants`]).
-//!
-//! The password gate stays where it is: the caller passes the
-//! [`UserAuthorization`] of [`Profile::authorize`] by value, and the send
-//! spends it before it checks or sends anything else. The refusals of a removed
-//! or standby device are the send's own, so this entry adds no rule.
+//! [`Profile::send_linking`] builds the parts that
+//! [`ExistingDevice::send`](crate::linking::ExistingDevice::send) takes and
+//! runs that send on the profile's one linking state ([`Profile::linking`]):
+//! the [`OwnDevice`] (the account from the kept seed, its device key and its
+//! published records, handed out only while settled; ADR 0025 A9), the own
+//! write grant of every mailbox this device holds, one per network (spec
+//! section 3.8.7; those of a network the `IdentityDoc` does not list are
+//! dropped), and every grant the account received. The password gate stays: the
+//! caller passes the [`UserAuthorization`] by value and the send spends it
+//! before it checks anything else. The refusals of a removed or standby device
+//! are the send's own.
 
 use pigeon_store::own_mailboxes;
 
@@ -36,21 +30,12 @@ use crate::{
 
 impl Profile {
     /// Sends the account to the new device of `offer` (E9) with everything the
-    /// provisioning carries read from this profile: the account, the device
-    /// key and the published records of this device, its own write grants and
-    /// the grants the account received (see the module documentation).
-    ///
-    /// `authorization` is the password confirmation of spec section 3.2 ("Send
-    /// your account to this device?"), made by [`Profile::authorize`] after the
-    /// user's yes to the check code; it is spent on every path.
+    /// provisioning carries (module documentation). `authorization` is the
+    /// password confirmation of spec section 3.2, spent on every path.
     ///
     /// # Errors
-    ///
-    /// [`SendError::OwnProfileUnreadable`] when the seed does not open, the
-    /// profile published no records, its kept list is not settled, its own
-    /// mailboxes cannot be read, or the received grants cannot be read; then
-    /// the errors of `ExistingDevice::send`, the authorization first. Nothing
-    /// is sent on any of them.
+    /// `SendError::OwnProfileUnreadable`, `ExistingDevice::send`'s; nothing is
+    /// sent.
     pub async fn send_linking<N: LinkingNode>(
         &self,
         offer: ConfirmedOffer<N>,

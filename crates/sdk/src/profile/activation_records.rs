@@ -1,41 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The two records the activation of a linked device writes next to the
-//! carried grants, in the same transaction (ADR 0025 sections
-//! 2.8.5 and 2.8.6):
+//! The two records the activation of a linked device writes next to the carried
+//! grants, in the same transaction (ADR 0025 sections 2.8.5 and 2.8.6):
 //!
-//! - `linking.listed.v1`, the version of the `DeviceList` that listed this
-//!   device when the linking ended. It is the floor of the listing check of
-//!   the publication tail: a node that serves an older list than the one that
-//!   listed the device is never taken as proof that the device is still
-//!   listed, not even after a restart that dropped the in-memory linking
-//!   ([`Profile::listing_seen_at_activation`]).
-//! - `linking.overflow.v1`, the count of the write grants that did not fit the
-//!   provisioning (ADR 0025 section 2.8.6, "Counting"). It exists only when
-//!   the provisioning announced more grants than it carried, and it is what
-//!   [`Profile::grants_pending`] reports: the new device never silently
-//!   lacks write permissions (requirement R14, "never silent"). This version
-//!   neither sends the overflow batches of that section nor reads them, so the
-//!   count stays open; the new device reaches each of those contacts by a
-//!   first message, whose answer gives the grant again (spec sections 3.2,
-//!   step 4, and 3.8.11). The batch reader, once built, counts against this
-//!   record and removes it when the set is complete.
+//! - `linking.listed.v1`: the version of the `DeviceList` that listed this device,
+//!   the floor of the listing check of the publication tail, so an older list is
+//!   never proof that the device is still listed ([`Profile::listing_seen_at_activation`]).
+//! - `linking.overflow.v1`: the count of write grants that did not fit the
+//!   provisioning, reported by [`Profile::grants_pending`] so the new device never
+//!   silently lacks permissions (requirement R14); the first message of a contact
+//!   gives the grant again (spec sections 3.2 and 3.8.11).
 //!
-//! # Layouts
-//!
-//! Both are public data inside `SQLCipher`, like the other bookkeeping
-//! records, and both are read strictly: any other length or format byte is
-//! refused whole, never read as "nothing to wait for".
-//!
-//! ```text
-//! linking.listed.v1    format (1) = 1 | version (8, BE, at least 1)                     9 bytes
-//! linking.overflow.v1  format (1) = 1 | initiator (32) | expected (4, BE)
-//!                      | received (4, BE)                                              41 bytes
-//! ```
-//!
-//! `initiator` is the sender device key hash (ADR 0025 section 2.8.2) of the
-//! device that sent the provisioning; only a batch from that device counts.
-//! `expected` is `total_grant_count - grant_count` and is at least 1;
-//! `received` is below `expected` while the record exists.
+//! Both are public data in `SQLCipher`, read strictly: any other length or
+//! format byte is refused whole. `linking.listed.v1` is 9 bytes (format 1,
+//! version BE at least 1); `linking.overflow.v1` is 41 bytes (format 1,
+//! initiator hash 32, expected 4 at least 1, received 4 below expected).
 
 use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
 use pigeon_crypto::device_auth::DEVICE_ADDRESS_HASH_LEN;
@@ -219,15 +197,10 @@ fn insert(transaction: &Transaction<'_>, name: &str, value: &[u8]) -> Result<(),
 }
 
 impl Profile {
-    /// The version of the `DeviceList` that listed this device when its
-    /// linking ended: the floor of the listing check of
-    /// [`resume_new_device_keys`](crate::new_device_draft::resume_new_device_keys).
-    /// `None` for a profile that no linking activated.
-    ///
-    /// # Errors
-    /// [`ProfileError::StoredRecordMalformed`] (`ListingVersion`) for a record
-    /// that is not exactly what the activation writes; [`ProfileError::Store`]
-    /// when it cannot be read.
+    /// The version of the `DeviceList` that listed this device when its linking
+    /// ended: the floor of the listing check of `resume_new_device_keys`;
+    /// `None` for a profile no linking activated. Errors:
+    /// `StoredRecordMalformed` (`ListingVersion`), `Store`.
     pub(crate) fn listing_seen_at_activation(&self) -> Result<Option<u64>, ProfileError> {
         let Some(record) = self.database.get(LISTED_RECORD)? else {
             return Ok(None);
@@ -238,16 +211,9 @@ impl Profile {
     }
 
     /// Whether the provisioning that linked this device left write grants out
-    /// (ADR 0025 section 2.8.6, "What the user sees"): it carried fewer grants
-    /// than the account holds and the count is open. A record that cannot be
-    /// read is [`GrantsPending::Incomplete`], never [`GrantsPending::Complete`].
-    /// This version sends and reads no overflow batch: the missing grants come
-    /// back by the first-message path (spec section 3.8.11), never through
-    /// this count.
-    ///
-    /// The time limit of the notice (`LV13` after activation) belongs to the
-    /// reader of the batches, which is not built yet; this call reports the
-    /// record.
+    /// (ADR 0025 section 2.8.6). A record that cannot be read is `Incomplete`,
+    /// never `Complete`; the missing grants come by the first-message path
+    /// (spec 3.8.11).
     ///
     /// # Errors
     /// [`ProfileError::Store`] when the record cannot be read.

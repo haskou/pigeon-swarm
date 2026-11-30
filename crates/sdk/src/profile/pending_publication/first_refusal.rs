@@ -1,31 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The time another node first refused a kept publication (spec section 1,
-//! decision row "Re-sign window and publication exits", exit O1; ADR 0014
-//! section 2.9, "Resend of a signed bundle and batch").
-//!
-//! A kept batch is signed for one node only (ADR 0014 section 2.6 rule 3), so a
-//! call at another node is refused. The first such refusal is stored here, and
-//! from 24 hours after it a call at another node signs a fresh batch for that
-//! node (`exits`). The time only ever comes from the clock the caller injects.
-//!
-//! # Rules
-//!
-//! - **Stored once.** The first refusal is written with `put_if_absent`, so a
-//!   later refusal never moves it, whatever its clock says.
-//! - **Cleared with the publication.** The record goes in the transaction that
-//!   moves the publication to another node, in the one that finishes it, and in
-//!   the one that writes a new record (`keep_publication`); a re-sign after a
-//!   `STALE` answer (exit O2) leaves it, so a kept node that answers `STALE`
-//!   cannot restart the 24 hours.
-//! - **A clock set back waits.** A `now` before the stored time is earlier than
-//!   the end of the 24 hours, so it is a refusal and nothing moves.
-//!
-//! # Layout
-//!
-//! `publication.first_refusal.v1` is `u8 format (1) || u64 BE Unix seconds`,
-//! exactly 9 bytes, with a time of 1 or later (0 is no time a usable clock
-//! gives). Any other shape is [`ProfileError::StoredRecordMalformed`]
-//! (`FirstRefusal`), never read as "no record".
+//! The time another node first refused a kept publication (spec section 1, exit
+//! O1; ADR 0014 section 2.9). A kept batch is signed for one node only (ADR
+//! 0014 section 2.6 rule 3); 24 hours after the first refusal a call at another
+//! node signs a fresh batch (`exits`). The time comes from the injected clock,
+//! is written with `put_if_absent` (a later refusal never moves it) and cleared
+//! with the publication, not by a re-sign after `STALE` (exit O2): a kept node
+//! cannot restart the 24 hours. The record is `u8 format (1) || u64 BE Unix
+//! seconds`.
 
 use pigeon_core::{
     record::{LayoutError, RecordReader, RecordWriter},
@@ -45,8 +26,7 @@ const FORMAT: u8 = 1;
 const RECORD_BYTES: usize = 9;
 
 /// How long after the first refusal a call at another node may move the
-/// publication there: 24 hours (spec section 1, decision row "Re-sign window
-/// and publication exits", exit O1).
+/// publication there: 24 hours (spec section 1, exit O1).
 pub(super) const MOVE_AFTER_SECONDS: u64 = 86_400;
 
 /// When another node first refused the kept publication. A public time.
@@ -95,11 +75,9 @@ impl FirstRefusal {
 }
 
 /// The first refusal the profile holds, or `None` when no other node refused
-/// the kept publication yet.
-///
-/// # Errors
-/// [`ProfileError::StoredRecordMalformed`] (`FirstRefusal`) for a record that is
-/// not exactly what [`record_first_refusal`] writes; [`ProfileError::Store`].
+/// the kept publication yet. Errors: `StoredRecordMalformed` (`FirstRefusal`)
+/// for a record that is not exactly what [`record_first_refusal`] writes;
+/// `Store`.
 pub(super) fn read(profile: &Profile) -> Result<Option<FirstRefusal>, ProfileError> {
     profile
         .database
@@ -109,11 +87,8 @@ pub(super) fn read(profile: &Profile) -> Result<Option<FirstRefusal>, ProfileErr
 }
 
 /// Stores `now` as the first refusal unless one is stored, and returns the one
-/// in force: a later refusal never moves it.
-///
-/// # Errors
-/// [`ProfileError::StoredRecordMalformed`] (`FirstRefusal`) for a stored record
-/// that is not exactly what this writes; [`ProfileError::Store`].
+/// in force: a later refusal never moves it. Errors: `StoredRecordMalformed`
+/// (`FirstRefusal`), `Store`.
 pub(super) fn record_first_refusal(
     profile: &Profile,
     now: u64,
@@ -126,9 +101,7 @@ pub(super) fn record_first_refusal(
 }
 
 /// Deletes the first refusal inside `transaction`, if there is one: the
-/// publication it was about moved, finished or was replaced.
-///
-/// # Errors
+/// publication it was about moved, finished or was replaced. Errors:
 /// [`StoreError::Sqlite`].
 pub(super) fn clear_in(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     transaction.delete(FIRST_REFUSAL_RECORD_NAME)?;

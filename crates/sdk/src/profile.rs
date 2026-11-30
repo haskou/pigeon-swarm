@@ -5,15 +5,13 @@
 //! is the [`MailboxVault`](crate::mailbox_vault::MailboxVault) of the
 //! [`Messenger`](crate::Messenger) (ADR 0021 section 2.1).
 //!
-//! [`Profile::open_or_create`] runs the four steps of the open chain in a fixed
-//! order: root key and key file, unlock, binding to the account, device state.
-//! The steps and their reasons, the folder map and the groups of root files
-//! are in ADR 0028 section 2.5.8. The domains, lowest first: `directory`,
-//! `devices`, `sessions`; a module imports its own domain and those below it,
-//! never one above. `key_protection` and `pending_publication` stand outside
-//! that order: they import no domain and no domain imports them. The password
-//! goes straight into the zeroizing `Password` type and is never copied, logged
-//! or stored; a wrong password and an edited key file are one error (ADR 0002).
+//! [`Profile::open_or_create`] runs the open chain in a fixed order: root key
+//! and key file, unlock, account binding, device state (ADR 0028 section
+//! 2.5.8). A module imports its own domain (`directory`, `devices`, `sessions`,
+//! lowest first) and those below; `key_protection` and `pending_publication`
+//! stand outside. The password goes into the zeroizing `Password` type, never
+//! copied, logged or stored; a wrong password and an edited key file are one
+//! error.
 
 use std::{
     path::PathBuf,
@@ -73,75 +71,56 @@ pub use pigeon_core::rotation::{RotationDelay, RotationDelayError};
 pub struct Profile {
     device: Arc<DeviceState>,
     /// The one linking state of this profile file (rule A1 of ADR 0025 section
-    /// 2.8.4). Made when the profile opens; handed out only as
-    /// clones of this handle. It is one per file, not only per object, because
-    /// `_lock` keeps every other open of the file out.
+    /// 2.8.4), made at open and handed out only as clones; `_lock` keeps every
+    /// other open of the file out.
     linking: OwnLinking,
     /// The id of this device in its account, fixed when the profile was made.
     device_id: DeviceId,
-    /// The account this profile is bound to, derived once from the seed at
-    /// open: the removed-state check before every send reads the observed set
-    /// under it without unsealing the seed again (ADR 0027 section 2.4).
+    /// The account this profile is bound to, derived once at open, so the
+    /// removed-state check before a send never unseals the seed (ADR 0027 2.4).
     account_id: AccountId,
     /// Where the database and its key file are, for the confirmation by
     /// password ([`Profile::authorize`]), which reads the key file again.
     database_path: PathBuf,
-    /// The Argon2id cost policy of the environment this profile was opened or
-    /// created in (ADR 0002 section 2.3): every later
-    /// read and write of its key files (the confirmation by password, the
-    /// password change, the protection read, the removal) runs under it, so
-    /// the cost never changes while the profile is open. Always
-    /// [`KdfCost::PRODUCTION`] in a product build.
+    /// The Argon2id cost of the environment this profile was opened or created in
+    /// (ADR 0002 section 2.3): every later key-file read and write runs under it.
     kdf_cost: KdfCost,
-    /// The wall clock of the environment this profile was opened or created in,
-    /// kept for its whole life: the rotation schedule reads its deadlines from
-    /// it (ADR 0021 section 2.6; `rotation_schedule`). The real clock in a
-    /// product build.
+    /// The wall clock of the opening environment, which the rotation schedule
+    /// reads its deadlines from (ADR 0021 section 2.6).
     wall_clock: Arc<dyn Clock>,
     /// The delay before a rotation that new draws use: the default at every
     /// open, changed by [`Profile::set_rotation_delay`] (spec section 4.5.7).
     rotation_delay: Mutex<RotationDelay>,
     database: Database,
-    /// The device addresses of contacts whose `DeviceList` this open already
-    /// fetched on a send (spec section 3.11.4, rule R4; `pigeon_core::send::fetched_lists`).
-    /// In memory only and empty at every open: a restart always fetches again.
+    /// The device addresses whose `DeviceList` this open already fetched (spec
+    /// section 3.11.4, rule R4); in memory only, so a restart fetches again.
     lists_fetched: ListsFetched<VerifiedListFetch>,
-    /// Bound B1 of the answers to accepted correspondents' intro messages
-    /// (`pigeon_core::inbox::intro_answers`): in memory only and empty at every
-    /// open, shared by every receiver of this open.
+    /// Bound B1 of the answers to intro messages
+    /// (`pigeon_core::inbox::intro_answers`): in memory, shared by every receiver.
     intro_answers: IntroAnswers<SenderDeviceAddress>,
-    /// The events of the own-device notice (ADR 0027 section 2.5): queued
-    /// after each commit that raised notices, and with the pending ones at
-    /// every unlock.
+    /// The events of the own-device notice (ADR 0027 section 2.5).
     events: EventHub,
     /// The events of the notice of a removed contact device (ADR 0011 section
-    /// 2.6, merge list, point 6.6): queued after each commit that raised
-    /// notices, and with the pending ones at every unlock.
+    /// 2.6, point 6.6).
     contact_events: ContactEventHub,
     /// Seals the private prekeys the profile keeps (spec section 3.13.10, "Records
     /// sealed under the root key"). Zeroizes on drop.
     root_key: RootKey,
-    /// The single-open lock of the profile file. Declared last so it is
-    /// released after the database is closed. A product build has only the
-    /// held form (`held_lock`, pinned there).
+    /// The single-open lock of the profile file, declared last so it is released
+    /// after the database is closed (`held_lock`).
     _lock: HeldLock,
 }
 
 impl Profile {
-    /// The one-time prekey ids this device has used (ADR 0014 section 2.6
-    /// rule 4), read from the profile.
-    ///
-    /// # Errors
-    /// [`PrekeyError::PrekeyIdsMalformed`](pigeon_store::error::PrekeyError::PrekeyIdsMalformed) and [`StoreError::Sqlite`].
+    /// The one-time prekey ids this device has used (ADR 0014 section 2.6 rule
+    /// 4), read from the profile. Errors: `PrekeyIdsMalformed`, `Sqlite`.
     pub(crate) fn used_prekey_ids(&self) -> Result<UsedPrekeyIds, StoreError> {
         UsedPrekeyIds::load(&self.database)
     }
 
     /// Starts drawing one-time prekey ids that no other handle or process of
-    /// this profile has taken (see [`PrekeyIdClaims`]).
-    ///
-    /// # Errors
-    /// [`PrekeyError::PrekeyIdsMalformed`](pigeon_store::error::PrekeyError::PrekeyIdsMalformed) and [`StoreError::Sqlite`].
+    /// this profile has taken (see [`PrekeyIdClaims`]). Errors:
+    /// `PrekeyIdsMalformed`, `Sqlite`.
     pub(crate) fn prekey_id_claims(&self) -> Result<PrekeyIdClaims<'_>, StoreError> {
         Ok(PrekeyIdClaims::new(&self.database, self.used_prekey_ids()?))
     }
@@ -160,41 +139,30 @@ impl Profile {
     /// lists are checked against, and the only part a front end may read.
     ///
     /// # Errors
-    /// [`SdkError::Crypto`] when the derived key is not canonical, which an
-    /// honest key never produces.
+    /// [`SdkError::Crypto`] when the derived key is not canonical.
     pub fn device_public_key(&self) -> Result<DeviceAuthPublicKey, SdkError> {
         Ok(self.device.auth_key().public_key()?)
     }
 
-    /// The state of this device, for the integration tests that play a device
-    /// signing with its own key. Exists only with the `test-support` feature,
-    /// which a product build never enables (ADR 0004 section 9, rule
-    /// `sdk-test-support`).
+    /// The state of this device, for integration tests; only with
+    /// `test-support`, which a product never enables (ADR 0004 section 9).
     #[cfg(feature = "test-support")]
     #[must_use]
     pub const fn device_for_test(&self) -> &Arc<DeviceState> {
         &self.device
     }
 
-    /// Replaces the linking state of this profile with `linking`, for the unit
-    /// tests that build a scene around a device with manual clocks and a
-    /// linking already pending. The product has no such call: a profile keeps
-    /// the state it made when it opened.
+    /// Replaces the linking state with `linking`, for unit tests with manual
+    /// clocks; the product has no such call.
     #[cfg(test)]
     pub(crate) fn install_linking(&mut self, linking: OwnLinking) {
         self.linking = linking;
     }
 
-    /// The one linking state of this profile: what `offer`, `send` and
-    /// `apply_reply` run on, and what every reader of the own mailbox asks
-    /// first (rule A1 of ADR 0025 section 2.8.4).
-    ///
-    /// A profile file has exactly one, for as long as the profile is open: the
-    /// single-open lock refuses any second `Profile` on the file
-    /// ([`ProfileError::AlreadyOpen`]). This handle, its clones, the
-    /// [`ProfileInbox`] of [`Profile::inbox`] and the [`Receiver`](crate::Receiver)
-    /// of a [`Messenger`](crate::Messenger) built over this profile as its vault
-    /// all share it. There is no way to give a reader another one.
+    /// The one linking state of this profile, which `offer`, `send`,
+    /// `apply_reply` and every reader of the own mailbox share (rule A1 of ADR
+    /// 0025 section 2.8.4): the single-open lock refuses a second `Profile` on
+    /// the file ([`ProfileError::AlreadyOpen`]), so no reader gets another.
     #[must_use]
     pub const fn linking(&self) -> &OwnLinking {
         &self.linking

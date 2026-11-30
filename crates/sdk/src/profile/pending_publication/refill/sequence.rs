@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The batch sequence of a refill (ADR 0014 section 2.6 rule 3): one number per
 //! node, strictly above the node's floor, recorded before the batch is signed
-//! so that a stop never lets a number be used twice.
-//!
-//! The number is one above the larger of the highest sequence sent to this node
-//! (`pigeon_store::batch_sequence`) and the highest batch sequence the device
-//! signed anywhere (`publication.signed.v1`): the first batch of a device and
-//! the batches of a re-sign or a move are signed without a record per node, so
-//! the signed counter is the floor those leave behind.
+//! so a stop never lets a number be used twice. It is one above the larger of
+//! the highest sequence sent to this node (`pigeon_store::batch_sequence`) and
+//! the highest signed anywhere (`publication.signed.v1`, the floor of a first
+//! batch, re-sign or move).
 
 use pigeon_core::registration::resign::{FIRST_SIGNED, after_stale, successor};
 use pigeon_store::{
@@ -59,14 +56,10 @@ pub(super) enum Start {
 }
 
 /// Takes the sequence for `node_peer_id` from `start` and records it with
-/// `record_sent`, reading again when another handle recorded one first.
-///
-/// # Errors
-/// [`RefillError::NoBatchSequence`] when none is left, [`RefillError::NodeFault`]
-/// when a `STALE` floor is not answered, [`RefillError::SequenceContended`]
-/// after [`ATTEMPTS`] lost races, the errors of reading the counters, and
-/// `NodePeerIdInvalid` (a peer id of no bytes or above 255) as
-/// [`RefillError::Store`].
+/// `record_sent`, reading again when another handle recorded one first. Errors:
+/// `NoBatchSequence`, `NodeFault` for an unanswered `STALE` floor,
+/// `SequenceContended` after [`ATTEMPTS`] lost races, and the counter-read
+/// errors.
 pub(super) fn reserve(
     profile: &Profile,
     node_peer_id: &[u8],

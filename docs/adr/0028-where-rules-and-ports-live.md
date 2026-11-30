@@ -101,7 +101,7 @@ stays in that backend too.
 
 1. **No check of names in the backend.** The reserved-name check of the sessions namespace stays in the public
    writers of `Database` and `Transaction` (`put`, `put_if_absent`, `replace_if`: 5 call sites [A4]), above the
-   backend. The backend receives the unchecked operations only, and the crate-private `RecordWriter` stays the one
+   backend. The backend receives the unchecked operations only, and the crate-private `RawRecords` stays the one
    raw writer of the typed modules. A second backend therefore cannot leave the check out, and a test backend that
    accepts every name still sees no write into the sessions namespace through the handles.
 2. **Every read is authenticated, in two layers, and what is authenticated is the state.**

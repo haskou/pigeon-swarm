@@ -27,26 +27,11 @@ use crate::{
     },
 };
 
-/// Moves `kept` to the node of `directory`, reached at `node_address`, and
-/// returns the moved publication for the send that follows.
-///
-/// The order: the list that node serves, verified in this call, lists the key
-/// of this device as the active holder of its id; the profile still holds
-/// `kept`; the counter and the retired list are read, and the batch sequence is
-/// one above the highest the device signed; then the fresh batch is signed for
-/// the peer id of this connection (never one read from an address) and written
-/// in one transaction with the counter, the sealed set, the retired ids of the
-/// kept batch and the end of the first refusal.
-///
-/// # Errors
-/// `DeviceNotListed` when the verified list does not list the key as the active
-/// holder of its id (nothing is signed, the first refusal stays);
-/// [`ProfileError::PublicationChanged`] when the profile no longer holds `kept`
-/// or another write won; [`ProfileError::PublicationNodeFault`] with
-/// [`NodeFaultCause::NoSuccessor`] when no sequence is left to sign;
-/// [`ProfileError::StoredRecordMalformed`] for a damaged `SignedFloor` or
-/// `RetiredPrekeys` record; the errors of the request that fetches the list and
-/// of signing.
+/// Moves `kept` to the node of `directory` reached at `node_address` and
+/// returns the moved publication for the send. The list that node serves,
+/// verified in this call, must list this device's key as the active holder of
+/// its id; the fresh batch is signed for the peer id of this connection (never
+/// one read from an address) and written in one transaction.
 pub(super) async fn move_to<N, E>(
     directory: &mut DirectoryClient<N>,
     profile: &Profile,

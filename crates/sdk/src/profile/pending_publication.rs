@@ -1,77 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The publication of a linked device's bundle and one-time prekeys, kept so
-//! that a stop in the middle can be finished (ADR 0025 section 2.8.5, "publish
-//! its bundle"; ADR 0014 sections 2.5 and 2.6).
+//! The kept publication of a linked device's bundle and one-time prekeys, so
+//! that a stop in the middle can be finished (ADR 0025 section 2.8.5; ADR 0014
+//! sections 2.6.1 and 2.9.1, "Resend of a signed bundle and batch").
 //!
-//! # Why the signed bytes are kept
-//!
-//! `XEdDSA` signatures are randomized, so a bundle signed again at version 1 has
-//! other bytes and the node answers `STALE`; only the **same bytes** are
-//! answered as applied (`Identical`, the node's `settle_against_floor`). A
-//! batch is answered as applied only for the same sequence and body, signed
-//! for the same node. The private halves of the prekeys are sealed in the
-//! profile ([`Profile::keep_private_prekeys`]) and the public halves cannot be
-//! rebuilt from them. So the exact signed bytes and the peer id of the node
-//! they are signed for are written to this record **before** anything is sent,
-//! and a retry sends them again.
-//!
-//! # The four states
-//!
-//! The record is written first, the private prekeys second, the first request
-//! third, and the record is deleted when the node took both messages. So
-//! [`Profile::publication_state`] reads:
-//!
-//! | record | private prekeys held | meaning |
-//! |---|---|---|
-//! | no | no | nothing was started: [`PublicationState::Fresh`] |
-//! | yes | no | the stop came before the keys were kept, so **nothing was sent**: the record is stale and is replaced ([`PublicationState::Fresh`]) |
-//! | yes | yes | the keys are kept and a request may have left: [`PublicationState::Interrupted`], send the same bytes again |
-//! | no | yes | the node took both messages: [`PublicationState::Published`] |
-//!
-//! The record holds public data only (a signed bundle, a signed batch, the
-//! peer id and the address of the node). A copy that is edited cannot be
-//! accepted by a node: both messages are verified there under the device key.
-//!
-//! # Who writes the record, and who sends it
-//!
-//! Two paths keep and send a publication: the linking tail
-//! (`new_device_draft::publish`) and the recovery (`recovery::publication`).
-//! Both write through
-//! [`Profile::keep_publication`] (the record, then the private prekeys, in that
-//! order) and send through [`send_publication`] (the removed-device refusal, the
-//! bundle, the batch, then the deletion of the record), so each rule exists
-//! once.
-//!
-//! # The address of the node
-//!
-//! The batch is signed for one node only (ADR 0014 section 2.6), so a retry
-//! can only go to that node. The record keeps the address the first call
-//! connected to, and a retry at another node is refused with it
-//! ([`PublishKeysError::PendingForAnotherNode`](crate::new_device_draft::PublishKeysError::PendingForAnotherNode)),
-//! so a client that restarted and picked another node learns where to go, and
-//! from when that other node gets a batch of its own (the next section but one).
-//!
-//! # A resend that is answered `STALE`
-//!
-//! Signatures are randomized, so the same bytes are answered as applied; but a
-//! node that purged the bundle of this key (it was displaced and came back) keeps
-//! only its floor and answers the same bytes `STALE`. The `exits` module signs
-//! the kept public content again above that floor, inside a window, and the
-//! `signed_floor` module keeps the highest bundle version and batch sequence the
-//! device signed (`publication.signed.v1`), raised in the transaction that keeps
-//! the signed bytes.
-//!
-//! # A node that never returns
-//!
-//! A call at another node is refused, and the first such refusal is stored
-//! (`first_refusal`, `publication.first_refusal.v1`). From 24 hours after it, a
-//! call at another node signs a fresh batch for that node and keeps the bundle
-//! bytes (exit O1, the `exits` module). The one-time keys of a batch that a move
-//! or a re-sign replaced stay held until 30 days after the new batch is
-//! published, and are then wiped when the profile opens (`retired`,
-//! `publication.retired.v1`). [`Profile::publication_status`] shows the state.
-//!
-//! The layout of the record and its strict reader are in `record`.
+//! `XEdDSA` signatures are randomized: a node answers `STALE` to other bytes at
+//! the same version, so the exact signed bytes and the peer id of the node they
+//! are signed for are written before anything is sent, and a retry sends them
+//! again. The record holds public data only; a node verifies both messages
+//! under the device key. [`Profile::publication_state`] reads record and
+//! private keys: no/no `Fresh`; record only `Fresh` (nothing was sent, the
+//! record is replaced); both `Interrupted` (send the same bytes again); keys
+//! only `Published`. The linking tail and the recovery write through
+//! [`Profile::keep_publication`] and send through [`send_publication`], so each
+//! rule exists once. The batch is signed for one node (2.6.1 rule 3); the exits
+//! are in `exits`, the layout in `record`.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::{
@@ -107,7 +49,7 @@ use pigeon_core::registration::resign::SignedFloor;
 pub(crate) use record::PendingPublication;
 pub(crate) use refill::Attempt;
 #[cfg(test)]
-pub(crate) use refill::{RefillError, take_settled_calls};
+pub(crate) use refill::{RefillError, ledgered_ids, plant_published_node, retired_ids};
 pub(crate) use rotation::RotationError;
 pub(crate) use send::send_publication;
 use signed_floor::StoredFloor;
@@ -130,14 +72,10 @@ pub(crate) enum PublicationState {
 }
 
 impl Profile {
-    /// Where this profile stands on the publication of its bundle (the table
-    /// of the module documentation).
-    ///
-    /// # Errors
-    /// [`ProfileError::StoredRecordMalformed`] for a `PendingPublication` record
-    /// that is not exactly what [`Profile::keep_publication`] writes;
-    /// [`ProfileError::Store`] when the record or the held prekeys cannot be
-    /// read.
+    /// Where this profile stands on the publication of its bundle (the table of
+    /// the module documentation). Errors: `StoredRecordMalformed` for a record
+    /// that is not exactly what [`Profile::keep_publication`] writes,
+    /// [`ProfileError::Store`].
     pub(crate) fn publication_state(&self) -> Result<PublicationState, ProfileError> {
         let record = self.database.get(RECORD_NAME)?;
         let held = private_prekeys::load(
@@ -162,24 +100,10 @@ impl Profile {
     }
 
     /// Keeps a publication before its first request: the record of `pending`,
-    /// then the sealed `private_prekeys`, in this order (the table of the module
-    /// documentation). If the record cannot be written nothing is kept. If the
-    /// keys cannot be kept the record stays: with no set held it reads as stale,
-    /// because nothing was sent ([`PublicationState::Fresh`]); beside a set held
-    /// already it reads as [`PublicationState::Interrupted`] with that earlier
-    /// set, so a caller keeps a publication only while no set is held. The only
-    /// call the linking tail and the recovery use to keep a publication.
-    ///
-    /// `E` is the caller's own error type, so each path keeps the variants it had.
-    ///
-    /// # Errors
-    /// [`ProfileError::StoredRecordMalformed`] for messages that cannot be
-    /// encoded, [`ProfileError::Store`] when the record cannot be written;
-    /// [`PrekeyError::PrivatePrekeysAlreadyHeld`] when a set is held and
-    /// [`StoreError::Sqlite`] when the keys write fails, the record staying in
-    /// each case. The seal's refusal ([`StoreError::Protection`]: more than the
-    /// cap, a repeated id) cannot come from a set of the public builders of
-    /// `pigeon_crypto::prekeys`, which refuse such a set.
+    /// then the sealed `private_prekeys`, in this order (module documentation).
+    /// If the keys cannot be kept the record stays and reads stale, or
+    /// `Interrupted` beside a set held already; keep only while no set is held.
+    /// `E` is the caller's error type.
     pub(crate) fn keep_publication<E>(
         &self,
         pending: &PendingPublication,
@@ -196,17 +120,10 @@ impl Profile {
     }
 
     /// Writes `pending`, replacing a stale record, raises the signed counter
-    /// (`publication.signed.v1`) to what `pending` holds and clears the first
-    /// refusal of another node, in one transaction: a signed value is never kept
-    /// above the counter. The record half of
-    /// [`Profile::keep_publication`], the only caller: no product path writes
-    /// the record without the keys that go with it.
-    ///
-    /// # Errors
-    /// [`ProfileError::StoredRecordMalformed`] for messages that cannot be
-    /// encoded or a damaged `SignedFloor` counter;
-    /// [`ProfileError::PublicationChanged`] when another write won;
-    /// [`ProfileError::Store`] when the write fails.
+    /// (`publication.signed.v1`) and clears the first refusal in one
+    /// transaction, so a signed value is never kept above the counter. Errors:
+    /// `StoredRecordMalformed`, `PublicationChanged` when another write won,
+    /// the store's.
     fn write_pending_publication(&self, pending: &PendingPublication) -> Result<(), ProfileError> {
         let record = pending.encode()?;
         let stored_record = self.database.get(RECORD_NAME)?;
@@ -227,12 +144,8 @@ impl Profile {
             .map_err(exits::publication_changed)
     }
 
-    /// Writes the record alone, to stand for a stop between the two writes of
-    /// [`Profile::keep_publication`]. Tests only: product code keeps a
-    /// publication through `keep_publication`.
-    ///
-    /// # Errors
-    /// The errors of the record write.
+    /// Writes the record alone, standing for a stop between the two writes of
+    /// [`Profile::keep_publication`]; tests only.
     #[cfg(test)]
     pub(crate) fn keep_pending_publication(
         &self,
@@ -242,20 +155,16 @@ impl Profile {
     }
 
     /// The stored bytes of the publication record, for a test that compares the
-    /// state before and after a call.
-    ///
-    /// # Errors
-    /// [`ProfileError::Store`] when the record cannot be read.
+    /// state before and after a call. Errors: [`ProfileError::Store`] when the
+    /// record cannot be read.
     #[cfg(test)]
     pub(crate) fn stored_publication_record(&self) -> Result<Option<Vec<u8>>, ProfileError> {
         Ok(self.database.get(RECORD_NAME)?.map(|bytes| bytes.to_vec()))
     }
 
     /// The stored bytes of the signed counter (`publication.signed.v1`), for a
-    /// test that states its layout and compares the state before and after a call.
-    ///
-    /// # Errors
-    /// [`ProfileError::Store`] when the record cannot be read.
+    /// test that states its layout and compares the state before and after a
+    /// call. Errors: [`ProfileError::Store`] when the record cannot be read.
     #[cfg(test)]
     pub(crate) fn stored_signed_floor_record(&self) -> Result<Option<Vec<u8>>, ProfileError> {
         Ok(self
@@ -265,14 +174,9 @@ impl Profile {
     }
 }
 
-/// The Unix seconds of `clock` as the stamp of a record of this module (the
-/// finish of a publication, the first refusal of a move).
-///
-/// # Errors
-/// [`SdkError::ClockUnusable`] for a time before or at 1970: the stamp 0 means
-/// "not yet published" (`retired`), so no record of this module is ever written
-/// at that time. The refusal of 0 is this function's, not that of
-/// [`unix_seconds`].
+/// The Unix seconds of `clock` as the stamp of a record of this module. Errors:
+/// [`SdkError::ClockUnusable`] for a time at or before 1970, since the stamp 0
+/// means "not yet published" (`retired`); [`unix_seconds`] does not refuse 0.
 fn stamp_seconds(clock: &dyn Clock) -> Result<u64, SdkError> {
     unix_seconds(clock)
         .ok()
@@ -280,16 +184,10 @@ fn stamp_seconds(clock: &dyn Clock) -> Result<u64, SdkError> {
         .ok_or(SdkError::ClockUnusable)
 }
 
-/// Wipes the retired one-time prekeys whose 30 days have passed at the time of
-/// `clock` (`retired`). Called by `Profile::settle_prekey_custody`, after the
-/// open's reads and refills; every held id was made a used id when the profile
-/// opened, so a wiped id is never drawn again.
-///
-/// # Errors
-/// [`ProfileError::StoredRecordMalformed`] for a damaged `RetiredPrekeys` list,
-/// [`ProfileError::PublicationChanged`] for a set or list changed meanwhile, and
-/// the errors of opening and writing the sealed set: the open fails, nothing is
-/// wiped.
+/// Wipes the retired one-time prekeys whose 30 days have passed at `clock`
+/// (`retired`); called by `Profile::settle_prekey_custody` after the open's
+/// reads and refills, when every held id is a used id. Errors: a damaged list,
+/// `PublicationChanged`, or the sealed-set errors; nothing is wiped.
 pub(super) fn wipe_retired_prekeys(
     database: &Database,
     (root_key, registration_id, device_id): (&RootKey, RegistrationId, DeviceId),

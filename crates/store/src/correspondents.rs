@@ -19,7 +19,7 @@ pub mod trust;
 
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 
-use crate::database::{Database, RecordWriter, Transaction};
+use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{ContactError, StoreError};
 use crate::mailbox_names::hex;
 
@@ -92,7 +92,7 @@ pub fn contains(database: &Database, account_id: &AccountId) -> Result<bool, Sto
 
 /// Writes the record `name` unless one is stored; a stored one must be the
 /// record of an accepted correspondent.
-fn add_named(writer: &impl RecordWriter, name: &str) -> Result<(), StoreError> {
+fn add_named(writer: &impl RawRecords, name: &str) -> Result<(), StoreError> {
     if let Some(stored) = writer.get(name)? {
         return check_record(&stored);
     }

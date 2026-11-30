@@ -31,13 +31,13 @@ pub struct Transaction<'connection> {
 /// The read and the writes every record module is built on, for a [`Database`]
 /// (each on its own) and for a [`Transaction`] (writes all or none, reads see
 /// the transaction's own writes). A function that reads and writes takes one
-/// `RecordWriter`, so both go through the same handle.
+/// `RawRecords`, so both go through the same handle.
 ///
 /// This is the one raw writer of the crate and it is crate-private: it checks no
 /// name. The public writers of [`Database`] and [`Transaction`] refuse the
 /// sessions namespace first (ADR 0011 section 2.6), so a row of that table is written only
 /// through the sessions module, which owns its meaning.
-pub(crate) trait RecordWriter {
+pub(crate) trait RawRecords {
     /// As [`Database::get`].
     fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError>;
     /// As [`Database::put`], without the check of the name.
@@ -48,7 +48,7 @@ pub(crate) trait RecordWriter {
     fn replace_if(&self, name: &str, expected: &[u8], value: &[u8]) -> Result<bool, StoreError>;
 }
 
-impl RecordWriter for Database {
+impl RawRecords for Database {
     fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
         Self::get(self, name)
     }
@@ -66,7 +66,7 @@ impl RecordWriter for Database {
     }
 }
 
-impl RecordWriter for Transaction<'_> {
+impl RawRecords for Transaction<'_> {
     fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
         self.rows.get(name)
     }
@@ -94,7 +94,7 @@ impl Transaction<'_> {
     /// [`StoreError::RecordAuthentication`] when the row does not match its
     /// tag.
     pub fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
-        <Self as RecordWriter>::get(self, name)
+        <Self as RawRecords>::get(self, name)
     }
 
     /// As [`Database::put_if_absent`], inside the transaction.
@@ -108,7 +108,7 @@ impl Transaction<'_> {
     /// when the row already there does not match its tag.
     pub fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
         refuse_reserved_writer_name(name)?;
-        <Self as RecordWriter>::put_if_absent(self, name, value)
+        <Self as RawRecords>::put_if_absent(self, name, value)
     }
 
     /// As [`Database::replace_if`], inside the transaction.
@@ -126,7 +126,7 @@ impl Transaction<'_> {
         value: &[u8],
     ) -> Result<bool, StoreError> {
         refuse_reserved_writer_name(name)?;
-        <Self as RecordWriter>::replace_if(self, name, expected, value)
+        <Self as RawRecords>::replace_if(self, name, expected, value)
     }
 }
 
@@ -310,7 +310,7 @@ mod tests {
         );
     }
 
-    /// The `RecordWriter` put of a transaction is stored when the transaction
+    /// The `RawRecords` put of a transaction is stored when the transaction
     /// commits.
     #[test]
     fn a_put_through_a_transaction_is_visible_after_commit() {
@@ -318,13 +318,13 @@ mod tests {
         let database = keyed_database(directory.path());
 
         database
-            .transaction(|transaction| RecordWriter::put(transaction, "committed", b"kept"))
+            .transaction(|transaction| RawRecords::put(transaction, "committed", b"kept"))
             .expect("commits");
 
         assert_eq!(stored(&database, "committed"), Some(b"kept".to_vec()));
     }
 
-    /// The `RecordWriter` compare-and-swap of a database replaces the value
+    /// The `RawRecords` compare-and-swap of a database replaces the value
     /// and returns `true` only while the value is still the expected one; on
     /// another value it returns `false` and leaves the row as it is.
     #[test]
@@ -333,16 +333,16 @@ mod tests {
         let database = keyed_database(directory.path());
         database.put("record", b"first").expect("put");
 
-        let replaced = RecordWriter::replace_if(&database, "record", b"other", b"second");
+        let replaced = RawRecords::replace_if(&database, "record", b"other", b"second");
         assert_eq!(replaced, Ok(false), "another expected value");
         assert_eq!(stored(&database, "record"), Some(b"first".to_vec()));
 
-        let replaced = RecordWriter::replace_if(&database, "record", b"first", b"second");
+        let replaced = RawRecords::replace_if(&database, "record", b"first", b"second");
         assert_eq!(replaced, Ok(true), "the expected value");
         assert_eq!(stored(&database, "record"), Some(b"second".to_vec()));
     }
 
-    /// The `RecordWriter` put of a transaction is seen inside it and is gone
+    /// The `RawRecords` put of a transaction is seen inside it and is gone
     /// once the transaction rolls back on the closure's error.
     #[test]
     fn a_put_through_a_transaction_is_absent_after_rollback() {
@@ -350,8 +350,8 @@ mod tests {
         let database = keyed_database(directory.path());
 
         let rolled_back: Result<(), StoreError> = database.transaction(|transaction| {
-            RecordWriter::put(transaction, "rolled back", b"dropped")?;
-            let inside = RecordWriter::get(transaction, "rolled back")?.map(|value| value.to_vec());
+            RawRecords::put(transaction, "rolled back", b"dropped")?;
+            let inside = RawRecords::get(transaction, "rolled back")?.map(|value| value.to_vec());
             assert_eq!(inside, Some(b"dropped".to_vec()), "seen inside");
             Err(StoreError::DatabaseFile)
         });

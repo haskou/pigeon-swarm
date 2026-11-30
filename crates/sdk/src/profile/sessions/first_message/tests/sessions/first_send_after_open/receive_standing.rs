@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Who a received message is from after a profile opens (ADR 0002 section 2.10,
-//! R7 receive side; user decision of 2026-11-14, bound pick SL-PICK-PS947 option
-//! (b), per open; `pigeon_core::send::fetched_lists`, "The receive side"). Real
-//! profiles (`SQLCipher` files, Argon2id), real libsignal sessions, real signed
-//! records; the only double is the directory connection.
+//! R7 receive side, per open,
+//! `pigeon_core::send::fetched_lists`, "The receive side"). Real profiles
+//! (`SQLCipher` files, Argon2id), real libsignal sessions, real signed records;
+//! the only double is the directory connection.
 //!
 //! A message names its sender only when a `DeviceList` a node served in this
 //! open recorded the device; every other message is returned with its text and
@@ -11,18 +11,17 @@
 //! the contact's (one message, many messages over two opens, both paths); an
 //! honest contact is unconfirmed until a fetch; a fetch that revokes confirms
 //! nothing; a confirmation lasts one open; the list a first message carries
-//! never confirms; and the residual that stays, a node that withholds the revoking
-//! list (ADR 0014 section 2.9, row 1).
+//! never confirms; and the residual that stays, a node that withholds the
+//! revoking list (ADR 0014 section 2.9, row 1).
 
 use super::{super::grants::may_grant, *};
 use crate::linking::InboxOutcome;
 
 /// What a restored copy faces: Alice and Bob exchanged a first message and a
-/// reply, Alice copied her profile, learned that Bob's key is revoked, and put
-/// the copy back. Bob's profile plays the thief who holds the revoked device
-/// (its keys and its session): the `thief_messages` it sealed after the
-/// revocation are returned, not opened. Bob's node still serves the list
-/// without the revocation; the revoking list is returned for the test to serve.
+/// reply, Alice copied her profile, learned Bob's key is revoked, and put the
+/// copy back. Bob's profile plays the thief who holds the revoked device: the
+/// `thief_messages` it sealed after the revocation are returned, not opened.
+/// Bob's node still serves the list without the revocation.
 async fn restored_with_a_thief(thief_messages: usize) -> (Party, Party, Vec<Vec<u8>>, Vec<u8>) {
     let (mut alice, mut bob) = (party("alice", 3).await, party("bob", 3).await);
     let first = send(&alice, &mut bob, b"first").await.unwrap();

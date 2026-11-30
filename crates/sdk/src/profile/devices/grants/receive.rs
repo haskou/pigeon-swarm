@@ -1,26 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a message that carried a write grant hands out (ADR 0021 section 2.5;
-//! spec section 4.5.5).
-//!
-//! The core inbox decrypts, binds, unpads and reads the payload envelope on
-//! that one slice (a grant body that is not exactly one record refuses the
-//! whole message there). It hands the text out as the plaintext and holds a
-//! grant apart with the provenance of the record the message was opened on.
-//! This module gives the grant to the gate (`gate.rs`, rows G1 and G2), which
-//! decides whether it is kept, held or dropped, and strips it: what leaves the
-//! profile inbox is [`Received`], the text (with its sender only when this open
-//! confirmed it) or a control message, never a grant. A grant is judged by the
-//! gate whatever the standing of the message: it is stored under the sender's
-//! device address, and a send to that address runs the first-send fetch of the
-//! open before it uses the grant. A grant that fails a check is dropped and
-//! nothing is written: the text was already committed with the session, and the
-//! next message or the intro path carries the grant again. No step logs
-//! anything. The set of accepted correspondents is not touched here: a received
-//! message never makes its sender one.
-//!
-//! A message of the own account's sibling carries no grant of this kind: the
-//! sibling's batch has its own row (G5), and a write grant that comes with the
-//! message is discarded here ([`Received::without_grant`]).
+//! spec section 4.5.5). The core inbox decrypts, binds, unpads and reads the
+//! payload envelope; a grant body that is not exactly one record refuses the
+//! whole message there. The grant goes to the gate (`gate.rs`, rows G1, G2),
+//! which keeps, holds or drops it: what leaves the inbox is [`Received`], never
+//! a grant. A failed check drops it, writes and logs nothing; the next message
+//! or the intro path carries it again. A received message never makes its
+//! sender an accepted correspondent.
 
 use std::{future::Future, pin::Pin, sync::Arc};
 
@@ -140,12 +126,11 @@ pub(crate) trait HeldGrantConfirmer: crate::own_recheck::OwnListLearner {
 }
 
 impl Profile {
-    /// Takes the grant out of `opened`, gives it to the gate (rows G1 and G2),
-    /// and returns what is left to hand out: a message names its sender only
-    /// with `standing`, the confirmation of this open (`ListsFetched::confirm`),
-    /// the grant when the gate held it for the receive-side R3, and the token
-    /// of the answer to an accepted correspondent's message read from the
-    /// intro queue (`from`), minted for the device the open bound.
+    /// Takes the grant out of `opened`, gives it to the gate (rows G1, G2) and
+    /// returns what is left to hand out: the sender only with `standing`
+    /// (`ListsFetched::confirm`), the grant when the gate held it for R3, and
+    /// the answer token for an intro-queue message (`from`), minted for the
+    /// device the open bound.
     pub(in crate::profile) fn received_holding(
         &self,
         mut opened: OpenOutcome,

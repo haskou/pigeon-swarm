@@ -5,11 +5,12 @@
 //! Received: the seed, the grants, the temporary session and the plaintext it
 //! holds. Made: the profile, the root key, the permanent device key and the
 //! registered mailbox keys, which live in the draft and are erased by its
-//! `erase`. The open invitation, if any, is withdrawn at the node.
+//! `erase`, off the runtime worker because it may remove files. The open
+//! invitation, if any, is withdrawn at the node.
 
 use super::{Machine, Stage};
 use crate::{
-    draft::NewDeviceDraft,
+    draft::{NewDeviceDraft, erase_then_end_session},
     invitation::InvitationPort,
     provisioning::{AcceptRounds, ProvisioningPort},
 };
@@ -68,27 +69,17 @@ where
         match std::mem::replace(&mut self.stage, Stage::Over) {
             Stage::Inviting { invitation, .. } => return withdraw(invitation).await,
             Stage::Accepted(mut held) => {
-                if let Some(draft) = held.draft.as_mut() {
-                    draft.erase();
-                }
-                self.port.end_session(&mut held.provisioning);
+                erase_then_end_session(held.draft.as_mut(), || {
+                    self.port.end_session(&mut held.provisioning);
+                });
                 // Dropping `held` wipes the seed and the grants.
             }
-            Stage::Waiting(mut waiting) => self.erase_waiting::<Dr>(&mut waiting),
+            Stage::Waiting(mut waiting) => erase_then_end_session(Some(&mut waiting.draft), || {
+                self.port.end_session(&mut waiting.provisioning);
+            }),
             Stage::Over => {}
         }
         Withdrawal::NothingOpen
-    }
-
-    /// Erases what the device made and ends the session; the rest drops with
-    /// the value.
-    pub(super) fn erase_waiting<Dr>(&self, waiting: &mut super::Waiting<P, D>)
-    where
-        Dr: ?Sized,
-        X: ProvisioningPort<P, Dr>,
-    {
-        waiting.draft.erase();
-        self.port.end_session(&mut waiting.provisioning);
     }
 }
 

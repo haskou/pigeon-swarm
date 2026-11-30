@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The deletion of the session rows of a newly revoked key (PS-348, ADR 0011
-//! section 2.6 point 6.5), in the transaction that stores the list that taught
-//! the revocation: cases B1 to B4 and B13 of the holder of the card. Real
-//! profiles and signed lists; a row is planted where a test needs one the
-//! deletion already removed.
+//! The deletion of the session rows of a newly revoked key (ADR 0011 section
+//! 2.6 point 6.5), in the transaction that stores the list that taught the
+//! revocation. Real profiles
+//! and signed lists; a row is planted where a test needs one the deletion
+//! already removed.
 
 use pigeon_store::error::{ContactError, SessionError, StoreError};
 

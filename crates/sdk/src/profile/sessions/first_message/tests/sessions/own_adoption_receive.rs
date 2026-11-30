@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the profile gives the receiver for the one learning fetch a refused
-//! sibling message triggers (spec section 3.10.4 point 4; card PS-1309, tests
-//! L13 to L15 of the holder note, the profile half; the receiver half is
-//! `messenger/receiver/tests/own_list_fetch.rs`). Same scene as
-//! `own_adoption`.
+//! sibling message triggers (spec section 3.10.4 point 4, the profile half, the
+//! receiver half is `messenger/receiver/tests/own_list_fetch.rs`). Same scene
+//! as `own_adoption`.
 
 use pigeon_proto::directory::{DirectoryRequest, RecordKind};
 

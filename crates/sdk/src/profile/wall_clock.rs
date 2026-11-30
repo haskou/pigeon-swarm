@@ -13,10 +13,7 @@ use std::time::UNIX_EPOCH;
 use pigeon_crypto::error::CryptoError;
 use pigeon_platform::clock::Clock;
 
-/// The time on `clock` in whole seconds since 1970.
-///
-/// # Errors
-///
+/// The time on `clock` in whole seconds since 1970. Errors:
 /// [`CryptoError::ClockBeforeEpoch`] for a clock before 1970: never 0. A clock
 /// at exactly 1970 is the time 0, and it is for the caller to say whether that
 /// time is usable.

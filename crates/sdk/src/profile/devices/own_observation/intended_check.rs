@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The check of a gated keep's carrier (ADR 0027 section 2.3, cards PS-829 and
-//! PS-025): the intended change its signer recorded must be one the keep's
-//! operation may make, before `ObservedTransition::observe_kept` applies it.
+//! The check of a gated keep's carrier (ADR 0027 section 2.3): the intended
+//! change its signer recorded must be one the keep's operation may make, before
+//! `ObservedTransition::observe_kept` applies it.
 
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey, error::RecordError,
@@ -12,15 +12,11 @@ use pigeon_store::offered_keys::OfferedKeys;
 use super::Keep;
 use crate::error::SdkError;
 
-/// Checks that `signed` records only a change this keep's operation may
-/// intend (ADR 0027 section 2.3): the listing of the key it offers (A9 only),
-/// the revocation of the key a confirmed revocation stands for (the
-/// revocation keep only) and the revocation of keys recorded as offered before
-/// it (the failure rule). A revocation keep also needs the revocation of its
-/// own key to be recorded: a signer that skipped it would leave the keep
-/// without the change the operation was confirmed for. `own_key` is the device
-/// key of this profile, which a removal of this device revokes. Anything else
-/// is a local signing error, refused before the observation.
+/// Checks that `signed` records only a change this keep's operation may intend
+/// (ADR 0027 section 2.3): the listing of the key it offers (A9 only), the
+/// revocation a confirmed revocation stands for (revocation keep only) and that
+/// of keys recorded as offered (the failure rule). A revocation keep must
+/// record its own key's revocation. Anything else is a local signing error.
 pub(super) fn check_intended_change(
     keep: &Keep<'_>,
     (offered_before, own_key): (Option<&OfferedKeys>, &DeviceAuthPublicKey),

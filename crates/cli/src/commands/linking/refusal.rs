@@ -10,7 +10,10 @@
 //! get its line before this compiles. No variant carries input bytes, a
 //! password, a code or a key: only SDK errors and counts.
 
-use std::{ffi::OsStr, path::Path};
+use std::{
+    ffi::{OsStr, OsString},
+    path::Path,
+};
 
 use pigeon_sdk::{
     DeviceId, LinkingError, ProfileError, SendError,
@@ -272,20 +275,24 @@ impl LinkingFailure {
     }
 
     /// The one line that tells the user of the files a refused activation left in `directory`
-    /// (ADR 0025 R19), by `class`; `database_name` is the file name of the database. Only a
-    /// path that was proved a leftover names files to remove: a path that could not be checked
-    /// may hold a live profile. Control characters are escaped, so it stays one line.
+    /// (ADR 0025 R19), by `class`; `file_names` is the list the SDK clears them by
+    /// ([`LeftoverFiles::file_names`](pigeon_sdk::new_device_draft::LeftoverFiles::file_names)).
+    /// Only a path that was proved a leftover names files to remove: a path that could not be
+    /// checked may hold a live profile. Control characters are escaped, so it stays one line.
     #[must_use]
-    pub fn leftover_line(class: LeftoverClass, directory: &Path, database_name: &OsStr) -> String {
+    pub fn leftover_line(
+        class: LeftoverClass,
+        directory: &Path,
+        file_names: &[OsString],
+    ) -> String {
         let directory = escaped(directory.as_os_str());
         match class {
             LeftoverClass::NotRemoved => {
-                let name = escaped(database_name);
+                let files = listed(file_names);
                 format!(
                     "the files of a device activation that did not finish could not all be \
-                     removed from {directory}: remove {name}.rootkey, {name}.creating and \
-                     {name}.creating-journal there, or link this device again with the same \
-                     --profile path, which removes them first"
+                     removed from {directory}: remove {files} there, or link this device again \
+                     with the same --profile path, which removes them first"
                 )
             }
             LeftoverClass::NotChecked => format!(
@@ -294,6 +301,16 @@ impl LinkingFailure {
                  again with the same --profile path once it has ended, which removes them first"
             ),
         }
+    }
+}
+
+/// `names` as one phrase, escaped: `a`, `a and b`, `a, b and c`.
+fn listed(names: &[OsString]) -> String {
+    let escaped_names: Vec<String> = names.iter().map(|name| escaped(name)).collect();
+    match escaped_names.split_last() {
+        None => String::new(),
+        Some((only, [])) => only.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
     }
 }
 

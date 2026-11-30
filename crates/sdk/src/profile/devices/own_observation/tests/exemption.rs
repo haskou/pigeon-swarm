@@ -1,30 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The exempt change of ADR 0027 section 2.3 is reachable only from the gated
-//! operations (card C2; review SL-PS804 M3; card PS-829). The types hold it:
+//! operations. The types hold it:
 //!
 //! - `IntendedChange` is private to `pigeon-crypto` (trybuild
-//!   `intended_change_built_outside_the_crate` in that crate): no SDK code can
-//!   name, build or widen one. An exemption exists only inside the
-//!   `IntendedDeviceList` that `RecordSigner::device_list_with_intent` returns
-//!   with the list it signs (trybuild `intended_device_list_built_by_hand`),
-//!   and that signer is banned in `crates/sdk/clippy.toml` and
-//!   `crates/core/clippy.toml` like `RecordSigner::device_list` (PS-401), so
-//!   each call is a reviewed signing site. The keep observes the very list the
-//!   carrier holds (`ObservedTransition::observe_kept`), so an exemption cannot
-//!   move to another list, and the received path takes none (trybuild
-//!   `observe_received_takes_no_exemption`).
-//! - The A9 listing is kept only with the `OfferedListing` witness that step
-//!   four alone makes (trybuild `offered_listing_made_by_hand`), never a bare
-//!   key, and the keep checks that the signer recorded that key and only
-//!   offered keys as revoked (`check_intended_change`). Only that check may
-//!   apply a carrier: `ObservedTransition::observe_kept` is banned in
-//!   `crates/sdk/clippy.toml`, with one reviewed `#[expect]` in
-//!   `Profile::observe_kept` (review SL-PS829 finding 1).
-//!
-//! The closed allowlist of PS-804 over the name `IntendedChange` is gone: the
-//! compiler now refuses every place it listed as forbidden. What stays here is
-//! the keeps' signatures, pinned by coercion, and the one maker of the witness,
-//! which a private constructor inside this crate cannot show on its own.
+//!   `intended_change_built_outside_the_crate`). An exemption exists only inside
+//!   the `IntendedDeviceList` that `RecordSigner::device_list_with_intent`
+//!   returns (trybuild `intended_device_list_built_by_hand`); that signer is
+//!   banned in the clippy files of `sdk` and `core`, so each call is a reviewed
+//!   signing site. The keep observes the very list its carrier holds, and the
+//!   received path takes none (`observe_received_takes_no_exemption`).
+//! - The A9 listing is kept only with the `OfferedListing` witness (trybuild
+//!   `offered_listing_made_by_hand`), and `check_intended_change` checks the
+//!   signer's record. `ObservedTransition::observe_kept` is banned, with one
+//!   reviewed `#[expect]` in `Profile::observe_kept`. Here: the keeps'
+//!   signatures, pinned by coercion.
 
 use pigeon_crypto::{
     account::AccountId, identity_records::device_list::observation::intended::IntendedDeviceList,
@@ -34,8 +23,7 @@ use super::source::{SourceFile, code_of, functions, source_files};
 use crate::{error::SdkError, linking::OfferedListing, profile::Profile};
 
 /// The gated keeps take the signed carrier, never bare bytes, and the A9 keep
-/// takes the witness, never a bare key: the compiler holds both signatures
-/// (review SL-PS829 finding 2).
+/// takes the witness, never a bare key: the compiler holds both signatures.
 #[test]
 fn the_gated_keeps_take_the_signed_carrier_and_the_offered_keep_takes_the_witness() {
     type OfferedKeep =

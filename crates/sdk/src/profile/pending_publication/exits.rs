@@ -1,68 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The two ways out of a kept publication that cannot be sent as it is (ADR
-//! 0014 sections 2.6 and 2.9; spec section 1, decision row "Re-sign window and
-//! publication exits"): a resend that a node answers `STALE` is signed again
-//! above the floor the node reports (exit O2, [`resign`]), and a publication
-//! signed for a node that never returns moves to another node 24 hours after
-//! the first refusal (exit O1, [`kept_for_this_node`]).
+//! The two exits of a kept publication that cannot be sent as it is (ADR 0014
+//! sections 2.6.1 and 2.9.1; spec section 1): O2 signs again above the floor a
+//! node reports after `STALE` ([`resign`]); O1 moves a publication signed for a
+//! node that never returns to another node 24 hours after the first refusal
+//! ([`kept_for_this_node`]).
 //!
-//! # When O2 applies
-//!
-//! A device that stopped after it signed its bundle and its batch sends the
-//! same bytes again, which the node answers as applied. After a purge (the key
-//! was active, then standby while a larger key held the id, then active again)
-//! the node keeps only the floor, so the same bytes are at the floor and the
-//! answer is `STALE`. Every other refusal of a resend still signs nothing and
-//! keeps the record and the profile.
-//! [`send_publication`](super::send_publication) calls [`resign`] on a `STALE`
-//! answer, so the linking tail, `activate`, `finish` and `resume` all have this
-//! one decision and no second copy.
-//!
-//! # The decision
-//!
-//! - **The window.** `reported` is a hint from a node, not a value to adopt.
-//!   The device signs at `max(own, reported) + 1` only when `reported <= own +
-//!   1 024` (`RESIGN_WINDOW` of `pigeon_core::registration::resign`, which
-//!   decides it), where `own` is the highest number it signed
-//!   ([`SignedFloor`]). Above the window, with no number reported, or when the
-//!   successor does not exist, the answer is a node fault
-//!   ([`ProfileError::PublicationNodeFault`], with its [`NodeFaultCause`]):
-//!   nothing is signed or written. Only the floor beyond the window opens the
-//!   exit of a stuck publication (`recovery::finish::stuck`).
-//! - **One round per message.** A `STALE` answer to the bytes this module
-//!   signed is the same node fault; the counter stays at the value it was
-//!   raised to before the send.
-//! - **The bundle** is signed again from its kept public content, verified in
-//!   this call under the keys of the account and the active device of a list
-//!   that was verified in this call. Nothing is read from the profile's own key
-//!   but the key that signs.
-//! - **The batch is always fresh.** New one-time keys with new ids, never the
-//!   kept public keys: some of them may have been served before the purge, and
-//!   publishing them again could hand one key to two senders (2.6 rules 1 and
-//!   4). A re-signed bundle also replaces the batch, since the kept batch is at
-//!   the node's floor for the same reason. The count is the kept count, or the
-//!   room under the cap of held private keys when that is smaller; no room is a
-//!   batch of no keys, which is valid (2.6 rule 5). The private keys of the
-//!   replaced batch stay held, retired: they are wiped 30 days after the new
-//!   batch is published (`retired`).
-//! - **One transaction.** The new record, the raised counter, the sealed set
-//!   with the added private keys and the retired ids of the replaced batch are
-//!   written together or not at all, and the request leaves only after the
-//!   commit.
-//!
-//! # O1: a node that never returns
-//!
-//! The batch is signed for one node only (2.6 rule 3). A call at another node
-//! is refused, with no request, and the first refusal is stored
-//! (`first_refusal`). At or after 24 hours from it, a call at another node
-//! moves the publication there (`moving`): after the removed check and a list
-//! verified at that node in the same call, a fresh batch of new one-time keys
-//! is signed for the peer id of that connection at one above the highest
-//! sequence signed, the bundle bytes are kept, and the kept batch's keys are
-//! retired. A `STALE` answer to the kept bundle at the new node then takes the
-//! O2 way, once. Every path (the linking tail, `activate`, `finish`, `resume`)
-//! calls [`kept_for_this_node`] before it sends a kept publication, so this
-//! decision exists once.
+//! `reported` is a hint, not a value to adopt: the device signs at `max(own,
+//! reported) + 1` only inside `RESIGN_WINDOW` of
+//! `pigeon_core::registration::resign`, else the answer is a node fault with
+//! its [`NodeFaultCause`] and nothing is signed. The batch is always fresh: a
+//! kept key may have been served before the purge, and publishing it again
+//! could hand one key to two senders; the replaced batch's private keys stay
+//! held, retired. The new record, counter and retired ids are one transaction;
+//! the request leaves after the commit. Every path calls both decisions, so
+//! each exists once.
 
 use pigeon_core::{
     account::Account,
@@ -128,23 +79,11 @@ pub(crate) struct Reached<'a> {
     pub(crate) clock: &'a dyn Clock,
 }
 
-/// The kept publication to send over `directory` (exit O1, see the module
-/// documentation): `kept` itself when it is signed for that node; otherwise a
-/// refusal that stores the first refusal and makes no request, or, at or after
-/// 24 hours from that refusal, the publication moved to that node.
-///
-/// The order: the removed check, the first refusal (a local record), then on
-/// the move only the list verified at that node, the state of the profile and
-/// any signature; the move is one transaction and nothing is sent here.
-///
-/// # Errors
-/// [`SdkError::OwnDeviceRemoved`] for a removed device; [`SdkError::ClockUnusable`]
-/// for a clock at or before 1970 (nothing is written); `ForAnotherNode` inside
-/// the 24 hours; [`ProfileError::StoredRecordMalformed`] for a damaged
-/// `FirstRefusal` record; and the errors of the move ([`DeviceNotListed`],
-/// [`ProfileError::PublicationChanged`], `StoredRecordMalformed` for a damaged
-/// `SignedFloor` or `RetiredPrekeys` record, the request that fetches the list
-/// and signing).
+/// The kept publication to send over `directory` (exit O1, module
+/// documentation): `kept` itself when signed for that node; otherwise a refusal
+/// that stores the first refusal and makes no request, or, 24 hours or more
+/// after it, the publication moved to that node. Nothing is sent here; the
+/// removed check and the first refusal (local) come before any request.
 pub(crate) async fn kept_for_this_node<N, E>(
     directory: &mut DirectoryClient<N>,
     profile: &Profile,
@@ -238,19 +177,9 @@ impl From<ResignRefusal> for NodeFaultCause {
 }
 
 /// Signs `kept` again for the node that answered `stale`, writes the result and
-/// returns it for the one send that follows. The order of a call: the removed
-/// check, the list verified in this call, the state of the profile, then any
-/// signature; the write is one transaction.
-///
-/// # Errors
-/// [`SdkError::OwnDeviceRemoved`] for a removed device; `DeviceNotListed` when
-/// the verified list does not list the key as the active holder of its id;
-/// [`ProfileError::PublicationNodeFault`] with its cause when there is no number
-/// to sign (above the window, none reported, no successor);
-/// [`ProfileError::PublicationChanged`] when the profile no longer holds the
-/// publication that was sent or another write won;
-/// [`ProfileError::StoredRecordMalformed`] for a damaged `SignedFloor` record;
-/// the errors of the request that fetches the list and of signing.
+/// returns it for the one send. In order: the removed check, the list verified
+/// in this call, the profile state, then any signature; the write is one
+/// transaction.
 pub(super) async fn resign<N, E>(
     directory: &mut DirectoryClient<N>,
     profile: &Profile,

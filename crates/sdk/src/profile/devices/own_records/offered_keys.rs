@@ -1,39 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The keys a `DeviceList` of this device offered, and the rule for the next
 //! own list after a publication that may have reached a node (ADR 0025 section
-//! 2.8.4, A9 "A9 when the publication fails" and "The record of K"; ADR 0014
-//! section 2.9).
+//! 2.8.4, A9; ADR 0014 section 2.9).
 //!
-//! **The rule.** A9 keeps the signed list that lists the offered key K before
-//! the first request leaves. If the publication then ends without K listed
-//! and settled, any node may hold and serve those bytes, and every holder lists
-//! K as active from then on: a join never drops an addition (ADR 0011 section
-//! 2.6, merge list, point 3), only a tombstone does. So the next `DeviceList` this device
-//! signs, whatever it is for, is built from [`Profile::next_list_base`]:
-//!
-//! 1. its version is above `max(kept, held, fetched)`, the version of the list
-//!    this device kept, of the lists it holds and of the verified list it
-//!    fetched just before; and
-//! 2. its devices are the join of those lists with every offered key revoked.
-//!
-//! It never discards the kept list (another list at the kept version is a fork)
-//! and never publishes the kept bytes again unchanged (they list K).
-//!
-//! **Core and sdk.** The two verdicts are pure and live in
-//! `pigeon_core::own_list::offered`: the base of the next list (`next_base`)
-//! and the check of a kept list against the record (`keep`). This module keeps
-//! what needs the store: it loads the record and the lists, builds the join,
-//! applies the verdicts in the keep transaction and maps their refusals.
-//!
-//! **One fact decides, never the error variant.** The scope of the rule is
-//! "at least one publish request left the device". The record of K is written
-//! in the same transaction that keeps the list, before the first request is
-//! handed to the transport ([`Profile::keep_offered_records`]), so the record
-//! *is* that fact, and it survives a kill of the application at any point of
-//! the publication. No error of the publication adds to it or removes from it:
-//! it is removed only when the linking is settled (the grants are stored,
-//! [`Profile::store_linked_device_grants`]), or when a kept list revokes the
-//! key.
+//! A9 keeps the signed list that lists the offered key K before the first
+//! request leaves. If the publication ends without K settled, any node may
+//! serve those bytes and every holder lists K as active: a join never drops an
+//! addition (ADR 0011 section 2.6, merge point 3), only a tombstone does. So
+//! the next list this device signs is built from
+//! [`Profile::next_list_base`]: its version is above `max(kept, held, fetched)`
+//! and its devices are the join of those lists with every offered key revoked.
+//! The kept list is never discarded (a fork) nor published again unchanged. One
+//! fact decides, never an error variant: the record of K is written in the keep
+//! transaction before the first request ([`Profile::keep_offered_records`]) and
+//! goes only when the linking is settled or a kept list revokes the key.
 
 use pigeon_core::{
     error::CoreError,
@@ -77,14 +57,11 @@ pub(in crate::profile) enum Mark {
     SetWithFirstKeep,
 }
 
-/// What the next own `DeviceList` is built from (the rule in the module
-/// documentation). Public data.
-///
-/// The fields are private and [`Profile::next_list_base`] is the only maker,
-/// and it always joins the list this device kept: no caller passes a floor,
-/// and no caller can build a base that leaves the kept list out. The join is
-/// what the signer takes ([`ListBase::join`]); the effective devices, with the
-/// offered keys revoked, are only for decisions.
+/// What the next own `DeviceList` is built from (module documentation); public
+/// data. [`Profile::next_list_base`] is the only maker and always joins the
+/// list this device kept, so no caller can build a base that leaves it out. The
+/// signer takes the join ([`ListBase::join`]); the offered-keys-revoked devices
+/// are only for decisions.
 pub(crate) struct ListBase {
     /// The join of the kept list and the lists given: the set the signer
     /// signs over, and the highest version among them as its floor.
@@ -138,36 +115,18 @@ impl Keep<'_> {
 
 impl Profile {
     /// The keys offered in lists this device kept whose linking is not settled,
-    /// each read back through the canonical check of a device key.
-    ///
-    /// # Errors
-    /// [`SdkError::Store`] with `OfferedKeysMalformed` for a stored record that
-    /// is not exactly what the store writes: local corruption, nothing is
-    /// rewritten over it and no list is signed from it.
+    /// each read back through the canonical check of a device key. Errors:
+    /// `OfferedKeysMalformed` is local corruption; nothing is rewritten over it
+    /// and no list is signed from it.
     pub(crate) fn offered_keys(&self) -> Result<OfferedKeys, SdkError> {
         Ok(offered_keys::load(&self.database)?.unwrap_or_default())
     }
 
     /// The base of the next own `DeviceList` (module documentation): the kept
-    /// list joined to `lists`, every offered key revoked, and the highest
-    /// version among them.
-    ///
-    /// `lists` are the verified lists the caller holds and fetched for
-    /// `account_id`; the profile adds the list it kept. `listing` is the key
-    /// that an earlier round **of the publication in progress** listed and
-    /// kept (`None` in its first round): that kept list recorded it as
-    /// offered, and the failure rule does not revoke it while the publication
-    /// lists it again. A key a new linking offers is never passed here before
-    /// its own list is kept, so a key that an earlier, failed linking offered
-    /// is revoked (ADR 0025 A9 point 2). Nothing is signed or written.
-    ///
-    /// # Errors
-    /// The errors of [`Profile::published_records`]; [`SdkError::PeerRecord`]
-    /// with `DeviceListFull` when the join holds more keys than a list names;
-    /// [`SdkError::Store`] with `OfferedKeysMalformed` for a damaged record of
-    /// offered keys; [`SdkError::OwnRecordInvalid`] with `UnknownDevice` when an
-    /// offered key is in no list (local corruption: the record is written with
-    /// the list that names the key).
+    /// list joined to `lists` (the verified lists fetched for `account_id`),
+    /// every offered key revoked, at the highest version. `listing` is the key
+    /// an earlier round kept, which the failure rule does not revoke (ADR 0025
+    /// A9 point 2).
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "`CoreError` is an error enum, not a state: the named variants map and every other one is passed on as it is"
@@ -198,21 +157,11 @@ impl Profile {
         })
     }
 
-    /// As [`Profile::keep_published_records`], and records the key of
-    /// `offered` as a key whose linking is not settled, in the same
-    /// transaction and so before the first request that carries the list
-    /// leaves. `offered` is the witness only step four makes (ADR 0027 section
-    /// 2.3), and `device_list` is the list step four signed with its intended
-    /// change (the listing of that key and the failure-rule tombstones): those
-    /// are the only changes of the keep that raise no notice, so neither a bare
-    /// key nor bare bytes are accepted.
-    ///
-    /// # Errors
-    /// As [`Profile::keep_published_records`]; [`SdkError::OwnRecordInvalid`]
-    /// with `UnknownDevice` when `device_list` does not list `offered`, or its
-    /// signer recorded another listing or the revocation of a key that was not
-    /// offered; [`SdkError::Store`] with `OfferedKeysFull` or
-    /// `OfferedKeysMalformed`. Nothing is written on any error.
+    /// As [`Profile::keep_published_records`], and records `offered` as a key
+    /// whose linking is not settled in the same transaction, before the first
+    /// request. The witness is made only by step four, with its intended change
+    /// (ADR 0027 section 2.3); a bare key or bare bytes are not accepted.
+    /// Nothing is written on error.
     pub(crate) fn keep_offered_records(
         &self,
         account_id: &AccountId,
@@ -227,17 +176,11 @@ impl Profile {
         )
     }
 
-    /// As [`Profile::keep_published_records`], for the join that reconcile or
-    /// a recovery round signs again (`pigeon_core::own_list::OwnListChange::Rejoin`):
-    /// `device_list` carries, as its signer recorded it, the one change of the
-    /// keep that raises no notice, the tombstones of the offered keys (ADR
-    /// 0027 section 2.3, the failure rule). Every other change of the join
-    /// raises its notice.
-    ///
-    /// # Errors
-    /// As [`Profile::keep_published_records`]; [`SdkError::OwnRecordInvalid`]
-    /// with `UnknownDevice` when the signer recorded a listing, or the
-    /// revocation of a key that was not offered.
+    /// As [`Profile::keep_published_records`], for the join that reconcile or a
+    /// recovery round signs again (`OwnListChange::Rejoin`): `device_list`
+    /// carries only the tombstones of the offered keys as its signer recorded
+    /// them, the one change that raises no notice (ADR 0027 section 2.3); every
+    /// other change raises its notice.
     pub(crate) fn keep_joined_records(
         &self,
         account_id: &AccountId,
@@ -247,22 +190,10 @@ impl Profile {
         self.keep_records(account_id, identity_doc, &Keep::Joined(device_list))
     }
 
-    /// As [`Profile::keep_published_records`], for the list a revocation the
-    /// user confirmed signs (spec section 3.2): `witness` is the one only the
-    /// spent authorization of that operation makes, and `device_list` carries,
-    /// as its signer recorded it, the revocation of the key `witness` stands
-    /// for (the key of another device, or this device's own key) and the
-    /// failure-rule tombstones of the offered keys: those are the only changes
-    /// of the keep that raise no notice (ADR 0027 section 2.3). The keys the
-    /// list newly revokes start the rotation of the write keys in the same
-    /// transaction (section 2.8, trigger b), except this device's own.
-    ///
-    /// # Errors
-    /// As [`Profile::keep_published_records`]; [`SdkError::OwnRecordInvalid`]
-    /// with `UnknownDevice` when the signer did not record the revocation of
-    /// the key of `witness`, recorded a listing, or recorded the revocation of
-    /// a key that was neither that key nor offered; [`SdkError::OwnDeviceRemoved`]
-    /// when this device was removed already. Nothing is written on any error.
+    /// As [`Profile::keep_published_records`], for the list a user-confirmed
+    /// revocation signs (spec section 3.2): `witness` comes only from the spent
+    /// authorization; `device_list` carries the revocation and the failure-rule
+    /// tombstones, the changes that raise no notice (ADR 0027 section 2.3).
     pub(crate) fn keep_revoking_records(
         &self,
         account_id: &AccountId,
@@ -279,11 +210,8 @@ impl Profile {
 
     /// Removes `key` from the offered keys on its own: the linking is settled
     /// because the device is listed and linked, although its grants could not
-    /// be stored (A9, `GrantsNotStored`).
-    ///
-    /// # Errors
-    /// [`SdkError::Store`]: `OfferedKeysMalformed`, `OfferedKeysChanged`,
-    /// `Sqlite`.
+    /// be stored (A9, `GrantsNotStored`). Errors: `OfferedKeysMalformed`,
+    /// `OfferedKeysChanged`, `Sqlite`.
     pub(crate) fn forget_offered_key(&self, key: &DeviceAuthPublicKey) -> Result<(), SdkError> {
         let Some(before) = offered_keys::load(&self.database)? else {
             return Ok(());
@@ -292,15 +220,10 @@ impl Profile {
         Ok(())
     }
 
-    /// Keeps the two records in one compare-and-swap with the set of offered
-    /// keys: `offered` is added when given, and every key that the kept list
-    /// revokes is removed. `mark` says what happens to the unconfirmed mark.
-    ///
-    /// A new list that leaves an earlier offered key unrevoked is refused
-    /// (the rule of the module documentation is checked here as well as built
-    /// by [`Profile::next_list_base`], so a signer that skips the base cannot
-    /// drop it silently): the one key being offered now is the only
-    /// exception.
+    /// Keeps the two records in one compare-and-swap with the offered keys:
+    /// `offered` is added when given, every key the kept list revokes is
+    /// removed. A list that leaves an earlier offered key unrevoked is refused
+    /// (only `offered` may remain).
     pub(in crate::profile) fn keep_records(
         &self,
         account_id: &AccountId,

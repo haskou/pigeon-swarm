@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Scenes shared by the tests of the revoked sessions (PS-348, ADR 0011 section
-//! 2.6 point 6.5): lists that revoke a party's device key, rows planted under a
+//! Scenes shared by the tests of the revoked sessions (ADR 0011 section 2.6
+//! point 6.5): lists that revoke a party's device key, rows planted under a
 //! key, and the names a profile file holds. Real profiles, real signed lists;
 //! only the planting of a row writes the database directly, the way a crash or
 //! an older build would have left it.

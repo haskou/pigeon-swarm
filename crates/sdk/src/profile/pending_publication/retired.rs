@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The retired one-time prekeys as the profile keeps them: the record
 //! `publication.retired.v1` with the exact bytes it was read from, and the wipe
-//! of the keys whose 30 days have passed (spec section 1, decision rows
-//! "Re-sign window and publication exits" and "O2 re-sign retires the replaced
-//! batch keys"; ADR 0014 section 2.9). The list, its rules and its layout are
+//! of the keys whose 30 days have passed (spec section 1, rows "Re-sign window
+//! and publication exits" and "O2 re-sign retires the replaced batch keys"; ADR
+//! 0014 section 2.9). The list, its rules and its layout are
 //! `pigeon_core::registration::retired`.
 //!
-//! - **A write compares and swaps the exact bytes that were read**, so a lost
-//!   race is [`ProfileError::PublicationChanged`] and nothing is written.
-//! - **The wipe** runs at the step after an open's mailbox and intro reads and
-//!   refills (`Profile::settle_prekey_custody`; every held id was made a used
-//!   id when the profile opened): an id stamped at `s` leaves the sealed set
-//!   and the list, in one transaction, at the first such step at or after `s +
-//!   30 days`. A clock earlier than that wipes nothing, and a clock that gives
-//!   no time wipes nothing.
-//! - A record that is not exactly what the SDK writes is
-//!   [`ProfileError::StoredRecordMalformed`] (`RetiredPrekeys`), never read as
-//!   "no record".
+//! A write compares and swaps the exact bytes that were read, so a lost race is
+//! [`ProfileError::PublicationChanged`] and nothing is written. The wipe runs
+//! at the step after an open's reads and refills
+//! (`Profile::settle_prekey_custody`): an id stamped at `s` leaves the sealed
+//! set and the list, in one transaction, at the first such step 30 days or more
+//! after `s`; an earlier clock, or one that gives no time, wipes nothing. A
+//! record that is not exactly what the SDK writes is
+//! [`ProfileError::StoredRecordMalformed`], never "no record".
 
 use pigeon_core::registration::retired::{RetiredError, RetiredList};
 use pigeon_crypto::{
@@ -51,12 +48,9 @@ pub(super) struct StoredRetired {
 }
 
 impl StoredRetired {
-    /// Reads the list of `database`. A profile without the record retired
-    /// nothing.
-    ///
-    /// # Errors
-    /// [`ProfileError::StoredRecordMalformed`] (`RetiredPrekeys`) for a record that
-    /// is not exactly what the SDK writes; [`ProfileError::Store`].
+    /// Reads the list of `database`; a profile without the record retired
+    /// nothing. Errors: [`ProfileError::StoredRecordMalformed`] for a record
+    /// that is not exactly what the SDK writes, and [`ProfileError::Store`].
     pub(super) fn read(database: &Database) -> Result<Self, ProfileError> {
         let expected = database.get(RETIRED_RECORD_NAME)?;
         let list = match &expected {
@@ -66,13 +60,10 @@ impl StoredRetired {
         Ok(Self { expected, list })
     }
 
-    /// The bytes `new` is written as, or `None` for an empty list (no record).
-    /// Encoded before the transaction, so a list that cannot be written is the
-    /// typed error and not a store error.
-    ///
-    /// # Errors
-    /// [`ProfileError::StoredRecordMalformed`] (`RetiredPrekeys`) for a list over
-    /// the cap.
+    /// The bytes `new` is written as, or `None` for an empty list. Encoded
+    /// before the transaction, so an unwritable list is the typed error, not a
+    /// store error. Errors: [`ProfileError::StoredRecordMalformed`] for a list
+    /// over the cap.
     pub(super) fn encoded(new: &RetiredList) -> Result<Option<Vec<u8>>, ProfileError> {
         if new.is_empty() {
             Ok(None)
@@ -81,13 +72,9 @@ impl StoredRetired {
         }
     }
 
-    /// Writes `new` (as [`Self::encoded`] gave it) inside `transaction`, only
-    /// if the stored bytes are still those that were read: an empty list
-    /// deletes the record.
-    ///
-    /// # Errors
-    /// [`PrekeyError::PrivatePrekeysChanged`] when the stored bytes changed (the
-    /// caller maps it to [`ProfileError::PublicationChanged`]);
+    /// Writes `new` (as [`Self::encoded`] gave it) inside `transaction` only if
+    /// the stored bytes are still those read; an empty list deletes the record.
+    /// Errors: [`PrekeyError::PrivatePrekeysChanged`] when they changed,
     /// [`StoreError::Sqlite`].
     pub(super) fn write_in(
         &self,
@@ -125,20 +112,11 @@ pub(super) struct WipedDevice<'a> {
     pub(super) device_id: DeviceId,
 }
 
-/// Wipes every retired one-time prekey whose 30 days have passed at the time
-/// of `clock`: its private half leaves the sealed set and its id leaves the
-/// list, in one transaction. Called by `Profile::settle_prekey_custody`, after
-/// every held id was made a used id, so a wiped id is never drawn again.
-///
-/// A clock that gives no time (before 1970), or one before every due time
-/// (1970 itself included: no stamp is due at 0 s), wipes nothing and keeps the
-/// list.
-///
-/// # Errors
-/// [`ProfileError::StoredRecordMalformed`] for a damaged `RetiredPrekeys` list
-/// (nothing is wiped); [`ProfileError::PublicationChanged`] when the set
-/// or the list changed between the read and the write; the errors of opening
-/// and writing the sealed set.
+/// Wipes every retired one-time prekey whose 30 days have passed at `clock`:
+/// its private half leaves the sealed set and its id the list, in one
+/// transaction. Called by `Profile::settle_prekey_custody` after every held id
+/// was made a used id, so a wiped id is never drawn again; a clock with no time
+/// wipes nothing.
 pub(super) fn wipe_due(
     database: &Database,
     device: &WipedDevice<'_>,

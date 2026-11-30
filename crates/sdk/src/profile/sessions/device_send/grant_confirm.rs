@@ -2,37 +2,18 @@
 //! Keeping a grant that arrived on a `0x01` record, after one receive-side R3
 //! (spec sections 4.5.5 and 3.11.4; ADR 0021 section 2.5).
 //!
-//! A correspondent's newly linked device has no send-ready session with anyone,
-//! so the grant-only message of its fan-out opens on a `0x01` record. The
-//! grant gate (`devices/grants/gate.rs`, row G2) does the cheap local checks and hands the
-//! grant out as a [`HeldGrant`]; this module is the rest, and it needs a node,
-//! so it runs where the receiver has one (the seam [`HeldGrantConfirmer`]).
-//!
-//! **The keep rule.** In this order, the first failure drops the grant, stores
-//! nothing and logs nothing:
-//!
-//! 1. the device address was not tried in this open (`ListsFetched` of
-//!    `pigeon_core::send::fetched_lists`: marked before the request, so a fetch that
-//!    fails counts; one request at most per device address per open, however
-//!    many messages it sends);
-//! 2. the contact of the sender is read again, and its record of the device is
-//!    still `0x01` ([`Stored::NotConfirmed`]): a record that another handle
-//!    promoted meanwhile, or that is gone, keeps nothing;
-//! 3. the `DeviceList` of the sender's account is fetched once, on the class N
-//!    connection of the receiver (the one it reads its intro queue on, ADR 0021
-//!    section 2.13), as the token of rule R3;
-//! 4. the record is confirmed by that token (`Profile::confirm_bound_session`,
-//!    the one reviewed promotion site): the served list must have become the
-//!    contact's newest list, with no fork, and name the sender key as the
-//!    active holder of its id. The byte `0x02` and the list update are stored
-//!    in one transaction there, and what an answer that does not confirm taught
-//!    (a revocation, with the rows of the key) is stored there as it is for a
-//!    send;
-//! 5. only then the store rules of section 4.5.5 judge the grant.
-//!
-//! Every error of step 3 or 4 drops the grant, with no retry and no second
-//! request. The set of lists a send fetched is not written: the next send to
-//! the device still makes its own first-send fetch.
+//! The grant-only message of a newly linked device opens on a `0x01` record.
+//! The grant gate (`devices/grants/gate.rs`, row G2) does the cheap local
+//! checks and hands the grant out as a [`HeldGrant`]; this module needs a node,
+//! so it runs through the seam [`HeldGrantConfirmer`]. In this order, the first
+//! failure drops the grant, stores nothing and logs nothing: the device address
+//! was not tried in this open (`ListsFetched`, marked before the request, so
+//! one request at most per address per open); the stored record is still
+//! `0x01`; the sender's `DeviceList` is fetched once on the class N connection
+//! (ADR 0021 section 2.13); `Profile::confirm_bound_session` confirms by that
+//! token (the one reviewed promotion site: the served list must be the
+//! contact's newest, with no fork, and name the sender key as the active
+//! holder); then the store rules judge the grant. No retry, no second request.
 
 use std::{future::Future, pin::Pin, sync::Arc};
 

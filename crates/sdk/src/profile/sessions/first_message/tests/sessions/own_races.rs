@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A receive of a message of a sibling races a keep of the own list (spec
-//! section 3.10.4 point 6 and 3.11.3 step 1; cases F9 and F10 of the holder of
-//! the card): another handle of the same file commits a list between the read
+//! section 3.10.4 point 6 and 3.11.3 step 1): another handle of the same file commits a list between the read
 //! of the holder and the write of the message, and the write asks for the holder
 //! again inside its transaction. Real profiles, real signed lists.
 

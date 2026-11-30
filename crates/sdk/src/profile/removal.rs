@@ -1,23 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Removing the files of a profile under the lock it holds (card PS-865,
-//! holder decision SL-HOLD865, findings E5 and E6).
+//! Removing the files of a profile under the lock it holds.
 //!
-//! A profile that is given up (a recovery that could not be used,
-//! `recovery::discard`) or deleted by its device (`own_exit`) closes its
-//! database and then hands its own profile lock to the store's
-//! `KeyFiles::remove_profile`: the database, its sidecars, the key file and
-//! every locator go while the lock is still held, and the lock is released
-//! only after the last removal. Before, the profile was dropped first, which
-//! released the lock, and the files went afterwards: another process (the
-//! desktop client and `pigeon receive` on one profile, card PS-730) could take
-//! the lock in that gap, open or create the profile, and lose its files under
-//! it.
-//!
-//! The T1 item goes with the files (card PS-963): the store asks `source`, the
-//! `os-keychain` source, after the key file is gone. The two product callers,
-//! `Profile::delete_this_device_profile` and `recovery::discard`, pass
-//! `pigeon_platform::keystore::os_keychain_source()` inline; no public path of
-//! this crate takes a source, and the tests pass a counting double to this form.
+//! A profile that is given up (`recovery::discard`) or deleted by its device
+//! (`own_exit`) closes its database and hands its own lock to the store's
+//! `KeyFiles::remove_profile`: the database, sidecars, key file and every
+//! locator go while the lock is held, released after the last removal.
+//! Releasing it first would let another process (the desktop client and `pigeon
+//! receive` on one profile) take the lock in the gap and lose its files. The T1
+//! item goes with the files, after the key file is gone. No public path takes a
+//! source; the tests pass a counting double.
 
 use pigeon_platform::keystore::FactorSource;
 use pigeon_store::key_files::{FileSystem, KeyFiles, ProfileRemoved};
@@ -25,19 +16,11 @@ use pigeon_store::key_files::{FileSystem, KeyFiles, ProfileRemoved};
 use super::{HeldLock, Profile, ProfileError};
 
 impl Profile {
-    /// Closes this profile and removes its files through `files` (the
-    /// product passes `PlatformFiles`) and its T1 item through `source`, in the
-    /// order of `KeyFiles::remove_profile`, with the profile lock this profile
-    /// holds; the lock is released after the last removal. The lock sidecar
-    /// stays. The handle without the lock, which only the build of the unit
-    /// tests has (`held_lock`), removes nothing, asks `source` nothing and gets
-    /// [`ProfileError::AlreadyOpen`].
-    ///
-    /// # Errors
-    /// [`ProfileError::Store`] with the refusal or the first failure of the
-    /// removal, always before the key file went (the key file stays after a
-    /// failure on a database file, the locators after a failure on the key
-    /// file); after the key file the outcome is a [`ProfileRemoved`].
+    /// Closes this profile and removes its files through `files` and its T1
+    /// item through `source`, in the order of `KeyFiles::remove_profile`, with
+    /// the lock this profile holds, released after the last removal. The handle
+    /// without the lock (unit tests only) removes nothing and gets
+    /// `AlreadyOpen`. A failure comes before the key file went.
     pub(crate) fn remove_files(
         self,
         files: &dyn FileSystem,

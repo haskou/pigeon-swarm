@@ -1,21 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one capture of the log-secret tests of this crate's unit tests (card
-//! PS-1421, holder SL-HOLD-1421-1426, properties P7 and P8), and its canaries.
-//! What a captured log may print is decided by
-//! [`pigeon_crypto::log_forms`]; this file only records what the product logged.
+//! The one capture of the log-secret tests of this crate's unit tests, and its
+//! canaries. What a captured log may print is decided by
+//! [`pigeon_crypto::log_forms`]; this file only records what the product
+//! logged.
 //!
-//! - Every level: `enabled` is always `true`, so a `trace` or `debug` line is
-//!   in the capture as well as a `warn`.
-//! - Every field: the fields of an event and the fields of a span, given at its
-//!   creation or recorded later, are text of the capture. The `fmt` layer
-//!   prints the fields of the spans around an event, so a secret in a span
-//!   field is a secret in the log.
-//! - Every thread: [`Capture::install`] sets the capture as the global
-//!   subscriber of the process, so a line logged from a spawned thread or a
-//!   blocking task is in it. A process has one global subscriber, so a test
-//!   that installs the capture runs in a process of its own: nextest runs one
-//!   process per test (`docs/dev.md`), and a second install in a process fails
-//!   with a message that says so.
+//! - Every level: `enabled` is always `true`, so a `trace` or `debug` line is in the
+//!   capture as well as a `warn`.
+//! - Every field: the fields of an event and of a span, given at its creation or
+//!   recorded later, are text of the capture, since the `fmt` layer prints the
+//!   fields of the spans around an event.
+//! - Every thread: [`Capture::install`] sets the capture as the global subscriber,
+//!   so a line from a spawned thread or a blocking task is in it. A process has one
+//!   global subscriber, so a test that installs it runs in a process of its own
+//!   (nextest runs one per test, `docs/dev.md`), and a second install fails with a
+//!   message that says so.
 
 use std::{
     fmt::Write as _,

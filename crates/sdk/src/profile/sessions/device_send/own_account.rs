@@ -1,49 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A grant sent to a sibling device of the own account (ADR 0011 section 2.6,
-//! R3 and R4, and merge list, point 6, for an owner device and its own account;
-//! ADR 0027 section 2.2; spec section 3.8.11, "Kind").
+//! R3 and R4 and merge point 6; ADR 0027 section 2.2; spec section 3.8.11).
 //!
-//! The contact path reads the holder of the device id from a stored contact. The
-//! own account has none: a contact row for it would hold the own list as a
-//! correspondent's, which `ServedDeviceList::of_contact` refuses by type. This
-//! branch never reads a contact and never stores one, and it never reaches the
-//! send gate of a contact (`send_gate`), which names a correspondent.
-//!
-//! **The order of a send to a sibling:**
-//!
-//! 1. the node is asked for the own `DeviceList` (the R3 fetch), and the served
-//!    bytes go through the observation step of the profile
-//!    (`ServedDeviceList::observe_to_learn`, X1b) before anything verifies
-//!    them, so a change another device made raises its notice and the held own
-//!    list may adopt a newer superset (spec section 3.10.4 point 4). The
-//!    removed state is asked again right after the observation: a list that
-//!    revokes this device's own key leaves no blob (rows W11 and D16);
-//! 2. the observed bytes are verified under the keys of the account, from the
-//!    seed. The sibling step of the rotation (`sibling_grant_send.rs`) makes
-//!    steps 1 and 2 once and then steps 3 to 5 for each sibling;
-//! 3. the holder of the device id is the one `Profile::own_holder_in` answers
-//!    for that served list: its active holder, and **not** a key the own lists
-//!    hold as revoked, the kept list's tombstones or the observed set
-//!    (`Profile::own_key_revoked`): a stale node that still serves a revoked
-//!    sibling as active is not believed. The observed set only denies;
-//! 4. the bundle is fetched last, because the node removes a one-time prekey
-//!    from its pool when it hands the bundle out (`peer.rs`);
-//! 5. the message is sealed and its session record is committed in one
-//!    transaction that asks the revocation question and the removed state
-//!    again, so a revocation committed since step 3 drops the blob with no
-//!    session step stored.
-//!
-//! **The payload** is the one-entry own-device grant batch (kind `0x0D`) that
-//! names this device (its own account and the hash of its own key) and carries
-//! the grant given; no text goes to a sibling in v1. The sealer builds the entry
-//! itself from its own account and key, so no caller names the sender.
-//!
-//! A stored record that is not send-ready (`0x01`, a first message of the
-//! sibling bound it) is not promoted here: a new state starts from the bundle
-//! and keeps the older states of the record, as for a state gone stale. The
-//! node is asked in every send, because the kept list changes only by a keep or
-//! by the adoption of a served newer superset (ADR 0027 section 2.1), so the
-//! held list may not name a sibling linked since.
+//! The own account has no contact row (it would hold the own list as a
+//! correspondent's, which `ServedDeviceList::of_contact` refuses by type), so
+//! this branch never reads or stores a contact. Order: fetch the own
+//! `DeviceList` and pass the bytes through `observe_to_learn` before anything
+//! verifies them; ask the removed state again (rows W11 and D16); verify under
+//! the account keys; the holder of the id is the one `Profile::own_holder_in`
+//! answers, never a key the own lists hold as revoked, so a stale node is not
+//! believed; fetch the bundle last, because the node removes a one-time prekey
+//! when it hands it out; commit the session record in one transaction that asks
+//! the revocation and removed questions again. The payload is the one-entry
+//! grant batch (kind `0x0D`) built from the own account and key, so no caller
+//! names the sender.
 
 use std::sync::Arc;
 
@@ -135,19 +105,15 @@ impl Profile {
     }
 
     /// The own records a send to a sibling attaches, read before any request.
-    ///
-    /// # Errors
-    /// [`SdkError::OwnRecordsNotPublished`] when the profile published none;
-    /// the errors of reading them.
+    /// Errors: [`SdkError::OwnRecordsNotPublished`] when the profile published
+    /// none; the errors of reading them.
     pub(in crate::profile) fn sibling_records(&self) -> Result<PublishedRecords, SdkError> {
         self.published_records(&self.account_id)?
             .ok_or(SdkError::OwnRecordsNotPublished)
     }
 
-    /// This device as the sender of a message to a sibling: its key and the
-    /// own records `own_records` (from [`Profile::sibling_records`]).
-    ///
-    /// # Errors
+    /// This device as the sender of a message to a sibling: its key and the own
+    /// records `own_records` (from [`Profile::sibling_records`]). Errors:
     /// [`SdkError::Core`] for a record the receiver would refuse unread; the
     /// errors of handing the records out.
     pub(in crate::profile) fn sibling_sender<'a>(
@@ -166,12 +132,9 @@ impl Profile {
 
     /// Steps 1 and 2 of the module documentation: the own `DeviceList` the node
     /// of `directory` serves, observed (the removed state is asked again
-    /// afterwards) and verified under the keys of `account`.
-    ///
-    /// # Errors
-    /// [`SdkError::OwnDeviceRemoved`] when the observation shows this device
-    /// removed; [`SdkError::PeerRecord`] for a list that does not verify; the
-    /// errors of the fetch and of the observation step.
+    /// afterwards) and verified under the keys of `account`. Errors:
+    /// `OwnDeviceRemoved`, `PeerRecord`, and the fetch's and the observation
+    /// step's.
     pub(in crate::profile) async fn served_own_list<N: DirectoryNode>(
         &self,
         account: &Account,
@@ -188,14 +151,10 @@ impl Profile {
     }
 
     /// Steps 4 and 5 of the module documentation for `holder`, the holder of
-    /// its id that [`Profile::own_holder_in`] answered for `list` (a list
-    /// [`Profile::served_own_list`] returned): seals the grant batch of
-    /// `message` on the stored send-ready session or on a new state from the
-    /// bundle, and commits the record. A record that moved under the send is
-    /// read again, up to [`SEND_ATTEMPTS`] times.
-    ///
-    /// # Errors
-    /// As [`Profile::seal_grant_for_sibling`], without the list fetch.
+    /// its id that [`Profile::own_holder_in`] answered for `list`: seals the
+    /// grant batch of `message` on the stored session or a new state from the
+    /// bundle, and commits the record; a record that moved is read again, up to
+    /// [`SEND_ATTEMPTS`] times.
     pub(in crate::profile) async fn seal_grant_to_holder<N: DirectoryNode>(
         &self,
         account: &Account,

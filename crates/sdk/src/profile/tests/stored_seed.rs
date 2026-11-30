@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The seed a profile keeps (PS-826): a real `SQLCipher` profile, the
+//! The seed a profile keeps: a real `SQLCipher` profile, the
 //! production Argon2id, real seeds and real accounts. The sealed record is
 //! edited, swapped and removed through the profile's own database handle.
 
@@ -262,7 +262,7 @@ fn a_recovery_profile_holds_its_sealed_seed_and_opens_it() {
     assert_eq!(reopened.device_id().get(), 2);
 }
 
-/// The canary of PS-826: through creation, a password-only open, a wrong
+/// The canary: through creation, a password-only open, a wrong
 /// password and a tampered record, no run of the seed's bytes is
 /// in any log line, error text or file of the profile directory (the database
 /// is read raw, as `SQLCipher` pages: the seed is only inside them, sealed).

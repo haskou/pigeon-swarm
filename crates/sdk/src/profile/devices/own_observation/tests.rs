@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The own-device notice in a real profile (ADR 0027, card PS-804): a
+//! The own-device notice in a real profile: a
 //! `SQLCipher` file in a temporary directory at its production Argon2id cost,
 //! accounts and lists really signed (`XEdDSA` and ML-DSA-87). A restart is the
 //! profile dropped and opened again from its file. Only the transport is
@@ -46,7 +46,7 @@ mod rotation;
 mod source;
 mod stored_state;
 
-/// Test account A of the shared mothers of `pigeon-crypto` (PS-1227).
+/// Test account A of the shared mothers of `pigeon-crypto`.
 const SEED: &[u8; 64] = mothers::provisioning_a();
 
 /// The seed of every scene's account.
@@ -188,7 +188,7 @@ impl Scene {
     }
 
     /// A list signed for linking step A9: `offered` listed, with the
-    /// tombstones of `failure_rule` (card PS-829).
+    /// tombstones of `failure_rule`.
     pub(crate) fn offering_list(
         &self,
         version: u64,
@@ -209,7 +209,7 @@ impl Scene {
     }
 
     /// A join signed by reconcile, with the tombstones of `failure_rule` as
-    /// its only intended change (card PS-829).
+    /// its only intended change.
     pub(crate) fn joined_list(
         &self,
         version: u64,
@@ -264,15 +264,13 @@ impl Scene {
             .keep_published_records(&self.account_id(), &self.identity_doc(), bytes)
     }
 
-    /// Keeps a join signed by reconcile with its intended change (card
-    /// PS-829).
+    /// Keeps a join signed by reconcile with its intended change.
     pub(crate) fn keep_joined(&self, signed: &IntendedDeviceList) -> Result<(), SdkError> {
         self.profile
             .keep_joined_records(&self.account_id(), &self.identity_doc(), signed)
     }
 
-    /// Keeps a revocation the user confirmed, with the witness of its gate
-    /// (card PS-025).
+    /// Keeps a revocation the user confirmed, with the witness of its gate.
     pub(crate) fn keep_revoking(
         &self,
         signed: &IntendedDeviceList,
@@ -414,7 +412,7 @@ fn a_profile_with_no_baseline_observes_nothing() {
 }
 
 /// The seed of an account that is not the scene's: test account B of the
-/// shared mothers of `pigeon-crypto` (PS-1227).
+/// shared mothers of `pigeon-crypto`.
 const OTHER_SEED: &[u8; 64] = mothers::provisioning_b();
 
 /// The account of [`OTHER_SEED`], with its real record signer.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The record of the offered keys and the base of the next own `DeviceList`
-//! (ADR 0025 A9, "The record of K"; card PS-710) in a real profile: a
-//! `SQLCipher` file, real signatures, a restart is the file opened again.
+//! (ADR 0025 A9, "The record of K") in a real profile: a `SQLCipher` file, real
+//! signatures, a restart is the file opened again.
 
 use crate::test_seed::device_id;
 use pigeon_core::own_list::VerifiedOwnList;
@@ -74,8 +74,7 @@ fn offered(profile: &crate::profile::Profile) -> OfferedKeys {
 }
 
 /// The list of [`list_of`], signed for linking step A9 with `listed` as the
-/// listing it intends and `failure_rule` as the offered keys it revokes (card
-/// PS-829).
+/// listing it intends and `failure_rule` as the offered keys it revokes.
 fn offering_of(
     person: &Person,
     version: u64,
@@ -128,9 +127,9 @@ fn keep_offering(
 }
 
 /// The state of a signer that skipped `next_list_base`: two keys offered and
-/// both still active in the kept list v3. The keep itself refuses it (F2, card
-/// PS-733), so it is planted through the store, to test what the set and the
-/// base do with several keys.
+/// both still active in the kept list v3. The keep itself refuses it, so it is
+/// planted through the store, to test what the set and the base do with several
+/// keys.
 fn plant_two_unsettled_keys(
     profile: &crate::profile::Profile,
     person: &Person,
@@ -550,7 +549,7 @@ fn forgetting_a_key_removes_it_alone_and_forgetting_an_unknown_key_changes_nothi
     assert!(recorded.contains(&second));
 }
 
-// SL-PS710 follow-ups F1 and F2 (card PS-733).
+// A kept list that offers an unsettled key is flagged.
 
 #[test]
 fn a_kept_list_that_offers_an_unsettled_key_is_flagged_and_a_settled_one_is_not() {

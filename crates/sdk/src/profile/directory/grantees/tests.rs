@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! HS4 of the holder of the revoke rotation (SL-HOLD-PS808, item 3): the one
+//! HS4 of the holder of the revoke rotation: the one
 //! enumeration of the accounts a write grant may go to (ADR 0021 section 2.5;
 //! spec section 4.5.7; row W8 of section 3.2.1). Every accepted correspondent
 //! with a contact is in, a trust record of any kind included (the carrier's

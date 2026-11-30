@@ -1,28 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A profile put back to an older copy (ADR 0002 section 2.10, accepted risk
-//! R7). The profile file also holds the session records, so restoring a copy
-//! rolls the ratchet of every device back to the copy: the next send encrypts
-//! under a message key that an earlier send already used. Two real profiles
-//! (`SQLCipher` files, Argon2id at its production cost), real libsignal
-//! sessions; nothing is faked. The copy is the bytes of every file of the
-//! profile folder, put back the way a backup restore does.
+//! R7). The profile file holds the session records, so a restore rolls the
+//! ratchet of every device back: the next send uses a message key an earlier
+//! send already used. Two real profiles (`SQLCipher`, production Argon2id),
+//! real libsignal sessions; the copy is every profile file, put back as a
+//! restore does.
 //!
-//! What the pinned libsignal does on a send (`rust/protocol/src/triple_ratchet.rs`
-//! and `ratchet/keys.rs`): the message keys come from the sender chain key
-//! (`MessageKeys::derive_keys`, an HKDF over a seed with an optional
-//! post-quantum salt; the seed comes from the chain key, which advances with
-//! every message, and the counter is not an input of the HKDF), and the body is encrypted with
-//! `aes_256_cbc_encrypt` under that cipher key and the IV derived with it; no
-//! IV is drawn per message. CBC maps equal leading plaintext blocks to equal
-//! ciphertext blocks under one key and IV. Every plain ratchet padded
-//! plaintext therefore carries fresh bytes in its first block (padding version
-//! 2, ADR 0011 section 2.6; ADR 0013 row 31): the first test sends one payload
-//! twice under one reused key in a two-way session and sees no shared block
-//! beyond the header. A session-starting message binds the device with a
-//! signature made again for every message, so its first block differs too and
-//! the second test sees no shared block beyond the header either. The third
-//! test is the receiver side: a profile restored to before a read opens the
-//! blob again.
+//! The pinned libsignal derives the message keys from the sender chain key and
+//! encrypts under an IV derived with them, with no IV per message, and CBC maps
+//! equal leading plaintext blocks to equal ciphertext blocks. So every plain
+//! ratchet plaintext carries fresh bytes in its first block (padding version 2,
+//! ADR 0011 section 2.6; ADR 0013 row 31): the first test sends one payload
+//! twice under one reused key and sees no shared block beyond the header; the
+//! second does the same for a session-starting message (its binding signature
+//! is made again each time); the third is the receiver side.
 
 use crate::test_files;
 use std::{fs, path::PathBuf};

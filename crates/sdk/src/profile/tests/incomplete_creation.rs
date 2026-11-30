@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The creation of a profile and an incomplete creation at its path (card
-//! PS-1490, holder note SL-HOLD-PS1490 R4, R6 and R7): a key file goes only
-//! beside the staging database of its own creation, so a creation that stopped
-//! after its key file leaves a path the next creation takes, and a key file
-//! whose database the user moved away is never removed, by any entry.
+//! The creation of a profile and an incomplete creation at its path (R6 and
+//! R7): a key file goes only beside the staging database of its own creation,
+//! so a creation that stopped after its key file leaves a path the next
+//! creation takes, and a key file whose database the user moved away is never
+//! removed, by any entry.
 //!
 //! Real files under a real profile lock, the real Argon2id at the test cost and
 //! real `SQLCipher` databases; the T1 store is the counting store of
@@ -96,7 +96,7 @@ fn plant_an_incomplete_creation(database: &Path) {
     assert!(sibling_of(database, ".rootkey").is_file());
 }
 
-// ---- a database the user moved away (finding F1, holder note R1) --------------
+// ---- a database the user moved away ----
 
 /// H6: every creation entry and the check before it answer as today beside a
 /// key file whose database moved away, and remove nothing: not the key file,
@@ -157,7 +157,7 @@ fn a_creation_beside_a_key_file_whose_database_moved_away_keeps_every_file() {
     }
 }
 
-// ---- the modes that never clear (holder note R7) ---------------------------------
+// ---- the modes that never clear ----
 
 /// An open of an existing profile never clears and never reads the key file of an incomplete
 /// creation: it refuses it as its own class, and every file stays byte for byte. Only the
@@ -283,7 +283,7 @@ fn an_existing_open_beside_a_database_moved_away_reports_as_before() {
     assert_eq!(files_of(directory.path()), before);
 }
 
-// ---- the create order (finding F2, holder note R4) -------------------------------
+// ---- the create order ----
 
 /// The real file system that writes down, at every write of the key file and of
 /// the T1 locator, whether the staging database was a regular file then.
@@ -359,7 +359,7 @@ fn a_creation_writes_its_key_file_only_beside_its_staging_database() {
     }
 }
 
-// ---- the error arm of a creation (holder note R6) --------------------------------
+// ---- the error arm of a creation ----
 
 /// The one step a [`FailsOnce`] fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

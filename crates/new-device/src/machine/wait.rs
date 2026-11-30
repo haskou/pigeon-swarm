@@ -24,7 +24,7 @@ use pigeon_crypto::{
 
 use super::{Held, Machine, Stage, WipeReason, listing::fetch_from_rotation};
 use crate::{
-    draft::NewDeviceDraft,
+    draft::{NewDeviceDraft, erase_then_end_session},
     error::LinkingError,
     invitation::InvitationPort,
     provisioning::{AcceptRounds, ProvisioningPort},
@@ -220,7 +220,10 @@ where
         X: ProvisioningPort<P, Dr>,
     {
         tracing::info!(?reason, "the new device wipes the linking");
-        self.erase_waiting::<Dr>(&mut waiting);
+        let held: &mut Waiting<P, D> = &mut waiting;
+        erase_then_end_session(Some(&mut held.draft), || {
+            self.port.end_session(&mut held.provisioning);
+        });
         WaitStep::Ended(WaitEnd::Wiped(reason))
     }
 }

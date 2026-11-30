@@ -1,61 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Verifying and reconfirming a contact by its safety number (spec section 3.2,
-//! "Verification", and section 3.6.6 item 3; flow F09).
+//! Doc-dense by design: the public trust API states each refusal and bound.
 //!
-//! The Verified and changed rules are one pure function,
-//! `pigeon_core::contacts::trust::decide`; this module reads the store, hands
-//! the rules the keys and the typed number, maps their refusals and has the
-//! store apply the verdict. The state is a record of the store
-//! (`pigeon_store::correspondents::trust`) keyed by the contact's `AccountId`
-//! and by nothing else: there is no name in it, so a rename keeps it, and a new
-//! account of the same person is a new contact that starts unverified. An
-//! identity change never moves the Verified bit: it only marks the contact
-//! changed, which is what lets the send of a later card block a verified
-//! contact.
-//!
-//! # The commands
+//! Verifying and reconfirming a contact by its safety number (spec section 3.2
+//! and section 3.6.6 item 3; flow F09). The rules are one pure function,
+//! `pigeon_core::contacts::trust::decide`; this module reads the store and has
+//! it apply the verdict. The state is a store record keyed by the contact's
+//! `AccountId` alone; an identity change never moves the Verified bit, it only
+//! marks the contact changed.
 //!
 //! [`Profile::verify_contact`] and [`Profile::reconfirm_contact`] are the only
-//! writers of the Verified bit and the only clearers of the changed mark, and
-//! each takes the number the user typed from what the other party shows. There
-//! is no path that confirms without it. The number is computed here, on this
-//! user action only, from the own identity key and the identity key of the
-//! contact **the profile holds** (never a byte of a card or a record that has
-//! just arrived), and compared only through [`SafetyNumber::matches_typed`]
-//! (exactly 60 ASCII digits after dropping U+0020, nothing else), never by
-//! comparing digits. A refusal carries no digit of the input. A front end that
-//! holds a contact card finds the account they take with
-//! [`Profile::held_contact_account`], which reads the stored contact only.
-//!
-//! - A verify of a contact marked changed is refused and names the reconfirm.
-//! - A reconfirm is only of a contact marked changed. It keeps the Verified
-//!   bit, clears the mark and records the changed identity key as acknowledged,
-//!   so the same key is not marked again.
-//! - The number is the same before and after a reconfirm (an `AccountId` and
-//!   the classical identity key do not change), so the user confirms the same
-//!   60 digits again; what changed is the post-quantum key, which the safety
-//!   number does not cover.
-//! - Both write by compare-and-swap against the record they read. A mark that
-//!   lands between the read and the write is [`TrustError::Retry`] and the mark
-//!   is kept.
-//!
-//! The number comes from identity keys only: a device revocation, a newer
-//! `DeviceList` or a newer `IdentityDoc` with the same keys leave it unchanged.
-//!
-//! This is the numeric form of spec section 3.2. The QR form is client work
-//! (the Phase 2 row of the spec) and is not part of the SDK.
-//!
-//! # The mark and the gate
-//!
-//! The mark of an identity change is written here and nowhere else, with the
-//! store's compare-and-swap against the record read before the acceptance that
-//! proved it (`contacts::conflict` decides; `settle_answers` of
-//! `stored_contacts.rs` and the attached-records receive of
-//! `sessions/first_message` write). The mark keeps the Verified bit and the
-//! acknowledged key: only a reconfirm clears it. The send reads the gate here
-//! (`pigeon_core::contacts::trust::send_gate`): once before anything is asked
-//! of a node, and again in the transaction that commits the session
-//! (`device_send`).
+//! writers of the Verified bit and clearers of the mark; each takes the number
+//! the user typed, computed from the identity keys **the profile holds** and
+//! compared only through [`SafetyNumber::matches_typed`]; a refusal carries no
+//! digit. A reconfirm keeps the bit, clears the mark and records the key as
+//! acknowledged. Both write by compare-and-swap ([`TrustError::Retry`]).
 
 use pigeon_core::contacts::trust::{
     self as rules, NumberCheck, SendGate, TrustRead, TrustRefusal, TrustStep, TrustVerdict,
@@ -78,11 +36,10 @@ use crate::{
 };
 
 /// The trust state of one contact, as the user sees it (spec section 3.2).
-///
 /// `Verified` and `changed` are independent: an identity change keeps the
-/// Verified bit (spec section 3.6.6 item 3), so a contact can be both, and the
-/// send decides between a block (verified and changed) and a warning (changed
-/// only). Public data: no key and no account.
+/// Verified bit (spec section 3.6.6 item 3), so the send decides between a
+/// block (both) and a warning (changed only). Public data: no key and no
+/// account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ContactTrust {
     verified: bool,
@@ -126,19 +83,13 @@ impl Profile {
     }
 
     /// The account of the contact this profile holds for the account `card`
-    /// claims, or `None` when it holds none: the id that
-    /// [`Profile::verify_contact`], [`Profile::reconfirm_contact`] and
-    /// [`Profile::contact_trust`] take. The card's nodes are not read. The id
-    /// comes from the stored contact (`contacts::held_account_of_claim` of the
-    /// store), never from the claim alone, so a card names only a contact whose
-    /// stored `IdentityDoc` has two keys that name its claim (spec section
-    /// 3.13.7) and a PQ key that is the pinned one. Writes nothing, computes no
-    /// safety number and checks no signature: [`Profile::verify_contact`] and
-    /// [`Profile::reconfirm_contact`] load the contact again, verifying it.
+    /// claims, or `None`: the id that `verify_contact`, `reconfirm_contact` and
+    /// `contact_trust` take. It comes from the stored contact, never from the
+    /// claim alone (spec section 3.13.7). Writes nothing and reads no node.
     ///
     /// # Errors
-    /// [`SdkError::Store`]: `ContactMalformed` for a stored contact of that
-    /// claim that does not give its own account (never `None`), `Sqlite`.
+    /// `SdkError::Store`: `ContactMalformed` for a stored contact that gives no
+    /// account.
     pub fn held_contact_account(&self, card: &ContactCard) -> Result<Option<AccountId>, SdkError> {
         Ok(held_account_of_claim(&self.database, card.account_bytes())?)
     }
@@ -196,9 +147,7 @@ impl Profile {
     }
 
     /// The gate of a send to `peer` (`rules::send_gate`): one read of the
-    /// store, no hash and no safety number.
-    ///
-    /// # Errors
+    /// store, no hash and no safety number. Errors:
     /// [`SdkError::VerifiedIdentityChanged`] for a verified contact marked
     /// changed; [`SdkError::Store`] with `TrustMalformed` (the send is refused,
     /// never let through) or `Sqlite`.
@@ -209,11 +158,8 @@ impl Profile {
     /// The trust read of `account_id`, made before an acceptance of its records
     /// decides on the contact `held`: the state the mark is decided on and
     /// written against. A first sight (`held` is `None`) has no pin, so nothing
-    /// can be marked and nothing is read.
-    ///
-    /// # Errors
-    /// [`SdkError::Store`] with `TrustMalformed` (the acceptance is refused) or
-    /// `Sqlite`.
+    /// can be marked and nothing is read. Errors: [`SdkError::Store`] with
+    /// `TrustMalformed` (the acceptance is refused) or `Sqlite`.
     pub(in crate::profile) fn trust_before_acceptance(
         &self,
         account_id: &AccountId,
@@ -227,10 +173,8 @@ impl Profile {
 
     /// Writes the mark of `change` alone, in a transaction of its own, over the
     /// record `read` (see the module documentation); nothing for no change.
-    ///
-    /// # Errors
-    /// [`ContactError::TrustChanged`] when the record moved since `read`
-    /// (nothing was written; read again and decide again);
+    /// Errors: [`ContactError::TrustChanged`] when the record moved since
+    /// `read` (nothing was written; read again and decide again);
     /// [`StoreError::Sqlite`].
     pub(in crate::profile) fn mark_identity_change(
         &self,
@@ -256,10 +200,8 @@ impl Profile {
 }
 
 /// As [`Profile::mark_identity_change`], inside `transaction`: the mark is
-/// stored with what the same answer taught, or not at all.
-///
-/// # Errors
-/// As [`Profile::mark_identity_change`].
+/// stored with what the same answer taught, or not at all. Errors: As
+/// [`Profile::mark_identity_change`].
 pub(in crate::profile) fn mark_identity_change_in(
     transaction: &Transaction<'_>,
     read: &TrustRead,
@@ -286,11 +228,9 @@ fn gate_of(read: &TrustRead) -> Result<SendGate, SdkError> {
 
 /// The gate of a send to `peer` read inside `transaction`, the one that commits
 /// the session of the send (`device_send`): a mark stored since the first read
-/// drops the blob.
-///
-/// # Errors
-/// The outer error is the store's (`TrustMalformed`, `Sqlite`), which rolls the
-/// transaction back; the inner one is the gate's block.
+/// drops the blob. Errors: The outer error is the store's (`TrustMalformed`,
+/// `Sqlite`), which rolls the transaction back; the inner one is the gate's
+/// block.
 pub(in crate::profile) fn send_gate_in(
     transaction: &Transaction<'_>,
     peer: &AccountId,

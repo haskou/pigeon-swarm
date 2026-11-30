@@ -79,10 +79,8 @@ impl Profile {
     /// [`Profile::seal_content_for_device`] for `holder` only, on the session
     /// stored for it and never on a new state ([`NewState::Refuse`]). A round
     /// that finds another active holder of the id refuses the send
-    /// ([`SdkError::PeerBundle`] with `DeviceNotActive`).
-    ///
-    /// # Errors
-    /// The errors of [`Profile::seal_for_device`] except those of a resolution.
+    /// ([`SdkError::PeerBundle`] with `DeviceNotActive`). Errors: The errors of
+    /// [`Profile::seal_for_device`] except those of a resolution.
     pub(in crate::profile) async fn seal_on_stored_session<N: DirectoryNode>(
         &self,
         account: &DeviceAccount,

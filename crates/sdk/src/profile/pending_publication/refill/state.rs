@@ -46,10 +46,8 @@ pub(super) struct State {
 
 impl State {
     /// Reads the records of `profile`; the ledger is pruned to the held keys
-    /// that are not retired.
-    ///
-    /// # Errors
-    /// [`RefillError::NoHeldPrekeys`], the damaged-record errors and the store's.
+    /// that are not retired. Errors: [`RefillError::NoHeldPrekeys`], the
+    /// damaged-record errors and the store's.
     pub(super) fn read(profile: &Profile) -> Result<Self, RefillError> {
         let held = profile.held_for_refill()?;
         let retired_store = StoredRetired::read(&profile.database)?;
@@ -89,15 +87,11 @@ impl State {
         released.offer
     }
 
-    /// Merges the private halves of the fresh keys of a new batch, if it has any,
-    /// into the held set (all or nothing; a batch that offers only held keys
-    /// leaves the sealed set as it is) and, for a batch with keys, adds its entry to the
-    /// ledger, attributed to `network`; it closes the change of the ledger that
-    /// [`Self::take_list`] began.
-    ///
-    /// # Errors
-    /// [`RefillError::OverCap`], [`RefillError::RepeatedId`] and the ledger's
-    /// refusal of the entry; nothing is changed then.
+    /// Merges the private halves of a new batch's fresh keys into the held set
+    /// (all or nothing) and adds the batch's ledger entry, attributed to
+    /// `network`; it closes the ledger change [`Self::take_list`] began.
+    /// Errors: [`RefillError::OverCap`], [`RefillError::RepeatedId`] or the
+    /// ledger's refusal; nothing changes then.
     pub(super) fn merge_batch(
         &mut self,
         private: Option<PrivateOneTimePrekeys>,
@@ -182,12 +176,10 @@ impl State {
         self.ledger = std::mem::take(&mut self.ledger).without_ids(&silent);
     }
 
-    /// Writes the three records, and `raise` of the signed counter, in one
-    /// transaction.
-    ///
-    /// # Errors
-    /// [`ProfileError::PublicationChanged`] when another handle wrote one of
-    /// them since the read (nothing is written); the store's errors.
+    /// Writes the three records and `raise` of the signed counter in one
+    /// transaction. Errors: [`ProfileError::PublicationChanged`] when another
+    /// handle wrote one of them since the read (nothing is written), and the
+    /// store's.
     pub(super) fn commit(
         &self,
         profile: &Profile,

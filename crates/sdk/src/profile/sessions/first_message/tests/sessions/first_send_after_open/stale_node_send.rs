@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The product path against a stale node (ADR 0014 section 2.9 row 1, ADR 0011
-//! section 2.6 "Freshness beyond R3"; finding F3 of SL-PS928, option B; closer
-//! PS-925). A `Messenger` over a real profile and real records sends twice in one
-//! open to a contact whose current list revokes a key, while the one node it
-//! asks serves an older list that still shows the key active.
+//! section 2.6 "Freshness beyond R3", option B). A `Messenger` over a real
+//! profile and real records sends twice in one open to a contact whose current
+//! list revokes a key, while the one node it asks serves an older list that
+//! still shows the key active.
 //!
 //! What the test pins is the bound the residual row states, not a wish: the
 //! send that meets a stale node still seals for the revoked key and delivers it
-//! (the exposure, bounded to one copy per active device id of the stale list, at
-//! most 127 of them); the next send, after the node serves the revoking list,
-//! delivers nothing to the key. The product path asks for the list once per send,
-//! so two sends are two list fetches, and the seal asks no second time. The same
-//! node also shows that the product path records only the devices the fetched
-//! list shows active, which is what confirms a sender on the receive side.
+//! (the exposure, bounded to one copy per active device id of the stale list,
+//! at most 127 of them); the next send, after the node serves the revoking
+//! list, delivers nothing to the key. The product path asks for the list once
+//! per send, so two sends are two list fetches, and the seal asks no second
+//! time. The same node also shows that the product path records only the
+//! devices the fetched list shows active, which is what confirms a sender on
+//! the receive side.
 
 use std::{
     future::Future,

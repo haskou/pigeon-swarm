@@ -33,16 +33,10 @@ impl From<SigningRefusal> for SdkError {
 
 impl Profile {
     /// The standing of this device's own key in the join of `lists` and the
-    /// kept list.
-    /// Removed when D16 holds ([`Profile::own_device_is_removed`]); else the
-    /// status of the join (D12, D13, `DeviceSet::status`), where a key the join
-    /// revokes reads as removed too, the refusing side. Nothing is read from
-    /// the network.
-    ///
-    /// # Errors
-    /// The errors of [`Profile::own_device_is_removed`] and of
-    /// [`Profile::published_records`]; [`SdkError::PeerRecord`] with
-    /// `DeviceListFull` when the join holds more keys than a list names.
+    /// kept list: removed when D16 holds, else the status of the join (D12,
+    /// D13), where a key the join revokes reads as removed too, the refusing
+    /// side. Reads nothing from the network. Errors: those of
+    /// `own_device_is_removed` and `published_records`.
     pub(crate) fn own_key_standing(
         &self,
         account_id: &AccountId,
@@ -63,12 +57,9 @@ impl Profile {
     }
 
     /// Refuses to link a device unless this device's own key is active: a
-    /// standby device links nothing, and a removed one signs nothing (removed
-    /// in the observed set, or in the join of the lists).
-    ///
-    /// # Errors
-    /// [`SdkError::OwnKeyStandby`], [`SdkError::OwnDeviceRemoved`]; the errors
-    /// of [`Profile::own_key_standing`].
+    /// standby device links nothing, a removed one signs nothing. Errors:
+    /// `OwnKeyStandby`, `OwnDeviceRemoved`, those of
+    /// [`Profile::own_key_standing`].
     pub(crate) fn refuse_linking_unless_active(
         &self,
         account_id: &AccountId,
@@ -81,15 +72,10 @@ impl Profile {
     }
 
     /// Refuses to revoke `target` unless this device's own key is active, or
-    /// the device is standby and `target` is its own key: the only revocation
-    /// a standby device may make. A removed device revokes nothing (removed in
-    /// the observed set, or in the join of the lists).
-    ///
-    /// The revocation entries call this before they sign.
-    ///
-    /// # Errors
-    /// [`SdkError::OwnKeyStandby`], [`SdkError::OwnDeviceRemoved`]; the errors
-    /// of [`Profile::own_key_standing`].
+    /// the device is standby and `target` is its own key: the only revocation a
+    /// standby device may make. A removed device revokes nothing. Called before
+    /// the revocation entries sign. Errors: `OwnKeyStandby`,
+    /// `OwnDeviceRemoved`, those of `own_key_standing`.
     pub(crate) fn refuse_revoking_unless_allowed(
         &self,
         account_id: &AccountId,

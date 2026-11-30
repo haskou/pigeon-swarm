@@ -9,7 +9,7 @@ pub(crate) enum OpenMode {
     OpenOrCreate,
     /// Create a profile and refuse a path that holds one: the caller decided
     /// from its own state that nothing is there, and must never end up holding
-    /// a profile that another caller of the same path made (PS-693).
+    /// a profile that another caller of the same path made.
     CreateNew,
     /// Open the profile that is there and never create one.
     OpenExisting,

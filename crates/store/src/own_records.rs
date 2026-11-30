@@ -15,7 +15,7 @@
 //! an equal version. Layout and the mark: ADR 0025 section 2.8.7, `own_records.rs`.
 
 use crate::contacts::{MAX_SIGNED_RECORD_BYTES, SignedRecord};
-use crate::database::{Database, RecordWriter, Transaction};
+use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{OwnRecordError, StoreError};
 use crate::own_device_notices;
 use pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition;
@@ -294,7 +294,7 @@ pub fn replace_in(
 }
 
 fn replace_with(
-    writer: &impl RecordWriter,
+    writer: &impl RawRecords,
     expected: Option<&OwnRecords>,
     new: &OwnRecords,
     observed: Observed<'_>,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Row W10, first check: a message to the own account is refused before any
-//! request, on every path (spec section 3.8.11, "Kind"; carried LOW-1 of the
-//! review of PS-1308). The sibling step is the one sender to an own device.
+//! request, on every path (spec section 3.8.11, "Kind"). The sibling step is
+//! the one sender to an own device.
 
 use pigeon_core::payload::SizeClass;
 use pigeon_crypto::device::DeviceId;

@@ -1,23 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The events of the own-device notice (ADR 0027 section 2.5): one async
-//! stream that every front end reads the same way. It is a plain channel, so
-//! it needs no runtime flavour, no thread and no platform `cfg`; a desktop
-//! client, a web client, the CLI and a bot read it with `next().await`.
+//! Doc-dense by design: it states the queue bound of threat T9.
 //!
-//! There is no switch that turns the events off (section 2.5, threat T9): a
-//! commit that raised notices always queues [`OwnDeviceEvent::OwnDeviceListNotice`]
-//! **after** the commit, and every unlock queues
-//! [`OwnDeviceEvent::PendingOwnDeviceListNotices`] while a notice is pending.
-//! The queue is unbounded, and its length is not bounded by the store (review
-//! SL-PS804 I1): every event of a commit that adds a notice is bounded by the
-//! store's 3 198 notices (ADR 0027 section 2.4), but the `ObservationFull`
-//! record is reset, not added, so each list of a higher version at the cap
-//! queues one more event of one notice under a new change id. Each of those
-//! needs a list the seed holder signed that passes both signatures, at most
-//! one per own-list fetch or path of section 2.2. A stream that is never taken
-//! keeps those events for as long as the profile is open. A front end that
-//! never reads the stream loses nothing: the store keeps the notices and
-//! `Profile::pending_own_device_notices` reports them.
+//! The events of the own-device notice (ADR 0027 section 2.5): one async stream
+//! that every front end reads the same way, a plain channel with no runtime
+//! flavour or platform `cfg`. No switch turns the events off (section 2.5,
+//! threat T9): a commit that raised notices always queues
+//! [`OwnDeviceEvent::OwnDeviceListNotice`] after the commit, and every unlock
+//! queues [`OwnDeviceEvent::PendingOwnDeviceListNotices`] while a notice is
+//! pending. The queue is unbounded: a commit's events are bounded by the
+//! store's 3 198 notices (section 2.4), but `ObservationFull` is reset, not
+//! added, so each list of a higher version at the cap queues one more event,
+//! and each needs a list the seed holder signed with both signatures, at most
+//! one per own-list fetch (2.2). The store keeps the notices
+//! (`Profile::pending_own_device_notices`).
 
 use std::sync::Mutex;
 

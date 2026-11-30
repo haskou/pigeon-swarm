@@ -13,11 +13,10 @@ fn plant_a_creation_stopped_before_its_rename(store: &CountingKeyStore, path: &P
 }
 
 /// A creation at a path where an earlier creation stopped after its key file
-/// clears that key file with its staging database and creates, on both tiers and
-/// in both creation modes (an identity, `OpenOrCreate`; a recovery, `CreateNew`):
-/// the new key file is another one, the staging database is gone, the profile
-/// opens again, and on T1 the item of the old key file is retired by the clean-up
-/// after the clearing.
+/// clears that key file with its staging database and creates, on both tiers
+/// and in both modes (`OpenOrCreate`, `CreateNew`): the new key file is another
+/// one, the staging database is gone, the profile opens again, and on T1 the
+/// old item is retired by the clean-up after the clearing.
 #[test]
 fn a_creation_clears_an_incomplete_creation_and_creates() {
     let tiers = [

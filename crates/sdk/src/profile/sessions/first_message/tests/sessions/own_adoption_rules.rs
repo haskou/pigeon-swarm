@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The rule of the adoption of a served own list (spec section 3.10.4 point 4;
-//! card PS-1309, tests L7 to L12 and L17 of the holder note): the own key holds
-//! its id, a signature that fails adopts nothing, the swap is retried as a
-//! whole, the adoption commits with its observation, and a publication fetch
-//! never adopts. The scene is the one of `own_adoption`.
+//! The rule of the adoption of a served own list (spec section 3.10.4 point 4):
+//! the own key holds its id, a signature that fails adopts nothing, the swap is
+//! retried as a whole, the adoption commits with its observation, and a
+//! publication fetch never adopts. The scene is the one of `own_adoption`.
 
 use std::{cell::Cell, rc::Rc};
 

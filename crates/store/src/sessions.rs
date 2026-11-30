@@ -23,7 +23,7 @@ use pigeon_crypto::session::record::{
     SessionStoreFailure,
 };
 
-use crate::database::{Database, RecordWriter, Transaction};
+use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{SessionError, StoreError};
 
 /// The prefix of a row name; the address of the device follows. Every name that
@@ -52,7 +52,7 @@ pub fn row_name(address: &SessionRecordAddress) -> String {
 /// demands (ADR 0011 section 2.6). Rows share the table of every record and
 /// names are text, so the compiler cannot forbid this value: the public writers
 /// of `Database` and `Transaction` call this first, before any SQL. The
-/// crate-private `RecordWriter` does not, and only [`SessionRows`] (through
+/// crate-private `RawRecords` does not, and only [`SessionRows`] (through
 /// `Session::commit_record`) and [`plant_row_for_a_test`] use it for these names.
 ///
 /// The comparison is byte-exact: `SESSION.V1.x` is another name, which
@@ -88,12 +88,12 @@ pub fn plant_row_for_a_test(
     name: &str,
     value: &[u8],
 ) -> Result<(), StoreError> {
-    RecordWriter::put(database, name, value)
+    RawRecords::put(database, name, value)
 }
 
 /// The record of `address` as the table reads it, `None` for a missing row.
 fn read_from(
-    reader: &impl RecordWriter,
+    reader: &impl RawRecords,
     address: &SessionRecordAddress,
 ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
     let stored = reader
@@ -174,13 +174,12 @@ impl SessionRecordStore for SessionRows<'_, '_> {
         // The transaction holds the write lock from its start, so nothing can
         // change the row between the read and the swap; a swap that still
         // reports a change is a failure, never a silent success.
-        let swapped = match RecordWriter::get(self.transaction, &name)
-            .map_err(|_| SessionStoreFailure)?
-        {
-            None => RecordWriter::put_if_absent(self.transaction, &name, record),
-            Some(current) => RecordWriter::replace_if(self.transaction, &name, &current, record),
-        }
-        .map_err(|_| SessionStoreFailure)?;
+        let swapped =
+            match RawRecords::get(self.transaction, &name).map_err(|_| SessionStoreFailure)? {
+                None => RawRecords::put_if_absent(self.transaction, &name, record),
+                Some(current) => RawRecords::replace_if(self.transaction, &name, &current, record),
+            }
+            .map_err(|_| SessionStoreFailure)?;
         if swapped {
             Ok(())
         } else {

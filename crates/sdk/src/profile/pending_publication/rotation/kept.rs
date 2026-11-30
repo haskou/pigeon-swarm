@@ -14,13 +14,10 @@ use crate::profile::{Profile, ProfileError, pending_publication::signed_floor::S
 
 impl Profile {
     /// The record of the last rotation, strictly read for this device against
-    /// `prekeys` and the signed counter in `floor`.
-    ///
-    /// # Errors
-    /// [`RotationError::RetiredPairWithoutRecord`] when no record is stored (a
-    /// retired pair is held, so the rotation that made it wrote one);
-    /// [`ProfileError::StoredRecordMalformed`] (`RotationRecord`) for any other
-    /// shape; the store's errors and the device key's.
+    /// `prekeys` and the counter in `floor`. Errors:
+    /// [`RotationError::RetiredPairWithoutRecord`] when none is stored,
+    /// `StoredRecordMalformed` for any other shape, and the store's and key's
+    /// errors.
     pub(super) fn kept_record(
         &self,
         prekeys: &PrivatePrekeys,

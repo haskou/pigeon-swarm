@@ -12,7 +12,7 @@ use pigeon_proto::identity_records::NetworkId;
 use crate::linking::GrantSender;
 use crate::profile::devices::own_observation::tests::Scene;
 
-/// Killer: a profile that holds a mailbox in a network gives one grant for it,
+/// A profile that holds a mailbox in a network gives one grant for it,
 /// under the sender the caller names; an empty list would send a new device
 /// with no way to write to the mailboxes of its account.
 #[test]

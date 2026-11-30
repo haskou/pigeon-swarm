@@ -1,23 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Who holds a device id of a contact: the one rule of the contact side, as
-//! `Profile::own_holder_in` is for the own account (ADR 0011 section 2.6, rule R4: a session, a grant or a message goes to and
-//! comes from the active holder of an id, never to another key that held the id
-//! before).
-//!
-//! The rule is three calls on the verified `DeviceList` of a [`StoredContact`]:
-//!
-//! - [`StoredContact::holder_of`]: the active holder of an id, or `None`;
-//! - [`StoredContact::ensure_holder`]: the holder of the id of a device, when it
-//!   is that very key (an id that went to another key is no holder of the
-//!   device);
-//! - [`StoredContact::active_holders`]: every active holder, ascending by id.
-//!
-//! [`same_holder`] is the one comparison of two holders of one id, shared by
-//! `ensure_holder` and by the pin of a send that keeps its holder across rounds.
-//!
-//! None of them decides what a missing holder means. A send maps it to
-//! `DirectoryError::DeviceNotActive` and a receive to `ReceiveError::NoActiveHolder`
-//! at its call site.
+//! `Profile::own_holder_in` is for the own account (ADR 0011 section 2.6, rule
+//! R4): a session, grant or message goes to and comes from the active holder of
+//! an id, never another key that held it before. A missing holder is mapped by
+//! the caller: a send to `DeviceNotActive`, a receive to `NoActiveHolder`.
 
 use pigeon_crypto::{device::DeviceId, identity_records::device_list::RemoteDevice};
 

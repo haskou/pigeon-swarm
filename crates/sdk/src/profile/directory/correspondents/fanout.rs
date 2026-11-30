@@ -11,9 +11,7 @@ use crate::{contacts::StoredContact, error::SdkError, profile::Profile};
 
 impl Profile {
     /// The fan-out records, ascending by account, and the count of stored
-    /// values that did not read canonically (pending, never changed).
-    ///
-    /// # Errors
+    /// values that did not read canonically (pending, never changed). Errors:
     /// [`SdkError::Store`] for a failure of the database.
     pub(crate) fn pending_fanouts(&self) -> Result<Pending, SdkError> {
         Ok(grant_fanout::list(&self.database)?)
@@ -21,14 +19,9 @@ impl Profile {
 
     /// Records that the grant-only message for `entry` went out, in one
     /// compare-and-swap against `record`, and drops every entry whose device
-    /// the verified list of `contact` no longer lists as active or whose network
-    /// is no longer grantable (an own mailbox the contact lists: the gate's
-    /// [`Profile::grantable_networks`], the rule the fan-out sends by), so a
-    /// record never outgrows its bound. Returns the record as stored.
-    ///
-    /// # Errors
-    /// [`SdkError::Store`]: `FanoutChanged` when the record moved since it was
-    /// read; `Sqlite`.
+    /// `contact` no longer lists as active or whose network is no longer
+    /// grantable ([`Profile::grantable_networks`]), so the record keeps its
+    /// bound. Errors: `Store` (`FanoutChanged`).
     pub(crate) fn mark_fanout_done(
         &self,
         record: &FanoutRecord,
@@ -50,16 +43,10 @@ impl Profile {
     }
 
     /// Whether `record` still has a grant-only message to send: an active
-    /// device of `contact` of which this device holds a carried grant in a
-    /// network where it has a mailbox and the correspondent lists the network,
-    /// and that is not recorded done. A device without a carried grant is not
-    /// outstanding: it is healed by the intro path (spec section 3.8.11). The
-    /// grant is only counted ([`Profile::holds_grant`]), never opened: a held
-    /// record whose key does not open is pending, and the send skips it.
-    ///
-    /// # Errors
-    /// [`SdkError::Store`] for a failure of the database or a held record that
-    /// is not exactly what the store writes.
+    /// device of `contact` with a carried grant in a network where this device
+    /// has a mailbox and the correspondent lists, not recorded done. A device
+    /// without a grant is healed by the intro path (spec section 3.8.11). The
+    /// grant is only counted ([`Profile::holds_grant`]), never opened.
     pub(crate) fn fanout_outstanding(
         &self,
         record: &FanoutRecord,
@@ -78,11 +65,8 @@ impl Profile {
     }
 
     /// Deletes `record`, which has nothing left to send (or whose correspondent
-    /// is this account).
-    ///
-    /// # Errors
-    /// [`SdkError::Store`]: `FanoutChanged` when the stored value is no longer
-    /// the bytes `record` was read as (nothing is deleted); `Sqlite`.
+    /// is this account). Errors: `Store` (`FanoutChanged` when the stored bytes
+    /// moved; nothing is deleted).
     pub(crate) fn finish_fanout(&self, record: &FanoutRecord) -> Result<(), SdkError> {
         Ok(grant_fanout::finish(&self.database, record)?)
     }

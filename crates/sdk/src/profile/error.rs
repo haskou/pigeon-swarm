@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+//! Doc-dense by design: a public error enum documents each variant.
+//!
 //! The error of opening or creating a profile ([`ProfileError`]) and the
 //! single-open lock of the profile file that raises
 //! [`ProfileError::AlreadyOpen`].
@@ -49,23 +51,18 @@ pub enum ProfileError {
          finish; nothing was removed: create or link again at this path to clear them"
     )]
     IncompleteCreation,
-    /// The profile is the one a recovery from the seed made and kept after a
-    /// `DeviceList` of its own may have reached a node, and no verified list a
-    /// node serves has shown the device listed yet (ADR 0025 section 2.8.4, the
-    /// recovery paragraph, point 1). It is not a usable identity: no send,
-    /// receive, linking or revocation. Finish the recovery with
-    /// [`RecoveryCandidate::finish`](crate::recovery::RecoveryCandidate::finish)
-    /// or give it up with
-    /// [`RecoveryCandidate::give_up`](crate::recovery::RecoveryCandidate::give_up).
+    /// The profile is the one a recovery from the seed made, kept after a
+    /// `DeviceList` of its own may have reached a node, with no verified served
+    /// list showing the device yet (ADR 0025 section 2.8.4, point 1). Not a
+    /// usable identity: no send, receive, linking or revocation. Finish or give
+    /// up the recovery.
     #[error("the recovery of this profile is not finished; its device list is unconfirmed")]
     ListingUnconfirmed,
     /// A node answered `STALE` to a resent bundle or batch and no signature of
-    /// this device can answer it (ADR 0014 section 2.6 rule (b), spec section 1,
-    /// decision row "Re-sign window and publication exits"). `cause` says why;
-    /// nothing was signed or written for that answer. The node at
-    /// `node_address` (the address the publication was kept for) is at fault, or
-    /// this profile is a restored copy whose key went on after the backup; the
-    /// message of the cause says what to do. Public data only.
+    /// this device can answer it (ADR 0014 section 2.6 rule (b)). `cause` says
+    /// why; nothing was signed or written. The node at `node_address` is at
+    /// fault, or this profile is a restored copy whose key went on after the
+    /// backup. Public data only.
     #[error("the node at {node_address} refused the publication: {cause}")]
     PublicationNodeFault {
         /// The address of the node the publication is signed for.
@@ -188,12 +185,10 @@ impl std::fmt::Display for StoredRecord {
 }
 
 /// Why a `STALE` answer to a resent publication could not be answered by a
-/// signature of this device (the four cases of the module `exits` of
-/// `pending_publication`). Public data only: no number of a floor is in it.
-///
-/// Only [`NodeFaultCause::BeyondWindow`] opens the exit of
-/// [`RecoveryCandidate::give_up_stuck_publication`](crate::recovery::RecoveryCandidate::give_up_stuck_publication):
-/// the other three are a node that answers badly, not a key that went on.
+/// signature of this device (the four cases of `pending_publication` `exits`).
+/// Public data only: no floor number. Only [`NodeFaultCause::BeyondWindow`]
+/// opens the exit of `RecoveryCandidate::give_up_stuck_publication`: the other
+/// three are a node that answers badly, not a key that went on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum NodeFaultCause {

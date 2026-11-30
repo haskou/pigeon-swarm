@@ -1,23 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What an answer to a refill batch means (ADR 0014 section 2.6.1; spec 4.9.6
-//! rule (b)). No answer frees a key: every key stays in the held set until a
-//! first message spends it or the retired list wipes it.
+//! rule (b)). No answer frees a key: every key stays held until a first message
+//! spends it or the retired list wipes it.
 //!
-//! - **A report** that can be true of the batch confirms it: the keys counted in
-//!   `rejected` (the last of the batch, since a node stores in order) go on the
-//!   list of the node, and the keys the report shows gone are stamped
-//!   (`custody`). One that cannot be true (`rejected` above the batch, `stored`
-//!   below the keys kept or above the cap of 100) is [`RefillError::ReceiptInvalid`]
-//!   and changes nothing.
-//! - **A refusal** of the first request of a batch shows that an honest node
-//!   stored nothing: the keys of the batch that were drawn in this call go on the
-//!   list, and the keys it took from the list are retired.
-//! - **`STALE`** is a refusal too; its floor is handed back, and the first request
-//!   is signed once more above it with the same keys.
-//! - **A refusal or `STALE` of bytes sent again** proves nothing about the request
-//!   before it: every key of the batch is retired.
-//! - **Anything else** (a timeout, `INTERNAL`, an answer that does not parse)
-//!   proves nothing: the keys and the signed bytes stay, to be sent again first.
+//! - A report that can be true of the batch confirms it: the `rejected` keys
+//!   (the batch's last, a node stores in order) go on the node's list and the
+//!   keys shown gone are stamped (`custody`). One that cannot be true
+//!   (`rejected` above the batch, `stored` below the kept keys or above the
+//!   cap of 100) is [`RefillError::ReceiptInvalid`] and changes nothing.
+//! - A refusal of the first request shows an honest node stored nothing: the
+//!   keys drawn in this call go on the list, those taken from it are retired.
+//!   `STALE` is a refusal too: the request is signed again above its floor.
+//! - A refusal or `STALE` of a resend proves nothing about the request before
+//!   it: every key of the batch is retired. Anything else keeps the keys.
 
 use std::cell::Cell;
 
@@ -65,13 +60,9 @@ pub(super) enum Transmitted {
 }
 
 /// Sends `batch` to the node and applies what it answers (the module
-/// documentation). `reached` is set once the batch is handed to the node's
-/// connection, whatever comes back.
-///
-/// # Errors
-/// [`RefillError::ReceiptInvalid`] for an answer that cannot be true,
-/// [`RefillError::Sdk`] for a failure that proves nothing (the batch stays
-/// unconfirmed), and the errors of writing the records.
+/// documentation); `reached` is set once the batch is handed to the connection,
+/// whatever comes back. Errors: [`RefillError::ReceiptInvalid`] for an answer
+/// that cannot be true, [`RefillError::Sdk`] for a failure that proves nothing.
 pub(super) async fn transmit<N: DirectoryNode>(
     profile: &Profile,
     directory: &mut DirectoryClient<N>,
@@ -136,14 +127,11 @@ impl Profile {
         Ok(first_request.get())
     }
 
-    /// The node took `batch` (signed for the node `node_peer_id`) and reported
+    /// The node took `batch` (signed for `node_peer_id`) and reported
     /// `receipt`: confirms it in the ledger and stamps the keys the report
-    /// shows gone. The path that signed it sent it itself, so no resend is
-    /// kept; a report that cannot be true leaves it unconfirmed.
-    ///
-    /// # Errors
-    /// [`ProfileError::PublicationChanged`] when another handle kept changing
-    /// the records or the held set is gone; the damaged-record and store errors.
+    /// shows gone. The path that signed it sent it, so no resend is kept; a
+    /// report that cannot be true leaves it unconfirmed. Errors:
+    /// `PublicationChanged`, damaged records, the store's.
     pub(crate) fn confirm_published_batch(
         &self,
         node_peer_id: &[u8],

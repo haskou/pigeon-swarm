@@ -606,7 +606,7 @@ fn a_profile_at_the_path_is_refused_and_left_alone() {
 /// Makes `link` a symbolic link to `target` with the system's `ln -s`, so this
 /// crate carries no platform cfg (spec section 2.2); `false` where the system
 /// has no `ln`.
-fn link_directory(target: &str, link: &Path) -> bool {
+pub(super) fn link_directory(target: &str, link: &Path) -> bool {
     match std::process::Command::new("ln")
         .arg("-s")
         .arg(target)

@@ -4,12 +4,12 @@
 //! profiles with real keys, real signed lists, real bundles and real libsignal
 //! sessions. Only the network is scripted (`mesh`).
 //!
-//! Every test names one behaviour of the table rows the card PS-810 implements
+//! Every test names one behaviour of the table rows this step implements
 //! (W9; the own-account refusal of W10; the sibling checks of D12 and D15 on
 //! the list the step reads). What a sibling does with the blob (G5, G6, G10) is
-//! the receive card PS-1310; the ordering of the step inside the run of the
-//! rotation (after the registration of version + 1 and after the grant-only
-//! messages of the correspondents) is the executor of PS-808.
+//! the receive side; the ordering of the step inside the run of the rotation
+//! (after the registration of version + 1 and the grant-only messages of the
+//! correspondents) is the executor's.
 
 mod counterexamples;
 mod delivery;

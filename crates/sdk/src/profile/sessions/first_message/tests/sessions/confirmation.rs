@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Rule R3 of ADR 0011 section 2.6 on real profiles (PS-491): a `0x01` record,
+//! Rule R3 of ADR 0011 section 2.6 on real profiles: a `0x01` record,
 //! made by a first message, sends only after one `DeviceList` fetched from a
 //! node shows its key as the active holder of its id. Real `SQLCipher` files,
 //! real libsignal sessions, real signed records; the only doubles are the
@@ -411,8 +411,8 @@ async fn a_fork_of_the_held_list_never_confirms() {
     let refused = send(&bob, &mut alice, b"a reply").await;
 
     // The outcome is pinned, not the variant of the refusal (a fork refusal may
-    // change its error, PS-921): nothing is sealed, the key is not dropped as
-    // revoked and nothing is stored.
+    // change its error): nothing is sealed, the key is not dropped as revoked
+    // and nothing is stored.
     assert!(refused.is_err(), "{refused:?}");
     assert!(
         !matches!(

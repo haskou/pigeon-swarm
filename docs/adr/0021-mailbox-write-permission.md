@@ -2254,6 +2254,41 @@ like every `Register`.
 `Receiver`. By role, the node of the own mailbox is the class U node of `NodeRoles` and the first node of the card;
 the intro node is its class N node, where the device holds its bundle and one-time prekeys and reads its intro queue.
 
+**`crates/sdk/src/profile/devices/grants/gate.rs` (the grant gate of the profile).**
+
+The gate loads the facts of a write grant (a received message, a sibling's batch or an outgoing grant), asks the verdict
+of `pigeon_core::grants::gate` (`gate` for the received rows, `send_refusal` for W10, the checks in the fixed order that
+module names) and acts on it: a drop stores nothing and logs nothing, and a load that fails reads as a drop (the receive
+rows) or propagates (W10). The listed-network check is the one function `network_listed`, which every path calls, the
+gate and the linking carriers alike. Rows of spec section 3.2.1 and where each runs:
+
+| Row | Path | Function |
+|---|---|---|
+| G1, G2 | a grant in a message opened on a session record | `Profile::receive_grant`, which runs `keep_received_grant` or `hold_bound_record_grant` by the provenance of the record |
+| G3, G4 | the receive-side R3 of a held grant | `device_send/grant_confirm.rs` keeps it with `Profile::keep_grant` |
+| G5 | a sibling device's one-entry batch | `Profile::hold_own_grant` |
+| G6, G7 | the keep of a sibling's grant | `Profile::keep_own_grant` |
+| W10 | a grant this device offers | `Profile::seal_refusal`; before any request for the peer, `held_contact_grant_refusal` asks it on the contact the profile holds |
+| W10 | the answer to an accepted correspondent's intro message | `Profile::intro_answer_refusal` (`gate/answer.rs`); bound B1 and the answer in `sessions/intro_answer.rs` |
+
+The rows outside the gate, each with its own store step:
+
+| Row | Path | Where |
+|---|---|---|
+| G8 | the linking carriers: the provisioning on the new device at activation, the A8 grants of the reply on the existing device | the new device checks the networks with `network_listed` in `new_device_draft/carried.rs::check_networks` (the whole set is refused when one grant is unlisted) and stores in `carried.rs::store`; the existing device checks them in A8 (`linking/existing_side/existing/accept.rs`) and stores in `Profile::store_linked_device_grants` (`devices/grants/linked.rs`); the new device's N2 (`linking/new_device_side/receive.rs`) and the grant plan (`linking/wire/grants.rs::plan_grants`) call `network_listed` too. These stores are not behind the gate and have no own-mailbox half: the carrier is the user's own linking |
+| G9 | an overflow batch of a linking | not built (milestone M4); when it lands it calls `network_listed` and goes through the gate or is named here |
+| G10 | the store every kept grant reaches | `pigeon_store::received_grants::store` and `store_in`: the one implementation of the store rules |
+
+What each gate row loads. G1, G2: the accepted correspondent and the networks the own mailboxes hold; the sender's
+networks and the holder of its id in the list held before the message come in `GrantSource`; G2 holds the grant in
+memory (`HeldGrant`) until the receive-side R3 keeps it (G3), so a stranger causes no fetch. G5: the batch is counted
+once and its one entry is judged against the own `IdentityDoc` of the kept records; the grant is held (`HeldOwnGrant`).
+G6, G7: the keep reads the holder of the sender's id (`Profile::own_holder`) inside the transaction that stores the
+grant, so a revocation committed since is seen by the write; the record the message came on is never promoted. W10: the
+correspondent, the own mailboxes and the held contact; a grant-only message that fails seals nothing. The store's own
+rules (one grant per sender device and network, the mailbox id fixed, a lower version ignored; row G10) judge every grant
+that passes.
+
 ## 3. What each actor learns, before and after
 
 "Before" is the baseline that this decision rejects (1.2): mailbox key = device authentication key, no write check.

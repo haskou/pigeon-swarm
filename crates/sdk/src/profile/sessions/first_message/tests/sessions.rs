@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sessions table of a real profile (PS-484, ADR 0011 section 2.6, rules R1
+//! The sessions table of a real profile (ADR 0011 section 2.6, rules R1
 //! to R4): two real profiles (`SQLCipher` files, Argon2id at its production
 //! cost), real libsignal sessions, real signed records, real CB1 bindings. The
 //! only double is the directory connection, which serves the records and the
 //! bundle a node would and counts what is asked of it. A "restart" opens the
 //! profile file again, so nothing but the database survives it.
 //!
-//! The replay of a first message after a restart is PS-457 and is not tested
-//! here.
+//! The replay of a first message after a restart is not tested here.
 
 use crate::profile::environment::DraftEnvironment;
 use pigeon_core::{payload::SizeClass, registration::FirstRecords};
@@ -196,7 +195,7 @@ impl Party {
     fn plant_row_at(&self, name: &str, value: &[u8]) {
         #[expect(
             clippy::disallowed_methods,
-            reason = "reviewed site (PS-952): the one place the first-message tests plant a session row the table would never write (a damaged value, another device's row, a row back under a revoked key); the generic writers refuse the sessions namespace (ADR 0011 section 2.6, SL-PS881 F2)"
+            reason = "reviewed site: the one place the first-message tests plant a session row the table would never write (a damaged value, another device's row, a row back under a revoked key); the generic writers refuse the sessions namespace (ADR 0011 section 2.6)"
         )]
         let planted = plant_row_for_a_test(&self.profile.database, name, value);
         planted.unwrap();
@@ -509,10 +508,7 @@ async fn a_device_the_held_list_revokes_gets_no_send_on_its_send_ready_record() 
         .profile
         .accept_contact(&bob.account_id(), &bob.identity_doc, &revoking)
         .unwrap();
-    assert!(
-        alice.row_for(&bob).is_none(),
-        "the revocation took the row (PS-348)"
-    );
+    assert!(alice.row_for(&bob).is_none(), "the revocation took the row");
     // The row back under the revoked key, as a restored file would hold it: the
     // refusal below is the holder check of the send, not the missing row.
     alice.plant_row_for(&bob, &row_before);

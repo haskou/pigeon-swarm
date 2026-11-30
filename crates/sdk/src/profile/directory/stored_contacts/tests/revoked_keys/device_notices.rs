@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The notice of a removed contact device (ADR 0011 section 2.6, merge list,
-//! point 6.6; cases D1 to D9 of the holder note): a contact whose revoked set
+//! point 6.6): a contact whose revoked set
 //! gains a key raises one persisted notice in the transaction that stores the
 //! revocation, the safety number and the other devices stay, and the notice
 //! survives a restart and a stream nobody reads until the user acknowledges it.

@@ -39,35 +39,11 @@ pub(crate) struct Sent {
     pub(crate) signed_again: bool,
 }
 
-/// Sends the bundle and then the batch of `pending` and deletes the record.
-///
-/// A removed device sends nothing, a resumed publication included (ADR 0027
-/// section 2.4): the refusal comes before the first byte. Call it only after
-/// the record and the private prekeys are kept (`Profile::keep_publication`),
-/// or when both were kept by an earlier call.
-///
-/// A message the node answers `STALE` is signed again once, above the floor the
-/// node reports, inside the window of `exits` (`keys` are the keys of the
-/// account, which verify the kept bundle and the list that lists the device); a
-/// second `STALE` answer is [`ProfileError::PublicationNodeFault`]. A re-signed
-/// bundle goes with a new batch, which counts as the one re-sign of the batch.
-///
-/// The finish (the record deleted, the retired keys of a replaced batch stamped)
-/// takes its time from `clock`; a clock at or before 1970 leaves the record, and
-/// the next call sends the same bytes again.
-///
-/// The error type is the caller's own, so that each path keeps the variants it
-/// had: `E` takes a refusal or a failed request as [`SdkError`], a record that
-/// cannot be deleted as [`ProfileError`], and a list that does not list the
-/// device as [`DeviceNotListed`].
-///
-/// # Errors
-/// [`SdkError::OwnDeviceRemoved`] for a removed device; [`SdkError`] for a
-/// request that fails or that the node refuses; the errors of `exits::resign`
-/// for a `STALE` answer; [`ProfileError`] when the record cannot be deleted (the
-/// record then stays and the next publication sends the same bytes again, which
-/// the node answers as applied); [`SdkError::ClockUnusable`] at the finish, with
-/// the record kept the same way.
+/// Sends the bundle and then the batch of `pending` and deletes the record. A
+/// removed device sends nothing, a resumed publication included (ADR 0027
+/// section 2.4). A `STALE` answer is signed again once, inside the window of
+/// `exits`; a second one is `PublicationNodeFault`. A clock at or before 1970
+/// leaves the record; the next call sends the same bytes.
 pub(crate) async fn send_publication<N, E>(
     directory: &mut DirectoryClient<N>,
     profile: &Profile,
@@ -141,16 +117,10 @@ where
 
 impl Profile {
     /// The node took both messages at `now` (Unix seconds): deletes the record
-    /// and the first refusal, and stamps `now` on every retired one-time key of
-    /// a replaced batch that waited for this publication (`retired`), in one
-    /// transaction. The 30 days of those keys start here, never at signing.
-    ///
-    /// # Errors
-    /// [`ProfileError::StoredRecordMalformed`] for a damaged `RetiredPrekeys` list;
-    /// [`ProfileError::PublicationChanged`] when the list changed meanwhile;
-    /// [`ProfileError::Store`] when the write fails. The record then stays and
-    /// the next publication sends the same bytes again, which the node answers
-    /// as applied. Its one product caller is [`send_publication`].
+    /// and the first refusal and stamps `now` on every retired one-time key
+    /// that waited for this publication, in one transaction: their 30 days
+    /// start here, never at signing. On a failure the record stays; the next
+    /// publication sends the same bytes again.
     pub(super) fn finish_publication(&self, now: u64) -> Result<(), ProfileError> {
         let retired = StoredRetired::read(&self.database)?;
         let stamped = if retired.list.is_empty() {

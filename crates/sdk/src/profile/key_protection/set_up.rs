@@ -3,30 +3,16 @@
 //! (ADR 0008 section 2.10, steps 1 to 5).
 //!
 //! The T1 chain runs under one borrow of the profile lock: the store prepares
-//! the name of the item, the store of this crate records it durably in the
-//! attempt list of the path (the record mints the attempt, which holds the
-//! lock), the crypto call stores the value under that name and wraps the root
-//! key, the staging database is built under the lock the attempt holds, and the
-//! T1 key-file write consumes the attempt. The SDK builds no name
-//! and no locator: the 160-byte name comes only from the store's prepare, and the
-//! store writes it (crit 6). No step after the record removes anything: on any
-//! error the attempt is dropped, its entry stays, and the next clean-up at this
-//! path removes the item (crash points c1 to c5).
-//!
-//! On both tiers the key file of a creation is written only once its staging
-//! database is a complete, closed file (spec section 3.15.7, "Order"): the
-//! staging database is what proves a key file with no database to be the
-//! leftover of a creation, and the store refuses to create one beside a key file.
-//! The functions of this module make the keys and name the tier of the key file
-//! ([`KeyFileTier`]); the staging database, the records, the key file, the
-//! promotion and the undoing of a failure are the one staged creation
-//! ([`create_staged`]).
-//!
-//! The explicit password-only choice ([`FirstRunChoice`]) falls to T2 in the same
-//! call only after a refusal that wrote nothing but the attempt entry (a store
-//! that cannot answer now, a full or damaged list, a name already listed or no
-//! longer listed, an unusable stale T1 locator); never once the T1 key file began
-//! to be written, never on a hardware answer, never on a store that answers.
+//! the item name, the attempt list records it durably, the crypto call stores
+//! the value and wraps the root key, the staging database is built, and the
+//! key-file write consumes the attempt. The SDK builds no name and no locator:
+//! the 160-byte name comes only from the store's prepare. No step after the
+//! record removes anything: on any error the attempt is dropped, its entry
+//! stays, and the next clean-up removes the item. The files and the undoing are
+//! the staged creation ([`create_staged`]). The explicit password-only choice
+//! ([`FirstRunChoice`]) falls to T2 only after a refusal that wrote nothing but
+//! the attempt entry; never once the T1 key file began, never on a hardware
+//! answer, never on a store that answers.
 
 use pigeon_crypto::{
     error::LocalProtectionError,
@@ -64,19 +50,10 @@ use failure::{
 pub(crate) type StagingRecords<'a> = &'a dyn Fn(&Database, &RootKey) -> Result<(), StoreError>;
 
 /// Makes the keys of a new profile at the tier of the selection and the choice
-/// of `environment` (ADR 0008 section 2.3 rule 3), builds its staging database with
-/// `records`, writes its key file beside it and promotes the staging database,
-/// all through the one staged creation ([`create_staged`]), which undoes what a
-/// failed step wrote. The caller refused a database file, built `password` for
-/// a new wrap and removed the staging files of an earlier attempt first.
-///
-/// # Errors
-///
-/// [`ProfileError::Protection`] with a temporary factor error for a hardware
-/// answer and, without the choice, for a store that cannot answer;
-/// [`ProfileError::KeyStoreSetUp`] for a refusal before a write, without the
-/// choice; [`ProfileError::AlreadyExists`] when another creator wrote its key
-/// file first; otherwise the errors of the crypto calls and of the store.
+/// of `environment` (ADR 0008 section 2.3 rule 3), builds its staging database,
+/// writes its key file and promotes it through [`create_staged`]; the caller
+/// refused a database file and cleared an earlier attempt. Errors:
+/// [`ProfileError::Protection`], `KeyStoreSetUp`, `AlreadyExists`.
 pub(crate) fn write_new_key_files(
     files: &KeyFiles<'_>,
     lock: &mut ProfileLock,
@@ -144,12 +121,8 @@ fn create_on_t2(
 }
 
 /// The root key of a new device's draft and its password-only wrap (ADR 0025
-/// section 2.8.5): the draft holds no item of the credential store, so a link
-/// on T1 re-wraps this root key at its activation ([`begin_linked_t1`]).
-///
-/// # Errors
-///
-/// As `create_password_only_with_seed`.
+/// section 2.8.5): the draft holds no credential-store item, so a link on T1
+/// re-wraps it at activation ([`begin_linked_t1`]).
 pub(crate) fn draft_root_key(
     password: &Password,
     seed: &Seed,
@@ -157,7 +130,7 @@ pub(crate) fn draft_root_key(
 ) -> Result<(RootKey, WrappedRootKey), LocalProtectionError> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "the root key of a draft, password only until its activation re-wraps it (card PS-959, holder SL-HOLD-PS959-r3 A5)"
+        reason = "the root key of a draft, password only until its activation re-wraps it"
     )]
     let made = environment.with(|unlock_environment| {
         create_password_only_with_seed(password, seed, environment.wall_clock(), unlock_environment)
@@ -175,7 +148,7 @@ fn write_t2(
     let before = |error: ProfileError| T1Failure::Failed(error);
     #[expect(
         clippy::disallowed_methods,
-        reason = "the T2 branch of the set-up, after the selection or the explicit choice gave tier T2 (card PS-959, ADR 0008 section 2.3 rule 3)"
+        reason = "the T2 branch of the set-up, after the selection or the explicit choice gave tier T2 (ADR 0008 section 2.3 rule 3)"
     )]
     let made = draft_root_key(password, seed, environment);
     let (root_key, wrapped_root_key) = made.map_err(|error| before(error.into()))?;
@@ -211,7 +184,7 @@ fn write_t1<'lock>(
     let store = environment.os_keychain();
     #[expect(
         clippy::disallowed_methods,
-        reason = "the one product T1 set-up of a new root key, after the durable record (card PS-959, holder SL-HOLD-PS959-r3 A4)"
+        reason = "the one product T1 set-up of a new root key, after the durable record"
     )]
     let created = environment.with(|unlock_environment| {
         create_with_os_keychain(
@@ -252,13 +225,13 @@ fn record_an_attempt<'lock>(
 ) -> Result<RecordedAttempt<'lock>, T1Failure> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "the one product request of a T1 item name, before its record (card PS-959, holder SL-HOLD-PS959-r3 A4)"
+        reason = "the one product request of a T1 item name, before its record"
     )]
     let prepared = environment.os_keychain().prepare_locator();
     let prepared = prepared.map_err(failure_of_the_store)?;
     #[expect(
         clippy::disallowed_methods,
-        reason = "the one product record of a T1 attempt, under the profile lock (card PS-959, holder SL-HOLD-PS959-r3 A4)"
+        reason = "the one product record of a T1 attempt, under the profile lock"
     )]
     let recorded = files.record_attempt(lock, prepared);
     recorded.map_err(failure_of_the_record)
@@ -287,16 +260,10 @@ pub(crate) struct LinkedT1<'lock> {
 }
 
 /// The tier of an activation and, on T1, its set-up up to the re-wrap (ADR 0008
-/// section 2.10): the selection under the first-run choice of `environment`, the prepared
-/// name, its record under `lock`, then the T1 wrap of the draft's root key; on T2 the draft's own
-/// password-only wraps. The caller ran the clean-up after its clearing and
-/// hands the result to the staged creation ([`create_staged`]).
-///
-/// # Errors
-///
-/// As [`write_new_key_files`] for the selection and the refusals; the errors of
-/// the re-wrap (a draft whose password or database key does not open is
-/// refused before the store is asked).
+/// section 2.10): selection, prepared name, record under `lock`, then the T1
+/// wrap of the draft's root key; on T2 the draft's password-only wraps. The
+/// caller ran the clean-up; the staged creation ([`create_staged`]) takes the
+/// result. Errors as [`write_new_key_files`], and a draft that does not open.
 pub(crate) fn begin_linked_t1<'lock>(
     files: &KeyFiles<'_>,
     lock: &'lock mut ProfileLock,
@@ -337,7 +304,7 @@ fn rewrap_the_draft<'lock>(
     let store = environment.os_keychain();
     #[expect(
         clippy::disallowed_methods,
-        reason = "the one product T1 re-wrap, of a draft's root key at its activation (card PS-959, holder SL-HOLD-PS959-r3 A5; card PS-973)"
+        reason = "the one product T1 re-wrap, of a draft's root key at its activation"
     )]
     let rewrapped = environment.with(|unlock_environment| {
         rewrap_onto_os_keychain(
@@ -357,19 +324,16 @@ fn rewrap_the_draft<'lock>(
     };
     #[expect(
         clippy::disallowed_methods,
-        reason = "the attempt of a re-wrap, for the T1 key-file write of a new profile (card PS-959, crit 9)"
+        reason = "the attempt of a re-wrap, for the T1 key-file write of a new profile"
     )]
     let attempt = token.into_attempt();
     Ok(LinkedT1 { key_file, attempt })
 }
 
 impl LinkedT1<'_> {
-    /// The staging database of a T1 creation or activation, created under the lock
-    /// the attempt holds (ADR 0008 section 2.10).
-    ///
-    /// # Errors
-    ///
-    /// As `KeyFiles::create_staging_database_for_attempt`.
+    /// The staging database of a T1 creation or activation, created under the
+    /// lock the attempt holds (ADR 0008 section 2.10). Errors as the store
+    /// call.
     pub(super) fn create_staging_database(
         &mut self,
         files: &KeyFiles<'_>,
@@ -377,23 +341,18 @@ impl LinkedT1<'_> {
     ) -> Result<Database, StoreError> {
         #[expect(
             clippy::disallowed_methods,
-            reason = "the staging database of a T1 activation, under the lock its attempt holds (card PS-959, holder SL-HOLD-PS959-r3 A5)"
+            reason = "the staging database of a T1 activation, under the lock its attempt holds"
         )]
         let created = files.create_staging_database_for_attempt(&mut self.attempt, key);
         created
     }
 
-    /// The T1 locator and the key file of a T1 creation or activation; the borrow
-    /// of the lock ends here.
-    ///
-    /// # Errors
-    ///
-    /// As `KeyFiles::create_t1`, with [`KeyFileError::AlreadyExists`] when another
-    /// creator wrote its key file first.
+    /// The T1 locator and the key file of a T1 creation or activation; the
+    /// borrow of the lock ends here. Errors as `KeyFiles::create_t1`.
     pub(super) fn write_key_files(self, files: &KeyFiles<'_>) -> Result<(), StoreError> {
         #[expect(
             clippy::disallowed_methods,
-            reason = "the one product write of a linked T1 key file, from its recorded attempt (card PS-959, holder SL-HOLD-PS959-r3 A5)"
+            reason = "the one product write of a linked T1 key file, from its recorded attempt"
         )]
         let written = files.create_t1(self.attempt, &self.key_file);
         written

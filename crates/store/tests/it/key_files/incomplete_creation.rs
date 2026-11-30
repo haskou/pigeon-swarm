@@ -10,7 +10,7 @@
 
 use super::support::{
     RecordingRemovals, create, database_key, files_left, key_file, key_file_path, listed_names,
-    locator, locator_path, sibling,
+    locator, locator_path, sibling, symlink,
 };
 use pigeon_platform::keystore::{KeyLocator, PreparedLocator};
 use pigeon_platform::profile_lock::ProfileLock;
@@ -253,4 +253,57 @@ fn a_staging_database_is_never_created_beside_a_key_file() {
         );
         assert_eq!(snapshot(directory.path()), before, "planted {case} bytes");
     }
+}
+
+/// The names that a caller tells the user to remove are the files the clearing
+/// removes: each is there before the clearing and gone after it, and the list
+/// is the key file, the staging database and its journal, in that order.
+#[test]
+fn the_incomplete_creation_file_names_are_the_files_the_clearing_removes() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    create(&database, &key_file(0x20), None).unwrap();
+    leave_staging_files(&database);
+    let names = KeyFiles::new(&database, &PlatformFiles)
+        .unwrap()
+        .incomplete_creation_file_names();
+    assert_eq!(
+        names,
+        [
+            "profile.db.rootkey",
+            "profile.db.creating",
+            "profile.db.creating-journal"
+        ]
+    );
+    for name in &names {
+        assert!(directory.path().join(name).is_file(), "{name:?} before");
+    }
+
+    clear_over(&database, &PlatformFiles).unwrap();
+
+    for name in &names {
+        assert!(!directory.path().join(name).exists(), "{name:?} after");
+    }
+}
+
+/// The directory the names are in is the canonical one: a database path that is a symlink to a
+/// file elsewhere has its files, and so its names and its directory, beside the file it points at.
+#[test]
+fn the_incomplete_creation_names_and_directory_follow_the_canonical_database_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let (spelled, target) = (directory.path().join("a"), directory.path().join("b"));
+    crate::test_files::create_dir(&spelled).unwrap();
+    crate::test_files::create_dir(&target).unwrap();
+    crate::test_files::write(target.join("x"), b"").unwrap();
+    if !symlink(target.join("x").to_str().unwrap(), &spelled.join("new.db")) {
+        return;
+    }
+
+    let files = KeyFiles::new(&spelled.join("new.db"), &PlatformFiles).unwrap();
+
+    assert_eq!(
+        files.profile_directory(),
+        std::fs::canonicalize(&target).unwrap()
+    );
+    assert_eq!(files.incomplete_creation_file_names()[0], "x.rootkey");
 }

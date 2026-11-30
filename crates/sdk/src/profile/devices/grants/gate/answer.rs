@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The gate half of the grant-only answer to an accepted correspondent's message
-//! from the intro queue (spec section 4.5.5, way 2, third bullet; section 4.5.8,
-//! "A contact that lost its grant"; state-table row W10, the trigger that row G13
-//! heals through): the token an open mints, the refusal of row W10 for the
-//! answer, and the port the answer is delivered on. The answer itself (bound B1,
-//! the seals and the delivery) is `sessions/intro_answer.rs`: it seals on a stored
-//! session, so it sits above `devices`, which cannot import `sessions`.
+//! The gate half of the grant-only answer to an accepted correspondent's
+//! message from the intro queue (spec sections 4.5.5 and 4.5.8; state-table row
+//! W10, which row G13 heals through): the token an open mints, the refusal of
+//! row W10 for the answer and the port the answer is delivered on. The answer
+//! itself (bound B1, the seals, the delivery) is `sessions/intro_answer.rs`,
+//! above `devices`.
 //!
-//! **The token.** [`IntroAnswer::minted`] is its one constructor. The profile
-//! inbox calls it from `Profile::received_holding`, which only the two branches
-//! of a contact's message run, with the device decrypt-then-bind bound: it is
-//! made only for a blob of the intro queue, and only when the sender's account is
-//! an accepted correspondent, so a stranger's message request hands none.
-//!
-//! **The refusal.** [`Profile::intro_answer_refusal`] is row W10 for the answer,
-//! and the first step of it: it loads the facts and asks `send_refusal` of
-//! `pigeon_core::grants::gate`; no key is opened and no node is asked before it
-//! passed.
+//! [`IntroAnswer::minted`] is the token's one constructor. The profile inbox
+//! calls it from `Profile::received_holding`, which only the two branches of a
+//! contact's message run, with the device decrypt-then-bind bound: only for a
+//! blob of the intro queue and only when the sender's account is an accepted
+//! correspondent, so a stranger's message request hands none.
+//! [`Profile::intro_answer_refusal`] is row W10 for the answer, its first step:
+//! it loads the facts and asks `send_refusal` of `pigeon_core::grants::gate`;
+//! no key is opened and no node asked before it passed.
 
 use std::{future::Future, pin::Pin};
 
@@ -80,16 +77,11 @@ impl IntroAnswer {
 }
 
 impl Profile {
-    /// Row W10 for the answer to the message `sender` left in the intro queue
-    /// (`gate/answer.rs`, composed by `sessions/intro_answer.rs`): `Ok(Ok(()))`
-    /// when a grant for `network` may go to it, else why none may. The verdict
-    /// refuses a device of the own account first, as no accepted correspondent;
-    /// a peer whose contact is not held lists no network. Reads no key and asks
-    /// no node.
-    ///
-    /// # Errors
-    /// [`SdkError::Store`] when the contact, the correspondents or the own
-    /// mailboxes cannot be read.
+    /// Row W10 for the answer to the message `sender` left in the intro queue:
+    /// `Ok(Ok(()))` when a grant for `network` may go to it, else why none may.
+    /// The verdict refuses a device of the own account first; a peer whose
+    /// contact is not held lists no network. Reads no key, asks no node.
+    /// Errors: `SdkError::Store`.
     pub(crate) fn intro_answer_refusal(
         &self,
         sender: &RemoteDevice,

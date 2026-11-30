@@ -33,14 +33,10 @@ pub(crate) const RECORD_NAME: &str = "prekeys.rotation.v1";
 
 impl Profile {
     /// Runs the static prekey step of this open on `directory`, the class N
-    /// connection of the intro node of the receiver's network (the module
-    /// documentation gives the order of rows P5, P1 and P2 to P4).
-    ///
-    /// # Errors
-    /// [`RotationError`] for a damaged or missing record, a seed that does not
-    /// open when the rotation is due, a removed device and the store failures;
-    /// the receiver logs it and goes on. An answer of the node that does not
-    /// confirm the kept bundle is logged here and is no error.
+    /// connection of the receiver's intro node (rows P5, P1 and P2 to P4, in
+    /// the module documentation). Errors: [`RotationError`] for a damaged or
+    /// missing record, a seed that does not open when due, a removed device or
+    /// the store; the receiver logs it.
     pub(crate) async fn keep_static_prekeys<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,

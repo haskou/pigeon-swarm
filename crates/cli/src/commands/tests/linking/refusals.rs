@@ -6,7 +6,7 @@
 //! commands print map to their line through exhaustive matches in
 //! `commands/linking/refusal.rs`.
 
-use std::{error::Error, ffi::OsStr, io, path::Path};
+use std::{error::Error, ffi::OsString, io, path::Path};
 
 use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
 use pigeon_platform::{
@@ -204,22 +204,28 @@ fn a_written_profile_is_never_told_to_revoke_the_device() {
 
 /// The directory the leftover lines are tested with.
 const LEFTOVER_DIRECTORY: &str = "/data/pigeon";
-/// The database name the leftover lines are tested with.
-const LEFTOVER_DATABASE: &str = "profile.db";
 
-fn leftover_line(class: LeftoverClass, directory: &str, database_name: &str) -> String {
-    LinkingFailure::leftover_line(class, Path::new(directory), OsStr::new(database_name))
+/// The names the SDK lists for a database called `database_name`: its key file, its staging
+/// database and the journal of that.
+fn leftover_names(database_name: &str) -> Vec<OsString> {
+    ["rootkey", "creating", "creating-journal"]
+        .map(|tail| OsString::from(format!("{database_name}.{tail}")))
+        .to_vec()
+}
+
+fn leftover_line(class: LeftoverClass, directory: &str, file_names: &[OsString]) -> String {
+    LinkingFailure::leftover_line(class, Path::new(directory), file_names)
 }
 
 /// ADR 0025 R19: files proved the leftover of an activation, whose removal
 /// failed, are named with their directory, and the user gets both ways out.
 #[test]
-fn the_not_removed_line_names_the_directory_and_the_three_files() {
+fn the_not_removed_line_names_the_directory_and_the_files_of_the_list() {
     assert_eq!(
         leftover_line(
             LeftoverClass::NotRemoved,
             LEFTOVER_DIRECTORY,
-            LEFTOVER_DATABASE
+            &leftover_names("profile.db")
         ),
         "the files of a device activation that did not finish could not all be removed from \
          /data/pigeon: remove profile.db.rootkey, profile.db.creating and \
@@ -228,35 +234,56 @@ fn the_not_removed_line_names_the_directory_and_the_three_files() {
     );
 }
 
+/// The list is the whole of what is named: a shorter list names fewer files,
+/// and one file is named alone.
+#[test]
+fn the_not_removed_line_names_exactly_the_listed_files() {
+    let named = |names: &[&str]| {
+        let names: Vec<OsString> = names.iter().map(OsString::from).collect();
+        leftover_line(LeftoverClass::NotRemoved, LEFTOVER_DIRECTORY, &names)
+    };
+    assert!(
+        named(&["a.db.x"]).contains("remove a.db.x there"),
+        "{}",
+        named(&["a.db.x"])
+    );
+    assert!(
+        named(&["a.db.x", "a.db.y"]).contains("remove a.db.x and a.db.y there"),
+        "{}",
+        named(&["a.db.x", "a.db.y"])
+    );
+}
+
 /// A path that could not be checked (its lock held by another pigeon, a name
-/// unreadable) may hold a live profile: its line names no file to remove.
+/// unreadable) may hold a live profile: its line names no file to remove,
+/// whatever list it is given.
 #[test]
 fn the_not_checked_line_names_no_file_to_remove() {
-    let printed = leftover_line(
-        LeftoverClass::NotChecked,
-        LEFTOVER_DIRECTORY,
-        LEFTOVER_DATABASE,
-    );
+    let names = leftover_names("profile.db");
+    let printed = leftover_line(LeftoverClass::NotChecked, LEFTOVER_DIRECTORY, &names);
     assert_eq!(
         printed,
         "the files of a device activation that did not finish at /data/pigeon could not be \
          checked (another pigeon may be using this profile path): link this device again with \
          the same --profile path once it has ended, which removes them first"
     );
-    for named in [LEFTOVER_DATABASE, ".rootkey", ".creating"] {
-        assert!(!printed.contains(named), "{named}: {printed}");
+    for named in &names {
+        assert!(
+            !printed.contains(&*named.to_string_lossy()),
+            "{named:?}: {printed}"
+        );
     }
 }
 
-/// A control character in the directory or the database name (a newline, a
+/// A control character in the directory or in a file name (a newline, a
 /// carriage return, a terminal escape) is escaped: the line stays one line with
 /// no control character, and two paths that differ only there print differently.
 #[test]
 fn a_path_with_a_newline_stays_one_line() {
     let directory = "/data/a\nb\r\u{1b}[2Jc";
-    let database_name = "pro\nfile.db";
+    let names = leftover_names("pro\nfile.db");
     for class in [LeftoverClass::NotRemoved, LeftoverClass::NotChecked] {
-        let printed = leftover_line(class, directory, database_name);
+        let printed = leftover_line(class, directory, &names);
         assert_eq!(printed.lines().count(), 1, "{class:?}: {printed:?}");
         assert!(
             !printed.chars().any(char::is_control),
@@ -265,18 +292,21 @@ fn a_path_with_a_newline_stays_one_line() {
         for visible in ["/data/a", "[2Jc"] {
             assert!(printed.contains(visible), "{class:?}: {printed:?}");
         }
-        let without_the_newline = leftover_line(class, "/data/ab\r\u{1b}[2Jc", database_name);
+        let without_the_newline = leftover_line(class, "/data/ab\r\u{1b}[2Jc", &names);
         assert_ne!(printed, without_the_newline, "{class:?}");
     }
-    let name_with_a_newline =
-        leftover_line(LeftoverClass::NotRemoved, LEFTOVER_DIRECTORY, database_name);
+    let name_with_a_newline = leftover_line(LeftoverClass::NotRemoved, LEFTOVER_DIRECTORY, &names);
     assert!(
-        name_with_a_newline.contains("file.db.rootkey"),
+        name_with_a_newline.contains("pro\\nfile.db.rootkey"),
         "{name_with_a_newline:?}"
     );
     assert_ne!(
         name_with_a_newline,
-        leftover_line(LeftoverClass::NotRemoved, LEFTOVER_DIRECTORY, "profile.db")
+        leftover_line(
+            LeftoverClass::NotRemoved,
+            LEFTOVER_DIRECTORY,
+            &leftover_names("profile.db")
+        )
     );
 }
 

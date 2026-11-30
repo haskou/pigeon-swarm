@@ -30,17 +30,11 @@ use crate::{
 };
 
 impl Profile {
-    /// Rotates the pair of `held`, signs the bundle of the new pair at the
-    /// version after the one in `floor`, and writes the sealed set, the record of
-    /// the rotation and the raised counter in one transaction. Returns the record
-    /// to send, or `None` when the counter has no successor: nothing is signed or
-    /// written then.
-    ///
-    /// # Errors
-    /// [`RotationError::Profile`] for a seed that does not open, a clock without
-    /// a usable time and a lost compare-and-swap of any of the three records
-    /// ([`ProfileError::PublicationChanged`]); the store's and signer's errors.
-    /// Nothing is written on an error.
+    /// Rotates the pair of `held`, signs the new pair's bundle at the version
+    /// after `floor`, and writes the sealed set, rotation record and raised
+    /// counter in one transaction; returns the record to send, or `None` when
+    /// the counter has no successor (nothing is signed or written). Errors:
+    /// [`RotationError::Profile`].
     pub(super) fn rotate_and_keep(
         &self,
         held: HeldPrekeys,

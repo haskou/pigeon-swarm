@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The stored revoked set: trusted on load, bounded by the entry cap, and never
-//! written in a form that does not read back (PS-464).
+//! written in a form that does not read back.
 
 use pigeon_crypto::{device_auth::DeviceAuthKey, identity_records::device_list::DeviceStatus};
 use pigeon_store::{

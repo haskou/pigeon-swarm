@@ -2,22 +2,18 @@
 //! The reviewer's counterexamples to the sibling step (row W9 of spec section
 //! 3.2.1; spec section 4.5.7, "The account's own remaining devices"; ADR 0025
 //! options B3 and C4): what a hostile class N node can answer that the
-//! acceptance tests beside this module do not try. The grant is a private
-//! write key, so each shape is one where a wrong step would seal it for a
-//! device the own list does not name:
+//! acceptance tests do not try. The grant is a private write key, so each shape
+//! is one where a wrong step would seal it for a device the own list does not
+//! name:
+//! - the own list the node serves is signed by another account: a step that does
+//!   not verify it under the own keys sends to the devices that list names;
+//! - in a sibling's slot the node serves another account's bundle with that
+//!   account's records: a step that verifies it under the records fetched for the
+//!   bundle's account accepts it;
+//! - in a sibling's slot the node serves a bundle the own account signed for a key
+//!   the list does not name: a step that checks the account, not the key, accepts it.
 //!
-//! - the own list the node serves is signed by another account: a step that
-//!   does not verify it under the keys of the own account sends to the devices
-//!   that list names;
-//! - in the slot of a sibling the node serves the bundle of another account
-//!   and that account's records under its own id: a step that verifies the
-//!   bundle under the records fetched for the bundle's account accepts it;
-//! - in the slot of a sibling the node serves a bundle the own account signed
-//!   for a key the list does not name (the bundle of an earlier holder of that
-//!   id): a step that checks the account and not the listed key accepts it.
-//!
-//! Each test keeps an honest sibling that still gets its blob, so a step that
-//! sends nothing is red too.
+//! Each test keeps an honest sibling that still gets its blob.
 
 use std::future::Future;
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The compare-and-swap of a send (PS-484, rework of finding F1): another
+//! The compare-and-swap of a send: another
 //! handle of the same profile file writes the session record between the seal
 //! and the commit of a send, the way a second process or a concurrent send and
 //! receive would. A blob that left with its ratchet step lost would be followed

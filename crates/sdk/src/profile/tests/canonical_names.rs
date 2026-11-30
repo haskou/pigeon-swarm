@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The key files are named after the canonical path of the database, the base
-//! of the profile lock (card PS-865, finding E11): every spelling of one
+//! of the profile lock: every spelling of one
 //! database through a symlinked file reads the same key file, at the open and
 //! at the check of a new profile, and a dangling link is refused before
 //! anything is written. A database named like a file beside another profile
-//! (`foo-wal`, `<db>.rootkey`) is refused too (review SL-PS865 item 1).
+//! (`foo-wal`, `<db>.rootkey`) is refused too.
 //!
 //! Real profiles, real Argon2id and real files in a temporary directory. Where
 //! the system has no `ln` to make a symbolic link the tests
@@ -55,8 +55,9 @@ fn profile_and_link(directory: &tempfile::TempDir) -> Option<(PathBuf, PathBuf)>
     symlink("profile.db", &link).then_some((path, link))
 }
 
-/// Before this card the open through the link looked for `link.db.rootkey`,
-/// found none, and refused the database file as one without a key file.
+/// The open through the link takes the key file of the target, not
+/// `link.db.rootkey`, and never refuses the database file as one without a key
+/// file.
 #[test]
 fn a_profile_opens_through_a_symlinked_database_file_with_the_key_file_of_its_target() {
     let directory = tempfile::tempdir().unwrap();
@@ -80,7 +81,7 @@ fn a_profile_opens_through_a_symlinked_database_file_with_the_key_file_of_its_ta
 }
 
 /// The check of a new profile, which reads the key file without the lock,
-/// sees the profile on either spelling (holder decision SL-HOLD865, C3).
+/// sees the profile on either spelling.
 #[test]
 fn the_check_of_a_new_profile_sees_the_profile_on_either_spelling() {
     let directory = tempfile::tempdir().unwrap();
@@ -122,7 +123,7 @@ fn every_entry(directory: &Path) -> Vec<String> {
     entries
 }
 
-/// Card PS-868 (SL-HOLD-PS868 case 18): the creation builds its staging database
+/// The creation builds its staging database
 /// through the store, which names it after the canonical database. A creation
 /// through a linked directory therefore ends with the profile in the real
 /// directory and no staging file left in it.
@@ -146,7 +147,7 @@ fn a_creation_through_a_linked_directory_ends_at_the_canonical_database() {
     );
 }
 
-/// Review SL-PS865 item 1, exploit A at the level of the profile: beside the
+/// Exploit A at the level of the profile: beside the
 /// profile `profile.db`, no profile can be opened or created at a name of one
 /// of its files (`profile.db-wal`, `profile.db.rootkey`, `profile.db.lock`),
 /// whose removal would remove that file of `profile.db` under a lock that is
@@ -174,7 +175,7 @@ fn a_profile_is_not_created_at_the_name_of_a_file_beside_another_profile() {
     assert_eq!(every_entry(directory.path()), before);
 }
 
-/// Card PS-865 criterion 7d: a database name that a file system reads as
+/// A database name that a file system reads as
 /// another name (an NTFS stream of `profile.db`, a dotless i that NTFS
 /// upcases into `.creating`) is refused, and no file is made.
 #[test]

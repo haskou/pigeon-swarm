@@ -1,29 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Resolving the device a send is for when no stored session can be used (ADR
-//! 0011 section 2.6, R4 and merge list, points 6.1 and 6.2; ADR 0014 sections 2.5
-//! to 2.7).
+//! 0011 section 2.6, R4 and merge points 6.1 and 6.2; ADR 0014 sections 2.5 to
+//! 2.7).
 //!
-//! The order is the rule, and each step is one line of the module below:
-//!
-//! 1. the `IdentityDoc` and the `DeviceList` of the peer are fetched from the
-//!    `directory` of the send ([`fetch_peer_records`]), and nothing else: no
-//!    bundle, so no one-time prekey leaves the node;
-//! 2. both go through the contact rules as one answer
-//!    (`Profile::accept_answers_into_basis`): the list is sent to the join or the
-//!    stale step, what it taught is **stored** in one transaction, and a refused
-//!    `IdentityDoc`, a fork that taught or a bad list is returned only after that
-//!    store (a list that fails to verify stores nothing);
-//! 3. the device is the active holder of its id in the **stored** contact, not in
-//!    the list the node served: a list that revokes the key, newer or older than
-//!    the held one, ends the send here with `DeviceNotActive`, and one that gives
-//!    the id to another key is stopped by the holder pin;
-//! 4. only then is the bundle fetched (`peer::fetch_verified_bundle`), because the
-//!    node removes a one-time prekey from its pool when it hands the bundle out.
-//!    A send that refuses before this step costs no prekey.
-//!
-//! A list that teaches nothing (an identical copy, a lower list, another list
-//! for the held version) is not an error here: the send goes on from the held
-//! list, and nothing of the answer is stored.
+//! The order is the rule: the peer's `IdentityDoc` and `DeviceList` are fetched
+//! from the send's `directory` ([`fetch_peer_records`]), with no bundle, so no
+//! prekey leaves the node; both go through the contact rules as one answer
+//! (`Profile::accept_answers_into_basis`) and what they taught is stored in one
+//! transaction, with a refused document, a fork or a bad list returned only
+//! after that store (a list that fails to verify stores nothing); the device
+//! must be the active holder of its id in the stored contact, not in the served
+//! list, so a revoking list ends the send with `DeviceNotActive` and one that
+//! gives the id to another key meets the holder pin; only then is the bundle
+//! fetched, since the node removes a prekey when it hands the bundle out. A
+//! list that teaches nothing is no error: the send goes on from the held list.
 
 use pigeon_crypto::{
     account::AccountId, device::DeviceId, error::DirectoryError,
@@ -58,10 +48,8 @@ pub(super) struct Resolved {
 }
 
 /// Asks `directory` for the `IdentityDoc` and then the `DeviceList` of `peer`:
-/// two requests, no bundle. `own` is the account of this profile: its own
-/// list is never read as a contact's (ADR 0027 section 2.2).
-///
-/// # Errors
+/// two requests, no bundle. `own` is the account of this profile: its own list
+/// is never read as a contact's (ADR 0027 section 2.2). Errors:
 /// [`SdkError::Transport`] when a request fails or the node refuses it;
 /// [`SdkError::OwnListAsContactList`] when `peer` is `own`.
 async fn fetch_peer_records<N: DirectoryNode>(
@@ -84,18 +72,11 @@ async fn fetch_peer_records<N: DirectoryNode>(
 }
 
 impl Profile {
-    /// Runs the four steps of the module documentation for device `device_id` of
-    /// `peer`. `chosen` is the device the first round of the send chose: a round
-    /// whose holder of the id is another key is refused (`pin_holder`).
-    ///
-    /// # Errors
-    /// [`SdkError::Transport`] for a request the node did not answer;
-    /// [`SdkError::PeerRecord`] and [`SdkError::PeerEquivocation`] as
-    /// `Profile::accept_contact` returns them (what the answer taught is stored
-    /// first); [`SdkError::PeerBundle`] with `DeviceNotActive` when the stored
-    /// contact lists no active key under the id, or another key than the first
-    /// round chose, and for a bundle that does not verify; [`SdkError::Store`]
-    /// with `ContactChanged` when another handle kept writing the contact.
+    /// Runs the four steps of the module documentation for device `device_id`
+    /// of `peer`. `chosen` is the device the first round chose: a round whose
+    /// holder of the id is another key is refused (`pin_holder`). Errors:
+    /// `Transport`, `PeerRecord`, `PeerEquivocation` (what the answer taught is
+    /// stored first), `DeviceNotActive`, `ContactChanged`.
     pub(super) async fn resolve_for_send<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,

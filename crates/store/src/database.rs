@@ -37,7 +37,7 @@ mod transaction;
 #[cfg(test)]
 mod attach_tests;
 
-pub(crate) use self::transaction::RecordWriter;
+pub(crate) use self::transaction::RawRecords;
 pub use self::transaction::Transaction;
 
 /// `SQLCipher`'s process-wide memory wiping, applied before any key.

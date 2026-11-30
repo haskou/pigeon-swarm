@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The linking carrier of the accepted correspondents: the existing device
-//! hands the set to a device of its own account (ADR 0025 section 2.8.2), and
-//! the new device writes it only at activation. The store keeps no listing of
-//! the set (a record is named by the hash of its account and never read back as
-//! an account), so the one enumeration (`grantees.rs`) asks the question per
-//! contact: it is the contacts, filtered by
-//! [`pigeon_store::correspondents::contains`].
+//! Doc-dense by design: a small file whose one rule is the carried set.
 //!
-//! The carrier carries an account only when it has no trust record
-//! (`pigeon_store::correspondents::trust`: verified, marked changed or
-//! acknowledged). A verified or changed state belongs to the keys this device
-//! pinned, and the provisioning carries accounts, never keys: carrying the
+//! The linking carrier of the accepted correspondents: the existing device
+//! hands the set to a device of its own account (ADR 0025 section 2.8.2); the
+//! new device writes it only at activation. The store keeps no listing of the
+//! set, so the one enumeration (`grantees.rs`) asks per contact.
+//!
+//! An account is carried only when it has no trust record (verified, marked
+//! changed or acknowledged): those states belong to the keys this device
+//! pinned, and the provisioning carries accounts, never keys. Carrying the
 //! Verified bit would let the new device pin another key first and show it
 //! verified, and carrying the acceptance of a changed account would lend it to
-//! whatever key the new device pins first. The new device accepts such a contact
-//! again (spec section 3.8.7; ADR 0025 section 2.8.2).
+//! whatever key it pins first. The new device accepts such a contact again
+//! (spec section 3.8.7; ADR 0025 section 2.8.2).
 
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_store::{
@@ -26,26 +24,10 @@ use crate::{error::SdkError, profile::Profile};
 
 impl Profile {
     /// The accepted correspondents the linking provisioning carries (ADR 0025
-    /// section 2.8.2, spec section 3.8.7): the accounts this
-    /// profile holds a contact of that are accepted correspondents, never this
-    /// profile's own account, in ascending order. A contact that is not a
-    /// correspondent (a stranger whose first message made it a contact) is
-    /// never in the set, and neither is a correspondent without a contact
-    /// (this device holds no `DeviceList` to grant it).
-    ///
-    /// A contact record or a correspondent record that is damaged is not
-    /// carried and is counted in [`CarriedCorrespondents::skipped`]: carrying
-    /// damage would copy it, and refusing the linking would make the account
-    /// impossible to link. So is a correspondent that has a trust record (see
-    /// the module documentation) and one whose trust record is damaged: never
-    /// silent, because the count reaches the provisioning receipt. Only a
-    /// failure of the database stops the read.
-    ///
-    /// Inside this crate only: the caller of the provisioning cannot name an
-    /// account to carry.
-    ///
-    /// # Errors
-    /// [`SdkError::Store`] for a failure of the database.
+    /// section 2.8.2, spec section 3.8.7): accounts this profile holds a
+    /// contact of, never its own. A damaged contact, correspondent or trust
+    /// record is counted in [`CarriedCorrespondents::skipped`], never silent:
+    /// the count reaches the provisioning receipt. Errors: [`SdkError::Store`].
     pub(crate) fn carried_correspondents(&self) -> Result<CarriedCorrespondents, SdkError> {
         // The one enumeration of the accounts a grant may go to (`grantees.rs`),
         // with the carrier's own filter: no trust record.
@@ -80,11 +62,10 @@ impl Profile {
 pub(crate) struct CarriedCorrespondents {
     /// The accounts, strictly ascending.
     pub(crate) accounts: Vec<[u8; ACCOUNT_ID_LEN]>,
-    /// The contacts not carried, each counted once. Two kinds: a contact whose
-    /// contact record or correspondent record is damaged (counted by
-    /// `grantees()`), and an accepted correspondent that has a trust record,
-    /// whether verified, marked as an identity change, acknowledged or damaged.
-    /// It does not count the ones the message later has no room for (the plan
-    /// in `linking/wire/grants.rs` adds those).
+    /// The accounts carried, strictly ascending, and the count of contacts not
+    /// carried: a damaged contact or correspondent record, and a correspondent
+    /// with a trust record (verified, changed, acknowledged or damaged). The
+    /// plan in `linking/wire/grants.rs` adds the ones the message has no room
+    /// for.
     pub(crate) skipped: usize,
 }

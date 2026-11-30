@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The removal of a profile's files under the lock it holds (card PS-865,
-//! holder decision SL-HOLD865, findings E5 and E6): the discard of a recovery
+//! The removal of a profile's files under the lock it holds: the discard of a recovery
 //! and the deletion by the device close the database and keep the profile lock
-//! until the last file went; every locator goes; the lock sidecar stays. Card
-//! PS-963 (holder SL-HOLD-PS963-r2 5/7, S8 and S9): the T1 item goes too, through
+//! until the last file went; every locator goes; the lock sidecar stays. The T1 item goes too, through
 //! the `os-keychain` source the removal is given, and a discard that kept it
 //! warns by its class only.
 //!
@@ -34,8 +32,8 @@ const T1_NAME: &[u8] = b"pigeon-swarm-t1:0123456789abcdef0123456789abcdef";
 
 /// A new profile at `<directory>/profile.db`, with the stray locator of a T0
 /// kind and a canonical locator of the T1 kind naming [`T1_NAME`] beside it, as
-/// a crashed kind change could leave them (holder 3/7 H6r: before card PS-959 a
-/// profile opens only as T2, so the T1 locator is planted after the open).
+/// a crashed kind change could leave them (so the T1 locator is planted after
+/// the open).
 fn profile_with_stray_locators(directory: &tempfile::TempDir) -> (PathBuf, Profile) {
     let path = database_path(directory);
     let profile = { Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap() };
@@ -124,7 +122,7 @@ impl FactorSource for ScriptedSource {
 }
 
 /// `<db><suffix>`, named here because the store hands out the path of no key
-/// file (card PS-865, finding E3).
+/// file.
 fn sibling(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
@@ -211,7 +209,7 @@ fn a_discarded_profile_is_removed_under_its_own_lock_and_leaves_only_the_lock_si
     assert!(sibling(&path, ".lock").exists(), "the lock sidecar stays");
 }
 
-/// Review SL-PS804 L3 at the level of the profile: a database file that cannot
+/// A database file that cannot
 /// be removed keeps the key file and the locators, so the profile still opens.
 #[test]
 fn a_database_file_that_cannot_be_removed_keeps_the_key_file_and_the_locators() {
@@ -233,9 +231,9 @@ fn a_database_file_that_cannot_be_removed_keeps_the_key_file_and_the_locators() 
     assert!(sibling(&path, ".locator-10").exists());
 }
 
-/// A handle that holds no lock (the play of a second process, card PS-730)
-/// removes nothing, even once the handle that held the lock is gone: it does
-/// not take the lock anew, which would open the gap of finding E5.
+/// A handle that holds no lock (the play of a second process) removes nothing,
+/// even once the handle that held the lock is gone: it does not take the lock
+/// anew, which would open the gap of finding E5.
 #[test]
 fn a_handle_without_the_lock_removes_nothing() {
     let directory = tempfile::tempdir().unwrap();

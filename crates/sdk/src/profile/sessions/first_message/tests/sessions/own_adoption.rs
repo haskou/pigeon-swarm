@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The held own list adopts a served newer superset on a learning fetch (spec
-//! section 3.10.4 point 4, "An owner device adopts and never joins"; card
-//! PS-1309, holder SL-HOLD PS-810 item 1, tests L1 to L12 and L17). Real
+//! section 3.10.4 point 4, "An owner device adopts and never joins"). Real
 //! profiles of one account with real signed lists; the only double is the
 //! directory connection, which serves what a node would. Three devices: `one`
 //! is the device that learns, `two` is a sibling the kept list of `one` names,

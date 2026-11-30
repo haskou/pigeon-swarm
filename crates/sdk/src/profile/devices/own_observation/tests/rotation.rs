@@ -5,7 +5,7 @@
 //! triggers, and decided per own mailbox. The tests run on a real profile with
 //! real signatures, a wall clock the test moves by hand, and, where the number
 //! of draws matters, a scripted draw that counts its calls. The rotation itself
-//! is card PS-808; this card writes the schedule and gives it two calls.
+//! is a separate step; the schedule is written here and gets two calls.
 
 use std::{cell::RefCell, collections::VecDeque, num::NonZeroU64, time::Duration};
 
@@ -335,7 +335,7 @@ fn a_replayed_or_own_kept_revocation_starts_no_second_rotation() {
     let revoking = scene.joined_list(3, &devices, &[offered]);
     scene.keep_joined(&revoking).unwrap();
     assert!(mark(&scene).is_some());
-    // The rotation card clears the mark when it ran; a later replay of the
+    // The rotation step clears the mark when it ran; a later replay of the
     // list this device kept must not start another.
     scene.profile.database.delete(MARK_RECORD).unwrap();
 

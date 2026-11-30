@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The grant a sibling device sends is kept on a bound record, with the holder
-//! from the held own list (spec section 4.5.5, "own-device" paragraph; card
-//! PS-1310, holder SL-HOLD-PS810 item 3, tests R1, R2 and R4 to R7). Real
-//! profiles of one account, real libsignal sessions, real signed lists and real
-//! grants; the only double is the directory connection. The steps 1 to 4 are
-//! shown on the open (what it holds), the steps 5 and 6 on the keep that the
-//! receiver makes (`messenger/receiver/tests/own_grant_keep.rs` shows the
-//! receiver's side of step 5).
+//! from the held own list (spec section 4.5.5, "own-device" paragraph, R2 and
+//! R4 to R7). Real profiles of one account, real libsignal sessions, real
+//! signed lists and real grants; the only double is the directory connection.
+//! The steps 1 to 4 are shown on the open (what it holds), the steps 5 and 6 on
+//! the keep that the receiver makes
+//! (`messenger/receiver/tests/own_grant_keep.rs` shows the receiver's side of
+//! step 5).
 
 use crate::mailbox_vault::MailboxVault as _;
 use crate::profile::environment::DraftEnvironment;

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+//! Doc-dense by design: each variant documents its cause.
+//!
 //! Why a blob could not be opened by the receiving side of a profile (see the
 //! module documentation of [`super`]). The class of each variant, whether the
 //! blob can never open or is kept for the next read, is decided in
@@ -11,62 +13,51 @@ use pigeon_store::error::{ContactError, PrekeyError, SessionError, StoreError};
 use crate::error::SdkError;
 
 /// Why a blob could not be opened with the profile's held prekeys. No variant
-/// carries a key, a plaintext or a blob.
+/// carries a key, a plaintext or a blob. Unless a variant says otherwise, no
+/// prekey was spent and no session stored; a revocation the stale step learned
+/// is stored with the deletion of its newly revoked keys' session rows, unless
+/// its swap was lost on every attempt.
 #[derive(Debug, thiserror::Error)]
 pub enum ReceiveError {
-    /// The profile holds no private prekeys: nothing was published, so no
-    /// first message can be accepted.
+    /// The profile holds no private prekeys (nothing was published).
     #[error("the profile holds no private prekeys")]
     NoHeldPrekeys,
-    /// The one-time prekey the first message spent was already spent (another
-    /// handle or process accepted a first message with it). The plaintext is
-    /// not handed out and the prekey record is unchanged. When the stale step
-    /// learned a revocation, that revocation is stored and the session rows of
-    /// the keys it newly revoked are deleted, unless the swap of that write was
-    /// lost on every attempt; nothing else of the message is stored.
+    /// The one-time prekey the first message spent was already spent by another
+    /// handle or process. The plaintext is not handed out and the prekey record
+    /// is unchanged.
     #[error("the one-time prekey of this first message was already spent")]
     PrekeyAlreadySpent,
-    /// Another handle or process kept replacing the held record or the
-    /// contact; the blob was not accepted. It is safe to read it again.
+    /// Another handle kept replacing the held record or the contact; the blob
+    /// was not accepted and is safe to read again.
     #[error("the held prekeys or the contact kept changing while the message was accepted")]
     Contended,
-    /// The records the sender attached, or the contact stored for it, were
-    /// refused by the contact rules: a signature, the account, a pinned key, a
-    /// fork of the held `DeviceList`. No prekey was spent and no session was
-    /// stored; when the stale step learned a revocation, that revocation is
-    /// stored and the session rows of the keys it newly revoked are deleted.
+    /// The attached records, or the contact stored for the sender, were refused
+    /// by the contact rules: a signature, the account, a pinned key, a fork.
     #[error(transparent)]
     Records(#[from] SdkError),
-    /// The device list in effect, the held one joined with the attached one,
-    /// names no active holder of the device id the message claims, so there is
-    /// no device key to bind it to. No prekey was spent and no session was
-    /// stored; when the stale step learned a revocation, that revocation is
-    /// stored and the session rows of the keys it newly revoked are deleted.
+    /// The list in effect (held joined with attached) names no active holder of
+    /// the claimed device id, so there is no device key to bind to.
     #[error("no active device of the sender holds the claimed device id")]
     NoActiveHolder,
     /// A message that names the own account claims a device id the held own
-    /// list gives to no active key that the observed set allows, or the
-    /// binding of the first message fails under the key it does hold (spec
-    /// section 3.10.4 point 4). Nothing was stored. The receiver answers it
-    /// with one learning fetch per profile open and opens the blob once more;
-    /// this refusal is the final result of that second open.
+    /// list gives to no active key the observed set allows, or the binding
+    /// fails under the key it does hold (spec section 3.10.4 point 4). Nothing
+    /// was stored. The receiver answers with one learning fetch per open and
+    /// opens the blob once more; this is the result of that second open.
     #[error("the held own list names no usable holder of the claimed device id")]
     OwnHolderNotKept,
-    /// The held record could not be read or replaced. For a bound message
-    /// whose commit failed, no prekey was spent and no session was stored; when
-    /// the stale step learned a revocation, that revocation is stored unless
-    /// this error came from storing it.
+    /// The held record could not be read or replaced; a revocation the stale
+    /// step learned is stored unless this error came from storing it.
     #[error(transparent)]
     Store(#[from] StoreError),
     /// The blob did not open.
     #[error(transparent)]
     Core(#[from] CoreError),
     /// The envelope carries the own classical identity key and a `pq_key_hash`
-    /// claim that is not the own one, so it names another account (spec
-    /// section 3.11.3 step 1; `AccountId` v2: one classical key belongs to
-    /// many accounts). Refused before any decrypt: no prekey read or spent, no
-    /// contact, session or notice stored. No notice is raised, because the
-    /// claim is unsigned and a notice built on it would be a forgeable alarm.
+    /// claim that is not the own one, so it names another account (spec section
+    /// 3.11.3 step 1). Refused before any decrypt: no prekey read or spent,
+    /// nothing stored. No notice is raised: the claim is unsigned, so a notice
+    /// on it would be a forgeable alarm.
     #[error("the envelope has the own identity key and the claim of another account")]
     OwnKeyForeignClaim,
 }

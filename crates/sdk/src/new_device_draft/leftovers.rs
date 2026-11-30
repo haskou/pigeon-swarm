@@ -12,6 +12,7 @@
 
 use std::{
     collections::BTreeSet,
+    ffi::OsString,
     fmt,
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
@@ -41,6 +42,8 @@ pub enum LeftoverClass {
 pub struct LeftoverFiles {
     database_path: PathBuf,
     class: LeftoverClass,
+    directory: PathBuf,
+    file_names: Vec<OsString>,
 }
 
 impl LeftoverFiles {
@@ -50,13 +53,13 @@ impl LeftoverFiles {
         &self.database_path
     }
 
-    /// The directory that holds the files of the profile.
+    /// The directory that holds the files of the profile: for a path proved the leftover, the one
+    /// the names of [`LeftoverFiles::file_names`] are in (the parent of the canonical database
+    /// path, which differs from the spelled one when the database path is a symlink); for a path
+    /// that could not be checked, the parent of the path as it was given.
     #[must_use]
     pub fn profile_directory(&self) -> &Path {
-        self.database_path
-            .parent()
-            .filter(|directory| !directory.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."))
+        &self.directory
     }
 
     /// Why the files are still there.
@@ -64,6 +67,33 @@ impl LeftoverFiles {
     pub const fn class(&self) -> LeftoverClass {
         self.class
     }
+
+    /// The names, in [`LeftoverFiles::profile_directory`], of the files the wipe clears at
+    /// this path: the one list the clearing removes by ([`leftover_file_names`]). Empty unless
+    /// the class is [`LeftoverClass::NotRemoved`]: a path that could not be checked may hold a
+    /// live profile, and no file of it may be named for removal.
+    #[must_use]
+    pub fn file_names(&self) -> &[OsString] {
+        &self.file_names
+    }
+}
+
+/// The names of the files that the wipe clears at `database_path` (the key file, the staging
+/// database and its journal), as the clearing of an incomplete creation names them; `None`
+/// when the path cannot be resolved. Reads no file of the profile.
+#[must_use]
+pub fn leftover_file_names(database_path: &Path) -> Option<Vec<OsString>> {
+    named_files(database_path).map(|(_, file_names)| file_names)
+}
+
+/// The directory and the names of the files that the wipe clears at `database_path`, both from
+/// the one canonical base of the key files.
+fn named_files(database_path: &Path) -> Option<(PathBuf, Vec<OsString>)> {
+    let files = KeyFiles::new(database_path, &PlatformFiles).ok()?;
+    Some((
+        files.profile_directory().to_path_buf(),
+        files.incomplete_creation_file_names(),
+    ))
 }
 
 impl fmt::Debug for LeftoverFiles {
@@ -144,12 +174,41 @@ pub(super) fn clear_recorded(slots: &Slots) -> LeftoverReport {
             continue;
         };
         slots.leftovers.put_back(database_path.clone());
-        report.entries.push(LeftoverFiles {
-            database_path,
-            class,
-        });
+        report.entries.push(report_entry(database_path, class));
     }
     report
+}
+
+/// The report entry of a path that was not cleared. Files are named only for a path proved the
+/// leftover whose directory and names can be built; any other path is reported as not checked.
+pub(super) fn report_entry(database_path: PathBuf, class: LeftoverClass) -> LeftoverFiles {
+    let named = match class {
+        LeftoverClass::NotRemoved => named_files(&database_path),
+        LeftoverClass::NotChecked => None,
+    };
+    match named {
+        Some((directory, file_names)) => LeftoverFiles {
+            database_path,
+            class,
+            directory,
+            file_names,
+        },
+        None => LeftoverFiles {
+            directory: spelled_directory(&database_path),
+            database_path,
+            class: LeftoverClass::NotChecked,
+            file_names: Vec::new(),
+        },
+    }
+}
+
+/// The parent of `database_path` as it was given, `.` for a bare file name.
+fn spelled_directory(database_path: &Path) -> PathBuf {
+    database_path
+        .parent()
+        .filter(|directory| !directory.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf()
 }
 
 /// Logs the class of each path a wipe that has no way to return it could not clear.

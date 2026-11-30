@@ -410,7 +410,7 @@ row 7, lives there and not in `just ci`.
   cannot write it without the database key. The prefix refusal compares 11 bytes before any SQL. An import and a commit
   each parse and re-encode the record once.
 - **Bypass paths.** The five public writers refuse the `session.v1.` namespace before SQL, by value, so a hand-built name
-  fails too (`a_hand_built_name_in_the_namespace_is_refused_by_every_writer`). `RecordWriter` is private to the crate. The
+  fails too (`a_hand_built_name_in_the_namespace_is_refused_by_every_writer`). `RawRecords` is private to the crate. The
   name is compared byte for byte, the key column uses the default `BINARY` collation, and the table reads only the name
   derived from the address (`a_name_in_another_case_is_another_name_and_the_table_does_not_read_it`). Deletes stay open on
   purpose: no record means the next send starts from a verified bundle. The clippy entries do not follow a re-export:

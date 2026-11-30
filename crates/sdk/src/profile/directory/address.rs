@@ -63,10 +63,8 @@ mod tests {
 
     /// The libsignal address name of the vector 2 device key under the account
     /// of test mother A (the vector 1 seed): the known answer of the session
-    /// derivation (`pigeon-crypto` `address.rs`, V17: `VECTOR_1_ACCOUNT_HEX`,
-    /// the oracle row `vector1.account_id` of `account_id_v2.txt`, and
-    /// `DEVICE_ADDRESS_KAT`), whose device part was computed independently with
-    /// `shasum -a 256` and `openssl dgst -sha256` over
+    /// derivation (`pigeon-crypto` `address.rs`, V17), computed independently
+    /// with `shasum -a 256` and `openssl dgst -sha256` over
     /// `pigeon.device-address.v1` and the 33 key bytes.
     const VECTOR_DEVICE_ADDRESS: &str = "6db3fbae3505b94f3bdf3b918903b22553dc7a04de2e8daa9273a18de667aaef.3b311b944c19a945c895cc2771a323e926e9e53b64c6b6f7dba87aaf3438679c";
 

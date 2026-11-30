@@ -1,19 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The accounts a write grant of this device may go to: the accepted
 //! correspondents this profile holds a contact of (ADR 0021 section 2.5; spec
-//! section 4.5.7, "The steps are those of blocking"; row W8 of section 3.2.1).
+//! section 4.5.7; row W8 of section 3.2.1). The one enumeration of them: the
+//! contacts of `stored_account_ids`, never this profile's own account, filtered
+//! by `correspondents::contains`. The rotation grants each of them; the linking
+//! provisioning carries those that have no trust record (`correspondents.rs`).
 //!
-//! This is the one enumeration of them (holder SL-HOLD-PS502-r2 D2: the store
-//! keeps no listing of the correspondents, so the question is asked per
-//! contact): the contacts of `pigeon_store::contacts::stored_account_ids`, never
-//! this profile's own account, filtered by `pigeon_store::correspondents::contains`.
-//! The rotation grants each of them; the linking provisioning carries those of
-//! them that have no trust record (`correspondents.rs`).
-//!
-//! A contact record or a correspondent record that is damaged is skipped and
-//! counted, never an error: one damaged record must not hold the rotation of a
-//! mailbox nor make an account impossible to link. Only a failure of the
-//! database stops the read.
+//! A damaged contact or correspondent record is skipped and counted, never an
+//! error: it must not hold the rotation of a mailbox nor make an account
+//! impossible to link. Only a database failure stops the read.
 
 use pigeon_crypto::account::AccountId;
 use pigeon_store::{
@@ -35,10 +30,8 @@ pub(crate) struct Grantees {
 
 impl Profile {
     /// The accepted correspondents this profile holds a contact of, never its
-    /// own account (see the module documentation).
-    ///
-    /// # Errors
-    /// [`SdkError::Store`] for a failure of the database.
+    /// own account (see the module documentation). Errors: [`SdkError::Store`]
+    /// for a failure of the database.
     pub(crate) fn grantees(&self) -> Result<Grantees, SdkError> {
         let mut accounts = Vec::new();
         let mut skipped = 0;

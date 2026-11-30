@@ -16,28 +16,15 @@ use crate::profile::{
 };
 
 impl Profile {
-    /// Opens the profile whose database is the file `database_path`, or creates
-    /// it when it has no key file yet (the open chain is ADR 0028 section 2.5.8).
-    ///
-    /// `password` is the typed text as bytes (UTF-8). A new profile applies the
-    /// set-time checks of ADR 0002 section 2.2 to it; an existing one only
-    /// derives from it. `seed_bytes` (64 characters of `[0-9a-z]`) hedges the
-    /// root key of a new profile and, for every profile, names the account the
-    /// profile must belong to (the first open binds it).
-    ///
-    /// Argon2id runs for about a second and uses 256 MiB or more, so call this
-    /// before the async runtime is busy, or on a blocking thread.
+    /// Opens the profile whose database is `database_path`, or creates it when
+    /// it has no key file yet (ADR 0028 section 2.5.8); a new one applies the
+    /// set-time password checks (ADR 0002 section 2.2). `seed_bytes` hedges a
+    /// new root key and names the account. Blocking: Argon2id takes about a
+    /// second and 256 MiB.
     ///
     /// # Errors
-    /// [`ProfileError::Protection`] with `WrongPasswordOrFactor` for a wrong
-    /// password; [`ProfileError::Password`] and [`ProfileError::PasswordEncoding`]
-    /// for a password that cannot be used; [`ProfileError::Seed`] for a seed
-    /// that is not canonical; [`ProfileError::AccountMismatch`] when the
-    /// profile belongs to the account of another seed;
-    /// [`ProfileError::Store`] for a missing or damaged database or key file,
-    /// or a database file without a key file; [`ProfileError::AlreadyOpen`]
-    /// when another `Profile` on the same file is alive, in this process or
-    /// another one.
+    /// `Protection`, `Password`, `Seed`, `AccountMismatch`, `Store`,
+    /// `AlreadyOpen`.
     pub fn open_or_create(
         database_path: &Path,
         password: &[u8],
@@ -51,23 +38,13 @@ impl Profile {
         )
     }
 
-    /// As [`Profile::open_or_create`], in `environment`: the profile is created
-    /// or opened, and keeps every later read and write of its key files, at
-    /// the Argon2id cost of `environment` ([`DraftEnvironment::with_kdf_cost`]).
-    /// [`Profile::open_or_create`] is this call with
-    /// [`DraftEnvironment::for_open`]; a product build has no other cost to
-    /// give, and a test file passes the test cost of `pigeon-crypto`.
-    ///
-    /// The other options of an open are in `environment` too: the unlock budget
-    /// ([`DraftEnvironment::with_unlock_budget`]), the clocks of the linking
-    /// state ([`DraftEnvironment::with_linking_clocks`]) and the first-run
-    /// choice for a new profile ([`DraftEnvironment::with_first_run_choice`]).
+    /// As [`Profile::open_or_create`], in `environment`: the profile keeps
+    /// every later read and write of its key files at the Argon2id cost of
+    /// `environment`. At the product cost a key file written at the test cost
+    /// is refused as malformed.
     ///
     /// # Errors
-    /// As [`Profile::open_or_create`]. At the product cost
-    /// ([`KdfCost::PRODUCTION`](pigeon_crypto::kdf::cost::KdfCost::PRODUCTION))
-    /// a key file written at the test cost is refused as a malformed key file
-    /// ([`ProfileError::Store`]) before any key is derived.
+    /// As [`Profile::open_or_create`].
     pub fn open_or_create_in(
         database_path: &Path,
         password: &[u8],

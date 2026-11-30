@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The writes of the key files that must not race (card PS-842, review SL-PS247
-//! follow-up F2): the locators of other kinds are removed only by the handle
-//! that holds the single-open lock, and never while a kind change runs.
+//! The writes of the key files that must not race: the locators of other kinds
+//! are removed only by the handle that holds the single-open lock, and never
+//! while a kind change runs.
 //!
 //! Real profiles, real Argon2id and real key files in a temporary directory.
 //! The one structural blob is the wrap of a hardware kind (`macos-se`, `0x01`)
@@ -43,7 +43,7 @@ use pigeon_store::error::KeyFileError;
 const STRAY_KIND: u8 = 0x01;
 
 /// The locator file of `kind` (`<db>.locator-<kk>`), named here because
-/// `KeyFiles::locator_path` is private to the store (SL-PS842H).
+/// `KeyFiles::locator_path` is private to the store.
 fn locator_file(path: &Path, kind: u8) -> PathBuf {
     let mut name = path.file_name().unwrap().to_os_string();
     name.push(format!(".locator-{kind:02x}"));
@@ -68,7 +68,7 @@ fn token_of_a_real_unlock(path: &Path) -> UnlockedKind {
     let password = Password::for_unlock(PASSWORD).unwrap();
     #[expect(
         clippy::disallowed_methods,
-        reason = "the token of a real unlock for the store test, outside the profile flow (card PS-959, SL-HOLD-PS959-r3 H13 test site)"
+        reason = "the token of a real unlock for the store test, outside the profile flow (test site)"
     )]
     let unlocked = quiet_environment()
         .with(|environment| {
@@ -83,8 +83,8 @@ fn token_of_a_real_unlock(path: &Path) -> UnlockedKind {
     unlocked.kind()
 }
 
-/// A structurally valid wrap of the hardware kind `macos-se` (the layout of
-/// PS-021) and the locator that kind needs.
+/// A structurally valid wrap of the hardware kind `macos-se` and the locator
+/// that kind needs.
 pub(super) fn hardware_wrap_and_locator() -> (WrappedRootKey, Locator) {
     let mut bytes = vec![1, STRAY_KIND, 0x01, 0, 1, 0x13];
     bytes.extend_from_slice(&262_144_u32.to_le_bytes());
@@ -150,7 +150,7 @@ fn a_handle_without_the_lock_removes_no_locator() {
     assert!(stray_locator(&path).exists());
 }
 
-/// Card PS-867 (review SL-PS867 item 1): with no live first handle, a lock of
+/// With no live first handle, a lock of
 /// its own would be free, so an arm that took one would remove the locator.
 #[test]
 fn a_handle_without_the_lock_removes_no_locator_when_no_handle_holds_it() {
@@ -166,7 +166,7 @@ fn a_handle_without_the_lock_removes_no_locator_when_no_handle_holds_it() {
     assert!(stray_locator(&path).exists());
 }
 
-/// Card PS-867: a handle without the lock creates nothing, before any
+/// A handle without the lock creates nothing, before any
 /// derivation: no key file, no database and no lock sidecar appear.
 #[test]
 fn a_handle_without_the_lock_creates_no_profile() {
@@ -287,7 +287,7 @@ impl FileOverrides for Pauses {
 /// While one handle is between the steps of a kind change, no other handle can
 /// take the lock the removal needs: the second is refused, not interleaved.
 /// Afterwards the token taken before the change names nothing, so the removal
-/// of the second handle deletes nothing (PS-841, PS-849).
+/// of the second handle deletes nothing.
 #[test]
 fn a_removal_of_locators_never_runs_between_the_steps_of_a_kind_change() {
     let directory = tempfile::tempdir().unwrap();
@@ -314,7 +314,7 @@ fn a_removal_of_locators_never_runs_between_the_steps_of_a_kind_change() {
             let source = CountingSource::default();
             #[expect(
                 clippy::disallowed_methods,
-                reason = "the kind change under test, a store call with no product site in the sdk (card PS-959 crit 9: this cfg(test) call stays)"
+                reason = "the kind change under test, a store call with no product site in the sdk (this cfg(test) call stays)"
             )]
             let result = key_files.change_kind(&mut lock, &wrap, Some(&locator), &source);
             log.lock().unwrap().push("kind change: done");
@@ -410,9 +410,9 @@ fn a_second_acquire_is_refused_while_the_removal_of_locators_runs() {
     assert!(ProfileLock::acquire(&path).is_ok());
 }
 
-/// A counting `os-keychain` source for the kind changes of these tests (card
-/// PS-843): it stands in for the credential store, never the real bus, and
-/// counts every call; a change between kinds other than T1 must make none.
+/// A counting `os-keychain` source for the kind changes of these tests: it
+/// stands in for the credential store, never the real bus, and counts every
+/// call; a change between kinds other than T1 must make none.
 #[derive(Default)]
 struct CountingSource {
     calls: AtomicUsize,
@@ -472,7 +472,7 @@ impl FactorSource for CountingSource {
     }
 }
 
-// ---- PS-843 (holder SL-HOLD-PS843-r2 4/6, S1 to S3): a stray T1 locator ----
+// ---- a stray T1 locator ----
 
 /// The name a stray T1 locator of these tests holds: printable text, so a
 /// warning that showed it would be caught as text.
@@ -567,8 +567,8 @@ fn a_stray_that_cannot_be_listed_does_not_fail_the_open_and_the_warning_names_no
     assert_eq!(stray_t1_state(&path), before);
     let warnings = capture.warnings();
     // Two warnings, in this order: the stray locator that could not be listed,
-    // then the clean-up of the open, which finds the same full list and keeps all
-    // eight entries (holder SL-HOLD-PS959-r3 3/8 P1: it runs after every unlock).
+    // then the clean-up of the open, which finds the same full list and keeps
+    // all eight entries.
     assert_eq!(warnings.len(), 2, "expected two warnings, got {warnings:?}");
     assert!(
         warnings[0].contains("could not be removed") && warnings[0].contains("is full"),

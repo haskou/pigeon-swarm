@@ -28,18 +28,10 @@ use super::{Environment, ProfileError, held_lock::HeldLock, key_protection::unlo
 pub(super) type OpenedKeyFile = (RootKey, Database, UnlockedKind);
 
 /// Opens an existing profile: unlock, store a raised wrap, open the database.
-///
-/// `locator` is the locator the store read with `key_file` (none for T2): a T1
-/// key file opens with the password and the factor of the item it names.
-///
-/// `lock` is the profile lock the caller holds for `database_path`: storing
-/// the raised wrap is a key-file rewrite and needs it (PS-862). No product
-/// handle can skip the raise: only the build of the unit tests has a handle
-/// without the lock (`held_lock`), and that handle stores nothing.
-///
-/// The token is the proof of the unlock for `KeyFiles::remove_other_locators`
-/// (PS-247): it names the wrap that opened, or the raised wrap stored in its
-/// place, so it stays valid after the raise stored below.
+/// `locator` was read with `key_file` (none for T2). `lock` is the profile lock
+/// the caller holds: storing the raised wrap needs it, and no product handle
+/// can skip the raise. The token proves the unlock for `remove_other_locators`:
+/// it names the wrap that opened or the raised wrap stored in its place.
 pub(super) fn unlock(
     files: &KeyFiles<'_>,
     lock: &mut HeldLock,
@@ -85,17 +77,10 @@ pub(super) fn unlock(
 }
 
 /// After an unlock: removes the locators of the other kinds that a crashed kind
-/// change left (ADR 0008 section 2.10, review SL-PS247 F2, card PS-842).
-///
-/// The store takes the profile lock as `&mut ProfileLock` and refuses the lock
-/// of another database, so this runs only for the handle that holds the lock
-/// of this file, never during a kind change, and the compiler refuses two uses
-/// of one lock at once (probes `tests/ui/fail/key_files_*`). Only the build of
-/// the unit tests has a handle without the lock (`held_lock`): that handle
-/// removes nothing. `token` is `None` for a profile just created, which has no
-/// stray locator. A failure does not fail the open: a
-/// stray locator holds no secret, the key file never names it, and the next
-/// open tries again, as with the raised wrap. Only the error kind is logged.
+/// change left (ADR 0008 section 2.10). The store takes `&mut ProfileLock` and
+/// refuses another database's lock, so it runs only for the handle that holds
+/// the lock, never in a kind change. A failure does not fail the open (the
+/// stray holds no secret); only the error kind is logged.
 pub(super) fn remove_other_locators(
     files: &KeyFiles<'_>,
     lock: &mut HeldLock,
@@ -115,12 +100,10 @@ pub(super) fn remove_other_locators(
 }
 
 /// Reports each key file of `kind` whose mode is wider than owner-only, once
-/// per read. The read is not refused: the file holds no secret, and the mode
-/// is set back only after a successful unlock (ADR 0008 section 2.10, PS-248).
-/// A mode that cannot be read is warned about and skipped for the same reason:
-/// it does not refuse the unlock (ADR 0008 section 2.10 "reported, not
-/// refused"; review finding 1), and the next start checks it again. Only the
-/// path and the error are logged, never a password or a key.
+/// per read. The read is not refused: the file holds no secret, and the mode is
+/// set back after a successful unlock (ADR 0008 section 2.10, "reported, not
+/// refused"). A mode that cannot be read is skipped. Only the path and error
+/// are logged.
 fn report_widened_modes(files: &KeyFiles<'_>, kind: u8) {
     for (reported, owner_only) in files.owner_only_modes(kind) {
         match owner_only {

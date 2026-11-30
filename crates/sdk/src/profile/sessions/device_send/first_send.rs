@@ -1,69 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The first send to a device after a profile opens (spec section 3.11.4, rule
-//! R4, row "First send after a profile open"; ADR 0011 section 2.6 "Freshness
-//! beyond R3"; user rule of 2026-11-03).
+//! R4; ADR 0011 section 2.6, "Freshness beyond R3").
 //!
-//! A restored profile puts back session rows and an older contact list, so the
-//! provenance byte of a stored row cannot prove that the device is still active:
-//! a row of a key the current list revokes comes back with the copy, and the row
-//! the revocation deleted is back too. The first send per device after
-//! each open therefore asks a node for the contact's `DeviceList`, **whatever the
-//! byte says** (`0x02` as well as `0x01`), and seals only on what the answer
-//! teaches:
-//!
-//! - **The set.** [`ListsFetched`] (`pigeon_core::send::fetched_lists`) holds the device
-//!   addresses whose list this open already fetched. A device address is added
-//!   only after an answer that verified (it taught something, or was the same or
-//!   a lower list), never before; a poisoned lock reads as "not fetched".
-//! - **The fetch.** One request per send, from the `directory` of the send, with
-//!   the token of rule R3 (`confirmation.rs`): a `0x01` record then confirms from
-//!   the same answer, so a send never asks twice. The bytes go through the
-//!   contact rules as an answer that has the contact in hand
-//!   (`Source::Resolved`): a newer list is joined, an older or forked one teaches
-//!   its revocations, all of it stored in one transaction that also deletes the
-//!   rows of every key it newly revokes. The round then goes on from the
-//!   stored contact, and the holder of the id is pinned from before the fetch, so
-//!   a list that hands the id to another key ends the send with `DeviceNotActive`
-//!   as the R3 confirmation does.
-//! - **No answer seals nothing.** A node that does not answer, a `NotFound` and a
-//!   list that does not verify return their error ([`SdkError::Transport`],
-//!   [`SdkError::PeerRecord`]); a fork that taught a revocation returns
-//!   [`SdkError::PeerEquivocation`] after what it taught is stored. No entry is
-//!   added and the row is unchanged. The message is kept (the queue rule of the
-//!   parent module); only `DeviceNotActive` drops it.
-//! - **A device with no row** resolves the device from the node in any case
-//!   (`resolve.rs` fetches the list and stores what it teaches), so it asks no
-//!   second time: the resolution adds the address when it succeeds.
-//!
-//! The product path ([`Messenger::send`](crate::Messenger::send)) fetches the
-//! list on every send before it routes (`messenger/send.rs`) and adds the
-//! addresses of the devices it then sends to
-//! ([`Profile::fetch_and_accept_contact`]), so the seal does not ask again; it
-//! never makes fewer fetches than this rule asks for. The other two fetches of
-//! a contact's list that the messenger makes, the first sight of a carried
-//! account of a fan-out and the learning fetch of a rotation round, add the
-//! addresses the same way (`first_send/contact_fetch.rs`).
-//!
-//! **The proof.** [`ListsFetched::record`] takes a [`VerifiedListFetch`], which
-//! this module alone can make: its field and its constructor have no visibility
-//! modifier, so rustc lets only this module and its child `contact_fetch.rs` name
-//! them. Each mint sits right after the `Ok` of the answer it stands for: the
-//! first send of a device with a row ([`Profile::list_of_the_first_send`], after
-//! the acceptance and the pin of the holder), the resolution of a device with no
-//! row ([`Profile::record_resolved_list`], from the `Resolved` that only the
-//! resolution builds), and the three fetches of `contact_fetch.rs`. No function
-//! of the product takes a device, a contact or an address from its caller to
-//! record it.
-//!
-//! The bound: a node that withholds a newer list, or serves an older one that
-//! teaches nothing, leaves the contact as it was, and the send goes on from the
-//! held list (residual of ADR 0014 section 2.9). The set holds
-//! public device addresses only, at most one per active device id of each
-//! accepted contact (a verified list carries at most 127 ids).
-//!
-//! **The receive side** (the sender of a received message is named only through a
-//! `ConfirmedSender`) is in `pigeon_core::send::fetched_lists`; it reads the same set and
-//! never adds an address to it.
+//! A restored profile brings back stale session rows and an older contact list,
+//! so the provenance byte cannot prove the device is still active. The first
+//! send per device after each open therefore fetches the contact's `DeviceList`
+//! whatever the byte says, and seals only on what the answer teaches: no
+//! answer, `NotFound` or an unverified list returns the error, adds nothing and
+//! keeps the message; only `DeviceNotActive` drops it. [`ListsFetched`] holds
+//! public device addresses only, added after a verified answer, never before.
+//! [`ListsFetched::record`] takes a [`VerifiedListFetch`] that only this module
+//! and `contact_fetch.rs` can build, each right after the answer it stands for.
+//! A node that withholds a newer list leaves the held list (residual of ADR
+//! 0014 section 2.9). The receive side is in
+//! `pigeon_core::send::fetched_lists`.
 
 use std::sync::Arc;
 
@@ -93,23 +43,17 @@ use crate::{
 mod contact_fetch;
 
 /// The proof that a verified answer fetched the `DeviceList` of the device at
-/// `address` in this open: what `ListsFetched::record` takes (see the module
-/// documentation, "The proof").
-///
-/// Public only so that a compile-fail test can name it (as
-/// [`FetchedDeviceList`]); no public function takes or returns one. It has no
-/// `Default`, `Clone`, `Copy`, `Debug`, `Display` or `Serialize`: it is made
-/// once per accepted answer, spent by value, and never formatted. The field and
-/// the constructor carry no visibility modifier on purpose: do not widen them.
+/// `address` in this open: what `ListsFetched::record` takes. Public only for
+/// the compile-fail test; no `Default`, `Clone`, `Copy`, `Debug`, `Display` or
+/// `Serialize`. Field and constructor carry no visibility modifier on purpose:
+/// do not widen them.
 pub struct VerifiedListFetch {
     address: SessionRecordAddress,
 }
 
 impl VerifiedListFetch {
     /// The proof for `holder`, the device a verified list shows as active.
-    /// Called only right after the answer it stands for was accepted.
-    ///
-    /// # Errors
+    /// Called only right after the answer it stands for was accepted. Errors:
     /// [`CryptoError::InvalidDeviceId`] for a device id libsignal refuses.
     fn of(holder: &RemoteDevice) -> Result<Self, CryptoError> {
         Ok(Self {
@@ -127,22 +71,10 @@ impl From<VerifiedListFetch> for SessionRecordAddress {
 
 impl Profile {
     /// What one round of a send reads for the device `device_id` of `peer`: the
-    /// contact to decide and commit against, and the stored session when one can
-    /// be used (`None`: no row, or a row the import refuses, so the send starts
-    /// from a bundle).
-    ///
-    /// The steps are rules R4, R1, R2 and R3 of the parent module, and the first
-    /// send after an open: the device must be the active holder of its id in
-    /// `read`; its row is read; a row that exists makes the first send of this
-    /// open fetch the list ([`Profile::list_of_the_first_send`]); a `0x01` row is
-    /// then confirmed from the one fetched list.
-    ///
-    /// # Errors
-    /// [`SdkError::PeerBundle`] with `DeviceNotActive` when the held list, or the
-    /// one the first send fetched, does not show the device as the active holder
-    /// of its id (what the answer taught is stored first); the errors of
-    /// [`Profile::list_of_the_first_send`] and of the R3 confirmation
-    /// (`confirmation.rs`).
+    /// contact to commit against and the stored session when usable. Rules R4,
+    /// R1, R2, R3: the device must be the active holder of its id in `read`; an
+    /// existing row makes the first send fetch the list; a `0x01` row is
+    /// confirmed from it.
     pub(super) async fn session_of_holder<N: DirectoryNode>(
         &self,
         account: &Account,
@@ -188,24 +120,11 @@ impl Profile {
         }
     }
 
-    /// The first send to the device `device_id` of the contact `read` after this
-    /// open: fetches its `DeviceList` once (see the module documentation) and
-    /// returns the contact as stored after it. A device whose address this open
-    /// already fetched costs nothing and returns `read` as it is.
-    ///
-    /// `fetched` is the token of the send; it is filled here, so that the R3
-    /// confirmation of a `0x01` record asks no second time. `chosen` is the
-    /// device the first round chose: a list that gives its id to another key is
-    /// refused.
-    ///
-    /// # Errors
-    /// [`SdkError::Transport`] when the node does not answer or does not hold the
-    /// list; [`SdkError::PeerRecord`] for a list that does not verify;
-    /// [`SdkError::PeerEquivocation`] for a fork that taught a revocation (stored
-    /// first); [`SdkError::PeerBundle`] with `DeviceNotActive` when the stored
-    /// contact then lists no active key under the id, or another key than the
-    /// round chose; [`SdkError::Store`] with `ContactChanged` when another
-    /// handle kept writing the contact (the caller reads again).
+    /// The first send to the device `device_id` of the contact `read` after
+    /// this open: fetches its `DeviceList` once and returns the contact as
+    /// stored after it; a device already fetched costs nothing. `fetched` is
+    /// the send's token, filled here so R3 asks no second time; a list that
+    /// gives the id of `chosen` to another key is refused (`DeviceNotActive`).
     async fn list_of_the_first_send<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,

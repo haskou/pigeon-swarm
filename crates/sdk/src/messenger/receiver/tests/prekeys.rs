@@ -13,6 +13,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 use pigeon_core::{account::Account, payload::BlobSource};
@@ -20,14 +21,15 @@ use pigeon_crypto::clock::Clock;
 use pigeon_proto::identity_records::NetworkId;
 
 use super::doubles::{Fixture, Node, ScriptedOpens, no_refill};
-use crate::profile::pending_publication::take_settled_calls;
 use crate::{
     error::SdkError,
     own_recheck::OwnListLearner,
     profile::{
         Profile, ProfileError, StoredRecord,
         devices::grants::{gate::HeldGrant, receive::HeldGrantConfirmer},
-        pending_publication::{Attempt, RefillError, RotationError},
+        pending_publication::{
+            Attempt, RefillError, RotationError, ledgered_ids, plant_published_node, retired_ids,
+        },
     },
 };
 
@@ -45,17 +47,23 @@ struct CountingRefills {
 }
 
 /// The steps one class N connection was asked for, in order: `static` or
-/// `refill`, each with how many custody settles had run before it.
+/// `refill`, each with whether the custody step had already stamped the silent
+/// node of the profile when it was asked (the stamp moves its keys to the
+/// retired list).
 #[derive(Clone, Default)]
 struct Steps(Arc<Mutex<Vec<String>>>);
 
 impl Steps {
-    fn record(&self, step: &str) {
-        let settled = take_settled_calls().len();
+    fn record(&self, step: &str, profile: &Profile) {
+        let when = if retired_ids(profile).is_empty() {
+            "before"
+        } else {
+            "after"
+        };
         self.0
             .lock()
             .unwrap()
-            .push(format!("{step} after {settled} settles"));
+            .push(format!("{step} {when} the stamp"));
     }
 
     fn taken(&self) -> Vec<String> {
@@ -84,11 +92,12 @@ impl CountingRefills {
         (directory, asked)
     }
 
-    /// A connection that records the order of its steps and ends each static
-    /// step with `static_fault`, if any.
+    /// A connection that records the order of its steps, says its refill reached
+    /// the node (so the custody step stamps) and ends each static step with
+    /// `static_fault`, if any.
     fn recording(static_fault: Option<fn() -> RotationError>) -> (Box<Self>, Steps) {
         let steps = Steps::default();
-        let (mut directory, _) = Self::answering(None);
+        let (mut directory, _) = Self::reaching(None, true);
         directory.steps = Some(steps.clone());
         directory.static_fault = static_fault;
         (directory, steps)
@@ -117,12 +126,12 @@ impl HeldGrantConfirmer for CountingRefills {
 
     fn refill_prekeys<'call>(
         &'call mut self,
-        _profile: &'call Profile,
+        profile: &'call Profile,
         _network: &'call NetworkId,
     ) -> Pin<Box<dyn Future<Output = Attempt> + 'call>> {
         self.asked.fetch_add(1, Ordering::SeqCst);
         if let Some(steps) = &self.steps {
-            steps.record("refill");
+            steps.record("refill", profile);
         }
         let mut attempt = no_refill();
         attempt.reached = self.reached;
@@ -134,10 +143,10 @@ impl HeldGrantConfirmer for CountingRefills {
 
     fn keep_static_prekeys<'call>(
         &'call mut self,
-        _profile: &'call Profile,
+        profile: &'call Profile,
     ) -> Pin<Box<dyn Future<Output = Result<(), RotationError>> + 'call>> {
         if let Some(steps) = &self.steps {
-            steps.record("static");
+            steps.record("static", profile);
         }
         Box::pin(ready(
             self.static_fault.map_or(Ok(()), |fault| Err(fault())),
@@ -225,67 +234,82 @@ async fn a_receiver_with_no_directory_connection_runs_the_step_without_a_refill(
 /// with, if any, and whether it says a batch reached the node.
 type Refill = (Option<fn() -> RefillError>, bool);
 
-/// What the step of a receiver of the public network handed to
-/// `Profile::settle_prekey_custody`: the network of its mailbox and whether
-/// the refill reached a node.
-async fn settled_after_one_poll(refill: Option<Refill>) -> Vec<(Vec<u8>, bool)> {
+/// The keys the planted node took.
+const PLANTED: usize = 20;
+
+/// A fixture whose profile holds a node of the public network that took a batch
+/// of [`PLANTED`] keys and has been silent for 31 days: the custody step stamps its keys,
+/// which moves them from the ledger to the retired list. Returns the ids.
+fn silent_node_fixture() -> (Fixture, Vec<u32>) {
     let fixture = Fixture::new();
+    let ids = plant_published_node(&fixture.scene.profile, PLANTED);
+    fixture.scene.clock.advance(Duration::from_hours(31 * 24));
+    (fixture, ids)
+}
+
+/// The ids still in the ledger and the ids on the retired list after one poll
+/// of a receiver of the public network whose refill is `refill`.
+async fn custody_after_one_poll(refill: Option<Refill>) -> (Vec<u32>, Vec<u32>) {
+    let (fixture, _) = silent_node_fixture();
     let node = Node::default();
     let mut receiver = fixture.receiver(&node);
     if let Some((fault, reached)) = refill {
         receiver = receiver.with_directory(CountingRefills::reaching(fault, reached).0);
     }
-    let _ = take_settled_calls();
     assert!(receiver.poll().await.unwrap().is_none());
-    take_settled_calls()
+    (
+        ledgered_ids(&fixture.scene.profile),
+        retired_ids(&fixture.scene.profile),
+    )
+}
+
+/// What the custody step did to the planted silent node: stamped it, or not.
+async fn assert_stamped(refill: Option<Refill>, stamped: bool, why: &str) {
+    let (ledgered, retired) = custody_after_one_poll(refill).await;
+    if stamped {
+        assert_eq!(ledgered, Vec::<u32>::new(), "{why}: nothing stays listed");
+        assert_eq!(retired.len(), PLANTED, "{why}: every key is retired");
+    } else {
+        assert_eq!(retired, Vec::<u32>::new(), "{why}: nothing is retired");
+        assert_eq!(ledgered.len(), PLANTED, "{why}: every key stays");
+    }
 }
 
 #[tokio::test]
-async fn the_step_settles_the_custody_of_its_mailbox_network_once() {
-    let public = b"public".to_vec();
-    assert_eq!(
-        settled_after_one_poll(Some((None, true))).await,
-        vec![(public.clone(), true)],
-        "a batch reached the node"
-    );
-    assert_eq!(
-        settled_after_one_poll(Some((None, false))).await,
-        vec![(public.clone(), false)],
-        "no batch left"
-    );
-    assert_eq!(
-        settled_after_one_poll(None).await,
-        vec![(public.clone(), false)],
-        "no directory connection: nothing was sent"
-    );
+async fn the_step_stamps_the_silent_node_of_its_mailbox_network_when_a_batch_reached_a_node() {
+    assert_stamped(Some((None, true)), true, "a batch reached the node").await;
 }
 
 #[tokio::test]
-async fn a_failed_refill_that_reached_the_node_still_says_so_and_one_that_did_not_does_not() {
-    let public = b"public".to_vec();
-    assert_eq!(
-        settled_after_one_poll(Some((Some(node_fault), true))).await,
-        vec![(public.clone(), true)],
-        "a refusal or a timeout is a node that was reached"
-    );
-    assert_eq!(
-        settled_after_one_poll(Some((Some(node_fault), false))).await,
-        vec![(public, false)],
-        "a refill that failed before the wire reached nothing"
-    );
+async fn the_step_stamps_nothing_when_no_batch_left() {
+    assert_stamped(Some((None, false)), false, "no batch left").await;
+    assert_stamped(None, false, "no directory connection: nothing was sent").await;
+}
+
+#[tokio::test]
+async fn a_failed_refill_that_reached_the_node_still_stamps_and_one_that_did_not_does_not() {
+    assert_stamped(
+        Some((Some(node_fault), true)),
+        true,
+        "a refusal or a timeout is a node that was reached",
+    )
+    .await;
+    assert_stamped(
+        Some((Some(node_fault), false)),
+        false,
+        "a refill that failed before the wire reached nothing",
+    )
+    .await;
 }
 
 // ---- the static prekey step (spec 3.2.1 rows P1 to P5; ADR 0014 section 2.6.1) ----
 
-/// What the first round of a receiver of `fixture` over an empty node asked its
-/// class N connection for, and how many custody settles ran in that round.
 #[tokio::test]
 async fn the_static_step_runs_once_per_receiver_after_both_reads_and_before_the_refill_and_the_settle()
  {
-    let fixture = Fixture::new();
+    let (fixture, planted) = silent_node_fixture();
     let node = Node::default();
     let (directory, steps) = CountingRefills::recording(None);
-    let _ = take_settled_calls();
     let mut receiver = fixture.receiver(&node).with_directory(directory);
     assert_eq!(steps.taken(), Vec::<String>::new(), "nothing at open");
 
@@ -293,10 +317,14 @@ async fn the_static_step_runs_once_per_receiver_after_both_reads_and_before_the_
 
     assert_eq!(
         steps.taken(),
-        ["static after 0 settles", "refill after 0 settles"],
+        ["static before the stamp", "refill before the stamp"],
         "the static step first, then the refill, both before the settle"
     );
-    assert_eq!(take_settled_calls().len(), 1, "then the settle");
+    assert_eq!(
+        retired_ids(&fixture.scene.profile).len(),
+        planted.len(),
+        "then the settle stamped the silent node"
+    );
     assert!(receiver.poll().await.unwrap().is_none());
     assert_eq!(steps.taken().len(), 2, "once per receiver");
 }
@@ -304,8 +332,7 @@ async fn the_static_step_runs_once_per_receiver_after_both_reads_and_before_the_
 #[tokio::test]
 async fn a_round_that_hands_out_a_blob_runs_no_static_step_until_the_round_that_does_not() {
     for source in [BlobSource::Mailbox, BlobSource::IntroQueue] {
-        let _ = take_settled_calls();
-        let fixture = Fixture::new();
+        let (fixture, _) = silent_node_fixture();
         let node = Node::default();
         node.put(source, b"a message".to_vec());
         let (directory, steps) = CountingRefills::recording(None);
@@ -324,7 +351,7 @@ async fn a_round_that_hands_out_a_blob_runs_no_static_step_until_the_round_that_
 
         assert_eq!(
             steps.taken().first().map(String::as_str),
-            Some("static after 0 settles"),
+            Some("static before the stamp"),
             "{source:?}: then the static step"
         );
     }
@@ -352,10 +379,9 @@ fn damaged_record() -> RotationError {
 
 #[tokio::test]
 async fn a_failed_static_step_does_not_fail_the_poll_and_the_refill_and_the_settle_still_run() {
-    let fixture = Fixture::new();
+    let (fixture, planted) = silent_node_fixture();
     let node = Node::default();
     let (directory, steps) = CountingRefills::recording(Some(damaged_record));
-    let _ = take_settled_calls();
     let mut receiver = fixture.receiver(&node).with_directory(directory);
 
     assert!(receiver.poll().await.unwrap().is_none());
@@ -363,10 +389,14 @@ async fn a_failed_static_step_does_not_fail_the_poll_and_the_refill_and_the_sett
 
     assert_eq!(
         steps.taken(),
-        ["static after 0 settles", "refill after 0 settles"],
+        ["static before the stamp", "refill before the stamp"],
         "an error of the static step is not repeated and stops nothing after it"
     );
-    assert_eq!(take_settled_calls().len(), 1);
+    assert_eq!(
+        retired_ids(&fixture.scene.profile).len(),
+        planted.len(),
+        "and the settle still ran"
+    );
 }
 
 #[tokio::test]

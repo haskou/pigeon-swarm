@@ -1,22 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The stored form of a started publication: [`PendingPublication`], the
-//! record `publication.pending.v1` that holds it, and its strict reader.
+//! The stored form of a started publication: [`PendingPublication`], the record
+//! `publication.pending.v1` that holds it, and its strict reader.
 //!
-//! # Layout
-//!
-//! `u8 format (1) || u8 len(peer id) || peer id || u16 BE len(address) ||
-//! address (UTF-8) || u32 BE len(bundle) || bundle || batch`, with the bundle
-//! and the batch in their canonical wire encodings. The peer id is 1 to 255
+//! Layout: `u8 format (1) || u8 len(peer id) || peer id || u16 BE len(address)
+//! || address (UTF-8) || u32 BE len(bundle) || bundle || batch`, with the
+//! bundle and batch in their canonical wire encodings; the peer id is 1 to 255
 //! bytes and the address 1 to [`MAX_NODE_ADDRESS_BYTES`] bytes of text. Any
 //! other shape, and any record that does not re-encode to exactly the stored
-//! bytes, is [`ProfileError::StoredRecordMalformed`] (`PendingPublication`) and
-//! is never read as "no record".
-//!
-//! The structure is read by `pigeon_core::record` ([`read_fields`]), then the
-//! rules of the values are checked ([`PendingPublication::parse`]), then the
-//! canonical gate runs ([`PendingPublication::require_canonical`]). Each layer
-//! refuses on its own, so a test can show that each one fires without the other
-//! covering for it.
+//! bytes, is [`ProfileError::StoredRecordMalformed`], never "no record". The
+//! structure is read by `pigeon_core::record` ([`read_fields`]), then the
+//! values are checked ([`PendingPublication::parse`]), then the canonical gate
+//! runs ([`PendingPublication::require_canonical`]); each layer refuses on its
+//! own, so a test shows each fires without the other covering for it.
 
 use pigeon_core::record::{LayoutError, RecordReader, RecordWriter, require_canonical};
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};

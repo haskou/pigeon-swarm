@@ -1,30 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The padded plaintext, the only thing the history writer accepts (ADR 0019
-//! section 2.11 rule 1).
+//! section 2.11 rule 1): every history object is padded inside its plaintext
+//! before it is sealed, so a swarm node sees a padded size.
 //!
-//! Padding is a rule of the format: every history object is padded inside its
-//! plaintext before it is sealed, so a swarm node sees a padded size and not the
-//! exact one. [`PaddedPlaintext`] makes the rule a type. Its buffer is private
-//! to this module, it has no `Default`, no `From` or `Into` from bytes, strings
-//! or vectors, no `Deserialize`, and no `Debug`, `Display`, `Clone` or
-//! `Serialize`; so no code outside this module can build one.
-//!
-//! **Outside `cfg(test)` the type is uninhabited.** It holds a
-//! [`core::convert::Infallible`] field, so no value of it exists in a product
-//! build, whatever code is written in this module or in a cargo feature: the
-//! compiler refuses to build the missing field. A test build holds `()` there
-//! instead, which is what lets `for_test_vector` build one. The padding
-//! function replaces the uninhabited field by the real gate in the same
-//! change that reviewers read (ADR 0019 section 2.11 rule 1).
-//!
-//! **There is no production constructor yet, and that is intended.** The padding
-//! scheme and its bucket values are an open spec value (ADR 0019 section 2.11,
-//! O2). The padding function belongs in
-//! this module and is the only code that may call a private constructor.
-//! Until then the writer is unreachable from product code, which is what ADR
-//! 0019 asks: "a sender that cannot pad must not send". The vector tests build
-//! one through a `#[cfg(test)]` constructor that does not exist in any other
-//! build and is not behind a cargo feature.
+//! [`PaddedPlaintext`] makes the rule a type: its buffer is private, it has no
+//! `Default`, no `From` or `Into` from bytes, strings or vectors, no
+//! `Deserialize`, `Debug`, `Display`, `Clone` or `Serialize`. Outside
+//! `cfg(test)` the type is uninhabited (a [`core::convert::Infallible`] field),
+//! so no value exists in a product build whatever a module or feature adds.
+//! There is no production constructor yet, on purpose: the padding scheme is an
+//! open spec value (section 2.11, O2), and "a sender that cannot pad must not
+//! send". The vector tests use a `#[cfg(test)]` constructor behind no feature.
+//! Notes: ADR 0019 section 2.12, `history/padded.rs`.
 
 use zeroize::Zeroizing;
 

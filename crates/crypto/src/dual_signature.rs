@@ -1,22 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Dual identity signatures: `XEdDSA` and ML-DSA-87 over the same bytes (ADR
-//! 0012 section 2.8).
-//!
-//! The records `IdentityDoc`, `DeviceList`, `Profile` (and later the
-//! governance operations) carry both signatures and a verifier requires both:
-//!
-//! ```text
-//! message   = domain || fields          the same bytes for both signatures
-//! classical = `XEdDSA`(identity key, message)                    64 bytes (libsignal)
-//! pq        = ML-DSA-87.Sign(ξ, message, context = domain)     4 627 bytes (FIPS 204)
-//! ```
+//! Dual identity signatures: `XEdDSA` and ML-DSA-87 over the same bytes `domain
+//! || fields` (ADR 0012 section 2.8); `IdentityDoc`, `DeviceList`, `Profile`
+//! (and later the governance operations) carry both and a verifier requires
+//! both.
 //!
 //! The domain is the record's registered signing domain (ADR 0011 section 2.2)
 //! and doubles as the FIPS 204 context string; `pigeon_proto::identity_records`
-//! owns the domain constants and the `fields` encoding. A record with one signature,
-//! a malformed second one, swapped fields, a wrong domain or a PQ key other
-//! than the pinned one is refused. Lengths are checked before any decode, and
-//! nothing here panics on network input.
+//! owns the domains and the `fields` encoding. A record with one signature, a
+//! malformed second one, swapped fields, a wrong domain or a PQ key other than
+//! the pinned one is refused. Lengths are checked before any decode, and
+//! nothing here panics on network input. Notes: ADR 0012 section 2.13,
+//! `dual_signature.rs`.
 
 use core::fmt;
 

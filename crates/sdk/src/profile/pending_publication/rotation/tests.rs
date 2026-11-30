@@ -8,7 +8,7 @@
 
 use std::{collections::VecDeque, future::Future, time::Duration};
 
-use pigeon_core::registration::{FIRST_VERSION, network_ids};
+use pigeon_core::registration::{FIRST_VERSION, network_ids, resign::SignedFloor};
 use pigeon_crypto::{
     device::DeviceId,
     device_auth::DeviceAuthKey,
@@ -33,7 +33,7 @@ use crate::{
         environment::Environment,
         pending_publication::{
             PendingPublication,
-            signed_floor::{SIGNED_FLOOR_RECORD_NAME, SignedFloor, StoredFloor},
+            signed_floor::{SIGNED_FLOOR_RECORD_NAME, StoredFloor},
         },
     },
     test_signing,

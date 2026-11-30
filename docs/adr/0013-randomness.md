@@ -534,6 +534,428 @@ when they are not; (e) build scripts of dependencies are not members and are not
      `rand_core::SeedableRng`, `rand_pcg`, `rustix`, `libc`). clippy sees only spellings, which is why rule V reads the
      type; `tools/guards/tests/clippy_bans.rs` holds the type entries equal to `GENERATOR_TYPES`.
 
+### 3.9 Module notes: the random draws, the hedged keys and their seals in `crates/crypto`
+
+Each note holds, word for word, the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here.
+
+**Module notes: `crates/crypto/src/device_auth.rs`.**
+
+The device authentication key (spec §3.2).
+
+Each device owns a Curve25519 key pair, separate from the account identity,
+that signs mailbox challenges with `XEdDSA`. The public half travels in the
+`DeviceList`; any node can verify with it. The private half never leaves
+the device and is not derived from the seed. It is persisted only sealed
+under the root key (`crate::local_protection::device_key_wrap`).
+
+**Two constructors (ADR 0013 row 9).** A profile's own key is
+made while the profile is unlocked, so the root key is in hand:
+`DeviceAuthKey::generate_hedged` hedges the 32 bytes with the client hedge
+key `HK` (ADR 0013 section 3.2), and the key stays unpredictable if either
+the operating system generator or `HK` is good. A stored key comes back
+through `DeviceAuthKey::open_sealed`, which decrypts straight into the
+key block inside this file, so no writable key block ever leaves it. There
+is no other way to build the type: its field is private to this file.
+
+**OS-only keys are other types.** A key made when no profile is unlocked is
+never a device's key: the temporary device key of a linking bundle is a
+`TemporaryDeviceAuthKey` (ADR 0025 section 2.1, ADR 0013 row 16), with no
+conversion into this type and no sealing, and a constant-work stand-in is
+only a public key, `DeviceAuthPublicKey::stand_in`, whose private half is
+dropped here. Tests outside this crate draw keys through
+`DeviceAuthKey::generate_for_tests`, compiled only with the `test-support`
+feature.
+
+**Module notes: `crates/crypto/src/local_protection/device_key_wrap.rs`.**
+
+The device authentication key, sealed under the root key for the
+`SQLCipher` store (spec §3.2: the private half stays on the device; spec
+§3.3: everything local is encrypted under the root key).
+
+```text
+wrapped form    = version (1) ‖ nonce (12) ‖ sealed key (32) ‖ GCM tag (16)   61 bytes
+AES-256-GCM key = the root key
+AAD             = "pigeon.store.device-auth-key.v1" ‖ version ‖ registration_id (4, big endian)
+```
+
+This is the **only** way the bytes of a `DeviceAuthKey` leave the type,
+and they leave encrypted: `DeviceAuthKey::wrap` for the store to write,
+`DeviceAuthKey::open_sealed` to read it back. There is no plaintext
+accessor. The open lives in `device_auth.rs`, the file that owns the key
+block, and decrypts straight into it; this file gives it only the public
+parts of the record (nonce, sealed bytes, AAD), never a writable key block.
+Only a `DeviceAuthKey` can be sealed here: the temporary
+device key of a linking bundle is another type with no wrap.
+The layout is the one of the wrapped database key
+(`super::database_key`) with another purpose string in the AAD, so a
+wrapped device key cannot be opened as a database key or the other way
+round. The seal, the open and the AAD are in `seal.rs`.
+
+**The registration id is in the AAD.** The device's `registration_id`
+(spec §3.2) is stored next to the wrapped key and is public, so nothing
+else would notice an edit of it; with the id authenticated here, a record
+whose id was changed does not open, and the key and the id stay one pair.
+
+**The nonce is hedged** (ADR 0013 row 23, section 3.2; domain
+`pigeon.random.device-auth-key-nonce.v1`, ADR 0001 `[A17]`): `S` is the
+client hedge key `HK` of the root key, `X` the 32 bytes of the key being
+sealed, and the context `u16 BE len(AAD) ‖ AAD`. With a working generator
+the nonce is a fresh uniform 96-bit value; under a generator stuck on one
+`R` it is a function of (`HK`, key, AAD), so two wraps under one root key
+share a nonce only when they seal the same key for the same registration
+id, and then the two records are identical and leak nothing.
+
+**Module notes: `crates/crypto/src/local_protection/mailbox_key_wrap.rs`.**
+
+The mailbox key `MK` and the mailbox write key `WK`, sealed under the root
+key for the `SQLCipher` store (ADR 0021 section 2.2: "inside `SQLCipher`";
+spec §3.3: everything local is encrypted under the root key).
+
+```text
+wrapped form    = version (1) ‖ nonce (12) ‖ sealed scalar (32) ‖ GCM tag (16)   61 bytes
+AES-256-GCM key = the root key
+AAD             = label ‖ version ‖ mailbox_id (32) ‖ public key (33)
+label           = "pigeon.store.mailbox-key.v1"        for MK
+                  "pigeon.store.mailbox-write-key.v1"  for WK
+                  "pigeon.store.received-write-key.v1" for a received key
+```
+
+The only way the store gets the bytes of a `MailboxKey` or a
+`MailboxWriteKey` is sealed: `wrap` for the store to write,
+`MailboxKey::open_sealed` and `MailboxWriteKey::open_sealed` to read them
+back. There is no accessor for the scalar in clear. The seal and the AAD are
+in `seal::scalar`; the opening decrypts into the block inside
+`mailbox_scalar.rs`, the file that owns it, so no writable block leaves it.
+This file keeps the record and the hedged nonce. The layout
+is the one of the sealed device key (`super::device_key_wrap`), with the
+purpose string, the mailbox id and the public half of the key in the AAD.
+
+**Kind.** Each kind has its own label, so a sealed `MK` does not open as a
+`WK` (or as a device key, database key or set of prekeys) even under the
+same root key, mailbox id and public key. The two public types differ as
+well, so the store cannot mix them up by accident. A write key read from a
+grant is a third kind, in the child module `received`.
+
+**Mailbox and key are one unit.** The mailbox id and the public half are
+stored next to the sealed record in clear, so nothing else would notice an
+edit of one of them, or a record moved to another mailbox's row (or, for a
+`WK`, to another registration version's row, whose public half differs).
+Both are in the AAD, and `open_sealed` takes the pair the store holds: the
+tag verifies only for the pair the key was sealed for. After the tag
+verified, `open_sealed` derives the public half of the opened scalar and
+requires it to be the one given, so the bytes the store holds are a key
+that signs for it.
+
+**Canonical form.** The record is exactly 61 bytes with a version inside
+the reader's window (`WrappedMailboxKey::from_bytes`); the public half
+and the mailbox id are validated types (33 bytes, type byte `0x05`,
+canonical `u` coordinate; 32 bytes). The scalar is any 32 bytes (libsignal
+clamps it when it reads it) and has no second form to refuse: it is the
+secret the key was made from, authenticated by the tag.
+
+**Nonce.** 12 bytes, hedged like the nonce of the wrapped database key (ADR
+0013 section 3.2 rule D3, row 28): `HKDF(salt = R, IKM = HK ‖ scalar, info =
+domain ‖ 0x00 ‖ u16 BE len(AAD) ‖ AAD)`, with `HK` derived from the root key
+and `R` from the aborting draw path (section 3.6). A generator that repeats
+`R` (a cloned VM, a fork) still gives a different nonce to a different key
+or AAD, so two seals under one root key do not share a nonce, which would
+leak the XOR of two scalars and the GHASH key. The domain is one per kind
+(`pigeon.random.mailbox-key-nonce.v1`,
+`pigeon.random.mailbox-write-key-nonce.v1`, ADR 0001 \[A23\];
+`pigeon.random.received-write-key-nonce.v1`, \[A30\]).
+
+Residual risk, as for every secret in this crate: the AES key schedule and
+the GHASH state inside `signal_crypto` have no `Drop` (ADR 0002 section 2.10
+R1). The opened scalar is decrypted straight into its zeroizing heap block.
+
+**Module notes: `crates/crypto/src/local_protection/seal.rs`.**
+
+The one AES-256-GCM under the root key (spec §3.3), and the one under a wrap
+key: one typed sealer and one typed opener per kind of record.
+
+| Kind | Sealer takes | AAD built here |
+| --- | --- | --- |
+| root key (under the wrap key) | `&RootKey`, `&WrapKey`, `&Wrap` | `Wrap::aad` |
+| device key | `&DeviceAuthKey`, `RegistrationId` | `device_key_aad` |
+| mailbox, write and received key | the key type, `&MailboxId` | `scalar::scalar_aad` |
+| database key | `&DatabaseKey` | `database_key_aad` |
+| private prekeys | `&PrivatePrekeys` | `prekeys::prekeys_aad` |
+| seed | the block's bytes, for `SeedUse` only | `seed::seed_aad` |
+
+**No caller chooses a label, an AAD or a plaintext.** The block functions
+(`seal_block`, `open_block_into`) are private here and the root-key bytes
+are read only through a `RootKeyUse` (`key_material.rs`), so 32 bytes from
+the operating system cannot be sealed under the AAD of a kind and then opened
+as an unhedged key of that kind. A caller passes the nonce only;
+the builders of the AADs are visible because an AAD is public data and the
+hedged nonce of a record is bound to it (ADR 0013 section 3.2). An opener takes
+the record's own version byte, so a later reader still opens an older record
+(ADR 0012 AG3).
+
+Through libsignal's own implementation (`signal_crypto::Aes256GcmEncryption`
+and `Aes256GcmDecryption`, the pinned commit of ADR 0001 section 2.8), so no
+AEAD crate outside libsignal enters the graph.
+
+A decryption writes straight into the zeroizing block of the key it opens and
+verifies the tag before the key is returned; on a bad tag the block is
+dropped, and so wiped, before the error leaves. Not wiped, and not reachable
+from outside: the AES key schedule and the GHASH state inside `signal_crypto`
+(no `Drop`), the same residual class as ADR 0002 section 2.10 R1.
+
+The content of this file and of its three child modules is held by reviewed
+digests in `tests/capability_files.txt`: rustc cannot refuse an edit inside
+them, and a child sees what is private here. The children are this file split
+by kind of record (the size rule of the handbook).
+
+**Module notes: `crates/crypto/src/mailbox_key.rs`.**
+
+The mailbox key `MK`, the mailbox id and the `XEdDSA` signature type of the
+mailbox keys (ADR 0021 sections 2.1 and 2.9, ADR 0013 row 26).
+
+A mailbox key is a Curve25519 key pair made for one mailbox on one device.
+It is never the device authentication key, the identity key or any key in
+a record, and never derived from them or from the seed. Its private half
+stays inside this type: `MailboxKey` leaves it only sealed under the root
+key for the `SQLCipher` store (`crate::local_protection::mailbox_key_wrap`,
+ADR 0021 section 2.2, ADR 0001 `[A23]`), in a product build; tests read
+it through `canary_bytes`. The mailbox id is the `SHA-256` of a fixed prefix
+and the validated public half, so only the holder of `MK` can register that
+id (section 2.1, "Self-certifying id").
+
+**Two constructors (ADR 0013 row 26).** A mailbox key is made
+while the profile is unlocked, so the root key is in hand:
+`MailboxKey::generate` takes it (never an `Option`) and hedges the scalar
+with `HK`. A stored key comes back through `MailboxKey::open_sealed`,
+which decrypts straight into the key block inside `mailbox_scalar.rs`, so
+no writable block leaves that file. There is no other way to build the
+type: its field is private to this file, whose content is held by its
+reviewed digest in `tests/capability_files.txt`. Keys made with no profile
+unlocked exist only as the stand-ins of `crate::mailbox_stand_in`, with
+no conversion into this type and no sealing; the node gets their public
+halves through `MailboxPublicKey::stand_in`. Tests outside this crate
+draw keys through `MailboxKey::generate_for_tests`, compiled only with the
+`test-support` feature.
+
+`MK` signs only its registered domains: `pigeon.mailbox-keys.v1` in
+`crate::mailbox_registration`, `pigeon.mailbox-read.v1` in
+`crate::mailbox_read_proof` and `pigeon.mailbox-confirm.v1` in
+`crate::mailbox_confirm_proof`; there is no public "sign these bytes" method.
+
+**Module notes: `crates/crypto/src/mailbox_scalar.rs`.**
+
+The private curve scalar behind `MailboxKey`, `MailboxWriteKey` and
+`ReceivedWriteKey` (ADR 0021 sections 2.1, 2.5 and 2.9, ADR 0013 rows 26, 27
+and 30).
+
+One crate-private type holds the 32 bytes and does the jobs the keys share:
+hedged generation, the opening of a sealed key, the public half and an
+`XEdDSA` signature. The public key types wrap it, so each has its own type
+and its own list of signing domains (a mailbox key never signs for the write
+key and the other way round), and none exposes the bytes.
+
+**This file owns the key block.** A scalar is made hedged
+with the profile's `HK` (`CurveScalar::generate`, which takes the root
+key itself, never an `Option`) or decrypted from its sealed record
+(`CurveScalar::open_sealed`) straight into its zeroizing block, inside
+this file: no writable block ever leaves it (`zeroed` and `fill_in_place`
+are private here). There is no OS-only constructor; the OS-only keys of the
+constant-work stand-ins are other types (`crate::mailbox_stand_in`). The
+content of this file is held by its reviewed digest in
+`tests/capability_files.txt`.
+
+**Module notes: `crates/crypto/src/mailbox_stand_in.rs`.**
+
+The OS-only mailbox keys of the constant-work stand-ins (ADR 0021 section
+2.5, ADR 0013 rows 26 and 27).
+
+A node answers a request for an unknown mailbox with the same work as for a
+known one, so it needs a mailbox public key, a write public key and a
+signed registration that nobody holds the keys of. No profile is unlocked
+there, so the keys come from the operating system generator alone. They are
+never mailbox keys: `StandInMailboxKey` and `StandInMailboxWriteKey`
+are separate types with no `From`, `Into` or field path into
+`crate::mailbox_key::MailboxKey` or
+`crate::mailbox_write_key::MailboxWriteKey`, and no wrap for the store.
+Their constructors and methods are crate-private: the node receives only the
+public results, `MailboxPublicKey::stand_in`,
+`MailboxWritePublicKey::stand_in` and
+`MailboxRegistration::stand_in`, and the private halves are dropped, so
+wiped, inside this crate.
+
+This module is a sibling of `mailbox_key`, `mailbox_write_key` and
+`mailbox_scalar`, never a child, so the private fields of the real key
+types and of their scalar are out of its reach: a `pub(crate)` wrapper here
+that returned a real key would not compile (`tests/ui/fail/mailbox_stand_in_*`).
+
+**Module notes: `crates/crypto/src/mailbox_write_key.rs`.**
+
+The mailbox write key `WK` (ADR 0021 sections 2.1 and 2.9, ADR 0013 row 27).
+
+A write key is a Curve25519 key pair made by the owner device, one per
+mailbox and per registration version. Its public half goes into the
+registration record, signed by the mailbox key; its private half travels
+only inside an end-to-end encrypted write grant to the devices that may
+write (section 2.5), through the grant export of `crate::write_grant`, in
+a product build; tests read it through `canary_bytes`. It
+is a different key kind from the mailbox key, with its own list of signing
+domains (`pigeon.mailbox-put.v1`, `crate::mailbox_write_proof`).
+
+**Constructors (ADR 0013 row 27).** As for the mailbox key: a
+write key this device makes comes from `MailboxWriteKey::generate`, which
+takes the root key of the unlocked profile (never an `Option`) and hedges
+the scalar with `HK`, and a stored key from `MailboxWriteKey::open_sealed`,
+which decrypts inside `mailbox_scalar.rs`. A key another device made is never
+this type: a write grant yields a
+`crate::received_write_key::ReceivedWriteKey`, with no conversion into this
+type. The field is
+private to this file, held by its reviewed digest in
+`tests/capability_files.txt`; OS-only write keys exist only as
+`crate::mailbox_stand_in::StandInMailboxWriteKey`, with no conversion into
+this type and no sealing, and the node gets their public halves through
+`MailboxWritePublicKey::stand_in`.
+
+**Module notes: `crates/crypto/src/random.rs`.**
+
+The one way this crate draws randomness (ADR 0013).
+
+Three constructions, each a review item of ADR 0013 section 4:
+
+- **C3, the aborting draw path** (`fill`, `AbortingRng`): every draw
+  reads the operating system's generator (`rand09::rngs::OsRng`, section
+  3.1) per value, with no user-space state. A generator error is never
+  retried or replaced: the process-wide poison flag is set, one fixed line
+  is written to standard error with `write_all` (not `eprintln!`, which
+  panics when standard error is closed and would unwind past the abort),
+  and `std::process::abort()` ends the process, which `panic = "unwind"`
+  cannot catch (section 3.6). On `wasm32` the abort is a trap that leaves
+  the Worker alive, so every draw checks the poison flag **first** and traps
+  again without drawing.
+- **C2, the health check** (`health_check`): once per process, inside a
+  `OnceLock` run by the first draw, two 32-byte blocks are read **below the
+  gate** (straight from `OsRng`, so the initializer never re-enters the
+  `OnceLock`) and refused if either is all zero or both are equal
+  (section 3.7). Binaries also call `check_generator` at start.
+- **C1, the hedged derivation** (`hedged`, and `hedged_pieces` for a row
+  whose `X` is a variable-length plaintext given in pieces, which writes the
+  `u32` BE length of `X` itself, section 3.2): for a value this crate derives
+  while a device secret `S` exists,
+  `OKM = HKDF-Expand(HKDF-Extract(salt = R, IKM = S ‖ X), domain ‖ 0x00 ‖ context, L)`
+  with `R` 32 fresh bytes from the draw path (an all-zero `R` is refused):
+  the output stays unpredictable if either `R` or `S` is good (section 3.2).
+  `S ‖ X` is fed to HMAC piece by piece (`HkdfExtract::input_ikm`), so it is
+  never concatenated into a buffer; `R` is in a zeroizing buffer and the PRK
+  copy that `hkdf` returns is wiped at once. `hkdf`'s own stack residue is
+  the one described in `crate::derive` (ADR 0001 rule 10).
+
+A value that a device makes many times (rows 3, 9, 20, 26 and 27) adds the
+process context of `process_context` to `context`: the process start time
+and a counter of its own domain, so a constant `R` still gives distinct
+values inside one process and across restarts.
+
+Every other use of `OsRng` in non-test code is refused by
+`tests/it/source_rules.rs` (ADR 0013 rule 3.8.1), and so is every library
+function that picks its own generator (rule 3.8.6).
+
+The API is deliberately small: `fill`, `nonzero_block`, `AbortingRng`,
+`hedged`, `hedged_pieces` and the registered domains below, plus the public
+`check_generator` for binaries and the public `node_challenge_nonce`
+(ADR 0013 row 12), the one draw `pigeon-node` makes.
+
+**Module notes: `crates/crypto/src/random/padding_fresh.rs`.**
+
+The fresh bytes of a plain ratchet padded plaintext (ADR 0013 row 31; ADR
+0011 section 2.6, padding version 2).
+
+The pinned libsignal encrypts a message body with AES-256-CBC under a key
+and an IV that both come from the message key; no IV is drawn per message.
+A profile put back to an older copy (ADR 0002 section 2.10, risk R7) sends
+again under a message key it already used, so two equal leading plaintext
+blocks would give two equal ciphertext blocks. `pigeon-core` writes these
+bytes into the first 16-byte block of every plain ratchet padded plaintext,
+after the version and the length: the first cipher block then differs
+between two such sends, and CBC chaining makes every later block differ too.
+
+The draw is the operating system's generator through the aborting draw path
+(ADR 0013 sections 3.6 and 3.8 rule 1), with no hedge: the value only stops
+block equality under a reused message key, and those message keys are
+themselves drawn from the operating system unhedged (ADR 0013 row 14 and
+section 3.4), so a hedge here would protect nothing a weak generator had
+not already given away.
+
+**Module notes: `crates/crypto/src/random/process_context.rs`.**
+
+The process context of a hedged value that a device makes many times (ADR
+0013 section 3.2, "values made many times carry a counter"; rows 3, 9, 20,
+26, 27, 32, 33 and 34).
+
+The `context` of those rows is the process start time (`u64` BE
+milliseconds, read once through the `pigeon_platform::clock` port) followed
+by a per-domain process counter (`u64` BE), so a constant `R` still gives
+distinct values inside one process (the counter) and across restarts (the
+start time). One helper serves every row: the root key (3), the device
+authentication key (9), the T1 `os-keychain` value (20: a root
+key re-wrapped onto T1 more than once never draws the same value again), the
+mailbox key (26), the mailbox write key (27) and the tries of the uniform
+draws of `random::uniform` (`uniform_below`): the delay before a write-key
+rotation (32), the interval to the next re-check of the own device list (33)
+and the node that re-check asks (34), whose counter moves once per try, not
+once per draw. The history object id (row 22) takes the same type through
+a state of its own and puts its version bytes in front of the context
+(`history::object_id`).
+Two profiles of one account made from the same seed, or a linking retry
+after a failed activation, therefore never repeat a root key or a device
+key even when the generator repeats `R`. Residual risk R4 (a virtual machine
+resumed twice repeats the context too) stays named in ADR 0013 section 6.
+
+**Module notes: `crates/crypto/src/random/uniform.rs`.**
+
+A uniform whole number below a bound, drawn from the hedged generator
+(ADR 0013 section 3.3 rows 32 to 34): the delay before a write-key rotation
+(spec §4.5.7) and the interval and node of a re-check of the own device
+list (ADR 0027 O1).
+
+Spec §4.5.7 asks for a draw "by rejection sampling, with no modulo bias".
+A try is one hedged value of 8 bytes (ADR 0013 section 3.2, `S = HK`, `X`
+empty, `context = start time ‖ counter` of the use's own domain), read as a
+big-endian `u64` `x`. With the bound `n`, the last `2^64 mod n` values of
+the `u64` range would make the low residues more likely, so a try that
+lands there is rejected and the next try draws a fresh `R` with the next
+counter; any other `x` gives `x mod n`, and every result below `n` has
+the same chance. A rejected value is never reduced.
+
+No cap on the tries: a try is rejected with a chance below 1/2 at any
+bound, and below 2^-46 at bounds up to 169 201 (the 1 h to 48 h range of
+the rotation delay, in seconds), so a cap would be a branch that never runs. A generator failure aborts inside the hedged
+derivation (ADR 0013 sections 3.6 and 3.7) and never reaches this loop.
+
+This file draws only through `process_context` and never names the
+operating system's generator; its content is held by its reviewed digest in
+`tests/capability_files.txt`, as every child of `random.rs` that draws.
+
+**Module notes: `crates/crypto/src/received_write_key.rs`.**
+
+The write key another device gave this account (ADR 0021 section 2.5, ADR
+0013 row 30).
+
+A grant record holds 32 private bytes that the granter chose. They become a
+`ReceivedWriteKey`, never a `crate::mailbox_write_key::MailboxWriteKey`:
+the hedge of ADR 0013 row 27 covers the keys this device makes, and a key
+read from a record has only the quality the granter gave it. The two types
+have no conversion in either direction, so a received key does not reach
+what takes an own key: `crate::write_grant::WriteGrant::new`,
+`MailboxWriteKey::wrap`, the store of the account's own mailboxes.
+
+A received key does three things: it signs `Put` proofs
+(`crate::mailbox_write_proof::PutSigner`), it goes on inside a
+`crate::secret_payload::SecretPayload` to another device of the account
+(`crate::write_grant::ReceivedWriteGrant`), and it is sealed under the
+root key as its own kind
+(`crate::local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey`).
+Its private bytes leave it in no other way, in a product build; tests read
+them through `canary_bytes`. It is built by the grant reader and by
+`ReceivedWriteKey::open_sealed` only. The field is private to this file,
+held by its reviewed digest in `tests/capability_files.txt`.
+
 ## 4. Review checklist of the custom constructions
 
 Three constructions are introduced: C1 the hedged derivation (3.2), C2 the health check (3.7), C3 the aborting draw

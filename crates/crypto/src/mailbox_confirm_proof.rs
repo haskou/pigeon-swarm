@@ -1,28 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The proof of a `ConfirmMailbox` (ADR 0021 sections 2.8 and 2.11): the
-//! reader of a mailbox confirms blobs it has processed, so the nodes of the
-//! mailbox swarm may delete them.
+//! The proof of a `ConfirmMailbox` (ADR 0021 sections 2.8 and 2.11): the reader
+//! confirms blobs it has processed, so the nodes of the swarm may delete them.
+//! `MK` signs with `XEdDSA` the bytes of
+//! `pigeon_proto::mailbox_v1::mailbox_confirm_signed_bytes` (domain
+//! `pigeon.mailbox-confirm.v1`).
 //!
-//! The mailbox key `MK` signs, with `XEdDSA`, the bytes
-//! `pigeon_proto::mailbox_v1::mailbox_confirm_signed_bytes` builds:
-//!
-//! ```text
-//! pigeon.mailbox-confirm.v1 || mailbox_id (32) || u64 BE confirm_ts_ms || u8 n || n digests (32 each)
-//! ```
-//!
-//! The confirm is self-certifying and not bound to a node (section 2.11): any
-//! node that holds the registration verifies it with the `MK_public` the
-//! registration carries, and the replicas apply the same confirm. It carries
-//! no challenge nonce: a replay only repeats a confirm that was already
-//! applied. The time window, the confirm floor and the deletion are the
-//! node's (ADR 0021 section 2.11); this module is the signature. The mailbox
-//! id is derived from the key on both sides, so a proof cannot name another
-//! mailbox, and a digest is the `SHA-256` of the blob, the digest the write
-//! proof of its `Put` signs ([`crate::mailbox_write_proof::BlobDigest`]), so
-//! the confirmed set matches the stored one.
-//!
-//! The domain differs from `pigeon.mailbox-keys.v1` and
-//! `pigeon.mailbox-read.v1` at byte 15 (from 0), so neither is a confirm.
+//! The confirm is self-certifying and bound to no node: any node holding the
+//! registration verifies it, and carries no challenge nonce, since a replay
+//! only repeats an applied confirm. Window, floor and deletion are the node's;
+//! this module is the signature. The mailbox id is derived from the key on both
+//! sides, and each digest is the blob's `SHA-256`, the one its write proof
+//! signs ([`crate::mailbox_write_proof::BlobDigest`]). The domain differs from
+//! `pigeon.mailbox-keys.v1` and `pigeon.mailbox-read.v1` at byte 15. Notes: ADR
+//! 0011 section 2.6.8, `mailbox_confirm_proof.rs`.
 
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::{

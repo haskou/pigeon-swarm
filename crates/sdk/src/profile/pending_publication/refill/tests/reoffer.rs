@@ -6,7 +6,7 @@
 //! nothing, so its keys are retired. Real profiles, real libsignal keys and real
 //! signed batches; the double replaces the node.
 
-use pigeon_core::registration::{FIRST_VERSION, network_ids};
+use pigeon_core::registration::{FIRST_VERSION, network_ids, retired::KEEP_SECONDS};
 use pigeon_crypto::{
     device::DeviceId,
     device_auth::DeviceAuthKey,
@@ -20,10 +20,7 @@ use super::{
     Answer, Device, PEER, PUBLIC, PoolNode, RefillError, Refilled, START, ids_of, public, refill,
     seed_bytes, set_before_answer, sorted, spend,
 };
-use crate::{
-    directory::PrekeyReceipt, error::SdkError, profile::pending_publication::retired::KEEP_SECONDS,
-    test_signing,
-};
+use crate::{directory::PrekeyReceipt, error::SdkError, test_signing};
 
 const OTHER_NODE: &[u8] = b"another node";
 

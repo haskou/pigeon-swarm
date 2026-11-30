@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The schedule of the mailbox write-key rotation in the SDK (ADR 0021 section
 //! 2.6, "When the rotation runs", holds the setting and the clamp of a clock
-//! set back; spec section 4.5.7, decision Q12): the delay setting, the draw of
-//! a deadline, and the calls the rotation (`messenger/rotation_run.rs`) takes
-//! from a profile: the due rounds, the new write key of a round with its link,
-//! the completion, and, read only for a front end that runs no rotation,
-//! [`Profile::rotations_not_finished`]. Rules and record:
-//! `pigeon_store::rotation_mark`; the schedule is written by
-//! `own_observation::rotation_join`. The delay is uniform over whole seconds,
-//! 1 h to 48 h by default; a user may narrow it, never widen or collapse it
-//! ([`RotationDelay::new`]), and no bound is written anywhere else. The clock is
+//! set back; spec section 4.5.7, decision Q12): the product draw of a deadline
+//! and the calls the rotation (`messenger/rotation_run.rs`) takes from a
+//! profile: the due rounds, the new write key of a round with its link, the
+//! completion, and, read only for a front end that runs no rotation,
+//! [`Profile::rotations_not_finished`]. The delay setting (`RotationDelay`),
+//! the trait of the draw and the arithmetic of one deadline are
+//! `pigeon_core::rotation`; rules and record: `pigeon_store::rotation_mark`;
+//! the schedule is written by `own_observation::rotation_join`. The clock is
 //! the wall clock (`pigeon_platform::clock::WallClock` in a product build) in
-//! whole seconds since 1970; one before 1970 is [`CryptoError::ClockBeforeEpoch`].
-//! A failed draw is the error, never a substituted value, unlike the draw of
-//! `own_recheck/draw.rs` (see [`DelayDraw`]; ADR 0028 section 2.5.8).
+//! whole seconds since 1970; one before 1970 is
+//! [`CryptoError::ClockBeforeEpoch`]. A failed draw is the error, never a
+//! substituted value, unlike the draw of `own_recheck/draw.rs` (see
+//! [`DelayDraw`]; ADR 0028 section 2.5.8).
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use std::{num::NonZeroU64, sync::PoisonError};
 
+use pigeon_core::rotation::DeadlineError;
+pub(in crate::profile) use pigeon_core::rotation::{DelayDraw, RotationDelay};
 use pigeon_crypto::{
     error::CryptoError,
     local_protection::RootKey,
@@ -31,138 +33,24 @@ use pigeon_store::{
     own_mailboxes::{self, OwnMailbox},
     rotation_mark::{self, DueRound},
 };
-use thiserror::Error;
 
 use crate::profile::{
     Profile, devices::own_observation::own_store_error, wall_clock::unix_seconds,
 };
 use crate::{error::SdkError, mailbox_vault};
 
-/// The least the minimum of the delay may be: 1 h, in whole seconds (spec
-/// section 4.5.7, Q12).
-const FLOOR_SECONDS: u64 = 3_600;
-/// The most the maximum of the delay may be: 48 h, in whole seconds (Q12).
-const CEILING_SECONDS: u64 = 172_800;
-/// The least the maximum must be above the minimum: 1 h (spec section 4.5.7).
-const MINIMUM_SPAN_SECONDS: u64 = 3_600;
-
-/// Why a pair of bounds is not a [`RotationDelay`] (spec section 4.5.7).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum RotationDelayError {
-    /// The minimum is below 1 h.
-    #[error("the minimum delay is below one hour")]
-    BelowFloor,
-    /// The maximum is above 48 h.
-    #[error("the maximum delay is above 48 hours")]
-    AboveCeiling,
-    /// The maximum is not at least one hour above the minimum: this covers a
-    /// maximum equal to the minimum or below it.
-    #[error("the maximum delay is not at least one hour above the minimum")]
-    SpanTooNarrow,
-}
-
-/// The pair of bounds of the delay before a rotation, in whole seconds (decision
-/// Q12, spec section 4.5.7): the delay of one mailbox is drawn uniformly from
-/// `minimum..=maximum`, so the registrations of one device in several networks
-/// are not simultaneous.
-///
-/// The bounds are validated when the value is made, so every value holds
-/// `1 h <= minimum`, `maximum <= 48 h` and `maximum - minimum >= 1 h`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RotationDelay {
-    minimum_seconds: u64,
-    maximum_seconds: u64,
-}
-
-impl RotationDelay {
-    /// The pair `(minimum_seconds, maximum_seconds)`.
-    ///
-    /// # Errors
-    ///
-    /// [`RotationDelayError::BelowFloor`] for a minimum below 1 h,
-    /// [`RotationDelayError::AboveCeiling`] for a maximum above 48 h,
-    /// [`RotationDelayError::SpanTooNarrow`] for a maximum less than one hour
-    /// above the minimum (also one equal to it, or below it). The first of
-    /// these that applies is returned.
-    pub const fn new(
-        minimum_seconds: u64,
-        maximum_seconds: u64,
-    ) -> Result<Self, RotationDelayError> {
-        if minimum_seconds < FLOOR_SECONDS {
-            return Err(RotationDelayError::BelowFloor);
-        }
-        if maximum_seconds > CEILING_SECONDS {
-            return Err(RotationDelayError::AboveCeiling);
-        }
-        match maximum_seconds.checked_sub(minimum_seconds) {
-            Some(span) if span >= MINIMUM_SPAN_SECONDS => Ok(Self {
-                minimum_seconds,
-                maximum_seconds,
-            }),
-            _ => Err(RotationDelayError::SpanTooNarrow),
-        }
-    }
-
-    /// The least delay, in whole seconds.
-    #[must_use]
-    pub const fn minimum_seconds(&self) -> u64 {
-        self.minimum_seconds
-    }
-
-    /// The greatest delay, in whole seconds.
-    #[must_use]
-    pub const fn maximum_seconds(&self) -> u64 {
-        self.maximum_seconds
-    }
-
-    /// How many values the delay can take, which is the bound of one draw above
-    /// the minimum: `maximum - minimum + 1`, both bounds included.
-    fn draw_bound(&self) -> NonZeroU64 {
-        NonZeroU64::MIN.saturating_add(self.maximum_seconds.saturating_sub(self.minimum_seconds))
-    }
-
-    /// The deadline of a round written at `now`: `now` plus the minimum plus
-    /// `offset`, a value below [`RotationDelay::draw_bound`] that `draw` gave.
-    pub(in crate::profile) fn deadline(
-        &self,
-        now: u64,
-        draw: &dyn DelayDraw,
-    ) -> Result<u64, SdkError> {
-        let offset = draw.below(self.draw_bound())?;
-        self.minimum_seconds
-            .checked_add(offset)
-            .and_then(|delay| now.checked_add(delay))
-            .ok_or(SdkError::Store(StoreError::OwnDevice(
+/// A failed deadline as the SDK's error: a failed draw is the crypto error it
+/// gave, a deadline that does not fit in whole seconds is the refused deadline
+/// of the schedule.
+impl From<DeadlineError> for SdkError {
+    fn from(error: DeadlineError) -> Self {
+        match error {
+            DeadlineError::Draw(crypto) => Self::Crypto(crypto),
+            DeadlineError::Overflow => Self::Store(StoreError::OwnDevice(
                 OwnDeviceError::RotationDeadlineInvalid,
-            )))
-    }
-}
-
-/// The range of the delay of Q12: 1 h to 48 h.
-impl Default for RotationDelay {
-    fn default() -> Self {
-        Self {
-            minimum_seconds: FLOOR_SECONDS,
-            maximum_seconds: CEILING_SECONDS,
+            )),
         }
     }
-}
-
-/// The draw of a whole number below a bound, which can fail. The one product
-/// implementation is [`HedgedDelayDraw`]; a test passes its own, scripted.
-pub(crate) trait DelayDraw {
-    /// A whole number in `0..bound`.
-    ///
-    /// # Errors
-    ///
-    /// [`CryptoError::ClockBeforeEpoch`] or [`CryptoError::Internal`] when the
-    /// hedged generator cannot give a value. A caller never replaces a failed
-    /// draw with a value of its own: a delay shorter than the setting allows is
-    /// not an answer. The error rolls back the transaction of the observation
-    /// that writes the schedule. The re-check draw (`own_recheck/draw.rs`)
-    /// substitutes a value with a warning instead, because its trait has no
-    /// error channel and a longer wait there is safe.
-    fn below(&self, bound: NonZeroU64) -> Result<u64, CryptoError>;
 }
 
 /// The product draw: the bounded draw of the hedged generator for the delay
@@ -215,7 +103,7 @@ impl Profile {
 
     /// The rounds of the rotation that are due now, for the mailboxes this
     /// device still holds, with the keys each covers: the first call of the
-    /// rotation (PS-808). It sends nothing and registers nothing.
+    /// rotation. It sends nothing and registers nothing.
     ///
     /// In one transaction it stores the clamp of a clock that was set back, then
     /// seals the rounds that are due, which is the start of their rotation (a

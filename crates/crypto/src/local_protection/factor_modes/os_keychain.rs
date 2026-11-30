@@ -1,68 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Tier T1, kind `os-keychain` (ADR 0008 section 2.3 rules 3 and 7, section
-//! 2.8 row `0x10`; ADR 0013 row 20): the set-up of a
-//! new root key ([`create_with_os_keychain`]) and the re-wrap of an existing
-//! one onto T1 ([`rewrap_onto_os_keychain`]).
+//! Tier T1, kind `os-keychain` (ADR 0008 section 2.3 rules 3 and 7, section 2.8
+//! row `0x10`; ADR 0013 row 20): the set-up of a new root key
+//! ([`create_with_os_keychain`]) and the re-wrap of an existing one onto T1
+//! ([`rewrap_onto_os_keychain`]). T1 is the one kind whose factor input
+//! `crypto` makes: a 32-byte value the platform adapter only stores and loads.
 //!
-//! T1 is the one kind whose factor input is made by `crypto`: a 32-byte value
-//! that the platform store adapter only stores and loads (ADR 0008 section
-//! 2.7 rule 3).
-//!
-//! Before either call, the caller asks the adapter for the name of the new
-//! item ([`FactorSource::prepare_locator`]) and writes it to the durable
-//! attempt list of the profile (`pigeon-store` `KeyFiles::record_attempt`),
-//! which mints the [`RecordedAttempt`] the call takes by value. The attempt holds the profile lock
-//! the list was written under. So every item the store may hold, also one
-//! whose `CreateItem` answered past the bound and landed later, is named by a
-//! record a later clean-up removes. Neither call makes a name or removes a
-//! record: on success the attempt comes back with the wrap, and the caller
-//! writes the locator and the key file from it (`KeyFiles::create_t1`, or
-//! `KeyFiles::change_kind_to_t1` with the [`ExistingRootKeyT1Wrap`]), which
-//! retires the record; on an error the attempt is dropped and the record
-//! stays for the next clean-up ([`pigeon_platform::keystore::retires_the_record`]).
-//!
-//! The order of [`create_with_os_keychain`] is fixed:
-//!
-//! 1. the checks that need nothing made: a password built for a new wrap, an
-//!    adapter of kind `os-keychain` (section 2.7 rule 4) and an attempt that
-//!    names an item. T1 always has a password (section 2.3 rule 2), so the
-//!    password is not optional here;
-//! 2. the root key, hedged with the seed (ADR 0013 row 3);
-//! 3. then the shared steps below, with the spec floor and `pinned` clear.
-//!
-//! The order of [`rewrap_onto_os_keychain`] (steps s1 to s11) is in the module
-//! `rewrap`: the checks of step 1 and a
-//! password-only current wrap, the proving open with the password, the check
-//! that the root key opens the given database key, then the shared steps below
-//! with the `m` and `pinned` of the current wrap, and the token.
-//!
-//! The shared steps, after the root key (one copy for both entry points):
-//!
-//! 1. the T1 value, hedged with the `HK` of that root key and the process
-//!    context of its domain (ADR 0013 row 20), in
-//!    the sealed [`T1Value`]; a clock that cannot be read draws nothing;
-//! 2. an all-zero value is refused (ADR 0008 section 2.8 rule 2) before the
-//!    adapter is called;
-//! 3. [`FactorSource::create`] takes the attempt by value and stores the
-//!    value under exactly its name; the value is dropped (and zeroized) right
-//!    after. The attempt comes back only when the item was stored. A `create`
-//!    error removes nothing: an item whose `CreateItem` answered past the
-//!    bound can still land later, and only the record
-//!    finds it;
-//! 4. the factor is read back twice through the gate of `factor_modes`
-//!    (kind, presence report from the adapter, mode, then the factor; the two
-//!    must be equal, section 2.8 rule 2) and must equal the factor of the
-//!    value drawn in step 1 (a store that loses or replaces the value is an
-//!    adapter fault, not a wrap that never opens again);
-//! 5. the root key is wrapped under the password and that factor;
-//! 6. on any failure of steps 4 or 5, the item stored in step 3 is removed
-//!    again ([`FactorSource::remove`]), so a failed call leaves no T1 item
-//!    (section 2.8 rule 2); a removal that fails, or does not retire the
-//!    record, leaves the item to the next clean-up of the recorded name.
-//!
-//! Nothing is returned to store (no wrap, no attempt) on any error. Every
-//! check before the shared step 3 fails before the adapter is asked to store
-//! anything.
+//! Both calls take a [`RecordedAttempt`] by value, so every item the store may
+//! hold is named by a durable record that a later clean-up removes; neither
+//! call makes a name or removes a record. After the root key: the hedged T1
+//! value, an all-zero value refused, [`FactorSource::create`], two equal
+//! read-backs through the gate of `factor_modes` that must equal the drawn
+//! factor, then the wrap; a failure after the store removes the item again.
+//! Nothing is returned on any error. The fixed orders: ADR 0008 section 2.10.2,
+//! `factor_modes/os_keychain.rs`.
 
 mod rewrap;
 #[cfg(test)]

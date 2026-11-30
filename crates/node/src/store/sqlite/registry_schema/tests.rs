@@ -219,9 +219,13 @@ fn a_v0_database_is_refused_and_left_alone() {
     let (error, text) = logged(|| SqliteMailboxStore::open(&path, LIMITS).unwrap_err());
 
     assert!(
-        error
-            .to_string()
-            .contains("unsupported mailbox database schema 0"),
+        matches!(
+            error,
+            StoreError::UnsupportedSchema {
+                found: 0,
+                supported: SCHEMA_VERSION
+            }
+        ),
         "{error}"
     );
     assert_eq!(text, "", "nothing is dropped, so nothing is logged");
@@ -250,9 +254,13 @@ fn a_schema_2_database_is_refused_and_keeps_its_registrations_and_blobs() {
     let error = SqliteMailboxStore::open(&path, LIMITS).unwrap_err();
 
     assert!(
-        error
-            .to_string()
-            .contains("unsupported mailbox database schema 2"),
+        matches!(
+            error,
+            StoreError::UnsupportedSchema {
+                found: 2,
+                supported: SCHEMA_VERSION
+            }
+        ),
         "{error}"
     );
     assert_eq!(schema_number(&path), 2);
@@ -299,7 +307,13 @@ fn a_foreign_database_is_refused_without_a_single_write() {
 
         let error = SqliteMailboxStore::open(&path, LIMITS).unwrap_err();
 
-        assert!(error.to_string().contains("unsupported"), "{error}");
+        assert!(
+            matches!(
+                error,
+                StoreError::UnsupportedSchema { found, supported: SCHEMA_VERSION } if found == number
+            ),
+            "schema {number}: {error}"
+        );
         assert_eq!(tables(&path), tables_before, "schema {number}");
         assert_eq!(schema_number(&path), number);
         assert_eq!(journal_mode(&path), "delete", "schema {number}");
@@ -333,7 +347,13 @@ fn a_foreign_database_in_wal_mode_is_refused_and_stays_in_wal_mode() {
 
         let error = SqliteMailboxStore::open(&path, LIMITS).unwrap_err();
 
-        assert!(error.to_string().contains("unsupported"), "{error}");
+        assert!(
+            matches!(
+                error,
+                StoreError::UnsupportedSchema { found, supported: SCHEMA_VERSION } if found == number
+            ),
+            "schema {number}: {error}"
+        );
         assert_eq!(
             std::fs::read(&path).unwrap(),
             bytes_before,
@@ -357,9 +377,13 @@ fn a_file_of_schema_0_that_holds_only_a_view_is_not_a_new_database() {
     let error = SqliteMailboxStore::open(&path, LIMITS).unwrap_err();
 
     assert!(
-        error
-            .to_string()
-            .contains("unsupported mailbox database schema 0"),
+        matches!(
+            error,
+            StoreError::UnsupportedSchema {
+                found: 0,
+                supported: SCHEMA_VERSION
+            }
+        ),
         "{error}"
     );
     assert_eq!(tables(&path), Vec::<String>::new());

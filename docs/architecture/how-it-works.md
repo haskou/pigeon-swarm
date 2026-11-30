@@ -19,6 +19,8 @@ Read it with three rules in mind:
   [running a node](../guide/node.md). A test in each binary fails when its guide and its command
   line disagree.
 
+Looking for the rule, the explanation and the code of one topic or flow? Start at [the map](map.md).
+
 | Section | What it answers |
 | --- | --- |
 | [What happens when you use it](#what-happens-when-you-use-it) | Eight things a person does, as plain steps |

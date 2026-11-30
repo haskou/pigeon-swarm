@@ -1,37 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The highest bundle version and batch sequence this device signed (ADR 0014
-//! sections 2.6 rule (b) and 2.9; spec section 1, decision row "Re-sign window
-//! and publication exits").
-//!
-//! A node keeps one floor per (account, device key) and answers `STALE` for a
-//! write at or below it, even after a purge. The device keeps the matching
-//! counter, durably, so that a signature above what a node reports starts from
-//! what the device really signed and not from what a node says: the node's
-//! number is only ever a hint that is bounded by [`RESIGN_WINDOW`](super::exits::RESIGN_WINDOW).
-//!
-//! # Layout
-//!
-//! The record `publication.signed.v1` is `u8 format (1) || u64 BE highest bundle
-//! version signed || u64 BE highest batch sequence signed`, exactly 17 bytes.
-//! Both numbers are at least 1, since the first signature of a device is at
-//! version 1. A record of any other shape is
-//! [`ProfileError::StoredRecordMalformed`] (`SignedFloor`), never read as "no
-//! record".
+//! The stored counter of the highest bundle version and batch sequence this
+//! device signed (ADR 0014 sections 2.6 rule (b) and 2.9; spec section 1,
+//! decision row "Re-sign window and publication exits"). The numbers, the
+//! layout of the record and the rule that it only goes up are
+//! `pigeon_core::registration::resign::SignedFloor`; this module reads and
+//! writes the record.
 //!
 //! # Rules
 //!
-//! - **It only goes up.** [`SignedFloor::raised_to`] takes the larger of each
-//!   field, and a write compares and swaps the exact bytes that were read, so a
-//!   lost race is an error and never a lower number.
-//! - **It is raised in the transaction that keeps the signed bytes**, before the
-//!   first request leaves ([`Profile::keep_publication`] and the re-sign of
+//! - **A write compares and swaps the exact bytes that were read**, so a lost
+//!   race is an error and never a lower number.
+//! - **It is raised in the transaction that keeps the signed bytes**, before
+//!   the first request leaves ([`Profile::keep_publication`] and the re-sign of
 //!   `exits`), so a stop between the signature and the send never leaves a
 //!   signed value above the counter.
-//! - **Bootstrap.** A profile that holds no record starts from what it kept: the
-//!   bundle version and batch sequence of a publication in progress, or nothing
-//!   (`0`) when none was started ([`StoredFloor::read`]).
+//! - **Bootstrap.** A profile that holds no record starts from what it kept:
+//!   the bundle version and batch sequence of a publication in progress, or
+//!   nothing (`0`) when none was started ([`StoredFloor::read`]).
+//! - A record of any other shape is [`ProfileError::StoredRecordMalformed`]
+//!   (`SignedFloor`), never read as "no record".
 
-use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
+use pigeon_core::registration::resign::SignedFloor;
 use pigeon_store::{
     database::Transaction,
     error::{PrekeyError, StoreError},
@@ -45,77 +34,14 @@ use crate::profile::{Profile, ProfileError, StoredRecord};
 /// damage the record by its name.
 pub(crate) const SIGNED_FLOOR_RECORD_NAME: &str = "publication.signed.v1";
 
-/// The layout version byte.
-const FORMAT: u8 = 1;
-
-/// The exact length of the record: the format byte and two `u64`.
-const RECORD_BYTES: usize = 17;
-
-/// What a device has signed so far for its bundle and its batches. Public
-/// numbers, no key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SignedFloor {
-    /// The highest bundle version signed.
-    pub(crate) bundle_version: u64,
-    /// The highest batch sequence signed.
-    pub(crate) batch_sequence: u64,
-}
-
-impl SignedFloor {
-    /// Nothing signed yet: the floor of a profile that started no publication.
-    pub(crate) const NOTHING: Self = Self {
-        bundle_version: 0,
-        batch_sequence: 0,
-    };
-
-    /// The floor of the publication `pending` holds: what was signed in it.
-    pub(crate) const fn of(pending: &PendingPublication) -> Self {
-        Self {
-            bundle_version: pending.bundle.version,
-            batch_sequence: pending.batch.sequence,
+impl PendingPublication {
+    /// The floor of this publication: what was signed in it.
+    pub(super) const fn signed_floor(&self) -> SignedFloor {
+        SignedFloor {
+            bundle_version: self.bundle.version,
+            batch_sequence: self.batch.sequence,
         }
     }
-
-    /// The larger of each field of `self` and `other`: a floor never goes down.
-    pub(crate) const fn raised_to(self, other: Self) -> Self {
-        Self {
-            bundle_version: max(self.bundle_version, other.bundle_version),
-            batch_sequence: max(self.batch_sequence, other.batch_sequence),
-        }
-    }
-
-    fn encode(self) -> Vec<u8> {
-        let mut record = RecordWriter::new(FORMAT);
-        record.put_u64(self.bundle_version);
-        record.put_u64(self.batch_sequence);
-        record.finish()
-    }
-
-    /// Reads a stored record: exactly 17 bytes, the format byte, and a first
-    /// signature at version and sequence 1 or later. A fixed-width layout has
-    /// one encoding, so the exact length and the format byte are its canonical
-    /// gate.
-    pub(crate) fn decode(record: &[u8]) -> Result<Self, ProfileError> {
-        let floor = Self::parse(record).map_err(StoredRecord::SignedFloor.refusing())?;
-        if floor.bundle_version == 0 || floor.batch_sequence == 0 {
-            return Err(StoredRecord::SignedFloor.malformed());
-        }
-        Ok(floor)
-    }
-
-    fn parse(record: &[u8]) -> Result<Self, LayoutError> {
-        let mut reader = RecordReader::open_exact(record, FORMAT, RECORD_BYTES)?;
-        let floor = Self {
-            bundle_version: reader.u64()?,
-            batch_sequence: reader.u64()?,
-        };
-        reader.finish()?;
-        Ok(floor)
-    }
-}
-
-const fn max(left: u64, right: u64) -> u64 {
-    if left >= right { left } else { right }
 }
 
 /// The floor as it stands in the profile, with the exact bytes it was read from,
@@ -139,7 +65,9 @@ impl StoredFloor {
     pub(crate) fn read(profile: &Profile, bootstrap: SignedFloor) -> Result<Self, ProfileError> {
         let expected = profile.database.get(SIGNED_FLOOR_RECORD_NAME)?;
         let floor = match &expected {
-            Some(record) => SignedFloor::decode(record)?,
+            Some(record) => {
+                SignedFloor::decode(record).map_err(|_| StoredRecord::SignedFloor.malformed())?
+            }
             None => bootstrap,
         };
         Ok(Self { expected, floor })

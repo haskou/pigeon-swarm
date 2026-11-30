@@ -60,7 +60,7 @@
 //!   tables of any manifest; old and hyphenated lint names count; the
 //!   negative-control feature of `pigeon-crypto` may not be enabled outside its
 //!   own test (see [`lintscan`] and [`lintconfig`]); a flag in a build file is
-//!   held by the gate-file approve, not by this rule (ADR 0004 section 10 row 6);
+//!   held by the gate-file approve, not by this rule (ADR 0029 row 6);
 //! - [`Rule::ClippyBans`]: a member's `clippy.toml` that differs from the shared
 //!   ban list `tools/guards/clippy-bans.toml` (missing, changed or extra
 //!   shared entry, `allow-invalid`, missing root key or crate marker), a list

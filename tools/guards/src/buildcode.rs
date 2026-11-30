@@ -37,7 +37,7 @@
 //!   `concat!` of more parts, an `include!` inside a `macro_rules!` body). The
 //!   shapes the scan no longer follows (an absolute path, a file outside the
 //!   crate directory, a file a build script writes into `src/`) are row 6 of
-//!   ADR 0004 section 10, bounded by the reviewed digest of every build
+//!   ADR 0029, bounded by the reviewed digest of every build
 //!   script;
 //! - the other way (a row, or a file of a row, the workspace no longer uses)
 //!   is found by `tests/approved_lists.rs` on the real workspace, through

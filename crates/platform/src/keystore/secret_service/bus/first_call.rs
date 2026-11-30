@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The repeat of the first call of an operation on the first-call race answer
-//! (ADR 0008 section 2.7, The bus and Create).
+//! (ADR 0008 section 2.7, The bus and Create): `gnome-keyring` 42.1 records a
+//! caller from an idle callback, and a handler that runs first answers
+//! `ReadAlias` with `/` and `Service.SearchItems` with `UnknownMethod`.
 //!
-//! `gnome-keyring` 42.1 makes the record of a caller from an idle callback queued by its
-//! first message. A handler that runs before that idle fails: `ReadAlias` answers the
-//! object path `/`, `Service.SearchItems` answers `UnknownMethod`. The daemon lives, so
-//! the call can be sent again once the idle has run.
+//! - Only the two calls of [`FirstCall`] are repeated, only on their race
+//!   answer ([`is_a_race_answer`]), and neither carries a value.
+//! - At most [`RACE_REPEATS`] repeats, each after [`RACE_PAUSE`], under the
+//!   unchanged call bound and deadline.
+//! - The race error pins no sender (`zbus` keeps none); the first reply that is
+//!   not a race answer pins it. Nothing of a race answer is ever used.
 //!
-//! - Only the two calls of [`FirstCall`] are repeated, and only on their race answer
-//!   ([`is_a_race_answer`]); neither carries a value (the alias `default` or the attribute
-//!   map of a search).
-//! - At most [`RACE_REPEATS`] repeats, each after [`RACE_PAUSE`], under the unchanged
-//!   call bound and operation deadline of the bus.
-//! - `zbus` 6.2.1 keeps no sender of an `UnknownMethod` error reply, so the race error of
-//!   `SearchItems` pins nothing; its repeat goes to the well-known name again, and the
-//!   first reply that is not a race answer pins its sender. Nothing of a race answer is
-//!   ever used.
+//! Notes: ADR 0008 section 2.10.2, `secret_service/bus/first_call.rs`.
 
 use std::collections::HashMap;
 use std::thread;

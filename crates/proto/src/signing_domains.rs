@@ -1,42 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The registry of domain-separation prefixes signed with the device auth key
-//! or with the account identity key (spec §3.13.10, rules A4 and A5), and the
-//! tests that keep it complete.
+//! or with the account identity key (spec section 3.13.10, rules A4 and A5),
+//! and the tests that keep it complete. Compiled for tests only.
 //!
-//! A signed message is `domain || fields`, and the domain carries no length.
-//! If one domain were a prefix of another, the bytes signed for the longer one
-//! would also start with the shorter one, and the domain would no longer name
-//! one purpose. The tests here fail when two registered domains are
-//! prefix-related or equal, across both keys. An identity-key domain must also
-//! not start with a libsignal key type byte, because the identity key also
-//! signs serialized prekeys (spec §3.13.10 [A5]).
-//!
+//! A signed message is `domain || fields` with no length, so the tests fail
+//! when two registered domains are prefix-related or equal, across all keys; an
+//! identity-key domain must not start with a libsignal key type byte (A5).
 //! [`DEVICE_AUTH_SIGNING_DOMAINS`], [`IDENTITY_KEY_SIGNING_DOMAINS`],
 //! [`NODE_KEY_SIGNING_DOMAINS`], [`MAILBOX_KEY_SIGNING_DOMAINS`] and
 //! [`MAILBOX_WRITE_KEY_SIGNING_DOMAINS`] are the single places a domain is
-//! registered. A new domain cannot bypass them:
-//! `every_pigeon_literal_in_the_workspace_is_registered` scans every `.rs` file
-//! under `crates/` and `apps/` for string literals that start with `pigeon.`
-//! and fails on any that is in no list, and `the_spec_registry_matches_the_code`
-//! fails when the registry table (ADR 0001 §2.3.1) and the lists differ. This file is left out of
-//! the scan, so its fixtures cannot register anything.
-//!
-//! A string that is designed (in the spec) but not yet written in
-//! the code is listed in [`DESIGNED_NOT_YET_IN_CODE`] as well as in its kind's
-//! list. The stale check skips it, and `no_designed_string_is_in_the_code_yet`
-//! fails as soon as the code defines it, so the card that implements it must
-//! take it off that list and change the registry row's "Defined in" cell.
-//!
-//! Known escapes (follow-up fixtures, per the handbook rule for guards): a
-//! literal built with `concat!` or from separate tokens, and a domain written
-//! as a byte array.
-//!
-//! The module is compiled for tests only: nothing at run time reads the list.
-//!
-//! Submodules (ADR 0011): `cross_protocol` proves that no registered domain
-//! collides with a libsignal signing context or decodes as protobuf, and
-//! `spec_identity_domains` keeps the record table of ADR 0011 §2.2 equal to the
-//! identity-key list.
+//! registered: `every_pigeon_literal_in_the_workspace_is_registered` and
+//! `the_spec_registry_matches_the_code` (ADR 0001 section 2.3.1) hold them;
+//! [`DESIGNED_NOT_YET_IN_CODE`] lists designed strings. Submodules
+//! `cross_protocol` and `spec_identity_domains` (ADR 0011). The scan and its
+//! known escapes: ADR 0011 section 2.6.8, `signing_domains.rs`.
 
 mod cross_protocol;
 mod spec_identity_domains;

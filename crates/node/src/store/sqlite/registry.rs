@@ -32,7 +32,7 @@ use crate::{
         Decision, MailboxRegistry, RegisterOutcome, RegisterRefusal, SignedRecord, StoredFloor,
         decide_verified, outcome_of, verify_before_lock,
     },
-    store::{StoreError, lock},
+    store::{Corruption, StoreError, lock},
 };
 
 impl MailboxRegistry for SqliteMailboxStore {
@@ -261,8 +261,7 @@ fn count_registrations(conn: &Connection) -> Result<u64, StoreError> {
     let count: i64 = conn.query_row("SELECT COUNT(*) FROM mailbox_registrations", [], |row| {
         row.get(0)
     })?;
-    u64::try_from(count)
-        .map_err(|_| StoreError::Refused("corrupt database: a negative mailbox count".to_owned()))
+    Ok(Corruption::NegativeMailboxCount.unsigned(count)?)
 }
 
 /// Stores `record` and clears the tombstone of its id (the record's version is
@@ -331,10 +330,7 @@ fn load_floor(
 }
 
 fn version_from(bytes: &[u8]) -> Result<u64, StoreError> {
-    let bytes: [u8; 8] = bytes.try_into().map_err(|_| {
-        StoreError::Refused("corrupt database: a stored version is not 8 bytes".to_owned())
-    })?;
-    Ok(u64::from_be_bytes(bytes))
+    Ok(Corruption::VersionLength.big_endian_u64(bytes)?)
 }
 
 /// The stored record, re-parsed on the way out (see [`decode`]). A lookup that
@@ -373,18 +369,15 @@ pub(super) fn decode(
     columns: &StoredColumns,
     mailbox_id: &MailboxId,
 ) -> Result<MailboxRegistration, StoreError> {
-    let corrupt = |what: &str| StoreError::Refused(format!("corrupt database: {what}"));
     let record = MailboxRegistration::from_parts(
         &columns.mailbox_key,
         version_from(&columns.version)?,
         &columns.write_key,
         &columns.signature,
     )
-    .map_err(|_| corrupt("a stored registration is not in canonical form"))?;
+    .map_err(|_| Corruption::RegistrationNotCanonical)?;
     if record.mailbox_id() != *mailbox_id {
-        return Err(corrupt(
-            "a stored registration is filed under another mailbox id",
-        ));
+        return Err(Corruption::RegistrationMisfiled.into());
     }
     Ok(record)
 }

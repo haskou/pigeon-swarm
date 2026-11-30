@@ -1,23 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The evidence test of ADR 0027 section 2.2 step 2: which entries of a list
 //! would change the observed set or raise a notice. It runs before any
-//! signature and costs map lookups only, so a list with no evidence (a
-//! replay, an identical copy, an older list already learned, a list this
-//! device signed itself) costs a decode and those lookups and nothing else.
-//! It shares its lookups with the stale step's `new_tombstones`
-//! ([`HeldStates`], `identity_records::device_join::stale`).
+//! signature and costs map lookups only, so a list with no evidence costs a
+//! decode and those lookups; it shares its lookups with the stale step's
+//! `new_tombstones` ([`HeldStates`]).
 //!
 //! Displacing entries (section 2.4) are judged on this list alone against the
-//! fixed anchor (listing id L, baseline tombstone set T), never against the
-//! ids of the observed set:
-//!
-//! - (a) a key larger than the own key, not revoked, not in T, under L;
-//! - (b) the own key under an id other than L;
-//! - (c) when the list lists the own key as not revoked, each key of T that
-//!   the list does not revoke (absent, or present and not revoked).
-//!
-//! Each counts only while its mark is unset: (a) and (c) once per key, (b)
-//! once per id.
+//! fixed anchor (L, T), never the ids of the observed set: (a) a key larger
+//! than the own key, not revoked, not in T, under L; (b) the own key under an
+//! id other than L; (c) when the own key is listed live, each key of T the list
+//! does not revoke. Each counts only while its mark is unset: (a) and (c) once
+//! per key, (b) once per id. Notes: ADR 0027 section 10.2,
+//! `observation/evidence.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

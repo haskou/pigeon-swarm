@@ -1,34 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one way this crate reaches a bus (ADR 0008 section 2.7, "The bus"): one fresh
-//! connection per port call, on a scoped worker under a deadline that also bounds the
-//! handshake, over a non-blocking socket whose peer uid is checked before the first byte.
-//!
-//! - The peer check runs before the first byte, so another local user who took over a
-//!   stale bus address gets no byte. It compares the uid alone and never reads the pid:
-//!   a peer in another pid namespace (Flatpak, bubblewrap, a container) reports pid 0,
-//!   which `rustix` `socket_peercred` turns into a non-zero `Pid` (undefined behaviour),
-//!   so `clippy.toml` bans it and `zbus::Connection::peer_creds`; the credentials are read
-//!   through `nix`, whose `ucred` holds a plain `pid_t`.
-//!   A client that runs as the kernel overflow uid refuses every peer: an unmapped peer
-//!   reads as that uid, so a uid match would prove nothing. The overflow uid file is read
-//!   once per port call, before any socket, at most 16 bytes; a file that cannot be read
-//!   or is not a decimal `u32` refuses the bus the same way ([`BusFailure::PeerUncheckable`]).
-//! - `method_timeout` bounds a call, not the handshake: the caller waits on a channel with
-//!   the deadline, shuts the socket down through a duplicate and joins the worker, which
-//!   is always a fresh thread (`zbus::block_on` never runs inside another runtime's task).
-//!   The shutdown is what ends the worker: a stopped bus would otherwise hold the handshake
-//!   for ever, because the call timeout does not cover it.
-//!   The worker is scoped, so the T1 value is only borrowed and never moves to a detached
-//!   thread that outlives the deadline.
-//! - Every call after the first goes to the unique name that sent the first reply: a
-//!   provider that took the well-known name mid-operation would answer half of it (a search
-//!   in the old store, a `Delete` in the new one). An owner that leaves is
-//!   `BusFailure::OwnerLeft`: temporary in every operation, `available` included.
-//! - Only the first `ReadAlias("default")` or `Service.SearchItems` is sent again, on the
-//!   first-call race answer of `gnome-keyring` 42.1 ([`Bus::call_first`]).
-//! - [`zbus::Connection`] stays private to this file: the `clippy.toml` of this crate
-//!   bans the `zbus` `Connection` entry points everywhere else; the two reviewed sites below are in
-//!   `tools/guards/keylint/suppression-sites.txt`.
+//! The one way this crate reaches a bus (ADR 0008 section 2.7, "The bus"): one
+//! fresh connection per port call, on a scoped worker under a deadline that
+//! also bounds the handshake, over a non-blocking socket whose peer uid is
+//! checked before the first byte. The peer check compares the uid alone through
+//! `nix`, never the pid (`clippy.toml` bans `rustix` `socket_peercred` and
+//! `zbus::Connection::peer_creds`); a client running as the overflow uid
+//! refuses every peer ([`BusFailure::PeerUncheckable`]). The deadline shuts the
+//! socket down and joins the scoped worker, so the T1 value never moves to a
+//! detached thread. Later calls go to the unique name of the first reply; an
+//! owner that leaves is `BusFailure::OwnerLeft`, always temporary. Only the
+//! first call is repeated, on the race answer ([`Bus::call_first`]).
+//! [`zbus::Connection`] stays private here; its two reviewed sites are in
+//! `tools/guards/keylint/suppression-sites.txt`. Reasons: ADR 0008 section
+//! 2.10.2, `secret_service/bus.rs`.
 
 use std::cell::{Cell, OnceCell};
 use std::ffi::OsStr;

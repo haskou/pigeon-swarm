@@ -1,29 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Byte format of a [`crate::prekeys::PublicBundle`] (crate-private).
+//! Byte format of a [`crate::prekeys::PublicBundle`] (crate-private), a fixed
+//! layout that carries a bundle between processes; the directory form is the
+//! signed `DeviceBundle` of ADR 0014 (`crate::device_bundle`).
 //!
-//! libsignal's `PreKeyBundle` has no serialization of its own. This fixed
-//! layout carries a bundle between processes; the directory form is the signed `DeviceBundle` of
-//! ADR 0014 (`crate::device_bundle`). Every field has a fixed length, so each
-//! of the two total lengths is exact and any other length is refused before a
-//! field is read.
-//!
-//! Version 2 makes the one-time prekey optional (ADR 0014 section 2.6,
-//! "Without a one-time prekey"; libsignal accepts a bundle without one).
-//! Version 1, which always carried one, is not read: nothing stored it.
-//!
-//! ```text
-//! version(1)=2 | registration_id(4 BE) | device_id(1) | one_time_present(1)=0|1
-//! | [one_time_prekey_id(4 BE) | one_time_prekey(33)]     only when present
-//! | signed_prekey_id(4 BE) | signed_prekey(33) | signed_prekey_signature(64)
-//! | kyber_prekey_id(4 BE) | kyber_prekey(1569) | kyber_prekey_signature(64)
-//! | identity_key(33)
-//! ```
-//!
-//! Every curve key goes through the canonical-form check of ADR 0001 section
-//! 2.9 and the Kyber key must have the length, the type byte `0x0A` of
-//! ML-KEM-1024 and reduced coefficients (`KemPublicKey`, FIPS 203 section 7.2),
-//! before the bundle is built; the signatures are checked later, by libsignal, when a session is
-//! started from the bundle.
+//! Every field has a fixed length, so each of the two total lengths is exact
+//! and any other length is refused before a field is read. Version 2 makes the
+//! one-time prekey optional (ADR 0014 section 2.6); version 1 is not read.
+//! Every curve key passes the canonical-form check of ADR 0001 section 2.9 and
+//! the Kyber key needs the length, the type byte `0x0A` of ML-KEM-1024 and
+//! reduced coefficients (FIPS 203 section 7.2) before the bundle is built;
+//! libsignal checks the signatures when a session starts. Layout: ADR 0014
+//! section 2.6.3, `bundle_wire.rs`.
 
 use crate::device::DeviceId;
 use crate::error::CryptoError;

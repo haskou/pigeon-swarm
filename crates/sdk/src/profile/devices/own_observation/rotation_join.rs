@@ -144,7 +144,9 @@ fn join_in(
         transaction,
         (&revoked, &mailboxes),
         (now, schedule.delay.maximum_seconds()),
-        |_network| Ok::<_, StepFailure>(schedule.delay.deadline(now, draw)?),
+        |_network| {
+            Ok::<_, StepFailure>(schedule.delay.deadline(now, draw).map_err(SdkError::from)?)
+        },
     )
     .map_err(|StepFailure(error)| error)?;
     Ok(())

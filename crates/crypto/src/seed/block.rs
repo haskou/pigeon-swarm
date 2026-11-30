@@ -1,20 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The zeroizing block that holds the 64 seed characters, and the only reads of
-//! it (ADR 0001 sections 2.5 and 2.6; guard replacement plan rows C3 and C4).
+//! it (ADR 0001 sections 2.5 and 2.6).
 //!
-//! This is a leaf module: it has no child module outside `cfg(test)`, because
-//! a private field is visible to child modules. Its field is private, so no
-//! other file of the crate can read the bytes. Every function here either
-//! derives something from them, checks them, seals them (the provisioning
-//! payload, and the store record through a `SeedSealing` that only
-//! `local_protection::seed_wrap` builds), or (with the creation
-//! flow's [`Token`]) hands them out. The sibling modules `typed` and `generation` are
-//! children of `seed`, not of this module: they can write a **new** block
-//! through [`SeedBlock::filled`], but they have no way to read an existing one.
-//! `tests/it/source_rules.rs` (`the_seed_block_module_has_the_pinned_functions`)
-//! parses this file and refuses any function that is not in its closed list,
-//! and `the_capability_files_match_their_reviewed_digests` fails on any edit of
-//! this file until security-lead has reviewed it and the digest is updated.
+//! A leaf module with no child outside `cfg(test)` (a private field is visible
+//! to child modules), and its field is private, so no other file reads the
+//! bytes. Every function here derives from them, checks them, seals them (the
+//! provisioning payload, and the store record through a `SeedSealing` only
+//! `local_protection::seed_wrap` builds) or, with the creation flow's
+//! [`Token`], hands them out. `typed` and `generation` can write a new block
+//! through [`SeedBlock::filled`] but never read one. `tests/it/source_rules.rs`
+//! refuses any function outside the closed list, and
+//! `the_capability_files_match_their_reviewed_digests` fails on any edit until
+//! the digest is reviewed. Notes: ADR 0001 section 2.7.4, `seed/block.rs`.
 
 use zeroize::ZeroizeOnDrop;
 

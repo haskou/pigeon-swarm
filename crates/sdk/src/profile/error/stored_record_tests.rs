@@ -7,7 +7,7 @@ use pigeon_core::record::LayoutError;
 
 use super::{ProfileError, StoredRecord};
 
-const KINDS: [(StoredRecord, &str); 8] = [
+const KINDS: [(StoredRecord, &str); 9] = [
     (StoredRecord::DeviceId, "the stored device id is malformed"),
     (
         StoredRecord::RecoveryMark,
@@ -36,6 +36,10 @@ const KINDS: [(StoredRecord, &str); 8] = [
     (
         StoredRecord::CustodyLedger,
         "the custody ledger of the one-time prekeys is malformed",
+    ),
+    (
+        StoredRecord::RotationRecord,
+        "the record of the last static prekey rotation is malformed",
     ),
 ];
 

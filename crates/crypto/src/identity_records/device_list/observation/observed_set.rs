@@ -1,49 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The observed set of ADR 0027 section 2.1 and its canonical encoding.
+//! The observed set of ADR 0027 section 2.1 and its canonical encoding: per
+//! device key any verified own `DeviceList` showed, the smallest id, one state,
+//! the smallest `added_at` and a displacement mark (rules (a) and (c) of
+//! section 2.4); the own key's mark is a set of ids (rule (b)); plus the
+//! highest floor and `compacted_count` (section 2.10 point 2).
 //!
-//! For every device key that any verified own `DeviceList` has shown this
-//! device: the key, the smallest device id any such list gave it, one state,
-//! listed or revoked, the smallest `added_at` any such list gave it, and a
-//! displacement mark, set once the key raised `ThisDeviceDisplaced` (rules (a)
-//! and (c) of ADR 0027 section 2.4). For the own key the mark is a set of
-//! device ids, one per id under which rule (b) raised, kept apart from the
-//! entries. The set also keeps the highest floor and the highest
-//! `compacted_count` it observed (ADR 0027 section 2.10 point 2). A state only
-//! moves from absent to listed, from absent to revoked or from listed to
-//! revoked; an id only moves down; a mark only moves from unset to set and the
-//! id set only grows; the floor and the count only go up. The set shrinks
-//! only by its floor: the step that raises the floor drops every key but the
-//! own key that the set holds as revoked with an `added_at` below it (row D22
-//! of spec section 3.2.1; the own key stays, the anchor names it), so the set
-//! holds at most [`MAX_DEVICE_ENTRIES`] keys per floor (the cap of the
-//! `DeviceList`, ADR 0011 section 2.6). It is used for
-//! notices only: it never feeds a signature, an authorisation, a session or a
-//! list this device publishes, and no rule reads its ids (section 2.1, "The
-//! stored ids decide nothing").
-//!
-//! The stored form, all integers big endian:
-//!
-//! ```text
-//! format (1)        = 0x02
-//! account_id (32)
-//! floor (8)         0 exactly when compacted_count is 0
-//! compacted_count (4)
-//! count (2)         1..=1024
-//! count × (device key (33), device id (1), state (1): 0x01 listed, 0x02 revoked,
-//!          mark (1): 0x00 unset, 0x01 set, added_at (8): 1 or more)
-//!                   in strictly ascending key order
-//! own_id_count (1)  0..=127
-//! own_id_count × device id (1), 1..=127, strictly ascending: the own key's mark
-//! ```
-//!
-//! [`ObservedSet::from_bytes`] refuses anything [`ObservedSet::to_bytes`]
-//! would not have written. The checks that need the own key (its own entry
-//! carries no mark, every marked key is larger than it, the listing id is not
-//! in the id set, no other revoked key below the floor) are made with the
-//! anchor that names it
-//! (`OwnDeviceAnchor::from_bytes`). The version stored in the single
-//! `ObservationFull` notice (ADR 0027 section 2.6) is not part of these bytes:
-//! the notice record is its one home, and the reader passes it in.
+//! A state moves only from absent to listed or revoked, or from listed to
+//! revoked; an id only moves down; a mark only sets and the id set only grows;
+//! floor and count only go up. The set shrinks only by its floor (row D22 of
+//! spec section 3.2.1), so it holds at most [`MAX_DEVICE_ENTRIES`] keys per
+//! floor. It is for notices only: it never feeds a signature, an authorisation,
+//! a session or a published list, and no rule reads its ids.
+//! [`ObservedSet::from_bytes`] refuses anything [`ObservedSet::to_bytes`] would
+//! not write. Layout and checks: ADR 0027 section 10.2,
+//! `observation/observed_set.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -9,31 +9,18 @@
 //! the batches of a re-sign or a move are signed without a record per node, so
 //! the signed counter is the floor those leave behind.
 
-use pigeon_core::registration::FIRST_VERSION;
+use pigeon_core::registration::resign::{FIRST_SIGNED, after_stale, successor};
 use pigeon_store::{
     batch_sequence,
     error::{BatchSequenceError, StoreError},
 };
 
 use super::RefillError;
-use crate::profile::{
-    Profile,
-    pending_publication::{
-        exits::{after_stale, successor},
-        signed_floor::{SignedFloor, StoredFloor},
-    },
-};
+use crate::profile::{Profile, pending_publication::signed_floor::StoredFloor};
 
 /// How many times a number is taken again after another handle recorded one
 /// for the same node between the read and the write.
 const ATTEMPTS: usize = 3;
-
-/// What a profile that holds no signed counter has signed: its first bundle and
-/// batch, at [`FIRST_VERSION`] (the creation of the identity writes no counter).
-pub(in crate::profile::pending_publication) const FIRST_SIGNED: SignedFloor = SignedFloor {
-    bundle_version: FIRST_VERSION,
-    batch_sequence: FIRST_VERSION,
-};
 
 /// A sequence recorded for a node, and the signed counter it will raise.
 pub(super) struct Reserved {
@@ -91,9 +78,8 @@ pub(super) fn reserve(
         let own = own_sequence(highest_sent, floor.floor.batch_sequence);
         let sequence = match start {
             Start::Next => successor(own).ok_or(RefillError::NoBatchSequence)?,
-            Start::AfterStale(current) => {
-                after_stale(own, current).map_err(RefillError::NodeFault)?
-            }
+            Start::AfterStale(current) => after_stale(own, current)
+                .map_err(|refusal| RefillError::NodeFault(refusal.into()))?,
         };
         between_read_and_record();
         match batch_sequence::record_sent(&profile.database, node_peer_id, sequence) {

@@ -6,9 +6,10 @@
 //! the held set vouches for the identity key and the current pair
 //! (`PrivatePrekeys::holds_current_static_bundle`, ADR 0014 section 2.6.1).
 
+use pigeon_core::registration::rotation_record::{OwnBundle, RotationRecord};
 use pigeon_crypto::prekeys::PrivatePrekeys;
 
-use super::{OwnBundle, RECORD_NAME, RotationError, RotationRecord};
+use super::{RECORD_NAME, RotationError};
 use crate::profile::{Profile, ProfileError, pending_publication::signed_floor::StoredFloor};
 
 impl Profile {
@@ -16,10 +17,10 @@ impl Profile {
     /// `prekeys` and the signed counter in `floor`.
     ///
     /// # Errors
-    /// [`RotationError::RecordMissing`] when no record is stored (a retired pair
-    /// is held, so the rotation that made it wrote one);
-    /// [`RotationError::RecordMalformed`] for any other shape; the store's
-    /// errors and the device key's.
+    /// [`RotationError::RetiredPairWithoutRecord`] when no record is stored (a
+    /// retired pair is held, so the rotation that made it wrote one);
+    /// [`ProfileError::StoredRecordMalformed`] (`RotationRecord`) for any other
+    /// shape; the store's errors and the device key's.
     pub(super) fn kept_record(
         &self,
         prekeys: &PrivatePrekeys,
@@ -28,7 +29,7 @@ impl Profile {
         let stored = self
             .database
             .get(RECORD_NAME)?
-            .ok_or(RotationError::RecordMissing)?;
+            .ok_or(RotationError::RetiredPairWithoutRecord)?;
         let device_key = self
             .device()
             .auth_key()
@@ -40,6 +41,6 @@ impl Profile {
             device_auth_public_key: device_key.serialize(),
             signed_bundle_version: floor.floor.bundle_version,
         };
-        RotationRecord::decode(&stored, &own, prekeys)
+        Ok(RotationRecord::decode(&stored, &own, prekeys)?)
     }
 }

@@ -4,11 +4,9 @@
 //! (format 2). The records are bytes, so these tests need no keys.
 
 use super::{
-    CustodyBatch, LEDGER_RECORD_NAME, Ledger, ListedKeys, NETWORK, PEER, StoredLedger, batch,
-    codec, is_damaged, is_refused, kept_resent, kept_signed, node, node_in, refused, signed,
-    with_list,
+    CustodyBatch, Ledger, NETWORK, PEER, batch, codec, is_refused, kept_resent, kept_signed, node,
+    node_in, refused, signed, with_list,
 };
-use crate::profile::{ProfileError, StoredRecord, pending_publication::tests::disk};
 
 /// A node with a list of `[20, 21]` (as of 7), a confirmed batch and a batch of
 /// kept bytes that were sent again.
@@ -172,59 +170,6 @@ fn a_kept_batch_and_a_batch_sent_again_of_one_node_are_refused() {
     )]);
     assert!(refused(&ledger));
     assert!(codec::encode(&ledger).is_err());
-}
-
-#[test]
-fn a_record_of_the_old_format_is_damaged_and_never_no_record() {
-    let old = [
-        &[1u8, 0, 1, 1, 0xAA, 0][..],
-        &[0; 8],
-        &[0, 1],
-        &[0, 0, 0, 0, 0, 0, 0, 1],
-        &[1],
-        &[0, 0, 0, 5],
-        &[1],
-    ]
-    .concat();
-    assert!(is_refused(&old));
-    let disk = disk();
-    let database = &disk.profile.database;
-    database.put(LEDGER_RECORD_NAME, &old).unwrap();
-    let error = StoredLedger::read(database, &[5]).err().unwrap();
-    assert!(matches!(
-        error,
-        ProfileError::StoredRecordMalformed(StoredRecord::CustodyLedger)
-    ));
-    assert!(is_damaged(&error));
-}
-
-#[test]
-fn a_listed_ledger_is_read_pruned_to_the_held_keys_in_its_list_too() {
-    let disk = disk();
-    let database = &disk.profile.database;
-    let first = StoredLedger::read(database, &[]).unwrap();
-    let record = StoredLedger::encoded(&listed_ledger()).unwrap();
-    database
-        .transaction(|transaction| first.write_in(transaction, record.as_deref()))
-        .unwrap();
-
-    let read = StoredLedger::read(database, &[21, 5, 30]).unwrap();
-
-    let node = &read.ledger.nodes()[0];
-    assert_eq!(
-        node.list,
-        Some(ListedKeys {
-            sequence: 7,
-            ids: vec![21]
-        })
-    );
-    assert_eq!(
-        node.batches
-            .iter()
-            .map(|batch| batch.ids.clone())
-            .collect::<Vec<_>>(),
-        vec![vec![5], vec![30]]
-    );
 }
 
 #[test]

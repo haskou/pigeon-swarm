@@ -2,21 +2,16 @@
 //! The fresh bytes of a plain ratchet padded plaintext (ADR 0013 row 31; ADR
 //! 0011 section 2.6, padding version 2).
 //!
-//! The pinned libsignal encrypts a message body with AES-256-CBC under a key
-//! and an IV that both come from the message key; no IV is drawn per message.
-//! A profile put back to an older copy (ADR 0002 section 2.10, risk R7) sends
-//! again under a message key it already used, so two equal leading plaintext
-//! blocks would give two equal ciphertext blocks. `pigeon-core` writes these
-//! bytes into the first 16-byte block of every plain ratchet padded plaintext,
-//! after the version and the length: the first cipher block then differs
-//! between two such sends, and CBC chaining makes every later block differ too.
-//!
-//! The draw is the operating system's generator through the aborting draw path
-//! (ADR 0013 sections 3.6 and 3.8 rule 1), with no hedge: the value only stops
-//! block equality under a reused message key, and those message keys are
-//! themselves drawn from the operating system unhedged (ADR 0013 row 14 and
-//! section 3.4), so a hedge here would protect nothing a weak generator had
-//! not already given away.
+//! The pinned libsignal encrypts a body with AES-256-CBC under a key and IV
+//! from the message key, with no IV drawn per message; a profile put back to an
+//! older copy (ADR 0002 section 2.10, risk R7) sends again under a used message
+//! key. `pigeon-core` writes these bytes into the first 16-byte block of every
+//! plain ratchet padded plaintext, so the first cipher block, and by CBC
+//! chaining every later one, differs between two such sends. The draw is the
+//! operating system's generator through the aborting path (ADR 0013 sections
+//! 3.6 and 3.8 rule 1), with no hedge: the message keys it protects are
+//! themselves unhedged (row 14, section 3.4). Notes: ADR 0013 section 3.9,
+//! `random/padding_fresh.rs`.
 
 use super::fill;
 

@@ -8,11 +8,11 @@
 //! confirms is still wiped (P4; ADR 0014 section 2.6.1). Every other answer
 //! changes nothing, and nothing is signed again.
 
-use pigeon_crypto::prekeys::RETIRED_STATIC_PREKEY_GRACE;
+use pigeon_core::{registration::rotation_record::RotationRecord, rotation::silent_bound_reached};
 use pigeon_platform::error_chain::chain_text;
 use pigeon_store::private_prekeys;
 
-use super::{RotationError, RotationRecord};
+use super::RotationError;
 use crate::{
     error::TransportError,
     profile::{
@@ -20,18 +20,6 @@ use crate::{
         wall_clock::unix_seconds,
     },
 };
-
-/// The grace period in seconds, the unit of the rotation time of the record.
-const GRACE_SECONDS: u64 = RETIRED_STATIC_PREKEY_GRACE.as_secs();
-
-/// Whether the second `now` is at or after `rotated_at` plus the grace period;
-/// a sum that overflows has not been reached.
-const fn silent_bound_reached(rotated_at: u64, now: u64) -> bool {
-    match rotated_at.checked_add(GRACE_SECONDS) {
-        Some(bound) => now >= bound,
-        None => false,
-    }
-}
 
 impl Profile {
     /// Applies the node's `answer` to the bundle of `record` that was just sent:
@@ -84,34 +72,5 @@ impl Profile {
             &prekeys,
         )
         .map_err(|error| RotationError::Profile(publication_changed(error)))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_bound_is_reached_exactly_at_the_rotation_plus_the_grace() {
-        let rotated_at = 1_790_000_000;
-        assert!(!silent_bound_reached(rotated_at, rotated_at));
-        assert!(!silent_bound_reached(
-            rotated_at,
-            rotated_at + GRACE_SECONDS - 1
-        ));
-        assert!(silent_bound_reached(rotated_at, rotated_at + GRACE_SECONDS));
-        assert!(silent_bound_reached(
-            rotated_at,
-            rotated_at + GRACE_SECONDS + 1
-        ));
-    }
-
-    #[test]
-    fn a_rotation_time_whose_bound_overflows_never_reaches_it() {
-        assert!(!silent_bound_reached(
-            u64::MAX - GRACE_SECONDS + 1,
-            u64::MAX
-        ));
-        assert!(silent_bound_reached(u64::MAX - GRACE_SECONDS, u64::MAX));
     }
 }

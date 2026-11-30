@@ -3,19 +3,13 @@
 //! 0025 section 2.6.5): the typed error and the node-bound message layout of
 //! the two read proofs and of the linking close proof.
 //!
-//! The proofs themselves are [`crate::mailbox_write_proof`] (`Put`, signed by
-//! the write key), [`crate::mailbox_read_proof`] (`Get`, signed by the
-//! mailbox key), [`crate::intro_read_proof`] (`ReadIntro`, signed by the
-//! device authentication key), and the two confirms,
-//! [`crate::mailbox_confirm_proof`] (`ConfirmMailbox`, signed by the mailbox
-//! key, not node-bound) and [`crate::intro_confirm_proof`] (`ConfirmIntro`,
-//! signed by the device authentication key), whose signed bytes
-//! `pigeon-proto` builds. The close proof of a device-linking invitation,
-//! [`crate::identity_records::linking_bundle::close_proof::LinkingCloseProof`]
-//! (`CloseLinking`, signed by the temporary device key), uses the same
-//! node-bound layout. Each has a fixed layout of its own and none is
-//! ever parsed back from received bytes: the verifier rebuilds the signed bytes
-//! from the values it holds, so one value has one encoding.
+//! The proofs: [`crate::mailbox_write_proof`], [`crate::mailbox_read_proof`],
+//! [`crate::intro_read_proof`], the confirms [`crate::mailbox_confirm_proof`]
+//! and [`crate::intro_confirm_proof`], and the linking close proof
+//! (`close_proof::LinkingCloseProof`). Each has a fixed layout and none is
+//! parsed back from received bytes: the verifier rebuilds the signed bytes from
+//! the values it holds, so one value has one encoding. Signers and messages:
+//! ADR 0011 section 2.6.8, `mailbox_proof.rs`.
 
 use pigeon_proto::challenge::MAX_NODE_PEER_ID_BYTES;
 use thiserror::Error;

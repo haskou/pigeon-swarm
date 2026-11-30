@@ -2,24 +2,18 @@
 //! Steps 1 to 4 of the activation order (module documentation of `activate`):
 //! the clearing of an earlier attempt, the tier, the staging database, the key
 //! file, the rename. Steps 2 to 4 and the undoing of their failure are the one
-//! staged creation of a profile (`key_protection::create_staged`), the same
-//! that the identity and a recovery create through; this module only fills the
-//! staging database with the records of a linked device and maps the failure to
-//! an [`ActivationError`]. The creation of the staging database, the rename and
-//! every removal of what an activation that did not finish leaves are store calls
-//! under the profile lock (`KeyFiles::create_staging_database`,
-//! `promote_staging`, `remove_staging`, `clear_incomplete_creation`): this
-//! module spells no path of the staging database.
-//!
-//! On T1 the draft's root key is re-wrapped onto the OS credential store under a recorded attempt,
-//! the staging database is built under the lock that attempt holds, and the key file is written
-//! from the re-wrap alone: the draft's password-only wrap is never written. The clean-up of the
-//! attempt list runs after each clearing, also one that failed, never before one (P3).
-//!
-//! Every clearing of an earlier attempt is the one clearing of an incomplete creation of the profile
-//! (`key_protection::clear_incomplete_creation`), as at the creation of a
-//! profile: a key file whose database the user moved away is no leftover, so
-//! the activation refuses that path with nothing removed and no clean-up.
+//! staged creation of a profile (`key_protection::create_staged`), which the
+//! identity and a recovery use too; this module only fills the staging database
+//! with the records of a linked device and maps the failure to an
+//! [`ActivationError`]. It spells no path of the staging database: creating it,
+//! the rename and every removal of what an unfinished activation leaves are
+//! store calls under the profile lock (`KeyFiles::create_staging_database`,
+//! `promote_staging`, `remove_staging`, `clear_incomplete_creation`).
+//! On T1 the draft's root key is re-wrapped onto the OS credential store under
+//! a recorded attempt, the staging database is built under the lock it holds,
+//! and only the re-wrap is written to the key file, never the draft's
+//! password-only wrap. A key file whose database the user moved away is no
+//! leftover: it is refused, nothing removed (`key_protection::clean_up`).
 
 use std::{fs, io, path::Path};
 

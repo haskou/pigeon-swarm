@@ -1,31 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The observation step (ADR 0027 section 2.2): its pure part, from an
-//! observed set and a list to the [`ObservedTransition`] the store commits.
+//! The observation step (ADR 0027 section 2.2): its pure part, from an observed
+//! set and a list to the [`ObservedTransition`] the store commits.
 //!
-//! In order: the list is decoded and its keys and account checked (step 1;
-//! the caller applies the format ratchet of ADR 0014 section 2.9 first); the
-//! evidence test runs (step 2) and, if the list carries no evidence, the step
-//! ends **without verifying any signature**; otherwise both signatures are
-//! verified, `XEdDSA` first and ML-DSA-87 only if it passed, for any version
-//! (step 3); then the evidence is classified against the fixed anchor and the
-//! set joined with the list (step 4, `step`).
-//!
-//! The first observed set of a profile comes from a **baseline constructor**
-//! (ADR 0027 section 2.6), which raises no notice of its own (the activation
-//! of a linked device raises those of its activation list) and fixes the
-//! anchor written with that set. They and the strict store decode are the
-//! only makers of an [`OwnDeviceAnchor`]:
-//!
-//! | Profile | Observed set | L | T |
-//! |---|---|---|---|
-//! | Account creation | the first list | the own key's id in it | empty |
-//! | Recovery from the seed | the recovery's baseline (the fetched join with its own listing) | the own key's id in it | the keys larger than the own key it revokes |
-//! | A newly linked device | the provisioning list, then the activation list observed with the own key as the exempt change | the own key's id in the activation list | the keys larger than the own key the provisioning list revokes (any id), with those the activation list revokes under L, kept only where the set holds them after the activation |
-//!
-//! T holds only keys that every honest list listing the own key revokes
-//! (section 2.6, "Why these lists"); the soundness argument of section 2.4
-//! uses no property of T, so these rules decide only which honest lists raise
-//! no notice.
+//! In order: decode and check keys and account (step 1, after the format
+//! ratchet of ADR 0014 section 2.9); the evidence test (step 2), and a list
+//! with no evidence ends the step without verifying any signature; both
+//! signatures, `XEdDSA` first (step 3); then the evidence classified against
+//! the fixed anchor and the set joined with the list (step 4, `step`). The
+//! first observed set comes from a baseline constructor (section 2.6), which
+//! raises no notice of its own and fixes the anchor; they and the strict store
+//! decode are the only makers of an [`OwnDeviceAnchor`]. The anchor table per
+//! profile and the role of T: ADR 0027 section 10.2,
+//! `observation/transition.rs`.
 
 use std::collections::BTreeMap;
 

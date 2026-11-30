@@ -3,23 +3,17 @@
 //! resend of a `Register` that got no answer (ADR 0021 section 2.3, "A
 //! `Register` that gets no answer"; ADR 0025 section 2.8.4).
 //!
-//! A node that drops a `Register` (its class is full, or the source prefix is
-//! over its rate) ends the stream with no answer. The client sees a time-out or
-//! a failed request and cannot tell it from a lost answer, so it sends the
-//! **same signed record** again on the schedule of the [`RetryDelays`] it is
-//! given (production: `RetrySchedule::PRODUCTION` of `pigeon-sdk`). The node
-//! answers an identical record `Ok` and never charges it to the commit bucket
-//! of its mailbox (the per-prefix rate counts it like every `Register`); a
-//! fresh signature would be other bytes, which it refuses (`DENIED`) and which
-//! would rotate the write key for nothing. The record is signed once by the
-//! registrar; the retry here never holds a mailbox or a key.
+//! The client cannot tell a dropped `Register` from a lost answer, so it sends
+//! the **same signed record** again on the schedule of the [`RetryDelays`] it
+//! is given (production: `RetrySchedule::PRODUCTION` of `pigeon-sdk`); a fresh
+//! signature would be other bytes, `DENIED`. The registrar signs once; the
+//! retry never holds a mailbox or a key.
 //!
 //! The retry stays inside the reply: nothing is sent, and no wait starts, when
 //! the user cancelled, the hard cap passed or the next send would go later than
-//! [`REPLY_DEADLINE`](crate::timers::REPLY_DEADLINE) after the acceptance. A
-//! cancel wakes the wait. With the production schedule one mailbox waits at most
-//! three times (60, 120 and 240 seconds) in one reply, so it sends a version at
-//! most four times.
+//! [`REPLY_DEADLINE`](crate::timers::REPLY_DEADLINE). A cancel wakes the wait.
+//! With the production schedule one mailbox waits at most three times (60, 120
+//! and 240 seconds) and sends a version at most four times.
 
 use std::time::Duration;
 

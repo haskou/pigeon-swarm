@@ -1,26 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Start-up refusal of `SSLKEYLOGFILE`.
+//! Start-up refusal of `SSLKEYLOGFILE`: `rustls` writes the TLS session secrets
+//! of each handshake to the file it names when a `KeyLogFile` is configured,
+//! and anyone who reads that file decrypts the recorded traffic. Refusing to
+//! start while the variable is present closes that path for every binary
+//! through this one module, before any transport exists.
 //!
-//! `rustls` (used by libp2p QUIC and by every TLS connection) writes the TLS
-//! session secrets of each handshake to the file named by `SSLKEYLOGFILE`
-//! when a `KeyLogFile` is configured. Anyone who reads that file can decrypt
-//! the recorded transport traffic. No Pigeon process configures a key log on
-//! purpose, but a dependency or a future change could; refusing to start while
-//! the variable is present closes that path for every binary through one
-//! implementation (this module), before any transport exists.
-//!
-//! The dependency is not hypothetical: `libp2p-tls` (0.7.0 when this was
-//! reviewed) always sets `crypto.key_log = Arc::new(rustls::KeyLogFile::new())`
-//! in both its client and server configuration builders, with no option to
-//! turn it off. So every libp2p TLS or QUIC handshake would write its secrets
-//! to `SSLKEYLOGFILE` if the variable were set; this guard exists because of
-//! that. The test `libp2p_tls_is_the_reviewed_version` fails when the locked
-//! `libp2p-tls` version changes, so that an upgrade forces a re-read of its
-//! key log use (and of this guard) before the expected version is updated.
-//!
-//! The variable counts as present when it is set at all, even to an empty
-//! string. Its value is never read into a message: it is a file path and is
-//! treated as sensitive.
+//! The dependency is real: `libp2p-tls` always sets `rustls::KeyLogFile` in
+//! both its client and server builders, with no option to turn it off.
+//! `libp2p_tls_is_the_reviewed_version` fails when the locked `libp2p-tls`
+//! version changes, so an upgrade forces a re-read. The variable counts as
+//! present when set at all, even empty; its value is a file path, treated as
+//! sensitive, and never read into a message. Notes: ADR 0001 section 2.7.4,
+//! `key_log.rs`.
 
 use std::{ffi::OsStr, fmt};
 

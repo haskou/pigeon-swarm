@@ -1,23 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The proof of a `ConfirmLinkingIntro` (ADR 0025 §2.6.8, and §2.8.3 "The
-//! confirm"): the new device deletes named blobs of its temporary intro queue
-//! at one node.
+//! The proof of a `ConfirmLinkingIntro` (ADR 0025 section 2.6.8, and section
+//! 2.8.3 "The confirm"): the new device deletes named blobs of its temporary
+//! intro queue at one node. The temporary device key signs with `XEdDSA` the
+//! bytes of `pigeon_proto::mailbox_v1::linking_confirm_signed_bytes` (domain
+//! `pigeon.linking-confirm.v1`).
 //!
-//! The temporary device authentication key signs, with `XEdDSA`, the bytes
-//! `pigeon_proto::mailbox_v1::linking_confirm_signed_bytes` builds:
-//!
-//! ```text
-//! pigeon.linking-confirm.v1 || u8 len(node_peer_id) || node_peer_id || queue_key (32) || nonce (32) || u8 n || n names (32 each)
-//! ```
-//!
-//! The layout and its canonical form belong to `pigeon-proto` (the known
-//! answer of the bytes is tested there); the node rebuilds the same bytes and
-//! verifies with the device key of the verified bundle it stored
-//! (`DeviceAuthPublicKey::verify`), so this module is only the signer. The
-//! queue key is not a caller's value: the temporary identity derives the key
-//! of its own queue, (temporary account, device 1), so this key can confirm no
-//! other queue. The domain differs from `pigeon.linking-close.v1` and
-//! `pigeon.intro-read.v1` at bytes 16 and 7 (from 0), so neither is a confirm.
+//! The layout and its canonical form are `pigeon-proto`'s; the node rebuilds
+//! the bytes and verifies with the device key of the bundle it stored, so this
+//! module is only the signer. The queue key is derived by the temporary
+//! identity for its own queue, so it confirms no other queue. The domain
+//! differs from `pigeon.linking-close.v1` and `pigeon.intro-read.v1` at bytes
+//! 16 and 7. Notes: ADR 0025 section 2.8.8, `linking_bundle/confirm_proof.rs`.
 
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::{

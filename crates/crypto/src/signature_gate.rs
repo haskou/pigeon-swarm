@@ -1,35 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The gate in front of the signature checks of received records (spec 4.5):
-//! at most `limit` requests hold a permit, at most
-//! `queue` more wait for one in arrival order, and any further request is
-//! refused at once without running a signature.
+//! The gate in front of the signature checks of received records (spec 4.5): at
+//! most `limit` requests hold a permit, at most `queue` more wait in arrival
+//! order, and any further request is refused at once without running a
+//! signature.
 //!
-//! **Why here, and concrete.** A gate behind an open trait could be replaced by
-//! an implementation that always admits, so the node gets no such trait: the
-//! only [`Slot`] comes from a [`VerificationGate`], and each gated entry (for
-//! example `VerifiedProfile::verify_gated`) takes `&mut Slot` and calls it after
-//! every check that needs no signature and right before the first signature.
-//! The entries without a slot keep their signature for the clients and the
-//! SDK, which verify what they asked for and hold no shared limit. Both forms of
-//! an entry run one body, generic in its error, with a hook called right before
-//! the first signature: `|| Ok(())` without a slot, so they cannot drift apart.
-//!
-//! **One request, one permit.** A slot belongs to one request. Its first call
-//! admits or refuses, and the answer stands for the life of the slot: a slot
-//! holding a permit never waits again, so a second verification of the same
-//! request cannot deadlock against a third request, and a refused slot stays
-//! refused, so a request that ignored the refusal cannot go on to wait. The
-//! permit returns when the slot drops, on an unwind too.
-//!
-//! **What the caller keeps in mind.** A wait parks the calling thread on a
-//! [`Condvar`], so a slot is for a blocking worker thread and never for an event
-//! loop; on `wasm32-unknown-unknown` the standard library has no wait, and the
-//! browser client only uses the entries without a slot. Never wait while holding
-//! a database reader, writer or transaction: drop or finish with the slot first.
-//!
-//! **Fairness.** Requests are served by ticket. A new request takes a free permit
-//! only when nobody waits; otherwise it queues, so it cannot pass a waiter that
-//! has not woken yet.
+//! The gate is concrete, never an open trait: the only [`Slot`] comes from a
+//! [`VerificationGate`], and each gated entry takes `&mut Slot` right before
+//! its first signature; both forms of an entry run one body. One request, one
+//! permit: a slot's first answer stands for its life, and the permit returns
+//! when it drops, on an unwind too. A wait parks the thread on a [`Condvar`]:
+//! never on an event loop, never while holding a database reader, writer or
+//! transaction; the browser uses the entries without a slot. Requests are
+//! served by ticket. Reasons: ADR 0014 section 2.6.3, `signature_gate.rs`.
 
 use std::num::NonZeroUsize;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};

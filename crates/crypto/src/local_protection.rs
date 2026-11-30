@@ -1,25 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Local key protection (spec §3.3): a random 256-bit [`RootKey`], wrapped with
-//! AES-256-GCM under a key derived from the password (Argon2id, ADR 0002) and
-//! the keystore factor (ADR 0008).
-//!
-//! Every write draws a fresh salt and nonce, checks that the new wrap opens again with the same
-//! key, and returns the [`WrappedRootKey`] for the caller (`pigeon-store`) to store atomically
-//! (temporary file, `fsync`, rename; ADR 0002 section 2.5 step 5); nothing here touches a disk.
-//! Tier T2 (`pigeon.unlock.pwonly.v1`) runs through the functions below; the factor modes
-//! (`pigeon.unlock.v1`, `pigeon.unlock.nopw.v1`) are [`factor_modes`], which takes the keystore
-//! adapter itself, never a factor or a presence claim. Rules:
-//! - the (mode, kind) pair is checked before any Argon2, factor, HKDF or AEAD work, on write and
-//!   read (ADR 0008 section 2.9 rule 1); no-password mode is refused where the password is
-//!   mandatory (web), where the platform has no such mode (web, mobile), with `linux-tpm`, and
-//!   unless the adapter reports "presence enforced" for its key (ADR 0008 section 2.5 D3);
-//! - mode, kind and `pinned` are in the AAD; `pinned` is used only after the tag verified;
-//! - unlock raises `m` at most once per [`UpgradeGate`], never lowers it, and a failed raise is
-//!   not an unlock failure (ADR 0002 section 2.5);
-//! - re-wraps and raises use [`RamPolicy::Checked`]; only the caller's unlock may pass `Proceed`
-//!   (ADR 0002 section 2.4 rule (d));
-//! - every re-wrap opens the current wrap first, in the same call, so the root key, `m` and
-//!   `pinned` it carries over come from a verified tag.
+//! Local key protection (spec section 3.3): a random 256-bit [`RootKey`],
+//! wrapped with AES-256-GCM under a key from the password (Argon2id, ADR 0002)
+//! and the keystore factor (ADR 0008). Every write draws a fresh salt and
+//! nonce, checks that the wrap opens again, and returns the [`WrappedRootKey`]
+//! for `pigeon-store` to store atomically; nothing here touches a disk. Tier T2
+//! runs here, the factor modes in [`factor_modes`]. Rules: the (mode, kind)
+//! pair is checked before any Argon2, factor, HKDF or AEAD work, on write and
+//! read (ADR 0008 section 2.9 rule 1), and no-password mode is refused on web,
+//! mobile, `linux-tpm` and without enforced presence; mode, kind and `pinned`
+//! are in the AAD, `pinned` used only after the tag; unlock raises `m` at most
+//! once per [`UpgradeGate`], never lowers it, and a failed raise is no unlock
+//! failure (ADR 0002 section 2.5); re-wraps and raises use
+//! [`RamPolicy::Checked`] (section 2.4 rule (d)); every re-wrap opens the
+//! current wrap first, in the same call. Notes: ADR 0002 section 2.12.2,
+//! `local_protection.rs`.
 // Module-wide: clippy refuses lint attributes on a `use` item (`useless_attribute`);
 // `tests/it/public_inventory.rs` fails on any `pub use` that `public_items.txt` does not list.
 #![expect(

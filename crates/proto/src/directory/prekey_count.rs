@@ -1,20 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the decoder counts from the bytes of a `PublishPrekeysRequest` before
-//! protobuf runs: how many entries the repeated `one_time_prekeys` field
-//! holds.
+//! protobuf runs: how many entries the repeated `one_time_prekeys` field holds.
 //!
-//! Why: protobuf collects every entry of a `repeated` field into a `Vec`
-//! before any cap applies, and an empty entry costs two bytes on the wire but a
-//! whole `OneTimePrekey` in memory. A
-//! [`MAX_PUBLISH_PREKEYS_REQUEST_BYTES`](super::limits::MAX_PUBLISH_PREKEYS_REQUEST_BYTES)
-//! request of empty entries would make protobuf allocate about 4 000 items, and
-//! the count is checked only after that. Walking the tags first, with the count
-//! checked before the next entry is read, bounds the work to
-//! [`MAX_ONE_TIME_PREKEYS_PER_PUBLISH`] whatever the bytes say.
-//!
-//! Only top-level fields are walked: the contents of an entry are protobuf's
-//! to read. A body the walk cannot read (a varint that does not end, a length
-//! that runs past the body) is refused here and never handed to protobuf.
+//! Protobuf collects every entry of a `repeated` field before any cap applies,
+//! and an empty entry costs two bytes on the wire but a whole `OneTimePrekey`
+//! in memory; walking the tags first, with the count checked before the next
+//! entry is read, bounds the work to [`MAX_ONE_TIME_PREKEYS_PER_PUBLISH`]
+//! whatever the bytes say. Only top-level fields are walked; a body the walk
+//! cannot read is refused here and never handed to protobuf. The numbers: ADR
+//! 0014 section 2.6.3, `directory/prekey_count.rs`.
 
 use super::error::DirectoryEncodingError;
 use super::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;

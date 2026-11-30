@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Test support: a closure run on a thread whose operating system refuses to change
-//! `RLIMIT_CORE`, so a test can watch a real process fail to disable core dumps.
+//! Test support: a closure run on a thread whose operating system refuses to
+//! change `RLIMIT_CORE`, so a test can watch a real process fail to disable
+//! core dumps.
 //!
-//! On Linux a dedicated scoped thread installs a seccomp filter (`seccompiler`) that answers
-//! `EPERM` to `prlimit64` and `setrlimit` when the resource is `RLIMIT_CORE` and allows every
-//! other call. The filter belongs to that thread and dies with it: it is never applied to the
-//! calling thread or to the other threads of the process. A child the closure starts inherits
-//! it, and cannot remove it. Compiled only with the `test-support` feature and in this
-//! crate's own tests.
+//! On Linux a dedicated scoped thread installs a seccomp filter (`seccompiler`)
+//! that answers `EPERM` to `prlimit64` and `setrlimit` when the resource is
+//! `RLIMIT_CORE` and allows every other call. The filter belongs to that thread
+//! and dies with it: it is never applied to the calling thread or to the other
+//! threads of the process. A child the closure starts inherits it, and cannot
+//! remove it. Compiled only with the `test-support` feature and in this crate's
+//! own tests. The contract and the errors: ADR 0004 decision 1.
 
 /// Why [`run_with_core_limit_denied`] could not run the closure: the caller says so and skips.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -20,18 +22,11 @@ pub enum Unavailable {
     UnsupportedArchitecture(String),
 }
 
-/// Runs `body` on a dedicated thread under a filter that makes every change of `RLIMIT_CORE`
-/// fail with `EPERM`, and returns what it returned.
-///
+/// Runs `body` on a dedicated thread where changing `RLIMIT_CORE` fails.
 /// # Errors
-///
-/// [`Unavailable`] off Linux and on an architecture `seccompiler` does not know; `body` has not
-/// run then.
-///
+/// [`Unavailable`] off Linux or on an architecture `seccompiler` lacks.
 /// # Panics
-///
-/// On Linux, when the filter cannot be built or installed (a test failure, never a skip), and
-/// with the panic of `body`.
+/// On Linux, when the filter is not built or installed (never a skip).
 pub fn run_with_core_limit_denied<T: Send>(
     body: impl FnOnce() -> T + Send,
 ) -> Result<T, Unavailable> {

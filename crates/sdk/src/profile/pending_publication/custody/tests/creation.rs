@@ -8,7 +8,9 @@ use pigeon_platform::clock::ManualClock;
 use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 use pigeon_store::error::{PrekeyError, StoreError};
 
-use super::{LEDGER_RECORD_NAME, Ledger, StoredLedger, sorted};
+use pigeon_core::registration::custody::Ledger;
+
+use super::{LEDGER_RECORD_NAME, StoredLedger, sorted};
 use crate::profile::pending_publication::tests::publication;
 use crate::{
     directory::DirectoryClient,

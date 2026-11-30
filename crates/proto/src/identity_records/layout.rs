@@ -1,43 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The canonical bytes the identity signs for each record (ADR 0011 §2.1 and
-//! §2.2). Every message starts with the record's domain (ASCII,
-//! no NUL, no length prefix), then `account_id` and `version`, which bind the
-//! signature to one account and one version; integers are big-endian; every
-//! variable-length part has a length prefix, and every list a count, so each
-//! message parses without the total length.
+//! The canonical bytes the identity signs for each record (ADR 0011 sections
+//! 2.1 and 2.2): `IdentityDoc`, `DeviceList` and `Profile`.
 //!
-//! ```text
-//! IdentityDoc  "pigeon.identity-doc.v2" || account_id (32) || u64 version
-//!              || identity_public_key (33) || identity_pq_public_key (2 592)
-//!              || u8 count || count x (u8 len || network_id)       ascending
-//!              || extras
-//! DeviceList   "pigeon.device-list.v2"  || account_id (32) || u64 version
-//!              || u64 floor || u32 compacted_count
-//!              || u16 count || count x (auth_public_key (33) || u8 device_id
-//!                                       || u8 state || u64 added_at)
-//!                                                             ascending key
-//!              || extras
-//!              state: 0x01 listed, 0x02 revoked (closed list, never reused)
-//! Profile      "pigeon.profile.v2"      || account_id (32) || u64 version
-//!              || u16 len || display_name (UTF-8)
-//!              || thumbnail(avatar) || thumbnail(banner)
-//!              || reference(avatar original) || reference(banner original)
-//!              || extras
-//!   thumbnail  0x00 (none) | u8 format || u16 width || u16 height
-//!                            || u32 len || image bytes
-//!   reference  0x00 (none) | u8 format || sha256 (32) || u32 byte_length
-//!                            || u16 width || u16 height
-//!   format     0x01 PNG, 0x02 JPEG, 0x03 WebP (closed list; 0x00 = none)
-//!   extras     u8 count || count x u32 capability               ascending
-//!              || u8 count || count x (u32 type || u8 critical (0x00 | 0x01)
-//!                                      || u16 len || value)  ascending type
-//! ```
-//!
-//! The record's `format` is not in the layout: it is the version of the
-//! domain (spec §3.10.3).
-//!
-//! The functions take validated values (`IdentityRecordFields::signed_message`
-//! validates before it calls them), so every count and length fits its prefix.
+//! Every message starts with the record's domain (ASCII, no NUL, no length
+//! prefix), then `account_id` and `version`, which bind the signature to one
+//! account and one version; integers are big-endian; every variable-length part
+//! has a length prefix and every list a count, so each message parses without
+//! the total length. The record's `format` is not in the layout: it is the
+//! version of the domain (spec section 3.10.3). The functions take validated
+//! values (`IdentityRecordFields::signed_message` validates first), so every
+//! count and length fits its prefix. The layouts: ADR 0011 section 2.6.8,
+//! `identity_records/layout.rs`.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use super::device_fields::{DeviceList, DeviceState};

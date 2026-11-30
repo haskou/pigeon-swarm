@@ -16,10 +16,10 @@
 use pigeon_proto::mailbox_id::MailboxId;
 use rusqlite::{Connection, OptionalExtension as _, params};
 
-use super::{corrupt, enters_set, is_confirmed_in, marks_in};
+use super::{enters_set, is_confirmed_in, marks_in};
 use crate::{
     mailbox_v1::replay::{CONFIRMED_ENTRY_BYTES, VerifiedConfirm},
-    store::StoreError,
+    store::{Corruption, StoreError},
 };
 
 /// What a confirm would change, read before any transaction with the store
@@ -76,8 +76,12 @@ pub(super) fn blob_len(
             |row| row.get(0),
         )
         .optional()?;
-    len.map(|len| u64::try_from(len).map_err(|_| corrupt("a negative blob size")))
-        .transpose()
+    len.map(|len| {
+        Corruption::NegativeBlobSize
+            .unsigned(len)
+            .map_err(StoreError::from)
+    })
+    .transpose()
 }
 
 /// The room of one mailbox: its byte cap and the most entries its set holds.

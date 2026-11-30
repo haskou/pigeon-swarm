@@ -1,51 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one check of the log-secret tests: a captured log is searched for every
 //! printed form of each value that must never reach it (spec section 3.4.3 and
-//! the handbook "Security rules").
+//! the handbook "Security rules"). Every log-secret test of every crate takes
+//! its forms from here, because a test that looks for hex alone stays green
+//! when a `?value` field leaks the value.
 //!
-//! Why: a log call can print a value as lowercase or uppercase hex, as the
-//! decimal byte list that `derive(Debug)` makes of an `AccountId` or a
-//! `MailboxId`, as a pretty `{:#?}` list (one byte per line), as text, as the
-//! escaped text of a `Debug`-printed `str`, or as the `Display` of a type. A test
-//! that looks for hex alone stays green when a `?value` field leaks the value.
-//! Every log-secret test of every crate takes its forms from here.
-//!
-//! Compiled only with the `test-support` feature, like [`crate::mothers`]:
-//! the module holds no key and no hook that product code calls (it takes bytes
-//! a test hands it and reads text a test captured), so a product build never
-//! carries it.
-//!
-//! # What is matched
-//!
-//! - [`Watched::bytes`]: the first and the last [`MATCH_PREFIX`] bytes (the
-//!   whole value when it is shorter) each in every form: lowercase hex,
-//!   uppercase hex, the comma separated decimal list, the comma separated hex
-//!   lists of `{:x?}` and `{:#x?}`, the `\xNN` escape, the `escape_ascii` escape
-//!   and, when the slice is valid UTF-8, the text itself. A value cut short by a
-//!   `Debug` implementation, or printed from its end only, is still found.
-//! - [`Watched::text`]: the same forms of the UTF-8 bytes, plus the whole text
-//!   as it is and as the `Debug` of a `str` escapes it (`"` to `\"`, a newline
-//!   to `\n`): a `str` field of a `tracing` event records as quoted `Debug`.
-//! - [`Watched::debug`] and [`Watched::display`]: the exact `{:?}`, `{:#?}` or
-//!   `{}` text of the value, for a type whose print is not its bytes.
-//! - [`Watched::given`]: texts the test names itself (for example the one
-//!   form a source prefix prints as).
-//!
-//! # How the log is read
-//!
-//! All whitespace, and the escapes `\n`, `\r` and `\t` of a `Debug`-printed
-//! `str`, are removed from the log and from every form before the search, so
-//! the pretty `{:#?}` of a byte array (one number per line, also when it
-//! reaches the log as an escaped string field) and a text that a log wraps are
-//! found as the plain forms are. The check is a
-//! substring search: a value of fewer than about eight bytes can match by
-//! chance, so a test watches values that are long and have no uniform bytes
-//! (never `[7; 32]`).
-//!
-//! Capture is the test's: this module takes text. A capture that the tests
-//! of a crate share must record every level, the fields of spans and every
-//! thread (a global subscriber, one process per test under nextest); the proof
-//! that it does lives with the capture.
+//! Compiled only with the `test-support` feature, like [`crate::mothers`]; it
+//! holds no key and no hook that product code calls. [`Watched::bytes`],
+//! [`Watched::text`], [`Watched::debug`], [`Watched::display`] and
+//! [`Watched::given`] name the forms; the first and the last [`MATCH_PREFIX`]
+//! bytes are each matched. Whitespace and the `\n`, `\r`, `\t` escapes are
+//! removed from the log and every form before a substring search, so a test
+//! watches long values with no uniform bytes. Capture is the test's. The forms
+//! and how the log is read: ADR 0001 section 2.7.4, `log_forms.rs`.
 
 use std::fmt::{Debug, Display, Write as _};
 

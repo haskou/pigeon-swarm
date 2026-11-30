@@ -1,28 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The test-cost Argon2id policy of the ADR 0002 section 2.3 amendment
-//! 2026-11-10, with the `m` of the amendment 2026-11-20 (spec section 3.3.3,
-//! "Test tuple"): `m` = 16384 KiB (16 MiB), `t` = 1, `p` = 4, with `alg` 1,
-//! `version` 0x13 and the same 30-byte layout as a product header.
+//! The test-cost Argon2id policy of ADR 0002 section 2.3 (spec section 3.3.3,
+//! "Test tuple"): `m` = 16384 KiB, `t` = 1, `p` = 4, `alg` 1, `version` 0x13,
+//! the 30-byte layout of a product header.
 //!
-//! Compiled only with the `test-support` feature (its `mod` line in
-//! `kdf/cost.rs`), which no product build enables; `tools/dev/product-artifact-check.sh`
-//! lists `test_cost` in `PAC_MARKERS`, so a product artifact that holds this
-//! module fails. Selected only by code that a product build does not compile
-//! (a `cfg(test)` item, a `tests/` file), through [`policy`]; there is no
-//! runtime selector.
-//!
-//! - Writer: the test tuple on every write, whatever `m` is asked (a new wrap,
-//!   a password change, "Reduce memory use", "Strengthen now", a T1 re-wrap);
-//!   the `pinned` flag is the wrap's, as in the product.
-//! - Reader: the bytes of the exact test tuple (any salt), else the unchanged
-//!   product read, so every refusal is the product error for the same bytes.
-//! - Raise: never.
-//! - Derivation: the test tuple through the hook-free entry of `derivation`,
-//!   so a test-cost derivation runs outside the `argon2-heavy` nextest group;
-//!   any other header through the product derivation and its group check.
-//!
-//! Every rule is a non-generic `#[inline(never)]` function of this module, so
-//! its mangled path (`9test_cost`) is in every artifact that holds it.
+//! Compiled only with the `test-support` feature (`PAC_MARKERS` lists
+//! `test_cost`) and selected only by code a product build does not compile,
+//! through [`policy`]; no runtime selector. The writer writes the test tuple on
+//! every write; the reader takes its exact bytes, else the unchanged product
+//! read; it never raises; its derivation uses the hook-free entry, so it runs
+//! outside the `argon2-heavy` group. Every rule is a non-generic
+//! `#[inline(never)]` function (path `9test_cost`). Notes: ADR 0002 section
+//! 2.12.2, `kdf/cost/test_cost.rs`.
 
 use std::time::Duration;
 

@@ -1,28 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A one-to-one libsignal session: PQXDH key agreement and the Double Ratchet
-//! (spec §3.2, spike S1).
+//! (spec section 3.2, spike S1). The initiator builds it from the verified
+//! bundle of one device ([`Session::initiate_to_device_with_registration_id`]),
+//! the responder from the private halves it published
+//! ([`Session::accept_from_device`]); messages carry a one-byte type tag
+//! (`framing`).
 //!
-//! The initiator builds a session from the verified bundle of one device
-//! ([`Session::initiate_to_device_with_registration_id`]); the responder builds
-//! one from the private halves of the bundle it published
-//! ([`Session::accept_from_device`]) and the first message it receives completes
-//! the handshake. Messages are framed with a one-byte type tag (see `framing`)
-//! and travel as opaque bytes.
-//!
-//! While it is used a session's state is in memory, in stores implemented
-//! privately over libsignal's store traits. `record` is its stored form and
-//! `provenance` says whether it may send a secret (ADR 0011 section 2.6, R1 to
-//! R3). No libsignal type appears in this module's public signatures.
-//!
-//! **The guard (ADR 0011 section 2.6, I1 and V5).** Every session is bound to
-//! the key of its remote device. [`Session::encrypt`] refuses a session-starting
-//! state and [`Session::decrypt`] a `PreKeySignalMessage` with
-//! [`CryptoError::BindingRequired`]: such a message is sealed with
-//! `session_binding` and opened with `UnboundFirstMessage` and `bind`. There is
-//! no constructor that names a remote device by account and device id only, so
-//! there is no exemption to forget (the account-only constructors are gone).
-//! The linking provisioning is bound too, through [`linking`] (ADR 0025
-//! section 2.8.1).
+//! `record` is the stored form, `provenance` says whether it may send a secret
+//! (ADR 0011 section 2.6, R1 to R3); no libsignal type is public. The guard (I1
+//! and V5): every session is bound to its remote device key;
+//! [`Session::encrypt`] refuses a session-starting state and
+//! [`Session::decrypt`] a `PreKeySignalMessage` with
+//! [`CryptoError::BindingRequired`]; no constructor names a remote device by
+//! account and device id only. Linking is bound too ([`linking`]). Notes: ADR
+//! 0011 section 2.6.8, `session.rs`.
 
 use std::sync::Arc;
 

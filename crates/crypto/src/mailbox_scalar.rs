@@ -1,23 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The private curve scalar behind `MailboxKey`, `MailboxWriteKey` and
 //! `ReceivedWriteKey` (ADR 0021 sections 2.1, 2.5 and 2.9, ADR 0013 rows 26, 27
-//! and 30).
+//! and 30): one crate-private type for hedged generation, opening a sealed key,
+//! the public half and an `XEdDSA` signature. Each public key type wraps it
+//! with its own signing domains, and none exposes the bytes.
 //!
-//! One crate-private type holds the 32 bytes and does the jobs the keys share:
-//! hedged generation, the opening of a sealed key, the public half and an
-//! `XEdDSA` signature. The public key types wrap it, so each has its own type
-//! and its own list of signing domains (a mailbox key never signs for the write
-//! key and the other way round), and none exposes the bytes.
-//!
-//! **This file owns the key block.** A scalar is made hedged
-//! with the profile's `HK` ([`CurveScalar::generate`], which takes the root
-//! key itself, never an `Option`) or decrypted from its sealed record
-//! ([`CurveScalar::open_sealed`]) straight into its zeroizing block, inside
-//! this file: no writable block ever leaves it (`zeroed` and `fill_in_place`
-//! are private here). There is no OS-only constructor; the OS-only keys of the
-//! constant-work stand-ins are other types (`crate::mailbox_stand_in`). The
-//! content of this file is held by its reviewed digest in
-//! `tests/capability_files.txt`.
+//! This file owns the key block: a scalar is made hedged with `HK`
+//! ([`CurveScalar::generate`], which takes the root key, never an `Option`) or
+//! decrypted from its sealed record ([`CurveScalar::open_sealed`]) straight
+//! into its zeroizing block; no writable block leaves the file (`zeroed` and
+//! `fill_in_place` are private). There is no OS-only constructor; the stand-ins
+//! are other types (`crate::mailbox_stand_in`). This file is held by its digest
+//! in `tests/capability_files.txt`. Notes: ADR 0013 section 3.9,
+//! `mailbox_scalar.rs`.
 
 use pigeon_platform::clock::Clock;
 use pigeon_proto::mailbox_id::MailboxId;

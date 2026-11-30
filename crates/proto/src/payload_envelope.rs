@@ -1,50 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The versioned payload envelope (spec §8 seam 1, ADR 0012 row V21): the
-//! bytes inside the session-authenticated plaintext that say what a message
-//! carries. A message is a list of entries, each with its own kind, so one
-//! message can carry text beside a write grant (ADR 0021 §2.5, way 1).
-//!
-//! Layout, version 1, every number big-endian, no protobuf and no varint:
-//!
-//! | Offset | Bytes | Field |
-//! |---|---|---|
-//! | 0 | 1 | [`ENVELOPE_VERSION`] |
-//! | 1 | 1 | entry kind, a [`PayloadKind`] |
-//! | 2 | 4 | body length `n` (`u32`) |
-//! | 6 | `n` | body |
-//! | … | | the next entry: kind, length, body, up to the last byte |
-//!
-//! One value has one encoding: at least one entry; the last body ends exactly
-//! at the last byte; kinds strictly ascending, so there is at most one entry
-//! per kind and one order; every body has at least one byte (each planned
-//! body starts with a version or state byte of its own); lengths have a fixed
-//! width, so no padded form exists.
-//!
-//! Nothing here is signed or hashed. The envelope sits inside the padded
-//! Signal plaintext (the payload of the plain ratchet layout, ADR 0011 §2.6,
-//! or of the first-message frame), so the session authenticates it.
-//!
-//! # Kinds
-//! Only the kinds in [`PayloadKind`] decode. [`RESERVED_PAYLOAD_KINDS`] lists
-//! the values held for later kinds, so they are never reused; a reserved or
-//! unassigned value is [`PayloadEnvelopeError::UnknownKind`], and it is
-//! refused before its length is read (ADR 0011 §2.1, rule 2). `0x00` is never
-//! a kind, so a zeroed buffer never parses. A reserved value that gets its
-//! meaning leaves the list and joins [`PayloadKind`], and keeps that one
-//! meaning for good (row V21): `0x0D` did so for the own-device grant batch.
-//!
-//! # Network input
-//! [`EnvelopeLayout::locate`] compares the length of the bytes with
-//! [`MAX_ENVELOPE_BYTES`] before it reads any byte, then walks at most one
-//! entry header per kind. It never allocates by an input length and never
-//! reads a body: it returns ranges, and the plaintext stays in the caller's
-//! buffer. This crate holds no body, so the sender side is a plan check
-//! ([`check_plan`]) and a header builder ([`entry_header`]); the caller writes
-//! the version byte, then each header and body into its own buffer.
-//!
-//! The decoder is the authority: both carriers, the plain ratchet plaintext
-//! after unpadding and the first-message frame payload, go through
-//! [`EnvelopeLayout::locate`].
+//! The versioned payload envelope (spec section 8 seam 1, ADR 0012 row V21):
+//! inside the session-authenticated plaintext, the list of entries a message
+//! carries, each with its own kind (ADR 0021 section 2.5, way 1). Version 1:
+//! [`ENVELOPE_VERSION`], then per entry a [`PayloadKind`], a `u32` BE length,
+//! the body. One value has one encoding: at least one entry, the last body ends
+//! at the last byte, kinds strictly ascending, no empty body, fixed-width
+//! lengths; nothing is signed here. Only the kinds in [`PayloadKind`] decode; a
+//! reserved ([`RESERVED_PAYLOAD_KINDS`]) or unassigned value is
+//! [`PayloadEnvelopeError::UnknownKind`], refused before its length is read
+//! (ADR 0011 section 2.1, rule 2), and `0x00` is never a kind.
+//! [`EnvelopeLayout::locate`] checks [`MAX_ENVELOPE_BYTES`] first, never
+//! allocates by input length, returns ranges, and decides for both carriers;
+//! senders use [`check_plan`], [`entry_header`]. Notes: ADR 0011 section 2.6.8,
+//! `payload_envelope.rs`.
 
 use std::ops::Range;
 

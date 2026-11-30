@@ -194,13 +194,14 @@ async fn resume_of_the_restored_profile_is_a_node_fault_naming_the_exit() {
     assert_eq!(node_address, &stuck.address);
     assert_eq!(*cause, NodeFaultCause::BeyondWindow);
     let text = error.to_string();
-    let give_up = text
-        .find("recover --give-up")
-        .expect("the refusal names the exit");
-    let again = text[give_up..]
-        .find("recover` again")
-        .expect("then recover again");
-    assert!(again > 0);
+    assert!(
+        text.contains(&NodeFaultCause::BeyondWindow.to_string()),
+        "the refusal names the cause: {text}"
+    );
+    assert!(
+        !text.contains("recover"),
+        "the SDK names no command of a front end: {text}"
+    );
     assert_eq!(
         connector.list_publishes.load(Ordering::SeqCst),
         0,

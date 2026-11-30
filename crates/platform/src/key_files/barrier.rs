@@ -1,41 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one durability barrier of every profile-file write on unix (spec section
 //! 3.15.7, ADR 0008 section 2.10): a move that a later step or a success report
-//! relies on is on disk before it is reported.
-//!
-//! Four commits, each a fixed order of the steps of [`BarrierSteps`]:
-//!
-//! - [`replace_through`]: sync the complete temporary file, rename it over the
-//!   file, sync the directory; a file sync or a rename that fails removes the
-//!   temporary (best effort: the name is still the commit's own), and once the
-//!   rename returned nothing is removed, since the name may by then be another
-//!   creator's;
-//! - [`move_through`]: the same three steps with no removal, for a file that is
-//!   no temporary of the commit (the staging database, which a failure before
-//!   the rename leaves where it was);
-//! - [`link_through`]: sync the temporary file, sync the directory, hard-link
-//!   the temporary to the file (an exclusive create: a file that is there is
-//!   never replaced), remove the temporary (best effort, the link is the commit),
-//!   sync the directory. The first directory sync makes every entry made before
-//!   the create durable before the new name can exist: the staging database of a
-//!   creation is on disk before its key file (spec section 3.15.7, "Order"), so a
-//!   power loss never keeps a key file whose staging database was lost;
-//! - [`remove_through`]: remove the file, sync the directory; a file that is
-//!   already gone is a removal that already happened and syncs nothing.
-//!
-//! The first failure stops a commit and is its result: no failure is dropped, and
-//! no commit reports success before its directory sync returned. The directory
-//! sync is what makes a rename, a link or a removal survive a power loss; the file
-//! sync before it makes the bytes the new name points at durable.
-//!
-//! [`SystemBarrier`] is the one implementation of the steps on the real file
-//! system; the trait is the seam through which the unit tests see the order and
-//! fail each step. The raw rename, hard link and removal of `std::fs` are banned
-//! in this crate by its lint configuration; their one allowed call each is here, with a
-//! reviewed `expect` listed in `tools/guards/keylint/suppression-sites.txt`. The
-//! product forms [`replace`], [`link`], [`remove_durably`] and
-//! [`remove_temporary`] are what the rest of the crate calls; off unix the module
-//! `off_unix` answers under the same names.
+//! relies on is on disk before it is reported. Four commits, each a fixed order
+//! of the steps of [`BarrierSteps`]: [`replace_through`], [`move_through`],
+//! [`link_through`] (the first directory sync makes the staging database
+//! durable before its key file can exist) and [`remove_through`]. The first
+//! failure stops a commit and is its result; no commit reports success before
+//! its directory sync returned. [`SystemBarrier`] is the one real
+//! implementation; the trait lets unit tests see the order and fail each step.
+//! The raw rename, hard link and removal of `std::fs` are banned in this crate;
+//! their one allowed call each is here, with a reviewed `expect` in
+//! `tools/guards/keylint/suppression-sites.txt`. The rest of the crate calls
+//! [`replace`], [`link`], [`remove_durably`] and [`remove_temporary`]; off
+//! unix, `off_unix`. Steps: ADR 0008 section 2.10.2, `key_files/barrier.rs`.
 
 use std::fs::{self, File};
 use std::io;

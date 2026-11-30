@@ -1,63 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The runtime check of the `argon2-heavy` nextest group.
+//! The runtime check of the `argon2-heavy` nextest group:
+//! `kdf::derivation::argon2id` asks this module first, so a test that derives
+//! the password KDF outside its group (`.config/nextest.toml`) fails with a
+//! message that names the group. The test-cost derivation
+//! (`kdf::cost::test_cost`) does not ask.
 //!
-//! Why: the development VM has 7.5 GiB, and every Argon2id derivation of the
-//! password KDF allocates its matrix (256 MiB or more, ADR 0002 section 2.4).
-//! `.config/nextest.toml` caps the derivations that run at once by putting
-//! every test that derives into the group `argon2-heavy` (`max-threads = 2`).
-//! A source scan (`tools/dev/nextest-groups-check.py`) can only guess which
-//! tests reach the KDF; nextest itself knows the group of the running test and
-//! tells it through the environment. So the entry that builds the KDF's
-//! Argon2id (`kdf::derivation::argon2id`, behind every product-tuple password
-//! derivation and the 1 MiB vectors) asks this module first, and a test that
-//! derives outside its group fails with a message that names the group. The
-//! test-cost derivation of ADR 0002 section 2.3 (amendment 2026-11-10,
-//! `kdf::cost::test_cost`, 16 MiB and `t` = 1) does not ask: it reaches the
-//! hook-free `argon2id_core` through `derive_at_test_cost`, so it runs outside
-//! the group, while a production derivation outside the group is still refused.
+//! Verdict from `NEXTEST` and `NEXTEST_TEST_GROUP`: not a nextest run, or the
+//! group `argon2-heavy`, `nested-cargo` or `cli-kdf`, is allowed; any other
+//! group, or a missing variable, is refused (fails closed).
 //!
-//! The one other builder of `argon2::Argon2` in the crate is the RFC 9106
-//! vector `rfc9106_argon2id_vector_with_own_buffer` in `kdf/vectors.rs`
-//! (`Argon2::new_with_secret`, 32 KiB): it skips the hook, needs no memory
-//! bound, and is grouped anyway (`kdf::vectors`). No new builder can appear
-//! outside `kdf`: `clippy.toml` forbids the `argon2` types elsewhere and the
-//! `lint-suppression` guard forbids an `allow` of that lint.
-//!
-//! # Verdict
-//!
-//! Read from the two variables nextest sets for every test (nextest 0.9.90 or
-//! later, `NEXTEST_TEST_GROUP`; the pinned version is newer):
-//! - `NEXTEST` unset: not a nextest run (plain `cargo test`, which runs one
-//!   test binary at a time and has no groups): allowed.
-//! - `NEXTEST` set and `NEXTEST_TEST_GROUP` is `argon2-heavy`: allowed.
-//! - `NEXTEST` set and `NEXTEST_TEST_GROUP` is `nested-cargo`: allowed. A test
-//!   that both derives and starts a nested `cargo` lands in `nested-cargo`
-//!   (`max-threads = 1`), because the first matching override of
-//!   `.config/nextest.toml` wins and that override comes first on purpose: it is
-//!   the stricter group, and its memory is in the budget of that file.
-//! - `NEXTEST` set and `NEXTEST_TEST_GROUP` is `cli-kdf`: allowed. That group
-//!   holds the `pigeon-cli` `notices` tests (`.config/nextest.toml`,
-//!   `max-threads = 2`, the slot count of the cli KDF lock). Each of them spawns
-//!   the cli binary, which inherits the variable and, built for the tests with
-//!   the `test-support` feature, carries this hook: the derivation of that
-//!   process is the one the group bounds.
-//! - `NEXTEST` set and `NEXTEST_TEST_GROUP` anything else (`@global` outside
-//!   every group, another group, or missing as with an older nextest):
-//!   refused, the test panics. Missing fails closed, so a runner that
-//!   stops setting the variable cannot switch the check off.
-//!
-//! # Invariants
-//!
-//! - Compiled only under `cfg(test)` or the `test-support` feature, which a
-//!   product build never enables: `tools/dev/product-artifact-check.sh` lists
-//!   this module in `PAC_MARKERS` and fails a product build whose artifacts
-//!   carry its symbols. The hook is `#[inline(never)]` so its mangled path
-//!   (`12argon2_group`) survives in every artifact that contains it.
-//! - The refusal message holds the group names and the value of
-//!   `NEXTEST_TEST_GROUP`, nothing derived from the password, the salt or the
-//!   parameters of the derivation.
-//! - The check never changes a result: it returns, or the test panics before
-//!   any matrix is allocated.
+//! Invariants: compiled only under `cfg(test)` or the `test-support` feature
+//! (`PAC_MARKERS` of `tools/dev/product-artifact-check.sh`,
+//! `#[inline(never)]`); the refusal message names only groups and the variable,
+//! nothing of the derivation; the check never changes a result. The reasons and
+//! each verdict: ADR 0002 section 2.12.2, `argon2_group.rs`.
 
 use std::ffi::OsStr;
 

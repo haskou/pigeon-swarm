@@ -33,6 +33,7 @@ use crate::{
         Profile,
         pending_publication::{
             PendingPublication, PublicationState, Reached, kept_for_this_node, send_publication,
+            with_claimed_ids,
         },
     },
 };
@@ -188,21 +189,30 @@ pub(super) fn sign_publication<N: DirectoryNode>(
     request: &KeysRequest<'_>,
 ) -> Result<(PendingPublication, PrivatePrekeys), RecoveryError> {
     let device_key = profile.device().auth_key();
-    let mut bundle =
-        recovery_bundle(request.account, device_key, request.clock).map_err(SdkError::from)?;
-    let claims = profile.prekey_id_claims().map_err(SdkError::from)?;
-    let node_peer_id = directory.node_peer_id();
-    let batch = one_time_prekey_batch(
-        request.account,
-        device_key,
-        &mut bundle.private_prekeys,
-        &node_peer_id,
+    let mut bundle = recovery_bundle(
+        &request
+            .account
+            .signing_device(device_key)
+            .map_err(SdkError::from)?,
         FIRST_VERSION,
-        request.one_time_prekeys,
-        &|id| claims.is_used(id),
-    );
-    claims.finish().map_err(SdkError::from)?;
-    let batch = batch.map_err(SdkError::from)?;
+        request.clock,
+    )
+    .map_err(SdkError::from)?;
+    let node_peer_id = directory.node_peer_id();
+    let signer = request
+        .account
+        .batch_signer(device_key)
+        .map_err(SdkError::from)?;
+    let batch = with_claimed_ids(profile, |is_used| {
+        one_time_prekey_batch(
+            &signer,
+            &mut bundle.private_prekeys,
+            &node_peer_id,
+            FIRST_VERSION,
+            request.one_time_prekeys,
+            is_used,
+        )
+    })?;
     let pending = PendingPublication::new(
         node_peer_id,
         request.node_address.to_owned(),

@@ -1,34 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Facade over `libsignal`, `OpenMLS` and KDF/AEAD; the only crate with cryptographic dependencies.
+//! Facade over `libsignal`, `OpenMLS` and KDF/AEAD; the only crate with
+//! cryptographic dependencies. Module map: ADR 0001 section 2.7.4, `lib.rs`.
+//! Facade rule: no libsignal type appears in any public signature (ADR 0001
+//! section 2.7 rule 1, spec 3.13.5 rule 1). `public_items.txt`
+//! (`tests/it/public_inventory.rs`) pins every public item,
+//! `tests/it/public_surface.rs` binds the re-exports by compile; test-support
+//! modules are pinned by the inventory only.
 //!
-//! Module map (each module doc names its ADR): seed and identity ([`seed`], [`creation`],
-//! [`identity`], [`identity_pq`], [`account`], [`device`], [`registration_id`]); signed records
-//! ([`identity_records`], [`dual_signature`], [`device_bundle`], [`prekey_batch`],
-//! [`signature_gate`]); sessions ([`session`], [`prekeys`], [`safety_number`],
-//! [`device_fingerprint`], [`device_auth`]); mailboxes ([`mailbox_key`], [`mailbox_write_key`],
-//! [`mailbox_registration`], [`mailbox_stand_in`], [`mailbox_proof`], [`mailbox_write_proof`],
-//! [`mailbox_read_proof`], [`mailbox_confirm_proof`], [`intro_read_proof`],
-//! [`intro_confirm_proof`], [`intro_queue_key`], [`write_grant`], [`received_write_key`],
-//! [`secret_payload`]); history ([`history`]); local protection ([`password`], [`kdf`],
-//! [`factor`], [`local_protection`]); shared ([`clock`], [`random`], [`error`]).
-//!
-//! Facade rule: no libsignal type appears in any public signature (ADR 0001 section 2.7 rule 1,
-//! spec 3.13.5 rule 1). `public_items.txt` (`tests/it/public_inventory.rs`) pins every public item;
-//! `tests/it/public_surface.rs` binds every re-exported item and the signatures it lists by
-//! compile. The test-support modules `work_count`, `kdf_timing`, `log_forms` and `canary_bytes`
-//! are pinned by the inventory only.
-//!
-//! The secret types (`Password`, `Seed`, `IdentityPrivateKey`, `DeviceAuthKey`, `MailboxKey`,
-//! `MailboxWriteKey`, `ReceivedWriteKey`, `WriteGrant`, `ReceivedWriteGrant`, `SecretPayload`,
-//! `RootKey` and every later one; spec 3.4 invariant 3, spec 3.13.5) zeroize on drop, are filled
-//! only in place, have no `Debug`, `Display`, `Serialize`, `Deserialize`, `Clone`, `Copy`,
-//! `PartialEq`, `Hash`, `Default`, bytes getter, `AsRef` or `Deref`, and leave a product build only
-//! through a function that encrypts them (ADR 0001 section 2.5); `tests/secret_types_ui.rs`
-//! enforces it by compile-fail tests with a printable control type, so the harness cannot pass
-//! vacuously.
-//!
-//! The crate reads no system clock (`clippy.toml`, [`clock`]) and has no platform code;
-//! `pigeon_platform::harden_process` disables core dumps at every process entry point.
+//! The secret types (spec 3.4 invariant 3, spec 3.13.5) zeroize on drop, are
+//! filled only in place, have no `Debug`, `Display`, `Serialize`,
+//! `Deserialize`, `Clone`, `Copy`, `PartialEq`, `Hash`, `Default`, bytes
+//! getter, `AsRef` or `Deref`, and leave a product build only through a
+//! function that encrypts them (ADR 0001 section 2.5);
+//! `tests/secret_types_ui.rs` enforces it with a printable control type. No
+//! system clock ([`clock`]), no platform code.
 #![deny(clippy::pub_use, unreachable_pub, missing_docs)]
 
 pub mod account;

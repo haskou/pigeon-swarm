@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `pw_key`: the mandatory derivation sequence of ADR 0002 section 2.4.
 //!
-//! 1. the header is validated (a [`KdfHeader`] value is always inside the
-//!    window, its constructors check it);
+//! 1. the header is validated (a [`KdfHeader`] is always inside the window);
 //! 2. advisory free-RAM check with [`RamPolicy::Checked`], without allocating;
-//! 3. the matrix is allocated here, fallibly (`try_reserve_exact`), and every
-//!    page is touched (`resize`) before hashing, inside `Zeroizing`;
+//! 3. the matrix is allocated here, fallibly, every page touched, in
+//!    `Zeroizing`;
 //! 4. `Argon2::hash_password_into_with_memory`, the only permitted entry point;
-//! 5. the matrix is wiped and freed when it drops at the end of the function;
-//! 6. `pw_key` leaves only as a [`PwKey`], whose bytes only `combine.rs` reads,
-//!    and the password's bytes are read only here, through the [`PasswordRead`]
-//!    this file makes. The content of this file is held by its
-//!    reviewed digest in `tests/capability_files.txt`.
+//! 5. the matrix is wiped and freed when it drops;
+//! 6. `pw_key` leaves only as a [`PwKey`], read only by `combine.rs`; the
+//!    password is read only here, through the [`PasswordRead`] this file makes.
+//!    This file is held by its digest in `tests/capability_files.txt`.
 //!
 //! The product derives only at `t` = 3, through [`argon2id`] and its group
-//! check. The one other entry, `derive_at_test_cost`, exists only with the
-//! `test-support` feature, for the test tuple of ADR 0002 section 2.3
-//! (amendment 2026-11-10).
+//! check; `derive_at_test_cost` exists only with the `test-support` feature
+//! (ADR 0002 section 2.3). Notes: ADR 0002 section 2.12.2, `kdf/derivation.rs`.
 
 // `Argon2` and `Params` are named by full path inside `argon2id_core` only: a `use`
 // of a disallowed type is itself a lint hit, outside the function's `expect`.

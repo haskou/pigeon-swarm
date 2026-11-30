@@ -1,27 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The unlock labels and wrap keys (ADR 0002 section 2.6, ADR 0008 section 2.9).
+//! The unlock labels and wrap keys (ADR 0002 section 2.6, ADR 0008 section
+//! 2.9): `pigeon.unlock.v1` (IKM `pw_key ‖ factor`), `pigeon.unlock.nopw.v1`
+//! (IKM factor, salt per wrap) and `pigeon.unlock.pwonly.v1` (IKM `pw_key`),
+//! each `HKDF-SHA256` to 32 bytes.
 //!
-//! ```text
-//! pigeon.unlock.v1        IKM = pw_key ‖ factor (64 B)  salt = none
-//! pigeon.unlock.nopw.v1   IKM = factor (32 B)           salt = the 16-byte per-wrap salt
-//! pigeon.unlock.pwonly.v1 IKM = pw_key (32 B)           salt = none
-//! wrap_key = HKDF-Expand(HKDF-Extract(salt, IKM), label, 32), SHA-256
-//! ```
-//!
-//! Each mode has its own label and IKM length, so no two modes can share a
-//! wrap key; in particular password-only is never `pigeon.unlock.v1` over a
-//! zero factor (ADR 0008 section 2.3 rule 6). The mode/kind check of ADR 0008
-//! section 2.9 runs before any of these (`local_protection`), so a web reader
-//! never reaches the factor-only key. `hkdf` state wiping is as read in
-//! `crate::derive` (ADR 0001 rule 10): the HMAC states are wiped on drop, one
-//! stack copy of the PRK and of the last block stays.
-//!
-//! **The wrap key is a type.** A child of `local_protection` that
-//! holds the `Secrets` of an unlock can derive the wrap key again, so its bytes
-//! would decrypt the key file and give the root key. Only `seal.rs` can make the
-//! permission to read a [`WrapKey`]; only this file reads a `PwKey` or a `Factor`,
-//! through the [`CombineUse`] it makes. The content of this file is held by its
-//! reviewed digest in `tests/capability_files.txt`.
+//! Each mode has its own label and IKM length, so no two modes share a wrap
+//! key; password-only is never `pigeon.unlock.v1` over a zero factor (ADR 0008
+//! section 2.3 rule 6). The mode and kind check runs before any of these, so a
+//! web reader never reaches the factor-only key. `hkdf` wiping is as in
+//! `crate::derive`. The wrap key is a type: only `seal.rs` can make the
+//! permission to read a [`WrapKey`], and only this file reads a `PwKey` or a
+//! `Factor`, through the [`CombineUse`] it makes. This file is held by its
+//! digest in `tests/capability_files.txt`. Notes: ADR 0002 section 2.12.2,
+//! `kdf/combine.rs`.
 
 use sha2::Sha256;
 use zeroize::{ZeroizeOnDrop, Zeroizing};

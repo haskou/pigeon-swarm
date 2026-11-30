@@ -1,22 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! How much of a `/pigeon/mailbox/1` stream the reader takes, chosen from the
-//! first byte of the message (ADR 0025 section 2.5), the pattern of the
-//! directory reader (`crate::directory::codec`).
+//! first byte of the message (ADR 0025 section 2.5), like the directory reader
+//! (`crate::directory::codec`).
 //!
-//! A mailbox message is an envelope with one body, and the encoder writes that
-//! body first, so the first byte is the tag of the body: the field number shifted
-//! left by three and the wire type 2 (length-delimited). For the linking
-//! messages and the confirms the cap is small and exact, so the reader stops
-//! there instead of taking the 256 KiB the `Put` messages need; a publish
-//! stream of 300 KiB is read for 1 906 bytes, a mailbox confirm stream for
-//! 2 961. Every other first byte, including the tag of an
-//! envelope that starts with an unknown field, keeps the overall cap, and
-//! `pigeon-proto` then applies the cap of the variant it finds and the canonical
-//! check, so a message whose body is not first is refused there, never accepted.
-//!
-//! The tag values are the field numbers of `mailbox_v1.proto`; the caps are the
-//! constants of `pigeon-proto` (ADR 0025 section 2.5, ADR 0021 section 2.12),
-//! not new numbers.
+//! The encoder writes the body of the envelope first, so the first byte is its
+//! tag: the field number shifted left by three, with wire type 2. For the
+//! linking messages and the confirms the cap is small and exact, so the reader
+//! stops there instead of taking the 256 KiB a `Put` needs (a publish stream of
+//! 300 KiB is read for 1 906 bytes, a mailbox confirm stream for 2 961). Every
+//! other first byte, an unknown field's tag included, keeps the overall cap;
+//! `pigeon-proto` then applies the cap of the variant and the canonical check,
+//! so a message whose body is not first is refused there, never accepted.
+//! The tags are the field numbers of `mailbox_v1.proto`; the caps are the
+//! constants of `pigeon-proto` (ADR 0025 section 2.5, ADR 0021 section 2.12).
 
 use std::{io, sync::Arc};
 

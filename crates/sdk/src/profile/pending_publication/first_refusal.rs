@@ -27,7 +27,10 @@
 //! gives). Any other shape is [`ProfileError::StoredRecordMalformed`]
 //! (`FirstRefusal`), never read as "no record".
 
-use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
+use pigeon_core::{
+    record::{LayoutError, RecordReader, RecordWriter},
+    registration::window::window_has_passed,
+};
 use pigeon_store::{database::Transaction, error::StoreError};
 
 use crate::profile::{Profile, ProfileError, StoredRecord};
@@ -63,9 +66,7 @@ impl FirstRefusal {
     /// Whether a call at `now` may move the publication: the 24 hours have
     /// passed. A sum that does not fit is never reached.
     pub(super) fn allows_move_at(self, now: u64) -> bool {
-        self.at
-            .checked_add(MOVE_AFTER_SECONDS)
-            .is_some_and(|end| now >= end)
+        window_has_passed(self.at, now, MOVE_AFTER_SECONDS)
     }
 
     fn encode(self) -> Vec<u8> {

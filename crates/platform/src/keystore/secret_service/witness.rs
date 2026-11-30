@@ -1,30 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The witness of a name (spec section 3.15.5, The witness of a name; ADR 0008
-//! section 3, row R-A).
+//! section 3, row R-A). The mark window cannot tell a store from an older copy
+//! of it, so `create` writes a second item right after the T1 item, inside the
+//! mark window: a copy that lacks the item lacks its witness too.
 //!
-//! The mark window ([`super::mark_window`]) cannot tell a store from an older copy of
-//! the same store: both hold the same mark. A copy taken before an item landed lacks
-//! the item, and its proven absence would read as key loss or retire the record. So
-//! `create` writes a second item right after the `CreateItem` of the T1 item returned
-//! an item path other than `/` with the prompt `/`, still inside the mark window: the
-//! witness of the name. A copy that lacks the item then lacks its witness too.
-//!
-//! - A witness has exactly the attributes `service = pigeon-swarm-witness` and
-//!   `account = <name>`, the constant label [`WITNESS_LABEL`] and an empty secret,
-//!   in the default collection the item went to, with `replace = false`. It holds
-//!   no secret and protects no wrap: no new secret type. Its service value differs
-//!   from the one of a T1 item and of a store mark, so no name search, mark search
-//!   or search of every mark lists it.
-//! - A proven absence counts (key loss on a read, a final absence on a removal of
-//!   another boot) only when the store holds the mark of the name and the witness of
-//!   the name ([`a_proven_absence_counts`]). The witness search is sent after a
-//!   proven absence only when the opening mark read found the mark here: without
-//!   the mark the absence cannot count, whatever the witness search answers.
-//! - `remove` of a present item deletes the item, then the witness, so no witness is
-//!   left after `Deleted`. The absence paths delete nothing: the evidence is never
-//!   removed before the verdict.
-//! - Every witness search, witness `CreateItem` and witness `Delete` lies between
-//!   the opening and the closing mark read of its operation.
+//! - A witness has exactly `service = pigeon-swarm-witness`, `account =
+//!   <name>`, the label [`WITNESS_LABEL`] and an empty secret, with `replace =
+//!   false`; it holds no secret, and no name or mark search lists it.
+//! - A proven absence counts only when the store holds the mark and the witness
+//!   of the name ([`a_proven_absence_counts`]); the witness search runs only
+//!   when the opening mark read found the mark.
+//! - `remove` deletes the item, then the witness; the absence paths delete
+//!   nothing, so evidence is never removed before the verdict.
+//! - Every witness call lies between the two mark reads of its operation (ADR
+//!   0008 section 2.10.2, `secret_service/witness.rs`).
 
 use std::collections::HashMap;
 

@@ -1,30 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The test-only signers of a record with a foreign PQ key: an `IdentityDoc`
-//! or a `DeviceList`, `XEdDSA`-signed by an identity key and ML-DSA-87-signed
-//! by a PQ key of another seed (ADR 0012 section 2.8).
+//! The test-only signers of a record with a foreign PQ key: an `IdentityDoc` or
+//! a `DeviceList`, `XEdDSA`-signed by an identity key and ML-DSA-87-signed by a
+//! PQ key of another seed (ADR 0012 section 2.8).
 //!
-//! The `AccountId` commits to both identity keys (spec section 3.13.7), so a
-//! classical key with a foreign PQ key gives one of two records, and each has
-//! its own pair of signers:
-//!
-//! - **(a) a conflict record** (`conflicting_*_for_tests`): the `account_id` is
-//!   the victim's real account, taken from the victim's own [`AccountKeys`],
-//!   and the record carries the victim's classical key with the foreign PQ key.
-//!   Its keys do not hash to its account, so `VerifiedIdentityDoc::verify`
-//!   refuses it (`RecordError::WrongAccount`) before any signature, with or
-//!   without a pin; only `IdentityConflict::prove` reads it.
-//! - **(b) a shared-classical-key account** (`shared_classical_key_*_for_tests`):
-//!   the `account_id` is the account of the classical key and the foreign PQ
-//!   key, so the record is self-consistent. It is another account than the
-//!   victim's, with the same classical key: a verifier with no pin takes it
-//!   under trust on first use, and the pin of the seed's PQ key refuses it
-//!   (`RecordError::PinnedKeyChanged`).
-//!
-//! A seed holder can always make either record. The product must never make
-//! one, so [`RecordSigner::new`] refuses the pair and this module exists only
-//! for tests and the `test-support` feature, which only dev-dependencies enable
-//! (`Rule::CryptoTestSupport`); `tools/dev/product-artifact-check.sh` refuses a
-//! product artifact that carries a symbol of it (`PAC_MARKERS`).
+//! Two records, each with its own signers: (a) a conflict record
+//! (`conflicting_*_for_tests`), the victim's account with a foreign PQ key,
+//! refused before any signature (`RecordError::WrongAccount`) and read only by
+//! `IdentityConflict::prove`; (b) a shared-classical-key account
+//! (`shared_classical_key_*_for_tests`), self-consistent, refused by the pin
+//! (`RecordError::PinnedKeyChanged`). The product must never make one:
+//! [`RecordSigner::new`] refuses the pair, and this module exists only for
+//! tests and the `test-support` feature (`Rule::CryptoTestSupport`;
+//! `PAC_MARKERS` of `tools/dev/product-artifact-check.sh`). Notes: ADR 0012
+//! section 2.13, `identity_records/conflicting_signer.rs`.
 
 use pigeon_proto::identity_records::{NetworkId, RecordExtras};
 

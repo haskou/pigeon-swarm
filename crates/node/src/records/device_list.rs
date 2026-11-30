@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `DeviceList` store (ADR 0014 sections 2.4, 2.5, 2.9 and 2.10): which lists a node takes,
-//! what it learns from the ones it refuses, and the state it keeps.
+//! The `DeviceList` store (ADR 0014 sections 2.4, 2.5, 2.9 and 2.10): which
+//! lists a node takes, what it learns from the ones it refuses, and the state
+//! it keeps.
 //!
-//! **The node's view of an account's devices is the join, not the latest list.** The store
-//! keeps, per account, the bytes of the highest accepted list (served unchanged), its
-//! signing-domain format and the
-//! [`DeviceListJoin`](pigeon_crypto::identity_records::device_join::DeviceListJoin) with the
-//! tombstones learned from stale and `CONFLICT` lists. The decision is made outside the locks
-//! and again inside one `BEGIN IMMEDIATE` transaction ([`SqliteDeviceListStore`]).
-//!
-//! The checks, cheap before expensive: size and structure, the account's keys
-//! ([`AccountKeyLookup`]), the format ratchet, a byte-identical retry, then
-//! `DeviceListJoin::accept` above the floor or `learn_from_stale` at or below it; the same
-//! transaction stores the row and purges the keys that stopped being active ([`DevicePurge`]).
-//! A join that cannot be read back refuses every write of that account.
+//! **The node's view of an account's devices is the join, not the latest
+//! list.** Per account the store keeps the bytes of the highest accepted list
+//! (served unchanged), its signing-domain format and the `DeviceListJoin` of
+//! `pigeon-crypto` with the tombstones learned from stale and `CONFLICT` lists.
+//! The decision is made outside the locks and again inside one `BEGIN
+//! IMMEDIATE` transaction ([`SqliteDeviceListStore`]), which also purges the
+//! keys that stopped being active ([`DevicePurge`]). The checks, cheap before
+//! expensive: size and structure, the account's keys ([`AccountKeyLookup`]),
+//! the format ratchet, a byte-identical retry, then `DeviceListJoin::accept`
+//! above the floor or `learn_from_stale` at or below it. A join that cannot be
+//! read back refuses every write of that account.
 
 mod decision;
 mod ports;

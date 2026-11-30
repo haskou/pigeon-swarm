@@ -26,7 +26,7 @@
 # The entry point is `bash tools/dev/clippy-conf-dir-selftest.sh`, a step of
 # `just ci-selftest`, which needs cargo and just: run it through ./dev. Sourced, only the functions are defined.
 #
-# The compiler oracle (tools/dev/lint-oracle.sh, ADR 0004 section 10) runs in the environment it inherited,
+# The compiler oracle (tools/dev/lint-oracle.sh, ADR 0029) runs in the environment it inherited,
 # so `clippy_oracle_environment_checks` (real cargo, a variable exported to an empty directory) proves that it
 # names the case the variable breaks and that its recipe drops the variable.
 #

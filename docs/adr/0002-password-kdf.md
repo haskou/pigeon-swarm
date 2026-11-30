@@ -193,7 +193,7 @@ All Argon2 calls in the product go through one function in `crates/crypto` (`kdf
 
 - `disallowed-methods` (5): `argon2::Argon2::hash_password_into`, `argon2::Argon2::fill_memory`, `password_hash::PasswordHasher::hash_password`, `password_hash::PasswordHasher::hash_password_customized`, `password_hash::PasswordVerifier::verify_password`.
 - `disallowed-types` (3): `argon2::Argon2`, `argon2::Params`, `argon2::ParamsBuilder`. This is how `Argon2::default()`, `Params::default()` and `ParamsBuilder::new().build()` are forbidden: clippy resolves a method by the path of the callee, and a trait-impl method such as `Default::default` has no nameable path.
-- Suppression sites of either lint are the digest-pinned list `tools/guards/keylint/suppression-sites.txt`. No other site may silence either lint, in any form (`allow`, `expect`, crate-level inner attributes, `cfg_attr`, a group such as `clippy::all`, `[lints]` tables); `tools/guards` rule `lint-suppression` fails on it. A `-A` flag in a gate file is a gate-file edit (ADR 0004 section 10, row 6); in a cargo configuration file it is refused with the file (`Rule::ClippyCfg`), and in the environment of the clippy stage by the compiler oracle (row 7).
+- Suppression sites of either lint are the digest-pinned list `tools/guards/keylint/suppression-sites.txt`. No other site may silence either lint, in any form (`allow`, `expect`, crate-level inner attributes, `cfg_attr`, a group such as `clippy::all`, `[lints]` tables); `tools/guards` rule `lint-suppression` fails on it. A `-A` flag in a gate file is a gate-file edit (ADR 0029, row 6); in a cargo configuration file it is refused with the file (`Rule::ClippyCfg`), and in the environment of the clippy stage by the compiler oracle (row 7).
 - Each entry has a negative control that must fire: `crates/crypto/examples/forbidden_argon2_calls.rs` and `forbidden_argon2_types.rs`, run by `crates/crypto/tests/clippy_disallowed.rs`.
 
 Reasons: 2.4 of this ADR.
@@ -465,6 +465,366 @@ the first write after a long closure.
 for a record module that owns the meaning of its names (the session rows of
 one device key, ADR 0011 section 2.6, merge list, point 6.5). It is a range on
 the primary key of `records`, never a scan, and it is private to this crate.
+
+#### 2.12.2 Module notes: the password KDF and the local protection of `crates/crypto`
+
+Each note holds, word for word, the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here.
+
+**Module notes: `crates/crypto/src/argon2_group.rs`.**
+
+The runtime check of the `argon2-heavy` nextest group.
+
+Why: the development VM has 7.5 GiB, and every Argon2id derivation of the
+password KDF allocates its matrix (256 MiB or more, ADR 0002 section 2.4).
+`.config/nextest.toml` caps the derivations that run at once by putting
+every test that derives into the group `argon2-heavy` (`max-threads = 2`).
+A source scan (`tools/dev/nextest-groups-check.py`) can only guess which
+tests reach the KDF; nextest itself knows the group of the running test and
+tells it through the environment. So the entry that builds the KDF's
+Argon2id (`kdf::derivation::argon2id`, behind every product-tuple password
+derivation and the 1 MiB vectors) asks this module first, and a test that
+derives outside its group fails with a message that names the group. The
+test-cost derivation of ADR 0002 section 2.3 (amendment 2026-11-10,
+`kdf::cost::test_cost`, 16 MiB and `t` = 1) does not ask: it reaches the
+hook-free `argon2id_core` through `derive_at_test_cost`, so it runs outside
+the group, while a production derivation outside the group is still refused.
+
+The one other builder of `argon2::Argon2` in the crate is the RFC 9106
+vector `rfc9106_argon2id_vector_with_own_buffer` in `kdf/vectors.rs`
+(`Argon2::new_with_secret`, 32 KiB): it skips the hook, needs no memory
+bound, and is grouped anyway (`kdf::vectors`). No new builder can appear
+outside `kdf`: `clippy.toml` forbids the `argon2` types elsewhere and the
+`lint-suppression` guard forbids an `allow` of that lint.
+
+**Verdict.**
+
+Read from the two variables nextest sets for every test (nextest 0.9.90 or
+later, `NEXTEST_TEST_GROUP`; the pinned version is newer):
+- `NEXTEST` unset: not a nextest run (plain `cargo test`, which runs one
+  test binary at a time and has no groups): allowed.
+- `NEXTEST` set and `NEXTEST_TEST_GROUP` is `argon2-heavy`: allowed.
+- `NEXTEST` set and `NEXTEST_TEST_GROUP` is `nested-cargo`: allowed. A test
+  that both derives and starts a nested `cargo` lands in `nested-cargo`
+  (`max-threads = 1`), because the first matching override of
+  `.config/nextest.toml` wins and that override comes first on purpose: it is
+  the stricter group, and its memory is in the budget of that file.
+- `NEXTEST` set and `NEXTEST_TEST_GROUP` is `cli-kdf`: allowed. That group
+  holds the `pigeon-cli` `notices` tests (`.config/nextest.toml`,
+  `max-threads = 2`, the slot count of the cli KDF lock). Each of them spawns
+  the cli binary, which inherits the variable and, built for the tests with
+  the `test-support` feature, carries this hook: the derivation of that
+  process is the one the group bounds.
+- `NEXTEST` set and `NEXTEST_TEST_GROUP` anything else (`@global` outside
+  every group, another group, or missing as with an older nextest):
+  refused, the test panics. Missing fails closed, so a runner that
+  stops setting the variable cannot switch the check off.
+
+**Invariants.**
+
+- Compiled only under `cfg(test)` or the `test-support` feature, which a
+  product build never enables: `tools/dev/product-artifact-check.sh` lists
+  this module in `PAC_MARKERS` and fails a product build whose artifacts
+  carry its symbols. The hook is `#[inline(never)]` so its mangled path
+  (`12argon2_group`) survives in every artifact that contains it.
+- The refusal message holds the group names and the value of
+  `NEXTEST_TEST_GROUP`, nothing derived from the password, the salt or the
+  parameters of the derivation.
+- The check never changes a result: it returns, or the test panics before
+  any matrix is allocated.
+
+**Module notes: `crates/crypto/src/kdf.rs`.**
+
+The password KDF of ADR 0002: Argon2id over the NFKC password, the header
+that carries its parameters, the raise-on-unlock policy and the HKDF
+combination with the hardware factor (spec §3.3).
+
+This module is the **only** place in the product that names the `argon2`
+types (`clippy.toml` forbids them everywhere else, and the architecture
+guard allows the one suppression only below `src/kdf`). The forbidden
+one-shot and PHC entry points stay forbidden here too: the derivation goes
+through `Argon2::hash_password_into_with_memory` with a matrix this module
+allocates fallibly and wipes (ADR 0002 section 2.4).
+
+- `header`: the 30-byte header, its strict reader window (section 2.3);
+- `derivation`: `pw_key`, the mandatory sequence of section 2.4;
+- `combine`: the unlock labels and wrap keys (section 2.6, ADR 0008 2.9);
+- `upgrade`: `plan_upgrade` and the floor header (section 2.5);
+- `cost`: the cost policy a wrap is read, written, raised and derived
+  with: `cost::KdfCost::PRODUCTION` in every product build, and the
+  gated test cost of the section 2.3 amendment 2026-11-10.
+
+Public here: the policy and budget values a caller passes in
+(`RamPolicy`, `UnlockBudget`) and the errors of the derivation
+(`KdfError`, `HeaderError`), and the cost policy an unlock
+environment carries (`cost::KdfCost`). The derivation itself is crate-private:
+callers reach it through `crate::local_protection`.
+
+**Module notes: `crates/crypto/src/kdf/combine.rs`.**
+
+The unlock labels and wrap keys (ADR 0002 section 2.6, ADR 0008 section 2.9).
+
+```text
+pigeon.unlock.v1        IKM = pw_key ‖ factor (64 B)  salt = none
+pigeon.unlock.nopw.v1   IKM = factor (32 B)           salt = the 16-byte per-wrap salt
+pigeon.unlock.pwonly.v1 IKM = pw_key (32 B)           salt = none
+wrap_key = HKDF-Expand(HKDF-Extract(salt, IKM), label, 32), SHA-256
+```
+
+Each mode has its own label and IKM length, so no two modes can share a
+wrap key; in particular password-only is never `pigeon.unlock.v1` over a
+zero factor (ADR 0008 section 2.3 rule 6). The mode/kind check of ADR 0008
+section 2.9 runs before any of these (`local_protection`), so a web reader
+never reaches the factor-only key. `hkdf` state wiping is as read in
+`crate::derive` (ADR 0001 rule 10): the HMAC states are wiped on drop, one
+stack copy of the PRK and of the last block stays.
+
+**The wrap key is a type.** A child of `local_protection` that
+holds the `Secrets` of an unlock can derive the wrap key again, so its bytes
+would decrypt the key file and give the root key. Only `seal.rs` can make the
+permission to read a `WrapKey`; only this file reads a `PwKey` or a `Factor`,
+through the `CombineUse` it makes. The content of this file is held by its
+reviewed digest in `tests/capability_files.txt`.
+
+**Module notes: `crates/crypto/src/kdf/cost.rs`.**
+
+The Argon2id cost policy of a password wrap: which 30-byte headers it
+reads, which header it writes, whether it raises `m`, and how it derives
+`pw_key` (ADR 0002 sections 2.3 to 2.5).
+
+`KdfCost::PRODUCTION` is the only value a product build can name. It
+delegates byte for byte to the reader window of `header` (unchanged), the
+raise policy of `upgrade` and the derivation of `derivation`.
+
+The one other policy is the test cost of the ADR 0002 section 2.3
+amendment 2026-11-10 (`test_cost`, `m` = 16 MiB since the amendment
+2026-11-20, `t` = 1, `p` = 4). It is
+compiled only with the `test-support` feature and has no runtime selector:
+no environment variable, configuration value, command-line flag,
+`Default`, `Deserialize` or `FromStr` reaches it. Code that names it fails
+a product build, and `tools/dev/product-artifact-check.sh` fails a product
+artifact that holds its symbols.
+
+The rules trait `CostRules` is crate-private, so no other crate can add a policy.
+
+**Module notes: `crates/crypto/src/kdf/cost/test_cost.rs`.**
+
+The test-cost Argon2id policy of the ADR 0002 section 2.3 amendment
+2026-11-10, with the `m` of the amendment 2026-11-20 (spec section 3.3.3,
+"Test tuple"): `m` = 16384 KiB (16 MiB), `t` = 1, `p` = 4, with `alg` 1,
+`version` 0x13 and the same 30-byte layout as a product header.
+
+Compiled only with the `test-support` feature (its `mod` line in
+`kdf/cost.rs`), which no product build enables; `tools/dev/product-artifact-check.sh`
+lists `test_cost` in `PAC_MARKERS`, so a product artifact that holds this
+module fails. Selected only by code that a product build does not compile
+(a `cfg(test)` item, a `tests/` file), through `policy`; there is no
+runtime selector.
+
+- Writer: the test tuple on every write, whatever `m` is asked (a new wrap,
+  a password change, "Reduce memory use", "Strengthen now", a T1 re-wrap);
+  the `pinned` flag is the wrap's, as in the product.
+- Reader: the bytes of the exact test tuple (any salt), else the unchanged
+  product read, so every refusal is the product error for the same bytes.
+- Raise: never.
+- Derivation: the test tuple through the hook-free entry of `derivation`,
+  so a test-cost derivation runs outside the `argon2-heavy` nextest group;
+  any other header through the product derivation and its group check.
+
+Every rule is a non-generic `#[inline(never)]` function of this module, so
+its mangled path (`9test_cost`) is in every artifact that holds it.
+
+**Module notes: `crates/crypto/src/kdf/derivation.rs`.**
+
+`pw_key`: the mandatory derivation sequence of ADR 0002 section 2.4.
+
+1. the header is validated (a `KdfHeader` value is always inside the
+   window, its constructors check it);
+2. advisory free-RAM check with `RamPolicy::Checked`, without allocating;
+3. the matrix is allocated here, fallibly (`try_reserve_exact`), and every
+   page is touched (`resize`) before hashing, inside `Zeroizing`;
+4. `Argon2::hash_password_into_with_memory`, the only permitted entry point;
+5. the matrix is wiped and freed when it drops at the end of the function;
+6. `pw_key` leaves only as a `PwKey`, whose bytes only `combine.rs` reads,
+   and the password's bytes are read only here, through the `PasswordRead`
+   this file makes. The content of this file is held by its
+   reviewed digest in `tests/capability_files.txt`.
+
+The product derives only at `t` = 3, through `argon2id` and its group
+check. The one other entry, `derive_at_test_cost`, exists only with the
+`test-support` feature, for the test tuple of ADR 0002 section 2.3
+(amendment 2026-11-10).
+
+**Module notes: `crates/crypto/src/kdf_timing.rs`.**
+
+The time that an unlock measured around its Argon2id derivation, for tests
+only (ADR 0002 section 2.5 step 3).
+
+Why: the raise policy of an unlock scales the measured derivation time to the
+larger memory cost and compares it with the unlock time budget. A test of
+the product path that finds the stored cost unraised cannot tell a product
+fault from a host that derives too slowly for the budget unless it sees the
+very time the policy saw. `clippy.toml` bans the clock start in the tests of
+the SDK, and the wall time of an open over-approximates (it holds the
+database open and the second derivation of a raise), so the measurement is
+recorded where the policy receives it.
+
+Compiled only with the `test-support` feature, which a product build never
+enables: `tools/dev/product-artifact-check.sh` lists this module in
+`PAC_MARKERS` and fails a product build whose artifacts carry its symbols.
+The record hook is `#[inline(never)]` so its mangled path (`10kdf_timing`)
+survives in every artifact that contains it.
+
+**Invariants.**
+
+- The slot belongs to the calling thread: an unlock that runs on another
+  thread is not seen, so a test that reads it runs the open on its own
+  thread.
+- Recording never changes a result or an error: the hook is one statement
+  placed in the unlock path, with no value flowing back.
+- Only a duration is kept, never a password, a salt, a key or a parameter.
+- A record replaces the earlier one, so after one unlock the slot holds the
+  time that unlock handed to the raise policy.
+
+**Module notes: `crates/crypto/src/local_protection.rs`.**
+
+Local key protection (spec §3.3): a random 256-bit `RootKey`, wrapped with
+AES-256-GCM under a key derived from the password (Argon2id, ADR 0002) and
+the keystore factor (ADR 0008).
+
+Every write draws a fresh salt and nonce, checks that the new wrap opens again with the same
+key, and returns the `WrappedRootKey` for the caller (`pigeon-store`) to store atomically
+(temporary file, `fsync`, rename; ADR 0002 section 2.5 step 5); nothing here touches a disk.
+Tier T2 (`pigeon.unlock.pwonly.v1`) runs through the functions below; the factor modes
+(`pigeon.unlock.v1`, `pigeon.unlock.nopw.v1`) are `factor_modes`, which takes the keystore
+adapter itself, never a factor or a presence claim. Rules:
+- the (mode, kind) pair is checked before any Argon2, factor, HKDF or AEAD work, on write and
+  read (ADR 0008 section 2.9 rule 1); no-password mode is refused where the password is
+  mandatory (web), where the platform has no such mode (web, mobile), with `linux-tpm`, and
+  unless the adapter reports "presence enforced" for its key (ADR 0008 section 2.5 D3);
+- mode, kind and `pinned` are in the AAD; `pinned` is used only after the tag verified;
+- unlock raises `m` at most once per `UpgradeGate`, never lowers it, and a failed raise is
+  not an unlock failure (ADR 0002 section 2.5);
+- re-wraps and raises use `RamPolicy::Checked`; only the caller's unlock may pass `Proceed`
+  (ADR 0002 section 2.4 rule (d));
+- every re-wrap opens the current wrap first, in the same call, so the root key, `m` and
+  `pinned` it carries over come from a verified tag.
+
+**Module notes: `crates/crypto/src/local_protection/database_key.rs`.**
+
+The `SQLCipher` database key, wrapped under the root key (spec §3.3: the
+root key "wraps the key of the `SQLCipher` database"; ADR 0002 section 2.11).
+
+```text
+database key    = 32 bytes from the OS CSPRNG, made once per profile
+wrapped form    = version (1) ‖ nonce (12) ‖ sealed key (32) ‖ GCM tag (16)   61 bytes
+AES-256-GCM key = the root key
+AAD             = "pigeon.store.sqlcipher.v1" ‖ version
+```
+
+The database key is independent of how the root key is protected: a
+password change, a raise or a new factor re-wraps the root key only, and
+the wrapped database key and the database file stay as they are. The AAD
+names the purpose (registered in ADR 0001 section 2.3, amendment A9), so this
+ciphertext cannot be taken for any other wrap under the same root key.
+
+`DatabaseKey` is a secret type: zeroized on drop, no `Debug`,
+`Display`, `Clone`, `Serialize` or bytes getter. It leaves only as the
+`SQLCipher` `PRAGMA key` statement, built in a zeroizing buffer and lent to
+the caller's closure (`DatabaseKey::with_sqlcipher_key_statement`).
+`SQLCipher` copies the statement into its own memory (SQLite's parser and
+the codec's key context); it wipes those copies only when its process-wide
+`cipher_memory_security` is on, so `pigeon-store` switches that on, and
+checks it, before it runs this statement on any connection.
+
+**Module notes: `crates/crypto/src/local_protection/format.rs`.**
+
+The byte layout of a wrapped root key (spec §3.3; ADR 0002 sections 2.3,
+2.5, 2.6; ADR 0008 section 2.9, which leaves the offsets to this module).
+
+```text
+password modes (password and factor, password only), 94 bytes:
+  0   1  format version = 1
+  1   1  mode            0x01 password and factor, 0x03 password only
+  2   1  factor kind     ADR 0008 section 2.8 (0x20 for password only)
+  3   1  flags           bit 0 = pinned (ADR 0002 section 2.5); other bits 0
+  4  30  KDF header      ADR 0002 section 2.3
+ 34  12  AES-GCM nonce   fresh per wrap
+ 46  48  sealed root key (32) ‖ GCM tag (16)
+no-password mode (desktop, kinds 0x01-0x03 with presence enforced), 80 bytes:
+  0   4  version, mode 0x02, kind, flags (must be 0)
+  4  16  HKDF salt       fresh per wrap (ADR 0002 section 2.6)
+ 20  12  nonce
+ 32  48  sealed root key ‖ tag
+AAD = KDF header (or salt) ‖ version ‖ mode ‖ kind ‖ flags
+```
+
+The KDF header is the first part of the AAD, as ADR 0002 section 2.3 says;
+the mode, the kind and the pinned flag follow, so an edit of any of them
+fails the GCM check. The cleartext copies are read before the tag is
+verified only to choose the derivation; `pinned` is used only after the tag
+verified (ADR 0002 section 2.5). Every length is fixed by the mode byte, so
+one wrap has exactly one encoding and nothing is parsed past a fixed size.
+
+**Module notes: `crates/crypto/src/local_protection/record_tag.rs`.**
+
+The record tags and the keyed record-set sum of the client store (ADR 0002
+section 2.12).
+
+```text
+PRK = HKDF-SHA256-Extract(salt = none, IKM = database key)
+Kt  = HKDF-Expand(PRK, "pigeon.store.record-tag.v1", 32)
+Ks  = HKDF-Expand(PRK, "pigeon.store.record-set.v1", 32)
+T   = HMAC-SHA256(Kt, u32 BE len(name) || name || u64 BE seq || value)   32 bytes
+e   = HMAC-SHA256(Ks, T)                                                 32 bytes
+S   = sum of e over every record, each e a 256-bit little-endian integer, mod 2^256
+```
+
+`SQLCipher` authenticates each page on its own (ciphertext, IV, page number),
+so a page of an older copy of the file, put back at its own place, still
+passes. The tag `T` binds a record's name, its write sequence number and its
+whole value, so a value whose local part and overflow tail come from two
+records does not verify. The sum `S` binds the whole set of records: the
+store keeps it in one head row and checks it at every open, so a file in
+which only some pages were put back fails the open. `S` is additive and not
+XOR: with XOR an element seen twice cancels out, with a sum it does not.
+
+The keys are derived in `database_key.rs` (`DatabaseKey::record_keys`),
+the only reader of the database key bytes besides `seal.rs`. `RecordKeys`
+is a secret type: zeroized on drop, no `Debug`, `Display`, `Clone`, `Copy`,
+`Default`, `Serialize` or bytes getter (compile-fail tests in
+`tests/ui/fail/record_keys_*.rs`). `RecordTag` and `RecordSetSum` are
+MACs stored inside `SQLCipher`; neither derives `PartialEq` or `Debug`, and
+the sum is compared in constant time (`RecordSetSum::ct_eq`). The element
+`e` never leaves this module.
+
+**Module notes: `crates/crypto/src/password.rs`.**
+
+The local password (spec §3.4.1, ADR 0002 section 2.2).
+
+**Normalization.**
+
+Unicode NFKC (UAX #15) of the typed text, computed by
+`unicode-normalization` 0.1.25 (Unicode 17.0.0) as a streaming iterator
+straight into the fixed 1024-byte block. Never trimmed, never case-folded,
+never truncated: the input is at most 1024 bytes and the normalized result
+1 to 1024 bytes, otherwise `PasswordError::TooLong` or
+`PasswordError::Empty`. `Password::for_set` (creating or changing a
+password) also refuses any input code point that is unassigned, a
+noncharacter or private-use in the pinned Unicode version
+(`PasswordError::UnassignedCodePoint`); `Password::for_unlock` never
+does, so a mismatch at unlock is just a wrong password. No error carries a
+character, a position or a length of the input.
+
+**Residues we cannot wipe (ADR 0002 section 2.10, R1 items 3 and 4).**
+
+The normalizer's iterators keep up to 4 decomposed characters inline on the
+stack (`TinyVec`), and a segment longer than that (a base letter with 4 or
+more combining marks, or a compatibility expansion such as U+FDFA, 18
+characters) spills to a heap `Vec` that is freed without wiping. Ordinary
+text never spills. These are accepted risks of the ADR; the mitigation is
+process hardening. `tests::the_normalizer_is_the_reviewed_version` fails when
+the locked `unicode-normalization` version changes, so a bump re-opens the
+residue review (and the vectors of section 2.9) before it lands.
 
 ### 2.13 Decision row of the password KDF values (former spec §1)
 

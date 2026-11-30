@@ -499,8 +499,7 @@ fn the_publication_status_of_an_identity_shows_the_publication_its_profile_kept(
     .unwrap();
     let bundle = sign_device_bundle(key, signer.keys(), FIRST_VERSION, &public).unwrap();
     let batch = one_time_prekey_batch(
-        account,
-        key,
+        &account.batch_signer(key).unwrap(),
         &mut private,
         NODE_PEER_ID,
         FIRST_VERSION,
@@ -662,8 +661,7 @@ fn the_held_ids_are_used_ids_even_when_no_used_record_names_them() {
     )
     .unwrap();
     one_time_prekey_batch(
-        account,
-        device_key,
+        &account.batch_signer(device_key).unwrap(),
         &mut records.private_prekeys,
         b"test node",
         FIRST_VERSION,

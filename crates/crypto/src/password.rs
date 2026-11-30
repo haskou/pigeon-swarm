@@ -1,30 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The local password (spec §3.4.1, ADR 0002 section 2.2).
+//! The local password (spec section 3.4.1, ADR 0002 section 2.2).
 //!
-//! # Normalization
+//! Unicode NFKC of the typed text (`unicode-normalization` 0.1.25, Unicode
+//! 17.0.0), streamed into the fixed 1024-byte block; never trimmed, case-folded
+//! or truncated: at most 1024 input bytes and 1 to 1024 normalized bytes, else
+//! [`PasswordError::TooLong`] or [`PasswordError::Empty`].
+//! [`Password::for_set`] also refuses an unassigned, noncharacter or
+//! private-use code point ([`PasswordError::UnassignedCodePoint`]);
+//! [`Password::for_unlock`] never does. No error carries a character, a
+//! position or a length of the input.
 //!
-//! Unicode NFKC (UAX #15) of the typed text, computed by
-//! `unicode-normalization` 0.1.25 (Unicode 17.0.0) as a streaming iterator
-//! straight into the fixed 1024-byte block. Never trimmed, never case-folded,
-//! never truncated: the input is at most 1024 bytes and the normalized result
-//! 1 to 1024 bytes, otherwise [`PasswordError::TooLong`] or
-//! [`PasswordError::Empty`]. [`Password::for_set`] (creating or changing a
-//! password) also refuses any input code point that is unassigned, a
-//! noncharacter or private-use in the pinned Unicode version
-//! ([`PasswordError::UnassignedCodePoint`]); [`Password::for_unlock`] never
-//! does, so a mismatch at unlock is just a wrong password. No error carries a
-//! character, a position or a length of the input.
-//!
-//! # Residues we cannot wipe (ADR 0002 section 2.10, R1 items 3 and 4)
-//!
-//! The normalizer's iterators keep up to 4 decomposed characters inline on the
-//! stack (`TinyVec`), and a segment longer than that (a base letter with 4 or
-//! more combining marks, or a compatibility expansion such as U+FDFA, 18
-//! characters) spills to a heap `Vec` that is freed without wiping. Ordinary
-//! text never spills. These are accepted risks of the ADR; the mitigation is
-//! process hardening. `tests::the_normalizer_is_the_reviewed_version` fails when
-//! the locked `unicode-normalization` version changes, so a bump re-opens the
-//! residue review (and the vectors of section 2.9) before it lands.
+//! Residues we cannot wipe (ADR 0002 section 2.10, R1 items 3 and 4): the
+//! normalizer's inline stack buffer and a heap spill for a long segment.
+//! `tests::the_normalizer_is_the_reviewed_version` fails when the locked
+//! version changes. Notes: ADR 0002 section 2.12.2, `password.rs`.
 
 use crate::kdf::derivation::PasswordRead;
 use unicode_normalization::UnicodeNormalization as _;

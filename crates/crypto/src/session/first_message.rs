@@ -1,30 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Decrypt-then-bind for a first message (ADR 0011 section 2.6, decrypt-then-bind list, steps 3
-//! and 5): the typed [`UnboundFirstMessage`] and its only exit,
-//! [`UnboundFirstMessage::bind`].
+//! Decrypt-then-bind for a first message (ADR 0011 section 2.6, steps 3 and 5):
+//! [`UnboundFirstMessage`] and its only exit, [`UnboundFirstMessage::bind`].
+//! The sender's records are inside the message, so decryption comes first and
+//! has no effect:
 //!
-//! Under the user's decision of 2026-10-24 the sender's records travel inside
-//! the encrypted first message, so the device that yields the sender's
-//! [`RemoteDevice`] is known only after the message is decrypted. The
-//! decryption therefore comes first and must have no effect:
-//!
-//! - It runs on **copies**: the session record the caller holds for the
-//!   provisional sender, a fresh identity store (libsignal saves the sender's
-//!   identity while it decrypts) and fresh prekey stores built from the
-//!   borrowed [`PrivatePrekeys`]. The sessions the caller holds are
-//!   only read, so they are unchanged whatever becomes of the message, and no
-//!   one-time prekey is spent: the caller removes
-//!   [`BoundFirstMessage::spent_one_time_prekey_id`] in its commit transaction.
-//! - The Kyber store of every open asks the receiver's [`SeenBaseKeys`] port
-//!   (`session::seen_base_key`): a base key the caller already committed is
-//!   refused, and the caller commits [`BoundFirstMessage::fresh_state`].
-//! - Before `bind` the plaintext is only **lent**
-//!   ([`UnboundFirstMessage::untrusted_plaintext`]) so that core can unpad it
-//!   and the sdk can verify the records and read the binding; nothing read
-//!   through the loan is shown, stored or acted on except that verification.
-//!   The owned `Zeroizing` plaintext leaves only through `bind`, which consumes
-//!   the unbound value; a dropped one wipes it.
-//! - The unbound value never encrypts and is never stored.
+//! - it runs on copies (session record, identity store, prekey stores from the
+//!   borrowed [`PrivatePrekeys`]); no one-time prekey is spent: the caller
+//!   removes [`BoundFirstMessage::spent_one_time_prekey_id`] in its commit;
+//! - the Kyber store asks the [`SeenBaseKeys`] port, and the caller commits
+//!   [`BoundFirstMessage::fresh_state`];
+//! - before `bind` the plaintext is only lent
+//!   ([`UnboundFirstMessage::untrusted_plaintext`]) for verification; the owned
+//!   `Zeroizing` plaintext leaves only through `bind`;
+//! - the unbound value never encrypts and is never stored (ADR 0011 section
+//!   2.6.8, `session/first_message.rs`).
 
 mod copies;
 

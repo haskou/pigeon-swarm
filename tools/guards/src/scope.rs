@@ -5,7 +5,7 @@
 //! [`crate::drawsite`], [`Rule::RngImpl`] through [`crate::rngimpl`]).
 //!
 //! The file set is every tracked `*.rs` below the crate directory ([`crate::tracked`]), whether or
-//! not a module reaches it: the guard does not follow the module tree (ADR 0004 section 10).
+//! not a module reaches it: the guard does not follow the module tree (ADR 0029).
 //! A file is test-only when it lies in the crate's `tests/` folder (first path component, byte
 //! for byte) or is the root of a `test` target; every other file is non-test, `benches/` and a
 //! file reached through `#[cfg(test)] mod x;` included. The in-file `#[cfg(test)]`

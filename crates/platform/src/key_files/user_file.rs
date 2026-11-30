@@ -1,23 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A file the user names that is not a file of a profile: the contact card a
-//! command writes at `--card-out`.
+//! command writes at `--card-out`. A plain write at a typed path could land on
+//! a profile's key file, locator, `SQLite` sidecar, staging database or
+//! database, and lose the profile without a message.
 //!
-//! A plain truncating write at a path the user typed can land on a file this
-//! crate keeps next to a profile database: the key file `<db>.rootkey`, a
-//! locator, a `SQLite` sidecar, the staging database, or the database itself. The
-//! user would lose a profile without a message. [`write_user_file`] refuses
-//! those targets before any file operation: the name is resolved first (a link
-//! is followed, a dangling link is refused), so the check judges the file that
-//! would really be written. The rule for the name is the one list of
-//! [`crate::profile_lock`]'s `reserved_names` (no second table).
-//!
-//! The write itself is the replace of the key files, through the one barrier of
-//! the crate: the bytes go to a fresh temporary file `<file>.tmp-<n>` beside the
-//! resolved file, created exclusively (owner-only, so a name that exists, such as
-//! a file of the user, is skipped and never touched), synced, renamed over the
-//! file, and the directory is synced. A replace whose file sync or rename fails
-//! removes that temporary again (the barrier does, while the name is still its
-//! own); nothing else beside the file is created or removed.
+//! [`write_user_file`] refuses those targets before any file operation, on the
+//! resolved name (a link is followed, a dangling link refused), by the one list
+//! of [`crate::profile_lock`]'s `reserved_names`. The write is the key files'
+//! replace through the one barrier: a fresh exclusive owner-only temporary
+//! `<file>.tmp-<n>` beside the file (an existing name is skipped, never
+//! touched), synced, renamed, the directory synced; a failed sync or rename
+//! removes that temporary. Nothing else is created or removed. Notes: ADR 0008
+//! section 2.10.2, `key_files/user_file.rs`.
 
 use std::fs;
 use std::io;

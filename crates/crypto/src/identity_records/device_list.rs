@@ -1,47 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `DeviceList`: the account's devices, and the merge of concurrent lists
-//! (spec §3.1: additions are unioned, revocations too, and a revocation always
-//! wins; the result is signed as version + 1).
+//! `DeviceList`: the account's devices, and the merge of concurrent lists (spec
+//! section 3.1: a revocation always wins; the result is version + 1).
 //!
-//! **Keyed by device key, not by device id** (ADR 0011 section 2.6). A list holds one entry per
-//! device authentication key it carries: the id the key was added under, whether it is revoked,
-//! and `added_at`, the version of the first list that listed it. A revocation is a tombstone on
-//! the key, so a revoked key is never valid again under any id, while its id can be given to a new
-//! device. Beside the entries a list carries a signed checkpoint (`checkpoint`, spec §3.10.4 point
-//! 7): its floor revokes every key first listed below it that the list does not carry. The merge
-//! is a join under both checkpoints (point 7.3), per key:
-//!
-//! ```text
-//! (id a, revoked r, added_at t) ⊔ (id b, revoked s, added_at u) = (min(a, b), r or s, min(t, u))
-//! x ⊔ absent = x, revoked when the absent side's floor is above added_at(x)
-//! ```
-//!
-//! under the larger floor and the larger `compacted_count`, after which every tombstone below
-//! the floor is dropped, so the result is canonical. Over lists that agree on each key's
-//! `added_at` the merge is commutative, associative and idempotent, and a revoked key stays
-//! revoked in every merge (proptests in `tests/it/identity_records_merge.rs`). A contact's reload
-//! can also hold **pinned** keys (`reload`, `Entry::join`).
-//!
-//! **Which key holds an id** is a pure function of the set, computed when it
-//! is read: among the keys that are not revoked and carry that id, the
-//! largest (byte order) is **active** unless pinned (then no key is); the
-//! others are **standby** (two devices linked concurrently under one id; the
-//! loser sees `Standby`, revokes its own key and links again under a free id).
-//! The view is computed from the merged set, so it never depends on the order
-//! of merges.
-//!
-//! **Contacts join, never replace**:
-//! [`VerifiedDeviceList::verify`] takes the list the verifier already holds and
-//! returns the join, so an owner's newer but unmerged list cannot bring a
-//! revoked key back. **The cap** ([`MAX_DEVICE_ENTRIES`]) is a cap per list:
-//! at the cap a key is added only by compaction
-//! ([`DeviceSet::add_compacting`], point 7.4: the tombstones below the new
-//! floor are dropped and counted), and a revocation still works: it changes
-//! an entry, it adds none.
-//! **A list at or below the held version** still teaches its tombstones
-//! ([`VerifiedDeviceList::learn_from_stale`], ADR 0011 section 2.6, merge list, point 6).
-//!
-//! **Why reusing an id is safe**: see the private `entry` module (decision S2, ADR 0011 section 2.6).
+//! Keyed by device key, not by device id (ADR 0011 section 2.6): a revocation
+//! is a tombstone on the key, so a revoked key is never valid again under any
+//! id. A signed checkpoint (spec section 3.10.4 point 7) revokes every key
+//! first listed below its floor. The merge is a canonical join per key under
+//! both checkpoints (point 7.3). Which key holds an id is a pure function of
+//! the set: the largest live key, unless pinned; the others are standby.
+//! Contacts join, never replace ([`VerifiedDeviceList::verify`]).
+//! [`MAX_DEVICE_ENTRIES`] caps one list; at the cap a key is added only by
+//! compaction ([`DeviceSet::add_compacting`]). A stale list still teaches its
+//! tombstones ([`VerifiedDeviceList::learn_from_stale`]). The join and its
+//! reasons: ADR 0011 section 2.6.8, `identity_records/device_list.rs`.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use std::collections::BTreeMap;

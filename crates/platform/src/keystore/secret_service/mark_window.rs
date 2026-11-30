@@ -1,29 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The mark window of an operation (spec section 3.15.5, The bus; ADR 0008 section 3).
+//! The mark window of an operation (spec section 3.15.5, The bus; ADR 0008
+//! section 3): `gnome-keyring` 42.1 reloads a replaced database under the same
+//! unique bus name, so `read`, `remove` and `create` read the exact mark search
+//! of their name's store tag at both ends of the calls that decide their
+//! answer.
 //!
-//! `gnome-keyring` 42.1 reloads a replaced backing database under the same unique
-//! bus name, so the owner pin of [`super::bus`] cannot tell that the calls of one
-//! operation were answered from two databases. `read`, `remove` and `create` read
-//! the exact mark search of the store tag of their name (`service =
-//! pigeon-swarm-store`, `store = <tag>`) at both ends of the calls that decide what
-//! they answer, on the pinned owner:
-//!
-//! - The opening read is the first call of `read` and `remove`, and the read right
-//!   before `CreateItem` in `create`. A mark only in the locked list ends the
-//!   operation there as `Temporary(StoreLocked)`; the name was prepared here when
-//!   the unlocked list is not empty.
-//! - The closing read runs after the last call, and only after an answer that
-//!   returns or retires something ([`takes_the_closing_read`]): every other answer
-//!   already retires nothing and writes nothing.
-//! - [`verdict_of_the_window`] compares the two replies, each list sorted, so the
-//!   order of the daemon does not count. A mark only in the locked list at either end
-//!   is `Temporary(StoreLocked)`, checked first; any other difference is
-//!   `Temporary(Unclassified)`, so no key loss, no final absence, no deletion and no
-//!   value comes out of a switch the replies tell apart.
-//!
-//! What a mark compare cannot tell apart (a copy of the same store, a switch and a
-//! switch back between the two reads, an object path reused by the new database) is
-//! stated with its bound in ADR 0008 section 3.
+//! The opening read is the first call of `read` and `remove`, and the one right
+//! before `CreateItem`; the closing read runs only after an answer that returns
+//! or retires something ([`takes_the_closing_read`]). [`verdict_of_the_window`]
+//! compares the two sorted replies: a locked-only mark at either end is
+//! `Temporary(StoreLocked)`, checked first; any other difference is
+//! `Temporary(Unclassified)`, so no key loss, final absence, deletion or value
+//! comes out of a switch. What a mark compare cannot tell apart is stated with
+//! its bound in ADR 0008 section 3. Notes: ADR 0008 section 2.10.2,
+//! `secret_service/mark_window.rs`.
 
 use std::future::Future;
 

@@ -1,48 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one way this crate draws randomness (ADR 0013).
+//! The one way this crate draws randomness (ADR 0013), three constructions,
+//! each a review item of ADR 0013 section 4:
 //!
-//! Three constructions, each a review item of ADR 0013 section 4:
+//! - C3, the aborting draw path (`fill`, `AbortingRng`): `OsRng` per value; an
+//!   error sets the poison flag and aborts (section 3.6); `wasm32` checks the
+//!   flag first.
+//! - C2, the health check, once per process below the gate (section 3.7).
+//! - C1, the hedged derivation (`hedged`, `hedged_pieces`; section 3.2):
+//!   unpredictable if `R` or `S` is good; an all-zero `R` is refused.
 //!
-//! - **C3, the aborting draw path** (`fill`, `AbortingRng`): every draw
-//!   reads the operating system's generator (`rand09::rngs::OsRng`, section
-//!   3.1) per value, with no user-space state. A generator error is never
-//!   retried or replaced: the process-wide poison flag is set, one fixed line
-//!   is written to standard error with `write_all` (not `eprintln!`, which
-//!   panics when standard error is closed and would unwind past the abort),
-//!   and `std::process::abort()` ends the process, which `panic = "unwind"`
-//!   cannot catch (section 3.6). On `wasm32` the abort is a trap that leaves
-//!   the Worker alive, so every draw checks the poison flag **first** and traps
-//!   again without drawing.
-//! - **C2, the health check** (`health_check`): once per process, inside a
-//!   `OnceLock` run by the first draw, two 32-byte blocks are read **below the
-//!   gate** (straight from `OsRng`, so the initializer never re-enters the
-//!   `OnceLock`) and refused if either is all zero or both are equal
-//!   (section 3.7). Binaries also call [`check_generator`] at start.
-//! - **C1, the hedged derivation** (`hedged`, and `hedged_pieces` for a row
-//!   whose `X` is a variable-length plaintext given in pieces, which writes the
-//!   `u32` BE length of `X` itself, section 3.2): for a value this crate derives
-//!   while a device secret `S` exists,
-//!   `OKM = HKDF-Expand(HKDF-Extract(salt = R, IKM = S ‖ X), domain ‖ 0x00 ‖ context, L)`
-//!   with `R` 32 fresh bytes from the draw path (an all-zero `R` is refused):
-//!   the output stays unpredictable if either `R` or `S` is good (section 3.2).
-//!   `S ‖ X` is fed to HMAC piece by piece (`HkdfExtract::input_ikm`), so it is
-//!   never concatenated into a buffer; `R` is in a zeroizing buffer and the PRK
-//!   copy that `hkdf` returns is wiped at once. `hkdf`'s own stack residue is
-//!   the one described in `crate::derive` (ADR 0001 rule 10).
-//!
-//! A value that a device makes many times (rows 3, 9, 20, 26 and 27) adds the
-//! process context of `process_context` to `context`: the process start time
-//! and a counter of its own domain, so a constant `R` still gives distinct
-//! values inside one process and across restarts.
-//!
-//! Every other use of `OsRng` in non-test code is refused by
-//! `tests/it/source_rules.rs` (ADR 0013 rule 3.8.1), and so is every library
-//! function that picks its own generator (rule 3.8.6).
-//!
-//! The API is deliberately small: `fill`, `nonzero_block`, `AbortingRng`,
-//! `hedged`, `hedged_pieces` and the registered domains below, plus the public
-//! [`check_generator`] for binaries and the public [`node_challenge_nonce`]
-//! (ADR 0013 row 12), the one draw `pigeon-node` makes.
+//! Rows 3, 9, 20, 26 and 27 add `process_context`. Any other `OsRng` use is
+//! refused by `tests/it/source_rules.rs` (rules 3.8.1, 3.8.6). Public:
+//! [`check_generator`] and [`node_challenge_nonce`] (row 12). Details: ADR 0013
+//! section 3.9, `random.rs`.
 
 use std::io::Write as _;
 use std::sync::OnceLock;

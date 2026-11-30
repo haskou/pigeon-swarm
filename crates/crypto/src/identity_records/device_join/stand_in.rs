@@ -1,29 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The stand-in for a missing device list (ADR 0021 sections 2.4
-//! and 2.7, equal work).
+//! The stand-in for a missing device list (ADR 0021 sections 2.4 and 2.7, equal
+//! work): [`StandInDeviceJoin`] decodes and looks up a join that belongs to
+//! nobody, so a node's custodian answer for an unknown account costs what a
+//! known one costs.
 //!
-//! A node that answers "am I the custodian of this device?" reads the account's
-//! stored join, decodes it ([`DeviceListJoin::from_bytes`]: every key is
-//! checked for canonical form) and looks up the active holder of the device id
-//! ([`DeviceListJoin::active_device`]). For an account the node does not know
-//! that work would be skipped, and the response time of a read would then tell
-//! a custodian from a stranger. [`StandInDeviceJoin`] does the same work on a
-//! join that belongs to nobody, so a miss costs what a hit costs.
-//!
-//! **Why this is not a weakness of the verified types.** The stand-in is not a
-//! [`DeviceListJoin`] or a `VerifiedDeviceList` and cannot become one: it
-//! holds the stored bytes of a join and an account id, and its only operation,
-//! [`StandInDeviceJoin::decode_and_look_up`], returns nothing but success or
-//! the decoding error. No key, no `RemoteDevice` and no join leave it. It
-//! belongs to a fresh account whose two identity keys nobody holds (an
-//! `AccountId` is a hash of both, so no real account can have it) and its device keys are fresh
-//! public keys whose private halves were dropped (and zeroized) at once
-//! inside `crate::device_auth` ([`DeviceAuthPublicKey::stand_in`]). The
-//! stored bytes decode only for the stand-in's own account id: decoding them
-//! for a real account fails like a damaged row. The stand-in holds no secret.
-//!
-//! **Custom construction** (flagged for security review): a made-up join that
-//! runs through the real decoder, kept outside the types that carry authority.
+//! The stand-in is not a [`DeviceListJoin`] or a `VerifiedDeviceList` and
+//! cannot become one: its only operation,
+//! [`StandInDeviceJoin::decode_and_look_up`], returns success or the decoding
+//! error, and no key, `RemoteDevice` or join leaves it. Its account has
+//! identity keys nobody holds, its device keys are public keys whose private
+//! halves were dropped at once ([`DeviceAuthPublicKey::stand_in`]), and its
+//! bytes decode only for its own account id. It holds no secret. Custom
+//! construction, flagged for security review. Notes: ADR 0014 section 2.6.3,
+//! `device_join/stand_in.rs`.
 
 use std::hint::black_box;
 

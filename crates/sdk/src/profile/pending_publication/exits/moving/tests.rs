@@ -10,6 +10,10 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
+use pigeon_core::registration::{
+    resign::SignedFloor,
+    retired::{KEEP_SECONDS, NOT_YET_PUBLISHED, RetiredList},
+};
 use pigeon_crypto::{
     identity_records::device_list::VerifiedDeviceList, prekey_batch::VerifiedPrekeyBatch,
 };
@@ -32,10 +36,8 @@ use crate::{
             RECORD_NAME,
             custody::StoredLedger,
             first_refusal::{FIRST_REFUSAL_RECORD_NAME, record_first_refusal},
-            retired::{
-                KEEP_SECONDS, NOT_YET_PUBLISHED, RETIRED_RECORD_NAME, RetiredList, StoredRetired,
-            },
-            signed_floor::{SIGNED_FLOOR_RECORD_NAME, SignedFloor},
+            retired::{RETIRED_RECORD_NAME, StoredRetired},
+            signed_floor::SIGNED_FLOOR_RECORD_NAME,
             tests::{publication, publication_at},
             wipe_retired_prekeys,
         },
@@ -555,7 +557,7 @@ fn a_lost_cas_in_the_move_leaves_pending_counter_retired_first_refusal_and_seale
     let kept = Kept::new();
     record_first_refusal(&kept.scene.profile, REFUSED_AT).unwrap();
     let profile = &kept.scene.profile;
-    let stored = StoredFloor::read(profile, SignedFloor::of(&kept.kept)).unwrap();
+    let stored = StoredFloor::read(profile, kept.kept.signed_floor()).unwrap();
     let retired = StoredRetired::read(&profile.database).unwrap();
     let (moved, _private) = publication_at(profile, 1, 2);
     let before = kept.snapshot();

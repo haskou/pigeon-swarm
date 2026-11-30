@@ -1,28 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The password KDF of ADR 0002: Argon2id over the NFKC password, the header
-//! that carries its parameters, the raise-on-unlock policy and the HKDF
-//! combination with the hardware factor (spec §3.3).
+//! The password KDF of ADR 0002: Argon2id over the NFKC password, the header of
+//! its parameters, the raise-on-unlock policy and the HKDF combination with the
+//! hardware factor (spec section 3.3).
 //!
-//! This module is the **only** place in the product that names the `argon2`
-//! types (`clippy.toml` forbids them everywhere else, and the architecture
-//! guard allows the one suppression only below `src/kdf`). The forbidden
-//! one-shot and PHC entry points stay forbidden here too: the derivation goes
-//! through `Argon2::hash_password_into_with_memory` with a matrix this module
-//! allocates fallibly and wipes (ADR 0002 section 2.4).
-//!
-//! - `header`: the 30-byte header, its strict reader window (section 2.3);
-//! - `derivation`: `pw_key`, the mandatory sequence of section 2.4;
-//! - `combine`: the unlock labels and wrap keys (section 2.6, ADR 0008 2.9);
-//! - `upgrade`: `plan_upgrade` and the floor header (section 2.5);
-//! - [`cost`]: the cost policy a wrap is read, written, raised and derived
-//!   with: [`cost::KdfCost::PRODUCTION`] in every product build, and the
-//!   gated test cost of the section 2.3 amendment 2026-11-10.
-//!
-//! Public here: the policy and budget values a caller passes in
-//! ([`RamPolicy`], [`UnlockBudget`]) and the errors of the derivation
-//! ([`KdfError`], [`HeaderError`]), and the cost policy an unlock
-//! environment carries ([`cost::KdfCost`]). The derivation itself is crate-private:
-//! callers reach it through [`crate::local_protection`].
+//! This module is the only place in the product that names the `argon2` types
+//! (`clippy.toml`; the architecture guard allows the one suppression only below
+//! `src/kdf`). The one-shot and PHC entry points stay forbidden here too: the
+//! derivation uses `Argon2::hash_password_into_with_memory` with a matrix
+//! allocated fallibly and wiped (ADR 0002 section 2.4). Children: `header`
+//! (section 2.3), `derivation` (section 2.4), `combine` (section 2.6),
+//! `upgrade` (section 2.5) and [`cost`] ([`cost::KdfCost::PRODUCTION`] in every
+//! product build). Public: [`RamPolicy`], [`UnlockBudget`], [`KdfError`],
+//! [`HeaderError`] and [`cost::KdfCost`]; the derivation is crate-private,
+//! reached through [`crate::local_protection`]. Notes: ADR 0002 section 2.12.2,
+//! `kdf.rs`.
 
 pub(crate) mod combine;
 pub mod cost;

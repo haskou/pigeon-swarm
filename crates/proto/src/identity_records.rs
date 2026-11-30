@@ -1,31 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The public identity records of spec §3.1: [`IdentityDoc`], [`DeviceList`]
-//! and [`Profile`], their signing domains (ADR 0011 §2.2), the canonical
-//! bytes the identity signs, and their protobuf form.
-//!
-//! What this module guarantees, before any other code sees a record:
-//!
-//! - **Size first.** [`Signed::decode`] refuses more than [`MAX_RECORD_BYTES`]
-//!   before protobuf touches the input.
-//! - **Counts before protobuf.** The entries of `network_ids`, `devices`,
-//!   `capabilities` and `extensions` are counted from the bytes against their
-//!   caps before protobuf collects them all.
-//! - **One value, one encoding, one format.** A record is accepted only if it
-//!   re-encodes to exactly the received bytes (ADR 0011 §2.3 c), then only
-//!   with `format` [`RECORD_FORMAT`] (spec §3.10.1 step 2).
-//! - **Structure.** Every field has its exact length or its limit, lists are in
-//!   strictly ascending order (no duplicates), the closed lists (device state,
-//!   image format) refuse unknown values, and an unknown extension marked
-//!   critical refuses the record (spec §3.10.3).
-//! - **Signed bytes rebuilt, never received.** The signed message is
-//!   [`IdentityRecordFields::signed_message`], rebuilt from the decoded values:
-//!   `domain || layout` (the layouts are in `layout.rs` and ADR 0011 §2.2), so
-//!   the signatures never cover the protobuf bytes (ADR 0011 §2.1).
-//!
-//! What it does not check (no cryptography here, ADR 0004): that the keys are
-//! canonical curve points, that `account_id` is the hash of the identity key,
-//! the versions and the signatures. `pigeon-crypto` does all of that on top of
-//! this module (`pigeon_crypto::identity_records`).
+//! The public identity records of spec section 3.1: [`IdentityDoc`],
+//! [`DeviceList`] and [`Profile`], their domains (ADR 0011 section 2.2), signed
+//! bytes and protobuf form. Guaranteed before any other code sees a record:
+//! size first ([`Signed::decode`] against [`MAX_RECORD_BYTES`]); the entries of
+//! `network_ids`, `devices`, `capabilities` and `extensions` counted from the
+//! bytes before protobuf collects them; one value, one encoding, one format
+//! (re-encodes exactly, ADR 0011 section 2.3 c; `format` [`RECORD_FORMAT`]);
+//! structure (exact lengths and limits, strictly ascending lists, closed lists,
+//! a critical unknown extension refuses the record, spec section 3.10.3);
+//! signed bytes rebuilt, never received
+//! ([`IdentityRecordFields::signed_message`], ADR 0011 section 2.1). No
+//! cryptography here (ADR 0004): keys, `account_id`, versions and signatures
+//! are `pigeon_crypto::identity_records`'s. Notes: ADR 0011 section 2.6.8,
+//! `identity_records.rs`.
 
 mod codec;
 mod device_fields;

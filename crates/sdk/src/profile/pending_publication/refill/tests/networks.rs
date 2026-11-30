@@ -4,6 +4,7 @@
 //! for, and only after that step sent a batch; the wipe of a due retired key
 //! runs whatever else fails; and a node that lies burns a bounded number of ids.
 
+use pigeon_core::registration::retired::KEEP_SECONDS;
 use pigeon_proto::directory::ErrorCode;
 
 use super::{
@@ -11,10 +12,7 @@ use super::{
     spend,
 };
 use crate::{
-    profile::pending_publication::{
-        custody::{LEDGER_RECORD_NAME, is_damaged},
-        retired::KEEP_SECONDS,
-    },
+    profile::pending_publication::custody::{LEDGER_RECORD_NAME, is_damaged},
     test_network::network,
 };
 

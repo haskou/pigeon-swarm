@@ -1,38 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The write grant: the private write key on its way to a grantee (ADR 0021
-//! section 2.5).
+//! section 2.5), a payload record of seven fields in a fixed order, at most 329
+//! bytes.
 //!
-//! A grant is a payload record of seven fields in a fixed order:
-//!
-//! ```text
-//! u8 version (1) || u8 len(network_id) || network_id || mailbox_id (32)
-//!                || write_private_key (32) || u64 registration_version (BE)
-//! ```
-//!
-//! at most 329 bytes (a network id is 1 to 255 bytes). It travels only inside
-//! an end-to-end encrypted payload: `append_to` writes it into a
-//! [`SecretPayload`], which only a session can encrypt. There is no function
-//! that returns the record bytes or the private key bytes, in a product build;
-//! tests read the private key bytes of the key a grant carries through
-//! `canary_bytes`, which exists only in a test build (unit tests and the
-//! feature `test-support`).
-//!
-//! **Two types, one record.** [`WriteGrant`] holds a key this device made
-//! ([`MailboxWriteKey`]); it is written and never read. What a reader gets is a
-//! [`ReceivedWriteGrant`], holding a [`ReceivedWriteKey`]: any 32 bytes of the
-//! record, with no conversion into a [`MailboxWriteKey`], since a record proves
-//! nothing about how its key was made. Both are secret types: zeroized on drop,
-//! no `Debug`, `Display`, `Clone`, `Serialize` or bytes getter (compile-fail
-//! tests in `tests/ui/fail/write_grant_*.rs` and
-//! `tests/ui/fail/received_write_grant_*.rs`).
-//!
-//! The receiver reads the record straight out of the decrypted payload with
-//! [`WriteGrant::parse_prefix`] or [`WriteGrant::parse`], which refuse every
-//! second encoding of the fixed layout. That the sender was a bound,
-//! send-ready session of an accepted correspondent, and that the network is
-//! one the receiver is in, are the session layer's checks (ADR 0021 section
-//! 2.5, "Rules for sending and accepting a grant"). The content of this file
-//! is held by its reviewed digest in `tests/capability_files.txt`.
+//! It travels only inside an end-to-end encrypted payload: `append_to` writes
+//! it into a [`SecretPayload`], which only a session can encrypt; no function
+//! returns the record or key bytes in a product build (tests use
+//! `canary_bytes`). Two types, one record: [`WriteGrant`] holds a
+//! [`MailboxWriteKey`] this device made and is never read; a reader gets a
+//! [`ReceivedWriteGrant`] with a [`ReceivedWriteKey`], with no conversion into
+//! a [`MailboxWriteKey`]. Both are secret types (compile-fail tests in
+//! `tests/ui/fail`). [`WriteGrant::parse_prefix`] and [`WriteGrant::parse`]
+//! refuse every second encoding; the sender and network checks are the session
+//! layer's. This file is held by its digest in `tests/capability_files.txt`.
+//! Layout: ADR 0011 section 2.6.8, `write_grant.rs`.
 
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox_id::{MAILBOX_ID_BYTES, MailboxId};

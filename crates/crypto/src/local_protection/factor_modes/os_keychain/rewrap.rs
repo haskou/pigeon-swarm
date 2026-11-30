@@ -1,31 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The T1 re-wrap of an existing root key: what a move of a password-only
-//! profile onto T1, and the link of a new device whose draft holds a T2 wrap,
-//! need. The
-//! T1 set-up of a new profile makes a new root key and cannot serve them: the
-//! stored database key opens only under the existing one.
+//! The T1 re-wrap of an existing root key, for the move of a password-only
+//! profile onto T1 and the link of a new device whose draft holds a T2 wrap: a
+//! new root key cannot serve them, since the stored database key opens only
+//! under the existing one.
 //!
-//! The order is fixed (steps s1 to s11):
-//!
-//! - s1, nothing made, no derivation, no adapter call but `kind`: a password
-//!   built for a new wrap, an adapter of kind `os-keychain`, an attempt that
-//!   names an item (the checks of the set-up), then a current wrap of mode
-//!   password only and kind `none`. A T0, T1 or no-password current wrap is
-//!   refused here, before Argon2;
-//! - s2, the proving open of the current wrap with the password, the open of a
-//!   password change (ADR 0002 section 2.7, always `RamPolicy::Checked`):
-//!   never the raise path of an unlock and never the upgrade gate. A wrong
-//!   password stops here, and the store is asked nothing;
-//! - s3, the given wrapped database key must open under that root key; the
-//!   opened key is dropped at once. A database key of another profile stops
-//!   here, before the store is asked;
-//! - s4 to s10, the shared steps of the parent module: one context of row 20
-//!   per value (ADR 0013), the value, `create`, the
-//!   two read-backs, the new wrap (mode password and factor, kind `0x10`, the
-//!   `m` of the current header and its authenticated `pinned`; fresh hedged
-//!   salt and nonce), and the removal of the stored item on
-//!   any failure after `create`;
-//! - s11, the token: the new wrap, the two wraps checked, the attempt.
+//! The order is fixed: s1, the checks with nothing made (a current wrap of mode
+//! password only and kind `none`; T0, T1 and no-password wraps are refused
+//! before Argon2); s2, the proving open with the password, as a password change
+//! (ADR 0002 section 2.7, `RamPolicy::Checked`), never the raise path or the
+//! upgrade gate; s3, the given wrapped database key opens under that root key;
+//! s4 to s10, the shared steps of the parent module (ADR 0013 row 20); s11, the
+//! token. The steps in full: ADR 0008 section 2.10.2, `os_keychain/rewrap.rs`.
 
 #[cfg(test)]
 mod tests;

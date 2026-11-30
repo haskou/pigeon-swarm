@@ -11,8 +11,8 @@
 //!
 //! The one exemption is a closed list of exact fixture trees ([`EXEMPT_FIXTURE_TREES`]): planted
 //! workspaces that nothing compiles with clippy; a row whose directory is gone is stale. A compiled
-//! reference into such a tree and a build script that a manifest renames are row 6 of ADR 0004
-//! section 10 (`tools/` is a gate path). A tracked link or gitlink under `tools/` is a
+//! reference into such a tree and a build script that a manifest renames are row 6 of ADR 0029
+//! (`tools/` is a gate path). A tracked link or gitlink under `tools/` is a
 //! [`Rule::SourceScope`] finding ([`crate::scope::report_links`]).
 
 use super::{cargoconfig, check_manifest, locks, scripts};

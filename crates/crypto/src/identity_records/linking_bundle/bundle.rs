@@ -1,25 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The fixed layout of `LinkingBundle` version 1 (ADR 0025 §2.2), its
-//! structural checks, and the bytes that are signed (§2.3).
+//! The fixed layout of `LinkingBundle` version 1 (ADR 0025 section 2.2), its
+//! structural checks, and the bytes that are signed (section 2.3).
 //!
 //! Every integer is big-endian and the bundle is exactly 1 881 bytes, so one
-//! bundle has one byte encoding. There is no `account_id` field: every reader
-//! derives it from `identity_public_key`.
-//!
-//! | Offset | Bytes | Field |
-//! |---|---|---|
-//! | 0 | 1 | `version` (`0x01`) |
-//! | 1 | 33 | `identity_public_key` |
-//! | 34 | 33 | `device_auth_public_key` |
-//! | 67 | 4 | `registration_id` (`1..=0x3FFC`) |
-//! | 71 | 4 | `signed_prekey_id` |
-//! | 75 | 33 | `signed_prekey` |
-//! | 108 | 64 | `signed_prekey_signature` |
-//! | 172 | 4 | `kyber_prekey_id` |
-//! | 176 | 1 569 | `kyber_prekey` (type byte `0x0A`, ML-KEM-1024) |
-//! | 1 745 | 64 | `kyber_prekey_signature` |
-//! | 1 809 | 8 | `created_at_ms` |
-//! | 1 817 | 64 | `bundle_signature` |
+//! bundle has one byte encoding: version `0x01`, identity and device keys,
+//! registration id in `1..=0x3FFC`, signed prekey, Kyber prekey (type byte
+//! `0x0A`, ML-KEM-1024), `created_at_ms` and `bundle_signature`. There is no
+//! `account_id` field: every reader derives it from `identity_public_key`. The
+//! offsets: ADR 0025 section 2.8.8, `linking_bundle/bundle.rs`.
 
 use std::fmt;
 

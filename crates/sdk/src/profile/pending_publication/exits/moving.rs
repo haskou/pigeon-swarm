@@ -11,9 +11,11 @@
 
 use pigeon_crypto::identity_records::AccountKeys;
 
+use pigeon_core::registration::resign::successor;
+
 use super::{
     BatchFor, DeviceNotListed, Exit, PendingPublication, fresh_batch, held_prekeys, listed_device,
-    node_fault, require_unchanged, successor, write,
+    node_fault, require_unchanged, write,
 };
 use crate::{
     directory::DirectoryClient,
@@ -21,10 +23,7 @@ use crate::{
     port::DirectoryNode,
     profile::{
         NodeFaultCause, Profile, ProfileError,
-        pending_publication::{
-            retired::StoredRetired,
-            signed_floor::{SignedFloor, StoredFloor},
-        },
+        pending_publication::{retired::StoredRetired, signed_floor::StoredFloor},
     },
 };
 
@@ -61,7 +60,7 @@ where
 {
     let _ = listed_device::<N, E>(directory, profile, keys).await?;
     require_unchanged(profile, kept)?;
-    let stored = StoredFloor::read(profile, SignedFloor::of(kept))?;
+    let stored = StoredFloor::read(profile, kept.signed_floor())?;
     let retired = StoredRetired::read(&profile.database)?;
     let sequence = successor(stored.floor.batch_sequence)
         .ok_or_else(|| node_fault(kept, NodeFaultCause::NoSuccessor))?;

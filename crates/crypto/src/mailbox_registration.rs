@@ -1,23 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The signed registration record of a mailbox (ADR 0021 section 2.3).
+//! The signed registration record of a mailbox (ADR 0021 section 2.3): it binds
+//! a mailbox id to its current write key, signed by `MK` with `XEdDSA` over
+//! `pigeon.mailbox-keys.v1 || mailbox_public_key || u64 version (BE) ||
+//! write_public_key`, 96 bytes of fixed-length fields, so one value has one
+//! encoding.
 //!
-//! The record binds a mailbox id to its current write key and is signed by the
-//! mailbox key `MK` with `XEdDSA`:
-//!
-//! ```text
-//! pigeon.mailbox-keys.v1 || mailbox_public_key (33) || u64 version (BE) || write_public_key (33)
-//! ```
-//!
-//! 96 signed bytes, every field of fixed length, so one value has one encoding.
-//! On the wire the record is the three fields and the 64-byte signature (138
-//! bytes of content). It is self-certifying: any node verifies it with the key
-//! inside it, so a stranger cannot register an id whose key it does not hold.
-//!
-//! This module is the cryptographic half of the node's accept rule: both keys
-//! canonical (at parse), the version against the floor the verifier holds, then
-//! the signature (canonical scalar, `s < L`). The size cap, the canonical
-//! protobuf re-encoding and the admission policy belong to the wire layer
-//! (`pigeon-proto`) and the node.
+//! It is self-certifying: any node verifies it with the key inside it, so a
+//! stranger cannot register an id whose key it does not hold. This module is
+//! the cryptographic half of the node's accept rule: both keys canonical, the
+//! version against the verifier's floor, then the signature (`s < L`). The size
+//! cap, the canonical protobuf re-encoding and the admission policy are
+//! `pigeon-proto`'s and the node's. Notes: ADR 0011 section 2.6.8,
+//! `mailbox_registration.rs`.
 
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::MAILBOX_KEYS_DOMAIN;

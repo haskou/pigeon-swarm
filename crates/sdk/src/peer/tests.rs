@@ -21,8 +21,7 @@ async fn published_by_alice(alice: &Person, count: usize) -> DirectoryClient<Mem
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     let mut records = alice.first_records();
     let batch = one_time_prekey_batch(
-        &alice.account,
-        &alice.device_key,
+        &alice.account.batch_signer(&alice.device_key).unwrap(),
         &mut records.private_prekeys,
         &directory.node_peer_id(),
         1,

@@ -192,7 +192,10 @@ fn a_failed_set_insert_rolls_back_the_delete_and_moves_no_counter() {
         )
         .unwrap();
 
-    assert!(confirm_at(&store, &id(1), NOW, &[&[1; 100]], NOW).is_err());
+    assert!(matches!(
+        confirm_at(&store, &id(1), NOW, &[&[1; 100]], NOW),
+        Err(StoreError::Database(_))
+    ));
 
     assert_eq!(
         store.blob_count(&id(1)).unwrap(),
@@ -470,7 +473,75 @@ fn a_corrupt_stored_floor_is_an_error_and_not_a_floor_of_zero() {
         )
         .unwrap();
     drop(inner);
-    assert!(store.floor_ms(&id(1)).is_err());
+    assert!(matches!(
+        store.floor_ms(&id(1)),
+        Err(StoreError::Corrupt(Corruption::ConfirmTimeLength))
+    ));
+}
+
+/// A stored blob length below zero is refused by the confirm that names the
+/// blob, not read as 0 bytes released.
+#[test]
+fn a_confirm_of_a_blob_with_a_negative_stored_length_is_corrupt() {
+    let (_dir, store) = fresh(LIMITS);
+    assert_eq!(put(&store, &id(1), &[1; 100]), PutOutcome::Stored);
+    lock(&store.inner)
+        .conn
+        .execute("UPDATE blobs SET len = -1", [])
+        .unwrap();
+
+    assert!(matches!(
+        confirm_at(&store, &id(1), NOW, &[&[1; 100]], NOW),
+        Err(StoreError::Corrupt(Corruption::NegativeBlobSize))
+    ));
+    assert_eq!(store.blob_count(&id(1)).unwrap(), 1, "nothing was deleted");
+}
+
+#[test]
+fn a_confirmed_set_weighs_its_entries_and_refuses_a_count_that_cannot_be() {
+    assert_eq!(confirmed_set_bytes(0), Ok(0));
+    assert_eq!(confirmed_set_bytes(3), Ok(3 * CONFIRMED_ENTRY_BYTES));
+    assert_eq!(confirmed_set_bytes(-1), Err(Corruption::NegativeEntryCount));
+    assert_eq!(
+        confirmed_set_bytes(i64::MAX),
+        Err(Corruption::ConfirmedSetSizeOverflow)
+    );
+}
+
+/// The entries of a mailbox that already holds `u64::MAX` bytes cannot be added
+/// to its size: the open stops instead of wrapping or saturating the quota.
+#[test]
+fn a_confirmed_set_added_to_a_full_mailbox_is_a_mailbox_size_overflow() {
+    let (_dir, store) = fresh(LIMITS);
+    confirm(&store, &id(1), NOW, &[&[1; 10]]);
+    let mut stored = StoredBytes {
+        total: 0,
+        per_mailbox: HashMap::from([(id(1), u64::MAX)]),
+    };
+
+    let result = add_set_bytes(&lock(&store.inner).conn, &mut stored);
+
+    assert!(matches!(
+        result,
+        Err(StoreError::Corrupt(Corruption::MailboxSizeOverflow))
+    ));
+}
+
+/// The control of the test above: the same entry on a mailbox with room adds
+/// its 40 bytes to the mailbox and the node.
+#[test]
+fn a_confirmed_set_added_to_a_mailbox_with_room_counts_its_entries() {
+    let (_dir, store) = fresh(LIMITS);
+    confirm(&store, &id(1), NOW, &[&[1; 10]]);
+    let mut stored = StoredBytes {
+        total: 5,
+        per_mailbox: HashMap::from([(id(1), 7)]),
+    };
+
+    add_set_bytes(&lock(&store.inner).conn, &mut stored).unwrap();
+
+    assert_eq!(stored.per_mailbox[&id(1)], 7 + CONFIRMED_ENTRY_BYTES);
+    assert_eq!(stored.total, 5 + CONFIRMED_ENTRY_BYTES);
 }
 
 #[test]

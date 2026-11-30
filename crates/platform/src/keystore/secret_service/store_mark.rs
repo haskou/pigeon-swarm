@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The store mark (ADR 0008 section 2.10; spec section 3.15.5, Prepare and the store
-//! mark).
+//! The store mark (ADR 0008 section 2.10; spec section 3.15.5, Prepare and the
+//! store mark): after a provider swap the new store proves a T1 item absent
+//! though it sits in the old one, so each store gets one mark, and every T1
+//! name carries the tag of its store's mark. A proven absence counts only in a
+//! store that holds the mark of the name.
 //!
-//! Another provider can own `org.freedesktop.secrets` with its own collections
-//! while a T1 item sits in the old store (a provider swap): the new store proves the
-//! item absent, and nothing on the bus says that the item is elsewhere. So each store
-//! gets one mark, an item that holds no secret and protects no wrap, and every T1
-//! name carries the tag of the mark of the store it was prepared in. A proven
-//! absence counts only in a store that holds the mark of the name: elsewhere a read
-//! is temporary, not key loss, and a removal is pending, not final.
+//! - A mark has exactly `service = pigeon-swarm-store`, `store = <tag>`, the
+//!   label [`MARK_LABEL`] and an empty secret; it holds no secret and protects
+//!   no wrap.
+//! - Pigeon never deletes a mark; with several, a new name takes the smallest
+//!   tag.
+//! - At most [`STORE_MARK_CAP`] marks are read: more is
+//!   `Temporary(Unclassified)`; a locked-only mark is `Temporary(StoreLocked)`.
 //!
-//! - A mark has exactly the attributes `service = pigeon-swarm-store` and
-//!   `store = <tag>`, the constant label [`MARK_LABEL`], and an empty secret.
-//! - Pigeon never deletes a mark. Two or more marks after a race or a late landing
-//!   are all valid; a new name takes the smallest tag.
-//! - At most [`STORE_MARK_CAP`] marks are read: more is `Temporary(Unclassified)`
-//!   before any of them is read. A mark only in a locked collection is
-//!   `Temporary(StoreLocked)`.
+//! Notes: ADR 0008 section 2.10.2, `secret_service/store_mark.rs`.
 
 use std::collections::HashMap;
 

@@ -3,27 +3,16 @@
 //! delivery order"): a first message that starts a new state is refused when
 //! its base key was already accepted with the same signed and Kyber prekey.
 //!
-//! libsignal asks for this check itself: when a first message starts a new
-//! state, `message_decrypt` calls `KyberPreKeyStore::mark_kyber_pre_key_used`
-//! with the prekey pair and the base key, and its store contract says a
-//! last-resort Kyber prekey must refuse a base key it has seen before. Every
-//! Pigeon device has one Kyber prekey for the life of its prekey pair (and the
-//! retired pair keeps its own, ADR 0014 section 2.6.1), so every first message
-//! goes through that check. libsignal's own in-memory store
-//! remembers only what one value of it saw; a fresh copy per open, and every
-//! restart, forgets it, so a replay whose state left the 40 archived states of
-//! the record (or whose record was lost) would open again.
-//!
-//! The check here is `SeenCheck`, run by `CheckedKyberPreKeys`, the Kyber
-//! store every open of a first message hands to libsignal (also the second
-//! open of `bind`; the store itself is the key adapter's, since libsignal's
-//! trait names its `PublicKey`). It asks
-//! the caller's [`SeenBaseKeys`] port, which reads what the caller committed,
-//! and records the key libsignal marked on the copy. The caller stores that key
-//! ([`super::first_message::BoundFirstMessage::fresh_state`]) in the same
-//! transaction that stores the session. A message that continues a state the
-//! record already holds starts nothing, so libsignal marks nothing and the port
-//! is not asked (no false refusal of message 2 before the first reply).
+//! libsignal asks for this check (`KyberPreKeyStore::mark_kyber_pre_key_used`,
+//! last-resort Kyber prekey), and every Pigeon device has one Kyber prekey per
+//! prekey pair (ADR 0014 section 2.6.1), but its in-memory store forgets across
+//! opens and restarts. Here `SeenCheck`, run by `CheckedKyberPreKeys` on every
+//! first-message open (the second open of `bind` too), asks the caller's
+//! [`SeenBaseKeys`] port and records the marked key; the caller stores it
+//! ([`super::first_message::BoundFirstMessage::fresh_state`]) in the
+//! transaction that stores the session. A message that continues a held state
+//! marks nothing, so message 2 is never refused. Why: ADR 0011 section 2.6.8,
+//! `session/seen_base_key.rs`.
 
 use crate::error::{CryptoError, IdentityKeyError};
 use crate::keys::kyber_store::{HeldKyberPreKeys, MarkCheck};

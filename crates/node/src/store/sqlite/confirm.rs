@@ -27,7 +27,7 @@ use plan::{Change, Plan, Room, blob_len, entries_to_evict};
 use super::{SqliteInner, SqliteMailboxStore, blobs::StoredBytes};
 use crate::{
     mailbox_v1::replay::{CONFIRMED_ENTRY_BYTES, ConfirmHorizon, ConfirmState, VerifiedConfirm},
-    store::{StoreError, lock},
+    store::{Corruption, StoreError, lock},
 };
 
 /// Tables of the confirm state (schema 4, ADR 0021 section 2.8).
@@ -56,14 +56,17 @@ CREATE INDEX IF NOT EXISTS mailbox_confirmed_by_age
     ON mailbox_confirmed (mailbox_id, confirm_ts_ms, seq);
 ";
 
-fn corrupt(what: &str) -> StoreError {
-    StoreError::Refused(format!("corrupt database: {what}, refusing to go on"))
+fn time_from_stored(bytes: &[u8]) -> Result<u64, StoreError> {
+    Ok(Corruption::ConfirmTimeLength.big_endian_u64(bytes)?)
 }
 
-fn time_from_stored(bytes: &[u8]) -> Result<u64, StoreError> {
-    <[u8; 8]>::try_from(bytes)
-        .map(u64::from_be_bytes)
-        .map_err(|_| corrupt("a confirm time that is not 8 bytes"))
+/// The bytes that `entries` stored entries count for, by the formula of
+/// [`ConfirmState::apply`].
+fn confirmed_set_bytes(entries: i64) -> Result<u64, Corruption> {
+    Corruption::NegativeEntryCount
+        .unsigned(entries)?
+        .checked_mul(CONFIRMED_ENTRY_BYTES)
+        .ok_or(Corruption::ConfirmedSetSizeOverflow)
 }
 
 /// Adds [`CONFIRMED_ENTRY_BYTES`] per stored entry to the byte totals read at
@@ -82,19 +85,16 @@ pub(super) fn add_set_bytes(conn: &Connection, stored: &mut StoredBytes) -> Resu
     for row in rows {
         let (mailbox_id, entries) = row?;
         let mailbox_id = MailboxId::from_slice(&mailbox_id)
-            .map_err(|_| corrupt("a confirmed entry with a mailbox id that is not 32 bytes"))?;
-        let bytes = u64::try_from(entries)
-            .ok()
-            .and_then(|entries| entries.checked_mul(CONFIRMED_ENTRY_BYTES))
-            .ok_or_else(|| corrupt("a confirmed set size that overflows"))?;
+            .map_err(|_| Corruption::ConfirmedEntryMailboxIdLength)?;
+        let bytes = confirmed_set_bytes(entries)?;
         let held = stored.per_mailbox.entry(mailbox_id).or_insert(0);
         *held = held
             .checked_add(bytes)
-            .ok_or_else(|| corrupt("a mailbox size that overflows"))?;
+            .ok_or(Corruption::MailboxSizeOverflow)?;
         stored.total = stored
             .total
             .checked_add(bytes)
-            .ok_or_else(|| corrupt("a total size that overflows"))?;
+            .ok_or(Corruption::TotalSizeOverflow)?;
     }
     Ok(())
 }
@@ -240,7 +240,7 @@ fn write_confirm(
         [mailbox_id],
         |row| row.get(0),
     )?;
-    let entries = u64::try_from(entries).map_err(|_| corrupt("a negative entry count"))?;
+    let entries = Corruption::NegativeEntryCount.unsigned(entries)?;
     let evict = entries_to_evict(entries, change.applied_to(mailbox_bytes), room);
     if evict > 0 {
         change.removed_entries += evict_oldest(&tx, mailbox_id, evict)?;

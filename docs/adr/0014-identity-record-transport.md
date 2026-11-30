@@ -867,6 +867,492 @@ kilobytes, so the set adds no new growth class. Base keys are public (they
 travel in clear in the message); a row names nothing secret and is not
 logged.
 
+#### 2.6.3 Module notes: the prekeys, the device bundle, the device join and the directory forms of `crates/crypto` and `crates/proto`
+
+Each note holds, word for word, the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here.
+
+**Module notes: `crates/crypto/src/bundle_wire.rs`.**
+
+Byte format of a `crate::prekeys::PublicBundle` (crate-private).
+
+libsignal's `PreKeyBundle` has no serialization of its own. This fixed
+layout carries a bundle between processes; the directory form is the signed `DeviceBundle` of
+ADR 0014 (`crate::device_bundle`). Every field has a fixed length, so each
+of the two total lengths is exact and any other length is refused before a
+field is read.
+
+Version 2 makes the one-time prekey optional (ADR 0014 section 2.6,
+"Without a one-time prekey"; libsignal accepts a bundle without one).
+Version 1, which always carried one, is not read: nothing stored it.
+
+```text
+version(1)=2 | registration_id(4 BE) | device_id(1) | one_time_present(1)=0|1
+| [one_time_prekey_id(4 BE) | one_time_prekey(33)]     only when present
+| signed_prekey_id(4 BE) | signed_prekey(33) | signed_prekey_signature(64)
+| kyber_prekey_id(4 BE) | kyber_prekey(1569) | kyber_prekey_signature(64)
+| identity_key(33)
+```
+
+Every curve key goes through the canonical-form check of ADR 0001 section
+2.9 and the Kyber key must have the length, the type byte `0x0A` of
+ML-KEM-1024 and reduced coefficients (`KemPublicKey`, FIPS 203 section 7.2),
+before the bundle is built; the signatures are checked later, by libsignal, when a session is
+started from the bundle.
+
+**Module notes: `crates/crypto/src/device_bundle.rs`.**
+
+The static part of a device bundle, signed by the device authentication
+key (ADR 0014 section 2.6): `sign_device_bundle` for the
+device, `VerifiedDeviceBundle::verify` for the node that stores it and
+for the client that fetched it, and
+`VerifiedDeviceBundle::public_bundle` to start a session from it with or
+without a one-time prekey.
+
+**Why the device key signs.** The libsignal signatures on the two prekeys
+are made by the identity key, which a revoked holder of the same device id
+also has. Signing the bundle with the device key, and verifying it under
+the key that the verifier's `DeviceList` makes active for the id, stops a
+node from serving the bundle of a revoked holder under a reused id.
+
+The verifier, in the order of ADR 0014 section 2.5:
+
+1. the structure (`pigeon-proto`: exact lengths, device id in 1 to 127 as
+   received, Kyber type byte `0x0A` of ML-KEM-1024);
+2. every key in canonical form: the identity, device, signed prekey
+   (ADR 0001 section 2.9); the Kyber key is checked for its length and
+   type byte only;
+3. the account (the bundle's account and identity key are the ones of the
+   `AccountKeys` from a verified `IdentityDoc`), then the writer (the
+   device id and the device key are the active holder's, from the
+   verifier's `DeviceList`);
+4. the device key's `XEdDSA` signature over the layout rebuilt from the
+   values, then both prekey signatures under the identity key. Every
+   `XEdDSA` signature must have a canonical scalar (`s < L`), so a bundle
+   has one encoding.
+
+The version floor is the node's (ADR 0014 section 2.9) and comes after the
+signature (section 2.5 step 5), so a peer without the device key never
+learns it.
+
+**Module notes: `crates/crypto/src/identity_records/device_join.rs`.**
+
+The node's view of an account's devices (ADR 0014 section 2.4.1): the join of every
+`DeviceList` the node accepted, never the latest list alone, kept as persistent state next to
+the stored record; the node serves the signed bytes of the highest accepted version unchanged.
+An owner device may publish a higher version that did not see a revocation (ADR 0011 section
+2.6, merge list, point 4), so `DeviceListJoin::accept` verifies a list as a contact does and
+**refuses** (`CONFLICT`) one that revokes less than the join: it lists as not revoked a key the
+join revokes (by a tombstone or by its floor), omits a tombstone of the served list that its own
+floor does not cover, or lowers the served floor or the served compacted count (spec §3.10.4
+point 7.5): a revoked key is never an active writer on the node, in any order of arrival. The
+floor, count and omission checks read the **served view** (the checkpoint and tombstones of the
+highest accepted list), never what a lesson taught: a publisher fetches the served list and
+cannot learn those, so a device that never saw the teaching list is not locked out. The revival
+check reads the whole join, lessons included.
+
+A refused list teaches its new tombstones and nothing else, at the same version: no listed key
+(a revived key stays revoked), addition, id, version or merge (ADR 0014 section 2.4.1,
+"Revocations carried by a list refused as `CONFLICT`" and "Revocations that arrive below the
+floor"). A `CONFLICT` list adds no signature work. `DeviceListJoin::learn_from_stale` runs the
+cheap checks first (canonical decode, key forms, account; a newer list is
+`StaleOutcome::NotStale`), then the new tombstones (none: `StaleOutcome::NothingNew`, no
+signature verified), then both signatures, `XEdDSA` first; a list whose signature fails teaches
+nothing. Both steps are pure on `current`, which the node re-reads in the transaction that
+stores the result, so two concurrent lists with one tombstone apply it once. Only the `.v1`
+signing domain verifies here; the node refuses another format before this call (ADR 0014 section
+2.9). `order_tests` is the order proptest of ADR 0014 section 5 F4: no key a received list
+revokes (both signatures verify, whatever the answer) is ever active, and with the merge in the
+set the final join is the same.
+
+**Persistent state** (`DeviceListJoin::to_bytes`,
+`DeviceListJoin::from_bytes`), a fixed layout with one encoding, big-endian
+integers, the entries in strictly ascending key order:
+
+```text
+u8 format = 0x02 || account_id (32) || u64 version || u64 floor
+|| u32 compacted_count || u64 served_floor || u32 served_compacted_count
+|| u16 count
+|| count x (device_auth_public_key (33) || u8 device_id || u8 state || u64 added_at)
+state: 0x01 listed, 0x02 tombstone of the served list,
+       0x03 revoked by a lesson only (stored, never on the wire)
+```
+
+`floor` and `compacted_count` are the join's, the served pair and the
+`0x02` entries the served view. It is public data (spec §4.8), stored by the
+node with the account's floors (ADR 0014 section 2.10). It is read back with
+every check a received list gets (exact length, count cap, key order,
+canonical keys, device ids, closed states, and the checkpoint rules a join
+keeps: a floor 0 exactly when its count is 0, no `added_at` of 0) and the
+rules of the served view (`served_floor` at most `floor` and `version`,
+`served_compacted_count` at most `compacted_count`, the `added_at` of a
+`0x01` or `0x02` entry at most `version`, no `0x02` entry below
+`served_floor`, no `0x03` entry below `floor`), so a damaged row is refused,
+never trusted; format `0x01` is corruption (spec §4.9.4). A lesson may raise
+the join's floor and teach an `added_at` from a `CONFLICT` list above the
+version, so neither is bounded by the version (spec §3.10.4 point 7.1).
+
+**Module notes: `crates/crypto/src/identity_records/device_join/stand_in.rs`.**
+
+The stand-in for a missing device list (ADR 0021 sections 2.4
+and 2.7, equal work).
+
+A node that answers "am I the custodian of this device?" reads the account's
+stored join, decodes it (`DeviceListJoin::from_bytes`: every key is
+checked for canonical form) and looks up the active holder of the device id
+(`DeviceListJoin::active_device`). For an account the node does not know
+that work would be skipped, and the response time of a read would then tell
+a custodian from a stranger. `StandInDeviceJoin` does the same work on a
+join that belongs to nobody, so a miss costs what a hit costs.
+
+**Why this is not a weakness of the verified types.** The stand-in is not a
+`DeviceListJoin` or a `VerifiedDeviceList` and cannot become one: it
+holds the stored bytes of a join and an account id, and its only operation,
+`StandInDeviceJoin::decode_and_look_up`, returns nothing but success or
+the decoding error. No key, no `RemoteDevice` and no join leave it. It
+belongs to a fresh account whose two identity keys nobody holds (an
+`AccountId` is a hash of both, so no real account can have it) and its device keys are fresh
+public keys whose private halves were dropped (and zeroized) at once
+inside `crate::device_auth` (`DeviceAuthPublicKey::stand_in`). The
+stored bytes decode only for the stand-in's own account id: decoding them
+for a real account fails like a damaged row. The stand-in holds no secret.
+
+**Custom construction** (flagged for security review): a made-up join that
+runs through the real decoder, kept outside the types that carry authority.
+
+**Module notes: `crates/crypto/src/local_protection/prekey_wrap.rs`.**
+
+The private prekeys of a device, sealed under the root key for the
+`SQLCipher` store (spec §3.2: the private halves of the prekeys stay on the
+device; spec §3.3: everything local is encrypted under the root key).
+
+```text
+sealed form     = version (1) ‖ nonce (12) ‖ AES-256-GCM ciphertext of the plaintext ‖ GCM tag (16)
+plaintext       = signed prekey ‖ Kyber prekey ‖ retired (1) ‖ [retired pair]
+                  ‖ count (1) ‖ count × one-time prekey
+                  (one canonical form: `crate::prekeys::PrivatePrekeys::encode`)
+AES-256-GCM key = the root key
+AAD             = "pigeon.store.private-prekeys.v1" ‖ version ‖ registration_id (4, big endian)
+                  ‖ device_id (1)
+```
+
+This is the **only** way the private prekeys leave the type, and they leave
+encrypted: `PrivatePrekeys::seal` for the store to write,
+`PrivatePrekeys::open` to read them back. There is no plaintext accessor.
+The layout is the one of the sealed device key (`super::device_key_wrap`),
+with another purpose string in the AAD and a variable-length body, so a
+sealed set of prekeys cannot be opened as a device key or a database key,
+or the other way round. The seal, the open and the AAD are in `seal::prekeys`;
+this file keeps the checks of the record and the hedged nonce.
+
+**The registration id and the device id are in the AAD.** Both are public
+and stored next to the sealed record, so nothing else would notice an edit
+of one of them; `open` takes the pair the device state holds and the tag
+only verifies for the pair the prekeys were sealed for, so the keys and the
+pair stay one unit and a record moved to another device's row does not open.
+
+**The length says the shape.** The count and the retired byte are inside
+the ciphertext, but each record holds exactly `FIXED + 69 × count` plaintext
+bytes, plus 4963 with the retired pair, so `open` checks that the stored
+length is one the encoder can produce (at most
+`crate::prekeys::MAX_HELD_ONE_TIME_PREKEYS` one-time prekeys) before it
+decrypts, and the retired byte and count read after the tag have to agree.
+
+**The nonce is hedged** (ADR 0013 row 24, section 3.2; domain
+`pigeon.random.private-prekeys-nonce.v1`, ADR 0001 `[A18]`): `S` is the
+client hedge key `HK` of the root key, `X` = `u32 BE len(plaintext) ‖
+plaintext` (a variable-length plaintext, section 3.2), and the context
+`u16 BE len(AAD) ‖ AAD`. The record is sealed again whenever a one-time
+prekey is added or spent, so a root key seals it far more often than the
+device key. With a working generator the nonce is a fresh uniform 96-bit
+value (2^32 seals under one key is the bound, and a profile stays orders of
+magnitude below it); under a generator stuck on one `R` it is a function of
+(`HK`, plaintext, AAD), so two seals share a nonce only when they seal the
+same prekeys for the same device, and then the records are identical.
+
+Residual risk, as for every secret in this crate: the AES key schedule and
+the GHASH state inside `signal_crypto` have no `Drop` (ADR 0002 section
+2.10 R1). The plaintext and the decrypted copy live in `Zeroizing` buffers
+reserved at full size.
+
+**Module notes: `crates/crypto/src/prekey_batch.rs`.**
+
+One-time prekeys and the batches that publish them to one node (ADR 0014
+section 2.6).
+
+- `generate_one_time_prekeys` draws every id at random from the 24-bit
+  range with the OS generator and never one the device marks as used (rule
+  4): sequential ids would show a node how many keys the device made and
+  used, and let an id come back after it was served.
+- `sign_prekey_batch` signs a batch with the device key for one node
+  (its peer id is in the signed bytes, not in the request) and one
+  sequence number (rule 3).
+- The node's check is two calls with its own floor test between them (ADR
+  0014 section 2.5, "Order for a prekey batch"), so an unsigned
+  batch cannot make it decompress 100 curve points:
+  1. `VerifiedPrekeyBatch::verify_signature`: the structural rules the
+     signed bytes depend on, the account, the writer (the active holder of
+     the device id in the node's `DeviceListJoin`), then the signature over
+     the bytes rebuilt with the node's own peer id. It returns a
+     `SignedPrekeyBatch` with the sequence and the body digest, and
+     without the keys.
+  2. The node's sequence floor and byte-identical retry test (sections
+     2.6, 2.9; not in this crate).
+  3. `SignedPrekeyBatch::check_key_forms`, only for a batch that will be
+     stored: it returns the `VerifiedPrekeyBatch`, the only holder of
+     the keys. The pool cap and the duplicate ids come after.
+
+**Module notes: `crates/crypto/src/prekeys.rs`.**
+
+Prekey bundles: what a device publishes so others can start a session with
+it, and the private halves it keeps (spec §3.2, ADR 0001).
+
+`generate_static_prekeys_with_registration_id` makes the static part of a bundle: one signed
+prekey and one Kyber prekey (ML-KEM-1024, PQXDH), both signed with the identity
+key; the device publishes it as a `DeviceBundle` signed by its device key
+(ADR 0014 section 2.6, `crate::device_bundle`). The one-time prekeys are
+made in batches by `crate::prekey_batch::generate_one_time_prekeys` and
+added to the private halves with `PrivatePrekeys::add_one_time_prekeys`.
+`generate_prekeys_with_registration_id` makes the static part and one
+one-time prekey in one bundle. `PrivatePrekeys::rotate_static_prekeys`
+replaces the static part and keeps the old pair as the retired pair for
+`RETIRED_STATIC_PREKEY_GRACE` (ADR 0014 section 2.6.1).
+
+**The registration id is the device's, drawn once** (spec §3.2,
+`RegistrationId`): the generators take it, so every bundle a device makes
+carries the same value. There is no generator that draws a fresh one per
+call.
+
+A `PublicBundle` may carry no one-time prekey: libsignal accepts that
+(`process_prekey_bundle` at `b2a5c30`), and a node serves one without when
+the pool is empty or the requester is over its limit (ADR 0014 sections
+2.6, 2.7).
+
+**Item notes: `generate_static_prekeys_with_registration_id` in `crates/crypto/src/prekeys.rs`.**
+
+Generates the static prekeys of one device (a signed prekey and a Kyber
+prekey, both signed with `identity`) and no one-time prekey, for the
+device's own `registration_id` (spec §3.2): the value the device drew once
+and keeps with its state, so that every bundle and session of the device
+carries the same one.
+
+Returns the `PublicBundle` to publish (as a `DeviceBundle`, ADR 0014
+section 2.6) and the `PrivatePrekeys` to keep. The creation time stored
+in the signed and Kyber prekey records comes from `clock`; the system clock
+is never read here, because libsignal's own `KyberPreKeyRecord::generate`
+would call it (it panics on `wasm32-unknown-unknown`) and `clippy.toml`
+forbids that call.
+
+**Errors.**
+
+`CryptoError::ClockBeforeEpoch` if `clock` is before 1970;
+`CryptoError::Internal` if libsignal refuses to sign.
+
+**Module notes: `crates/crypto/src/prekeys/plaintext.rs`.**
+
+The plaintext of the sealed private prekeys: the one canonical byte form of
+a `PrivatePrekeys`.
+
+```text
+signed prekey (141) ‖ Kyber prekey (4814) ‖ retired (1) ‖ [retired pair (4963)]
+  ‖ count (1) ‖ count × one-time prekey (69)
+retired pair = signed prekey (141) ‖ Kyber prekey (4814) ‖ stamp (8, BE ms, 0 = unstamped)
+```
+
+The field layouts are in `secrets::codec`. The retired byte is 0 or 1 and
+says whether the retired pair follows (ADR 0014 section 2.6.1); its ids
+differ from the current ones. The count is at most
+`MAX_HELD_ONE_TIME_PREKEYS` (100: spec section 4.5, ADR 0014 section 2.8),
+so the plaintext is at most 16 820 bytes, and its length alone says whether
+a retired pair is held and how many one-time prekeys: `plaintext_shape`.
+The registration id and the device id are in the AAD of the seal, not here:
+the caller of `open` supplies the ones it expects. Not a public format: only
+the sealed form (`crate::local_protection::prekey_wrap`) leaves the crate.
+
+**Module notes: `crates/crypto/src/prekeys/secrets/codec.rs`.**
+
+The byte form of the three private prekey holders, for sealing under the
+root key (`crate::local_protection::prekey_wrap`).
+
+```text
+one-time prekey  = id (4, BE) ‖ public key (33) ‖ private key (32)                        69 bytes
+signed prekey    = id (4, BE) ‖ created (8, BE ms) ‖ public key (33) ‖ signature (64)
+                   ‖ private key (32)                                                     141 bytes
+Kyber prekey     = id (4, BE) ‖ created (8, BE ms) ‖ public key (1569) ‖ signature (64)
+                   ‖ secret key (3169)                                                    4814 bytes
+```
+
+Every field has a fixed length, so there is exactly one encoding of a
+value and nothing is parsed past a fixed size. The decoder refuses what
+the encoder never writes: an id outside `1..=MAX_PREKEY_ID` (ADR 0014
+section 2.6 rule 4), a Curve25519 public key that is not canonical (bit 255
+set or a value of p or more; `CurvePublicKey::from_serialized`, ADR 0001
+section 2.9), a Kyber public key whose type byte is not ML-KEM-1024 (`0x0A`,
+ADR 0012 section 4 card PQ-15; `KemPublicKey::from_serialized`), a Curve25519
+private key that
+is not clamped (libsignal serializes it clamped, so another bit pattern is
+a second encoding of the same key), and a Kyber secret key whose type byte
+is not ML-KEM-1024. A stored round-3 `Kyber1024` prekey (`0x08`) is refused,
+never converted. It also refuses a pair that does not belong together:
+libsignal's `KeyPair::from_public_and_private` checks nothing, so
+each Curve25519 private key must derive the public key stored beside it, and
+the Kyber public key stored beside the secret key must equal the one the
+secret key embeds (the ML-KEM-1024 decapsulation key of FIPS 203 algorithm
+16 is `dk_PKE (1536) ‖ ek (1568) ‖ H(ek) (32) ‖ z (32)`; libsignal at
+`b2a5c30` stores it after its one type byte). The Kyber secret key is
+checked twice: its embedded `ek` must equal the stored public key,
+and a decapsulation round-trip must work: the decoder encapsulates to the
+stored public key with the crate's own generator (`AbortingRng`, ADR 0013)
+and decapsulates with the secret key, and the two shared secrets must be
+equal (compared in constant time). That ties `dk_PKE` and `H(ek)` to `ek`:
+a wrong `dk_PKE` decrypts to another message, and a wrong `H(ek)` gives the
+decapsulation another `(K, r)` pair, so the re-encryption check fails and
+ML-KEM returns its implicit-rejection secret instead of the shared one. The
+one part left unchecked is `z`, the implicit-rejection seed, which
+decapsulation reads only for a ciphertext that fails the re-encryption
+check: no valid ciphertext reaches it, and its value cannot be derived from
+the rest of the key, so a corrupted `z` is a documented limit (pinned by
+`a_changed_kyber_rejection_seed_is_not_detected_a_documented_limit`). An
+independent `H(ek)` check would need SHA3-256, and no ADR fixes a `sha3`
+crate for this crate (ADR 0012 names `libcrux-sha3` for another purpose
+only), so none is made. The `SecretKey` that libsignal builds for the
+round-trip is a plain copy the crate cannot wipe, as the `PrivateKey` at
+`derives_public_key` and the records at accept (ADR 0001 section 3). The
+decoder runs on bytes that already passed the AES-GCM tag, so these checks
+are the canonical-form rule of the handbook, not a defence against a forger.
+
+The encoders append to a `Zeroizing` buffer the caller reserved at full
+size, so nothing is copied by a reallocation; the decoders copy each private
+key into its wiped block at once.
+
+**Module notes: `crates/crypto/src/signature_gate.rs`.**
+
+The gate in front of the signature checks of received records (spec 4.5):
+at most `limit` requests hold a permit, at most
+`queue` more wait for one in arrival order, and any further request is
+refused at once without running a signature.
+
+**Why here, and concrete.** A gate behind an open trait could be replaced by
+an implementation that always admits, so the node gets no such trait: the
+only `Slot` comes from a `VerificationGate`, and each gated entry (for
+example `VerifiedProfile::verify_gated`) takes `&mut Slot` and calls it after
+every check that needs no signature and right before the first signature.
+The entries without a slot keep their signature for the clients and the
+SDK, which verify what they asked for and hold no shared limit. Both forms of
+an entry run one body, generic in its error, with a hook called right before
+the first signature: `|| Ok(())` without a slot, so they cannot drift apart.
+
+**One request, one permit.** A slot belongs to one request. Its first call
+admits or refuses, and the answer stands for the life of the slot: a slot
+holding a permit never waits again, so a second verification of the same
+request cannot deadlock against a third request, and a refused slot stays
+refused, so a request that ignored the refusal cannot go on to wait. The
+permit returns when the slot drops, on an unwind too.
+
+**What the caller keeps in mind.** A wait parks the calling thread on a
+`Condvar`, so a slot is for a blocking worker thread and never for an event
+loop; on `wasm32-unknown-unknown` the standard library has no wait, and the
+browser client only uses the entries without a slot. Never wait while holding
+a database reader, writer or transaction: drop or finish with the slot first.
+
+**Fairness.** Requests are served by ticket. A new request takes a free permit
+only when nobody waits; otherwise it queues, so it cannot pass a waiter that
+has not woken yet.
+
+**Module notes: `crates/proto/src/directory.rs`.**
+
+The messages of `/pigeon/directory/0` (ADR 0014 §2.1, §2.2, §2.5 steps 1
+and 2, §2.6, §2.8): the typed `DirectoryRequest` and
+`DirectoryResponse`, and the messages a device signs with its
+authentication key, the static part of a device bundle (`DeviceBundle`)
+and a batch of one-time prekeys (`PrekeyBatch`), with their signing
+domains (§2.12), the canonical bytes the device key signs and their
+protobuf form (`proto/directory.proto`). It turns untrusted bytes into
+typed values and typed values into canonical bytes, and does not touch the
+network: `pigeon-net` carries these messages over `libp2p`.
+
+What this module guarantees, before any other code sees a message:
+
+- **Size first.** `decode` refuses more than the stream cap of 64 KiB and
+  the cap of the kind of message (ADR 0014 §2.8, `limits`), chosen from
+  the first byte (`request_cap`, `response_cap`), before protobuf
+  touches the input.
+- **Device id as received.** A `device_id` outside 1 to 127 is refused as
+  the `uint32` it arrived as, before any conversion to `u8` (§2.5 step 2),
+  so 257 can never wrap to 1.
+- **One value, one encoding.** A message is accepted only if it re-encodes
+  to exactly the received bytes (ADR 0011 §2.6).
+- **Exact lengths**, the Kyber type byte `0x0A`, at most 100 one-time
+  prekeys per batch.
+- **Signed bytes rebuilt, never received** (`signed_message`, ADR 0011
+  §2.1).
+
+What it does not check (no cryptography here, ADR 0004): that the keys are
+canonical curve points, that the account is the identity key's, which key
+is active, and the signatures. `pigeon-crypto` does that on top of this
+module (`pigeon_crypto::device_bundle`, `pigeon_crypto::prekey_batch`).
+It also has no policy: which request is served, how fast, and what a store
+answers belongs to the node (`pigeon-node`).
+
+**Module notes: `crates/proto/src/directory/prekey_batch.rs`.**
+
+A batch of one-time prekeys (`PublishPrekeysRequest`, ADR 0014 §2.2,
+§2.6 rule 3): its validated values, the bytes the device key signs and its
+protobuf form.
+
+The signed layout (ADR 0014 §2.6; ADR 0001 §2.3 \[A14\]), integers big-endian:
+
+```text
+"pigeon.prekey-batch.v1" || u8 len(node_peer_id) || node_peer_id
+|| account_id (32) || u8 device_id || u64 sequence || u8 count
+|| count x (u32 id || public_key (33))
+```
+
+The node peer id is not in the request: the node puts its own in, so a
+batch signed for one node never verifies at another (ADR 0014 §2.9). The
+one variable part has a length prefix and the list a count, so the message
+parses without its total length.
+
+**Module notes: `crates/proto/src/directory/prekey_count.rs`.**
+
+What the decoder counts from the bytes of a `PublishPrekeysRequest` before
+protobuf runs: how many entries the repeated `one_time_prekeys` field
+holds.
+
+Why: protobuf collects every entry of a `repeated` field into a `Vec`
+before any cap applies, and an empty entry costs two bytes on the wire but a
+whole `OneTimePrekey` in memory. A
+`MAX_PUBLISH_PREKEYS_REQUEST_BYTES`
+request of empty entries would make protobuf allocate about 4 000 items, and
+the count is checked only after that. Walking the tags first, with the count
+checked before the next entry is read, bounds the work to
+`MAX_ONE_TIME_PREKEYS_PER_PUBLISH` whatever the bytes say.
+
+Only top-level fields are walked: the contents of an entry are protobuf's
+to read. A body the walk cannot read (a varint that does not end, a length
+that runs past the body) is refused here and never handed to protobuf.
+
+**Module notes: `crates/proto/src/directory/request.rs`.**
+
+The requests of `/pigeon/directory/0` (ADR 0014 section 2.2): typed values
+built from untrusted bytes in the order of section 2.5 steps 1 and 2.
+
+1. **Size, before protobuf.** The stream cap and the cap of the kind of
+   request, chosen from the first byte (`caps`); a first byte that is no
+   request tag is refused here, before protobuf reads anything.
+2. **One body field, before protobuf.** The body named by that first byte
+   must be the only field of the envelope: it spans the whole message. A
+   `publish_prekeys` body is also walked for its `one_time_prekeys`
+   count, so protobuf never collects more entries than the cap.
+3. **Protobuf, then the canonical re-encode check:** a request is accepted
+   only if it re-encodes to exactly the received bytes (no unknown field, no
+   explicit default, no padded varint; ADR 0011 section 2.6).
+4. **Fields:** exact lengths, a `device_id` outside 1 to 127 refused as
+   the `uint32` it arrived as, a record kind of the closed list, the bundle
+   and the batch by `DeviceBundle` and `PrekeyBatch`.
+
+No cryptography happens here (ADR 0004): keys are not checked for form and
+no signature is verified.
+
 ### 2.7 One-time prekey rate limit
 
 The defaults are the user's; the ranges are safety rails. A node hands out a one-time prekey, and spends the allowance,

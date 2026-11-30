@@ -1,45 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The reload of a contact's list after a restart: which pairs a verifier
-//! keeps as listed and which it pins ([`VerifiedDeviceList::reload_pairs`]),
-//! the checkpoint it stores beside them ([`StoredCheckpoint`]), the check that
-//! a rebuilt list admits no more than the list it replaces
+//! The reload of a contact's list after a restart: which pairs a verifier keeps
+//! as listed and which it pins ([`VerifiedDeviceList::reload_pairs`]), the
+//! checkpoint it stores beside them ([`StoredCheckpoint`]), the check that a
+//! rebuilt list admits no more than the list it replaces
 //! ([`VerifiedDeviceList::admits_no_more_than`]), and the one view through
 //! which the tombstone rule reads a set that may hold pins.
 //!
-//! **Why pins** (ADR 0011 section 2.6, merge list, points 3 to 5). A verifier
-//! stores the newest list it accepted and rebuilds its joined list from it
-//! ([`VerifiedDeviceList::restricted_to_allowed_pairs`]). The joined list can
-//! hold live keys the newest list does not give the same way: a standby key, a
-//! key the newest list omits, a key it lists under another id. Dropping them
-//! would let the next list add them again by the rules of a fresh join, so a
-//! key the joined list kept from its id would become active after a restart. A
-//! dropped live entry is therefore kept as a **pin**: it counts for every cap
-//! and room check, it takes part in the choice of its id and never holds it (a
-//! pinned winner leaves the id with no active key, status `Standby`), and it
-//! is lifted only by a newer list the join takes that lists the key live under
-//! an id at or below the pinned one; that is exactly the state the joined list
-//! holds. The stale step, the trusted revocations, the reload and the cap
-//! fallback never lift a pin; a revocation of a pinned key applies on every
-//! path.
-//!
-//! **What a pin cannot do.** Adding a pin never makes a key active in that
-//! reload: a pin only blocks its id or is outranked. A pin the joined list
-//! never held, under an id below the one a later list gives, moves that key
-//! out of the later id and can let another key that list lists there win;
-//! deleting a pin can do the same. Both are the class of an allowed-pair swap
-//! (a writer of the profile, the profile key), so the store refuses a
-//! replacement that drops a pinned key through its writer API.
-//!
-//! No pin is signed, hashed or written to the wire: the record entry of a pin
-//! is a tombstone and the signer refuses a set that holds one.
-//!
-//! **Why a stored checkpoint** (spec §3.10.4 points 7.1 and 7.7, row D22). The
-//! joined list can hold a floor above the newest list's (learned from a stale
-//! list or a fork) and an `added_at` for keys the newest list does not carry
-//! (a stored tombstone, a pin) or carries higher (the join keeps the smaller).
-//! Rebuilt from the newest list alone, the floor would be lost and a key the
-//! floor revokes could come back; so the verifier stores the floor, the count
-//! and the `added_at` of every key it stores, and the rebuild takes them.
+//! A dropped live entry is kept as a pin (ADR 0011 section 2.6, merge list,
+//! points 3 to 5), so no key the joined list kept from its id becomes active
+//! after a restart: a pin counts for every cap, never holds its id, and is
+//! lifted only by a newer joined list that lists the key live at or below the
+//! pinned id. A revocation of a pinned key applies on every path. No pin is
+//! signed, hashed or sent. The stored checkpoint keeps the floor, the count and
+//! every `added_at` (spec section 3.10.4 points 7.1 and 7.7, row D22). Why pins
+//! and their limits: ADR 0011 section 2.6.8, `device_list/reload.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

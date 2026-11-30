@@ -9,7 +9,8 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 
 use super::{SqliteInner, SqliteMailboxStore, confirm};
 use crate::store::{
-    MailboxStore, Occupancy, ProvenBlob, PutOutcome, PutRules, StoreError, lock, within_budget,
+    Corruption, MailboxStore, Occupancy, ProvenBlob, PutOutcome, PutRules, StoreError, lock,
+    within_budget,
 };
 
 /// Tables owned by blob storage (schema 4).
@@ -50,8 +51,6 @@ pub(super) struct StoredBytes {
 /// # Errors
 /// [`StoreError`] when the query fails or the database is corrupt.
 pub(super) fn stored_bytes(conn: &Connection) -> Result<StoredBytes, StoreError> {
-    let corrupt =
-        |what: &str| StoreError::Refused(format!("corrupt database: {what}, refusing to start"));
     let mut statement =
         conn.prepare("SELECT mailbox_id, SUM(len) FROM blobs GROUP BY mailbox_id")?;
     let rows = statement.query_map([], |row| {
@@ -63,18 +62,26 @@ pub(super) fn stored_bytes(conn: &Connection) -> Result<StoredBytes, StoreError>
     };
     for row in rows {
         let (mailbox_id, sum) = row?;
-        let mailbox_id = MailboxId::from_slice(&mailbox_id)
-            .map_err(|_| corrupt("a blob with a mailbox id that is not 32 bytes"))?;
+        let mailbox_id =
+            MailboxId::from_slice(&mailbox_id).map_err(|_| Corruption::BlobMailboxIdLength)?;
         // A negative sum means a corrupt database. Treating it as 0 would
         // reset the quota (fail open), so refuse to start instead.
-        let sum = u64::try_from(sum).map_err(|_| corrupt("negative total blob size"))?;
+        let sum = Corruption::NegativeMailboxBlobSize.unsigned(sum)?;
         stored.total = stored
             .total
             .checked_add(sum)
-            .ok_or_else(|| corrupt("a total blob size that overflows"))?;
+            .ok_or(Corruption::TotalBlobSizeOverflow)?;
         stored.per_mailbox.insert(mailbox_id, sum);
     }
     Ok(stored)
+}
+
+/// A stored blob length as a size in memory (the largest `usize` on a target
+/// narrower than 64 bits, which no budget admits).
+fn blob_len_in_memory(stored: i64) -> Result<usize, Corruption> {
+    Corruption::NegativeBlobSize
+        .unsigned(stored)
+        .map(|len| usize::try_from(len).unwrap_or(usize::MAX))
 }
 
 impl MailboxStore for SqliteMailboxStore {
@@ -141,7 +148,7 @@ impl MailboxStore for SqliteMailboxStore {
         let total = *total_bytes;
         let mailbox_total = mailbox_bytes.get(mailbox_id).copied().unwrap_or(0);
         let occupancy = Occupancy {
-            mailbox_blobs: u64::try_from(count).unwrap_or(u64::MAX),
+            mailbox_blobs: Corruption::NegativeBlobCount.unsigned(count)?,
             mailbox_bytes: mailbox_total,
             node_bytes: total,
         };
@@ -177,18 +184,19 @@ impl MailboxStore for SqliteMailboxStore {
         let mut stmt = inner.conn.prepare_cached(
             "SELECT seq, len FROM blobs WHERE mailbox_id = ?1 ORDER BY seq LIMIT ?2",
         )?;
-        let rows: Vec<(i64, usize)> = stmt
+        let stored: Vec<(i64, i64)> = stmt
             .query_map(
                 params![
                     mailbox_id.as_bytes().as_slice(),
                     i64::try_from(max_blobs).unwrap_or(i64::MAX)
                 ],
-                |row| {
-                    let len: i64 = row.get(1)?;
-                    Ok((row.get(0)?, usize::try_from(len).unwrap_or(usize::MAX)))
-                },
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )?
             .collect::<Result<_, _>>()?;
+        let rows = stored
+            .into_iter()
+            .map(|(seq, len)| Ok((seq, blob_len_in_memory(len)?)))
+            .collect::<Result<Vec<_>, StoreError>>()?;
         let n = within_budget(rows.iter().map(|&(_, len)| len), max_blobs, max_bytes);
         let mut blobs = Vec::with_capacity(n);
         for &(seq, _) in &rows[..n] {
@@ -210,7 +218,7 @@ impl MailboxStore for SqliteMailboxStore {
             [mailbox_id.as_bytes().as_slice()],
             |row| row.get(0),
         )?;
-        Ok(u64::try_from(count).unwrap_or(0))
+        Ok(Corruption::NegativeBlobCount.unsigned(count)?)
     }
 
     fn check_writable(&self) -> Result<(), StoreError> {
@@ -285,7 +293,10 @@ mod tests {
             .conn
             .execute_batch("PRAGMA query_only = ON;")
             .unwrap();
-        assert!(store.check_writable().is_err());
+        assert!(matches!(
+            store.check_writable(),
+            Err(StoreError::Database(_))
+        ));
         lock(&store.inner)
             .conn
             .execute_batch("PRAGMA query_only = OFF;")
@@ -325,7 +336,13 @@ mod tests {
             .unwrap();
         }
         let err = SqliteMailboxStore::open(&path, LIMITS).unwrap_err();
-        assert!(err.to_string().contains("negative total"), "{err}");
+        assert!(
+            matches!(
+                err,
+                StoreError::Corrupt(Corruption::NegativeMailboxBlobSize)
+            ),
+            "{err}"
+        );
     }
 
     fn two_slot_store(path: &std::path::Path) -> SqliteMailboxStore {
@@ -474,11 +491,10 @@ mod tests {
             )
             .unwrap();
         let proof = proof_for(&id(1), &[0; 50]);
-        assert!(
-            store
-                .put(&id(1), &ProvenBlob::new(&[0; 50], proof))
-                .is_err()
-        );
+        assert!(matches!(
+            store.put(&id(1), &ProvenBlob::new(&[0; 50], proof)),
+            Err(StoreError::Database(_))
+        ));
         assert_eq!(counted_bytes(&store, &id(1)), 0);
         lock(&store.inner)
             .conn
@@ -506,7 +522,33 @@ mod tests {
         }
         // The node total is 35, positive: only the per-mailbox count sees it.
         let err = SqliteMailboxStore::open(&path, TWO_SLOT_LIMITS).unwrap_err();
-        assert!(err.to_string().contains("negative total"), "{err}");
+        assert!(
+            matches!(
+                err,
+                StoreError::Corrupt(Corruption::NegativeMailboxBlobSize)
+            ),
+            "{err}"
+        );
+    }
+
+    /// A negative stored length that the open cannot see (the sum of its mailbox
+    /// stays positive) is refused by the read that meets it, never served as an
+    /// oversized blob that hides every later one.
+    #[test]
+    fn sqlite_store_get_refuses_a_row_with_a_negative_stored_length() {
+        let (_dir, store) = sqlite();
+        assert_eq!(put(&store, &id(1), &[7; 40]), PutOutcome::Stored);
+        assert_eq!(put(&store, &id(1), &[8; 10]), PutOutcome::Stored);
+        assert_eq!(store.get(&id(1), 10, 1000).unwrap().len(), 2, "control");
+        lock(&store.inner)
+            .conn
+            .execute("UPDATE blobs SET len = -1 WHERE len = 10", [])
+            .unwrap();
+
+        assert!(matches!(
+            store.get(&id(1), 10, 1000),
+            Err(StoreError::Corrupt(Corruption::NegativeBlobSize))
+        ));
     }
 
     /// Many writers start at one moment on one mailbox with room for five of

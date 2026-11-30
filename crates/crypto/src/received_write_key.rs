@@ -1,25 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The write key another device gave this account (ADR 0021 section 2.5, ADR
-//! 0013 row 30).
+//! 0013 row 30): the 32 bytes of a grant record become a [`ReceivedWriteKey`],
+//! never a [`crate::mailbox_write_key::MailboxWriteKey`], since the hedge of
+//! row 27 covers only keys this device makes.
 //!
-//! A grant record holds 32 private bytes that the granter chose. They become a
-//! [`ReceivedWriteKey`], never a [`crate::mailbox_write_key::MailboxWriteKey`]:
-//! the hedge of ADR 0013 row 27 covers the keys this device makes, and a key
-//! read from a record has only the quality the granter gave it. The two types
-//! have no conversion in either direction, so a received key does not reach
-//! what takes an own key: [`crate::write_grant::WriteGrant::new`],
-//! `MailboxWriteKey::wrap`, the store of the account's own mailboxes.
-//!
-//! A received key does three things: it signs `Put` proofs
-//! ([`crate::mailbox_write_proof::PutSigner`]), it goes on inside a
-//! [`crate::secret_payload::SecretPayload`] to another device of the account
-//! ([`crate::write_grant::ReceivedWriteGrant`]), and it is sealed under the
-//! root key as its own kind
-//! ([`crate::local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey`]).
-//! Its private bytes leave it in no other way, in a product build; tests read
-//! them through `canary_bytes`. It is built by the grant reader and by
-//! [`ReceivedWriteKey::open_sealed`] only. The field is private to this file,
-//! held by its reviewed digest in `tests/capability_files.txt`.
+//! No conversion in either direction, so a received key reaches nothing that
+//! takes an own key ([`crate::write_grant::WriteGrant::new`],
+//! `MailboxWriteKey::wrap`, the own mailboxes). It does three things: it signs
+//! `Put` proofs ([`crate::mailbox_write_proof::PutSigner`]), goes on inside a
+//! [`crate::secret_payload::SecretPayload`] to another own device, and is
+//! sealed as its own kind (`mailbox_key_wrap::received`). Its private bytes
+//! leave in no other way in a product build (tests use `canary_bytes`). Built
+//! only by the grant reader and [`ReceivedWriteKey::open_sealed`]; the field is
+//! private to this file, held by its digest in `tests/capability_files.txt`.
+//! Notes: ADR 0013 section 3.9, `received_write_key.rs`.
 
 use pigeon_proto::mailbox_id::MailboxId;
 use zeroize::ZeroizeOnDrop;

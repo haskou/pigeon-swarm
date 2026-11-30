@@ -1,35 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The record tags and the keyed record-set sum of the client store (ADR 0002
-//! section 2.12).
+//! section 2.12): `T = HMAC-SHA256(Kt, u32 BE len(name) || name || u64 BE seq
+//! || value)`, `e = HMAC-SHA256(Ks, T)`, and `S` the sum of every `e` mod
+//! 2^256, with `Kt` and `Ks` expanded from the database key.
 //!
-//! ```text
-//! PRK = HKDF-SHA256-Extract(salt = none, IKM = database key)
-//! Kt  = HKDF-Expand(PRK, "pigeon.store.record-tag.v1", 32)
-//! Ks  = HKDF-Expand(PRK, "pigeon.store.record-set.v1", 32)
-//! T   = HMAC-SHA256(Kt, u32 BE len(name) || name || u64 BE seq || value)   32 bytes
-//! e   = HMAC-SHA256(Ks, T)                                                 32 bytes
-//! S   = sum of e over every record, each e a 256-bit little-endian integer, mod 2^256
-//! ```
-//!
-//! `SQLCipher` authenticates each page on its own (ciphertext, IV, page number),
-//! so a page of an older copy of the file, put back at its own place, still
-//! passes. The tag `T` binds a record's name, its write sequence number and its
-//! whole value, so a value whose local part and overflow tail come from two
-//! records does not verify. The sum `S` binds the whole set of records: the
-//! store keeps it in one head row and checks it at every open, so a file in
-//! which only some pages were put back fails the open. `S` is additive and not
-//! XOR: with XOR an element seen twice cancels out, with a sum it does not.
-//!
-//! The keys are derived in `database_key.rs` ([`DatabaseKey::record_keys`]),
-//! the only reader of the database key bytes besides `seal.rs`. [`RecordKeys`]
-//! is a secret type: zeroized on drop, no `Debug`, `Display`, `Clone`, `Copy`,
-//! `Default`, `Serialize` or bytes getter (compile-fail tests in
-//! `tests/ui/fail/record_keys_*.rs`). [`RecordTag`] and [`RecordSetSum`] are
-//! MACs stored inside `SQLCipher`; neither derives `PartialEq` or `Debug`, and
-//! the sum is compared in constant time ([`RecordSetSum::ct_eq`]). The element
-//! `e` never leaves this module.
-//!
-//! [`DatabaseKey::record_keys`]: super::database_key::DatabaseKey::record_keys
+//! `SQLCipher` authenticates each page on its own, so an older page put back at
+//! its place still passes: `T` binds a record's name, write sequence number and
+//! whole value, and `S`, kept in one head row and checked at every open, binds
+//! the whole set. `S` is additive, not XOR, so an element seen twice does not
+//! cancel out. The keys come from `DatabaseKey::record_keys`
+//! (`database_key.rs`). [`RecordKeys`] is a secret type (compile-fail tests
+//! `tests/ui/fail/record_keys_*.rs`); [`RecordTag`] and [`RecordSetSum`] derive
+//! no `PartialEq` or `Debug`, and the sum compares in constant time
+//! ([`RecordSetSum::ct_eq`]). The element `e` never leaves this module. Notes:
+//! ADR 0002 section 2.12.2, `local_protection/record_tag.rs`.
 
 use hmac::digest::consts::U32;
 use hmac::{KeyInit as _, Mac};

@@ -1,20 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The proof that withdraws a linking invitation, `CloseLinking` (ADR 0025
-//! §2.6.5).
-//!
-//! The new device proves possession of the temporary device authentication key
-//! with an `XEdDSA` signature over a node-bound message:
-//!
-//! ```text
-//! pigeon.linking-close.v1 || u8 len(node_peer_id) || node_peer_id || account_id (32) || nonce (32)
-//! ```
+//! section 2.6.5): the new device signs with the temporary device key
+//! (`XEdDSA`) the node-bound message `pigeon.linking-close.v1 || node_peer_id
+//! || account_id || nonce`.
 //!
 //! `node_peer_id` is the peer id the authenticated connection proved, never a
-//! value from a message; `nonce` is the nonce of a `LINKING_CLOSE` challenge
-//! the node issued to this peer. Which challenge entry is live, its subject
-//! (the intro queue key of the temporary account) and its single use are the
-//! node's checks; this module is the signature. The domain differs from
+//! value from a message; `nonce` is that of a `LINKING_CLOSE` challenge the
+//! node issued to this peer. The live challenge, its subject and its single use
+//! are the node's checks; this module is the signature. The domain differs from
 //! `pigeon.intro-read.v1` at byte 7, so a read proof is never a close proof.
+//! Notes: ADR 0025 section 2.8.8, `linking_bundle/close_proof.rs`.
 
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::LINKING_CLOSE_DOMAIN;

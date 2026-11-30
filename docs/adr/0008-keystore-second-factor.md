@@ -1036,6 +1036,652 @@ not a rule on who may call, because:
   every write and removal goes to a `KeyFileTarget` minted from it, which names
   the files of the lock's database; the platform mutators take nothing else.
 
+#### 2.10.2 Module notes: the factor of `crates/crypto`, the key files and the keystore of `crates/platform`
+
+Each note holds, word for word, the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here.
+
+**Module notes: `crates/crypto/src/factor.rs`.**
+
+The keystore factor (ADR 0008 sections 2.7 and 2.8): `crypto` computes the
+hardware input of the kind, asks the adapter of `pigeon-platform` for the
+raw output, checks it and turns it into the 32-byte `Factor` with HKDF.
+
+```text
+input  = the kind's constant, recomputed at every use (section 2.8 rule 3):
+         ECDH kinds: hash_to_curve(msg = empty, DST = pigeon.factor.<kind>.peer.v1)
+         linux-tpm: "pigeon.factor.linux-tpm.input.v1"
+         windows-tpm-rsa: SHA-256("pigeon.factor.windows-tpm-rsa.input.v1")
+         os-keychain: nothing (the stored value)
+raw    = the adapter's output: exactly the kind's length, not all zero (rule 2)
+factor = HKDF-SHA256(salt = none, IKM = raw, info = pigeon.factor.<kind>.v1, L = 32)
+```
+
+Rules carried from ADR 0008:
+- the peer point, the HMAC message and the RSA digest are computed here at
+  every call, never stored, read from disk or taken from `platform`
+  (section 2.8 rule 3): no function of this module accepts one;
+- a raw output of another length, or all zero bytes, is refused before HKDF
+  as a temporary failure with the reason `AdapterFault` (section 2.8 rule
+  2); the zero test is an OR over the bytes that does not branch on them;
+- an adapter of another kind than the one asked for is a temporary failure
+  (`WrongAdapter`), and no other kind is tried (section 2.7 rule 4);
+- at creation the adapter is asked twice and the two factors must be equal
+  in constant time, so a non-deterministic adapter cannot write a wrap that
+  never opens again (section 2.8 rule 2);
+- `Factor` is a zeroizing heap block without `Debug`, `Display`, `Clone`,
+  `Serialize` or a public byte getter (section 2.7 rule 5); only
+  `kdf/combine.rs` reads it. This file has no product child module,
+  and its content is held by its reviewed digest in
+  `tests/capability_files.txt`.
+
+**Module notes: `crates/crypto/src/local_protection/factor_modes.rs`.**
+
+The two factor modes of the root-key wrap (ADR 0002 section 2.6, ADR 0008
+section 2.9): `pigeon.unlock.v1` (password and factor, tiers T0 and T1) and
+`pigeon.unlock.nopw.v1` (factor only, desktop T0 with user presence).
+
+The caller passes the keystore adapter and the locator of its key
+(`FactorAccess`), never a factor or a presence claim: the kind, the
+presence report and the factor all come from that one object. Order of
+every operation:
+
+1. the adapter's kind must be the wrap's kind (ADR 0008 section 2.7 rule
+   4), else a temporary failure, and no other kind is tried;
+2. the adapter reports presence for the key (`FactorSource::presence`);
+3. `check_mode` decides the (mode, kind) pair with that report, this
+   build's platform capability and the caller's rule (section 2.9 rule 1);
+4. the inputs must fit the mode (a password exactly when the mode takes
+   one);
+5. only then is the adapter asked for its raw output and the factor made
+   (twice at creation, section 2.8 rule 2), before any Argon2, HKDF or
+   AEAD of the wrap.
+
+The engine checks the pair again before it derives, and `write` checks it
+once more before it seals (defence in depth).
+
+Tier T1 (`os-keychain`), whose factor input `crypto` draws itself, is set
+up through `os_keychain`, over the same gate: for a new root key, or as
+the re-wrap of the existing root key of a password-only profile, whose
+token `pigeon-store` writes onto T1.
+
+**Module notes: `crates/crypto/src/local_protection/factor_modes/os_keychain.rs`.**
+
+Tier T1, kind `os-keychain` (ADR 0008 section 2.3 rules 3 and 7, section
+2.8 row `0x10`; ADR 0013 row 20): the set-up of a
+new root key (`create_with_os_keychain`) and the re-wrap of an existing
+one onto T1 (`rewrap_onto_os_keychain`).
+
+T1 is the one kind whose factor input is made by `crypto`: a 32-byte value
+that the platform store adapter only stores and loads (ADR 0008 section
+2.7 rule 3).
+
+Before either call, the caller asks the adapter for the name of the new
+item (`FactorSource::prepare_locator`) and writes it to the durable
+attempt list of the profile (`pigeon-store` `KeyFiles::record_attempt`),
+which mints the `RecordedAttempt` the call takes by value. The attempt holds the profile lock
+the list was written under. So every item the store may hold, also one
+whose `CreateItem` answered past the bound and landed later, is named by a
+record a later clean-up removes. Neither call makes a name or removes a
+record: on success the attempt comes back with the wrap, and the caller
+writes the locator and the key file from it (`KeyFiles::create_t1`, or
+`KeyFiles::change_kind_to_t1` with the `ExistingRootKeyT1Wrap`), which
+retires the record; on an error the attempt is dropped and the record
+stays for the next clean-up (`pigeon_platform::keystore::retires_the_record`).
+
+The order of `create_with_os_keychain` is fixed:
+
+1. the checks that need nothing made: a password built for a new wrap, an
+   adapter of kind `os-keychain` (section 2.7 rule 4) and an attempt that
+   names an item. T1 always has a password (section 2.3 rule 2), so the
+   password is not optional here;
+2. the root key, hedged with the seed (ADR 0013 row 3);
+3. then the shared steps below, with the spec floor and `pinned` clear.
+
+The order of `rewrap_onto_os_keychain` (steps s1 to s11) is in the module
+`rewrap`: the checks of step 1 and a
+password-only current wrap, the proving open with the password, the check
+that the root key opens the given database key, then the shared steps below
+with the `m` and `pinned` of the current wrap, and the token.
+
+The shared steps, after the root key (one copy for both entry points):
+
+1. the T1 value, hedged with the `HK` of that root key and the process
+   context of its domain (ADR 0013 row 20), in
+   the sealed `T1Value`; a clock that cannot be read draws nothing;
+2. an all-zero value is refused (ADR 0008 section 2.8 rule 2) before the
+   adapter is called;
+3. `FactorSource::create` takes the attempt by value and stores the
+   value under exactly its name; the value is dropped (and zeroized) right
+   after. The attempt comes back only when the item was stored. A `create`
+   error removes nothing: an item whose `CreateItem` answered past the
+   bound can still land later, and only the record
+   finds it;
+4. the factor is read back twice through the gate of `factor_modes`
+   (kind, presence report from the adapter, mode, then the factor; the two
+   must be equal, section 2.8 rule 2) and must equal the factor of the
+   value drawn in step 1 (a store that loses or replaces the value is an
+   adapter fault, not a wrap that never opens again);
+5. the root key is wrapped under the password and that factor;
+6. on any failure of steps 4 or 5, the item stored in step 3 is removed
+   again (`FactorSource::remove`), so a failed call leaves no T1 item
+   (section 2.8 rule 2); a removal that fails, or does not retire the
+   record, leaves the item to the next clean-up of the recorded name.
+
+Nothing is returned to store (no wrap, no attempt) on any error. Every
+check before the shared step 3 fails before the adapter is asked to store
+anything.
+
+**Module notes: `crates/crypto/src/local_protection/factor_modes/os_keychain/rewrap.rs`.**
+
+The T1 re-wrap of an existing root key: what a move of a password-only
+profile onto T1, and the link of a new device whose draft holds a T2 wrap,
+need. The
+T1 set-up of a new profile makes a new root key and cannot serve them: the
+stored database key opens only under the existing one.
+
+The order is fixed (steps s1 to s11):
+
+- s1, nothing made, no derivation, no adapter call but `kind`: a password
+  built for a new wrap, an adapter of kind `os-keychain`, an attempt that
+  names an item (the checks of the set-up), then a current wrap of mode
+  password only and kind `none`. A T0, T1 or no-password current wrap is
+  refused here, before Argon2;
+- s2, the proving open of the current wrap with the password, the open of a
+  password change (ADR 0002 section 2.7, always `RamPolicy::Checked`):
+  never the raise path of an unlock and never the upgrade gate. A wrong
+  password stops here, and the store is asked nothing;
+- s3, the given wrapped database key must open under that root key; the
+  opened key is dropped at once. A database key of another profile stops
+  here, before the store is asked;
+- s4 to s10, the shared steps of the parent module: one context of row 20
+  per value (ADR 0013), the value, `create`, the
+  two read-backs, the new wrap (mode password and factor, kind `0x10`, the
+  `m` of the current header and its authenticated `pinned`; fresh hedged
+  salt and nonce), and the removal of the stored item on
+  any failure after `create`;
+- s11, the token: the new wrap, the two wraps checked, the attempt.
+
+**Module notes: `crates/platform/src/capability.rs`.**
+
+What this build of the platform can offer to the key protection of
+`pigeon-crypto`, read from the compilation target and never from a caller
+(ADR 0008 section 2.9 rule 1, section 2.5 D3).
+
+- `NoPasswordCapability` says whether the no-password unlock mode exists
+  on this platform at all. Mobile has no no-password mode in v1 (platform
+  capability, as on the web); on the desktop it exists only for a key whose
+  adapter reports "presence enforced".
+- `Presence` is what a factor adapter reports about the key it uses: it
+  says "presence enforced" only when the access policy of the hardware key
+  (Secure Enclave access control, a Windows Hello key, a TPM policy) makes
+  the chip require user presence at every use, never a prompt inside the app.
+
+- `PasswordRule` is the `password_optional` capability of ADR 0002
+  section 2.6, narrowed by ADR 0008 section 2.5 D3: the password is optional
+  only on a desktop with hardware that enforces user presence
+  (`PresenceHardware`: macOS and Windows), never on Linux, mobile or the
+  web.
+
+The target `cfg` lives here because this crate is the only one with platform
+`cfg` (ADR 0004); the crypto crate reads `NoPasswordCapability::CURRENT`
+and re-exports `PasswordRule` as `pigeon_crypto::local_protection::PasswordRule`.
+
+**Module notes: `crates/platform/src/key_files/attempt_list.rs`.**
+
+The durable list of T1 set-up attempts, `<db>.t1-attempts` (ADR 0008 section
+2.10, spec section 3.3).
+
+A T1 item is created only under a name already on this list, so an item whose
+`CreateItem` answered past the bound and landed later is still named by a
+record a later clean-up removes. This module owns
+the one format of the list and its only four writers:
+
+- `record_attempt` appends the name of a `PreparedLocator` and, only after
+  the atomic write returned (temporary file synced, renamed, directory synced),
+  mints the `RecordedAttempt` that owns the name and the borrow of the profile
+  lock the list was written under. It is the one place the
+  struct literal of an attempt exists, so no adapter and no other crate can make
+  one;
+- `retire_attempts` drops exactly the names it is given and removes the file,
+  with its temporaries, when the last entry goes;
+- `record_superseded_name` lists the name of a T1 locator that is about to go with origin
+  `0x02`, or rewrites its `0x01` entry to `0x02` in place (child module `superseded`);
+- `remove_attempts_anyway` drops `0x01` names for a confirmed remove-anyway and refuses
+  any `0x02` or unlisted name (child module `remove_anyway`).
+
+All four read and decode the file themselves under the lock and take no list from
+the caller, so a stale or empty list in memory can never overwrite a pending
+entry. The raw mutators of this crate refuse a target of the list
+(`KeyFileTarget::into_path`).
+
+**Why the format is here.** Every other format of a profile belongs to
+`pigeon-store` or `pigeon-crypto`; this one is the exception, because the mint
+must follow the durable write of exactly these bytes.
+
+**Layout v1** (not hashed, not signed; one encoding, every other form refused):
+
+```text
+version 0x01 ‖ count u8 in 1..=8 ‖ count × (origin u8 ‖ length u16 BE in 1..=4096 ‖ name)
+```
+
+`origin` is `0x01` for an attempt (`record_attempt`) or `0x02` for a
+superseded live name (`record_superseded_name`: the stray T1
+locator found after an unlock under another kind, and the old T1 locator of a
+kind change away from T1 or of a stale stray before a move onto T1). Count 0 is refused:
+an empty list is no file. Two entries with equal names, an unknown origin, a
+truncated entry and a byte after the last entry are refused too. Entries keep
+their append order, oldest first. The whole file is read with a cap of
+`ATTEMPT_LIST_MAX_LEN` bytes before it is parsed, and the count is checked
+before any entry is read. A malformed file is never rewritten: both writers
+fail and leave it byte for byte.
+
+**Module notes: `crates/platform/src/key_files/attempt_list/remove_anyway.rs`.**
+
+The fourth writer of the attempt list: it drops attempt names whose items the
+credential store cannot be asked to remove, for the remove-anyway of a profile
+(ADR 0008 section 2.10; spec section 3.15.7, the attempt list).
+
+An entry stays on the list until the store proves its item gone. When the store
+cannot prove it, a remove-anyway confirmed by the user may still let some
+attempts go, and the caller decides which `0x01` names qualify: this writer
+takes no decision about boot or store. It holds what the caller cannot hold
+alone: it judges the list on the disk, under the lock, so a superseded name is
+never dropped (a `0x02` name may have protected a durable wrap) and a stale view
+of the caller drops nothing.
+
+The rules, in order, each before the next:
+
+1. the target must be the attempt list, else `RemoveAnywayError::WrongTarget`
+   before any I/O;
+2. 1 to `MAX_ATTEMPTS` names, each of 1 to 4096 bytes and no two equal, else
+   `RemoveAnywayError::Malformed` before any I/O;
+3. the file is read and decoded here, under the lock the target carries; a
+   malformed file or one above the cap is `RemoveAnywayError::Malformed` and
+   stays byte for byte, and no file is `RemoveAnywayError::NotListed`;
+4. a name the list holds with origin `0x02` refuses the whole call with
+   `RemoveAnywayError::Superseded`, judged over every name before rule 5;
+   nothing is written;
+5. a name the list does not hold refuses the whole call with
+   `RemoveAnywayError::NotListed`; nothing is written;
+6. the named entries are dropped, the order and the origins of the rest kept,
+   through the write the parent module shares with `retire_attempts`: the last
+   entry takes the file and its temporaries with it, any other list goes through
+   the atomic write (temporary file synced, renamed, directory synced). `Ok`
+   comes only after that write returned.
+
+A refusal never writes, so a call that names one odd entry drops none of the
+others. When a rule is unclear the call refuses and writes nothing.
+
+**Module notes: `crates/platform/src/key_files/attempt_list/superseded.rs`.**
+
+The third writer of the attempt list: the name of a T1 item whose locator is
+about to go, listed with origin `0x02` (ADR 0008 section 2.10).
+
+A locator of kind `0x10` that no longer opens the profile (a stray of a crash,
+or the old locator of a kind change away from T1) still names an item in the
+credential store. Before that file is removed, its name goes on the list, so
+the clean-up of `pigeon-store` removes the item and no item is ever left that
+nothing names.
+
+The rules, in order, each before the next:
+
+1. the target must be the attempt list, else `RecordAttemptError::WrongTarget`
+   before any I/O;
+2. the name must hold 1 to 4096 bytes, else `RecordAttemptError::Malformed`
+   before any I/O;
+3. the file is read and decoded here, under the lock the target carries; a
+   malformed file or one above the cap is `RecordAttemptError::Malformed` and
+   stays byte for byte;
+4. a name already listed with origin `0x02` is `Ok` with no write;
+5. a name listed with origin `0x01` is rewritten in place to `0x02`, its
+   position kept, also in a full list. The rewrite is required: a T1 creation
+   whose final drop failed leaves its live name as `0x01`, and after a later
+   change away that name protected a durable wrap, so the remove-anyway,
+   which drops only `0x01` entries, must not be able to forget it;
+6. a name not listed is appended with `0x02`, unless the list already holds
+   `MAX_ATTEMPTS` entries (`RecordAttemptError::Full`, file byte-equal).
+
+The write goes only through the atomic write of this module (temporary file
+synced, renamed, directory synced), and `Ok` comes only after it returned. The
+caller decides that the name is superseded: in `pigeon-store` the one caller is
+`PlatformFiles`, handed a `SupersededName` that only the store helper that reads
+the locator of kind `0x10` mints.
+
+**Module notes: `crates/platform/src/key_files/barrier.rs`.**
+
+The one durability barrier of every profile-file write on unix (spec section
+3.15.7, ADR 0008 section 2.10): a move that a later step or a success report
+relies on is on disk before it is reported.
+
+Four commits, each a fixed order of the steps of `BarrierSteps`:
+
+- `replace_through`: sync the complete temporary file, rename it over the
+  file, sync the directory; a file sync or a rename that fails removes the
+  temporary (best effort: the name is still the commit's own), and once the
+  rename returned nothing is removed, since the name may by then be another
+  creator's;
+- `move_through`: the same three steps with no removal, for a file that is
+  no temporary of the commit (the staging database, which a failure before
+  the rename leaves where it was);
+- `link_through`: sync the temporary file, sync the directory, hard-link
+  the temporary to the file (an exclusive create: a file that is there is
+  never replaced), remove the temporary (best effort, the link is the commit),
+  sync the directory. The first directory sync makes every entry made before
+  the create durable before the new name can exist: the staging database of a
+  creation is on disk before its key file (spec section 3.15.7, "Order"), so a
+  power loss never keeps a key file whose staging database was lost;
+- `remove_through`: remove the file, sync the directory; a file that is
+  already gone is a removal that already happened and syncs nothing.
+
+The first failure stops a commit and is its result: no failure is dropped, and
+no commit reports success before its directory sync returned. The directory
+sync is what makes a rename, a link or a removal survive a power loss; the file
+sync before it makes the bytes the new name points at durable.
+
+`SystemBarrier` is the one implementation of the steps on the real file
+system; the trait is the seam through which the unit tests see the order and
+fail each step. The raw rename, hard link and removal of `std::fs` are banned
+in this crate by its lint configuration; their one allowed call each is here, with a
+reviewed `expect` listed in `tools/guards/keylint/suppression-sites.txt`. The
+product forms `replace`, `link`, `remove_durably` and
+`remove_temporary` are what the rest of the crate calls; off unix the module
+`off_unix` answers under the same names.
+
+**Module notes: `crates/platform/src/key_files/off_unix.rs`.**
+
+The answers of the owner-only checks, the owner-only restrictions and the
+durability barrier on every target that is not unix.
+
+Off unix nothing in this crate can prove or make a file owner-only, nor sync
+a directory, yet. Each item here therefore answers
+`io::ErrorKind::Unsupported` without any call to the file system: never
+`true`, never success, so no caller can take an unprotected key file for a
+protected one (fail closed), and no commit of the barrier (module `barrier`
+on unix) moves, links or removes a file it cannot make durable. A target's
+own implementation replaces each item when it lands, one owner per item.
+
+The module is compiled on those targets and natively under `cfg(test)`, so
+the answers are tested on the Linux test host.
+
+The two `test-support` helpers at the end, `permission_bits_of` and
+`widen`, are test support only (compiled with that feature on a target that
+is not unix, never in a product build, and natively under `cfg(test)` so
+their answers are tested too; the module gate `any(test, not(unix))` and
+the item gate `any(test, feature = "test-support")` together give that
+set): they answer fail-open so the mode tests of other crates read one
+answer on every platform, and no product decision reads them.
+
+**Module notes: `crates/platform/src/key_files/user_file.rs`.**
+
+A file the user names that is not a file of a profile: the contact card a
+command writes at `--card-out`.
+
+A plain truncating write at a path the user typed can land on a file this
+crate keeps next to a profile database: the key file `<db>.rootkey`, a
+locator, a `SQLite` sidecar, the staging database, or the database itself. The
+user would lose a profile without a message. `write_user_file` refuses
+those targets before any file operation: the name is resolved first (a link
+is followed, a dangling link is refused), so the check judges the file that
+would really be written. The rule for the name is the one list of
+`crate::profile_lock`'s `reserved_names` (no second table).
+
+The write itself is the replace of the key files, through the one barrier of
+the crate: the bytes go to a fresh temporary file `<file>.tmp-<n>` beside the
+resolved file, created exclusively (owner-only, so a name that exists, such as
+a file of the user, is skipped and never touched), synced, renamed over the
+file, and the directory is synced. A replace whose file sync or rename fails
+removes that temporary again (the barrier does, while the name is still its
+own); nothing else beside the file is created or removed.
+
+**Module notes: `crates/platform/src/keystore.rs`.**
+
+The keystore factor port (ADR 0008 section 2.7): what a hardware or OS credential-store
+adapter offers to `pigeon-crypto`, as bytes only. It lives in this leaf crate because the
+keystore is an operating-system service (ADR 0004 decision 1); nothing here derives,
+hashes or encrypts (ADR 0004 section 2 rule 2).
+
+Invariants (ADR 0008):
+- `RawOutput` is Rust-owned and zeroized on drop, written only through `&mut`, and no
+  buffer allocated by foreign code crosses the boundary; it has no `Debug`, `Display`,
+  `Clone` or `Serialize` (section 2.7 rules 1 and 5).
+- The adapter never sees a label, a DST or a factor (rule 2); errors carry a class and a
+  reason, never bytes (section 2.3 rule 1).
+- `FactorSource::presence` is asked before any factor call (section 2.9 rule 1), so the
+  no-password gate of `crypto` can refuse first;
+  `FactorSource::remove` never runs because an unlock failed (section 2.3 rule 1).
+- A T1 item is created only under the name of a `RecordedAttempt` (module `attempt`).
+- `FactorSource` is sealed: a product crate cannot pass an in-memory or file store where
+  the UI says "protected by your system login" (section 2.3 rule 5 (a)); the T1 store comes
+  from one function, `os_keychain_source`, with no argument and no I/O.
+
+**Module notes: `crates/platform/src/keystore/attempt.rs`.**
+
+The prepared name of a set-up attempt, what `FactorSource::create` makes, and
+what a removal found (ADR 0008 sections 2.7 and 2.10).
+
+A T1 item is created only under a name that the caller has already written to
+its durable per-profile attempt list (`pigeon-store` `KeyFiles`).
+A `CreateItem` whose reply comes past the bound can still land after the adapter
+gave up, so the name has to be on disk before the call, where a later
+clean-up finds it. The types carry that order:
+
+1. `FactorSource::prepare_locator` returns a `PreparedLocator`: only a T1
+   adapter of this crate makes one (no public constructor in a product build, no
+   `Clone`, `Copy` or `Default`), so no caller can record a name of its own;
+2. the durable write of that name into the attempt list consumes it and mints
+   the one `RecordedAttempt` that owns the name and the borrow of the profile
+   lock it was written under (module `key_files::attempt_list`);
+3. `FactorSource::create` takes the attempt by value (`NewKey::Stored`),
+   never a bare locator, stores under exactly its name, and hands it back only
+   on success (`Created::Stored`); on an error it is dropped, because the
+   record is already durable. One record reaches one `create`.
+
+`Removal` tells the caller whether a record may be retired; every error keeps
+it (`retires_the_record`).
+
+**Module notes: `crates/platform/src/keystore/secret_service.rs`.**
+
+The Secret Service adapter of the T1 tier on Linux (ADR 0008 sections 2.3, 2.7
+and 2.10; spec section 3.15.5, T1 on Linux, pinned).
+
+It stores the 32-byte value `crypto` made in the default collection and returns
+it, over `zbus` with the hand-written calls of `service_calls` and
+`item_ops`. Nothing here
+derives or encrypts (ADR 0004 section 2 rule 2). The session is `plain`, which
+is the residual the user signed (ADR 0008 section 2.3 rule 7 (b)): the address
+must be local (`address`) and the bus peer must be this user (`bus`).
+
+Every check that needs no bus runs first, so a malformed locator, a wrong input
+or a missing value opens no socket.
+
+A T1 item is stored only under a name that `prepare_locator` wrote and the
+caller recorded durably (spec section 3.15.5, Prepare and the store mark): the
+name carries the boot it was prepared in (`boot`) and the mark of the store
+(`store_mark`), so a later `remove` can tell a final absence from one where a
+late `CreateItem` or another store may still hold the item. `raw_output`, `remove`
+and `create` read that mark at both ends of their calls (`mark_window`), so a
+backing database replaced under the same owner inside one of them is temporary.
+`create` writes the witness of the name right after its item (`witness`), and a
+proven absence counts only beside it, so an older copy of the same store, which
+lacks the item and its witness, is temporary too.
+
+**Module notes: `crates/platform/src/keystore/secret_service/bus.rs`.**
+
+The one way this crate reaches a bus (ADR 0008 section 2.7, "The bus"): one fresh
+connection per port call, on a scoped worker under a deadline that also bounds the
+handshake, over a non-blocking socket whose peer uid is checked before the first byte.
+
+- The peer check runs before the first byte, so another local user who took over a
+  stale bus address gets no byte. It compares the uid alone and never reads the pid:
+  a peer in another pid namespace (Flatpak, bubblewrap, a container) reports pid 0,
+  which `rustix` `socket_peercred` turns into a non-zero `Pid` (undefined behaviour),
+  so `clippy.toml` bans it and `zbus::Connection::peer_creds`; the credentials are read
+  through `nix`, whose `ucred` holds a plain `pid_t`.
+  A client that runs as the kernel overflow uid refuses every peer: an unmapped peer
+  reads as that uid, so a uid match would prove nothing. The overflow uid file is read
+  once per port call, before any socket, at most 16 bytes; a file that cannot be read
+  or is not a decimal `u32` refuses the bus the same way (`BusFailure::PeerUncheckable`).
+- `method_timeout` bounds a call, not the handshake: the caller waits on a channel with
+  the deadline, shuts the socket down through a duplicate and joins the worker, which
+  is always a fresh thread (`zbus::block_on` never runs inside another runtime's task).
+  The shutdown is what ends the worker: a stopped bus would otherwise hold the handshake
+  for ever, because the call timeout does not cover it.
+  The worker is scoped, so the T1 value is only borrowed and never moves to a detached
+  thread that outlives the deadline.
+- Every call after the first goes to the unique name that sent the first reply: a
+  provider that took the well-known name mid-operation would answer half of it (a search
+  in the old store, a `Delete` in the new one). An owner that leaves is
+  `BusFailure::OwnerLeft`: temporary in every operation, `available` included.
+- Only the first `ReadAlias("default")` or `Service.SearchItems` is sent again, on the
+  first-call race answer of `gnome-keyring` 42.1 (`Bus::call_first`).
+- `zbus::Connection` stays private to this file: the `clippy.toml` of this crate
+  bans the `zbus` `Connection` entry points everywhere else; the two reviewed sites below are in
+  `tools/guards/keylint/suppression-sites.txt`.
+
+**Module notes: `crates/platform/src/keystore/secret_service/bus/first_call.rs`.**
+
+The repeat of the first call of an operation on the first-call race answer
+(ADR 0008 section 2.7, The bus and Create).
+
+`gnome-keyring` 42.1 makes the record of a caller from an idle callback queued by its
+first message. A handler that runs before that idle fails: `ReadAlias` answers the
+object path `/`, `Service.SearchItems` answers `UnknownMethod`. The daemon lives, so
+the call can be sent again once the idle has run.
+
+- Only the two calls of `FirstCall` are repeated, and only on their race answer
+  (`is_a_race_answer`); neither carries a value (the alias `default` or the attribute
+  map of a search).
+- At most `RACE_REPEATS` repeats, each after `RACE_PAUSE`, under the unchanged
+  call bound and operation deadline of the bus.
+- `zbus` 6.2.1 keeps no sender of an `UnknownMethod` error reply, so the race error of
+  `SearchItems` pins nothing; its repeat goes to the well-known name again, and the
+  first reply that is not a race answer pins its sender. Nothing of a race answer is
+  ever used.
+
+**Module notes: `crates/platform/src/keystore/secret_service/daemon_tests/mark_window.rs`.**
+
+The mark window against a real `gnome-keyring-daemon` whose backing database is
+switched under one unique bus name (spec section 3.15.5, The bus). The pin of row
+R-A is covered by the witness tests of `super::witness`, which use the helpers
+of this module.
+
+`gnome-keyring` 42.1 serves a replaced `login.keyring` from its next request on
+when the file and its folder carry a modification time in a new whole second;
+a second replacement inside the same second is never seen.
+`Databases::switch_to` renames a saved file over the live one, gives both a
+fresh second and asserts through the control script that the daemon serves the
+target. The owner of the bus name never changes, so the owner pin of the bus
+cannot see the switch: only the two reads of the store mark can.
+
+A switch inside an operation runs from a pause of the call seam, chained so that
+it lands right before the n-th call of a method (`plant_before_the_nth`). A
+pause that panics ends the operation as `Unclassified`, the answer most of these
+tests expect, so every test also asserts the switches that completed
+(`assert_the_switches`) and that no planted pause is left.
+
+**Module notes: `crates/platform/src/keystore/secret_service/locator.rs`.**
+
+The T1 locator, the item name and the store tag (ADR 0008 section 2.10).
+
+The locator bytes are the fixed ASCII prefix `LOCATOR_PREFIX` followed by the
+name, `NAME_LENGTH` lowercase hex digits: one value has exactly one encoding,
+checked before any bus call. The name is the `account` attribute of the item,
+next to the constant `service` attribute; it holds no profile data. Its layout:
+
+```text
+boot tag (32) ‖ store tag (72) ‖ clock (16) ‖ process id (8) ‖ counter (16)
+```
+
+- the boot tag is the boot the name was prepared in (module `boot`): a
+  `CreateItem` can land only in the boot it was sent in, so a name of
+  another boot that the store proves absent can no longer appear;
+- the store tag is the id of a store mark (module `store_mark`): the boot tag of
+  the boot that made the mark, then its own clock, process id and counter;
+- the clock, the process id and a process counter, in fixed-width lowercase hex,
+  keep two names of one boot apart.
+
+Names are unique by construction and need no randomness (no new ADR 0013 row);
+they are not secret. The service-wide search before every create holds the
+uniqueness against anything already in the store.
+
+**Module notes: `crates/platform/src/keystore/secret_service/mark_window.rs`.**
+
+The mark window of an operation (spec section 3.15.5, The bus; ADR 0008 section 3).
+
+`gnome-keyring` 42.1 reloads a replaced backing database under the same unique
+bus name, so the owner pin of `super::bus` cannot tell that the calls of one
+operation were answered from two databases. `read`, `remove` and `create` read
+the exact mark search of the store tag of their name (`service =
+pigeon-swarm-store`, `store = <tag>`) at both ends of the calls that decide what
+they answer, on the pinned owner:
+
+- The opening read is the first call of `read` and `remove`, and the read right
+  before `CreateItem` in `create`. A mark only in the locked list ends the
+  operation there as `Temporary(StoreLocked)`; the name was prepared here when
+  the unlocked list is not empty.
+- The closing read runs after the last call, and only after an answer that
+  returns or retires something (`takes_the_closing_read`): every other answer
+  already retires nothing and writes nothing.
+- `verdict_of_the_window` compares the two replies, each list sorted, so the
+  order of the daemon does not count. A mark only in the locked list at either end
+  is `Temporary(StoreLocked)`, checked first; any other difference is
+  `Temporary(Unclassified)`, so no key loss, no final absence, no deletion and no
+  value comes out of a switch the replies tell apart.
+
+What a mark compare cannot tell apart (a copy of the same store, a switch and a
+switch back between the two reads, an object path reused by the new database) is
+stated with its bound in ADR 0008 section 3.
+
+**Module notes: `crates/platform/src/keystore/secret_service/store_mark.rs`.**
+
+The store mark (ADR 0008 section 2.10; spec section 3.15.5, Prepare and the store
+mark).
+
+Another provider can own `org.freedesktop.secrets` with its own collections
+while a T1 item sits in the old store (a provider swap): the new store proves the
+item absent, and nothing on the bus says that the item is elsewhere. So each store
+gets one mark, an item that holds no secret and protects no wrap, and every T1
+name carries the tag of the mark of the store it was prepared in. A proven
+absence counts only in a store that holds the mark of the name: elsewhere a read
+is temporary, not key loss, and a removal is pending, not final.
+
+- A mark has exactly the attributes `service = pigeon-swarm-store` and
+  `store = <tag>`, the constant label `MARK_LABEL`, and an empty secret.
+- Pigeon never deletes a mark. Two or more marks after a race or a late landing
+  are all valid; a new name takes the smallest tag.
+- At most `STORE_MARK_CAP` marks are read: more is `Temporary(Unclassified)`
+  before any of them is read. A mark only in a locked collection is
+  `Temporary(StoreLocked)`.
+
+**Module notes: `crates/platform/src/keystore/secret_service/witness.rs`.**
+
+The witness of a name (spec section 3.15.5, The witness of a name; ADR 0008
+section 3, row R-A).
+
+The mark window (`super::mark_window`) cannot tell a store from an older copy of
+the same store: both hold the same mark. A copy taken before an item landed lacks
+the item, and its proven absence would read as key loss or retire the record. So
+`create` writes a second item right after the `CreateItem` of the T1 item returned
+an item path other than `/` with the prompt `/`, still inside the mark window: the
+witness of the name. A copy that lacks the item then lacks its witness too.
+
+- A witness has exactly the attributes `service = pigeon-swarm-witness` and
+  `account = <name>`, the constant label `WITNESS_LABEL` and an empty secret,
+  in the default collection the item went to, with `replace = false`. It holds
+  no secret and protects no wrap: no new secret type. Its service value differs
+  from the one of a T1 item and of a store mark, so no name search, mark search
+  or search of every mark lists it.
+- A proven absence counts (key loss on a read, a final absence on a removal of
+  another boot) only when the store holds the mark of the name and the witness of
+  the name (`a_proven_absence_counts`). The witness search is sent after a
+  proven absence only when the opening mark read found the mark here: without
+  the mark the absence cannot count, whatever the witness search answers.
+- `remove` of a present item deletes the item, then the witness, so no witness is
+  left after `Deleted`. The absence paths delete nothing: the evidence is never
+  removed before the verdict.
+- Every witness search, witness `CreateItem` and witness `Delete` lies between
+  the opening and the closing mark read of its operation.
+
 ### 2.11 Known-answer vectors (normative)
 
 The file `crates/crypto/tests/vectors/factor_kat.txt` is normative; the lines below are its content (the 256-byte

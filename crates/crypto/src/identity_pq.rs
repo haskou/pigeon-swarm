@@ -2,30 +2,18 @@
 //! The ML-DSA-87 identity key of the hybrid identity signatures (ADR 0012
 //! section 2.8, decision D-SIG and its conditions 3 to 5).
 //!
-//! - [`IdentityPqKey`] holds the 32-byte FIPS 204 seed ξ, derived from the
-//!   account seed under `pigeon.identity-pq.v2`, in a zeroizing heap block, and
-//!   the public pairing tag: the 33-byte serialized identity public key of the
-//!   same seed, so a signer refuses a PQ key of another seed (ADR 0012 section
-//!   2.8), and its ML-DSA-87 public key, computed once when the key is built:
-//!   expanding ξ costs about 1 ms, and every record signer and identity
-//!   document asks for the public key. Per signature it builds
-//!   `<ml_dsa::SigningKey<MlDsa87> as KeyInit>::new(&ξ)`, signs and drops it at
-//!   the end of the call; `ml_dsa::SigningKey` derives `Clone` and has a
-//!   `Debug`, so it never leaves this module. Its wiping relies on the
-//!   `zeroize` features of `ml-dsa` and `shake`, pinned by the compile-time
-//!   bounds of `tests::the_wrapper_and_the_zeroize_features_of_ml_dsa_and_shake_are_on`.
-//! - Signing is `expanded_key().sign_randomized(message, context, rng)` where
-//!   `rng` is `OneShotBlock`: one 32-byte block drawn through ADR 0013's
-//!   aborting path (an all-zero block aborts), and an error for any other
-//!   request. FIPS 204 hedges it itself: ρ″ = H(K ‖ rnd ‖ μ) (ADR 0013 row 21).
-//! - Verification checks exact lengths before any decode (2 592-byte key,
-//!   4 627-byte signature, which refuses non-canonical hints and an
-//!   out-of-range z) and then calls `verify_with_context`. It never panics on
-//!   network input (`tests/it/fuzz_pq_verify.rs`).
+//! - [`IdentityPqKey`] holds the seed ξ (`pigeon.identity-pq.v2`) wiped on
+//!   drop, the pairing tag (a signer refuses a PQ key of another seed) and its
+//!   public key; the signing key never leaves this module (`zeroize` features
+//!   pinned by a test).
+//! - Signing draws one 32-byte block through the aborting path (`OneShotBlock`,
+//!   ADR 0013 row 21).
+//! - Verification checks exact lengths before any decode (2 592-byte key, 4
+//!   627-byte signature) and never panics on network input
+//!   (`tests/it/fuzz_pq_verify.rs`).
 //!
 //! Residual risk (ADR 0012 condition 9): `ml-dsa` 0.1.1 leaves some stack
-//! intermediates unwiped (`rnd` inside `sign_randomized`, ρ″ and the mask y,
-//! copies left by a move of the expanded key).
+//! intermediates unwiped. Notes: ADR 0012 section 2.13, `identity_pq.rs`.
 
 use core::fmt;
 

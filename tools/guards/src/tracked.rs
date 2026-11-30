@@ -4,7 +4,7 @@
 //! One `git ls-files -z -s` run per scan root lists them (file discovery, not a scan of Rust
 //! source). A scan reads every tracked `*.rs` below a member or a tooling package, so a file no
 //! module reaches is read too; an untracked file is not in the set, and the gate tree is a
-//! checkout (ADR 0004 section 10). The listing is an error, never "no files", when git cannot
+//! checkout (ADR 0029). The listing is an error, never "no files", when git cannot
 //! run, exits non-zero (a root outside a git work tree included), prints a path that is not UTF-8
 //! or a mode the guard does not know, or lists nothing. Paths are compared component by component
 //! and byte for byte, with no case or Unicode fold.

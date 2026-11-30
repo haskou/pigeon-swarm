@@ -1,32 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The time that an unlock measured around its Argon2id derivation, for tests
-//! only (ADR 0002 section 2.5 step 3).
+//! only (ADR 0002 section 2.5 step 3): a test that finds the stored cost
+//! unraised sees the very time the raise policy saw, since `clippy.toml` bans
+//! the clock in the tests of the SDK.
 //!
-//! Why: the raise policy of an unlock scales the measured derivation time to the
-//! larger memory cost and compares it with the unlock time budget. A test of
-//! the product path that finds the stored cost unraised cannot tell a product
-//! fault from a host that derives too slowly for the budget unless it sees the
-//! very time the policy saw. `clippy.toml` bans the clock start in the tests of
-//! the SDK, and the wall time of an open over-approximates (it holds the
-//! database open and the second derivation of a raise), so the measurement is
-//! recorded where the policy receives it.
+//! Compiled only with the `test-support` feature (`PAC_MARKERS` of
+//! `tools/dev/product-artifact-check.sh`; the hook is `#[inline(never)]`, path
+//! `10kdf_timing`).
 //!
-//! Compiled only with the `test-support` feature, which a product build never
-//! enables: `tools/dev/product-artifact-check.sh` lists this module in
-//! `PAC_MARKERS` and fails a product build whose artifacts carry its symbols.
-//! The record hook is `#[inline(never)]` so its mangled path (`10kdf_timing`)
-//! survives in every artifact that contains it.
-//!
-//! # Invariants
-//!
-//! - The slot belongs to the calling thread: an unlock that runs on another
-//!   thread is not seen, so a test that reads it runs the open on its own
-//!   thread.
-//! - Recording never changes a result or an error: the hook is one statement
-//!   placed in the unlock path, with no value flowing back.
-//! - Only a duration is kept, never a password, a salt, a key or a parameter.
-//! - A record replaces the earlier one, so after one unlock the slot holds the
-//!   time that unlock handed to the raise policy.
+//! Invariants: the slot belongs to the calling thread; recording never changes
+//! a result or an error; only a duration is kept, never a password, a salt, a
+//! key or a parameter; a record replaces the earlier one. Why the time is
+//! recorded here: ADR 0002 section 2.12.2, `kdf_timing.rs`.
 
 use std::cell::Cell;
 use std::time::Duration;

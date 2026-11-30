@@ -3,21 +3,17 @@
 //! identity key where no verified keys of its account exist yet (the
 //! unknown-sender first message, the linking responder open).
 //!
-//! A claim is a claim: it is built with no check, and every 32-byte value is
-//! well formed (a SHA-256 output has no structure), so the exact length of the
-//! carrying field is the whole form check. It is confirmed only by `AccountId`
-//! equality with verified state: the account it names with the envelope's
-//! identity key ([`ClaimedPqKeyHash::claimed_account`]) must be the account of
-//! a verified device (`UnboundFirstMessage::bind`), of the held holder
-//! (`ProvisionalSender::held`) or of a verified `IdentityDoc`. Equality with a
-//! verified `AccountId` proves the pair of keys by SHA-256 second-preimage
-//! resistance; an `AccountId` computed from a claim alone is an address, never
-//! a proof.
-//!
-//! It never becomes an [`IdentityPqKeyHash`]: no
-//! `From`, `Into`, `AsRef`, `Deref` or shared trait, and `AccountId::of` does
-//! not take it (compile-fail test
-//! `tests/ui/fail/claimed_pq_key_hash_is_not_an_identity_pq_key_hash.rs`).
+//! A claim is built with no check: every 32-byte value is well formed, so the
+//! exact length of the carrying field is the whole form check. It is confirmed
+//! only by `AccountId` equality with verified state: the account it names with
+//! the envelope's identity key ([`ClaimedPqKeyHash::claimed_account`]) must be
+//! the account of a verified device (`UnboundFirstMessage::bind`), of the held
+//! holder (`ProvisionalSender::held`) or of a verified `IdentityDoc`. Equality
+//! proves the key pair by SHA-256 second-preimage resistance; an `AccountId`
+//! from a claim alone is an address, never a proof. It never becomes an
+//! [`IdentityPqKeyHash`] (no `From`, `Into`, `AsRef`, `Deref` or shared trait;
+//! `AccountId::of` does not take it; compile-fail test in `tests/ui/fail`).
+//! Notes: ADR 0001 section 2.7.4, `account/claim.rs`.
 
 use super::{AccountId, IdentityPqKeyHash, PQ_KEY_HASH_LEN, account_id_of_parts};
 use crate::identity::IdentityPublicKey;

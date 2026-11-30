@@ -2,35 +2,17 @@
 //! The libsignal `IdentityKeyStore` of one session (crate-private, adapter
 //! file: the trait signatures spell `IdentityKey`).
 //!
-//! This is the one place where libsignal's trait forces `IdentityKeyPair` out
-//! by value (ADR 0001 section 2.7 rule 1): `get_identity_key_pair` builds the
-//! pair from the 32-byte private key on each call and never stores it. The
-//! store itself owns a heap copy of that 32-byte [`IdentityPrivateKey`] for the
-//! life of the session: the named exception to "re-derive, do not store" that
-//! ADR 0001 section 2.7 rule 3 allows as a cache of the `Zeroizing` key (see
-//! `Session`), wiped when the store is dropped.
-//!
-//! # Which remote identity key this store trusts (ADR 0001 section 2.9 point 4)
-//!
-//! libsignal calls `is_trusted_identity` and then `save_identity` with the
-//! peer's key (a) from the bundle in `process_prekey_bundle` (we initiate) and
-//! (b) from the `PreKeySignalMessage` in `process_prekey` (we accept), and
-//! `is_trusted_identity`/`get_identity` again for every later message. All
-//! three convert the key with [`CurvePublicKey::from_libsignal_key`] before
-//! comparing, so a non-canonical key is never trusted or used as a map value.
-//!
-//! Under `AccountId` v2 one classical key belongs to many accounts (the
-//! account commits to the PQ key too, spec section 3.13.7), so an address and a
-//! classical key never decide trust together. The store holds, per address,
-//! the **expected** key that the session constructor took from verified state
-//! before libsignal runs: the identity key of a `VerifiedDeviceBundle`, of an
-//! `AccountKeys` (through `SessionPeer`) or of a verified linking target, or,
-//! on the first-message open, the envelope's key with the address computed
-//! inside the crate from that key and the received claim (the claim is
-//! confirmed at `bind`). A key is trusted only at an address that expects
-//! exactly it: an address with no expected key trusts nothing, and nothing is
-//! learned on first use. A verified key moves only between addresses of one
-//! account (`crate::address::same_account`).
+//! The one place where libsignal forces `IdentityKeyPair` out by value (ADR
+//! 0001 section 2.7 rule 1): built per call, never stored; the
+//! [`IdentityPrivateKey`] heap copy is the cache rule 3 allows, wiped on drop.
+//! Trust (ADR 0001 section 2.9 point 4): every key libsignal hands in is
+//! converted with [`CurvePublicKey::from_libsignal_key`] first, so a
+//! non-canonical key is never trusted. An address and a classical key never
+//! decide trust together (spec section 3.13.7): a key is trusted only at an
+//! address whose expected key, set from verified state before libsignal runs,
+//! is exactly it; nothing is learned on first use; a verified key moves only
+//! between addresses of one account (`crate::address::same_account`). Notes:
+//! ADR 0001 section 2.7.4, `keys/store.rs`.
 
 use std::collections::HashMap;
 

@@ -1,26 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The CB1 session binding (ADR 0011 section 2.6): a signature by
-//! the initiating device's authentication key over the 190 bytes that name the
+//! The CB1 session binding (ADR 0011 section 2.6): a signature by the
+//! initiating device's authentication key over the 190 bytes that name the
 //! session state it started, so the responder can reply on that very state.
 //!
-//! Two sides, both here:
-//!
-//! - **Initiator** (rules I1 to I4): [`Session::session_binding`] is step one
-//!   and [`PendingBinding::seal`] step two. The pending value holds the session
-//!   mutably between the two, so the record cannot change in between, and the
-//!   seal checks that the sealed message names the signed base key before the
-//!   stored record moves.
-//! - **Responder** (rules V1 to V5): `UnboundFirstMessage::bind` in
-//!   `first_message` calls the crate-private `verify_for_responder`.
-//!
-//! The statement is `pigeon_proto::session_binding::session_binding_signed_bytes`,
-//! rebuilt from authenticated values by the verifier and never parsed. The
-//! signature is `XEdDSA` through [`DeviceAuthKey::sign`] and
-//! [`DeviceAuthPublicKey::verify`]; nothing new is signed, derived or drawn
-//! (ADR 0013 does not change). The signature is a transferable proof that the
-//! initiator's device started a session with the responder's device
-//! ("Deniability of contact" in the ADR): it is never logged, stored or
-//! forwarded, which is why it has its own type.
+//! Initiator (I1 to I4): [`Session::session_binding`] then
+//! [`PendingBinding::seal`], which holds the session mutably and checks the
+//! signed base key before the record moves. Responder (V1 to V5):
+//! `UnboundFirstMessage::bind` calls `verify_for_responder`. The statement is
+//! `pigeon_proto::session_binding::session_binding_signed_bytes`, rebuilt by
+//! the verifier from authenticated values, never parsed; `XEdDSA` through
+//! [`DeviceAuthKey::sign`] and [`DeviceAuthPublicKey::verify`], nothing new
+//! drawn (ADR 0013). The signature is a transferable proof of contact
+//! ("Deniability of contact"), so it has its own type and is never logged,
+//! stored or forwarded. Notes: ADR 0011 section 2.6.8, `session/binding.rs`.
 
 use std::fmt;
 

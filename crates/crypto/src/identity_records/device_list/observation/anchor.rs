@@ -1,30 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The fixed anchor of ADR 0027 sections 2.4 and 2.6: this device's own key,
-//! its **listing id** L and the **baseline tombstone set** T, the input of
-//! every observation step after the profile's baseline.
+//! its listing id L and the baseline tombstone set T, the input of every
+//! observation step after the profile's baseline.
 //!
-//! L and T are fixed once, when the profile's first observed set is written,
-//! and are never read from the current observed set: displacement is judged
-//! on each list alone against them, which keeps the step order independent
-//! and lets a stale list that lowers the own key's id in the set hide nothing
-//! (section 2.4, "Why a fixed anchor and not the joined set"). An
-//! [`OwnDeviceAnchor`] is made only by the baseline constructors of
-//! [`super::transition::ObservedTransition`] (account creation, recovery,
-//! activation of a linked device) and by the strict decode of its stored
-//! form, [`OwnDeviceAnchor::from_bytes`].
-//!
-//! The stored form, all integers big endian:
-//!
-//! ```text
-//! format (1)        = 0x01
-//! own key (33)      canonical device key (ADR 0001 section 2.9)
-//! listing id (1)    1..=127
-//! count (2)         0..=1024
-//! count × device key (33), canonical, strictly ascending, each larger than
-//!                   the own key and held by the observed set as revoked
-//! ```
-//!
-//! Public data: keys and an id that every verified list of the account shows.
+//! L and T are fixed once, when the first observed set is written, and never
+//! read from the current set: displacement is judged on each list alone against
+//! them, so the step order stays independent and a stale list that lowers the
+//! own key's id hides nothing (section 2.4, "Why a fixed anchor and not the
+//! joined set"). [`OwnDeviceAnchor`] is made only by the baseline constructors
+//! of [`super::transition::ObservedTransition`] and by the strict decode
+//! [`OwnDeviceAnchor::from_bytes`]. The stored form has one encoding (canonical
+//! keys, ADR 0001 section 2.9; at most 1024 keys, strictly ascending). Public
+//! data. Layout: ADR 0027 section 10.2, `observation/anchor.rs`.
 
 use std::collections::BTreeMap;
 

@@ -3,23 +3,14 @@
 //! durability barrier on every target that is not unix.
 //!
 //! Off unix nothing in this crate can prove or make a file owner-only, nor sync
-//! a directory, yet. Each item here therefore answers
-//! [`io::ErrorKind::Unsupported`] without any call to the file system: never
-//! `true`, never success, so no caller can take an unprotected key file for a
-//! protected one (fail closed), and no commit of the barrier (module `barrier`
-//! on unix) moves, links or removes a file it cannot make durable. A target's
-//! own implementation replaces each item when it lands, one owner per item.
-//!
-//! The module is compiled on those targets and natively under `cfg(test)`, so
-//! the answers are tested on the Linux test host.
-//!
-//! The two `test-support` helpers at the end, `permission_bits_of` and
-//! `widen`, are test support only (compiled with that feature on a target that
-//! is not unix, never in a product build, and natively under `cfg(test)` so
-//! their answers are tested too; the module gate `any(test, not(unix))` and
-//! the item gate `any(test, feature = "test-support")` together give that
-//! set): they answer fail-open so the mode tests of other crates read one
-//! answer on every platform, and no product decision reads them.
+//! a directory, yet, so each item answers [`io::ErrorKind::Unsupported`] with
+//! no file-system call: never `true`, never success (fail closed), and no
+//! barrier commit moves, links or removes a file it cannot make durable. A
+//! target's own implementation replaces each item, one owner per item. The
+//! module is also compiled natively under `cfg(test)`. The two `test-support`
+//! helpers `permission_bits_of` and `widen` answer fail-open for the mode tests
+//! of other crates, and no product decision reads them. Their gates: ADR 0008
+//! section 2.10.2, `key_files/off_unix.rs`.
 
 use std::fs::{File, Metadata, OpenOptions};
 use std::io;

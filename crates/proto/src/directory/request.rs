@@ -2,22 +2,17 @@
 //! The requests of `/pigeon/directory/0` (ADR 0014 section 2.2): typed values
 //! built from untrusted bytes in the order of section 2.5 steps 1 and 2.
 //!
-//! 1. **Size, before protobuf.** The stream cap and the cap of the kind of
-//!    request, chosen from the first byte ([`caps`]); a first byte that is no
-//!    request tag is refused here, before protobuf reads anything.
-//! 2. **One body field, before protobuf.** The body named by that first byte
-//!    must be the only field of the envelope: it spans the whole message. A
-//!    `publish_prekeys` body is also walked for its `one_time_prekeys`
-//!    count, so protobuf never collects more entries than the cap.
-//! 3. **Protobuf, then the canonical re-encode check:** a request is accepted
-//!    only if it re-encodes to exactly the received bytes (no unknown field, no
-//!    explicit default, no padded varint; ADR 0011 section 2.6).
-//! 4. **Fields:** exact lengths, a `device_id` outside 1 to 127 refused as
-//!    the `uint32` it arrived as, a record kind of the closed list, the bundle
-//!    and the batch by [`DeviceBundle`] and [`PrekeyBatch`].
+//! 1. Size, before protobuf: the stream cap and the cap of the kind of request
+//!    ([`caps`]); a first byte that is no request tag is refused here.
+//! 2. One body field, before protobuf: the body named by the first byte spans
+//!    the whole message; a `publish_prekeys` body is walked for its
+//!    `one_time_prekeys` count.
+//! 3. Protobuf, then the canonical re-encode check (ADR 0011 section 2.6).
+//! 4. Fields: exact lengths, a `device_id` outside 1 to 127 refused as its
+//!    `uint32`, a closed record kind, [`DeviceBundle`] and [`PrekeyBatch`].
 //!
-//! No cryptography happens here (ADR 0004): keys are not checked for form and
-//! no signature is verified.
+//! No cryptography here (ADR 0004). Notes: ADR 0014 section 2.6.3,
+//! `directory/request.rs`.
 
 use prost::Message as _;
 

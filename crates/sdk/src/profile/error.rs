@@ -85,7 +85,7 @@ pub enum ProfileError {
     /// and open again. The error carries no path.
     #[error("the profile is already open in another handle or process")]
     AlreadyOpen,
-    /// This build runs on a native target the platform does not admit yet
+    /// This build runs on a native target the platform does not admit
     /// (`pigeon_platform::target_gate`): no key file, lock or database was
     /// created or read. Prints the one line of [`TargetRefused`], no path.
     #[error(transparent)]
@@ -151,6 +151,10 @@ pub enum StoredRecord {
     /// The custody ledger of the one-time prekeys (`prekeys.custody.v1`): no
     /// key is stamped or kept by a damaged ledger.
     CustodyLedger,
+    /// The signed bundle of the last static prekey rotation and its time
+    /// (`prekeys.rotation.v1`): nothing is sent or rotated over a damaged
+    /// record.
+    RotationRecord,
 }
 
 impl StoredRecord {
@@ -178,6 +182,7 @@ impl std::fmt::Display for StoredRecord {
             Self::RetiredPrekeys => "the record of the retired one-time prekeys",
             Self::ListingVersion => "the record of the listing that listed this device",
             Self::CustodyLedger => "the custody ledger of the one-time prekeys",
+            Self::RotationRecord => "the record of the last static prekey rotation",
         })
     }
 }
@@ -213,9 +218,7 @@ impl std::fmt::Display for NodeFaultCause {
             Self::BeyondWindow => {
                 "the floor it holds is further above what this device signed than a signature \
                  can answer, so this profile may be a restored copy of a key that went on, or \
-                 the node is wrong; try the node again later, and if every answer is the same, \
-                 run `recover --give-up` on this profile (it shows what would be lost and asks \
-                 you to accept it) and then run `recover` again"
+                 the node is wrong"
             }
             Self::NoCurrentReported => "it answered stale and named no floor",
             Self::NoSuccessor => "there is no number above its floor that this device can sign",

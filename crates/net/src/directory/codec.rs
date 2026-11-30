@@ -1,35 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `libp2p` request-response codecs for `/pigeon/directory/0` (ADR 0014
-//! section 2.1), in the node and the client role.
-//!
-//! One request and one response per stream. A stream is read **up to the cap
-//! of the message it carries**, chosen from its first byte
-//! ([`request_cap`] or
-//! [`response_cap`]), plus one byte, before
-//! anything is buffered or parsed: a fetch request is never read past 129
-//! bytes, and a stream that starts with a byte no message starts with is not
-//! read further. A message over its cap is an error of the stream (nothing is
-//! answered); a message that fits but is not valid is delivered as
-//! [`DirectoryRequest::Unreadable`] so that it is answered `INVALID`.
-//!
-//! Two roles share that framing, so it exists once:
-//!
-//! - [`DirectoryCodec`] is the node side (`pigeon-node`): it reads requests and
-//!   writes responses.
-//! - [`DirectoryClientCodec`] is the client side (`pigeon-sdk`): it writes
-//!   requests and reads responses, and refuses to serve the protocol. The
-//!   client swarm never announces inbound support, so reading a request or
-//!   writing a response is refused as unsupported.
-//!
-//! **Memory.** The node codec holds a [`ByteBudget`] of bytes in flight (ADR 0021
-//! section 2.14): after the first byte of a request it reserves the cap that byte
-//! names, and a request that does not fit is refused as
-//! [`DirectoryNodeRequest::OverBudget`] before any other byte is read. The
-//! reserve rides in the [`DirectoryNodeRequest`] the node receives and returns to
-//! the budget when that value is dropped, whatever the way it ends. The answers
-//! carry what holds them in the response budget the same way
-//! ([`DirectoryAnswer`]). The client codec has no budget: it reads the response
-//! of its own request, which it asked for.
+//! `libp2p` request-response codecs for `/pigeon/directory/0` (ADR 0014 section
+//! 2.1), node and client role; one request and one response per stream. A
+//! stream is read up to the cap of the message its first byte names
+//! ([`request_cap`], [`response_cap`]) plus one byte, before anything is
+//! buffered or parsed: a fetch request is never read past 129 bytes, and a
+//! stream that starts with a byte no message starts with is not read further.
+//! A message over its cap is an error of the stream (nothing is answered); one
+//! that fits but is not valid is [`DirectoryRequest::Unreadable`], answered
+//! `INVALID`. Two roles share that framing:
+//! - [`DirectoryCodec`] (node): reserves the cap of the first byte from a
+//!   [`ByteBudget`]; what does not fit is [`DirectoryNodeRequest::OverBudget`]
+//!   (ADR 0021 section 2.14).
+//! - [`DirectoryClientCodec`] (client): no budget, it reads the response to its
+//!   own request. The client swarm never announces inbound support, so reading
+//!   a request or writing a response is refused as unsupported.
 
 use std::{future::Future, io, sync::Arc};
 

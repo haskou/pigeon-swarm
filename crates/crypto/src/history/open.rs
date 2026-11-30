@@ -1,23 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Reading a history object (ADR 0019 section 2.7).
+//! Reading a history object (ADR 0019 section 2.7). The order of the checks is
+//! the security property: everything the bytes alone decide comes first, and no
+//! key is derived until all of it passed.
 //!
-//! The order of the checks is the security property: everything that can be
-//! decided from the bytes alone is decided first, and no key is derived until
-//! all of it passed.
-//!
-//! 1. empty input: `Malformed`; 2. the format version on byte 0 alone; 3. fewer
-//!    than 35 bytes: `Malformed`; 4. the cipher id; 5. the key version (steps 1
-//!    to 5 are [`HistoryHeader::parse`]);
-//! 6. the expected object id, if the caller has one;
-//! 7. the body length against the canonical chunk layout, on the **full** object
-//!    length (`parse` ignores the bytes after the header);
-//! 8. the plaintext length against the caller's cap and the format ceiling;
-//! 9. only now: derive the keys and open the chunks in order, one
-//!    `AuthenticationFailed` for every chunk and every cause;
-//! 10. the plaintext is returned only after every chunk, the final one included,
-//!     verified. `Aes256GcmDecryption::decrypt` writes the plaintext before the
-//!     tag is checked, so the buffer is a [`Zeroizing`] one that is wiped before
-//!     any error leaves.
+//! Steps 1 to 5 are [`HistoryHeader::parse`]; 6, the expected object id; 7, the
+//! body length against the canonical chunk layout on the full object length; 8,
+//! the plaintext length against the caller's cap and the format ceiling; 9,
+//! only now the keys and the chunks in order, one `AuthenticationFailed` for
+//! every cause; 10, the plaintext is returned only after every chunk verified.
+//! `Aes256GcmDecryption::decrypt` writes before the tag is checked, so the
+//! buffer is [`Zeroizing`] and wiped before any error leaves. Steps in full:
+//! ADR 0019 section 2.12, `history/open.rs`.
 
 use zeroize::Zeroizing;
 

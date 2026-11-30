@@ -1,36 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The static part of a device bundle, signed by the device authentication
-//! key (ADR 0014 section 2.6): [`sign_device_bundle`] for the
-//! device, [`VerifiedDeviceBundle::verify`] for the node that stores it and
-//! for the client that fetched it, and
-//! [`VerifiedDeviceBundle::public_bundle`] to start a session from it with or
-//! without a one-time prekey.
+//! The static part of a device bundle, signed by the device authentication key
+//! (ADR 0014 section 2.6): [`sign_device_bundle`],
+//! [`VerifiedDeviceBundle::verify`] for the node and the fetching client, and
+//! [`VerifiedDeviceBundle::public_bundle`] to start a session.
 //!
-//! **Why the device key signs.** The libsignal signatures on the two prekeys
-//! are made by the identity key, which a revoked holder of the same device id
-//! also has. Signing the bundle with the device key, and verifying it under
-//! the key that the verifier's `DeviceList` makes active for the id, stops a
-//! node from serving the bundle of a revoked holder under a reused id.
-//!
-//! The verifier, in the order of ADR 0014 section 2.5:
-//!
-//! 1. the structure (`pigeon-proto`: exact lengths, device id in 1 to 127 as
-//!    received, Kyber type byte `0x0A` of ML-KEM-1024);
-//! 2. every key in canonical form: the identity, device, signed prekey
-//!    (ADR 0001 section 2.9); the Kyber key is checked for its length and
-//!    type byte only;
-//! 3. the account (the bundle's account and identity key are the ones of the
-//!    [`AccountKeys`] from a verified `IdentityDoc`), then the writer (the
-//!    device id and the device key are the active holder's, from the
-//!    verifier's `DeviceList`);
-//! 4. the device key's `XEdDSA` signature over the layout rebuilt from the
-//!    values, then both prekey signatures under the identity key. Every
-//!    `XEdDSA` signature must have a canonical scalar (`s < L`), so a bundle
-//!    has one encoding.
-//!
-//! The version floor is the node's (ADR 0014 section 2.9) and comes after the
-//! signature (section 2.5 step 5), so a peer without the device key never
-//! learns it.
+//! The device key signs because a revoked holder of a reused device id also has
+//! the identity key; the verifier checks the key the `DeviceList` makes active
+//! for the id. The verifier runs in the order of ADR 0014 section 2.5:
+//! structure (`pigeon-proto`), canonical keys (ADR 0001 section 2.9), the
+//! account and the writer, then the device key's `XEdDSA` signature and both
+//! prekey signatures, each with a canonical scalar (`s < L`), so a bundle has
+//! one encoding. The node's version floor (section 2.9) comes after the
+//! signature. Steps: ADR 0014 section 2.6.3, `device_bundle.rs`.
 
 use pigeon_proto::directory::{DeviceBundle, KyberPrekey, OneTimePrekey, SignedPrekey};
 

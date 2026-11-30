@@ -116,8 +116,7 @@ pub fn peer_holding(seed: &[u8; 64], batch_size: usize) -> Peer {
     let mut records = first_records(&account, &device_key, networks, &TestClock).unwrap();
     let batch = (batch_size > 0).then(|| {
         one_time_prekey_batch(
-            &account,
-            &device_key,
+            &account.batch_signer(&device_key).unwrap(),
             &mut records.private_prekeys,
             NODE_PEER_ID,
             FIRST_VERSION,

@@ -1,50 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The durable list of T1 set-up attempts, `<db>.t1-attempts` (ADR 0008 section
-//! 2.10, spec section 3.3).
-//!
-//! A T1 item is created only under a name already on this list, so an item whose
-//! `CreateItem` answered past the bound and landed later is still named by a
-//! record a later clean-up removes. This module owns
-//! the one format of the list and its only four writers:
-//!
-//! - [`record_attempt`] appends the name of a [`PreparedLocator`] and, only after
-//!   the atomic write returned (temporary file synced, renamed, directory synced),
-//!   mints the [`RecordedAttempt`] that owns the name and the borrow of the profile
-//!   lock the list was written under. It is the one place the
-//!   struct literal of an attempt exists, so no adapter and no other crate can make
-//!   one;
-//! - [`retire_attempts`] drops exactly the names it is given and removes the file,
-//!   with its temporaries, when the last entry goes;
-//! - [`record_superseded_name`] lists the name of a T1 locator that is about to go with origin
-//!   `0x02`, or rewrites its `0x01` entry to `0x02` in place (child module `superseded`);
-//! - [`remove_attempts_anyway`] drops `0x01` names for a confirmed remove-anyway and refuses
-//!   any `0x02` or unlisted name (child module `remove_anyway`).
-//!
-//! All four read and decode the file themselves under the lock and take no list from
-//! the caller, so a stale or empty list in memory can never overwrite a pending
-//! entry. The raw mutators of this crate refuse a target of the list
-//! (`KeyFileTarget::into_path`).
-//!
-//! **Why the format is here.** Every other format of a profile belongs to
-//! `pigeon-store` or `pigeon-crypto`; this one is the exception, because the mint
-//! must follow the durable write of exactly these bytes.
-//!
-//! **Layout v1** (not hashed, not signed; one encoding, every other form refused):
-//!
-//! ```text
-//! version 0x01 ‖ count u8 in 1..=8 ‖ count × (origin u8 ‖ length u16 BE in 1..=4096 ‖ name)
-//! ```
-//!
-//! `origin` is `0x01` for an attempt ([`record_attempt`]) or `0x02` for a
-//! superseded live name ([`record_superseded_name`]: the stray T1
-//! locator found after an unlock under another kind, and the old T1 locator of a
-//! kind change away from T1 or of a stale stray before a move onto T1). Count 0 is refused:
-//! an empty list is no file. Two entries with equal names, an unknown origin, a
-//! truncated entry and a byte after the last entry are refused too. Entries keep
-//! their append order, oldest first. The whole file is read with a cap of
-//! [`ATTEMPT_LIST_MAX_LEN`] bytes before it is parsed, and the count is checked
-//! before any entry is read. A malformed file is never rewritten: both writers
-//! fail and leave it byte for byte.
+//! 2.10, spec section 3.3): a T1 item is created only under a listed name, so
+//! an item that landed late is still named for a later clean-up. This module
+//! owns the one format of the list and its only four writers:
+//! [`record_attempt`] (mints the [`RecordedAttempt`] only after the atomic
+//! write returned; the one struct literal of an attempt), [`retire_attempts`],
+//! [`record_superseded_name`] and [`remove_attempts_anyway`]. All four read and
+//! decode the file themselves under the lock, so a stale list in memory never
+//! overwrites a pending entry; the raw mutators refuse a target of the list
+//! (`KeyFileTarget::into_path`). The format lives here because the mint must
+//! follow the durable write of these bytes. Layout v1 has one encoding: count 1
+//! to 8, origin `0x01` or `0x02`, names 1 to 4096 bytes, read with a cap of
+//! [`ATTEMPT_LIST_MAX_LEN`]; a malformed file is never rewritten. Notes: ADR
+//! 0008 section 2.10.2, `key_files/attempt_list.rs`.
 
 use std::fmt;
 use std::io;

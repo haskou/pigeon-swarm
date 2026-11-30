@@ -300,8 +300,7 @@ impl Correspondent {
             )
             .unwrap();
             let batch = one_time_prekey_batch(
-                account,
-                key,
+                &account.batch_signer(key).unwrap(),
                 &mut records.private_prekeys,
                 b"mesh node",
                 FIRST_VERSION,

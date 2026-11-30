@@ -2,33 +2,18 @@
 //! The reply of kind "refused" (ADR 0025 section 2.8.4, "When the new device
 //! sends it"): the local user says the account numbers differ, the new device
 //! tells the existing device once on the provisioning session, and wipes.
-//!
-//! The order of [`Machine::numbers_differ`] is the rule:
-//!
+//! The order of [`Machine::numbers_differ`] is the rule (section 2.8.9):
 //! 1. a cancel, the hard cap and the reply cut-off
-//!    ([`REPLY_DEADLINE`](crate::timers::REPLY_DEADLINE)) are checked first:
-//!    after any of them nothing is sealed, dialled or sent, only the wipe runs;
-//! 2. the two bytes `01 02` are sealed on the temporary session (padded by the
-//!    normal rule, built in a `SecretPayload`);
-//! 3. the one `Put` goes to the mailbox of the existing device with the grant
-//!    the provisioning carried for it (section 2.8.2). The connection to the
-//!    node is opened first, which may take up to the transport's operation
-//!    timeout (30 s), so the cut-off and the cancel are checked again after the
-//!    dial, inside [`ReplyContext::put_reply`], right before the `Put` and with
-//!    no await between that check and the call that starts it. A `Put` that
-//!    starts in time runs up to the same timeout;
-//! 4. the wipe runs whatever 1 to 3 did. It is not a step the `Put` can skip:
-//!    the outcome of 1 to 3 is a value, and the wipe comes after it in the
-//!    caller. The wipe waits for the `Put`, which is bounded by the transport's
-//!    operation timeout for the dial and again for the request (30 s each), so
-//!    the seed stays in memory for at most about a minute longer on a node that
-//!    never answers. A refused reply that is lost only costs the existing
-//!    device its own LV10 timeout (availability, R18).
-//!
-//! No fresh `DeviceList` is fetched (R3 guards a reply that hands over keys;
-//! this one carries none, and a fetch would make the wipe depend on the
-//! network). The session accepts the seal against the `DeviceList` the
-//! provisioning itself carried, in which the existing device is active.
+//!    ([`REPLY_DEADLINE`](crate::timers::REPLY_DEADLINE)) come first: after
+//!    any of them nothing is sealed, dialled or sent, only the wipe runs;
+//! 2. the two bytes `01 02` are sealed on the temporary session;
+//! 3. the one `Put` goes to the mailbox of the existing device; the cut-off and
+//!    the cancel are checked again after the dial, in
+//!    [`ReplyContext::put_reply`], with no await before the `Put` starts;
+//! 4. the wipe runs whatever 1 to 3 did and waits for the `Put` (30 s for the
+//!    dial and 30 s for the request), so the seed stays in memory for about a
+//!    minute longer at most. No fresh `DeviceList` is fetched: R3 guards a
+//!    reply that hands over keys, and this one carries none.
 
 use super::{Held, Machine, ReplyContext, Stage, WipeReason, reply_step::PutOutcome};
 use crate::{

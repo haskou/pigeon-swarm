@@ -1,29 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The prepared name of a set-up attempt, what [`FactorSource::create`] makes, and
-//! what a removal found (ADR 0008 sections 2.7 and 2.10).
-//!
-//! A T1 item is created only under a name that the caller has already written to
-//! its durable per-profile attempt list (`pigeon-store` `KeyFiles`).
-//! A `CreateItem` whose reply comes past the bound can still land after the adapter
-//! gave up, so the name has to be on disk before the call, where a later
-//! clean-up finds it. The types carry that order:
-//!
-//! 1. [`FactorSource::prepare_locator`] returns a [`PreparedLocator`]: only a T1
-//!    adapter of this crate makes one (no public constructor in a product build, no
-//!    `Clone`, `Copy` or `Default`), so no caller can record a name of its own;
-//! 2. the durable write of that name into the attempt list consumes it and mints
-//!    the one [`RecordedAttempt`] that owns the name and the borrow of the profile
-//!    lock it was written under (module `key_files::attempt_list`);
-//! 3. [`FactorSource::create`] takes the attempt by value ([`NewKey::Stored`]),
-//!    never a bare locator, stores under exactly its name, and hands it back only
-//!    on success ([`Created::Stored`]); on an error it is dropped, because the
-//!    record is already durable. One record reaches one `create`.
-//!
-//! [`Removal`] tells the caller whether a record may be retired; every error keeps
-//! it ([`retires_the_record`]).
-//!
-//! [`FactorSource::prepare_locator`]: super::FactorSource::prepare_locator
-//! [`FactorSource::create`]: super::FactorSource::create
+//! The prepared name of a set-up attempt, what `FactorSource::create` makes,
+//! and what a removal found (ADR 0008 sections 2.7 and 2.10). A late
+//! `CreateItem` can land after the adapter gave up, so the name is on disk
+//! before the call, in this order: `prepare_locator` returns a
+//! [`PreparedLocator`], which only a T1 adapter of this crate makes (no public
+//! constructor, `Clone`, `Copy` or `Default`); its durable write into the
+//! attempt list consumes it and mints the one [`RecordedAttempt`] with the
+//! lock's borrow; `create` takes the attempt by value ([`NewKey::Stored`]),
+//! stores under exactly its name and hands it back only on success
+//! ([`Created::Stored`]). One record reaches one `create`. [`Removal`] says
+//! whether a record may be retired; every error keeps it
+//! ([`retires_the_record`]). Notes: ADR 0008 section 2.10.2,
+//! `keystore/attempt.rs`.
 
 use super::{FactorSourceError, KeyLocator, RecordedAttempt, T1Value};
 

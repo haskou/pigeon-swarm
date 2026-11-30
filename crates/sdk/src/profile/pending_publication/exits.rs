@@ -8,32 +8,34 @@
 //!
 //! # When O2 applies
 //!
-//! A device that stopped after it signed its bundle and its batch sends the same
-//! bytes again, which the node answers as applied. After a purge (the key was
-//! active, then standby while a larger key held the id, then active again) the
-//! node keeps only the floor, so the same bytes are at the floor and the answer
-//! is `STALE`. Every other refusal of a resend still signs nothing and keeps the
-//! record and the profile. [`send_publication`](super::send_publication) calls
-//! [`resign`] on a `STALE` answer, so the linking tail, `activate`, `finish` and
-//! `resume` all have this one decision and no second copy.
+//! A device that stopped after it signed its bundle and its batch sends the
+//! same bytes again, which the node answers as applied. After a purge (the key
+//! was active, then standby while a larger key held the id, then active again)
+//! the node keeps only the floor, so the same bytes are at the floor and the
+//! answer is `STALE`. Every other refusal of a resend still signs nothing and
+//! keeps the record and the profile.
+//! [`send_publication`](super::send_publication) calls [`resign`] on a `STALE`
+//! answer, so the linking tail, `activate`, `finish` and `resume` all have this
+//! one decision and no second copy.
 //!
 //! # The decision
 //!
-//! - **The window.** `reported` is a hint from a node, not a value to adopt. The
-//!   device signs at `max(own, reported) + 1` only when `reported <= own + 1 024`
-//!   ([`RESIGN_WINDOW`]), where `own` is the highest number it signed
+//! - **The window.** `reported` is a hint from a node, not a value to adopt.
+//!   The device signs at `max(own, reported) + 1` only when `reported <= own +
+//!   1 024` (`RESIGN_WINDOW` of `pigeon_core::registration::resign`, which
+//!   decides it), where `own` is the highest number it signed
 //!   ([`SignedFloor`]). Above the window, with no number reported, or when the
 //!   successor does not exist, the answer is a node fault
 //!   ([`ProfileError::PublicationNodeFault`], with its [`NodeFaultCause`]):
 //!   nothing is signed or written. Only the floor beyond the window opens the
 //!   exit of a stuck publication (`recovery::finish::stuck`).
-//! - **One round per message.** A `STALE` answer to the bytes this module signed
-//!   is the same node fault; the counter stays at the value it was raised to
-//!   before the send.
+//! - **One round per message.** A `STALE` answer to the bytes this module
+//!   signed is the same node fault; the counter stays at the value it was
+//!   raised to before the send.
 //! - **The bundle** is signed again from its kept public content, verified in
 //!   this call under the keys of the account and the active device of a list
-//!   that was verified in this call. Nothing is read from the profile's own
-//!   key but the key that signs.
+//!   that was verified in this call. Nothing is read from the profile's own key
+//!   but the key that signs.
 //! - **The batch is always fresh.** New one-time keys with new ids, never the
 //!   kept public keys: some of them may have been served before the purge, and
 //!   publishing them again could hand one key to two senders (2.6 rules 1 and
@@ -62,7 +64,10 @@
 //! calls [`kept_for_this_node`] before it sends a kept publication, so this
 //! decision exists once.
 
-use pigeon_core::account::Account;
+use pigeon_core::{
+    account::Account,
+    registration::resign::{Numbers, Reported, ResignRefusal, SignedFloor, Stale, decide},
+};
 use pigeon_crypto::{
     clock::Clock,
     device_bundle::{VerifiedDeviceBundle, sign_device_bundle},
@@ -79,7 +84,7 @@ use super::{
     PendingPublication, PublicationState, first_refusal,
     new_batch::{BatchFor, directory_error},
     retired::StoredRetired,
-    signed_floor::{SignedFloor, StoredFloor},
+    signed_floor::StoredFloor,
     stamp_seconds,
 };
 use crate::{
@@ -88,11 +93,6 @@ use crate::{
     port::DirectoryNode,
     profile::{NodeFaultCause, Profile, ProfileError},
 };
-
-/// How far above the highest number the device signed a node may report and
-/// still be believed (spec section 1, decision row "Re-sign window and
-/// publication exits": 1 024 above own).
-pub(crate) const RESIGN_WINDOW: u64 = 1_024;
 
 mod moving;
 mod replacement;
@@ -173,21 +173,6 @@ where
     moving::move_to::<N, E>(directory, profile, keys, &kept, reached.node_address).await
 }
 
-/// Which message a node answered `STALE`, with the floor it reported (`None`
-/// when the answer carried none, which only a faulty node gives).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Stale {
-    /// The bundle was answered `STALE`.
-    Bundle(Option<u64>),
-    /// The batch was answered `STALE`.
-    Batch(Option<u64>),
-}
-
-/// The floor a `STALE` answer reported, `None` when the answer carried none
-/// (which only a faulty node gives, since the wire requires one).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Reported(pub(super) Option<u64>);
-
 /// The floor `error` reports, if it is a `STALE` answer; `None` for any other
 /// failure.
 #[expect(clippy::wildcard_enum_match_arm, reason = "TransportError: rest None")]
@@ -199,30 +184,6 @@ pub(super) const fn stale_floor(error: &TransportError) -> Option<Reported> {
         } => Some(Reported(*current)),
         _ => None,
     }
-}
-
-/// The number above `highest`, or `None` when there is none to sign: the
-/// largest `u64` is never signed (ADR 0014 section 2.9, no successor).
-pub(super) const fn successor(highest: u64) -> Option<u64> {
-    match highest.checked_add(1) {
-        Some(next) if next != u64::MAX => Some(next),
-        _ => None,
-    }
-}
-
-/// The number to sign after a node reported `reported` with `own` the highest
-/// signed: `max(own, reported) + 1`, only when `reported <= own + 1 024`.
-///
-/// The cause of a refusal is set here, where it arises, never rebuilt later.
-pub(super) fn after_stale(own: u64, reported: Option<u64>) -> Result<u64, NodeFaultCause> {
-    let reported = reported.ok_or(NodeFaultCause::NoCurrentReported)?;
-    let window_end = own
-        .checked_add(RESIGN_WINDOW)
-        .ok_or(NodeFaultCause::NoSuccessor)?;
-    if reported > window_end {
-        return Err(NodeFaultCause::BeyondWindow);
-    }
-    successor(own.max(reported)).ok_or(NodeFaultCause::NoSuccessor)
 }
 
 /// Reads a failed second send: a `STALE` answer to bytes this module signed is
@@ -256,48 +217,23 @@ pub(super) fn publication_changed(error: StoreError) -> ProfileError {
     }
 }
 
-/// The numbers a re-sign signs.
-struct Numbers {
-    /// The new bundle version, or `None` when the bundle is kept.
-    bundle_version: Option<u64>,
-    /// The sequence of the new batch.
-    batch_sequence: u64,
-}
-
 /// Decides the numbers of a re-sign from the floor of the device and the
 /// answer, or the node fault, with its cause, when there is none to sign.
-fn decide(
+fn numbers_for(
     own: SignedFloor,
     stale: Stale,
     kept: &PendingPublication,
 ) -> Result<Numbers, ProfileError> {
-    let numbers = match stale {
-        Stale::Bundle(reported) => bundle_numbers(own, reported),
-        Stale::Batch(reported) => {
-            after_stale(own.batch_sequence, reported).map(|sequence| Numbers {
-                bundle_version: None,
-                batch_sequence: sequence,
-            })
-        }
-    };
-    numbers.map_err(|cause| node_fault(kept, cause))
+    decide(own, stale).map_err(|refusal| node_fault(kept, refusal.into()))
 }
 
-/// The numbers after a `STALE` answer to the bundle: the bundle above the floor
-/// the node reported, and the batch one above the highest sequence signed. A
-/// batch with no successor is [`NodeFaultCause::NoSuccessor`], whatever the floor.
-fn bundle_numbers(own: SignedFloor, reported: Option<u64>) -> Result<Numbers, NodeFaultCause> {
-    match (
-        after_stale(own.bundle_version, reported),
-        successor(own.batch_sequence),
-    ) {
-        (Ok(version), Some(sequence)) => Ok(Numbers {
-            bundle_version: Some(version),
-            batch_sequence: sequence,
-        }),
-        (Err(NodeFaultCause::NoCurrentReported), _) => Err(NodeFaultCause::NoCurrentReported),
-        (Err(NodeFaultCause::BeyondWindow), Some(_)) => Err(NodeFaultCause::BeyondWindow),
-        _ => Err(NodeFaultCause::NoSuccessor),
+impl From<ResignRefusal> for NodeFaultCause {
+    fn from(refusal: ResignRefusal) -> Self {
+        match refusal {
+            ResignRefusal::BeyondWindow => Self::BeyondWindow,
+            ResignRefusal::NoCurrentReported => Self::NoCurrentReported,
+            ResignRefusal::NoSuccessor => Self::NoSuccessor,
+        }
     }
 }
 
@@ -329,9 +265,9 @@ where
     let _ = profile.refuse_sending_when_removed()?;
     let device = listed_device::<N, E>(directory, profile, keys).await?;
     require_unchanged(profile, kept)?;
-    let stored = StoredFloor::read(profile, SignedFloor::of(kept))?;
+    let stored = StoredFloor::read(profile, kept.signed_floor())?;
     let retired = StoredRetired::read(&profile.database)?;
-    let numbers = decide(stored.floor, stale, kept)?;
+    let numbers = numbers_for(stored.floor, stale, kept)?;
     let bundle = match numbers.bundle_version {
         Some(version) => {
             let own = profile.stored_account()?;

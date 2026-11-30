@@ -1,20 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The read proof of an intro queue, `ReadIntro` (ADR 0021 section 2.7).
+//! The read proof of an intro queue, `ReadIntro` (ADR 0021 section 2.7): after
+//! an "intro read" challenge for the queue key, the device signs with `XEdDSA`
+//! by its device authentication key, the active holder of `device_id` in the
+//! node's join (ADR 0014 section 2.4), the node-bound message
+//! `pigeon.intro-read.v1 || node_peer_id || account_id || device_id || nonce`.
 //!
-//! The device reads its intro queue after a challenge with the purpose "intro
-//! read" for the queue key, and proves it with an `XEdDSA` signature by its
-//! **device authentication key**, the active holder of `device_id` in the
-//! node's join of the `DeviceList`s (ADR 0014 section 2.4):
-//!
-//! ```text
-//! pigeon.intro-read.v1 || u8 len(node_peer_id) || node_peer_id || account_id (32) || u8 device_id || nonce (32)
-//! ```
-//!
-//! The device key is the right key here because the queue is already named by
-//! the account (ADR 0021 section 2.7), and it lets the node refuse a revoked
-//! key. For linking, the key is the temporary bundle's device key. Which key is
-//! the active holder, the purpose of the challenge and the single use of the
-//! nonce are the node's checks; this module is the signature.
+//! The device key is right because the queue is named by the account, and it
+//! lets the node refuse a revoked key; for linking it is the temporary bundle's
+//! device key. The active holder, the challenge's purpose and the nonce's
+//! single use are the node's checks; this module is the signature. Notes: ADR
+//! 0011 section 2.6.8, `intro_read_proof.rs`.
 
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::INTRO_READ_DOMAIN;

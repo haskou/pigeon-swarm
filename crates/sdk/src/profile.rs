@@ -31,8 +31,7 @@ use pigeon_store::{
     received_grants::SenderDeviceAddress,
 };
 
-// The unit tests of this crate reach these through `use super::*` (the open chain
-// that uses them moved to `open/`).
+// The unit tests of this crate reach these through `use super::*`.
 #[cfg(test)]
 use pigeon_crypto::seed::Seed;
 #[cfg(test)]
@@ -43,7 +42,6 @@ pub(crate) use self::authorization::SpentAuthorization;
 pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAuthorization};
 pub(crate) use self::devices::grants::receive::Received;
 pub use self::devices::removal_preview::RemovalPreview;
-pub use self::devices::rotation_schedule::{RotationDelay, RotationDelayError};
 pub use self::devices::{own_exit, own_observation, own_records};
 pub use self::directory::contact_device_notices;
 pub use self::directory::trust::ContactTrust;
@@ -66,6 +64,7 @@ use self::{
 };
 pub use crate::linking::{InboxOutcome, MessageSender};
 use crate::{error::SdkError, linking::OwnLinking};
+pub use pigeon_core::rotation::{RotationDelay, RotationDelayError};
 
 /// A device's profile, open: what the device keeps between runs.
 ///
@@ -88,7 +87,7 @@ pub struct Profile {
     /// password ([`Profile::authorize`]), which reads the key file again.
     database_path: PathBuf,
     /// The Argon2id cost policy of the environment this profile was opened or
-    /// created in (ADR 0002 section 2.3, amendment 2026-11-10): every later
+    /// created in (ADR 0002 section 2.3): every later
     /// read and write of its key files (the confirmation by password, the
     /// password change, the protection read, the removal) runs under it, so
     /// the cost never changes while the profile is open. Always

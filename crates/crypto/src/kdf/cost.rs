@@ -1,22 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The Argon2id cost policy of a password wrap: which 30-byte headers it
-//! reads, which header it writes, whether it raises `m`, and how it derives
-//! `pw_key` (ADR 0002 sections 2.3 to 2.5).
+//! The Argon2id cost policy of a password wrap: which 30-byte headers it reads,
+//! which header it writes, whether it raises `m`, and how it derives `pw_key`
+//! (ADR 0002 sections 2.3 to 2.5).
 //!
-//! [`KdfCost::PRODUCTION`] is the only value a product build can name. It
-//! delegates byte for byte to the reader window of `header` (unchanged), the
-//! raise policy of `upgrade` and the derivation of `derivation`.
-//!
-//! The one other policy is the test cost of the ADR 0002 section 2.3
-//! amendment 2026-11-10 (`test_cost`, `m` = 16 MiB since the amendment
-//! 2026-11-20, `t` = 1, `p` = 4). It is
-//! compiled only with the `test-support` feature and has no runtime selector:
-//! no environment variable, configuration value, command-line flag,
-//! `Default`, `Deserialize` or `FromStr` reaches it. Code that names it fails
-//! a product build, and `tools/dev/product-artifact-check.sh` fails a product
-//! artifact that holds its symbols.
-//!
-//! The rules trait `CostRules` is crate-private, so no other crate can add a policy.
+//! [`KdfCost::PRODUCTION`] is the only value a product build can name; it
+//! delegates byte for byte to `header`, `upgrade` and `derivation`. The one
+//! other policy, the test cost (`test_cost`, ADR 0002 section 2.3), is compiled
+//! only with the `test-support` feature and has no runtime selector: no
+//! environment variable, configuration value, command-line flag, `Default`,
+//! `Deserialize` or `FromStr` reaches it, and
+//! `tools/dev/product-artifact-check.sh` fails a product artifact that holds
+//! its symbols. The rules trait `CostRules` is crate-private, so no other crate
+//! adds a policy. Notes: ADR 0002 section 2.12.2, `kdf/cost.rs`.
 
 use std::time::Duration;
 

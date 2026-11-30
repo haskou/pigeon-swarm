@@ -1,20 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A batch of one-time prekeys (`PublishPrekeysRequest`, ADR 0014 §2.2,
-//! §2.6 rule 3): its validated values, the bytes the device key signs and its
-//! protobuf form.
+//! A batch of one-time prekeys (`PublishPrekeysRequest`, ADR 0014 sections 2.2
+//! and 2.6 rule 3): its validated values, the bytes the device key signs
+//! (`pigeon.prekey-batch.v1`, ADR 0001 section 2.3 \[A14\]) and its protobuf
+//! form.
 //!
-//! The signed layout (ADR 0014 §2.6; ADR 0001 §2.3 \[A14\]), integers big-endian:
-//!
-//! ```text
-//! "pigeon.prekey-batch.v1" || u8 len(node_peer_id) || node_peer_id
-//! || account_id (32) || u8 device_id || u64 sequence || u8 count
-//! || count x (u32 id || public_key (33))
-//! ```
-//!
-//! The node peer id is not in the request: the node puts its own in, so a
-//! batch signed for one node never verifies at another (ADR 0014 §2.9). The
+//! The node peer id is not in the request: the node puts its own in, so a batch
+//! signed for one node never verifies at another (ADR 0014 section 2.9). The
 //! one variable part has a length prefix and the list a count, so the message
-//! parses without its total length.
+//! parses without its total length. Layout: ADR 0014 section 2.6.3,
+//! `directory/prekey_batch.rs`.
 
 use prost::Message as _;
 

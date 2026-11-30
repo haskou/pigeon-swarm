@@ -1,22 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The mark window against a real `gnome-keyring-daemon` whose backing database is
-//! switched under one unique bus name (spec section 3.15.5, The bus). The pin of row
-//! R-A is covered by the witness tests of [`super::witness`], which use the helpers
-//! of this module.
+//! The mark window against a real `gnome-keyring-daemon` whose backing database
+//! is switched under one unique bus name (spec section 3.15.5, The bus); the
+//! witness tests of [`super::witness`] use its helpers.
 //!
-//! `gnome-keyring` 42.1 serves a replaced `login.keyring` from its next request on
-//! when the file and its folder carry a modification time in a new whole second;
-//! a second replacement inside the same second is never seen.
-//! [`Databases::switch_to`] renames a saved file over the live one, gives both a
-//! fresh second and asserts through the control script that the daemon serves the
-//! target. The owner of the bus name never changes, so the owner pin of the bus
-//! cannot see the switch: only the two reads of the store mark can.
-//!
-//! A switch inside an operation runs from a pause of the call seam, chained so that
-//! it lands right before the n-th call of a method ([`plant_before_the_nth`]). A
-//! pause that panics ends the operation as `Unclassified`, the answer most of these
-//! tests expect, so every test also asserts the switches that completed
-//! ([`assert_the_switches`]) and that no planted pause is left.
+//! [`Databases::switch_to`] renames a saved file over the live one with a fresh
+//! whole second (`gnome-keyring` 42.1 sees no second replacement inside one
+//! second) and asserts that the daemon serves the target; the owner never
+//! changes, so only the two mark reads can see the switch. A switch inside an
+//! operation runs from a pause of the call seam before the n-th call
+//! ([`plant_before_the_nth`]); since a panicking pause also ends as
+//! `Unclassified`, every test asserts the completed switches
+//! ([`assert_the_switches`]) and that no pause is left. Notes: ADR 0008 section
+//! 2.10.2, `daemon_tests/mark_window.rs`.
 
 use std::collections::HashMap;
 use std::fs::File;

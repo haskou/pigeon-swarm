@@ -1,36 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The proof of an identity conflict: an `IdentityDoc` of a pinned account,
-//! signed by its pinned identity key, that carries another PQ key (user
-//! decision U1 of 2026-11-07, option A; ADR 0012 section 2.8, "Proof of an
-//! identity conflict"; ADR 0011 section 2.6, "Which keys verify").
+//! signed by its pinned identity key, that carries another PQ key (decision U1,
+//! option A; ADR 0012 section 2.8, "Proof of an identity conflict"; ADR 0011
+//! section 2.6, "Which keys verify").
 //!
-//! The `AccountId` commits to both identity keys (spec section 3.13.7), so such a
-//! record is inconsistent by construction: its keys do not hash to its
-//! `account_id`, because its PQ key is foreign.
-//! [`VerifiedIdentityDoc::verify`](super::identity_doc::VerifiedIdentityDoc::verify)
-//! refuses it at the `AccountId` step (`WrongAccount`) before any signature
-//! work, and keeps doing so: a pinned PQ key is never replaced. The meaning of
-//! a proof: the pinned classical identity key signed a conflicting PQ key, so
-//! that classical key is broken; the conversation stays blocked and nothing is
-//! re-pinned. [`IdentityConflict::prove`]
-//! is a separate reader of the same bytes, not a mode of `dual_verify`. It shows
-//! only that the holder of the account's identity key signed identity material
-//! that conflicts with the pin, and nothing else:
-//!
-//! - it rests on the classical signature alone and never checks the ML-DSA-87
-//!   signature, because its key is the one in question;
-//! - it never returns a verified record, an [`AccountKeys`] or a PQ public key,
-//!   and it takes the pinned keys by reference, so it cannot re-pin;
-//! - it costs at most one `XEdDSA` check, and nothing on every refusal before
-//!   the signature (steps 1 to 8 of [`IdentityConflict::prove`]).
-//!
-//! **Custom construction** (flagged for security review): the classical-only
-//! proof is the user-signed exception to the rule that a verifier requires both
-//! signatures (ADR 0012 section 2.8). A quantum forger of `XEdDSA` could raise
-//! a false conflict, which blocks a conversation (availability) and never
-//! adopts a key (`docs/security/threat-model.md` section 2.12, "False identity
-//! conflict"). It is for a client that holds the pin; a node caller would need
-//! a gated entry (`crate::signature_gate`) of its own.
+//! The `AccountId` commits to both keys, so every verifier refuses such a
+//! record at the `AccountId` step and a pinned PQ key is never replaced.
+//! [`IdentityConflict::prove`] is a separate reader of the same bytes, not a
+//! mode of `dual_verify`: it rests on the classical signature alone, never
+//! returns a verified record, an [`AccountKeys`] or a PQ key, takes the pinned
+//! keys by reference so it cannot re-pin, and costs at most one `XEdDSA` check.
+//! Custom construction, flagged for security review: a quantum forger could
+//! raise a false conflict (availability only, `docs/security/threat-model.md`
+//! section 2.12). A node caller would need a gated entry. Notes: ADR 0012
+//! section 2.13, `identity_records/identity_conflict.rs`.
 
 pub mod error;
 

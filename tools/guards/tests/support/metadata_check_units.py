@@ -480,7 +480,7 @@ class Lints(Fresh):
 
 
 class CargoConfigs(Fresh):
-    """Cargo configuration of the tree: no source replacement, no `paths`, no getrandom backend cfg (ADR 0004 section 10)."""
+    """Cargo configuration of the tree: no source replacement, no `paths`, no getrandom backend cfg (ADR 0029)."""
 
     def check(self, relative, text):
         self.write(relative, text)

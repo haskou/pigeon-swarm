@@ -1,21 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The stored form of one device key: its entry, and the conversion to and
-//! from the `DeviceList` record's entries (for one key, and for a whole set).
+//! The stored form of one device key: its entry, and the conversion to and from
+//! the `DeviceList` record's entries (for one key, and for a whole set).
 //!
-//! **Why reusing an id is safe** (decision S2, ADR 0011 section 2.6, the
-//! module documentation of `device_list` points here): libsignal finds a
-//! session by (name, device id) and, on send, checks only the remote identity
-//! key, which every device of an account shares (`message_encrypt`,
-//! `rust/protocol/src/session_management.rs` at `b2a5c30`). A device-bound
-//! session is opened with a `RemoteDevice`, whose libsignal address name
-//! includes a hash of the device key, so a session opened with the revoked
-//! holder of an id is never found for the new holder.
-//!
-//! **Pinned entries** (ADR 0011 section 2.6, merge list, points 3 and 4) exist
-//! only in a contact's reloaded list (`reload`): a live key the reload could
-//! not keep as listed. No pin leaves this crate on the wire: the record entry
-//! of a pin is a tombstone ([`Entry::to_record`]), and the signer refuses a set
-//! that holds one.
+//! Reusing an id is safe (decision S2, ADR 0011 section 2.6): libsignal finds a
+//! session by (name, device id) and checks only the shared identity key, but a
+//! device-bound session is opened with a `RemoteDevice` whose address name
+//! hashes the device key, so a session with the revoked holder of an id is
+//! never found for the new holder. Pinned entries (merge list, points 3 and 4)
+//! exist only in a contact's reloaded list (`reload`); no pin leaves this crate
+//! on the wire: its record entry is a tombstone ([`Entry::to_record`]) and the
+//! signer refuses a set that holds one. Notes: ADR 0011 section 2.6.8,
+//! `device_list/entry.rs`.
 
 use std::collections::BTreeMap;
 

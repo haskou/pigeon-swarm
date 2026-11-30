@@ -5,13 +5,8 @@
 //! module ([`signed_new_batch`], and [`signed_batch_offering`] for a refill
 //! that offers held keys again), so the id rule exists once.
 
-use pigeon_core::error::CoreError;
-use pigeon_crypto::{
-    account::AccountId,
-    error::DirectoryError,
-    prekey_batch::{PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch},
-    prekeys::PrivateOneTimePrekeys,
-};
+use pigeon_core::{account::BatchSigner, error::CoreError, registration::signed_batch};
+use pigeon_crypto::{account::AccountId, error::DirectoryError, prekeys::PrivateOneTimePrekeys};
 use pigeon_proto::directory::{OneTimePrekey, PrekeyBatch};
 
 use crate::{error::SdkError, profile::Profile};
@@ -60,24 +55,37 @@ pub(in crate::profile::pending_publication) fn signed_batch_offering(
     batch_for: &BatchFor<'_>,
     again: &[OneTimePrekey],
 ) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), SdkError> {
+    let signer = BatchSigner::new(account_id, profile.device().auth_key(), profile.device_id());
+    with_claimed_ids(profile, |is_used| {
+        signed_batch(
+            &signer,
+            batch_for.node_peer_id,
+            batch_for.sequence,
+            again,
+            batch_for.count,
+            is_used,
+        )
+    })
+}
+
+/// Runs `build`, which draws one-time prekey ids, with the predicate that
+/// claims each id it lets through in the profile before the batch is sent (ADR
+/// 0014 section 2.6 rule 4). Every path that signs a batch goes through here,
+/// so the id rule is written once. A store failure inside the predicate shows
+/// up as a failed draw; the failure itself is the better error and is the one
+/// returned.
+///
+/// # Errors
+/// [`SdkError`] for a store failure while claiming ids, and the error of
+/// `build` otherwise.
+pub(crate) fn with_claimed_ids<T>(
+    profile: &Profile,
+    build: impl FnOnce(&dyn Fn(u32) -> bool) -> Result<T, CoreError>,
+) -> Result<T, SdkError> {
     let claims = profile.prekey_id_claims()?;
-    let drawn = generate_one_time_prekeys(batch_for.count, &|id| claims.is_used(id));
-    // A store failure inside the predicate shows up as a failed draw; the
-    // failure itself is the better error.
+    let signed = build(&|id| claims.is_used(id));
     claims.finish()?;
-    let (fresh, private) = drawn.map_err(directory_error)?;
-    let batch = sign_prekey_batch(
-        profile.device().auth_key(),
-        batch_for.node_peer_id,
-        PrekeyBatchContent {
-            account_id,
-            device_id: profile.device_id(),
-            sequence: batch_for.sequence,
-            one_time_prekeys: [again, &fresh].concat(),
-        },
-    )
-    .map_err(directory_error)?;
-    Ok((batch, private))
+    signed.map_err(SdkError::from)
 }
 
 /// A directory-record failure of the crypto layer as the SDK's error.

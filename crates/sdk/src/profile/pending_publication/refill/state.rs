@@ -4,6 +4,11 @@
 //! changed in memory, and written in one transaction, each a compare-and-swap of
 //! the bytes that were read, so a lost race writes none of them.
 
+use pigeon_core::registration::{
+    custody::{Answer, CustodyBatch, Ledger, Refusal},
+    resign::SignedFloor,
+    retired::RetiredList,
+};
 use pigeon_crypto::prekeys::{PrivateOneTimePrekeys, PrivatePrekeys};
 use pigeon_proto::directory::PrekeyBatch;
 use pigeon_store::private_prekeys;
@@ -13,10 +18,10 @@ use super::RefillError;
 use crate::profile::{
     Profile,
     pending_publication::{
-        custody::{Answer, CustodyBatch, Ledger, Refusal, StoredLedger},
+        custody::{StoredLedger, refused},
         exits::publication_changed,
-        retired::{RetiredList, StoredRetired},
-        signed_floor::{SignedFloor, StoredFloor},
+        retired::StoredRetired,
+        signed_floor::StoredFloor,
     },
 };
 
@@ -103,7 +108,8 @@ impl State {
             Some((peer_id, now, batch)) => self
                 .ledger
                 .clone()
-                .with_batch(peer_id, now, batch)?
+                .with_batch(peer_id, now, batch)
+                .map_err(refused)?
                 .attributed(peer_id, network),
             None => self.ledger.clone(),
         };

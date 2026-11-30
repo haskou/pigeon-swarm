@@ -1,52 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The recovery seed, sealed under the root key for the `SQLCipher` store, so a
-//! profile reopens with the password alone (spec §3.4 invariant 2: the seed is
-//! on disk only inside `SQLCipher`; spec §3.3: everything local is encrypted
-//! under the root key).
+//! profile reopens with the password alone (spec section 3.4 invariant 2; spec
+//! section 3.3): 93 bytes, AAD `pigeon.store.seed.v1`, version and account id.
 //!
-//! ```text
-//! sealed form     = version (1) ‖ nonce (12) ‖ sealed seed (64) ‖ GCM tag (16)   93 bytes
-//! AES-256-GCM key = the root key
-//! AAD             = "pigeon.store.seed.v1" ‖ version ‖ account id (32)
-//! ```
-//!
-//! This is the **persist exit** of the seed (ADR 0001 section 2.5 \[A1\]: every
-//! exit of the secret encrypts): [`SealedSeed::seal`] for the store to write,
-//! [`SealedSeed::open`] to read the seed back. The 64 bytes reach the AEAD
-//! through `Seed::seal_for_store`, which reads the block inside `seed/block.rs`
-//! and hands it to a `SeedSealing`; only this module can build one, so no
-//! other code of the crate gets the bytes through that exit. The seal and the
-//! open are in `seal::seed`, behind a permission only this file can make; the
-//! layout is the one of the device key, the private prekeys and the
-//! mailbox keys with another purpose string, so a sealed seed opens as nothing
-//! else and nothing else opens as a seed.
-//!
-//! **The account id is in the AAD, and is checked again after the tag.** The
-//! profile stores its account binding (`account.id.v1`) next to this record;
-//! `open` takes that stored id, so a sealed seed of another account copied
-//! into the profile does not open. After the tag verifies, the plaintext must
-//! be one canonical seed (exactly 64 bytes of `[0-9a-z]`,
-//! `Seed::from_provisioning`) whose identity derives the same account id
-//! ([`LocalProtectionError::Malformed`] otherwise). The second
-//! check does not trust the sealer: a record sealed under the right root key
-//! with a wrong id in its AAD is still refused.
-//!
-//! **Another profile's record does not open.** The root key is drawn per
-//! profile (ADR 0013 row 3), so a record moved from another profile, even one
-//! of the same account, fails the tag.
-//!
-//! **The nonce is hedged** (ADR 0013 row 29, section 3.2; domain
-//! `pigeon.random.seed-nonce.v1`, ADR 0001 `[A27]`): `S` is the client hedge
-//! key `HK` of the root key, `X` the 64 seed bytes (a fixed length, so no
-//! length prefix), and the context `u16 BE len(AAD) ‖ AAD`. With a working
-//! generator the nonce is a fresh uniform 96-bit value; under a generator
-//! stuck on one `R` it is a function of (`HK`, seed, AAD), so two seals under
-//! one root key share a nonce only when they seal the same seed for the same
-//! account, and then the two records are identical and leak nothing.
-//!
-//! Residual risk, as for every secret in this crate: the AES key schedule and
-//! the GHASH state inside `signal_crypto` have no `Drop` (ADR 0002 section
-//! 2.10 R1). The plaintext and the decrypted copy live in `Zeroizing` buffers.
+//! This is the persist exit of the seed (ADR 0001 section 2.5 \[A1\]):
+//! [`SealedSeed::seal`] and [`SealedSeed::open`]. The bytes reach the AEAD only
+//! through `Seed::seal_for_store` and a `SeedSealing` that only this module
+//! builds. The account id is in the AAD and is checked again after the tag: the
+//! plaintext must be one canonical seed whose identity derives that id
+//! ([`LocalProtectionError::Malformed`] otherwise). The root key is per profile
+//! (ADR 0013 row 3), so another profile's record fails the tag. The nonce is
+//! hedged (ADR 0013 row 29; ADR 0001 `[A27]`). Layout, reasons and the residual
+//! risk: ADR 0001 section 2.7.4, `local_protection/seed_wrap.rs`.
 
 use zeroize::Zeroizing;
 

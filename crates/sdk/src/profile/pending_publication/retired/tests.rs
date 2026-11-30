@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The retired one-time prekeys of a replaced batch (exits O1 and O2): the
-//! strict record, the stamps, and the wipe 30 days after the finish. A
-//! real profile on disk, real sealed private keys, and the open of the
-//! application with a wall clock the test sets.
+//! The retired one-time prekeys of a replaced batch (exits O1 and O2) as the
+//! profile keeps them: the stored record, the stamps and the wipe 30 days after
+//! the finish. A real profile on disk, real sealed private keys, and the open
+//! of the application with a wall clock the test sets. The list, its rules and
+//! its layout are tested in `pigeon-core`.
 
 use std::time::{Duration, UNIX_EPOCH};
 
-use pigeon_core::record::LayoutError;
-use pigeon_crypto::prekeys::{MAX_HELD_ONE_TIME_PREKEYS, MAX_PREKEY_ID};
+use pigeon_core::registration::retired::{KEEP_SECONDS, NOT_YET_PUBLISHED, RetiredList};
 use pigeon_platform::clock::ManualClock;
 use pigeon_store::prekey_ids::UsedPrekeyIds;
 
-use super::{
-    FORMAT, KEEP_SECONDS, NOT_YET_PUBLISHED, RETIRED_RECORD_NAME, Retired, RetiredList,
-    StoredRetired, WipedDevice,
-};
+use super::super::not_formatted::{NotDebug, NotDisplay};
+use super::{RETIRED_RECORD_NAME, StoredRetired, WipedDevice};
 use crate::profile::{
     ProfileError, StoredRecord,
     pending_publication::{
@@ -27,12 +25,12 @@ use crate::profile::{
 const FINISHED_AT: u64 = 1_790_000_000;
 
 fn list_of(entries: &[(u32, u64)]) -> RetiredList {
-    RetiredList {
-        entries: entries
-            .iter()
-            .map(|&(id, stamp)| Retired { id, stamp })
-            .collect(),
-    }
+    let held: Vec<u32> = entries.iter().map(|&(id, _)| id).collect();
+    entries
+        .iter()
+        .fold(RetiredList::default(), |list, &(id, stamp)| {
+            list.with_stamped(&[id], stamp, &held)
+        })
 }
 
 fn record_of(entries: &[(u32, u64)]) -> Vec<u8> {
@@ -80,131 +78,6 @@ fn sorted(mut ids: Vec<u32>) -> Vec<u32> {
 }
 
 #[test]
-fn the_keys_are_kept_thirty_days_and_stamp_0_is_not_yet_published() {
-    assert_eq!(KEEP_SECONDS, 30 * 86_400);
-    assert_eq!(NOT_YET_PUBLISHED, 0);
-}
-
-#[test]
-fn a_record_reads_back_as_the_list_that_was_written() {
-    let record = record_of(&[(1, 0), (7, FINISHED_AT), (MAX_PREKEY_ID, 5)]);
-
-    assert_eq!(
-        record,
-        [
-            &[1, 0, 3][..],
-            &[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
-            &[0, 0, 0, 7],
-            &FINISHED_AT.to_be_bytes(),
-            &[0, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 5],
-        ]
-        .concat(),
-        "format 1, u16 BE count, then u32 BE id and u64 BE stamp per key"
-    );
-    assert_eq!(
-        RetiredList::decode(&record).unwrap(),
-        list_of(&[(1, 0), (7, FINISHED_AT), (MAX_PREKEY_ID, 5)])
-    );
-}
-
-fn entry_bytes(id: u32, stamp: u64) -> Vec<u8> {
-    [&id.to_be_bytes()[..], &stamp.to_be_bytes()].concat()
-}
-
-#[test]
-fn a_damaged_record_is_refused_and_never_read_as_no_record() {
-    let valid = record_of(&[(3, 0), (9, FINISHED_AT)]);
-    let mut wrong_format = valid.clone();
-    wrong_format[0] = 2;
-    let mut one_more_byte = valid.clone();
-    one_more_byte.push(0);
-    let one_byte_short = valid[..valid.len() - 1].to_vec();
-    let unsorted = [&[1, 0, 2][..], &entry_bytes(9, 1), &entry_bytes(3, 1)].concat();
-    let repeated = [&[1, 0, 2][..], &entry_bytes(9, 1), &entry_bytes(9, 2)].concat();
-    let id_zero = [&[1, 0, 1][..], &entry_bytes(0, 1)].concat();
-    let id_above_the_largest = [&[1, 0, 1][..], &entry_bytes(MAX_PREKEY_ID + 1, 1)].concat();
-    let over_cap = u16::try_from(MAX_HELD_ONE_TIME_PREKEYS + 1).unwrap();
-    let mut count_over_cap = [1].to_vec();
-    count_over_cap.extend_from_slice(&over_cap.to_be_bytes());
-    for id in 1..=u32::from(over_cap) {
-        count_over_cap.extend_from_slice(&entry_bytes(id, 1));
-    }
-
-    for (case, record) in [
-        ("wrong format", wrong_format),
-        ("one byte more", one_more_byte),
-        ("one byte short", one_byte_short),
-        ("unsorted ids", unsorted),
-        ("a repeated id", repeated),
-        ("id 0", id_zero),
-        ("id above the largest", id_above_the_largest),
-        ("count 0", vec![1, 0, 0]),
-        ("count over the cap", count_over_cap),
-        ("empty", Vec::new()),
-    ] {
-        assert!(
-            matches!(
-                RetiredList::decode(&record),
-                Err(ProfileError::StoredRecordMalformed(
-                    StoredRecord::RetiredPrekeys
-                ))
-            ),
-            "{case}"
-        );
-    }
-}
-
-#[test]
-fn a_list_at_the_cap_is_written_and_one_above_it_is_not() {
-    let at_cap: Vec<(u32, u64)> = (1..=100).map(|id| (id, 1)).collect();
-    let above: Vec<(u32, u64)> = (1..=101).map(|id| (id, 1)).collect();
-
-    assert!(StoredRetired::encoded(&list_of(&at_cap)).is_ok());
-    assert!(matches!(
-        StoredRetired::encoded(&list_of(&above)),
-        Err(ProfileError::StoredRecordMalformed(
-            StoredRecord::RetiredPrekeys
-        ))
-    ));
-}
-
-/// The bytes of a record that claims `count` entries and holds them, ids
-/// `1..=count` at stamp 1, written by hand so that a count over the cap can be
-/// built (the encoder refuses one).
-fn record_of_count(count: usize) -> Vec<u8> {
-    let mut record = vec![FORMAT];
-    record.extend_from_slice(&u16::try_from(count).unwrap().to_be_bytes());
-    for id in 1..=u32::try_from(count).unwrap() {
-        record.extend_from_slice(&entry_bytes(id, 1));
-    }
-    record
-}
-
-/// The count of a record is bounded by `MAX_HELD_ONE_TIME_PREKEYS` itself: the
-/// parser takes the largest count and refuses the next one by the count alone,
-/// before it reads an entry. (`decode` would refuse the longer record at its
-/// canonical gate too, so the parser is read directly.)
-#[test]
-fn a_record_of_exactly_the_cap_is_read_and_one_entry_more_is_refused_by_its_count() {
-    let at_cap = record_of_count(MAX_HELD_ONE_TIME_PREKEYS);
-    let above = record_of_count(MAX_HELD_ONE_TIME_PREKEYS + 1);
-
-    let parsed = RetiredList::parse(&at_cap).unwrap();
-    assert_eq!(parsed.entries().len(), MAX_HELD_ONE_TIME_PREKEYS);
-    assert_eq!(RetiredList::decode(&at_cap).unwrap(), parsed);
-    assert_eq!(
-        RetiredList::parse(&above).err(),
-        Some(LayoutError::WrongLength)
-    );
-    assert!(matches!(
-        RetiredList::decode(&above),
-        Err(ProfileError::StoredRecordMalformed(
-            StoredRecord::RetiredPrekeys
-        ))
-    ));
-}
-
-#[test]
 fn a_due_list_that_no_held_set_backs_is_removed_at_open() {
     let disk = disk();
     // A list with a due id, in a profile that kept no private prekey at all.
@@ -217,47 +90,6 @@ fn a_due_list_that_no_held_set_backs_is_removed_at_open() {
     let disk = restarted_and_settled(disk, &ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS));
 
     assert_eq!(stored_list(&disk), None, "the list goes with its keys");
-}
-
-#[test]
-fn a_merge_keeps_the_earlier_ids_and_their_stamps_and_adds_new_ones_at_stamp_0() {
-    let earlier = list_of(&[(4, FINISHED_AT), (10, 0)]);
-
-    let merged = earlier.with_added(&[2, 4, 8], &[2, 4, 8, 10]);
-
-    assert_eq!(
-        merged,
-        list_of(&[(2, 0), (4, FINISHED_AT), (8, 0), (10, 0)])
-    );
-}
-
-#[test]
-fn a_finish_stamps_only_the_ids_at_stamp_0() {
-    let list = list_of(&[(4, 17), (10, 0)]);
-
-    assert_eq!(
-        list.stamped(FINISHED_AT, &[4, 10]),
-        list_of(&[(4, 17), (10, FINISHED_AT)])
-    );
-}
-
-#[test]
-fn every_write_keeps_only_the_ids_the_set_holds() {
-    let list = list_of(&[(4, 17), (10, 0)]);
-
-    assert_eq!(
-        list.with_added(&[12], &[10, 12]),
-        list_of(&[(10, 0), (12, 0)])
-    );
-    assert_eq!(list.stamped(FINISHED_AT, &[4]), list_of(&[(4, 17)]));
-}
-
-#[test]
-fn the_next_wipe_is_thirty_days_after_the_earliest_stamp() {
-    let list = list_of(&[(4, FINISHED_AT + 10), (7, 0), (10, FINISHED_AT)]);
-
-    assert_eq!(list.next_wipe_at(), Some(FINISHED_AT + KEEP_SECONDS));
-    assert_eq!(list_of(&[(7, 0)]).next_wipe_at(), None);
 }
 
 #[test]
@@ -440,18 +272,6 @@ fn a_damaged_list_fails_the_step_typed_and_wipes_nothing() {
         "nothing is wiped"
     );
 }
-
-trait NotDebug<Marker> {
-    fn proven() {}
-}
-impl<T: ?Sized> NotDebug<()> for T {}
-impl<T: ?Sized + core::fmt::Debug> NotDebug<u8> for T {}
-
-trait NotDisplay<Marker> {
-    fn proven() {}
-}
-impl<T: ?Sized> NotDisplay<()> for T {}
-impl<T: ?Sized + core::fmt::Display> NotDisplay<u8> for T {}
 
 #[test]
 fn the_device_of_a_wipe_cannot_be_formatted() {

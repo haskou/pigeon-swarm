@@ -120,8 +120,7 @@ async fn peer(seed: &'static [u8; 64]) -> (Peer, Published) {
     )
     .unwrap();
     let batch = one_time_prekey_batch(
-        &account,
-        key,
+        &account.batch_signer(key).unwrap(),
         &mut records.private_prekeys,
         &published.node_peer_id(),
         FIRST_VERSION,

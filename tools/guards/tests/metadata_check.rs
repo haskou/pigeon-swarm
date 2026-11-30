@@ -494,7 +494,7 @@ fn path_dependencies_and_local_packages_must_be_members() {
     ]);
 }
 
-// ---- M6, M16: cargo configuration of the tree (ADR 0004 section 10) --------------------------
+// ---- M6, M16: cargo configuration of the tree (ADR 0029) --------------------------
 
 #[test]
 fn a_cargo_configuration_cannot_replace_a_source_or_swap_the_random_source() {

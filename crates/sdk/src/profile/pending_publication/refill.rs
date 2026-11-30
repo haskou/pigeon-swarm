@@ -21,6 +21,7 @@
 
 use std::cell::RefCell;
 
+use pigeon_core::registration::{custody::CustodyBatch, resign::SignedFloor};
 use pigeon_crypto::{
     error::CryptoError,
     prekeys::{MAX_HELD_ONE_TIME_PREKEYS, PrivateOneTimePrekeys, PrivatePrekeys},
@@ -33,9 +34,8 @@ use pigeon_store::error::StoreError;
 
 use super::{
     PublicationState,
-    custody::{CustodyBatch, damaged},
+    custody::damaged,
     new_batch::{BatchFor, signed_batch_offering},
-    signed_floor::SignedFloor,
 };
 use crate::{
     directory::{DirectoryClient, PrekeyReceipt},
@@ -50,7 +50,6 @@ mod silent;
 mod state;
 
 use outcome::{Origin, Transmitted, transmit};
-pub(super) use sequence::FIRST_SIGNED;
 use sequence::Start;
 #[cfg(test)]
 pub(crate) use silent::take_settled_calls;

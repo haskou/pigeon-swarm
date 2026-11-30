@@ -1,40 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one AES-256-GCM under the root key (spec §3.3), and the one under a wrap
-//! key: one typed sealer and one typed opener per kind of record.
+//! The one AES-256-GCM under the root key (spec section 3.3), and the one under
+//! a wrap key: one typed sealer and one typed opener per kind of record (root
+//! key, device key, mailbox, write and received key, database key, private
+//! prekeys, seed).
 //!
-//! | Kind | Sealer takes | AAD built here |
-//! | --- | --- | --- |
-//! | root key (under the wrap key) | `&RootKey`, `&WrapKey`, `&Wrap` | `Wrap::aad` |
-//! | device key | `&DeviceAuthKey`, `RegistrationId` | [`device_key_aad`] |
-//! | mailbox, write and received key | the key type, `&MailboxId` | [`scalar::scalar_aad`] |
-//! | database key | `&DatabaseKey` | [`database_key_aad`] |
-//! | private prekeys | `&PrivatePrekeys` | [`prekeys::prekeys_aad`] |
-//! | seed | the block's bytes, for `SeedUse` only | [`seed::seed_aad`] |
-//!
-//! **No caller chooses a label, an AAD or a plaintext.** The block functions
-//! ([`seal_block`], [`open_block_into`]) are private here and the root-key bytes
-//! are read only through a [`RootKeyUse`] (`key_material.rs`), so 32 bytes from
-//! the operating system cannot be sealed under the AAD of a kind and then opened
-//! as an unhedged key of that kind. A caller passes the nonce only;
-//! the builders of the AADs are visible because an AAD is public data and the
-//! hedged nonce of a record is bound to it (ADR 0013 section 3.2). An opener takes
-//! the record's own version byte, so a later reader still opens an older record
-//! (ADR 0012 AG3).
-//!
-//! Through libsignal's own implementation (`signal_crypto::Aes256GcmEncryption`
-//! and `Aes256GcmDecryption`, the pinned commit of ADR 0001 section 2.8), so no
-//! AEAD crate outside libsignal enters the graph.
-//!
-//! A decryption writes straight into the zeroizing block of the key it opens and
-//! verifies the tag before the key is returned; on a bad tag the block is
-//! dropped, and so wiped, before the error leaves. Not wiped, and not reachable
-//! from outside: the AES key schedule and the GHASH state inside `signal_crypto`
-//! (no `Drop`), the same residual class as ADR 0002 section 2.10 R1.
-//!
-//! The content of this file and of its three child modules is held by reviewed
-//! digests in `tests/capability_files.txt`: rustc cannot refuse an edit inside
-//! them, and a child sees what is private here. The children are this file split
-//! by kind of record (the size rule of the handbook).
+//! No caller chooses a label, an AAD or a plaintext: [`seal_block`] and
+//! [`open_block_into`] are private and the root-key bytes are read only through
+//! a [`RootKeyUse`], so 32 bytes from the operating system cannot be sealed
+//! under the AAD of a kind and opened as an unhedged key of it. A caller passes
+//! the nonce only. An opener takes the record's own version byte (ADR 0012
+//! AG3). The AEAD is libsignal's own (`signal_crypto`, ADR 0001 section 2.8). A
+//! decryption writes into the zeroizing block of its key and verifies the tag
+//! before the key is returned. This file and its three children are held by
+//! digests in `tests/capability_files.txt`. The kinds, AADs and residual: ADR
+//! 0013 section 3.9, `local_protection/seal.rs`.
 
 pub(super) mod prekeys;
 pub(crate) mod scalar;

@@ -335,8 +335,7 @@ fn receiver_as_device(batch_size: usize, device_id: u8) -> Receiver {
     )
     .unwrap();
     let batch = one_time_prekey_batch(
-        &account,
-        key,
+        &account.batch_signer(key).unwrap(),
         &mut records.private_prekeys,
         NODE_PEER_ID,
         FIRST_VERSION,

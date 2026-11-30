@@ -1,26 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Which native targets may create or open a profile.
+//! Which native targets may create or open a profile. Linux is the one admitted
+//! native target; every other fails closed until its own owner-only files,
+//! directory barrier and crash-dump control exist. `wasm32` is outside the rule
+//! (the browser has its own storage port and gate).
 //!
-//! Linux is the one admitted native target. Every other native target fails
-//! closed until its own implementation of the owner-only files, the directory
-//! barrier and the crash-dump control lands: off unix nothing proves a key file
-//! owner-only, and the other unix kernels are not tested. `wasm32` (the web
-//! client) is outside the rule; the browser keeps its own storage port and its
-//! own gate.
-//!
-//! The rule is one pure predicate, [`target_verdict`], over the values of
-//! `std::env::consts::OS` and `std::env::consts::FAMILY`. It carries no `cfg`
-//! and takes no other input: no test switch, environment variable, feature or
-//! configuration value admits a target, only a change of the admitted name
-//! below does. [`clear_this_build`] is the one reader of the constants, and its
-//! [`ClearedTarget`] is the only way past a choke point: `harden_process` at
-//! process start, `ProfileLock::acquire` before any profile file, and the SDK's
-//! lock-free first-run check. Each choke point asks for the clearance as its
-//! first statement, before it looks at any path, so a refused target creates
-//! and reads nothing.
-//!
-//! The refusal, [`TargetRefused`], carries no data: no path, no target name and
-//! no secret can be in it (spec section 3.4), and it prints one fixed line.
+//! The rule is one pure predicate, [`target_verdict`], over
+//! `std::env::consts::OS` and `FAMILY`, with no `cfg` and no other input: no
+//! test switch, environment variable, feature or configuration value admits a
+//! target. [`clear_this_build`] is the one reader of the constants, and its
+//! [`ClearedTarget`] is the only way past a choke point (`harden_process`,
+//! `ProfileLock::acquire`, the SDK's first-run check), asked as the first
+//! statement, so a refused target creates and reads nothing. [`TargetRefused`]
+//! carries no data (spec section 3.4) and prints one fixed line. Notes: ADR
+//! 0001 section 2.7.4, `target_gate.rs`.
 
 /// The `std::env::consts::OS` of the one admitted native target, compared byte
 /// for byte.

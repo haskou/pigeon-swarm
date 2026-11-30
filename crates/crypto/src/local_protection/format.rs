@@ -1,30 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The byte layout of a wrapped root key (spec §3.3; ADR 0002 sections 2.3,
-//! 2.5, 2.6; ADR 0008 section 2.9, which leaves the offsets to this module).
+//! The byte layout of a wrapped root key (spec section 3.3; ADR 0002 sections
+//! 2.3, 2.5, 2.6; ADR 0008 section 2.9, which leaves the offsets to this
+//! module): 94 bytes in the password modes, 80 bytes in the no-password mode.
 //!
-//! ```text
-//! password modes (password and factor, password only), 94 bytes:
-//!   0   1  format version = 1
-//!   1   1  mode            0x01 password and factor, 0x03 password only
-//!   2   1  factor kind     ADR 0008 section 2.8 (0x20 for password only)
-//!   3   1  flags           bit 0 = pinned (ADR 0002 section 2.5); other bits 0
-//!   4  30  KDF header      ADR 0002 section 2.3
-//!  34  12  AES-GCM nonce   fresh per wrap
-//!  46  48  sealed root key (32) ‖ GCM tag (16)
-//! no-password mode (desktop, kinds 0x01-0x03 with presence enforced), 80 bytes:
-//!   0   4  version, mode 0x02, kind, flags (must be 0)
-//!   4  16  HKDF salt       fresh per wrap (ADR 0002 section 2.6)
-//!  20  12  nonce
-//!  32  48  sealed root key ‖ tag
-//! AAD = KDF header (or salt) ‖ version ‖ mode ‖ kind ‖ flags
-//! ```
-//!
-//! The KDF header is the first part of the AAD, as ADR 0002 section 2.3 says;
-//! the mode, the kind and the pinned flag follow, so an edit of any of them
-//! fails the GCM check. The cleartext copies are read before the tag is
-//! verified only to choose the derivation; `pinned` is used only after the tag
-//! verified (ADR 0002 section 2.5). Every length is fixed by the mode byte, so
-//! one wrap has exactly one encoding and nothing is parsed past a fixed size.
+//! The KDF header (or salt) is the first part of the AAD, then the version,
+//! mode, kind and pinned flag, so an edit of any of them fails the GCM check.
+//! The cleartext copies are read before the tag only to choose the derivation;
+//! `pinned` is used only after the tag verified (ADR 0002 section 2.5). Every
+//! length is fixed by the mode byte, so one wrap has exactly one encoding and
+//! nothing is parsed past a fixed size. The offsets: ADR 0002 section 2.12.2,
+//! `local_protection/format.rs`.
 
 use super::mode::{FactorKindId, Mode};
 use crate::error::LocalProtectionError;

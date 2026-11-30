@@ -12,6 +12,10 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
+use pigeon_core::registration::{
+    custody::Ledger,
+    resign::{FIRST_SIGNED, SignedFloor},
+};
 use pigeon_crypto::{
     error::CryptoError,
     prekey_batch::generate_one_time_prekeys,
@@ -31,8 +35,7 @@ use pigeon_store::{
 
 use super::{
     MAX_ONE_TIME_PREKEYS_PER_PUBLISH, RefillError, Refilled, merge, merge_refusal,
-    sequence::{FIRST_SIGNED, next_sequence},
-    top_up_count,
+    sequence::next_sequence, top_up_count,
 };
 use crate::{
     directory::{DirectoryClient, PrekeyReceipt},
@@ -44,10 +47,10 @@ use crate::{
         environment::Environment,
         pending_publication::{
             PublicationState,
-            custody::{Ledger, StoredLedger},
+            custody::StoredLedger,
             new_batch::{BatchFor, signed_new_batch},
             retired::StoredRetired,
-            signed_floor::{SignedFloor, StoredFloor},
+            signed_floor::StoredFloor,
             tests::publication,
         },
     },

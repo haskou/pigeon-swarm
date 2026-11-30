@@ -25,7 +25,7 @@ use crate::{
     error::SdkError,
     own_recheck::OwnListLearner,
     profile::{
-        Profile,
+        Profile, ProfileError, StoredRecord,
         devices::grants::{gate::HeldGrant, receive::HeldGrantConfirmer},
         pending_publication::{Attempt, RefillError, RotationError},
     },
@@ -345,7 +345,9 @@ async fn a_linking_only_round_never_runs_the_static_step() {
 }
 
 fn damaged_record() -> RotationError {
-    RotationError::RecordMalformed
+    RotationError::Profile(ProfileError::StoredRecordMalformed(
+        StoredRecord::RotationRecord,
+    ))
 }
 
 #[tokio::test]

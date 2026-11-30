@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
-use pigeon_node::store::{SqliteMailboxStore, StoreLimits};
+use pigeon_node::store::{Corruption, SqliteMailboxStore, StoreError, StoreLimits};
 use pigeon_platform::error_chain::chain_text;
 use rusqlite::{Connection, params};
 
@@ -68,11 +68,17 @@ fn plant_confirmed(connection: &Connection, mailbox_id: &[u8], tag: u8) -> rusql
     )
 }
 
-/// The text of the error the open at `path` fails with.
-fn open_error(path: &Path) -> String {
-    chain_text(
-        &SqliteMailboxStore::open(path, LIMITS).expect_err("the open must refuse this database"),
-    )
+/// The error the open at `path` fails with.
+fn open_error(path: &Path) -> StoreError {
+    SqliteMailboxStore::open(path, LIMITS).expect_err("the open must refuse this database")
+}
+
+/// The fact the open at `path` refuses the database for.
+fn corruption_of(path: &Path) -> Corruption {
+    match open_error(path) {
+        StoreError::Corrupt(fact) => fact,
+        other => panic!("the open failed for another reason: {other}"),
+    }
 }
 
 /// The `mailbox_confirmed` table of the store's schema, without the `CHECK` on
@@ -100,11 +106,7 @@ fn replace_confirmed_table_without_the_id_check(connection: &Connection) {
 fn a_blob_row_with_a_31_byte_mailbox_id_fails_the_open_as_a_corrupt_database() {
     let (_directory, path) = empty_database();
     plant_blob(&plant(&path), &[0x31; 31], 10, 1);
-    let error = open_error(&path);
-    assert!(
-        error.contains("corrupt database: a blob with a mailbox id that is not 32 bytes"),
-        "{error}"
-    );
+    assert_eq!(corruption_of(&path), Corruption::BlobMailboxIdLength);
 }
 
 #[test]
@@ -120,11 +122,9 @@ fn a_confirmed_entry_with_a_31_byte_mailbox_id_fails_the_open_as_a_corrupt_datab
     let connection = plant(&path);
     replace_confirmed_table_without_the_id_check(&connection);
     assert_eq!(plant_confirmed(&connection, &[0x31; 31], 1).unwrap(), 1);
-    let error = open_error(&path);
-    assert!(
-        error
-            .contains("corrupt database: a confirmed entry with a mailbox id that is not 32 bytes"),
-        "{error}"
+    assert_eq!(
+        corruption_of(&path),
+        Corruption::ConfirmedEntryMailboxIdLength
     );
 }
 
@@ -146,11 +146,7 @@ fn three_blob_rows_of_len_i64_max_in_three_mailboxes_fail_the_open_at_the_total(
     for tag in 1..=3 {
         plant_blob(&connection, &[tag; 32], HUGE_LEN, tag);
     }
-    let error = open_error(&path);
-    assert!(
-        error.contains("corrupt database: a total blob size that overflows"),
-        "{error}"
-    );
+    assert_eq!(corruption_of(&path), Corruption::TotalBlobSizeOverflow);
 }
 
 #[test]
@@ -164,7 +160,7 @@ fn control_two_blob_rows_of_len_i64_max_do_not_overflow_the_total_at_the_blob_su
     for tag in 1..=2 {
         plant_blob(&connection, &[tag; 32], HUGE_LEN, tag);
     }
-    let error = open_error(&path);
+    let error = chain_text(&open_error(&path));
     assert!(!error.contains("overflows"), "{error}");
     assert!(error.contains("--max-total-bytes"), "{error}");
 }
@@ -179,11 +175,7 @@ fn two_blob_rows_of_len_i64_max_and_a_confirmed_entry_fail_the_open_at_the_total
     // The 40 bytes of one confirmed entry carry the total of the two blob sums
     // over 2^64 - 1; the entry's own mailbox holds no blob.
     assert_eq!(plant_confirmed(&connection, &[0x03; 32], 3).unwrap(), 1);
-    let error = open_error(&path);
-    assert!(
-        error.contains("corrupt database: a total size that overflows"),
-        "{error}"
-    );
+    assert_eq!(corruption_of(&path), Corruption::TotalSizeOverflow);
 }
 
 #[test]

@@ -183,15 +183,12 @@ pub(in crate::commands) fn show_code(
     Ok(())
 }
 
-/// Reads the invitation's queue until an account is accepted (N1 to N7). A
-/// restarted invitation shows its new code; the expiry, a second account and
-/// a cancel end the linking with everything wiped by the SDK. Ctrl-C, while a
-/// read or the pause between two reads runs, withdraws the invitation at the
-/// node and wipes (N8); the line it ends with says whether the node confirmed
-/// the withdraw. Only the cancel it ends with is its own: the failure of a read
-/// is withdrawn by [`inviting_phase`]. A read that Ctrl-C finds running is not
-/// dropped: it is asked to cancel through the SDK's cancel handle and ends with
-/// the withdraw, so the line is the node's answer to it.
+/// Reads the invitation's queue until an account is accepted (N1 to N7).
+///
+/// A restarted invitation shows its new code; the expiry, a second account, a
+/// cancel and Ctrl-C (N8) end the linking, withdrawn and wiped. A read that
+/// Ctrl-C finds running is asked to cancel through the SDK's cancel handle, not
+/// dropped, so the line it ends with is the node's answer to the withdraw.
 pub(in crate::commands) async fn wait_for_an_account(
     linking: &mut NewDeviceLinking<Libp2pConnector>,
     interrupt: &mut Interrupt,

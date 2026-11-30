@@ -1,27 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Prekey bundles: what a device publishes so others can start a session with
-//! it, and the private halves it keeps (spec §3.2, ADR 0001).
+//! it, and the private halves it keeps (spec section 3.2, ADR 0001).
 //!
-//! [`generate_static_prekeys_with_registration_id`] makes the static part of a bundle: one signed
-//! prekey and one Kyber prekey (ML-KEM-1024, PQXDH), both signed with the identity
-//! key; the device publishes it as a `DeviceBundle` signed by its device key
-//! (ADR 0014 section 2.6, `crate::device_bundle`). The one-time prekeys are
-//! made in batches by `crate::prekey_batch::generate_one_time_prekeys` and
-//! added to the private halves with [`PrivatePrekeys::add_one_time_prekeys`].
-//! [`generate_prekeys_with_registration_id`] makes the static part and one
-//! one-time prekey in one bundle. [`PrivatePrekeys::rotate_static_prekeys`]
-//! replaces the static part and keeps the old pair as the retired pair for
-//! [`RETIRED_STATIC_PREKEY_GRACE`] (ADR 0014 section 2.6.1).
-//!
-//! **The registration id is the device's, drawn once** (spec §3.2,
-//! [`RegistrationId`]): the generators take it, so every bundle a device makes
-//! carries the same value. There is no generator that draws a fresh one per
-//! call.
-//!
-//! A [`PublicBundle`] may carry no one-time prekey: libsignal accepts that
-//! (`process_prekey_bundle` at `b2a5c30`), and a node serves one without when
-//! the pool is empty or the requester is over its limit (ADR 0014 sections
-//! 2.6, 2.7).
+//! [`generate_static_prekeys_with_registration_id`] makes the static part: one
+//! signed prekey and one Kyber prekey (ML-KEM-1024), signed with the identity
+//! key, published as a `DeviceBundle` (`crate::device_bundle`). One-time
+//! prekeys come from `crate::prekey_batch`.
+//! [`PrivatePrekeys::rotate_static_prekeys`] keeps the old pair as the retired
+//! pair for [`RETIRED_STATIC_PREKEY_GRACE`] (ADR 0014 section 2.6.1). The
+//! registration id is the device's, drawn once ([`RegistrationId`]): no
+//! generator draws a fresh one per call. A [`PublicBundle`] may carry no
+//! one-time prekey (ADR 0014 sections 2.6, 2.7). Notes: ADR 0014 section 2.6.3,
+//! `prekeys.rs`.
 
 use std::time::Duration;
 
@@ -102,23 +92,11 @@ impl StaticPrekeyIds {
     }
 }
 
-/// Generates the static prekeys of one device (a signed prekey and a Kyber
-/// prekey, both signed with `identity`) and no one-time prekey, for the
-/// device's own `registration_id` (spec §3.2): the value the device drew once
-/// and keeps with its state, so that every bundle and session of the device
-/// carries the same one.
-///
-/// Returns the [`PublicBundle`] to publish (as a `DeviceBundle`, ADR 0014
-/// section 2.6) and the [`PrivatePrekeys`] to keep. The creation time stored
-/// in the signed and Kyber prekey records comes from `clock`; the system clock
-/// is never read here, because libsignal's own `KyberPreKeyRecord::generate`
-/// would call it (it panics on `wasm32-unknown-unknown`) and `clippy.toml`
-/// forbids that call.
-///
+/// Generates the static prekeys of one device for its own `registration_id`.
+/// A signed and a Kyber prekey signed with `identity`, no one-time prekey;
+/// times come from `clock`, never the system clock (ADR 0014 section 2.6.3).
 /// # Errors
-///
-/// [`CryptoError::ClockBeforeEpoch`] if `clock` is before 1970;
-/// [`CryptoError::Internal`] if libsignal refuses to sign.
+/// [`CryptoError::ClockBeforeEpoch`] or [`CryptoError::Internal`] (signing).
 pub fn generate_static_prekeys_with_registration_id(
     identity: &IdentityPrivateKey,
     device_id: DeviceId,

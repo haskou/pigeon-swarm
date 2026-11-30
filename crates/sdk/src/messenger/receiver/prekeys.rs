@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The prekey step of a receiver: once per receiver, which is once per open of a
-//! network, after both sources were read (ADR 0014 section 2.6.1).
-//!
-//! On the class N connection of the intro node (never on the class U connection
-//! of the own mailbox, never on another node) it runs the static prekey step
-//! (spec 3.2.1 rows P1 to P5), then refills the one-time prekeys, and then
-//! settles the custody of the retired keys: a node that gave no answer for 30
-//! days has its keys stamped and the retired keys whose 30 days are over are
-//! wiped. The wipes come after the reads, so a first message queued for a key
-//! that is about to be wiped opens first.
-//!
-//! The step never fails the poll: an error is logged without a key and the next
-//! open tries again.
+//! The prekey step of a receiver, once per open of a network, after the first
+//! round of [`Receiver::poll`] that read both sources and handled no blob (ADR
+//! 0014 section 2.6.1). It runs on the class N connection of the intro node,
+//! never on the class U connection of the own mailbox or on another node: the
+//! static prekey step (spec 3.2.1 rows P1 to P5), the refill of the one-time
+//! prekeys, then the custody of the retired keys (a node silent for 30 days has
+//! its keys stamped, and retired keys past their 30 days are wiped). The wipes
+//! come after the reads, so a first message queued for a key about to be wiped
+//! opens first. An error never fails the poll: it is logged without a key, and
+//! the next open tries again.
 
 use pigeon_platform::error_chain::chain_text;
 

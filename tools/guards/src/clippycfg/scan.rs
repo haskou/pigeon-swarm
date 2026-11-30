@@ -6,7 +6,7 @@
 //! of a macro call whose last path segment is `cfg`, `cfg_select` or `cfg_if`, is a finding unless
 //! `::` follows it (a lint or tool path: `allow(clippy::x)`, `#[clippy::msrv = ".."]`). The lexer
 //! reports `r#clippy` as `clippy`, so the raw form counts too. A macro that takes the name from its
-//! arguments or a path, and bang substitution, are row 6 of ADR 0004 section 10.
+//! arguments or a path, and bang substitution, are row 6 of ADR 0029.
 
 use super::Finding;
 use crate::lexer::Token;

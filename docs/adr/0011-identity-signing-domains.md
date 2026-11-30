@@ -1258,6 +1258,895 @@ unreadable must not make the next send start a new session). Nothing here
 logs, formats or returns a row: `SessionStoreFailure` says only that the
 store failed.
 
+#### 2.6.8 Module notes: the identity records, sessions, signed statements and wire forms of `crates/crypto` and `crates/proto`
+
+Each note holds, word for word (decision dates dropped), the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here.
+
+**Module notes: `crates/crypto/src/address.rs`.**
+
+The libsignal address of a peer device (crate-private).
+
+libsignal names a remote party with a string and a device number, and finds
+a session by that pair alone; before it encrypts it checks only the remote
+identity key, which every device of an account shares
+(`message_encrypt`, `rust/protocol/src/session_management.rs` at
+`b2a5c30`). Two forms:
+
+- `device_address` (decision S2, ADR 0011 section 2.6): the name is
+  `hex(AccountId) "." hex(SHA-256("pigeon.device-address.v1" ||
+  device_auth_public_key))`. A device id reused by a new device key is a new
+  address, so a session opened with the revoked holder of the id can never
+  be found for the new one: id reuse is safe by construction.
+- `protocol_address`: the name is `hex(AccountId)` only. No session
+  constructor of the product names a remote device this way (ADR 0011
+  section 2.6, "Bypass paths"); it names the local side of a
+  session and the provisional sender of a first message before its device
+  is known. It must not be used where device ids are reused.
+
+The linking temporary identity has its own id type, and each form has a
+separately named entry for it (`temporary_device_address`,
+`temporary_protocol_address`); both entries share one body per form over
+the 32 id bytes, so a temporary id never converts into an `AccountId`.
+
+An address names an account; it never decides trust. Under `AccountId` v2
+one classical key belongs to many accounts, so the identity store
+(`keys::store`) trusts a key at an address only when it is the key that
+verified state put there.
+
+The names are not libsignal service ids, so libsignal leaves the addresses
+out of the message MAC (`SignalMessage::serialize_addresses`,
+`rust/protocol/src/protocol.rs`): an address only selects the session.
+
+**Module notes: `crates/crypto/src/identity_records.rs`.**
+
+Signing and verifying the identity records of spec §3.1:
+`IdentityDoc`, `DeviceList` and `Profile`, dual-signed from v1 (ADR 0012
+section 2.8). `pigeon-proto` owns their wire form, their structural rules
+and the canonical bytes the identity signs (`pigeon_proto::identity_records`);
+this module adds everything that needs cryptography.
+
+A verifier, for every record, in this order (the cheap checks first, and
+nothing is hashed or verified before the canonical-form check):
+
+1. size cap, protobuf, canonical encoding and structure (`pigeon-proto`);
+2. every key in canonical form (`IdentityPublicKey::from_serialized`,
+   `DeviceAuthPublicKey::from_serialized`; ADR 0001 section 2.9);
+3. the account: `account_id` is the account being checked, and for an
+   `IdentityDoc` it is `AccountId::of` the record's own two identity keys
+   (the classical key and the hash of the PQ key, spec section 3.13.7);
+4. the version: higher than the one the verifier knows, or refused (spec
+   §3.1, `check_newer`);
+5. the pin: a PQ key other than the one the verifier pinned is refused (ADR
+   0012 section 2.8);
+6. both signatures over `domain || layout`, rebuilt from the decoded values
+   (ADR 0011 section 2.1), with the keys of an `AccountKeys`: from a
+   verified `IdentityDoc` or from the account's own seed, never from an
+   unsigned field (ADR 0012 section 2.8). `XEdDSA` is checked first and
+   ML-DSA-87 only if it passed (ADR 0014 section 2.5).
+
+The entries named `*_gated` are a node's: the same body with a
+`Slot`, asked between steps 5 and 6
+(`crate::signature_gate`).
+
+`device_list::DeviceSet` is the content of a `DeviceList` with the merge of spec
+§3.1: additions and revocations are unioned and a revocation always wins.
+`device_join::DeviceListJoin` is a node's view of an account's devices:
+the same join, kept as state, refusing a list that revives a revoked key
+(ADR 0014 section 2.4). `linking_bundle` is the temporary bundle of device
+linking (ADR 0025): the secret `TemporaryIdentity`, the signed
+`LinkingBundle`, the `VerifiedLinkingBundle` witness and the verified
+linking target.
+
+A signer refuses an identity key and a PQ key of two seeds
+(`RecordSigner::new`). The only signers of such a pair are the test-only
+ones of `conflicting_signer`, compiled for tests and the `test-support`
+feature only (ADR 0012 section 2.8).
+
+A record of a pinned account that carries another PQ key is refused by
+every verifier above (step 5). `identity_conflict::IdentityConflict::prove`
+is the one reader of such an `IdentityDoc`: from its classical signature
+alone it proves the conflict, and it never yields a verified record or a key
+to pin (ADR 0012 section 2.8).
+
+**Module notes: `crates/crypto/src/identity_records/device_list.rs`.**
+
+`DeviceList`: the account's devices, and the merge of concurrent lists
+(spec §3.1: additions are unioned, revocations too, and a revocation always
+wins; the result is signed as version + 1).
+
+**Keyed by device key, not by device id** (ADR 0011 section 2.6). A list holds one entry per
+device authentication key it carries: the id the key was added under, whether it is revoked,
+and `added_at`, the version of the first list that listed it. A revocation is a tombstone on
+the key, so a revoked key is never valid again under any id, while its id can be given to a new
+device. Beside the entries a list carries a signed checkpoint (`checkpoint`, spec §3.10.4 point
+7): its floor revokes every key first listed below it that the list does not carry. The merge
+is a join under both checkpoints (point 7.3), per key:
+
+```text
+(id a, revoked r, added_at t) ⊔ (id b, revoked s, added_at u) = (min(a, b), r or s, min(t, u))
+x ⊔ absent = x, revoked when the absent side's floor is above added_at(x)
+```
+
+under the larger floor and the larger `compacted_count`, after which every tombstone below
+the floor is dropped, so the result is canonical. Over lists that agree on each key's
+`added_at` the merge is commutative, associative and idempotent, and a revoked key stays
+revoked in every merge (proptests in `tests/it/identity_records_merge.rs`). A contact's reload
+can also hold **pinned** keys (`reload`, `Entry::join`).
+
+**Which key holds an id** is a pure function of the set, computed when it
+is read: among the keys that are not revoked and carry that id, the
+largest (byte order) is **active** unless pinned (then no key is); the
+others are **standby** (two devices linked concurrently under one id; the
+loser sees `Standby`, revokes its own key and links again under a free id).
+The view is computed from the merged set, so it never depends on the order
+of merges.
+
+**Contacts join, never replace**:
+`VerifiedDeviceList::verify` takes the list the verifier already holds and
+returns the join, so an owner's newer but unmerged list cannot bring a
+revoked key back. **The cap** (`MAX_DEVICE_ENTRIES`) is a cap per list:
+at the cap a key is added only by compaction
+(`DeviceSet::add_compacting`, point 7.4: the tombstones below the new
+floor are dropped and counted), and a revocation still works: it changes
+an entry, it adds none.
+**A list at or below the held version** still teaches its tombstones
+(`VerifiedDeviceList::learn_from_stale`, ADR 0011 section 2.6, merge list, point 6).
+
+**Why reusing an id is safe**: see the private `entry` module (decision S2, ADR 0011 section 2.6).
+
+**Module notes: `crates/crypto/src/identity_records/device_list/entry.rs`.**
+
+The stored form of one device key: its entry, and the conversion to and
+from the `DeviceList` record's entries (for one key, and for a whole set).
+
+**Why reusing an id is safe** (decision S2, ADR 0011 section 2.6, the
+module documentation of `device_list` points here): libsignal finds a
+session by (name, device id) and, on send, checks only the remote identity
+key, which every device of an account shares (`message_encrypt`,
+`rust/protocol/src/session_management.rs` at `b2a5c30`). A device-bound
+session is opened with a `RemoteDevice`, whose libsignal address name
+includes a hash of the device key, so a session opened with the revoked
+holder of an id is never found for the new holder.
+
+**Pinned entries** (ADR 0011 section 2.6, merge list, points 3 and 4) exist
+only in a contact's reloaded list (`reload`): a live key the reload could
+not keep as listed. No pin leaves this crate on the wire: the record entry
+of a pin is a tombstone (`Entry::to_record`), and the signer refuses a set
+that holds one.
+
+**Module notes: `crates/crypto/src/identity_records/device_list/reload.rs`.**
+
+The reload of a contact's list after a restart: which pairs a verifier
+keeps as listed and which it pins (`VerifiedDeviceList::reload_pairs`),
+the checkpoint it stores beside them (`StoredCheckpoint`), the check that
+a rebuilt list admits no more than the list it replaces
+(`VerifiedDeviceList::admits_no_more_than`), and the one view through
+which the tombstone rule reads a set that may hold pins.
+
+**Why pins** (ADR 0011 section 2.6, merge list, points 3 to 5). A verifier
+stores the newest list it accepted and rebuilds its joined list from it
+(`VerifiedDeviceList::restricted_to_allowed_pairs`). The joined list can
+hold live keys the newest list does not give the same way: a standby key, a
+key the newest list omits, a key it lists under another id. Dropping them
+would let the next list add them again by the rules of a fresh join, so a
+key the joined list kept from its id would become active after a restart. A
+dropped live entry is therefore kept as a **pin**: it counts for every cap
+and room check, it takes part in the choice of its id and never holds it (a
+pinned winner leaves the id with no active key, status `Standby`), and it
+is lifted only by a newer list the join takes that lists the key live under
+an id at or below the pinned one; that is exactly the state the joined list
+holds. The stale step, the trusted revocations, the reload and the cap
+fallback never lift a pin; a revocation of a pinned key applies on every
+path.
+
+**What a pin cannot do.** Adding a pin never makes a key active in that
+reload: a pin only blocks its id or is outranked. A pin the joined list
+never held, under an id below the one a later list gives, moves that key
+out of the later id and can let another key that list lists there win;
+deleting a pin can do the same. Both are the class of an allowed-pair swap
+(a writer of the profile, the profile key), so the store refuses a
+replacement that drops a pinned key through its writer API.
+
+No pin is signed, hashed or written to the wire: the record entry of a pin
+is a tombstone and the signer refuses a set that holds one.
+
+**Why a stored checkpoint** (spec §3.10.4 points 7.1 and 7.7, row D22). The
+joined list can hold a floor above the newest list's (learned from a stale
+list or a fork) and an `added_at` for keys the newest list does not carry
+(a stored tombstone, a pin) or carries higher (the join keeps the smaller).
+Rebuilt from the newest list alone, the floor would be lost and a key the
+floor revokes could come back; so the verifier stores the floor, the count
+and the `added_at` of every key it stores, and the rebuild takes them.
+
+**Module notes: `crates/crypto/src/intro_confirm_proof.rs`.**
+
+The proof of a `ConfirmIntro` (ADR 0021 section 2.7): a device confirms
+blobs of its own intro queue that it has processed, at one node.
+
+The **device authentication key**, the active holder of `device_id` in the
+node's join of the `DeviceList`s, signs with `XEdDSA` the bytes
+`pigeon_proto::mailbox_v1::intro_confirm_signed_bytes` builds:
+
+```text
+pigeon.intro-confirm.v1 || u8 len(node_peer_id) || node_peer_id || queue_key (32) || nonce (32) || u8 n || n names (32 each)
+```
+
+The layout is the one of the linking confirm (`LinkingConfirmProof`,
+ADR 0025 section 2.8.3) after the domain, so the domain is the only separator; the two differ at byte 7
+(from 0), and the intro confirm differs from `pigeon.intro-read.v1` at
+byte 13. The queue key is not a caller's value: it is derived here from
+the account and the device (`crate::intro_queue_key`), on the signer's
+side and the verifier's, so this proof confirms no other queue. The
+nonce is the one of an `INTRO_READ` challenge of this node. Which key is
+the active holder, the purpose and single use of the nonce, and the
+deletion are the node's checks (ADR 0021 section 2.11); this module is
+the signature.
+The temporary queue of a linking device is confirmed by
+`ConfirmLinkingIntro`, so there is no variant for the temporary key here.
+
+**Module notes: `crates/crypto/src/intro_read_proof.rs`.**
+
+The read proof of an intro queue, `ReadIntro` (ADR 0021 section 2.7).
+
+The device reads its intro queue after a challenge with the purpose "intro
+read" for the queue key, and proves it with an `XEdDSA` signature by its
+**device authentication key**, the active holder of `device_id` in the
+node's join of the `DeviceList`s (ADR 0014 section 2.4):
+
+```text
+pigeon.intro-read.v1 || u8 len(node_peer_id) || node_peer_id || account_id (32) || u8 device_id || nonce (32)
+```
+
+The device key is the right key here because the queue is already named by
+the account (ADR 0021 section 2.7), and it lets the node refuse a revoked
+key. For linking, the key is the temporary bundle's device key. Which key is
+the active holder, the purpose of the challenge and the single use of the
+nonce are the node's checks; this module is the signature.
+
+**Module notes: `crates/crypto/src/mailbox_confirm_proof.rs`.**
+
+The proof of a `ConfirmMailbox` (ADR 0021 sections 2.8 and 2.11): the
+reader of a mailbox confirms blobs it has processed, so the nodes of the
+mailbox swarm may delete them.
+
+The mailbox key `MK` signs, with `XEdDSA`, the bytes
+`pigeon_proto::mailbox_v1::mailbox_confirm_signed_bytes` builds:
+
+```text
+pigeon.mailbox-confirm.v1 || mailbox_id (32) || u64 BE confirm_ts_ms || u8 n || n digests (32 each)
+```
+
+The confirm is self-certifying and not bound to a node (section 2.11): any
+node that holds the registration verifies it with the `MK_public` the
+registration carries, and the replicas apply the same confirm. It carries
+no challenge nonce: a replay only repeats a confirm that was already
+applied. The time window, the confirm floor and the deletion are the
+node's (ADR 0021 section 2.11); this module is the signature. The mailbox
+id is derived from the key on both sides, so a proof cannot name another
+mailbox, and a digest is the `SHA-256` of the blob, the digest the write
+proof of its `Put` signs (`crate::mailbox_write_proof::BlobDigest`), so
+the confirmed set matches the stored one.
+
+The domain differs from `pigeon.mailbox-keys.v1` and
+`pigeon.mailbox-read.v1` at byte 15 (from 0), so neither is a confirm.
+
+**Module notes: `crates/crypto/src/mailbox_proof.rs`.**
+
+What the mailbox proofs share (ADR 0021 sections 2.4, 2.5, 2.7 and 2.8, ADR
+0025 section 2.6.5): the typed error and the node-bound message layout of
+the two read proofs and of the linking close proof.
+
+The proofs themselves are `crate::mailbox_write_proof` (`Put`, signed by
+the write key), `crate::mailbox_read_proof` (`Get`, signed by the
+mailbox key), `crate::intro_read_proof` (`ReadIntro`, signed by the
+device authentication key), and the two confirms,
+`crate::mailbox_confirm_proof` (`ConfirmMailbox`, signed by the mailbox
+key, not node-bound) and `crate::intro_confirm_proof` (`ConfirmIntro`,
+signed by the device authentication key), whose signed bytes
+`pigeon-proto` builds. The close proof of a device-linking invitation,
+`crate::identity_records::linking_bundle::close_proof::LinkingCloseProof`
+(`CloseLinking`, signed by the temporary device key), uses the same
+node-bound layout. Each has a fixed layout of its own and none is
+ever parsed back from received bytes: the verifier rebuilds the signed bytes
+from the values it holds, so one value has one encoding.
+
+**Module notes: `crates/crypto/src/mailbox_registration.rs`.**
+
+The signed registration record of a mailbox (ADR 0021 section 2.3).
+
+The record binds a mailbox id to its current write key and is signed by the
+mailbox key `MK` with `XEdDSA`:
+
+```text
+pigeon.mailbox-keys.v1 || mailbox_public_key (33) || u64 version (BE) || write_public_key (33)
+```
+
+96 signed bytes, every field of fixed length, so one value has one encoding.
+On the wire the record is the three fields and the 64-byte signature (138
+bytes of content). It is self-certifying: any node verifies it with the key
+inside it, so a stranger cannot register an id whose key it does not hold.
+
+This module is the cryptographic half of the node's accept rule: both keys
+canonical (at parse), the version against the floor the verifier holds, then
+the signature (canonical scalar, `s < L`). The size cap, the canonical
+protobuf re-encoding and the admission policy belong to the wire layer
+(`pigeon-proto`) and the node.
+
+**Module notes: `crates/crypto/src/mailbox_write_proof.rs`.**
+
+The write proof of a `Put` (ADR 0021 section 2.5).
+
+The write key `WK` signs, with `XEdDSA`:
+
+```text
+pigeon.mailbox-put.v1 || mailbox_id (32) || u64 timestamp_ms (BE) || SHA-256(blob) (32)
+```
+
+93 signed bytes, every field of fixed length. The proof is not bound to a
+node, so the node that first takes the blob and every replica verify the same
+proof. The timestamp is milliseconds since the Unix epoch on the sender's
+clock; its bounds (300 s, replica treatment, the confirm floor) belong to the
+node. This module is the cryptographic half of step 6 of the node's check
+order: the digest of the blob and the signature under the **current** write
+key of the registration (canonical scalar, `s < L`). The digest is computed
+here, because only `pigeon-crypto` names a hash (ADR 0004).
+
+Who signs is `PutSigner`, a sealed trait of the two write key types: the
+key this device made and the key it read from a grant. The
+trait is not an `XEdDSA` oracle: its signing method takes a message that only
+`MailboxWriteProof::sign` builds, always with the write domain in front.
+
+**Module notes: `crates/crypto/src/ready.rs`.**
+
+Runs a libsignal future that must be ready on its first poll (crate-private).
+
+libsignal's session functions are `async`, but every store in this crate is
+in memory and answers immediately, so the future completes without ever
+yielding. Polling once with a no-op waker keeps the public API synchronous
+and needs no executor, which also works on `wasm32-unknown-unknown`. A
+future that does yield would be a bug in a store, reported as an error
+instead of hanging.
+
+**Constraint on every store behind `run_ready`.**
+
+The stores must be synchronous: no async I/O (database, file, network or
+channel) may sit behind them. `run_ready` polls once and drops the future
+when it is `Pending`, so a store that awaits real I/O makes the call fail
+with `CryptoError::Internal` and, because libsignal's functions write to
+several stores as they go, the abandoned operation can leave the stores
+partly updated (for example a ratchet advanced but the identity not saved).
+The persistent store card must therefore either keep an in-memory image that
+it flushes after the call, or replace this module with a real executor and
+make the session API async; it must not put awaiting I/O behind this
+function.
+
+**Module notes: `crates/crypto/src/secret_payload.rs`.**
+
+The plaintext buffer that may hold a secret on its way into a session (ADR
+0021 section 2.2, "Secret exits": spec section 1).
+
+A write grant carries the private write key. It may leave the device only
+inside a payload that a libsignal session then encrypts. `SecretPayload`
+is that payload: a zeroizing buffer of fixed capacity that a grant (and the
+envelope around it) is written into, with **no** way to read the bytes back
+and exactly two exits, both of which encrypt, and only on a send-ready
+session: `SecretPayload::encrypt` on a session and
+`SecretPayload::seal_first_message` on a pending session binding. There is
+no `Debug`, `Display`, `Clone`, `Serialize`, `Deref`,
+`AsRef` or bytes getter (compile-fail tests in
+`tests/ui/fail/secret_payload_*.rs`).
+
+The capacity is fixed when the buffer is made and never exceeded, so the
+buffer never reallocates and leaves no unwiped copy of a secret behind.
+
+**Module notes: `crates/crypto/src/session.rs`.**
+
+A one-to-one libsignal session: PQXDH key agreement and the Double Ratchet
+(spec §3.2, spike S1).
+
+The initiator builds a session from the verified bundle of one device
+(`Session::initiate_to_device_with_registration_id`); the responder builds
+one from the private halves of the bundle it published
+(`Session::accept_from_device`) and the first message it receives completes
+the handshake. Messages are framed with a one-byte type tag (see `framing`)
+and travel as opaque bytes.
+
+While it is used a session's state is in memory, in stores implemented
+privately over libsignal's store traits. `record` is its stored form and
+`provenance` says whether it may send a secret (ADR 0011 section 2.6, R1 to
+R3). No libsignal type appears in this module's public signatures.
+
+**The guard (ADR 0011 section 2.6, I1 and V5).** Every session is bound to
+the key of its remote device. `Session::encrypt` refuses a session-starting
+state and `Session::decrypt` a `PreKeySignalMessage` with
+`session_binding` and opened with `UnboundFirstMessage` and `bind`. There is
+no constructor that names a remote device by account and device id only, so
+there is no exemption to forget (the account-only constructors are gone).
+The linking provisioning is bound too, through `linking` (ADR 0025
+section 2.8.1).
+
+**Module notes: `crates/crypto/src/session/binding.rs`.**
+
+The CB1 session binding (ADR 0011 section 2.6): a signature by
+the initiating device's authentication key over the 190 bytes that name the
+session state it started, so the responder can reply on that very state.
+
+Two sides, both here:
+
+- **Initiator** (rules I1 to I4): `Session::session_binding` is step one
+  and `PendingBinding::seal` step two. The pending value holds the session
+  mutably between the two, so the record cannot change in between, and the
+  seal checks that the sealed message names the signed base key before the
+  stored record moves.
+- **Responder** (rules V1 to V5): `UnboundFirstMessage::bind` in
+  `first_message` calls the crate-private `verify_for_responder`.
+
+The statement is `pigeon_proto::session_binding::session_binding_signed_bytes`,
+rebuilt from authenticated values by the verifier and never parsed. The
+signature is `XEdDSA` through `DeviceAuthKey::sign` and
+`DeviceAuthPublicKey::verify`; nothing new is signed, derived or drawn
+(ADR 0013 does not change). The signature is a transferable proof that the
+initiator's device started a session with the responder's device
+("Deniability of contact" in the ADR): it is never logged, stored or
+forwarded, which is why it has its own type.
+
+**Module notes: `crates/crypto/src/session/first_message.rs`.**
+
+Decrypt-then-bind for a first message (ADR 0011 section 2.6, decrypt-then-bind list, steps 3
+and 5): the typed `UnboundFirstMessage` and its only exit,
+`UnboundFirstMessage::bind`.
+
+Under a user decision the sender's records travel inside
+the encrypted first message, so the device that yields the sender's
+`RemoteDevice` is known only after the message is decrypted. The
+decryption therefore comes first and must have no effect:
+
+- It runs on **copies**: the session record the caller holds for the
+  provisional sender, a fresh identity store (libsignal saves the sender's
+  identity while it decrypts) and fresh prekey stores built from the
+  borrowed `PrivatePrekeys`. The sessions the caller holds are
+  only read, so they are unchanged whatever becomes of the message, and no
+  one-time prekey is spent: the caller removes
+  `BoundFirstMessage::spent_one_time_prekey_id` in its commit transaction.
+- The Kyber store of every open asks the receiver's `SeenBaseKeys` port
+  (`session::seen_base_key`): a base key the caller already committed is
+  refused, and the caller commits `BoundFirstMessage::fresh_state`.
+- Before `bind` the plaintext is only **lent**
+  (`UnboundFirstMessage::untrusted_plaintext`) so that core can unpad it
+  and the sdk can verify the records and read the binding; nothing read
+  through the loan is shown, stored or acted on except that verification.
+  The owned `Zeroizing` plaintext leaves only through `bind`, which consumes
+  the unbound value; a dropped one wipes it.
+- The unbound value never encrypts and is never stored.
+
+**Module notes: `crates/crypto/src/session/record.rs`.**
+
+The stored form of a session (ADR 0011 section 2.6, R1 and R2; session
+persistence): one opaque record per device address, its provenance byte, and
+the commit that never loses an update.
+
+**Layout of a record.**
+
+```text
+provenance (1) || device id (1) || device address name (129) || libsignal record
+```
+
+The provenance byte is the closed list of R2. The device id and the name are
+the libsignal address (decision S2), held in the record because a label that
+only the caller supplies cannot tell two devices apart (provenance rule of
+the ADR): a record of the revoked holder of an id is refused under the new
+holder. The rest is what libsignal's `SessionRecord::serialize` wrote, and
+it must parse and serialize back to the same bytes, so one record has one
+encoding.
+
+The record comes from the local `SQLCipher` database, not from the network,
+so there is no size limit to check; every field has an exact length or is
+re-encoded.
+
+**What counts as no record.**
+
+Import refuses (`SessionRecordError::Refused`) a record that is empty, has a
+byte off the closed list, is too short for the address, names another address,
+does not parse, is not canonical, has no current state, is below the session
+floor (`floor`), or holds a local identity key that is not this account's or a
+remote identity key that is not the peer's verified key (byte equality with the
+keys of verified state, never a hash of a key against an address: under
+`AccountId` v2 one classical key belongs to many accounts). All of these count
+as no record (R2). A store that cannot be read is a
+different thing and is never turned into an empty answer (`SessionStoreFailure`).
+
+**Module notes: `crates/crypto/src/session/seen_base_key.rs`.**
+
+The seen-base-key rule of a first message (ADR 0011 section 2.6, "Replay and
+delivery order"): a first message that starts a new state is refused when
+its base key was already accepted with the same signed and Kyber prekey.
+
+libsignal asks for this check itself: when a first message starts a new
+state, `message_decrypt` calls `KyberPreKeyStore::mark_kyber_pre_key_used`
+with the prekey pair and the base key, and its store contract says a
+last-resort Kyber prekey must refuse a base key it has seen before. Every
+Pigeon device has one Kyber prekey for the life of its prekey pair (and the
+retired pair keeps its own, ADR 0014 section 2.6.1), so every first message
+goes through that check. libsignal's own in-memory store
+remembers only what one value of it saw; a fresh copy per open, and every
+restart, forgets it, so a replay whose state left the 40 archived states of
+the record (or whose record was lost) would open again.
+
+The check here is `SeenCheck`, run by `CheckedKyberPreKeys`, the Kyber
+store every open of a first message hands to libsignal (also the second
+open of `bind`; the store itself is the key adapter's, since libsignal's
+trait names its `PublicKey`). It asks
+the caller's `SeenBaseKeys` port, which reads what the caller committed,
+and records the key libsignal marked on the copy. The caller stores that key
+(`super::first_message::BoundFirstMessage::fresh_state`) in the same
+transaction that stores the session. A message that continues a state the
+record already holds starts nothing, so libsignal marks nothing and the port
+is not asked (no false refusal of message 2 before the first reply).
+
+**Module notes: `crates/crypto/src/write_grant.rs`.**
+
+The write grant: the private write key on its way to a grantee (ADR 0021
+section 2.5).
+
+A grant is a payload record of seven fields in a fixed order:
+
+```text
+u8 version (1) || u8 len(network_id) || network_id || mailbox_id (32)
+               || write_private_key (32) || u64 registration_version (BE)
+```
+
+at most 329 bytes (a network id is 1 to 255 bytes). It travels only inside
+an end-to-end encrypted payload: `append_to` writes it into a
+`SecretPayload`, which only a session can encrypt. There is no function
+that returns the record bytes or the private key bytes, in a product build;
+tests read the private key bytes of the key a grant carries through
+`canary_bytes`, which exists only in a test build (unit tests and the
+feature `test-support`).
+
+**Two types, one record.** `WriteGrant` holds a key this device made
+(`MailboxWriteKey`); it is written and never read. What a reader gets is a
+`ReceivedWriteGrant`, holding a `ReceivedWriteKey`: any 32 bytes of the
+record, with no conversion into a `MailboxWriteKey`, since a record proves
+nothing about how its key was made. Both are secret types: zeroized on drop,
+no `Debug`, `Display`, `Clone`, `Serialize` or bytes getter (compile-fail
+tests in `tests/ui/fail/write_grant_*.rs` and
+`tests/ui/fail/received_write_grant_*.rs`).
+
+The receiver reads the record straight out of the decrypted payload with
+`WriteGrant::parse_prefix` or `WriteGrant::parse`, which refuse every
+second encoding of the fixed layout. That the sender was a bound,
+send-ready session of an accepted correspondent, and that the network is
+one the receiver is in, are the session layer's checks (ADR 0021 section
+2.5, "Rules for sending and accepting a grant"). The content of this file
+is held by its reviewed digest in `tests/capability_files.txt`.
+
+**Module notes: `crates/proto/src/identity_records.rs`.**
+
+The public identity records of spec §3.1: `IdentityDoc`, `DeviceList`
+and `Profile`, their signing domains (ADR 0011 §2.2), the canonical
+bytes the identity signs, and their protobuf form.
+
+What this module guarantees, before any other code sees a record:
+
+- **Size first.** `Signed::decode` refuses more than `MAX_RECORD_BYTES`
+  before protobuf touches the input.
+- **Counts before protobuf.** The entries of `network_ids`, `devices`,
+  `capabilities` and `extensions` are counted from the bytes against their
+  caps before protobuf collects them all.
+- **One value, one encoding, one format.** A record is accepted only if it
+  re-encodes to exactly the received bytes (ADR 0011 §2.3 c), then only
+  with `format` `RECORD_FORMAT` (spec §3.10.1 step 2).
+- **Structure.** Every field has its exact length or its limit, lists are in
+  strictly ascending order (no duplicates), the closed lists (device state,
+  image format) refuse unknown values, and an unknown extension marked
+  critical refuses the record (spec §3.10.3).
+- **Signed bytes rebuilt, never received.** The signed message is
+  `IdentityRecordFields::signed_message`, rebuilt from the decoded values:
+  `domain || layout` (the layouts are in `layout.rs` and ADR 0011 §2.2), so
+  the signatures never cover the protobuf bytes (ADR 0011 §2.1).
+
+What it does not check (no cryptography here, ADR 0004): that the keys are
+canonical curve points, that `account_id` is the hash of the identity key,
+the versions and the signatures. `pigeon-crypto` does all of that on top of
+this module (`pigeon_crypto::identity_records`).
+
+**Module notes: `crates/proto/src/identity_records/layout.rs`.**
+
+The canonical bytes the identity signs for each record (ADR 0011 §2.1 and
+§2.2). Every message starts with the record's domain (ASCII,
+no NUL, no length prefix), then `account_id` and `version`, which bind the
+signature to one account and one version; integers are big-endian; every
+variable-length part has a length prefix, and every list a count, so each
+message parses without the total length.
+
+```text
+IdentityDoc  "pigeon.identity-doc.v2" || account_id (32) || u64 version
+             || identity_public_key (33) || identity_pq_public_key (2 592)
+             || u8 count || count x (u8 len || network_id)       ascending
+             || extras
+DeviceList   "pigeon.device-list.v2"  || account_id (32) || u64 version
+             || u64 floor || u32 compacted_count
+             || u16 count || count x (auth_public_key (33) || u8 device_id
+                                      || u8 state || u64 added_at)
+                                                            ascending key
+             || extras
+             state: 0x01 listed, 0x02 revoked (closed list, never reused)
+Profile      "pigeon.profile.v2"      || account_id (32) || u64 version
+             || u16 len || display_name (UTF-8)
+             || thumbnail(avatar) || thumbnail(banner)
+             || reference(avatar original) || reference(banner original)
+             || extras
+  thumbnail  0x00 (none) | u8 format || u16 width || u16 height
+                           || u32 len || image bytes
+  reference  0x00 (none) | u8 format || sha256 (32) || u32 byte_length
+                           || u16 width || u16 height
+  format     0x01 PNG, 0x02 JPEG, 0x03 WebP (closed list; 0x00 = none)
+  extras     u8 count || count x u32 capability               ascending
+             || u8 count || count x (u32 type || u8 critical (0x00 | 0x01)
+                                     || u16 len || value)  ascending type
+```
+
+The record's `format` is not in the layout: it is the version of the
+domain (spec §3.10.3).
+
+The functions take validated values (`IdentityRecordFields::signed_message`
+validates before it calls them), so every count and length fits its prefix.
+
+**Module notes: `crates/proto/src/lib.rs`.**
+
+Versioned network types (protobuf via `prost`), shared by node and client.
+
+Every type that arrives from the network is size-checked here, before any
+other code sees it (spec §4.5 and the handbook rule "everything from the
+network is validated against size limits before processing").
+
+Module graph, without cycles: `limits` ← `error` ← `mailbox_id` ←
+`challenge`. `limits` and `error` are crate-private; their items are public
+through re-exports in `mailbox_id` and `challenge`. `mailbox_id` holds
+the shared `mailbox_id::MailboxId`, its length and the
+`mailbox_id::ProtoError` of a wrong length. The retired protocol
+`/pigeon/mailbox/0` has no module left (ADR 0021 §2.12).
+
+`identity_records` holds the identity records of spec §3.1 (`IdentityDoc`,
+`DeviceList`, `Profile`): their signing domains, the canonical bytes the
+identity signs and their protobuf form. It depends on nothing else in the
+crate.
+
+`directory` holds the messages of `/pigeon/directory/0` that a device
+signs with its authentication key (ADR 0014: the static device bundle and
+the one-time prekey batch), their signing domains and caps, and the wire
+layer of the whole protocol: the typed requests and responses, the size cap
+of each kind of message and the canonical-form rule (`pigeon-net` carries
+them over `libp2p`). It depends only on `identity_records` for the shared
+lengths and on `one_body`.
+
+`mailbox_v1` holds the wire types of `/pigeon/mailbox/1` (ADR 0021 §2.12),
+the only mailbox protocol: the registration record, the write proof,
+challenges with a purpose and the intro requests. It depends only on the
+shared modules.
+
+`one_body` holds the check, run before protobuf reads anything, that a
+`oneof` envelope is one canonical body field. It is shared by the
+`/pigeon/mailbox/1` request decoder and the `/pigeon/directory/0` decoders
+of `directory` and depends on nothing in the crate.
+
+`session_binding` holds the CB1 session binding statement (ADR 0011 §2.6): the
+signing domain and the 190 bytes the initiating device signs.
+
+`payload_envelope` holds the versioned payload envelope (spec §8 seam 1,
+ADR 0012 row V21): the version byte, the kind of each entry, the size limit
+and the one canonical layout, checked before any body is read. It depends on
+nothing else in the crate.
+
+`signing_domains` (tests only) is the registry of the domain prefixes signed
+with the device auth key and checks that no two are prefix-related (ADR 0001
+§2.3, addendum A4).
+
+**Module notes: `crates/proto/src/mailbox_v1.rs`.**
+
+Wire types of the mailbox protocol `/pigeon/mailbox/1` (ADR 0021 §2.12;
+ADR 0012 V10). It replaced `/pigeon/mailbox/0`, which is retired and
+removed: no node serves it and no code of this crate speaks it.
+
+What it adds to the retired `/0`: the registration record of §2.3
+(`RegistrationRecord`), the write proof of a `Put` (`WriteProof`, §2.5),
+challenges with a purpose (`ChallengePurpose`, `ChallengeRequest`, §2.4), the intro
+requests `ReserveIntro`, `PutIntro` and `ReadIntro` (§2.7) and the
+timestamp refusal that names the node's time
+(`Response::TimestampRefused`, §2.5 step 4). `KEY_CONFLICT` is gone.
+ADR 0025 §2.5 adds the device-linking messages (`PublishLinkingBundle`,
+`FetchLinkingBundle`, `CloseLinking`, and the `LinkingClose` challenge
+purpose), additive inside version 1 (ADR 0012 V10). ADR 0025 §2.8.3 adds
+the blob names of `ReadIntroResponse` (`IntroBlobName`) and
+`ConfirmLinkingIntro`, which deletes named blobs of the temporary queue.
+ADR 0021 §2.7, §2.8 and §2.11 add the two confirms of processed blobs,
+`ConfirmMailbox` (by the mailbox key, with `MailboxBlobDigests`) and
+`ConfirmIntro` (by the device key, with `IntroBlobNames`).
+
+What this module guarantees, before any other code sees a message:
+
+- **Size first.** `decode` refuses more than the overall cap, and after
+  parsing more than the cap of the variant (`limits`), before it builds
+  the typed value.
+- **Exact lengths.** Ids, nonces, tickets, keys and signatures have fixed
+  lengths, enforced by array types; keys also carry the `0x05` type byte.
+- **Device id as received.** A `device_id` outside 1 to 127 is refused as
+  the `uint32` it arrived as, before any narrowing to `u8`.
+- **One value, one encoding.** A message is accepted only if it re-encodes
+  to exactly the received bytes (unknown fields, written-out defaults and
+  non-minimal varints are refused), so no hash or signature input is built
+  from a non-canonical message.
+- **No requestable intro ticket.** A `Challenge` for the intro ticket
+  purpose does not decode (`MailboxV1Error::TicketPurposeNotRequestable`).
+
+What it does not check (no cryptography here, ADR 0004): that keys are
+canonical curve points, the signatures, the mailbox id derivation, the
+replay window and the replica treatment. The signing bytes are built by
+`pigeon-crypto`.
+
+**Module notes: `crates/proto/src/mailbox_v1/confirm_statement.rs`.**
+
+The bytes a key signs for a confirm, and that the node rebuilds to verify
+it: the linking confirm of the temporary intro queue (ADR 0025 §2.8.3, "The
+confirm"), the intro confirm of a device's intro queue (ADR 0021 §2.7) and
+the mailbox confirm (ADR 0021 §2.8, §2.11).
+
+The bytes never travel and are never parsed: the signer builds them from
+the values it sends, the node from the values it holds (its own peer id,
+the queue key it derives, the nonce it issued) and the list of the request.
+
+**Linking and intro confirm (node-bound).** The node peer id is the only
+field of a free length, so it has a one-byte length prefix, the layout of
+the other node-bound proofs (`pigeon.intro-read.v1`,
+`pigeon.linking-close.v1`). The names come last, after a one-byte count,
+each exactly 32 bytes. The two layouts are the same after the domain, so
+the domain is the only separator (`d` is its length, 25 for
+`LINKING_CONFIRM_DOMAIN`, 23 for `INTRO_CONFIRM_DOMAIN`):
+
+| Offset | Field | Bytes |
+|---|---|---|
+| 0 | domain | `d` |
+| `d` | `p`, the length of the node peer id (1 to 255) | 1 |
+| `d` + 1 | node peer id | `p` |
+| `d` + 1 + `p` | intro queue key (linking: of (temporary account, device 1)) | 32 |
+| `d` + 33 + `p` | nonce of the `INTRO_READ` challenge | 32 |
+| `d` + 65 + `p` | `n`, the number of names (1 to 64) | 1 |
+| `d` + 66 + `p` | the names, strictly ascending | 32 x `n` |
+
+**Mailbox confirm (self-certifying).** No node peer id and no nonce: the
+nodes of the mailbox swarm apply the same confirm (ADR 0021 §2.11, "not
+node-bound"), so every field has a fixed length or a count:
+
+| Offset | Field | Bytes |
+|---|---|---|
+| 0 | domain `MAILBOX_CONFIRM_DOMAIN` | 25 |
+| 25 | mailbox id | 32 |
+| 57 | confirm time, `u64` big-endian, ms since the Unix epoch | 8 |
+| 65 | `n`, the number of digests (1 to 64) | 1 |
+| 66 | the digests, strictly ascending | 32 x `n` |
+
+One confirm has one encoding: every field but the peer id has a fixed
+length, the peer id and the lists carry their counts, and the lists are in
+the strict order `IntroBlobNames` and `MailboxBlobDigests` hold by
+type. No cryptography here (ADR 0004): the signature is `pigeon-crypto`'s.
+
+**Module notes: `crates/proto/src/payload_envelope.rs`.**
+
+The versioned payload envelope (spec §8 seam 1, ADR 0012 row V21): the
+bytes inside the session-authenticated plaintext that say what a message
+carries. A message is a list of entries, each with its own kind, so one
+message can carry text beside a write grant (ADR 0021 §2.5, way 1).
+
+Layout, version 1, every number big-endian, no protobuf and no varint:
+
+| Offset | Bytes | Field |
+|---|---|---|
+| 0 | 1 | `ENVELOPE_VERSION` |
+| 1 | 1 | entry kind, a `PayloadKind` |
+| 2 | 4 | body length `n` (`u32`) |
+| 6 | `n` | body |
+| … | | the next entry: kind, length, body, up to the last byte |
+
+One value has one encoding: at least one entry; the last body ends exactly
+at the last byte; kinds strictly ascending, so there is at most one entry
+per kind and one order; every body has at least one byte (each planned
+body starts with a version or state byte of its own); lengths have a fixed
+width, so no padded form exists.
+
+Nothing here is signed or hashed. The envelope sits inside the padded
+Signal plaintext (the payload of the plain ratchet layout, ADR 0011 §2.6,
+or of the first-message frame), so the session authenticates it.
+
+**Kinds.**
+Only the kinds in `PayloadKind` decode. `RESERVED_PAYLOAD_KINDS` lists
+the values held for later kinds, so they are never reused; a reserved or
+unassigned value is `PayloadEnvelopeError::UnknownKind`, and it is
+refused before its length is read (ADR 0011 §2.1, rule 2). `0x00` is never
+a kind, so a zeroed buffer never parses. A reserved value that gets its
+meaning leaves the list and joins `PayloadKind`, and keeps that one
+meaning for good (row V21): `0x0D` did so for the own-device grant batch.
+
+**Network input.**
+`EnvelopeLayout::locate` compares the length of the bytes with
+`MAX_ENVELOPE_BYTES` before it reads any byte, then walks at most one
+entry header per kind. It never allocates by an input length and never
+reads a body: it returns ranges, and the plaintext stays in the caller's
+buffer. This crate holds no body, so the sender side is a plan check
+(`check_plan`) and a header builder (`entry_header`); the caller writes
+the version byte, then each header and body into its own buffer.
+
+The decoder is the authority: both carriers, the plain ratchet plaintext
+after unpadding and the first-message frame payload, go through
+`EnvelopeLayout::locate`.
+
+**Module notes: `crates/proto/src/session_binding.rs`.**
+
+The CB1 session binding statement (ADR 0011 §2.6, rules S1 and S2): the 190
+bytes that the initiating device signs with its authentication key, and the
+signing domain that starts them.
+
+The initiator signs, the responder rebuilds the same bytes from values it
+already holds and verifies; the bytes never travel and are never parsed, so
+a statement has one encoding by construction. Every field has a fixed
+length, in this order, with no separators:
+
+| Offset | Field | Bytes |
+|---|---|---|
+| 0 | domain `SESSION_BINDING_DOMAIN` | 25 |
+| 25 | `initiator_account_id` | 32 |
+| 57 | `initiator_device_id` (`1..=127`) | 1 |
+| 58 | `initiator_device_key` | 33 |
+| 91 | `responder_account_id` | 32 |
+| 123 | `responder_device_id` (`1..=127`) | 1 |
+| 124 | `responder_device_key` | 33 |
+| 157 | `base_key`, the PQXDH base public key of the session state | 33 |
+
+No cryptography here (ADR 0004): that the keys are canonical points, who
+the active holder of a device id is and the signature itself are
+`pigeon-crypto`'s (`pigeon_crypto::session`). The frozen vectors are
+`docs/adr/vectors/0011-session-binding-v1.json`.
+
+**Module notes: `crates/proto/src/signing_domains.rs`.**
+
+The registry of domain-separation prefixes signed with the device auth key
+or with the account identity key (spec §3.13.10, rules A4 and A5), and the
+tests that keep it complete.
+
+A signed message is `domain || fields`, and the domain carries no length.
+If one domain were a prefix of another, the bytes signed for the longer one
+would also start with the shorter one, and the domain would no longer name
+one purpose. The tests here fail when two registered domains are
+prefix-related or equal, across both keys. An identity-key domain must also
+not start with a libsignal key type byte, because the identity key also
+signs serialized prekeys (spec §3.13.10 [A5]).
+
+`DEVICE_AUTH_SIGNING_DOMAINS`, `IDENTITY_KEY_SIGNING_DOMAINS`,
+`NODE_KEY_SIGNING_DOMAINS`, `MAILBOX_KEY_SIGNING_DOMAINS` and
+`MAILBOX_WRITE_KEY_SIGNING_DOMAINS` are the single places a domain is
+registered. A new domain cannot bypass them:
+`every_pigeon_literal_in_the_workspace_is_registered` scans every `.rs` file
+under `crates/` and `apps/` for string literals that start with `pigeon.`
+and fails on any that is in no list, and `the_spec_registry_matches_the_code`
+fails when the registry table (ADR 0001 §2.3.1) and the lists differ. This file is left out of
+the scan, so its fixtures cannot register anything.
+
+A string that is designed (in the spec) but not yet written in
+the code is listed in `DESIGNED_NOT_YET_IN_CODE` as well as in its kind's
+list. The stale check skips it, and `no_designed_string_is_in_the_code_yet`
+fails as soon as the code defines it, so the card that implements it must
+take it off that list and change the registry row's "Defined in" cell.
+
+Known escapes (follow-up fixtures, per the handbook rule for guards): a
+literal built with `concat!` or from separate tokens, and a domain written
+as a byte array.
+
+The module is compiled for tests only: nothing at run time reads the list.
+
+Submodules (ADR 0011): `cross_protocol` proves that no registered domain
+collides with a libsignal signing context or decodes as protobuf, and
+`spec_identity_domains` keeps the record table of ADR 0011 §2.2 equal to the
+identity-key list.
+
 ### 2.7 Governance log: spine, epochs and fork choice with finality (spec §4.6.1 to §4.6.9)
 
 Status: **Accepted as a design**. Custom construction: spec §4.6 marks the governance log for external

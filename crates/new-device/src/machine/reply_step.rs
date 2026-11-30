@@ -1,33 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The reply of the new device (ADR 0025 section 2.8.4, "The reply", after the
-//! checks R3 of ADR 0011 section 2.6 and the order N7 of section 2.8.3).
-//!
-//! [`Machine::send_reply`] is the one place where the new device leaves the
-//! memory-only phase toward the network with something of its own, so its
-//! order is the rule:
-//!
-//! 0. a cancel by the user wipes everything before anything else, and again
-//!    before the put;
-//! 1. the hard cap and the reply cut-off are checked first: a reply that would
-//!    go later than [`REPLY_DEADLINE`] after the acceptance is not sent, and
-//!    the linking is wiped;
-//! 2. without the local confirmation of the account number nothing happens: no
-//!    key, no request ([`LinkingError::NotConfirmed`]); the invitation was
-//!    already withdrawn at the acceptance (N7, in `poll`);
-//! 3. R3: the `DeviceList` is fetched, from a node and verified, and the
-//!    sending device must still be its active holder, or the linking is wiped.
-//!    It comes before anything is made or registered, so a refusal leaves no
-//!    mailbox at the node (R10);
-//! 4. the keys of the device are made from the seed (through the
-//!    [`SeedDraft`] port) and its mailboxes are registered at its own node; a
-//!    `Register` that gets no answer is sent again, unchanged, until the reply
-//!    deadline (`register_retry`);
+//! The reply of the new device (ADR 0025 section 2.8.4, "The reply", after R3
+//! of ADR 0011 section 2.6 and the order N7 of section 2.8.3). The order of
+//! [`Machine::send_reply`], where the new device first leaves the memory-only
+//! phase with something of its own, is the rule (ADR 0025 section 2.8.9):
+//! 0. a cancel wipes everything first, and again before the put;
+//! 1. the hard cap and the cut-off ([`REPLY_DEADLINE`]): a later reply is not
+//!    sent and the linking is wiped;
+//! 2. no local confirmation, nothing happens ([`LinkingError::NotConfirmed`]);
+//! 3. R3: the `DeviceList` is fetched and verified, and the sender must still
+//!    be its active holder, or the linking is wiped before anything is made;
+//! 4. the keys are made through the [`SeedDraft`](crate::draft::SeedDraft) port
+//!    and the mailboxes are registered at its own node (`register_retry`);
 //! 5. the reply is sealed on the temporary session, which then ends, and put in
-//!    the mailbox of the existing device with the grant the provisioning
-//!    carried for it. The cut-off and the cancel are checked a last time inside
-//!    [`ReplyContext::put_reply`], after the connection to the node is open and
-//!    right before the `Put` (a dial may take up to the transport's operation
-//!    timeout, 30 s), and the timestamp of the `Put` is read there.
+//!    the mailbox of the existing device; cut-off and cancel are checked a last
+//!    time in [`ReplyContext::put_reply`], right before the `Put`.
 
 pub(super) mod register_retry;
 

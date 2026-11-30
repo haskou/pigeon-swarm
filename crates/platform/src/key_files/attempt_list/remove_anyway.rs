@@ -1,38 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The fourth writer of the attempt list: it drops attempt names whose items the
-//! credential store cannot be asked to remove, for the remove-anyway of a profile
-//! (ADR 0008 section 2.10; spec section 3.15.7, the attempt list).
-//!
-//! An entry stays on the list until the store proves its item gone. When the store
-//! cannot prove it, a remove-anyway confirmed by the user may still let some
-//! attempts go, and the caller decides which `0x01` names qualify: this writer
-//! takes no decision about boot or store. It holds what the caller cannot hold
-//! alone: it judges the list on the disk, under the lock, so a superseded name is
-//! never dropped (a `0x02` name may have protected a durable wrap) and a stale view
-//! of the caller drops nothing.
-//!
-//! The rules, in order, each before the next:
-//!
-//! 1. the target must be the attempt list, else [`RemoveAnywayError::WrongTarget`]
-//!    before any I/O;
-//! 2. 1 to [`MAX_ATTEMPTS`] names, each of 1 to 4096 bytes and no two equal, else
-//!    [`RemoveAnywayError::Malformed`] before any I/O;
-//! 3. the file is read and decoded here, under the lock the target carries; a
-//!    malformed file or one above the cap is [`RemoveAnywayError::Malformed`] and
-//!    stays byte for byte, and no file is [`RemoveAnywayError::NotListed`];
-//! 4. a name the list holds with origin `0x02` refuses the whole call with
-//!    [`RemoveAnywayError::Superseded`], judged over every name before rule 5;
-//!    nothing is written;
-//! 5. a name the list does not hold refuses the whole call with
-//!    [`RemoveAnywayError::NotListed`]; nothing is written;
-//! 6. the named entries are dropped, the order and the origins of the rest kept,
-//!    through the write the parent module shares with `retire_attempts`: the last
-//!    entry takes the file and its temporaries with it, any other list goes through
-//!    the atomic write (temporary file synced, renamed, directory synced). `Ok`
-//!    comes only after that write returned.
-//!
-//! A refusal never writes, so a call that names one odd entry drops none of the
-//! others. When a rule is unclear the call refuses and writes nothing.
+//! The fourth writer of the attempt list: it drops attempt names whose items
+//! the credential store cannot be asked to remove, for the remove-anyway of a
+//! profile (ADR 0008 section 2.10; spec section 3.15.7). The caller picks the
+//! `0x01` names; this writer judges the list on disk, under the lock, so a
+//! superseded name is never dropped. The rules, in order: the target is the
+//! attempt list ([`RemoveAnywayError::WrongTarget`]); 1 to [`MAX_ATTEMPTS`]
+//! distinct names of 1 to 4096 bytes ([`RemoveAnywayError::Malformed`]), both
+//! before any I/O; the file read and decoded here, a malformed one left byte
+//! for byte, no file [`RemoveAnywayError::NotListed`]; a `0x02` name refuses
+//! the whole call ([`RemoveAnywayError::Superseded`]), then an unlisted one
+//! ([`RemoveAnywayError::NotListed`]); then the named entries go through the
+//! shared atomic write, and `Ok` only after it returned. A refusal never
+//! writes. Notes: ADR 0008 section 2.10.2, `attempt_list/remove_anyway.rs`.
 
 use std::io;
 

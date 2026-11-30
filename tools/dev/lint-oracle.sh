@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The compiler oracle of the clippy stage (ADR 0004 section 10, rows 6 and 7). It is the
+# The compiler oracle of the clippy stage (ADR 0029, rows 6 and 7). It is the
 # `lint-oracle` recipe of the justfile, a dependency of `clippy`, so no clippy row starts
 # when it is red.
 #
@@ -11,7 +11,7 @@
 #   flags   a build script requires `CARGO_ENCODED_RUSTFLAGS` to be present and empty:
 #           any flag a variable or a config file puts there is refused, whatever the flag
 #           says (a profile flag and a wrapper flag never reach it: those two routes are held
-#           by the other cases for caps and lint lowering only, ADR 0004 section 10, row 7);
+#           by the other cases for caps and lint lowering only, ADR 0029, row 7);
 #   forbid  a source `allow(unsafe_code)` under the inherited `forbid`: E0453;
 #   ban     a disallowed method and a disallowed type of the crate's own clippy.toml: both
 #           reasons are printed (a lint cap prints them with exit 0);

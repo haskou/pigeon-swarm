@@ -1,33 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The secret values of one device-linking invitation (ADR 0025 §2.1) and the
-//! signer of the linking bundle (§2.3).
+//! The secret values of one device-linking invitation (ADR 0025 section 2.1)
+//! and the signer of the linking bundle (section 2.3).
 //!
-//! The new device makes a [`TemporaryIdentity`] per invitation. It lives in
-//! memory only and is wiped when the invitation ends. It is the **only** type
-//! that can sign the domain `pigeon.linking-bundle.v1`: the account identity
-//! has no function that does, and a `TemporaryIdentity` is never built from a
-//! seed.
-//!
-//! It holds, each in a wiped heap block: the identity private key (a scalar
-//! drawn by the OS generator through the aborting draw path, ADR 0013 row 14),
-//! the temporary device authentication key (row 9, OS only; its own type
-//! [`TemporaryDeviceAuthKey`], never a `DeviceAuthKey`), the private halves
-//! of the signed prekey and the Kyber prekey (rows 13 and 14; no one-time
-//! prekey) as the prekey set of device [`LINKING_DEVICE_ID`],
-//! and the 16-byte linking nonce (row 16, OS only, no domain). The registration
-//! id and the public halves are public data. The identity key and the prekey
-//! set are held in the types a first message is opened with, so the
-//! provisioning open (`session::linking`, ADR 0025 §2.8.1) borrows them and
-//! never copies a secret out.
-//!
-//! Besides the bundle, the temporary device key signs exactly three proofs of
-//! the temporary intro queue (ADR 0025 §2.1): the read proof,
-//! the close proof and the confirm, each through its own method here.
-//!
-//! No `Clone`, `Debug`, `Display`, `Serialize`, bytes getter, wrap or store.
-//! The libsignal `PrivateKey` and `KeyPair` values that exist for the length of
-//! one call during generation and signing are `Copy` and cannot be wiped (ADR
-//! 0001 \[A1\], \[A15\]); the same residual as every other key of this crate.
+//! The new device makes a [`TemporaryIdentity`] per invitation; it lives in
+//! memory only and is wiped when the invitation ends. It is the only type that
+//! can sign `pigeon.linking-bundle.v1`, and is never built from a seed. It
+//! holds, each in a wiped heap block, the identity key (ADR 0013 row 14), the
+//! temporary device key (row 9, its own type [`TemporaryDeviceAuthKey`]), the
+//! signed and Kyber prekeys of device [`LINKING_DEVICE_ID`] (no one-time
+//! prekey) and the 16-byte linking nonce (row 16); the provisioning open
+//! borrows them and never copies a secret out. The temporary device key signs
+//! exactly three proofs: read, close and confirm. No `Clone`, `Debug`,
+//! `Display`, `Serialize`, bytes getter, wrap or store; libsignal's `Copy` key
+//! values cannot be wiped (ADR 0001 \[A1\], \[A15\]). Notes: ADR 0025 section
+//! 2.8.8, `linking_bundle/temporary.rs`.
 
 use libsignal_protocol::{KyberPreKeyId, SignedPreKeyId, Timestamp};
 use rand09::Rng as _;

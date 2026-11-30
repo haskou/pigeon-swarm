@@ -1,22 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The plaintext of the sealed private prekeys: the one canonical byte form of
-//! a [`PrivatePrekeys`].
+//! a [`PrivatePrekeys`]: signed prekey, Kyber prekey, the retired byte and
+//! pair, the count and the one-time prekeys (field layouts in
+//! `secrets::codec`).
 //!
-//! ```text
-//! signed prekey (141) ‖ Kyber prekey (4814) ‖ retired (1) ‖ [retired pair (4963)]
-//!   ‖ count (1) ‖ count × one-time prekey (69)
-//! retired pair = signed prekey (141) ‖ Kyber prekey (4814) ‖ stamp (8, BE ms, 0 = unstamped)
-//! ```
-//!
-//! The field layouts are in `secrets::codec`. The retired byte is 0 or 1 and
-//! says whether the retired pair follows (ADR 0014 section 2.6.1); its ids
-//! differ from the current ones. The count is at most
-//! [`MAX_HELD_ONE_TIME_PREKEYS`] (100: spec section 4.5, ADR 0014 section 2.8),
-//! so the plaintext is at most 16 820 bytes, and its length alone says whether
-//! a retired pair is held and how many one-time prekeys: [`plaintext_shape`].
-//! The registration id and the device id are in the AAD of the seal, not here:
-//! the caller of `open` supplies the ones it expects. Not a public format: only
-//! the sealed form (`crate::local_protection::prekey_wrap`) leaves the crate.
+//! The retired byte is 0 or 1 and says whether the retired pair follows (ADR
+//! 0014 section 2.6.1); its ids differ from the current ones. The count is at
+//! most [`MAX_HELD_ONE_TIME_PREKEYS`] (100: spec section 4.5, ADR 0014 section
+//! 2.8), so the plaintext is at most 16 820 bytes and its length alone gives
+//! its shape ([`plaintext_shape`]). The registration id and device id are in
+//! the AAD of the seal, supplied by the caller of `open`. Not a public format:
+//! only the sealed form (`crate::local_protection::prekey_wrap`) leaves the
+//! crate. Layout: ADR 0014 section 2.6.3, `prekeys/plaintext.rs`.
 
 use std::collections::HashSet;
 use std::num::NonZeroU64;

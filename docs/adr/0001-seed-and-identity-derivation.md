@@ -610,6 +610,517 @@ caller returns that stored state, not the one it drew.
 the same sealing and insert path, and refuses to return a stored state that is
 not the one it was given.
 
+#### 2.7.4 Module notes: the seed, the keys, the derivations and the process of `crates/crypto` and `crates/platform`
+
+Each note holds, word for word, the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here.
+
+**Module notes: `crates/crypto/src/account/claim.rs`.**
+
+A received `pq_key_hash` claim: the 32 bytes a sender writes beside its
+identity key where no verified keys of its account exist yet (the
+unknown-sender first message, the linking responder open).
+
+A claim is a claim: it is built with no check, and every 32-byte value is
+well formed (a SHA-256 output has no structure), so the exact length of the
+carrying field is the whole form check. It is confirmed only by `AccountId`
+equality with verified state: the account it names with the envelope's
+identity key (`ClaimedPqKeyHash::claimed_account`) must be the account of
+a verified device (`UnboundFirstMessage::bind`), of the held holder
+(`ProvisionalSender::held`) or of a verified `IdentityDoc`. Equality with a
+verified `AccountId` proves the pair of keys by SHA-256 second-preimage
+resistance; an `AccountId` computed from a claim alone is an address, never
+a proof.
+
+It never becomes an `IdentityPqKeyHash`: no
+`From`, `Into`, `AsRef`, `Deref` or shared trait, and `AccountId::of` does
+not take it (compile-fail test
+`tests/ui/fail/claimed_pq_key_hash_is_not_an_identity_pq_key_hash.rs`).
+
+**Module notes: `crates/crypto/src/canary_bytes.rs`.**
+
+The private bytes of the three mailbox key types, for the canary scan of
+the end-to-end tests (spec 7.3, flow F07).
+
+Why: the F07 scene proves that no private mailbox or write key reaches a
+node disk, a node log or the traffic in clear, by searching those places for
+the key bytes. The keys of a mailbox are drawn at random, so no independent
+oracle can recompute them, unlike the seed-derived keys that the scan
+derives on its own. This module is the one reader: it copies the scalar of a
+`MailboxKey`, a `MailboxWriteKey` or a `ReceivedWriteKey` the test
+already holds into a zeroizing array, and nothing else.
+
+Compiled only for the unit tests of this crate and with the `test-support`
+feature, which a product build never enables: the `tools/guards` rule
+`crypto-test-support` refuses a product edge that switches it on, and
+`tools/dev/product-artifact-check.sh` lists this module in `PAC_MARKERS`
+and fails a product build whose artifacts carry its symbols. Every public
+item is a non-generic `#[inline(never)]` function, so its mangled path
+(`12canary_bytes`) survives in every artifact that contains it.
+
+**Invariants.**
+
+- No new exit on the key types: no method, trait, borrow or conversion is
+  added to them, so the compile-fail tests `tests/ui/fail/*_no_exit.rs`
+  still hold for every caller of the product API.
+- Each copy is a `Zeroizing<[u8; 32]>`, filled in place and wiped when the
+  caller drops it. A caller keeps every form it derives from the bytes (hex,
+  base64, a list for a search) in `Zeroizing` storage too, and never puts
+  them in assert text, `Debug`, a panic, a log, the environment or a file
+  name.
+- A random key has no oracle, so a copy only counts when it is bound to the
+  public half that the node serves: the caller checks `key.public_key()`
+  against that half before it scans, or the scan is vacuous.
+- The callers are the unit tests below and the F07 scene of `pigeon-sdk`
+  (`crates/sdk/tests/f07_revoke_device/`), nothing else.
+
+**Module notes: `crates/crypto/src/creation.rs`.**
+
+The seed creation flow (spec §3.5, ADR 0001 section 2.5).
+
+`begin` makes a new seed and returns it as a `PendingSeed`. The seed
+can be shown to the user once (`PendingSeed::expose_for_display`, the
+single non-encrypting exit of a secret in this crate), as its 80-character
+checked text: each display group followed by its check letter (spec
+§3.13.1). The user then retypes one of its `GROUP_COUNT` display groups
+of `GROUP_LEN` characters, with or without its letter, chosen at random
+by `begin` (spec §1 "Seed confirmation"), and
+`PendingSeed::confirm` turns the
+`PendingSeed` into a `Seed`. A failed confirmation consumes the
+`PendingSeed`: the old seed is wiped and the caller runs `begin` again, so
+the confirmation is never an oracle for the characters of one seed.
+
+Nothing outside this module can build a `PendingSeed`: it has no public
+constructor, field, `Default`, `From` or `Clone`, so a client can only
+display or confirm a value it received from `begin`. `crates/core` and
+`crates/sdk` only forward the client's closure and move the value.
+
+This file is the only place that makes a `Token`, the capability that
+`Seed::generate` and the raw seed access of `Seed` require (ADR 0001 section
+2.5, amendment A2). Its field is private and this module has no child module
+outside `cfg(test)` (a private field is visible to child modules), so no
+other file can make one, and none of the functions here hands one out.
+
+**Module notes: `crates/crypto/src/derive.rs`.**
+
+The seed-to-key HKDF of ADR 0001 section 2.3 (crate-private).
+
+```text
+IKM  = the 64 canonical ASCII bytes of the seed
+salt = none  (RFC 5869: HashLen zero bytes)
+info = label (ASCII, no NUL, no length prefix)
+L    = 32    OKM = HKDF-Expand(HKDF-Extract(salt, IKM), info, 32), SHA-256
+```
+
+The registry of labels is the ADR; a label's definition never changes.
+Nothing here is public: the output only ever lands in a secret type.
+
+**What `hkdf` leaves in memory (ADR 0001 rule 10, read from the sources).**
+
+Read in `hkdf` 0.13.0, `hmac` 0.13.0, `digest` 0.11.3 and `sha2` 0.11.1:
+`Hkdf` holds one `Hmac<Sha256>` and has no `Drop` of its own; `HmacCore`
+holds two `Sha256VarCore` states (inner and outer pad, derived from the PRK)
+and has no `Drop` either, but `Sha256VarCore` does: with the `zeroize`
+feature of `sha2` (enabled in the workspace `Cargo.toml`, and for `hmac`)
+its `Drop` wipes the state, so the PRK-derived HMAC states are wiped when
+the `Hkdf` goes out of scope. Not wiped, and not fixable from outside: in
+`Hkdf::new` the 32-byte PRK `Output` is discarded as a plain array, and in
+`expand` the last output block (`prev`) is a plain `Output` on the stack,
+so one stack copy of the PRK and of the key itself stay until the frames are
+overwritten. This is the residual risk of ADR 0001 section 3 (stack copies);
+the backstop is process hardening, not this module.
+
+**Module notes: `crates/crypto/src/device_fingerprint.rs`.**
+
+The short fingerprint of a device key (ADR 0001 section 2.10).
+
+```text
+DeviceFingerprint = first 10 bytes of SHA-256("pigeon.device-fingerprint.v1" || device_auth_public_key (33))
+text              = 16 Crockford base32 symbols, written XXXX-XXXX-XXXX-XXXX
+```
+
+Every own-device notice names the key it is about by its device id and this
+fingerprint, and every row of the Devices list shows the fingerprint of its
+key (ADR 0027 section 2.4), so the user finds the device a notice names by
+reading that device's own row. 80 bits make a rogue key that shows the
+fingerprint of a chosen honest device a second preimage of about 2^80 work
+(ADR 0001 section 2.10 rule 3).
+
+The only input is a validated `DeviceAuthPublicKey` (ADR 0001 section 2.9
+point 4): a second encoding of a point is refused by
+`DeviceAuthPublicKey::from_serialized` before it can be hashed, so one
+device key has one fingerprint. The text is display only; code compares
+keys, never fingerprints.
+
+**Module notes: `crates/crypto/src/keys/mod.rs`.**
+
+The key adapter: the only code of the workspace that touches libsignal's key
+types (ADR 0001 section 2.9).
+
+Every key kind has one newtype here with private fields, and the only
+constructors of a public-key newtype are its canonical parser (exact
+length, type byte, canonical encoding, re-serialization equals the input)
+and the conversion of a key libsignal itself hands over, which runs the
+same parser on its serialization. Every other module of the crate holds
+these newtypes, never libsignal's `PublicKey`, `PrivateKey`, `KeyPair`,
+`IdentityKey`, `IdentityKeyPair` or `kem::Key`, so a hash, an identifier or
+a signature input cannot be built from a value that has several encodings.
+
+The submodules are the adapter files: `curve` (Curve25519 public and
+private keys), `kem` (ML-KEM-1024 keys), `bundle` (libsignal's
+`PreKeyBundle`), `fingerprint` (libsignal's `Fingerprint`, the safety
+number), `message` (keys inside a `PreKeySignalMessage`), `records`
+(prekey records), `store` (the identity store), `kyber_store` (the
+Kyber prekey store of a first-message open) and `test_support` (test
+helpers). The digest of this directory is pinned by
+`tests/it/keys_digest.rs`: an edit here is a reviewed change.
+
+**Module notes: `crates/crypto/src/keys/store.rs`.**
+
+The libsignal `IdentityKeyStore` of one session (crate-private, adapter
+file: the trait signatures spell `IdentityKey`).
+
+This is the one place where libsignal's trait forces `IdentityKeyPair` out
+by value (ADR 0001 section 2.7 rule 1): `get_identity_key_pair` builds the
+pair from the 32-byte private key on each call and never stores it. The
+store itself owns a heap copy of that 32-byte `IdentityPrivateKey` for the
+life of the session: the named exception to "re-derive, do not store" that
+ADR 0001 section 2.7 rule 3 allows as a cache of the `Zeroizing` key (see
+`Session`), wiped when the store is dropped.
+
+**Which remote identity key this store trusts (ADR 0001 section 2.9 point 4).**
+
+libsignal calls `is_trusted_identity` and then `save_identity` with the
+peer's key (a) from the bundle in `process_prekey_bundle` (we initiate) and
+(b) from the `PreKeySignalMessage` in `process_prekey` (we accept), and
+`is_trusted_identity`/`get_identity` again for every later message. All
+three convert the key with `CurvePublicKey::from_libsignal_key` before
+comparing, so a non-canonical key is never trusted or used as a map value.
+
+Under `AccountId` v2 one classical key belongs to many accounts (the
+account commits to the PQ key too, spec section 3.13.7), so an address and a
+classical key never decide trust together. The store holds, per address,
+the **expected** key that the session constructor took from verified state
+before libsignal runs: the identity key of a `VerifiedDeviceBundle`, of an
+`AccountKeys` (through `SessionPeer`) or of a verified linking target, or,
+on the first-message open, the envelope's key with the address computed
+inside the crate from that key and the received claim (the claim is
+confirmed at `bind`). A key is trusted only at an address that expects
+exactly it: an address with no expected key trusts nothing, and nothing is
+learned on first use. A verified key moves only between addresses of one
+account (`crate::address::same_account`).
+
+**Module notes: `crates/crypto/src/lib.rs`.**
+
+Facade over `libsignal`, `OpenMLS` and KDF/AEAD; the only crate with cryptographic dependencies.
+
+Module map (each module doc names its ADR): seed and identity (`seed`, `creation`,
+`identity`, `identity_pq`, `account`, `device`, `registration_id`); signed records
+(`identity_records`, `dual_signature`, `device_bundle`, `prekey_batch`,
+`signature_gate`); sessions (`session`, `prekeys`, `safety_number`,
+`device_fingerprint`, `device_auth`); mailboxes (`mailbox_key`, `mailbox_write_key`,
+`mailbox_registration`, `mailbox_stand_in`, `mailbox_proof`, `mailbox_write_proof`,
+`mailbox_read_proof`, `mailbox_confirm_proof`, `intro_read_proof`,
+`intro_confirm_proof`, `intro_queue_key`, `write_grant`, `received_write_key`,
+`secret_payload`); history (`history`); local protection (`password`, `kdf`,
+`factor`, `local_protection`); shared (`clock`, `random`, `error`).
+
+Facade rule: no libsignal type appears in any public signature (ADR 0001 section 2.7 rule 1,
+spec 3.13.5 rule 1). `public_items.txt` (`tests/it/public_inventory.rs`) pins every public item;
+`tests/it/public_surface.rs` binds every re-exported item and the signatures it lists by
+compile. The test-support modules `work_count`, `kdf_timing`, `log_forms` and `canary_bytes`
+are pinned by the inventory only.
+
+The secret types (`Password`, `Seed`, `IdentityPrivateKey`, `DeviceAuthKey`, `MailboxKey`,
+`MailboxWriteKey`, `ReceivedWriteKey`, `WriteGrant`, `ReceivedWriteGrant`, `SecretPayload`,
+`RootKey` and every later one; spec 3.4 invariant 3, spec 3.13.5) zeroize on drop, are filled
+only in place, have no `Debug`, `Display`, `Serialize`, `Deserialize`, `Clone`, `Copy`,
+`PartialEq`, `Hash`, `Default`, bytes getter, `AsRef` or `Deref`, and leave a product build only
+through a function that encrypts them (ADR 0001 section 2.5); `tests/secret_types_ui.rs`
+enforces it by compile-fail tests with a printable control type, so the harness cannot pass
+vacuously.
+
+The crate reads no system clock (`clippy.toml`, `clock`) and has no platform code;
+`pigeon_platform::harden_process` disables core dumps at every process entry point.
+
+**Module notes: `crates/crypto/src/local_protection/seed_wrap.rs`.**
+
+The recovery seed, sealed under the root key for the `SQLCipher` store, so a
+profile reopens with the password alone (spec §3.4 invariant 2: the seed is
+on disk only inside `SQLCipher`; spec §3.3: everything local is encrypted
+under the root key).
+
+```text
+sealed form     = version (1) ‖ nonce (12) ‖ sealed seed (64) ‖ GCM tag (16)   93 bytes
+AES-256-GCM key = the root key
+AAD             = "pigeon.store.seed.v1" ‖ version ‖ account id (32)
+```
+
+This is the **persist exit** of the seed (ADR 0001 section 2.5 \[A1\]: every
+exit of the secret encrypts): `SealedSeed::seal` for the store to write,
+`SealedSeed::open` to read the seed back. The 64 bytes reach the AEAD
+through `Seed::seal_for_store`, which reads the block inside `seed/block.rs`
+and hands it to a `SeedSealing`; only this module can build one, so no
+other code of the crate gets the bytes through that exit. The seal and the
+open are in `seal::seed`, behind a permission only this file can make; the
+layout is the one of the device key, the private prekeys and the
+mailbox keys with another purpose string, so a sealed seed opens as nothing
+else and nothing else opens as a seed.
+
+**The account id is in the AAD, and is checked again after the tag.** The
+profile stores its account binding (`account.id.v1`) next to this record;
+`open` takes that stored id, so a sealed seed of another account copied
+into the profile does not open. After the tag verifies, the plaintext must
+be one canonical seed (exactly 64 bytes of `[0-9a-z]`,
+`Seed::from_provisioning`) whose identity derives the same account id
+(`LocalProtectionError::Malformed` otherwise). The second
+check does not trust the sealer: a record sealed under the right root key
+with a wrong id in its AAD is still refused.
+
+**Another profile's record does not open.** The root key is drawn per
+profile (ADR 0013 row 3), so a record moved from another profile, even one
+of the same account, fails the tag.
+
+**The nonce is hedged** (ADR 0013 row 29, section 3.2; domain
+`pigeon.random.seed-nonce.v1`, ADR 0001 `[A27]`): `S` is the client hedge
+key `HK` of the root key, `X` the 64 seed bytes (a fixed length, so no
+length prefix), and the context `u16 BE len(AAD) ‖ AAD`. With a working
+generator the nonce is a fresh uniform 96-bit value; under a generator
+stuck on one `R` it is a function of (`HK`, seed, AAD), so two seals under
+one root key share a nonce only when they seal the same seed for the same
+account, and then the two records are identical and leak nothing.
+
+Residual risk, as for every secret in this crate: the AES key schedule and
+the GHASH state inside `signal_crypto` have no `Drop` (ADR 0002 section
+2.10 R1). The plaintext and the decrypted copy live in `Zeroizing` buffers.
+
+**Module notes: `crates/crypto/src/log_forms.rs`.**
+
+The one check of the log-secret tests: a captured log is searched for every
+printed form of each value that must never reach it (spec section 3.4.3 and
+the handbook "Security rules").
+
+Why: a log call can print a value as lowercase or uppercase hex, as the
+decimal byte list that `derive(Debug)` makes of an `AccountId` or a
+`MailboxId`, as a pretty `{:#?}` list (one byte per line), as text, as the
+escaped text of a `Debug`-printed `str`, or as the `Display` of a type. A test
+that looks for hex alone stays green when a `?value` field leaks the value.
+Every log-secret test of every crate takes its forms from here.
+
+Compiled only with the `test-support` feature, like `crate::mothers`:
+the module holds no key and no hook that product code calls (it takes bytes
+a test hands it and reads text a test captured), so a product build never
+carries it.
+
+**What is matched.**
+
+- `Watched::bytes`: the first and the last `MATCH_PREFIX` bytes (the
+  whole value when it is shorter) each in every form: lowercase hex,
+  uppercase hex, the comma separated decimal list, the comma separated hex
+  lists of `{:x?}` and `{:#x?}`, the `\xNN` escape, the `escape_ascii` escape
+  and, when the slice is valid UTF-8, the text itself. A value cut short by a
+  `Debug` implementation, or printed from its end only, is still found.
+- `Watched::text`: the same forms of the UTF-8 bytes, plus the whole text
+  as it is and as the `Debug` of a `str` escapes it (`"` to `\"`, a newline
+  to `\n`): a `str` field of a `tracing` event records as quoted `Debug`.
+- `Watched::debug` and `Watched::display`: the exact `{:?}`, `{:#?}` or
+  `{}` text of the value, for a type whose print is not its bytes.
+- `Watched::given`: texts the test names itself (for example the one
+  form a source prefix prints as).
+
+**How the log is read.**
+
+All whitespace, and the escapes `\n`, `\r` and `\t` of a `Debug`-printed
+`str`, are removed from the log and from every form before the search, so
+the pretty `{:#?}` of a byte array (one number per line, also when it
+reaches the log as an escaped string field) and a text that a log wraps are
+found as the plain forms are. The check is a
+substring search: a value of fewer than about eight bytes can match by
+chance, so a test watches values that are long and have no uniform bytes
+(never `[7; 32]`).
+
+Capture is the test's: this module takes text. A capture that the tests
+of a crate share must record every level, the fields of spans and every
+thread (a global subscriber, one process per test under nextest); the proof
+that it does lives with the capture.
+
+**Module notes: `crates/crypto/src/mothers.rs`.**
+
+Test mothers: the fixed test seeds that the tests of every crate share, with
+real derivations.
+
+Why: the tests of `pigeon-crypto`, `pigeon-node`, `pigeon-sdk` and the other
+crates each spelled their own copy of the ADR 0001 section 2.4 vector seeds.
+One source keeps the accounts of a test the same across crates and keeps the
+seeds out of the product code.
+
+Compiled only with the `test-support` feature, which a product build never
+enables: `tools/dev/product-artifact-check.sh` lists this module in
+`PAC_MARKERS` and fails a product build whose artifacts carry its symbols.
+Every public function and method is non-generic and `#[inline(never)]`, so its
+mangled path (`7mothers`) survives in every artifact that contains it; the
+seed bytes are private constants, which emit no symbol of their own. The
+payload functions are `const`, so a test crate can name a seed in a `const`
+of its own; the function is still compiled into the library, so the marker
+still finds it.
+
+**Invariants.**
+
+- No fake cryptography: every `Seed` comes through the product parser
+  `Seed::from_provisioning` (exact length, canonical alphabet), and its
+  keys come from the product derivations `Seed::identity` and
+  `Seed::identity_pq`.
+- No new constructor: nothing here takes key bytes, a random generator or a
+  cost parameter, and nothing here reads the environment.
+- No ban is bypassed: no function here calls a path that the `clippy.toml`
+  of any member disallows (methods or types), so a test of another crate
+  cannot reach a banned signer, verifier or session step through a mother.
+- The five seeds give five different accounts (the unit tests below). A, B
+  and C are the ADR 0001 section 2.4 vectors; D and E are plain fixed
+  strings with no known-answer value, for tests that need more accounts.
+- An account's keys come only from `RecordSigner::new` over the two keys of
+  one seed, so the `AccountId` of a mother is the product's (spec section
+  3.13.7), never a hex literal or a pairing of keys from two seeds.
+
+**Module notes: `crates/crypto/src/safety_number.rs`.**
+
+The safety number of two accounts: 60 digits that two users compare to confirm they hold the
+same identity keys (ADR 0001 section 2.11, spec flow F09).
+
+```text
+SafetyNumber = libsignal Fingerprint over (AccountId, identity key) of each side's AccountKeys,
+               5200 iterations, shown as 60 digits in 12 groups of 5
+```
+
+The only constructor is `SafetyNumber::between`. It takes the `AccountKeys` of each side,
+which exist only from a verified `IdentityDoc` or the account's own seed, and whose
+`AccountId` commits to both identity keys (spec section 3.13.7). So the identifier hashed with
+each classical key is the account of that key and its ML-DSA-87 key: two accounts that share a
+classical key and differ in their PQ key have two numbers, and no function takes bytes, a lone
+key or an identifier. The keys inside an `AccountKeys` passed their canonical-form checks
+when it was made, so one pair of accounts has exactly one number.
+
+The number is the same from both sides: libsignal writes the smaller of the two 30-digit
+halves first. It is public data (derived from two public keys) and is not a secret type: it
+may be printed. It has no `PartialEq`, `Eq` or `Hash`, like `crate::device_fingerprint`: code
+compares keys, and a person compares the number with `SafetyNumber::matches_typed`.
+
+**Cost.**
+
+One number is 2 x 5200 rounds of SHA-512, about a million bytes hashed; the two `AccountId`
+values come with the keys and are not hashed again. Compute it only on a user action (add a contact, show the number, verify it), never per
+received message or record.
+
+**Randomness.**
+
+None: the libsignal `Fingerprint` is a pure function (ADR 0013 section 3.5).
+
+**Module notes: `crates/crypto/src/seed/block.rs`.**
+
+The zeroizing block that holds the 64 seed characters, and the only reads of
+it (ADR 0001 sections 2.5 and 2.6; guard replacement plan rows C3 and C4).
+
+This is a leaf module: it has no child module outside `cfg(test)`, because
+a private field is visible to child modules. Its field is private, so no
+other file of the crate can read the bytes. Every function here either
+derives something from them, checks them, seals them (the provisioning
+payload, and the store record through a `SeedSealing` that only
+`local_protection::seed_wrap` builds), or (with the creation
+flow's `Token`) hands them out. The sibling modules `typed` and `generation` are
+children of `seed`, not of this module: they can write a **new** block
+through `SeedBlock::filled`, but they have no way to read an existing one.
+`tests/it/source_rules.rs` (`the_seed_block_module_has_the_pinned_functions`)
+parses this file and refuses any function that is not in its closed list,
+and `the_capability_files_match_their_reviewed_digests` fails on any edit of
+this file until security-lead has reviewed it and the digest is updated.
+
+**Module notes: `crates/platform/src/data_dir.rs`.**
+
+The data directory of the node: created owner-only, and refused when
+another local user could reach it (spec section 4.1, "The node").
+
+The node keeps its databases (`directory.db`, `mailboxes.db`, `intro.db`)
+and its status file here, and every store reopens its file by path. A local
+user who could write the directory, or any directory above it, could plant a
+write-ahead log or a hot journal that `SQLite` replays when it opens the
+file, or a status file that makes `health` report a healthy node. So
+`prepare` (start) and `check` (`pigeon-node health`) judge:
+
+1. **The ancestors** of the resolved path, from `/` down to the parent: each
+   is owned by root or by the node's user, and is not writable by group or
+   others unless it has the sticky bit (`/tmp`). A parent that is itself a
+   symbolic link is resolved once, and everything below that uses the
+   resolved path (`DataDir::path`).
+2. **The directory itself**, opened without following a link and judged on
+   the open descriptor only (no second path lookup that a swap could
+   outrun): it is a directory, owned by the node's user, with no group or
+   other permission bit.
+3. **Its entries** (one level): each is owned by root or by the node's user,
+   and a file (not a directory) has no second name, so a file planted or
+   linked while the directory was loose does not survive a later
+   `chmod 700`.
+
+A missing directory is created by `prepare` with mode `0700` (never
+below a missing parent, and never inside an unsafe one); an existing
+directory is never changed with `chmod`. Root, `CAP_DAC_OVERRIDE` and code
+of the node's own user are outside the class "another local user" (threat
+model sections 2.3 and 2.4), and file systems whose mode comes from mount
+options (`vfat`, CIFS) are trusted as the kernel reports them.
+
+The check runs on Linux only. Extended ACLs of macOS and BSD and the DACLs of
+Windows are not in `st_mode`, and the node ships as one Linux image (spec
+section 4.1), so every other target gets `DataDirError::Unsupported`
+instead of a check that silently does nothing.
+
+**Module notes: `crates/platform/src/key_log.rs`.**
+
+Start-up refusal of `SSLKEYLOGFILE`.
+
+`rustls` (used by libp2p QUIC and by every TLS connection) writes the TLS
+session secrets of each handshake to the file named by `SSLKEYLOGFILE`
+when a `KeyLogFile` is configured. Anyone who reads that file can decrypt
+the recorded transport traffic. No Pigeon process configures a key log on
+purpose, but a dependency or a future change could; refusing to start while
+the variable is present closes that path for every binary through one
+implementation (this module), before any transport exists.
+
+The dependency is not hypothetical: `libp2p-tls` (0.7.0 when this was
+reviewed) always sets `crypto.key_log = Arc::new(rustls::KeyLogFile::new())`
+in both its client and server configuration builders, with no option to
+turn it off. So every libp2p TLS or QUIC handshake would write its secrets
+to `SSLKEYLOGFILE` if the variable were set; this guard exists because of
+that. The test `libp2p_tls_is_the_reviewed_version` fails when the locked
+`libp2p-tls` version changes, so that an upgrade forces a re-read of its
+key log use (and of this guard) before the expected version is updated.
+
+The variable counts as present when it is set at all, even to an empty
+string. Its value is never read into a message: it is a file path and is
+treated as sensitive.
+
+**Module notes: `crates/platform/src/target_gate.rs`.**
+
+Which native targets may create or open a profile.
+
+Linux is the one admitted native target. Every other native target fails
+closed until its own implementation of the owner-only files, the directory
+barrier and the crash-dump control lands: off unix nothing proves a key file
+owner-only, and the other unix kernels are not tested. `wasm32` (the web
+client) is outside the rule; the browser keeps its own storage port and its
+own gate.
+
+The rule is one pure predicate, `target_verdict`, over the values of
+`std::env::consts::OS` and `std::env::consts::FAMILY`. It carries no `cfg`
+and takes no other input: no test switch, environment variable, feature or
+configuration value admits a target, only a change of the admitted name
+below does. `clear_this_build` is the one reader of the constants, and its
+`ClearedTarget` is the only way past a choke point: `harden_process` at
+process start, `ProfileLock::acquire` before any profile file, and the SDK's
+lock-free first-run check. Each choke point asks for the clearance as its
+first statement, before it looks at any path, so a refused target creates
+and reads nothing.
+
+The refusal, `TargetRefused`, carries no data: no path, no target name and
+no secret can be in it (spec section 3.4), and it prints one fixed line.
+
 ### 2.8 The pin is a commit (spec §3.13.6)
 
 The workspace pins libsignal by commit, not by tag: a tag can be moved, and the commit is what was reviewed. A bump is a security review: the vectors pass unchanged, the equivalence and hazard tests are re-read, the files that the seed and the keys depend on are diff-reviewed, and every signing caller in the libsignal crates is re-read, so a new signed message prefix reaches the registry before it ships. The session floor of §3.12.5 and the Kyber prekey are re-read the same way, because they hold only while libsignal rejects downgrades and keeps the key type bytes. The Kyber prekey is ML-KEM-1024 (key type `0x0A`) and no second accepted type exists.

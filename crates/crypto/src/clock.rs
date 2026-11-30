@@ -15,7 +15,7 @@
 // (`useless_attribute`); this module holds the crate's only `pub use`.
 #![expect(
     clippy::pub_use,
-    reason = "ADR 0004 section 4: `Clock` moved to pigeon-platform and keeps its \
+    reason = "ADR 0004 section 4: `Clock` lives in pigeon-platform and keeps its \
               public path here; `public_items.txt` lists the re-export"
 )]
 

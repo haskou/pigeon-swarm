@@ -1,28 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `SQLCipher` database key, wrapped under the root key (spec §3.3: the
-//! root key "wraps the key of the `SQLCipher` database"; ADR 0002 section 2.11).
+//! The `SQLCipher` database key, wrapped under the root key (spec section 3.3;
+//! ADR 0002 section 2.11): 32 bytes from the OS CSPRNG once per profile, 61
+//! bytes wrapped, AAD `pigeon.store.sqlcipher.v1` and version.
 //!
-//! ```text
-//! database key    = 32 bytes from the OS CSPRNG, made once per profile
-//! wrapped form    = version (1) ‖ nonce (12) ‖ sealed key (32) ‖ GCM tag (16)   61 bytes
-//! AES-256-GCM key = the root key
-//! AAD             = "pigeon.store.sqlcipher.v1" ‖ version
-//! ```
-//!
-//! The database key is independent of how the root key is protected: a
-//! password change, a raise or a new factor re-wraps the root key only, and
-//! the wrapped database key and the database file stay as they are. The AAD
-//! names the purpose (registered in ADR 0001 section 2.3, amendment A9), so this
-//! ciphertext cannot be taken for any other wrap under the same root key.
-//!
-//! [`DatabaseKey`] is a secret type: zeroized on drop, no `Debug`,
+//! The database key is independent of how the root key is protected: a password
+//! change, a raise or a new factor re-wraps the root key only. The AAD names
+//! the purpose (ADR 0001 section 2.3, amendment A9), so this ciphertext is no
+//! other wrap. [`DatabaseKey`] is a secret type: zeroized on drop, no `Debug`,
 //! `Display`, `Clone`, `Serialize` or bytes getter. It leaves only as the
-//! `SQLCipher` `PRAGMA key` statement, built in a zeroizing buffer and lent to
-//! the caller's closure ([`DatabaseKey::with_sqlcipher_key_statement`]).
-//! `SQLCipher` copies the statement into its own memory (SQLite's parser and
-//! the codec's key context); it wipes those copies only when its process-wide
-//! `cipher_memory_security` is on, so `pigeon-store` switches that on, and
-//! checks it, before it runs this statement on any connection.
+//! `PRAGMA key` statement in a zeroizing buffer lent to a closure
+//! ([`DatabaseKey::with_sqlcipher_key_statement`]); `pigeon-store` switches on
+//! and checks `cipher_memory_security` first, so `SQLCipher` wipes its copies.
+//! Notes: ADR 0002 section 2.12.2, `local_protection/database_key.rs`.
 
 use sha2::Sha256;
 use zeroize::{ZeroizeOnDrop, Zeroizing};

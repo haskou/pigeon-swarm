@@ -1,39 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Test mothers: the fixed test seeds that the tests of every crate share, with
-//! real derivations.
+//! real derivations, so the seeds stay out of product code. Compiled only with
+//! the `test-support` feature (`PAC_MARKERS` of
+//! `tools/dev/product-artifact-check.sh`); every public function is non-generic
+//! and `#[inline(never)]` (path `7mothers`); the seed bytes are private
+//! constants.
 //!
-//! Why: the tests of `pigeon-crypto`, `pigeon-node`, `pigeon-sdk` and the other
-//! crates each spelled their own copy of the ADR 0001 section 2.4 vector seeds.
-//! One source keeps the accounts of a test the same across crates and keeps the
-//! seeds out of the product code.
-//!
-//! Compiled only with the `test-support` feature, which a product build never
-//! enables: `tools/dev/product-artifact-check.sh` lists this module in
-//! `PAC_MARKERS` and fails a product build whose artifacts carry its symbols.
-//! Every public function and method is non-generic and `#[inline(never)]`, so its
-//! mangled path (`7mothers`) survives in every artifact that contains it; the
-//! seed bytes are private constants, which emit no symbol of their own. The
-//! payload functions are `const`, so a test crate can name a seed in a `const`
-//! of its own; the function is still compiled into the library, so the marker
-//! still finds it.
-//!
-//! # Invariants
-//!
-//! - No fake cryptography: every [`Seed`] comes through the product parser
-//!   [`Seed::from_provisioning`] (exact length, canonical alphabet), and its
-//!   keys come from the product derivations [`Seed::identity`] and
-//!   [`Seed::identity_pq`].
-//! - No new constructor: nothing here takes key bytes, a random generator or a
-//!   cost parameter, and nothing here reads the environment.
-//! - No ban is bypassed: no function here calls a path that the `clippy.toml`
-//!   of any member disallows (methods or types), so a test of another crate
-//!   cannot reach a banned signer, verifier or session step through a mother.
-//! - The five seeds give five different accounts (the unit tests below). A, B
-//!   and C are the ADR 0001 section 2.4 vectors; D and E are plain fixed
-//!   strings with no known-answer value, for tests that need more accounts.
-//! - An account's keys come only from [`RecordSigner::new`] over the two keys of
-//!   one seed, so the `AccountId` of a mother is the product's (spec section
-//!   3.13.7), never a hex literal or a pairing of keys from two seeds.
+//! Invariants: no fake cryptography (every [`Seed`] comes through
+//! [`Seed::from_provisioning`], its keys from [`Seed::identity`] and
+//! [`Seed::identity_pq`]); no new constructor and no environment read; no ban
+//! of any `clippy.toml` is bypassed; the five seeds give five accounts (A, B
+//! and C are the ADR 0001 section 2.4 vectors); an account's keys come only
+//! from [`RecordSigner::new`] over one seed. Notes: ADR 0001 section 2.7.4,
+//! `mothers.rs`.
 
 use crate::error::{RecordError, SeedError};
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};

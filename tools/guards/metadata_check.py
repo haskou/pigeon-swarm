@@ -491,10 +491,10 @@ def check_cargo_configs(root):
                 counts["config files"] += 1
                 raw, parsed = read_bytes(path), read_toml(path)
                 if GETRANDOM_BACKEND in raw or any(GETRANDOM_BACKEND.decode() in text for text in string_values(parsed)):
-                    flag("cargo-config", where, "names `getrandom_backend`: a getrandom backend cfg swaps the OS random source (ADR 0013 section 3.1, ADR 0004 section 10)")
+                    flag("cargo-config", where, "names `getrandom_backend`: a getrandom backend cfg swaps the OS random source (ADR 0013 section 3.1, ADR 0029)")
                 for key in ("source", "paths"):
                     if key in parsed:
-                        flag("cargo-config", where, f"sets `{key}`: a source replacement or paths override keeps the crates.io source ids in the lock while the build compiles local code (ADR 0004 section 10)")
+                        flag("cargo-config", where, f"sets `{key}`: a source replacement or paths override keeps the crates.io source ids in the lock while the build compiles local code (ADR 0029)")
 
 
 def main(arguments):

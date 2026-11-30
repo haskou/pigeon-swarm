@@ -8,6 +8,7 @@
 //! the stamped keys and of the keys of a node that stays silent. What is offered
 //! again afterwards is in `reoffer`.
 
+use pigeon_core::registration::retired::{KEEP_SECONDS, RetiredList};
 use pigeon_proto::directory::ErrorCode;
 use pigeon_proto::directory::PrekeyBatch;
 use pigeon_store::error::StoreError;
@@ -21,10 +22,7 @@ use super::{
 use crate::{
     directory::PrekeyReceipt,
     error::{SdkError, TransportError},
-    profile::{
-        NodeFaultCause,
-        pending_publication::retired::{KEEP_SECONDS, RetiredList, StoredRetired},
-    },
+    profile::{NodeFaultCause, pending_publication::retired::StoredRetired},
 };
 
 fn receipt(stored: u32, rejected: u32) -> PrekeyReceipt {

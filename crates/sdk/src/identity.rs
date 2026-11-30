@@ -38,7 +38,7 @@ use crate::{
     port::{DirectoryConnector, DirectoryNode},
     profile::{
         KeyProtection, Profile, ProfileError, environment::DraftEnvironment,
-        own_records::PublishedRecords,
+        own_records::PublishedRecords, pending_publication::with_claimed_ids,
     },
 };
 
@@ -335,20 +335,17 @@ impl DeviceIdentity {
         // sent: an id recorded and never sent costs one of 2^24 values, an id
         // sent and not recorded could be drawn again after a sender was served
         // it (ADR 0014 section 2.6 rule 4).
-        let claims = self.profile.prekey_id_claims()?;
-        let batch = one_time_prekey_batch(
-            &self.account,
-            device_key,
-            &mut private_prekeys,
-            &directory.node_peer_id(),
-            FIRST_VERSION,
-            request.one_time_prekeys,
-            &|id| claims.is_used(id),
-        );
-        // A store failure inside the predicate shows up as a failed draw; the
-        // failure itself is the better error.
-        claims.finish()?;
-        let batch = batch?;
+        let signer = self.account.batch_signer(device_key)?;
+        let batch = with_claimed_ids(&self.profile, |is_used| {
+            one_time_prekey_batch(
+                &signer,
+                &mut private_prekeys,
+                &directory.node_peer_id(),
+                FIRST_VERSION,
+                request.one_time_prekeys,
+                is_used,
+            )
+        })?;
         let account = self.account.account_id()?;
         let account_id = *account.as_bytes();
         // Sealed and stored before the first byte leaves: a publication whose

@@ -91,6 +91,8 @@ mod custody;
 mod exits;
 mod first_refusal;
 mod new_batch;
+#[cfg(test)]
+mod not_formatted;
 mod record;
 mod refill;
 mod retired;
@@ -100,13 +102,15 @@ mod signed_floor;
 mod status;
 
 pub(crate) use exits::{DeviceNotListed, ForAnotherNode, Reached, kept_for_this_node};
+pub(crate) use new_batch::with_claimed_ids;
+use pigeon_core::registration::resign::SignedFloor;
 pub(crate) use record::PendingPublication;
 pub(crate) use refill::Attempt;
 #[cfg(test)]
 pub(crate) use refill::{RefillError, take_settled_calls};
 pub(crate) use rotation::RotationError;
 pub(crate) use send::send_publication;
-use signed_floor::{SignedFloor, StoredFloor};
+use signed_floor::StoredFloor;
 pub use status::PublicationStatus;
 
 /// The name of the record in the database. Crate-visible so that a test can
@@ -218,7 +222,7 @@ impl Profile {
                 }
                 // A new record never inherits the timer of the one it replaces.
                 first_refusal::clear_in(transaction)?;
-                floor.raise_in(transaction, SignedFloor::of(pending))
+                floor.raise_in(transaction, pending.signed_floor())
             })
             .map_err(exits::publication_changed)
     }

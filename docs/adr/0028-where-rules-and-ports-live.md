@@ -443,7 +443,8 @@ impl<'a> PermittedSigner<'a> {
         -> Result<DeviceBundle, DirectoryError>;
     pub(crate) fn first_records(self, account: &Account, networks: Vec<NetworkId>, clock: &dyn Clock)
         -> Result<FirstRecords, CoreError>;
-    pub(crate) fn recovery_bundle(self, account: &Account, clock: &dyn Clock) -> Result<RecoveryBundle, CoreError>;
+    pub(crate) fn recovery_bundle(self, device: &SigningDevice<'_>, version: u64, clock: &dyn Clock)
+        -> Result<RecoveryBundle, CoreError>;
     // I2: pigeon.prekey-batch.v1
     pub(crate) fn prekey_batch(self, node_peer_id: &[u8], content: PrekeyBatchContent<'_>)
         -> Result<PrekeyBatch, DirectoryError>;
@@ -458,7 +459,7 @@ impl<'a> PermittedSigner<'a> {
 }
 // IntroSigner: `pub`, one private field `signer: &'a DeviceSigner`; from W2 it is defined in device_signer.rs, and its
 // two methods, `sign_intro_read` and `sign_intro_confirm`, take `self` by value.
-// BatchOrder: `account`, `node_peer_id`, `sequence` and `count` of core::registration::one_time_prekey_batch,
+// BatchOrder: `signer` (a `BatchSigner`), `node_peer_id`, `sequence` and `count` of core::registration::one_time_prekey_batch,
 // so that the method stays under the argument limit; `private` and `is_used` stay parameters.
 ```
 
@@ -644,7 +645,7 @@ Escapes closed, one line each:
   holds the handles by value, so there is no `Arc` to clone; a new `Arc<Vault>` spells no key type, so the capability
   modules are the six files the review reads.
 - E-j. `unsafe` and `transmute`: `unsafe_code` is forbidden in `sdk`; a deliberate repository writer is a residual
-  of ADR 0004 section 10 and not a finding.
+  of ADR 0029 and not a finding.
 - E-r. A root key obtained by inference from a reviewed producer, with no line that spells `RootKey`
   (`let (key, _) = unlocked.into_parts();` as `authorization.rs` does today; a tuple or alias returned by `create` or
   `unlock`; the `StagingRecords` closure parameter): each producer is a method entry, so the call is red without an
@@ -1388,11 +1389,11 @@ EOF
 | # | Domain | Typed statement (signing function) | Site in `sdk` | Refusal today | Method after |
 |---|---|---|---|---|---|
 | I1 | `pigeon.device-bundle.v1` | device bundle (`sign_device_bundle(&DeviceAuthKey, &AccountKeys, u64, &PublicBundle)`) | `profile/pending_publication/exits.rs`, `resign_bundle` | `exits.rs` `resign`, start | `device_bundle` |
-| I2 | `pigeon.device-bundle.v1` | the same | `new_device_draft/publish/build.rs` | `new_device_draft/publish.rs`, start | `device_bundle` |
+| I2 | `pigeon.device-bundle.v1` | the bundle of a linked device (`core::recovery::recovery_bundle` over a `SigningDevice`) | `new_device_draft/publish/build.rs` | `new_device_draft/publish.rs`, start | `recovery_bundle` |
 | I3 | `pigeon.device-bundle.v1` | the bundle of the first records (`core::registration::first_records`) | `identity.rs`, `publish_through` | same function, start | `first_records` |
 | I4 | `pigeon.device-bundle.v1` | the bundle of a recovery (`core::recovery::recovery_bundle`) | `recovery/publication.rs` | same file, start of each publication | `recovery_bundle` |
-| I5 | `pigeon.prekey-batch.v1` | one-time prekey batch for one node (`sign_prekey_batch(&DeviceAuthKey, &[u8], PrekeyBatchContent)`) | `profile/pending_publication/exits/replacement.rs`, `fresh_batch` | `exits.rs` and `pending_publication/send.rs`, start | `prekey_batch` |
-| I6 | `pigeon.prekey-batch.v1` | the same | `new_device_draft/publish/build.rs` | `new_device_draft/publish.rs`, start | `prekey_batch` |
+| I5 | `pigeon.prekey-batch.v1` | one-time prekey batch for one node (`core::registration::signed_batch` over a `BatchSigner`, through `pending_publication/new_batch.rs`) | `profile/pending_publication/exits/replacement.rs`, `fresh_batch` | `exits.rs` and `pending_publication/send.rs`, start | `prekey_batch` |
+| I6 | `pigeon.prekey-batch.v1` | the batch of a linked device (`core::registration::one_time_prekey_batch` over a `BatchSigner`) | `new_device_draft/publish/build.rs` | `new_device_draft/publish.rs`, start | `one_time_prekeys` |
 | I7 | `pigeon.prekey-batch.v1` | the batch of the first publication (`core::registration::one_time_prekey_batch`) | `identity.rs`, `publish_through` | same function, start | `one_time_prekeys` |
 | I8 | `pigeon.prekey-batch.v1` | the batch of a recovery (`one_time_prekey_batch`) | `recovery/publication.rs` | same file | `one_time_prekeys` |
 | I9 | `pigeon.session-binding.v1` | session binding, built from the session record by `Session::session_binding(&DeviceAuthKey, &VerifiedDeviceList)` inside `OutboundConversation::seal_from_device` | `profile/sessions/device_send/rounds.rs` (`SendingDevice::new`) | same function, start | `sending_device` |

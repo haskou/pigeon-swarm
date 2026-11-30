@@ -1,27 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The proof of a `ConfirmIntro` (ADR 0021 section 2.7): a device confirms
-//! blobs of its own intro queue that it has processed, at one node.
+//! processed blobs of its own intro queue at one node. The device
+//! authentication key, the active holder of `device_id` in the node's join,
+//! signs with `XEdDSA` the bytes of
+//! `pigeon_proto::mailbox_v1::intro_confirm_signed_bytes` (domain
+//! `pigeon.intro-confirm.v1`).
 //!
-//! The **device authentication key**, the active holder of `device_id` in the
-//! node's join of the `DeviceList`s, signs with `XEdDSA` the bytes
-//! `pigeon_proto::mailbox_v1::intro_confirm_signed_bytes` builds:
-//!
-//! ```text
-//! pigeon.intro-confirm.v1 || u8 len(node_peer_id) || node_peer_id || queue_key (32) || nonce (32) || u8 n || n names (32 each)
-//! ```
-//!
-//! The layout is the one of the linking confirm (`LinkingConfirmProof`,
-//! ADR 0025 section 2.8.3) after the domain, so the domain is the only separator; the two differ at byte 7
-//! (from 0), and the intro confirm differs from `pigeon.intro-read.v1` at
-//! byte 13. The queue key is not a caller's value: it is derived here from
-//! the account and the device ([`crate::intro_queue_key`]), on the signer's
-//! side and the verifier's, so this proof confirms no other queue. The
-//! nonce is the one of an `INTRO_READ` challenge of this node. Which key is
-//! the active holder, the purpose and single use of the nonce, and the
-//! deletion are the node's checks (ADR 0021 section 2.11); this module is
-//! the signature.
-//! The temporary queue of a linking device is confirmed by
-//! `ConfirmLinkingIntro`, so there is no variant for the temporary key here.
+//! The layout is the linking confirm's after the domain (ADR 0025 section
+//! 2.8.3), so the domain is the only separator: it differs at byte 7, and from
+//! `pigeon.intro-read.v1` at byte 13. The queue key is derived here from the
+//! account and the device ([`crate::intro_queue_key`]) on both sides, so the
+//! proof confirms no other queue. The active holder, the nonce's purpose and
+//! single use, and the deletion are the node's (ADR 0021 section 2.11); this
+//! module is the signature. The temporary queue uses `ConfirmLinkingIntro`.
+//! Notes: ADR 0011 section 2.6.8, `intro_confirm_proof.rs`.
 
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::{

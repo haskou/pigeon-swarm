@@ -304,7 +304,7 @@ wrappers = [
 # `rdrand` and `linux_disable_fallback` change where the bytes come from. The sets below are the
 # features the lock enables; any other feature (the custom backend included) fails. The 0.3 and 0.4
 # backends are chosen by `--cfg getrandom_backend`, which the metadata check refuses in cargo
-# configuration (ADR 0004 section 10).
+# configuration (ADR 0029).
 [[bans.features]]
 crate = "getrandom@0.2"
 allow = ["js", "js-sys", "wasm-bindgen"]

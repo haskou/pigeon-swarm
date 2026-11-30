@@ -1,26 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A uniform whole number below a bound, drawn from the hedged generator
-//! (ADR 0013 section 3.3 rows 32 to 34): the delay before a write-key rotation
-//! (spec §4.5.7) and the interval and node of a re-check of the own device
+//! A uniform whole number below a bound, drawn from the hedged generator (ADR
+//! 0013 section 3.3 rows 32 to 34): the delay before a write-key rotation (spec
+//! section 4.5.7) and the interval and node of a re-check of the own device
 //! list (ADR 0027 O1).
 //!
-//! Spec §4.5.7 asks for a draw "by rejection sampling, with no modulo bias".
-//! A try is one hedged value of 8 bytes (ADR 0013 section 3.2, `S = HK`, `X`
-//! empty, `context = start time ‖ counter` of the use's own domain), read as a
-//! big-endian `u64` `x`. With the bound `n`, the last `2^64 mod n` values of
-//! the `u64` range would make the low residues more likely, so a try that
-//! lands there is rejected and the next try draws a fresh `R` with the next
-//! counter; any other `x` gives `x mod n`, and every result below `n` has
-//! the same chance. A rejected value is never reduced.
-//!
-//! No cap on the tries: a try is rejected with a chance below 1/2 at any
-//! bound, and below 2^-46 at bounds up to 169 201 (the 1 h to 48 h range of
-//! the rotation delay, in seconds), so a cap would be a branch that never runs. A generator failure aborts inside the hedged
-//! derivation (ADR 0013 sections 3.6 and 3.7) and never reaches this loop.
-//!
-//! This file draws only through `process_context` and never names the
-//! operating system's generator; its content is held by its reviewed digest in
-//! `tests/capability_files.txt`, as every child of `random.rs` that draws.
+//! Rejection sampling with no modulo bias (spec section 4.5.7): a try is one
+//! hedged 8-byte value read as a big-endian `u64`; a value in the last `2^64
+//! mod n` of the range is rejected, never reduced, and the next try draws a
+//! fresh `R` with the next counter. No cap on the tries: a try is rejected with
+//! a chance below 1/2 at any bound; a generator failure aborts inside the
+//! hedged derivation (sections 3.6, 3.7). This file draws only through
+//! `process_context` and never names the operating system's generator; it is
+//! held by its digest in `tests/capability_files.txt`. The bounds: ADR 0013
+//! section 3.9, `random/uniform.rs`.
 
 use std::num::NonZeroU64;
 

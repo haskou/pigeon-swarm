@@ -1,34 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The safety number of two accounts: 60 digits that two users compare to confirm they hold the
-//! same identity keys (ADR 0001 section 2.11, spec flow F09).
+//! The safety number of two accounts: 60 digits that two users compare to
+//! confirm they hold the same identity keys (ADR 0001 section 2.11, spec flow
+//! F09), libsignal's `Fingerprint` over (`AccountId`, identity key) of each
+//! side, 5200 iterations.
 //!
-//! ```text
-//! SafetyNumber = libsignal Fingerprint over (AccountId, identity key) of each side's AccountKeys,
-//!                5200 iterations, shown as 60 digits in 12 groups of 5
-//! ```
-//!
-//! The only constructor is [`SafetyNumber::between`]. It takes the [`AccountKeys`] of each side,
-//! which exist only from a verified `IdentityDoc` or the account's own seed, and whose
-//! `AccountId` commits to both identity keys (spec section 3.13.7). So the identifier hashed with
-//! each classical key is the account of that key and its ML-DSA-87 key: two accounts that share a
-//! classical key and differ in their PQ key have two numbers, and no function takes bytes, a lone
-//! key or an identifier. The keys inside an [`AccountKeys`] passed their canonical-form checks
-//! when it was made, so one pair of accounts has exactly one number.
-//!
-//! The number is the same from both sides: libsignal writes the smaller of the two 30-digit
-//! halves first. It is public data (derived from two public keys) and is not a secret type: it
-//! may be printed. It has no `PartialEq`, `Eq` or `Hash`, like [`crate::device_fingerprint`]: code
-//! compares keys, and a person compares the number with [`SafetyNumber::matches_typed`].
-//!
-//! # Cost
-//!
-//! One number is 2 x 5200 rounds of SHA-512, about a million bytes hashed; the two `AccountId`
-//! values come with the keys and are not hashed again. Compute it only on a user action (add a contact, show the number, verify it), never per
-//! received message or record.
-//!
-//! # Randomness
-//!
-//! None: the libsignal `Fingerprint` is a pure function (ADR 0013 section 3.5).
+//! The only constructor, [`SafetyNumber::between`], takes the [`AccountKeys`]
+//! of each side, whose `AccountId` commits to both identity keys (spec section
+//! 3.13.7): two accounts that share a classical key have two numbers, no
+//! function takes bytes, a lone key or an identifier, and one pair of accounts
+//! has exactly one number. It is the same from both sides, public, and
+//! printable; it has no `PartialEq`, `Eq` or `Hash`: a person compares it with
+//! [`SafetyNumber::matches_typed`]. One number costs about a million bytes of
+//! SHA-512, so compute it only on a user action, never per message or record.
+//! No randomness (ADR 0013 section 3.5). Notes: ADR 0001 section 2.7.4,
+//! `safety_number.rs`.
 
 use std::fmt;
 

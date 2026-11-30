@@ -1,31 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The own records a linked device keeps from its activation (spec section
-//! 3.8.10, "Success is activation"; ADR 0025 section 2.8.5): the
-//! `IdentityDoc` of the provisioning frame and the `DeviceList` that listed the
-//! device, both exactly as they were received and served.
+//! 3.8.10, "Success is activation"; ADR 0025 section 2.8.5): the `IdentityDoc`
+//! of the provisioning frame and the `DeviceList` that listed the device, both
+//! exactly as they were received and served.
 //!
-//! **Why.** Every send of a device carries the sender's own signed records
-//! (the first message, the grant-only message), and a device never signs a
-//! record of its account again for a version somebody else signed
-//! (`profile::own_records`). A device that was linked holds the records the
-//! linking verified, so it keeps those bytes: no signature is made, nothing is
-//! fetched, and the first send of the linked device needs no node lookup for
-//! its own records. Without them `Profile::published_records` is `None` and
-//! every send stops with `SdkError::OwnRecordsNotPublished`.
+//! **Why.** Every send carries the sender's own signed records, and a device
+//! never signs a record again for a version somebody else signed
+//! (`profile::own_records`), so it keeps the bytes the linking verified;
+//! without them every send stops with `SdkError::OwnRecordsNotPublished`.
 //!
-//! **Verified before they are written.** [`verify`] runs before the activation
-//! reads or writes anything, by the rules that
-//! `Profile::published_records` applies when it reads the records back: the
-//! `IdentityDoc` must verify for the account of the seed, the `DeviceList` must
-//! verify under that document's keys (`VerifiedOwnList`, the form the readers
-//! of the records use), and the list the bytes verify to must be the list the
-//! wait verified and the activation observes (`LinkedFacts::activation_list`,
-//! which carries the version that listed the device) and list the key of the
-//! draft as active at the device id of the linking. So the bytes kept are the
-//! bytes of the list that was observed, never another list of the same version.
-//! The versions stored are the verified ones, never numbers the caller passed. [`store`] then writes them in the staging database, after the
-//! baseline of the observed set and with the observation of the activation
-//! list as its proof, so the staging database stays the unit of atomicity.
+//! **Verified before they are written** (ADR 0025 section 2.15): [`verify`]
+//! runs before the activation reads or writes anything, and the bytes must be
+//! the list the wait verified and the activation observes, never another list
+//! of the same version. [`store`] writes the verified versions in the staging
+//! database, with the observation of the list as its proof.
 
 use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::{

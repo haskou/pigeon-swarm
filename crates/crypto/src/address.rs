@@ -1,36 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The libsignal address of a peer device (crate-private).
+//! The libsignal address of a peer device (crate-private). libsignal finds a
+//! session by name and device number alone, and checks only the identity key,
+//! which every device of an account shares.
 //!
-//! libsignal names a remote party with a string and a device number, and finds
-//! a session by that pair alone; before it encrypts it checks only the remote
-//! identity key, which every device of an account shares
-//! (`message_encrypt`, `rust/protocol/src/session_management.rs` at
-//! `b2a5c30`). Two forms:
+//! - [`device_address`] (decision S2, ADR 0011 section 2.6): `hex(AccountId)
+//!   "." hex(SHA-256("pigeon.device-address.v1" || device_auth_public_key))`,
+//!   so a reused device id is a new address: id reuse is safe by construction.
+//! - [`protocol_address`]: `hex(AccountId)` only, for the local side and a
+//!   provisional first-message sender; never where device ids are reused
+//!   ("Bypass paths").
 //!
-//! - [`device_address`] (decision S2, ADR 0011 section 2.6): the name is
-//!   `hex(AccountId) "." hex(SHA-256("pigeon.device-address.v1" ||
-//!   device_auth_public_key))`. A device id reused by a new device key is a new
-//!   address, so a session opened with the revoked holder of the id can never
-//!   be found for the new one: id reuse is safe by construction.
-//! - [`protocol_address`]: the name is `hex(AccountId)` only. No session
-//!   constructor of the product names a remote device this way (ADR 0011
-//!   section 2.6, "Bypass paths"); it names the local side of a
-//!   session and the provisional sender of a first message before its device
-//!   is known. It must not be used where device ids are reused.
-//!
-//! The linking temporary identity has its own id type, and each form has a
-//! separately named entry for it ([`temporary_device_address`],
-//! [`temporary_protocol_address`]); both entries share one body per form over
-//! the 32 id bytes, so a temporary id never converts into an `AccountId`.
-//!
-//! An address names an account; it never decides trust. Under `AccountId` v2
-//! one classical key belongs to many accounts, so the identity store
-//! (`keys::store`) trusts a key at an address only when it is the key that
-//! verified state put there.
-//!
-//! The names are not libsignal service ids, so libsignal leaves the addresses
-//! out of the message MAC (`SignalMessage::serialize_addresses`,
-//! `rust/protocol/src/protocol.rs`): an address only selects the session.
+//! The temporary identity has its own entries ([`temporary_device_address`],
+//! [`temporary_protocol_address`]). An address never decides trust
+//! (`keys::store`), and stays out of the message MAC. Notes: ADR 0011 section
+//! 2.6.8, `address.rs`.
 
 use std::fmt::Write as _;
 

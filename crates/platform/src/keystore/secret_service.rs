@@ -1,27 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The Secret Service adapter of the T1 tier on Linux (ADR 0008 sections 2.3, 2.7
-//! and 2.10; spec section 3.15.5, T1 on Linux, pinned).
+//! The Secret Service adapter of the T1 tier on Linux (ADR 0008 sections 2.3,
+//! 2.7 and 2.10; spec section 3.15.5): it stores the 32-byte value `crypto`
+//! made in the default collection and returns it, over `zbus`
+//! ([`service_calls`], [`item_ops`]). Nothing here derives or encrypts (ADR
+//! 0004 section 2 rule 2). The session is `plain`, the signed residual (ADR
+//! 0008 section 2.3 rule 7 (b)): the address must be local ([`address`]) and
+//! the bus peer this user ([`bus`]).
 //!
-//! It stores the 32-byte value `crypto` made in the default collection and returns
-//! it, over `zbus` with the hand-written calls of [`service_calls`] and
-//! [`item_ops`]. Nothing here
-//! derives or encrypts (ADR 0004 section 2 rule 2). The session is `plain`, which
-//! is the residual the user signed (ADR 0008 section 2.3 rule 7 (b)): the address
-//! must be local ([`address`]) and the bus peer must be this user ([`bus`]).
-//!
-//! Every check that needs no bus runs first, so a malformed locator, a wrong input
-//! or a missing value opens no socket.
-//!
-//! A T1 item is stored only under a name that [`prepare_locator`] wrote and the
-//! caller recorded durably (spec section 3.15.5, Prepare and the store mark): the
-//! name carries the boot it was prepared in ([`boot`]) and the mark of the store
-//! ([`store_mark`]), so a later [`remove`] can tell a final absence from one where a
-//! late `CreateItem` or another store may still hold the item. `raw_output`, `remove`
-//! and `create` read that mark at both ends of their calls ([`mark_window`]), so a
-//! backing database replaced under the same owner inside one of them is temporary.
-//! `create` writes the witness of the name right after its item ([`witness`]), and a
-//! proven absence counts only beside it, so an older copy of the same store, which
-//! lacks the item and its witness, is temporary too.
+//! Every check that needs no bus runs first. A T1 item is stored only under a
+//! name [`prepare_locator`] wrote and the caller recorded durably; the name
+//! carries its boot ([`boot`]) and store mark ([`store_mark`]), so [`remove`]
+//! can tell a final absence. `raw_output`, `remove` and `create` read the mark
+//! at both ends ([`mark_window`]), and `create` writes the witness
+//! ([`witness`]), so a replaced or older store is temporary. Notes: ADR 0008
+//! section 2.10.2, `keystore/secret_service.rs`.
 
 mod address;
 mod boot;

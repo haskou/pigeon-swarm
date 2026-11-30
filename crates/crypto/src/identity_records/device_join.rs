@@ -1,58 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The node's view of an account's devices (ADR 0014 section 2.4.1): the join of every
-//! `DeviceList` the node accepted, never the latest list alone, kept as persistent state next to
-//! the stored record; the node serves the signed bytes of the highest accepted version unchanged.
-//! An owner device may publish a higher version that did not see a revocation (ADR 0011 section
-//! 2.6, merge list, point 4), so [`DeviceListJoin::accept`] verifies a list as a contact does and
-//! **refuses** (`CONFLICT`) one that revokes less than the join: it lists as not revoked a key the
-//! join revokes (by a tombstone or by its floor), omits a tombstone of the served list that its own
-//! floor does not cover, or lowers the served floor or the served compacted count (spec §3.10.4
-//! point 7.5): a revoked key is never an active writer on the node, in any order of arrival. The
-//! floor, count and omission checks read the **served view** (the checkpoint and tombstones of the
-//! highest accepted list), never what a lesson taught: a publisher fetches the served list and
-//! cannot learn those, so a device that never saw the teaching list is not locked out. The revival
-//! check reads the whole join, lessons included.
+//! The node's view of an account's devices (ADR 0014 section 2.4.1): the join
+//! of every `DeviceList` the node accepted, kept as persistent state; the node
+//! serves the signed bytes of the highest accepted version unchanged.
 //!
-//! A refused list teaches its new tombstones and nothing else, at the same version: no listed key
-//! (a revived key stays revoked), addition, id, version or merge (ADR 0014 section 2.4.1,
-//! "Revocations carried by a list refused as `CONFLICT`" and "Revocations that arrive below the
-//! floor"). A `CONFLICT` list adds no signature work. [`DeviceListJoin::learn_from_stale`] runs the
-//! cheap checks first (canonical decode, key forms, account; a newer list is
-//! [`StaleOutcome::NotStale`]), then the new tombstones (none: [`StaleOutcome::NothingNew`], no
-//! signature verified), then both signatures, `XEdDSA` first; a list whose signature fails teaches
-//! nothing. Both steps are pure on `current`, which the node re-reads in the transaction that
-//! stores the result, so two concurrent lists with one tombstone apply it once. Only the `.v1`
-//! signing domain verifies here; the node refuses another format before this call (ADR 0014 section
-//! 2.9). `order_tests` is the order proptest of ADR 0014 section 5 F4: no key a received list
-//! revokes (both signatures verify, whatever the answer) is ever active, and with the merge in the
-//! set the final join is the same.
-//!
-//! **Persistent state** ([`DeviceListJoin::to_bytes`],
-//! [`DeviceListJoin::from_bytes`]), a fixed layout with one encoding, big-endian
-//! integers, the entries in strictly ascending key order:
-//!
-//! ```text
-//! u8 format = 0x02 || account_id (32) || u64 version || u64 floor
-//! || u32 compacted_count || u64 served_floor || u32 served_compacted_count
-//! || u16 count
-//! || count x (device_auth_public_key (33) || u8 device_id || u8 state || u64 added_at)
-//! state: 0x01 listed, 0x02 tombstone of the served list,
-//!        0x03 revoked by a lesson only (stored, never on the wire)
-//! ```
-//!
-//! `floor` and `compacted_count` are the join's, the served pair and the
-//! `0x02` entries the served view. It is public data (spec §4.8), stored by the
-//! node with the account's floors (ADR 0014 section 2.10). It is read back with
-//! every check a received list gets (exact length, count cap, key order,
-//! canonical keys, device ids, closed states, and the checkpoint rules a join
-//! keeps: a floor 0 exactly when its count is 0, no `added_at` of 0) and the
-//! rules of the served view (`served_floor` at most `floor` and `version`,
-//! `served_compacted_count` at most `compacted_count`, the `added_at` of a
-//! `0x01` or `0x02` entry at most `version`, no `0x02` entry below
-//! `served_floor`, no `0x03` entry below `floor`), so a damaged row is refused,
-//! never trusted; format `0x01` is corruption (spec §4.9.4). A lesson may raise
-//! the join's floor and teach an `added_at` from a `CONFLICT` list above the
-//! version, so neither is bounded by the version (spec §3.10.4 point 7.1).
+//! [`DeviceListJoin::accept`] verifies a list as a contact does and refuses
+//! (`CONFLICT`) one that revokes less than the join (spec section 3.10.4 point
+//! 7.5): a revoked key is never an active writer on the node, in any order of
+//! arrival. The floor, count and omission checks read the served view; the
+//! revival check reads the whole join. A refused list teaches only its new
+//! tombstones ([`DeviceListJoin::learn_from_stale`]: cheap checks first, then
+//! the new tombstones, then both signatures, `XEdDSA` first). Only the `.v1`
+//! domain verifies here. The persistent state ([`DeviceListJoin::to_bytes`])
+//! has one encoding and is read back with every check a received list gets.
+//! Layout and rules: ADR 0014 section 2.6.3, `identity_records/device_join.rs`.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, DeviceList};

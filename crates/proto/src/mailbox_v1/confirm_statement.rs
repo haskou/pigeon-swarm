@@ -1,47 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The bytes a key signs for a confirm, and that the node rebuilds to verify
-//! it: the linking confirm of the temporary intro queue (ADR 0025 §2.8.3, "The
-//! confirm"), the intro confirm of a device's intro queue (ADR 0021 §2.7) and
-//! the mailbox confirm (ADR 0021 §2.8, §2.11).
+//! it: the linking confirm (ADR 0025 section 2.8.3), the intro confirm (ADR
+//! 0021 section 2.7) and the mailbox confirm (ADR 0021 sections 2.8, 2.11). The
+//! bytes never travel and are never parsed.
 //!
-//! The bytes never travel and are never parsed: the signer builds them from
-//! the values it sends, the node from the values it holds (its own peer id,
-//! the queue key it derives, the nonce it issued) and the list of the request.
-//!
-//! **Linking and intro confirm (node-bound).** The node peer id is the only
-//! field of a free length, so it has a one-byte length prefix, the layout of
-//! the other node-bound proofs (`pigeon.intro-read.v1`,
-//! `pigeon.linking-close.v1`). The names come last, after a one-byte count,
-//! each exactly 32 bytes. The two layouts are the same after the domain, so
-//! the domain is the only separator (`d` is its length, 25 for
-//! [`LINKING_CONFIRM_DOMAIN`], 23 for [`INTRO_CONFIRM_DOMAIN`]):
-//!
-//! | Offset | Field | Bytes |
-//! |---|---|---|
-//! | 0 | domain | `d` |
-//! | `d` | `p`, the length of the node peer id (1 to 255) | 1 |
-//! | `d` + 1 | node peer id | `p` |
-//! | `d` + 1 + `p` | intro queue key (linking: of (temporary account, device 1)) | 32 |
-//! | `d` + 33 + `p` | nonce of the `INTRO_READ` challenge | 32 |
-//! | `d` + 65 + `p` | `n`, the number of names (1 to 64) | 1 |
-//! | `d` + 66 + `p` | the names, strictly ascending | 32 x `n` |
-//!
-//! **Mailbox confirm (self-certifying).** No node peer id and no nonce: the
-//! nodes of the mailbox swarm apply the same confirm (ADR 0021 §2.11, "not
-//! node-bound"), so every field has a fixed length or a count:
-//!
-//! | Offset | Field | Bytes |
-//! |---|---|---|
-//! | 0 | domain [`MAILBOX_CONFIRM_DOMAIN`] | 25 |
-//! | 25 | mailbox id | 32 |
-//! | 57 | confirm time, `u64` big-endian, ms since the Unix epoch | 8 |
-//! | 65 | `n`, the number of digests (1 to 64) | 1 |
-//! | 66 | the digests, strictly ascending | 32 x `n` |
-//!
-//! One confirm has one encoding: every field but the peer id has a fixed
-//! length, the peer id and the lists carry their counts, and the lists are in
-//! the strict order [`IntroBlobNames`] and [`MailboxBlobDigests`] hold by
-//! type. No cryptography here (ADR 0004): the signature is `pigeon-crypto`'s.
+//! The linking and intro confirms are node-bound: the node peer id has a
+//! one-byte length prefix, as in the other node-bound proofs, then the queue
+//! key, the nonce, a count (1 to 64) and the 32-byte names; the layouts are
+//! equal after the domain ([`LINKING_CONFIRM_DOMAIN`],
+//! [`INTRO_CONFIRM_DOMAIN`]), so the domain is the only separator. The mailbox
+//! confirm is self-certifying ([`MAILBOX_CONFIRM_DOMAIN`]): mailbox id, `u64`
+//! confirm time, a count (1 to 64) and the digests. One confirm has one
+//! encoding: fixed lengths, counts, and the strict order [`IntroBlobNames`] and
+//! [`MailboxBlobDigests`] hold by type. No cryptography here (ADR 0004).
+//! Offsets: ADR 0011 section 2.6.8, `mailbox_v1/confirm_statement.rs`.
 
 use super::{
     INTRO_CONFIRM_DOMAIN, IntroBlobNames, IntroQueueKey, LINKING_CONFIRM_DOMAIN,

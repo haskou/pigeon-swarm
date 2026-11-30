@@ -12,7 +12,7 @@
 //!   `paste`, `pastey` or `rustversion` in a lock ([`locks`]).
 //!
 //! What no file shows (a macro that builds the name, a string a dependency macro parses, an escape
-//! in a manifest string) is row 6 of ADR 0004 section 10; the macro-origin check of the key-type
+//! in a manifest string) is row 6 of ADR 0029; the macro-origin check of the key-type
 //! lint holds dependency macros. Update procedure: `docs/dev.md`, "Key-type lint".
 
 mod cargoconfig;

@@ -1,39 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `libp2p` request-response codecs for `/pigeon/mailbox/1` (ADR 0021 section
-//! 2.12), in the node and the client role.
-//!
-//! One request and one response per stream. Reads are capped at the limit of
-//! the message plus one byte *before* anything is buffered or parsed, so a peer
-//! can never make the reader allocate more than the limit: the protocol limit,
-//! or for a linking request or a confirm the much smaller one its first byte
-//! names (`caps`, ADR 0025 section 2.5, ADR 0021 section 2.12). `pigeon-proto` then
-//! applies the size cap of the request kind, the field checks and the canonical
-//! re-encode check, so a message that reaches the service has one encoding.
-//!
-//! Two roles share that framing, so it exists once:
-//!
-//! - [`MailboxV1Codec`] is the node side (`pigeon-node`). **A request that
-//!   fails any of those checks is not a stream error.** The codec hands the
-//!   node a [`WireRequest::Refused`] with the reason, and the node answers the
-//!   single `INVALID` code for every [`MailboxV1Error`] (ADR 0021 section 2.5:
-//!   the `ErrorCode` comment of `mailbox_v1.proto`), so a client with a bug is
-//!   told, and a request cannot look like a dropped connection.
-//! - [`MailboxV1ClientCodec`] is the client side (`pigeon-sdk`): it writes
-//!   requests as a node reads them and reads the responses. A request stream
-//!   it cannot decode stays an error of that stream, as it always was on the
-//!   client, which never serves the protocol and so never answers one.
-//!
-//! The reason a request is refused is logged by kind only: a
-//! [`MailboxV1Error`] never carries message content.
-//!
-//! **Memory.** The node codec holds a [`ByteBudget`] of bytes in flight (ADR
-//! 0021 section 2.14): after the first byte of a request it reserves the cap
-//! that byte names, and a request that does not fit is refused as
-//! [`NodeRequest::OverBudget`] before any other byte is read. The reserve rides
-//! in the [`NodeRequest`] the node receives and returns to the budget when that
-//! value is dropped, whatever the way it ends. The answers carry what holds them
-//! in the response budget the same way ([`Answer`]). The client codec has no
-//! budget: it reads the response of its own request, which it asked for.
+//! 2.12), node and client role; one request and one response per stream. A read
+//! stops at the cap of the message plus one byte, before anything is buffered
+//! or parsed: the protocol limit, or the smaller one the first byte names for a
+//! linking request or a confirm (`caps`). `pigeon-proto` then applies the
+//! kind's cap, the field checks and the canonical re-encode check.
+//! - [`MailboxV1Codec`] (node): a request that fails a check is not a stream
+//!   error but a [`WireRequest::Refused`]; the node answers the single
+//!   `INVALID` code for every [`MailboxV1Error`] (ADR 0021 section 2.5), so a
+//!   refusal never looks like a dropped connection. The reason is logged by
+//!   kind only. It reserves the cap of the first byte from a [`ByteBudget`]:
+//!   what does not fit is [`NodeRequest::OverBudget`] (ADR 0021 section 2.14).
+//! - [`MailboxV1ClientCodec`] (client): no budget, it reads the response to its
+//!   own request; a request stream it cannot decode stays an error of that
+//!   stream, as the client never serves the protocol.
 
 use std::{io, sync::Arc};
 

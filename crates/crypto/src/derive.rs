@@ -1,30 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The seed-to-key HKDF of ADR 0001 section 2.3 (crate-private).
-//!
-//! ```text
-//! IKM  = the 64 canonical ASCII bytes of the seed
-//! salt = none  (RFC 5869: HashLen zero bytes)
-//! info = label (ASCII, no NUL, no length prefix)
-//! L    = 32    OKM = HKDF-Expand(HKDF-Extract(salt, IKM), info, 32), SHA-256
-//! ```
+//! The seed-to-key HKDF of ADR 0001 section 2.3 (crate-private):
+//! `HKDF-SHA256(salt = none, IKM = the 64 canonical seed bytes, info = label, L
+//! = 32)`.
 //!
 //! The registry of labels is the ADR; a label's definition never changes.
 //! Nothing here is public: the output only ever lands in a secret type.
 //!
-//! # What `hkdf` leaves in memory (ADR 0001 rule 10, read from the sources)
-//!
-//! Read in `hkdf` 0.13.0, `hmac` 0.13.0, `digest` 0.11.3 and `sha2` 0.11.1:
-//! `Hkdf` holds one `Hmac<Sha256>` and has no `Drop` of its own; `HmacCore`
-//! holds two `Sha256VarCore` states (inner and outer pad, derived from the PRK)
-//! and has no `Drop` either, but `Sha256VarCore` does: with the `zeroize`
-//! feature of `sha2` (enabled in the workspace `Cargo.toml`, and for `hmac`)
-//! its `Drop` wipes the state, so the PRK-derived HMAC states are wiped when
-//! the `Hkdf` goes out of scope. Not wiped, and not fixable from outside: in
-//! `Hkdf::new` the 32-byte PRK `Output` is discarded as a plain array, and in
-//! `expand` the last output block (`prev`) is a plain `Output` on the stack,
-//! so one stack copy of the PRK and of the key itself stay until the frames are
-//! overwritten. This is the residual risk of ADR 0001 section 3 (stack copies);
-//! the backstop is process hardening, not this module.
+//! What `hkdf` leaves in memory (ADR 0001 rule 10): the PRK-derived HMAC states
+//! are wiped by the `zeroize` feature of `sha2`; one stack copy of the PRK and
+//! of the key stays until its frame is overwritten, the residual risk of ADR
+//! 0001 section 3, backed by process hardening. The crate versions read: ADR
+//! 0001 section 2.7.4, `derive.rs`.
 
 use sha2::Sha256;
 

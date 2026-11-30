@@ -1,40 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The device authentication key, sealed under the root key for the
-//! `SQLCipher` store (spec §3.2: the private half stays on the device; spec
-//! §3.3: everything local is encrypted under the root key).
+//! The device authentication key, sealed under the root key for the `SQLCipher`
+//! store (spec section 3.2: the private half stays on the device; spec section
+//! 3.3): 61 bytes, AAD `pigeon.store.device-auth-key.v1`, version and
+//! registration id.
 //!
-//! ```text
-//! wrapped form    = version (1) ‖ nonce (12) ‖ sealed key (32) ‖ GCM tag (16)   61 bytes
-//! AES-256-GCM key = the root key
-//! AAD             = "pigeon.store.device-auth-key.v1" ‖ version ‖ registration_id (4, big endian)
-//! ```
-//!
-//! This is the **only** way the bytes of a [`DeviceAuthKey`] leave the type,
-//! and they leave encrypted: [`DeviceAuthKey::wrap`] for the store to write,
-//! [`DeviceAuthKey::open_sealed`] to read it back. There is no plaintext
-//! accessor. The open lives in `device_auth.rs`, the file that owns the key
-//! block, and decrypts straight into it; this file gives it only the public
-//! parts of the record (nonce, sealed bytes, AAD), never a writable key block.
-//! Only a [`DeviceAuthKey`] can be sealed here: the temporary
-//! device key of a linking bundle is another type with no wrap.
-//! The layout is the one of the wrapped database key
-//! ([`super::database_key`]) with another purpose string in the AAD, so a
-//! wrapped device key cannot be opened as a database key or the other way
-//! round. The seal, the open and the AAD are in `seal.rs`.
-//!
-//! **The registration id is in the AAD.** The device's `registration_id`
-//! (spec §3.2) is stored next to the wrapped key and is public, so nothing
-//! else would notice an edit of it; with the id authenticated here, a record
-//! whose id was changed does not open, and the key and the id stay one pair.
-//!
-//! **The nonce is hedged** (ADR 0013 row 23, section 3.2; domain
-//! `pigeon.random.device-auth-key-nonce.v1`, ADR 0001 `[A17]`): `S` is the
-//! client hedge key `HK` of the root key, `X` the 32 bytes of the key being
-//! sealed, and the context `u16 BE len(AAD) ‖ AAD`. With a working generator
-//! the nonce is a fresh uniform 96-bit value; under a generator stuck on one
-//! `R` it is a function of (`HK`, key, AAD), so two wraps under one root key
-//! share a nonce only when they seal the same key for the same registration
-//! id, and then the two records are identical and leak nothing.
+//! This is the only way the bytes of a [`DeviceAuthKey`] leave the type, and
+//! they leave encrypted: [`DeviceAuthKey::wrap`] and
+//! [`DeviceAuthKey::open_sealed`]; no plaintext accessor. The open lives in
+//! `device_auth.rs` and decrypts straight into its key block; this file gives
+//! it only the public parts of the record. The temporary device key of a
+//! linking bundle has no wrap. The registration id is in the AAD, so a record
+//! whose id was changed does not open. The nonce is hedged (ADR 0013 row 23;
+//! ADR 0001 `[A17]`). Layout and reasons: ADR 0013 section 3.9,
+//! `local_protection/device_key_wrap.rs`.
 
 use subtle::ConstantTimeEq as _;
 

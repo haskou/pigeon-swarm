@@ -11,6 +11,7 @@
 //!
 //! Each adapter lives in its own module: `memory` and `sqlite`.
 
+mod corruption;
 mod mailbox_cap;
 mod memory;
 mod sqlite;
@@ -29,6 +30,7 @@ use pigeon_proto::mailbox_id::MailboxId;
 
 use crate::{mailbox_v1::replay::ConfirmHorizon, storage_policy::StoragePolicyError};
 
+pub use corruption::Corruption;
 pub use mailbox_cap::{MIN_MAILBOX_BYTES, MailboxCapError, Shortfall};
 pub(crate) use mailbox_cap::{mailbox_byte_cap, mailbox_byte_cap_over};
 pub use memory::MemoryMailboxStore;
@@ -177,10 +179,21 @@ pub enum StoreError {
     /// The stand-in registration of the registry could not be made.
     #[error("mailbox store failure: cannot make the stand-in record")]
     StandIn(#[source] MailboxRegistrationError),
-    /// The store refuses the database as it is (a corrupt row, an unsupported
-    /// schema); the text is the store's own finding and holds no blob bytes.
-    #[error("mailbox store failure: {0}")]
-    Refused(String),
+    /// A stored row is not what the store wrote; the fact is the `source`.
+    #[error("mailbox store failure: corrupt database")]
+    Corrupt(#[from] Corruption),
+    /// The file is a database of another schema, or not one of this node's:
+    /// nothing was written to it.
+    #[error(
+        "mailbox store failure: unsupported mailbox database schema {found}: \
+         this node reads schema {supported}"
+    )]
+    UnsupportedSchema {
+        /// The schema number (`PRAGMA user_version`) the file holds.
+        found: i64,
+        /// The only schema number this node reads.
+        supported: i64,
+    },
 }
 
 /// Port: persistent mailboxes.
@@ -485,11 +498,25 @@ mod error_text_tests {
     }
 
     #[test]
-    fn a_refusal_of_the_database_carries_its_own_text_and_no_cause() {
-        let error = StoreError::Refused("corrupt database: a negative count".to_owned());
+    fn a_corrupt_database_names_itself_and_leaves_the_fact_to_the_source() {
+        let error = StoreError::from(Corruption::VersionLength);
+        assert_eq!(error.to_string(), "mailbox store failure: corrupt database");
+        assert_eq!(
+            error.source().unwrap().to_string(),
+            "a stored version is not 8 bytes"
+        );
+    }
+
+    #[test]
+    fn an_unsupported_schema_names_both_numbers_and_has_no_cause() {
+        let error = StoreError::UnsupportedSchema {
+            found: 2,
+            supported: 4,
+        };
         assert_eq!(
             error.to_string(),
-            "mailbox store failure: corrupt database: a negative count"
+            "mailbox store failure: unsupported mailbox database schema 2: \
+             this node reads schema 4"
         );
         assert!(error.source().is_none());
     }

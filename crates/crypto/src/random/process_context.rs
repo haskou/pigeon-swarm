@@ -1,26 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The process context of a hedged value that a device makes many times (ADR
 //! 0013 section 3.2, "values made many times carry a counter"; rows 3, 9, 20,
-//! 26, 27, 32, 33 and 34).
+//! 26, 27, 32, 33 and 34): the process start time (`u64` BE milliseconds, read
+//! once through the `pigeon_platform::clock` port) and a per-domain process
+//! counter (`u64` BE).
 //!
-//! The `context` of those rows is the process start time (`u64` BE
-//! milliseconds, read once through the `pigeon_platform::clock` port) followed
-//! by a per-domain process counter (`u64` BE), so a constant `R` still gives
-//! distinct values inside one process (the counter) and across restarts (the
-//! start time). One helper serves every row: the root key (3), the device
-//! authentication key (9), the T1 `os-keychain` value (20: a root
-//! key re-wrapped onto T1 more than once never draws the same value again), the
-//! mailbox key (26), the mailbox write key (27) and the tries of the uniform
-//! draws of `random::uniform` (`uniform_below`): the delay before a write-key
-//! rotation (32), the interval to the next re-check of the own device list (33)
-//! and the node that re-check asks (34), whose counter moves once per try, not
-//! once per draw. The history object id (row 22) takes the same type through
-//! a state of its own and puts its version bytes in front of the context
-//! (`history::object_id`).
-//! Two profiles of one account made from the same seed, or a linking retry
-//! after a failed activation, therefore never repeat a root key or a device
-//! key even when the generator repeats `R`. Residual risk R4 (a virtual machine
-//! resumed twice repeats the context too) stays named in ADR 0013 section 6.
+//! So a constant `R` still gives distinct values inside one process and across
+//! restarts: two profiles of one account from one seed, or a linking retry,
+//! never repeat a root key or a device key even when the generator repeats `R`.
+//! One helper serves every row; the tries of `random::uniform` move the counter
+//! once per try. The history object id (row 22) uses the same type through its
+//! own state. Residual risk R4 (a VM resumed twice repeats the context too)
+//! stays named in ADR 0013 section 6. The rows: ADR 0013 section 3.9,
+//! `random/process_context.rs`.
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock, PoisonError};

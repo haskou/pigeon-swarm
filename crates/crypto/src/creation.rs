@@ -1,28 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The seed creation flow (spec §3.5, ADR 0001 section 2.5).
+//! The seed creation flow (spec section 3.5, ADR 0001 section 2.5). [`begin`]
+//! makes a new seed as a [`PendingSeed`], shown once
+//! ([`PendingSeed::expose_for_display`], the single non-encrypting exit of a
+//! secret in this crate); the user retypes one random display group
+//! ([`GROUP_COUNT`] groups of [`GROUP_LEN`]) and [`PendingSeed::confirm`] gives
+//! the [`Seed`]. A failed confirmation consumes and wipes the `PendingSeed`, so
+//! it is never an oracle for the characters of one seed.
 //!
-//! [`begin`] makes a new seed and returns it as a [`PendingSeed`]. The seed
-//! can be shown to the user once ([`PendingSeed::expose_for_display`], the
-//! single non-encrypting exit of a secret in this crate), as its 80-character
-//! checked text: each display group followed by its check letter (spec
-//! §3.13.1). The user then retypes one of its [`GROUP_COUNT`] display groups
-//! of [`GROUP_LEN`] characters, with or without its letter, chosen at random
-//! by [`begin`] (spec §1 "Seed confirmation"), and
-//! [`PendingSeed::confirm`] turns the
-//! `PendingSeed` into a [`Seed`]. A failed confirmation consumes the
-//! `PendingSeed`: the old seed is wiped and the caller runs [`begin`] again, so
-//! the confirmation is never an oracle for the characters of one seed.
-//!
-//! Nothing outside this module can build a `PendingSeed`: it has no public
-//! constructor, field, `Default`, `From` or `Clone`, so a client can only
-//! display or confirm a value it received from [`begin`]. `crates/core` and
-//! `crates/sdk` only forward the client's closure and move the value.
-//!
-//! This file is the only place that makes a `Token`, the capability that
-//! `Seed::generate` and the raw seed access of `Seed` require (ADR 0001 section
-//! 2.5, amendment A2). Its field is private and this module has no child module
-//! outside `cfg(test)` (a private field is visible to child modules), so no
-//! other file can make one, and none of the functions here hands one out.
+//! Nothing outside this module builds a `PendingSeed` (no public constructor,
+//! field, `Default`, `From` or `Clone`). This file is the only place that makes
+//! a `Token`, the capability `Seed::generate` and the raw seed access need (ADR
+//! 0001 section 2.5, amendment A2): its field is private, there is no child
+//! module outside `cfg(test)`, and nothing here hands one out. Notes: ADR 0001
+//! section 2.7.4, `creation.rs`.
 
 use rand09::Rng as _;
 use subtle::ConstantTimeEq as _;

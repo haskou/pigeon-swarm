@@ -1,56 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The private prekeys of a device, sealed under the root key for the
-//! `SQLCipher` store (spec §3.2: the private halves of the prekeys stay on the
-//! device; spec §3.3: everything local is encrypted under the root key).
+//! `SQLCipher` store (spec section 3.2: the private halves stay on the device;
+//! spec section 3.3). AAD: `pigeon.store.private-prekeys.v1`, version,
+//! registration id and device id.
 //!
-//! ```text
-//! sealed form     = version (1) ‖ nonce (12) ‖ AES-256-GCM ciphertext of the plaintext ‖ GCM tag (16)
-//! plaintext       = signed prekey ‖ Kyber prekey ‖ retired (1) ‖ [retired pair]
-//!                   ‖ count (1) ‖ count × one-time prekey
-//!                   (one canonical form: `crate::prekeys::PrivatePrekeys::encode`)
-//! AES-256-GCM key = the root key
-//! AAD             = "pigeon.store.private-prekeys.v1" ‖ version ‖ registration_id (4, big endian)
-//!                   ‖ device_id (1)
-//! ```
-//!
-//! This is the **only** way the private prekeys leave the type, and they leave
-//! encrypted: [`PrivatePrekeys::seal`] for the store to write,
-//! [`PrivatePrekeys::open`] to read them back. There is no plaintext accessor.
-//! The layout is the one of the sealed device key ([`super::device_key_wrap`]),
-//! with another purpose string in the AAD and a variable-length body, so a
-//! sealed set of prekeys cannot be opened as a device key or a database key,
-//! or the other way round. The seal, the open and the AAD are in `seal::prekeys`;
-//! this file keeps the checks of the record and the hedged nonce.
-//!
-//! **The registration id and the device id are in the AAD.** Both are public
-//! and stored next to the sealed record, so nothing else would notice an edit
-//! of one of them; `open` takes the pair the device state holds and the tag
-//! only verifies for the pair the prekeys were sealed for, so the keys and the
-//! pair stay one unit and a record moved to another device's row does not open.
-//!
-//! **The length says the shape.** The count and the retired byte are inside
-//! the ciphertext, but each record holds exactly `FIXED + 69 × count` plaintext
-//! bytes, plus 4963 with the retired pair, so `open` checks that the stored
-//! length is one the encoder can produce (at most
-//! [`crate::prekeys::MAX_HELD_ONE_TIME_PREKEYS`] one-time prekeys) before it
-//! decrypts, and the retired byte and count read after the tag have to agree.
-//!
-//! **The nonce is hedged** (ADR 0013 row 24, section 3.2; domain
-//! `pigeon.random.private-prekeys-nonce.v1`, ADR 0001 `[A18]`): `S` is the
-//! client hedge key `HK` of the root key, `X` = `u32 BE len(plaintext) ‖
-//! plaintext` (a variable-length plaintext, section 3.2), and the context
-//! `u16 BE len(AAD) ‖ AAD`. The record is sealed again whenever a one-time
-//! prekey is added or spent, so a root key seals it far more often than the
-//! device key. With a working generator the nonce is a fresh uniform 96-bit
-//! value (2^32 seals under one key is the bound, and a profile stays orders of
-//! magnitude below it); under a generator stuck on one `R` it is a function of
-//! (`HK`, plaintext, AAD), so two seals share a nonce only when they seal the
-//! same prekeys for the same device, and then the records are identical.
-//!
-//! Residual risk, as for every secret in this crate: the AES key schedule and
-//! the GHASH state inside `signal_crypto` have no `Drop` (ADR 0002 section
-//! 2.10 R1). The plaintext and the decrypted copy live in `Zeroizing` buffers
-//! reserved at full size.
+//! This is the only way the private prekeys leave the type, and they leave
+//! encrypted: [`PrivatePrekeys::seal`] and [`PrivatePrekeys::open`]; no
+//! plaintext accessor. The layout is the one of the sealed device key with
+//! another purpose string, so a sealed set opens as nothing else. The
+//! registration id and device id are in the AAD, so a record moved to another
+//! device's row does not open. `open` checks before it decrypts that the length
+//! is one the encoder can produce (at most
+//! [`crate::prekeys::MAX_HELD_ONE_TIME_PREKEYS`] one-time prekeys). The nonce
+//! is hedged (ADR 0013 row 24; ADR 0001 `[A18]`). Layout, bounds and the
+//! residual risk: ADR 0014 section 2.6.3, `local_protection/prekey_wrap.rs`.
 
 use subtle::ConstantTimeEq as _;
 

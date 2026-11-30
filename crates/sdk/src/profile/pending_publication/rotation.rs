@@ -15,19 +15,21 @@
 //! request leaves; the seed is opened there only, and only when the rotation is
 //! due. A held pair is checked against the record without the seed (`kept`).
 
+use pigeon_core::registration::{resign::FIRST_SIGNED, rotation_record::RotationRecord};
 use pigeon_store::private_prekeys::{self, HeldPrekeys};
 
-use super::{PublicationState, refill::FIRST_SIGNED, signed_floor::StoredFloor};
+use super::{PublicationState, signed_floor::StoredFloor};
 use crate::{directory::DirectoryClient, port::DirectoryNode, profile::Profile};
 
 mod confirm;
 mod error;
 mod kept;
-mod record;
 mod rotate;
 
 pub(crate) use error::RotationError;
-pub(crate) use record::{OwnBundle, RECORD_NAME, RotationRecord};
+
+/// The name of the record `prekeys.rotation.v1` in the database.
+pub(crate) const RECORD_NAME: &str = "prekeys.rotation.v1";
 
 impl Profile {
     /// Runs the static prekey step of this open on `directory`, the class N

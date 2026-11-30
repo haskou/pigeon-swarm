@@ -192,8 +192,10 @@ impl World {
         let mut directory = directory_of(self.node(BUNDLE_NODE)).await;
         self.prekey_sequence += 1;
         let batch = one_time_prekey_batch(
-            &self.second_account,
-            self.second.profile.device_for_test().auth_key(),
+            &self
+                .second_account
+                .batch_signer(self.second.profile.device_for_test().auth_key())
+                .unwrap(),
             &mut self.second_prekeys,
             &directory.node_peer_id(),
             self.prekey_sequence,

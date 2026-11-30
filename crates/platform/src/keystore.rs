@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The keystore factor port (ADR 0008 section 2.7): what a hardware or OS credential-store
-//! adapter offers to `pigeon-crypto`, as bytes only. It lives in this leaf crate because the
-//! keystore is an operating-system service (ADR 0004 decision 1); nothing here derives,
-//! hashes or encrypts (ADR 0004 section 2 rule 2).
+//! The keystore factor port (ADR 0008 section 2.7): what a hardware or OS
+//! credential-store adapter offers to `pigeon-crypto`, as bytes only. It lives
+//! in this leaf crate because the keystore is an operating-system service (ADR
+//! 0004 decision 1); nothing here derives, hashes or encrypts.
 //!
-//! Invariants (ADR 0008):
-//! - [`RawOutput`] is Rust-owned and zeroized on drop, written only through `&mut`, and no
-//!   buffer allocated by foreign code crosses the boundary; it has no `Debug`, `Display`,
-//!   `Clone` or `Serialize` (section 2.7 rules 1 and 5).
-//! - The adapter never sees a label, a DST or a factor (rule 2); errors carry a class and a
-//!   reason, never bytes (section 2.3 rule 1).
-//! - [`FactorSource::presence`] is asked before any factor call (section 2.9 rule 1), so the
-//!   no-password gate of `crypto` can refuse first;
-//!   [`FactorSource::remove`] never runs because an unlock failed (section 2.3 rule 1).
-//! - A T1 item is created only under the name of a [`RecordedAttempt`] (module `attempt`).
-//! - [`FactorSource`] is sealed: a product crate cannot pass an in-memory or file store where
-//!   the UI says "protected by your system login" (section 2.3 rule 5 (a)); the T1 store comes
-//!   from one function, [`os_keychain_source`], with no argument and no I/O.
+//! Invariants (ADR 0008): [`RawOutput`] is Rust-owned, zeroized on drop,
+//! written only through `&mut`, with no foreign buffer and no `Debug`,
+//! `Display`, `Clone` or `Serialize` (section 2.7 rules 1 and 5); the adapter
+//! never sees a label, a DST or a factor, and errors carry a class and a
+//! reason, never bytes; [`FactorSource::presence`] is asked before any factor
+//! call (section 2.9 rule 1); [`FactorSource::remove`] never runs because an
+//! unlock failed (section 2.3 rule 1); a T1 item is created only under a
+//! [`RecordedAttempt`]; [`FactorSource`] is sealed (section 2.3 rule 5 (a)),
+//! and the T1 store comes only from [`os_keychain_source`]. Notes: ADR 0008
+//! section 2.10.2, `keystore.rs`.
 
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 

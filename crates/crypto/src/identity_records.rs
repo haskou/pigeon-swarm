@@ -1,55 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Signing and verifying the identity records of spec §3.1:
-//! `IdentityDoc`, `DeviceList` and `Profile`, dual-signed from v1 (ADR 0012
-//! section 2.8). `pigeon-proto` owns their wire form, their structural rules
-//! and the canonical bytes the identity signs (`pigeon_proto::identity_records`);
-//! this module adds everything that needs cryptography.
+//! Signing and verifying the identity records of spec section 3.1:
+//! `IdentityDoc`, `DeviceList` and `Profile`, dual-signed (ADR 0012 section
+//! 2.8). `pigeon-proto` owns the wire form and the canonical signed bytes; this
+//! module adds what needs cryptography.
 //!
-//! A verifier, for every record, in this order (the cheap checks first, and
-//! nothing is hashed or verified before the canonical-form check):
-//!
-//! 1. size cap, protobuf, canonical encoding and structure (`pigeon-proto`);
-//! 2. every key in canonical form ([`IdentityPublicKey::from_serialized`],
-//!    [`DeviceAuthPublicKey::from_serialized`]; ADR 0001 section 2.9);
-//! 3. the account: `account_id` is the account being checked, and for an
-//!    `IdentityDoc` it is `AccountId::of` the record's own two identity keys
-//!    (the classical key and the hash of the PQ key, spec section 3.13.7);
-//! 4. the version: higher than the one the verifier knows, or refused (spec
-//!    §3.1, [`check_newer`]);
-//! 5. the pin: a PQ key other than the one the verifier pinned is refused (ADR
-//!    0012 section 2.8);
-//! 6. both signatures over `domain || layout`, rebuilt from the decoded values
-//!    (ADR 0011 section 2.1), with the keys of an [`AccountKeys`]: from a
-//!    verified `IdentityDoc` or from the account's own seed, never from an
-//!    unsigned field (ADR 0012 section 2.8). `XEdDSA` is checked first and
-//!    ML-DSA-87 only if it passed (ADR 0014 section 2.5).
-//!
-//! The entries named `*_gated` are a node's: the same body with a
-//! [`Slot`](crate::signature_gate::Slot), asked between steps 5 and 6
-//! ([`crate::signature_gate`]).
-//!
-//! [`device_list::DeviceSet`] is the content of a `DeviceList` with the merge of spec
-//! §3.1: additions and revocations are unioned and a revocation always wins.
-//! [`device_join::DeviceListJoin`] is a node's view of an account's devices:
-//! the same join, kept as state, refusing a list that revives a revoked key
-//! (ADR 0014 section 2.4). [`linking_bundle`] is the temporary bundle of device
-//! linking (ADR 0025): the secret `TemporaryIdentity`, the signed
-//! `LinkingBundle`, the `VerifiedLinkingBundle` witness and the verified
-//! linking target.
-//!
-//! A signer refuses an identity key and a PQ key of two seeds
-//! ([`RecordSigner::new`]). The only signers of such a pair are the test-only
-//! ones of `conflicting_signer`, compiled for tests and the `test-support`
-//! feature only (ADR 0012 section 2.8).
-//!
-//! A record of a pinned account that carries another PQ key is refused by
-//! every verifier above (step 5). [`identity_conflict::IdentityConflict::prove`]
-//! is the one reader of such an `IdentityDoc`: from its classical signature
-//! alone it proves the conflict, and it never yields a verified record or a key
-//! to pin (ADR 0012 section 2.8).
-//!
-//! [`IdentityPublicKey::from_serialized`]: crate::identity::IdentityPublicKey::from_serialized
-//! [`DeviceAuthPublicKey::from_serialized`]: crate::device_auth::DeviceAuthPublicKey::from_serialized
+//! Every verifier runs, cheap checks first and nothing hashed before the
+//! canonical-form check: size and structure (`pigeon-proto`), canonical keys
+//! (ADR 0001 section 2.9), the account, a newer version ([`check_newer`]), the
+//! PQ pin, then both signatures over `domain || layout` with the keys of an
+//! [`AccountKeys`], `XEdDSA` first. The `*_gated` entries are a node's
+//! ([`crate::signature_gate`]). A signer refuses keys of two seeds
+//! ([`RecordSigner::new`]); only the test-only `conflicting_signer` makes such
+//! a pair. [`identity_conflict::IdentityConflict::prove`] is the one reader of
+//! a record with another PQ key, and yields no key to pin. Steps and modules:
+//! ADR 0011 section 2.6.8, `identity_records.rs`.
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod conflicting_signer;

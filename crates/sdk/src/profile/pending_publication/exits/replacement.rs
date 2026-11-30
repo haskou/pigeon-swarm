@@ -23,10 +23,8 @@ use crate::{
     profile::{
         Profile, ProfileError,
         pending_publication::{
-            PendingPublication, RECORD_NAME, first_refusal,
-            new_batch::signed_new_batch,
-            retired::StoredRetired,
-            signed_floor::{SignedFloor, StoredFloor},
+            PendingPublication, RECORD_NAME, first_refusal, new_batch::signed_new_batch,
+            retired::StoredRetired, signed_floor::StoredFloor,
         },
     },
 };
@@ -126,7 +124,7 @@ pub(in crate::profile::pending_publication::exits) fn write(
             if !transaction.replace_if(RECORD_NAME, &old_record, &new_record)? {
                 return Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged));
             }
-            stored.raise_in(transaction, SignedFloor::of(signed))?;
+            stored.raise_in(transaction, signed.signed_floor())?;
             private_prekeys::replace_in(
                 transaction,
                 &profile.root_key,

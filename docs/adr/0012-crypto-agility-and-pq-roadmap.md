@@ -258,6 +258,160 @@ User rule: before the public release a definition is replaced in place, with no 
 
 Resolution, in section 10.1 (the values live there): until the first public release a changed definition gets a new label or value, the old form is removed from the code (no old path, no migration, no dual accept, no shim), every vector and fixture is regenerated, and only the retired string stays registered, for domain separation, so it is never reused with another meaning. AG2, AG4 and the windows of Q1 apply as written from the first public release on. V8 never had an allow-list of both KEM types: `0x0A` replaced `0x08` in place, and items 2 and 4 of PQ-15 (a bundle wire version 2 with a KEM allow-list, a frozen v1 bundle that still parses) are void.
 
+### 2.13 Module notes: the dual signatures and the post-quantum identity of `crates/crypto`
+
+Each note holds, word for word (decision dates dropped), the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here.
+
+**Module notes: `crates/crypto/src/dual_signature.rs`.**
+
+Dual identity signatures: `XEdDSA` and ML-DSA-87 over the same bytes (ADR
+0012 section 2.8).
+
+The records `IdentityDoc`, `DeviceList`, `Profile` (and later the
+governance operations) carry both signatures and a verifier requires both:
+
+```text
+message   = domain || fields          the same bytes for both signatures
+classical = `XEdDSA`(identity key, message)                    64 bytes (libsignal)
+pq        = ML-DSA-87.Sign(ξ, message, context = domain)     4 627 bytes (FIPS 204)
+```
+
+The domain is the record's registered signing domain (ADR 0011 section 2.2)
+and doubles as the FIPS 204 context string; `pigeon_proto::identity_records`
+owns the domain constants and the `fields` encoding. A record with one signature,
+a malformed second one, swapped fields, a wrong domain or a PQ key other
+than the pinned one is refused. Lengths are checked before any decode, and
+nothing here panics on network input.
+
+**Module notes: `crates/crypto/src/identity_pq.rs`.**
+
+The ML-DSA-87 identity key of the hybrid identity signatures (ADR 0012
+section 2.8, decision D-SIG and its conditions 3 to 5).
+
+- `IdentityPqKey` holds the 32-byte FIPS 204 seed ξ, derived from the
+  account seed under `pigeon.identity-pq.v2`, in a zeroizing heap block, and
+  the public pairing tag: the 33-byte serialized identity public key of the
+  same seed, so a signer refuses a PQ key of another seed (ADR 0012 section
+  2.8), and its ML-DSA-87 public key, computed once when the key is built:
+  expanding ξ costs about 1 ms, and every record signer and identity
+  document asks for the public key. Per signature it builds
+  `<ml_dsa::SigningKey<MlDsa87> as KeyInit>::new(&ξ)`, signs and drops it at
+  the end of the call; `ml_dsa::SigningKey` derives `Clone` and has a
+  `Debug`, so it never leaves this module. Its wiping relies on the
+  `zeroize` features of `ml-dsa` and `shake`, pinned by the compile-time
+  bounds of `tests::the_wrapper_and_the_zeroize_features_of_ml_dsa_and_shake_are_on`.
+- Signing is `expanded_key().sign_randomized(message, context, rng)` where
+  `rng` is `OneShotBlock`: one 32-byte block drawn through ADR 0013's
+  aborting path (an all-zero block aborts), and an error for any other
+  request. FIPS 204 hedges it itself: ρ″ = H(K ‖ rnd ‖ μ) (ADR 0013 row 21).
+- Verification checks exact lengths before any decode (2 592-byte key,
+  4 627-byte signature, which refuses non-canonical hints and an
+  out-of-range z) and then calls `verify_with_context`. It never panics on
+  network input (`tests/it/fuzz_pq_verify.rs`).
+
+Residual risk (ADR 0012 condition 9): `ml-dsa` 0.1.1 leaves some stack
+intermediates unwiped (`rnd` inside `sign_randomized`, ρ″ and the mask y,
+copies left by a move of the expanded key).
+
+**Module notes: `crates/crypto/src/identity_records/conflicting_signer.rs`.**
+
+The test-only signers of a record with a foreign PQ key: an `IdentityDoc`
+or a `DeviceList`, `XEdDSA`-signed by an identity key and ML-DSA-87-signed
+by a PQ key of another seed (ADR 0012 section 2.8).
+
+The `AccountId` commits to both identity keys (spec section 3.13.7), so a
+classical key with a foreign PQ key gives one of two records, and each has
+its own pair of signers:
+
+- **(a) a conflict record** (`conflicting_*_for_tests`): the `account_id` is
+  the victim's real account, taken from the victim's own `AccountKeys`,
+  and the record carries the victim's classical key with the foreign PQ key.
+  Its keys do not hash to its account, so `VerifiedIdentityDoc::verify`
+  refuses it (`RecordError::WrongAccount`) before any signature, with or
+  without a pin; only `IdentityConflict::prove` reads it.
+- **(b) a shared-classical-key account** (`shared_classical_key_*_for_tests`):
+  the `account_id` is the account of the classical key and the foreign PQ
+  key, so the record is self-consistent. It is another account than the
+  victim's, with the same classical key: a verifier with no pin takes it
+  under trust on first use, and the pin of the seed's PQ key refuses it
+  (`RecordError::PinnedKeyChanged`).
+
+A seed holder can always make either record. The product must never make
+one, so `RecordSigner::new` refuses the pair and this module exists only
+for tests and the `test-support` feature, which only dev-dependencies enable
+(`Rule::CryptoTestSupport`); `tools/dev/product-artifact-check.sh` refuses a
+product artifact that carries a symbol of it (`PAC_MARKERS`).
+
+**Module notes: `crates/crypto/src/identity_records/identity_conflict.rs`.**
+
+The proof of an identity conflict: an `IdentityDoc` of a pinned account,
+signed by its pinned identity key, that carries another PQ key (user
+decision U1, option A; ADR 0012 section 2.8, "Proof of an
+identity conflict"; ADR 0011 section 2.6, "Which keys verify").
+
+The `AccountId` commits to both identity keys (spec section 3.13.7), so such a
+record is inconsistent by construction: its keys do not hash to its
+`account_id`, because its PQ key is foreign.
+`VerifiedIdentityDoc::verify`
+refuses it at the `AccountId` step (`WrongAccount`) before any signature
+work, and keeps doing so: a pinned PQ key is never replaced. The meaning of
+a proof: the pinned classical identity key signed a conflicting PQ key, so
+that classical key is broken; the conversation stays blocked and nothing is
+re-pinned. `IdentityConflict::prove`
+is a separate reader of the same bytes, not a mode of `dual_verify`. It shows
+only that the holder of the account's identity key signed identity material
+that conflicts with the pin, and nothing else:
+
+- it rests on the classical signature alone and never checks the ML-DSA-87
+  signature, because its key is the one in question;
+- it never returns a verified record, an `AccountKeys` or a PQ public key,
+  and it takes the pinned keys by reference, so it cannot re-pin;
+- it costs at most one `XEdDSA` check, and nothing on every refusal before
+  the signature (steps 1 to 8 of `IdentityConflict::prove`).
+
+**Custom construction** (flagged for security review): the classical-only
+proof is the user-signed exception to the rule that a verifier requires both
+signatures (ADR 0012 section 2.8). A quantum forger of `XEdDSA` could raise
+a false conflict, which blocks a conversation (availability) and never
+adopts a key (`docs/security/threat-model.md` section 2.12, "False identity
+conflict"). It is for a client that holds the pin; a node caller would need
+a gated entry (`crate::signature_gate`) of its own.
+
+**Module notes: `crates/crypto/src/session/floor.rs`.**
+
+The session floor (ADR 0012 section 4, card PQ-2; ADR 0001 section 2.8 pin-bump
+checklist): every session record Pigeon keeps or imports has a current state
+that was established with PQXDH and carries the SPQR state, judged by libsignal's
+own `has_usable_sender_chain` with `FLOOR` (and so also has a sender chain).
+
+**One predicate, two entries, no per-call check.**
+
+- **Import** (`require`, called by `record::parse`): a stored record whose
+  current state is below the floor is `SessionRecordError::Refused`, so it
+  counts as no record (ADR 0011 section 2.6, R2) and a fresh session commit
+  replaces it, never a `CommitConflict` for good.
+- **Store** (`meets`, called by `GuardedSessions::store_session`): a record
+  whose current state is below the floor is never written, whoever asks:
+  libsignal after a decrypt, the handshake, the first-message copies and the
+  binding write-back. Every record in `GuardedSessions` therefore meets the
+  floor on its current state, and `encrypt`, `decrypt`, `confirm_send_ready`
+  and `session_binding` read only from that store, so none of them checks again
+  (a second check would be unreachable).
+
+**Archived states.** libsignal's decrypt of a `SignalMessage` tries the archived
+previous states of a record (at most 40) and promotes the one that decrypts to
+the current state, then stores the record. `previous_session_states` is
+crate-private in libsignal, so Pigeon cannot judge an archived state ahead of
+time; it judges the current state at every write instead. A message that only an
+archived state below the floor can decrypt promotes it, the store refuses the
+write with `CryptoError::SessionBelowFloor`, and the plaintext is dropped: the
+below-floor state is never used. The cost of that refusal is libsignal's normal
+trial of the archived states, not a new one.
+
+The flags mean something only while libsignal rejects downgrades: at the pinned
+commit its ratchet hardcodes PQXDH and SPQR `min_version` V1, so a state it
+starts always meets the floor. A pin bump re-reads both (ADR 0001 section 2.8).
+
 ## 3. Costs (measured or cited)
 
 All measured numbers come from two throwaway programs (git `498983b`): release builds in the `./dev` container (Docker VM on Apple silicon, 3.9 GiB), one run each, a 152-byte credential in every leaf (the size of the certificate of spec §3.14.3), in-memory storage, `use_ratchet_tree_extension(true)`. Times are single runs and vary (ML-DSA signing uses rejection sampling); use them as orders of magnitude. The method for the steady state is the one of the OpenMLS spike.
@@ -406,7 +560,7 @@ Residuals accepted or open, each with what closes it. The abuse cases of Track B
 | R7 | Unaudited ML-DSA code is on the v1 trust path, and a verifier defect is a denial of service. | Accepted by the user (Q7); lengths checked before decode, verifier fuzzed (spec §3.12.6); advisories re-read at every pin bump (spec §3.12.7 condition 10). **Pins:** `keys_of_the_wrong_length_are_refused`, `signatures_of_the_wrong_length_or_all_one_value_are_refused`, `every_acvp_sigver_case_of_the_external_pure_group_is_judged_as_expected` and `the_signing_path_matches_openssl_for_every_record_domain` (`crates/crypto/src/identity_pq/tests.rs`); the verifier is a target of `fuzz/fuzz_targets/identity_records.rs`. **Closed by** PQ-16 (planned, not built yet: the review at each gate re-reads the advisories of the pin). Accepted by the security lead. |
 | R8 | `ml-dsa` 0.1.1 does not wipe some stack intermediates (`rnd` inside `sign_randomized`, ρ″ and the mask y inside `raw_sign_mu`, and the copies a move of the expanded key leaves before it is boxed), and `shake` 0.1.0's reader has no `ZeroizeOnDrop` marker. Reading them needs the process memory, where ξ itself lives while the profile is unlocked. Risk: low. | Accepted (security lead, D-SIG). Report upstream and re-read at each bump. **Pins:** `the_pq_key_secret_field_zeroizes_on_drop` and `the_wrapper_and_the_zeroize_features_of_ml_dsa_and_shake_are_on` (`crates/crypto/src/identity_pq/tests.rs`, what our side wipes). **Closed by** planned work that reports the residue upstream (not built yet). Accepted by the security lead. |
 | R9 | The test-only conflicting signers exist under `test-support`. | Two locks hold today (dev-dependency feature, product-artifact scan); the closed caller list on the clippy ban list is planned, not built yet. **Pins:** `crypto_test_support_outside_dev_dependencies_fails` (`tools/guards/tests/fixtures.rs`), `crypto_test_support_is_reported_for_normal_and_build_but_not_dev` (`tools/guards/src/tests.rs`). **Closed by** the closed caller list on the clippy ban list (planned, not built yet). Accepted by the security lead. |
-| R10 | **Known escape classes of the source rule on `ml_dsa`, `crypto_common` and `signature` imports:** `use` items produced by macros, and module aliases or re-exports of a guarded crate's modules (`use ml_dsa::common; use common::*;`). | The `clippy.toml` entries (spec §3.12.7 condition 6) carry the rule for these, since they forbid the methods themselves whatever the import. **Bound:** the escape needs a deliberate repository write (the attacker class of ADR 0004 section 10), and the method bans of `clippy.toml` refuse the forbidden methods whatever the import. **Pins:** `the_forbidden_ml_dsa_calls_are_refused_by_clippy` and `the_forbidden_ml_dsa_seed_constructors_are_refused_by_clippy` (`crates/crypto/tests/clippy_disallowed.rs`). **Closed by** PQ-16 (planned, not built yet: the review at each gate re-reads the rule against the pinned crates). Accepted by the security lead. |
+| R10 | **Known escape classes of the source rule on `ml_dsa`, `crypto_common` and `signature` imports:** `use` items produced by macros, and module aliases or re-exports of a guarded crate's modules (`use ml_dsa::common; use common::*;`). | The `clippy.toml` entries (spec §3.12.7 condition 6) carry the rule for these, since they forbid the methods themselves whatever the import. **Bound:** the escape needs a deliberate repository write (the attacker class of ADR 0029), and the method bans of `clippy.toml` refuse the forbidden methods whatever the import. **Pins:** `the_forbidden_ml_dsa_calls_are_refused_by_clippy` and `the_forbidden_ml_dsa_seed_constructors_are_refused_by_clippy` (`crates/crypto/tests/clippy_disallowed.rs`). **Closed by** PQ-16 (planned, not built yet: the review at each gate re-reads the rule against the pinned crates). Accepted by the security lead. |
 | R11 | `#[doc(hidden)]` `expanded_key()` is the signing path. | Accepted under the `=` pin; a bump re-checks it and the vectors catch a change of behaviour (spec §3.12.7 condition 4). **Pins:** `every_acvp_siggen_hedged_signature_verifies_and_a_changed_one_does_not` and `the_signing_path_matches_openssl_for_every_record_domain` (`crates/crypto/src/identity_pq/tests.rs`). **Closed by** PQ-16 (planned, not built yet). Accepted by the security lead. |
 | R12 | Track B without rule 5, or above the `pq_removal` cap: a removed member is not excluded against a future quantum attacker. | Accepted and said in plain words in the community setting text (Q5). No community code ships before a later stage, so no test can pin it yet; the pin is due with the closer. **Closed by** PQ-10b (planned, not built yet: Track B rule 5). Accepted by the security lead. |
 | R13 | Provisional OpenMLS code points are Pigeon-internal and may be renumbered by a pin bump. | The allow-list and the renumbering test (G3, PQ-8); exit by ReInit when final values exist. |

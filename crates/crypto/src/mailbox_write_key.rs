@@ -1,28 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The mailbox write key `WK` (ADR 0021 sections 2.1 and 2.9, ADR 0013 row 27).
+//! The mailbox write key `WK` (ADR 0021 sections 2.1 and 2.9, ADR 0013 row 27):
+//! a Curve25519 pair made by the owner device per mailbox and registration
+//! version. Its public half is in the registration record, signed by `MK`; its
+//! private half travels only inside an end-to-end encrypted write grant
+//! ([`crate::write_grant`]); tests use `canary_bytes`. It signs only
+//! `pigeon.mailbox-put.v1` ([`crate::mailbox_write_proof`]).
 //!
-//! A write key is a Curve25519 key pair made by the owner device, one per
-//! mailbox and per registration version. Its public half goes into the
-//! registration record, signed by the mailbox key; its private half travels
-//! only inside an end-to-end encrypted write grant to the devices that may
-//! write (section 2.5), through the grant export of [`crate::write_grant`], in
-//! a product build; tests read it through `canary_bytes`. It
-//! is a different key kind from the mailbox key, with its own list of signing
-//! domains (`pigeon.mailbox-put.v1`, [`crate::mailbox_write_proof`]).
-//!
-//! **Constructors (ADR 0013 row 27).** As for the mailbox key: a
-//! write key this device makes comes from [`MailboxWriteKey::generate`], which
-//! takes the root key of the unlocked profile (never an `Option`) and hedges
-//! the scalar with `HK`, and a stored key from [`MailboxWriteKey::open_sealed`],
-//! which decrypts inside `mailbox_scalar.rs`. A key another device made is never
-//! this type: a write grant yields a
-//! [`crate::received_write_key::ReceivedWriteKey`], with no conversion into this
-//! type. The field is
-//! private to this file, held by its reviewed digest in
-//! `tests/capability_files.txt`; OS-only write keys exist only as
-//! [`crate::mailbox_stand_in::StandInMailboxWriteKey`], with no conversion into
-//! this type and no sealing, and the node gets their public halves through
-//! [`MailboxWritePublicKey::stand_in`].
+//! Constructors (row 27): [`MailboxWriteKey::generate`] takes the root key and
+//! hedges with `HK`; [`MailboxWriteKey::open_sealed`] decrypts inside
+//! `mailbox_scalar.rs`. A key another device made is a
+//! [`crate::received_write_key::ReceivedWriteKey`], never this type. The field
+//! is private to this file, held by its digest in `tests/capability_files.txt`;
+//! OS-only write keys are [`crate::mailbox_stand_in::StandInMailboxWriteKey`],
+//! with no conversion and no sealing ([`MailboxWritePublicKey::stand_in`]).
+//! Notes: ADR 0013 section 3.9, `mailbox_write_key.rs`.
 
 use std::fmt;
 

@@ -42,7 +42,7 @@ const fn removal_word(removal: Removal) -> &'static str {
 fn settle_refused(error: RecoveryError) -> CommandError {
     match error {
         RecoveryError::ListingAlreadyConfirmed => CommandError::ListingConfirmed,
-        other => CommandError::Recovery(other),
+        other => other.into(),
     }
 }
 
@@ -228,6 +228,9 @@ fn write_given_up(
 
 #[cfg(test)]
 mod tests {
+    use pigeon_platform::error_chain::chain_text;
+    use pigeon_sdk::{ProfileError, profile::NodeFaultCause};
+
     use super::*;
 
     #[test]
@@ -239,6 +242,47 @@ mod tests {
         assert!(
             matches!(other, CommandError::Recovery(RecoveryError::GateRefused)),
             "{other}"
+        );
+    }
+
+    #[test]
+    fn a_publication_stuck_beyond_the_window_is_told_the_exit_by_the_cli_and_not_by_the_sdk() {
+        let stuck = RecoveryError::Profile(ProfileError::PublicationNodeFault {
+            node_address: "node.example:1".to_owned(),
+            cause: NodeFaultCause::BeyondWindow,
+        });
+        let other_cause = RecoveryError::Profile(ProfileError::PublicationNodeFault {
+            node_address: "node.example:1".to_owned(),
+            cause: NodeFaultCause::NoSuccessor,
+        });
+        let sdk_text = stuck.to_string();
+
+        let told = settle_refused(stuck);
+
+        assert!(
+            matches!(told, CommandError::PublicationBeyondWindow(_)),
+            "{told}"
+        );
+        assert!(!sdk_text.contains("recover"), "{sdk_text}");
+        let chain = chain_text(&told);
+        assert_eq!(
+            chain
+                .matches(&NodeFaultCause::BeyondWindow.to_string())
+                .count(),
+            1,
+            "the cause is printed once: {chain}"
+        );
+        assert!(chain.contains("run `recover --give-up`"), "{chain}");
+        assert!(
+            !told.to_string().contains(&sdk_text),
+            "the exit does not repeat the SDK text: {told}"
+        );
+        assert!(
+            matches!(
+                settle_refused(other_cause),
+                CommandError::Recovery(RecoveryError::Profile(_))
+            ),
+            "another cause is passed on as it is"
         );
     }
 

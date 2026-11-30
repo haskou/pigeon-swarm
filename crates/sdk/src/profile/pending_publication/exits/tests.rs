@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The decision of the way out of a `STALE` answer (card PS-962): the window and
-//! the numbers it gives, the reading of an answer, and the one transaction that
-//! writes a re-sign. The flows over a node are in `recovery::tests::resend` and
+//! The way out of a `STALE` answer: the reading of an answer, the node fault a
+//! refusal of the numbers becomes, and the one transaction that writes a
+//! re-sign. The window and the numbers are tested in `pigeon-core`. The flows
+//! over a node are in `recovery::tests::resend` and
 //! `new_device_draft::tests::publish::exits`, and against the real node in
 //! `tests/it/recovery/publication_exits.rs`. A real profile and real signed
 //! messages.
 
+use pigeon_core::registration::{
+    resign::{RESIGN_WINDOW, Reported, SignedFloor, Stale},
+    retired::{KEEP_SECONDS, NOT_YET_PUBLISHED},
+};
 use pigeon_crypto::{
     identity_records::device_list::DeviceSet, prekey_batch::generate_one_time_prekeys,
 };
@@ -13,12 +18,12 @@ use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
 use pigeon_store::private_prekeys;
 use zeroize::Zeroizing;
 
-use super::super::tests::{disk, publication, publication_at};
-use super::replacement::HeldSet;
-use super::{
-    Exit, RESIGN_WINDOW, Reported, Stale, after_resign, after_stale, decide, require_unchanged,
-    resign, stale_floor, successor, write,
+use super::super::{
+    not_formatted::{NotDebug, NotDisplay},
+    tests::{disk, publication, publication_at},
 };
+use super::replacement::HeldSet;
+use super::{Exit, after_resign, numbers_for, require_unchanged, resign, stale_floor, write};
 use crate::{
     directory::DirectoryClient,
     error::{SdkError, TransportError},
@@ -29,8 +34,8 @@ use crate::{
         pending_publication::{
             PendingPublication, PublicationState, RECORD_NAME,
             first_refusal::{self, record_first_refusal},
-            retired::{KEEP_SECONDS, NOT_YET_PUBLISHED, StoredRetired},
-            signed_floor::{SIGNED_FLOOR_RECORD_NAME, SignedFloor, StoredFloor},
+            retired::StoredRetired,
+            signed_floor::{SIGNED_FLOOR_RECORD_NAME, StoredFloor},
             wipe_retired_prekeys,
         },
     },
@@ -42,64 +47,6 @@ const fn floor(bundle_version: u64, batch_sequence: u64) -> SignedFloor {
         bundle_version,
         batch_sequence,
     }
-}
-
-#[test]
-fn a_floor_above_what_was_signed_is_answered_one_above_the_floor() {
-    assert_eq!(after_stale(10, Some(15)), Ok(16));
-}
-
-#[test]
-fn a_floor_at_the_end_of_the_window_is_answered() {
-    assert_eq!(
-        after_stale(10, Some(10 + RESIGN_WINDOW)),
-        Ok(10 + RESIGN_WINDOW + 1)
-    );
-}
-
-#[test]
-fn a_floor_one_above_the_window_is_not_answered() {
-    assert_eq!(
-        after_stale(10, Some(10 + RESIGN_WINDOW + 1)),
-        Err(NodeFaultCause::BeyondWindow)
-    );
-}
-
-#[test]
-fn a_floor_below_what_was_signed_is_answered_one_above_what_was_signed() {
-    assert_eq!(after_stale(10, Some(3)), Ok(11));
-}
-
-#[test]
-fn a_floor_equal_to_what_was_signed_is_answered_one_above_it() {
-    assert_eq!(after_stale(10, Some(10)), Ok(11));
-}
-
-#[test]
-fn an_answer_that_reports_no_floor_is_not_answered() {
-    assert_eq!(
-        after_stale(10, None),
-        Err(NodeFaultCause::NoCurrentReported)
-    );
-}
-
-#[test]
-fn a_window_that_overflows_is_not_answered() {
-    assert_eq!(
-        after_stale(u64::MAX - 5, Some(u64::MAX)),
-        Err(NodeFaultCause::NoSuccessor)
-    );
-}
-
-#[test]
-fn the_largest_number_is_never_signed() {
-    assert_eq!(successor(u64::MAX - 2), Some(u64::MAX - 1));
-    assert_eq!(successor(u64::MAX - 1), None);
-    assert_eq!(successor(u64::MAX), None);
-    assert_eq!(
-        after_stale(u64::MAX - 1, Some(u64::MAX - 1)),
-        Err(NodeFaultCause::NoSuccessor)
-    );
 }
 
 #[test]
@@ -119,25 +66,14 @@ fn only_a_stale_answer_is_read_as_one_and_its_floor_is_passed_on() {
 }
 
 #[test]
-fn a_stale_bundle_gives_a_new_bundle_version_and_a_new_batch_sequence() {
+fn numbers_are_the_numbers_of_the_core_rule_when_there_is_one_to_sign() {
     let disk = disk();
     let (kept, _private) = publication(&disk.profile);
 
-    let numbers = decide(floor(5, 2), Stale::Bundle(Some(8)), &kept).unwrap();
+    let numbers = numbers_for(floor(5, 2), Stale::Bundle(Some(8)), &kept).unwrap();
 
     assert_eq!(numbers.bundle_version, Some(9), "max(own, reported) + 1");
     assert_eq!(numbers.batch_sequence, 3, "the batch counter is its own");
-}
-
-#[test]
-fn a_stale_batch_gives_a_new_batch_sequence_and_keeps_the_bundle() {
-    let disk = disk();
-    let (kept, _private) = publication(&disk.profile);
-
-    let numbers = decide(floor(5, 2), Stale::Batch(Some(1)), &kept).unwrap();
-
-    assert_eq!(numbers.bundle_version, None);
-    assert_eq!(numbers.batch_sequence, 3, "own + 1 when the floor is below");
 }
 
 #[test]
@@ -145,7 +81,7 @@ fn a_floor_beyond_the_window_is_a_node_fault_that_names_the_node() {
     let disk = disk();
     let (kept, _private) = publication(&disk.profile);
 
-    let outcome = decide(
+    let outcome = numbers_for(
         floor(5, 5),
         Stale::Bundle(Some(5 + RESIGN_WINDOW + 1)),
         &kept,
@@ -161,34 +97,13 @@ fn a_floor_beyond_the_window_is_a_node_fault_that_names_the_node() {
     assert_eq!(node_address, kept.node_address());
 }
 
-#[test]
-fn a_stale_batch_without_a_floor_is_a_node_fault() {
-    let disk = disk();
-    let (kept, _private) = publication(&disk.profile);
-
-    assert!(matches!(
-        decide(floor(5, 5), Stale::Batch(None), &kept),
-        Err(ProfileError::PublicationNodeFault { .. })
-    ));
-}
-
-#[test]
-fn a_bundle_whose_batch_counter_has_no_successor_is_a_node_fault() {
-    let disk = disk();
-    let (kept, _private) = publication(&disk.profile);
-
-    assert!(matches!(
-        decide(floor(5, u64::MAX - 1), Stale::Bundle(Some(5)), &kept),
-        Err(ProfileError::PublicationNodeFault { .. })
-    ));
-}
-
-/// The cause of the node fault `decide` returns for `stale` (a floor of the
-/// device of `floor`).
+/// The cause of the node fault `numbers_for` returns for `stale` (a floor of
+/// the device of `floor`).
 fn cause_of(floor: SignedFloor, stale: Stale) -> NodeFaultCause {
     let disk = disk();
     let (kept, _private) = publication(&disk.profile);
-    let Err(ProfileError::PublicationNodeFault { cause, .. }) = decide(floor, stale, &kept) else {
+    let Err(ProfileError::PublicationNodeFault { cause, .. }) = numbers_for(floor, stale, &kept)
+    else {
         panic!("no number is signed for this answer");
     };
     cause
@@ -212,6 +127,11 @@ fn each_node_fault_cause_comes_from_its_own_input() {
         NodeFaultCause::NoSuccessor,
         "a batch counter with no successor"
     );
+    assert_eq!(
+        cause_of(floor(5, 5), Stale::Batch(None)),
+        NodeFaultCause::NoCurrentReported,
+        "no floor reported for the batch"
+    );
     let disk = disk();
     let (kept, _private) = publication(&disk.profile);
     let stale = TransportError::DirectoryRefused {
@@ -224,37 +144,6 @@ fn each_node_fault_cause_comes_from_its_own_input() {
         panic!("a stale answer to the bytes signed again is a node fault");
     };
     assert_eq!(cause, NodeFaultCause::StaleAfterResign);
-}
-
-#[test]
-fn a_window_that_overflows_is_no_successor_and_never_beyond_the_window() {
-    let edge = u64::MAX - 5;
-
-    assert_eq!(
-        cause_of(floor(edge, 1), Stale::Bundle(Some(u64::MAX))),
-        NodeFaultCause::NoSuccessor
-    );
-    assert_eq!(
-        cause_of(floor(1, edge), Stale::Batch(Some(u64::MAX))),
-        NodeFaultCause::NoSuccessor
-    );
-    assert_eq!(
-        cause_of(floor(1, 5), Stale::Batch(Some(5 + RESIGN_WINDOW + 1))),
-        NodeFaultCause::BeyondWindow,
-        "a batch floor beyond the window has no other number to wait for"
-    );
-}
-
-#[test]
-fn a_floor_beyond_the_window_with_a_batch_counter_that_has_no_successor_is_no_successor() {
-    assert_eq!(
-        cause_of(
-            floor(5, u64::MAX - 1),
-            Stale::Bundle(Some(5 + RESIGN_WINDOW + 1))
-        ),
-        NodeFaultCause::NoSuccessor,
-        "the window is not what refused: the other number has no successor"
-    );
 }
 
 /// A publication kept in the profile (record, private keys and counter), and a
@@ -298,7 +187,7 @@ fn a_write_replaces_the_record_raises_the_counter_and_replaces_the_held_set_toge
     let disk = disk();
     let profile = &disk.profile;
     let (kept, resigned) = kept_and_resigned(profile);
-    let stored = StoredFloor::read(profile, SignedFloor::of(&kept)).unwrap();
+    let stored = StoredFloor::read(profile, kept.signed_floor()).unwrap();
     let mut held = held_set(profile);
     let (_public, extra) =
         pigeon_crypto::prekey_batch::generate_one_time_prekeys(1, &|_| false).unwrap();
@@ -329,7 +218,7 @@ fn a_lost_compare_and_swap_of_the_held_set_rolls_back_the_record_and_the_counter
     let disk = disk();
     let profile = &disk.profile;
     let (kept, resigned) = kept_and_resigned(profile);
-    let stored = StoredFloor::read(profile, SignedFloor::of(&kept)).unwrap();
+    let stored = StoredFloor::read(profile, kept.signed_floor()).unwrap();
     let record_before = profile.database.get(RECORD_NAME).unwrap().unwrap();
     let counter_before = profile
         .database
@@ -375,7 +264,7 @@ fn a_write_over_a_record_that_is_no_longer_the_one_sent_changes_nothing() {
     let disk = disk();
     let profile = &disk.profile;
     let (kept, resigned) = kept_and_resigned(profile);
-    let stored = StoredFloor::read(profile, SignedFloor::of(&kept)).unwrap();
+    let stored = StoredFloor::read(profile, kept.signed_floor()).unwrap();
     let record_before = profile.database.get(RECORD_NAME).unwrap().unwrap();
     let held = held_set(profile);
 
@@ -421,21 +310,6 @@ fn a_profile_that_holds_no_publication_is_not_one_that_can_be_signed_again() {
         Err(ProfileError::PublicationChanged)
     ));
 }
-
-/// Compile-time proof that a type has no `Debug`: with it, the call below has two
-/// implementations to choose from and does not compile.
-trait NotDebug<Marker> {
-    fn proven() {}
-}
-impl<T: ?Sized> NotDebug<()> for T {}
-impl<T: ?Sized + core::fmt::Debug> NotDebug<u8> for T {}
-
-/// The same for `Display`.
-trait NotDisplay<Marker> {
-    fn proven() {}
-}
-impl<T: ?Sized> NotDisplay<()> for T {}
-impl<T: ?Sized + core::fmt::Display> NotDisplay<u8> for T {}
 
 #[test]
 fn the_private_keys_a_re_sign_holds_cannot_be_formatted() {
@@ -939,4 +813,31 @@ async fn an_o2_resign_keeps_the_first_refusal() {
         Some(FINISHED_AT),
         "a kept node that answers STALE cannot restart the 24 hours"
     );
+}
+
+#[test]
+fn each_node_fault_cause_says_its_own_fact_and_names_no_command_of_a_front_end() {
+    for (cause, text) in [
+        (
+            NodeFaultCause::BeyondWindow,
+            "the floor it holds is further above what this device signed than a signature can \
+             answer, so this profile may be a restored copy of a key that went on, or the node \
+             is wrong",
+        ),
+        (
+            NodeFaultCause::NoCurrentReported,
+            "it answered stale and named no floor",
+        ),
+        (
+            NodeFaultCause::NoSuccessor,
+            "there is no number above its floor that this device can sign",
+        ),
+        (
+            NodeFaultCause::StaleAfterResign,
+            "it answered stale to the publication signed again",
+        ),
+    ] {
+        assert_eq!(cause.to_string(), text, "{cause:?}");
+        assert!(!text.contains("recover"), "{cause:?}: {text}");
+    }
 }

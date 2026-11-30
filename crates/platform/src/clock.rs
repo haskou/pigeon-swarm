@@ -1,20 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The wall clock: the [`Clock`] port and its platform adapter (ADR 0004 section 4).
+//! The wall clock: the [`Clock`] port and its platform adapter (ADR 0004
+//! section 4). `pigeon-crypto` re-exports it as `pigeon_crypto::clock::Clock`,
+//! so every crate takes the time from one injected trait. [`SystemClock`] reads
+//! the real time: native targets call `std::time::SystemTime::now`, the single
+//! allowed call site (`crates/platform/clippy.toml` forbids every other one in
+//! this crate); `wasm32` (the browser) reads JavaScript `Date.now()`, because
+//! `SystemTime::now` panics on `wasm32-unknown-unknown` (spike S1,
+//! `internal/spikes/S1-libsignal-wasm.md`).
 //!
-//! `pigeon-crypto` re-exports [`Clock`] as
-//! `pigeon_crypto::clock::Clock`, so every crate takes the time from the same
-//! injected trait. [`SystemClock`] is the adapter that reads the real time:
-//!
-//! - native targets call `std::time::SystemTime::now`, the single allowed call
-//!   site (`crates/platform/clippy.toml` forbids every other one in this crate);
-//! - `wasm32` (the browser) reads JavaScript `Date.now()`, because
-//!   `SystemTime::now` panics on `wasm32-unknown-unknown` (spike S1,
-//!   `internal/spikes/S1-libsignal-wasm.md`).
-//!
-//! `FixedClock` and `ManualClock` are the deterministic test doubles: the first
-//! never moves, the second moves only when the test says so. They only exist
-//! under `cfg(test)` or the `test-support` feature, which other crates enable
-//! in their `[dev-dependencies]` only, so they never ship in a product build.
+//! `FixedClock` (never moves) and `ManualClock` (moves only when the test says
+//! so) are the deterministic test doubles, only under `cfg(test)` or the
+//! `test-support` feature, which other crates enable in `[dev-dependencies]`
+//! only, so they never ship in a product build.
 
 use std::time::SystemTime;
 

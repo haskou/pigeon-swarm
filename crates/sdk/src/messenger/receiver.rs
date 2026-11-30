@@ -1,41 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Reading the own mailbox and the own intro queue of a device.
-//!
-//! The [`Receiver`] has two sources (ADR 0021 sections 2.7 and 2.13): the own
-//! mailbox, read on a class U connection with the mailbox key, and the own
-//! device intro queue, read on a class N connection with the device key (the
-//! read names the own account, which a class U connection must never do). They
-//! never share a connection.
+//! Reading the own mailbox and the own intro queue of a device (ADR 0021
+//! sections 2.7 and 2.13). The [`Receiver`] has two sources: the own mailbox,
+//! read on a class U connection with the mailbox key, and the own device intro
+//! queue, read on a class N connection with the device key (the read names the
+//! own account, which class U must never do). They never share a connection.
 //!
 //! **Every blob of both sources goes to the linking state first** (rule A1 of
 //! ADR 0025 section 2.8.4), then to the profile's inbox: a blob that names the
-//! pending temporary identity is the linking handler's and is never given to the
-//! normal handler, whatever the handler does with it.
+//! pending temporary identity is never given to the normal handler.
 //!
-//! **Confirming** (ADR 0021 sections 2.7 and 2.8). Reading removes nothing: the
-//! node deletes a blob only when the receiver confirms it, so the receiver
-//! confirms a blob only when it is done with it, and never earlier:
-//!
-//! - a blob that can never open ([`refusal`]: garbled, replayed, from an
-//!   unknown sender, refused by the contact rules) is confirmed in the round it
-//!   is classed, which frees its share of the blob and byte caps of the queue;
-//! - a blob that opened is confirmed after the caller has its outcome: by the
-//!   next [`Receiver::poll`], or by [`Receiver::confirm_delivered`], which a
-//!   caller that must show the message first calls once it did;
-//! - a blob refused for a local cause (contention, no held prekeys, a database
-//!   fault) is never confirmed and is opened again by the next poll, so no
-//!   honest message is deleted unopened.
-//!
-//! **Prekeys.** After the first round of [`Receiver::poll`] that read both
-//! sources and handled no blob, the receiver refills the one-time prekeys on its
-//! class N connection and settles the custody of the retired ones (`prekeys`).
-//!
-//! The receiver names a blob by the digest of the bytes it read (see
-//! `cursor`), keeps those digests in memory only and prunes them to the latest
-//! answer, so a blob that the node drops (expiry, another reader's confirm)
-//! never shifts what the receiver skips. After a restart nothing is remembered:
-//! a delivered blob that the node still serves opens as a replay, which is
-//! permanent, shows nothing and is confirmed.
+//! **Confirming** (ADR 0021 sections 2.7 and 2.8): reading removes nothing. A
+//! blob that can never open is confirmed in the round it is classed
+//! ([`refusal`]); one that opened, after the caller has its outcome
+//! ([`Receiver::confirm_delivered`] or the next [`Receiver::poll`]). A refusal
+//! for a local cause is never confirmed: no honest message is deleted unopened.
 
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 

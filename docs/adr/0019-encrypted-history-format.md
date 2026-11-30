@@ -394,6 +394,86 @@ objects. Each trades overhead against how much of the size distribution a node c
 format and does not upload; F4 (synchronisation) and any later work that stores a history object on a node are blocked
 on the padding decision. A sender that cannot pad must not send.
 
+### 2.12 Module notes: the history of `crates/crypto`
+
+Each note holds, word for word, the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here.
+
+**Module notes: `crates/crypto/src/history.rs`.**
+
+The header of an encrypted history object (ADR 0019 sections 2.5, 2.7 and 2.9).
+
+```text
+offset  length  field            values
+0       1       format_version   1 (0 reserved)
+1       1       cipher_id        1 = AES-256-GCM, 64 KiB STREAM chunks (0 reserved)
+2       1       key_version      1 = pigeon.history.v1 (0 reserved)
+3       32      object_id        any, fresh per encryption
+```
+
+`HistoryHeader` is the only way to hold these 35 bytes. It has private
+fields and no `Default`, and its two constructors (`HistoryHeader::parse`
+and `HistoryHeader::from_parts`) run the floor and the newest-value checks
+of ADR 0019 section 2.9, so a value that exists has passed them. Whatever
+derives a key from the header (the next card of the history format) must take
+a `&HistoryHeader`, which makes it impossible to reach a key derivation with
+an unparsed or refused header (ADR 0019 section 2.7 step 9, ADR 0012 AG3 and
+AG4). This module itself derives nothing and names no hash, KDF or AEAD.
+
+The three version bytes are read here only to refuse what this build does not
+accept; the security decision is the authentication of the same bytes in the
+AAD and in the HKDF `info` (ADR 0019 section 2.5, ADR 0012 AG1).
+
+**Module notes: `crates/crypto/src/history/open.rs`.**
+
+Reading a history object (ADR 0019 section 2.7).
+
+The order of the checks is the security property: everything that can be
+decided from the bytes alone is decided first, and no key is derived until
+all of it passed.
+
+1. empty input: `Malformed`; 2. the format version on byte 0 alone; 3. fewer
+   than 35 bytes: `Malformed`; 4. the cipher id; 5. the key version (steps 1
+   to 5 are `HistoryHeader::parse`);
+6. the expected object id, if the caller has one;
+7. the body length against the canonical chunk layout, on the **full** object
+   length (`parse` ignores the bytes after the header);
+8. the plaintext length against the caller's cap and the format ceiling;
+9. only now: derive the keys and open the chunks in order, one
+   `AuthenticationFailed` for every chunk and every cause;
+10. the plaintext is returned only after every chunk, the final one included,
+    verified. `Aes256GcmDecryption::decrypt` writes the plaintext before the
+    tag is checked, so the buffer is a `Zeroizing` one that is wiped before
+    any error leaves.
+
+**Module notes: `crates/crypto/src/history/padded.rs`.**
+
+The padded plaintext, the only thing the history writer accepts (ADR 0019
+section 2.11 rule 1).
+
+Padding is a rule of the format: every history object is padded inside its
+plaintext before it is sealed, so a swarm node sees a padded size and not the
+exact one. `PaddedPlaintext` makes the rule a type. Its buffer is private
+to this module, it has no `Default`, no `From` or `Into` from bytes, strings
+or vectors, no `Deserialize`, and no `Debug`, `Display`, `Clone` or
+`Serialize`; so no code outside this module can build one.
+
+**Outside `cfg(test)` the type is uninhabited.** It holds a
+`core::convert::Infallible` field, so no value of it exists in a product
+build, whatever code is written in this module or in a cargo feature: the
+compiler refuses to build the missing field. A test build holds `()` there
+instead, which is what lets `for_test_vector` build one. The padding
+function replaces the uninhabited field by the real gate in the same
+change that reviewers read (ADR 0019 section 2.11 rule 1).
+
+**There is no production constructor yet, and that is intended.** The padding
+scheme and its bucket values are an open spec value (ADR 0019 section 2.11,
+O2). The padding function belongs in
+this module and is the only code that may call a private constructor.
+Until then the writer is unreachable from product code, which is what ADR
+0019 asks: "a sender that cannot pad must not send". The vector tests build
+one through a `#[cfg(test)]` constructor that does not exist in any other
+build and is not behind a cargo feature.
+
 ## 3. Test vectors (normative; frozen, spec §3.12.1 AG9)
 
 The full vectors, the per-chunk nonces and tags, and the negative cases are in

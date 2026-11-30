@@ -21,6 +21,10 @@
 
 use std::cell::Cell;
 
+use pigeon_core::registration::{
+    custody::{Answer, Refusal, rejected_ids},
+    resign::Reported,
+};
 use pigeon_proto::directory::PrekeyBatch;
 
 use super::RefillError;
@@ -28,13 +32,7 @@ use crate::{
     directory::{DirectoryClient, PrekeyReceipt},
     error::{SdkError, TransportError, is_refusal},
     port::DirectoryNode,
-    profile::{
-        Profile, ProfileError,
-        pending_publication::{
-            custody::{Answer, Refusal, rejected_ids},
-            exits::{Reported, stale_floor},
-        },
-    },
+    profile::{Profile, ProfileError, pending_publication::exits::stale_floor},
 };
 
 /// How a batch came to be sent.
@@ -87,7 +85,8 @@ pub(super) async fn transmit<N: DirectoryNode>(
     *reached = true;
     match directory.publish_prekeys(batch.clone(), permit).await {
         Ok(receipt) => {
-            let rejected = rejected_ids(receipt, &ids).ok_or(RefillError::ReceiptInvalid)?;
+            let rejected = rejected_ids(receipt.stored, receipt.rejected, &ids)
+                .ok_or(RefillError::ReceiptInvalid)?;
             let now = profile.custody_time();
             profile.settle(|state| {
                 state.apply_answer(&Answer {
@@ -152,7 +151,7 @@ impl Profile {
         receipt: PrekeyReceipt,
     ) -> Result<(), ProfileError> {
         let ids: Vec<u32> = batch.one_time_prekeys.iter().map(|key| key.id).collect();
-        let Some(rejected) = rejected_ids(receipt, &ids) else {
+        let Some(rejected) = rejected_ids(receipt.stored, receipt.rejected, &ids) else {
             return Ok(());
         };
         let now = self.custody_time();

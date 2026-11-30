@@ -7,7 +7,7 @@
 //! whether that answer holds `clippy` under `cargo clippy` is an implementation detail of the
 //! wrapper, so a dependency or a flag that depends on it could differ between the clippy run and
 //! the product build. The scan refuses the word inside every `cfg(…)` group of the file; a name
-//! spelled with a TOML escape is row 6 of ADR 0004 section 10.
+//! spelled with a TOML escape is row 6 of ADR 0029.
 
 use super::Finding;
 use crate::lexer::is_ident_char;

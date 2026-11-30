@@ -10,12 +10,13 @@
 //! before that leaves the record and the kept keys, and the next call sends the
 //! same bytes again.
 
+use pigeon_core::registration::resign::Stale;
 use pigeon_crypto::{clock::Clock, identity_records::AccountKeys};
 use pigeon_store::private_prekeys;
 
 use super::{
     PendingPublication, RECORD_NAME,
-    exits::{self, DeviceNotListed, Stale},
+    exits::{self, DeviceNotListed},
     first_refusal,
     retired::StoredRetired,
     stamp_seconds,

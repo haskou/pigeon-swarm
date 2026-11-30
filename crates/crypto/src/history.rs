@@ -1,26 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The header of an encrypted history object (ADR 0019 sections 2.5, 2.7 and 2.9).
+//! The header of an encrypted history object (ADR 0019 sections 2.5, 2.7 and
+//! 2.9): 35 bytes, `format_version`, `cipher_id`, `key_version` (0 reserved in
+//! each) and a fresh 32-byte `object_id`.
 //!
-//! ```text
-//! offset  length  field            values
-//! 0       1       format_version   1 (0 reserved)
-//! 1       1       cipher_id        1 = AES-256-GCM, 64 KiB STREAM chunks (0 reserved)
-//! 2       1       key_version      1 = pigeon.history.v1 (0 reserved)
-//! 3       32      object_id        any, fresh per encryption
-//! ```
-//!
-//! [`HistoryHeader`] is the only way to hold these 35 bytes. It has private
-//! fields and no `Default`, and its two constructors ([`HistoryHeader::parse`]
-//! and [`HistoryHeader::from_parts`]) run the floor and the newest-value checks
-//! of ADR 0019 section 2.9, so a value that exists has passed them. Whatever
-//! derives a key from the header (the next card of the history format) must take
-//! a `&HistoryHeader`, which makes it impossible to reach a key derivation with
-//! an unparsed or refused header (ADR 0019 section 2.7 step 9, ADR 0012 AG3 and
-//! AG4). This module itself derives nothing and names no hash, KDF or AEAD.
-//!
-//! The three version bytes are read here only to refuse what this build does not
-//! accept; the security decision is the authentication of the same bytes in the
-//! AAD and in the HKDF `info` (ADR 0019 section 2.5, ADR 0012 AG1).
+//! [`HistoryHeader`] is the only way to hold these bytes: private fields, no
+//! `Default`, and its two constructors ([`HistoryHeader::parse`],
+//! [`HistoryHeader::from_parts`]) run the floor and newest-value checks of ADR
+//! 0019 section 2.9, so a value that exists passed them. Whatever derives a key
+//! from the header must take a `&HistoryHeader`, so no key derivation sees an
+//! unparsed or refused header (ADR 0019 section 2.7 step 9, ADR 0012 AG3 and
+//! AG4). This module derives nothing and names no hash, KDF or AEAD. The
+//! version bytes are read only to refuse; the security decision is their
+//! authentication in the AAD and the HKDF `info` (ADR 0019 section 2.5, ADR
+//! 0012 AG1). Layout: ADR 0019 section 2.12, `history.rs`.
 
 mod chunks;
 pub mod error;

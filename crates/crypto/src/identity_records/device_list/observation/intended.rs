@@ -1,45 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The intended change of a gated operation (ADR 0027 section 2.3): what an
-//! operation the user performed on this device, behind the gate of spec §3.2,
-//! meant to change in the `DeviceList`. That change, and nothing else, raises
-//! no notice. There is no signer field in the list (alternative 5.1): this is
-//! the only meaning of "made by this device".
+//! operation the user performed on this device, behind the gate of spec section
+//! 3.2, meant to change in the `DeviceList`. That change, and nothing else,
+//! raises no notice; there is no signer field in the list (alternative 5.1).
+//! Reconcile and every received list intend nothing.
 //!
-//! | Operation | Intended change |
-//! |---|---|
-//! | Account creation, first `DeviceList` | this device's own key, listed |
-//! | Linking step A9 on the existing device | the permanent key of the reply, listed |
-//! | Activation of the new device | its own permanent key, listed |
-//! | The failure rule after an A9 that did not settle | the offered key, revoked |
-//! | Revoking a device | each key the user chose, revoked |
-//! | A standby device revoking its own key | its own key, revoked |
-//! | Recovery from the seed, its listing, finish or give-up | the profile's own key, listed or revoked |
-//! | Reconcile, and every received list | **nothing** |
-//!
-//! # Who can make one
-//!
-//! `IntendedChange` is not public: nothing outside this crate can build or
-//! name one. Outside it, an intended change exists only inside an
-//! [`IntendedDeviceList`], and the one function that makes an
-//! `IntendedDeviceList` is [`RecordSigner::device_list_with_intent`]: the
-//! change is minted **by the signature** of the list it describes, in the
-//! same call. Signing an own `DeviceList` is the gated act itself (the
-//! reviewed signing sites, behind `clippy::disallowed_methods`), so
-//! a path that only receives a list has no way to obtain an exemption, and an
-//! exemption minted for one list cannot be applied to another:
-//! [`ObservedTransition::observe_kept`] observes the very list the carrier
-//! holds. The received path ([`ObservedTransition::observe_received`]) and the
-//! join of an already verified list ([`ObservedTransition::observe_verified`])
-//! take no intended change at all.
-//!
-//! The account creation baseline takes no intended change (it raises nothing
-//! by construction), and the activation of a linked device builds its own
-//! inside this crate ([`ObservedTransition::activation`]).
-//!
-//! [`ObservedTransition::observe_kept`]: super::transition::ObservedTransition::observe_kept
-//! [`ObservedTransition::observe_received`]: super::transition::ObservedTransition::observe_received
-//! [`ObservedTransition::observe_verified`]: super::transition::ObservedTransition::observe_verified
-//! [`ObservedTransition::activation`]: super::transition::ObservedTransition::activation
+//! `IntendedChange` is not public. Outside this crate it exists only inside an
+//! [`IntendedDeviceList`], and only [`RecordSigner::device_list_with_intent`]
+//! makes one: the change is minted by the signature of the list it describes,
+//! so a path that only receives a list cannot obtain an exemption, and an
+//! exemption for one list cannot be applied to another
+//! (`ObservedTransition::observe_kept`). The received path and the join of a
+//! verified list take no intended change; the account baseline needs none, and
+//! activation builds its own (`ObservedTransition::activation`). The table of
+//! operations: ADR 0027 section 10.2, `observation/intended.rs`.
 
 use std::collections::BTreeMap;
 

@@ -6,11 +6,12 @@
 //! every key the profile can hold; a key the profile does not hold is pruned at
 //! the next read.
 
+use pigeon_core::registration::custody::CustodyBatch;
 use pigeon_crypto::prekeys::PrivatePrekeys;
 use pigeon_proto::directory::PrekeyBatch;
 use pigeon_store::private_prekeys::keep_in;
 
-use super::{CustodyBatch, Ledger, StoredLedger};
+use super::{StoredLedger, refused};
 use crate::profile::{Profile, ProfileError, wall_clock::unix_seconds};
 
 impl Profile {
@@ -36,17 +37,19 @@ impl Profile {
         let stored = StoredLedger::read(&self.database, keep)?;
         let mut ledger = stored.ledger.clone();
         if !batch.one_time_prekeys.is_empty() {
-            ledger = ledger.with_batch(
-                node_peer_id,
-                self.custody_time(),
-                CustodyBatch {
-                    sequence: batch.sequence,
-                    ids: batch.one_time_prekeys.iter().map(|key| key.id).collect(),
-                    confirmed: false,
-                    signed: None,
-                    resent: false,
-                },
-            )?;
+            ledger = ledger
+                .with_batch(
+                    node_peer_id,
+                    self.custody_time(),
+                    CustodyBatch {
+                        sequence: batch.sequence,
+                        ids: batch.one_time_prekeys.iter().map(|key| key.id).collect(),
+                        confirmed: false,
+                        signed: None,
+                        resent: false,
+                    },
+                )
+                .map_err(refused)?;
         }
         let encoded = StoredLedger::encoded(&ledger)?;
         Ok((stored, encoded))
@@ -76,17 +79,5 @@ impl Profile {
                 stored.write_in(transaction, encoded.as_deref())
             })
             .map_err(super::super::exits::publication_changed)
-    }
-}
-
-impl Ledger {
-    /// The ids of the ledger, in the order of its nodes: the list of each node
-    /// first, then its batches.
-    #[cfg(test)]
-    pub(in crate::profile::pending_publication) fn all_ids(&self) -> Vec<u32> {
-        self.nodes()
-            .iter()
-            .flat_map(super::NodeCustody::ids)
-            .collect()
     }
 }

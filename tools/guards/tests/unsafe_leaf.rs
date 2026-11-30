@@ -65,7 +65,7 @@ fn check_probe(label: &str, member_lints: &str, source: &str) -> (bool, String) 
     check_probe_with_flags(label, member_lints, source, None)
 }
 
-/// The one variable of the build environment (ADR 0004 section 10, row 7) whose flags are
+/// The one variable of the build environment (ADR 0029, row 7) whose flags are
 /// separated by the unit separator `0x1f` instead of spaces.
 const ENCODED_RUSTFLAGS: &str = "CARGO_ENCODED_RUSTFLAGS";
 
@@ -189,7 +189,7 @@ fn only_the_lint_cap_lifts_the_forbid_from_outside_the_manifests() {
     // Records what ADR 0004 section 11 item 5 states: a lint flag does not lift a `forbid`; the
     // cap does (`allow` and `warn` for a bare block, `deny` for a source `allow`; `forbid` is the
     // one harmless level) through each of the four variables that carry rustc flags, and the
-    // build files that can carry the cap are gate paths (ADR 0004 section 10, row 6).
+    // build files that can carry the cap are gate paths (ADR 0029, row 6).
     let inherits = "[lints]\nworkspace = true\n";
     let source = format!("//! Probe.\n{UNSAFE_BLOCK}");
     for flags in [

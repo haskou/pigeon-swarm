@@ -1,32 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The retry after a restart: the process that activated the
-//! device is gone, so there is no [`Linked`](crate::linking::Linked) to call
+//! The retry after a restart: no [`Linked`](crate::linking::Linked) to call
 //! [`publish_new_device_keys`](super::publish_new_device_keys) with, but the
 //! profile, its private prekeys and the record of the publication in progress
-//! are on disk.
+//! are on disk. The caller opens the profile with the seed and passes it here;
+//! what `Linked` stated is read again (ADR 0025 section 2.15):
+//! - the account keys come from the node's `IdentityDoc`, verified for the
+//!   account the seed derives and pinned to its post-quantum key (ADR 0012
+//!   section 2.8, as `begin_recovery`); device id and key are the profile's;
+//! - the version floor is the one the activation stored (`linking.listed.v1`):
+//!   an older list is refused even if it lists the key
+//!   ([`PublishKeysError::ListingBehind`]), and a profile with no such record
+//!   is refused ([`PublishKeysError::NotTheLinkedProfile`]).
 //!
-//! The caller opens the profile with the seed, as it does at every start
-//! (`Profile::open_or_create_as_device_in` refuses a seed of another account), and
-//! passes the same seed here. What `Linked` stated is read again instead:
-//!
-//! - the **keys of the account** come from the `IdentityDoc` of the node,
-//!   verified for the account the seed derives and pinned to the post-quantum
-//!   identity key the seed derives (ADR 0012 section 2.8), as `begin_recovery`
-//!   does;
-//! - the **device id and key** are the profile's own;
-//! - the **version floor** of the list that listed the device is the one the
-//!   activation stored in the profile (`linking.listed.v1`), so the bound of
-//!   [`publish_new_device_keys`](super::publish_new_device_keys) holds after a
-//!   restart too: a node that serves an older list than the one that listed
-//!   the device is refused ([`PublishKeysError::ListingBehind`]), even when
-//!   that older list still lists the key. A profile with no such record was
-//!   not activated by a linking and is refused
-//!   ([`PublishKeysError::NotTheLinkedProfile`]).
-//!
-//! The seed is also checked against the account the profile is bound to
-//! before anything leaves ([`PublishKeysError::SeedNotTheProfileAccount`]):
-//! the profile signs the bundle with its device key, and that key must never
-//! sign for an account whose list did not list it.
+//! The seed is checked against the profile's account before anything leaves
+//! ([`PublishKeysError::SeedNotTheProfileAccount`]).
 
 use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::{clock::Clock, seed::Seed};

@@ -932,6 +932,206 @@ without a rotated-for key. The only caps are `MAX_DEVICE_ENTRIES` and
 `MAX_NETWORKS`, so a record is at most about 3.5 MiB, and that is checked
 before it is read. Every value is public data.
 
+### 10.2 Module notes: the device-list observation of `crates/crypto`
+
+Each note holds, word for word, the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here.
+
+**Module notes: `crates/crypto/src/identity_records/device_list/observation.rs`.**
+
+The own-device notice (ADR 0027): how this device notices a change of its
+own account's `DeviceList` that it did not make.
+
+The `DeviceList` names no signer, every device holds the seed, and
+reconcile re-signs changes it did not make, so "this device signed it"
+means nothing. Instead each profile keeps the **observed set**
+(`observed_set::ObservedSet`): every device key any verified own list has
+shown it, with its state. Every own list that reaches the device, on any
+path, goes through one **observation step**
+(`transition::ObservedTransition::observe_received`): a cheap evidence
+test before any signature, both signatures only when the list would change
+the set or raise a notice, then each change is classified into a notice
+(`notice::OwnDeviceNoticeKind`) unless it is the **intended change** of a
+gated operation on this device, which only the signature of the list it
+belongs to mints (`intended::IntendedDeviceList`). Whether a
+list displaces this device is judged on that list alone against the fixed
+anchor of the profile (`anchor::OwnDeviceAnchor`: the own key, its
+listing id and the baseline tombstone set), which the baseline
+constructors fix with the first observed set.
+
+The observed set is used for notices only: it never feeds a signature, an
+authorisation, a session or a list this device publishes. This module has
+no I/O; `pigeon-store` persists the set and the notices, and every one of
+its writers takes the `transition::ObservedTransition` that only this
+module makes.
+
+**Module notes: `crates/crypto/src/identity_records/device_list/observation/anchor.rs`.**
+
+The fixed anchor of ADR 0027 sections 2.4 and 2.6: this device's own key,
+its **listing id** L and the **baseline tombstone set** T, the input of
+every observation step after the profile's baseline.
+
+L and T are fixed once, when the profile's first observed set is written,
+and are never read from the current observed set: displacement is judged
+on each list alone against them, which keeps the step order independent
+and lets a stale list that lowers the own key's id in the set hide nothing
+(section 2.4, "Why a fixed anchor and not the joined set"). An
+`OwnDeviceAnchor` is made only by the baseline constructors of
+`super::transition::ObservedTransition` (account creation, recovery,
+activation of a linked device) and by the strict decode of its stored
+form, `OwnDeviceAnchor::from_bytes`.
+
+The stored form, all integers big endian:
+
+```text
+format (1)        = 0x01
+own key (33)      canonical device key (ADR 0001 section 2.9)
+listing id (1)    1..=127
+count (2)         0..=1024
+count × device key (33), canonical, strictly ascending, each larger than
+                  the own key and held by the observed set as revoked
+```
+
+Public data: keys and an id that every verified list of the account shows.
+
+**Module notes: `crates/crypto/src/identity_records/device_list/observation/evidence.rs`.**
+
+The evidence test of ADR 0027 section 2.2 step 2: which entries of a list
+would change the observed set or raise a notice. It runs before any
+signature and costs map lookups only, so a list with no evidence (a
+replay, an identical copy, an older list already learned, a list this
+device signed itself) costs a decode and those lookups and nothing else.
+It shares its lookups with the stale step's `new_tombstones`
+(`HeldStates`, `identity_records::device_join::stale`).
+
+Displacing entries (section 2.4) are judged on this list alone against the
+fixed anchor (listing id L, baseline tombstone set T), never against the
+ids of the observed set:
+
+- (a) a key larger than the own key, not revoked, not in T, under L;
+- (b) the own key under an id other than L;
+- (c) when the list lists the own key as not revoked, each key of T that
+  the list does not revoke (absent, or present and not revoked).
+
+Each counts only while its mark is unset: (a) and (c) once per key, (b)
+once per id.
+
+**Module notes: `crates/crypto/src/identity_records/device_list/observation/intended.rs`.**
+
+The intended change of a gated operation (ADR 0027 section 2.3): what an
+operation the user performed on this device, behind the gate of spec §3.2,
+meant to change in the `DeviceList`. That change, and nothing else, raises
+no notice. There is no signer field in the list (alternative 5.1): this is
+the only meaning of "made by this device".
+
+| Operation | Intended change |
+|---|---|
+| Account creation, first `DeviceList` | this device's own key, listed |
+| Linking step A9 on the existing device | the permanent key of the reply, listed |
+| Activation of the new device | its own permanent key, listed |
+| The failure rule after an A9 that did not settle | the offered key, revoked |
+| Revoking a device | each key the user chose, revoked |
+| A standby device revoking its own key | its own key, revoked |
+| Recovery from the seed, its listing, finish or give-up | the profile's own key, listed or revoked |
+| Reconcile, and every received list | **nothing** |
+
+**Who can make one.**
+
+`IntendedChange` is not public: nothing outside this crate can build or
+name one. Outside it, an intended change exists only inside an
+`IntendedDeviceList`, and the one function that makes an
+`IntendedDeviceList` is `RecordSigner::device_list_with_intent`: the
+change is minted **by the signature** of the list it describes, in the
+same call. Signing an own `DeviceList` is the gated act itself (the
+reviewed signing sites, behind `clippy::disallowed_methods`), so
+a path that only receives a list has no way to obtain an exemption, and an
+exemption minted for one list cannot be applied to another:
+`ObservedTransition::observe_kept` observes the very list the carrier
+holds. The received path (`ObservedTransition::observe_received`) and the
+join of an already verified list (`ObservedTransition::observe_verified`)
+take no intended change at all.
+
+The account creation baseline takes no intended change (it raises nothing
+by construction), and the activation of a linked device builds its own
+inside this crate (`ObservedTransition::activation`).
+
+**Module notes: `crates/crypto/src/identity_records/device_list/observation/observed_set.rs`.**
+
+The observed set of ADR 0027 section 2.1 and its canonical encoding.
+
+For every device key that any verified own `DeviceList` has shown this
+device: the key, the smallest device id any such list gave it, one state,
+listed or revoked, the smallest `added_at` any such list gave it, and a
+displacement mark, set once the key raised `ThisDeviceDisplaced` (rules (a)
+and (c) of ADR 0027 section 2.4). For the own key the mark is a set of
+device ids, one per id under which rule (b) raised, kept apart from the
+entries. The set also keeps the highest floor and the highest
+`compacted_count` it observed (ADR 0027 section 2.10 point 2). A state only
+moves from absent to listed, from absent to revoked or from listed to
+revoked; an id only moves down; a mark only moves from unset to set and the
+id set only grows; the floor and the count only go up. The set shrinks
+only by its floor: the step that raises the floor drops every key but the
+own key that the set holds as revoked with an `added_at` below it (row D22
+of spec section 3.2.1; the own key stays, the anchor names it), so the set
+holds at most `MAX_DEVICE_ENTRIES` keys per floor (the cap of the
+`DeviceList`, ADR 0011 section 2.6). It is used for
+notices only: it never feeds a signature, an authorisation, a session or a
+list this device publishes, and no rule reads its ids (section 2.1, "The
+stored ids decide nothing").
+
+The stored form, all integers big endian:
+
+```text
+format (1)        = 0x02
+account_id (32)
+floor (8)         0 exactly when compacted_count is 0
+compacted_count (4)
+count (2)         1..=1024
+count × (device key (33), device id (1), state (1): 0x01 listed, 0x02 revoked,
+         mark (1): 0x00 unset, 0x01 set, added_at (8): 1 or more)
+                  in strictly ascending key order
+own_id_count (1)  0..=127
+own_id_count × device id (1), 1..=127, strictly ascending: the own key's mark
+```
+
+`ObservedSet::from_bytes` refuses anything `ObservedSet::to_bytes`
+would not have written. The checks that need the own key (its own entry
+carries no mark, every marked key is larger than it, the listing id is not
+in the id set, no other revoked key below the floor) are made with the
+anchor that names it
+(`OwnDeviceAnchor::from_bytes`). The version stored in the single
+`ObservationFull` notice (ADR 0027 section 2.6) is not part of these bytes:
+the notice record is its one home, and the reader passes it in.
+
+**Module notes: `crates/crypto/src/identity_records/device_list/observation/transition.rs`.**
+
+The observation step (ADR 0027 section 2.2): its pure part, from an
+observed set and a list to the `ObservedTransition` the store commits.
+
+In order: the list is decoded and its keys and account checked (step 1;
+the caller applies the format ratchet of ADR 0014 section 2.9 first); the
+evidence test runs (step 2) and, if the list carries no evidence, the step
+ends **without verifying any signature**; otherwise both signatures are
+verified, `XEdDSA` first and ML-DSA-87 only if it passed, for any version
+(step 3); then the evidence is classified against the fixed anchor and the
+set joined with the list (step 4, `step`).
+
+The first observed set of a profile comes from a **baseline constructor**
+(ADR 0027 section 2.6), which raises no notice of its own (the activation
+of a linked device raises those of its activation list) and fixes the
+anchor written with that set. They and the strict store decode are the
+only makers of an `OwnDeviceAnchor`:
+
+| Profile | Observed set | L | T |
+|---|---|---|---|
+| Account creation | the first list | the own key's id in it | empty |
+| Recovery from the seed | the recovery's baseline (the fetched join with its own listing) | the own key's id in it | the keys larger than the own key it revokes |
+| A newly linked device | the provisioning list, then the activation list observed with the own key as the exempt change | the own key's id in the activation list | the keys larger than the own key the provisioning list revokes (any id), with those the activation list revokes under L, kept only where the set holds them after the activation |
+
+T holds only keys that every honest list listing the own key revokes
+(section 2.6, "Why these lists"); the soundness argument of section 2.4
+uses no property of T, so these rules decide only which honest lists raise
+no notice.
+
 ## 11. Decision rows
 
 The decisions of the spec's decision table that this ADR holds.

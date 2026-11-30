@@ -527,6 +527,321 @@ with the very same bytes, so the mark never moves with a version.
 one statement, and refuses on its own a new value whose versions go down or
 whose bytes differ at an equal version (which would be a fork).
 
+#### 2.8.8 Module notes: the linking bundle and the linking session of `crates/crypto`
+
+Each note holds, word for word, the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here.
+
+**Module notes: `crates/crypto/src/identity_records/linking_bundle.rs`.**
+
+The temporary bundle of device linking (ADR 0025): the secret
+`temporary::TemporaryIdentity` of one invitation, the signed `bundle::LinkingBundle` it
+publishes, the witness `verified::VerifiedLinkingBundle` that a node and an existing
+device get only after every check passed, the close proof, and the
+`target::VerifiedLinkingTarget` a provisioning session starts from.
+
+**One type, one signer** (ADR 0025 §2.1). `temporary::TemporaryIdentity` is the only
+type that can sign the domain `pigeon.linking-bundle.v1`. The account
+identity (`Seed::identity()`, `IdentityPrivateKey`) has no function that
+signs it, so an existing device can never sign a linking bundle under the
+account key, which would name the real `AccountId`. A `TemporaryIdentity` is
+never built from a seed.
+
+**The verifier, in the order of ADR 0025 §2.6.1** (the cheap checks first,
+nothing hashed before the canonical-form check):
+
+1. `bundle::LinkingBundle::parse`: exactly 1 881 bytes (before any field is read),
+   version `0x01`, the type bytes `0x05` of the three curve keys and `0x0A`
+   of the Kyber key, the registration id in `1..=0x3FFC` (steps 2 and 3);
+2. `bundle::LinkingBundle::check_keys`: the three curve keys in canonical form
+   (ADR 0001 §2.9), then the account id `SHA-256("pigeon.account-id.v1" ||
+   identity key)` derived from the checked key, never received (steps 7 and
+   8). The result, `verified::CanonicalLinkingBundle`, gives the node the account id
+   for its lookups and caps **before** any signature is verified (steps 9 to
+   11) and is not a witness of anything;
+3. `verified::CanonicalLinkingBundle::verify`: the three `XEdDSA` signatures under
+   the identity key, each with a canonical scalar (`s < L`): the bundle
+   signature over `pigeon.linking-bundle.v1 || account_id || bundle[0..1817]`
+   rebuilt from the parsed fields, then the signed prekey, then the Kyber
+   prekey (step 12).
+
+`verified::VerifiedLinkingBundle::verify` runs the three steps for a caller that has
+nothing to do in between (the existing device, after
+`verified::VerifiedLinkingBundle::verify_for_code` compares the code's fingerprint
+and account). A `VerifiedLinkingBundle` is built only inside `verified.rs`.
+
+**The proofs of the temporary queue.** The temporary device key signs the
+read proof (`crate::intro_read_proof`), the close proof
+(`close_proof::LinkingCloseProof`, §2.6.5) and the confirm
+(`confirm_proof::LinkingConfirmProof`, §2.6.8, over the bytes
+`pigeon-proto` builds), each only through a method of
+`temporary::TemporaryIdentity`.
+
+**Custom construction** (flagged for security review, ADR 0025 §6): the
+bundle layout and signature scope, the fingerprint, the close proof and the
+confirm proof.
+Primitives: libsignal `XEdDSA`, SHA-256 and libsignal's prekey generation;
+nothing is hand-rolled.
+
+**Module notes: `crates/crypto/src/identity_records/linking_bundle/bundle.rs`.**
+
+The fixed layout of `LinkingBundle` version 1 (ADR 0025 §2.2), its
+structural checks, and the bytes that are signed (§2.3).
+
+Every integer is big-endian and the bundle is exactly 1 881 bytes, so one
+bundle has one byte encoding. There is no `account_id` field: every reader
+derives it from `identity_public_key`.
+
+| Offset | Bytes | Field |
+|---|---|---|
+| 0 | 1 | `version` (`0x01`) |
+| 1 | 33 | `identity_public_key` |
+| 34 | 33 | `device_auth_public_key` |
+| 67 | 4 | `registration_id` (`1..=0x3FFC`) |
+| 71 | 4 | `signed_prekey_id` |
+| 75 | 33 | `signed_prekey` |
+| 108 | 64 | `signed_prekey_signature` |
+| 172 | 4 | `kyber_prekey_id` |
+| 176 | 1 569 | `kyber_prekey` (type byte `0x0A`, ML-KEM-1024) |
+| 1 745 | 64 | `kyber_prekey_signature` |
+| 1 809 | 8 | `created_at_ms` |
+| 1 817 | 64 | `bundle_signature` |
+
+**Module notes: `crates/crypto/src/identity_records/linking_bundle/close_proof.rs`.**
+
+The proof that withdraws a linking invitation, `CloseLinking` (ADR 0025
+§2.6.5).
+
+The new device proves possession of the temporary device authentication key
+with an `XEdDSA` signature over a node-bound message:
+
+```text
+pigeon.linking-close.v1 || u8 len(node_peer_id) || node_peer_id || account_id (32) || nonce (32)
+```
+
+`node_peer_id` is the peer id the authenticated connection proved, never a
+value from a message; `nonce` is the nonce of a `LINKING_CLOSE` challenge
+the node issued to this peer. Which challenge entry is live, its subject
+(the intro queue key of the temporary account) and its single use are the
+node's checks; this module is the signature. The domain differs from
+`pigeon.intro-read.v1` at byte 7, so a read proof is never a close proof.
+
+**Module notes: `crates/crypto/src/identity_records/linking_bundle/confirm_proof.rs`.**
+
+The proof of a `ConfirmLinkingIntro` (ADR 0025 §2.6.8, and §2.8.3 "The
+confirm"): the new device deletes named blobs of its temporary intro queue
+at one node.
+
+The temporary device authentication key signs, with `XEdDSA`, the bytes
+`pigeon_proto::mailbox_v1::linking_confirm_signed_bytes` builds:
+
+```text
+pigeon.linking-confirm.v1 || u8 len(node_peer_id) || node_peer_id || queue_key (32) || nonce (32) || u8 n || n names (32 each)
+```
+
+The layout and its canonical form belong to `pigeon-proto` (the known
+answer of the bytes is tested there); the node rebuilds the same bytes and
+verifies with the device key of the verified bundle it stored
+(`DeviceAuthPublicKey::verify`), so this module is only the signer. The
+queue key is not a caller's value: the temporary identity derives the key
+of its own queue, (temporary account, device 1), so this key can confirm no
+other queue. The domain differs from `pigeon.linking-close.v1` and
+`pigeon.intro-read.v1` at bytes 16 and 7 (from 0), so neither is a confirm.
+
+**Module notes: `crates/crypto/src/identity_records/linking_bundle/temporary.rs`.**
+
+The secret values of one device-linking invitation (ADR 0025 §2.1) and the
+signer of the linking bundle (§2.3).
+
+The new device makes a `TemporaryIdentity` per invitation. It lives in
+memory only and is wiped when the invitation ends. It is the **only** type
+that can sign the domain `pigeon.linking-bundle.v1`: the account identity
+has no function that does, and a `TemporaryIdentity` is never built from a
+seed.
+
+It holds, each in a wiped heap block: the identity private key (a scalar
+drawn by the OS generator through the aborting draw path, ADR 0013 row 14),
+the temporary device authentication key (row 9, OS only; its own type
+`TemporaryDeviceAuthKey`, never a `DeviceAuthKey`), the private halves
+of the signed prekey and the Kyber prekey (rows 13 and 14; no one-time
+prekey) as the prekey set of device `LINKING_DEVICE_ID`,
+and the 16-byte linking nonce (row 16, OS only, no domain). The registration
+id and the public halves are public data. The identity key and the prekey
+set are held in the types a first message is opened with, so the
+provisioning open (`session::linking`, ADR 0025 §2.8.1) borrows them and
+never copies a secret out.
+
+Besides the bundle, the temporary device key signs exactly three proofs of
+the temporary intro queue (ADR 0025 §2.1): the read proof,
+the close proof and the confirm, each through its own method here.
+
+No `Clone`, `Debug`, `Display`, `Serialize`, bytes getter, wrap or store.
+The libsignal `PrivateKey` and `KeyPair` values that exist for the length of
+one call during generation and signing are `Copy` and cannot be wiped (ADR
+0001 \[A1\], \[A15\]); the same residual as every other key of this crate.
+
+**Module notes: `crates/crypto/src/identity_records/linking_bundle/temporary_device_key.rs`.**
+
+The temporary device authentication key of a linking invitation (ADR 0025
+section 2.1, ADR 0013 rows 9 and 16).
+
+The new device makes this key before it has a profile, so there is no
+client hedge key `HK` to hedge with: the 32 bytes come from the operating
+system generator alone, through the crate's aborting draw path. It is never
+a device's key, so it is its own type:
+- no conversion into `DeviceAuthKey`: no `From` or `Into`, and no field
+  path, because the field of each type is private to its own file and
+  neither file names the other's constructor;
+- no sealing: `local_protection::device_key_wrap` seals only a
+  `DeviceAuthKey`, and this type has no bytes getter;
+- one holder: the `TemporaryIdentity` of the invitation keeps it in a
+  private field, and only this module's parent (`linking_bundle`) can draw
+  one.
+
+It signs the three proofs of the temporary intro queue (read, close and
+confirm, ADR 0025 section 2.1) and gives its public half
+to the linking bundle. No `Clone`, `Debug`, `Display`, `Serialize`,
+`Default` or `PartialEq`; wiped on drop.
+
+**Module notes: `crates/crypto/src/session/linking.rs`.**
+
+The provisioning of device linking on the session layer (ADR 0025 §2.8,
+amending ADR 0011 §2.6).
+
+The provisioning is a session-starting message from an existing device to
+the temporary identity of a linking invitation, bound with CB1 like every
+first message. The temporary device has no `DeviceList`, so its side of the
+binding comes from the verified linking bundle instead:
+
+- **Existing device (initiator, state `0x02`):**
+  `ProvisioningSession::start` takes a `VerifiedLinkingTarget` and nothing
+  else (no `PublicBundle`, no account id), so the session can only be
+  started to a bundle whose three signature checks passed. CB1 rules I1 to
+  I4 run through `ProvisioningSession::bind` and
+  `PendingProvisioning::seal`, which seals the one
+  `ProvisioningPlaintext` of the full 256 KiB size and nothing else. The
+  session sends exactly that one message and accepts exactly one
+  `SignalMessage` back (`ProvisioningSession::open_reply`), never a
+  `PreKeySignalMessage`. It has no store, export or plain `encrypt`: it lives
+  in memory, inside the pending-linking state, and is wiped with it.
+- **New device (responder, state `0x01`):** `UnboundProvisioning::open`
+  decrypts with the temporary identity, device key and prekeys on copies
+  (decrypt-then-bind), refuses any plaintext that is not
+  exactly the 256 KiB padded size and in canonical padding (the unpad floor
+  of ADR 0025 §2.8.1, value LV8), and lends the frame for verification only.
+  `UnboundProvisioning::bind` verifies CB1 with the responder fields
+  (temporary `AccountId`, device 1, temporary device key) and releases a
+  `BoundProvisioning`, which sends exactly one reply and only after R3
+  (`BoundProvisioning::seal_reply`).
+
+The padding header written and read here is the layout of
+`pigeon-core`'s `padding` module (one version byte, the payload length as a
+big-endian `u32`, the payload, zero bytes). It is repeated here because the
+padded plaintext must be built inside one `SecretPayload` (ADR 0025 §2.8.1,
+"Secret exit"): core's `pad` returns a `Vec<u8>`, which the seed and the
+private write keys must never pass through. Nothing cryptographic is new:
+the message is libsignal's, the binding is CB1's and the buffer is the
+existing `SecretPayload`.
+
+**Module notes: `crates/crypto/src/work_count.rs`.**
+
+Exact operation counts of the constant-work checks, for tests only
+(constant-work properties are proved by counts, not by wall-clock ratios;
+ADR 0021 sections 2.3, 2.5, 2.14 and ADR 0025 section 2.6.1).
+
+Compiled only with the `test-support` feature, which a product build never
+enables: `tools/dev/product-artifact-check.sh` lists this module in
+`PAC_MARKERS` and fails a product build whose artifacts carry its symbols.
+The record hooks are `#[inline(never)]` so their mangled path
+(`10work_count`) survives in every artifact that contains them.
+
+**What is counted, and where.**
+
+- `classical_signature_checks`: one per `XEdDSA` signature handed to
+  libsignal, after the canonical-scalar refusal (`s < L`), so a signature
+  refused before the check is not counted. Sites: `CurvePublicKey::verify_xeddsa`
+  (mailbox key, write key, the three checks of
+  `CanonicalLinkingBundle::verify`), `dual_signature::dual_verify`,
+  `DeviceAuthPublicKey::verify` and the signed-prekey check of the device
+  bundle.
+- `post_quantum_signature_checks`: one per ML-DSA-87 signature handed to
+  `identity_pq::verify` by `dual_verify`, after the classical one passed.
+- `canonical_key_checks`: one per curve public key that reaches the
+  libsignal decode in `CurvePublicKey::from_serialized`, after the length and
+  type-byte refusals. It is the one canonical-form check behind every
+  `from_serialized` of the identity, device, mailbox and write keys, and
+  behind the key checks of bundles and linking bundles.
+- `hashed_bytes`: the bytes fed to SHA-256 (`BlobDigest::of`, the mailbox
+  id, the account id, the intro queue key, the device address, the linking
+  fingerprint, the device fingerprint, the profile image reference and the
+  prekey batch digest), plus the SHA-512 rounds of the safety number
+  (`SafetyNumber::between`, ADR 0001 section 2.11).
+
+The counts cover Pigeon's own verifiers and hash sites only. The checks that
+libsignal makes inside session setup and message decryption (its own
+signature and key re-checks), and every HKDF and HMAC-SHA-256 computation,
+are not counted.
+
+**Invariants.**
+
+- The counts belong to the calling thread. Work that runs on another thread
+  (a multi-thread runtime, `spawn_blocking`) is not seen: a test that counts
+  must run the step under test on its own thread.
+- Counting never changes a result or an error: every hook is a statement
+  placed before the work it counts, with no value flowing back.
+- Counts saturate instead of overflowing.
+
+#### 2.8.9 Module notes: the new-device machine of `crates/new-device`
+
+Order of checks and stage mechanics that the module docs of the named files anchor here. What sections 2.8.3 to 2.8.5 already state stays there.
+
+**Module notes: `crates/new-device/src/machine.rs`.**
+
+`Machine` is one state machine over a published invitation:
+
+```text
+Inviting --poll--> Accepted --send_reply--> Waiting --wait--> Linked
+    \                  \                        \
+     `-----------------`------------------------`--> wiped (Over)
+```
+
+- **Inviting.** `Machine::poll` reads the temporary queue, runs N1 to N6 and confirms the blobs it judged (section 2.8.3). The first accepted provisioning withdraws the invitation at the node (N7: no other blob can arrive then) and starts the clock of the wait (`accepted_at`).
+- **Accepted.** The provisioning is held in memory. `Machine::accepted` lends it for the account number to show, and `Machine::confirm_account_number` records the local user's confirmation. Only then does `Machine::send_reply` act: it fetches the `DeviceList` (R3), makes the keys of the new device, registers its mailboxes and sends the one reply. If the user says the numbers differ, `Machine::numbers_differ` sends the reply of kind "refused" once and wipes (`refusal.rs`, below).
+- **Waiting.** `Machine::wait` fetches the `DeviceList` every `LISTING_FETCH_INTERVAL`, from another node each time, until the list lists this device as active (`WaitEnd::Linked`) or the wait is wiped.
+
+**The wait is a hard cap** of `NEW_DEVICE_WAIT` on the suspend-counting monotonic clock, counted from the acceptance. Nothing moves it: not a fetch that is slow, not a listing that arrives after it.
+
+**What wipes.** A verified higher list that lists the device's key as revoked, the user's cancel, the deadline, a reply that would go later than `REPLY_DEADLINE` after the acceptance, and a failed R3 each wipe everything the device received and made: the seed, the grants, the temporary session and, through `NewDeviceDraft::erase`, the profile, the root key, the device key and the mailbox keys. The linking then reads `LinkingState::Over`; a new invitation is made only when the user asks for one.
+
+**Memory only.** Nothing in the machine touches the disk: the profile and the keys are behind the drafter port and live in memory until the caller activates the device from `Linked`. A restart of the app drops the machine, which is the end of the wait. The machine holds the provisioning, the draft, the invitation and the rounds only as the opaque values `P`, `D`, `I` and `A` of the ports of the crate, so it can read no seed and no key.
+
+**Module notes: `crates/new-device/src/machine/reply_step.rs`.**
+
+`Machine::send_reply` is the one place where the new device leaves the memory-only phase toward the network with something of its own, so its order is the rule:
+
+0. A cancel by the user wipes everything before anything else, and again before the put.
+1. The hard cap and the reply cut-off are checked first: a reply that would go later than `REPLY_DEADLINE` after the acceptance is not sent, and the linking is wiped.
+2. Without the local confirmation of the account number nothing happens: no key, no request (`LinkingError::NotConfirmed`). The invitation was already withdrawn at the acceptance (N7, in `poll`).
+3. R3 (ADR 0011 section 2.6): the `DeviceList` is fetched, from a node, and verified, and the sending device must still be its active holder, or the linking is wiped. It comes before anything is made or registered, so a refusal leaves no mailbox at the node (R10).
+4. The keys of the device are made from the seed (through the `SeedDraft` port) and its mailboxes are registered at its own node; a `Register` that gets no answer is sent again, unchanged, until the reply deadline (`register_retry.rs`, ADR 0021 section 2.3).
+5. The reply is sealed on the temporary session, which then ends, and put in the mailbox of the existing device with the grant the provisioning carried for it. The cut-off and the cancel are checked a last time inside `ReplyContext::put_reply`, after the connection to the node is open and right before the `Put` (a dial may take up to the transport's operation timeout, 30 s), and the timestamp of the `Put` is read there.
+
+**Module notes: `crates/new-device/src/machine/reply_step/register_retry.rs`.**
+
+The resend is the rule of ADR 0021 section 2.3 ("A `Register` that gets no answer"), on the schedule of the `RetryDelays` it is given (production: `RetrySchedule::PRODUCTION` of `pigeon-sdk`). The record is signed once by the registrar; the retry never holds a mailbox or a key.
+
+The retry stays inside the reply: nothing is sent, and no wait starts, when the user cancelled, the hard cap passed or the next send would go later than `REPLY_DEADLINE` after the acceptance. A cancel wakes the wait. With the production schedule one mailbox waits at most three times (60, 120 and 240 seconds) in one reply, so it sends a version at most four times.
+
+**Module notes: `crates/new-device/src/machine/refusal.rs`.**
+
+The reply of kind "refused" (section 2.8.4, "When the new device sends it"). The order of `Machine::numbers_differ` is the rule:
+
+1. A cancel, the hard cap and the reply cut-off (`REPLY_DEADLINE`) are checked first: after any of them nothing is sealed, dialled or sent, only the wipe runs.
+2. The two bytes `01 02` are sealed on the temporary session (padded by the normal rule, built in a `SecretPayload`).
+3. The one `Put` goes to the mailbox of the existing device with the grant the provisioning carried for it (section 2.8.2). The connection to the node is opened first, which may take up to the transport's operation timeout (30 s), so the cut-off and the cancel are checked again after the dial, inside `ReplyContext::put_reply`, right before the `Put` and with no await between that check and the call that starts it. A `Put` that starts in time runs up to the same timeout.
+4. The wipe runs whatever 1 to 3 did. It is not a step the `Put` can skip: the outcome of 1 to 3 is a value, and the wipe comes after it in the caller. The wipe waits for the `Put`, which is bounded by the transport's operation timeout for the dial and again for the request (30 s each), so the seed stays in memory for at most about a minute longer on a node that never answers. A refused reply that is lost only costs the existing device its own LV10 timeout (availability, R18).
+
+No fresh `DeviceList` is fetched: R3 guards a reply that hands over keys, this one carries none, and a fetch would make the wipe depend on the network. The session accepts the seal against the `DeviceList` the provisioning itself carried, in which the existing device is active.
+
 ### 2.9 Replay
 
 | What is replayed | Where | Outcome |
@@ -661,6 +976,35 @@ recorded in the same transaction as the kept list (`Profile::keep_offered_record
 request is handed to the transport. No variant of `StepFourError` adds the offered key to the next list or removes it:
 the record of the key is the fact "a request may have left the device" and survives a kill at any point. The next list
 is built from `Profile::next_list_base`, above `max(kept, held, fetched)`, with every offered key revoked.
+
+**`crates/sdk/src/new_device_draft.rs` (the in-memory draft).**
+
+Why this code is in `crates/sdk/src/new_device_draft` and not under `linking`: the sdk linking files are held by the disk scan of `linking::wire::source_tests`, and the draft's activation writes the store. The state machine of the new device's linking is in `pigeon-new-device`, which has no store or platform edge (`[direction]` of `metadata_check.py`) and a clippy ban on the file system (ADR 0004 section 12). The draft holds, in memory only and behind one lock, everything the device makes before it is active: the root key (hedged with the account's seed, ADR 0013 row 3), the database key, the permanent device authentication key (hedged with the new `HK`, ADR 0013 row 9), the registration id and the keys of the mailboxes it registers for the reply. Erasing the draft drops every item (each is a zeroizing type), and a dropped draft erases itself. The mailbox keys are kept sealed under the in-memory root key, as the store keeps them, so the vault can hand out an owned mailbox on every `load` without copying a secret. The vault, the draft and the drafter share the one lock, so a clone of the vault that outlives the draft finds nothing in it and refuses every call (`KeyFileError::NoProfile`).
+
+**`crates/sdk/src/new_device_draft/publish.rs` (the tail of an activation).**
+
+The one entry is `publish_new_device_keys`, over the `Linked` of the wait and the `Profile` that the activation returned. It is never `DeviceIdentity::publish`: that call signs the first `IdentityDoc` and `DeviceList` of an account, and a version 1 first record signed by a linked device would fork the account. The order:
+
+1. Nothing leaves before the profile is the device the linking listed (`PublishKeysError::NotTheLinkedProfile`).
+2. The listing comes first: the device fetches the account's `DeviceList` from the node it will publish to and verifies it under the keys of the provisioning's `IdentityDoc`. The list must be at least as new as the one that listed the device and must still list its key as the active holder of its id. A device revoked after the wait ended publishes nothing (`PublishKeysError::DeviceNotListed`); the node's own refusal (`DeviceNotActive`) is only the backstop. Nothing of the profile is changed either: no prekey id is claimed, no key kept.
+3. The bundle and the batch are signed and written to the profile with the peer id of the node (`profile::pending_publication`); then the private prekeys are sealed and kept; only then the first request leaves. A published bundle therefore never lacks its private keys.
+4. The bundle, then the batch, are sent; then the record is deleted (`profile::pending_publication::send_publication`, the one sender the recovery uses too).
+
+A stop in the middle is retried by the same call or, after a restart that dropped the `Linked`, by `resume_new_device_keys` with the seed. A profile that holds the record and the private prekeys sends the same signed bytes again, which the node answers as applied (`Identical`): signatures are randomized, so a bundle signed again at version 1 would be `STALE`. A resend that a node answers `STALE` after a purge is signed again above the floor the node reports, once per message and only inside the window of `profile::pending_publication::exits` (section 2.6 rule (b) of ADR 0014); a floor beyond the window is `PublishKeysError::Profile` with `ProfileError::PublicationNodeFault` and the cause `BeyondWindow`, which the exit of a stuck publication (`recovery::RecoveryCandidate::give_up_stuck_publication`) proves again before it gives the key up. A record without private prekeys was never sent and is replaced. A profile that holds private prekeys and no record has published (`PublishKeysError::AlreadyPublished`). A record made for another node than the one asked is refused (`PublishKeysError::PendingForAnotherNode`): its batch is signed for the first node only (ADR 0014 section 2.6), so the retry goes to that node, and the error names its address and peer id, kept in the record, and the time from which another node is served. At or after 24 hours from the first such refusal, the call at the other node, whose list step 2 verified, signs a fresh batch for it after a second check of its list and sends the kept bundle bytes (exit O1 of `profile::pending_publication::exits`). The seed is only borrowed (`Linked` lends it), so the bundle is built with the same pieces that `pigeon_core::recovery::recovery_bundle` and `one_time_prekey_batch` use, without an `Account`.
+
+**`crates/sdk/src/new_device_draft/carried.rs` (the carried grants).**
+
+The carrier is the provisioning that passed N1 to N6, which is the "linking checks" carrier of ADR 0021 section 2.5 (an own device, authenticated by the seed and the CB1 binding), so no session rule is asked again. Two things are. The network of every grant must be one the `IdentityDoc` of the provisioning lists: N2 refused a foreign network when the provisioning was read, and it is asked again before anything is written, because the activation is the single entry that writes the grants and must not rely on a caller having built its facts from a checked provisioning; one grant that fails refuses the whole set, as N2 refuses the whole provisioning. The store rules 1 to 5 of ADR 0021 section 2.5 decide each grant under the record name `grant.v1.<sender device address>.<network id>` (`pigeon_store::received_grants::store_in`). All grants are written in one transaction of the staging database, so they reach the disk with the rest of the profile at the rename, or not at all.
+
+The accepted correspondents of the provisioning (section 2.8.2) are written in the same transaction, beside the grants, by `pigeon_store::correspondents::add_carried_in`; this module is its one caller. The set passed N3 (canonical, never the sender's own account) and the seed binds it to the account, so no further rule is asked here. Nothing answers an intro fallback before the activation commits, because no profile exists before it. The fan-out records of the new device (spec section 3.8.10) are written in the same transaction, one per carried correspondent, by `pigeon_store::grant_fanout::add_pending_in`; this module is its one caller. They are what the new device resumes its one grant-only message to each correspondent device from, after a restart (spec section 4.5.5). The two records of the activation (the listing version and, when the provisioning announced more grants than it carried, the overflow count of section 2.8.6) are written in the same transaction, before the grants: a refusal of either leaves neither.
+
+**`crates/sdk/src/new_device_draft/publish/resume.rs` (the retry after a restart).**
+
+The process that activated the device is gone, so there is no `Linked` to call `publish_new_device_keys` with, but the profile, its private prekeys and the record of the publication in progress are on disk. The caller opens the profile with the seed, as at every start (`Profile::open_or_create_as_device_in` refuses a seed of another account), and passes the same seed here. What `Linked` stated is read again: the keys of the account come from the `IdentityDoc` of the node, verified for the account the seed derives and pinned to the post-quantum identity key the seed derives (ADR 0012 section 2.8), as `begin_recovery` does; the device id and key are the profile's own; the version floor of the list that listed the device is the one the activation stored in the profile (`linking.listed.v1`), so the bound of `publish_new_device_keys` holds after a restart too: a node that serves an older list than the one that listed the device is refused (`PublishKeysError::ListingBehind`), even when that older list still lists the key. A profile with no such record was not activated by a linking and is refused (`PublishKeysError::NotTheLinkedProfile`). The seed is also checked against the account the profile is bound to before anything leaves (`PublishKeysError::SeedNotTheProfileAccount`): the profile signs the bundle with its device key, and that key must never sign for an account whose list did not list it.
+
+**`crates/sdk/src/new_device_draft/kept_records.rs` (the own records kept at the activation).**
+
+Section 2.8.5 ("The device's own records") states what is kept; the order of the check is: `verify` runs before the activation reads or writes anything, by the rules that `Profile::published_records` applies when it reads the records back. The `IdentityDoc` must verify for the account of the seed; the `DeviceList` must verify under that document's keys (`VerifiedOwnList`, the form the readers of the records use); and the list the bytes verify to must be the list the wait verified and the activation observes (`LinkedFacts::activation_list`, which carries the version that listed the device) and list the key of the draft as active at the device id of the linking. So the bytes kept are the bytes of the list that was observed, never another list of the same version. The versions stored are the verified ones, never numbers the caller passed. `store` then writes them in the staging database, after the baseline of the observed set and with the observation of the activation list as its proof, so the staging database stays the unit of atomicity. A device never signs a record of its account again for a version somebody else signed (`profile::own_records`), so it keeps the bytes the linking verified: no signature is made and nothing is fetched, and the first send of the linked device (the first message and the grant-only message both carry the sender's own signed records) needs no node lookup for its own records. Without the kept records `Profile::published_records` is `None` and every send stops with `SdkError::OwnRecordsNotPublished`.
 
 ## 3. Threat table
 

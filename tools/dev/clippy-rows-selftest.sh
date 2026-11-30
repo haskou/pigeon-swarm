@@ -354,14 +354,14 @@ clippy_rows_probe_checks() {
         "workspace windows macos" "E0308" rows_plant_test_error platform '#[cfg(test)]'
     rows_probe_case "win32: unsafe block without a SAFETY comment in src/sys" \
         "win32" "undocumented_unsafe_blocks" rows_plant_win32_unsafe
-    # The cap oracle of ADR 0004 section 10 row 7: the inherited forbid refuses the source
+    # The cap oracle of ADR 0029 row 7: the inherited forbid refuses the source
     # `allow(unsafe_code)` with E0453. A lint cap exported by the caller (at level deny in RUSTFLAGS, or an
     # `@argfile` in RUSTFLAGS that holds it) turns a row green, and rows_probe_case then fails: that is
     # the negative control, not a second way to pass.
     rows_probe_case "platform: a source allow(unsafe_code) under the inherited forbid" \
         "workspace wasm node cli node-release cli-release windows macos" "E0453" rows_plant_platform_allow_unsafe
     # The flag is assembled at run time, so this file never spells a cap that a reader could take for a cap of
-    # the build (ADR 0004 section 10, row 6: a flag assembled at run time).
+    # the build (ADR 0029, row 6: a flag assembled at run time).
     cap_flag="--cap-$(printf '%s' lints)"
     printf '%s\n' "$cap_flag=allow" >"$work/rows/cap.args"
     rows_cap_control "negative control, RUSTFLAGS with the cap at level deny" "$cap_flag deny"

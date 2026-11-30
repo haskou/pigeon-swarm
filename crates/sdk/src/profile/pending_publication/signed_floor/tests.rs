@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The counter of what the device signed (`publication.signed.v1`): its strict
-//! reader, the rule that it only goes up, the bootstrap of a profile that has no
-//! record, and the raise that keeping a publication makes. A real profile.
+//! The stored counter of what the device signed (`publication.signed.v1`): the
+//! bootstrap of a profile that has no record, the strict read of a damaged one
+//! and the raise that keeping a publication makes. A real profile. The layout
+//! and the rule that the counter only goes up are tested in `pigeon-core`.
 
+use pigeon_core::registration::resign::SignedFloor;
 use pigeon_store::error::{PrekeyError, StoreError};
 
 use super::super::tests::{disk, publication};
-use super::{RECORD_BYTES, SIGNED_FLOOR_RECORD_NAME, SignedFloor, StoredFloor};
+use super::{SIGNED_FLOOR_RECORD_NAME, StoredFloor};
 use crate::profile::{ProfileError, StoredRecord};
 
 const fn floor(bundle_version: u64, batch_sequence: u64) -> SignedFloor {
@@ -14,60 +16,6 @@ const fn floor(bundle_version: u64, batch_sequence: u64) -> SignedFloor {
         bundle_version,
         batch_sequence,
     }
-}
-
-fn is_malformed(outcome: &Result<SignedFloor, ProfileError>) -> bool {
-    matches!(
-        outcome,
-        Err(ProfileError::StoredRecordMalformed(
-            StoredRecord::SignedFloor
-        ))
-    )
-}
-
-#[test]
-fn a_record_reads_back_as_the_numbers_it_was_written_with() {
-    let record = floor(7, 1_030).encode();
-
-    assert_eq!(record.len(), RECORD_BYTES);
-    assert_eq!(record[0], 1, "the format byte");
-    assert_eq!(SignedFloor::decode(&record).unwrap(), floor(7, 1_030));
-}
-
-#[test]
-fn a_record_of_another_format_is_refused() {
-    let mut record = floor(1, 1).encode();
-    record[0] = 2;
-
-    assert!(is_malformed(&SignedFloor::decode(&record)));
-}
-
-#[test]
-fn a_record_of_another_length_is_refused_at_every_length() {
-    let record = floor(3, 4).encode();
-
-    for length in 0..RECORD_BYTES {
-        assert!(
-            is_malformed(&SignedFloor::decode(&record[..length])),
-            "cut at {length}"
-        );
-    }
-    let mut longer = record.clone();
-    longer.push(0);
-    assert!(is_malformed(&SignedFloor::decode(&longer)));
-}
-
-#[test]
-fn a_record_with_a_zero_number_is_refused_because_the_first_signature_is_at_one() {
-    assert!(is_malformed(&SignedFloor::decode(&floor(0, 1).encode())));
-    assert!(is_malformed(&SignedFloor::decode(&floor(1, 0).encode())));
-}
-
-#[test]
-fn raising_takes_the_larger_of_each_number_and_never_lowers_one() {
-    assert_eq!(floor(2, 9).raised_to(floor(5, 3)), floor(5, 9));
-    assert_eq!(floor(5, 9).raised_to(floor(2, 3)), floor(5, 9));
-    assert_eq!(floor(4, 4).raised_to(floor(4, 4)), floor(4, 4));
 }
 
 #[test]

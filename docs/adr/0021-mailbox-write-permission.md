@@ -966,7 +966,7 @@ that commits it (ADR 0027 §2.8, point 1), by the compare of the keys and never 
 transaction back. A sealed round never takes a key again, so a clock set back cannot reopen it, and a key is rotated for only
 by a rotation that began after the device learned it. The clamp of a clock that was set back runs at a join that takes a key and
 at every due call, so no round is ever appended before one written earlier and the record stays canonical. The code is `crates/store/src/rotation_mark.rs` (the record and the
-rules of the rounds) and `crates/sdk/src/profile/devices/rotation_schedule.rs` (the setting of the delay and the draw); the
+rules of the rounds), `crates/core/src/rotation.rs` (the bounds of the delay, `RotationDelay::new`, and the arithmetic of one deadline) and `crates/sdk/src/profile/devices/rotation_schedule.rs` (the stored schedule, the hedged draw and the `Profile` calls); the
 rotation itself (`crates/sdk/src/messenger/rotation_run.rs`) takes three calls from it: the rounds that are due, the
 mailbox of a round (the new write key and the link of the round to version + 1 in one transaction, or the version a resumed
 round linked already), and the completion of one.
@@ -1618,7 +1618,7 @@ Status of what other work builds; the rules themselves are in the spec.
   is not an own device or from a session below provenance `0x02`; the `DENIED` fallback not answered. It adds no
   grant-timing decoupling (Q14, accepted until the sealed sender of M4, PS-1081).
   **Built: the stored schedule, without the rotation.** Its tests, by name (store: `crates/store/src/rotation_mark/tests/`;
-  sdk: `crates/sdk/src/profile/devices/own_observation/tests/rotation.rs` and `crates/sdk/src/profile/devices/rotation_schedule/tests.rs`):
+  sdk: `crates/sdk/src/profile/devices/own_observation/tests/rotation.rs` and `crates/sdk/src/profile/devices/rotation_schedule/tests.rs`; core: `crates/core/src/rotation/tests.rs`):
   a lost mark after a restart, `a_joined_revocation_is_stored_with_a_deadline_per_mailbox_and_survives_a_restart` and
   `the_rounds_that_are_due_come_back_until_they_complete_and_survive_a_restart`; a device whose own key is revoked drawing a
   mark, `a_device_whose_own_key_is_revoked_draws_no_mark_for_keys_revoked_with_it` and `a_revocation_of_the_own_key_draws_no_mark`;

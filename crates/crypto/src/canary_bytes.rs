@@ -1,38 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The private bytes of the three mailbox key types, for the canary scan of
-//! the end-to-end tests (spec 7.3, flow F07).
+//! The private bytes of the three mailbox key types, for the canary scan of the
+//! end-to-end tests (spec 7.3, flow F07): random keys have no independent
+//! oracle, so this module is the one reader that copies the scalar of a
+//! [`MailboxKey`], a [`MailboxWriteKey`] or a [`ReceivedWriteKey`] a test
+//! holds.
 //!
-//! Why: the F07 scene proves that no private mailbox or write key reaches a
-//! node disk, a node log or the traffic in clear, by searching those places for
-//! the key bytes. The keys of a mailbox are drawn at random, so no independent
-//! oracle can recompute them, unlike the seed-derived keys that the scan
-//! derives on its own. This module is the one reader: it copies the scalar of a
-//! [`MailboxKey`], a [`MailboxWriteKey`] or a [`ReceivedWriteKey`] the test
-//! already holds into a zeroizing array, and nothing else.
-//!
-//! Compiled only for the unit tests of this crate and with the `test-support`
-//! feature, which a product build never enables: the `tools/guards` rule
-//! `crypto-test-support` refuses a product edge that switches it on, and
-//! `tools/dev/product-artifact-check.sh` lists this module in `PAC_MARKERS`
-//! and fails a product build whose artifacts carry its symbols. Every public
-//! item is a non-generic `#[inline(never)]` function, so its mangled path
-//! (`12canary_bytes`) survives in every artifact that contains it.
-//!
-//! # Invariants
-//!
-//! - No new exit on the key types: no method, trait, borrow or conversion is
-//!   added to them, so the compile-fail tests `tests/ui/fail/*_no_exit.rs`
-//!   still hold for every caller of the product API.
-//! - Each copy is a `Zeroizing<[u8; 32]>`, filled in place and wiped when the
-//!   caller drops it. A caller keeps every form it derives from the bytes (hex,
-//!   base64, a list for a search) in `Zeroizing` storage too, and never puts
-//!   them in assert text, `Debug`, a panic, a log, the environment or a file
-//!   name.
-//! - A random key has no oracle, so a copy only counts when it is bound to the
-//!   public half that the node serves: the caller checks `key.public_key()`
-//!   against that half before it scans, or the scan is vacuous.
-//! - The callers are the unit tests below and the F07 scene of `pigeon-sdk`
-//!   (`crates/sdk/tests/f07_revoke_device/`), nothing else.
+//! Compiled only for this crate's unit tests and with the `test-support`
+//! feature (the `crypto-test-support` rule of `tools/guards`; `PAC_MARKERS`;
+//! `#[inline(never)]`, path `12canary_bytes`). Invariants: no new exit on the
+//! key types (`tests/ui/fail/*_no_exit.rs`); each copy and every form derived
+//! from it stays `Zeroizing`, never in assert text, `Debug`, a panic, a log,
+//! the environment or a file name; a copy counts only when checked against the
+//! public half the node serves; the callers are the unit tests and the F07
+//! scene of `pigeon-sdk`. Notes: ADR 0001 section 2.7.4, `canary_bytes.rs`.
 
 use zeroize::Zeroizing;
 

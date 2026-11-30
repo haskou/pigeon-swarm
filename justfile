@@ -23,7 +23,7 @@ ci_stages := "fmt clippy deny reuse guards flows doc test product wasm secret-se
 # Unlike a dependency chain it keeps going after a red stage and streams every stage's output.
 # Each stage runs as a fresh `just` under `env -i` with only the names of the list below (values from
 # this process, an unset name stays unset), so no `JUST_` variable, `RUSTFLAGS` or `BASH_ENV` of the outer
-# process reaches a stage (ADR 0004 section 10, row 6). `/usr/bin/env` and `just` are absolute paths.
+# process reaches a stage (ADR 0029, row 6). `/usr/bin/env` and `just` are absolute paths.
 # Everything CI checks; one FAIL line per red stage, fails if any failed.
 ci:
     #!/usr/bin/env bash
@@ -85,7 +85,7 @@ ci-selftest:
 #      `notices` starts the real node. Always on, not "when the other crate is in the closure".
 #   3. Tests that read a document: the rows of `card_doc_readers` below. A docs-only group runs only those.
 # A new test of these categories goes into this union in the same card, and the reviewer of a card that adds a
-# test reading outside its crate checks it (ADR 0004 section 10, row 5: no completeness guard reads it). The rows
+# test reading outside its crate checks it (ADR 0029, row 5: no completeness guard reads it). The rows
 # are one filterset each, joined by `;` (no row holds one); `_filter-rows-check` lists every row before a run and
 # fails when one lists no test, so a renamed test cannot leave the union silently smaller (SL-HOLD-PS1228 D2).
 #
@@ -150,7 +150,7 @@ ci-crate-review-crypto-ui +packages: (_card-tier "review-crypto-ui" packages)
 # is in it, `wasm` for crypto or platform, `secret-service` for crypto, platform, sdk or cli (PS-959 H14, PS-994).
 # Each stage runs as a fresh `just` under `env -i` with only the names of the list below (values from this process,
 # an unset name stays unset), so no `JUST_` variable, `RUSTFLAGS` or `BASH_ENV` of the outer process reaches a stage
-# (ADR 0004 section 10, row 6; the same list as the `ci` recipe). Stages keep going after a red one and keep their
+# (ADR 0029, row 6; the same list as the `ci` recipe). Stages keep going after a red one and keep their
 # output; one PASS or FAIL line per stage at the end.
 _card-tier mode packages:
     #!/usr/bin/env bash
@@ -291,7 +291,7 @@ _card-tier mode packages:
 card-fmt +crates:
     cargo fmt {{ replace_regex(crates, '([^ ]+)', '-p $1') }} --check
 
-# Clippy of the closure with the compiler oracle first (ADR 0004 section 10, row 7: the dependency closes the item
+# Clippy of the closure with the compiler oracle first (ADR 0029, row 7: the dependency closes the item
 # that the card-tier clippy was not covered by the oracle). the `unexport` line at the top of this file applies; the
 # rows of `clippy` are the gate, this is the card's own set.
 card-clippy +crates: lint-oracle
@@ -379,7 +379,7 @@ _groups-check:
 # Why this is code and not a standard command: cargo decides that a unit is fresh from the mtime of its sources
 # against the build time it recorded, so an edit with an old mtime (rsync -a, touch -d, a restored copy) leaves a
 # stale green on a reused target volume, and no standard tool forces a rebuild of the path packages only
-# (SL-HOLD-PS1188 K1; ADR 0004 section 10, row 5). It runs `cargo clean -p` of EVERY package of the metadata whose
+# (SL-HOLD-PS1188 K1; ADR 0029, row 5). It runs `cargo clean -p` of EVERY package of the metadata whose
 # source is null (the members and path dependencies outside the workspace; a new member needs no edit here), then
 # removes `<package>-*` from every `.fingerprint` folder under the target directory (`cargo clean -p` reaches only
 # the main folders; trybuild keeps its own build in `<target>/tests/trybuild`, where its generated `<member>-tests`
@@ -1281,7 +1281,7 @@ clippy: lint-oracle
     cargo clippy -p pigeon-platform --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings
     cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings
 
-# The compiler oracle of the clippy rows (ADR 0004 section 10, rows 6 and 7). It runs four planted
+# The compiler oracle of the clippy rows (ADR 0029, rows 6 and 7). It runs four planted
 # crates per (target, profile, all-targets) tuple of the rows above, in the environment it inherited,
 # and requires the compiler to refuse a source `allow(unsafe_code)` under the inherited forbid and a
 # disallowed method and type, to report no compiler flag at all, and to refuse an `unsafe` block with

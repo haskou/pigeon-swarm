@@ -6,6 +6,10 @@
 //! the function returns, so no await ever holds them; what leaves is the signed
 //! bundle, which is public (ADR 0014 section 2.6.1).
 
+use pigeon_core::registration::{
+    resign::{SignedFloor, successor},
+    rotation_record::RotationRecord,
+};
 use pigeon_crypto::{device_bundle::sign_device_bundle, prekeys::PrivatePrekeys};
 use pigeon_proto::directory::DeviceBundle;
 use pigeon_store::{
@@ -13,15 +17,13 @@ use pigeon_store::{
     private_prekeys::{self, HeldPrekeys},
 };
 
-use super::{RECORD_NAME, RotationError, RotationRecord, between_read_and_write};
+use super::{RECORD_NAME, RotationError, between_read_and_write};
 use crate::{
     error::SdkError,
     profile::{
         Profile, ProfileError,
         pending_publication::{
-            exits::{publication_changed, successor},
-            new_batch::directory_error,
-            signed_floor::{SignedFloor, StoredFloor},
+            exits::publication_changed, new_batch::directory_error, signed_floor::StoredFloor,
             stamp_seconds,
         },
     },

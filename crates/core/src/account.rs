@@ -12,11 +12,12 @@
 //! with the device state (spec §3.2, `pigeon_store::device_state::DeviceState`); `core` has no
 //! storage, so the caller hands it in. Notes: ADR 0001 section 2.7.3, `account.rs`.
 
-use std::sync::OnceLock;
+use std::{borrow::Cow, sync::OnceLock};
 
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
+    device_auth::DeviceAuthKey,
     error::CryptoError,
     identity::IdentityPrivateKey,
     identity_pq::IdentityPqKey,
@@ -169,6 +170,40 @@ impl Account {
         Ok(self.keys.get_or_init(|| derived))
     }
 
+    /// The pieces of this device that sign its bundle and its prekey batches,
+    /// with `device_key` as the signing key.
+    ///
+    /// # Errors
+    /// The error of [`Self::keys`].
+    pub fn signing_device<'a>(
+        &'a self,
+        device_key: &'a DeviceAuthKey,
+    ) -> Result<SigningDevice<'a>, CoreError> {
+        Ok(SigningDevice {
+            seed: &self.seed,
+            keys: Cow::Borrowed(self.keys()?),
+            device_key,
+            device_id: self.device_id,
+            registration_id: self.registration_id,
+        })
+    }
+
+    /// The pieces of this device that sign its prekey batches, with
+    /// `device_key` as the signing key.
+    ///
+    /// # Errors
+    /// The error of [`Self::keys`].
+    pub fn batch_signer<'a>(
+        &'a self,
+        device_key: &'a DeviceAuthKey,
+    ) -> Result<BatchSigner<'a>, CoreError> {
+        Ok(BatchSigner::new(
+            self.keys()?.account_id(),
+            device_key,
+            self.device_id,
+        ))
+    }
+
     /// The public id of the account: the `AccountId` of its two identity keys
     /// (spec section 3.13.7), from [`Self::keys`].
     ///
@@ -177,6 +212,70 @@ impl Account {
     pub fn account_id(&self) -> Result<AccountId, CryptoError> {
         let keys = self.keys().map_err(|_| CryptoError::Internal)?;
         Ok(*keys.account_id())
+    }
+}
+
+/// The pieces of one device that its signed bundle is built from: the seed
+/// (borrowed, it stays with its owner), the own public keys of that seed and
+/// the device key that signs. The keys always come from the seed
+/// ([`seed_account_keys`]), never from a served document. An [`Account`] lends
+/// them with [`Account::signing_device`]; a caller that holds the seed by
+/// reference (a device being linked) uses [`SigningDevice::new`]. No `Debug`,
+/// `Display`, `Clone` or `Serialize`: it points at the seed.
+pub struct SigningDevice<'a> {
+    pub(crate) seed: &'a Seed,
+    pub(crate) keys: Cow<'a, AccountKeys>,
+    pub(crate) device_key: &'a DeviceAuthKey,
+    pub(crate) device_id: DeviceId,
+    pub(crate) registration_id: RegistrationId,
+}
+
+impl<'a> SigningDevice<'a> {
+    /// The pieces of the device `device_id` of the account of `seed`; the
+    /// public keys are derived from `seed`.
+    ///
+    /// # Errors
+    /// The error of [`seed_account_keys`].
+    pub fn new(
+        seed: &'a Seed,
+        device_key: &'a DeviceAuthKey,
+        device_id: DeviceId,
+        registration_id: RegistrationId,
+    ) -> Result<Self, CoreError> {
+        Ok(Self {
+            seed,
+            keys: Cow::Owned(seed_account_keys(seed)?),
+            device_key,
+            device_id,
+            registration_id,
+        })
+    }
+}
+
+/// The pieces of one device that sign a batch of one-time prekeys, borrowed:
+/// the account the batch belongs to, the device key that signs and the device
+/// id. It holds no seed, so a profile that keeps none builds it from its own
+/// fields ([`BatchSigner::new`]); an [`Account`] lends it with
+/// [`Account::batch_signer`].
+pub struct BatchSigner<'a> {
+    pub(crate) account_id: &'a AccountId,
+    pub(crate) device_key: &'a DeviceAuthKey,
+    pub(crate) device_id: DeviceId,
+}
+
+impl<'a> BatchSigner<'a> {
+    /// The signer of the batches of the device `device_id` of `account_id`.
+    #[must_use]
+    pub const fn new(
+        account_id: &'a AccountId,
+        device_key: &'a DeviceAuthKey,
+        device_id: DeviceId,
+    ) -> Self {
+        Self {
+            account_id,
+            device_key,
+            device_id,
+        }
     }
 }
 
@@ -191,6 +290,47 @@ mod tests {
     }
 
     const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+
+    /// A type has no `Debug`: with it, the call has two implementations to
+    /// choose from and does not compile.
+    trait NotDebug<Marker> {
+        fn proven() {}
+    }
+    impl<T: ?Sized> NotDebug<()> for T {}
+    impl<T: ?Sized + core::fmt::Debug> NotDebug<u8> for T {}
+
+    /// The same for `Display`.
+    trait NotDisplay<Marker> {
+        fn proven() {}
+    }
+    impl<T: ?Sized> NotDisplay<()> for T {}
+    impl<T: ?Sized + core::fmt::Display> NotDisplay<u8> for T {}
+
+    #[test]
+    fn the_pieces_that_borrow_the_seed_and_the_device_key_cannot_be_formatted() {
+        <SigningDevice<'_> as NotDebug<_>>::proven();
+        <SigningDevice<'_> as NotDisplay<_>>::proven();
+        <BatchSigner<'_> as NotDebug<_>>::proven();
+        <BatchSigner<'_> as NotDisplay<_>>::proven();
+    }
+
+    #[test]
+    fn a_signing_device_over_a_borrowed_seed_has_the_keys_of_that_seed() {
+        let account = Account::from_seed_bytes(SEED, registration_id()).unwrap();
+        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
+
+        let lent = account.signing_device(&device_key).unwrap();
+        let derived = SigningDevice::new(
+            crate::test_seed::borrowed_seed(&account),
+            &device_key,
+            account.device_id(),
+            account.registration_id(),
+        )
+        .unwrap();
+
+        assert_eq!(derived.keys.account_id(), lent.keys.account_id());
+        assert_eq!(*derived.keys, *lent.keys);
+    }
 
     #[test]
     fn the_same_seed_gives_the_same_account() {

@@ -1,37 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The stored form of a session (ADR 0011 section 2.6, R1 and R2; session
-//! persistence): one opaque record per device address, its provenance byte, and
-//! the commit that never loses an update.
+//! The stored form of a session (ADR 0011 section 2.6, R1 and R2): one opaque
+//! record per device address, its provenance byte, and the commit that never
+//! loses an update. Layout: provenance (1), device id (1), device address name
+//! (129), libsignal record.
 //!
-//! # Layout of a record
-//!
-//! ```text
-//! provenance (1) || device id (1) || device address name (129) || libsignal record
-//! ```
-//!
-//! The provenance byte is the closed list of R2. The device id and the name are
-//! the libsignal address (decision S2), held in the record because a label that
-//! only the caller supplies cannot tell two devices apart (provenance rule of
-//! the ADR): a record of the revoked holder of an id is refused under the new
-//! holder. The rest is what libsignal's `SessionRecord::serialize` wrote, and
-//! it must parse and serialize back to the same bytes, so one record has one
-//! encoding.
-//!
-//! The record comes from the local `SQLCipher` database, not from the network,
-//! so there is no size limit to check; every field has an exact length or is
-//! re-encoded.
-//!
-//! # What counts as no record
-//!
-//! Import refuses ([`SessionRecordError::Refused`]) a record that is empty, has a
-//! byte off the closed list, is too short for the address, names another address,
-//! does not parse, is not canonical, has no current state, is below the session
-//! floor (`floor`), or holds a local identity key that is not this account's or a
-//! remote identity key that is not the peer's verified key (byte equality with the
-//! keys of verified state, never a hash of a key against an address: under
-//! `AccountId` v2 one classical key belongs to many accounts). All of these count
-//! as no record (R2). A store that cannot be read is a
-//! different thing and is never turned into an empty answer ([`SessionStoreFailure`]).
+//! The device id and the name are held in the record (decision S2), so a record
+//! of the revoked holder of an id is refused under the new holder. The
+//! libsignal part must parse and serialize back to the same bytes, so one
+//! record has one encoding. Import refuses ([`SessionRecordError::Refused`]) an
+//! empty, off-list, short, misaddressed, unparsable, non-canonical or stateless
+//! record, one below the session `floor`, and one whose local or remote
+//! identity key is not the verified one (byte equality, never a hash against an
+//! address); all count as no record (R2). A store that cannot be read is never
+//! an empty answer ([`SessionStoreFailure`]). Notes: ADR 0011 section 2.6.8,
+//! `session/record.rs`.
 
 use std::fmt::Write as _;
 use std::sync::Arc;

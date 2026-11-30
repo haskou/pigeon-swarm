@@ -6,14 +6,11 @@
 
 use std::time::{Duration, UNIX_EPOCH};
 
+use pigeon_core::registration::custody::Ledger;
 use pigeon_platform::clock::{Clock, ManualClock};
 use pigeon_proto::directory::DirectoryResponse;
 
-use super::super::{
-    PendingPublication, RECORD_NAME,
-    custody::{Ledger, StoredLedger},
-    tests::publication,
-};
+use super::super::{PendingPublication, RECORD_NAME, custody::StoredLedger, tests::publication};
 use super::send_publication;
 use crate::{
     directory::{DirectoryClient, PrekeyReceipt},

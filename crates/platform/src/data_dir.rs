@@ -1,39 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The data directory of the node: created owner-only, and refused when
-//! another local user could reach it (spec section 4.1, "The node").
+//! The data directory of the node: created owner-only, and refused when another
+//! local user could reach it (spec section 4.1, "The node"): such a user could
+//! plant a write-ahead log, a hot journal or a status file.
 //!
-//! The node keeps its databases (`directory.db`, `mailboxes.db`, `intro.db`)
-//! and its status file here, and every store reopens its file by path. A local
-//! user who could write the directory, or any directory above it, could plant a
-//! write-ahead log or a hot journal that `SQLite` replays when it opens the
-//! file, or a status file that makes `health` report a healthy node. So
-//! [`prepare`] (start) and [`check`] (`pigeon-node health`) judge:
-//!
-//! 1. **The ancestors** of the resolved path, from `/` down to the parent: each
-//!    is owned by root or by the node's user, and is not writable by group or
-//!    others unless it has the sticky bit (`/tmp`). A parent that is itself a
-//!    symbolic link is resolved once, and everything below that uses the
-//!    resolved path ([`DataDir::path`]).
-//! 2. **The directory itself**, opened without following a link and judged on
-//!    the open descriptor only (no second path lookup that a swap could
-//!    outrun): it is a directory, owned by the node's user, with no group or
-//!    other permission bit.
-//! 3. **Its entries** (one level): each is owned by root or by the node's user,
-//!    and a file (not a directory) has no second name, so a file planted or
-//!    linked while the directory was loose does not survive a later
-//!    `chmod 700`.
-//!
-//! A missing directory is created by [`prepare`] with mode `0700` (never
-//! below a missing parent, and never inside an unsafe one); an existing
-//! directory is never changed with `chmod`. Root, `CAP_DAC_OVERRIDE` and code
-//! of the node's own user are outside the class "another local user" (threat
-//! model sections 2.3 and 2.4), and file systems whose mode comes from mount
-//! options (`vfat`, CIFS) are trusted as the kernel reports them.
-//!
-//! The check runs on Linux only. Extended ACLs of macOS and BSD and the DACLs of
-//! Windows are not in `st_mode`, and the node ships as one Linux image (spec
-//! section 4.1), so every other target gets [`DataDirError::Unsupported`]
-//! instead of a check that silently does nothing.
+//! [`prepare`] (start) and [`check`] (`pigeon-node health`) judge, in order:
+//! the ancestors of the resolved path (owned by root or the node's user, not
+//! group- or other-writable unless sticky; a symbolic-link parent resolved
+//! once, [`DataDir::path`]); the directory itself, opened without following a
+//! link and judged on the descriptor only (a directory of the node's user, no
+//! group or other bit); its entries, one level (owned by root or the node's
+//! user, a file has no second name). A missing directory is created `0700`,
+//! never below a missing or unsafe parent; an existing one is never changed
+//! with `chmod`. Linux only: other targets get [`DataDirError::Unsupported`].
+//! The threat class: ADR 0001 section 2.7.4, `data_dir.rs`.
 
 use std::path::{Path, PathBuf};
 

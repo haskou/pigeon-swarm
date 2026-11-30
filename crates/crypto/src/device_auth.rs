@@ -1,31 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The device authentication key (spec §3.2).
+//! The device authentication key (spec section 3.2): a Curve25519 pair per
+//! device, separate from the account identity, that signs mailbox challenges
+//! with `XEdDSA`. The public half travels in the `DeviceList`; the private half
+//! never leaves the device, is not derived from the seed, and is persisted only
+//! sealed (`crate::local_protection::device_key_wrap`).
 //!
-//! Each device owns a Curve25519 key pair, separate from the account identity,
-//! that signs mailbox challenges with `XEdDSA`. The public half travels in the
-//! `DeviceList`; any node can verify with it. The private half never leaves
-//! the device and is not derived from the seed. It is persisted only sealed
-//! under the root key (`crate::local_protection::device_key_wrap`).
-//!
-//! **Two constructors (ADR 0013 row 9).** A profile's own key is
-//! made while the profile is unlocked, so the root key is in hand:
-//! [`DeviceAuthKey::generate_hedged`] hedges the 32 bytes with the client hedge
-//! key `HK` (ADR 0013 section 3.2), and the key stays unpredictable if either
-//! the operating system generator or `HK` is good. A stored key comes back
-//! through [`DeviceAuthKey::open_sealed`], which decrypts straight into the
-//! key block inside this file, so no writable key block ever leaves it. There
-//! is no other way to build the type: its field is private to this file.
-//!
-//! **OS-only keys are other types.** A key made when no profile is unlocked is
-//! never a device's key: the temporary device key of a linking bundle is a
-//! [`TemporaryDeviceAuthKey`] (ADR 0025 section 2.1, ADR 0013 row 16), with no
-//! conversion into this type and no sealing, and a constant-work stand-in is
-//! only a public key, [`DeviceAuthPublicKey::stand_in`], whose private half is
-//! dropped here. Tests outside this crate draw keys through
-//! `DeviceAuthKey::generate_for_tests`, compiled only with the `test-support`
-//! feature.
-//!
-//! [`TemporaryDeviceAuthKey`]: crate::identity_records::linking_bundle::temporary_device_key::TemporaryDeviceAuthKey
+//! Two constructors (ADR 0013 row 9): [`DeviceAuthKey::generate_hedged`] hedges
+//! with `HK` while the profile is unlocked, and [`DeviceAuthKey::open_sealed`]
+//! decrypts into the key block of this file; the field is private to this file.
+//! OS-only keys are other types, never converted into this one: the
+//! `TemporaryDeviceAuthKey` of linking (ADR 0025 section 2.1, row 16) and
+//! [`DeviceAuthPublicKey::stand_in`]. Tests elsewhere use `generate_for_tests`
+//! (`test-support`). Notes: ADR 0013 section 3.9, `device_auth.rs`.
 
 use pigeon_platform::clock::Clock;
 use zeroize::ZeroizeOnDrop;

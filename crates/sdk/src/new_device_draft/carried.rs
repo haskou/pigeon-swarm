@@ -1,48 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The write grants the provisioning carried, stored by the activation (ADR
 //! 0025 section 2.8.3, "Which ADR 0021 section 2.5 accept checks apply to the
-//! carried grants", and section 2.8.5: the device writes "the carried grants to
-//! its store" on activation).
-//!
-//! The carrier is the provisioning that passed N1 to N6, which is the "linking
-//! checks" carrier of ADR 0021 section 2.5 (an own device, authenticated by the
-//! seed and the CB1 binding), so no session rule is asked again here. Two
-//! things are:
-//!
-//! - the **network** of every grant must be one the account's `IdentityDoc` of
-//!   the provisioning lists (the receiving account's networks). N2 refused a
-//!   foreign network when the provisioning was read; it is asked again here,
-//!   before anything is written, because the activation is the single entry
-//!   that writes the grants and must not rely on a caller having built its
-//!   facts from a checked provisioning. One grant that fails refuses the
-//!   whole set, as N2 refuses the whole provisioning.
-//! - the **store rules 1 to 5** of ADR 0021 section 2.5 decide each grant under
-//!   the record name `grant.v1.<sender device address>.<network id>`
-//!   ([`pigeon_store::received_grants::store_in`]). All grants are written in
-//!   one transaction of the staging database, so they reach the disk with the
-//!   rest of the profile at the rename, or not at all.
-//!
-//! The check of the original sender's `IdentityDoc` is deferred to the first
-//! write with the grant (ADR 0025 section 2.8.3, table row 4).
-//!
-//! The accepted correspondents of the provisioning (ADR 0025 section 2.8.2) are
-//! written in the same transaction, beside the grants, by
-//! [`pigeon_store::correspondents::add_carried_in`]: this module is the one
-//! caller of that function. The set passed N3 (canonical, never the sender's
-//! own account) and the seed binds it to the account, so no further rule is
-//! asked here. Nothing answers an intro fallback before the activation commits,
-//! because no profile exists before it.
-//!
-//! The fan-out records of the new device (spec section 3.8.10) are written in the
-//! same transaction, one per carried correspondent, by
-//! [`pigeon_store::grant_fanout::add_pending_in`]: this module is its one caller.
-//! They are what the new device resumes its one grant-only message to each
-//! correspondent device from, after a restart (spec section 4.5.5).
-//!
-//! The two records of the activation (the listing version and, when the
-//! provisioning announced more grants than it carried, the overflow count of
-//! ADR 0025 section 2.8.6) are written in the same transaction, before the
-//! grants: a refusal of either leaves neither.
+//! carried grants", and section 2.8.5). The carrier passed N1 to N6, the
+//! "linking checks" carrier of ADR 0021 section 2.5, so no session rule is
+//! asked again. Two things are: the network of every grant must be one the
+//! provisioning's `IdentityDoc` lists (asked again, because the activation is
+//! the one entry that writes the grants; one failing grant refuses the whole
+//! set), and the store rules 1 to 5 decide each grant
+//! ([`pigeon_store::received_grants::store_in`]). All is written in one
+//! transaction of the staging database: the grants, the accepted correspondents
+//! ([`pigeon_store::correspondents::add_carried_in`]), the fan-out records
+//! ([`pigeon_store::grant_fanout::add_pending_in`]) and, before the grants, the
+//! listing version and the overflow count, so a refusal of either leaves
+//! neither. The sender's `IdentityDoc` check waits for the first write with a
+//! grant (section 2.8.3, row 4).
 
 use pigeon_crypto::{account::ACCOUNT_ID_LEN, local_protection::RootKey};
 use pigeon_proto::identity_records::NetworkId;

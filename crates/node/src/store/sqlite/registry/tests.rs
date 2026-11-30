@@ -325,22 +325,32 @@ fn a_stored_registration_that_is_not_canonical_is_an_error_not_an_absence() {
     let good = good_columns(&owner.record(1));
     // Each case breaks one column: the mailbox key (wrong type byte), the
     // version (7 bytes), the write key (too short), the signature (empty).
+    let canonical = Corruption::RegistrationNotCanonical;
     let broken = [
-        (0, vec![6_u8; 33]),
-        (1, vec![0_u8; 7]),
-        (2, vec![5_u8; 32]),
-        (3, vec![]),
+        (0, vec![6_u8; 33], canonical),
+        (1, vec![0_u8; 7], Corruption::VersionLength),
+        (2, vec![5_u8; 32], canonical),
+        (3, vec![], canonical),
     ];
-    for (column, bytes) in broken {
+    for (column, bytes, fact) in broken {
         let mut columns = good.clone();
         columns[column] = bytes;
         plant_registration(&store, &id, &columns);
         let err = store.registration(&id).unwrap_err();
-        assert!(err.to_string().contains("corrupt database"), "{err}");
-        assert!(store.floor(&id).is_err(), "column {column}");
+        assert!(
+            matches!(err, StoreError::Corrupt(found) if found == fact),
+            "column {column}: {err}"
+        );
+        assert!(
+            matches!(store.floor(&id), Err(StoreError::Corrupt(found)) if found == fact),
+            "column {column}"
+        );
         // A corrupt row must not read as "no registration" and let a record in.
         assert!(
-            store.register(&owner.record(2), open(10)).is_err(),
+            matches!(
+                store.register(&owner.record(2), open(10)),
+                Err(StoreError::Corrupt(found)) if found == fact
+            ),
             "column {column}"
         );
     }
@@ -363,7 +373,10 @@ fn a_registration_filed_under_another_mailbox_id_is_an_error() {
         ],
     );
     let err = store.registration(&other.id()).unwrap_err();
-    assert!(err.to_string().contains("another mailbox id"), "{err}");
+    assert!(
+        matches!(err, StoreError::Corrupt(Corruption::RegistrationMisfiled)),
+        "{err}"
+    );
 }
 
 #[test]
@@ -375,8 +388,14 @@ fn a_tombstone_with_a_version_of_the_wrong_length_is_an_error() {
         "INSERT INTO mailbox_tombstones VALUES (?1, ?2)",
         params![owner.id().as_bytes().as_slice(), vec![1_u8; 4]],
     );
-    assert!(store.floor(&owner.id()).is_err());
-    assert!(store.register(&owner.record(1), open(10)).is_err());
+    assert!(matches!(
+        store.floor(&owner.id()),
+        Err(StoreError::Corrupt(Corruption::VersionLength))
+    ));
+    assert!(matches!(
+        store.register(&owner.record(1), open(10)),
+        Err(StoreError::Corrupt(Corruption::VersionLength))
+    ));
 }
 
 /// A record for the same id as `record` whose signature covers other fields.
@@ -728,7 +747,10 @@ fn a_commit_that_fails_charges_nothing_and_counts_nothing() {
     let owner = Owner::new();
     let insert = owner.record(1);
     hold_a_read();
-    assert!(store.register(&insert, open(10)).is_err());
+    assert!(matches!(
+        store.register(&insert, open(10)),
+        Err(StoreError::Database(_))
+    ));
     reader.execute_batch("COMMIT").unwrap();
     assert_eq!(store.mailbox_count().unwrap(), 0);
     assert_eq!(rows(), 0);
@@ -756,7 +778,10 @@ fn a_commit_that_fails_charges_nothing_and_counts_nothing() {
         store.register(&other.record(version), open(10)).unwrap();
     }
     hold_a_read();
-    assert!(store.register(&other.record(15), open(10)).is_err());
+    assert!(matches!(
+        store.register(&other.record(15), open(10)),
+        Err(StoreError::Database(_))
+    ));
     reader.execute_batch("COMMIT").unwrap();
     for version in 15..=16 {
         assert_eq!(

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Proves that a product build carries no `test-support` code (card PS-614,
-# findings SL-PS611 F1/F2).
+# Proves that a product build carries no `test-support` code.
 #
 # Why: `pigeon-crypto` and `pigeon-platform` have a `test-support` feature that
 # adds test-only constructors and helpers (`TemporaryIdentity::
@@ -33,7 +32,7 @@
 #           checks: `product` is a stage, its recipe body runs `build`, `scan`
 #           and `sync`, each alone on its line with plain arguments (no `||`,
 #           `;`, `&`, `$`), plus `product-member-check.sh` and its self-test, each
-#           alone on its line without arguments (PS-782), `notices check` exactly
+#           alone on its line without arguments, `notices check` exactly
 #           once (no other `notices` line: a `notices write` before it would make
 #           the check always green), and the body has no other line; each product
 #           Dockerfile is a closed list: only the instructions of
@@ -48,9 +47,9 @@
 #           crate defines the feature, so a new test-only item cannot go
 #           unscanned. A gated statement is refused, except the one-line calls
 #           of a closed list of hook modules, each counted as its module:
-#           `crate::work_count::<hook>(<plain arguments>);` (PS-652),
-#           `crate::kdf_timing::<hook>(<plain arguments>);` (SL-HOLD-PS1073) and
-#           `crate::argon2_group::<hook>();` with no argument (PS-832);
+#           `crate::work_count::<hook>(<plain arguments>);`,
+#           `crate::kdf_timing::<hook>(<plain arguments>);` and
+#           `crate::argon2_group::<hook>();` with no argument;
 #   build   [cargo build args...]            runs `cargo build --locked
 #           --message-format=json-render-diagnostics <args>` and then `check` on
 #           its log with the packages of PAC_REQUIRED (default
@@ -96,42 +95,42 @@ PAC_MARKERS=(
     at_unix_secs
     FixedClock
     ManualClock
-    # The monotonic clock double (PS-765, SL-HOLD-PS765 H2): the one `MonotonicClock`
+    # The monotonic clock double: the one `MonotonicClock`
     # besides the platform clock, which the trait seal otherwise keeps unique. Its
     # constructors (`stopped`, `stepping`) are too generic to search alone.
     ManualMonotonicClock
-    # The module of the operation counters (PS-652); every symbol of its hooks
+    # The module of the operation counters; every symbol of its hooks
     # and of its thread-local carries `10work_count` in its path.
     work_count
-    # The module of the unlock timing hook (SL-HOLD-PS1073); its hook is
+    # The module of the unlock timing hook; its hook is
     # `#[inline(never)]`, so its symbol carries `10kdf_timing` in its path.
     kdf_timing
-    # The module of the test mothers (PS-1227, SL-HOLD-PS1227 A5): every public
+    # The module of the test mothers: every public
     # item is a non-generic `#[inline(never)]` function, so its symbol carries
     # `7mothers` in its path; the seed bytes are private constants.
     mothers
-    # The module of the log-secret check (PS-1421, SL-HOLD-1421-1426): its public
+    # The module of the log-secret check: its public
     # functions and methods are non-generic, so their symbols carry `9log_forms`
     # in their path; it holds no key, only the forms a test searches a log for.
     log_forms
-    # The runtime holder of the `argon2-heavy` nextest group (PS-832); its hook is
+    # The runtime holder of the `argon2-heavy` nextest group; its hook is
     # `#[inline(never)]`, so its symbol carries `12argon2_group` in its path.
     argon2_group
     # The reader of the private bytes of the mailbox, write and received write
-    # keys for the F07 canary scan (SL-RULE-809 B-2): every public item is a
+    # keys for the F07 canary scan: every public item is a
     # non-generic `#[inline(never)]` function, so its symbol carries
     # `12canary_bytes` in its path.
     canary_bytes
-    # The OS-only device authentication key constructor for tests (PS-750); the
+    # The OS-only device authentication key constructor for tests; the
     # product constructors are `generate_hedged` and `open_sealed`.
     generate_for_tests
-    # The test constructor and the two counts of the signature gate (PS-961); the
+    # The test constructor and the two counts of the signature gate; the
     # product constructor is `VerificationGate::new`, which the node calls once.
     for_tests
     permits_out_for_tests
     queued_for_tests
-    # The test-only signers of a conflicting record (ADR 0012 section 2.8,
-    # SL-HOLD-PS971 lock b, SL-HOLD-PS1060 H2): their module, the two associated
+    # The test-only signers of a conflicting record (ADR 0012 section 2.8):
+    # their module, the two associated
     # functions of `RecordSigner` in it and the unpaired signing body; the
     # product signs only through `RecordSigner::new` and `dual_sign`, which
     # refuse a PQ key of another seed.
@@ -139,13 +138,13 @@ PAC_MARKERS=(
     conflicting_identity_doc_for_tests
     conflicting_device_list_for_tests
     dual_sign_unpaired
-    # The test-cost Argon2id policy (ADR 0002 section 2.3, amendment 2026-11-10,
-    # holder SL-HOLD-S02S07): its module, whose rules are `#[inline(never)]` free
+    # The test-cost Argon2id policy (ADR 0002 section 2.3, amendment 2026-11-10):
+    # its module, whose rules are `#[inline(never)]` free
     # functions so every symbol of it carries `9test_cost` in its path, and the
     # hook-free derivation it calls in `kdf/derivation.rs`.
     test_cost
     derive_at_test_cost
-    # The test-only helpers of the data directory (PS-1197): the permission setter
+    # The test-only helpers of the data directory: the permission setter
     # and the `0700` temporary directory the node accepts as its data directory.
     # The product opens a data directory only through
     # `data_dir::prepare` and `data_dir::check`.
@@ -155,7 +154,7 @@ PAC_MARKERS=(
     # (ADR 0027 section 2.4): the product reaches the key only inside the crate,
     # and `Profile::device` is crate-private.
     device_for_test
-    # The module of the core-limit denying runner (SL-HOLD-PS1673): its two
+    # The module of the core-limit denying runner (ADR 0004 decision 1): its two
     # non-generic `#[inline(never)]` functions `core_limit_program` and
     # `target_architecture` keep a symbol, so it carries `7denying` in its path; the
     # runner itself is generic and emits a symbol only in the crate that calls it.
@@ -539,7 +538,7 @@ pac_check_wiring() {
             status=1
         fi
     done
-    # PS-782: the member-by-member check runs without arguments (every member), alone
+    # The member-by-member check runs without arguments (every member), alone
     # on its line, together with its own self-test.
     for subcommand in product-member-check product-member-check-selftest; do
         if ! grep -qE "^[[:space:]]+bash tools/dev/$subcommand\\.sh\$" <<<"$body"; then
@@ -837,13 +836,13 @@ pac_gated_items() {
             # The gated statements that are read, a closed list of one-line calls
             # of a hook of a marked module; each compiles to a call into that
             # module, so it counts as that module. Any other statement is refused.
-            # - PS-652: `crate::work_count::<name>(<args>);`. The arguments may
+            # - `crate::work_count::<name>(<args>);`. The arguments may
             #   hold only names, paths, field and method paths, `&`, `+`, commas,
             #   spaces and empty calls `()` such as `len()`: no closure, block,
             #   macro, string, turbofish or call with arguments.
-            # - SL-HOLD-PS1073: `crate::kdf_timing::<name>(<args>);`, the same
+            # - `crate::kdf_timing::<name>(<args>);`, the same
             #   argument rule as `work_count`.
-            # - PS-832: `crate::argon2_group::<name>();`, with no argument at all.
+            # - `crate::argon2_group::<name>();`, with no argument at all.
             if (text ~ /^crate::work_count::[a-z_][a-z0-9_]*\(([A-Za-z0-9_.:&+, ]|\(\))*\);$/) { print "work_count"; return }
             if (text ~ /^crate::kdf_timing::[a-z_][a-z0-9_]*\(([A-Za-z0-9_.:&+, ]|\(\))*\);$/) { print "kdf_timing"; return }
             if (text ~ /^crate::argon2_group::[a-z_][a-z0-9_]*\(\);$/) { print "argon2_group"; return }

@@ -5,8 +5,9 @@
 use std::path::PathBuf;
 
 use pigeon_sdk::{
-    AnswerError, ProfileError,
+    AnswerError, ProfileError, RecoveryError,
     error::{SdkError, TrustError},
+    profile::NodeFaultCause,
 };
 
 use crate::input::InputError;
@@ -67,7 +68,16 @@ pub enum CommandError {
     Profile(#[from] ProfileError),
     /// The account was not found on the node, or the recovery stopped.
     #[error(transparent)]
-    Recovery(#[from] pigeon_sdk::RecoveryError),
+    Recovery(pigeon_sdk::RecoveryError),
+    /// A recovery step ended on a publication that is stuck beyond the re-sign
+    /// window. The SDK error is the `source` and names the cause; this error
+    /// names the way out only.
+    #[error(
+        "the publication of this profile is stuck; try the node again later, and if every \
+         answer is the same, run `recover --give-up` on this profile (it shows what would \
+         be lost and asks you to accept it) and then run `recover` again"
+    )]
+    PublicationBeyondWindow(#[source] pigeon_sdk::RecoveryError),
     /// The typed seed is not a seed: a character that is not accepted, a wrong
     /// length, or (in the 80-character form) check letters that do not match.
     /// It is refused before any node is asked, so nothing was created or sent.
@@ -370,5 +380,25 @@ const fn device_list_not_published(kept: bool) -> &'static str {
          publish-device-list again"
     } else {
         "nothing was kept; run publish-device-list again"
+    }
+}
+
+impl From<RecoveryError> for CommandError {
+    /// A node fault beyond the re-sign window is
+    /// [`CommandError::PublicationBeyondWindow`]; every other recovery error is
+    /// [`CommandError::Recovery`].
+    fn from(error: RecoveryError) -> Self {
+        let beyond_window = matches!(
+            &error,
+            RecoveryError::Profile(ProfileError::PublicationNodeFault {
+                cause: NodeFaultCause::BeyondWindow,
+                ..
+            })
+        );
+        if beyond_window {
+            Self::PublicationBeyondWindow(error)
+        } else {
+            Self::Recovery(error)
+        }
     }
 }

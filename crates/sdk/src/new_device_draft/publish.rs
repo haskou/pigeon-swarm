@@ -1,66 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The tail of an activation: the new device publishes its bundle and one-time
-//! prekeys (ADR 0025 section 2.8.5, "publish its bundle"; ADR 0014 section 2.4,
-//! linking order).
-//!
-//! # The one entry
+//! prekeys (ADR 0025 section 2.8.5; ADR 0014 section 2.4, linking order).
 //!
 //! [`publish_new_device_keys`] takes the [`Linked`] of the wait and the
 //! [`Profile`] that [`MemoryDrafter::activate`](super::MemoryDrafter::activate)
 //! returned. It is **never** `DeviceIdentity::publish`: that call signs the
 //! first `IdentityDoc` and `DeviceList` of an account, and a v1 first record
-//! signed by a linked device would fork the account.
-//!
-//! # Order
-//!
-//! 1. Nothing leaves before the profile is the device the linking listed
-//!    ([`PublishKeysError::NotTheLinkedProfile`]).
-//! 2. The listing comes first: the device fetches the account's `DeviceList`
-//!    from the node it will publish to and verifies it under the keys of the
-//!    provisioning's `IdentityDoc`. The list must be at least as new as the one
-//!    that listed the device and must still list its key as the active holder
-//!    of its id. A device revoked after the wait ended publishes **nothing**
-//!    ([`PublishKeysError::DeviceNotListed`]); the node's own refusal
-//!    (`DeviceNotActive`) is only the backstop. Nothing of the profile is
-//!    changed either: no prekey id is claimed, no key kept.
-//! 3. The bundle and the batch are signed, and written to the profile with the
-//!    peer id of the node (`profile::pending_publication`); then the private
-//!    prekeys are sealed and kept; only then the first request leaves. A
-//!    published bundle therefore never lacks its private keys.
-//! 4. The bundle, then the batch, are sent; then the record is deleted
-//!    (`profile::pending_publication::send_publication`, the one sender the
-//!    recovery uses too).
-//!
-//! # A stop in the middle
-//!
-//! The retry is the same call, or, after a restart that dropped the
-//! [`Linked`], [`resume_new_device_keys`] with the seed (see its module). A
-//! profile that holds the record **and** the private prekeys sends the **same
-//! signed bytes** again, which the node
-//! answers as applied (`Identical`): signatures are randomized, so a bundle
-//! signed again at version 1 would be `STALE`. A resend that a node answers
-//! `STALE` after a purge is signed again above the floor the node reports, once
-//! per message and only inside the window of
-//! `profile::pending_publication::exits` (ADR 0014 section 2.6 rule (b)); a
-//! floor beyond the window is [`PublishKeysError::Profile`] with
-//! `ProfileError::PublicationNodeFault` and the cause `BeyondWindow`, which the
-//! exit of a stuck publication
-//! (`recovery::RecoveryCandidate::give_up_stuck_publication`) proves again before
-//! it gives the key up. A record without private prekeys was never sent and is
-//! replaced. A profile that holds private prekeys and no
-//! record has published ([`PublishKeysError::AlreadyPublished`]). A record
-//! made for another node than the one asked is refused
-//! ([`PublishKeysError::PendingForAnotherNode`]): its batch is signed for the
-//! first node only (ADR 0014 section 2.6), so the retry goes to that node, and
-//! the error names its address and peer id, kept in the record, and the time
-//! from which another node is served. At or after 24 hours from the first such
-//! refusal, the call at the other node, whose list step 2 verified, signs a
-//! fresh batch for it after a second check of its list and sends the kept bundle
-//! bytes (exit O1 of `profile::pending_publication::exits`).
-//!
-//! The seed is only borrowed (`Linked` lends it), so the bundle is built with
-//! the same pieces `pigeon_core::recovery::recovery_bundle` and
-//! `one_time_prekey_batch` use, without an `Account`.
+//! signed by a linked device would fork the account. The order (ADR 0025
+//! section 2.15): the profile must be the linked device; the listing is
+//! fetched and verified first, and a device revoked after the wait publishes
+//! nothing ([`PublishKeysError::DeviceNotListed`]); core builds the bundle and
+//! batch over the borrowed seed (`SigningDevice`, `BatchSigner`), and they are
+//! kept with the private prekeys before the first request leaves; then they
+//! are sent. A stop in the middle is retried with the same signed bytes, by
+//! this call or by [`resume_new_device_keys`] after a restart.
 
 pub(super) mod build;
 mod resume;

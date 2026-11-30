@@ -22,7 +22,7 @@ use super::{
 };
 use crate::profile::{Profile, ProfileError, StoredRecord, environment::Environment};
 
-const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 const PASSWORD: &[u8] = b"pending publication test password";
 const NODE: &[u8] = b"a node peer id";
 const ADDRESS: &str = "/ip4/127.0.0.1/tcp/4001/p2p/a-node-peer-id";

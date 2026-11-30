@@ -5,11 +5,6 @@
 //! file) over the double. The recovery against the real node stays in
 //! `tests/it/recovery.rs`.
 
-use std::sync::{
-    Mutex,
-    atomic::{AtomicUsize, Ordering},
-};
-
 use pigeon_core::{
     account::Account,
     registration::{FIRST_VERSION, network_ids},
@@ -35,12 +30,11 @@ mod stale_node;
 use super::*;
 use crate::{
     error::{SdkError, TransportError},
-    port::DirectoryConnector,
-    scripted::ScriptedNode,
+    scripted::OneNode,
 };
 
-const SEED: &str = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-const OTHER_SEED: &str = "0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const SEED: &str = crate::test_seed::mother_text(pigeon_crypto::mothers::provisioning_a());
+const OTHER_SEED: &str = crate::test_seed::mother_text(pigeon_crypto::mothers::provisioning_b());
 /// The suffix of the key file beside the database (ADR 0008 section 2.10).
 const KEY_FILE: &str = ".rootkey";
 
@@ -49,46 +43,6 @@ struct TestClock;
 impl Clock for TestClock {
     fn now(&self) -> std::time::SystemTime {
         std::time::UNIX_EPOCH + std::time::Duration::from_hours(500_000)
-    }
-}
-
-/// A connector that hands out one scripted node, once, and counts connections.
-struct OneNode {
-    node: Mutex<Option<ScriptedNode>>,
-    connections: AtomicUsize,
-}
-
-impl OneNode {
-    fn answering(answers: Vec<DirectoryResponse>) -> Self {
-        Self {
-            node: Mutex::new(Some(ScriptedNode::answering(answers))),
-            connections: AtomicUsize::new(0),
-        }
-    }
-
-    /// A connector whose node cannot be reached: a connection is counted and
-    /// fails.
-    fn unreachable() -> Self {
-        let node = Self::answering(vec![]);
-        drop(node.node.lock().unwrap().take());
-        node
-    }
-
-    fn connections(&self) -> usize {
-        self.connections.load(Ordering::SeqCst)
-    }
-}
-
-impl DirectoryConnector for OneNode {
-    type Node = ScriptedNode;
-
-    fn connect_directory(
-        &self,
-        _address: &str,
-    ) -> impl std::future::Future<Output = Result<ScriptedNode, TransportError>> + Send {
-        self.connections.fetch_add(1, Ordering::SeqCst);
-        let node = self.node.lock().unwrap().take();
-        std::future::ready(node.ok_or(TransportError::connect(std::io::Error::other("used"))))
     }
 }
 

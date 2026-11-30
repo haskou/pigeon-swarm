@@ -374,10 +374,9 @@ async fn the_activation_stores_the_grants_the_provisioning_carried() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_seed_of_another_account_is_refused_by_the_profile_before_the_real_node_is_asked() {
     let device = activated().await;
-    let other = crate::support::test_seed::from_provisioning(
-        b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba01",
-    )
-    .unwrap();
+    let other =
+        crate::support::test_seed::from_provisioning(pigeon_crypto::mothers::provisioning_b())
+            .unwrap();
 
     let outcome = resume_new_device_keys(
         &other,

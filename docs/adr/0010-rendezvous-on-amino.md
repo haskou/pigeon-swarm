@@ -342,7 +342,7 @@ All of these are not built yet.
   "Public publication test".
 - go-libp2p-kad-dht `internal/config/config.go`, `records/value_store.go`, `handlers.go`, `dual/dual.go`,
   `amino/defaults.go` (commit 4a66705); boxo `autoconf/fallbacks.go` and `ipns/validation.go` (v0.43.0);
-  Kubo 0.43.1 `docs/config.md`.
+  the configuration reference of Kubo 0.43.1 (upstream `config.md`).
 - IPNS record specification: https://specs.ipfs.tech/ipns/ipns-record/
 - Spec §4.3.3, §4.2.1, §4.2, §4.3.1, §9.
 - Vectors of spec §4.3.3.11: generator `main.rs`, `build.sh`, `oracle.py` and `reproduce.sh` in

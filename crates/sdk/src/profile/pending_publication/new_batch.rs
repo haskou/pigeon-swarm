@@ -5,7 +5,11 @@
 //! module ([`signed_new_batch`], and [`signed_batch_offering`] for a refill
 //! that offers held keys again), so the id rule exists once.
 
-use pigeon_core::{account::BatchSigner, error::CoreError, registration::signed_batch};
+use pigeon_core::{
+    account::BatchSigner,
+    error::CoreError,
+    registration::{PublicationRoom, signed_batch},
+};
 use pigeon_crypto::{account::AccountId, error::DirectoryError, prekeys::PrivateOneTimePrekeys};
 use pigeon_proto::directory::{OneTimePrekey, PrekeyBatch};
 
@@ -17,15 +21,16 @@ use crate::{error::SdkError, profile::Profile};
 pub(in crate::profile::pending_publication) struct BatchFor<'a> {
     /// The peer id of the node the batch is signed for.
     pub(in crate::profile::pending_publication) node_peer_id: &'a [u8],
-    /// How many keys are made. The caller bounds it by the room under the cap
-    /// of held private keys; at most `MAX_ONE_TIME_PREKEYS_PER_PUBLISH` are made.
+    /// How many keys are wanted: the batch makes as many as the cap of held
+    /// private keys leaves room for (`PublicationRoom::up_to`), at most this.
     pub(in crate::profile::pending_publication) count: usize,
     /// The sequence of the batch.
     pub(in crate::profile::pending_publication) sequence: u64,
 }
 
-/// Draws `batch_for.count` one-time keys with random ids that this device never
-/// held or published, signs their public halves for the node of `batch_for`,
+/// Draws up to `batch_for.count` one-time keys, as many as the cap leaves room
+/// for a device that holds `held` private keys, with random ids that this
+/// device never held or published, signs their public halves for the node of `batch_for`,
 /// and returns the batch with the private halves.
 ///
 /// The ids are claimed before the batch is signed (a burned id is safe, 2.6
@@ -38,8 +43,9 @@ pub(in crate::profile::pending_publication) fn signed_new_batch(
     profile: &Profile,
     account_id: &AccountId,
     batch_for: &BatchFor<'_>,
+    held: usize,
 ) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), SdkError> {
-    signed_batch_offering(profile, account_id, batch_for, &[])
+    signed_batch_offering(profile, account_id, batch_for, held, &[])
 }
 
 /// As [`signed_new_batch`], with the public halves `again` of keys the device
@@ -53,8 +59,10 @@ pub(in crate::profile::pending_publication) fn signed_batch_offering(
     profile: &Profile,
     account_id: &AccountId,
     batch_for: &BatchFor<'_>,
+    held: usize,
     again: &[OneTimePrekey],
 ) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), SdkError> {
+    let room = PublicationRoom::up_to(held, batch_for.count);
     let signer = BatchSigner::new(account_id, profile.device().auth_key(), profile.device_id());
     with_claimed_ids(profile, |is_used| {
         signed_batch(
@@ -62,7 +70,7 @@ pub(in crate::profile::pending_publication) fn signed_batch_offering(
             batch_for.node_peer_id,
             batch_for.sequence,
             again,
-            batch_for.count,
+            room,
             is_used,
         )
     })

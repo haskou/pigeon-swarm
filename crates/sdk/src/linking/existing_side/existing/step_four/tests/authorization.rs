@@ -21,7 +21,7 @@ use crate::{
     profile::Profile,
 };
 
-const OTHER_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 
 /// A profile bound to the account of `OTHER_SEED`, in its own folder.
 fn profile_of_b() -> (Profile, tempfile::TempDir) {

@@ -1252,7 +1252,7 @@ mod production_tuple {
             Profile::open_or_create(
                 &database,
                 PASSWORD.as_bytes(),
-                b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
+                pigeon_crypto::mothers::provisioning_a(),
             )
             .unwrap(),
         );

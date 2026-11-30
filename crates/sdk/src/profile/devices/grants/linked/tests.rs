@@ -18,7 +18,7 @@ use crate::{
     profile::{Profile, ProfileError},
 };
 
-const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 const PASSWORD: &str = "linked grants test password";
 
 fn profile() -> (tempfile::TempDir, Profile) {

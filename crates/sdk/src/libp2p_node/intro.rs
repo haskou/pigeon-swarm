@@ -248,11 +248,11 @@ impl IntroNode for Libp2pNode<ClassN> {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_seed::device_id;
     use pigeon_core::account::Account;
     use pigeon_crypto::intro_read_proof::IntroReadProof;
     use pigeon_crypto::{
         account::AccountId,
-        device::DeviceId,
         device_auth::DeviceAuthKey,
         identity_records::{
             RecordSigner,
@@ -264,13 +264,9 @@ mod tests {
 
     use super::*;
 
-    const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+    const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
     const NODE_PEER_ID: &[u8] = b"the peer id the handshake proved";
     const NONCE: [u8; 32] = [7; 32];
-
-    fn device_id(value: u8) -> DeviceId {
-        DeviceId::new(value).unwrap()
-    }
 
     /// An account that lists two devices, the way a contact's verified list does.
     struct Contact {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The fixtures of the stray T1 locator tests: the superseded list, its readers and a real T2 profile.
 
-use super::counting_files::unlocked_kind_of;
+use super::hardware_profile::unlocked_kind_of;
 use super::keys::{locator_path, real_keys};
 use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::local_protection::UnlockedKind;

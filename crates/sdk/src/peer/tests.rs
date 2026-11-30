@@ -8,7 +8,7 @@ mod fold_order;
 mod refusals;
 mod rollback;
 
-use pigeon_core::registration::one_time_prekey_batch;
+use pigeon_core::registration::{PublicationRoom, one_time_prekey_batch};
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 
 use self::fixture::{ALICE_SEED, Person, device, reader};
@@ -25,7 +25,7 @@ async fn published_by_alice(alice: &Person, count: usize) -> DirectoryClient<Mem
         &mut records.private_prekeys,
         &directory.node_peer_id(),
         1,
-        count,
+        PublicationRoom::check(0, count).unwrap(),
         &|_| false,
     )
     .unwrap();

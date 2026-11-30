@@ -2,7 +2,8 @@
 //! The promotion goes through the port.
 
 use super::support::{create, files_left, key_file, key_file_path, sibling};
-use pigeon_platform::key_files::{KeyFileTarget, ReadError, StagingPromotion};
+use crate::file_doubles::{FileOverrides, forward_file_system};
+use pigeon_platform::key_files::StagingPromotion;
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::error::StoreError;
 use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles};
@@ -18,65 +19,16 @@ struct FailingPromotion {
     after_the_rename: bool,
 }
 
-impl FileSystem for FailingPromotion {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
-        PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
+impl FileOverrides for FailingPromotion {
     fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
         if self.after_the_rename {
             PlatformFiles.promote_staging(promotion)?;
         }
         Err(io::Error::from(self.kind))
     }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> std::io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
-    }
 }
+
+forward_file_system!(FailingPromotion);
 
 /// A profile of kind T2 at `database` with its key file and a staging
 /// database, as an activation leaves them right before the promotion; returns

@@ -5,6 +5,7 @@
 use crate::profile::environment::DraftEnvironment;
 use crate::profile::environment::kdf_cost_of_this_build;
 use crate::test_files;
+use crate::test_seed::device_id as id;
 use std::path::PathBuf;
 
 use super::*;
@@ -15,12 +16,8 @@ use pigeon_store::{
     own_records::{self, Observed, OwnRecords},
 };
 
-const SEED: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const SEED: &[u8] = pigeon_crypto::mothers::provisioning_a();
 const PASSWORD: &[u8] = b"device id test password";
-
-fn id(value: u8) -> DeviceId {
-    DeviceId::new(value).unwrap()
-}
 
 fn path(directory: &tempfile::TempDir) -> PathBuf {
     directory.path().join("profile.db")

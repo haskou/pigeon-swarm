@@ -2,18 +2,15 @@
 //! The crash harness the sections share: the file system that crashes at a
 //! chosen operation, the orders and the profile directory.
 
+use crate::file_doubles::{FileOverrides, forward_file_system};
 use std::cell::RefCell;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use pigeon_crypto::local_protection::WrappedRootKey;
-use pigeon_platform::key_files::{
-    KeyFileTarget, ReadError, RecordAttemptError, RecordedAttempt, SiblingFile, StagingPromotion,
-    TargetRole,
-};
-use pigeon_platform::keystore::{KeyLocator, PreparedLocator};
+use pigeon_platform::key_files::{KeyFileTarget, SiblingFile, TargetRole};
 use pigeon_store::error::StoreError;
-use pigeon_store::key_files::{FileSystem, PlatformFiles, SupersededName};
+use pigeon_store::key_files::{FileSystem, PlatformFiles};
 
 use crate::key_files::{directory_listing, wrap_of_kind};
 
@@ -78,11 +75,7 @@ impl CrashingFiles {
     }
 }
 
-impl FileSystem for CrashingFiles {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
+impl FileOverrides for CrashingFiles {
     fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         self.step(Operation::Replace(target.role()))?;
         PlatformFiles.write_atomically(target, bytes)
@@ -98,39 +91,13 @@ impl FileSystem for CrashingFiles {
         PlatformFiles.remove(target)
     }
 
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
     fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
         self.step(Operation::RestrictToOwner)?;
         PlatformFiles.restrict_to_owner(path)
     }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: KeyFileTarget<'lock>,
-        prepared: PreparedLocator,
-    ) -> Result<RecordedAttempt<'lock>, RecordAttemptError> {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(&self, target: KeyFileTarget<'_>, names: &[KeyLocator]) -> io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: KeyFileTarget<'_>,
-        name: SupersededName,
-    ) -> Result<(), RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
-    }
 }
+
+forward_file_system!(CrashingFiles);
 
 /// The crash every step of an order of `steps` operations can take, then the
 /// run that completes.

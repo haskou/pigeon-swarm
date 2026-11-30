@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The check of room for a publication at the recovery site of the bundle step
-//! (`publication.rs`, `start`): a batch that would take the held one-time
+//! (`publication.rs`, `ToPublish::fresh`): a batch that would take the held one-time
 //! prekeys over the cap is refused with the cap error, before any id is drawn
 //! and before anything is kept or sent, and that error comes before the one
 //! that says a set is already held (`Profile::check_room_for_publication`).
@@ -27,16 +27,11 @@ const ADDRESS: &str = "/ip4/127.0.0.1/tcp/4001/p2p/a-scripted-node";
 /// The size of the first batch: the held set every test starts from.
 const FIRST_BATCH: usize = 2;
 
-fn request<'a>(
-    account: &'a Account,
-    keys: &'a AccountKeys,
-    one_time_prekeys: usize,
-) -> KeysRequest<'a> {
+fn request<'a>(account: &'a Account, keys: &'a AccountKeys) -> KeysRequest<'a> {
     KeysRequest {
         account,
         keys,
         node_address: ADDRESS,
-        one_time_prekeys,
         clock: &TestClock,
     }
 }
@@ -64,8 +59,8 @@ impl Published {
         publish_device_keys(
             &mut node,
             &scene.profile,
-            ToPublish::Fresh,
-            &request(&account, &keys, FIRST_BATCH),
+            ToPublish::fresh(&scene.profile, FIRST_BATCH).unwrap(),
+            &request(&account, &keys),
         )
         .await
         .unwrap();
@@ -84,13 +79,18 @@ impl Published {
         one_time_prekeys: usize,
     ) -> (Result<crate::identity::Published, RecoveryError>, usize) {
         let mut node = DirectoryClient::new(ScriptedNode::answering(Vec::new()));
-        let outcome = publish_device_keys(
-            &mut node,
-            &self.scene.profile,
-            ToPublish::Fresh,
-            &request(&self.account, &self.keys, one_time_prekeys),
-        )
-        .await;
+        let outcome = match ToPublish::fresh(&self.scene.profile, one_time_prekeys) {
+            Ok(what) => {
+                publish_device_keys(
+                    &mut node,
+                    &self.scene.profile,
+                    what,
+                    &request(&self.account, &self.keys),
+                )
+                .await
+            }
+            Err(refused) => Err(refused),
+        };
         (outcome, node.into_node().requests.len())
     }
 }

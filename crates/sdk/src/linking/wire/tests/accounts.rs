@@ -52,8 +52,7 @@ use super::{
 };
 
 /// The seed of the existing device's account.
-pub(crate) const SEED: &[u8; 64] =
-    b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+pub(crate) const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 
 /// A clock the tests move by hand, starting at the real time (the records and
 /// bundles are signed with the time of the clock they are made with).

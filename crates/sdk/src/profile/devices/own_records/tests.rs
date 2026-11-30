@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The records a real profile published about itself (PS-478): a `SQLCipher`
+//! The records a real profile published about itself: a `SQLCipher`
 //! file in a temporary directory, Argon2id at its production cost, accounts and
 //! records really signed. A restart is the profile dropped and opened again
 //! from its file.
@@ -28,8 +28,8 @@ mod listing;
 mod offered;
 use crate::{error::SdkError, profile::Profile};
 
-const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-const BOB_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+const ALICE_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
+const BOB_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 const PASSWORD: &str = "own records test password";
 const RECORD_NAME: &str = "own.records.v1";
 
@@ -51,7 +51,7 @@ impl Disk {
         };
         // The first open makes the profile: no other handle is open yet, so it
         // takes the single-open lock, under which the key file of a new
-        // profile is written (card PS-865).
+        // profile is written.
         let profile =
             { Profile::open_or_create(&disk.path, PASSWORD.as_bytes(), disk.seed).unwrap() };
         (disk, profile)
@@ -60,7 +60,7 @@ impl Disk {
     /// Opens the profile from its file: a start of the application.
     ///
     /// The handle that made the disk may still be open, so this one plays
-    /// another process on the file and skips the single-open lock (card PS-730).
+    /// another process on the file and skips the single-open lock.
     fn open(&self) -> Profile {
         Profile::sharing_the_file(|| {
             Profile::open_or_create(&self.path, PASSWORD.as_bytes(), self.seed)
@@ -233,7 +233,7 @@ fn the_same_bytes_kept_again_are_accepted() {
     assert_eq!(held(&profile, &alice).identity_doc_bytes(), doc);
 }
 
-/// The planted control of PS-478: records signed again at the published
+/// The planted control: records signed again at the published
 /// version are other bytes, the profile refuses to replace the published ones
 /// with them, and a receiver that holds the published ones reports them as a
 /// fork. Without the refusal the profile could hand out the second signature.

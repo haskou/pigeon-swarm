@@ -15,7 +15,9 @@ use pigeon_core::{
     error::CoreError,
     outbound::{OutboundConversation, SendingDevice},
     payload::{OutgoingPayload, SizeClass},
-    registration::{FIRST_VERSION, FirstRecords, network_ids, one_time_prekey_batch},
+    registration::{
+        FIRST_VERSION, FirstRecords, PublicationRoom, network_ids, one_time_prekey_batch,
+    },
 };
 use pigeon_crypto::{
     account::{AccountId, claim::ClaimedPqKeyHash},
@@ -339,7 +341,7 @@ fn receiver_as_device(batch_size: usize, device_id: u8) -> Receiver {
         &mut records.private_prekeys,
         NODE_PEER_ID,
         FIRST_VERSION,
-        batch_size,
+        PublicationRoom::check(0, batch_size).unwrap(),
         &|_| false,
     )
     .unwrap();

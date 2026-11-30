@@ -39,7 +39,7 @@ mod intro_misbehaving_peer;
 #[path = "node_wire/receiver.rs"]
 mod receiver;
 
-const BOB_SEED: &[u8; 64] = b"9876543210zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkji";
+const BOB_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 const MARKER: &[u8] = b"PS501-WIRE-MARKER-3b7e90a2";
 
 fn now_ms() -> u64 {

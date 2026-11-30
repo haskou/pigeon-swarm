@@ -84,8 +84,9 @@ impl RecoveryCandidate {
             return Err(RecoveryError::ListingNotConfirmed);
         }
         // Before the listing is confirmed and before any connection: a profile
-        // that published already, or a damaged record, ends here.
-        let what = to_publish(&profile)?;
+        // that published already, a damaged record, or a batch above the cap
+        // ends here.
+        let what = to_publish(&profile, one_time_prekeys)?;
         profile.confirm_listing(&self.account_id, self.identity_doc.keys(), &self.list)?;
         let device_list_version = self.list_version();
         let account = Account::for_device(
@@ -103,7 +104,6 @@ impl RecoveryCandidate {
                 account: &account,
                 keys: self.identity_doc.keys(),
                 node_address: &self.node_address,
-                one_time_prekeys,
                 clock,
             },
         )

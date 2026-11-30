@@ -822,8 +822,12 @@ has a fresh nonce on every seal, so the comparison is on the stored bytes,
 not on a re-sealed copy.
 
 **The cap.** A device holds at most `MAX_HELD_ONE_TIME_PREKEYS` private
-one-time prekeys (spec §4.5). `ensure_room` refuses a publication that
-would go above it with `PrekeyError::HeldPrekeysOverCap`. Nothing is evicted to make room (section 2.6.1 rule 5).
+one-time prekeys (spec §4.5). `room.rs` of
+`pigeon_core::registration` is the one place the cap is computed: `PublicationRoom::check`
+refuses a first publication that would go above it, before any id is drawn (the sdk reports it
+as `PrekeyError::HeldPrekeysOverCap`), and `PublicationRoom::up_to` cuts a refill or an exit
+to the room that is left. `signed_batch` and `one_time_prekey_batch` take the room by value, so
+no batch is drawn without it; `PrivatePrekeys::seal` stays the backstop. Nothing is evicted to make room (section 2.6.1 rule 5).
 
 **Errors.** A record that does not open because its registration id or
 device id do not match is `PrekeyError::PrivatePrekeysDoNotOpen`, not a

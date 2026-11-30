@@ -170,7 +170,7 @@ async fn a_record_without_the_private_keys_was_never_sent_and_is_replaced() {
         &scene.facts(),
         &scene.profile,
         (b"the node of the tail", NODE_ADDRESS),
-        2,
+        scene.profile.check_room_for_publication(2).unwrap(),
         1,
         &pigeon_platform::clock::SystemClock,
     )
@@ -395,10 +395,8 @@ async fn after_a_restart_a_device_revoked_meanwhile_publishes_nothing() {
 #[tokio::test]
 async fn a_seed_of_another_account_is_refused_against_the_profile_binding_and_nothing_is_sent() {
     let scene = Scene::listed(2).await;
-    let other = crate::test_seed::from_provisioning(
-        b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba01",
-    )
-    .unwrap();
+    let other =
+        crate::test_seed::from_provisioning(pigeon_crypto::mothers::provisioning_b()).unwrap();
 
     let outcome = resume_new_device_keys(
         &other,

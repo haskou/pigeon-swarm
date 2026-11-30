@@ -9,7 +9,7 @@ use std::{
 
 use pigeon_core::{
     error::CoreError,
-    registration::{FIRST_VERSION, network_ids, one_time_prekey_batch},
+    registration::{FIRST_VERSION, PublicationRoom, network_ids, one_time_prekey_batch},
 };
 use pigeon_crypto::{
     creation::GROUP_LEN,
@@ -503,7 +503,7 @@ fn the_publication_status_of_an_identity_shows_the_publication_its_profile_kept(
         &mut private,
         NODE_PEER_ID,
         FIRST_VERSION,
-        2,
+        PublicationRoom::check(0, 2).unwrap(),
         &|_| false,
     )
     .unwrap();
@@ -665,7 +665,7 @@ fn the_held_ids_are_used_ids_even_when_no_used_record_names_them() {
         &mut records.private_prekeys,
         b"test node",
         FIRST_VERSION,
-        12,
+        PublicationRoom::check(0, 12).unwrap(),
         &|_| false,
     )
     .unwrap();

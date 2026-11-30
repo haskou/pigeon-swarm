@@ -20,7 +20,7 @@ mod resume;
 
 pub use self::resume::resume_new_device_keys;
 
-use pigeon_core::registration::FIRST_VERSION;
+use pigeon_core::registration::{FIRST_VERSION, PublicationRoom};
 use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
@@ -257,7 +257,7 @@ pub(crate) async fn publish_through<N: DirectoryNode>(
                 node_address,
                 facts,
                 profile,
-                one_time_prekeys,
+                profile.check_room_for_publication(one_time_prekeys)?,
                 clock,
             )?,
             false,
@@ -321,22 +321,21 @@ async fn verify_listing<N: DirectoryNode>(
     }
 }
 
-/// Step 3: sign, write the record, keep the private prekeys.
+/// Step 3: sign, write the record, keep the private prekeys. `room` is the
+/// proof that the batch fits under the cap, made before any id is drawn.
 fn start<N: DirectoryNode>(
     directory: &DirectoryClient<N>,
     node_address: &str,
     facts: &KeyFacts<'_>,
     profile: &Profile,
-    one_time_prekeys: usize,
+    room: PublicationRoom,
     clock: &dyn Clock,
 ) -> Result<PendingPublication, PublishKeysError> {
-    // Before an id is drawn, so a refused publication burns none.
-    profile.check_room_for_publication(one_time_prekeys)?;
     let built = build::build(
         facts,
         profile,
         (&directory.node_peer_id(), node_address),
-        one_time_prekeys,
+        room,
         FIRST_VERSION,
         clock,
     )?;

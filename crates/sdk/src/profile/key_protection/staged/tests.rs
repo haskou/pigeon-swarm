@@ -33,7 +33,7 @@ use crate::profile::{
 };
 use crate::test_file_system::{FileOverrides, Forwarding};
 
-const PASSWORD: &str = "correct horse battery staple";
+use crate::test_seed::PASSWORD;
 
 #[test]
 fn a_refusal_of_the_attempt_list_or_of_a_locator_is_refused_before_the_first_write() {

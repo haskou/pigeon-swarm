@@ -24,8 +24,7 @@ use pigeon_sdk::{
 use super::mailboxes::PUBLIC_NETWORK;
 
 /// The seed of the account the linking tests link.
-pub const SEED_TEXT: &[u8; 64] =
-    b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+pub const SEED_TEXT: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 
 /// The existing device: the account's seed, its first device and the records
 /// it signed.

@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/publication_room_cannot_be_cloned.rs:6:5
+  |
+5 | fn probe(room: &PublicationRoom) -> PublicationRoom {
+  |                                     --------------- expected `PublicationRoom` because of return type
+6 |     room.clone()
+  |     ^^^^^^^^^^^^ expected `PublicationRoom`, found `&PublicationRoom`
+  |
+note: `PublicationRoom` does not implement `Clone`, so `&PublicationRoom` was cloned instead
+ --> tests/ui/fail/publication_room_cannot_be_cloned.rs:6:5
+  |
+6 |     room.clone()
+  |     ^^^^

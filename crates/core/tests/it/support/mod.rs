@@ -22,7 +22,9 @@ use pigeon_core::{
     inbox::{Inbox, OpenOutcome, ReceivingDevice},
     outbound::{OutboundConversation, SendingDevice},
     payload::{BlobSource, OutgoingPayload, SizeClass},
-    registration::{FIRST_VERSION, first_records, network_ids, one_time_prekey_batch},
+    registration::{
+        FIRST_VERSION, PublicationRoom, first_records, network_ids, one_time_prekey_batch,
+    },
 };
 use pigeon_crypto::{
     clock::Clock,
@@ -120,7 +122,7 @@ pub fn peer_holding(seed: &[u8; 64], batch_size: usize) -> Peer {
             &mut records.private_prekeys,
             NODE_PEER_ID,
             FIRST_VERSION,
-            batch_size,
+            PublicationRoom::check(0, batch_size).unwrap(),
             &|_| false,
         )
         .unwrap()

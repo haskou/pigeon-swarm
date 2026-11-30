@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A device leaves its account on its own say-so (ADR 0027 sections 2.3 and
-//! 2.4; card PS-804): the own-key revocation behind the gate for an active and
+//! 2.4): the own-key revocation behind the gate for an active and
 //! a standby device, the removed device that signs and sends nothing, and the
-//! deletion of the profile, its T1 item included (card PS-963).
+//! deletion of the profile, its T1 item included.
 
 use crate::test_files;
 use std::{
@@ -55,7 +55,7 @@ use crate::{
     test_file_system::{FileOverrides, Forwarding},
 };
 
-const OTHER_SEED: &[u8; 64] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 
 fn authorization(scene: &Scene) -> UserAuthorization {
     UserAuthorization::for_test(&scene.profile.stored_account().unwrap())
@@ -197,7 +197,7 @@ fn deleting_this_device_profile_removes_the_database_and_the_key_file() {
     drop(directory);
 }
 
-/// Card PS-865 finding E6, S4 of card PS-963: the deletion takes the locator of
+/// Cases E6 and S4: the deletion takes the locator of
 /// every hardware kind too (here the stray locator of a T0 kind a crashed kind
 /// change left), asks the store nothing for a profile with no T1 locator, and
 /// leaves only the lock sidecar, which is never removed. A T1 locator that
@@ -223,7 +223,7 @@ fn deleting_this_device_profile_leaves_no_locator_and_only_the_lock_sidecar() {
     assert_eq!(left, ["profile.db.lock"]);
 }
 
-/// Card PS-871: the temporaries a crash left beside the key file and a locator
+/// The temporaries a crash left beside the key file and a locator
 /// hold sealed wraps, and the deletion takes them too.
 #[test]
 fn deleting_this_device_profile_leaves_no_temporary_and_only_the_lock_sidecar() {
@@ -333,7 +333,7 @@ impl OutboundNode for NoOutbound {
     }
 }
 
-crate::port::impl_no_intro_queue!(NoOutbound);
+crate::scripted::impl_no_intro_queue!(NoOutbound);
 
 impl NodeConnector for NoConnections {
     type Own = NoOwn;
@@ -354,7 +354,7 @@ impl NodeConnector for NoConnections {
     }
 }
 
-crate::port::impl_no_directory!(NoConnections);
+crate::scripted::impl_no_directory!(NoConnections);
 
 #[tokio::test]
 async fn a_messenger_over_the_profile_of_a_removed_device_sends_nothing() {
@@ -450,7 +450,7 @@ async fn a_removed_device_publishes_no_revocation_of_its_own_key_even_when_the_l
     assert_eq!(node.requests(), Vec::new(), "nothing was fetched or sent");
 }
 
-// ---- the T1 item goes with the profile (card PS-963, holder SL-HOLD-PS963-r2 5/7) ----
+// ---- the T1 item goes with the profile (case 5/7) ----
 
 /// A scripted `os-keychain` store for the deletion: it stands in for the
 /// credential store, never the real bus, answers `availability` and `removal`,
@@ -547,7 +547,7 @@ impl FileOverrides for DatabaseStays {
 const T1_NAME: &[u8] = b"pigeon-swarm-t1:0123456789abcdef0123456789abcdef";
 
 /// Leaves a canonical locator of kind `0x10` naming [`T1_NAME`] beside the
-/// opened profile at `path` (holder 3/7 H6r: before card PS-959 the profile opens
+/// opened profile at `path` (case 3/7 H6r: the profile opens
 /// only as T2, so the locator is planted after the open).
 fn plant_a_t1_locator(path: &Path) {
     test_files::write(

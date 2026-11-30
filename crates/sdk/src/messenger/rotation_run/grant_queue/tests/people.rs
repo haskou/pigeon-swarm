@@ -10,7 +10,7 @@ use std::{cell::RefCell, future::Future, sync::Arc, time::Duration};
 
 use pigeon_core::{
     account::Account,
-    registration::{FIRST_VERSION, network_ids, one_time_prekey_batch},
+    registration::{FIRST_VERSION, PublicationRoom, network_ids, one_time_prekey_batch},
 };
 use pigeon_crypto::{
     account::AccountId,
@@ -304,7 +304,7 @@ impl Correspondent {
                 &mut records.private_prekeys,
                 b"mesh node",
                 FIRST_VERSION,
-                3,
+                PublicationRoom::check(0, 3).unwrap(),
                 &|_| false,
             )
             .unwrap();

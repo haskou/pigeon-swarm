@@ -10,7 +10,7 @@ use super::{
 };
 use crate::profile::{Profile, ProfileError, StoredRecord};
 
-const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 const PASSWORD: &[u8] = b"activation records test password";
 const INITIATOR: [u8; 32] = [0x3C; 32];
 

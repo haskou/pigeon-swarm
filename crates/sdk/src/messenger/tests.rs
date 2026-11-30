@@ -101,7 +101,7 @@ impl OutboundNode for OutboundOnly {
     }
 }
 
-crate::port::impl_no_intro_queue!(OutboundOnly);
+crate::scripted::impl_no_intro_queue!(OutboundOnly);
 
 impl NodeConnector for Connector {
     type Own = OwnNode;
@@ -122,7 +122,7 @@ impl NodeConnector for Connector {
     }
 }
 
-crate::port::impl_no_directory!(Connector);
+crate::scripted::impl_no_directory!(Connector);
 
 type TestMessenger = Messenger<'static, Connector>;
 type TestReceiver = Receiver<'static, OwnNode, OutboundOnly>;

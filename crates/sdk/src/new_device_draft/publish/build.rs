@@ -3,13 +3,13 @@
 //! private halves that go with them.
 //!
 //! The construction is `pigeon_core::recovery::recovery_bundle` and
-//! `pigeon_core::registration::one_time_prekey_batch`, over the pieces `Linked`
-//! lends (the seed by reference, the profile's device key and registration id).
+//! `Profile::signed_first_batch`, over the pieces `Linked` lends (the seed by
+//! reference, the profile's device key and registration id).
 
 use pigeon_core::{
     account::{BatchSigner, SigningDevice},
     recovery::recovery_bundle,
-    registration::one_time_prekey_batch,
+    registration::PublicationRoom,
 };
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::prekeys::PrivatePrekeys;
@@ -17,10 +17,7 @@ use pigeon_crypto::prekeys::PrivatePrekeys;
 use super::KeyFacts;
 use crate::{
     error::SdkError,
-    profile::{
-        Profile,
-        pending_publication::{PendingPublication, with_claimed_ids},
-    },
+    profile::{Profile, pending_publication::PendingPublication},
 };
 
 /// What step 3 keeps and step 4 sends.
@@ -31,7 +28,7 @@ pub(in crate::new_device_draft) struct Built {
     pub(in crate::new_device_draft) private_prekeys: PrivatePrekeys,
 }
 
-/// Signs the bundle at `version` and a batch of `one_time_prekeys` keys for the
+/// Signs the bundle at `version` and a batch of the keys `room` allows for the
 /// node with `node_peer_id`, reached at `node_address` (kept in the record so a
 /// retry that picks another node learns where to go), at the same sequence. The ids of the batch are
 /// drawn among those the profile has neither held nor published, and recorded
@@ -40,7 +37,7 @@ pub(in crate::new_device_draft) fn build(
     facts: &KeyFacts<'_>,
     profile: &Profile,
     (node_peer_id, node_address): (&[u8], &str),
-    one_time_prekeys: usize,
+    room: PublicationRoom,
     version: u64,
     clock: &dyn Clock,
 ) -> Result<Built, SdkError> {
@@ -53,16 +50,12 @@ pub(in crate::new_device_draft) fn build(
     )?;
     let mut bundle = recovery_bundle(&device, version, clock)?;
     let signer = BatchSigner::new(facts.account_id, device_key, facts.device_id);
-    let batch = with_claimed_ids(profile, |is_used| {
-        one_time_prekey_batch(
-            &signer,
-            &mut bundle.private_prekeys,
-            node_peer_id,
-            version,
-            one_time_prekeys,
-            is_used,
-        )
-    })?;
+    let batch = profile.signed_first_batch(
+        room,
+        &signer,
+        &mut bundle.private_prekeys,
+        (node_peer_id, version),
+    )?;
     Ok(Built {
         pending: PendingPublication::new(
             node_peer_id.to_vec(),

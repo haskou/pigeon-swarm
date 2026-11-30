@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The removal of the locators of other kinds after an unlock, and the refusals of a token that does not match.
 
-use super::support::counting_files::{CountingFiles, hardware_key_file, unlocked_kind_of};
+use super::support::hardware_profile::{hardware_key_file, unlocked_kind_of};
 use super::support::keys::{locator_path, real_keys};
 use super::support::stray_fixtures::{SUPERSEDED, listed, plant_t1_locator, t1_name};
+use crate::file_doubles::CountingFiles;
 use crate::shared::with_environment;
 use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::local_protection::change_password;
@@ -162,7 +163,7 @@ fn a_locator_removal_with_the_lock_of_another_database_is_refused_before_any_fil
         counted_files_of_two.remove_other_locators(&mut lock_of_one, token),
         Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
-    assert_eq!(counting.operations.get(), 0, "no read, write or remove");
+    assert_eq!(counting.calls.get(), 0, "no read, write or remove");
     assert!(locator_path(&two, 0x01).exists());
     assert!(locator_path(&two, 0x10).exists());
 }

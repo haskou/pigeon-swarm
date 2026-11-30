@@ -3,6 +3,7 @@
 //! implement. The compiler answers, not a reading of the source: an
 //! implementation in any module or crate of the build shows here.
 
+use crate::test_seed::device_id;
 use std::fmt;
 
 use pigeon_core::account::Account;
@@ -68,10 +69,6 @@ fn account_id() -> AccountId {
         .unwrap()
         .account_id()
         .unwrap()
-}
-
-fn device_id(value: u8) -> DeviceId {
-    DeviceId::new(value).unwrap()
 }
 
 fn names(byte: u8) -> IntroBlobNames {

@@ -20,7 +20,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use pigeon_core::registration::one_time_prekey_batch;
+use pigeon_core::registration::{PublicationRoom, one_time_prekey_batch};
 use pigeon_crypto::{
     identity_records::device_list::observation::notice::OwnDeviceNoticeKind,
     intro_queue_key::intro_queue_key,
@@ -191,6 +191,8 @@ impl World {
     pub async fn second_publishes_prekeys(&mut self) -> Answer {
         let mut directory = directory_of(self.node(BUNDLE_NODE)).await;
         self.prekey_sequence += 1;
+        let room = PublicationRoom::check(self.second_prekeys.one_time_prekey_ids().len(), PREKEYS)
+            .unwrap();
         let batch = one_time_prekey_batch(
             &self
                 .second_account
@@ -199,7 +201,7 @@ impl World {
             &mut self.second_prekeys,
             &directory.node_peer_id(),
             self.prekey_sequence,
-            PREKEYS,
+            room,
             &|_| false,
         )
         .expect("a prekey batch");

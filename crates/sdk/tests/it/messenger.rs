@@ -33,7 +33,7 @@ use crate::support;
 use crate::support::mailboxes::named_network as network;
 use support::fake_network::{Class, FakeNetwork};
 
-const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const ALICE_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 const NODE_A: &str = "node-a";
 const NODE_B: &str = "node-b";
 const NOW_SECONDS: u64 = 1_700_000_000;

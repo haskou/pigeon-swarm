@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The unconfirmed mark of a recovery (ADR 0025 2.8.4, the recovery paragraph;
-//! card PS-733) in a real profile: a `SQLCipher` file, real signatures. The
+//! The unconfirmed mark of a recovery (ADR 0025 2.8.4, the recovery paragraph)
+//! in a real profile: a `SQLCipher` file, real signatures. The
 //! lists name the profile's own device key, since the mark is about it.
 
 use crate::profile::environment::DraftEnvironment;
+use crate::test_seed::device_id as id;
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
 use pigeon_crypto::{
-    device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     error::RecordError,
     identity_records::{
@@ -25,10 +25,6 @@ use crate::{
     identity::DeviceIdentity,
     profile::{Profile, ProfileError},
 };
-
-fn id(value: u8) -> DeviceId {
-    DeviceId::new(value).unwrap()
-}
 
 fn key() -> DeviceAuthPublicKey {
     DeviceAuthKey::generate_for_tests()

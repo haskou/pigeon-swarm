@@ -134,6 +134,7 @@ const fn prekey_batch::VerifiedPrekeyBatch::sequence(&self)->u64
 const fn prekeys::PublicBundle::device_key(&self)->Option<&DeviceAuthPublicKey>
 const fn prekeys::StaticPrekeyIds::kyber_prekey_id(&self)->u32
 const fn prekeys::StaticPrekeyIds::signed_prekey_id(&self)->u32
+const fn prekeys::window::window_has_passed(start:u64,now:u64,window:u64)->bool
 const fn random::padding_fresh::PaddingFreshBytes::as_bytes(&self)->&[u8;PADDING_FRESH_BYTES]
 const fn registration_id::RegistrationId::get(self)->u32
 const fn registration_id::RegistrationId::new(value:u32)->Result<Self,CryptoError>
@@ -1321,6 +1322,7 @@ mod password
 mod prekey_batch
 mod prekeys
 mod prekeys::retired
+mod prekeys::window
 mod random
 mod random::padding_fresh
 mod random::uniform

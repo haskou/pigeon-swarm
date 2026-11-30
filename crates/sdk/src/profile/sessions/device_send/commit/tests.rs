@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The holder check of the commit of a send (PS-348, ADR 0011 section 2.6 point
+//! The holder check of the commit of a send (ADR 0011 section 2.6 point
 //! 6.5): the device a session is for must still be the active holder of its id
 //! in the contact the commit compares against. A real profile holds the contact
 //! of an account; the lists are real signed lists, and the device is the key
@@ -23,7 +23,7 @@ use super::*;
 use crate::{contacts::Source, test_signing};
 
 const PASSWORD: &[u8] = b"holder check test password";
-const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 
 struct TestClock;
 
@@ -49,7 +49,7 @@ fn scene() -> Scene {
     let profile = Profile::open_or_create(
         &directory.path().join("profile.db"),
         PASSWORD,
-        b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98",
+        pigeon_crypto::mothers::provisioning_b(),
     )
     .unwrap();
     let contact = Account::for_device(

@@ -3,11 +3,11 @@
 //! records, a real profile and real libsignal sessions; only the directory wire
 //! is scripted. Each test names the rule it holds.
 
+use crate::test_seed::device_id as device;
 use std::time::Duration;
 
 use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::{
-    device::DeviceId,
     device_auth::DeviceAuthPublicKey,
     identity_records::device_list::{DeviceStatus, VerifiedDeviceList},
 };
@@ -26,10 +26,6 @@ use crate::profile::own_records::MAX_LISTING_ATTEMPTS;
 mod authorization;
 mod offered;
 mod standby;
-
-fn device(id: u8) -> DeviceId {
-    DeviceId::new(id).expect("device id")
-}
 
 fn verified(scene: &Scene, bytes: &[u8]) -> VerifiedDeviceList {
     VerifiedDeviceList::verify(bytes, scene.existing.doc.keys(), None).expect("a verified list")

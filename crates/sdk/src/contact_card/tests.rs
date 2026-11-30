@@ -7,10 +7,8 @@ use libp2p::{Multiaddr, PeerId};
 use super::*;
 
 fn account() -> AccountId {
-    let seed = crate::test_seed::from_provisioning(
-        b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
-    )
-    .unwrap();
+    let seed =
+        crate::test_seed::from_provisioning(pigeon_crypto::mothers::provisioning_a()).unwrap();
     *pigeon_core::account::seed_account_keys(&seed)
         .unwrap()
         .account_id()

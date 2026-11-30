@@ -9,7 +9,7 @@ use pigeon_crypto::{device::DeviceId, registration_id::RegistrationId};
 use super::*;
 use crate::profile::AuthorizationError;
 
-const OTHER_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 
 async fn refused_with(scene: &mut Scene, authorization: UserAuthorization) {
     let offer = scene.confirmed().await;

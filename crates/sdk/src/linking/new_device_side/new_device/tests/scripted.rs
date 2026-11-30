@@ -4,6 +4,7 @@
 //! that counts how often it was asked. The reply, the keys and the wait run
 //! against real nodes in `tests/it/linking_new_device.rs`.
 
+use crate::scripted::{NoDirectoryNode, ServesRecord};
 use std::{
     collections::VecDeque,
     sync::{
@@ -14,13 +15,12 @@ use std::{
 };
 
 use pigeon_platform::clock::{Clock as _, SystemClock};
-use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_proto::mailbox_id::MailboxId;
 
 use super::super::{DeviceDraft, DeviceDrafter, DraftError, ProvisionedSeed};
 use crate::{
     error::TransportError,
-    port::{DirectoryConnector, DirectoryNode, NodeConnector, OutboundNode, OwnMailboxNode},
+    port::{DirectoryConnector, NodeConnector, OutboundNode, OwnMailboxNode},
 };
 use pigeon_crypto::{
     mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration,
@@ -95,24 +95,7 @@ impl OutboundNode for NoOutbound {
     }
 }
 
-crate::port::impl_no_intro_queue!(NoOutbound);
-
-/// A directory connection that never exists.
-pub(super) struct NoDirectory;
-
-impl DirectoryNode for NoDirectory {
-    fn node_peer_id(&self) -> Vec<u8> {
-        Vec::new()
-    }
-
-    async fn request(
-        &mut self,
-        _request: DirectoryRequest,
-        _via: &crate::port::ViaClient,
-    ) -> Result<DirectoryResponse, TransportError> {
-        Err(TransportError::TimedOut)
-    }
-}
+crate::scripted::impl_no_intro_queue!(NoOutbound);
 
 impl NodeConnector for NoNodes {
     type Own = NoOwn;
@@ -129,9 +112,9 @@ impl NodeConnector for NoNodes {
 }
 
 impl DirectoryConnector for NoNodes {
-    type Node = NoDirectory;
+    type Node = NoDirectoryNode;
 
-    async fn connect_directory(&self, _address: &str) -> Result<NoDirectory, TransportError> {
+    async fn connect_directory(&self, _address: &str) -> Result<NoDirectoryNode, TransportError> {
         Err(self.refuse())
     }
 }
@@ -331,7 +314,7 @@ impl OutboundNode for AcceptingOutbound {
     }
 }
 
-crate::port::impl_no_intro_queue!(AcceptingOutbound);
+crate::scripted::impl_no_intro_queue!(AcceptingOutbound);
 
 impl NodeConnector for ScriptedOwnNodes {
     type Own = ScriptedOwn;
@@ -360,25 +343,6 @@ impl NodeConnector for ScriptedOwnNodes {
         Err(TransportError::connect(std::io::Error::other(
             "the scripted node set has no class N node",
         )))
-    }
-}
-
-/// A directory connection that serves one record to every request.
-pub(super) struct ServesRecord(Vec<u8>);
-
-impl DirectoryNode for ServesRecord {
-    fn node_peer_id(&self) -> Vec<u8> {
-        Vec::new()
-    }
-
-    async fn request(
-        &mut self,
-        _request: DirectoryRequest,
-        _via: &crate::port::ViaClient,
-    ) -> Result<DirectoryResponse, TransportError> {
-        Ok(DirectoryResponse::FetchRecord {
-            record: self.0.clone(),
-        })
     }
 }
 

@@ -20,8 +20,7 @@ use pigeon_sdk::linking_code::CheckCode;
 use super::*;
 
 /// The seed of the observer's account, which is not the user's.
-const OBSERVER_SEED: &[u8; 64] =
-    b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const OBSERVER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 
 /// The confirmed offer of an existing device over the real wire.
 type Confirmed = ConfirmedOffer<<Libp2pConnector as LinkingConnector>::Node>;

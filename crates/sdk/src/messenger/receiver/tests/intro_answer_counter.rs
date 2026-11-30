@@ -27,7 +27,7 @@ use std::{
 use pigeon_core::{
     account::Account,
     payload::{BlobSource, SizeClass},
-    registration::{FIRST_VERSION, network_ids, one_time_prekey_batch},
+    registration::{FIRST_VERSION, PublicationRoom, network_ids, one_time_prekey_batch},
 };
 use pigeon_crypto::{
     account::AccountId, clock::Clock, device::DeviceId,
@@ -124,7 +124,7 @@ async fn peer(seed: &'static [u8; 64]) -> (Peer, Published) {
         &mut records.private_prekeys,
         &published.node_peer_id(),
         FIRST_VERSION,
-        3,
+        PublicationRoom::check(0, 3).unwrap(),
         &|_| false,
     )
     .unwrap();

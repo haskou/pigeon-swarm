@@ -1,14 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0008 — Keystore second factor: hardware PRF per platform and three explicit tiers
 
-- Status: **Accepted** (2026-10-23) for the factor contract, the per-platform mechanisms and the tier policy
+- Status: **Accepted** for the factor contract, the per-platform mechanisms and the tier policy
   (technical-director decision within spec §3.3 and the S6 row of §8), the exact factor port (2.7), the kind byte
   ids and one construction per kind (2.8), the unlock modes and the no-downgrade checks (2.9), the locator file
   (2.10), the known-answer vectors (2.11) and what same-user malware can do with the chip (2.12). **Two decisions
   are open and are not taken here** (2.5): the macOS route (Swift shim or signed app) and whether the host may run
-  Rust on macOS hardware. The third, whether the T0 no-password mode needs user presence (2.5 D3), was decided by the project owner on 2026-10-23: it does. The factor derivations are own constructions and need the security-lead's
+  Rust on macOS hardware. The third, whether the T0 no-password mode needs user presence (2.5 D3), was decided by the project owner: it does. The factor derivations are own constructions and need the security-lead's
   review (spec §9).
-- Date: 2026-10-23
 - Spec: `docs/architecture/v1-design.md` §2.1 (`platform`), §3.3, §3.4, §3.5, §8 (S6), §9. The values and rules of
   the second factor are in section 2 of this page.
 - Inputs: spike S6 report (not in the public tree), spec §3.3.5, §3.3.6 (the factor port and the unlock labels), spec §3.13.2
@@ -20,25 +19,6 @@
   run (2.6). The known-answer vectors of 2.11 were computed by two independent
   implementations (RustCrypto `p256` and `@noble/curves`), both checked first against RFC 9380 Appendix J.1.1,
   and the HKDF/HMAC rows by OpenSSL 3.6.3; `crates/crypto/tests/it/factor_vectors.rs` pins the file in CI.
-
-Amended 2026-10-23: platform returns only the raw output; T2 label; failure classes; T1 exception.
-Amended 2026-10-23: kinds, port, modes, locator file, vectors; security review.
-Amended 2026-10-23: D3: the no-password mode needs user presence.
-Amended 2026-10-24: 2.12, same-user malware.
-Amended 2026-10-30: threat-model pointers.
-Amended 2026-10-31: port as built; the T1 value is the hedged derivation of ADR 0013 row 20.
-Amended 2026-11-04: the Linux T1 adapter; signed residual of 2.3 rule 7 (b).
-Amended 2026-11-05: prepare, record, create; the attempt list; residual R4.
-Amended 2026-11-06: superseded names, re-wrap onto T1, profile removal, profile flow.
-Amended 2026-11-07: the profile-removal residual signed and the failed-set-up residual confirmed.
-Amended 2026-11-08: as-built corrections and closing work of the residuals.
-Amended 2026-11-09: overflow uid.
-Amended 2026-11-12: first-call race.
-Amended 2026-11-16: R-FCR reopened at Low.
-Amended 2026-11-16: values moved to spec §3.15; this page keeps the reasons.
-Amended 2026-11-19: R-FCR closed.
-Amended 2026-11-23: the values and rules of spec §3.15 are back in section 2; the macOS, Windows and TPM designs are marked not built yet.
-Amended 2026-11-26: 2.10: the reasons of the platform modules `profile_lock`, `key_files`, `target`, `reserved_names`, `temporaries` and `promotion`, moved out of their module docs.
 
 ## 1. Context
 

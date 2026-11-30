@@ -5,6 +5,7 @@
 //! transport is a double. The same states against a real node are in
 //! `tests/it/recovery/resume_publication.rs`.
 
+use pigeon_core::registration::PublicationRoom;
 use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_proto::directory::DeviceBundle;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
@@ -15,7 +16,7 @@ use crate::{
     directory::DirectoryClient,
     error::SdkError,
     profile::{
-        NodeFaultCause, ProfileError, StoredRecord, own_observation::tests::Scene,
+        NodeFaultCause, Profile, ProfileError, StoredRecord, own_observation::tests::Scene,
         pending_publication::RECORD_NAME,
     },
     recovery::{
@@ -38,6 +39,14 @@ fn taking_both() -> ScriptedNode {
     ])
 }
 
+/// The size of the batch every publication of these tests signs.
+const BATCH: usize = 2;
+
+/// The proof that [`BATCH`] keys fit under the cap of this profile.
+fn room_for(profile: &Profile) -> PublicationRoom {
+    profile.check_room_for_publication(BATCH).unwrap()
+}
+
 fn request<'a>(
     account: &'a pigeon_core::account::Account,
     keys: &'a AccountKeys,
@@ -46,7 +55,6 @@ fn request<'a>(
         account,
         keys,
         node_address: ADDRESS,
-        one_time_prekeys: 2,
         clock: &TestClock,
     }
 }
@@ -62,19 +70,20 @@ async fn a_record_without_kept_keys_is_replaced_and_the_resume_signs_a_new_bundl
         &DirectoryClient::new(taking_both()),
         &scene.profile,
         &request(&account, &keys),
+        room_for(&scene.profile),
     )
     .unwrap();
     scene.profile.keep_pending_publication(&stale).unwrap();
     assert!(matches!(
-        to_publish(&scene.profile).unwrap(),
-        ToPublish::Fresh
+        to_publish(&scene.profile, BATCH).unwrap(),
+        ToPublish::Fresh(_)
     ));
     let mut directory = DirectoryClient::new(taking_both());
 
     publish_device_keys(
         &mut directory,
         &scene.profile,
-        ToPublish::Fresh,
+        ToPublish::fresh(&scene.profile, BATCH).unwrap(),
         &request(&account, &keys),
     )
     .await
@@ -100,6 +109,7 @@ async fn a_publication_whose_keys_do_not_load_sends_nothing() {
         &DirectoryClient::new(taking_both()),
         &scene.profile,
         &request(&account, &keys),
+        room_for(&scene.profile),
     )
     .unwrap();
     // The state said "interrupted", but the held set is not there to load.
@@ -132,6 +142,7 @@ async fn a_damaged_record_resends_nothing_and_stays_as_it_was() {
             &DirectoryClient::new(taking_both()),
             &scene.profile,
             &request(&account, &keys),
+            room_for(&scene.profile),
         )
         .unwrap();
         if keys_are_kept {
@@ -143,7 +154,7 @@ async fn a_damaged_record_resends_nothing_and_stays_as_it_was() {
         scene.damage(RECORD_NAME, b"not a publication");
 
         for _ in 0..2 {
-            let outcome = to_publish(&scene.profile);
+            let outcome = to_publish(&scene.profile, BATCH);
 
             assert!(
                 matches!(
@@ -164,14 +175,19 @@ async fn a_removed_device_resends_nothing() {
     let account = scene.profile.stored_account().unwrap();
     let keys = scene.keys();
     let mut directory = DirectoryClient::new(taking_both());
-    let (pending, private) =
-        sign_publication(&directory, &scene.profile, &request(&account, &keys)).unwrap();
+    let (pending, private) = sign_publication(
+        &directory,
+        &scene.profile,
+        &request(&account, &keys),
+        room_for(&scene.profile),
+    )
+    .unwrap();
     scene
         .profile
         .keep_publication::<ProfileError>(&pending, &private)
         .unwrap();
     assert!(matches!(
-        to_publish(&scene.profile).unwrap(),
+        to_publish(&scene.profile, BATCH).unwrap(),
         ToPublish::Again(_)
     ));
     scene.remove_this_device();
@@ -179,7 +195,7 @@ async fn a_removed_device_resends_nothing() {
     let outcome = publish_device_keys(
         &mut directory,
         &scene.profile,
-        to_publish(&scene.profile).unwrap(),
+        to_publish(&scene.profile, BATCH).unwrap(),
         &request(&account, &keys),
     )
     .await;
@@ -217,6 +233,7 @@ fn kept_publication() -> Kept {
         &DirectoryClient::new(taking_both()),
         &scene.profile,
         &request(&account, &keys),
+        room_for(&scene.profile),
     )
     .unwrap();
     scene
@@ -257,7 +274,7 @@ impl Kept {
         publish_device_keys(
             directory,
             &self.scene.profile,
-            to_publish(&self.scene.profile).unwrap(),
+            to_publish(&self.scene.profile, BATCH).unwrap(),
             &request(&self.account, &self.keys),
         )
         .await
@@ -566,7 +583,7 @@ async fn a_profile_made_again_on_the_path_holds_no_signed_floor_record() {
     publish_device_keys(
         &mut DirectoryClient::new(taking_both()),
         &scene.profile,
-        ToPublish::Fresh,
+        ToPublish::fresh(&scene.profile, BATCH).unwrap(),
         &request(&account, &keys),
     )
     .await
@@ -592,7 +609,7 @@ async fn a_profile_made_again_on_the_path_holds_no_signed_floor_record() {
     let again = crate::profile::Profile::open_or_create(
         &path,
         b"a password for the profile made again",
-        b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
+        pigeon_crypto::mothers::provisioning_a(),
     )
     .unwrap();
 

@@ -221,7 +221,7 @@ impl RecoveryCandidate {
         profile: &Profile,
         clock: &dyn Clock,
     ) -> Result<(), RecoveryError> {
-        let ToPublish::Again(pending) = to_publish(profile)? else {
+        let ToPublish::Again(pending) = to_publish(profile, 0)? else {
             return Err(RecoveryError::PublicationNotStuck);
         };
         let node_address = pending.node_address().to_owned();
@@ -234,7 +234,6 @@ impl RecoveryCandidate {
                 account: &profile.stored_account()?,
                 keys: self.identity_doc.keys(),
                 node_address: &node_address,
-                one_time_prekeys: 0,
                 clock,
             },
         )

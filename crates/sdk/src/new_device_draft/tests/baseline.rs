@@ -26,7 +26,7 @@ use crate::{
     profile::{Profile, own_observation::OwnDeviceEvent},
 };
 
-const PASSWORD: &str = "a password for the new device";
+use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
 fn key_larger_than(key: &DeviceAuthPublicKey) -> DeviceAuthPublicKey {
     loop {

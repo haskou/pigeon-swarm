@@ -3,9 +3,9 @@
 //! `DeviceList`, the contact made by the acceptance rules. Each test names one
 //! way a device id can fail to have the holder a caller asks for.
 
+use crate::test_seed::device_id as device;
 use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
-    device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::{RecordSigner, device_list::DeviceSet},
     mothers,
@@ -14,10 +14,6 @@ use pigeon_crypto::{
 
 use super::same_holder;
 use crate::contacts::{KnownTrust, Source, StoredContact, accept_from};
-
-fn device(id: u8) -> DeviceId {
-    DeviceId::new(id).unwrap()
-}
 
 fn key() -> DeviceAuthPublicKey {
     DeviceAuthKey::generate_for_tests()

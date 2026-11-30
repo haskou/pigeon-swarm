@@ -2,10 +2,8 @@
 //! The owner-only mode of the key file and of the locators.
 
 use super::support::{create, key_file, key_file_path, locator, locator_path};
-use pigeon_platform::key_files::{
-    KeyFileTarget, ReadError, StagingPromotion, is_owner_only, permission_bits,
-    widen_permission_bits,
-};
+use crate::file_doubles::{FileOverrides, forward_file_system};
+use pigeon_platform::key_files::{is_owner_only, permission_bits, widen_permission_bits};
 use pigeon_store::error::StoreError;
 use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles};
 use std::cell::Cell;
@@ -112,27 +110,7 @@ struct OnePathUntightenable {
     tightened: Cell<usize>,
 }
 
-impl FileSystem for OnePathUntightenable {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
-        PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
+impl FileOverrides for OnePathUntightenable {
     fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
         if path == self.refused {
             return Err(io::Error::other("the mode cannot be changed"));
@@ -140,38 +118,9 @@ impl FileSystem for OnePathUntightenable {
         self.tightened.set(self.tightened.get() + 1);
         PlatformFiles.restrict_to_owner(path)
     }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> std::io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
-    }
 }
+
+forward_file_system!(OnePathUntightenable);
 
 /// A key file that cannot be tightened must not skip
 /// the locator of its kind, and the first error still reaches the caller.

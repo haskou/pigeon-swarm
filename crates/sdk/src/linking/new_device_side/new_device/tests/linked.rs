@@ -6,6 +6,7 @@
 //! draft (real keys, the unit-test Argon2id cost) and lists the existing device
 //! really signed; only the directory is scripted.
 
+use crate::scripted::ServesRecordNodes;
 use std::{sync::Mutex, time::Duration};
 
 use pigeon_crypto::{
@@ -13,7 +14,6 @@ use pigeon_crypto::{
     identity_records::device_list::VerifiedDeviceList, mothers,
 };
 use pigeon_new_device::{Held, NodeRotation, ProvisioningPort as _, Waiting};
-use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 
 use super::{
     super::{
@@ -26,7 +26,6 @@ use super::{
     scripted::ScriptedOwnNodes,
 };
 use crate::{
-    error::TransportError,
     linking::{
         CarriedGrant, GrantSender,
         test_support::{
@@ -34,40 +33,10 @@ use crate::{
         },
     },
     new_device_draft::{DraftEnvironment, MemoryDrafter},
-    port::{DirectoryConnector, DirectoryNode},
 };
 
 /// The password the drafted device protects its profile with.
-const PASSWORD: &str = "a password for the new device";
-
-/// A directory that serves one `DeviceList` record to every fetch.
-struct ServesList(Vec<u8>);
-
-struct ListConnection(Vec<u8>);
-
-impl DirectoryConnector for ServesList {
-    type Node = ListConnection;
-
-    async fn connect_directory(&self, _address: &str) -> Result<ListConnection, TransportError> {
-        Ok(ListConnection(self.0.clone()))
-    }
-}
-
-impl DirectoryNode for ListConnection {
-    fn node_peer_id(&self) -> Vec<u8> {
-        Vec::new()
-    }
-
-    async fn request(
-        &mut self,
-        _request: DirectoryRequest,
-        _via: &crate::port::ViaClient,
-    ) -> Result<DirectoryResponse, TransportError> {
-        Ok(DirectoryResponse::FetchRecord {
-            record: self.0.clone(),
-        })
-    }
-}
+use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
 /// A drafter that makes the draft of a [`MemoryDrafter`] and keeps the device
 /// key of that draft, so the list that lists the new device can name it.
@@ -124,7 +93,7 @@ async fn the_linked_device_holds_the_list_that_listed_it_exactly_as_the_node_ser
 
     let step = scene
         .linking
-        .wait_step(&ServesList(listing.clone()))
+        .wait_step(&ServesRecordNodes(listing.clone()))
         .await
         .expect("the wait is in order");
 
@@ -148,7 +117,7 @@ async fn a_served_list_that_does_not_list_the_key_leaves_the_device_waiting() {
 
     let step = scene
         .linking
-        .wait_step(&ServesList(not_listing))
+        .wait_step(&ServesRecordNodes(not_listing))
         .await
         .expect("the wait is in order");
 

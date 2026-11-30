@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Test doubles of the directory connection. They replace the transport only:
-//! the records and keys that pass through them are the real ones.
+//! Test doubles of the directory and intro connections, and the macros that
+//! stub a node a test never asks. They replace the transport only: the records
+//! and keys that pass through them are the real ones.
 
 use std::{
     collections::{HashMap, VecDeque},
     future::Future,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
+use pigeon_crypto::identity_records::device_list::RemoteDevice;
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_proto::mailbox_v1::IntroBlobNames;
 
 use crate::{
-    error::TransportError,
-    port::{DirectoryNode, ViaClient},
+    error::{IntroSendError, TransportError},
+    port::{DirectoryConnector, DirectoryNode, IntroNode, OwnIntroQueue, SendPermit, ViaClient},
 };
 
 /// A connection that answers from a script and remembers the requests.
@@ -46,6 +53,47 @@ impl DirectoryNode for ScriptedNode {
                 .pop_front()
                 .ok_or(TransportError::UnexpectedResponse),
         )
+    }
+}
+
+/// A connector that hands out one [`ScriptedNode`], once, and counts the
+/// connections made.
+pub(crate) struct OneNode {
+    node: Mutex<Option<ScriptedNode>>,
+    connections: AtomicUsize,
+}
+
+impl OneNode {
+    pub(crate) fn answering(answers: Vec<DirectoryResponse>) -> Self {
+        Self {
+            node: Mutex::new(Some(ScriptedNode::answering(answers))),
+            connections: AtomicUsize::new(0),
+        }
+    }
+
+    /// A connector whose node cannot be reached: a connection is counted and
+    /// fails.
+    pub(crate) fn unreachable() -> Self {
+        let node = Self::answering(Vec::new());
+        drop(node.node.lock().unwrap().take());
+        node
+    }
+
+    pub(crate) fn connections(&self) -> usize {
+        self.connections.load(Ordering::SeqCst)
+    }
+}
+
+impl DirectoryConnector for OneNode {
+    type Node = ScriptedNode;
+
+    fn connect_directory(
+        &self,
+        _address: &str,
+    ) -> impl Future<Output = Result<ScriptedNode, TransportError>> + Send {
+        self.connections.fetch_add(1, Ordering::SeqCst);
+        let node = self.node.lock().unwrap().take();
+        std::future::ready(node.ok_or(TransportError::connect(std::io::Error::other("used"))))
     }
 }
 
@@ -126,5 +174,181 @@ impl MemoryDirectory {
             ),
             DirectoryRequest::Unreadable(_) => DirectoryResponse::error(ErrorCode::Invalid),
         }
+    }
+}
+
+/// A directory connection that serves one record to every request.
+pub(crate) struct ServesRecord(pub(crate) Vec<u8>);
+
+impl DirectoryNode for ServesRecord {
+    fn node_peer_id(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn request(
+        &mut self,
+        _request: DirectoryRequest,
+        _via: &ViaClient,
+    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
+        std::future::ready(Ok(DirectoryResponse::FetchRecord {
+            record: self.0.clone(),
+        }))
+    }
+}
+
+/// A directory connector whose every connection is a [`ServesRecord`] of the
+/// one record it holds.
+pub(crate) struct ServesRecordNodes(pub(crate) Vec<u8>);
+
+impl DirectoryConnector for ServesRecordNodes {
+    type Node = ServesRecord;
+
+    fn connect_directory(
+        &self,
+        _address: &str,
+    ) -> impl Future<Output = Result<ServesRecord, TransportError>> + Send {
+        std::future::ready(Ok(ServesRecord(self.0.clone())))
+    }
+}
+
+/// A directory connection of a unit test that never answers.
+pub(crate) struct NoDirectoryNode;
+
+impl DirectoryNode for NoDirectoryNode {
+    fn node_peer_id(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn request(
+        &mut self,
+        _request: DirectoryRequest,
+        _via: &ViaClient,
+    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
+        std::future::ready(Err(TransportError::TimedOut))
+    }
+}
+
+/// `impl DirectoryConnector for $connector` with a node that never answers, for
+/// a unit-test connector that has no directory.
+macro_rules! impl_no_directory {
+    ($connector:ty) => {
+        impl $crate::port::DirectoryConnector for $connector {
+            type Node = $crate::scripted::NoDirectoryNode;
+
+            fn connect_directory(
+                &self,
+                _address: &str,
+            ) -> impl std::future::Future<
+                Output = Result<$crate::scripted::NoDirectoryNode, $crate::error::TransportError>,
+            > + Send {
+                std::future::ready(Ok($crate::scripted::NoDirectoryNode))
+            }
+        }
+    };
+}
+
+pub(crate) use impl_no_directory;
+
+/// `impl IntroNode for $node` for a unit-test double that has no intro queue:
+/// a read finds it empty and a send is refused a ticket.
+macro_rules! impl_no_intro_queue {
+    ($node:ty) => {
+        impl $crate::port::IntroNode for $node {
+            fn send_intro(
+                &mut self,
+                _device: &pigeon_crypto::identity_records::device_list::RemoteDevice,
+                _blob: Vec<u8>,
+                _permit: $crate::port::SendPermit<'_>,
+            ) -> impl std::future::Future<Output = Result<(), $crate::error::IntroSendError>> + Send
+            {
+                std::future::ready(Err($crate::error::IntroSendError::TicketRefused))
+            }
+
+            fn read_own_intro(
+                &mut self,
+                _own: &$crate::port::OwnIntroQueue<'_>,
+                _permit: $crate::port::SendPermit<'_>,
+            ) -> impl std::future::Future<
+                Output = Result<Vec<Vec<u8>>, $crate::error::TransportError>,
+            > + Send {
+                std::future::ready(Ok(Vec::new()))
+            }
+
+            fn confirm_own_intro(
+                &mut self,
+                _own: &$crate::port::OwnIntroQueue<'_>,
+                _names: &pigeon_proto::mailbox_v1::IntroBlobNames,
+                _permit: $crate::port::SendPermit<'_>,
+            ) -> impl std::future::Future<Output = Result<(), $crate::error::TransportError>> + Send
+            {
+                std::future::ready(Ok(()))
+            }
+        }
+    };
+}
+
+pub(crate) use impl_no_intro_queue;
+
+/// A class N node that serves `blobs` from the own intro queue and refuses
+/// every send a ticket.
+pub(crate) struct ServedIntro(pub(crate) Vec<Vec<u8>>);
+
+impl IntroNode for ServedIntro {
+    fn send_intro(
+        &mut self,
+        _device: &RemoteDevice,
+        _blob: Vec<u8>,
+        _permit: SendPermit<'_>,
+    ) -> impl Future<Output = Result<(), IntroSendError>> + Send {
+        std::future::ready(Err(IntroSendError::TicketRefused))
+    }
+
+    fn read_own_intro(
+        &mut self,
+        _own: &OwnIntroQueue<'_>,
+        _permit: SendPermit<'_>,
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
+        std::future::ready(Ok(self.0.clone()))
+    }
+
+    fn confirm_own_intro(
+        &mut self,
+        _own: &OwnIntroQueue<'_>,
+        _names: &IntroBlobNames,
+        _permit: SendPermit<'_>,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        std::future::ready(Ok(()))
+    }
+}
+
+/// A class N node that answers every read and confirm of the own intro queue
+/// with `error` and refuses every send a ticket.
+pub(crate) struct RefusingIntro(pub(crate) TransportError);
+
+impl IntroNode for RefusingIntro {
+    fn send_intro(
+        &mut self,
+        _device: &RemoteDevice,
+        _blob: Vec<u8>,
+        _permit: SendPermit<'_>,
+    ) -> impl Future<Output = Result<(), IntroSendError>> + Send {
+        std::future::ready(Err(IntroSendError::TicketRefused))
+    }
+
+    fn read_own_intro(
+        &mut self,
+        _own: &OwnIntroQueue<'_>,
+        _permit: SendPermit<'_>,
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
+        std::future::ready(Err(self.0.clone()))
+    }
+
+    fn confirm_own_intro(
+        &mut self,
+        _own: &OwnIntroQueue<'_>,
+        _names: &IntroBlobNames,
+        _permit: SendPermit<'_>,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        std::future::ready(Err(self.0.clone()))
     }
 }

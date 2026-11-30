@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A live T1 profile keeps its locator; the unusable and stale cases of a stray T1 locator.
 
-use super::support::counting_files::{CountingFiles, hardware_key_file, unlocked_kind_of};
+use super::support::hardware_profile::{hardware_key_file, unlocked_kind_of};
 use super::support::keys::{locator_path, real_keys};
 use super::support::stray_fixtures::{
     SUPERSEDED, T2Profile, list_path, listed, plant_t1_locator, t1_name,
 };
+use crate::file_doubles::CountingFiles;
 use crate::shared::with_environment;
 use pigeon_crypto::kdf::RamPolicy;
 use pigeon_crypto::kdf::cost::test_cost;
@@ -309,7 +310,7 @@ fn a_lock_of_another_database_lists_nothing() {
         Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
 
-    assert_eq!(counting.operations.get(), 0);
+    assert_eq!(counting.calls.get(), 0);
     assert!(!list_path(&profile.database).exists());
     assert_eq!(
         std::fs::read(locator_path(&profile.database, 0x10)).unwrap(),

@@ -22,7 +22,7 @@ use crate::{
     recovery::TypedSeedProof,
 };
 
-const OTHER_SEED: &[u8; 64] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 
 #[tokio::test]
 async fn a_valid_list_of_another_account_served_after_a_refusal_signs_nothing_on_every_operation() {

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The cap on the one-time prekeys of a recovery activation (spec section 4.5,
-//! ADR 0014 section 2.8): a batch above it is refused by the room check of
-//! `register`, before the node is reached and before a profile is kept, and a
-//! batch at the cap passes the check and reaches the node. The same holds for
-//! `finish`, which checks before its first request signs a list. Real Argon2id
+//! ADR 0014 section 2.8): a batch above it is refused by the room check that
+//! `register` makes through `to_publish`, before the node is reached and before
+//! a profile is kept, and a batch at the cap passes the check and reaches the
+//! node. The same holds for `finish`, which checks before its first request
+//! signs a list. Real Argon2id
 //! and a real `SQLCipher` file; only the transport is a double.
 
 use pigeon_crypto::prekeys::MAX_HELD_ONE_TIME_PREKEYS;
@@ -15,7 +16,10 @@ use super::{
 };
 use crate::{
     profile::{Profile, environment::DraftEnvironment},
-    recovery::{Finish, GateResult},
+    recovery::{
+        Finish, GateResult,
+        publication::{ToPublish, to_publish},
+    },
 };
 
 #[tokio::test]
@@ -154,4 +158,23 @@ async fn the_largest_batch_through_finish_passes_the_room_check_and_reaches_the_
         )))
     ));
     assert!(still_marked(&path), "the profile and its mark are kept");
+}
+
+/// `resume` reads `to_publish` before it confirms the listing or connects, so
+/// what this refuses, `resume` refuses with nothing changed.
+#[test]
+fn a_fresh_profile_refuses_a_batch_over_the_cap_and_takes_one_at_the_cap() {
+    let directory = tempfile::tempdir().unwrap();
+    let (_path, profile) = recovery_profile(&directory);
+
+    let over = to_publish(&profile, MAX_HELD_ONE_TIME_PREKEYS + 1);
+    let at_cap = to_publish(&profile, MAX_HELD_ONE_TIME_PREKEYS);
+
+    assert!(matches!(
+        over,
+        Err(RecoveryError::Sdk(SdkError::Store(StoreError::Prekey(
+            PrekeyError::HeldPrekeysOverCap
+        ))))
+    ));
+    assert!(matches!(at_cap, Ok(ToPublish::Fresh(_))));
 }

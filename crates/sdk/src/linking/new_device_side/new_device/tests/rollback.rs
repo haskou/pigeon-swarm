@@ -10,10 +10,10 @@
 //! every list here is real and signed by the account's keys. Only the nodes
 //! are scripted, and the reply runs through `send_reply`, the one caller of R3.
 
+use crate::scripted::ServesRecord;
 use std::sync::Mutex;
 
 use pigeon_crypto::identity_records::device_list::VerifiedDeviceList;
-use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 
 use super::{
     super::{LinkingState, NodeAddresses, ReplyOutcome, Watch, WipeReason},
@@ -24,11 +24,11 @@ use crate::{
     error::TransportError,
     linking::LinkingError,
     new_device_draft::{DraftEnvironment, MemoryDrafter},
-    port::{DirectoryConnector, DirectoryNode, NodeConnector, ViaClient},
+    port::{DirectoryConnector, NodeConnector},
 };
 
 /// The password the drafted device protects its profile with.
-const PASSWORD: &str = "a password for the new device";
+use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
 /// The directory node that the rotation of R3 asks first.
 const FIRST_NODE: &str = "/ip4/127.0.0.1/tcp/3";
@@ -43,25 +43,6 @@ fn two_directories() -> NodeAddresses {
         own_node: "/ip4/127.0.0.1/tcp/1".to_owned(),
         reply_node: "/ip4/127.0.0.1/tcp/2".to_owned(),
         directory_nodes: vec![FIRST_NODE.to_owned(), NEXT_NODE.to_owned()],
-    }
-}
-
-/// A directory connection that serves one record to every request.
-struct ServedList(Vec<u8>);
-
-impl DirectoryNode for ServedList {
-    fn node_peer_id(&self) -> Vec<u8> {
-        Vec::new()
-    }
-
-    async fn request(
-        &mut self,
-        _request: DirectoryRequest,
-        _via: &ViaClient,
-    ) -> Result<DirectoryResponse, TransportError> {
-        Ok(DirectoryResponse::FetchRecord {
-            record: self.0.clone(),
-        })
     }
 }
 
@@ -91,14 +72,14 @@ impl<'a> Directories<'a> {
 }
 
 impl DirectoryConnector for Directories<'_> {
-    type Node = ServedList;
+    type Node = ServesRecord;
 
-    async fn connect_directory(&self, address: &str) -> Result<ServedList, TransportError> {
+    async fn connect_directory(&self, address: &str) -> Result<ServesRecord, TransportError> {
         self.asked.lock().expect("lock").push(address.to_owned());
         self.served
             .iter()
             .find(|(at, _)| *at == address)
-            .map(|(_, list)| ServedList(list.clone()))
+            .map(|(_, list)| ServesRecord(list.clone()))
             .ok_or(TransportError::TimedOut)
     }
 }

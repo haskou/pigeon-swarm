@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The received grants of a real profile (PS-690): a `SQLCipher` file in a
+//! The received grants of a real profile: a `SQLCipher` file in a
 //! temporary directory, Argon2id at its production cost, real write keys sealed
 //! under the root key. A restart is the profile dropped and opened again.
 
@@ -24,7 +24,7 @@ use crate::{
     profile::{Profile, ProfileError},
 };
 
-const SEED: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
+const SEED: &[u8] = pigeon_crypto::mothers::provisioning_b();
 const PASSWORD: &str = "received grants test password";
 /// Payload bytes enough for the two grants of the planner test (an entry is 64
 /// sender bytes and at most 329 of grant record).
@@ -277,7 +277,7 @@ fn the_listed_grants_are_what_the_provisioning_planner_takes_and_it_orders_them(
     assert_eq!(senders, vec![2, 9]);
 }
 
-/// SL-ACCEPT864 A1, the pass control of the provisioning path: a key this
+/// Case A1, the pass control of the provisioning path: a key this
 /// account received, sealed in the store and opened again after a restart, goes
 /// through the planner and a real session and arrives as the very record it was
 /// read from. No own-key type stands anywhere on that path.

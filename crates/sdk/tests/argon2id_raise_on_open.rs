@@ -72,7 +72,7 @@ use pigeon_sdk::{Profile, UnlockBudget};
 
 const PASSWORD: &[u8] = b"sdk raise on open test password";
 /// A canonical provisioning seed: 64 characters of `[0-9a-z]` (spec section 3.2).
-const SEED: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const SEED: &[u8] = pigeon_crypto::mothers::provisioning_a();
 
 const KIB_PER_MIB: u32 = 1024;
 /// The memory cost a new profile is written with: 256 MiB (ADR 0002 section 2.1).

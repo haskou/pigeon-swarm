@@ -2,9 +2,9 @@
 //! A kind change or a re-wrap takes the lock of its database.
 
 use super::support::{
-    CountingFiles, Keychain, SecondOpener, create, key_file, key_file_path, locator, locator_path,
-    wrap_of_kind,
+    Keychain, SecondOpener, create, key_file, key_file_path, locator, locator_path, wrap_of_kind,
 };
+use crate::file_doubles::CountingFiles;
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{KeyFiles, KindChanged, PlatformFiles};

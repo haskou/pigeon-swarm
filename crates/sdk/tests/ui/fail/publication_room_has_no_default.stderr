@@ -1,0 +1,16 @@
+error[E0599]: no associated function or constant named `default` found for struct `PublicationRoom` in the current scope
+ --> tests/ui/fail/publication_room_has_no_default.rs:6:22
+  |
+6 |     PublicationRoom::default()
+  |                      ^^^^^^^ associated function or constant not found in `PublicationRoom`
+  |
+note: if you're trying to build a new `PublicationRoom` consider using one of the following associated functions:
+      PublicationRoom::check
+      PublicationRoom::up_to
+ --> $WORKSPACE/crates/core/src/registration/room.rs
+  |
+  |     pub fn check(held: usize, requested: usize) -> Result<Self, HeldPrekeysOverCap> {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+  |     pub fn up_to(held: usize, wanted: usize) -> Self {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

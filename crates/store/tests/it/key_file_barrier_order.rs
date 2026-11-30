@@ -10,18 +10,15 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::file_doubles::{FileOverrides, forward_file_system};
 use std::cell::RefCell;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use pigeon_platform::key_files::{
-    KeyFileTarget, ReadError, RecordAttemptError, RecordedAttempt, SiblingFile, StagingPromotion,
-    TargetRole,
-};
-use pigeon_platform::keystore::{KeyLocator, PreparedLocator};
+use pigeon_platform::key_files::{KeyFileTarget, SiblingFile, TargetRole};
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::error::StoreError;
-use pigeon_store::key_files::{FileSystem, KeyFiles, KindChanged, PlatformFiles, SupersededName};
+use pigeon_store::key_files::{FileSystem, KeyFiles, KindChanged, PlatformFiles};
 
 use crate::key_files::{Keychain, create, key_file, locator, locator_path, wrap_of_kind};
 
@@ -74,57 +71,19 @@ impl RecordingFiles {
     }
 }
 
-impl FileSystem for RecordingFiles {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
+impl FileOverrides for RecordingFiles {
     fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         self.step(Barrier::Replace(target.role()))?;
         PlatformFiles.write_atomically(target, bytes)
-    }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
     }
 
     fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
         self.step(Barrier::Remove(target.role()))?;
         PlatformFiles.remove(target)
     }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: KeyFileTarget<'lock>,
-        prepared: PreparedLocator,
-    ) -> Result<RecordedAttempt<'lock>, RecordAttemptError> {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(&self, target: KeyFileTarget<'_>, names: &[KeyLocator]) -> io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: KeyFileTarget<'_>,
-        name: SupersededName,
-    ) -> Result<(), RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
 }
+
+forward_file_system!(RecordingFiles);
 
 /// What a kind change left.
 struct Run {

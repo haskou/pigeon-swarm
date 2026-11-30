@@ -63,7 +63,7 @@ The driver is a remote-control endpoint for a messenger window, so the rules of 
   instead of relying on the default, and a harness test asserts it. Loopback does not stop DNS rebinding or a
   neighbour on the same loopback (T5), so rules 1 to 5 stay.
 
-`apps/client-e2e` is a new node in the crate graph. ADR 0004 and `tools/guards` must be amended together by the
+The planned `client-e2e` crate (under `apps/`) is a new node in the crate graph. ADR 0004 and `tools/guards` must be amended together by the
 follow-up work; this ADR does not edit ADR 0004 because the guard test would fail on a table that has no matching rule.
 
 ### 2.4 Components with logic
@@ -113,7 +113,7 @@ All of these are not built yet.
 
 | Title | Owner |
 |---|---|
-| `apps/client-e2e` crate with the wdio test bin, `compile_error!` outside debug builds, and the guard with negative control; amend ADR 0004 and `ALLOWED_EDGES` of `tools/guards/metadata_check.py` together | technical-director (with client-engineer) |
+| `client-e2e` crate (planned, under `apps/`) with the wdio test bin, `compile_error!` outside debug builds, and the guard with negative control; amend ADR 0004 and `ALLOWED_EDGES` of `tools/guards/metadata_check.py` together | technical-director (with client-engineer) |
 | Pin the tools `dx` downloads by checksum in the builder image (S5 follow-up 1 lists the observed aarch64 SHA-256 values; x86_64 needs its own); pin the apt packages of both Dockerfiles with a dated snapshot mirror and record the WebKitGTK version in the e2e output; macOS, Windows and Linux x86_64 desktop smoke runners | devops-engineer |
 
 ## 6. References

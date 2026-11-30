@@ -42,7 +42,7 @@ const NETWORK: &[u8] = b"public";
 const NETWORK_HEX: &str = "7075626c6963";
 const PASSWORD: &str = "intro queue test password";
 /// The seed of an account that is never published.
-const STRANGER_SEED: &str = "0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
+const STRANGER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_c();
 /// One byte more than the smallest bucket, the smallest blob a node stores.
 const SMALLEST_STORED_BLOB: usize = 4 * 1024 + 1;
 /// The largest blob a node takes (`MAX_BLOB_BYTES`).
@@ -333,7 +333,7 @@ async fn an_intro_read_before_the_device_is_served_is_denied() {
     let unpublished = Profile::open_or_create_in(
         &directory.path().join("unpublished.db"),
         PASSWORD.as_bytes(),
-        STRANGER_SEED.as_bytes(),
+        STRANGER_SEED,
         &support::test_cost_environment(),
     )
     .unwrap();
@@ -351,13 +351,12 @@ fn an_own_intro_queue_carries_the_account_and_device_id_of_its_profile() {
     let profile = Profile::open_or_create_as_device_in(
         &path,
         PASSWORD.as_bytes(),
-        STRANGER_SEED.as_bytes(),
+        STRANGER_SEED,
         second,
         &support::test_cost_environment(),
     )
     .unwrap();
-    let account =
-        Account::from_seed_bytes(STRANGER_SEED.as_bytes(), RegistrationId::generate()).unwrap();
+    let account = Account::from_seed_bytes(STRANGER_SEED, RegistrationId::generate()).unwrap();
 
     let queue = OwnIntroQueue::of(&profile);
 

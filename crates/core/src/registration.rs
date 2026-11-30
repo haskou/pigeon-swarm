@@ -35,8 +35,11 @@ use crate::{
 pub mod custody;
 pub mod resign;
 pub mod retired;
+pub mod room;
 pub mod rotation_record;
 pub mod window;
+
+pub use room::{HeldPrekeysOverCap, PublicationRoom};
 
 /// The version of the first record of every kind and the first batch sequence
 /// of a node (ADR 0014 section 2.9: strictly above the floor, which starts at
@@ -108,8 +111,8 @@ pub fn first_records(
     })
 }
 
-/// Makes `count` one-time prekeys, adds their private halves to `private`, and
-/// signs the public halves as batch number `sequence` for the node whose peer
+/// Makes the one-time prekeys that `room` was checked for, adds their private halves to
+/// `private`, and signs the public halves as batch number `sequence` for the node whose peer
 /// id bytes are `node_peer_id`. The batch verifies at that node only (ADR 0014
 /// section 2.6). See [`signed_batch`] for the draw of the ids.
 ///
@@ -121,16 +124,16 @@ pub fn one_time_prekey_batch(
     private: &mut PrivatePrekeys,
     node_peer_id: &[u8],
     sequence: u64,
-    count: usize,
+    room: PublicationRoom,
     is_used: &dyn Fn(u32) -> bool,
 ) -> Result<PrekeyBatch, CoreError> {
-    let (batch, secrets) = signed_batch(signer, node_peer_id, sequence, &[], count, is_used)?;
+    let (batch, secrets) = signed_batch(signer, node_peer_id, sequence, &[], room, is_used)?;
     private.add_one_time_prekeys(secrets)?;
     Ok(batch)
 }
 
-/// The one construction of a signed batch of one-time prekeys: draws `count`
-/// new keys, signs them behind the public halves `again` of keys the device
+/// The one construction of a signed batch of one-time prekeys: draws the new
+/// keys `room` was made for, signs them behind the public halves `again` of keys the device
 /// already holds (in their order: no key is drawn for them and no private half
 /// is made for them), and returns the batch with the private halves of the new
 /// keys only.
@@ -142,17 +145,18 @@ pub fn one_time_prekey_batch(
 /// The ids of `again` are never drawn, whatever `is_used` answers for them.
 ///
 /// # Errors
-/// [`CoreError::Directory`] for more keys than one batch holds, a node peer id
-/// that is empty or over 255 bytes, no unused id to draw, or a library that
-/// refuses to sign.
+/// [`CoreError::Directory`] for more keys than one batch holds (`again` and
+/// the room together), a node peer id that is empty or over 255 bytes, no
+/// unused id to draw, or a library that refuses to sign.
 pub fn signed_batch(
     signer: &BatchSigner<'_>,
     node_peer_id: &[u8],
     sequence: u64,
     again: &[OneTimePrekey],
-    count: usize,
+    room: PublicationRoom,
     is_used: &dyn Fn(u32) -> bool,
 ) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), CoreError> {
+    let count = room.spend();
     // The kept ids are checked first, so no id of `again` is drawn again and
     // the caller's predicate is never asked (nor made to claim) for one of
     // them.
@@ -192,6 +196,11 @@ mod tests {
 
     const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
     const NODE_PEER_ID: &[u8] = b"a node peer id";
+
+    /// The room of a device that holds no keys yet.
+    fn room(count: usize) -> PublicationRoom {
+        PublicationRoom::check(0, count).unwrap()
+    }
 
     struct TestClock;
 
@@ -260,7 +269,7 @@ mod tests {
             &mut records.private_prekeys,
             NODE_PEER_ID,
             FIRST_VERSION,
-            7,
+            room(7),
             &|_| false,
         )
         .unwrap();
@@ -279,8 +288,10 @@ mod tests {
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let mut records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
         let signer = account.batch_signer(&device_key).unwrap();
-        let (first, _) =
-            signed_batch(&signer, NODE_PEER_ID, FIRST_VERSION, &[], 3, &|_| false).unwrap();
+        let (first, _) = signed_batch(&signer, NODE_PEER_ID, FIRST_VERSION, &[], room(3), &|_| {
+            false
+        })
+        .unwrap();
         let kept_ids: Vec<u32> = first.one_time_prekeys.iter().map(|key| key.id).collect();
 
         let (second, secrets) = signed_batch(
@@ -288,7 +299,7 @@ mod tests {
             NODE_PEER_ID,
             FIRST_VERSION + 1,
             &first.one_time_prekeys,
-            2,
+            room(2),
             &|id| kept_ids.contains(&id),
         )
         .unwrap();
@@ -318,8 +329,10 @@ mod tests {
         let account = account();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let signer = account.batch_signer(&device_key).unwrap();
-        let (first, _) =
-            signed_batch(&signer, NODE_PEER_ID, FIRST_VERSION, &[], 50, &|_| false).unwrap();
+        let (first, _) = signed_batch(&signer, NODE_PEER_ID, FIRST_VERSION, &[], room(50), &|_| {
+            false
+        })
+        .unwrap();
         let kept_ids: Vec<u32> = first.one_time_prekeys.iter().map(|key| key.id).collect();
 
         // The predicate does not know the kept ids: the draw still keeps clear
@@ -329,7 +342,7 @@ mod tests {
             NODE_PEER_ID,
             FIRST_VERSION + 1,
             &first.one_time_prekeys,
-            50,
+            room(50),
             &|_| false,
         )
         .unwrap();
@@ -347,15 +360,17 @@ mod tests {
         let account = account();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let signer = account.batch_signer(&device_key).unwrap();
-        let (first, _) =
-            signed_batch(&signer, NODE_PEER_ID, FIRST_VERSION, &[], 1, &|_| false).unwrap();
+        let (first, _) = signed_batch(&signer, NODE_PEER_ID, FIRST_VERSION, &[], room(1), &|_| {
+            false
+        })
+        .unwrap();
 
         let result = signed_batch(
             &signer,
             NODE_PEER_ID,
             FIRST_VERSION + 1,
             &first.one_time_prekeys,
-            1,
+            room(1),
             &|_| true,
         );
 
@@ -379,7 +394,8 @@ mod tests {
         let signer = BatchSigner::new(&account_id, &device_key, account.device_id());
 
         let batch =
-            one_time_prekey_batch(&signer, &mut private, NODE_PEER_ID, 4, 1, &|_| false).unwrap();
+            one_time_prekey_batch(&signer, &mut private, NODE_PEER_ID, 4, room(1), &|_| false)
+                .unwrap();
 
         assert_eq!(batch.account_id, *account_id.as_bytes());
         assert_eq!(batch.device_id, account.device_id().get());
@@ -396,7 +412,7 @@ mod tests {
             &mut records.private_prekeys,
             NODE_PEER_ID,
             FIRST_VERSION,
-            1,
+            room(1),
             &|_| false,
         )
         .unwrap();
@@ -418,7 +434,7 @@ mod tests {
             &mut records.private_prekeys,
             NODE_PEER_ID,
             FIRST_VERSION,
-            100,
+            room(100),
             &|id| id <= half,
         )
         .unwrap();
@@ -442,29 +458,13 @@ mod tests {
             &mut records.private_prekeys,
             NODE_PEER_ID,
             FIRST_VERSION,
-            1,
+            room(1),
             &|_| true,
         );
         assert!(matches!(
             result,
             Err(CoreError::Directory(DirectoryError::PrekeyIdsExhausted))
         ));
-    }
-
-    #[test]
-    fn more_keys_than_one_batch_holds_are_refused() {
-        let account = account();
-        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
-        let mut records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
-        let result = one_time_prekey_batch(
-            &account.batch_signer(&device_key).unwrap(),
-            &mut records.private_prekeys,
-            NODE_PEER_ID,
-            FIRST_VERSION,
-            101,
-            &|_| false,
-        );
-        assert!(matches!(result, Err(CoreError::Directory(_))));
     }
 
     #[test]
@@ -477,7 +477,7 @@ mod tests {
             &mut records.private_prekeys,
             NODE_PEER_ID,
             FIRST_VERSION,
-            MAX_HELD_ONE_TIME_PREKEYS,
+            room(MAX_HELD_ONE_TIME_PREKEYS),
             &|_| false,
         )
         .unwrap();
@@ -488,7 +488,7 @@ mod tests {
             &mut records.private_prekeys,
             NODE_PEER_ID,
             FIRST_VERSION + 1,
-            1,
+            room(1),
             &|id| held.contains(&id),
         );
 

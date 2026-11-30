@@ -22,7 +22,7 @@ use pigeon_core::{
     account::Account,
     outbound::{OutboundConversation, SendingDevice},
     payload::{BlobSource, OutgoingOwnGrant, OutgoingPayload, SizeClass},
-    registration::{FIRST_VERSION, network_ids, one_time_prekey_batch},
+    registration::{FIRST_VERSION, PublicationRoom, network_ids, one_time_prekey_batch},
 };
 use pigeon_crypto::{
     account::AccountId,
@@ -246,7 +246,7 @@ async fn peer(word: &str, device_id: u8) -> Peer {
         &mut records.private_prekeys,
         &served.node_peer_id(),
         FIRST_VERSION,
-        3,
+        PublicationRoom::check(0, 3).unwrap(),
         &|_| false,
     )
     .unwrap();

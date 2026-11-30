@@ -33,10 +33,10 @@ fn account_of(seed_text: &[u8; 64]) -> AccountId {
         .account_id()
 }
 
-const FRIEND: &[u8; 64] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-const STRANGER: &[u8; 64] = b"1bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const FRIEND: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
+const STRANGER: &[u8; 64] = pigeon_crypto::mothers::provisioning_c();
 
-const NOT_CARRIED: &[u8; 64] = b"2bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const NOT_CARRIED: &[u8; 64] = pigeon_crypto::mothers::provisioning_d();
 
 /// What the store reads back when no fan-out record of the activation is
 /// stored (spec section 3.8.10): none, and none damaged.

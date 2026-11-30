@@ -5,6 +5,7 @@
 //! profile dropped and opened again from its file. Only the transport is
 //! absent: the lists are handed to the observation functions the paths call.
 
+pub(crate) use crate::test_seed::device_id as device;
 use std::path::PathBuf;
 
 use pigeon_core::registration::network_ids;
@@ -69,10 +70,6 @@ pub(crate) struct Scene {
     /// The signed `IdentityDoc`, made once: a second signature at one version
     /// is a fork the keep refuses.
     identity_doc: Vec<u8>,
-}
-
-pub(crate) fn device(value: u8) -> DeviceId {
-    DeviceId::new(value).unwrap()
 }
 
 pub(crate) fn new_key() -> DeviceAuthPublicKey {

@@ -40,7 +40,7 @@ Constraints that shape every choice:
 - Only `crates/crypto` depends on cryptographic libraries (spec §2.2). Any updater that verifies a signature is
   therefore either inside `crypto` (a custom construction, spec §9) or outside our process (an OS or store updater).
 - `apps/client` has no platform `cfg` (spec §2.2). Per-platform packaging config lives in `apps/client` manifests and in
-  `tools/release/` (future), never in Rust `cfg`.
+  the release tooling (planned), never in Rust `cfg`.
 - Secrets never reach agents, the repository, image layers, logs or task-tracker notes (the project's security rules).
 
 ## 2. Decision summary
@@ -335,7 +335,7 @@ Negative / accepted:
 |---|---|---|---|
 | F1 | Spike: release builds and the verification claim. Linux `.deb`/AppImage bit-for-bit in Docker; Android unsigned APK in Docker; macOS and Windows pre-signing payload equality on the real hosts; record what differs. Needs an Apple Developer ID only for the notarisation part, which waits for Q3 | devops-engineer | a spike with a reproducible command |
 | F2 | Mobile compile gate (6.1) and `dx bundle --android` feasibility in a derived image; `cargo-xwin` check for Windows | devops-engineer | no accounts needed |
-| F3 | Release pipeline skeleton `tools/release/`: build record, sign-stage script that takes the user-typed approved commit hash and refuses without an equal second-build digest on the reproducible targets (3.3 rule 2), runbook for key loss, secret-material guard with negative controls | technical-director | adds `tools/release` to `REUSE.toml` and `tools/guards/reuse-lint.sh` |
+| F3 | Release pipeline skeleton (a folder under `tools/`): build record, sign-stage script that takes the user-typed approved commit hash and refuses without an equal second-build digest on the reproducible targets (3.3 rule 2), runbook for key loss, secret-material guard with negative controls | technical-director | adds that folder to `REUSE.toml` and `tools/guards/reuse-lint.sh` |
 | F4 | Packaging work per platform after the client exists: macOS, Windows, Linux first | devops-engineer, client-engineer | each re-reads its vendor facts |
 | F5 | Mobile ADR: keystore adapters, push, background behaviour, gateway | security-lead with technical-director | when Q2 places mobile |
 | F6 | Store compliance pack: privacy answers, UGC and account-deletion design, permissions text | security-lead, ux-designer | before the first store submission |

@@ -2,9 +2,9 @@
 //! The one log of files and store calls, and the file-system double that writes it.
 
 use super::fixtures::Profile;
+use crate::file_doubles::{FileOverrides, forward_file_system};
 use pigeon_platform::key_files::{
-    KeyFileTarget, ReadError, RecordAttemptError, RecordedAttempt, SiblingFile, StagingPromotion,
-    TargetRole,
+    KeyFileTarget, ReadError, RecordAttemptError, RecordedAttempt, SiblingFile, TargetRole,
 };
 use pigeon_platform::keystore::{KeyLocator, PreparedLocator};
 use pigeon_store::key_files::{FileSystem, PlatformFiles, SupersededName};
@@ -134,7 +134,7 @@ impl Files {
     }
 }
 
-impl FileSystem for Files {
+impl FileOverrides for Files {
     fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
         self.reads.set(self.reads.get() + 1);
         if self.has(Fault::T1LocatorRead) && path == self.sibling(".locator-10").as_path() {
@@ -164,10 +164,6 @@ impl FileSystem for Files {
         PlatformFiles.remove(target)
     }
 
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
     fn record_attempt<'lock>(
         &self,
         target: KeyFileTarget<'lock>,
@@ -195,12 +191,6 @@ impl FileSystem for Files {
         self.mutation(event, self.has(Fault::Listing))?;
         PlatformFiles.record_superseded_name(target, name)
     }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
 }
+
+forward_file_system!(Files);

@@ -7,7 +7,6 @@
   not built yet). The credential binding (2.4) is a custom construction (spec §9); the ADR moves to **Accepted**
   only when that review has resolved them. Versions are fixed at the start of phase 3, and that change amends this
   ADR.
-- Date: 2026-10-23
 - Spec: `docs/architecture/v1-design.md` §3.14 (the values of this ADR; this page keeps the reasons, the spike
   facts and the rejected alternatives), §1 (crypto for communities), §2.1 (`store`), §2.2.1, §3.1, §3.2, §3.3.10,
   §3.9, §7.4 step 3, §8 (S4), §9 (custom constructions, audited crypto); ADR 0028 section 2.1 (records of the
@@ -17,12 +16,6 @@
 - Evidence: spike code `spikes/s4/` (throwaway, not in the public tree; 4 tests plus 3 ignored scale tests); the
   reproduce command is in the S4 report, section 6.1 (cold time 2 min 37 s, measured 2026-10-22; the `--ignored` scale run
   adds about 3 minutes)
-
-Amended 2026-10-23: status Proposed as a whole; blockers B1 to B10 required before Accepted.
-Amended 2026-10-29: status wording only; the engine is decided, the rest stays a recommendation.
-Amended 2026-11-16: values moved to spec §3.14; this page keeps the reasons.
-Amended 2026-11-26: storage: MLS state is records of the store port, ADR 0028 section 2.1 (a security-lead
-decision).
 
 ## 1. Context
 

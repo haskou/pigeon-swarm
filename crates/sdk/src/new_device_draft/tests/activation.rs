@@ -7,6 +7,7 @@
 use crate::profile::environment::DraftEnvironment;
 use crate::profile::environment::kdf_cost_of_this_build;
 use crate::test_files;
+pub(super) use crate::test_seed::device_id as device;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -47,7 +48,7 @@ use crate::{
     profile::{Profile, ProfileError, activation_records::ActivationRecords},
 };
 
-const PASSWORD: &str = "a password for the new device";
+use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
 /// A profile of the account of [`seed`], on a device that is not the first.
 pub(super) const DEVICE: u8 = 3;
@@ -57,10 +58,6 @@ pub(super) const LISTED_VERSION: u64 = 4;
 
 /// The sender device key hash of the device that sent the provisioning.
 pub(super) const INITIATOR: [u8; 32] = [0x5A; 32];
-
-pub(super) fn device(value: u8) -> DeviceId {
-    DeviceId::new(value).unwrap()
-}
 
 pub(super) fn database_path(directory: &tempfile::TempDir) -> PathBuf {
     directory.path().join("profile.db")

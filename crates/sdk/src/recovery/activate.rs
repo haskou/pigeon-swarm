@@ -147,9 +147,9 @@ impl RecoveryCandidate {
         one_time_prekeys: usize,
         clock: &dyn Clock,
     ) -> Result<Registered, RecoveryError> {
-        profile
-            .check_room_for_publication(one_time_prekeys)
-            .map_err(SdkError::from)?;
+        // Before the node is reached: a batch that cannot be published is
+        // refused while nothing has left the device.
+        let what = to_publish(profile, one_time_prekeys)?;
         let proof = TypedSeedProof(self.account_id);
         let account = Account::for_device(
             self.seed,
@@ -181,12 +181,11 @@ impl RecoveryCandidate {
         let published = publish_device_keys(
             &mut directory,
             profile,
-            to_publish(profile)?,
+            what,
             &KeysRequest {
                 account: &account,
                 keys: self.identity_doc.keys(),
                 node_address: &self.node_address,
-                one_time_prekeys,
                 clock,
             },
         )

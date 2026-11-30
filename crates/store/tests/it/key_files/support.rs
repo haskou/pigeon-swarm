@@ -6,7 +6,7 @@ mod fixtures;
 mod keychain;
 mod real_chain;
 
-pub(crate) use file_systems::{CountingFiles, RecordingRemovals, SecondOpener};
+pub(crate) use file_systems::{RecordingRemovals, SecondOpener};
 pub(crate) use fixtures::{
     create, directory_listing, files_left, key_file, key_file_path, listed_names, locator,
     locator_path, sibling, symlink, wrap_of_kind,

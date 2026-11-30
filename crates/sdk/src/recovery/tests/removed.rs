@@ -27,12 +27,11 @@ async fn a_removed_device_publishes_no_bundle_and_no_prekeys() {
     let published = publish_device_keys(
         &mut directory,
         &scene.profile,
-        ToPublish::Fresh,
+        ToPublish::fresh(&scene.profile, 1).unwrap(),
         &KeysRequest {
             account: &account,
             keys: &keys,
             node_address: "/ip4/127.0.0.1/tcp/4001/p2p/a-scripted-node",
-            one_time_prekeys: 1,
             clock: &TestClock,
         },
     )

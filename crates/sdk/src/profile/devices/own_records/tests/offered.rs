@@ -3,9 +3,9 @@
 //! (ADR 0025 A9, "The record of K"; card PS-710) in a real profile: a
 //! `SQLCipher` file, real signatures, a restart is the file opened again.
 
+use crate::test_seed::device_id;
 use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::{
-    device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     error::RecordError,
     identity_records::{
@@ -33,10 +33,6 @@ fn device_key() -> DeviceAuthPublicKey {
         .unwrap()
         .public_key()
         .unwrap()
-}
-
-fn device_id(id: u8) -> DeviceId {
-    DeviceId::new(id).unwrap()
 }
 
 /// A `DeviceList` of `person` at `version`: the first device and `others`

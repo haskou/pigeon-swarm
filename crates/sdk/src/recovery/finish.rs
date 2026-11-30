@@ -29,11 +29,8 @@ use super::{
     publication::{KeysRequest, publish_device_keys, to_publish},
 };
 use crate::{
-    directory::DirectoryClient,
-    error::SdkError,
-    identity::DeviceIdentity,
-    port::DirectoryConnector,
-    profile::{Profile, pending_publication::PublicationState},
+    directory::DirectoryClient, error::SdkError, identity::DeviceIdentity,
+    port::DirectoryConnector, profile::Profile,
 };
 
 mod rounds;
@@ -134,11 +131,8 @@ impl RecoveryCandidate {
             return Ok(Finish::Removed(Removal::NothingWasSent));
         };
         // Before `settle` signs a list: a batch that cannot be published is
-        // refused while nothing has left the device. A resend ignores the count
-        // and a published profile is refused where it is now (`to_publish`).
-        if matches!(profile.publication_state()?, PublicationState::Fresh) {
-            profile.check_room_for_publication(one_time_prekeys)?;
-        }
+        // refused while nothing has left the device. A resend ignores the count.
+        let what = to_publish(&profile, one_time_prekeys)?;
         let settled = settle(
             &mut directory,
             &unfinished.context(&profile),
@@ -155,12 +149,11 @@ impl RecoveryCandidate {
                 let published = publish_device_keys(
                     &mut directory,
                     &profile,
-                    to_publish(&profile)?,
+                    what,
                     &KeysRequest {
                         account: &unfinished.account,
                         keys: unfinished.identity_doc.keys(),
                         node_address: &unfinished.node_address,
-                        one_time_prekeys,
                         clock,
                     },
                 )

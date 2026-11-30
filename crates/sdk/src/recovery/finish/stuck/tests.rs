@@ -6,13 +6,7 @@
 //! exit itself (the live resend and the revocation) runs against the real node in
 //! `tests/it/recovery/restored_beyond_window.rs`.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::{
-        Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
-};
+use std::path::{Path, PathBuf};
 
 use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
@@ -27,15 +21,13 @@ use pigeon_store::error::{KeyFileError, StoreError};
 
 use super::StuckExit;
 use crate::{
-    error::TransportError,
     mailbox_vault::MailboxVault,
-    port::DirectoryConnector,
     profile::{Profile, ProfileError, RemovalPreview},
     recovery::{GateResult, RecoveryCandidate, RecoveryError, begin_recovery},
-    scripted::ScriptedNode,
+    scripted::OneNode,
 };
 
-const SEED: &str = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const SEED: &str = crate::test_seed::mother_text(pigeon_crypto::mothers::provisioning_a());
 const PASSWORD: &[u8] = b"a password for the stuck exit tests";
 
 struct TestClock;
@@ -43,38 +35,6 @@ struct TestClock;
 impl Clock for TestClock {
     fn now(&self) -> std::time::SystemTime {
         std::time::UNIX_EPOCH + std::time::Duration::from_hours(500_000)
-    }
-}
-
-/// A connector that hands out one scripted node, once, and counts connections.
-struct OneNode {
-    node: Mutex<Option<ScriptedNode>>,
-    connections: AtomicUsize,
-}
-
-impl OneNode {
-    fn answering(answers: Vec<DirectoryResponse>) -> Self {
-        Self {
-            node: Mutex::new(Some(ScriptedNode::answering(answers))),
-            connections: AtomicUsize::new(0),
-        }
-    }
-
-    fn connections(&self) -> usize {
-        self.connections.load(Ordering::SeqCst)
-    }
-}
-
-impl DirectoryConnector for OneNode {
-    type Node = ScriptedNode;
-
-    fn connect_directory(
-        &self,
-        _address: &str,
-    ) -> impl std::future::Future<Output = Result<ScriptedNode, TransportError>> + Send {
-        self.connections.fetch_add(1, Ordering::SeqCst);
-        let node = self.node.lock().unwrap().take();
-        std::future::ready(node.ok_or(TransportError::connect(std::io::Error::other("used"))))
     }
 }
 

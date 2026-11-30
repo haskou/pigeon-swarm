@@ -24,7 +24,7 @@ use crate::linking::existing_side::existing::put_retry::put_until_stored;
 /// wait is long only when the put never happens.
 const FIRST_REFUSAL_WAIT: Duration = Duration::from_secs(10);
 
-const OTHER_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 
 /// Makes the scene's device a removed one: its profile keeps the first
 /// records of the account with its own key listed, then observes a received

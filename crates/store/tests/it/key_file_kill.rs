@@ -26,6 +26,7 @@
     reason = "test helpers outside a #[test] function unwrap like the tests"
 )]
 
+use crate::file_doubles::{FileOverrides, forward_file_system};
 use std::env;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -38,14 +39,11 @@ use pigeon_crypto::local_protection::database_key::open_database_key;
 use pigeon_crypto::local_protection::factor_modes::{FactorAccess, unlock_with_factor};
 use pigeon_crypto::local_protection::{RootKey, change_password, unlock_password_only};
 use pigeon_crypto::password::Password;
-use pigeon_platform::key_files::{
-    KeyFileTarget, ReadError, RecordAttemptError, RecordedAttempt, SiblingFile, StagingPromotion,
-    TargetRole,
-};
-use pigeon_platform::keystore::{KeyLocator, PreparedLocator, T1Value};
+use pigeon_platform::key_files::{KeyFileTarget, SiblingFile, TargetRole};
+use pigeon_platform::keystore::T1Value;
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::database::Database;
-use pigeon_store::key_files::{FileSystem, KeyFile, KeyFiles, PlatformFiles, SupersededName};
+use pigeon_store::key_files::{FileSystem, KeyFile, KeyFiles, PlatformFiles};
 use zeroize::Zeroizing;
 
 use crate::key_file_attempts::support::fixtures::{
@@ -185,11 +183,7 @@ impl ReportsTheStep {
     }
 }
 
-impl FileSystem for ReportsTheStep {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
+impl FileOverrides for ReportsTheStep {
     fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         let role = target.role();
         self.before_the_write(role);
@@ -197,47 +191,9 @@ impl FileSystem for ReportsTheStep {
         self.after_the_write(role);
         Ok(())
     }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
-        PlatformFiles.remove(target)
-    }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: KeyFileTarget<'lock>,
-        prepared: PreparedLocator,
-    ) -> Result<RecordedAttempt<'lock>, RecordAttemptError> {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(&self, target: KeyFileTarget<'_>, names: &[KeyLocator]) -> io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: KeyFileTarget<'_>,
-        name: SupersededName,
-    ) -> Result<(), RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
 }
+
+forward_file_system!(ReportsTheStep);
 
 /// Where the child keeps the item of the T1 stand-in, beside the profile.
 fn kept_item_path(database: &Path) -> PathBuf {

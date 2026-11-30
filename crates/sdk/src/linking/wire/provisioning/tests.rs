@@ -103,10 +103,7 @@ fn the_seed_and_the_nonce_arrive_and_the_seed_is_the_senders_account() {
 fn the_seed_sent_is_the_seed_of_the_account_the_own_device_borrows() {
     let clock = manual_clock();
     let first = Existing::new(clock.as_ref());
-    let second = Existing::with_seed(
-        b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
-        clock.as_ref(),
-    );
+    let second = Existing::with_seed(pigeon_crypto::mothers::provisioning_b(), clock.as_ref());
     let mut sent = Vec::new();
     for existing in [&first, &second] {
         let new = NewDevice::new(clock.as_ref(), 0);
@@ -566,10 +563,7 @@ fn stale_own_grants_of_left_networks_do_not_count_against_the_sixty_four_own_gra
 #[test]
 fn an_identity_doc_of_another_account_is_refused_before_anything_is_sealed() {
     let (clock, existing, new) = devices();
-    let stranger = Existing::with_seed(
-        b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
-        clock.as_ref(),
-    );
+    let stranger = Existing::with_seed(pigeon_crypto::mothers::provisioning_b(), clock.as_ref());
     let mut own = existing.own();
     own.identity_doc = &stranger.identity_doc;
     let refused = seal_provisioning(&own, &new.target(), &NONCE, Vec::new(), Vec::new(), clock);

@@ -9,8 +9,9 @@
 //! `put_if_absent`; a changed set goes through [`replace`] with the sealed bytes that
 //! [`load_with_seal`] returned as `expected_sealed`, so the loser of two writers gets
 //! [`PrekeyError::PrivatePrekeysChanged`] and never drops the keys the winner kept.
-//! The cap is [`MAX_HELD_ONE_TIME_PREKEYS`] (spec section 4.5): [`ensure_room`] refuses a
-//! publication above it ([`PrekeyError::HeldPrekeysOverCap`]) and nothing is evicted.
+//! The cap is `MAX_HELD_ONE_TIME_PREKEYS` (spec section 4.5): `PrivatePrekeys::seal` refuses a
+//! set above it and nothing is evicted; the check of a publication before any id is drawn is
+//! `pigeon_core::registration::PublicationRoom`.
 //! [`drop_retired`] is the one place the retired signed and Kyber prekeys and their seen base
 //! keys leave, together, in one transaction (ADR 0014 section 2.6.1). Notes: ADR 0014 section
 //! 2.6.2, `private_prekeys.rs`.
@@ -19,7 +20,7 @@ use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::local_protection::RootKey;
-use pigeon_crypto::prekeys::{MAX_HELD_ONE_TIME_PREKEYS, PrivatePrekeys, StaticPrekeyIds};
+use pigeon_crypto::prekeys::{PrivatePrekeys, StaticPrekeyIds};
 use pigeon_crypto::registration_id::RegistrationId;
 use zeroize::Zeroizing;
 
@@ -150,8 +151,7 @@ fn keep_with(
 /// The sealed `new_set` is opened again for `registration_id` and `device_id`
 /// before anything is written, so a set made for another device cannot replace
 /// the record and lock the real one out. The cap on held one-time prekeys is
-/// the one `PrivatePrekeys::seal` enforces; [`ensure_room`] still applies to a
-/// caller that adds a publication.
+/// the one `PrivatePrekeys::seal` enforces.
 ///
 /// # Errors
 ///
@@ -262,37 +262,4 @@ pub fn drop_retired(
         seen_base_keys::delete_pair_in(transaction, wiped)?;
         Ok(Some(wiped))
     })
-}
-
-/// Checks that a device holding `held` private one-time prekeys can take
-/// `requested` more without going above [`MAX_HELD_ONE_TIME_PREKEYS`].
-///
-/// # Errors
-///
-/// [`PrekeyError::HeldPrekeysOverCap`].
-pub fn ensure_room(held: usize, requested: usize) -> Result<(), StoreError> {
-    match held.checked_add(requested) {
-        Some(total) if total <= MAX_HELD_ONE_TIME_PREKEYS => Ok(()),
-        _ => Err(StoreError::Prekey(PrekeyError::HeldPrekeysOverCap)),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn room_is_left_up_to_the_cap_and_not_beyond() {
-        assert!(ensure_room(0, MAX_HELD_ONE_TIME_PREKEYS).is_ok());
-        assert!(ensure_room(MAX_HELD_ONE_TIME_PREKEYS, 0).is_ok());
-        assert!(ensure_room(60, 40).is_ok());
-        assert_eq!(
-            ensure_room(60, 41),
-            Err(StoreError::Prekey(PrekeyError::HeldPrekeysOverCap))
-        );
-        assert_eq!(
-            ensure_room(usize::MAX, 1),
-            Err(StoreError::Prekey(PrekeyError::HeldPrekeysOverCap))
-        );
-    }
 }

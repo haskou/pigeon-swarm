@@ -2,10 +2,10 @@
 //! The files of an activation, under the lock.
 
 use super::support::{
-    CountingFiles, RecordingRemovals, create, directory_listing, files_left, key_file,
-    key_file_path, listed_names, locator, locator_path, sibling,
+    RecordingRemovals, create, directory_listing, files_left, key_file, key_file_path,
+    listed_names, locator, locator_path, sibling,
 };
-use pigeon_platform::key_files::{KeyFileTarget, ReadError, StagingPromotion};
+use crate::file_doubles::{CountingFiles, FileOverrides, forward_file_system};
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles};
@@ -73,66 +73,13 @@ struct DatabaseCheck {
     answer: fn() -> io::Result<bool>,
 }
 
-impl FileSystem for DatabaseCheck {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
-        PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
+impl FileOverrides for DatabaseCheck {
     fn is_regular_file(&self, _path: &Path) -> io::Result<bool> {
         (self.answer)()
     }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
-        prepared: pigeon_platform::keystore::PreparedLocator,
-    ) -> Result<
-        pigeon_platform::key_files::RecordedAttempt<'lock>,
-        pigeon_platform::key_files::RecordAttemptError,
-    > {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        names: &[pigeon_platform::keystore::KeyLocator],
-    ) -> std::io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: pigeon_platform::key_files::KeyFileTarget<'_>,
-        name: pigeon_store::key_files::SupersededName,
-    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
-    }
 }
+
+forward_file_system!(DatabaseCheck);
 
 /// A database file that the port reports keeps the key file and the staging
 /// files: they may be the files of the profile that database is.

@@ -33,6 +33,7 @@ use crate::registration_id::RegistrationId;
 mod plaintext;
 pub mod retired;
 mod secrets;
+pub mod window;
 
 pub(crate) use plaintext::{FIXED_PLAINTEXT_LEN, MAX_PLAINTEXT_LEN, NotEncodable, plaintext_shape};
 use retired::RetiredPrekeys;

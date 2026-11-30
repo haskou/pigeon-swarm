@@ -237,19 +237,3 @@ fn a_merge_into_a_loaded_set_at_the_cap_is_refused_and_the_record_is_untouched()
     assert_eq!(set.one_time_prekey_ids(), held);
     assert_eq!(database.get(RECORD_NAME).unwrap().unwrap().to_vec(), stored);
 }
-
-#[test]
-fn room_is_still_checked_against_the_held_count_of_a_loaded_set() {
-    let (root_key, database_key, _) = real_keys();
-    let directory = tempfile::tempdir().unwrap();
-    let (_, database) = new_database(&directory, &database_key);
-    kept_set(&database, &root_key, MAX_HELD_ONE_TIME_PREKEYS);
-    let held = held_ids(&database, &root_key).len();
-
-    assert_eq!(held, MAX_HELD_ONE_TIME_PREKEYS);
-    assert_eq!(
-        private_prekeys::ensure_room(held, 1),
-        Err(StoreError::Prekey(PrekeyError::HeldPrekeysOverCap))
-    );
-    assert_eq!(private_prekeys::ensure_room(held - 10, 10), Ok(()));
-}

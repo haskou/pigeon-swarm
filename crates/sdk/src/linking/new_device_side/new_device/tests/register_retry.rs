@@ -47,7 +47,7 @@ use crate::{
     registration::retry::RetrySchedule,
 };
 
-const PASSWORD: &str = "a password for the new device";
+use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
 const OWN_NODE: &str = "/ip4/127.0.0.1/tcp/1";
 
 /// No test of this file waits longer: a mutant that sleeps the schedule of an

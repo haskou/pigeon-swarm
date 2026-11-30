@@ -19,9 +19,7 @@ use std::path::Path;
 
 use pigeon_core::{
     account::Account,
-    registration::{
-        FIRST_VERSION, FirstRecords, first_records, network_ids, one_time_prekey_batch,
-    },
+    registration::{FIRST_VERSION, FirstRecords, first_records, network_ids},
 };
 use pigeon_crypto::{
     clock::Clock,
@@ -38,7 +36,7 @@ use crate::{
     port::{DirectoryConnector, DirectoryNode},
     profile::{
         KeyProtection, Profile, ProfileError, environment::DraftEnvironment,
-        own_records::PublishedRecords, pending_publication::with_claimed_ids,
+        own_records::PublishedRecords,
     },
 };
 
@@ -311,7 +309,8 @@ impl DeviceIdentity {
         let _ = self.profile.refuse_sending_when_removed()?;
         let networks = network_ids(&request.networks)?;
         // Before an id is drawn, so a refused publication burns none.
-        self.profile
+        let room = self
+            .profile
             .check_room_for_publication(request.one_time_prekeys)?;
         let device_key = self.profile.device().auth_key();
         // The one product call of `first_records`: the first list has
@@ -336,16 +335,12 @@ impl DeviceIdentity {
         // sent and not recorded could be drawn again after a sender was served
         // it (ADR 0014 section 2.6 rule 4).
         let signer = self.account.batch_signer(device_key)?;
-        let batch = with_claimed_ids(&self.profile, |is_used| {
-            one_time_prekey_batch(
-                &signer,
-                &mut private_prekeys,
-                &directory.node_peer_id(),
-                FIRST_VERSION,
-                request.one_time_prekeys,
-                is_used,
-            )
-        })?;
+        let batch = self.profile.signed_first_batch(
+            room,
+            &signer,
+            &mut private_prekeys,
+            (&directory.node_peer_id(), FIRST_VERSION),
+        )?;
         let account = self.account.account_id()?;
         let account_id = *account.as_bytes();
         // Sealed and stored before the first byte leaves: a publication whose

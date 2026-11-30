@@ -21,7 +21,7 @@ use zeroize::ZeroizeOnDrop;
 use super::{
     KyberPrekeySecret, PrivatePrekeys, PublicBundle, RETIRED_STATIC_PREKEY_GRACE,
     STATIC_PREKEY_ROTATION_PERIOD, SignedPrekeySecret, StaticPrekeyIds, new_static_pair,
-    static_bundle,
+    static_bundle, window::window_has_passed,
 };
 use crate::clock::{Clock, epoch_millis};
 use crate::error::CryptoError;
@@ -164,7 +164,7 @@ impl PrivatePrekeys {
     pub fn drop_retired(&mut self, clock: &dyn Clock) -> Option<StaticPrekeyIds> {
         let stamp = self.retired.as_ref()?.stamp?;
         let now = epoch_millis(clock).ok()?;
-        if !grace_has_ended(stamp.get(), now) {
+        if !window_has_passed(stamp.get(), now, GRACE_MILLIS) {
             return None;
         }
         self.retired.take().map(|retired| retired.ids())
@@ -196,8 +196,9 @@ impl PrivatePrekeys {
     #[must_use]
     pub fn static_rotation_due(&self, clock: &dyn Clock) -> bool {
         self.retired.is_none()
-            && epoch_millis(clock)
-                .is_ok_and(|now| rotation_period_has_passed(self.signed.created_millis(), now))
+            && epoch_millis(clock).is_ok_and(|now| {
+                window_has_passed(self.signed.created_millis(), now, ROTATION_PERIOD_MILLIS)
+            })
     }
 }
 
@@ -220,73 +221,5 @@ impl PrivatePrekeys {
         };
         static_bundle(identity, self.registration_id, self.device_id, pair, None)
             .expect("bundle of real parts")
-    }
-}
-
-/// Whether `now` is at or after `stamp` plus the grace period, both in
-/// milliseconds since the epoch; a sum that overflows has not ended.
-const fn grace_has_ended(stamp: u64, now: u64) -> bool {
-    match stamp.checked_add(GRACE_MILLIS) {
-        Some(end) => now >= end,
-        None => false,
-    }
-}
-
-/// Whether `now` is at or after `created` plus the rotation period, both in
-/// milliseconds since the epoch; a sum that overflows is never due.
-const fn rotation_period_has_passed(created: u64, now: u64) -> bool {
-    match created.checked_add(ROTATION_PERIOD_MILLIS) {
-        Some(due) => now >= due,
-        None => false,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_rotation_is_due_exactly_at_the_creation_plus_thirty_days() {
-        let created = 1_700_000_000_000;
-        assert_eq!(ROTATION_PERIOD_MILLIS, 2_592_000_000);
-        assert!(!rotation_period_has_passed(created, created));
-        assert!(!rotation_period_has_passed(
-            created,
-            created + 2_592_000_000 - 1
-        ));
-        assert!(rotation_period_has_passed(created, created + 2_592_000_000));
-        assert!(rotation_period_has_passed(
-            created,
-            created + 2_592_000_000 + 1
-        ));
-        assert!(!rotation_period_has_passed(created, created - 1));
-    }
-
-    #[test]
-    fn a_creation_whose_rotation_time_overflows_is_never_due() {
-        assert!(!rotation_period_has_passed(
-            u64::MAX - 2_592_000_000 + 1,
-            u64::MAX
-        ));
-        assert!(rotation_period_has_passed(
-            u64::MAX - 2_592_000_000,
-            u64::MAX
-        ));
-    }
-
-    #[test]
-    fn the_grace_ends_exactly_at_the_stamp_plus_thirty_days() {
-        let stamp = 1_700_000_000_000;
-        assert!(!grace_has_ended(stamp, stamp));
-        assert!(!grace_has_ended(stamp, stamp + GRACE_MILLIS - 1));
-        assert!(grace_has_ended(stamp, stamp + GRACE_MILLIS));
-        assert!(grace_has_ended(stamp, stamp + GRACE_MILLIS + 1));
-        assert!(!grace_has_ended(stamp, stamp - 1));
-    }
-
-    #[test]
-    fn a_stamp_whose_end_overflows_never_ends() {
-        assert!(!grace_has_ended(u64::MAX - GRACE_MILLIS + 1, u64::MAX));
-        assert!(grace_has_ended(u64::MAX - GRACE_MILLIS, u64::MAX));
     }
 }

@@ -2,6 +2,7 @@
 //! Real accounts, device keys and signed records for the tests of `peer`, and
 //! the helpers that break one part of them. Only the transport is a double.
 
+pub(super) use crate::test_seed::device_id as device;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pigeon_core::{
@@ -11,7 +12,6 @@ use pigeon_core::{
 use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
-    device::DeviceId,
     device_auth::DeviceAuthKey,
     device_bundle::sign_device_bundle,
     identity_pq::IdentityPqPublicKey,
@@ -33,15 +33,12 @@ use crate::{
     scripted::ScriptedNode,
 };
 
-pub(super) const ALICE_SEED: &[u8; 64] =
-    b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-pub(super) const BOB_SEED: &[u8; 64] =
-    b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
-pub(super) const MALLORY_SEED: &[u8; 64] =
-    b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
+pub(super) const ALICE_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
+pub(super) const BOB_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
+pub(super) const MALLORY_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_c();
 /// The seed of the account that resolves the peers of these tests. Its own
 /// list is never read as a contact's, so it is none of the accounts asked.
-const READER_SEED: &[u8; 64] = b"readerreaderreaderreaderreaderreaderreaderreaderreaderreader0123";
+const READER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_e();
 
 /// The account of the device that resolves the peers of these tests.
 pub(super) fn reader() -> OwnAccount {
@@ -183,10 +180,6 @@ impl Person {
             .unwrap();
         devices
     }
-}
-
-pub(super) fn device(id: u8) -> DeviceId {
-    DeviceId::new(id).unwrap()
 }
 
 /// What a resolution did on the wire, with its outcome.

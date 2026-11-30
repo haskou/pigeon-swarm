@@ -13,8 +13,8 @@ use pigeon_crypto::{
 use super::ServedDeviceList;
 use crate::{directory::OwnAccount, error::SdkError};
 
-const OWN_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-const CONTACT_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+const OWN_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
+const CONTACT_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 
 fn account_of(seed: &[u8; 64]) -> AccountId {
     Account::from_seed_bytes(seed, RegistrationId::generate())

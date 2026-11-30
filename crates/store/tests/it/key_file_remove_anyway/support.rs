@@ -9,14 +9,12 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::file_doubles::{FileOverrides, forward_file_system};
 use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::local_protection::WrappedRootKey;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_platform::capability::Presence;
-use pigeon_platform::key_files::{
-    AttemptList, AttemptOrigin, KeyFileTarget, ReadError, RecordAttemptError, RecordedAttempt,
-    StagingPromotion,
-};
+use pigeon_platform::key_files::{AttemptList, AttemptOrigin, KeyFileTarget};
 use pigeon_platform::keystore::test_opening::OpenedForTests;
 use pigeon_platform::keystore::{
     Availability, Created, FactorKind, FactorSource, FactorSourceError, HardwareInput, KeyLocator,
@@ -26,7 +24,7 @@ use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::error::StoreError;
 use pigeon_store::key_files::{
     FileSystem, KeyFile, KeyFiles, KindChanged, PlatformFiles, ProfileRemoved,
-    RemoveAnywayConfirmation, RemoveAnywayReport, SupersededName,
+    RemoveAnywayConfirmation, RemoveAnywayReport,
 };
 use std::collections::VecDeque;
 use std::io;
@@ -398,55 +396,13 @@ pub(crate) struct WithoutTheWriter {
     pub(crate) retire_fails: bool,
 }
 
-impl FileSystem for WithoutTheWriter {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
-        PlatformFiles.remove(target)
-    }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: KeyFileTarget<'lock>,
-        prepared: PreparedLocator,
-    ) -> Result<RecordedAttempt<'lock>, RecordAttemptError> {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
+impl FileOverrides for WithoutTheWriter {
     fn retire_attempts(&self, target: KeyFileTarget<'_>, names: &[KeyLocator]) -> io::Result<()> {
         if self.retire_fails {
             return Err(io::Error::other("a crash before the drop"));
         }
         PlatformFiles.retire_attempts(target, names)
     }
-
-    fn record_superseded_name(
-        &self,
-        target: KeyFileTarget<'_>,
-        name: SupersededName,
-    ) -> Result<(), RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
 }
+
+forward_file_system!(WithoutTheWriter);

@@ -32,11 +32,10 @@ use crate::profile::FirstRunChoice;
 use crate::test_network::network;
 
 /// The seed of the account the tests link.
-pub(super) const SEED_TEXT: &[u8; 64] =
-    b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+pub(super) const SEED_TEXT: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 
 /// The password of the drafter the tests make.
-pub(super) const PASSWORD: &str = "a password for the new device";
+pub(super) use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
 /// Memory that is unknown: no advisory check and never a raise (the same
 /// reading `profile::test_environment` gives the profile tests).

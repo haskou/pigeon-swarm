@@ -35,7 +35,7 @@ use pigeon_store::{
 
 use super::{
     MAX_ONE_TIME_PREKEYS_PER_PUBLISH, RefillError, Refilled, merge, merge_refusal,
-    sequence::next_sequence, top_up_count,
+    sequence::next_sequence,
 };
 use crate::{
     directory::{DirectoryClient, PrekeyReceipt},
@@ -182,7 +182,7 @@ impl Device {
             count,
             sequence: FIRST_SIGNED.batch_sequence,
         };
-        let (batch, secrets) = signed_new_batch(profile, &profile.account_id, &first).unwrap();
+        let (batch, secrets) = signed_new_batch(profile, &profile.account_id, &first, 0).unwrap();
         private.add_one_time_prekeys(secrets).unwrap();
         profile.keep_first_keys(&private, PEER, &batch).unwrap();
         let receipt = PrekeyReceipt {
@@ -439,17 +439,6 @@ fn spend(profile: &Profile, ids: &[u32]) {
 }
 
 // ---- the room under the cap ------------------------------------------------
-
-#[test]
-fn a_refill_makes_the_room_under_the_cap_and_at_most_one_batch() {
-    assert_eq!(top_up_count(0), MAX_ONE_TIME_PREKEYS_PER_PUBLISH);
-    assert_eq!(top_up_count(1), 99);
-    assert_eq!(top_up_count(60), 40);
-    assert_eq!(top_up_count(99), 1);
-    assert_eq!(top_up_count(MAX_HELD_ONE_TIME_PREKEYS), 0);
-    assert_eq!(top_up_count(MAX_HELD_ONE_TIME_PREKEYS + 1), 0);
-    assert_eq!(top_up_count(usize::MAX), 0);
-}
 
 #[tokio::test]
 async fn a_device_holding_60_keys_publishes_40_new_ones_and_holds_100() {

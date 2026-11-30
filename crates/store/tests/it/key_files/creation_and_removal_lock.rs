@@ -2,9 +2,10 @@
 //! Creation and removal take the lock of their database.
 
 use super::support::{
-    CountingFiles, Keychain, RecordingRemovals, SecondOpener, create, directory_listing,
-    files_left, key_file, key_file_path, listed_names, locator, locator_path, sibling, symlink,
+    Keychain, RecordingRemovals, SecondOpener, create, directory_listing, files_left, key_file,
+    key_file_path, listed_names, locator, locator_path, sibling, symlink,
 };
+use crate::file_doubles::CountingFiles;
 use pigeon_platform::profile_lock::{LockError, ProfileLock};
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles, ProfileRemoved};

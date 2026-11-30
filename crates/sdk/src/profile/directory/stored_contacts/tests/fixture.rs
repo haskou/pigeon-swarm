@@ -2,12 +2,12 @@
 //! Real accounts, device keys and signed records for the contact tests. Only
 //! the transport of `resolve_peer` is a double.
 
+pub(super) use crate::test_seed::device_id as device;
 use std::time::{Duration, UNIX_EPOCH};
 
 use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
     account::AccountId,
-    device::DeviceId,
     device_auth::DeviceAuthKey,
     identity_records::{RecordSigner, device_list::DeviceSet},
     mothers,
@@ -24,11 +24,11 @@ use crate::{
     scripted::ScriptedNode,
 };
 
-/// Test accounts A and B of the shared mothers of `pigeon-crypto` (PS-1227).
+/// Test accounts A and B of the shared mothers of `pigeon-crypto`.
 pub(super) const ALICE_SEED: &[u8; 64] = mothers::provisioning_a();
 pub(super) const BOB_SEED: &[u8; 64] = mothers::provisioning_b();
 /// The seed of the account that resolves the peers of these tests.
-const READER_SEED: &[u8; 64] = b"readerreaderreaderreaderreaderreaderreaderreaderreaderreader0123";
+const READER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_e();
 
 pub(super) const PUBLIC: &[u8] = b"public";
 pub(super) const OTHER: &[u8] = b"other";
@@ -134,10 +134,6 @@ impl Person {
             bundle: self.first_bundle.clone(),
         }
     }
-}
-
-pub(super) fn device(id: u8) -> DeviceId {
-    DeviceId::new(id).unwrap()
 }
 
 struct Signing {

@@ -2,6 +2,7 @@
 //! The file system that records every step of a write and can fail at a chosen one.
 
 use super::fixtures::t1_locator_path;
+use crate::file_doubles::{FileOverrides, forward_file_system};
 use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_platform::key_files::{
     KeyFileTarget, ReadError, RecordAttemptError, RecordedAttempt, SiblingFile, StagingPromotion,
@@ -126,7 +127,7 @@ impl Steps {
     }
 }
 
-impl FileSystem for Steps {
+impl FileOverrides for Steps {
     fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
         self.call();
         if path.to_string_lossy().ends_with(".rootkey") {
@@ -235,3 +236,5 @@ impl FileSystem for Steps {
         PlatformFiles.is_regular_file(path)
     }
 }
+
+forward_file_system!(Steps);

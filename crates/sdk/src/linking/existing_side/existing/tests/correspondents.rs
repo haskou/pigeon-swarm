@@ -6,10 +6,9 @@
 use super::{Existing, Scene, parse_bound, scene};
 use crate::linking::test_support::manual_clock;
 
-const FRIEND_SEED: &[u8; 64] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-const STRANGER_SEED: &[u8; 64] =
-    b"1bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-const DAMAGED_SEED: &[u8; 64] = b"2bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const FRIEND_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
+const STRANGER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_c();
+const DAMAGED_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_d();
 
 /// Makes the account of `seed` a contact of the scene's profile with its really
 /// signed records, and returns its id.

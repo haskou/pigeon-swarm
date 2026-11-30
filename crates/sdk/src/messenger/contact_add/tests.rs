@@ -42,8 +42,8 @@ use crate::{
     },
 };
 
-const BOB_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
-const CAROL_SEED: &[u8; 64] = b"carolcarolcarolcarolcarolcarolcarolcarolcarolcarolcarolcarol0123";
+const BOB_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
+const CAROL_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_c();
 
 const FETCH_IDENTITY_DOC: &str = "fetch identity doc";
 const FETCH_DEVICE_LIST: &str = "fetch device list";
@@ -318,7 +318,7 @@ impl OutboundNode for NoOutbound {
     }
 }
 
-crate::port::impl_no_intro_queue!(NoOutbound);
+crate::scripted::impl_no_intro_queue!(NoOutbound);
 
 impl NodeConnector for Network {
     type Own = NoOwn;

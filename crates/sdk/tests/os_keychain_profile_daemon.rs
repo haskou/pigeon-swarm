@@ -58,7 +58,7 @@ use support::displayed_seed::confirm_new_identity;
 use support::mailboxes::{network, registered_mailbox};
 use support::node_process::NodeProcess;
 
-const SEED: &[u8; 64] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
+const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 const PASSWORD: &str = "a long test password for the t1 profile";
 
 /// The prefix of every T1 item name (the 160-byte layout of ADR 0008 section 2.10).

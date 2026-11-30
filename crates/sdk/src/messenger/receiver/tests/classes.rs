@@ -16,7 +16,7 @@ use pigeon_store::error::StoreError;
 use super::doubles::{Class, Confirm, Fixture, Node, ScriptedOpens, Step, digest_of, text_of};
 use crate::profile::ReceiveError;
 
-const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 
 /// The keys of an account that is not the profile's.
 fn stranger_keys() -> AccountKeys {

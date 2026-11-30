@@ -206,7 +206,7 @@ impl TestSender {
 }
 
 /// The seed of the account behind a [`LinkingHolder`].
-const HOLDER_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const HOLDER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 
 /// A device that holds a linking state timed by the clocks of the test: the
 /// one its profile makes. The tests of the existing device's side use it where

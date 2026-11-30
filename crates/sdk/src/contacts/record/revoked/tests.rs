@@ -8,8 +8,8 @@
 //! These tests reach the unsigned rebuilds only through `reload`, `guard_pairs`
 //! and `ensure_rebuilds`: the module is their one caller.
 
+use crate::test_seed::device_id as id;
 use pigeon_crypto::{
-    device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     error::RecordError,
     identity_records::device_list::DeviceSet,
@@ -37,10 +37,6 @@ fn verify(
     known: Option<&VerifiedDeviceList>,
 ) -> VerifiedDeviceList {
     VerifiedDeviceList::verify(bytes, account.keys(), known).unwrap()
-}
-
-fn id(number: u8) -> DeviceId {
-    DeviceId::new(number).unwrap()
 }
 
 fn new_key() -> DeviceAuthPublicKey {

@@ -19,9 +19,7 @@ use pigeon_crypto::{
     secret_payload::SecretPayload,
 };
 use pigeon_proto::{
-    identity_records::NetworkId,
-    mailbox_id::MailboxId,
-    mailbox_v1::{IntroBlobNames, MailboxBlobDigests},
+    identity_records::NetworkId, mailbox_id::MailboxId, mailbox_v1::MailboxBlobDigests,
 };
 use zeroize::Zeroizing;
 
@@ -34,14 +32,15 @@ use crate::{
     mailbox_vault::MailboxVault as _,
     messenger::{MIN_RECEIVE_POLL_INTERVAL, Messenger, Opens, ProfileOpens, Receiver},
     node_roles::NodeRoles,
-    port::{IntroNode, NodeConnector, OutboundNode, OwnIntroQueue, OwnMailboxNode},
+    port::{IntroNode, NodeConnector, OutboundNode, OwnMailboxNode},
     profile::{Profile, ReceiveError, Received},
+    scripted::{RefusingIntro, ServedIntro},
 };
 
 /// The class N side of the receivers of this file: its intro queue is empty.
 struct NoIntro;
 
-crate::port::impl_no_intro_queue!(NoIntro);
+crate::scripted::impl_no_intro_queue!(NoIntro);
 
 /// A node that serves the same blobs on every read.
 struct ServedBlobs(Vec<Vec<u8>>);
@@ -582,7 +581,7 @@ impl OutboundNode for NoWrites {
     }
 }
 
-crate::port::impl_no_intro_queue!(NoWrites);
+crate::scripted::impl_no_intro_queue!(NoWrites);
 
 impl NodeConnector for ServedConnector {
     type Own = ServedBlobs;
@@ -603,7 +602,7 @@ impl NodeConnector for ServedConnector {
     }
 }
 
-crate::port::impl_no_directory!(ServedConnector);
+crate::scripted::impl_no_directory!(ServedConnector);
 
 /// The profile of `scene`, which holds the pending linking, as a profile and
 /// what keeps its folder alive.
@@ -674,37 +673,6 @@ async fn a_poll_waits_while_another_task_holds_the_linking_state() {
 
 // The intro queue as a second source (rule A1 of ADR 0025 section 2.8.4 and the
 // source-aware reader of spec section 4.5.8).
-
-/// A class N node that serves `blobs` from the own intro queue.
-struct ServedIntro(Vec<Vec<u8>>);
-
-impl IntroNode for ServedIntro {
-    fn send_intro(
-        &mut self,
-        _device: &pigeon_crypto::identity_records::device_list::RemoteDevice,
-        _blob: Vec<u8>,
-        _permit: crate::port::SendPermit<'_>,
-    ) -> impl Future<Output = Result<(), crate::error::IntroSendError>> + Send {
-        std::future::ready(Err(crate::error::IntroSendError::TicketRefused))
-    }
-
-    fn read_own_intro(
-        &mut self,
-        _own: &OwnIntroQueue<'_>,
-        _permit: crate::port::SendPermit<'_>,
-    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        std::future::ready(Ok(self.0.clone()))
-    }
-
-    fn confirm_own_intro(
-        &mut self,
-        _own: &OwnIntroQueue<'_>,
-        _names: &IntroBlobNames,
-        _permit: crate::port::SendPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        std::future::ready(Ok(()))
-    }
-}
 
 /// A normal handler that records the source of every blob it is given and
 /// answers with a control message.
@@ -829,38 +797,6 @@ impl OwnMailboxNode for UnreachableMailbox {
     }
 }
 
-/// A class N node that is not the custodian of the intro queue: it refuses the
-/// read with the one answer of a refusal.
-struct RefusingIntro;
-
-impl IntroNode for RefusingIntro {
-    fn send_intro(
-        &mut self,
-        _device: &pigeon_crypto::identity_records::device_list::RemoteDevice,
-        _blob: Vec<u8>,
-        _permit: crate::port::SendPermit<'_>,
-    ) -> impl Future<Output = Result<(), crate::error::IntroSendError>> + Send {
-        std::future::ready(Err(crate::error::IntroSendError::TicketRefused))
-    }
-
-    fn read_own_intro(
-        &mut self,
-        _own: &OwnIntroQueue<'_>,
-        _permit: crate::port::SendPermit<'_>,
-    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        std::future::ready(Err(DENIED))
-    }
-
-    fn confirm_own_intro(
-        &mut self,
-        _own: &OwnIntroQueue<'_>,
-        _names: &IntroBlobNames,
-        _permit: crate::port::SendPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        std::future::ready(Err(DENIED))
-    }
-}
-
 const DENIED: TransportError =
     TransportError::Rejected(pigeon_proto::mailbox_v1::ErrorCode::Denied);
 
@@ -895,7 +831,7 @@ async fn a_mailbox_message_is_read_when_the_intro_node_refuses_the_read() {
     let mut receiver = receiver_over(
         &scene,
         &linking,
-        (ServedBlobs(vec![vec![1, 2, 3]]), RefusingIntro),
+        (ServedBlobs(vec![vec![1, 2, 3]]), RefusingIntro(DENIED)),
     );
 
     let read = receiver.poll().await.expect("polled");
@@ -917,7 +853,11 @@ async fn a_mailbox_message_is_read_when_the_intro_node_refuses_the_read() {
 async fn receive_reports_the_source_that_failed_at_the_timeout_instead_of_nothing_received() {
     let scene = Scene::linking(Vec::new()).await;
     let linking = scene.profile.linking().clone();
-    let mut receiver = receiver_over(&scene, &linking, (ServedBlobs(Vec::new()), RefusingIntro));
+    let mut receiver = receiver_over(
+        &scene,
+        &linking,
+        (ServedBlobs(Vec::new()), RefusingIntro(DENIED)),
+    );
 
     let outcome = receiver
         .receive(Duration::from_millis(30), MIN_RECEIVE_POLL_INTERVAL)
@@ -931,14 +871,21 @@ async fn a_poll_fails_only_when_both_sources_fail() {
     let scene = Scene::linking(Vec::new()).await;
     let linking = scene.profile.linking().clone();
 
-    let mut both = receiver_over(&scene, &linking, (UnreachableMailbox, RefusingIntro));
+    let mut both = receiver_over(
+        &scene,
+        &linking,
+        (UnreachableMailbox, RefusingIntro(DENIED)),
+    );
     let mut intro_only = receiver_over(
         &scene,
         &linking,
         (UnreachableMailbox, ServedIntro(vec![vec![4, 5, 6]])),
     );
-    let mut mailbox_only =
-        receiver_over(&scene, &linking, (ServedBlobs(Vec::new()), RefusingIntro));
+    let mut mailbox_only = receiver_over(
+        &scene,
+        &linking,
+        (ServedBlobs(Vec::new()), RefusingIntro(DENIED)),
+    );
 
     assert_eq!(
         both.poll().await.err(),

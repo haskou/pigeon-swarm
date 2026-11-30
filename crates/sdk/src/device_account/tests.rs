@@ -14,7 +14,7 @@ use zeroize::ZeroizeOnDrop;
 use super::DeviceAccount;
 use crate::{error::SdkError, profile::Profile};
 
-const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 const PASSWORD: &[u8] = b"device account test password";
 
 #[test]

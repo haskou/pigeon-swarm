@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The unlock time budget of an [`Environment`] (holder SL-HOLD-PS1073, cases
+//! The unlock time budget of an [`Environment`] (cases
 //! K7 and K8; ADR 0002 section 2.5 step 3): the default every entry keeps, the
 //! one builder that sets another, and the raise that the budget decides. Also
-//! the one raise attempt of the process (ADR 0002 section 2.5 step 1, holder
-//! SL-HOLD-PS1074, cases P2 to P4): every environment of a thread shares it.
+//! the one raise attempt of the process (ADR 0002 section 2.5 step 1, cases
+//! P2 to P4): every environment of a thread shares it.
 
 use std::{sync::Arc, time::Duration};
 
@@ -21,8 +21,8 @@ use crate::{
     profile::{FirstRunChoice, test_environment::UnknownMemory},
 };
 
-const PASSWORD: &str = "correct horse battery staple";
-const SEED: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+use crate::test_seed::PASSWORD;
+const SEED: &[u8] = pigeon_crypto::mothers::provisioning_a();
 
 /// The budget an [`Environment`] hands to the unlock chain.
 fn budget_of(environment: &Environment) -> UnlockBudget {
@@ -68,7 +68,7 @@ fn every_constructor_keeps_the_default_unlock_budget() {
 
 /// The public environment of the default entries keeps every default (budget,
 /// first-run choice), and its cost setter changes the cost and nothing else
-/// (holder SL-HOLD-DOUBLES K2).
+/// (case K2).
 #[test]
 fn the_public_open_environment_keeps_the_defaults_and_its_cost_setter_only_the_cost() {
     let open = DraftEnvironment::for_open();
@@ -102,7 +102,7 @@ fn the_budget_that_the_builder_sets_reaches_the_unlock_environment() {
 }
 
 /// The public setter carries the budget to the unlock chain and changes nothing
-/// else of the environment (holder SL-HOLD-PS1073 K7).
+/// else of the environment (case K7).
 #[test]
 fn the_draft_environment_carries_the_budget_it_is_asked_for_and_nothing_else() {
     let max = budget_of_millis(3000);
@@ -279,7 +279,7 @@ fn the_largest_budget_raises_the_same_derivation() {
     );
 }
 
-// ---- PS-1074: one raise attempt per process start (ADR 0002 section 2.5 step 1) ----
+// ---- one raise attempt per process start (ADR 0002 section 2.5 step 1) ----
 
 /// 4 GiB of RAM with plenty free: total / 8 is 512 MiB, so the policy allows
 /// more steps than one and only the time budget and the attempt of the process
@@ -401,8 +401,8 @@ fn the_fixture_raises_a_second_step_with_a_fresh_gate() {
 }
 
 /// An open that the time budget refuses plans no raise, so it spends nothing: a
-/// slow first open must not burn the only attempt of the process (holder
-/// SL-HOLD-PS1074 P4). Open A derives 900 ms at the default budget of 1000 ms
+/// slow first open must not burn the only attempt of the process (case
+/// P4). Open A derives 900 ms at the default budget of 1000 ms
 /// (900 * 320 > 1000 * 256, no plan); open B at 1200 ms then raises.
 #[test]
 fn an_open_the_budget_refuses_does_not_spend_the_attempt() {

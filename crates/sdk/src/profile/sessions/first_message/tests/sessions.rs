@@ -96,7 +96,7 @@ async fn party_as_device(word: &str, one_time_prekeys: usize, device_id: u8) -> 
         &mut records.private_prekeys,
         &served.node_peer_id(),
         FIRST_VERSION,
-        one_time_prekeys,
+        PublicationRoom::check(0, one_time_prekeys).unwrap(),
         &|_| false,
     )
     .unwrap();

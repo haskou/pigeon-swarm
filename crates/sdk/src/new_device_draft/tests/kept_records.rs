@@ -28,7 +28,7 @@ use crate::{
     profile::Profile,
 };
 
-const PASSWORD: &str = "a password for the new device";
+use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
 /// A seed of an account other than the one the tests link.
 fn other_seed() -> Seed {

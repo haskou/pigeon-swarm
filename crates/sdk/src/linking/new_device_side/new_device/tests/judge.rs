@@ -3,6 +3,7 @@
 //! 2.8.5): the verdicts, with real signed lists. A node can end the wait by
 //! saying nothing the account did not sign.
 
+use crate::test_seed::device_id as id;
 use pigeon_crypto::{
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
@@ -21,10 +22,6 @@ fn new_key() -> DeviceAuthPublicKey {
         .expect("device key")
         .public_key()
         .expect("public key")
-}
-
-fn id(value: u8) -> DeviceId {
-    DeviceId::new(value).expect("device id")
 }
 
 /// The existing device's own key under its own id plus `others`.
@@ -120,10 +117,7 @@ fn bytes_that_are_no_list_are_no_news() {
 fn a_list_signed_by_another_account_is_no_news_even_when_it_lists_the_key() {
     let clock = manual_clock();
     let existing = Existing::new(clock.as_ref());
-    let stranger = Existing::with_seed(
-        b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98",
-        clock.as_ref(),
-    );
+    let stranger = Existing::with_seed(pigeon_crypto::mothers::provisioning_b(), clock.as_ref());
     let key = new_key();
     let served = list_with(&stranger, 2, &[(id(2), key, false)]);
     assert!(matches!(judged(&existing, &served, &key), Verdict::NoNews));

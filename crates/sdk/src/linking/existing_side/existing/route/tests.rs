@@ -131,7 +131,7 @@ async fn a_reply_that_decrypts_but_does_not_parse_ends_the_linking_through_the_h
     assert!(linking.lock().await.pending().is_none());
 }
 
-const OTHER_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 
 /// The stranger case of a session start that names the pending identity: the
 /// header names the temporary identity, but the message was sealed by another

@@ -4,12 +4,12 @@
 //! one that keeps its first list. The state of each key is `rows_from`, tested
 //! in `tests/notices/device_commands/listing` of `pigeon-cli`.
 
+use crate::test_seed::device_id as id;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pigeon_core::registration::network_ids;
 use pigeon_crypto::{
     clock::Clock,
-    device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     device_fingerprint::DeviceFingerprint,
     identity_records::device_list::{DeviceSet, observation::observed_set::ObservedSet},
@@ -19,7 +19,7 @@ use pigeon_crypto::{
 use super::{OwnDeviceRow, OwnDeviceState, refuse_signing_unless_allowed, rows_from};
 use crate::{device_account::DeviceAccount, error::SdkError, profile::Profile, test_signing};
 
-const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 const PASSWORD: &[u8] = b"own devices test password";
 
 struct TestClock;
@@ -80,10 +80,6 @@ fn a_profile_that_keeps_its_first_list_has_one_active_row_for_its_own_key() {
         rows[0].fingerprint().to_string(),
         DeviceFingerprint::of(&own_key).to_string()
     );
-}
-
-fn id(value: u8) -> DeviceId {
-    DeviceId::new(value).unwrap()
 }
 
 /// Real device keys, ascending by their bytes (the order the lists keep).

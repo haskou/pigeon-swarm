@@ -3,6 +3,7 @@
 //! device 1, the new device 2 with a real profile, the lists that list or
 //! revoke it, and a contact that writes to it.
 
+use crate::test_seed::device_id as id;
 use std::sync::Arc;
 
 use pigeon_core::{
@@ -36,16 +37,12 @@ use crate::{
 
 /// The seed of the account the tests link.
 pub(in crate::new_device_draft::tests) const SEED_TEXT: &[u8; 64] =
-    b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+    pigeon_crypto::mothers::provisioning_a();
 const PASSWORD: &[u8] = b"a password for the tail tests";
 /// The device id the new device takes.
 const NEW_DEVICE: u8 = 2;
 /// The address the tests connect to the node of the scene at.
 pub(super) const NODE_ADDRESS: &str = "the node of the tail";
-
-fn id(value: u8) -> DeviceId {
-    DeviceId::new(value).unwrap()
-}
 
 pub(super) struct Scene {
     _directory: tempfile::TempDir,
@@ -189,7 +186,7 @@ impl Scene {
     /// A list at `version` signed by the keys of another account.
     pub(super) fn list_of_another_account(&self, version: u64) -> Vec<u8> {
         let other = Account::from_seed_bytes(
-            &b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba01"[..],
+            &pigeon_crypto::mothers::provisioning_b()[..],
             RegistrationId::generate(),
         )
         .unwrap();
@@ -349,7 +346,7 @@ impl Contact {
 
 pub(super) fn contact() -> Contact {
     let account = Account::from_seed_bytes(
-        &b"contactcontactcontactcontactcontactcontactcontactcontactcontact0123"[..64],
+        pigeon_crypto::mothers::provisioning_c(),
         RegistrationId::generate(),
     )
     .unwrap();

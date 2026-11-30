@@ -128,7 +128,7 @@ async fn two_accounts_answering_close_the_invitation_and_accept_neither() {
     let mut scene = scene().await;
     scene.provision_from(&scene.existing).await;
     let other = Existing::with_seed(
-        b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98",
+        pigeon_crypto::mothers::provisioning_b(),
         scene.clock.as_ref(),
     );
     scene.provision_from(&other).await;

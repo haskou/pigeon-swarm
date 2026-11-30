@@ -1,26 +1,18 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0027 — The own-device notice: a change of the account's `DeviceList` that this device did not make
 
-- Status: **Accepted** (2026-11-14; designed by the security lead, reviewed by the technical director;
-  user decision 2026-11-03, delegated 2026-11-12 to the security lead; residuals R1 to R6
+- Status: **Accepted** (designed by the security lead, reviewed by the technical director;
+  user decision, delegated to the security lead; residuals R1 to R6
   signed in section 4). Custom construction: **no**.
   The design adds no wire format, no signed or hashed input and no cryptographic step: it is a local state machine
   over `DeviceList`s that are already verified by the rules of spec §3.10 and spec §4.9.4. Its store records and
   the paths that feed it are security-relevant, so their code is reviewed by the security lead (section 7).
 - Closes: the open sentence of the device steps (ADR 0025 section 10), "After a link": how the notice reaches the other devices
   (own-device sync is Phase 2, §8).
-- Reason (rule 1): user decision 2026-10-30 (Q4, option A).
+- Reason (rule 1): user decision (Q4, option A).
 - Coordinates with: the write-key rotation of spec §4.5.7 (in flight: every own-device revoke rotates the mailbox write
   keys of every remaining device). This ADR does not depend on its final wording (section 2.8).
-- Date: 2026-10-30
 - Spec: the limits and stored forms of this ADR are in section 10.
-- Amended 2026-10-30 (the first amendment, option A)
-- Amended 2026-10-30 (round 3, option C)
-- Amended 2026-10-31 (three amendments)
-- Amended 2026-11-07
-- Amended 2026-11-17 (two amendments)
-- Amended 2026-11-23: the limits and stored forms of the notice (section 10), its decision rows (section 11) and the re-check rule (section 8, O1) are back in this page
-- Amended 2026-11-28: tombstone compaction of the `DeviceList` (spec §3.10.4 point 7): the observed set and the anchor are kept per floor, the aggregate `DeviceAddedAndRemoved` notice, and the deletion of answered notices of dropped keys (section 2.10)
 
 ## 1. Context
 
@@ -546,7 +538,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   (`crates/crypto/src/identity_records/device_list/observation/tests.rs`),
   `a_key_another_device_added_raises_device_added_and_an_event_after_the_commit`
   (`crates/sdk/src/profile/devices/own_observation/tests.rs`).
-  Closer: card PS-807 (M4: the notice screen of the client, C5), before Gate M4 (PS-057). What stays after it is the
+  Closer: card PS-807 (M4: the notice screen of the client, C5), before Gate M4. What stays after it is the
   limit of detection: the seed holder acts first, and the remedy is the user's (spec §3.5 and §3.7).
   Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12; bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
 - **R2. Lag and withholding.** A device notices a change only when a list carrying it reaches the device: at the next
@@ -561,7 +553,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   `a_check_that_ran_is_scheduled_again_from_now` and `another_fetch_of_the_own_list_resets_the_timer_of_its_network_only`
   (`crates/sdk/src/own_recheck/tests.rs`, the O1 re-check).
   Closer for withholding: card PS-925 (M2.6: a fetch asks several nodes and folds every answer, so the attacker must
-  control every node of the swarm the device asks, not one), before Gate M2 (PS-038), which depends on it; what stays
+  control every node of the swarm the device asks, not one), before Gate M2, which depends on it; what stays
   after it is an attacker who controls every node the device reaches. The lag is narrowed by O1: card PS-804 built `RecheckSchedule` and `check_own_device_list`, card PS-1264 (M1.4, split of PS-808) built the production draws and the SDK driver (`OwnListRecheck`); the lag in a binary is narrowed only by card PS-1304 (M1.4), which drives `OwnListRecheck::run` for the whole run of the cli `receive` command, the only long-running one, on the clock of the profile (`Messenger::own_list_recheck` takes no clock), for the network of `--network` only (the cli knows no nodes of another network, which is noticed at the next command on it). Every later binary that keeps a profile unlocked (the client) carries the same criterion.
   Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12; withholding is accepted as inherent; the lag is not: PS-1264 (M1.4, split of PS-808) built the production draws and the SDK driver of the O1 re-check that PS-804 built; the lag in a binary is narrowed only by PS-1304 (M1.4), which drives `OwnListRecheck::run` for the whole run of the cli `receive` command on the clock of the profile; every later binary that keeps a profile unlocked carries the same criterion.
 - **R3. Recovery baseline.** A recovered device takes the list it first fetches as its baseline, so a key a thief
@@ -572,8 +564,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   Pins: `a_recovery_writes_its_anchor_and_observed_set_from_the_kept_list_and_joins_no_rotation`
   (`crates/sdk/src/profile/devices/own_observation/tests/rotation.rs`), `a_key_another_device_added_raises_device_added`
   (`crates/crypto/src/identity_records/device_list/observation/tests.rs`).
-  Closer: card PS-694 (M2.6: the recovery fetches the list from its swarm and joins every answer), before Gate M2
-  (PS-038), which depends on it; what stays after it is a recovery that has no earlier list of its own.
+  Closer: card PS-694 (M2.6: the recovery fetches the list from its swarm and joins every answer), before Gate M2, which depends on it; what stays after it is a recovery that has no earlier list of its own.
   Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12; bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
 - **R4. Benign notices.** Every link and revoke made from one device raises a notice on each other device. That is the
   spec's "the other devices of the account are notified that a device was linked" (ADR 0025 section 10), and it is what makes the
@@ -590,7 +581,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   (`crates/crypto/src/identity_records/device_list/observation/tests.rs`), `an_answered_change_is_not_reported_again_at_the_next_unlock`
   (`crates/sdk/src/profile/devices/own_observation/tests/answers.rs`), `answering_a_change_moves_all_its_notices_out_of_pending_once`
   (`crates/store/tests/it/own_records/own_device_notices/commits.rs`).
-  Closer: card PS-807 (M4: the notice screen and its answer `mine`), before Gate M4 (PS-057).
+  Closer: card PS-807 (M4: the notice screen and its answer `mine`), before Gate M4.
   Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12; bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
 - **R5. Local control of an unlocked device.** Malware running as the user, or a person holding the unlocked device,
   can answer notices. Such an attacker already holds the seed (threat model §2.3).
@@ -598,7 +589,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   device removes the notice, as the pin shows.
   Pins: `an_answered_change_is_not_reported_again_at_the_next_unlock`
   (`crates/sdk/src/profile/devices/own_observation/tests/answers.rs`).
-  Closer: card PS-807 (M4: the notice screen of the client), before Gate M4 (PS-057); what stays after it is an
+  Closer: card PS-807 (M4: the notice screen of the client), before Gate M4; what stays after it is an
   attacker who already holds the seed.
   Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12; bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
 - **R6. Cap.** Beyond 1 024 observed keys, individual keys are not listed and which keys are held depends on arrival
@@ -607,7 +598,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   Pins: `a_forged_activation_list_near_the_cap_raises_observation_full_and_keeps_only_held_tombstones`
   (`crates/crypto/src/identity_records/device_list/observation/cap_tests.rs`), `an_observation_full_version_on_a_set_below_the_cap_is_refused`
   (`crates/crypto/src/identity_records/device_list/observation/codec_tests.rs`).
-  Closer: card PS-807 (M4: the notice screen shows `ObservationFull`), before Gate M4 (PS-057); the cap itself is the
+  Closer: card PS-807 (M4: the notice screen shows `ObservationFull`), before Gate M4; the cap itself is the
   bound of 2.4.
   Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12; pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
 
@@ -705,7 +696,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   operations of 2.3 (the keep and the activation observation), through a witness type that only those operations
   make, so a received path cannot pass one; the rotation trigger drops the own key, which `newly_revoked` carries
   (2.8 points 2 and 4); a trybuild compile-fail test
-  (`crates/store/tests/ui/`, or the crate that owns the writers) proves that building an `ObservedTransition` outside
+  (`crates/sdk/tests/ui/fail/` and `crates/crypto/tests/ui/fail/`, the crates that own the writers) proves that building an `ObservedTransition` outside
   `pigeon-crypto`, calling a held-list, observed-set or notice writer with a `VerifiedDeviceList`, and building the
   exempt witness outside the gated operations, do not compile; activation seeds the observed set from the
   provisioning frame and writes L and T (2.6) in the activation transaction, and recovery and account creation write

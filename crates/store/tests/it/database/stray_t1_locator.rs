@@ -5,11 +5,10 @@ use super::support::keys::locator_path;
 use super::support::stray_fixtures::{
     Entries, SUPERSEDED, T2Profile, list_bytes, list_path, listed, plant_t1_locator, t1_name,
 };
+use crate::file_doubles::{FileOverrides, forward_file_system};
 use pigeon_platform::key_files::{
-    AttemptOrigin, KeyFileTarget, ReadError, RecordAttemptError, SiblingFile, StagingPromotion,
-    TargetRole,
+    AttemptOrigin, KeyFileTarget, RecordAttemptError, SiblingFile, TargetRole,
 };
-use pigeon_platform::keystore::{KeyLocator, PreparedLocator};
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{FileSystem, PlatformFiles, SupersededName};
 use std::cell::RefCell;
@@ -40,19 +39,7 @@ impl Watching {
     }
 }
 
-impl FileSystem for Watching {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
+impl FileOverrides for Watching {
     fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
         if target.role() == TargetRole::Sibling(SiblingFile::Locator(0x10)) {
             self.listed_at_t1_removal
@@ -65,30 +52,6 @@ impl FileSystem for Watching {
             return Err(io::Error::other("read-only file system"));
         }
         PlatformFiles.remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: KeyFileTarget<'lock>,
-        prepared: PreparedLocator,
-    ) -> Result<pigeon_platform::key_files::RecordedAttempt<'lock>, RecordAttemptError> {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
-    fn retire_attempts(&self, target: KeyFileTarget<'_>, names: &[KeyLocator]) -> io::Result<()> {
-        PlatformFiles.retire_attempts(target, names)
     }
 
     fn record_superseded_name(
@@ -105,6 +68,8 @@ impl FileSystem for Watching {
         PlatformFiles.record_superseded_name(target, name)
     }
 }
+
+forward_file_system!(Watching);
 
 /// D1: a canonical stray of a T2 profile is listed with origin `0x02`,
 /// its payload exactly, and then its file goes.

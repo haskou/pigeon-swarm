@@ -24,7 +24,7 @@ use std::cell::RefCell;
 use pigeon_core::registration::{custody::CustodyBatch, resign::SignedFloor};
 use pigeon_crypto::{
     error::CryptoError,
-    prekeys::{MAX_HELD_ONE_TIME_PREKEYS, PrivateOneTimePrekeys, PrivatePrekeys},
+    prekeys::{PrivateOneTimePrekeys, PrivatePrekeys},
 };
 use pigeon_proto::{
     directory::{PrekeyBatch, limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH},
@@ -163,14 +163,6 @@ impl Attempt {
     }
 }
 
-/// How many keys a refill makes for a device that holds `held` private keys:
-/// the room under the cap of held keys, and at most one batch (spec 4.9.8).
-pub(super) fn top_up_count(held: usize) -> usize {
-    MAX_HELD_ONE_TIME_PREKEYS
-        .saturating_sub(held)
-        .min(MAX_ONE_TIME_PREKEYS_PER_PUBLISH)
-}
-
 impl Profile {
     /// Sends the batch kept unconfirmed for the node of `directory`, if any,
     /// and then a new batch of the room under the cap (the module
@@ -291,8 +283,9 @@ impl Profile {
             .prekeys()
             .one_time_public_halves(&listed)
             .ok_or_else(|| RefillError::Profile(damaged()))?;
+        // Wants one batch (spec 4.9.8); the cap cuts it to the room that is left.
         let count = match offer {
-            Offer::Room => top_up_count(held),
+            Offer::Room => MAX_ONE_TIME_PREKEYS_PER_PUBLISH,
             Offer::ListOnly => 0,
         };
         let batch_for = BatchFor {
@@ -300,8 +293,9 @@ impl Profile {
             count,
             sequence: reserved.sequence,
         };
-        let (batch, private) = signed_batch_offering(self, &self.account_id, &batch_for, &again)?;
-        let private = (count > 0).then_some(private);
+        let (batch, private) =
+            signed_batch_offering(self, &self.account_id, &batch_for, held, &again)?;
+        let private = (batch.one_time_prekeys.len() > again.len()).then_some(private);
         let entry = (!batch.one_time_prekeys.is_empty()).then(|| {
             let kept = CustodyBatch {
                 sequence: batch.sequence,

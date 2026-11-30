@@ -10,8 +10,8 @@ use super::{HeldData, RemovalPreview};
 use crate::profile::Profile;
 
 const PASSWORD: &[u8] = b"removal preview test password";
-const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-const OTHER_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba10";
+const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
+const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 
 struct Disk {
     _directory: tempfile::TempDir,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The contacts of a real profile (PS-446): a `SQLCipher` file in a temporary
+//! The contacts of a real profile: a `SQLCipher` file in a temporary
 //! directory, Argon2id at its production cost, accounts and records really
 //! signed. A restart is the profile dropped and opened again from its file.
 
@@ -46,7 +46,7 @@ fn set_before_fold_store(hook: impl FnMut() + 'static) -> Armed<Hook> {
     hook_slot::arm(&BEFORE_FOLD_STORE, Box::new(hook))
 }
 
-const OWNER_SEED: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
+const OWNER_SEED: &[u8] = pigeon_crypto::mothers::provisioning_b();
 const PASSWORD: &str = "contacts test password";
 
 /// A profile file that can be opened again.
@@ -65,7 +65,7 @@ impl Disk {
         };
         // The first open makes the profile: no other handle is open yet, so it
         // takes the single-open lock, under which the key file of a new
-        // profile is written (card PS-865).
+        // profile is written.
         let profile = Profile::open_or_create(&disk.path, PASSWORD.as_bytes(), OWNER_SEED).unwrap();
         (disk, profile)
     }
@@ -73,7 +73,7 @@ impl Disk {
     /// Opens the profile from its file: a start of the application.
     ///
     /// The handle that made the disk may still be open, so this one plays
-    /// another process on the file and skips the single-open lock (card PS-730).
+    /// another process on the file and skips the single-open lock.
     fn open(&self) -> Profile {
         Profile::sharing_the_file(|| {
             Profile::open_or_create(&self.path, PASSWORD.as_bytes(), OWNER_SEED)

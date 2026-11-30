@@ -12,7 +12,7 @@ use crate::linking_code::CheckCode;
 
 /// The seed of a second account, which differs from the scene's one in its
 /// first character.
-const OTHER_SEED: &[u8; 64] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 
 #[tokio::test]
 async fn the_new_device_shows_the_account_number_of_the_accepted_provisioning() {

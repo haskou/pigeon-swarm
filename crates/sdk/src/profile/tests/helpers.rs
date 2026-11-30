@@ -5,8 +5,8 @@
 
 use super::*;
 
-pub(super) const SEED: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-pub(super) const PASSWORD: &str = "correct horse battery staple";
+pub(super) const SEED: &[u8] = pigeon_crypto::mothers::provisioning_a();
+pub(super) use crate::test_seed::PASSWORD;
 
 pub(super) fn database_path(directory: &tempfile::TempDir) -> PathBuf {
     directory.path().join("profile.db")
@@ -35,8 +35,7 @@ pub(super) fn public_key_of(profile: &Profile) -> Vec<u8> {
         .to_vec()
 }
 
-pub(super) const OTHER_SEED: &[u8] =
-    b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+pub(super) const OTHER_SEED: &[u8] = pigeon_crypto::mothers::provisioning_b();
 
 /// A clock that advances one millisecond per reading: a fast unlock.
 pub(super) fn fast_clock() -> ManualMonotonicClock {

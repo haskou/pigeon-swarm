@@ -29,7 +29,6 @@ use pigeon_sdk::{
 use crate::support::{self, raw_mailbox_responder::RawMailboxResponder};
 
 const PASSWORD: &str = "intro misbehaving peer test password";
-const SEED: &str = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 
 /// `MailboxResponse.read_intro` (field 8, wire type 2).
 const READ_INTRO_TAG: u8 = (8 << 3) | 2;
@@ -81,7 +80,7 @@ async fn read_against(answer: Vec<u8>) -> Result<Vec<Vec<u8>>, TransportError> {
     let profile = Profile::open_or_create_in(
         &directory.path().join("reader.db"),
         PASSWORD.as_bytes(),
-        SEED.as_bytes(),
+        pigeon_crypto::mothers::provisioning_a(),
         &support::test_cost_environment(),
     )
     .unwrap();
@@ -193,7 +192,7 @@ async fn an_intro_confirm_a_node_refuses_is_an_error_and_never_a_success() {
     let profile = Profile::open_or_create_in(
         &directory.path().join("confirmer.db"),
         PASSWORD.as_bytes(),
-        SEED.as_bytes(),
+        pigeon_crypto::mothers::provisioning_a(),
         &support::test_cost_environment(),
     )
     .unwrap();

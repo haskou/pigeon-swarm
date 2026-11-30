@@ -30,7 +30,7 @@ use crate::linking::{
     },
 };
 
-const OTHER_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 
 struct Scene {
     clock: Arc<ManualClock>,

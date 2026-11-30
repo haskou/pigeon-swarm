@@ -20,10 +20,10 @@ use crate::hook_slot::{self, Armed, Hook, HookSlot};
 use super::*;
 use pigeon_store::error::ContactError;
 
-const OWNER_SEED: &[u8; 64] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
-const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-const BOB_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
-const CAROL_SEED: &[u8; 64] = b"carolcarolcarolcarolcarolcarolcarolcarolcarolcarolcarolcarol0123";
+const OWNER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_d();
+const ALICE_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
+const BOB_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
+const CAROL_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_e();
 const PASSWORD: &str = "trust test password";
 
 thread_local! {

@@ -33,7 +33,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use pigeon_core::{account::Account, registration::one_time_prekey_batch};
+use pigeon_core::{
+    account::Account,
+    registration::{PublicationRoom, one_time_prekey_batch},
+};
 use pigeon_crypto::{
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
@@ -282,6 +285,8 @@ impl Household {
         let sender = support::TestSender::new();
         let mut directory = directory_of(&self.address).await;
         self.prekey_sequence += 1;
+        let room = PublicationRoom::check(self.second_prekeys.one_time_prekey_ids().len(), PREKEYS)
+            .unwrap();
         let batch = one_time_prekey_batch(
             &self
                 .second_account
@@ -290,7 +295,7 @@ impl Household {
             &mut self.second_prekeys,
             &directory.node_peer_id(),
             self.prekey_sequence,
-            PREKEYS,
+            room,
             &|_| false,
         )
         .unwrap();

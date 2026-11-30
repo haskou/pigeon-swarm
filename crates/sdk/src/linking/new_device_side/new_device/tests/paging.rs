@@ -15,7 +15,7 @@ use pigeon_proto::mailbox_v1::{
 use super::*;
 use crate::error::TransportError;
 
-const OTHER_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 
 /// The name a test expects for `blob`: computed here, from the bytes.
 fn name_of(blob: &[u8]) -> IntroBlobName {

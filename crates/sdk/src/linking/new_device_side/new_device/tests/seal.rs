@@ -7,6 +7,7 @@
 //! token is made the only way there is, by the R3 fetch, against a scripted
 //! directory that serves the list the test chooses.
 
+use crate::scripted::{ServesRecord, ServesRecordNodes};
 use std::{sync::Arc, time::Duration};
 
 use pigeon_crypto::{
@@ -18,7 +19,6 @@ use pigeon_new_device::{
     CancelHandle, LinkingError as PortError, NodeRotation, ProvisioningPort as _, PutOutcome,
     ReplyContext, fetch_verified,
 };
-use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 
 use super::{
     super::{
@@ -28,16 +28,12 @@ use super::{
     addresses,
     scripted::ScriptedOwnNodes,
 };
-use crate::{
-    error::TransportError,
-    linking::{
-        AcceptedProvisioning, CarriedGrant, GrantSender, SealReplyError,
-        test_support::{
-            Existing, ManualMonotonic, NewDevice, accepted_provisioning, manual_clock, millis_now,
-            write_grant,
-        },
+use crate::linking::{
+    AcceptedProvisioning, CarriedGrant, GrantSender, SealReplyError,
+    test_support::{
+        Existing, ManualMonotonic, NewDevice, accepted_provisioning, manual_clock, millis_now,
+        write_grant,
     },
-    port::{DirectoryConnector, DirectoryNode},
 };
 
 /// What the linking holds once it accepted a provisioning, owned: the seal
@@ -65,42 +61,13 @@ impl Scene {
     }
 }
 
-/// A directory that serves one `DeviceList` record to every fetch.
-struct ServesList(Vec<u8>);
-
-struct ListConnection(Vec<u8>);
-
-impl DirectoryConnector for ServesList {
-    type Node = ListConnection;
-
-    async fn connect_directory(&self, _address: &str) -> Result<ListConnection, TransportError> {
-        Ok(ListConnection(self.0.clone()))
-    }
-}
-
-impl DirectoryNode for ListConnection {
-    fn node_peer_id(&self) -> Vec<u8> {
-        Vec::new()
-    }
-
-    async fn request(
-        &mut self,
-        _request: DirectoryRequest,
-        _via: &crate::port::ViaClient,
-    ) -> Result<DirectoryResponse, TransportError> {
-        Ok(DirectoryResponse::FetchRecord {
-            record: self.0.clone(),
-        })
-    }
-}
-
 /// The token of an R3 fetch that returned `served`, for the provisioning the
 /// scene accepted.
 async fn r3_fetch(scene: &Scene, served: Vec<u8>) -> FreshDeviceList {
     let provisioning = &scene.held.provisioning;
     let mut rotation = NodeRotation::new(&["directory".to_owned()]);
     let (fresh, _bytes) = fetch_verified(
-        &SdkDirectory::new(&ServesList(served)),
+        &SdkDirectory::new(&ServesRecordNodes(served)),
         &PORT,
         &mut rotation,
         provisioning,
@@ -208,8 +175,7 @@ async fn the_session_seals_one_reply_only() {
 /// so a list fetched for another account never seals a reply.
 #[tokio::test]
 async fn the_new_device_exit_refuses_a_list_of_another_account() {
-    const OTHER_SEED: &[u8; 64] =
-        b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+    const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
     let scene = Scene::accepted();
     let held = &scene.held;
     let other = pigeon_core::account::Account::from_seed_bytes(
@@ -220,7 +186,7 @@ async fn the_new_device_exit_refuses_a_list_of_another_account() {
     .account_id()
     .expect("account id");
     let mut directory =
-        crate::directory::DirectoryClient::new(ListConnection(scene.existing.device_list.clone()));
+        crate::directory::DirectoryClient::new(ServesRecord(scene.existing.device_list.clone()));
     let served = directory
         .fetch_device_list(*other.as_bytes())
         .await

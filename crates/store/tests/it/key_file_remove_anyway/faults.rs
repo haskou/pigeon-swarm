@@ -6,19 +6,16 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::support::Store;
+use crate::file_doubles::{FileOverrides, forward_file_system};
 use pigeon_platform::capability::Presence;
-use pigeon_platform::key_files::{
-    KeyFileTarget, ReadError, RecordAttemptError, RecordedAttempt, RemoveAnywayError,
-    StagingPromotion,
-};
+use pigeon_platform::key_files::{KeyFileTarget, RemoveAnywayError};
 use pigeon_platform::keystore::test_opening::OpenedForTests;
 use pigeon_platform::keystore::{
     Availability, Created, FactorKind, FactorSource, FactorSourceError, HardwareInput, KeyLocator,
     NewKey, PreparedLocator, RawOutput, Removal,
 };
-use pigeon_store::key_files::{FileSystem, PlatformFiles, SupersededName};
+use pigeon_store::key_files::{FileSystem, PlatformFiles};
 use std::io;
-use std::path::Path;
 use std::sync::Mutex;
 
 /// One of the two writes of a remove-anyway, with the names it was given.
@@ -69,49 +66,13 @@ fn bytes_of(names: &[KeyLocator]) -> Vec<Vec<u8>> {
     names.iter().map(|name| name.bytes().to_vec()).collect()
 }
 
-impl FileSystem for LoggedWrites {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        PlatformFiles.read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(target, bytes)
-    }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(target, bytes)
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
-        PlatformFiles.remove(target)
-    }
-
-    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
-        PlatformFiles.promote_staging(promotion)
-    }
-
-    fn record_attempt<'lock>(
-        &self,
-        target: KeyFileTarget<'lock>,
-        prepared: PreparedLocator,
-    ) -> Result<RecordedAttempt<'lock>, RecordAttemptError> {
-        PlatformFiles.record_attempt(target, prepared)
-    }
-
+impl FileOverrides for LoggedWrites {
     fn retire_attempts(&self, target: KeyFileTarget<'_>, names: &[KeyLocator]) -> io::Result<()> {
         self.log(Write::Retire(bytes_of(names)));
         if self.retire_fails {
             return Err(io::Error::other("write A fails"));
         }
         PlatformFiles.retire_attempts(target, names)
-    }
-
-    fn record_superseded_name(
-        &self,
-        target: KeyFileTarget<'_>,
-        name: SupersededName,
-    ) -> Result<(), RecordAttemptError> {
-        PlatformFiles.record_superseded_name(target, name)
     }
 
     fn remove_attempts_anyway(
@@ -125,15 +86,9 @@ impl FileSystem for LoggedWrites {
             None => PlatformFiles.remove_attempts_anyway(target, names),
         }
     }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        PlatformFiles.is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.restrict_to_owner(path)
-    }
 }
+
+forward_file_system!(LoggedWrites);
 
 /// The scripted store of `support`, reporting a kind other than `os-keychain`.
 pub(crate) struct OfAnotherKind(pub(crate) Store);

@@ -6,10 +6,7 @@
 //! retired ids of the replaced batch and, for a move, the end of the first
 //! refusal.
 
-use pigeon_crypto::{
-    identity_records::AccountKeys,
-    prekeys::{MAX_HELD_ONE_TIME_PREKEYS, PrivatePrekeys},
-};
+use pigeon_crypto::{identity_records::AccountKeys, prekeys::PrivatePrekeys};
 use pigeon_proto::directory::PrekeyBatch;
 use pigeon_store::{
     error::{PrekeyError, StoreError},
@@ -62,12 +59,8 @@ pub(in crate::profile::pending_publication::exits) fn fresh_batch(
     batch_for: &BatchFor<'_>,
     held: private_prekeys::HeldPrekeys,
 ) -> Result<(PrekeyBatch, HeldSet), SdkError> {
-    let room = MAX_HELD_ONE_TIME_PREKEYS.saturating_sub(held.prekeys.one_time_prekey_ids().len());
-    let batch_for = BatchFor {
-        count: batch_for.count.min(room),
-        ..*batch_for
-    };
-    let (batch, private) = signed_new_batch(profile, keys.account_id(), &batch_for)?;
+    let held_count = held.prekeys.one_time_prekey_ids().len();
+    let (batch, private) = signed_new_batch(profile, keys.account_id(), batch_for, held_count)?;
     let mut prekeys = held.prekeys;
     prekeys.add_one_time_prekeys(private)?;
     Ok((

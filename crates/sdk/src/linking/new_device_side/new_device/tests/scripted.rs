@@ -4,7 +4,7 @@
 //! that counts how often it was asked. The reply, the keys and the wait run
 //! against real nodes in `tests/it/linking_new_device.rs`.
 
-use crate::scripted::{NoDirectoryNode, ServesRecord};
+use crate::scripted::{NoDirectoryNode, NoOutbound, NoOwn, ServesRecord};
 use std::{
     collections::VecDeque,
     sync::{
@@ -52,50 +52,6 @@ impl NoNodes {
         ))
     }
 }
-
-/// A class U connection that never exists.
-pub(super) struct NoOwn;
-
-impl OwnMailboxNode for NoOwn {
-    async fn register(
-        &mut self,
-        _record: &MailboxRegistration,
-        _permit: crate::port::SendPermit<'_>,
-    ) -> Result<(), TransportError> {
-        Err(TransportError::TimedOut)
-    }
-
-    async fn fetch(&mut self, _mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {
-        Err(TransportError::TimedOut)
-    }
-
-    async fn confirm(
-        &mut self,
-        _mailbox_key: &MailboxKey,
-        _confirm_ts_ms: u64,
-        _digests: &pigeon_proto::mailbox_v1::MailboxBlobDigests,
-    ) -> Result<(), TransportError> {
-        Err(TransportError::TimedOut)
-    }
-}
-
-/// A class N connection that never exists.
-pub(super) struct NoOutbound;
-
-impl OutboundNode for NoOutbound {
-    async fn put(
-        &mut self,
-        _mailbox: &MailboxId,
-        _blob: Vec<u8>,
-        _write_key: &dyn PutSigner,
-        _timestamp_ms: u64,
-        _permit: crate::port::PutPermit<'_>,
-    ) -> Result<(), TransportError> {
-        Err(TransportError::TimedOut)
-    }
-}
-
-crate::scripted::impl_no_intro_queue!(NoOutbound);
 
 impl NodeConnector for NoNodes {
     type Own = NoOwn;

@@ -70,14 +70,15 @@ async fn a_key_offered_by_an_earlier_failed_linking_is_never_listed_again_by_a_n
 #[tokio::test]
 async fn a_linking_offering_a_key_only_the_held_or_kept_list_holds_signs_nothing() {
     let sibling_and_own = |bench: &Bench| [bench.second.unwrap(), bench.scene.own_key()];
+    // One bench for both keys: a refused linking signs, keeps and sends nothing.
+    let mut bench = Bench::with_second().await;
+    // The node withholds the newer list: what it serves lacks the sibling.
+    bench.node.serve(bench.first.clone());
+    let kept = bench.kept_bytes();
+    let sent = bench.node.published().len();
+    let offered_before = bench.profile().offered_keys().unwrap();
     for index in 0..2 {
-        let mut bench = Bench::with_second().await;
         let key = sibling_and_own(&bench)[index];
-        // The node withholds the newer list: what it serves lacks the sibling.
-        bench.node.serve(bench.first.clone());
-        let kept = bench.kept_bytes();
-        let sent = bench.node.published().len();
-        let offered_before = bench.profile().offered_keys().unwrap();
 
         let result = bench.link(key).await;
 

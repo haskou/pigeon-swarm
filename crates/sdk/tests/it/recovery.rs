@@ -191,9 +191,6 @@ enum Fault {
     RefuseConnection,
     /// The `DeviceList` is refused as a conflict.
     Conflict,
-    /// The `DeviceList` is refused as `STALE` reporting this version each
-    /// time, while the node serves the list it really holds.
-    StaleAt(u64),
     /// The `DeviceList` is refused as `STALE` and the node then serves no list.
     StaleWithoutList,
     /// A node that holds a newer list each time the `DeviceList` is published:
@@ -409,9 +406,6 @@ impl DirectoryNode for FaultNode {
         match (self.fault.clone(), &request) {
             (Fault::Conflict, _) if publishes_list => {
                 return Ok(DirectoryResponse::error(ErrorCode::Conflict));
-            }
-            (Fault::StaleAt(reported), _) if publishes_list => {
-                return Ok(self.stale(reported, None));
             }
             (Fault::StaleWithoutList, _) if publishes_list => {
                 let missing = DirectoryResponse::error(ErrorCode::NotFound);
@@ -964,84 +958,6 @@ async fn a_node_that_keeps_serving_newer_lists_stops_at_the_bound_and_keeps_the_
             .version(),
         1
     );
-    assert_profile_is_kept_unconfirmed(&scene.directory, &scene.first.seed, id(2));
-}
-
-#[tokio::test]
-async fn a_stale_version_the_served_list_does_not_have_signs_and_sends_nothing_more() {
-    // The `current` of a refusal is not signed (HIGH): believed, it would make
-    // this device sign `u64::MAX`, which has no successor.
-    let scene = RecoveryScene::start().await;
-    let connector = FaultConnector::new(Fault::StaleAt(u64::MAX - 1));
-
-    let error = activate_via(
-        &connector,
-        &scene.address,
-        &scene.first.seed,
-        &recovered_path(&scene.directory),
-    )
-    .await
-    .err()
-    .unwrap();
-
-    assert!(matches!(error, RecoveryError::StaleNotConfirmed));
-    assert_eq!(connector.stale_answers.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        connector.list_publishes.load(Ordering::SeqCst),
-        1,
-        "no second list is signed or sent"
-    );
-    assert_eq!(
-        served_list(&scene.address, &scene.first.seed)
-            .await
-            .version(),
-        1
-    );
-    assert_profile_is_kept_unconfirmed(&scene.directory, &scene.first.seed, id(2));
-}
-
-#[tokio::test]
-async fn a_stale_version_above_the_list_the_node_serves_ends_the_recovery_even_when_the_list_is_newer()
- {
-    // The node serves v3 and reports 9: the floor rises to what the verified
-    // list shows, never to the report.
-    let scene = RecoveryScene::start().await;
-    let mut lists = sibling_lists(&scene.first, &[3]);
-    lists[0].0 = 9;
-    let connector = FaultConnector::new(Fault::StaleServing(lists));
-
-    let error = activate_via(
-        &connector,
-        &scene.address,
-        &scene.first.seed,
-        &recovered_path(&scene.directory),
-    )
-    .await
-    .err()
-    .unwrap();
-
-    assert!(matches!(error, RecoveryError::StaleNotConfirmed));
-    assert_eq!(connector.list_publishes.load(Ordering::SeqCst), 1);
-    assert_profile_is_kept_unconfirmed(&scene.directory, &scene.first.seed, id(2));
-}
-
-#[tokio::test]
-async fn a_stale_answer_while_the_served_list_is_no_newer_than_the_floor_ends_the_recovery() {
-    let scene = RecoveryScene::start().await;
-    let connector = FaultConnector::new(Fault::StaleAt(1));
-
-    let error = activate_via(
-        &connector,
-        &scene.address,
-        &scene.first.seed,
-        &recovered_path(&scene.directory),
-    )
-    .await
-    .err()
-    .unwrap();
-
-    assert!(matches!(error, RecoveryError::StaleNotConfirmed));
-    assert_eq!(connector.list_publishes.load(Ordering::SeqCst), 1);
     assert_profile_is_kept_unconfirmed(&scene.directory, &scene.first.seed, id(2));
 }
 

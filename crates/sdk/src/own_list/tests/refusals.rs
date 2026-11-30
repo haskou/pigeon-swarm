@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Refusals of the plan and of the endings that a node able to serve a valid
 //! but different list would otherwise get past: a read-back of other bytes, a standby key that
-//! revokes another device, a lost answer read from a standby entry, and a removed device that asks
-//! the node anything at all.
+//! revokes another device, a lost answer read from a standby entry, a removed device that asks
+//! the node anything at all, and a `STALE` answer to the recovery listing that no served list
+//! backs.
 
 use pigeon_crypto::identity_records::device_list::{DeviceSet, DeviceStatus};
 
@@ -125,13 +126,13 @@ async fn a_lost_answer_is_not_read_as_taken_when_a_larger_key_holds_the_chosen_i
 
 #[tokio::test]
 async fn a_removed_device_asks_the_node_nothing_before_it_refuses_a_revocation() {
+    // One bench for both operations: a refused one asks the node nothing.
+    let scene = Scene::new();
+    scene.remove_this_device();
+    let first = scene.list(1, &scene.first_devices());
+    let mut bench = Bench::around(scene, first);
+    bench.second = Some(new_key());
     for op in [Op::RevokeDevice, Op::RevokeOwn] {
-        let scene = Scene::new();
-        scene.remove_this_device();
-        let first = scene.list(1, &scene.first_devices());
-        let mut bench = Bench::around(scene, first);
-        bench.second = Some(new_key());
-
         let result = bench.run(op).await;
 
         assert!(
@@ -142,6 +143,43 @@ async fn a_removed_device_asks_the_node_nothing_before_it_refuses_a_revocation()
         assert!(
             bench.node.requests().is_empty(),
             "{op:?}: not even a fetch left"
+        );
+    }
+}
+
+/// A `STALE` answer to the listing of a recovery that no served list backs
+/// ends it without a second signature, and the profile stays marked unconfirmed:
+/// the number the node reports is never signed (ADR 0014 section 2.9).
+#[tokio::test]
+async fn a_stale_answer_to_the_recovery_listing_that_no_served_list_backs_signs_nothing_more() {
+    let cases = [
+        // The report is a version no list the node serves has.
+        ("a report no served list has", u64::MAX - 1, None),
+        // The report is above the version of the newer list the node serves.
+        ("a report above the served list", 9, Some(3)),
+        // The report is no newer than the floor the device holds.
+        ("a report no newer than the floor", 1, None),
+    ];
+    for (name, reported, served_version) in cases {
+        let mut bench = Bench::recovering();
+        bench.node.script(&[Publish::Stale(reported)]);
+        if let Some(version) = served_version {
+            let served = bench.sibling(version, &[]);
+            bench.node.serve_when_stale(vec![served]);
+        }
+
+        let result = bench.list_recovering().await;
+
+        assert!(
+            matches!(result, Err(OwnListError::StaleNotConfirmed)),
+            "{name}: {:?}",
+            result.err()
+        );
+        assert_eq!(bench.node.published().len(), 1, "{name}: one list signed");
+        assert_eq!(
+            bench.scene.profile.listing_unconfirmed(),
+            Ok(true),
+            "{name}: the mark stays"
         );
     }
 }

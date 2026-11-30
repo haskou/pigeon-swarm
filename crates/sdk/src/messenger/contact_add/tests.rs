@@ -18,28 +18,23 @@ use pigeon_crypto::{
     identity_records::{
         AccountKeys, RecordSigner, device_list::DeviceSet, identity_doc::account_of_doc,
     },
-    mailbox_key::MailboxKey,
-    mailbox_registration::MailboxRegistration,
-    mailbox_write_proof::PutSigner,
     registration_id::RegistrationId,
     safety_number::SafetyNumber,
     work_count,
 };
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
-use pigeon_proto::{
-    identity_records::{IdentityDoc, RecordSignature, Signed},
-    mailbox_id::MailboxId,
-};
+use pigeon_proto::identity_records::{IdentityDoc, RecordSignature, Signed};
 
 use super::*;
 use crate::{
     error::TransportError,
-    port::{DirectoryNode, OutboundNode, OwnMailboxNode, ViaClient},
+    port::{DirectoryNode, ViaClient},
     profile::{
         ContactTrust,
         own_observation::tests::{Scene, device},
     },
+    scripted::{NoOutbound, NoOwn},
 };
 
 const BOB_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
@@ -274,51 +269,6 @@ impl DirectoryConnector for Network {
         ))
     }
 }
-
-struct NoOwn;
-
-struct NoOutbound;
-
-impl OwnMailboxNode for NoOwn {
-    fn register(
-        &mut self,
-        _record: &MailboxRegistration,
-        _permit: crate::port::SendPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        std::future::ready(Err(TransportError::TimedOut))
-    }
-
-    fn fetch(
-        &mut self,
-        _mailbox_key: &MailboxKey,
-    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        std::future::ready(Err(TransportError::TimedOut))
-    }
-
-    fn confirm(
-        &mut self,
-        _mailbox_key: &MailboxKey,
-        _confirm_ts_ms: u64,
-        _digests: &pigeon_proto::mailbox_v1::MailboxBlobDigests,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        std::future::ready(Err(TransportError::TimedOut))
-    }
-}
-
-impl OutboundNode for NoOutbound {
-    fn put(
-        &mut self,
-        _mailbox: &MailboxId,
-        _blob: Vec<u8>,
-        _write_key: &dyn PutSigner,
-        _timestamp_ms: u64,
-        _permit: crate::port::PutPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        std::future::ready(Err(TransportError::TimedOut))
-    }
-}
-
-crate::scripted::impl_no_intro_queue!(NoOutbound);
 
 impl NodeConnector for Network {
     type Own = NoOwn;

@@ -412,45 +412,6 @@ async fn a_publication_signed_for_another_node_is_refused_and_no_request_reaches
 }
 
 #[tokio::test]
-async fn a_resume_after_a_resumed_publication_finished_is_refused_before_any_request() {
-    let scene = RecoveryScene::start().await;
-    stopped_by(
-        Fault::LoseBatchAnswer,
-        &scene.address,
-        &scene.first,
-        &scene.directory,
-    )
-    .await;
-    resume_over(
-        &FaultConnector::new(Fault::Forward),
-        &scene.address,
-        &scene.first.seed,
-        &recovered_path(&scene.directory),
-    )
-    .await
-    .unwrap();
-    let connector = FaultConnector::new(Fault::Forward);
-
-    let error = resume_over(
-        &connector,
-        &scene.address,
-        &scene.first.seed,
-        &recovered_path(&scene.directory),
-    )
-    .await
-    .err()
-    .unwrap();
-
-    assert!(matches!(
-        error,
-        RecoveryError::Sdk(SdkError::Store(StoreError::Prekey(
-            PrekeyError::PrivatePrekeysAlreadyHeld
-        )))
-    ));
-    assert_eq!(connector.requests_sent(), 0);
-}
-
-#[tokio::test]
 async fn a_resume_after_a_complete_activation_is_refused_before_any_request() {
     let scene = RecoveryScene::start().await;
     activate(
@@ -685,40 +646,6 @@ async fn a_finishing_stopped_at_the_bundle_is_ended_by_a_resume_with_the_same_by
     .unwrap();
 
     assert_eq!(connector.bundles_sent(), refused, "the same bundle bytes");
-}
-
-#[tokio::test]
-async fn a_resume_on_a_profile_no_recovery_made_is_refused_before_any_request() {
-    let scene = RecoveryScene::start().await;
-    // The profile of a device that was not made by a recovery (a linked new
-    // device, for example), at the id the list gives a new device.
-    drop(
-        Profile::open_or_create_as_device_in(
-            &recovered_path(&scene.directory),
-            PASSWORD.as_bytes(),
-            scene.first.seed.as_bytes(),
-            id(2),
-            &support::test_cost_environment(),
-        )
-        .unwrap(),
-    );
-    let connector = FaultConnector::new(Fault::Forward);
-
-    let error = resume_over(
-        &connector,
-        &scene.address,
-        &scene.first.seed,
-        &recovered_path(&scene.directory),
-    )
-    .await
-    .err()
-    .unwrap();
-
-    assert!(
-        matches!(error, RecoveryError::NotARecoveryLeftover),
-        "{error}"
-    );
-    assert_eq!(connector.requests_sent(), 0);
 }
 
 /// A recovery stopped after the bundle reached the node and its batch answer was

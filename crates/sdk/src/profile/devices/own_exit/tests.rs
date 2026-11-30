@@ -20,9 +20,6 @@ use pigeon_crypto::{
     error::LocalProtectionError,
     factor::FactorError,
     identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
-    mailbox_key::MailboxKey,
-    mailbox_registration::MailboxRegistration,
-    mailbox_write_proof::PutSigner,
     registration_id::RegistrationId,
 };
 use pigeon_platform::{
@@ -35,7 +32,7 @@ use pigeon_platform::{
         test_opening::OpenedForTests,
     },
 };
-use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::key_files::{FileSystem, PlatformFiles};
 
 use super::OwnExitError;
@@ -46,12 +43,13 @@ use crate::{
     linking::ListNode,
     mailbox_vault::MailboxVault,
     messenger::{Messenger, ProfileOpens, Receiver},
-    port::{NodeConnector, OutboundNode, OwnMailboxNode},
+    port::NodeConnector,
     profile::{
         AuthorizationError, KeyStoreClass, ProfileError, UserAuthorization,
         devices::own_observation::tests::{Scene, device, key_larger_than, new_key},
     },
     revocation::RevocationError,
+    scripted::{NoOutbound, NoOwn},
     test_file_system::{FileOverrides, Forwarding},
 };
 
@@ -285,51 +283,6 @@ fn a_device_that_was_removed_refuses_to_send_and_an_active_one_does_not() {
 
 /// A connector that opens nothing: a send that reaches it was not refused.
 struct NoConnections;
-
-struct NoOwn;
-
-struct NoOutbound;
-
-impl OwnMailboxNode for NoOwn {
-    fn register(
-        &mut self,
-        _record: &MailboxRegistration,
-        _permit: crate::port::SendPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        std::future::ready(Err(TransportError::TimedOut))
-    }
-
-    fn fetch(
-        &mut self,
-        _mailbox_key: &MailboxKey,
-    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        std::future::ready(Err(TransportError::TimedOut))
-    }
-
-    fn confirm(
-        &mut self,
-        _mailbox_key: &MailboxKey,
-        _confirm_ts_ms: u64,
-        _digests: &pigeon_proto::mailbox_v1::MailboxBlobDigests,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        std::future::ready(Err(TransportError::TimedOut))
-    }
-}
-
-impl OutboundNode for NoOutbound {
-    fn put(
-        &mut self,
-        _mailbox: &MailboxId,
-        _blob: Vec<u8>,
-        _write_key: &dyn PutSigner,
-        _timestamp_ms: u64,
-        _permit: crate::port::PutPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        std::future::ready(Err(TransportError::TimedOut))
-    }
-}
-
-crate::scripted::impl_no_intro_queue!(NoOutbound);
 
 impl NodeConnector for NoConnections {
     type Own = NoOwn;

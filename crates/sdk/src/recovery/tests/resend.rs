@@ -431,6 +431,28 @@ async fn a_floor_beyond_the_window_is_a_node_fault_and_signs_and_writes_nothing(
     assert_eq!(bundle_in(&sent[0]), kept.bundle);
     assert_eq!(kept.record(), record);
     assert_eq!(kept.counter(), counter);
+    // The record and the profile stayed: the next resume, at a node that agrees
+    // with the floor it holds, sends the same bytes.
+    let mut next = Kept::node(vec![
+        DirectoryResponse::PublishBundle { version: 1 },
+        DirectoryResponse::PublishPrekeys {
+            stored: 2,
+            rejected: 0,
+        },
+    ]);
+    kept.resume(&mut next).await.unwrap();
+    let resent = next.into_node().requests;
+    assert_eq!(resent.len(), 2, "the kept bundle and the kept batch");
+    assert_eq!(bundle_in(&resent[0]), kept.bundle);
+    let resent_batch = batch_in(&resent[1]);
+    assert_eq!(resent_batch.sequence, 1);
+    let resent_ids: Vec<u32> = resent_batch
+        .one_time_prekeys
+        .iter()
+        .map(|key| key.id)
+        .collect();
+    assert_eq!(resent_ids, kept.batch_ids, "the kept batch, key for key");
+    assert_eq!(kept.counter(), counter, "nothing was signed again");
 }
 
 #[tokio::test]
@@ -441,12 +463,22 @@ async fn a_stale_answer_that_reports_no_floor_is_a_node_fault_and_signs_nothing(
 
     let outcome = kept.resume(&mut directory).await;
 
-    assert!(matches!(
-        outcome,
-        Err(RecoveryError::Profile(
-            ProfileError::PublicationNodeFault { .. }
-        ))
-    ));
+    let Err(RecoveryError::Profile(ProfileError::PublicationNodeFault {
+        node_address,
+        cause,
+    })) = outcome
+    else {
+        panic!("a stale answer with no floor is a node fault");
+    };
+    assert_eq!(node_address, ADDRESS);
+    assert_eq!(cause, NodeFaultCause::NoCurrentReported);
+    let sent = directory.into_node().requests;
+    let bundles: Vec<&DirectoryRequest> = sent
+        .iter()
+        .filter(|request| matches!(request, DirectoryRequest::PublishBundle(_)))
+        .collect();
+    assert_eq!(bundles.len(), 1, "only the kept bundle");
+    assert_eq!(bundle_in(bundles[0]), kept.bundle);
     assert_eq!(kept.record(), record);
     assert_eq!(kept.counter(), Some(counter_record(1, 1)));
 }
@@ -462,18 +494,23 @@ async fn a_second_stale_answer_is_a_node_fault_after_one_signature_and_one_raise
 
     let outcome = kept.resume(&mut directory).await;
 
-    assert!(matches!(
-        outcome,
-        Err(RecoveryError::Profile(
-            ProfileError::PublicationNodeFault { .. }
-        ))
-    ));
+    let Err(RecoveryError::Profile(ProfileError::PublicationNodeFault {
+        node_address,
+        cause,
+    })) = outcome
+    else {
+        panic!("the second stale answer is a node fault");
+    };
+    assert_eq!(node_address, ADDRESS);
+    assert_eq!(cause, NodeFaultCause::StaleAfterResign);
     let sent = directory.into_node().requests;
     let bundles: Vec<&DirectoryRequest> = sent
         .iter()
         .filter(|request| matches!(request, DirectoryRequest::PublishBundle(_)))
         .collect();
     assert_eq!(bundles.len(), 2, "the kept bundle and one signed again");
+    assert_eq!(bundle_in(bundles[0]), kept.bundle);
+    assert_eq!(bundle_in(bundles[1]).version, 2, "one above the floor");
     assert_eq!(kept.counter(), Some(counter_record(2, 2)), "raised once");
     assert!(
         !sent
@@ -569,6 +606,49 @@ async fn a_stale_batch_is_signed_again_with_new_keys_and_the_bundle_is_kept() {
         Some(counter_record(1, 2)),
         "only the batch rose"
     );
+}
+
+#[tokio::test]
+async fn a_second_stale_answer_to_the_batch_is_a_node_fault_after_one_new_batch() {
+    let kept = kept_publication();
+    let mut directory = Kept::node(vec![
+        DirectoryResponse::PublishBundle { version: 1 },
+        DirectoryResponse::stale(1),
+        kept.listing(),
+        DirectoryResponse::stale(2),
+    ]);
+
+    let outcome = kept.resume(&mut directory).await;
+
+    assert!(matches!(
+        outcome,
+        Err(RecoveryError::Profile(
+            ProfileError::PublicationNodeFault { .. }
+        ))
+    ));
+    let sent = directory.into_node().requests;
+    let batches: Vec<&DirectoryRequest> = sent
+        .iter()
+        .filter(|request| matches!(request, DirectoryRequest::PublishPrekeys(_)))
+        .collect();
+    assert_eq!(batches.len(), 2, "the kept batch, then one signed again");
+    let first_batch = batch_in(batches[0]);
+    assert_eq!(first_batch.sequence, 1);
+    let first_ids: Vec<u32> = first_batch
+        .one_time_prekeys
+        .iter()
+        .map(|key| key.id)
+        .collect();
+    assert_eq!(first_ids, kept.batch_ids, "the kept batch went first");
+    assert_eq!(batch_in(batches[1]).sequence, 2);
+    assert_eq!(
+        sent.iter()
+            .filter(|request| matches!(request, DirectoryRequest::PublishBundle(_)))
+            .count(),
+        1,
+        "the bundle is kept, never signed again"
+    );
+    assert_eq!(kept.counter(), Some(counter_record(1, 2)), "raised once");
 }
 
 #[tokio::test]

@@ -30,11 +30,12 @@ async fn the_list_is_kept_before_its_request_leaves_on_every_operation() {
 
 #[tokio::test]
 async fn a_damaged_kept_record_signs_nothing_and_sends_nothing() {
+    // One bench for every turn: a refusal changes no state, so the damaged
+    // record is what each operation meets.
+    let mut bench = Bench::with_second().await;
+    let before = bench.node.published().len();
+    bench.scene.damage(RECORDS, b"damaged");
     for op in OPS {
-        let mut bench = Bench::with_second().await;
-        let before = bench.node.published().len();
-        bench.scene.damage(RECORDS, b"damaged");
-
         let result = bench.run(op).await;
 
         assert!(

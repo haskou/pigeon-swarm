@@ -453,66 +453,6 @@ async fn the_finishing_and_the_giving_up_sign_and_send_nothing_without_the_gate(
 }
 
 #[tokio::test]
-async fn a_profile_that_kept_no_list_and_was_not_made_by_a_recovery_is_not_removed() {
-    // The profile of a linked new device, or of a first device, also holds no
-    // list of its own for a while, and its key may be listed already. Only the
-    // record that a recovery made the profile lets the operations remove it
-    // (the removal itself is proven in `src/recovery/tests/leftover.rs`).
-    let scene = RecoveryScene::start().await;
-    for giving_up in [false, true] {
-        let directory = tempfile::tempdir().unwrap();
-        drop(
-            Profile::open_or_create_as_device_in(
-                &recovered_path(&directory),
-                PASSWORD.as_bytes(),
-                scene.first.seed.as_bytes(),
-                id(2),
-                &support::test_cost_environment(),
-            )
-            .unwrap(),
-        );
-        let connector = FaultConnector::new(Fault::Forward);
-
-        let error = if giving_up {
-            give_up_via(
-                &connector,
-                &scene.address,
-                &scene.first.seed,
-                &recovered_path(&directory),
-                GateResult::PasswordVerified,
-            )
-            .await
-            .err()
-            .unwrap()
-        } else {
-            finish_via(
-                &connector,
-                &scene.address,
-                &scene.first.seed,
-                &recovered_path(&directory),
-            )
-            .await
-            .err()
-            .unwrap()
-        };
-
-        assert!(matches!(error, RecoveryError::NotARecoveryLeftover));
-        assert_eq!(
-            connector.requests_sent(),
-            0,
-            "nothing was asked of the node"
-        );
-        assert!(recovered_path(&directory).exists());
-        assert_eq!(
-            served_list(&scene.address, &scene.first.seed)
-                .await
-                .version(),
-            1
-        );
-    }
-}
-
-#[tokio::test]
 async fn the_finishing_and_the_giving_up_unlock_the_profile_with_the_password_whatever_the_gate_says()
  {
     let scene = RecoveryScene::start().await;

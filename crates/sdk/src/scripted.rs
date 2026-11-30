@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Test doubles of the directory and intro connections, and the macros that
-//! stub a node a test never asks. They replace the transport only: the records
-//! and keys that pass through them are the real ones.
+//! Test doubles of the directory and intro connections, the own-mailbox and
+//! outbound connections that never exist (`NoOwn`, `NoOutbound`), and the
+//! macros that stub a node a test never asks. They replace the transport only:
+//! the records and keys that pass through them are the real ones.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -12,14 +13,23 @@ use std::{
     },
 };
 
-use pigeon_crypto::identity_records::device_list::RemoteDevice;
+use pigeon_crypto::{
+    identity_records::device_list::RemoteDevice, mailbox_key::MailboxKey,
+    mailbox_registration::MailboxRegistration, mailbox_write_proof::PutSigner,
+};
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
-use pigeon_proto::mailbox_v1::IntroBlobNames;
+use pigeon_proto::{
+    mailbox_id::MailboxId,
+    mailbox_v1::{IntroBlobNames, MailboxBlobDigests},
+};
 
 use crate::{
     error::{IntroSendError, TransportError},
-    port::{DirectoryConnector, DirectoryNode, IntroNode, OwnIntroQueue, SendPermit, ViaClient},
+    port::{
+        DirectoryConnector, DirectoryNode, IntroNode, OutboundNode, OwnIntroQueue, OwnMailboxNode,
+        PutPermit, SendPermit, ViaClient,
+    },
 };
 
 /// A connection that answers from a script and remembers the requests.
@@ -352,3 +362,51 @@ impl IntroNode for RefusingIntro {
         std::future::ready(Err(self.0.clone()))
     }
 }
+
+/// A class U connection that never exists: every call times out.
+pub(crate) struct NoOwn;
+
+impl OwnMailboxNode for NoOwn {
+    fn register(
+        &mut self,
+        _record: &MailboxRegistration,
+        _permit: SendPermit<'_>,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        std::future::ready(Err(TransportError::TimedOut))
+    }
+
+    fn fetch(
+        &mut self,
+        _mailbox_key: &MailboxKey,
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
+        std::future::ready(Err(TransportError::TimedOut))
+    }
+
+    fn confirm(
+        &mut self,
+        _mailbox_key: &MailboxKey,
+        _confirm_ts_ms: u64,
+        _digests: &MailboxBlobDigests,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        std::future::ready(Err(TransportError::TimedOut))
+    }
+}
+
+/// A class N connection that never exists: a put times out and the intro queue
+/// is the one of `impl_no_intro_queue`.
+pub(crate) struct NoOutbound;
+
+impl OutboundNode for NoOutbound {
+    fn put(
+        &mut self,
+        _mailbox: &MailboxId,
+        _blob: Vec<u8>,
+        _write_key: &dyn PutSigner,
+        _timestamp_ms: u64,
+        _permit: PutPermit<'_>,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        std::future::ready(Err(TransportError::TimedOut))
+    }
+}
+
+impl_no_intro_queue!(NoOutbound);

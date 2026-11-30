@@ -111,18 +111,6 @@ keylint_stage_cargo_config ()
     check_cargo_config_controls
 }
 
-# The key list equals the public types of the libsignal key modules (rustdoc JSON of the two crates).
-# shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
-keylint_stage_currency () 
-{ 
-    local crate;
-    for crate in libsignal-core libsignal-protocol;
-    do
-        ( cd "$root" && env -u RUSTC_WRAPPER -u CARGO_BUILD_RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" cargo rustdoc --package "$crate" --lib --locked -- -Zunstable-options --output-format json );
-    done;
-    "$helper" currency --lock "$root/Cargo.lock" --clippy-toml "$root/crates/crypto/clippy.toml" --exclusions "$here/key-type-exclusions.toml" --rustdoc "$workspace_target/doc/libsignal_core.json" --rustdoc "$workspace_target/doc/libsignal_protocol.json"
-}
-
 # `cargo test --doc` with the driver as rustdoc's --test-builder: a doctest holds no key type outside the adapter, and the helper judges
 # the reports the driver filed for them.
 # shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs

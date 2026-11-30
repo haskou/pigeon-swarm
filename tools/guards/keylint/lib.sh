@@ -23,8 +23,8 @@
 KEYLINT_LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
 # The stages, in the order they run. `merge` judges every pass of the run once, after the last stage that runs a pass (the workspace
-# passes and the doctests); `currency` reads rustdoc JSON of libsignal and has no pass.
-KEYLINT_ALL_STAGES="selftest toolchain cargo-config build workspace release-clippy audit doctests merge currency"
+# passes and the doctests).
+KEYLINT_ALL_STAGES="selftest toolchain cargo-config build workspace release-clippy audit doctests merge"
 
 # The stage list a run asked for must name only known stages and at least one: a typo that selects no
 # stage would otherwise run nothing and report success.

@@ -1448,6 +1448,29 @@ flows-board:
 public-api package:
     bash tools/refactor/public-api.sh {{ quote(package) }}
 
+# The key recipes (spec 2.2.1): the key rows of crates/crypto/clippy.toml against the rustdoc JSON of the locked
+# libsignal, read with jq. HOST ONLY like `public-api` (they start the derived image of tools/refactor/Dockerfile,
+# never the keylint image). `key-currency`: key rows + exclusions == the public types of the key modules, and the
+# reviewed revision is the locked one. `key-census`: every item that names a key type has a row and every key row
+# an item, impl blocks included (not run by the group run until its rows land: PS-1710). `key-recipes-selftest`: their
+# planted controls. `key-recipes <base>`: the selftest and currency, when Cargo.lock, a Cargo.toml, deny.toml, clippy-bans.toml,
+# the crypto clippy.toml, tools/refactor/Dockerfile, tools/refactor/public-api.sh or tools/guards/key-bans differs from <base>.
+key-currency:
+    bash tools/guards/key-bans/recipe.sh currency
+
+key-census:
+    bash tools/guards/key-bans/recipe.sh census
+
+key-recipes-selftest:
+    bash tools/guards/key-bans/recipe.sh selftest
+
+key-recipes base:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    bash tools/guards/key-bans/recipe.sh due {{ quote(base) }} || { echo "key recipes: no trigger differs from {{ base }}"; exit 0; }
+    bash tools/guards/key-bans/recipe.sh selftest
+    bash tools/guards/key-bans/recipe.sh currency
+
 # Non-test lines per Rust file under crates/ and apps/, largest first; a file over the limit prints a WARNING
 # and never fails. Extra arguments pass through: `just loc --limit 300`.
 loc *args:
@@ -1538,8 +1561,6 @@ keylint-audit: (_keylint-stage "audit")
 keylint-doctests: (_keylint-stage "doctests")
 
 keylint-merge: (_keylint-stage "merge")
-
-keylint-currency: (_keylint-stage "currency")
 
 # One stage of the lint inside a run of `guards-keylint` (a stage alone is refused: it needs the token of a run).
 _keylint-stage stage:

@@ -17,7 +17,7 @@
 # change; it never names a shape to exclude, so a new kind of file costs time, never coverage.
 #
 # Inside the keylint family a second closed table (`gs_keylint_stages_for_path`, card PS-1395) selects the
-# stages `selftest`, `audit` and `currency` by the same changed set; every other stage of the lint runs on every
+# stages `selftest` and `audit` by the same changed set; every other stage of the lint runs on every
 # card. The run passes `KEYLINT_STAGES` and `KEYLINT_RESULT` to `just guards-keylint` itself and is green only
 # for the result that those two promise (`gs_run_keylint`); the gate never selects.
 #

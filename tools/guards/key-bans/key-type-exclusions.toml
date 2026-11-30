@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Reviewed data of the key recipes (`recipe.sh`, `key.jq`; spec 2.2.1): key rows of crates/crypto/clippy.toml +
+# `excluded` == public types of `modules` (currency), and every item that names a key type has a row (census).
+# A new public type, a removed key type, an unreviewed libsignal bump and a new impl block on a key type not in
+# `impls` fail. After a bump: classify each new item as a clippy row (reason ending in "(libsignal key ban)") or
+# as an entry below, set the new revision, have the diff reviewed.
+
+# The revision of the libsignal packages in Cargo.lock that this data was reviewed for.
+libsignal-rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d"
+
+# Modules whose public types (structs, enums, unions, type aliases) must all be classified.
+modules = [
+  "libsignal_core::curve",
+  "libsignal_protocol::identity_key",
+  "libsignal_protocol::kem",
+]
+
+# The key types, by defining path. Their aliases and the types that wrap them are found by the census.
+key-types = [
+  "libsignal_core::curve::PublicKey",
+  "libsignal_core::curve::PrivateKey",
+  "libsignal_core::curve::KeyPair",
+  "libsignal_protocol::identity_key::IdentityKey",
+  "libsignal_protocol::identity_key::IdentityKeyPair",
+  "libsignal_protocol::kem::Key",
+  "libsignal_protocol::kem::KeyPair",
+]
+
+# Not key types: errors, algorithm tags, kind markers and an alias of a byte buffer.
+excluded = [
+  "libsignal_core::curve::CurveError",            # error enum
+  "libsignal_core::curve::KeyType",               # algorithm tag (Djb)
+  "libsignal_protocol::kem::KeyType",             # algorithm tag (Kyber1024)
+  "libsignal_protocol::kem::Public",              # kind marker of `Key<Public>`
+  "libsignal_protocol::kem::Secret",              # kind marker of `Key<Secret>`
+  "libsignal_protocol::kem::PublicKey",           # alias of `Key<Public>`: matched through the `Key` row
+  "libsignal_protocol::kem::SecretKey",           # alias of `Key<Secret>`: matched through the `Key` row
+  "libsignal_protocol::kem::SerializedCiphertext", # alias of a byte buffer
+]
+
+# The impl blocks (not blanket, not synthetic, no read-only trait of `key.jq`) that name a key type. A trait impl
+# has no clippy row, because its method resolves to the trait, so each one below was reviewed against the key
+# shapes of the K-0 probe; a new one needs the same review before it is listed.
+impls = [
+  # conversions that build a key value from bytes or from another key type
+  "impl libsignal_core TryFrom<&[u8]> for PrivateKey",
+  "impl libsignal_core TryFrom<&[u8]> for PublicKey",
+  "impl libsignal_core TryFrom<PrivateKey> for KeyPair",
+  "impl libsignal_protocol From<IdentityKey> for crate::PublicKey",
+  "impl libsignal_protocol From<IdentityKeyPair> for crate::KeyPair",
+  "impl libsignal_protocol From<KeyPair> for IdentityKeyPair",
+  "impl libsignal_protocol From<PublicKey> for IdentityKey",
+  "impl libsignal_protocol TryFrom<&[u8]> for IdentityKey",
+  "impl libsignal_protocol TryFrom<&[u8]> for IdentityKeyPair",
+  "impl libsignal_protocol TryFrom<&[u8]> for Key<Public>",
+  "impl libsignal_protocol TryFrom<&[u8]> for Key<Secret>",
+  "impl libsignal_protocol TryFrom<PrivateKey> for IdentityKeyPair",
+  # store traits and the HPKE traits: a key type in a method signature
+  "impl libsignal_protocol GenericSignedPreKey for KyberPreKeyRecord",
+  "impl libsignal_protocol GenericSignedPreKey for SignedPreKeyRecord",
+  "impl libsignal_protocol IdentityKeyStore for InMemIdentityKeyStore",
+  "impl libsignal_protocol IdentityKeyStore for InMemSignalProtocolStore",
+  "impl libsignal_protocol KyberPreKeyStore for InMemKyberPreKeyStore",
+  "impl libsignal_protocol KyberPreKeyStore for InMemSignalProtocolStore",
+  "impl signal_crypto SimpleHpkeReceiver for libsignal_core::curve::PrivateKey",
+  "impl signal_crypto SimpleHpkeSender for libsignal_core::curve::PublicKey",
+]

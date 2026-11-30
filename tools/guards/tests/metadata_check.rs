@@ -145,6 +145,7 @@ fn direction_edges_against_the_graph_fail() {
             &[],
             1,
             &[
+                "[direction] pigeon-core: depends on pigeon-store (normal)",
                 "[direction] pigeon-crypto: depends on pigeon-core (normal)",
                 "[direction] pigeon-node: depends on pigeon-sdk (dev)",
             ],
@@ -354,13 +355,14 @@ code = m.main(["--root", root])
 wanted = f"[direction] {crate}: depends on {dependency} (normal)"
 sys.exit(0 if code == 1 and any(line.startswith(wanted) for line in m.violations) else 3)
 "#;
-    // (crate, dependency, fixture): ADR 0004 section 2 decisions 2 and 3, section 7, section 12.
-    let added: [(&str, &str, &str); 5] = [
+    // (crate, dependency, fixture): ADR 0004 section 2 decisions 2 and 3, section 7, section 12, section 14 item 2.
+    let added: [(&str, &str, &str); 6] = [
         ("pigeon-crypto", "pigeon-platform", "edge-crypto-platform"),
         ("pigeon-node", "pigeon-platform", "edge-node-platform"),
         ("pigeon-core", "pigeon-image", "edge-core-image"),
         ("pigeon-platform", "pigeon-win32", "edge-platform-win32"),
         ("pigeon-new-device", "pigeon-core", "edge-new-device"),
+        ("pigeon-store", "pigeon-core", "edge-store-core"),
     ];
     let on_disk: BTreeSet<String> = common::directory_names(&crate_dir().join("fixtures"))
         .into_iter()

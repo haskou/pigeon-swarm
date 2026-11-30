@@ -3,7 +3,7 @@
 # nightly plus the stable-side checks around it. A tool, not a product crate: excluded from the root
 # workspace (`exclude = ["tools"]`), with its own lockfile, built only in the derived image of
 # `image.sh`. Structure: `support` holds the logic that needs no compiler (key rows, unit reports,
-# unit coverage, key-type currency) and `driver` is the rustc driver (one crate, one module per rule,
+# unit coverage) and `driver` is the rustc driver (one crate, one module per rule,
 # so PS-801 adds its cfg witness rule next to the key rule).
 [workspace]
 members = ["support", "driver"]

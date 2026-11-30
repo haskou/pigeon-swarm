@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The reviewed data of the fixture crate, in the shape of tools/guards/key-bans/key-type-exclusions.toml.
+modules = [
+  "fake_keys::curve",
+]
+key-types = [
+  "fake_keys::curve::PublicKey",
+  "fake_keys::curve::PrivateKey",
+  "fake_keys::curve::KeyPair",
+]
+excluded = [
+  "fake_keys::curve::CurveError",
+]
+impls = [
+  "impl fake_keys TryFrom<&[u8]> for PublicKey",
+]

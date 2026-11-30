@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Derived image for `just public-api` (PS-138) and the pinned analysis nightly of the key-type lint
-# (tools/guards/keylint). It adds, on top of the pinned ./dev toolchain image, the two things rustdoc
-# JSON needs: a pinned nightly toolchain (rustdoc JSON is unstable) and cargo-public-api. The base image
+# Derived image for `just public-api` (PS-138), the pinned analysis nightly of the key-type lint
+# (tools/guards/keylint) and the key recipes of the justfile. It adds, on top of the pinned ./dev toolchain
+# image, what rustdoc JSON needs: a pinned nightly toolchain (rustdoc JSON is unstable) and cargo-public-api,
+# and `jq` to read the JSON. The base image
 # is not edited, so nobody rebuilds the main image (CLAUDE.md, Toolchain).
-# Built only by tools/refactor/public-api.sh, which passes BASE=$(./dev @image).
+# Built on first use by tools/refactor/public-api.sh and tools/guards/key-bans/recipe.sh, which pass BASE=$(./dev @image).
 ARG BASE
 FROM ${BASE}
 
@@ -33,3 +34,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     CARGO_TARGET_DIR=/tmp/cargo-public-api-build \
     cargo install --locked "cargo-public-api@${CARGO_PUBLIC_API}" \
  && rm -rf /tmp/cargo-public-api-build
+# jq, for the key recipes of the justfile (`key-currency`, `key-census`; tools/guards/key-bans): they
+# read the rustdoc JSON that the pinned nightly writes. Exact Debian package versions; a Debian security
+# update that replaces them fails this layer until the pins are read again. The last layer, so a bump
+# reuses the cargo-public-api build above.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends jq=1.6-2.1+deb12u3 libjq1=1.6-2.1+deb12u3 \
+ && rm -rf /var/lib/apt/lists/* \
+ && jq --version

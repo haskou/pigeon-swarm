@@ -3,7 +3,7 @@
 """Generates the libsignal key-type bans of the shared clippy list.
 
 Input: the rustdoc JSON of `libsignal-core` and `libsignal-protocol` at the
-locked revision (`tools/guards/key-bans/rustdoc.sh`, nightly, analysis only).
+locked revision (`doc/` of the target folder of `recipe.sh currency`, nightly, analysis only).
 
 What it writes, each between marker lines so a run replaces its own output:
 - `tools/guards/clippy-bans.toml`: seven `type` rows (the libsignal key types)

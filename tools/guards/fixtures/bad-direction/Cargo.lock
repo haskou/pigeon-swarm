@@ -22,3 +22,7 @@ version = "0.0.0"
 [[package]]
 name = "pigeon-sdk"
 version = "0.0.0"
+
+[[package]]
+name = "pigeon-store"
+version = "0.0.0"

@@ -450,6 +450,7 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     passes("edge-core-image"),
     passes("edge-platform-win32"),
     passes("edge-new-device"),
+    passes("edge-store-core"),
     fails_with("bad-direction", "direction"),
     fails_with("bad-platform-edges", "direction"),
     fails_with("bad-image-edges", "direction"),
@@ -505,6 +506,7 @@ const FIXTURE_CONTAINERS: &[&str] = &[
     "adversarial",
     "bad-crypto-exceptions",
     "clippy-bans",
+    "key-recipes",
     "lint-gates",
 ];
 

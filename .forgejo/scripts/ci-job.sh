@@ -87,6 +87,21 @@ run_cross_ns() {
     return $code
 }
 
+# The key recipes host step (justfile `key-recipes`): `due` asks whether a path that the recipes read differs from the base $1 (`-`, in the
+# milestone gate: no base, the recipes always run), then `selftest` (the planted controls) and `currency` run on the host, on the target
+# volume $4 of the run (a cargo target of their own inside it). $2 run name, $3 prefix of the log files. A red recipe is a red step.
+# The census recipe is not run here: its rows are PS-1710.
+key_recipes=(bash tools/guards/key-bans/recipe.sh)
+run_key_recipes() {
+    local mode
+    if [[ $1 != - ]] && ! "${key_recipes[@]}" due "$1"; then say "key-recipes: no trigger differs from the base"; return 0; fi
+    for mode in selftest currency; do
+        "${host_env[@]}" env "KEY_RECIPES_NAME=pigeon-$2-key-recipes" "KEY_RECIPES_VOL_TARGET=$4" "${key_recipes[@]}" "$mode" >"$3-$mode.log" 2>&1 \
+            || { say "key-recipes: $mode is red: $(tail -n 1 "$3-$mode.log")"; return 1; }
+        say "key-recipes: $mode is green"
+    done
+}
+
 # The e2e host step: the command of docs/dev.md "Group run", "The e2e host step", unchanged. $1 run name, $2 tree hash.
 run_e2e_host_step() {
     local lock_dir
@@ -259,6 +274,14 @@ group_run() {
         fi
     fi
 
+    now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$ps-tree-key.txt")
+    if [[ $now != "$hash" ]]; then say "key-recipes: VOID, the tree is not the one the group run tested"; host_rc=1
+    else
+        run_key_recipes "$merge_base" "$ps" "$scratch/ci-$ps-key-recipes" "pigeon-target-$ps" || host_rc=1
+        now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$ps-tree-key-end.txt")
+        [[ $now == "$hash" ]] || { say "key-recipes: VOID, the tree changed during the step"; host_rc=1; }
+    fi
+
     [[ $host_rc -eq 0 ]] || verdict RED "a host step failed"
     if [[ $code -ne 0 ]] && ! grep -q '^HOST-STEP-PENDING' "$summary"; then verdict RED "the group run exited $code"; fi
     [[ -z $gate_change ]] || verdict GATE-CHANGE "green, but the diff touches gate paths:$gate_change"
@@ -340,6 +363,8 @@ step_ci_selftest() { "${gate_env[@]}" ./dev just ci-selftest; }
 # shellcheck disable=SC2329
 step_cross_ns() { host_env=("${gate_env[@]}"); run_cross_ns "$gate" "$volume" "$scratch/ci-$gate-cross-ns.log"; }
 # shellcheck disable=SC2329
+step_key_recipes() { host_env=("${gate_env[@]}"); run_key_recipes - "$gate" "$scratch/ci-$gate-key-recipes" "$volume"; }
+# shellcheck disable=SC2329
 step_e2e() { host_env=("${gate_env[@]}"); run_e2e_host_step "$gate" "$hash0"; }
 
 milestone_gate() {
@@ -391,6 +416,7 @@ milestone_gate() {
     run_gate_step ci step_ci
     run_gate_step ci-selftest step_ci_selftest
     run_gate_step cross-ns step_cross_ns
+    run_gate_step key-recipes step_key_recipes
     run_gate_step e2e step_e2e
 
     local i red=0

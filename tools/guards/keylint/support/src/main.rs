@@ -10,7 +10,6 @@
 //! pigeon-keylint suppression-sites --rows <suppression-sites.txt> --pin <rustc commit> --reports <dir> (x4) [--wasm-reports <dir>] [--package <name>...]
 //! pigeon-keylint macro-origin --root <repository> --reports <dir> [--reports <dir>...] [--list] [--package <name>...]
 //! pigeon-keylint doctests --log <cargo test --doc log> --reports <dir>
-//! pigeon-keylint currency --lock <Cargo.lock> --clippy-toml <file> --exclusions <file> --rustdoc <json>...
 //! ```
 //!
 //! `--package` (repeated) names the packages a card run selected: only their rows are judged for staleness and
@@ -22,7 +21,6 @@
 
 use pigeon_keylint_support::audit;
 use pigeon_keylint_support::coverage::{self, FeatureMode};
-use pigeon_keylint_support::currency::{self, Exclusions};
 use pigeon_keylint_support::macro_origin::judge::union_problems_for;
 use pigeon_keylint_support::macro_origin::rows::{ROWS_TEXT, Rows};
 use pigeon_keylint_support::macro_origin::{Lock, MacroSection};
@@ -30,7 +28,7 @@ use pigeon_keylint_support::pinned_sites::Table;
 use pigeon_keylint_support::random_report;
 use pigeon_keylint_support::suppressions::WASM_PACKAGE;
 use pigeon_keylint_support::unit_graph::{RunScope, UnitGraph, parity_problems};
-use pigeon_keylint_support::{doctest, report, rows, suppressions};
+use pigeon_keylint_support::{doctest, report, suppressions};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -341,36 +339,11 @@ fn run_doctests(mut arguments: Vec<String>) -> Outcome {
     Ok(doctest::problems(&log, &reports))
 }
 
-fn run_currency(mut arguments: Vec<String>) -> Outcome {
-    let lock = read(&take_flag(&mut arguments, "--lock")?)?;
-    let clippy_toml = read(&take_flag(&mut arguments, "--clippy-toml")?)?;
-    let exclusions = Exclusions::parse(&read(&take_flag(&mut arguments, "--exclusions")?)?)
-        .map_err(|error| error.to_string())?;
-    let mut documented = BTreeSet::new();
-    while arguments.iter().any(|argument| argument == "--rustdoc") {
-        let json = read(&take_flag(&mut arguments, "--rustdoc")?)?;
-        documented.extend(
-            currency::public_types(&json, &exclusions.modules)
-                .map_err(|error| error.to_string())?,
-        );
-    }
-    if let Some(extra) = arguments.first() {
-        return Err(format!("unexpected argument {extra}"));
-    }
-    let key_paths = rows::key_paths(&clippy_toml).map_err(|error| error.to_string())?;
-    let locked = currency::locked_revision(&lock).map_err(|error| error.to_string())?;
-    match currency::check(&key_paths, &exclusions, &documented, &locked) {
-        Ok(()) => Ok(Vec::new()),
-        Err(currency::CurrencyError::Mismatch(lines)) => Ok(lines),
-        Err(error) => Ok(vec![error.to_string()]),
-    }
-}
-
 fn main() -> ExitCode {
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
     if arguments.is_empty() {
         eprintln!(
-            "usage: pigeon-keylint coverage|members|unit-parity|adapter-sites|suppression-sites|macro-origin|audit-pass|doctests|currency ..."
+            "usage: pigeon-keylint coverage|members|unit-parity|adapter-sites|suppression-sites|macro-origin|audit-pass|doctests ..."
         );
         return ExitCode::from(2);
     }
@@ -384,7 +357,6 @@ fn main() -> ExitCode {
         "audit-pass" => run_audit_pass(arguments),
         "macro-origin" => run_macro_origin(arguments),
         "doctests" => run_doctests(arguments),
-        "currency" => run_currency(arguments),
         other => Err(format!("unknown command {other}")),
     };
     match outcome {

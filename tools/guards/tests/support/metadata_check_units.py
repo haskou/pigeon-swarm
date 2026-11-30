@@ -135,6 +135,9 @@ class Graph(unittest.TestCase):
         for io in ("pigeon-store", "pigeon-net", "pigeon-platform"):
             self.assertNotIn(io, m.ALLOWED_EDGES["pigeon-core"])
         self.assertFalse({"pigeon-store", "pigeon-net"} & self.closure("pigeon-core"))
+        # `store` may take `core` (ADR 0028 section 2.6), and never reaches `sdk`.
+        self.assertIn("pigeon-core", m.ALLOWED_EDGES["pigeon-store"])
+        self.assertNotIn("pigeon-sdk", self.closure("pigeon-store"))
         self.assertEqual(m.ALLOWED_EDGES["pigeon-proto"], [])
 
     def test_platform_is_a_leaf_so_crypto_to_platform_closes_no_cycle(self):
@@ -147,8 +150,10 @@ class Graph(unittest.TestCase):
         # `sdk` reaches it through `core` and names no edge of its own.
         self.assertEqual(m.ALLOWED_EDGES["pigeon-image"], [])
         self.assertEqual(self.dependants("pigeon-image"), ["pigeon-core"])
-        for crate in ("pigeon-crypto", "pigeon-store", "pigeon-net", "pigeon-node", "pigeon-platform", "pigeon-proto"):
+        for crate in ("pigeon-crypto", "pigeon-net", "pigeon-node", "pigeon-platform", "pigeon-proto"):
             self.assertNotIn("pigeon-image", self.closure(crate), crate)
+        # `store` reaches it through its edge to `core` (ADR 0004 section 14 item 2, ADR 0028 section 2.6).
+        self.assertIn("pigeon-image", self.closure("pigeon-store"))
         self.assertIn("pigeon-image", self.closure("pigeon-sdk"))
         self.assertNotIn("pigeon-image", m.ALLOWED_EDGES["pigeon-sdk"])
 

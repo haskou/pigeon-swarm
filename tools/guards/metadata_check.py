@@ -33,7 +33,7 @@ pigeon-platform: pigeon-win32
 pigeon-win32:
 pigeon-image:
 pigeon-crypto: pigeon-proto pigeon-platform
-pigeon-store: pigeon-crypto pigeon-proto pigeon-platform
+pigeon-store: pigeon-crypto pigeon-proto pigeon-platform pigeon-core
 pigeon-net: pigeon-crypto pigeon-proto pigeon-platform
 pigeon-core: pigeon-crypto pigeon-proto pigeon-image
 pigeon-new-device: pigeon-crypto pigeon-proto pigeon-core

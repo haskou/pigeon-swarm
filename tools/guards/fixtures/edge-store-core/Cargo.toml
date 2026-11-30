@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture: ADR 0004 section 14 item 2 edge store -> core (ADR 0028 section 2.6) is allowed.
+[workspace]
+resolver = "3"
+members = [
+    "crates/core",
+    "crates/store",
+]

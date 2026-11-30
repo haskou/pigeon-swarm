@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the body and item scans need from a rule: which finder judges a body or an item, and
-//! the words of the error. The key rule and the generator rule V share the scans through it, so a
-//! channel added to the scans is a channel of both.
+//! the words of the error. The key rule judges through it, so a channel added to the scans is a
+//! channel of the key rule.
 
 use crate::finder::Finder;
 use rustc_hir::def_id::LocalDefId;
@@ -10,7 +10,7 @@ use rustc_middle::ty::{Ty, TyCtxt};
 /// A rule over the types of bodies and items.
 pub trait Rule {
     /// The finder that judges the body whose typeck root is `root`, or `None` when the rule does not
-    /// judge that body (the key adapter for the key rule, a draw function for rule V).
+    /// judge that body (the key adapter for the key rule).
     fn body_finder(&self, tcx: TyCtxt<'_>, root: LocalDefId) -> Option<&Finder>;
 
     /// The finder that judges the declared types of `item`, or `None` when the rule does not judge it.

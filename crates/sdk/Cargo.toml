@@ -35,7 +35,8 @@ pigeon-core = { workspace = true }
 pigeon-crypto = { workspace = true }
 pigeon-net = { workspace = true }
 pigeon-new-device = { workspace = true }
-pigeon-platform = { workspace = true }
+# `tokio-timer` is the native adapter of the `Timer` port: only this crate enables it (ADR 0004 section 4).
+pigeon-platform = { workspace = true, features = ["tokio-timer"] }
 pigeon-proto = { workspace = true }
 pigeon-store = { workspace = true }
 thiserror = { workspace = true }

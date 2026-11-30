@@ -81,14 +81,15 @@ ignore = false
 
 [bans]
 # Versions and duplicates (ADR 0001 rule 9: each of our crates depends on one version of each crate the ADR
-# fixes: hkdf, hmac, sha2, zeroize, subtle; `pigeon-crypto` uses rand 0.9 only, other crates may use the
-# workspace rand 0.10). The graph holds duplicates, mostly from libsignal (git), libp2p and their build chains
-# (OpenMLS joins later). They are judged by the closed list `allow` below, not by `multiple-versions`:
-# every version of every package is a row pinned `=x.y.z`, so a new duplicate, a third version of a
-# duplicated crate, a new version of a listed crate and a version that moves (a bump in Cargo.lock) fail
-# `just deny` until a reviewer edits that row. cargo-deny 0.20 refuses a crate that is in both `skip` and
-# `allow`, so the former `[[bans.skip]]` rows (one per duplicate except the newest, each with a comment
-# naming its parents) are gone and `multiple-versions` is `allow`: the list is the decision record.
+# fixes: hkdf, hmac, sha2, zeroize, subtle; `pigeon-crypto` uses rand 0.9 only and no other crate of ours
+# names rand or rand_core, see the rows of the dependency policy below). The graph holds duplicates, mostly
+# from libsignal (git), libp2p and their build chains (OpenMLS joins later). They are judged by the closed
+# list `allow` below, not by `multiple-versions`: every version of every package is a row pinned `=x.y.z`, so
+# a new duplicate, a third version of a duplicated crate, a new version of a listed crate and a version that
+# moves (a bump in Cargo.lock) fail `just deny` until a reviewer edits that row. cargo-deny 0.20 refuses a
+# crate that is in both `skip` and `allow`, so the former `[[bans.skip]]` rows (one per duplicate except the
+# newest, each with a comment naming its parents) are gone and `multiple-versions` is `allow`: the list is the
+# decision record.
 multiple-versions = "allow"
 highlight = "all"
 # No `*` versions; path dependencies between our unpublished crates are fine.
@@ -840,6 +841,60 @@ wrappers = [
     "snow",
     "tempfile",
     "uuid",
+]
+
+# The generator crates (ADR 0013 section 3.8, ADR 0001 rule 9): `rand` is named by `pigeon-crypto` and by
+# the third-party crates below, `rand_core` by third-party crates only, and neither by any other crate of
+# ours, in any dependency kind or target. Each list is the exact set of direct parents in `Cargo.lock`
+# today; a new parent is a reviewed edit.
+[[bans.deny]]
+crate = "rand"
+wrappers = [
+    "core-models",
+    "hickory-net",
+    "hickory-proto",
+    "hickory-resolver",
+    "hpke-rs-crypto",
+    "igd-next",
+    "libcrux-traits",
+    "libp2p-core",
+    "libp2p-identity",
+    "libp2p-mdns",
+    "libp2p-noise",
+    "libp2p-ping",
+    "libp2p-quic",
+    "libp2p-request-response",
+    "libp2p-swarm",
+    "libsignal-account-keys",
+    "libsignal-core",
+    "libsignal-protocol",
+    "pigeon-crypto",
+    "proptest",
+    "quinn-proto",
+    "spqr",
+]
+
+[[bans.deny]]
+crate = "rand_core"
+wrappers = [
+    "chacha20",
+    "crypto-bigint",
+    "crypto-common",
+    "elliptic-curve",
+    "ff",
+    "getrandom",
+    "group",
+    "libsignal-account-keys",
+    "password-hash",
+    "primefield",
+    "rand",
+    "rand_chacha",
+    "rand_pcg",
+    "rand_xorshift",
+    "signal-crypto",
+    "signature",
+    "spqr",
+    "x25519-dalek",
 ]
 
 # `getrandom` 0.2 has a `custom` backend feature that routes every draw to a caller function, and

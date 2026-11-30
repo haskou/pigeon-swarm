@@ -96,7 +96,10 @@ impl<S: RetryDelays> RegisterRetry for NoAnswerRetry<S> {
         if reply_is_late(elapsed.saturating_add(wait)) {
             return RetryStep::GiveUp;
         }
-        self.context.cancel.sleep(wait).await;
+        self.context
+            .cancel
+            .sleep(self.context.timer.as_ref(), wait)
+            .await;
         match self.context.cut_off(self.accepted_at) {
             Some(reason) => RetryStep::Stop(reason),
             None => RetryStep::Resend,

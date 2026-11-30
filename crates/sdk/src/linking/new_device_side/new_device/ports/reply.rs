@@ -9,6 +9,7 @@
 
 use std::time::Duration;
 
+use pigeon_crypto::clock::{Timer, timeout};
 use pigeon_new_device::{
     DeviceListSource, LinkingError as PortError, ReplyConnector, ReplyNode, TransportError,
 };
@@ -89,12 +90,14 @@ impl<N: OutboundNode> ReplyNode<AcceptedProvisioning> for SdkReplyNode<N> {
 /// Reads the `DeviceList` of the account of a provisioning from a node.
 pub(in crate::linking) struct SdkDirectory<'a, D> {
     directory: &'a D,
+    /// Bounds each fetch; liveness only (ADR 0004 section 4).
+    timer: &'a dyn Timer,
 }
 
 impl<'a, D: DirectoryConnector> SdkDirectory<'a, D> {
-    /// The source over `directory`.
-    pub(in crate::linking) const fn new(directory: &'a D) -> Self {
-        Self { directory }
+    /// The source over `directory`, bounding each fetch on `timer`.
+    pub(in crate::linking) const fn new(directory: &'a D, timer: &'a dyn Timer) -> Self {
+        Self { directory, timer }
     }
 }
 
@@ -116,7 +119,7 @@ impl<D: DirectoryConnector> DeviceListSource<AcceptedProvisioning> for SdkDirect
                 .fetch_device_list(account_id)
                 .await
         };
-        let served = tokio::time::timeout(limit, attempt)
+        let served = timeout(self.timer, limit, attempt)
             .await
             .unwrap_or(Err(TransportError::TimedOut))?;
         served

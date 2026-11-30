@@ -17,7 +17,7 @@ read before `SQLCipher` opens; they are described in "Decoder targets" below.
 | `cargo-fuzz` | 0.13.2, `cargo install --locked` in `tools/dev/fuzz/Dockerfile` |
 | `libfuzzer-sys` | `=0.4.13`, licence `(MIT OR Apache-2.0) AND NCSA`, allowed in `fuzz/deny.toml` only |
 | `zbus` | `=6.2.1`, `default-features = false`, `default-rt`, the closure equal to the product lock |
-| `pigeon-platform` | by path, no feature: the product build of the adapter |
+| `pigeon-platform` | by path, no feature of its own: the product build of the adapter; `pigeon-sdk` enables `tokio-timer` on it, as in the product build |
 | Build flags | `--sanitizer none --debug-assertions` |
 | libFuzzer flags | `-timeout=30`, `-rss_limit_mb=2048`, `-max_total_time=<seconds>`, `-print_final_stats=1` |
 | Decoder crates | `pigeon-core`, `pigeon-crypto`, `pigeon-image`, `pigeon-net`, `pigeon-proto`, `pigeon-sdk`, `pigeon-store` by path, no feature; `libp2p` `=0.57.1` with `request-response` only, `prost` 0.14.4, the vendored `yamux` patch of the product. The parity check holds the whole product closure of the fuzz lock |
@@ -27,7 +27,8 @@ The parity check (`tools/dev/fuzz/checks.sh`) keeps the parser under test the sh
 closure of `fuzz/Cargo.lock` (every package a product crate `pigeon-*` of the fuzz lock reaches, the product
 crates and zbus included) equals the product lock in version, source and checksum; zbus resolves the same
 features in both workspaces; every product crate resolves no feature in the fuzz workspace (none has a
-default feature, and `test-support` is for tests only); every other package both workspaces resolve
+default feature, and `test-support` is for tests only), but the one pair (`pigeon-platform`, `tokio-timer`)
+that `pigeon-sdk` enables in the product build and `checks.sh` allows; every other package both workspaces resolve
 resolves the same features in both, apart from the product-only pairs (package, feature) listed in
 `FUZZ_PRODUCT_ONLY_FEATURES` of `checks.sh`, each with the reason it reaches no fuzzed parser (features the
 other product members and their tests switch on; on 2026-11-22 the 487 shared packages beside the 10

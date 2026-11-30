@@ -736,7 +736,6 @@ fn codec_libraries_outside_the_image_crate_fail_directly_and_below_another_crate
 
 #[test]
 fn rand_series_and_renames_of_the_crypto_crate_hold() {
-    const NODE: &str = "crates/node/Cargo.toml";
     run_cases(&[
         case(
             "the crypto crate naming rand 0.10",
@@ -747,34 +746,6 @@ fn rand_series_and_renames_of_the_crypto_crate_hold() {
                 "[crypto-rand] pigeon-crypto: Cargo.toml: depends on rand `^0.10` (normal)",
                 "[crypto-rand] pigeon-crypto: Cargo.toml: depends on rand `^0.10.3` (build)",
             ],
-        ),
-        case(
-            "rand 0.9 outside the crypto crate",
-            "bad-rand09-outside-crypto",
-            &[],
-            1,
-            &[
-                "[rand09-outside-crypto] pigeon-node: Cargo.toml: depends on rand `^0.9.4` (as `rand09`) (normal)",
-                "[rand09-outside-crypto] pigeon-sdk: Cargo.toml: depends on rand `^0.9` (dev)",
-                "[rand09-outside-crypto] pigeon-core: Cargo.toml: depends on rand `^0.9.4` (as `rand09`) (normal)",
-                "[rand09-outside-crypto] pigeon-platform: Cargo.toml: depends on rand `^0.9.4` (as `rand09`) (normal)",
-                "[rand09-outside-crypto] pigeon-cli: Cargo.toml: depends on rand `>=0.9` (normal)",
-                "[rand09-outside-crypto] pigeon-net: Cargo.toml: depends on rand `^0.9.4` (as `rand_nine`) (build)",
-            ],
-        ),
-        case(
-            "a loose requirement is not proven to be 0.10",
-            "pass",
-            &[Edit::Replace(NODE, "rand = \"0.10.3\"", "rand = \">=0.9\"")],
-            1,
-            &["[rand09-outside-crypto] pigeon-node: Cargo.toml: depends on rand `>=0.9` (normal)"],
-        ),
-        case(
-            "a star requirement is not proven to be 0.10",
-            "pass",
-            &[Edit::Replace(NODE, "rand = \"0.10.3\"", "rand = \"*\"")],
-            1,
-            &["[rand09-outside-crypto] pigeon-node: Cargo.toml: depends on rand `*` (normal)"],
         ),
         case(
             "bad-crypto-rename",

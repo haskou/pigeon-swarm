@@ -12,14 +12,17 @@
 #
 #   C1-C24  routes by which a flag, a wrapper or a variable could change what the compiler refuses: the
 #           oracle must name exactly the passes and cases that the route breaks, and no other;
+#   C25     `just guards-self-tests` runs its clippy row on the guard tool only behind a green oracle: the real recipe, the
+#           real oracle and a cap in the environment; the justfile without the dependency makes the case red;
 #   J1, J1b, J5-J16  the same routes through the real `ci` and `clippy` recipes (`just ci` with the stage list reduced
 #           to `clippy`): the stage fails with the oracle's message and no clippy row starts; J10-J15 are the
 #           `JUST_` namespace, J16 a global `set working-directory`. The `ci` recipe starts each stage under
 #           `env -i` with a literal list of names: a variable of the outer process or of a `BASH_ENV`
 #           file (J9, J14, J15) no longer reaches the stage, so those cases expect a green oracle and the
 #           first clippy row; J1, J1b plant into the `env -i` list and still expect the red oracle;
-#   R1-R13  shapes of the recipes that only their text can show: the oracle refuses a recipe that is not
-#           the reviewed one (R12 and R13 edit a row in the recipe only, CLIPPY_ROWS unchanged);
+#   R1-R15  shapes of the recipes that only their text can show: the oracle refuses a recipe that is not
+#           the reviewed one (R12 and R13 edit a row in the recipe only, CLIPPY_ROWS unchanged; R14 and R15 are
+#           the `guards-self-tests` recipe);
 #   K1-K3   malformed input: an option the oracle does not read, an empty list, and a cargo whose failing
 #           output is 300 KB stop or name every case with a message.
 # Every run ends with exactly one closing line (`all N passes ok` or `FAILED, N check(s) did not hold`, N the
@@ -367,6 +370,50 @@ route "C23a a pass-through RUSTC_WRAPPER keeps the oracle green" none none none 
 route "C23b the compiler cache as RUSTC_WRAPPER keeps the oracle green" none none none none -- RUSTC_WRAPPER=sccache CARGO_INCREMENTAL=0 "SCCACHE_DIR=$work/sccache"
 
 # ---------------------------------------------------------------------------
+# C25: the clippy row of the guard tool starts only behind a green oracle (ADR 0029 row 7). `just guards-self-tests` runs
+# in a scratch root with the real oracle; a cargo call on the guard tool's manifest is faked and logged, every other call
+# (the planted crates of the oracle) is the real cargo. With the cap exported the recipe must stop red at the oracle and log
+# no clippy call on the guard tool; with nothing exported it must exit 0 with that call logged, so the first half is not
+# vacuous. The control is planted on purpose: the same justfile without the dependency must make the check fail.
+# ---------------------------------------------------------------------------
+assert_guards_clippy_waits_for_the_oracle() { # <justfile copy>
+    local justfile=$1 log shim code_green=0 code_red=0 output call='clippy --manifest-path tools/guards/Cargo.toml'
+    make_scratch guards-self-tests
+    cp "$justfile" "$scratch/justfile"
+    printf 'exit 0\n' >"$scratch/tools/dev/guards-clean.sh"
+    log=$scratch/cargo.log
+    shim=$scratch/shim
+    mkdir -p "$shim"
+    {
+        printf '#!/usr/bin/env bash\n'
+        printf 'printf "%%s\\n" "$*" >>%q\n' "$log"
+        printf 'case "$*" in *"--manifest-path tools/guards/Cargo.toml"*) exit 0 ;; esac\n'
+        printf 'exec %q "$@"\n' "$cargo_real"
+    } >"$shim/cargo"
+    chmod +x "$shim/cargo"
+    : >"$log"
+    (cd "$scratch" && env PATH="$shim:$PATH" just guards-self-tests) >"$scratch/green.out" 2>&1 || code_green=$?
+    if [[ $code_green -ne 0 ]] || ! grep -qF "$call" "$log"; then
+        echo "without a cap the recipe did not reach the clippy row of the guard tool (exit $code_green)"
+        return 1
+    fi
+    : >"$log"
+    output=$(cd "$scratch" && env "RUSTFLAGS=$cap_allow" PATH="$shim:$PATH" just guards-self-tests 2>&1) || code_red=$?
+    [[ $code_red -ne 0 ]] || { echo "with the cap exported the recipe is green"; return 1; }
+    grep -q '^lint oracle: ' <<<"$output" || { echo "the cap did not stop the recipe at the oracle: $(printf '%s\n' "$output" | tail -n 4)"; return 1; }
+    ! grep -qF "$call" "$log" || { echo "the clippy row of the guard tool ran after a red oracle"; return 1; }
+}
+clippy_env_dir=$work/clippy-env
+mkdir -p "$clippy_env_dir"
+if out=$(assert_guards_clippy_waits_for_the_oracle "$root/justfile" 2>&1); then
+    echo "ok: C25 the cap stops guards-self-tests at the oracle, before the clippy row of the guard tool"
+else
+    fail "C25: $out"
+fi
+plant_clippy_env guards-oracle-dependency-removed assert_guards_clippy_waits_for_the_oracle "$root/justfile" \
+    'guards-self-tests: _guards-clean lint-oracle' 'guards-self-tests: _guards-clean'
+
+# ---------------------------------------------------------------------------
 # J1-J9: the routes through the real recipes. `just ci` with the stage list reduced to `clippy`; a shim cargo
 # logs every call and runs the real one, so "no clippy row started" is read from the log: a row has no
 # --manifest-path, a planted crate has.
@@ -561,13 +608,15 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# R1-R13: recipe shapes that only the text shows (the full oracle on a planted justfile).
+# R1-R15: recipe shapes that only the text shows (the full oracle on a planted justfile).
 # ---------------------------------------------------------------------------
 clippy_head=$'\nclippy: lint-oracle\n'
 oracle_head=$'\nlint-oracle:\n'
 node_row='    cargo clippy -p pigeon-node --locked -- -D warnings'
 cli_row='    cargo clippy -p pigeon-cli --locked -- -D warnings'
 release_row='    cargo clippy -p pigeon-cli --release --locked -- -D warnings'
+guards_head=$'\nguards-self-tests: _guards-clean lint-oracle\n'
+guards_row='    cargo clippy --manifest-path tools/guards/Cargo.toml --all-targets --locked -- -D warnings'
 last_row='    cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings'
 
 # recipe_case <label> <recipe that must be named> <file> <needle> <replacement>
@@ -599,6 +648,8 @@ recipe_case "R10 an extra line after the last row" clippy justfile "$last_row" "
 recipe_case "R11 an env attribute on the lint-oracle recipe" lint-oracle justfile "$oracle_head" $'\n[env("RUSTFLAGS", "@'"$arg_file"$'")]\nlint-oracle:\n'
 recipe_case "R12 a flag dropped from a row in the recipe only, the CLIPPY_ROWS table keeps it" clippy justfile "$release_row" "$cli_row"
 recipe_case "R13 a row pointed at another package in the recipe only, the CLIPPY_ROWS table keeps it" clippy justfile "$last_row" "${last_row/pigeon-win32/pigeon-platform}"
+recipe_case "R14 a variable assignment as the prefix of the guard tool's clippy row" guards-self-tests justfile "$guards_row" "    RUSTFLAGS=@$arg_file ${guards_row#    }"
+recipe_case "R15 an env attribute on the guards-self-tests recipe" guards-self-tests justfile "$guards_head" $'\n[env("RUSTFLAGS", "@'"$arg_file"$'")]\nguards-self-tests: _guards-clean lint-oracle\n'
 
 # ---------------------------------------------------------------------------
 # K1, K2: malformed input fails loudly. A clippy row with an option the oracle does not read, and an empty

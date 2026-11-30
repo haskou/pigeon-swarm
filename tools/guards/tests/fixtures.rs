@@ -469,7 +469,6 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     fails_with("bad-path-dep", "path-dep"),
     fails_with("bad-sources", "source-scope"),
     fails_with("bad-crypto-rand", "crypto-rand"),
-    fails_with("bad-rand09-outside-crypto", "rand09-outside-crypto"),
     fails_with("bad-crypto-rename", "crypto-rename"),
     fails_with("bad-security-random", "security-random"),
     fails_with("bad-security-random-nonos", "security-random"),

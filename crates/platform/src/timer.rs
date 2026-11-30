@@ -9,8 +9,9 @@
 //! re-exports the port as `pigeon_crypto::clock::Timer`; the adapter is not
 //! re-exported, so no domain crate can name it.
 
+use crate::maybe_send::{MaybeSend, MaybeSync};
 use std::future::{Future, poll_fn};
-use std::pin::{Pin, pin};
+use std::pin::Pin;
 use std::task::Poll;
 use std::time::Duration;
 
@@ -32,12 +33,24 @@ pub type TimerSleep = Pin<Box<dyn Future<Output = ()> + 'static>>;
 /// An implementation must not run the sleep before its first poll and must
 /// complete it no earlier than the requested duration. The trait is not
 /// sealed: it carries no deadline authority, so a crate test may implement it
-/// with a scripted clock.
-pub trait Timer: Send + Sync {
+/// with a scripted clock. Like [`TimerSleep`] it is `Send + Sync` on native
+/// targets only, so a browser timer that holds a JS handle need not be either.
+pub trait Timer: MaybeSend + MaybeSync {
     /// A future that completes once `duration` has passed on this timer's
     /// clock.
     fn sleep(&self, duration: Duration) -> TimerSleep;
 }
+
+/// Fails the `wasm32` build when `Timer` still requires `Send + Sync` there: an
+/// `Rc` is neither.
+#[cfg(target_arch = "wasm32")]
+const _: () = {
+    impl Timer for std::rc::Rc<()> {
+        fn sleep(&self, _duration: Duration) -> TimerSleep {
+            Box::pin(std::future::ready(()))
+        }
+    }
+};
 
 /// The time limit of [`timeout`] passed before its future completed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -58,7 +71,9 @@ pub async fn timeout<F: Future>(
     limit: Duration,
     future: F,
 ) -> Result<F::Output, Elapsed> {
-    let mut future = pin!(future);
+    // Boxed so the future of a caller holds `future` once: an `async fn` holds
+    // its argument and a local pinned from it side by side.
+    let mut future = Box::pin(future);
     let mut sleep = timer.sleep(limit);
     poll_fn(move |context| {
         if let Poll::Ready(output) = future.as_mut().poll(context) {
@@ -108,6 +123,7 @@ mod tests {
     const HANG_BOUND: Duration = Duration::from_secs(5);
 
     fn requires_send_and_static<T: Send + 'static + ?Sized>() {}
+    fn requires_send_and_sync<T: Send + Sync + ?Sized>() {}
 
     #[tokio::test]
     async fn a_ready_future_wins_over_an_expired_sleep_with_a_zero_limit() {
@@ -153,6 +169,11 @@ mod tests {
         let mut sleep = TokioTimer.sleep(Duration::MAX);
         let mut context = Context::from_waker(Waker::noop());
         assert!(sleep.as_mut().poll(&mut context).is_pending());
+    }
+
+    #[test]
+    fn a_timer_is_send_and_sync_on_native_targets() {
+        requires_send_and_sync::<dyn Timer>();
     }
 
     #[test]

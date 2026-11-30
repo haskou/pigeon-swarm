@@ -13,10 +13,9 @@
 
 use std::time::Duration;
 
-use tokio::{
-    sync::Notify,
-    time::{sleep, timeout},
-};
+use pigeon_crypto::clock::{Timer, timeout};
+use pigeon_platform::timer::TokioTimer;
+use tokio::sync::Notify;
 
 use super::{
     AFTER_EVERY_DEADLINE, BEFORE_EVERY_DEADLINE, SEED_B,
@@ -69,7 +68,10 @@ pub(super) async fn driven<T>(
     // The driver must end when the script ends and stop completes: a driver that
     // sleeps through its tick or ignores stop would hang here, so the wait is
     // bounded and a hang is a failed assertion, not a timeout of the runner.
-    let ended = timeout(DEADLINE + END_WITHIN, async { tokio::join!(driver, play) }).await;
+    let ended = timeout(&TokioTimer, DEADLINE + END_WITHIN, async {
+        tokio::join!(driver, play)
+    })
+    .await;
     assert!(
         ended.is_ok(),
         "the driver did not end when its stop future completed"
@@ -81,9 +83,9 @@ pub(super) async fn driven<T>(
 /// Waits until a node accepted `count` registrations, or the deadline; whether
 /// it did.
 pub(super) async fn registered(scene: &Scene, count: usize) -> bool {
-    timeout(DEADLINE, async {
+    timeout(&TokioTimer, DEADLINE, async {
         while scene.mesh.registered_versions().len() < count {
-            sleep(TEST_TICK).await;
+            TokioTimer.sleep(TEST_TICK).await;
         }
     })
     .await
@@ -112,7 +114,7 @@ async fn the_driver_registers_nothing_before_the_deadline_and_the_version_once_i
 
     let (early, reached) = driven(&scene, TEST_TICK, async |scene| {
         scene.advance(BEFORE_EVERY_DEADLINE);
-        sleep(TEST_TICK * 10).await;
+        TokioTimer.sleep(TEST_TICK * 10).await;
         let early = scene.mesh.registered_versions();
         scene.advance(AFTER_EVERY_DEADLINE);
         (early, registered(scene, 1).await)
@@ -151,7 +153,7 @@ async fn the_driver_ends_when_the_stop_future_completes_and_runs_nothing_after()
     // deadline passes now meets no driver: the profile is locked.
     scene.revoke_a_sibling();
     scene.advance(AFTER_EVERY_DEADLINE);
-    sleep(TEST_TICK * 10).await;
+    TokioTimer.sleep(TEST_TICK * 10).await;
 
     assert_eq!(
         scene.mesh.registered_versions(),

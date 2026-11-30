@@ -21,6 +21,9 @@ use std::{
     time::Duration,
 };
 
+use pigeon_crypto::clock::Timer;
+use pigeon_platform::timer::TokioTimer;
+
 /// Where the kernel lists the open descriptors of this process.
 const DESCRIPTOR_TABLE: &str = "/proc/self/fd";
 
@@ -34,9 +37,9 @@ pub(super) struct OpenFiles {
 
 impl OpenFiles {
     /// The regular files held open now, as the start of a check.
-    pub(super) fn now() -> Self {
+    pub(super) async fn now() -> Self {
         Self {
-            at_start: held_open(),
+            at_start: held_open().await,
         }
     }
 
@@ -48,8 +51,8 @@ impl OpenFiles {
 
     /// The regular files held open now that were not held at the start; empty
     /// on a system that does not list its open descriptors.
-    pub(super) fn opened_since(&self) -> Vec<PathBuf> {
-        let (Some(at_start), Some(now)) = (&self.at_start, held_open()) else {
+    pub(super) async fn opened_since(&self) -> Vec<PathBuf> {
+        let (Some(at_start), Some(now)) = (&self.at_start, held_open().await) else {
             return Vec::new();
         };
         now.difference(at_start).cloned().collect()
@@ -57,8 +60,8 @@ impl OpenFiles {
 
     /// Fails when the process holds a regular file open that it did not hold
     /// at the start; `step` names where the linking is.
-    pub(super) fn assert_none_opened(&self, step: &str) {
-        let opened = self.opened_since();
+    pub(super) async fn assert_none_opened(&self, step: &str) {
+        let opened = self.opened_since().await;
         assert!(
             opened.is_empty(),
             "{step}: the process holds files open that it did not hold at the start: {opened:?}"
@@ -85,9 +88,9 @@ pub(super) fn entries_under(directory: &Path) -> Vec<PathBuf> {
 
 /// The regular files present in two reads of the descriptor table, or `None`
 /// on a system that has no table.
-fn held_open() -> Option<BTreeSet<PathBuf>> {
+async fn held_open() -> Option<BTreeSet<PathBuf>> {
     let first = read_descriptor_table()?;
-    std::thread::sleep(SECOND_READ_AFTER);
+    TokioTimer.sleep(SECOND_READ_AFTER).await;
     let second = read_descriptor_table()?;
     Some(first.intersection(&second).cloned().collect())
 }

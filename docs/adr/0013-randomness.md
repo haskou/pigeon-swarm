@@ -416,8 +416,9 @@ The rules are below. One decision of rule 8 is kept here with its reason: the sc
 What stays open: (a) a `macro_rules!` crate from a dependency is an ordinary library in the lock and
 the metadata, so it is not told apart (a dependency on `rand_core` is legitimate for a library); (b) a procedural
 macro that spells the trait without `rand_core` in its own closure, relying on a `rand` the calling crate names,
-is not seen by the lockfile rule (`rand` 0.10 is allowed in product crates), so a new procedural-macro package in
-`Cargo.lock` stays a review item; (c) the guard checks that the listed build script is the listed one and that
+is not seen by the lockfile rule; no member but `pigeon-crypto` names `rand` or `rand_core` (the `[[bans.deny]]` rows
+of `deny.toml`, ADR 0004 section 6), so (b) holds only for `pigeon-crypto`'s `rand` 0.9, and a new procedural-macro
+package in `Cargo.lock` stays a review item; (c) the guard checks that the listed build script is the listed one and that
 nothing else is included, not what the listed script writes: a change to `crates/proto/build.rs` is a review item
 (it is also a normal non-test file, so the lexical scans read it); (d) the macro rule reads the kinds from a
 cargo cache, so it needs the manifests of the locked packages on disk (`cargo fetch --locked`), and fails loudly

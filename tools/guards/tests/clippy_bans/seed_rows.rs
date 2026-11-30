@@ -3,6 +3,7 @@
 //! new-device crate, read verbatim against the fixture members `new-device` and `seed-bans`: each row
 //! is reported exactly once on its planted use.
 
+use crate::clock_rows::CLOCK_ROW_PREFIX;
 use crate::fixture::{
     Rows, Scratch, borrowed, fixture_root, member_configuration, member_configuration_name,
     planted_paths, prepare, row_plant_problems, run_clippy, run_member_rows,
@@ -16,11 +17,13 @@ use std::fs;
 // ---- the new-device block (ADR 0004 section 12) ----
 
 /// The crate whose member configuration holds the block, and its package.
-const NEW_DEVICE_DIRECTORY: &str = "crates/new-device";
+pub(super) const NEW_DEVICE_DIRECTORY: &str = "crates/new-device";
 const NEW_DEVICE_PACKAGE: &str = "pigeon-new-device";
 
 /// The entries below the marker of the new-device member configuration as `(methods, types)`,
-/// read verbatim. The member has no other crate-specific entry, so every one is a row of the block.
+/// read verbatim, the clock rows left out: they are the clock rows of the sdk minus its start row
+/// (`the_new_device_clock_rows_are_the_sdk_rows_without_the_start_row`), planted in `sdk-clock`.
+/// The member has no other crate-specific entry, so every other one is a row of the block.
 fn new_device_rows() -> (Rows, Rows) {
     let config = parse_config(&member_configuration(NEW_DEVICE_DIRECTORY))
         .unwrap_or_else(|problem| panic!("the member configuration does not parse: {problem:?}"));
@@ -28,6 +31,7 @@ fn new_device_rows() -> (Rows, Rows) {
         array
             .own
             .iter()
+            .filter(|entry| !entry.reason.starts_with(CLOCK_ROW_PREFIX))
             .map(|entry| (entry.path.clone(), entry.reason.clone()))
             .collect()
     };

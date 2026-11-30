@@ -20,8 +20,8 @@ use std::{
 
 use pigeon_core::{inbox::intro_answers::IntroAnswers, send::fetched_lists::ListsFetched};
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey, kdf::cost::KdfCost,
-    local_protection::RootKey,
+    account::AccountId, clock::Timer, device::DeviceId, device_auth::DeviceAuthPublicKey,
+    kdf::cost::KdfCost, local_protection::RootKey,
 };
 use pigeon_platform::clock::Clock;
 use pigeon_store::{
@@ -88,6 +88,10 @@ pub struct Profile {
     /// The wall clock of the opening environment, which the rotation schedule
     /// reads its deadlines from (ADR 0021 section 2.6).
     wall_clock: Arc<dyn Clock>,
+    /// The timer of the opening environment: the pauses between two requests
+    /// and the bounds on a wait of a receiver, a rotation run, a re-check and a
+    /// linking. It is liveness only, never a deadline (ADR 0004 section 4).
+    timer: Arc<dyn Timer>,
     /// The delay before a rotation that new draws use: the default at every
     /// open, changed by [`Profile::set_rotation_delay`] (spec section 4.5.7).
     rotation_delay: Mutex<RotationDelay>,
@@ -112,6 +116,12 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// The timer of this profile's environment, for every pause and bound on a
+    /// wait that is not a deadline.
+    pub(crate) fn timer(&self) -> &dyn Timer {
+        self.timer.as_ref()
+    }
+
     /// The one-time prekey ids this device has used (ADR 0014 section 2.6 rule
     /// 4), read from the profile. Errors: `PrekeyIdsMalformed`, `Sqlite`.
     pub(crate) fn used_prekey_ids(&self) -> Result<UsedPrekeyIds, StoreError> {

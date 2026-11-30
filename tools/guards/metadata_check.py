@@ -61,7 +61,7 @@ oqs* secp256k1-sys blst native-tls libsodium-sys* sodiumoxide""".split()
 # A package whose `links` key names one of these is a toolkit whatever its name (a renamed fork).
 TOOLKIT_LINKS = "openssl crypto ssl sqlcipher aws_lc* ring_core* boringssl* wolfssl* mbedtls* sodium*".split()
 CRYPTO_ALLOWED_RENAMES = [("rand09", "rand"), ("getrandom02", "getrandom"), ("getrandom03", "getrandom"), ("getrandom04", "getrandom")]
-RAND_SERIES = {CRYPTO_CRATE: ("0", "9")}  # every other crate: ("0", "10")
+CRYPTO_RAND_SERIES = ("0", "9")  # no other member names rand: the cargo-deny rows of deny.toml (ADR 0013 section 3.8)
 WIN32_SYS_FEATURES = """Win32_Foundation Win32_Security Win32_Security_Authorization Win32_Storage_FileSystem Win32_System_Console
 Win32_System_Diagnostics_Debug Win32_System_ErrorReporting Win32_System_Kernel Win32_System_SystemInformation
 Win32_System_Threading""".split()
@@ -207,11 +207,8 @@ def check_dependencies(members):
                 flag("codec-dependency", name, f"depends on image-codec library {dep_name}{as_alias} ({kind}); only {CODEC_CRATE} may (ADR 0017 section 4)")
             if dep_name in TEST_HARNESS and kind != "dev":
                 flag("test-harness", name, f"depends on test harness {dep_name}{as_alias} ({kind}); only [dev-dependencies] may (ADR 0004 section 6)")
-            if dep_name == "rand":
-                series = RAND_SERIES.get(name, ("0", "10"))
-                if not series_ok(dep["req"], series):
-                    rule = "crypto-rand" if name == CRYPTO_CRATE else "rand09-outside-crypto"
-                    flag(rule, name, f"Cargo.toml: depends on rand `{dep['req']}`{as_alias} ({kind}); ADR 0001 rule 9 lets {CRYPTO_CRATE} name only rand 0.9 (the workspace key `rand09`), other crates only rand 0.10 (one `^`, `~` or `=` requirement in that series)")
+            if name == CRYPTO_CRATE and dep_name == "rand" and not series_ok(dep["req"], CRYPTO_RAND_SERIES):
+                flag("crypto-rand", name, f"Cargo.toml: depends on rand `{dep['req']}`{as_alias} ({kind}); ADR 0001 rule 9 lets {CRYPTO_CRATE} name only rand 0.9 (the workspace key `rand09`; one `^`, `~` or `=` requirement in that series)")
             if name == CRYPTO_CRATE and alias and (alias, dep_name) not in CRYPTO_ALLOWED_RENAMES:
                 flag("crypto-rename", name, f"Cargo.toml: renames {dep_name} as `{alias}` ({kind}); {CRYPTO_CRATE} may rename only {', '.join(f'`{a}` = {p}' for a, p in CRYPTO_ALLOWED_RENAMES)}: its public-inventory test finds libsignal by crate name, which an alias hides")
             if dep.get("target") and name not in (PLATFORM_CRATE, WIN32_CRATE):

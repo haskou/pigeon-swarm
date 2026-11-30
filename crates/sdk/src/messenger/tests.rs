@@ -19,10 +19,12 @@ use std::{
     future::Future,
 };
 
+use pigeon_crypto::clock::timeout;
 use pigeon_crypto::{
     mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration,
     mailbox_write_proof::PutSigner,
 };
+use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::mailbox_id::MailboxId;
 
 use super::{Messenger, Receiver};
@@ -186,7 +188,8 @@ async fn the_re_check_of_a_messenger_runs_until_the_stop_signal() {
         )
         .await;
 
-    tokio::time::timeout(
+    timeout(
+        &TokioTimer,
         std::time::Duration::from_secs(5),
         recheck.run(std::future::ready(())),
     )

@@ -19,6 +19,7 @@ use pigeon_new_device::{
     CancelHandle, LinkingError as PortError, NodeRotation, ProvisioningPort as _, PutOutcome,
     ReplyContext, fetch_verified,
 };
+use pigeon_platform::timer::TokioTimer;
 
 use super::{
     super::{
@@ -67,7 +68,7 @@ async fn r3_fetch(scene: &Scene, served: Vec<u8>) -> FreshDeviceList {
     let provisioning = &scene.held.provisioning;
     let mut rotation = NodeRotation::new(&["directory".to_owned()]);
     let (fresh, _bytes) = fetch_verified(
-        &SdkDirectory::new(&ServesRecordNodes(served)),
+        &SdkDirectory::new(&ServesRecordNodes(served), &TokioTimer),
         &PORT,
         &mut rotation,
         provisioning,
@@ -263,6 +264,7 @@ fn reply_context() -> ReplyContext {
     ReplyContext {
         clock: clock as Arc<dyn Clock>,
         monotonic: Arc::new(ManualMonotonic::stopped()) as Arc<dyn MonotonicClock>,
+        timer: Arc::new(TokioTimer),
         cancel: CancelHandle::default(),
     }
 }

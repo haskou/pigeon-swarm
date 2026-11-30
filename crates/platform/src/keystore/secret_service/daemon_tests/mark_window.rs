@@ -14,6 +14,7 @@
 //! 2.10.2, `daemon_tests/mark_window.rs`.
 
 use std::collections::HashMap;
+use std::fmt::Debug;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -23,10 +24,10 @@ use tempfile::TempDir;
 
 use super::super::bus::OPERATION_DEADLINE;
 use super::super::locator::{ItemName, StoreTag};
-use super::harness::{SESSION, Stopped, require_the_session, stop_every_keyring_process};
+use super::harness::{SESSION, require_the_session, stop_every_keyring_process};
 use super::witness::witnesses_of;
 use super::{
-    KEY_MISSING, LOGIN, MARKER_VALUE, SERVICE_INTERRUPTED, UNCLASSIFIED, a_new_buffer,
+    HeldKeyring, KEY_MISSING, LOGIN, MARKER_VALUE, SERVICE_INTERRUPTED, UNCLASSIFIED, a_new_buffer,
     a_new_locator, a_prepared_locator, call_seam, create_of_its_boot,
     delete_the_item_past_the_adapter, name_in, of_another_boot, read_back, store_value, stored,
     this_boot,
@@ -714,10 +715,6 @@ fn the_calls_of_each_proven_absence(deleted: &KeyLocator, tag: &StoreTag) -> Vec
     recorded
 }
 
-/// The stopped keyring of [`stop_the_keyring_before_the_nth_search`], kept until
-/// [`resume_the_keyring`].
-type HeldKeyring = Arc<Mutex<Option<Stopped>>>;
-
 /// Plants a pause that stops every keyring process right before the `nth` search
 /// of the next operation, so that search is routed to a daemon that cannot answer
 /// within the call bound.
@@ -735,13 +732,32 @@ fn stop_the_keyring_before_the_nth_search(nth: usize) -> HeldKeyring {
     held
 }
 
-/// Lets the stopped keyring continue, and proves the pause ran.
-fn resume_the_keyring(held: &HeldKeyring) {
+/// Runs the operation `body` against a keyring that stops right before the `nth`
+/// search of the operation, lets the keyring continue, and returns the answer and
+/// the time the operation took. Proves from the recorded calls that the operation
+/// reached that search and ended there: an operation that ended earlier, for
+/// example on a store too slow for the call bound in an earlier call, fails here
+/// with its answer, its time and its calls, and never passes as the stall.
+fn stalled_before_the_nth_search<Answer: Debug>(
+    nth: usize,
+    body: impl FnOnce() -> Answer,
+) -> (Answer, Duration) {
+    let held = stop_the_keyring_before_the_nth_search(nth);
+    let ((answer, took), calls) = calls_of(|| timed(body));
     let stopped = held.lock().expect("the held keyring").take();
     assert!(
         stopped.is_some(),
-        "the stop before the closing mark read never ran"
+        "the stop before the closing mark read never ran: the operation answered {answer:?} \
+         after {took:?} with the calls {calls:?}"
     );
+    drop(stopped);
+    let searches = calls.iter().filter(|call| *call == SEARCH_ITEMS).count();
+    assert_eq!(
+        (searches, calls.last().map(String::as_str)),
+        (nth, Some(SEARCH_ITEMS)),
+        "the operation ends at the stopped search: {calls:?}"
+    );
+    (answer, took)
 }
 
 /// The answer of `body` and the time it took.
@@ -756,7 +772,11 @@ fn timed<Answer>(body: impl FnOnce() -> Answer) -> (Answer, Duration) {
 /// writes no byte, a removal that would be final keeps its record, and `create`
 /// does not hand the attempt back. The closing read is the third search of the read
 /// and of `create`, and the fourth of the removal, a name of another boot whose
-/// item is gone beside its witness: the witness search comes before it.
+/// item is gone beside its witness: the witness search comes before it. Each stop
+/// is proven reached from the recorded calls; the writes of the set-up and the two
+/// `CreateItem` before the stop of `create` answer within the call bound on a
+/// loaded host because the session keeps the keyring database on a tmpfs
+/// (`tools/dev/secret-service/session.sh`).
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
 fn a_stalled_store_still_ends_under_the_operation_deadline_with_the_end_read() {
@@ -769,15 +789,11 @@ fn a_stalled_store_still_ends_under_the_operation_deadline_with_the_end_read() {
     delete_the_item_past_the_adapter(&lost_of_another_boot);
     let attempt = a_prepared_locator();
 
-    let held = stop_the_keyring_before_the_nth_search(3);
-    let ((read, left), read_took) = timed(|| read_answer(&present));
-    resume_the_keyring(&held);
-    let held = stop_the_keyring_before_the_nth_search(4);
-    let (removal, removal_took) = timed(|| removal_of(&lost_of_another_boot));
-    resume_the_keyring(&held);
-    let held = stop_the_keyring_before_the_nth_search(3);
-    let (created, create_took) = timed(|| store_value(&attempt, [3; T1Value::LEN]));
-    resume_the_keyring(&held);
+    let ((read, left), read_took) = stalled_before_the_nth_search(3, || read_answer(&present));
+    let (removal, removal_took) =
+        stalled_before_the_nth_search(4, || removal_of(&lost_of_another_boot));
+    let (created, create_took) =
+        stalled_before_the_nth_search(3, || store_value(&attempt, [3; T1Value::LEN]));
 
     assert_eq!(read, Err(SERVICE_INTERRUPTED));
     assert_eq!(left, [0; T1Value::LEN], "out stays untouched");

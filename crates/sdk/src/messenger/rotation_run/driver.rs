@@ -102,7 +102,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             tokio::select! {
                 () = &mut stop => break,
                 () = async {
-                    tokio::time::sleep(wait).await;
+                    self.profile.timer().sleep(wait).await;
                     self.run_due_rotations_logged(network, roles, queue).await;
                 } => {}
             }

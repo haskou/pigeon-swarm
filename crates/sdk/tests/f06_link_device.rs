@@ -66,12 +66,14 @@ use std::{
     time::Duration,
 };
 
+use pigeon_crypto::clock::{Timer, timeout};
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
     identity_records::device_list::{DeviceStatus, VerifiedDeviceList},
     write_grant::WriteGrant,
 };
+use pigeon_platform::timer::TokioTimer;
 use pigeon_platform::{
     clock::{Clock as _, SystemClock},
     monotonic::ManualMonotonicClock,
@@ -554,12 +556,14 @@ impl Flow {
         linking: &mut NewDeviceLinking<Libp2pConnector>,
         drafter: &MemoryDrafter,
     ) -> PathBuf {
-        let WaitEnd::Linked(linked) =
-            tokio::time::timeout(Duration::from_secs(120), linking.wait(&Libp2pConnector))
-                .await
-                .expect("the wait ends")
-                .unwrap()
-        else {
+        let WaitEnd::Linked(linked) = timeout(
+            &TokioTimer,
+            Duration::from_secs(120),
+            linking.wait(&Libp2pConnector),
+        )
+        .await
+        .expect("the wait ends")
+        .unwrap() else {
             panic!("the verified listing lists the device");
         };
         assert_eq!(linked.device_id(), id(2));
@@ -787,7 +791,7 @@ impl Flow {
             report.devices()
         );
 
-        let output = tokio::time::timeout(CLI_WAIT, finished)
+        let output = timeout(&TokioTimer, CLI_WAIT, finished)
             .await
             .expect("the restarted device ends")
             .unwrap()
@@ -890,6 +894,6 @@ async fn card_written(path: &Path) -> ContactCard {
             SystemClock.now() < deadline,
             "the restarted device wrote no card"
         );
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        TokioTimer.sleep(Duration::from_millis(200)).await;
     }
 }

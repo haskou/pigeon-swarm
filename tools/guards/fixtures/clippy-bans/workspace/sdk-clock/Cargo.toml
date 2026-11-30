@@ -15,6 +15,6 @@ publish = false
 async-io = "=2.6.0"
 clock-producer = { path = "../../deps/clock-producer" }
 time = { version = "=0.3.55", default-features = false, features = ["std"] }
-tokio = { version = "=1.54.1", default-features = false, features = ["time"] }
+tokio = { version = "=1.54.1", default-features = false, features = ["macros", "time"] }
 web-time = "=1.1.0"
 randomness-versions = { path = "../../deps/randomness-versions" }

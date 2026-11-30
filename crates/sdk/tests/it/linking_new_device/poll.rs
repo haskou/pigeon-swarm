@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The poll of the invitation: a cancel during it and a register the node drops.
 
+use pigeon_crypto::clock::Timer;
+use pigeon_platform::timer::TokioTimer;
 use pigeon_sdk::linking::Withdrawal;
 
 use super::*;
@@ -276,6 +278,6 @@ async fn a_register_the_node_drops_ends_as_no_answer_and_the_same_record_is_acce
             attempt < REFILL_ATTEMPTS,
             "the same record is accepted once the prefix has a token, not after {REFILL_ATTEMPTS} sends: {answer:?}"
         );
-        tokio::time::sleep(REFILL_RETRY).await;
+        TokioTimer.sleep(REFILL_RETRY).await;
     }
 }

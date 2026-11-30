@@ -88,9 +88,10 @@ expect_fail "29 parity_fails_on_a_malformed_lock" fuzz_parity_locks "$root/Cargo
 
 # 30, 52, 63 to 67: fake cargo metadata. The product side resolves zbus, pigeon-platform, serde_json, a
 # package resolved by both alike, and every listed product-only pair of FUZZ_PRODUCT_ONLY_FEATURES; the
-# fuzz side the same without the listed features. `metadata <file> <side> [<change>...]` applies each
-# change `<package>=<features as JSON list>` (that package's features), `<package>+<feature>` (one
-# feature more), `<package>-<feature>` (one less) or `twice:<package>` (a second entry).
+# fuzz side the same without the listed features and with the platform pair `tokio-timer`.
+# `metadata <file> <side> [<change>...]` applies each change `<package>=<features as JSON list>` (that
+# package's features), `<package>+<feature>` (one feature more), `<package>-<feature>` (one less) or
+# `twice:<package>` (a second entry).
 metadata() {
     python3 -I - "$@" "${FUZZ_PRODUCT_ONLY_FEATURES[*]}" <<'PY'
 import json, sys
@@ -104,8 +105,7 @@ for pair in listed.split():
     packages.setdefault(name, [])
     if side == "root":
         packages[name].append(feature)
-if side == "root":
-    packages["pigeon-platform"] = ["test-support"]
+packages["pigeon-platform"] = ["test-support"] if side == "root" else ["tokio-timer"]
 twice = []
 for change in changes:
     if change.startswith("twice:"):
@@ -137,6 +137,9 @@ expect_fail "52 parity_fails_when_the_fuzz_build_enables_a_platform_feature" \
 metadata "$work/store.json" fuzz 'pigeon-store=["test-support"]'
 expect_fail "63 parity_fails_when_the_fuzz_build_enables_a_feature_of_any_product_crate" \
     fuzz_parity_features "$work/root.json" "$work/store.json"
+metadata "$work/pair.json" fuzz 'pigeon-store=["tokio-timer"]'
+expect_fail "63 parity_fails_when_the_fuzz_build_enables_the_platform_pair_on_another_crate" \
+    fuzz_parity_features "$work/root.json" "$work/pair.json"
 metadata "$work/fuzz-only.json" fuzz serde_json+arbitrary_precision
 expect_fail "64 parity_fails_on_a_feature_only_the_fuzz_build_resolves" \
     fuzz_parity_features "$work/root.json" "$work/fuzz-only.json"

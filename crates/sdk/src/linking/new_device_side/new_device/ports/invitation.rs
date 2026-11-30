@@ -5,7 +5,9 @@
 
 use std::future::Future;
 
-use pigeon_crypto::identity_records::linking_bundle::temporary::TemporaryIdentity;
+use pigeon_crypto::{
+    clock::MaybeSend, identity_records::linking_bundle::temporary::TemporaryIdentity,
+};
 use pigeon_new_device::{InvitationPort, LinkingError as PortError, PolledRound};
 use pigeon_proto::mailbox_v1::IntroBlobName;
 
@@ -62,11 +64,11 @@ impl<C: LinkingConnector> InvitationPort for PortInvitation<C> {
     // `complete` and `cancel` take the invitation by value, and an `async fn`
     // that took it would hold it twice (as its argument and inside the call it
     // awaits), so the call is boxed and the caller's future stays small.
-    fn complete(self) -> impl Future<Output = Result<(), PortError>> + Send {
+    fn complete(self) -> impl Future<Output = Result<(), PortError>> + MaybeSend {
         Box::pin(async move { Invitation::complete(self.0).await.map_err(port_error) })
     }
 
-    fn cancel(self) -> impl Future<Output = Result<(), PortError>> + Send {
+    fn cancel(self) -> impl Future<Output = Result<(), PortError>> + MaybeSend {
         Box::pin(async move { Invitation::cancel(self.0).await.map_err(port_error) })
     }
 }

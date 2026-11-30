@@ -1454,15 +1454,11 @@ public-api package:
 # The key recipes (spec 2.2.1): the key rows of crates/crypto/clippy.toml against the rustdoc JSON of the locked
 # libsignal, read with jq. HOST ONLY like `public-api` (they start the derived image of tools/refactor/Dockerfile,
 # never the keylint image). `key-currency`: key rows + exclusions == the public types of the key modules, and the
-# reviewed revision is the locked one. `key-census`: every item that names a key type has a row and every key row
-# an item, impl blocks included (not run by the group run until its rows land: PS-1710). `key-recipes-selftest`: their
-# planted controls. `key-recipes <base>`: the selftest and currency, when Cargo.lock, a Cargo.toml, deny.toml, clippy-bans.toml,
-# the crypto clippy.toml, tools/refactor/Dockerfile, tools/refactor/public-api.sh or tools/guards/key-bans differs from <base>.
+# reviewed revision is the locked one. `key-recipes-selftest`: its planted controls. `key-recipes <base>`: the selftest
+# and currency, when Cargo.lock, a Cargo.toml, deny.toml, clippy-bans.toml, the crypto clippy.toml, tools/refactor/Dockerfile,
+# tools/refactor/public-api.sh, this justfile, tools/guards/key-bans or tools/guards/fixtures/key-recipes differs from <base>.
 key-currency:
     bash tools/guards/key-bans/recipe.sh currency
-
-key-census:
-    bash tools/guards/key-bans/recipe.sh census
 
 key-recipes-selftest:
     bash tools/guards/key-bans/recipe.sh selftest
@@ -1526,8 +1522,10 @@ guards: guards-self-tests guards-scan guards-keylint
 _guards-clean:
     bash tools/dev/guards-clean.sh
 
-# The guard tool's own checks and fixture tests, first, so a broken guard cannot pass.
-guards-self-tests: _guards-clean
+# The guard tool's own checks and fixture tests, first, so a broken guard cannot pass. The compiler oracle runs
+# before the guard tool's clippy row, as it does before every row of `clippy`: a lint cap in the environment would
+# otherwise turn that row green (ADR 0029 row 7). A dependency, not a line, for the reason `clippy` states.
+guards-self-tests: _guards-clean lint-oracle
     cargo fmt --manifest-path tools/guards/Cargo.toml --check
     cargo clippy --manifest-path tools/guards/Cargo.toml --all-targets --locked -- -D warnings
     cargo nextest run --manifest-path tools/guards/Cargo.toml --locked

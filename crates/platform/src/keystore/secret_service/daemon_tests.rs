@@ -1045,7 +1045,7 @@ fn a_bus_on_an_abstract_address_round_trips() {
 }
 
 /// The stopped keyring of [`stop_the_keyring_before`], kept until
-/// [`resume_the_keyring`] or [`kill_the_held_keyring`].
+/// [`resume_the_keyring`], [`kill_the_held_keyring`] or `stalled_before_the_nth_search`.
 type HeldKeyring = Arc<Mutex<Option<Stopped>>>;
 
 /// Plants the pause of the call seam before the next call of `method`: right before

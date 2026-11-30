@@ -4,7 +4,9 @@
 //! module derives at the product cost (`KdfCost::PRODUCTION`) and is in the
 //! `argon2-heavy` group of `.config/nextest.toml` (rule R-REAL 6).
 
+use pigeon_crypto::clock::Timer;
 use pigeon_crypto::kdf::cost::KdfCost;
+use pigeon_platform::timer::TokioTimer;
 
 use super::*;
 
@@ -33,7 +35,7 @@ pub(in crate::linking_new_device) fn ticking(
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
-            tokio::time::sleep(Duration::from_millis(1)).await;
+            TokioTimer.sleep(Duration::from_millis(1)).await;
             ticks.fetch_add(1, Ordering::SeqCst);
         }
     })
@@ -54,7 +56,7 @@ async fn a_second_task_keeps_running_while_the_reply_derives_the_keys() {
     });
     let scene = Scene::confirmed().await;
     let ticker = ticking(Arc::clone(&ticks));
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    TokioTimer.sleep(Duration::from_millis(50)).await;
     assert!(
         ticks.load(Ordering::SeqCst) > 0,
         "the ticker runs before the reply starts"

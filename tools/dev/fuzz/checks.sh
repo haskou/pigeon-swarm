@@ -7,7 +7,8 @@
 #   of the fuzz lock reaches, the product crates and zbus included) is in the root Cargo.lock with the
 #   same version, source and checksum (lock text only), and each lock holds exactly one zbus;
 # - the resolved features of zbus are the same in both workspaces, every product crate resolves with
-#   no feature in the fuzz workspace (no test-support: the fuzzed code is the product build), and every
+#   no feature but the pair `pigeon-platform:tokio-timer` in the fuzz workspace (no test-support: the
+#   fuzzed code is the product build), and every
 #   other package both workspaces resolve has the same features in both, but for the reviewed
 #   product-only pairs of FUZZ_PRODUCT_ONLY_FEATURES (an unlisted or a stale pair fails);
 # - no manifest or cargo config of the repository sets a panic abort (the known-panic rows rely on the
@@ -177,15 +178,18 @@ product_zbus = next(features for (name, _), features in root.items() if name == 
 harness_zbus = next(features for (name, _), features in fuzz.items() if name == "zbus")
 if product_zbus != harness_zbus:
     failures.append(f"zbus features differ: product {sorted(product_zbus)}, fuzz {sorted(harness_zbus)}")
-# Every product crate is built as the product builds it: with no feature (none has a default, and
-# `test-support` is for tests only). Every other package both workspaces resolve has the same features in
+# Every product crate is built as the product builds it: with no feature but the one pair below (none has
+# a default, and `test-support` is for tests only). Every other package both workspaces resolve has the same features in
 # both, but for the listed product-only pairs: the harness never builds a feature the product lacks, and
 # the product builds no feature the harness lacks that nobody reviewed.
+# The one pair a product crate resolves here: `pigeon-sdk` enables it, as the product build does.
+product_resolved = {("pigeon-platform", "tokio-timer")}
 shared, seen = 0, set()
 for (name, version), features in sorted(fuzz.items()):
     if name.startswith("pigeon-") and name != "pigeon-fuzz":
-        if features:
-            failures.append(f"{name} resolves features {sorted(features)} in the fuzz workspace")
+        unlisted = sorted(f for f in features if (name, f) not in product_resolved)
+        if unlisted:
+            failures.append(f"{name} resolves features {unlisted} in the fuzz workspace")
         continue
     if (name, version) not in root:
         continue

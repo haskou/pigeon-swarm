@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The clocks and the cancel flag the steps of a reply hold across their awaits.
+//! The clocks, the timer and the cancel flag the steps of a reply hold across
+//! their awaits.
 
 use std::{sync::Arc, time::Duration};
 
-use pigeon_crypto::{clock::Clock, local_protection::MonotonicClock};
+use pigeon_crypto::{
+    clock::{Clock, Timer},
+    local_protection::MonotonicClock,
+};
 
 use crate::cancel::CancelHandle;
 
-/// What the steps of a reply need from the linking: the clocks and the cancel
-/// flag, cloned out of it.
+/// What the steps of a reply need from the linking: the clocks, the timer and
+/// the cancel flag, cloned out of it.
 ///
 /// The steps hold this, not `&Machine`, across their awaits. With the real
 /// connector the linking holds a connection that is `Send` but not `Sync`, and
@@ -23,6 +27,9 @@ pub struct ReplyContext {
     pub clock: Arc<dyn Clock>,
     /// The suspend-counting clock the wait and the reply deadline are timed on.
     pub monotonic: Arc<dyn MonotonicClock>,
+    /// The timer of the waits between two sends; liveness only, a deadline is
+    /// read on `monotonic` (ADR 0004 section 4).
+    pub timer: Arc<dyn Timer>,
     /// The cancel flag of the linking.
     pub cancel: CancelHandle,
 }

@@ -5,31 +5,36 @@
 //! that worker leaves the ticker without a thread for as long as the erase takes.
 //!
 //! The draft is the real in-memory draft of `MemoryDrafter` behind a wrapper whose `erase`
-//! blocks its thread for a fixed time, as a removal of files does, and counts the ticks the
-//! ticker made meanwhile.
+//! blocks its thread until the ticker has signalled [`MIN_TICKS_DURING_DRAFT`] ticks (a bound
+//! ends the wait if it never does), as a removal of files blocks until the disk answers.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    mpsc::{self, Receiver, Sender},
+};
 
+use pigeon_crypto::clock::Timer;
+use pigeon_platform::timer::TokioTimer;
 use pigeon_sdk::linking::{DeviceDraft, DeviceDrafter, DraftError, ProvisionedSeed};
 
-use super::memory_draft::{
-    Capturing,
-    race::{MIN_TICKS_DURING_DRAFT, ticking},
-    replied_in_a_task,
-};
+use super::memory_draft::{Capturing, race::MIN_TICKS_DURING_DRAFT, replied_in_a_task};
 use super::*;
 
-/// How long the wrapped `erase` blocks its thread: long enough for a ticker of one tick per
-/// millisecond to count far more than [`MIN_TICKS_DURING_DRAFT`] when it has a thread.
-const ERASE_BLOCKS_FOR: Duration = Duration::from_millis(200);
+/// The longest the wrapped `erase` waits for one tick: a ticker that has a thread signals one
+/// every millisecond, so only a ticker without a thread runs into it.
+const ERASE_WAITS_FOR_A_TICK: Duration = Duration::from_secs(5);
 
-/// The ticks that the ticker made during the first `erase` of the draft.
+/// The ticks of the ticker, one `()` each.
+type Ticks = Arc<Mutex<Receiver<()>>>;
+
+/// The ticks that the ticker signalled during the first `erase` of the draft, up to
+/// [`MIN_TICKS_DURING_DRAFT`].
 type ErasedWith = Arc<Mutex<Option<usize>>>;
 
-/// The real drafter whose drafts block in `erase` and count the ticks of a second task.
+/// The real drafter whose drafts block in `erase` until a second task has ticked.
 struct BlockingErase {
     inner: Arc<Capturing>,
-    ticks: Arc<AtomicUsize>,
+    ticks: Ticks,
     ticks_during_erase: ErasedWith,
 }
 
@@ -45,8 +50,17 @@ impl DeviceDrafter for BlockingErase {
 
 struct BlockingDraft {
     inner: Box<dyn DeviceDraft>,
-    ticks: Arc<AtomicUsize>,
+    ticks: Ticks,
     ticks_during_erase: ErasedWith,
+}
+
+/// A task that signals a tick every millisecond until the receiver is gone or it is aborted.
+fn ticking(tick: Sender<()>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        while tick.send(()).is_ok() {
+            TokioTimer.sleep(Duration::from_millis(1)).await;
+        }
+    })
 }
 
 impl DeviceDraft for BlockingDraft {
@@ -59,10 +73,13 @@ impl DeviceDraft for BlockingDraft {
     }
 
     fn erase(&mut self) {
-        let before = self.ticks.load(Ordering::SeqCst);
-        std::thread::sleep(ERASE_BLOCKS_FOR);
+        let ticks = self.ticks.lock().unwrap();
+        while ticks.try_recv().is_ok() {}
+        let during = (0..MIN_TICKS_DURING_DRAFT)
+            .take_while(|_| ticks.recv_timeout(ERASE_WAITS_FOR_A_TICK).is_ok())
+            .count();
+        drop(ticks);
         self.inner.erase();
-        let during = self.ticks.load(Ordering::SeqCst) - before;
         self.ticks_during_erase
             .lock()
             .unwrap()
@@ -74,7 +91,8 @@ impl DeviceDraft for BlockingDraft {
 /// runtime, which has one worker, keeps running while the erase blocks.
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn a_second_task_keeps_running_while_the_wipe_erases_the_draft() {
-    let ticks = Arc::new(AtomicUsize::new(0));
+    let (tick, ticks) = mpsc::channel();
+    let ticks: Ticks = Arc::new(Mutex::new(ticks));
     let ticks_during_erase: ErasedWith = Arc::default();
     let drafter = Arc::new(BlockingErase {
         inner: Capturing::new(),
@@ -82,10 +100,10 @@ async fn a_second_task_keeps_running_while_the_wipe_erases_the_draft() {
         ticks_during_erase: Arc::clone(&ticks_during_erase),
     });
     let scene = replied_in_a_task(Scene::confirmed().await, &drafter).await;
-    let ticker = ticking(Arc::clone(&ticks));
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    let ticker = ticking(tick);
+    TokioTimer.sleep(Duration::from_millis(50)).await;
     assert!(
-        ticks.load(Ordering::SeqCst) > 0,
+        ticks.lock().unwrap().try_recv().is_ok(),
         "the ticker runs before the wipe starts"
     );
     scene.linking.cancel_handle().cancel();

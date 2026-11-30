@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # The compiler oracle of the clippy stage (ADR 0029, rows 6 and 7). It is the
-# `lint-oracle` recipe of the justfile, a dependency of `clippy`, so no clippy row starts
-# when it is red.
+# `lint-oracle` recipe of the justfile, a dependency of `clippy` and of `guards-self-tests`, so no clippy row
+# starts when it is red.
 #
 # Why: a flag file (`RUSTFLAGS=@file`, a cargo config file, a wrapper) can lower a lint
 # or hide code from the rows without a word a text scan could read. The oracle does not
@@ -26,8 +26,8 @@
 # target or one profile (a release-only cap leaves a dev-only oracle green).
 # A red run without its marker is a failure too: a missing target or an unusable wrapper
 # must not count as a refusal. Every run that is not a usage error ends with exactly one
-# closing line, `all N passes ok` or `FAILED, N check(s) did not hold` (N = named lines). After the runs it compares `just --show` of the `clippy` and
-# `lint-oracle` recipes with the reviewed text, which no run can see (a row prefix, a
+# closing line, `all N passes ok` or `FAILED, N check(s) did not hold` (N = named lines). After the runs it compares `just --show` of the `clippy`,
+# `lint-oracle` and `guards-self-tests` recipes with the reviewed text, which no run can see (a row prefix, a
 # `--config` argument, an attribute on a recipe).
 #
 # Rules of the design (SL-HOLD-PS956): the whole environment is inherited, nothing is
@@ -286,6 +286,15 @@ oracle_reviewed_recipe() {
     printf 'lint-oracle:\n    bash tools/dev/lint-oracle.sh\n'
 }
 
+# The reviewed text of the `guards-self-tests` recipe: the clean, then the oracle, then the three lines of the
+# guard tool (fmt, clippy, tests). Its clippy line is the one row the oracle cannot run on itself.
+oracle_reviewed_guards_self_tests() {
+    printf 'guards-self-tests: _guards-clean lint-oracle\n'
+    printf '    cargo fmt --manifest-path tools/guards/Cargo.toml --check\n'
+    printf '    cargo clippy --manifest-path tools/guards/Cargo.toml --all-targets --locked -- -D warnings\n'
+    printf '    cargo nextest run --manifest-path tools/guards/Cargo.toml --locked\n'
+}
+
 # oracle_check_recipe <name> <reviewed text>: the recipe must be exactly the reviewed text.
 oracle_check_recipe() {
     local name=$1 reviewed=$2 actual
@@ -352,6 +361,7 @@ oracle_main() {
     done
     oracle_check_recipe clippy "$(oracle_reviewed_clippy)"
     oracle_check_recipe lint-oracle "$(oracle_reviewed_recipe)"
+    oracle_check_recipe guards-self-tests "$(oracle_reviewed_guards_self_tests)"
     oracle_close
 }
 

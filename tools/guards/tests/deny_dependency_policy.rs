@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The `cargo deny` rows of the dependency policy (ADR 0004 sections 6 and 10, spec 2.2): the
-//! `getrandom` wrappers and feature sets, the two native-code gateways and the toolkit rows. Each
-//! row has a planted red and its positive pass, run with `cargo deny check bans` over scratch
-//! workspaces of path stubs named after the real packages (cargo-deny reads names and features,
-//! so no registry or network is needed) and the root `deny.toml`. What deny cannot hold is in
-//! `tests/metadata_check.rs`.
+//! `getrandom`, `rand` and `rand_core` wrappers, the `getrandom` feature sets, the two native-code
+//! gateways and the toolkit rows. Each row has a planted red and its positive pass, run with
+//! `cargo deny check bans` over scratch workspaces of path stubs named after the real packages
+//! (cargo-deny reads names and features, so no registry or network is needed) and the root
+//! `deny.toml`. What deny cannot hold is in `tests/metadata_check.rs`.
 //!
 //! The rows are read from the policy file, not copied here: a new row is covered by the loops, a
 //! changed list is compared with `Cargo.lock` (a stale wrapper is only a warning of cargo-deny, so
@@ -21,6 +21,8 @@ use std::process::{Command, Output};
 /// The crates of the rows this file covers (the generator rows are in `tests/deny_rng_bans.rs`).
 const WRAPPED_CRATES: &[&str] = &[
     "getrandom",
+    "rand",
+    "rand_core",
     "libp2p",
     "rusqlite",
     "ring",
@@ -282,80 +284,111 @@ fn a_listed_parent_passes_and_any_other_parent_fails_for_every_wrapped_crate() {
     }
 }
 
+/// The crates of the random-source rows: the OS source and the two generator crates (ADR 0013
+/// sections 3.1 and 3.8).
+const RANDOM_CRATES: &[&str] = &["getrandom", "rand", "rand_core"];
+
 #[test]
-fn every_listed_parent_of_the_getrandom_row_passes_and_pigeon_crypto_is_the_only_member() {
+fn every_listed_parent_of_a_random_row_passes_and_pigeon_crypto_is_the_only_member() {
     let policy_file = root_policy();
     let rows = wrapper_rows();
-    let (_, wrappers) = rows
+    for (package, wrappers) in rows
         .iter()
-        .find(|(name, _)| name == "getrandom")
-        .expect("the getrandom row");
-    let members: Vec<&String> = wrappers
-        .iter()
-        .filter(|name| name.starts_with("pigeon-"))
-        .collect();
-    assert_eq!(
-        members,
-        ["pigeon-crypto"],
-        "only pigeon-crypto of ours names the OS random source"
-    );
-    for parent in wrappers {
-        let scratch = Scratch::new(&format!("getrandom-{parent}"));
-        scratch.krate("getrandom", "0.0.0", "");
-        scratch.krate(
-            parent,
-            "0.0.0",
-            &format!("[dependencies]\n{}\n", dependency("getrandom")),
+        .filter(|(name, _)| RANDOM_CRATES.contains(&name.as_str()))
+    {
+        let members: Vec<&String> = wrappers
+            .iter()
+            .filter(|name| name.starts_with("pigeon-"))
+            .collect();
+        assert!(
+            members.iter().all(|name| *name == "pigeon-crypto"),
+            "only pigeon-crypto of ours names `{package}`: {members:?}"
         );
-        let output = scratch.check_bans(parent, &policy_file);
-        assert!(output.status.success(), "{parent}:\n{}", text(&output));
+        for parent in wrappers {
+            let scratch = Scratch::new(&format!("{package}-{parent}"));
+            scratch.krate(package, "0.0.0", "");
+            scratch.krate(
+                parent,
+                "0.0.0",
+                &format!("[dependencies]\n{}\n", dependency(package)),
+            );
+            let output = scratch.check_bans(parent, &policy_file);
+            assert!(
+                output.status.success(),
+                "{parent} -> {package}:\n{}",
+                text(&output)
+            );
+        }
     }
 }
 
 #[test]
-fn the_getrandom_edge_is_refused_in_every_kind_target_and_optional_form() {
-    // G of the hold: wrappers count every edge kind under the root `[graph]`, so the edge cannot be
-    // hidden in a build, dev, target-specific or optional entry of a member that may not name it.
+fn a_random_source_edge_is_refused_in_every_kind_target_optional_and_renamed_form() {
+    // Wrappers count every edge kind under the root `[graph]`, so the edge cannot be hidden in a
+    // build, dev, target-specific, optional or renamed entry of a member that may not name it. A
+    // workspace-inherited entry needs no case: cargo metadata resolves it before cargo-deny reads
+    // the graph.
     let policy_file = root_policy();
-    let planted = [
-        (
-            "normal",
-            "[dependencies]\ngetrandom = { path = \"../getrandom\" }\n",
-        ),
-        (
-            "dev",
-            "[dev-dependencies]\ngetrandom = { path = \"../getrandom\" }\n",
-        ),
-        (
-            "build",
-            "[build-dependencies]\ngetrandom = { path = \"../getrandom\" }\n",
-        ),
-        (
-            "target-specific",
-            "[target.'cfg(windows)'.dependencies]\ngetrandom = { path = \"../getrandom\" }\n",
-        ),
-        (
-            "optional behind a feature",
-            "[features]\nrandom = [\"dep:getrandom\"]\n\n[dependencies]\ngetrandom = { path = \"../getrandom\", optional = true }\n",
-        ),
-    ];
-    for (name, body) in planted {
-        let scratch = Scratch::new(&format!("planted-{}", name.replace(' ', "-")));
-        scratch.krate("getrandom", "0.0.0", "");
-        scratch.krate("pigeon-core", "0.0.0", body);
-        let output = scratch.check_bans("pigeon-core", &policy_file);
-        let report = text(&output);
-        assert!(!output.status.success(), "{name} edge passed:\n{report}");
-        assert!(is_banned(&report, "getrandom"), "{name}:\n{report}");
-    }
-    // The same edge in `pigeon-crypto` passes in every one of those forms: the row bans the name
-    // below other crates, not the form.
-    for (name, body) in planted {
-        let scratch = Scratch::new(&format!("crypto-{}", name.replace(' ', "-")));
-        scratch.krate("getrandom", "0.0.0", "");
-        scratch.krate("pigeon-crypto", "0.0.0", body);
-        let output = scratch.check_bans("pigeon-crypto", &policy_file);
-        assert!(output.status.success(), "{name}:\n{}", text(&output));
+    let rows = wrapper_rows();
+    for (package, wrappers) in rows
+        .iter()
+        .filter(|(name, _)| RANDOM_CRATES.contains(&name.as_str()))
+    {
+        let dep = format!("{package} = {{ path = \"../{package}\" }}\n");
+        let planted = [
+            ("normal", format!("[dependencies]\n{dep}")),
+            ("dev", format!("[dev-dependencies]\n{dep}")),
+            ("build", format!("[build-dependencies]\n{dep}")),
+            (
+                "target-specific",
+                format!("[target.'cfg(windows)'.dependencies]\n{dep}"),
+            ),
+            (
+                "optional behind a feature",
+                format!(
+                    "[features]\nrandom = [\"dep:{package}\"]\n\n[dependencies]\n{package} = {{ path = \"../{package}\", optional = true }}\n"
+                ),
+            ),
+            (
+                "renamed",
+                format!(
+                    "[dependencies]\nr = {{ package = \"{package}\", path = \"../{package}\" }}\n"
+                ),
+            ),
+        ];
+        for (name, body) in &planted {
+            let slug = name.replace(' ', "-");
+            let scratch = Scratch::new(&format!("planted-{package}-{slug}"));
+            scratch.krate(package, "0.0.0", "");
+            scratch.krate("pigeon-core", "0.0.0", body);
+            let output = scratch.check_bans("pigeon-core", &policy_file);
+            let report = text(&output);
+            assert!(
+                !output.status.success(),
+                "{package}: the {name} edge passed:\n{report}"
+            );
+            assert!(is_banned(&report, package), "{package} {name}:\n{report}");
+        }
+        // The same edge in a listed parent passes in every one of those forms: the row bans the
+        // name below other crates, not the form (`rand_core` has no member parent, so its green
+        // control is its first listed third-party parent).
+        let parent = if wrappers.iter().any(|name| name == "pigeon-crypto") {
+            "pigeon-crypto"
+        } else {
+            wrappers[0].as_str()
+        };
+        for (name, body) in &planted {
+            let slug = name.replace(' ', "-");
+            let scratch = Scratch::new(&format!("listed-{package}-{slug}"));
+            scratch.krate(package, "0.0.0", "");
+            scratch.krate(parent, "0.0.0", body);
+            let output = scratch.check_bans(parent, &policy_file);
+            assert!(
+                output.status.success(),
+                "{package} {name} in {parent}:\n{}",
+                text(&output)
+            );
+        }
     }
 }
 

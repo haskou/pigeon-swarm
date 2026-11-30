@@ -295,6 +295,13 @@ disallowed-methods = [
   { path = "tokio::time::Sleep::deadline", reason = "clock rule: reads the deadline of a sleep as a tokio Instant, which is the std Instant of a clock that stops while the device is suspended; take the deadline from a MonotonicClock" },
   { path = "tokio::time::Interval::tick", reason = "clock rule: returns a tokio Instant of a clock that stops while the device is suspended; take every deadline from a MonotonicClock" },
   { path = "tokio::time::Interval::poll_tick", reason = "clock rule: returns a tokio Instant of a clock that stops while the device is suspended; take every deadline from a MonotonicClock" },
+  { path = "tokio::time::sleep", reason = "clock rule: a timer outside the Timer port; sleep and time out through pigeon_crypto::clock::Timer and timeout (ADR 0004 section 4)" },
+  { path = "tokio::time::sleep_until", reason = "clock rule: a timer outside the Timer port; sleep and time out through pigeon_crypto::clock::Timer and timeout (ADR 0004 section 4)" },
+  { path = "tokio::time::timeout", reason = "clock rule: a timer outside the Timer port; sleep and time out through pigeon_crypto::clock::Timer and timeout (ADR 0004 section 4)" },
+  { path = "tokio::time::timeout_at", reason = "clock rule: a timer outside the Timer port; sleep and time out through pigeon_crypto::clock::Timer and timeout (ADR 0004 section 4)" },
+  { path = "tokio::time::interval", reason = "clock rule: a timer outside the Timer port; sleep and time out through pigeon_crypto::clock::Timer and timeout (ADR 0004 section 4)" },
+  { path = "tokio::time::interval_at", reason = "clock rule: a timer outside the Timer port; sleep and time out through pigeon_crypto::clock::Timer and timeout (ADR 0004 section 4)" },
+  { path = "std::thread::sleep", reason = "clock rule: blocks the executor and panics on wasm32; sleep through pigeon_crypto::clock::Timer (ADR 0004 section 4)" },
   { path = "pigeon_platform::monotonic::SuspendCountingClock::start", reason = "clock rule: a fresh clock restarts the origin of every deadline measured on it; only the three reviewed statements of suppression-sites.txt start one (Environment::system, Environment::without_raise, ExistingDevice::with_platform_clock)" },
   # ---- clock rule: end ----
   # ---- seed bans: begin (hand-written; tools/guards/tests/clippy_bans.rs reads the three shared paths of this block) ----

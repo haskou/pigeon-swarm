@@ -6,6 +6,7 @@
 //! too, so a fresh profile cannot stand in for a removed one. The retry of a put
 //! refused as full asks the profile again after every wait.
 
+use pigeon_crypto::clock::timeout;
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
     device::DeviceId,
@@ -15,6 +16,7 @@ use pigeon_crypto::{
         linking_bundle::{temporary::TemporaryIdentity, verified::VerifiedLinkingBundle},
     },
 };
+use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::mailbox_v1::{IntroBlobNames, IntroTicket, LinkingBundleBytes};
 
 use super::*;
@@ -211,7 +213,7 @@ async fn a_device_removed_while_the_retry_waits_reserves_no_new_ticket() {
     let removal = async {
         // Bounded, so that a retry that never puts ends this test in a failure
         // and not in a hang: the sender of the signal lives in `node`.
-        tokio::time::timeout(FIRST_REFUSAL_WAIT, refusals.recv())
+        timeout(&TokioTimer, FIRST_REFUSAL_WAIT, refusals.recv())
             .await
             .expect("the first put is refused in time")
             .expect("the first put is refused");

@@ -10,6 +10,8 @@
 
 use std::time::Duration;
 
+use pigeon_crypto::clock::{Timer, timeout};
+use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::mailbox_v1::ErrorCode;
 
 use super::{
@@ -301,7 +303,7 @@ async fn the_driver_waits_on_the_schedule_and_not_on_its_tick() {
         // Ten ticks of the driver (the tokio clock is paused, so the sleep ends
         // only after the driver's own ticks ran), the clock at 30 s of the 60 s wait.
         scene.advance(Duration::from_secs(30));
-        tokio::time::sleep(TEST_TICK * 10).await;
+        TokioTimer.sleep(TEST_TICK * 10).await;
         let waiting = scene.mesh.register_attempts().len();
         scene.advance(Duration::from_secs(30));
         (waiting, registered(scene, 1).await)
@@ -316,9 +318,9 @@ async fn the_driver_waits_on_the_schedule_and_not_on_its_tick() {
 
 /// Whether `condition` came true within [`DEADLINE`] of virtual time.
 async fn timeout_for(condition: impl Fn() -> bool) -> bool {
-    tokio::time::timeout(DEADLINE, async {
+    timeout(&TokioTimer, DEADLINE, async {
         while !condition() {
-            tokio::time::sleep(TEST_TICK).await;
+            TokioTimer.sleep(TEST_TICK).await;
         }
     })
     .await

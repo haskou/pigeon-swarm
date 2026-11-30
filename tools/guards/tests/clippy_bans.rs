@@ -43,14 +43,16 @@
 //!   the sdk member configuration (the entries whose reason starts with the clock rule
 //!   prefix, `SuspendCountingClock::start` apart), read verbatim, against the fixture
 //!   member `sdk-clock`, which names the real `tokio`, `time`, `async-io` and
-//!   `web-time`. Each file of `src/shapes` must report the paths of
-//!   `sdk-clock-shapes.txt`, and the paths of that file must be the rows, both
-//!   directions. `SuspendCountingClock::start` has no plant: its three `expect` sites
+//!   `web-time`. Each file of `src/shapes` must report the hits of
+//!   `sdk-clock-shapes.txt` (a path once per plant), and the paths of that file must be the
+//!   rows, both directions. `SuspendCountingClock::start` has no plant: its three `expect` sites
 //!   are its control (an unfulfilled `expect` fails clippy under `-D warnings`).
 //! - `every_new_device_row_fires_exactly_once_on_its_planted_use` and
 //!   `the_new_device_crate_has_no_pinned_suppression_row` (ADR 0004 section 12): every entry below
-//!   the marker of the member configuration of `crates/new-device`, the `std` file-system and
-//!   process surface, `pigeon_crypto::seed::Seed` (the seed stays in the sdk) and
+//!   the marker of the member configuration of `crates/new-device`, the clock rows apart (the
+//!   test `the_new_device_clock_rows_are_the_sdk_rows_without_the_start_row` holds them: the sdk
+//!   rows without the start row, a row removed and a row added each failing), the `std`
+//!   file-system and process surface, `pigeon_crypto::seed::Seed` (the seed stays in the sdk) and
 //!   `ExportedSessionRecord::from_stored_bytes` (stored bytes get no send-ready provenance) the
 //!   crate may never name, read verbatim, against the fixture member `new-device`. The rows and
 //!   `new-device-planted.txt` must be the same set (a deleted row fails), and each row is reported

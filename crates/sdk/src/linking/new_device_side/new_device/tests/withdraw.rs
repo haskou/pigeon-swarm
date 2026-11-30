@@ -6,6 +6,8 @@
 
 use std::time::Duration;
 
+use pigeon_crypto::clock::timeout;
+use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::mailbox_v1::ErrorCode;
 
 use super::*;
@@ -56,7 +58,7 @@ async fn a_cancel_seen_by_a_poll_reports_the_failed_withdraw_too() {
 
 /// A poll that a timeout drops while the node does not answer.
 async fn dropped_while_waiting(scene: &mut Scene) {
-    let ended = tokio::time::timeout(Duration::from_millis(50), scene.linking.poll()).await;
+    let ended = timeout(&TokioTimer, Duration::from_millis(50), scene.linking.poll()).await;
     assert!(ended.is_err(), "the poll was dropped, not answered");
 }
 

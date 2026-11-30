@@ -7,10 +7,12 @@ use crate::test_seed::device_id as device;
 use std::time::Duration;
 
 use pigeon_core::own_list::VerifiedOwnList;
+use pigeon_crypto::clock::timeout;
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     identity_records::device_list::{DeviceStatus, VerifiedDeviceList},
 };
+use pigeon_platform::timer::TokioTimer;
 
 use super::{
     StepFourError,
@@ -383,7 +385,7 @@ async fn a_request_without_an_answer_at_the_deadline_is_resolved_by_a_fetch_befo
         scene.node.script(&[Publish::Hang { stored }]);
         // The outer limit makes a request that is not bounded by the deadline
         // fail this test in seconds and not hang it for the whole window.
-        let result = tokio::time::timeout(Duration::from_secs(10), scene.apply())
+        let result = timeout(&TokioTimer, Duration::from_secs(10), scene.apply())
             .await
             .expect("the request was bounded by the deadline");
         assert_eq!(result.is_ok(), linked, "stored: {stored}");

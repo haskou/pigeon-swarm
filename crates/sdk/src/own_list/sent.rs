@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! How the one request of a round ended, read from the answer of the node.
-//! Moved out of `engine.rs` with no change of behaviour.
 
 use std::{future::Future, time::Duration};
 
+use pigeon_crypto::clock::{Timer, timeout};
 use pigeon_proto::directory::ErrorCode;
 
 use crate::error::TransportError;
@@ -21,13 +21,15 @@ pub(super) enum Sent {
     Unanswered(Option<TransportError>),
 }
 
-/// How `request` ended, waiting at most `window` when a linking bounds it.
+/// How `request` ended, waiting at most `window` on `timer` when a linking
+/// bounds it.
 pub(super) async fn answered_within<T>(
+    timer: &dyn Timer,
     window: Option<Duration>,
     request: impl Future<Output = Result<T, TransportError>>,
 ) -> Sent {
     let answer = match window {
-        Some(remaining) => match tokio::time::timeout(remaining, request).await {
+        Some(remaining) => match timeout(timer, remaining, request).await {
             Ok(answer) => answer,
             Err(_) => return Sent::Unanswered(None),
         },

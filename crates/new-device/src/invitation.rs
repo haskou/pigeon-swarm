@@ -8,7 +8,9 @@
 
 use std::future::Future;
 
-use pigeon_crypto::identity_records::linking_bundle::temporary::TemporaryIdentity;
+use pigeon_crypto::{
+    clock::MaybeSend, identity_records::linking_bundle::temporary::TemporaryIdentity,
+};
 use pigeon_proto::mailbox_v1::IntroBlobName;
 
 use crate::error::LinkingError;
@@ -90,7 +92,8 @@ pub trait InvitationPort: Send {
     /// [`LinkingError::Transport`] when the read fails or the node refuses it
     /// with anything but `DENIED`; the error of a restart that finds no node,
     /// after which the invitation is over.
-    fn poll_round(&mut self) -> impl Future<Output = Result<PolledRound, LinkingError>> + Send;
+    fn poll_round(&mut self)
+    -> impl Future<Output = Result<PolledRound, LinkingError>> + MaybeSend;
 
     /// Confirms `names`, the blobs a read returned and the caller has judged,
     /// so the node deletes them and the next read pages past them (ADR 0025
@@ -104,7 +107,7 @@ pub trait InvitationPort: Send {
     fn confirm(
         &mut self,
         names: &[IntroBlobName],
-    ) -> impl Future<Output = Result<(), LinkingError>> + Send;
+    ) -> impl Future<Output = Result<(), LinkingError>> + MaybeSend;
 
     /// Ends the invitation after a provisioning was accepted (N7): withdraws
     /// it at the node and wipes the values.
@@ -113,7 +116,7 @@ pub trait InvitationPort: Send {
     ///
     /// [`LinkingError::Transport`] if the close fails; the values are wiped
     /// anyway and the node's own expiry removes the rest.
-    fn complete(self) -> impl Future<Output = Result<(), LinkingError>> + Send
+    fn complete(self) -> impl Future<Output = Result<(), LinkingError>> + MaybeSend
     where
         Self: Sized;
 
@@ -123,7 +126,7 @@ pub trait InvitationPort: Send {
     /// # Errors
     ///
     /// As [`InvitationPort::complete`].
-    fn cancel(self) -> impl Future<Output = Result<(), LinkingError>> + Send
+    fn cancel(self) -> impl Future<Output = Result<(), LinkingError>> + MaybeSend
     where
         Self: Sized;
 }

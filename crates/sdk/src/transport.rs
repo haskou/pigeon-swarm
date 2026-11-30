@@ -21,6 +21,9 @@ use libp2p::{
     tcp, yamux,
 };
 
+use pigeon_crypto::clock::timeout;
+use pigeon_platform::timer::TokioTimer;
+
 use crate::error::TransportError;
 
 /// How long one connection attempt or one request may take. A mailbox request
@@ -64,7 +67,9 @@ pub(crate) struct Connection<C: ClientCodec> {
 
 impl<C: ClientCodec> Connection<C> {
     /// Dials `address` (a multiaddr ending in `/p2p/<peer-id>`) and waits for
-    /// the handshake. `protocol` is the one this connection speaks.
+    /// the handshake. `protocol` is the one this connection speaks. The dial
+    /// and every request are bounded on the tokio timer, which holds no state,
+    /// so the connection grows by nothing.
     ///
     /// # Errors
     /// [`TransportError`] for a malformed address, a failed or timed-out dial.
@@ -78,7 +83,7 @@ impl<C: ClientCodec> Connection<C> {
         let peer = peer_of(&address).ok_or(TransportError::InvalidAddress)?;
         let mut swarm = build_swarm::<C>(protocol)?;
         swarm.dial(address).map_err(TransportError::connect)?;
-        tokio::time::timeout(OPERATION_TIMEOUT, async {
+        timeout(&TokioTimer, OPERATION_TIMEOUT, async {
             loop {
                 match swarm.select_next_some().await {
                     SwarmEvent::ConnectionEstablished { peer_id, .. } if peer_id == peer => {
@@ -118,7 +123,7 @@ impl<C: ClientCodec> Connection<C> {
         request: C::Request,
     ) -> Result<C::Response, TransportError> {
         let id = self.swarm.behaviour_mut().send_request(&self.peer, request);
-        tokio::time::timeout(OPERATION_TIMEOUT, async {
+        timeout(&TokioTimer, OPERATION_TIMEOUT, async {
             loop {
                 if let SwarmEvent::Behaviour(event) = self.swarm.select_next_some().await
                     && let Some(outcome) = settled_by::<C>(event, id)

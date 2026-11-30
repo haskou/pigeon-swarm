@@ -2,7 +2,7 @@
 //! Stand-in for the key types of libsignal-protocol used by the key-type lint fixtures.
 
 pub use identity_key::{IdentityKey, IdentityKeyPair};
-pub use libsignal_core::curve;
+pub use libsignal_core::curve::{self, KeyPair};
 
 /// Why an identity key could not be built (`libsignal_protocol::SignalProtocolError`).
 #[derive(Debug)]
@@ -151,4 +151,79 @@ impl PreKeyBundle {
     pub fn identity_key(&self) -> &IdentityKey {
         &self.identity_key
     }
+}
+
+/// Stand-in for `libsignal_core::DeviceId`, re-exported at the root: a number of 1 to 127.
+#[derive(Clone, Copy, Debug)]
+pub struct DeviceId(pub u8);
+
+/// Why a device id could not be built (`libsignal_core::InvalidDeviceId`).
+#[derive(Debug)]
+pub struct InvalidDeviceId;
+
+impl TryFrom<u8> for DeviceId {
+    type Error = InvalidDeviceId;
+
+    fn try_from(value: u8) -> Result<Self, InvalidDeviceId> {
+        if (1..=127).contains(&value) { Ok(Self(value)) } else { Err(InvalidDeviceId) }
+    }
+}
+
+/// Stand-in for the identifier of a one-time prekey (`From<u32>`, as in libsignal).
+#[derive(Clone, Copy, Debug)]
+pub struct PreKeyId(pub u32);
+
+/// Stand-in for the identifier of a signed prekey.
+#[derive(Clone, Copy, Debug)]
+pub struct SignedPreKeyId(pub u32);
+
+/// Stand-in for the identifier of a Kyber prekey.
+#[derive(Clone, Copy, Debug)]
+pub struct KyberPreKeyId(pub u32);
+
+impl From<u32> for PreKeyId {
+    fn from(value: u32) -> Self { Self(value) }
+}
+
+impl From<u32> for SignedPreKeyId {
+    fn from(value: u32) -> Self { Self(value) }
+}
+
+impl From<u32> for KyberPreKeyId {
+    fn from(value: u32) -> Self { Self(value) }
+}
+
+/// The builder of a bundle: the 11 fields and field types of libsignal b2a5c30
+/// `rust/protocol/src/state/bundle.rs`, re-exported at the root.
+pub struct PreKeyBundleContent {
+    pub registration_id: Option<u32>,
+    pub device_id: Option<DeviceId>,
+    pub pre_key_id: Option<PreKeyId>,
+    pub pre_key_public: Option<libsignal_core::curve::PublicKey>,
+    pub signed_pre_key_id: Option<SignedPreKeyId>,
+    pub signed_pre_key_public: Option<libsignal_core::curve::PublicKey>,
+    pub signed_pre_key_signature: Option<Vec<u8>>,
+    pub identity_key: Option<IdentityKey>,
+    pub kyber_pre_key_id: Option<KyberPreKeyId>,
+    pub kyber_pre_key_public: Option<kem::PublicKey>,
+    pub kyber_pre_key_signature: Option<Vec<u8>>,
+}
+
+/// Same head as `impl TryFrom<PreKeyBundleContent> for PreKeyBundle` in libsignal: the builder is validated here,
+/// so a bundle comes out of fields the compiler inferred.
+impl TryFrom<PreKeyBundleContent> for PreKeyBundle {
+    type Error = SignalProtocolError;
+
+    fn try_from(content: PreKeyBundleContent) -> Result<Self, SignalProtocolError> {
+        content.identity_key.map(Self::new).ok_or(SignalProtocolError)
+    }
+}
+
+/// The session entry point of libsignal, `process_prekey_bundle`, with the one parameter a key can travel in
+/// (`&PreKeyBundle`); the address, store, clock and generator parameters are left out.
+///
+/// # Errors
+/// Never in the stand-in.
+pub fn process_prekey_bundle(bundle: &PreKeyBundle) -> Result<(), SignalProtocolError> {
+    if bundle.identity_key().0.0.is_empty() { Err(SignalProtocolError) } else { Ok(()) }
 }

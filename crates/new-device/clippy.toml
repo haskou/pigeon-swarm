@@ -240,6 +240,23 @@ disallowed-methods = [
   { path = "pigeon_core::account::Account::seed", reason = "lends the account seed: only DeviceAccount::seed of pigeon-sdk and the test helpers src/test_seed.rs of pigeon-core and pigeon-sdk call it, each with a pinned expect, so the provisioning writer is the one reader (ADR 0001 section 2.5 exit A1, ADR 0025 section 2.8.2)" },
   # ---- seed bans: end ----
   { path = "pigeon_crypto::session::record::ExportedSessionRecord::from_stored_bytes", reason = "builds a record from stored bytes whose provenance byte could have been flipped to send-ready, with no R3: only the reviewed sessions tables hand back the bytes Session::commit_record wrote, unchanged (pigeon-store, the two core test stores; ADR 0011 section 2.6)" },
+  # ---- clock rule: begin (hand-written; the cases of tools/guards/tests/clippy_bans.rs read the entries with this reason prefix) ----
+  { path = "std::time::Instant::now", reason = "clock rule: reads a clock that stops while the device is suspended on Linux, Android, macOS and iOS; a deadline is measured on a MonotonicClock (ADR 0025 sections 2.8.4 and 2.8.5)" },
+  { path = "std::time::Instant::elapsed", reason = "clock rule: reads a clock that stops while the device is suspended on Linux, Android, macOS and iOS; a deadline is measured on a MonotonicClock (ADR 0025 sections 2.8.4 and 2.8.5)" },
+  { path = "tokio::time::Instant::now", reason = "clock rule: reads a clock that stops while the device is suspended on Linux, Android, macOS and iOS; a deadline is measured on a MonotonicClock (ADR 0025 sections 2.8.4 and 2.8.5)" },
+  { path = "tokio::time::Instant::elapsed", reason = "clock rule: reads a clock that stops while the device is suspended on Linux, Android, macOS and iOS; a deadline is measured on a MonotonicClock (ADR 0025 sections 2.8.4 and 2.8.5)" },
+  { path = "time::Instant::now", reason = "clock rule: reads a clock that stops while the device is suspended on Linux, Android, macOS and iOS; a deadline is measured on a MonotonicClock (ADR 0025 sections 2.8.4 and 2.8.5)" },
+  { path = "tokio::time::Sleep::deadline", reason = "clock rule: reads the deadline of a sleep as a tokio Instant, which is the std Instant of a clock that stops while the device is suspended; take the deadline from a MonotonicClock" },
+  { path = "tokio::time::Interval::tick", reason = "clock rule: returns a tokio Instant of a clock that stops while the device is suspended; take every deadline from a MonotonicClock" },
+  { path = "tokio::time::Interval::poll_tick", reason = "clock rule: returns a tokio Instant of a clock that stops while the device is suspended; take every deadline from a MonotonicClock" },
+  { path = "tokio::time::sleep", reason = "clock rule: a timer outside the Timer port; sleep and time out through pigeon_crypto::clock::Timer and timeout (ADR 0004 section 4)" },
+  { path = "tokio::time::sleep_until", reason = "clock rule: a timer outside the Timer port; sleep and time out through pigeon_crypto::clock::Timer and timeout (ADR 0004 section 4)" },
+  { path = "tokio::time::timeout", reason = "clock rule: a timer outside the Timer port; sleep and time out through pigeon_crypto::clock::Timer and timeout (ADR 0004 section 4)" },
+  { path = "tokio::time::timeout_at", reason = "clock rule: a timer outside the Timer port; sleep and time out through pigeon_crypto::clock::Timer and timeout (ADR 0004 section 4)" },
+  { path = "tokio::time::interval", reason = "clock rule: a timer outside the Timer port; sleep and time out through pigeon_crypto::clock::Timer and timeout (ADR 0004 section 4)" },
+  { path = "tokio::time::interval_at", reason = "clock rule: a timer outside the Timer port; sleep and time out through pigeon_crypto::clock::Timer and timeout (ADR 0004 section 4)" },
+  { path = "std::thread::sleep", reason = "clock rule: blocks the executor and panics on wasm32; sleep through pigeon_crypto::clock::Timer (ADR 0004 section 4)" },
+  # ---- clock rule: end ----
 ]
 disallowed-types = [
   { path = "libsignal_core::curve::PublicKey", reason = "a Curve25519 public key outside the key adapter has several encodings; hold a CurvePublicKey (libsignal key ban)" },
@@ -271,4 +288,9 @@ disallowed-types = [
   { path = "std::process::Command", reason = "starts a process; the new-device crate runs no program, so no row excuses this use (ADR 0004 section 12)" },
   { path = "pigeon_crypto::seed::Seed", reason = "the account seed stays in pigeon-sdk; the new-device crate holds it only behind a port that takes no seed, so a front end that names this crate can never receive it, and no row excuses this use (spec section 3.2, ADR 0004 section 12 decision 4)" },
   # ---- new-device bans: end ----
+  # ---- clock rule: begin (hand-written; see the methods array) ----
+  { path = "std::time::Instant", reason = "clock rule: spelling the type is how a helper takes or returns the Instant of a clock that stops while the device is suspended (ADR 0025 sections 2.8.4 and 2.8.5); use a MonotonicClock" },
+  { path = "tokio::time::Instant", reason = "clock rule: spelling the type is how a helper takes or returns the Instant of a clock that stops while the device is suspended (ADR 0025 sections 2.8.4 and 2.8.5); use a MonotonicClock" },
+  { path = "async_io::Timer", reason = "clock rule: a timer fires on the Instant of a clock that stops while the device is suspended and has no deadline taken from a MonotonicClock (ADR 0025 sections 2.8.4 and 2.8.5)" },
+  # ---- clock rule: end ----
 ]

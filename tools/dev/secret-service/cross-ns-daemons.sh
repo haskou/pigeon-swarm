@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The bus side of cross-ns.sh (PS-982, ruling SL-ASK-PS023): runs in the daemon container, under the caller's
-# uid, a `dbus-daemon` that listens on the socket file <bus directory>/bus of the shared volume and a
-# `gnome-keyring-daemon` with an unlocked login collection (control.py start-keyring), then marks
-# <bus directory>/ready and waits on the bus. Home, runtime and data directories are fresh, as in session.sh.
+# The bus side of cross-ns.sh (PS-982, ruling SL-ASK-PS023): runs in the daemon container, under the caller's uid, a
+# `dbus-daemon` that listens on the socket file <bus directory>/bus of the shared volume and a `gnome-keyring-daemon` with
+# an unlocked login collection (control.py start-keyring), then marks <bus directory>/ready and waits on the bus. Home,
+# runtime and data directories are fresh and on a tmpfs as in session.sh, here /dev/shm (no /tmp-tests).
 set -euo pipefail
 
 if [[ $# -ne 1 || ! -d $1 ]]; then
@@ -13,7 +13,7 @@ fi
 bus_directory=$1
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/pigeon-cross-ns.XXXXXX")
+scratch=$(mktemp -d /dev/shm/pigeon-cross-ns.XXXXXX)
 mkdir -m 700 "$scratch/runtime" "$scratch/home"
 export HOME=$scratch/home XDG_RUNTIME_DIR=$scratch/runtime XDG_DATA_HOME=$scratch/home/data \
     XDG_CONFIG_HOME=$scratch/home/config XDG_CACHE_HOME=$scratch/home/cache

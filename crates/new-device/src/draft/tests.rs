@@ -9,9 +9,10 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, Sender},
     },
     thread::{self, ThreadId},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
@@ -42,20 +43,23 @@ impl NewDeviceDraft for NoDraft {
 struct Drafter;
 
 /// A seed holder that returns [`DraftError`] and records the thread it ran on
-/// and whether the flag of a second task was set while it ran.
+/// and whether a second task signalled while it ran.
 struct Scripted {
     ran_on: Mutex<Option<ThreadId>>,
     second_task_ran: AtomicBool,
-    second_task: Arc<AtomicBool>,
+    second_task: Sender<()>,
+    signal: Mutex<Receiver<()>>,
     wait_for_second_task: bool,
 }
 
 impl Scripted {
     fn new(wait_for_second_task: bool) -> Self {
+        let (second_task, signal) = mpsc::channel();
         Self {
             ran_on: Mutex::new(None),
             second_task_ran: AtomicBool::new(false),
-            second_task: Arc::new(AtomicBool::new(false)),
+            second_task,
+            signal: Mutex::new(signal),
             wait_for_second_task,
         }
     }
@@ -71,12 +75,13 @@ impl SeedDraft<Drafter> for Scripted {
     fn draft(&self, _drafter: &Drafter) -> Result<NoDraft, DraftError> {
         *self.ran_on.lock().expect("lock") = Some(thread::current().id());
         if self.wait_for_second_task {
-            let deadline = Instant::now() + WAIT_FOR_SECOND_TASK;
-            while !self.second_task.load(Ordering::SeqCst) && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(1));
-            }
-            self.second_task_ran
-                .store(self.second_task.load(Ordering::SeqCst), Ordering::SeqCst);
+            let signalled = self
+                .signal
+                .lock()
+                .expect("lock")
+                .recv_timeout(WAIT_FOR_SECOND_TASK)
+                .is_ok();
+            self.second_task_ran.store(signalled, Ordering::SeqCst);
         }
         Err(DraftError)
     }
@@ -119,8 +124,8 @@ async fn draft_hands_the_worker_over_on_a_multi_thread_runtime() {
     let task_holder = Arc::clone(&holder);
 
     let result = tokio::spawn(async move {
-        let flag = Arc::clone(&task_holder.second_task);
-        tokio::spawn(async move { flag.store(true, Ordering::SeqCst) });
+        let signal = task_holder.second_task.clone();
+        tokio::spawn(async move { signal.send(()) });
         draft_off_the_worker(&*task_holder, &Drafter)
     })
     .await
@@ -136,23 +141,26 @@ async fn draft_hands_the_worker_over_on_a_multi_thread_runtime() {
     );
 }
 
-/// A draft whose erase records the thread it ran on, and waits for the flag of
+/// A draft whose erase records the thread it ran on, and waits for the signal of
 /// a second task when it is told to (as the removal of a leftover file waits
 /// for the disk).
 struct Erasing {
     key: DeviceAuthPublicKey,
     ran_on: Option<ThreadId>,
-    second_task: Arc<AtomicBool>,
+    second_task: Sender<()>,
+    signal: Mutex<Receiver<()>>,
     second_task_ran: bool,
     wait_for_second_task: bool,
 }
 
 impl Erasing {
     fn new(wait_for_second_task: bool) -> Self {
+        let (second_task, signal) = mpsc::channel();
         Self {
             key: DeviceAuthPublicKey::stand_in().expect("a key nobody holds"),
             ran_on: None,
-            second_task: Arc::new(AtomicBool::new(false)),
+            second_task,
+            signal: Mutex::new(signal),
             second_task_ran: false,
             wait_for_second_task,
         }
@@ -167,11 +175,12 @@ impl NewDeviceDraft for Erasing {
     fn erase(&mut self) {
         self.ran_on = Some(thread::current().id());
         if self.wait_for_second_task {
-            let deadline = Instant::now() + WAIT_FOR_SECOND_TASK;
-            while !self.second_task.load(Ordering::SeqCst) && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(1));
-            }
-            self.second_task_ran = self.second_task.load(Ordering::SeqCst);
+            self.second_task_ran = self
+                .signal
+                .lock()
+                .expect("lock")
+                .recv_timeout(WAIT_FOR_SECOND_TASK)
+                .is_ok();
         }
     }
 }
@@ -191,8 +200,8 @@ async fn erase_runs_in_place_on_a_current_thread_runtime() {
 async fn erase_hands_the_worker_over_on_a_multi_thread_runtime() {
     let draft = tokio::spawn(async move {
         let mut draft = Erasing::new(true);
-        let flag = Arc::clone(&draft.second_task);
-        tokio::spawn(async move { flag.store(true, Ordering::SeqCst) });
+        let signal = draft.second_task.clone();
+        tokio::spawn(async move { signal.send(()) });
         erase_off_the_worker(&mut draft);
         draft
     })

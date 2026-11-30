@@ -10,11 +10,13 @@ use std::{
     time::Duration,
 };
 
+use pigeon_crypto::clock::timeout;
 use pigeon_crypto::{
     clock::Clock, mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration,
     mailbox_write_key::MailboxWritePublicKey, mothers,
 };
 use pigeon_platform::clock::ManualClock;
+use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::{
     identity_records::NetworkId,
     mailbox_id::MailboxId,
@@ -362,7 +364,7 @@ impl Scene {
         let call = self
             .retry
             .register(node, OWN_NODE, vault, &self.clock, network, kind);
-        match tokio::time::timeout(WAIT_LIMIT, call).await {
+        match timeout(&TokioTimer, WAIT_LIMIT, call).await {
             Ok(Ok(RotationRegisterOutcome::Registered(mailbox))) => {
                 Ended::Registered(mailbox.registration_version())
             }

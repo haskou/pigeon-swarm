@@ -14,5 +14,5 @@ workspace = true
 pigeon-proto = { path = "../proto" }
 pigeon-crypto = { path = "../crypto" }
 pigeon-net = { path = "../net" }
-# ADR 0001 rule 9: rand 0.10 is allowed outside pigeon-crypto.
+# The metadata check reads no rand edge outside pigeon-crypto; the rand rows of the root deny.toml refuse it.
 rand = "0.10.3"

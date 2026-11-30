@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use pigeon_core::held_record::{HeldDeviceList, Verdict, judge};
 use pigeon_crypto::{
-    device::DeviceId, device_auth::DeviceAuthPublicKey,
+    clock::timeout, device::DeviceId, device_auth::DeviceAuthPublicKey,
     identity_records::device_list::VerifiedDeviceList,
 };
 
@@ -138,7 +138,8 @@ where
             return Ok(self.ended::<Dr>(waiting, WipeReason::Deadline));
         }
         // The fetch may not run past the cap either.
-        let fetched = tokio::time::timeout(
+        let fetched = timeout(
+            self.timer.as_ref(),
             NEW_DEVICE_WAIT.saturating_sub(elapsed),
             fetch_from_rotation(
                 source,
@@ -208,7 +209,11 @@ where
         loop {
             match self.wait_step::<L, Dr>(source).await? {
                 WaitStep::Ended(end) => return Ok(end),
-                WaitStep::Waiting => self.cancel.sleep(LISTING_FETCH_INTERVAL).await,
+                WaitStep::Waiting => {
+                    self.cancel
+                        .sleep(self.timer.as_ref(), LISTING_FETCH_INTERVAL)
+                        .await;
+                }
             }
         }
     }

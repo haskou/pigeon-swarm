@@ -20,8 +20,13 @@
 use std::{fmt, sync::Arc, time::Duration};
 
 use pigeon_crypto::{
-    clock::Clock, device::DeviceId, device_auth::DeviceAuthPublicKey, identity::IdentityPublicKey,
-    identity_records::device_list::VerifiedDeviceList, local_protection::MonotonicClock, mothers,
+    clock::{Clock, Timer},
+    device::DeviceId,
+    device_auth::DeviceAuthPublicKey,
+    identity::IdentityPublicKey,
+    identity_records::device_list::VerifiedDeviceList,
+    local_protection::MonotonicClock,
+    mothers,
 };
 
 use super::{
@@ -97,6 +102,7 @@ type LinkedParts = (DeviceId, VerifiedDeviceList, Vec<u8>, Secret, Secret);
 type MachineParts = (
     Arc<dyn Clock>,
     Arc<dyn MonotonicClock>,
+    Arc<dyn Timer>,
     CancelHandle,
     Secret,
     Stage<Secret, Secret, Secret, Secret>,
@@ -171,11 +177,12 @@ fn parts_of_machine(machine: Machine<Secret, Secret, Secret, Secret, Secret>) ->
     let Machine {
         clock,
         monotonic,
+        timer,
         cancel,
         port,
         stage,
     } = machine;
-    (clock, monotonic, cancel, port, stage)
+    (clock, monotonic, timer, cancel, port, stage)
 }
 
 fn parts_of_stage(stage: Stage<Secret, Secret, Secret, Secret>) -> StageParts {

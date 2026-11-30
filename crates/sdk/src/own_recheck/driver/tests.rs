@@ -17,10 +17,12 @@ use std::{
     time::Duration,
 };
 
+use pigeon_crypto::clock::{Timer, timeout};
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_platform::monotonic::ManualMonotonicClock;
+use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::identity_records::NetworkId;
-use tokio::{sync::Notify, time::timeout};
+use tokio::sync::Notify;
 
 use super::{NetworkNodes, OwnListRecheck};
 use crate::test_network::network;
@@ -398,9 +400,9 @@ async fn a_profile_that_published_no_records_opens_no_connection() {
 
 /// Polls `condition` until it holds; ends the test at [`DEADLINE`].
 async fn until(mut condition: impl FnMut() -> bool) {
-    timeout(DEADLINE, async {
+    timeout(&TokioTimer, DEADLINE, async {
         while !condition() {
-            tokio::time::sleep(Duration::from_millis(1)).await;
+            TokioTimer.sleep(Duration::from_millis(1)).await;
         }
     })
     .await
@@ -425,7 +427,7 @@ async fn run_checks_a_due_network_and_stops_at_the_stop_signal() {
     let control = async {
         until(|| recheck.schedule().is_running()).await;
         // Ten ticks of the loop run in this sleep, each one reading the clock.
-        tokio::time::sleep(TEST_TICK * 10).await;
+        TokioTimer.sleep(TEST_TICK * 10).await;
         assert!(
             directory.asked().is_empty(),
             "no check before the first draw is due"
@@ -434,7 +436,7 @@ async fn run_checks_a_due_network_and_stops_at_the_stop_signal() {
         until(|| !directory.asked().is_empty()).await;
         stop.notify_one();
     };
-    timeout(DEADLINE, async {
+    timeout(&TokioTimer, DEADLINE, async {
         tokio::join!(recheck.run(stop.notified()), control)
     })
     .await
@@ -481,7 +483,7 @@ async fn the_run_after_a_lock_draws_again() {
             assert_eq!(recheck.schedule().next_due(), Some(due), "round {round}");
             stop.notify_one();
         };
-        timeout(DEADLINE, async {
+        timeout(&TokioTimer, DEADLINE, async {
             tokio::join!(recheck.run(stop.notified()), control)
         })
         .await

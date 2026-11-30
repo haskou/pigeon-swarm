@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The reply to the existing device and the wait for the listing, to its end or its wipe.
 
+use pigeon_crypto::clock::{Timer, timeout};
+use pigeon_platform::timer::TokioTimer;
+
 use super::*;
 
 #[tokio::test(flavor = "multi_thread")]
@@ -225,12 +228,13 @@ async fn the_user_cancelling_during_the_wait_wipes_everything() {
     let mut scene = Scene::replied().await;
     let handle = scene.linking.cancel_handle();
     let canceller = async move {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        TokioTimer.sleep(Duration::from_millis(300)).await;
         handle.cancel();
     };
     // Bounded, so a cancel that is ignored fails the test instead of waiting
     // out the 12 minutes of the wait.
-    let waiting = tokio::time::timeout(
+    let waiting = timeout(
+        &TokioTimer,
         Duration::from_secs(30),
         scene.linking.wait(&Libp2pConnector),
     );

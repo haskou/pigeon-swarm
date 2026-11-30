@@ -17,7 +17,9 @@
 
 use std::{path::Path, sync::Arc, time::Duration};
 
+use pigeon_crypto::clock::timeout;
 use pigeon_crypto::write_grant::WriteGrant;
+use pigeon_platform::timer::TokioTimer;
 use pigeon_platform::{
     clock::{ManualClock, SystemClock},
     monotonic::ManualMonotonicClock,
@@ -212,7 +214,7 @@ async fn activate_and_publish(
     addresses: &[String],
     path: &Path,
 ) {
-    let WaitEnd::Linked(linked) = tokio::time::timeout(WAIT, linking.wait(&Libp2pConnector))
+    let WaitEnd::Linked(linked) = timeout(&TokioTimer, WAIT, linking.wait(&Libp2pConnector))
         .await
         .expect("the wait ends")
         .unwrap()

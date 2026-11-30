@@ -6,6 +6,9 @@
 
 use std::time::Duration;
 
+use pigeon_crypto::clock::Timer;
+use pigeon_platform::timer::TokioTimer;
+
 use super::{
     AFTER_EVERY_DEADLINE, SEED_B,
     driver::{DEADLINE, TEST_TICK, registered},
@@ -72,7 +75,7 @@ async fn the_rotation_runs_every_tick_beside_the_work_and_stops_when_it_ends() {
     // meets no driver.
     scene.revoke_a_sibling();
     scene.advance(AFTER_EVERY_DEADLINE);
-    tokio::time::sleep(TEST_TICK * 10).await;
+    TokioTimer.sleep(TEST_TICK * 10).await;
     assert_eq!(scene.mesh.registered_versions(), vec![2]);
 }
 

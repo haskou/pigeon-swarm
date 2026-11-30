@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The per-test session of the Secret Service tests (PS-839, holder SL-HOLD-PS839 C1), used as the
-# cargo target runner by run.sh: every test process gets its own home, its own runtime directory and
-# its own session bus, so no test sees the keyring of another test or of a developer. A listing
-# (`--list`, which nextest also sends through the runner) runs bare.
+# The per-test session of the Secret Service tests (PS-839, holder SL-HOLD-PS839 C1), used as the cargo target runner by
+# run.sh: every test process gets its own home, its own runtime directory and its own session bus, so no test sees the
+# keyring of another test or of a developer. Home and TMPDIR are on the tmpfs /tmp-tests of ./dev: the keyring syncs its
+# file on every write, and on the disk one write passed the 2 s call bound under load. A listing (`--list`) runs bare.
 #
 # The tests start and stop the keyring themselves (tools/dev/secret-service/control.py). They panic
 # without PIGEON_SECRET_SERVICE_SESSION, so a run outside this script cannot pass.
@@ -30,7 +30,7 @@ ss_kill_keyrings() {
     done
 }
 
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/pigeon-secret-service.XXXXXX")
+scratch=$(mktemp -d /tmp-tests/pigeon-secret-service.XXXXXX)
 mkdir -m 700 "$scratch/runtime" "$scratch/home"
 status=0
 env HOME="$scratch/home" \
@@ -38,7 +38,7 @@ env HOME="$scratch/home" \
     XDG_DATA_HOME="$scratch/home/data" \
     XDG_CONFIG_HOME="$scratch/home/config" \
     XDG_CACHE_HOME="$scratch/home/cache" \
-    PIGEON_SECRET_SERVICE_SESSION=1 \
+    PIGEON_SECRET_SERVICE_SESSION=1 TMPDIR=/tmp-tests \
     dbus-run-session -- "$@" || status=$?
 ss_kill_keyrings
 # What the daemon said about itself (control.py DAEMON_LOG, PS-1100): a client that races it makes it abort with

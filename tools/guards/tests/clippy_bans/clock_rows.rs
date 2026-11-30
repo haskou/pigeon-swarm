@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The clock rule rows of the sdk member configuration, read verbatim against the fixture member
 //! `sdk-clock`: each shape file reports the paths it lists, and the rows and the plants are the same
-//! set both ways.
+//! set both ways. The new-device crate carries the same rows minus the start row.
 
 use crate::fixture::{
     Scratch, borrowed, fixture_root, member_configuration, member_configuration_name, prepare,
     row_plant_problems, run_clippy,
 };
 use crate::member_blocks::BLOCK_MEMBER_DIRECTORY;
+use crate::seed_rows::NEW_DEVICE_DIRECTORY;
 use pigeon_guards::clippybans::{ARRAY_KEYS, BanList, Run, parse_config, render_array};
 use std::collections::BTreeSet;
 use std::fs;
@@ -15,11 +16,12 @@ use std::fs;
 // ---- the clock rule rows of the sdk ----
 
 /// What the reason of every row of the clock rule starts with.
-const CLOCK_ROW_PREFIX: &str = "clock rule: ";
+pub(super) const CLOCK_ROW_PREFIX: &str = "clock rule: ";
 /// The row that has no plant: the three reviewed `expect` sites are its control.
 const START_ROW: &str = "pigeon_platform::monotonic::SuspendCountingClock::start";
 
 /// The clock rows of a member configuration, `(methods, types)`, as `(path, reason)`.
+#[derive(Clone)]
 struct ClockRows {
     methods: Vec<(String, String)>,
     types: Vec<(String, String)>,
@@ -55,8 +57,9 @@ fn clock_rows(directory: &str) -> ClockRows {
     }
 }
 
-/// `(file stem, paths its hits must name)` of `sdk-clock-shapes.txt`.
-fn clock_shapes() -> Vec<(String, BTreeSet<String>)> {
+/// `(file stem, the path of each hit it must report, sorted)` of `sdk-clock-shapes.txt`; `path*N`
+/// stands for N hits of the path.
+fn clock_shapes() -> Vec<(String, Vec<String>)> {
     let text = fs::read_to_string(fixture_root().join("sdk-clock-shapes.txt"))
         .expect("the list of clock shapes");
     text.lines()
@@ -67,8 +70,17 @@ fn clock_shapes() -> Vec<(String, BTreeSet<String>)> {
             let file = words
                 .next()
                 .unwrap_or_else(|| panic!("a row is `<file> <path>...`: {line}"));
-            let paths: BTreeSet<String> = words.map(str::to_owned).collect();
+            let mut paths: Vec<String> = words
+                .flat_map(|word| {
+                    let (path, hits) = word.split_once('*').unwrap_or((word, "1"));
+                    let hits = hits
+                        .parse()
+                        .unwrap_or_else(|_| panic!("a hit count: {word}"));
+                    vec![path.to_owned(); hits]
+                })
+                .collect();
             assert!(!paths.is_empty(), "a shape without a path: {line}");
+            paths.sort();
             (file.to_owned(), paths)
         })
         .collect()
@@ -139,14 +151,83 @@ fn every_sdk_clock_row_fires_on_its_planted_use() {
     );
     for (file, expected) in &shapes {
         let suffix = format!("src/shapes/{file}.rs");
-        let reported: BTreeSet<String> = run
+        let mut reported: Vec<String> = run
             .hits
             .iter()
             .filter(|hit| hit.package == "sdk-clock" && hit.file.ends_with(&suffix))
             .map(|hit| hit.path.clone())
             .collect();
+        reported.sort();
         assert_eq!(&reported, expected, "the hits of {file}");
     }
+}
+
+/// The differences between the clock rows of the new-device crate and the clock rows of the sdk
+/// without the start row, per array as `(path, reason)` sets, one line each.
+fn new_device_clock_problems(sdk: &ClockRows, new_device: &ClockRows) -> Vec<String> {
+    let arrays = [
+        ("methods", &sdk.methods, &new_device.methods),
+        ("types", &sdk.types, &new_device.types),
+    ];
+    let mut problems = Vec::new();
+    for (array, sdk, new_device) in arrays {
+        let expected: BTreeSet<&(String, String)> =
+            sdk.iter().filter(|(path, _)| path != START_ROW).collect();
+        let actual: BTreeSet<&(String, String)> = new_device.iter().collect();
+        if actual.len() != new_device.len() {
+            problems.push(format!(
+                "{array}: a clock row is in the new-device crate twice"
+            ));
+        }
+        problems.extend(expected.difference(&actual).map(|(path, _)| {
+            format!("{array}: a clock row of the sdk the new-device crate lacks: {path}")
+        }));
+        problems.extend(actual.difference(&expected).map(|(path, _)| {
+            format!("{array}: a clock row only the new-device crate has: {path}")
+        }));
+    }
+    problems
+}
+
+#[test]
+fn the_new_device_clock_rows_are_the_sdk_rows_without_the_start_row() {
+    let sdk = clock_rows(BLOCK_MEMBER_DIRECTORY);
+    assert!(
+        sdk.paths().contains(START_ROW),
+        "the start row is missing from the member configuration"
+    );
+    // The negative controls, on the sdk rows: a row removed from the new-device set and a row
+    // added to it (the start row, which the new-device crate cannot resolve) each fail alone.
+    let mut expected = sdk.clone();
+    expected.methods.retain(|(path, _)| path != START_ROW);
+    assert_eq!(
+        new_device_clock_problems(&sdk, &expected),
+        Vec::<String>::new()
+    );
+    let mut one_short = expected.clone();
+    let (removed, _) = one_short.methods.remove(0);
+    assert_eq!(
+        new_device_clock_problems(&sdk, &one_short),
+        [format!(
+            "methods: a clock row of the sdk the new-device crate lacks: {removed}"
+        )]
+    );
+    let mut one_more = expected.clone();
+    one_more.methods.extend(
+        sdk.methods
+            .iter()
+            .filter(|(path, _)| path == START_ROW)
+            .cloned(),
+    );
+    assert_eq!(
+        new_device_clock_problems(&sdk, &one_more),
+        [format!(
+            "methods: a clock row only the new-device crate has: {START_ROW}"
+        )]
+    );
+
+    let problems = new_device_clock_problems(&sdk, &clock_rows(NEW_DEVICE_DIRECTORY));
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 /// Prepares the fixture workspace with the clock rows (the start row left out: nothing

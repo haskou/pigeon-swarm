@@ -98,7 +98,7 @@ pub(super) async fn put_until_stored<N: LinkingNode>(
         {
             return Err(refusal.into());
         }
-        tokio::time::sleep(interval).await;
+        profile.timer().sleep(interval).await;
         let permit = profile
             .refuse_sending_when_removed()
             .map_err(SendError::of_standing_refusal)?;

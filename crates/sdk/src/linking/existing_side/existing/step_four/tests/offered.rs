@@ -7,10 +7,12 @@
 
 use std::time::Duration;
 
+use pigeon_crypto::clock::timeout;
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     identity_records::device_list::{DeviceStatus, VerifiedDeviceList},
 };
+use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::directory::ErrorCode;
 use pigeon_store::offered_keys::OfferedKeys;
 
@@ -345,7 +347,7 @@ async fn a_kill_in_the_middle_of_the_publish_leaves_the_offered_key_recorded_for
     scene.node.script(&[Publish::Hang { stored: true }]);
     // The outer limit is the kill: the future is dropped while the request is
     // in flight, as the process would be.
-    let killed = tokio::time::timeout(Duration::from_millis(300), scene.apply()).await;
+    let killed = timeout(&TokioTimer, Duration::from_millis(300), scene.apply()).await;
     assert!(killed.is_err(), "the publish never answered");
     assert_eq!(publishes(&scene), 1, "the request had left the device");
 

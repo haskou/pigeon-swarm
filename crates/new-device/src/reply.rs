@@ -11,7 +11,7 @@
 
 use std::{future::Future, time::Duration};
 
-use pigeon_crypto::clock::Clock;
+use pigeon_crypto::clock::{Clock, MaybeSend};
 use pigeon_proto::identity_records::NetworkId;
 
 use crate::{
@@ -58,7 +58,7 @@ pub trait RegisterRetry: Send {
     /// Asked after a send got no answer (a time-out or a failed request, which
     /// the client cannot tell from a lost answer). It may wait, and says what
     /// to do next.
-    fn after_no_answer(&mut self) -> impl Future<Output = RetryStep<Self::Stop>> + Send;
+    fn after_no_answer(&mut self) -> impl Future<Output = RetryStep<Self::Stop>> + MaybeSend;
 }
 
 /// The wait between the sends of one signed record: the first delay, then each
@@ -96,7 +96,7 @@ pub trait MailboxRegistrar: Send {
         networks: &[NetworkId],
         clock: &dyn Clock,
         new_retry: impl FnMut() -> R + Send,
-    ) -> impl Future<Output = Result<Registered<Self::Grants, R::Stop>, LinkingError>> + Send;
+    ) -> impl Future<Output = Result<Registered<Self::Grants, R::Stop>, LinkingError>> + MaybeSend;
 }
 
 /// One connection to the node that holds the mailbox the reply goes to.
@@ -117,7 +117,7 @@ pub trait ReplyNode<P: ?Sized>: Send {
         provisioning: &P,
         blob: Vec<u8>,
         timestamp_ms: u64,
-    ) -> impl Future<Output = Result<(), LinkingError>> + Send;
+    ) -> impl Future<Output = Result<(), LinkingError>> + MaybeSend;
 }
 
 /// Opens the connection the reply is put on. Every call opens a connection of
@@ -147,7 +147,7 @@ pub trait ReplyConnector<P: ?Sized>: Send + Sync {
     fn connect_reply_node(
         &self,
         address: &str,
-    ) -> impl Future<Output = Result<Self::ReplyNode, TransportError>> + Send;
+    ) -> impl Future<Output = Result<Self::ReplyNode, TransportError>> + MaybeSend;
 }
 
 /// Where the new device reads the `DeviceList` of its account.
@@ -166,5 +166,5 @@ pub trait DeviceListSource<P: ?Sized>: Send + Sync {
         provisioning: &P,
         address: &str,
         limit: Duration,
-    ) -> impl Future<Output = Result<Vec<u8>, LinkingError>> + Send;
+    ) -> impl Future<Output = Result<Vec<u8>, LinkingError>> + MaybeSend;
 }

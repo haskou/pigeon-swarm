@@ -1,11 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# The rows of the fixture crate: one entry per line, the key rows end in the key marker.
-disallowed-methods = [
-  { path = "fake_keys::curve::PublicKey::serialize", reason = "a key method (libsignal key ban)" },
-  { path = "fake_keys::curve::PrivateKey::public_key", reason = "a key method (libsignal key ban)" },
-  { path = "fake_keys::curve::Sealed::key", reason = "a key method (libsignal key ban)" },
-  { path = "fake_keys::curve::derive", reason = "a key function (libsignal key ban)" },
-]
+# The type rows of the fixture crate: one entry per line, the key rows end in the key marker.
 disallowed-types = [
   { path = "fake_keys::curve::PublicKey", reason = "a key type (libsignal key ban)" },
   { path = "fake_keys::curve::PrivateKey", reason = "a key type (libsignal key ban)" },
@@ -13,8 +7,4 @@ disallowed-types = [
   { path = "fake_keys::curve::CompressedKey", reason = "an alias of a key type (libsignal key ban)" },
   { path = "fake_keys::curve::Sealed", reason = "a trait with a key type (libsignal key ban)" },
   { path = "fake_keys::curve::Sealed::PublicKey", reason = "an associated key type (libsignal key ban)" },
-]
-disallowed-fields = [
-  { path = "fake_keys::curve::KeyPair::public_key", reason = "a field that holds a key (libsignal key ban)" },
-  { path = "fake_keys::curve::KeyPair::private_key", reason = "a field that holds a key (libsignal key ban)" },
 ]

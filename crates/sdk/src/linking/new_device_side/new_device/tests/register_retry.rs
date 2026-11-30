@@ -16,6 +16,7 @@ use std::{
     time::Duration,
 };
 
+use pigeon_crypto::clock::{Timer, timeout};
 use pigeon_crypto::{
     clock::Clock, device_auth::DeviceAuthPublicKey,
     identity_records::identity_doc::VerifiedIdentityDoc, local_protection::MonotonicClock,
@@ -23,6 +24,7 @@ use pigeon_crypto::{
 use pigeon_new_device::{
     CancelHandle, RegisterOutcome, ReplyConnector as _, ReplyContext, register_reply_mailboxes,
 };
+use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
 use pigeon_store::own_mailboxes::OwnMailbox;
 
@@ -93,6 +95,7 @@ impl Registering {
         let context = ReplyContext {
             clock: clock as Arc<dyn Clock>,
             monotonic: Arc::clone(&monotonic) as Arc<dyn MonotonicClock>,
+            timer: Arc::new(TokioTimer),
             cancel: CancelHandle::default(),
         };
         Self {
@@ -110,7 +113,8 @@ impl Registering {
         schedule: RetrySchedule,
     ) -> Result<RegisterOutcome<RegisteredGrants>, LinkingError> {
         let reply = SdkReply::new(nodes);
-        tokio::time::timeout(
+        timeout(
+            &TokioTimer,
             WAIT_LIMIT,
             register_reply_mailboxes(
                 &reply.registrar(&self.draft, OWN_NODE),
@@ -328,7 +332,7 @@ async fn a_cancel_wakes_the_wait_and_the_registration_ends_without_a_new_dial() 
         .after_first_register(move || {
             let cancel = cancel.clone();
             tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                TokioTimer.sleep(Duration::from_millis(50)).await;
                 cancel.cancel();
             });
         });
@@ -560,7 +564,7 @@ async fn a_cancel_while_the_register_waits_wipes_the_linking() {
         let cancel = cancel.clone();
         let seen = Arc::clone(&seen);
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            TokioTimer.sleep(Duration::from_millis(50)).await;
             seen.store(true, Ordering::SeqCst);
             cancel.cancel();
         });
@@ -568,7 +572,8 @@ async fn a_cancel_while_the_register_waits_wipes_the_linking() {
     let drafter = MemoryDrafter::new(PASSWORD, DraftEnvironment::for_open())
         .expect("a password that can be set");
 
-    let outcome = tokio::time::timeout(
+    let outcome = timeout(
+        &TokioTimer,
         WAIT_LIMIT,
         scene.linking.send_reply(&nodes, &drafter, &addresses()),
     )
@@ -589,7 +594,8 @@ async fn a_quota_exceeded_on_the_register_is_reported_and_the_linking_stays_acce
     let drafter = MemoryDrafter::new(PASSWORD, DraftEnvironment::for_open())
         .expect("a password that can be set");
 
-    let outcome = tokio::time::timeout(
+    let outcome = timeout(
+        &TokioTimer,
         WAIT_LIMIT,
         scene.linking.send_reply(&nodes, &drafter, &addresses()),
     )

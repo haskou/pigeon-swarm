@@ -34,6 +34,7 @@ impl Profile {
             database_path,
             kdf_cost,
             wall_clock: _,
+            timer: _,
             rotation_delay: _,
             database,
             events,

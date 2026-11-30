@@ -780,11 +780,12 @@ $planted"
 }
 
 # --- cases 40-44: wiring ----------------------------------------------------------------------------------
-case_40_the_guards_recipe_is_the_clean_line_then_the_six_command_lines_in_order_without_a_selector() {
+case_40_the_guards_recipe_is_the_clean_line_the_oracle_line_then_the_six_command_lines_in_order_without_a_selector() {
     local dry
     dry=$(just --justfile "$root/justfile" --working-directory "$root" --dry-run guards 2>&1) || fail "40: just --dry-run guards failed: $dry"
     local want=(
         'bash tools/dev/guards-clean.sh'
+        'bash tools/dev/lint-oracle.sh'
         'cargo fmt --manifest-path tools/guards/Cargo.toml --check'
         'cargo clippy --manifest-path tools/guards/Cargo.toml --all-targets --locked -- -D warnings'
         'cargo nextest run --manifest-path tools/guards/Cargo.toml --locked'
@@ -951,7 +952,9 @@ case_54_an_unknown_changed_set_prints_the_reminder_with_its_reason() {
 # --- case 55: the guard recipes clean first (PS-953, SL-HOLD-PS953 A2; moved here by PS-1188) ----------------
 # The recipes that build the guard tool depend on a private recipe that runs tools/dev/guards-clean.sh
 # (one variable-free line, so the dry-run pin of case 40 holds), and the script tags the target root and
-# then cleans the guard tool package. The texts are the contract (the guard tool is one package, no nested build).
+# then cleans the guard tool package. `guards-self-tests` depends on the compiler oracle after the clean, so its
+# clippy row starts only behind a green oracle (ADR 0029 row 7). The texts are the contract (the guard tool is one
+# package, no nested build).
 guard_recipes_clean_first() { # guard_recipes_clean_first <justfile text> <script text>: prints each problem, returns 1 on any
     python3 -I - "$1" "$2" <<'PY'
 import sys
@@ -976,10 +979,10 @@ def recipe(name):
     return lines[start[0]], body
 
 
-for name in ("guards-self-tests", "guards-scan"):
+for name, wanted in (("guards-self-tests", ["_guards-clean", "lint-oracle"]), ("guards-scan", ["_guards-clean"])):
     header, _ = recipe(name)
-    if header is not None and header.split(":", 1)[1].split() != ["_guards-clean"]:
-        problems.append("recipe %s does not depend on _guards-clean alone: %s" % (name, header))
+    if header is not None and header.split(":", 1)[1].split() != wanted:
+        problems.append("recipe %s does not depend on exactly %s, in that order: %s" % (name, " ".join(wanted), header))
 _, body = recipe("_guards-clean")
 if body != ["bash tools/dev/guards-clean.sh"]:
     problems.append("_guards-clean is not the one line bash tools/dev/guards-clean.sh: %s" % body)
@@ -999,7 +1002,9 @@ case_55_the_recipes_that_build_the_guard_tool_depend_on_the_clean_recipe() {
     guard_recipes_clean_first "$justfile_text" "$guard_clean_text" 2>"$work/guard-recipes.err" \
         || fail "55: the guard recipes do not clean the guard tool first: $(<"$work/guard-recipes.err")"
     for guard_planted in \
-        "${justfile_text//guards-self-tests: _guards-clean/guards-self-tests:}" \
+        "${justfile_text//guards-self-tests: _guards-clean lint-oracle/guards-self-tests:}" \
+        "${justfile_text//guards-self-tests: _guards-clean lint-oracle/guards-self-tests: _guards-clean}" \
+        "${justfile_text//guards-self-tests: _guards-clean lint-oracle/guards-self-tests: lint-oracle _guards-clean}" \
         "${justfile_text//guards-scan: _guards-clean/guards-scan:}" \
         "${justfile_text//bash tools\/dev\/guards-clean.sh/true}"; do
         if [[ $guard_planted == "$justfile_text" ]]; then
@@ -2795,7 +2800,7 @@ cases=(
     case_37_each_git_location_variable_selects_every_family
     case_38_any_argument_is_a_usage_error
     case_39_planted_environment_names_change_nothing
-    case_40_the_guards_recipe_is_the_clean_line_then_the_six_command_lines_in_order_without_a_selector
+    case_40_the_guards_recipe_is_the_clean_line_the_oracle_line_then_the_six_command_lines_in_order_without_a_selector
     case_41_the_ci_stage_list_keeps_guards_and_ci_reaches_it
     case_50_the_studio_links_are_not_listed_and_look_alikes_select_every_family
     case_42_a_docs_only_card_runs_only_scan_and_prints_the_skips

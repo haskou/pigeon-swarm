@@ -20,7 +20,9 @@ use std::{
     time::Duration,
 };
 
+use pigeon_crypto::clock::timeout;
 use pigeon_crypto::{account::AccountId, write_grant::WriteGrant};
+use pigeon_platform::timer::TokioTimer;
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_sdk::{
     DeviceAccount, Libp2pConnector, MailboxVault as _, Profile,
@@ -244,12 +246,14 @@ pub(crate) async fn link_new_device(
     .expect("the invitation is published");
     let mailbox = provision_and_reply(existing, &mut linking, &drafter, address, carried).await;
     list_the_new_device(existing, &mailbox, address).await;
-    let WaitEnd::Linked(linked) =
-        tokio::time::timeout(Duration::from_secs(120), linking.wait(&Libp2pConnector))
-            .await
-            .expect("the wait ends")
-            .unwrap()
-    else {
+    let WaitEnd::Linked(linked) = timeout(
+        &TokioTimer,
+        Duration::from_secs(120),
+        linking.wait(&Libp2pConnector),
+    )
+    .await
+    .expect("the wait ends")
+    .unwrap() else {
         panic!("the verified listing lists the device");
     };
     let path = folder.join("new-device.db");

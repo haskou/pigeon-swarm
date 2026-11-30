@@ -18,7 +18,7 @@ use crate::linking_new_device::open_files::{OpenFiles, entries_under};
 async fn a_new_device_writes_no_file_before_activation() {
     let mut scene = Scene::confirmed().await;
     let data = tempfile::tempdir().unwrap();
-    let files = OpenFiles::now();
+    let files = OpenFiles::now().await;
 
     // An error return leaves the linking as it was and opens nothing.
     assert!(matches!(
@@ -26,17 +26,23 @@ async fn a_new_device_writes_no_file_before_activation() {
         Err(LinkingError::NewDeviceOutOfOrder)
     ));
     assert_eq!(scene.linking.state(), LinkingState::Accepted);
-    files.assert_none_opened("an error return before the reply");
+    files
+        .assert_none_opened("an error return before the reply")
+        .await;
 
     let drafter = Capturing::new();
     let mut scene = replied_in_a_task(scene, &drafter).await;
     assert!(scene.linking.holds_secrets());
-    files.assert_none_opened("the reply is sent: keys made, mailboxes registered");
+    files
+        .assert_none_opened("the reply is sent: keys made, mailboxes registered")
+        .await;
     assert_eq!(entries_under(data.path()), Vec::<std::path::PathBuf>::new());
 
     let device_key = drafter.device_key();
     the_existing_device_lists_the_new_key(&mut scene, &device_key).await;
-    files.assert_none_opened("the existing device listed the new key");
+    files
+        .assert_none_opened("the existing device listed the new key")
+        .await;
 
     let step = scene.linking.wait_step(&Libp2pConnector).await;
     let WaitEnd::Linked(linked) = ended(step.unwrap()) else {
@@ -46,7 +52,7 @@ async fn a_new_device_writes_no_file_before_activation() {
         !scene.linking.holds_secrets(),
         "the linking handed them over"
     );
-    files.assert_none_opened("linked, not yet activated");
+    files.assert_none_opened("linked, not yet activated").await;
     assert_eq!(
         entries_under(data.path()),
         Vec::<std::path::PathBuf>::new(),
@@ -64,7 +70,7 @@ async fn a_new_device_writes_no_file_before_activation() {
     );
     if files.reads_descriptors() {
         let data_root = std::fs::canonicalize(data.path()).unwrap();
-        let opened = files.opened_since();
+        let opened = files.opened_since().await;
         assert!(
             opened.iter().any(|path| path.starts_with(&data_root)),
             "the probe sees the store the activation opened: {opened:?}"

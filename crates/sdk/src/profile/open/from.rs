@@ -125,6 +125,7 @@ impl Profile {
             database_path: database_path.to_path_buf(),
             kdf_cost: environment.kdf_cost(),
             wall_clock: environment.wall_clock_handle(),
+            timer: environment.timer_handle(),
             rotation_delay: Mutex::new(RotationDelay::default()),
             database,
             events,

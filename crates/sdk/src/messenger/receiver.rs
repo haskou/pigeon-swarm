@@ -381,15 +381,16 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
                 minimum: MIN_RECEIVE_POLL_INTERVAL,
             });
         }
+        let timer = self.profile.timer();
         let attempt = async {
             loop {
                 if let Some(outcome) = self.poll().await? {
                     return Ok(outcome);
                 }
-                tokio::time::sleep(interval).await;
+                timer.sleep(interval).await;
             }
         };
-        match tokio::time::timeout(timeout, attempt).await {
+        match pigeon_crypto::clock::timeout(timer, timeout, attempt).await {
             Ok(settled) => settled,
             Err(_elapsed) => Err(self.timeout_error()),
         }

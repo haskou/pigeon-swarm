@@ -156,7 +156,7 @@ impl<'borrow, C: DirectoryConnector, D: UniformDraw> OwnListRecheck<'borrow, C, 
             tokio::select! {
                 () = &mut stop => break,
                 () = async {
-                    tokio::time::sleep(self.tick).await;
+                    self.profile.timer().sleep(self.tick).await;
                     self.check_and_log().await;
                 } => {}
             }

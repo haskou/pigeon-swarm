@@ -139,7 +139,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
         directory: &D,
     ) -> Result<WaitStep, LinkingError> {
         self.machine
-            .wait_step(&SdkDirectory::new(directory))
+            .wait_step(&SdkDirectory::new(directory, self.timer.as_ref()))
             .await
             .map(outcome::wait_step)
             .map_err(sdk_error)
@@ -158,7 +158,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
         directory: &D,
     ) -> Result<WaitEnd, LinkingError> {
         self.machine
-            .wait(&SdkDirectory::new(directory))
+            .wait(&SdkDirectory::new(directory, self.timer.as_ref()))
             .await
             .map(outcome::wait_end)
             .map_err(sdk_error)

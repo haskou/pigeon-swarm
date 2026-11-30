@@ -35,6 +35,8 @@ const NOT_RNG_BANS: &[&str] = &[
     "libcrux-ml-dsa",
     // The dependency-policy rows of ADR 0004 sections 6 and 10 (`tests/deny_dependency_policy.rs`).
     "getrandom",
+    "rand",
+    "rand_core",
     "libp2p",
     "rusqlite",
     "ring",

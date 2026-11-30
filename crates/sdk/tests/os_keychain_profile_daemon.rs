@@ -36,7 +36,9 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
+use pigeon_crypto::clock::timeout;
 use pigeon_crypto::{account::AccountId, device::DeviceId, write_grant::WriteGrant};
+use pigeon_platform::timer::TokioTimer;
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::profile::{KeyProtection, KeyStoreClass};
@@ -585,12 +587,14 @@ async fn link_a_new_device(directory: &Path, addresses: &[String]) -> PathBuf {
     .await;
 
     // The new device sees the listing and activates on the real keyring.
-    let WaitEnd::Linked(linked) =
-        tokio::time::timeout(Duration::from_secs(120), linking.wait(&Libp2pConnector))
-            .await
-            .expect("the wait ends")
-            .unwrap()
-    else {
+    let WaitEnd::Linked(linked) = timeout(
+        &TokioTimer,
+        Duration::from_secs(120),
+        linking.wait(&Libp2pConnector),
+    )
+    .await
+    .expect("the wait ends")
+    .unwrap() else {
         panic!("the verified listing lists the device");
     };
     assert_eq!(linked.device_id(), DeviceId::new(2).unwrap());

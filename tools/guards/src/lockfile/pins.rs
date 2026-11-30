@@ -41,9 +41,8 @@ const LIBSIGNAL_SOURCE: &str = "git+https://github.com/signalapp/libsignal?rev=b
 /// trait methods), read at 0.5.3 and 0.5.0. `ml-dsa`, `signature` and
 /// `crypto-common` carry the hand-read set of ADR 0012 section 2.8 condition 6.
 /// `digest`, `sha2`, `hkdf`, `hmac`, `rand`, `rand_core`, `getrandom`, `tokio`,
-/// `web-sys` and `libsignal-protocol` are pinned ahead of the cards that add their generated sets (PS-771, PS-752,
-/// PS-757, PS-759, PS-760, PS-765, PS-770, PS-772), so no card can add an entry
-/// set over an unpinned version. `libsignal-core` and `libsignal-protocol` carry the
+/// `web-sys` and `libsignal-protocol` are pinned ahead of the generated entry sets that later rows add,
+/// so no entry set lands over an unpinned version. `libsignal-core` and `libsignal-protocol` carry the
 /// key bans of PS-785 (generated from their rustdoc JSON by `key-bans/generate.py`): a
 /// bump of either fails until the set is generated again. `libc`, `rustix` and
 /// `rand_pcg` carry the operating-system entry points and the generator

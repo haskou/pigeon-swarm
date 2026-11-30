@@ -20,9 +20,13 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use pigeon_crypto::{clock::Clock, identity_records::linking_bundle::temporary::TemporaryIdentity};
+use pigeon_crypto::{
+    clock::{Clock, Timer as _},
+    identity_records::linking_bundle::temporary::TemporaryIdentity,
+};
 pub use pigeon_new_device::PollOutcome;
 use pigeon_new_device::PolledRound;
+use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::mailbox_v1::{ErrorCode, IntroBlobName, IntroBlobNames, limits::MAX_GET_BLOBS};
 
 use super::{
@@ -263,7 +267,7 @@ impl<C: LinkingConnector> Invitation<C> {
         }
         loop {
             match self.poll().await? {
-                PollOutcome::Empty => tokio::time::sleep(interval).await,
+                PollOutcome::Empty => TokioTimer.sleep(interval).await,
                 other => return Ok(other),
             }
         }

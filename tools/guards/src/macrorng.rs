@@ -54,8 +54,10 @@
 //! - A procedural macro that spells the trait without depending on
 //!   `rand_core`, relying on a `rand` or `rand_core` that the caller names, is
 //!   not caught here. The caller then has to name the generator crate in its
-//!   own manifest: `rand` 0.10 is allowed in product crates, so this stays a
-//!   review item for a new procedural-macro package in `Cargo.lock`.
+//!   own manifest. No member but `pigeon-crypto` names `rand` or `rand_core`
+//!   (the `deny.toml` rows), so this holds only for `pigeon-crypto`'s `rand`
+//!   0.9, and a new procedural-macro package in `Cargo.lock` stays a review
+//!   item.
 //! - Only the dependency closure is read, not what a listed macro generates.
 
 use crate::closure::Graph;

@@ -13,11 +13,13 @@ use std::{
 };
 
 use pigeon_core::{account::Account, envelope::Envelope, padding, payload::BlobSource};
+use pigeon_crypto::clock::timeout;
 use pigeon_crypto::mailbox_write_proof::PutSigner;
 use pigeon_crypto::{
     clock::Clock, mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration,
     secret_payload::SecretPayload,
 };
+use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::{
     identity_records::NetworkId, mailbox_id::MailboxId, mailbox_v1::MailboxBlobDigests,
 };
@@ -660,7 +662,7 @@ async fn a_poll_waits_while_another_task_holds_the_linking_state() {
     let mut receiver = receiver_of(&scene, &linking, vec![blob]);
 
     let held = linking.lock().await;
-    let blocked = tokio::time::timeout(Duration::from_millis(100), receiver.poll()).await;
+    let blocked = timeout(&TokioTimer, Duration::from_millis(100), receiver.poll()).await;
     drop(held);
     let released = receiver.poll().await;
 

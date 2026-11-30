@@ -12,12 +12,14 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use pigeon_crypto::clock::timeout;
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::{RecordSigner, device_list::DeviceSet, identity_doc::account_of_doc},
 };
+use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     contact_device_notices::ContactDeviceNotice,
@@ -79,7 +81,7 @@ const EVENT_DEADLINE: Duration = Duration::from_secs(5);
 
 /// The next event of `events`, awaited with a deadline.
 async fn next_event(events: &mut ContactDeviceEvents) -> Option<ContactDeviceEvent> {
-    tokio::time::timeout(EVENT_DEADLINE, events.next())
+    timeout(&TokioTimer, EVENT_DEADLINE, events.next())
         .await
         .expect("the event was queued before the deadline")
 }

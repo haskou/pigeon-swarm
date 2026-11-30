@@ -19,6 +19,7 @@ use std::future::Future;
 
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
+    clock::MaybeSend,
     identity_records::{
         device_list::RemoteDevice,
         linking_bundle::{temporary::TemporaryIdentity, verified::VerifiedLinkingBundle},
@@ -76,14 +77,14 @@ pub trait OwnMailboxNode: Send {
         &mut self,
         record: &MailboxRegistration,
         permit: SendPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send;
+    ) -> impl Future<Output = Result<(), TransportError>> + MaybeSend;
 
     /// Reads the blobs of the mailbox of `mailbox_key`, oldest first, proving the right to read
     /// with a challenge signed by that key (ADR 0021 section 2.4). Reading removes nothing.
     fn fetch(
         &mut self,
         mailbox_key: &MailboxKey,
-    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send;
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + MaybeSend;
 
     /// Confirms that the blobs with `digests` were processed, so the node deletes them
     /// (`ConfirmMailbox`, ADR 0021 sections 2.8 and 2.11). The mailbox key signs its own mailbox
@@ -97,7 +98,7 @@ pub trait OwnMailboxNode: Send {
         mailbox_key: &MailboxKey,
         confirm_ts_ms: u64,
         digests: &MailboxBlobDigests,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send;
+    ) -> impl Future<Output = Result<(), TransportError>> + MaybeSend;
 }
 
 /// A connection of class N (ADR 0021 section 2.13): requests that name an
@@ -113,7 +114,7 @@ pub trait OutboundNode: Send {
         write_key: &dyn PutSigner,
         timestamp_ms: u64,
         permit: PutPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send;
+    ) -> impl Future<Output = Result<(), TransportError>> + MaybeSend;
 }
 
 /// Opens connections to nodes by address, one class at a time. Every call opens
@@ -131,13 +132,13 @@ pub trait NodeConnector: Send + Sync {
     fn connect_own(
         &self,
         address: &str,
-    ) -> impl Future<Output = Result<Self::Own, TransportError>> + Send;
+    ) -> impl Future<Output = Result<Self::Own, TransportError>> + MaybeSend;
 
     /// Connects to the node at `address` to write into another party's mailbox.
     fn connect_outbound(
         &self,
         address: &str,
-    ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + Send;
+    ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + MaybeSend;
 }
 
 /// A connection of class N (ADR 0021 section 2.13) that speaks the
@@ -163,7 +164,7 @@ pub trait LinkingNode: Send {
     fn publish_linking_bundle(
         &mut self,
         bundle: &VerifiedLinkingBundle,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send;
+    ) -> impl Future<Output = Result<(), TransportError>> + MaybeSend;
 
     /// Fetches the bundle of `account_id`, the temporary account a code names
     /// (`FetchLinkingBundle`, section 2.6.4). The 1 881 bytes are unchecked:
@@ -171,14 +172,14 @@ pub trait LinkingNode: Send {
     fn fetch_linking_bundle(
         &mut self,
         account_id: &[u8; ACCOUNT_ID_LEN],
-    ) -> impl Future<Output = Result<LinkingBundleBytes, TransportError>> + Send;
+    ) -> impl Future<Output = Result<LinkingBundleBytes, TransportError>> + MaybeSend;
 
     /// Withdraws the invitation of `identity` (`CloseLinking`, section 2.6.5): proves possession of
     /// the temporary device key over this node and a `LINKING_CLOSE` nonce.
     fn close_linking(
         &mut self,
         identity: &TemporaryIdentity,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send;
+    ) -> impl Future<Output = Result<(), TransportError>> + MaybeSend;
 
     /// Takes a ticket for the temporary queue of a verified bundle (`ReserveIntro` with the
     /// temporary account and device 1, ADR 0025 section 2.7 E9). Taking the bundle, not raw ids,
@@ -188,7 +189,7 @@ pub trait LinkingNode: Send {
         &mut self,
         bundle: &VerifiedLinkingBundle,
         permit: SendPermit<'_>,
-    ) -> impl Future<Output = Result<IntroTicket, TransportError>> + Send;
+    ) -> impl Future<Output = Result<IntroTicket, TransportError>> + MaybeSend;
 
     /// Puts one provisioning blob into the temporary queue of a verified
     /// bundle, with the ticket of [`LinkingNode::reserve_linking_intro`] on the
@@ -199,7 +200,7 @@ pub trait LinkingNode: Send {
         ticket: IntroTicket,
         blob: Vec<u8>,
         permit: SendPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send;
+    ) -> impl Future<Output = Result<(), TransportError>> + MaybeSend;
 
     /// Reads the temporary queue of `identity` (`ReadIntro`) with an "intro read" challenge signed
     /// by the temporary device key over this node and that nonce. Reading removes nothing. The node
@@ -209,7 +210,7 @@ pub trait LinkingNode: Send {
     fn read_linking_intro(
         &mut self,
         identity: &TemporaryIdentity,
-    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send;
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + MaybeSend;
 
     /// Deletes the blobs named by `names` from the temporary queue of `identity`
     /// (`ConfirmLinkingIntro`, ADR 0025 section 2.6.8): the names are signed with the temporary
@@ -219,7 +220,7 @@ pub trait LinkingNode: Send {
         &mut self,
         identity: &TemporaryIdentity,
         names: &IntroBlobNames,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send;
+    ) -> impl Future<Output = Result<(), TransportError>> + MaybeSend;
 }
 
 /// A connection of class N (ADR 0021 section 2.13) that leaves an intro blob
@@ -255,7 +256,7 @@ pub trait IntroNode: Send {
         device: &RemoteDevice,
         blob: Vec<u8>,
         permit: SendPermit<'_>,
-    ) -> impl Future<Output = Result<(), IntroSendError>> + Send;
+    ) -> impl Future<Output = Result<(), IntroSendError>> + MaybeSend;
 
     /// Reads the intro queue of the own device with an "intro read" challenge signed by the device
     /// key over this node and that nonce. Reading removes nothing (the confirm is another request).
@@ -275,7 +276,7 @@ pub trait IntroNode: Send {
         &mut self,
         own: &OwnIntroQueue<'_>,
         permit: SendPermit<'_>,
-    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send;
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + MaybeSend;
 
     /// Confirms that the blobs named by `names` of the own intro queue were processed, so the node
     /// deletes them and gives their share back (`ConfirmIntro`, ADR 0021 section 2.7): the names
@@ -291,7 +292,7 @@ pub trait IntroNode: Send {
         own: &OwnIntroQueue<'_>,
         names: &IntroBlobNames,
         permit: SendPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send;
+    ) -> impl Future<Output = Result<(), TransportError>> + MaybeSend;
 }
 
 /// Opens connections of [`LinkingNode`] by address. Every call opens a
@@ -307,7 +308,7 @@ pub trait LinkingConnector: Send + Sync {
     fn connect_linking(
         &self,
         address: &str,
-    ) -> impl Future<Output = Result<Self::Node, TransportError>> + Send;
+    ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend;
 }
 
 /// One authenticated connection to a node's directory (`/pigeon/directory/0`,
@@ -325,7 +326,7 @@ pub trait DirectoryNode: Send {
         &mut self,
         request: DirectoryRequest,
         via: &ViaClient,
-    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send;
+    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + MaybeSend;
 }
 
 /// Opens connections to the directory of nodes by address.
@@ -338,5 +339,5 @@ pub trait DirectoryConnector: Send + Sync {
     fn connect_directory(
         &self,
         address: &str,
-    ) -> impl Future<Output = Result<Self::Node, TransportError>> + Send;
+    ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend;
 }

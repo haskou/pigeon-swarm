@@ -50,7 +50,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
         self.machine
             .send_reply(
                 &SdkReply::new(connector),
-                &SdkDirectory::new(connector),
+                &SdkDirectory::new(connector, self.timer.as_ref()),
                 drafter,
                 nodes,
                 RetrySchedule::PRODUCTION,

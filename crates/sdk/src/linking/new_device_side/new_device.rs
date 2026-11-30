@@ -25,12 +25,16 @@ mod wait;
 
 use std::sync::Arc;
 
-use pigeon_crypto::{clock::Clock, local_protection::MonotonicClock};
+use pigeon_crypto::{
+    clock::{Clock, Timer},
+    local_protection::MonotonicClock,
+};
 use pigeon_new_device::Machine;
 pub use pigeon_new_device::{
     LISTING_FETCH_INTERVAL, LinkingState, NEW_DEVICE_WAIT, REPLY_DEADLINE, ReplyOutcome, Watch,
     WipeReason, Withdrawal,
 };
+use pigeon_platform::timer::TokioTimer;
 
 pub(super) use self::ports::sdk_error;
 use self::ports::{PORT, PortInvitation, SdkProvisioning, SdkRounds};
@@ -73,6 +77,10 @@ type SdkMachine<C> =
 /// The linking of one new device, from the invitation to the listing.
 pub struct NewDeviceLinking<C: LinkingConnector> {
     machine: SdkMachine<C>,
+    /// The timer of the pauses and the bounds of this linking, shared with the
+    /// machine; liveness only, every deadline is read on `monotonic` (ADR 0004
+    /// section 4).
+    timer: Arc<dyn Timer>,
 }
 
 impl<C: LinkingConnector> NewDeviceLinking<C> {
@@ -89,11 +97,13 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
         clock: Arc<dyn Clock>,
         monotonic: Arc<dyn MonotonicClock>,
     ) -> Result<Self, LinkingError> {
+        let timer: Arc<dyn Timer> = Arc::new(TokioTimer);
         let invitation = PortInvitation::new(
             Invitation::publish(connector, candidates, Arc::clone(&clock)).await?,
         );
         Ok(Self {
-            machine: Machine::new(PORT, invitation, clock, monotonic),
+            machine: Machine::new(PORT, invitation, clock, monotonic, Arc::clone(&timer)),
+            timer,
         })
     }
 

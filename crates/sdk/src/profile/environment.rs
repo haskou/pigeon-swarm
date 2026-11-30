@@ -20,6 +20,7 @@ mod draft;
 use std::sync::Arc;
 
 use pigeon_crypto::{
+    clock::Timer,
     kdf::{UnlockBudget, cost::KdfCost},
     local_protection::{MonotonicClock, PasswordRule, UnlockEnvironment, UpgradeGate},
 };
@@ -30,6 +31,7 @@ use pigeon_platform::{
     keystore::FactorSource,
     memory::MemoryProbe,
     monotonic::SuspendCountingClock,
+    timer::TokioTimer,
 };
 
 pub use self::draft::DraftEnvironment;
@@ -47,6 +49,10 @@ pub(crate) struct Environment {
     /// The wall clock of the seed hedge of a new root key (ADR 0013 section
     /// 3.2) and of the rotation schedule (ADR 0021 section 2.6).
     wall_clock: Arc<dyn Clock>,
+    /// The timer of every pause and bound on a wait of a profile opened here:
+    /// the native adapter, which holds no state. It is liveness only; a deadline
+    /// is a read of the monotonic clock (ADR 0004 section 4).
+    timer: Arc<dyn Timer>,
     /// The one raise attempt of this process ([`gate_of_this_build`]).
     gate: &'static UpgradeGate,
     /// The T1 store of this target (see the module documentation): never a
@@ -130,6 +136,7 @@ impl Environment {
             memory,
             clock,
             wall_clock: Arc::new(SystemClock),
+            timer: Arc::new(TokioTimer),
             gate: gate_of_this_build(),
             os_keychain: os_keychain_of_this_build(),
             first_run_choice: FirstRunChoice::FollowSelection,
@@ -220,6 +227,11 @@ impl Environment {
     /// A handle of the wall clock that a [`Profile`](super::Profile) keeps.
     pub(crate) fn wall_clock_handle(&self) -> Arc<dyn Clock> {
         Arc::clone(&self.wall_clock)
+    }
+
+    /// A handle of the timer that a [`Profile`](super::Profile) keeps.
+    pub(crate) fn timer_handle(&self) -> Arc<dyn Timer> {
+        Arc::clone(&self.timer)
     }
 
     /// Runs `operation` with the [`UnlockEnvironment`] of this environment: the

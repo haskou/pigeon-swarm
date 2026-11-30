@@ -25,7 +25,11 @@ mod wipe;
 
 use std::{sync::Arc, time::Duration};
 
-use pigeon_crypto::{clock::Clock, identity::IdentityPublicKey, local_protection::MonotonicClock};
+use pigeon_crypto::{
+    clock::{Clock, Timer},
+    identity::IdentityPublicKey,
+    local_protection::MonotonicClock,
+};
 
 pub use self::{
     listing::fetch_verified,
@@ -123,6 +127,8 @@ enum Stage<I, A, P, D> {
 pub struct Machine<I, A, X, P, D> {
     clock: Arc<dyn Clock>,
     monotonic: Arc<dyn MonotonicClock>,
+    /// Paces the wait between two fetches and bounds each one; liveness only.
+    timer: Arc<dyn Timer>,
     cancel: CancelHandle,
     port: X,
     stage: Stage<I, A, P, D>,
@@ -137,16 +143,19 @@ where
 {
     /// Starts a linking over a published `invitation`. `clock` is the wall clock
     /// of the records and timestamps; `monotonic` times the wait (production
-    /// passes the suspend-counting clock, so a suspend counts).
+    /// passes the suspend-counting clock, so a suspend counts); `timer` paces
+    /// and bounds the waits but never decides a deadline.
     pub fn new(
         port: X,
         invitation: I,
         clock: Arc<dyn Clock>,
         monotonic: Arc<dyn MonotonicClock>,
+        timer: Arc<dyn Timer>,
     ) -> Self {
         Self {
             clock,
             monotonic,
+            timer,
             cancel: CancelHandle::default(),
             port,
             stage: Stage::Inviting {
@@ -421,6 +430,7 @@ where
         ReplyContext {
             clock: Arc::clone(&self.clock),
             monotonic: Arc::clone(&self.monotonic),
+            timer: Arc::clone(&self.timer),
             cancel: self.cancel.clone(),
         }
     }

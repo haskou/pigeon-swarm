@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted type rows of the census fixture: the generator row that its `rng` package needs.
+disallowed-types = [
+    { path = "rng::OsRng", reason = "planted generator row" },
+]

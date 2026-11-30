@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The product and wasm build rows the key-type lint runs the driver over, each
+# next to a workspace run: cargo unifies features per invocation, so these builds compile code that no
+# workspace run does, and compile the shipped branch of the adapter crate, which the workspace runs never do
+# (its dev-dependency on itself turns `test-support` on). The driver judges the key
+# types on every row (`KEYLINT_BUILD=product`). The list must equal what the justfile `product` recipe and tools/dev/wasm/wasm-test.sh
+# make (keylint_product_runs_verdict in lib.sh; a row without a recipe and a recipe without a row both fail).
+# kind	name	cargo arguments
+# artifact: `cargo check --locked <arguments>`, dev and release profile. members: one `cargo check -p <member> --locked --lib --bins` per workspace member (the plan of tools/dev/product-member-check.sh). wasm: `cargo check --locked --target wasm32-unknown-unknown <arguments>`.
+artifact	product-binaries	-p pigeon-node -p pigeon-cli
+members	each-member-alone	--lib --bins
+wasm	wasm-node	-p pigeon-crypto --test wasm_node
+wasm	wasm-browser	-p pigeon-crypto --test wasm_browser

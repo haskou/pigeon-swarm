@@ -4,5 +4,5 @@
 # crate (lib name pigeon_crypto) with its adapter module `src/keys`. `crates/impostor` has the same lib
 # name and its own `src/keys`: it is not the adapter (SL-PS796 probe B).
 [workspace]
-members = ["crates/crypto", "crates/macros", "crates/derive", "crates/impostor", "crates/fakealloc", "crates/fakeprop", "crates/proptest"]
+members = ["crates/crypto", "crates/macros", "crates/derive", "crates/impostor"]
 resolver = "3"

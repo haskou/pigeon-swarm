@@ -1471,6 +1471,11 @@ key-recipes base:
     bash tools/guards/key-bans/recipe.sh selftest
     bash tools/guards/key-bans/recipe.sh currency
 
+# The census (macro-export packages, `[bans] allow` rows and generator types): `just census [run|selftest|due <base>]`,
+# the script tools/guards/key-bans/census.sh states what it judges. HOST ONLY like `key-recipes`.
+census mode="run" base="-":
+    bash tools/guards/key-bans/census.sh {{ quote(mode) }} {{ quote(base) }}
+
 # Non-test lines per Rust file under crates/ and apps/, largest first; a file over the limit prints a WARNING
 # and never fails. Extra arguments pass through: `just loc --limit 300`.
 loc *args:

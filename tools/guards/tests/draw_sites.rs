@@ -34,6 +34,7 @@ fn draw_site_violations(fixture: &str) -> Vec<String> {
         })
         .collect();
     found.sort();
+    found.dedup();
     found
 }
 
@@ -50,9 +51,13 @@ fn only_the_approved_files_may_name_the_generator_their_row_lists() {
     // another crate (net: nonce_source.rs:5 and 8),
     // and the constructors that seed from the OS without naming a generator,
     // in crypto outside the site (other.rs:12 to 14) and inside it
-    // (random.rs:17).
-    // Clean: crypto `random.rs` 6 and 9, and the `#[cfg(test)]` module and
-    // `tests/`.
+    // (random.rs:17), and the value positions that `disallowed_types` does not see: a unit struct reached
+    // through each `OsRng` and `SysRng` path of the generator census (other.rs:20 to 29, outside the site).
+    // Inside the site the allowance is per function (ADR 0013 section 3.3): a `use` outside any body
+    // (random.rs:6), the three `OsRng` census paths in a third function (21 to 23), a fourth function
+    // (27) with a nested fn (29), and the second impl block (43).
+    // Clean: crypto `random.rs` 9 (`random::fill`) and 37 (`random::{impl#0}::try_fill`), and the
+    // `#[cfg(test)]` module and `tests/`.
     assert_eq!(
         draw_site_violations("bad-draw-sites"),
         [
@@ -60,10 +65,27 @@ fn only_the_approved_files_may_name_the_generator_their_row_lists() {
             "pigeon-crypto: src/other.rs:12",
             "pigeon-crypto: src/other.rs:13",
             "pigeon-crypto: src/other.rs:14",
+            "pigeon-crypto: src/other.rs:20",
+            "pigeon-crypto: src/other.rs:21",
+            "pigeon-crypto: src/other.rs:22",
+            "pigeon-crypto: src/other.rs:23",
+            "pigeon-crypto: src/other.rs:24",
+            "pigeon-crypto: src/other.rs:25",
+            "pigeon-crypto: src/other.rs:26",
+            "pigeon-crypto: src/other.rs:27",
+            "pigeon-crypto: src/other.rs:28",
+            "pigeon-crypto: src/other.rs:29",
             "pigeon-crypto: src/other.rs:5",
             "pigeon-crypto: src/other.rs:8",
             "pigeon-crypto: src/random.rs:13",
             "pigeon-crypto: src/random.rs:17",
+            "pigeon-crypto: src/random.rs:21",
+            "pigeon-crypto: src/random.rs:22",
+            "pigeon-crypto: src/random.rs:23",
+            "pigeon-crypto: src/random.rs:27",
+            "pigeon-crypto: src/random.rs:29",
+            "pigeon-crypto: src/random.rs:43",
+            "pigeon-crypto: src/random.rs:6",
             "pigeon-net: src/nonce_source.rs:5",
             "pigeon-net: src/nonce_source.rs:8",
             "pigeon-node: src/lib.rs:12",

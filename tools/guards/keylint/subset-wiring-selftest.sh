@@ -92,7 +92,7 @@ SH
 install_lib() {
   mkdir -p "$1"
   keylint_copy_files "$here" "$1" lib
-  cp "$here/pin.env" "$here/suppression-sites.txt" "$here/macro-origin-runs.tsv" "$here/passes.tsv" "$1/"
+  cp "$here/pin.env" "$here/suppression-sites.txt" "$here/product-runs.tsv" "$here/passes.tsv" "$1/"
 }
 
 failures=0
@@ -166,7 +166,6 @@ scenarios() {
   expect "A the wasm rows are deferred" 0 "$(lines 'cargo check --locked -p pigeon-crypto --test wasm_')"
   expect "A that row is the selected package" 1 "$(real_lines 'cargo check --locked -p pigeon-store --lib')"
   expect "A the adapter macro coverage is deferred" 0 "$(lines 'helper adapter-sites')"
-  expect "A the macro-origin judgement gets the package scope" 1 "$(helper_with macro-origin '--package pigeon-store')"
   expect "A the suppression-site judgement gets the package scope" 1 "$(helper_with suppression-sites '--package pigeon-store')"
   # B: the same, parity fails.
   run_workspace "$folder" pigeon-store 1
@@ -239,7 +238,6 @@ wasm rows not gated	keylint_gate_selected pigeon-crypto || continue;	true || con
 clean not narrowed to the subset graph	members_basis=(--graph "$subset_graph");	members_basis=();	A the clean reads the subset graph
 selected package never checked as a member	require_selected_members "$metadata";	true;	E an unknown package ends the run with exit 1
 member check of the selected names ignores a miss	 || keylint_die "KEYLINT_PACKAGES names '$selected', which is no member of the workspace"	 || true	E an unknown package ends the run with exit 1
-macro-origin scope dropped	"$helper" macro-origin --root "$root" "${origin_arguments[@]}" "${scope_arguments[@]}" || return 1;	"$helper" macro-origin --root "$root" "${origin_arguments[@]}" || return 1;	A the macro-origin judgement gets the package scope
 suppression-site scope dropped	"${wasm_arguments[@]}" "${scope_arguments[@]}"	"${wasm_arguments[@]}"	A the suppression-site judgement gets the package scope
 PLANTS
 )

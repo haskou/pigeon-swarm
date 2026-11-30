@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-[package]
-name = "reexport"
-version = "0.0.0"
-edition = "2024"
-publish = false
-
-[dependencies]
-rand09 = { package = "rand", version = "=0.9.5" }

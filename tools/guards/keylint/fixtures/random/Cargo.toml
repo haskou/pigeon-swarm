@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# The registry fixture of the randomness rules: real `rand`, `rand_core` and
-# `getrandom` at the versions of the repository lock (`tools/guards/tests/clippy_bans.rs` holds the lock
-# equal), no stub. `crypto` and `node` are shaped like the rows of `random_sites.rs`; every line marked
-# `//~ RAND` must be reported by rule V or clause (c), and no other line may be.
-[workspace]
-members = ["crypto", "node", "consumer", "reexport"]
-exclude = ["no-generator"]
-resolver = "3"

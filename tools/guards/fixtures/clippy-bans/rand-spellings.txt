@@ -60,3 +60,13 @@ raw_old_name rand::thread_rng
 step_rng_type rand::rngs::mock::StepRng
 integration_unit rand::random
 example_unit rand::random
+census_argon2_os_rng rand_core::OsRng
+census_hkdf_sys_rng getrandom::SysRng
+census_hmac_sys_rng getrandom::SysRng
+census_ml_dsa_common_sys_rng getrandom::SysRng
+census_ml_dsa_signature_sys_rng getrandom::SysRng
+census_p256_sys_rng getrandom::SysRng
+census_sha2_sys_rng getrandom::SysRng
+census_shake_sys_rng getrandom::SysRng
+census_rand_prelude_thread_rng rand::rngs::ThreadRng
+census_rand_rand_core_os_rng rand_core::OsRng

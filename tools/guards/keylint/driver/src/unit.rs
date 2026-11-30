@@ -118,8 +118,6 @@ impl Unit {
             violations: outcome.violations,
             adapter: outcome.adapter,
             suppressions: outcome.suppressions,
-            macros: outcome.macros,
-            random: outcome.random,
         };
         if let Err(error) = report.write(&settings.report_dir) {
             tcx.dcx()

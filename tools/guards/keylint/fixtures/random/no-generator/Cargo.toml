@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# The fail-closed fixture of the randomness rules: a `pigeon-crypto` whose `random::fill` names
-# no generator, so the generator its row lists resolves in no loaded crate and the run must fail.
-[workspace]
-members = ["crypto"]
-resolver = "3"

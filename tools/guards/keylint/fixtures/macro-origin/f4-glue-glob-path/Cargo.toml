@@ -1,5 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# F4: paste named three other ways: a use-rename, a glob import and an absolute path call.
-[workspace]
-members = ["crates/m"]
-resolver = "3"

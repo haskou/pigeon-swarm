@@ -56,22 +56,22 @@ fn a_missing_workspace_root_variable_fails_the_build() {
 }
 
 #[test]
-fn a_missing_or_unknown_macro_origin_mode_fails_the_build() {
-    let scratch = Scratch::new("fc-macro-origin");
+fn a_missing_or_unknown_build_kind_fails_the_build() {
+    let scratch = Scratch::new("fc-build-kind");
     let missing = run_with(
         &scratch,
         &scratch.workspace("clean"),
-        vec![("KEYLINT_MACRO_ORIGIN", None)],
+        vec![("KEYLINT_BUILD", None)],
     );
-    assert_refused(&missing, "KEYLINT_MACRO_ORIGIN is not set");
+    assert_refused(&missing, "KEYLINT_BUILD is not set");
     let unknown = run_with(
         &scratch,
         &scratch.workspace("clean"),
-        vec![("KEYLINT_MACRO_ORIGIN", Some("off".to_owned()))],
+        vec![("KEYLINT_BUILD", Some("off".to_owned()))],
     );
     assert_refused(
         &unknown,
-        "KEYLINT_MACRO_ORIGIN must be `judge`, `judge-product` or `collect`",
+        "KEYLINT_BUILD must be `workspace`, `product` or `fixture`",
     );
 }
 
@@ -410,18 +410,4 @@ fn a_symbolic_link_in_the_adapter_folder_fails_the_build() {
         &run_with(&scratch, &workspace, Vec::new()),
         "is a symbolic link",
     );
-}
-
-#[test]
-fn a_draw_row_whose_generator_resolves_in_no_loaded_crate_fails_the_build() {
-    // `pigeon-crypto` has `random::fill`, a row of `DRAW_SITES` that lists `rand_core::OsRng`, and
-    // loads no crate that defines it. The path moved or the crate left while the draw still compiles: the
-    // rule would exempt nothing and judge nothing, so the build fails instead.
-    let scratch = Scratch::new("fc-draw-generator");
-    let run = run_with(
-        &scratch,
-        &scratch.workspace("random/no-generator"),
-        Vec::new(),
-    );
-    assert_refused(&run, "resolves in no loaded crate");
 }

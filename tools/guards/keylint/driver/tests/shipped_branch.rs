@@ -7,7 +7,7 @@
 //! The release builds of the shipped binaries each alone: code behind `cfg(not(debug_assertions))` that
 //! also depends on a feature only one binary turns on is compiled by no workspace pass and no artifact build, only by the release
 //! build of the other binary alone. The fixture `release-alone` has such code, and the plan rows of `passes.tsv` and
-//! `macro-origin-runs.tsv` that build with the driver must refuse it from the one row that compiles it and from no other.
+//! `product-runs.tsv` that build with the driver must refuse it from the one row that compiles it and from no other.
 
 mod common;
 
@@ -15,7 +15,7 @@ use common::{Scratch, Setup, cargo_check, cargo_check_args, marked_lines, marked
 use std::fs;
 use std::path::Path;
 
-/// The row of the plan (`macro-origin-runs.tsv`) that builds the adapter crate alone, as `tools/dev/product-member-check.sh` does.
+/// The row of the plan (`product-runs.tsv`) that builds the adapter crate alone, as `tools/dev/product-member-check.sh` does.
 const MEMBER_ROW: [&str; 4] = ["check", "-p", "pigeon-crypto", "--lib"];
 
 #[test]
@@ -36,10 +36,10 @@ fn a_key_type_held_by_inference_in_the_shipped_branch_passes_the_default_workspa
         reports,
         target,
         all_features: false,
-        environment: vec![("KEYLINT_MACRO_ORIGIN", Some(mode.to_owned()))],
+        environment: vec![("KEYLINT_BUILD", Some(mode.to_owned()))],
     };
     // The default-feature workspace run: the dev-dependency turns the feature on, the branch is removed.
-    let workspace_run = cargo_check(&setup(&workspace_reports, &workspace_target, "judge"));
+    let workspace_run = cargo_check(&setup(&workspace_reports, &workspace_target, "workspace"));
     assert!(
         workspace_run.success,
         "the unified workspace run never compiles the shipped branch:\n{}",
@@ -47,7 +47,7 @@ fn a_key_type_held_by_inference_in_the_shipped_branch_passes_the_default_workspa
     );
     // The product row builds the library alone, feature off: the branch is compiled and judged.
     let product_row = cargo_check_args(
-        &setup(&product_reports, &product_target, "judge-product"),
+        &setup(&product_reports, &product_target, "product"),
         &MEMBER_ROW,
     );
     assert!(
@@ -87,7 +87,7 @@ fn table_rows(table: &str) -> Vec<String> {
 }
 
 /// The builds of the plan that need no target but the host: the workspace passes and the release builds of the binaries each alone
-/// (`passes.tsv`), and the artifact build of the product in both profiles (`macro-origin-runs.tsv`).
+/// (`passes.tsv`), and the artifact build of the product in both profiles (`product-runs.tsv`).
 fn plan_rows() -> Vec<PlanRow> {
     let mut rows = Vec::new();
     for line in table_rows("passes.tsv") {
@@ -102,9 +102,9 @@ fn plan_rows() -> Vec<PlanRow> {
                 if features == "all" {
                     arguments.push("--all-features".to_owned());
                 }
-                "judge"
+                "workspace"
             }
-            "release-alone" => "judge-product",
+            "release-alone" => "product",
             _ => continue,
         };
         if profile == "release" {
@@ -116,10 +116,10 @@ fn plan_rows() -> Vec<PlanRow> {
             mode,
         });
     }
-    for line in table_rows("macro-origin-runs.tsv") {
+    for line in table_rows("product-runs.tsv") {
         let fields: Vec<&str> = line.split('\t').collect();
         let [kind, name, units] = fields[..] else {
-            panic!("a row of macro-origin-runs.tsv has three fields: {line}");
+            panic!("a row of product-runs.tsv has three fields: {line}");
         };
         if kind != "artifact" {
             continue;
@@ -131,7 +131,7 @@ fn plan_rows() -> Vec<PlanRow> {
             rows.push(PlanRow {
                 name: format!("{name}{suffix}"),
                 arguments,
-                mode: "judge-product",
+                mode: "product",
             });
         }
     }
@@ -159,7 +159,7 @@ fn code_that_only_the_release_build_of_one_binary_alone_compiles_is_refused_by_t
             reports: &reports,
             target: &target,
             all_features: false,
-            environment: vec![("KEYLINT_MACRO_ORIGIN", Some(row.mode.to_owned()))],
+            environment: vec![("KEYLINT_BUILD", Some(row.mode.to_owned()))],
         };
         let arguments: Vec<&str> = row.arguments.iter().map(String::as_str).collect();
         let run = cargo_check_args(&setup, &arguments);

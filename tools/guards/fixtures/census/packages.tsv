@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted package table of the census recipe (`just census selftest`): name, version, directory (@@ is this folder), 1 for a proc-macro package, source.
+cfgattr	1.0.0	@@/pkgs/cfgattr	0	registry+https://github.com/rust-lang/crates.io-index
+exporter	1.0.0	@@/pkgs/exporter	0	registry+https://github.com/rust-lang/crates.io-index
+plain	1.0.0	@@/pkgs/plain	0	registry+https://github.com/rust-lang/crates.io-index
+procmacro	1.0.0	@@/pkgs/procmacro	1	registry+https://github.com/rust-lang/crates.io-index
+rng	1.0.0	@@/pkgs/rng	0	registry+https://github.com/rust-lang/crates.io-index
+libsignal-core	0.1.0	@@/pkgs/gitexporter	0	git+https://github.com/signalapp/libsignal?tag=v0#aaa

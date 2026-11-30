@@ -20,22 +20,11 @@ dependencies = [
  "libsignal-core",
  "libsignal-protocol",
  "pigeon-derive",
- "pigeon-fakealloc",
- "pigeon-fakeprop",
  "pigeon-macros",
- "proptest",
 ]
 
 [[package]]
 name = "pigeon-derive"
-version = "0.0.0"
-
-[[package]]
-name = "pigeon-fakealloc"
-version = "0.0.0"
-
-[[package]]
-name = "pigeon-fakeprop"
 version = "0.0.0"
 
 [[package]]
@@ -49,6 +38,3 @@ dependencies = [
 name = "pigeon-macros"
 version = "0.0.0"
 
-[[package]]
-name = "proptest"
-version = "0.0.0"

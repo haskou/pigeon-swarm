@@ -119,7 +119,7 @@ keylint_stage_doctests ()
     local reports log;
     reports=$(mktemp -d "${TMPDIR:-/tmp}/keylint-doctests.XXXXXX");
     log=$(mktemp "${TMPDIR:-/tmp}/keylint-doctests-log.XXXXXX");
-    ( cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" KEYLINT_MACRO_ORIGIN=judge RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" RUSTDOCFLAGS="-Zunstable-options --test-builder $driver" env -u RUSTC_WRAPPER -u CARGO_BUILD_RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER cargo test --doc --workspace --locked > "$log" 2>&1 ) || { 
+    ( cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" KEYLINT_BUILD=workspace RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" RUSTDOCFLAGS="-Zunstable-options --test-builder $driver" env -u RUSTC_WRAPPER -u CARGO_BUILD_RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER cargo test --doc --workspace --locked > "$log" 2>&1 ) || { 
         cat "$log" 1>&2;
         keylint_die "the doctests failed or hold a key type outside the adapter"
     };
@@ -169,15 +169,15 @@ keylint_stage_toolchain ()
     keylint_wasm_target_present "$(rustup "+$nightly" target list --installed)" || return 1
 }
 
-# The workspace stage: every pass of the plan of the run (`keylint_plan`: passes.tsv and macro-origin-runs.tsv) under the driver,
-# each started by `keylint_run_pass`. The scripts of the wasm stage are the pinned ones, the rows of macro-origin-runs.tsv equal what the recipes make (a row without a recipe and a recipe
+# The workspace stage: every pass of the plan of the run (`keylint_plan`: passes.tsv and product-runs.tsv) under the driver,
+# each started by `keylint_run_pass`. The scripts of the wasm stage are the pinned ones, the rows of product-runs.tsv equal what the recipes make (a row without a recipe and a recipe
 # without a row both fail), no two passes have one tuple, and the passes are judged by the merge stage, not here.
 # shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
 keylint_stage_workspace () 
 { 
     local name kind triple profile features units passed=0;
     keylint_wasm_scripts_pinned "$root" || return 1;
-    keylint_macro_runs_verdict "$(cat "$here/macro-origin-runs.tsv")" "$(cat "$root/justfile")" "$(cat "$root/tools/dev/wasm/wasm-test.sh")" || return 1;
+    keylint_product_runs_verdict "$(cat "$here/product-runs.tsv")" "$(cat "$root/justfile")" "$(cat "$root/tools/dev/wasm/wasm-test.sh")" || return 1;
     product_metadata=$passes/plan-metadata.json;
     ( cd "$root" && nightly_cargo metadata --no-deps --format-version 1 --locked > "$product_metadata" );
     keylint_plan "$product_metadata" > "$passes/plan.tsv";

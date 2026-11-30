@@ -21,6 +21,17 @@ rand_pcg = "=0.10.2"
 rustix038 = { package = "rustix", version = "=0.38.44", features = ["rand"] }
 rustix = { version = "=1.1.6", features = ["rand"] }
 libc = "=0.2.191"
+# The generator census paths of tests/clippy_bans/randomness.rs: the locked versions, with the features of `pigeon-crypto`.
+# `argon2` has its default features here: libsignal-account-keys turns them on in the real graph (`password-hash`, `rand`).
+argon2 = { version = "=0.5.3", features = ["zeroize"] }
+# `crypto-common` re-exports `getrandom` under its `getrandom` feature, which `aes-gcm-siv` turns on in the real graph.
+crypto-common = { version = "=0.2.2", features = ["getrandom"] }
+hkdf = "=0.13.0"
+hmac = "=0.13.0"
+ml-dsa = { version = "=0.1.1", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
+p256 = { version = "=0.14.0", default-features = false, features = ["arithmetic", "group-digest"] }
+sha2 = "=0.11.1"
+shake = { version = "=0.1.0", default-features = false, features = ["zeroize"] }
 
 # The unit kinds beside the library: an integration test and an example, each in the spellings folder
 # so that the test finds its hit by the file.

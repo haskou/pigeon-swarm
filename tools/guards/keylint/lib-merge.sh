@@ -10,7 +10,7 @@
 # `stage-<name>` with the token of this run (a closed set: KEYLINT_ALL_STAGES), and a stage that runs planted controls reports
 # how many it judged, compared with the rows of its table; (2) the plan of the run (`keylint_plan`) has no two rows with one tuple,
 # and every planned pass filed its tuple, its coverage basis and its reports and no other pass folder exists; (3) every pass
-# reports every unit of its expected set (`coverage`); (4) the union judgements (macro origin, adapter coverage, suppression sites)
+# reports every unit of its expected set (`coverage`); (4) the union judgements (adapter coverage, suppression sites)
 # run once over the reports of every pass. A union judged per pass would see a partial set; the passes do not judge them.
 
 # `keylint_expected_count <stage> <keylint folder>`: prints `<key> <count>`, one line per key, for a stage that runs planted controls or
@@ -74,20 +74,19 @@ keylint_merge ()
 }
 
 # The controls, over planted trees in a temporary folder: `keylint_merge_controls <plan|units|all>`. The good tree passes every step; a
-# missing unit, a duplicated tuple, a tuple that is not the plan's, a pass of an earlier run and an unlisted macro crate each fail their step
+# missing unit, a duplicated tuple, a tuple that is not the plan's, a pass of an earlier run each fail their step
 # with their own message; and the three checks that carry the merge are skipped or inverted in a copy of their function, which must
-# then let the planted tree through (coverage skipped, tuple comparison inverted, macro-origin judgement skipped). `plan` runs the controls
+# then let the planted tree through (coverage skipped, tuple comparison inverted). `plan` runs the controls
 # that need no helper (the self-test runs those), `units` those that run the helper (the merge stage runs all, the helper is built by then).
 # shellcheck disable=SC2016,SC2154 # the anchors are literal text of function bodies; a variable that keylint_init (lib.sh) sets
 keylint_merge_controls () 
 { 
     local mode=$1 scratch metadata=$here/fixtures/merge/metadata.json variant;
     local coverage_call='if ! "$helper" coverage --metadata "$metadata" "${words[@]}" --reports "$passes/$name/reports"; then';
-    local origin_call='"$helper" macro-origin --root "$root" "${origin_arguments[@]}" "${scope_arguments[@]}" || return 1';
     local tuple_compare='if [ "$recorded" != "$tuple" ]; then' tuple_inverted='if [ "$recorded" = "$tuple" ]; then';
     merge_controls=0;
     scratch=$(mktemp -d "${TMPDIR:-/tmp}/keylint-merge.XXXXXX");
-    for variant in good missing-unit duplicate-tuple wrong-tuple unlisted stale-token;
+    for variant in good missing-unit duplicate-tuple wrong-tuple stale-token;
     do
         keylint_merge_plant "$scratch/$variant" "$variant";
     done;
@@ -113,12 +112,8 @@ keylint_merge_controls ()
             keylint_merge_expect "the good tree covers every unit" OK - || return 1;
             keylint_merge_try "$scratch/missing-unit" keylint_merge_coverage "$scratch/missing-unit/plan.tsv" "$metadata";
             keylint_merge_expect "a missing unit fails the coverage" RED "missing report: pigeon-planted src/lib.rs (test)" || return 1;
-            keylint_merge_try "$scratch/unlisted" keylint_merge_unions "$scratch/unlisted/plan.tsv";
-            keylint_merge_expect "an unlisted macro crate fails the union" RED "unlisted: a macro of planted-unlisted-macros 9.9.9" || return 1;
             keylint_merge_try_mutant "$scratch/missing-unit" keylint_merge_coverage "$coverage_call" 'if false; then' keylint_merge_coverage "$scratch/missing-unit/plan.tsv" "$metadata" || return 1;
             keylint_merge_expect "with the coverage skipped the missing unit passes" OK "!missing report" || return 1;
-            keylint_merge_try_mutant "$scratch/unlisted" keylint_merge_unions "$origin_call" 'true' keylint_merge_unions "$scratch/unlisted/plan.tsv" || return 1;
-            keylint_merge_expect "with the macro-origin judgement skipped the unlisted crate passes" RED "!unlisted: a macro of" || return 1;
         fi
     } || { 
         rm -rf "$scratch";
@@ -141,10 +136,10 @@ keylint_merge_controls_expected ()
             echo 7
         ;;
         units)
-            echo 5
+            echo 3
         ;;
         all)
-            echo 12
+            echo 10
         ;;
         *)
             echo "keylint: keylint_merge_controls_expected: the unknown mode '$1'" 1>&2;
@@ -302,7 +297,7 @@ keylint_merge_plan ()
 }
 
 # A planted tree of passes in `$1`: two workspace passes that each filed the two reports of the planted member (fixtures/merge), and the
-# plan of them. `keylint_merge_plant <folder> <good|missing-unit|duplicate-tuple|wrong-tuple|unlisted|stale-token>`.
+# plan of them. `keylint_merge_plant <folder> <good|missing-unit|duplicate-tuple|wrong-tuple|stale-token>`.
 # shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
 keylint_merge_plant () 
 { 
@@ -334,9 +329,6 @@ keylint_merge_plant ()
         ;;
         missing-unit)
             rm "$folder/passes/planted-b/reports/unit-test.json"
-        ;;
-        unlisted)
-            cp "$fixtures/unit-unlisted.json" "$folder/passes/planted-b/reports/unit-normal.json"
         ;;
         stale-token)
             printf '%s\n' an-earlier-run > "$folder/passes/planted-b/ok"
@@ -419,20 +411,19 @@ keylint_merge_try_mutant ()
     merge_err=$( ( eval "$definition"; "$@" ) 2>&1 > /dev/null) || merge_status=$?
 }
 
-# The union judgements, once, over the reports of every pass: the macro origin of every pass, the macro coverage of the key adapter and the
+# The union judgements, once, over the reports of every pass: the macro coverage of the key adapter and the
 # suppression sites over the workspace passes and the wasm run of the platform. `keylint_merge_unions <plan file>`. A card run gives the
 # judgements the package scope (`--package`); the adapter coverage is deferred to the gate when the crypto package is not selected.
 # shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
 keylint_merge_unions () 
 { 
     local plan=$1 name kind rest package;
-    local origin_arguments=() adapter_arguments=() wasm_arguments=() scope_arguments=();
+    local adapter_arguments=() wasm_arguments=() scope_arguments=();
     for package in "${selected_packages[@]}";
     do
         scope_arguments+=(--package "$package");
     done;
     while IFS='	' read -r name kind rest; do
-        origin_arguments+=(--reports "$passes/$name/reports");
         case $kind in 
             workspace)
                 adapter_arguments+=(--reports "$passes/$name/reports")
@@ -445,7 +436,6 @@ keylint_merge_unions ()
             ;;
         esac;
     done < "$plan";
-    "$helper" macro-origin --root "$root" "${origin_arguments[@]}" "${scope_arguments[@]}" || return 1;
     if run_selected pigeon-crypto; then
         "$helper" adapter-sites "${adapter_arguments[@]}" || return 1;
     else

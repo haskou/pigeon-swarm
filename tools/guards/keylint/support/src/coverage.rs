@@ -421,8 +421,6 @@ mod tests {
             violations,
             adapter: None,
             suppressions: crate::suppressions::SuppressionSection::empty("", ""),
-            macros: crate::macro_origin::MacroSection::empty(""),
-            random: crate::random_report::RandomSection::default(),
         }
     }
 
@@ -483,8 +481,6 @@ mod either_mode_tests {
             violations: 0,
             adapter: None,
             suppressions: crate::suppressions::SuppressionSection::empty("", ""),
-            macros: crate::macro_origin::MacroSection::empty(""),
-            random: crate::random_report::RandomSection::default(),
         }
     }
 
@@ -526,8 +522,6 @@ mod adapter_site_tests {
                 seen: seen.iter().map(|site| (*site).to_owned()).collect(),
             }),
             suppressions: crate::suppressions::SuppressionSection::empty("", ""),
-            macros: crate::macro_origin::MacroSection::empty(""),
-            random: crate::random_report::RandomSection::default(),
         }
     }
 

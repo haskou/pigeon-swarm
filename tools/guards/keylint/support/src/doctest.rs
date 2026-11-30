@@ -80,8 +80,6 @@ mod tests {
             violations,
             adapter: None,
             suppressions: crate::suppressions::SuppressionSection::empty("", ""),
-            macros: crate::macro_origin::MacroSection::empty(""),
-            random: crate::random_report::RandomSection::default(),
         }
     }
 

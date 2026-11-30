@@ -2015,20 +2015,16 @@ case_cv5_the_job_prints_one_ci_card_line_per_card_line_of_the_summary_and_none_w
     got=$(say() { echo "ci-job: $*"; }; eval "$line" || true)
     [[ -z $got ]] || fail "cv5: a summary without card lines prints: $got"
 }
-# `run_key_recipes` of ci-job.sh on a fake recipe script: no trigger runs nothing, a trigger or no base runs selftest and currency on the given volume, a red one is red.
-case_cv6_the_key_recipes_step_runs_on_a_trigger_and_is_red_with_a_red_recipe() {
-    local fake=$work/cv6.recipe calls=$work/cv6.calls got
-    # shellcheck disable=SC2016 # the fake script expands its own variables
-    printf '#!/usr/bin/env bash\necho "$1${KEY_RECIPES_VOL_TARGET:+:$KEY_RECIPES_VOL_TARGET}" >>%q\n[ "$1" = due ] && exit "${FAKE_DUE:-0}"\n[ "$1" != "${FAKE_RED:-}" ]\n' "$calls" >"$fake"
-    eval "$(sed -n '/^run_key_recipes() {/,/^}/p' "$CIJOB_UNDER_TEST")"
+# `run_key_recipes` and `run_census` of ci-job.sh on a fake script (<function> <script array> <mode 1> <mode 2> <logged suffix>): no trigger runs nothing, a due error is red, a trigger or no base runs both modes in order, a red mode is red and stops the next.
+cv6_wiring() {
+    local fn=$1 arr=$2 fake=$work/cv6.recipe calls=$work/cv6.calls got want env base a=$3$5 b=$4$5; eval "$(sed -n "/^$fn() {/,/^}/p" "$CIJOB_UNDER_TEST")"
+    printf "#!/usr/bin/env bash\necho \"\$1\${KEY_RECIPES_VOL_TARGET:+:\$KEY_RECIPES_VOL_TARGET}\" >>%q\n[ \"\$1\" = due ] && exit \"\${FAKE_DUE:-0}\"\n[ \"\$1\" != \"\${FAKE_RED:-}\" ]\n" "$calls" >"$fake"
     # shellcheck disable=SC2034,SC2329 # read by the eval'd function
-    step() { : >"$calls"; (host_env=() key_recipes=(bash "$fake"); say() { :; }; run_key_recipes "$1" ps "$work/cv6" vol; echo "$? $(paste -sd' ' "$calls")"); }
-    got=$(FAKE_DUE=1 step base); [[ $got == '0 due' ]] || fail "cv6: no trigger: '$got'"
-    got=$(step base); [[ $got == '0 due selftest:vol currency:vol' ]] || fail "cv6: a trigger with green recipes: '$got'"
-    got=$(step -); [[ $got == '0 selftest:vol currency:vol' ]] || fail "cv6: no base asks for no trigger: '$got'"
-    got=$(FAKE_RED=currency step base); [[ $got == '1 due selftest:vol currency:vol' ]] || fail "cv6: a trigger with a red currency: '$got'"
-    got=$(FAKE_RED=selftest step base); [[ $got == '1 due selftest:vol' ]] || fail "cv6: a trigger with a red selftest: '$got'"
+    while IFS='|' read -r env base want; do
+        got=$( : >"$calls"; declare -x "$env"; host_env=(); declare -n wired=$arr; wired=(bash "$fake"); say() { :; }; "$fn" "$base" ps "$work/cv6" vol; echo "$? $(paste -sd' ' "$calls")"); [[ $got == "$want" ]] || fail "cv6 $fn: $env, base $base: '$got'"
+    done < <(printf '%s\n' "FAKE_DUE=1|base|0 due" "FAKE_DUE=2|base|1 due" "X=|base|0 due $a $b" "X=|-|0 $a $b" "FAKE_RED=$4|base|1 due $a $b" "FAKE_RED=$3|base|1 due $a")
 }
+case_cv6_the_key_recipes_and_census_steps_run_on_a_trigger_and_are_red_with_a_red_mode() { cv6_wiring run_key_recipes key_recipes selftest currency :vol; cv6_wiring run_census census run selftest ''; }
 # The recipe calls the per-card functions: a function that no line calls verifies nothing.
 case_go6_the_recipe_calls_the_closure_the_review_attribution_and_the_card_lines() {
     local recipe=$work/go6.recipe
@@ -2839,7 +2835,7 @@ cases=(
     case_cv3_the_closure_of_a_card_with_no_package_or_no_plan_is_star_so_that_it_is_implicated_by_any_failure
     case_cv4_a_failing_test_implicates_the_cards_whose_closure_holds_its_package_and_any_doubt_implicates_all
     case_cv5_the_job_prints_one_ci_card_line_per_card_line_of_the_summary_and_none_without
-    case_cv6_the_key_recipes_step_runs_on_a_trigger_and_is_red_with_a_red_recipe
+    case_cv6_the_key_recipes_and_census_steps_run_on_a_trigger_and_are_red_with_a_red_mode
     case_k1_a_crypto_keys_path_selects_audit_only
     case_k2_the_crypto_closure_paths_select_audit
     case_k3_a_closure_member_without_a_row_selects_every_stage
@@ -3297,9 +3293,13 @@ planted_go_controls() {
     planted_justfile hand-input-refusal-after-the-preflight-record "$hi2" $'    # Hand mutant inputs are refused, never run:' $'    record gate preflight 0 0\n    # Hand mutant inputs are refused, never run:'
     planted_justfile hand-stage-back-in-the-recipe "$hi2" $'    # Hand mutant inputs are refused, never run:' $'    run_stage mutant "hand-$card" -- bash tools/dev/mutants-hand.sh "$run/input/$card/hand.list" # Hand mutant inputs are refused, never run:'
     planted_cijob ci-card-grep-matches-nothing case_cv5_the_job_prints_one_ci_card_line_per_card_line_of_the_summary_and_none_without $'(GREEN|RED)' $'(NOPE)'
-    planted_cijob key-recipes-red-recipe-is-green case_cv6_the_key_recipes_step_runs_on_a_trigger_and_is_red_with_a_red_recipe 'is red: $(tail -n 1 "$3-$mode.log")"; return 1; }' 'is red: $(tail -n 1 "$3-$mode.log")"; }'
-    planted_cijob key-recipes-trigger-ignored case_cv6_the_key_recipes_step_runs_on_a_trigger_and_is_red_with_a_red_recipe '[[ $1 != - ]] && ! "${key_recipes[@]}" due "$1"' '[[ $1 != - ]] && ! true'
-    planted_cijob key-recipes-volume-dropped case_cv6_the_key_recipes_step_runs_on_a_trigger_and_is_red_with_a_red_recipe '"KEY_RECIPES_VOL_TARGET=$4" ' ''
+    planted_cijob key-recipes-red-recipe-is-green case_cv6_the_key_recipes_and_census_steps_run_on_a_trigger_and_are_red_with_a_red_mode 'is red: $(tail -n 1 "$3-$mode.log")"; return 1; }' 'is red: $(tail -n 1 "$3-$mode.log")"; }'
+    planted_cijob key-recipes-trigger-ignored case_cv6_the_key_recipes_and_census_steps_run_on_a_trigger_and_are_red_with_a_red_mode '"${key_recipes[@]}" due "$1" || due=$?' 'true || due=$?'
+    planted_cijob key-recipes-volume-dropped case_cv6_the_key_recipes_and_census_steps_run_on_a_trigger_and_are_red_with_a_red_mode '"KEY_RECIPES_VOL_TARGET=$4" ' ''
+    planted_cijob key-recipes-due-error-is-skip case_cv6_the_key_recipes_and_census_steps_run_on_a_trigger_and_are_red_with_a_red_mode 'key-recipes: the due check exited $due, which is no answer"; return 1 ;;' 'key-recipes: the due check exited $due, which is no answer"; return 0 ;;'
+    planted_cijob census-red-mode-is-green case_cv6_the_key_recipes_and_census_steps_run_on_a_trigger_and_are_red_with_a_red_mode 'last line: $(tail -n 1 "$log")"; return 1; }' 'last line: $(tail -n 1 "$log")"; }'
+    planted_cijob census-due-error-is-skip case_cv6_the_key_recipes_and_census_steps_run_on_a_trigger_and_are_red_with_a_red_mode 'census: the due check exited $due, which is no answer"; return 1 ;;' 'census: the due check exited $due, which is no answer"; return 0 ;;'
+    planted_cijob census-trigger-ignored case_cv6_the_key_recipes_and_census_steps_run_on_a_trigger_and_are_red_with_a_red_mode '"${census[@]}" due "$1" || due=$?' 'true || due=$?'
     local go5=case_go5_every_lane_is_started_named_waited_for_and_the_guards_lane_has_its_own_target_folder
     planted_justfile guards-lane-never-started "$go5" $'        guards_lane &\n        wave+=($!) wave_names+=("sweep-guards-lane $([[ $guards_full -eq 1 ]] && echo guards || echo guards-card)")\n' ''
     planted_justfile groups-check-never-started "$go5" 'run_stage gate groups-check -- "${just_cmd[@]}" _groups-check & groups_pid=$!' ':'

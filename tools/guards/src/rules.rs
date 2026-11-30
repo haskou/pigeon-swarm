@@ -187,8 +187,8 @@ pub const OS_RNG_SOURCE: &str = "SysRng";
 pub const CRYPTO_OS_RNG_SOURCE: &str = "OsRng";
 
 /// The approved draw sites and the functions of each (ADR 0013 section 3.3 and section 3.8 rules 1 and 4).
-/// The data live in one file under `keylint/`, which the key-type lint driver reads too: the lexical scans
-/// of this crate use the file names and the generator names, the driver uses the functions. The one site is
+/// The data live in one file, `random_sites.rs`: the lexical scans use the file names, the generator
+/// names and the functions. The one site is
 /// in code: `crates/crypto` `src/random.rs`; the challenge nonce of the node (row 12) draws through
 /// `pigeon_crypto::random::node_challenge_nonce`. An entry whose file or name vanishes fails
 /// `tests/draw_sites.rs`, so the table cannot go stale.
@@ -210,14 +210,12 @@ pub const OS_SEEDING_FUNCTIONS: &[&str] = &["from_os_rng", "try_from_os_rng", "f
 /// directly (ADR 0013 section 3.1). No draw site uses it.
 pub const GETRANDOM_PACKAGE: &str = "getrandom";
 
-/// The names `file` of `crate_name` may use, or an empty list when it is not
-/// an approved draw site. `file` is relative to the crate directory.
+/// The approved draw site that `file` of `crate_name` is, if any. `file` is relative to the crate directory.
 #[must_use]
-pub fn draw_site_names(crate_name: &str, file: &str) -> &'static [&'static str] {
+pub fn draw_site(crate_name: &str, file: &str) -> Option<&'static DrawSite> {
     DRAW_SITES
         .iter()
         .find(|site| site.crate_name == crate_name && site.file == file)
-        .map_or(&[], |site| site.names)
 }
 
 /// Package names that `deny.toml` bans as direct dependencies of our crates
@@ -265,9 +263,12 @@ mod tests {
     }
 
     #[test]
-    fn draw_site_names_come_from_the_table_and_nothing_else_is_approved() {
-        use super::{DRAW_SITES, draw_site_names};
-        assert_eq!(draw_site_names("pigeon-crypto", "src/random.rs"), ["OsRng"]);
+    fn draw_sites_come_from_the_table_and_nothing_else_is_approved() {
+        use super::{DRAW_SITES, draw_site};
+        assert_eq!(
+            draw_site("pigeon-crypto", "src/random.rs").map(|site| site.names),
+            Some(["OsRng"].as_slice())
+        );
         for (crate_name, file) in [
             ("pigeon-node", "src/nonce_source.rs"),
             ("pigeon-crypto", "src/lib.rs"),
@@ -276,10 +277,7 @@ mod tests {
             ("pigeon-node", "src/messenger.rs"),
             ("pigeon-net", "src/nonce_source.rs"),
         ] {
-            assert!(
-                draw_site_names(crate_name, file).is_empty(),
-                "{crate_name} {file}"
-            );
+            assert!(draw_site(crate_name, file).is_none(), "{crate_name} {file}");
         }
         for site in DRAW_SITES {
             assert!(

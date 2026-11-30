@@ -6,6 +6,8 @@
 //! stubs named after the packages, with a positive control so that a broken harness
 //! cannot report "banned" for every input.
 
+#[path = "support/policy_without_allow.rs"]
+mod policy_without_allow;
 #[path = "support/stub_tree.rs"]
 mod stub_tree;
 
@@ -76,14 +78,7 @@ impl Scratch {
             "{}",
             String::from_utf8_lossy(&lock.stderr)
         );
-        Command::new("cargo")
-            .args(["deny", "--manifest-path"])
-            .arg(&manifest)
-            .arg("--config")
-            .arg(root_policy())
-            .args(["check", "bans"])
-            .output()
-            .expect("cargo-deny is part of the ./dev image; run this test through ./dev")
+        policy_without_allow::check_bans(&manifest, &root_policy())
     }
 }
 

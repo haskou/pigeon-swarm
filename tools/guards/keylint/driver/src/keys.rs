@@ -2,13 +2,10 @@
 //! The key-type rule: resolve the key types in the unit, then scan every body and every item
 //! outside the adapter and report each place a key type is reachable.
 
-use crate::config::{MacroOrigin, Settings};
+use crate::config::{BuildKind, Settings};
 use crate::expansions;
 use crate::finder::Finder;
 use crate::item_files;
-use crate::macro_origin;
-use crate::origin::Trust;
-use crate::random;
 use crate::rule::Rule;
 use crate::scan_bodies;
 use crate::scan_items;
@@ -17,8 +14,6 @@ use crate::source_files;
 use crate::suppressions;
 use crate::unit::Unit;
 use pigeon_keylint_support::location;
-use pigeon_keylint_support::macro_origin::MacroSection;
-use pigeon_keylint_support::random_report::RandomSection;
 use pigeon_keylint_support::report::AdapterSites;
 use pigeon_keylint_support::rows::KeyPath;
 use pigeon_keylint_support::suppressions::SuppressionSection;
@@ -176,18 +171,9 @@ fn adapter_rules<'tcx>(
     scope: &Scope,
     reporter: &mut Reporter<'tcx>,
 ) -> AdapterSites {
-    let trust = match Trust::load(&settings.root) {
-        Ok(trust) => trust,
-        Err(message) => {
-            reporter.fatal(format!(
-                "keylint: cannot read the macro trust inputs: {message}"
-            ));
-            return AdapterSites::default();
-        }
-    };
     item_files::check(tcx, scope, reporter);
     let parsed = source_files::scan(tcx, scope, reporter);
-    let seen = expansions::check(tcx, scope, &trust, reporter);
+    let seen = expansions::check(tcx, settings, scope, reporter);
     AdapterSites {
         parsed: parsed.sites.into_iter().collect(),
         seen: seen.into_iter().collect(),
@@ -203,10 +189,6 @@ pub struct Outcome {
     pub adapter: Option<AdapterSites>,
     /// The suppression sites and the parser counts of the unit.
     pub suppressions: SuppressionSection,
-    /// The crates whose macros expanded in the unit (PS-855).
-    pub macros: MacroSection,
-    /// The draw functions and generator implementations of the unit.
-    pub random: RandomSection,
 }
 
 /// The key rule as a [`Rule`]: the key types, judged everywhere but in the key adapter.
@@ -239,23 +221,22 @@ impl Rule for KeyRule<'_> {
 
 /// Applies the rules to one analysed unit. The product-row mode runs every rule but the suppression-site
 /// rule: the key rule judges each product build as built, and the pinned digests of the suppression rule
-/// describe the feature sets of the workspace runs (PS-855, PS-964).
+/// describe the feature sets of the workspace runs.
 pub fn run(tcx: TyCtxt<'_>, settings: &Settings, unit: &Unit) -> Outcome {
     let mut reporter = Reporter::new(tcx, unit.base.clone());
-    let suppressions = if settings.macro_origin == MacroOrigin::JudgeProduct {
+    let suppressions = if settings.build_kind == BuildKind::Product {
         SuppressionSection::empty(crate::BUILT_WITH, &settings.rows_text)
     } else {
         suppressions::run(tcx, settings, unit, &mut reporter)
     };
-    let macros = macro_origin::run(tcx, settings, &mut reporter);
+    if settings.build_kind != BuildKind::Fixture {
+        expansions::check_members(tcx, settings, &mut reporter);
+    }
     let (key_violations, adapter) = key_rules(tcx, settings, unit, reporter);
-    let (random_violations, random) = random::run(tcx, unit);
     Outcome {
-        violations: key_violations + random_violations,
+        violations: key_violations,
         adapter,
         suppressions,
-        macros,
-        random,
     }
 }
 

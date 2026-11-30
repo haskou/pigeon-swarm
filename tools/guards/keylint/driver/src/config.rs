@@ -13,23 +13,23 @@ pub const ADAPTER_MODULE: &str = "keys";
 /// The one list of key types: the `disallowed-types` rows of this file, relative to the workspace root.
 pub const KEY_ROWS_FILE: &str = "crates/crypto/clippy.toml";
 
-/// What the driver does with the macros that expand in a unit (PS-855, H-MO).
+/// Which build the driver is analysing (`KEYLINT_BUILD`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MacroOrigin {
-    /// Judge every expansion against the reviewed rows and emit an error for each refusal.
-    Judge,
-    /// Only record which registry crates expanded macros, and emit nothing: for the driver's own
-    /// fixture tests of the other rules. The unit report says it was not judged, and the helper
-    /// refuses a run that holds such a report, so a run of the lint cannot use this mode.
-    Collect,
-    /// Judge the macro origins and the key types like [`Self::Judge`] and run no suppression-site rule: for
-    /// the product and wasm build rows of the passes (`passes.tsv`, `macro-origin-runs.tsv`), whose feature sets differ from every workspace run
-    /// (cargo unifies features per invocation, and the adapter crate's dev-dependency on itself turns
-    /// `test-support` on in every workspace run). The pinned digests of the suppression rule describe the
-    /// workspace feature sets, so that rule would refuse code the workspace runs already judged; the key rule
-    /// has no pins and judges the shipped branch only here (PS-964). The report holds an empty suppression
-    /// section.
-    JudgeProduct,
+pub enum BuildKind {
+    /// Every rule: a workspace run of the passes.
+    Workspace,
+    /// The key rule and the adapter rules, and no suppression-site rule: for the product and wasm
+    /// build rows of the passes (`passes.tsv`, `product-runs.tsv`), whose feature sets differ from every
+    /// workspace run (cargo unifies features per invocation, and the adapter crate's dev-dependency on
+    /// itself turns `test-support` on in every workspace run). The pinned digests of the suppression rule
+    /// describe the workspace feature sets, so that rule would refuse code the workspace runs already
+    /// judged; the key rule has no pins and judges the shipped branch only here. The report
+    /// holds an empty suppression section.
+    Product,
+    /// Every rule but the origin judgement of the macros that members expand (which needs the reviewed
+    /// rows of a `deny.toml`): for the driver's own tests of the other rules, over planted workspaces
+    /// that expand path macros. The scripts of the stages never start the driver in this mode.
+    Fixture,
 }
 
 /// The folder the unit reports go to and the key list.
@@ -44,8 +44,8 @@ pub struct Settings {
     pub rows_text: String,
     /// The table parsed from [`Self::rows_text`] (PS-833).
     pub table: Table,
-    /// `KEYLINT_MACRO_ORIGIN`: `judge`, `judge-product` or `collect` (PS-855). Required, so a missing variable fails.
-    pub macro_origin: MacroOrigin,
+    /// `KEYLINT_BUILD`: `workspace`, `product` or `fixture`. Required, so a missing variable fails.
+    pub build_kind: BuildKind,
 }
 
 impl Settings {
@@ -77,18 +77,18 @@ impl Settings {
         })?;
         let table = Table::parse(&rows_text)
             .map_err(|error| format!("{}: {error}", rows_file.display()))?;
-        let macro_origin = match std::env::var("KEYLINT_MACRO_ORIGIN").as_deref() {
-            Ok("judge") => MacroOrigin::Judge,
-            Ok("judge-product") => MacroOrigin::JudgeProduct,
-            Ok("collect") => MacroOrigin::Collect,
+        let build_kind = match std::env::var("KEYLINT_BUILD").as_deref() {
+            Ok("workspace") => BuildKind::Workspace,
+            Ok("product") => BuildKind::Product,
+            Ok("fixture") => BuildKind::Fixture,
             Ok(other) => {
                 return Err(format!(
-                    "KEYLINT_MACRO_ORIGIN must be `judge`, `judge-product` or `collect`, got `{other}`"
+                    "KEYLINT_BUILD must be `workspace`, `product` or `fixture`, got `{other}`"
                 ));
             }
             Err(_) => {
                 return Err(
-                    "KEYLINT_MACRO_ORIGIN is not set; run the driver through just guards-keylint"
+                    "KEYLINT_BUILD is not set; run the driver through just guards-keylint"
                         .to_owned(),
                 );
             }
@@ -99,7 +99,7 @@ impl Settings {
             key_paths,
             rows_text,
             table,
-            macro_origin,
+            build_kind,
         })
     }
 }

@@ -505,6 +505,7 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
 const FIXTURE_CONTAINERS: &[&str] = &[
     "adversarial",
     "bad-crypto-exceptions",
+    "census",
     "clippy-bans",
     "key-recipes",
     "lint-gates",

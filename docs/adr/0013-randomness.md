@@ -456,9 +456,9 @@ when they are not; (e) build scripts of dependencies are not members and are not
    and the crate's `tests/` files) is exempt from this lexical scan entirely; at the approved sites it reads,
    aliases, macro fragments and unreadable headers are still refused. Only four files may
    implement a generator, each for the listed traits (`RNG_IMPL_SITES` of
-   `tools/guards/keylint/support/src/random_sites.rs`), and `tools/guards/tests/rng_impls.rs` fails if a site or its
-   `impl` vanishes. The first three are non-test code; the fourth is a unit-test module, a row because the driver
-   judges test units (rule 9, clause (c)):
+   `tools/guards/src/random_sites.rs`), and `tools/guards/tests/rng_impls.rs` fails if a site or its
+   `impl` vanishes. The first three are non-test code; the fourth is a unit-test module, a row because the scan
+   still reads the approved site file whole (rule 9):
    - `pigeon-crypto` `src/random.rs`, `AbortingRng`: `RngCore` and `CryptoRng`. It is the one draw path handed to
      libsignal, and it aborts on failure (section 3.5 and section 3.6).
    - `pigeon-crypto` `src/identity_pq.rs`, `OneShotBlock`: `TryRng` and `TryCryptoRng`. It gives ML-DSA signing its
@@ -512,27 +512,39 @@ when they are not; (e) build scripts of dependencies are not members and are not
 
    What stays open: ADR 0013 §3.8 (a) to (e).
 
-9. The compiler-level rules close what the lexical scans of rules 1, 4 and 8, which run beside them, cannot name. The
-   `keylint` driver (`tools/guards/keylint/driver/src/random.rs`) judges them in every unit it analyses, test units
-   included, with the error prefix `randomness:`; their data is one file, `tools/guards/keylint/support/src/random_sites.rs`
-   (`DRAW_SITES`, `GENERATOR_TYPES`, `RNG_IMPL_SITES`), which the lexical scans read too. `docs/dev.md`, "The randomness
-   rules", describes the mechanism; this rule states what it holds.
-   - *Rule V.* A value of one of the four generator types of `GENERATOR_TYPES` (`rand_core::OsRng`, `getrandom::SysRng`,
-     `rand::rngs::ThreadRng`, `rand::rngs::mock::StepRng`) in the type-check results of any body or item is an error,
-     whatever its spelling (a glob, a full path, a struct literal, an alias or an inferred `Default` name no type that
-     clippy sees), except in the body of a draw function of `DRAW_SITES` that lists that generator. `DRAW_SITES` holds
-     one site, `pigeon-crypto` `src/random.rs`, with two draw functions that list `rand_core::OsRng`: `random::fill` and the
-     `EntropySource` implementation of `OperatingSystem` (`random::{impl#0}::try_fill`). `ThreadRng` and `StepRng` are
-     listed by no draw function. The two draw functions keep a fn-level `#[expect(clippy::disallowed_types)]`, so the
-     suppression-site digest of rule 4 pins their bodies.
-   - *Clause (c).* Every local `impl` of a trait that a crate named `rand_core` defines matches one row of
-     `RNG_IMPL_SITES` (package, file, trait, self type), once. The four rows are the files of rule 8.
-   - *Fail closed, both directions.* A draw row whose generator resolves in no loaded crate, a unit that loads
-     `rand_core` but resolves no trait of it, and a row that no unit saw are errors, so the data cannot go stale.
+9. What the lexical scans of rules 1, 4 and 8 cannot name by spelling is held by clippy rows over every re-export
+   path, a census of the dependency graph, and a per-function allowance in the draw-site scan. The compiler-level
+   `keylint` rules V and (c) that held it before are retired;
+   the data of the scans is one file, `tools/guards/src/random_sites.rs` (`DRAW_SITES`, `GENERATOR_TYPES`,
+   `RNG_IMPL_SITES`). `docs/dev.md`, "The randomness rules", describes the mechanism; this rule states what it holds.
+   - *Generator types by rows.* `GENERATOR_TYPES` (`rand_core::OsRng`, `getrandom::SysRng`,
+     `rand::rngs::ThreadRng`, `rand::rngs::mock::StepRng`) are `disallowed-types` rows of `crates/crypto/clippy.toml`
+     and `tools/guards/clippy-bans.toml`. clippy matches the defining item, so a type reached through any re-export
+     path (`argon2::password_hash::rand_core::OsRng`, `sha2::digest::common::getrandom::SysRng`, the 13 paths of the
+     census) is reported; each path is a permanent fixture spelling of the `rand-spellings` member of
+     `tools/guards/fixtures/clippy-bans`, red without its row. `just census` lists the generator types that the
+     packages of the graph define and compares them with the rows both ways, and a re-export under another name than
+     `OsRng` or `SysRng` is red.
+   - *Value positions.* clippy does not see the value of a unit struct (`let _ = argon2::password_hash::rand_core::OsRng;`).
+     `tools/guards/src/drawsite.rs` refuses an `OsRng` or `SysRng` identifier in any path segment or value position of
+     non-test code in every file; in `pigeon-crypto` `src/random.rs` it is allowed only inside the bodies of the draw
+     functions of `DRAW_SITES` that list it: `random::fill` and the `EntropySource` implementation of `OperatingSystem`
+     (`random::{impl#0}::try_fill`). `ThreadRng` and `StepRng` are listed by no draw function. The two draw functions
+     keep a fn-level `#[expect(clippy::disallowed_types)]`, so the suppression-site digest of rule 4 pins their bodies.
+   - *Implementations.* Every `impl` of a generator trait matches one row of `RNG_IMPL_SITES` (rule 8, `rngimpl.rs`).
+   - *Held less than before.* The per-body identity of the draw functions by the type the compiler recorded (an
+     alias or an inferred `Default` that names no type) is no longer judged; the scans hold the careless spellings and
+     the suppression-site digest pins the two draw bodies. Two shapes that the retired rule V judged are now judged by
+     nothing: (1) a generator value in test code (`tests/` files and `cfg(test)` modules), because the retired rule read
+     every unit the driver analysed, tests included, while the draw-site scan skips test code and clippy does not see
+     the value of a unit struct; (2) a generator value that a dependency function returns with no type spelled at the
+     call (`let rng = dependency::make_rng();`), which neither a clippy row nor the scan names. A type alias
+     (`type Os = OsRng;`) is red outside the draw functions and unseen only inside one of them. A hit of the census that
+     no row can name keeps the retired rules in force; the census finds none today.
    - *Clippy bans.* The block "randomness bans" of `tools/guards/clippy-bans.toml` holds 39 entries: the four generator
      types, and the functions and methods that draw from or seed a generator by name (`getrandom`, `rand`,
-     `rand_core::SeedableRng`, `rand_pcg`, `rustix`, `libc`). clippy sees only spellings, which is why rule V reads the
-     type; `tools/guards/tests/clippy_bans.rs` holds the type entries equal to `GENERATOR_TYPES`.
+     `rand_core::SeedableRng`, `rand_pcg`, `rustix`, `libc`); `tools/guards/tests/clippy_bans.rs` holds the type entries
+     equal to `GENERATOR_TYPES`.
 
 ### 3.9 Module notes: the random draws, the hedged keys and their seals in `crates/crypto`
 

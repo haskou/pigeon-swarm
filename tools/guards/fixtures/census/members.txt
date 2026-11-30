@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Planted workspace members of the census fixture, one name per line.
+ours

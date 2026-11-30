@@ -98,7 +98,6 @@ pub mod macrorng;
 pub mod packagekinds;
 #[path = "../keylint/support/src/pinned_sites.rs"]
 pub mod pinned_sites;
-#[path = "../keylint/support/src/random_sites.rs"]
 pub mod random_sites;
 pub mod randscan;
 pub mod report;

@@ -269,8 +269,8 @@ impl CrateScan<'_> {
                 format!("{shown}:{}: {}", finding.line, finding.detail),
             );
         }
-        let allowed = rules::draw_site_names(name, shown);
-        for finding in drawsite::findings(src, allowed, self.checks.getrandom_names) {
+        let site = rules::draw_site(name, shown);
+        for finding in drawsite::findings(src, site, self.checks.getrandom_names) {
             self.report.push(
                 Rule::DrawSite,
                 name,

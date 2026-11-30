@@ -19,6 +19,40 @@ const RANDOMNESS_PACKAGES: [&str; 6] = [
     "libc",
 ];
 
+/// The thirteen public paths of the generator census (ADR 0013 section 3.1 rule 9): every path of the direct
+/// dependencies of `pigeon-crypto` that resolves to `OsRng`, `SysRng`, `ThreadRng` or `StepRng`, written with the
+/// package names of `rand-spellings/Cargo.toml` (`rand09` is `rand` 0.9). The census recipe (`just census`) holds the
+/// defining packages against the type rows both ways; each path here has a spelling file that names the type through
+/// it, and the real rows report it (`every_spelling_of_a_randomness_ban_is_reported`), so a path loses its row only
+/// with a red test.
+const GENERATOR_CENSUS: [&str; 13] = [
+    "argon2::password_hash::rand_core::OsRng",
+    "hkdf::hmac::digest::common::getrandom::SysRng",
+    "hmac::digest::common::getrandom::SysRng",
+    "ml_dsa::common::getrandom::SysRng",
+    "ml_dsa::signature::digest::common::getrandom::SysRng",
+    "p256::elliptic_curve::common::getrandom::SysRng",
+    "rand09::prelude::ThreadRng",
+    "rand09::rngs::mock::StepRng",
+    "rand09::rngs::ThreadRng",
+    "rand09::rngs::OsRng",
+    "rand09::rand_core::OsRng",
+    "sha2::digest::common::getrandom::SysRng",
+    "shake::digest::common::getrandom::SysRng",
+];
+
+/// The census packages whose exact pins the fixture manifest must hold at a locked version.
+const CENSUS_PACKAGES: [&str; 8] = [
+    "argon2",
+    "crypto-common",
+    "hkdf",
+    "hmac",
+    "ml-dsa",
+    "p256",
+    "sha2",
+    "shake",
+];
+
 /// The fixture manifests that pin the packages above; the other members load them through
 /// `deps/randomness-versions`.
 const PINNING_MANIFESTS: [&str; 3] = [
@@ -110,6 +144,53 @@ fn every_spelling_of_a_randomness_ban_is_reported() {
 }
 
 #[test]
+fn every_path_of_the_generator_census_is_named_by_a_spelling_that_the_rows_report() {
+    let directory = fixture_root().join("workspace/rand-spellings/src/spellings");
+    let sources: Vec<String> = fs::read_dir(&directory)
+        .expect("the spellings directory")
+        .map(|entry| fs::read_to_string(entry.expect("directory entry").path()).unwrap_or_default())
+        .collect();
+    for path in GENERATOR_CENSUS {
+        let owners = sources
+            .iter()
+            .filter(|source| source.contains(path))
+            .count();
+        assert!(
+            owners >= 1,
+            "the census path `{path}` is named by no spelling file: the real rows are not shown to report it"
+        );
+    }
+    let census_files = sources
+        .iter()
+        .filter(|source| source.contains("Generator census"))
+        .count();
+    assert_eq!(
+        census_files, 10,
+        "the ten spelling files that the census adds (the other three paths are the older spellings)"
+    );
+}
+
+#[test]
+fn the_census_dependencies_of_the_fixture_are_pinned_at_locked_versions() {
+    let lock = fs::read_to_string(repository_root().join("Cargo.lock")).expect("the lock");
+    let manifest = fs::read_to_string(fixture_root().join("workspace/rand-spellings/Cargo.toml"))
+        .expect("manifest");
+    for name in CENSUS_PACKAGES {
+        let locked = locked_versions(&lock, name);
+        let pinned = pinned_versions(&manifest, name);
+        assert_eq!(
+            pinned.len(),
+            1,
+            "{name} must carry one exact `=x.y.z` pin: {pinned:?}"
+        );
+        assert!(
+            pinned.is_subset(&locked),
+            "the fixture pins `{name}` at {pinned:?}, which the repository lock does not hold ({locked:?})"
+        );
+    }
+}
+
+#[test]
 fn the_generator_types_and_the_type_entries_of_the_list_are_the_same_set() {
     let entries: BTreeSet<String> = real_list()
         .bans
@@ -124,7 +205,7 @@ fn the_generator_types_and_the_type_entries_of_the_list_are_the_same_set() {
         .collect();
     assert_eq!(
         generators, entries,
-        "GENERATOR_TYPES (keylint/support/src/random_sites.rs, rule V) and the randomness type entries of the ban list differ: a type rule V forbids must be banned by name too, and the other way round"
+        "GENERATOR_TYPES (src/random_sites.rs) and the randomness type entries of the ban list differ: a type the scans name must be banned by name too, and the other way round"
     );
 }
 
@@ -166,10 +247,6 @@ fn pinned_versions(manifest: &str, name: &str) -> BTreeSet<String> {
 #[test]
 fn the_fixture_pins_are_the_versions_of_the_repository_lock() {
     let root_lock = fs::read_to_string(repository_root().join("Cargo.lock")).expect("the lock");
-    let driver_lock = fs::read_to_string(
-        repository_root().join("tools/guards/keylint/fixtures/random/Cargo.lock"),
-    )
-    .expect("the lock of the driver fixture workspace");
     for name in RANDOMNESS_PACKAGES {
         let locked = locked_versions(&root_lock, name);
         assert!(!locked.is_empty(), "{name} is not in the repository lock");
@@ -191,11 +268,6 @@ fn the_fixture_pins_are_the_versions_of_the_repository_lock() {
         assert_eq!(
             all_pinned, locked,
             "the fixture pins of `{name}` and the versions of the repository lock differ: the fixtures must load every locked version"
-        );
-        let driver_versions = locked_versions(&driver_lock, name);
-        assert!(
-            driver_versions.is_subset(&locked),
-            "the lock of keylint/fixtures/random holds a version of `{name}` that the repository lock does not"
         );
     }
 }

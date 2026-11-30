@@ -20,7 +20,7 @@ check_wasm_platform ()
     local reports=$pass_dir/reports;
     ( cd "$root" && nightly_cargo clean --package pigeon-platform --target wasm32-unknown-unknown --target-dir "$workspace_target" );
     keylint_graph_basis -p pigeon-platform --target wasm32-unknown-unknown --all-targets --all-features;
-    ( cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" KEYLINT_MACRO_ORIGIN=judge RUSTC_WORKSPACE_WRAPPER="$driver" RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" cargo check -p pigeon-platform --target wasm32-unknown-unknown --all-targets --all-features --locked )
+    ( cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" KEYLINT_BUILD=workspace RUSTC_WORKSPACE_WRAPPER="$driver" RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" cargo check -p pigeon-platform --target wasm32-unknown-unknown --all-targets --all-features --locked )
 }
 
 # One feature set and profile of the workspace check: a clean slate for the members (cargo skips a unit
@@ -59,7 +59,7 @@ check_workspace ()
     while read -r member; do
         ( cd "$root" && nightly_cargo clean --package "$member" --target-dir "$workspace_target" ${profile:+"$profile"} );
     done < <("$helper" members --metadata "$metadata" "${members_basis[@]}");
-    ( cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" KEYLINT_MACRO_ORIGIN=judge RUSTC_WORKSPACE_WRAPPER="$driver" RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" cargo check --all-targets --keep-going --locked "${pass_arguments[@]}" );
+    ( cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" KEYLINT_BUILD=workspace RUSTC_WORKSPACE_WRAPPER="$driver" RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" cargo check --all-targets --keep-going --locked "${pass_arguments[@]}" );
     if [ "${coverage_basis[0]}" = --graph ]; then
         cp "${coverage_basis[1]}" "$pass_dir/graph.json";
         printf '%s\n' --graph graph.json > "$pass_dir/basis";
@@ -95,8 +95,8 @@ keylint_graph_basis ()
 # The passes of a run, one line each: `name<TAB>kind<TAB>triple<TAB>profile<TAB>features<TAB>units`, in run order, for the
 # metadata file `$1` (`cargo metadata --no-deps`, for the plan of the member-alone rows, `pmc_plan`). The rows come from two
 # reviewed tables: passes.tsv (`name kind triple profile features units gate`: the workspace passes, the wasm run of the
-# platform and the release builds of the shipped binaries each alone; every row is validated by `keylint_plan_row`) and macro-origin-runs.tsv
-# (the product and wasm build rows, which `keylint_macro_runs_verdict` compares with the recipes). Each table and the member plan are read with
+# platform and the release builds of the shipped binaries each alone; every row is validated by `keylint_plan_row`) and product-runs.tsv
+# (the product and wasm build rows, which `keylint_product_runs_verdict` compares with the recipes). Each table and the member plan are read with
 # their status checked, and a member plan with no member is refused. A row whose package is not selected is left out
 # (a card run defers it to the gate). The tuple of a row is `triple|profile|features|units` (`keylint_tuple`).
 # The executor of the workspace stage and the merge stage both read this plan, so what ran is what is judged.
@@ -111,7 +111,7 @@ keylint_plan ()
         keylint_gate_selected "$gate" || continue;
         printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$kind" "$triple" "$profile" "$features" "$units";
     done <<< "$rows";
-    rows=$(keylint_table_rows "$here/macro-origin-runs.tsv") || return 1;
+    rows=$(keylint_table_rows "$here/product-runs.tsv") || return 1;
     while IFS='	' read -r kind name arguments; do
         case $kind in 
             artifact)
@@ -144,7 +144,7 @@ keylint_plan ()
                 }
             ;;
             *)
-                keylint_die "macro-origin-runs.tsv has the unknown kind '$kind'"
+                keylint_die "product-runs.tsv has the unknown kind '$kind'"
             ;;
         esac;
     done <<< "$rows"
@@ -305,11 +305,11 @@ keylint_tuple ()
 
 # The build rows of the product (the artifacts, each member alone, the wasm tests, the shipped release builds), each under the driver as
 # built: `product_run <label> <profile flag or empty> <target flag or empty> <cargo check arguments...>`. Each differs from
-# every workspace run in the feature set cargo unifies, so a macro crate that no workspace run expands can expand here, and the
+# every workspace run in the feature set cargo unifies, so the key rule runs on code that no workspace run compiles, and the
 # shipped branch of the adapter crate (without its `test-support` dev-dependency) is compiled only here. Every row starts from a
 # clean slate of the members for its profile and target (a fresh unit never starts the driver), files the unit graph cargo plans
-# for it as its coverage basis, and must file a report. The driver runs in `judge-product` mode: the macro-origin rule and the key
-# rule, without the suppression-site rule, which is judged over the workspace runs whose pinned sites are those of their feature sets.
+# for it as its coverage basis, and must file a report. The driver runs with `KEYLINT_BUILD=product`: the key rule and the adapter rules,
+# without the suppression-site rule, which is judged over the workspace runs whose pinned sites are those of their feature sets.
 # shellcheck disable=SC2154 # a variable that keylint_init (lib.sh) sets before any stage runs
 product_run () 
 { 
@@ -320,7 +320,7 @@ product_run ()
     done < <("$helper" members --metadata "$product_metadata");
     echo "keylint: product row $label: cargo check --locked $*${profile:+ $profile}${target:+ --target $target}";
     keylint_graph_basis "$@" ${profile:+"$profile"} ${target:+--target "$target"};
-    ( cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" KEYLINT_MACRO_ORIGIN=judge-product RUSTC_WORKSPACE_WRAPPER="$driver" RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" cargo check --locked "$@" ${profile:+"$profile"} ${target:+--target "$target"} );
+    ( cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" KEYLINT_BUILD=product RUSTC_WORKSPACE_WRAPPER="$driver" RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" cargo check --locked "$@" ${profile:+"$profile"} ${target:+--target "$target"} );
     [ -n "$(ls -A "$reports")" ] || keylint_die "the product row '$label' filed no driver report (every unit was fresh, or the driver never ran)"
 }
 

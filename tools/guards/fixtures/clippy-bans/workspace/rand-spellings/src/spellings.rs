@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One file per spelling of a banned randomness item; each file holds exactly one hit.
 
+pub mod census_argon2_os_rng;
+pub mod census_hkdf_sys_rng;
+pub mod census_hmac_sys_rng;
+pub mod census_ml_dsa_common_sys_rng;
+pub mod census_ml_dsa_signature_sys_rng;
+pub mod census_p256_sys_rng;
+pub mod census_rand_prelude_thread_rng;
+pub mod census_rand_rand_core_os_rng;
+pub mod census_sha2_sys_rng;
+pub mod census_shake_sys_rng;
 pub mod ctor_turbofish;
 pub mod fill_03;
 pub mod fill_04;

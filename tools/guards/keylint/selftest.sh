@@ -109,13 +109,13 @@ mutate() {
   printf '%s' "$out$rest"
 }
 
-# The product and wasm build rows of the macro-origin check (PS-855, criterion C4): the run list equals what
+# The product and wasm build rows of the key rule: the run list equals what
 # the justfile `product` recipe and tools/dev/wasm/wasm-test.sh make, a row the recipes lack and a recipe row
 # the list lacks both fail.
-runs_text=$(cat "$here/macro-origin-runs.tsv")
+runs_text=$(cat "$here/product-runs.tsv")
 justfile_text=$(cat "$here/../../../justfile")
 wasm_text=$(cat "$here/../../dev/wasm/wasm-test.sh")
-runs_verdict() { keylint_macro_runs_verdict "$1" "${2:-$justfile_text}" "${3:-$wasm_text}"; }
+runs_verdict() { keylint_product_runs_verdict "$1" "${2:-$justfile_text}" "${3:-$wasm_text}"; }
 check "the run list equals the rows the recipes make" OK "$(verdict runs_verdict "$runs_text")"
 check "a planted extra product row is refused" REFUSED "$(verdict runs_verdict "$runs_text"$'\nartifact\textra\t-p pigeon-store')"
 check "a planted extra wasm row is refused" REFUSED "$(verdict runs_verdict "$runs_text"$'\nwasm\tother\t-p pigeon-crypto --test other')"
@@ -137,7 +137,7 @@ check "a wasm script without a run_target line is refused" REFUSED "$(verdict ru
 # a line of another shape is refused, so a build that no row of the list covers cannot join a recipe.
 product_build_line=$'    bash tools/dev/product-artifact-check.sh build -p pigeon-node -p pigeon-cli\n'
 wasm_script_line=$'    bash tools/dev/wasm/wasm-test.sh\n'
-classified() { keylint_macro_runs_classified "${1:-$justfile_text}" "${2:-$wasm_text}"; }
+classified() { keylint_product_runs_classified "${1:-$justfile_text}" "${2:-$wasm_text}"; }
 check "the recipes and the script of the repository are classified" OK "$(verdict classified)"
 check "planted: a cargo build line in the product recipe is refused" "REFUSED (is not one the recipe may hold)" "$(reason_of 'is not one the recipe may hold' classified "$(mutate "$justfile_text" "$product_build_line" "$product_build_line"$'    cargo build --locked --release -p pigeon-cli --features x\n')")"
 check "planted: a renamed artifact script in the product recipe is refused" "REFUSED (is not one the recipe may hold)" "$(reason_of 'is not one the recipe may hold' classified "$(mutate "$justfile_text" "$product_build_line" "${product_build_line//artifact-check/artifact-check-v2}")")"
@@ -581,8 +581,8 @@ check "an unknown mode of the controls is refused" REFUSED "$(verdict keylint_me
 merge_with_controls() { # merge_with_controls <body of keylint_merge_controls>: the merge stage over a stand-in for its controls, up to the comparison of their count
   ( KEYLINT_PASSES=$seq_passes KEYLINT_ROOT=$repo_root; export KEYLINT_PASSES KEYLINT_ROOT; unset KEYLINT_SCOPE; keylint_init; KEYLINT_RUN=tok; KEYLINT_REQUESTED="workspace merge"; keylint_merge_stages() { return 0; }; eval "keylint_merge_controls() { $1; }"; keylint_merge )
 }
-check "planted: a merge that runs only the plan controls is refused" "REFUSED (the controls judged 7, the merge runs 12)" "$(reason_of 'the controls judged 7, the merge runs 12' merge_with_controls 'merge_controls=7')"
-check "a control of the merge is replaced by one that judges nothing: the count stays" "REFUSED (the controls judged 0, the merge runs 12)" "$(reason_of 'the controls judged 0, the merge runs 12' merge_with_controls 'merge_controls=0')"
+check "planted: a merge that runs only the plan controls is refused" "REFUSED (the controls judged 7, the merge runs 10)" "$(reason_of 'the controls judged 7, the merge runs 10' merge_with_controls 'merge_controls=7')"
+check "a control of the merge is replaced by one that judges nothing: the count stays" "REFUSED (the controls judged 0, the merge runs 10)" "$(reason_of 'the controls judged 0, the merge runs 10' merge_with_controls 'merge_controls=0')"
 check "a control whose anchor moved is refused, not run unmutated" "REFUSED (is in keylint_merge_plan 0 times, not once)" "$(reason_of 'is in keylint_merge_plan 0 times, not once' keylint_merge_mutant keylint_merge_plan 'no such anchor in the function' x)"
 check "a control whose anchor is twice in the function is refused" "REFUSED (times, not once)" "$(reason_of 'times, not once' keylint_merge_mutant keylint_merge_plan 'problems=1;' x)"
 
@@ -623,7 +623,7 @@ plan_run() { # plan_run <passes.tsv text> <metadata file>: keylint_plan over a c
   rm -rf "$tables"
   mkdir -p "$tables"
   printf '%s\n' "$1" > "$tables/passes.tsv"
-  cp "$here/macro-origin-runs.tsv" "$tables/"
+  cp "$here/product-runs.tsv" "$tables/"
   ( KEYLINT_PASSES=$seq_passes KEYLINT_ROOT=$repo_root; export KEYLINT_PASSES KEYLINT_ROOT; unset KEYLINT_SCOPE; keylint_init; plan_in "$tables" "$2" )
 }
 plan_in() { local here=$1; shift; keylint_plan "$@"; } # plan_in <tables folder> <metadata file>: keylint_plan reads the tables of `here`, which is its caller's local
@@ -875,7 +875,7 @@ check "the key first in a long planted-configuration output is accepted" OK "$(v
 # Refusals whose match sits before the tail (a fail-open site if the match is lost): the site's OWN reason.
 check "a_printed_marker_before_a_long_tail is refused for the printed value" "REFUSED (printed a value)" "$(reason_of 'printed a value' keylint_config_control_verdict planted 1 "$(padded PLANTED_VALUE_MARKER)"$'\nbuild.rustflags' build.rustflags PLANTED_VALUE_MARKER)"
 comment_tail=$(awk 'BEGIN { for (line = 0; line < 22000; line++) print "    # tail line of the long text, not a recipe line" }')
-members_rows=$(keylint_macro_runs_expected "product:"$'\n    bash tools/dev/product-member-check.sh\n    bash tools/dev/product-artifact-check.sh build -p pigeon-node\n'"$comment_tail"$'\n\nwasm:\n    bash tools/dev/wasm/wasm-test.sh' "$wasm_text") || true
+members_rows=$(keylint_product_runs_expected "product:"$'\n    bash tools/dev/product-member-check.sh\n    bash tools/dev/product-artifact-check.sh build -p pigeon-node\n'"$comment_tail"$'\n\nwasm:\n    bash tools/dev/wasm/wasm-test.sh' "$wasm_text") || true
 check "a_member_check_line_before_a_long_tail_derives_the_members_row" 1 "$(grep -c '^members' <<<"$members_rows" || true)"
 
 # The scan (rules 1 and 2 of lib.sh, shell_pipes.py). The plants are text, the scan reads them like a script.

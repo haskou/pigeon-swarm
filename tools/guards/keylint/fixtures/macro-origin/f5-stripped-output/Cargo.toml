@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-# F5: the whole output of the paste! call is removed by cfg under clippy (a Drop impl that only the
-# product has). The expansion record exists all the same.
-[workspace]
-members = ["crates/m"]
-resolver = "3"

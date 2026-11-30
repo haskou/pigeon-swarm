@@ -23,12 +23,10 @@ mod cfgs;
 mod chain;
 mod climb;
 mod dead;
-mod foreign_glob;
 mod glob_sibling;
 mod local_macro;
 mod macro_definitions;
 mod foreign_macros;
-mod macro_sites;
 mod pass_through;
 mod split_ident;
 

@@ -93,8 +93,6 @@ fn report(package: &str, entry: &str, test: bool, section: SuppressionSection) -
         violations: 0,
         adapter: None,
         suppressions: section,
-        macros: crate::macro_origin::MacroSection::empty(""),
-        random: crate::random_report::RandomSection::default(),
     }
 }
 

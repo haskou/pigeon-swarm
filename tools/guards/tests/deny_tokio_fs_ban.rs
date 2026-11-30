@@ -9,6 +9,9 @@
 //! a stub user that asks for `fs` must fail, and one that does not must pass (the
 //! positive control, so a broken harness cannot report "denied" for every input).
 
+#[path = "support/policy_without_allow.rs"]
+mod policy_without_allow;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -60,14 +63,7 @@ impl Scratch {
             "{}",
             String::from_utf8_lossy(&lock.stderr)
         );
-        Command::new("cargo")
-            .args(["deny", "--manifest-path"])
-            .arg(&manifest)
-            .arg("--config")
-            .arg(root_policy())
-            .args(["check", "bans"])
-            .output()
-            .expect("cargo-deny is part of the ./dev image; run this test through ./dev")
+        policy_without_allow::check_bans(&manifest, &root_policy())
     }
 }
 

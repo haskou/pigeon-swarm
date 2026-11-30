@@ -10,6 +10,9 @@
 //! changed list is compared with `Cargo.lock` (a stale wrapper is only a warning of cargo-deny, so
 //! this comparison is what fails it), and the graph settings that the controls rely on are pinned.
 
+#[path = "support/policy_without_allow.rs"]
+mod policy_without_allow;
+
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -121,8 +124,15 @@ impl Scratch {
         fs::write(directory.join("Cargo.toml"), manifest).expect("write Cargo.toml");
     }
 
-    /// `cargo deny check bans` for crate `name` under `policy`.
+    /// `cargo deny check bans` for crate `name` under `policy` without its closed `[bans] allow` list
+    /// (the stubs of these tests are not in it; `policy_without_allow.rs`).
     fn check_bans(&self, name: &str, policy: &Path) -> Output {
+        let stripped = policy_without_allow::without_allow(policy);
+        self.deny_bans(name, stripped.path())
+    }
+
+    /// `cargo deny check bans` for crate `name` under exactly `policy`.
+    fn deny_bans(&self, name: &str, policy: &Path) -> Output {
         let manifest = self.0.join(name).join("Cargo.toml");
         let lock = Command::new("cargo")
             .args(["generate-lockfile", "--offline", "--manifest-path"])
@@ -508,4 +518,208 @@ fn a_feature_outside_a_row_or_a_missing_one_fails_and_the_exact_set_passes() {
             "{name}@{version}: a set that is not the exact one passed:\n{report}"
         );
     }
+}
+
+/// The planted policy of the closed-list controls: the settings of the root policy that matter here and an
+/// `allow` list of `rows` (each the inside of one inline table, `name = ".." , version = "=.."`).
+fn planted_policy(scratch: &Scratch, file: &str, rows: &[&str]) -> PathBuf {
+    let rows: String = rows
+        .iter()
+        .map(|row| ["    { ", row, " },\n"].concat())
+        .collect();
+    let path = scratch.0.join(file);
+    fs::write(
+        &path,
+        format!(
+            "[graph]\nall-features = true\n\n[bans]\nmultiple-versions = \"allow\"\nwildcards = \"deny\"\nallow-wildcard-paths = true\nallow = [\n{rows}]\n"
+        ),
+    )
+    .expect("write the planted policy");
+    path
+}
+
+const OURS: &str = "name = \"ours\"";
+const FOO: &str = "name = \"foo\", version = \"=1.0.0\"";
+const BAR: &str = "name = \"bar\", version = \"=2.0.0\"";
+
+/// `ours` (a member) depends on `foo` and `bar`; `foo` is locked at `foo_version`.
+fn planted_graph(name: &str, foo_version: &str) -> Scratch {
+    let scratch = Scratch::new(name);
+    scratch.krate("foo", foo_version, "");
+    scratch.krate("bar", "2.0.0", "");
+    scratch.krate(
+        "ours",
+        "0.0.0",
+        "[dependencies]\nfoo = { path = \"../foo\" }\nbar = { path = \"../bar\" }\n",
+    );
+    scratch
+}
+
+#[test]
+fn the_closed_allow_list_passes_the_listed_graph_and_refuses_each_deviation() {
+    // Positive control: every package of the graph is a row (the member by name, the others pinned `=x.y.z`).
+    let green = planted_graph("allow-green", "1.0.0");
+    let all = planted_policy(&green, "all.toml", &[OURS, FOO, BAR]);
+    let output = green.deny_bans("ours", &all);
+    assert!(
+        output.status.success(),
+        "the listed graph is refused:\n{}",
+        text(&output)
+    );
+    // Control 1: a package that is not in the list.
+    let without_bar = planted_policy(&green, "no-bar.toml", &[OURS, FOO]);
+    let output = green.deny_bans("ours", &without_bar);
+    assert!(!output.status.success(), "an unlisted package passed");
+    assert!(
+        text(&output).contains("crate 'bar = 2.0.0' is not explicitly allowed"),
+        "{}",
+        text(&output)
+    );
+    // The workspace member needs a row too: a non-empty list denies it by name.
+    let without_member = planted_policy(&green, "no-member.toml", &[FOO, BAR]);
+    let output = green.deny_bans("ours", &without_member);
+    assert!(
+        !output.status.success(),
+        "an unlisted workspace member passed"
+    );
+    assert!(
+        text(&output).contains("crate 'ours = 0.0.0' is not explicitly allowed"),
+        "{}",
+        text(&output)
+    );
+    // Control 2: the same name at another version (the list pins `=1.0.0`, the lock says 1.0.1).
+    let bumped = planted_graph("allow-bumped", "1.0.1");
+    let pinned = planted_policy(&bumped, "pinned.toml", &[OURS, FOO, BAR]);
+    let output = bumped.deny_bans("ours", &pinned);
+    assert!(
+        !output.status.success(),
+        "another version of a listed package passed"
+    );
+    assert!(
+        text(&output).contains("crate 'foo = 1.0.1' is not explicitly allowed"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn a_ban_row_still_fires_on_a_package_that_the_closed_allow_list_also_names() {
+    // 14 packages of the real graph are in the allow list and in a `[[bans.deny]]` row (`getrandom`, `ring`,
+    // `rusqlite`, `libp2p`, ...): the list is no way around a row. `foo` is listed and banned except under the
+    // wrapper `somebody-else`; `ours` is not that wrapper, so the ban must fire.
+    let scratch = planted_graph("allow-and-deny", "1.0.0");
+    let policy = planted_policy(&scratch, "both.toml", &[OURS, FOO, BAR]);
+    let mut banned = fs::read_to_string(&policy).expect("read the planted policy");
+    banned.push_str("\n[[bans.deny]]\ncrate = \"foo\"\nwrappers = [\"somebody-else\"]\n");
+    fs::write(&policy, banned).expect("write the planted policy");
+    let output = scratch.deny_bans("ours", &policy);
+    assert!(
+        !output.status.success(),
+        "a listed package under a ban row passed:\n{}",
+        text(&output)
+    );
+    assert!(text(&output).contains("foo"), "{}", text(&output));
+    // The same policy with the right wrapper passes: the ban row is what failed it, not the list.
+    let wrapped = fs::read_to_string(&policy)
+        .expect("read")
+        .replace("somebody-else", "ours");
+    fs::write(&policy, wrapped).expect("write");
+    let output = scratch.deny_bans("ours", &policy);
+    assert!(
+        output.status.success(),
+        "the wrapped package is refused:\n{}",
+        text(&output)
+    );
+}
+
+/// The real `deny.toml` over the real lock, with the allow list edited by `edit`; `None` when the edit is the
+/// identity (the positive control).
+fn real_graph_with(edit: impl Fn(&str) -> String) -> Output {
+    let scratch = Scratch::new("allow-real");
+    let policy = scratch.0.join("deny.toml");
+    let source = fs::read_to_string(root_policy()).expect("read deny.toml");
+    fs::write(&policy, edit(&source)).expect("write the edited policy");
+    Command::new("cargo")
+        .args(["deny", "--offline", "--locked", "--manifest-path"])
+        .arg(repository_root().join("Cargo.toml"))
+        .arg("--config")
+        .arg(&policy)
+        .args(["check", "bans"])
+        .output()
+        .expect("cargo-deny is part of the ./dev image; run this test through ./dev")
+}
+
+#[test]
+fn the_real_allow_list_passes_the_current_lock_and_each_edit_of_it_is_refused() {
+    let output = real_graph_with(str::to_owned);
+    assert!(
+        output.status.success(),
+        "the current lock is refused:\n{}",
+        text(&output)
+    );
+    // An unlisted package: the first external row is dropped.
+    let output = real_graph_with(|source| {
+        let row = source
+            .lines()
+            .find(|line| line.starts_with("    { name = \"") && line.contains("version = \"="))
+            .expect("a pinned row");
+        source.replacen(&format!("{row}\n"), "", 1)
+    });
+    assert!(
+        !output.status.success(),
+        "a package missing from the list passed"
+    );
+    assert!(
+        text(&output).contains("is not explicitly allowed"),
+        "{}",
+        text(&output)
+    );
+    // A row that pins a version the lock does not hold: the locked one is not allowed any more.
+    let output = real_graph_with(|source| {
+        let row = source
+            .lines()
+            .find(|line| line.starts_with("    { name = \"") && line.contains("version = \"="))
+            .expect("a pinned row");
+        let start = row.find("version = \"=").expect("a pin") + "version = \"=".len();
+        let end = start + row[start..].find('"').expect("the end of the pin");
+        source.replacen(
+            row,
+            &format!("{}999.999.999{}", &row[..start], &row[end..]),
+            1,
+        )
+    });
+    assert!(
+        !output.status.success(),
+        "a pin at an unlocked version passed"
+    );
+    assert!(
+        text(&output).contains("is not explicitly allowed"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn stripping_the_allow_list_keeps_every_other_row_and_refuses_a_policy_without_one() {
+    let source = "[licenses]\nallow = [\n    \"MIT\",\n]\n\n[bans]\nwildcards = \"deny\"\nallow = [\n    { name = \"a\" },\n]\n\n[[bans.deny]]\ncrate = \"x\"\n";
+    let stripped = policy_without_allow::strip_bans_allow(source);
+    assert!(
+        stripped.contains("allow = [\n    \"MIT\",\n]"),
+        "the licence list went: {stripped}"
+    );
+    assert!(
+        stripped.contains("wildcards = \"deny\"") && stripped.contains("crate = \"x\""),
+        "{stripped}"
+    );
+    assert!(
+        !stripped.contains("{ name = \"a\" }"),
+        "the bans list stayed: {stripped}"
+    );
+    let refused = std::panic::catch_unwind(|| {
+        policy_without_allow::strip_bans_allow("[bans]\nwildcards = \"deny\"\n")
+    });
+    assert!(
+        refused.is_err(),
+        "a policy with no list was stripped without a complaint"
+    );
 }

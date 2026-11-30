@@ -9,7 +9,7 @@
 //! while the node's text and digest stay the same; refusing the macro closes that. `include!` and its
 //! siblings load code the digest never read, so they are refused even though they are standard macros.
 
-use crate::origin::is_sysroot_macro;
+use crate::expansions::is_sysroot_macro;
 use pigeon_keylint_support::suppressions::node_digest;
 use rustc_attr_ir::LangItem;
 use rustc_hir::def::Res;

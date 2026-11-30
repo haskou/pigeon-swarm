@@ -58,13 +58,19 @@ fn sent_nothing(run: &Run) {
     assert!(!run.stderr.contains(SENT_LINE), "{}", run.stderr);
 }
 
+/// The gate of `approve-link` through the real binary: a wrong password, and a
+/// gate with no password line (the opening password and `--password-file` are
+/// never the gate) each send nothing. The three runs of the existing device go
+/// against one new device, which still receives nothing at the end.
 #[test]
-fn a_wrong_password_on_the_approving_device_sends_nothing() {
+fn approve_link_sends_nothing_for_a_wrong_password_or_a_gate_with_no_password_line() {
     let scene = Scene::new();
     let before = scene.served_version();
     let _slot = memory_slot();
     let mut new = scene.link_device("warn");
     let (code, _) = shown_code(&mut new);
+
+    // A wrong password at the gate.
     let mut existing = scene.approve_link("warn");
     up_to_the_send_question(&mut existing, &code);
     existing.write_line("yes");
@@ -79,16 +85,7 @@ fn a_wrong_password_on_the_approving_device_sends_nothing() {
         run.stderr
     );
     sent_nothing(&run);
-    received_nothing([new], &scene, before);
-}
 
-#[test]
-fn the_opening_password_and_the_password_file_are_never_the_gate() {
-    let scene = Scene::new();
-    let before = scene.served_version();
-    let _slot = memory_slot();
-    let mut new = scene.link_device("warn");
-    let (code, _) = shown_code(&mut new);
     let no_gate = failure("no password was read to confirm the send; nothing was sent");
 
     // The opening password on standard input, then the code and the yes, then
@@ -131,6 +128,7 @@ fn the_opening_password_and_the_password_file_are_never_the_gate() {
         .expect_no_password()
         .expect_last_line(&no_gate);
     sent_nothing(&run);
+
     received_nothing([new], &scene, before);
 }
 

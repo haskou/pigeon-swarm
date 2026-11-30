@@ -556,16 +556,3 @@ fn an_observation_with_an_anchor_that_does_not_match_the_set_is_refused() {
         Err(ObservationError::InvalidAnchor)
     );
 }
-
-#[test]
-fn a_refused_list_names_itself_and_leaves_its_cause_to_the_source() {
-    use std::error::Error as _;
-
-    let cause = RecordError::InvalidKey;
-    let error = ObservationError::from(cause);
-    assert_eq!(error.to_string(), "the device list was refused");
-    assert_eq!(
-        error.source().map(ToString::to_string),
-        Some(cause.to_string())
-    );
-}

@@ -50,7 +50,10 @@ use pigeon_sdk::{
 
 use super::{
     kdf_slots::exclusive_memory_lock,
-    notice_support::{Fixture, PASSWORD, account_with_a_second_device, observe_own_list, reopen},
+    notice_support::{
+        Fixture, PASSWORD, account_with_a_second_device, observe_own_list, reopen, row, rows_of,
+        runtime,
+    },
 };
 
 /// A password that is not the one of the profiles; its marker must never be
@@ -260,20 +263,6 @@ impl Known {
     }
 }
 
-/// One row as `devices` prints it (the contract in the module documentation).
-fn row(id: u8, fingerprint: &str, state: &str, this_device: bool) -> String {
-    let mark = if this_device { "  (this device)" } else { "" };
-    format!("device {id}  fingerprint {fingerprint}  {state}{mark}")
-}
-
-/// The lines of `stdout` that are rows.
-fn rows_of(stdout: &str) -> Vec<&str> {
-    stdout
-        .lines()
-        .filter(|line| line.starts_with("device "))
-        .collect()
-}
-
 /// Opens the profile at `path` in the environment of the fixture, holding a
 /// memory slot for the derivation.
 fn open(path: &Path) -> Profile {
@@ -303,13 +292,6 @@ fn linked_account() -> Fixture {
     );
     assert!(served >= 2, "precondition: the second device is listed");
     fixture
-}
-
-fn runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap()
 }
 
 /// The seed and the account keys of the fixture's account, as a holder of the

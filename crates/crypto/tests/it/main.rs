@@ -61,6 +61,7 @@ mod device_auth;
 mod device_list_compaction;
 mod directory;
 mod directory_vectors;
+mod error_causes;
 mod factor_vectors;
 mod first_message;
 mod first_message_bind;

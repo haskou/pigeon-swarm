@@ -429,99 +429,113 @@ fn the_guide_names_no_card_id_or_studio_word() {
     }
 }
 
-#[test]
-fn a_flag_missing_from_the_guide_is_reported() {
-    // Negative control: the `--allow-new-mailboxes` row names another flag.
-    let guide = edited(
+/// Edits of the real guide that the check must report, each with the message
+/// it must give: the case, the text to replace, its replacement, and the parts
+/// of the messages that must appear.
+const REPORTED_EDITS: &[(&str, &str, &str, &[&str])] = &[
+    (
+        "the `--allow-new-mailboxes` row names another flag",
         "| `--allow-new-mailboxes` |",
         "| `--allow-new-mailboxes-x` |",
-    );
-    let found = problems(&guide, &expected_settings());
-    assert!(
-        has_message(&found, "does not document --allow-new-mailboxes"),
-        "{found:?}"
-    );
-}
-
-#[test]
-fn a_flag_the_program_does_not_have_is_reported() {
-    // Negative control: a row for a flag that does not exist.
-    let guide = edited(
+        &["does not document --allow-new-mailboxes"],
+    ),
+    (
+        "a row for a flag that does not exist",
         "| `--allow-new-mailboxes` |",
         "| `--made-up` | `PIGEON_ALLOW_NEW_MAILBOXES` | off | x |\n| `--allow-new-mailboxes` |",
-    );
-    let found = problems(&guide, &expected_settings());
-    assert!(
-        has_message(&found, "names --made-up, which the program lacks"),
-        "{found:?}"
-    );
-}
-
-#[test]
-fn a_flag_the_program_does_not_have_is_reported_in_prose() {
-    let guide = edited(
+        &["names --made-up, which the program lacks"],
+    ),
+    (
+        "a flag that does not exist in a code span of prose",
         "Choose one\n  with `--listen`",
         "Choose one\n  with `--bind`",
-    );
-    let found = problems(&guide, &expected_settings());
-    assert!(
-        has_message(&found, "names --bind, which the program lacks"),
-        "{found:?}"
-    );
-}
-
-#[test]
-fn a_wrong_environment_variable_is_reported() {
-    // Negative control: the variable of `--redial-secs` is misspelled.
-    let guide = edited("`PIGEON_REDIAL_SECS`", "`PIGEON_REDIAL_SECOND`");
-    let found = problems(&guide, &expected_settings());
-    assert!(
-        has_message(&found, "--redial-secs has variable `PIGEON_REDIAL_SECOND`"),
-        "{found:?}"
-    );
-    assert!(
-        has_message(
-            &found,
-            "names PIGEON_REDIAL_SECOND, which the program lacks"
-        ),
-        "{found:?}"
-    );
-}
-
-#[test]
-fn an_environment_variable_the_program_does_not_have_is_reported_in_a_command() {
-    // Negative control: the container example sets a variable no flag reads.
-    let guide = edited("-e PIGEON_MAX_MAILBOXES=16", "-e PIGEON_MAX_BOXES=16");
-    let found = problems(&guide, &expected_settings());
-    assert!(
-        has_message(&found, "names PIGEON_MAX_BOXES, which the program lacks"),
-        "{found:?}"
-    );
-}
-
-#[test]
-fn a_wrong_default_is_reported() {
-    // Negative control: the default of `--max-incoming-connections` is 128.
-    let guide = edited(
+        &["names --bind, which the program lacks"],
+    ),
+    (
+        "a flag that does not exist outside any code span",
+        "Choose one\n  with `--listen`",
+        "Choose one\n  with --bind",
+        &["names --bind, which the program lacks"],
+    ),
+    (
+        "the variable of `--redial-secs` is misspelled",
+        "`PIGEON_REDIAL_SECS`",
+        "`PIGEON_REDIAL_SECOND`",
+        &[
+            "--redial-secs has variable `PIGEON_REDIAL_SECOND`",
+            "names PIGEON_REDIAL_SECOND, which the program lacks",
+        ],
+    ),
+    (
+        "the container example sets a variable no flag reads",
+        "-e PIGEON_MAX_MAILBOXES=16",
+        "-e PIGEON_MAX_BOXES=16",
+        &["names PIGEON_MAX_BOXES, which the program lacks"],
+    ),
+    (
+        "the default of `--max-incoming-connections` is 128",
         "`PIGEON_MAX_INCOMING_CONNECTIONS` | 128 |",
         "`PIGEON_MAX_INCOMING_CONNECTIONS` | 513 |",
-    );
-    let found = problems(&guide, &expected_settings());
-    assert!(
-        has_message(&found, "--max-incoming-connections has default `513`"),
-        "{found:?}"
-    );
-}
+        &["--max-incoming-connections has default `513`"],
+    ),
+    (
+        "`5` is the default of `--redial-secs`; `50` is not `5` followed by a word",
+        "`PIGEON_REDIAL_SECS` | 5 |",
+        "`PIGEON_REDIAL_SECS` | 50 |",
+        &["--redial-secs has default `50`"],
+    ),
+    (
+        "the `Starting it` example uses `--max-mailbox`",
+        "--allow-new-mailboxes --max-mailboxes 16\n```",
+        "--allow-new-mailboxes --max-mailbox 16\n```",
+        &["names --max-mailbox, which the program lacks"],
+    ),
+    (
+        "`pigeon-node health --bind` is a code span of its own",
+        "`pigeon-node health` does not start",
+        "`pigeon-node health --bind` does not start",
+        &["names --bind, which the program lacks"],
+    ),
+    (
+        "a switch is off unless given",
+        "`PIGEON_ALLOW_NEW_MAILBOXES` | off |",
+        "`PIGEON_ALLOW_NEW_MAILBOXES` | on |",
+        &["--allow-new-mailboxes has default `on`"],
+    ),
+    (
+        "`--max-mailboxes` has no default",
+        "`PIGEON_MAX_MAILBOXES` | none |",
+        "`PIGEON_MAX_MAILBOXES` | 100 |",
+        &["--max-mailboxes has default `100`"],
+    ),
+    (
+        "the listen default is worded another way",
+        "`/ip4/0.0.0.0/tcp/0` (TCP on any interface, port 0)",
+        "`/ip4/0.0.0.0/tcp/4001` (TCP on any interface, port 4001)",
+        &["--listen has default"],
+    ),
+    (
+        "a flag documented twice",
+        "| `--allow-new-mailboxes` |",
+        "| `--allow-new-mailboxes` | `PIGEON_ALLOW_NEW_MAILBOXES` | off | x |\n| `--allow-new-mailboxes` |",
+        &["documents --allow-new-mailboxes twice"],
+    ),
+    (
+        "a row with a missing cell",
+        "| `--allow-new-mailboxes` | `PIGEON_ALLOW_NEW_MAILBOXES` | off |",
+        "| `--allow-new-mailboxes` | off |",
+        &["does not have the four cells"],
+    ),
+];
 
 #[test]
-fn a_default_that_only_starts_like_the_right_one_is_reported() {
-    // `5` is the default of `--redial-secs`; `50` is not `5` followed by a word.
-    let guide = edited("`PIGEON_REDIAL_SECS` | 5 |", "`PIGEON_REDIAL_SECS` | 50 |");
-    let found = problems(&guide, &expected_settings());
-    assert!(
-        has_message(&found, "--redial-secs has default `50`"),
-        "{found:?}"
-    );
+fn an_edit_of_the_guide_that_breaks_a_row_or_a_mention_is_reported() {
+    for (case, from, to, messages) in REPORTED_EDITS {
+        let found = problems(&edited(from, to), &expected_settings());
+        for message in *messages {
+            assert!(has_message(&found, message), "{case}: {found:?}");
+        }
+    }
 }
 
 fn problems_of_total_bytes_row(default: &str) -> BTreeSet<String> {
@@ -543,109 +557,6 @@ fn a_default_with_a_note_after_the_value_is_accepted() {
 #[test]
 fn a_default_that_continues_the_value_without_a_space_is_reported() {
     assert!(!problems_of_total_bytes_row("1073741824x").is_empty());
-}
-
-#[test]
-fn a_flag_renamed_inside_a_command_example_is_reported() {
-    // Negative control: the `Starting it` example uses `--max-mailbox`.
-    let guide = edited(
-        "--allow-new-mailboxes --max-mailboxes 16\n```",
-        "--allow-new-mailboxes --max-mailbox 16\n```",
-    );
-    let found = problems(&guide, &expected_settings());
-    assert!(
-        has_message(&found, "names --max-mailbox, which the program lacks"),
-        "{found:?}"
-    );
-}
-
-#[test]
-fn a_flag_in_plain_prose_is_reported() {
-    // Negative control: a flag outside any code span.
-    let guide = edited("Choose one\n  with `--listen`", "Choose one\n  with --bind");
-    let found = problems(&guide, &expected_settings());
-    assert!(
-        has_message(&found, "names --bind, which the program lacks"),
-        "{found:?}"
-    );
-}
-
-#[test]
-fn a_flag_in_a_code_span_that_does_not_start_with_it_is_reported() {
-    // Negative control: `pigeon-node health --bind` is a span of its own.
-    let guide = edited(
-        "`pigeon-node health` does not start",
-        "`pigeon-node health --bind` does not start",
-    );
-    let found = problems(&guide, &expected_settings());
-    assert!(
-        has_message(&found, "names --bind, which the program lacks"),
-        "{found:?}"
-    );
-}
-
-#[test]
-fn a_wrong_off_default_is_reported() {
-    // Negative control: a switch is off unless given.
-    let guide = edited(
-        "`PIGEON_ALLOW_NEW_MAILBOXES` | off |",
-        "`PIGEON_ALLOW_NEW_MAILBOXES` | on |",
-    );
-    let found = problems(&guide, &expected_settings());
-    assert!(
-        has_message(&found, "--allow-new-mailboxes has default `on`"),
-        "{found:?}"
-    );
-}
-
-#[test]
-fn a_wrong_no_default_is_reported() {
-    // Negative control: `--max-mailboxes` has no default.
-    let guide = edited(
-        "`PIGEON_MAX_MAILBOXES` | none |",
-        "`PIGEON_MAX_MAILBOXES` | 100 |",
-    );
-    let found = problems(&guide, &expected_settings());
-    assert!(
-        has_message(&found, "--max-mailboxes has default `100`"),
-        "{found:?}"
-    );
-}
-
-#[test]
-fn a_changed_listen_wording_is_reported() {
-    let guide = edited(
-        "`/ip4/0.0.0.0/tcp/0` (TCP on any interface, port 0)",
-        "`/ip4/0.0.0.0/tcp/4001` (TCP on any interface, port 4001)",
-    );
-    let found = problems(&guide, &expected_settings());
-    assert!(has_message(&found, "--listen has default"), "{found:?}");
-}
-
-#[test]
-fn a_flag_documented_twice_is_reported() {
-    let guide = edited(
-        "| `--allow-new-mailboxes` |",
-        "| `--allow-new-mailboxes` | `PIGEON_ALLOW_NEW_MAILBOXES` | off | x |\n| `--allow-new-mailboxes` |",
-    );
-    let found = problems(&guide, &expected_settings());
-    assert!(
-        has_message(&found, "documents --allow-new-mailboxes twice"),
-        "{found:?}"
-    );
-}
-
-#[test]
-fn a_row_with_a_missing_cell_is_reported() {
-    let guide = edited(
-        "| `--allow-new-mailboxes` | `PIGEON_ALLOW_NEW_MAILBOXES` | off |",
-        "| `--allow-new-mailboxes` | off |",
-    );
-    let found = problems(&guide, &expected_settings());
-    assert!(
-        has_message(&found, "does not have the four cells"),
-        "{found:?}"
-    );
 }
 
 #[test]

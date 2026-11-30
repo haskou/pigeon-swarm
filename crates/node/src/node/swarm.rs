@@ -270,10 +270,7 @@ pub fn build_swarm_with_identity(
 
 #[cfg(test)]
 mod tests {
-    use std::error::Error as _;
-
     use clap::Parser as _;
-    use pigeon_platform::error_chain::chain_text;
 
     use super::*;
     use crate::config::Config;
@@ -340,30 +337,6 @@ mod tests {
     async fn a_stream_cap_of_one_and_of_ninety_nine_build_a_swarm() {
         assert!(built_with(1).is_ok());
         assert!(built_with_identity(99).is_ok());
-    }
-
-    #[test]
-    fn a_build_failure_names_itself_and_leaves_the_cause_to_the_source() {
-        let error = NodeError::build(std::io::Error::other("no transport"));
-        assert_eq!(error.to_string(), "cannot build the libp2p swarm");
-        assert_eq!(error.source().unwrap().to_string(), "no transport");
-        assert_eq!(
-            chain_text(&error),
-            "cannot build the libp2p swarm: no transport"
-        );
-    }
-
-    #[test]
-    fn a_listen_failure_names_the_address_and_leaves_the_transport_error_to_the_source() {
-        let addr: Multiaddr = "/ip4/127.0.0.1/udp/9".parse().unwrap();
-        let reason = libp2p::TransportError::MultiaddrNotSupported(addr.clone());
-        let expected = reason.to_string();
-        let error = NodeError::Listen {
-            addr: addr.clone(),
-            reason,
-        };
-        assert_eq!(error.to_string(), format!("cannot listen on {addr}"));
-        assert_eq!(error.source().unwrap().to_string(), expected);
     }
 
     #[test]

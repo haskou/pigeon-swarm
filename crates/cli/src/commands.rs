@@ -609,6 +609,8 @@ mod tests {
     use super::messaging::{IDENTITY_CHANGED_WARNING, TRUST_UNREADABLE_WARNING, send_with_notes};
     use crate::args::{NetworkIdBytes, SendArgs, TrustArgs};
 
+    /// Runs `future` on a runtime like the commands' own; the one copy that every
+    /// test module under `tests` uses.
     fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()

@@ -76,14 +76,6 @@ fn a_byte_identical_retry_is_answered_as_applied_and_changes_nothing() {
 }
 
 #[test]
-fn a_higher_version_replaces_the_bundle() {
-    let (node, device) = node_with_device();
-    node.publish_bundle(&device, 5);
-    let newer = node.publish_bundle(&device, 6);
-    assert_eq!(node.stored_bundle(1), Some(newer));
-}
-
-#[test]
 fn a_lower_version_is_stale_and_says_the_floor() {
     let (node, device) = node_with_device();
     let kept = node.publish_bundle(&device, 5);

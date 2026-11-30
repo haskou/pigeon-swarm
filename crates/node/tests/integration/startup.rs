@@ -209,190 +209,117 @@ fn a_node_that_opens_admission_over_a_mailbox_that_filled_the_total_refuses_and_
     node.stop_gracefully();
 }
 
-// A time to live that overflows the clock is now stopped by the 300 s cap
-// before the book is built; the book's own overflow check has a unit test in
-// `challenge.rs`.
-#[test]
-fn a_challenge_time_to_live_above_the_cap_stops_the_node_at_startup() {
-    let stderr = refused_start_stderr(&["--challenge-ttl-secs", "18446744073709551615"]);
-    assert!(
-        stderr.contains("--challenge-ttl-secs must not exceed 300"),
-        "{stderr}"
-    );
-}
-
-#[test]
-fn a_total_challenge_limit_above_the_cap_stops_the_node_at_startup() {
-    let stderr = refused_start_stderr(&["--max-challenges", "262145"]);
-    assert!(
-        stderr.contains("--max-challenges must not exceed 262144"),
-        "{stderr}"
-    );
-}
-
-#[test]
-fn a_node_refuses_to_start_with_a_parked_total_below_the_incoming_total() {
-    let stderr = refused_start_stderr(&[
-        "--max-incoming-connections",
-        "600",
-        "--max-parked-request-buckets",
-        "599",
-    ]);
-    assert!(
-        stderr
-            .contains("--max-parked-request-buckets must not be below --max-incoming-connections"),
-        "{stderr}"
-    );
-}
-
-#[test]
-fn a_parked_total_above_the_ceiling_stops_the_node_at_startup() {
-    let stderr = refused_start_stderr(&["--max-parked-request-buckets", "262145"]);
-    assert!(
-        stderr.contains("--max-parked-request-buckets must not exceed 262144"),
-        "{stderr}"
-    );
-}
-
-#[test]
-fn a_stream_cap_of_zero_or_the_library_default_stops_the_node_at_startup() {
-    // 100 is the default of `libp2p-request-response`: the flag must not be able
-    // to restore it (spec 4.5, "Streams per connection").
-    for value in ["0", "100"] {
-        let stderr = refused_start_stderr(&["--max-streams-per-connection", value]);
-        assert!(
-            stderr.contains("--max-streams-per-connection must be 1 to 99"),
-            "{value}: {stderr}"
-        );
-    }
-}
-
-#[test]
-fn a_request_timeout_above_120_seconds_stops_the_node_at_startup() {
+/// Settings that stop the node at start-up, each with the flags that set it
+/// and the words its refusal names. Every refusal comes before the node
+/// listens or opens a database.
+const SETTINGS_THAT_STOP_THE_NODE: &[(&[&str], &str)] = &[
+    // A time to live that overflows the clock is stopped by the 300 s cap
+    // before the book is built; the book's own overflow check has a unit test
+    // in `challenge.rs`.
+    (
+        &["--challenge-ttl-secs", "18446744073709551615"],
+        "--challenge-ttl-secs must not exceed 300",
+    ),
+    (
+        &["--max-challenges", "262145"],
+        "--max-challenges must not exceed 262144",
+    ),
+    (
+        &["--max-challenges", "4", "--max-challenges-per-peer", "5"],
+        "must not exceed --max-challenges",
+    ),
+    (
+        &[
+            "--max-incoming-connections",
+            "600",
+            "--max-parked-request-buckets",
+            "599",
+        ],
+        "--max-parked-request-buckets must not be below --max-incoming-connections",
+    ),
+    (
+        &["--max-parked-request-buckets", "262145"],
+        "--max-parked-request-buckets must not exceed 262144",
+    ),
+    // 100 is the default of `libp2p-request-response`: the flag must not be
+    // able to restore it (spec 4.5, "Streams per connection").
+    (
+        &["--max-streams-per-connection", "0"],
+        "--max-streams-per-connection must be 1 to 99",
+    ),
+    (
+        &["--max-streams-per-connection", "100"],
+        "--max-streams-per-connection must be 1 to 99",
+    ),
     // The request holds and the read-budget holds last as long as this timeout
     // (threat model 2.9), so the bound is checked before the node listens.
-    let stderr = refused_start_stderr(&["--request-timeout-secs", "121"]);
-    assert!(stderr.contains("--request-timeout-secs"), "{stderr}");
-}
+    (&["--request-timeout-secs", "121"], "--request-timeout-secs"),
+    // The directory stores open at start-up: a setting that cannot work stops
+    // the node before it listens.
+    (
+        &["--allow-new-identities", "--served-network", "7075626c6963"],
+        "--max-identities",
+    ),
+    (&["--max-identities", "5"], "--allow-new-identities"),
+    // The intro queues open at start-up, and the sweep interval is checked first.
+    (
+        &["--intro-expiry-sweep-secs", "0"],
+        "--intro-expiry-sweep-secs must be between 60 and 86400",
+    ),
+    (
+        &["--intro-expiry-sweep-secs", "59"],
+        "--intro-expiry-sweep-secs must be between 60 and 86400",
+    ),
+    (
+        &["--intro-expiry-sweep-secs", "86401"],
+        "--intro-expiry-sweep-secs must be between 60 and 86400",
+    ),
+    // The publish rate of device linking is validated by `Config::validate`
+    // before the node opens anything. The text is the range refusal of the
+    // validation, not a parser message.
+    (
+        &["--linking-publish-per-hour", "61"],
+        "--linking-publish-per-hour must be 1 to 60",
+    ),
+    (
+        &["--linking-publish-burst", "21"],
+        "--linking-publish-burst must be 1 to 20",
+    ),
+    (
+        &["--linking-publish-burst", "0"],
+        "--linking-publish-burst must be 1 to 20",
+    ),
+    (
+        &["--linking-publish-per-hour", "4"],
+        "--linking-publish-burst must not exceed --linking-publish-per-hour",
+    ),
+    // An unknown flag is the parser's refusal, naming the flag.
+    (
+        &["--linking-publish-per-day", "5"],
+        "unexpected argument '--linking-publish-per-day'",
+    ),
+];
 
 #[test]
-fn a_per_peer_challenge_limit_above_the_total_stops_the_node_at_startup() {
-    let data_dir = private_tempdir().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
-        .args(["--max-challenges", "4", "--max-challenges-per-peer", "5"])
-        .arg("--data-dir")
-        .arg(data_dir.path())
-        .env("NO_COLOR", "1")
-        .output()
-        .expect("cannot start pigeon-node");
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("must not exceed --max-challenges"),
-        "{stderr}"
-    );
-}
-
-// The directory stores open at start-up: a setting or a file that
-// cannot work stops the node before it listens.
-
-#[test]
-fn an_admission_switch_without_a_quota_stops_the_node_at_startup() {
-    let stderr =
-        refused_start_stderr(&["--allow-new-identities", "--served-network", "7075626c6963"]);
-    assert!(stderr.contains("--max-identities"), "{stderr}");
-}
-
-#[test]
-fn a_quota_without_the_admission_switch_stops_the_node_at_startup() {
-    let stderr = refused_start_stderr(&["--max-identities", "5"]);
-    assert!(stderr.contains("--allow-new-identities"), "{stderr}");
-}
-
-#[test]
-fn a_directory_database_that_cannot_be_opened_stops_the_node_at_startup() {
-    let data_dir = private_tempdir().unwrap();
-    // A directory where the database file belongs.
-    std::fs::create_dir(data_dir.path().join("directory.db")).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
-        .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
-        .arg("--data-dir")
-        .arg(data_dir.path())
-        .env("NO_COLOR", "1")
-        .output()
-        .expect("cannot start pigeon-node");
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("cannot open the directory records"),
-        "{stderr}"
-    );
-}
-
-// The intro queues open at start-up: a setting or a file that cannot
-// work stops the node before it listens.
-
-#[test]
-fn an_intro_sweep_interval_out_of_range_stops_the_node_at_startup() {
-    for interval in ["0", "59", "86401"] {
-        let stderr = refused_start_stderr(&["--intro-expiry-sweep-secs", interval]);
-        assert!(
-            stderr.contains("--intro-expiry-sweep-secs must be between 60 and 86400"),
-            "{interval}: {stderr}"
-        );
-    }
-}
-
-#[test]
-fn an_intro_database_that_cannot_be_opened_stops_the_node_at_startup() {
-    let data_dir = private_tempdir().unwrap();
-    // A directory where the database file belongs.
-    std::fs::create_dir(data_dir.path().join("intro.db")).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
-        .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
-        .arg("--data-dir")
-        .arg(data_dir.path())
-        .env("NO_COLOR", "1")
-        .output()
-        .expect("cannot start pigeon-node");
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("cannot open the intro queues"), "{stderr}");
-}
-
-#[test]
-fn a_linking_publish_rate_out_of_range_stops_the_node_at_startup() {
-    // The publish rate of device linking is validated by
-    // `Config::validate` before the node opens anything. The text is the
-    // range refusal of the validation, not a parser message.
-    for (flags, refusal) in [
-        (
-            ["--linking-publish-per-hour", "61"],
-            "--linking-publish-per-hour must be 1 to 60",
-        ),
-        (
-            ["--linking-publish-burst", "21"],
-            "--linking-publish-burst must be 1 to 20",
-        ),
-        (
-            ["--linking-publish-burst", "0"],
-            "--linking-publish-burst must be 1 to 20",
-        ),
-        (
-            ["--linking-publish-per-hour", "4"],
-            "--linking-publish-burst must not exceed --linking-publish-per-hour",
-        ),
-    ] {
-        let stderr = refused_start_stderr(&flags);
+fn a_setting_that_cannot_work_stops_the_node_at_startup_and_names_its_flag() {
+    for (flags, refusal) in SETTINGS_THAT_STOP_THE_NODE {
+        let stderr = refused_start_stderr(flags);
         assert!(stderr.contains(refusal), "{flags:?}: {stderr}");
     }
 }
 
 #[test]
-fn an_unknown_linking_flag_stops_the_node_at_startup() {
-    let stderr = refused_start_stderr(&["--linking-publish-per-day", "5"]);
-    assert!(stderr.contains("unexpected argument"), "{stderr}");
-    assert!(stderr.contains("--linking-publish-per-day"), "{stderr}");
+fn a_database_that_cannot_be_opened_stops_the_node_at_startup() {
+    for (file, refusal) in [
+        ("directory.db", "cannot open the directory records"),
+        ("intro.db", "cannot open the intro queues"),
+    ] {
+        let data_dir = private_tempdir().unwrap();
+        // A directory where the database file belongs.
+        std::fs::create_dir(data_dir.path().join(file)).unwrap();
+        let stderr = refused_start_stderr_in(&[], data_dir.path());
+        assert!(stderr.contains(refusal), "{file}: {stderr}");
+    }
 }
 
 // The default node has no QUIC listener, an owner can still turn one on

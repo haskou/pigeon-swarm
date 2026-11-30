@@ -22,7 +22,7 @@ use pigeon_proto::identity_records::{
 };
 
 pub mod allowed;
-pub(in crate::identity_records) mod checkpoint;
+pub mod checkpoint;
 mod entry;
 mod learn;
 mod merge;

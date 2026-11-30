@@ -286,18 +286,6 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_status_names_itself_and_leaves_the_parse_error_to_the_source() {
-        use std::error::Error as _;
-
-        let error = Unhealthy::StatusMalformed(StatusParseError::BadHeader);
-        assert_eq!(error.to_string(), "the status file is malformed");
-        assert_eq!(
-            error.source().map(ToString::to_string),
-            Some(StatusParseError::BadHeader.to_string())
-        );
-    }
-
-    #[test]
     fn a_directory_in_place_of_the_status_file_is_unreadable_not_healthy() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join(STATUS_FILE)).unwrap();

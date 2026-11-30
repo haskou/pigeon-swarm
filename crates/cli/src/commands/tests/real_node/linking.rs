@@ -24,24 +24,17 @@ use crate::{
             AcceptedLinking, GATE_PROMPT, Interrupt, Lines, LinkingFailure, LiveLinking,
             OwnPending, PendingSide, code_screen, confirm_listing_number, gate, offer, show_code,
         },
+        tests::block_on,
     },
     notice_support::{PASSWORD, account_with_one_device, reopen},
     scripted::Scripted,
 };
 
-fn run<T>(future: impl std::future::Future<Output = T>) -> T {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(future)
-}
-
 #[test]
 fn the_gate_reads_one_hidden_password_after_its_prompt_and_refuses_a_wrong_one() {
     let account = account_with_one_device();
     let profile = reopen(&account.first_profile, PASSWORD.as_bytes());
-    run(async {
+    block_on(async {
         let mut lines = Lines::new(Scripted::terminal(b"not the password\nyes\n"));
         let mut notes = Vec::new();
         let refused = gate(
@@ -85,7 +78,7 @@ fn the_gate_reads_one_hidden_password_after_its_prompt_and_refuses_a_wrong_one()
 fn ctrl_c_before_the_gate_reads_no_password() {
     let account = account_with_one_device();
     let profile = reopen(&account.first_profile, PASSWORD.as_bytes());
-    run(async {
+    block_on(async {
         let input = format!("{PASSWORD}\n");
         let mut lines = Lines::new(Scripted::piped(input.as_bytes()));
         let cancelled = gate(
@@ -114,7 +107,7 @@ fn ctrl_c_before_the_gate_reads_no_password() {
 fn the_offer_shows_the_new_devices_check_code() {
     let account = account_with_one_device();
     let profile = reopen(&account.first_profile, PASSWORD.as_bytes());
-    run(async {
+    block_on(async {
         let invitation = NewDeviceLinking::publish(
             Libp2pConnector,
             std::slice::from_ref(&account.address),
@@ -140,7 +133,7 @@ fn the_offer_shows_the_new_devices_check_code() {
 fn a_refused_account_number_ends_the_pending_linking_of_the_profile() {
     let account = account_with_one_device();
     let profile = reopen(&account.first_profile, PASSWORD.as_bytes());
-    run(async {
+    block_on(async {
         let invitation = NewDeviceLinking::publish(
             Libp2pConnector,
             std::slice::from_ref(&account.address),
@@ -206,7 +199,7 @@ fn a_refused_account_number_ends_the_pending_linking_of_the_profile() {
 #[test]
 fn the_new_device_shows_its_code_alone_on_standard_output_inside_its_screen() {
     let account = account_with_one_device();
-    run(async {
+    block_on(async {
         let invitation = NewDeviceLinking::publish(
             Libp2pConnector,
             std::slice::from_ref(&account.address),
@@ -285,7 +278,7 @@ fn the_account_number_step_wipes_the_held_account_on_ctrl_c_and_at_its_deadline(
         reply_node: account.address.clone(),
         directory_nodes: vec![account.address.clone()],
     };
-    run(async {
+    block_on(async {
         let monotonic = ManualMonotonicClock::stopped();
         let mut invitation = accepted_invitation(&account.address, &profile, &monotonic).await;
         let mut live = LiveLinking {

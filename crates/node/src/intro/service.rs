@@ -335,24 +335,3 @@ impl IntroService {
         lock(&self.state).ledger.slice_bytes(kind)
     }
 }
-
-#[cfg(test)]
-mod error_text_tests {
-    use std::error::Error as _;
-
-    use super::*;
-
-    #[test]
-    fn a_failed_stand_in_key_names_itself_and_leaves_its_cause_to_the_source() {
-        let cause = CryptoError::InvalidSignature;
-        let error = IntroSetupError::from(cause);
-        assert_eq!(
-            error.to_string(),
-            "cannot generate the stand-in intro read key"
-        );
-        assert_eq!(
-            error.source().map(ToString::to_string),
-            Some(cause.to_string())
-        );
-    }
-}

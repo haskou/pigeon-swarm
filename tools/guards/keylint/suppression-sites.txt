@@ -165,7 +165,7 @@ site identity::{impl#2}::publish_through let_statement 522b4dcc6b57ea3d2ec5ab066
 row pigeon-sdk src/linking/existing_side/existing.rs disallowed_methods
 site linking::existing_side::existing::{impl#0}::with_platform_clock let_statement 950ab51facf9280b07144fa4d644a5e5dd77ec12a7ec1a10cb6057a7d783165c
 row pigeon-sdk src/linking/wire/payload.rs disallowed_methods
-site linking::wire::payload::{impl#1}::seed let_statement 0c516de29bc940fda2fec9e0ddfc00e83c54c5fea3d33d5a326ff3f250a6eebd
+site linking::wire::payload::{impl#0}::seed let_statement 0c516de29bc940fda2fec9e0ddfc00e83c54c5fea3d33d5a326ff3f250a6eebd
 row pigeon-sdk src/linking/wire/provisioning.rs disallowed_methods
 site linking::wire::provisioning::seal_for_networks let_statement c540f6b88cb1633afe92a896cf8011d4dc6969f4e1f30c2ed80f95b4dee9ff43
 row pigeon-sdk src/new_device_draft/drafter.rs disallowed_methods

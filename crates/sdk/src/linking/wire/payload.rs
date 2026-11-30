@@ -15,7 +15,7 @@
 
 use pigeon_crypto::{
     account::{ACCOUNT_ID_LEN, AccountId},
-    device_auth::{DEVICE_ADDRESS_HASH_LEN, DeviceAuthPublicKey},
+    device_auth::DEVICE_ADDRESS_HASH_LEN,
     error::SeedError,
     identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES,
     seed::Seed,
@@ -27,6 +27,7 @@ pub use self::correspondents::{
     CORRESPONDENT_COUNT_BYTES, CarriedAccounts, MAX_CARRIED_CORRESPONDENTS,
 };
 pub use super::grants::{CarriedGrant, ReceivedCarriedGrant};
+pub use crate::profile::directory::address::GrantSender;
 
 mod correspondents;
 
@@ -42,58 +43,6 @@ pub const PAYLOAD_HEADER_BYTES: usize = 1 + SEED_LEN + LINKING_NONCE_BYTES + 4 +
 
 /// The bytes that name the sender of a grant: account id and device-key hash.
 pub const GRANT_SENDER_BYTES: usize = ACCOUNT_ID_LEN + DEVICE_ADDRESS_HASH_LEN;
-
-/// The device that sent a grant: the account part and the device part of its
-/// address (ADR 0011 section 2.6, decision S2). Public data. It has no text
-/// form: the one text of an address and its one reader are the store's
-/// `SenderDeviceAddress` (`from_parts`, `parse`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct GrantSender {
-    account_id: [u8; ACCOUNT_ID_LEN],
-    device_key_hash: [u8; DEVICE_ADDRESS_HASH_LEN],
-}
-
-impl GrantSender {
-    /// The sender address of the device of `account_id` that holds
-    /// `device_key`: the device part is computed by `pigeon-crypto`
-    /// ([`DeviceAuthPublicKey::device_address_hash`]) from the canonical key,
-    /// the same derivation as the libsignal address of that device (ADR 0011
-    /// section 2.6, S2). The way to name a device whose key is known (this
-    /// device, a key of a verified `DeviceList`), so no address is rebuilt
-    /// from stored text.
-    #[must_use]
-    pub fn of_device(account_id: &AccountId, device_key: &DeviceAuthPublicKey) -> Self {
-        Self {
-            account_id: *account_id.as_bytes(),
-            device_key_hash: device_key.device_address_hash(),
-        }
-    }
-
-    /// The sender from its two 32-byte parts: the `AccountId` and
-    /// `SHA-256("pigeon.device-address.v1" || device key)`.
-    #[must_use]
-    pub const fn from_parts(
-        account_id: [u8; ACCOUNT_ID_LEN],
-        device_key_hash: [u8; DEVICE_ADDRESS_HASH_LEN],
-    ) -> Self {
-        Self {
-            account_id,
-            device_key_hash,
-        }
-    }
-
-    /// The account part of the address.
-    #[must_use]
-    pub const fn account_id(&self) -> &[u8; ACCOUNT_ID_LEN] {
-        &self.account_id
-    }
-
-    /// The device part of the address.
-    #[must_use]
-    pub const fn device_key_hash(&self) -> &[u8; DEVICE_ADDRESS_HASH_LEN] {
-        &self.device_key_hash
-    }
-}
 
 /// Writes the payload into `plaintext`, which the caller made for exactly the
 /// frame this payload ends.

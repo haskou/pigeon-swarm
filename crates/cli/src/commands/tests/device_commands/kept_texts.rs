@@ -47,24 +47,6 @@ fn a_kept_revocation_of_a_sibling_names_publish_device_list() {
     assert_no_banned_word(&text);
 }
 
-/// A sibling's revocation that was not kept says so and names `revoke-device`
-/// again. Kills: the kept text for a call that kept nothing, a swap of the
-/// `kept` branches.
-#[test]
-fn an_unkept_revocation_of_a_sibling_says_nothing_was_kept_and_to_run_it_again() {
-    let text = printed(&CommandError::RevocationNotPublished {
-        device: 2,
-        kept: false,
-    });
-
-    assert_eq!(
-        text,
-        "pigeon-cli: the revocation of device 2 was not published and nothing was kept; run \
-         revoke-device again."
-    );
-    assert_no_banned_word(&text);
-}
-
 /// This device's own revocation that was kept names another device and the
 /// recovery from the seed, never `publish-device-list` (a removed device
 /// publishes nothing, ADR 0027 section 2.4). Kills: the old text, the sibling
@@ -90,22 +72,36 @@ fn a_kept_own_revocation_names_another_device_and_the_recovery() {
     assert_no_banned_word(&text);
 }
 
-/// This device's own revocation that was not kept says so and names
-/// `revoke-device` again. Kills: the kept text for a call that kept nothing, a
-/// swap of the `kept` branches.
+/// A revocation that was not kept says so and names `revoke-device` again, for
+/// a sibling's key and for this device's own. Kills: the kept text for a call
+/// that kept nothing, a swap of the `kept` branches.
 #[test]
-fn an_unkept_own_revocation_says_nothing_was_kept_and_to_run_it_again() {
-    let text = printed(&CommandError::OwnRevocationNotPublished {
-        device: 1,
-        kept: false,
-    });
-
-    assert_eq!(
-        text,
-        "pigeon-cli: the revocation of this device was not published and nothing was kept; run \
-         revoke-device again."
-    );
-    assert_no_banned_word(&text);
+fn an_unkept_revocation_says_nothing_was_kept_and_to_run_it_again() {
+    let cases = [
+        (
+            "sibling",
+            CommandError::RevocationNotPublished {
+                device: 2,
+                kept: false,
+            },
+            "pigeon-cli: the revocation of device 2 was not published and nothing was kept; run \
+             revoke-device again.",
+        ),
+        (
+            "own",
+            CommandError::OwnRevocationNotPublished {
+                device: 1,
+                kept: false,
+            },
+            "pigeon-cli: the revocation of this device was not published and nothing was kept; \
+             run revoke-device again.",
+        ),
+    ];
+    for (case, error, expected) in cases {
+        let text = printed(&error);
+        assert_eq!(text, expected, "{case}");
+        assert_no_banned_word(&text);
+    }
 }
 
 /// The longest run of hexadecimal digits in `text`.

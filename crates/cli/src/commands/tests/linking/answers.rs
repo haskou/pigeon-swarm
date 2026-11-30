@@ -21,7 +21,8 @@ use pigeon_sdk::{
     linking_code::CheckCode,
 };
 
-use super::{Silent, account_number, left_after, not_yes_answers, run, then_next_line, unread};
+use super::{Silent, account_number, left_after, not_yes_answers, then_next_line, unread};
+use crate::commands::tests::block_on;
 use crate::{
     commands::{
         CommandError,
@@ -152,7 +153,7 @@ fn failure(result: Result<(), CommandError>) -> LinkingFailure {
 
 #[test]
 fn only_an_exact_yes_confirms_the_check_code() {
-    run(async {
+    block_on(async {
         let mut lines = Lines::new(Scripted::piped(&then_next_line(b"yes\n")));
         check_code_confirmed(&mut lines, &mut Interrupt::never())
             .await
@@ -168,7 +169,7 @@ fn only_an_exact_yes_confirms_the_check_code() {
 
 #[test]
 fn every_other_check_code_answer_refuses_and_reads_no_password() {
-    run(async {
+    block_on(async {
         for answer in not_yes_answers() {
             let mut lines = Lines::new(Scripted::piped(&then_next_line(&answer)));
             let refused = check_code_confirmed(&mut lines, &mut Interrupt::never()).await;
@@ -183,7 +184,7 @@ fn every_other_check_code_answer_refuses_and_reads_no_password() {
 
 #[test]
 fn ctrl_c_at_the_check_code_sends_nothing_and_reads_nothing() {
-    run(async {
+    block_on(async {
         let mut lines = Lines::new(Scripted::piped(&then_next_line(b"yes\n")));
         let cancelled = check_code_confirmed(&mut lines, &mut Interrupt::already()).await;
         assert!(matches!(
@@ -207,7 +208,7 @@ fn a_ctrl_c_that_came_already_is_seen_and_one_that_never_came_is_not() {
 
 #[test]
 fn the_new_device_confirms_only_after_an_exact_yes() {
-    run(async {
+    block_on(async {
         let mut linking = FakeAccepted::new(None);
         let mut lines = Lines::new(Scripted::piped(&then_next_line(b"yes\n")));
         let mut notes = Vec::new();
@@ -231,7 +232,7 @@ fn the_new_device_confirms_only_after_an_exact_yes() {
 
 #[test]
 fn every_other_answer_on_the_new_device_refuses_once_and_never_confirms() {
-    run(async {
+    block_on(async {
         for answer in not_yes_answers() {
             let mut linking = FakeAccepted::new(None);
             let mut lines = Lines::new(Scripted::piped(&then_next_line(&answer)));
@@ -257,7 +258,7 @@ fn every_other_answer_on_the_new_device_refuses_once_and_never_confirms() {
 
 #[test]
 fn a_reply_cut_off_before_the_answer_wipes_without_reading() {
-    run(async {
+    block_on(async {
         let mut linking = FakeAccepted::new(Some(0));
         let mut lines = Lines::new(Scripted::piped(&then_next_line(b"yes\n")));
         let over = confirm_account_number(
@@ -275,7 +276,7 @@ fn a_reply_cut_off_before_the_answer_wipes_without_reading() {
 
 #[test]
 fn a_reply_cut_off_while_the_answer_is_awaited_wipes_without_the_line() {
-    run(async {
+    block_on(async {
         let (silent, keep_open) = Silent::new();
         let mut linking = FakeAccepted::new(Some(1));
         let mut lines = Lines::new(silent);
@@ -298,7 +299,7 @@ fn a_reply_cut_off_while_the_answer_is_awaited_wipes_without_the_line() {
 
 #[test]
 fn ctrl_c_on_the_new_device_cancels_and_never_confirms() {
-    run(async {
+    block_on(async {
         let mut linking = FakeAccepted::new(None);
         let mut lines = Lines::new(Scripted::piped(&then_next_line(b"yes\n")));
         let cancelled = confirm_account_number(
@@ -321,7 +322,7 @@ fn ctrl_c_on_the_new_device_cancels_and_never_confirms() {
 
 #[test]
 fn the_existing_device_confirms_only_after_an_exact_yes() {
-    run(async {
+    block_on(async {
         let mut pending = FakePending::new(None);
         let mut lines = Lines::new(Scripted::piped(&then_next_line(b"yes\n")));
         let mut notes = Vec::new();
@@ -345,7 +346,7 @@ fn the_existing_device_confirms_only_after_an_exact_yes() {
 
 #[test]
 fn every_other_answer_on_the_existing_device_ends_the_linking() {
-    run(async {
+    block_on(async {
         for answer in not_yes_answers() {
             let mut pending = FakePending::new(None);
             let mut lines = Lines::new(Scripted::piped(&then_next_line(&answer)));
@@ -371,7 +372,7 @@ fn every_other_answer_on_the_existing_device_ends_the_linking() {
 
 #[test]
 fn the_pending_timeout_before_the_answer_ends_without_reading() {
-    run(async {
+    block_on(async {
         let mut pending = FakePending::new(Some(0));
         let mut lines = Lines::new(Scripted::piped(&then_next_line(b"yes\n")));
         let over = confirm_listing_number(
@@ -389,7 +390,7 @@ fn the_pending_timeout_before_the_answer_ends_without_reading() {
 
 #[test]
 fn the_pending_timeout_while_the_answer_is_awaited_ends_without_the_line() {
-    run(async {
+    block_on(async {
         let (silent, keep_open) = Silent::new();
         let mut pending = FakePending::new(Some(1));
         let mut lines = Lines::new(silent);
@@ -412,7 +413,7 @@ fn the_pending_timeout_while_the_answer_is_awaited_ends_without_the_line() {
 
 #[test]
 fn ctrl_c_on_the_existing_device_ends_the_linking() {
-    run(async {
+    block_on(async {
         let mut pending = FakePending::new(None);
         let mut lines = Lines::new(Scripted::piped(&then_next_line(b"yes\n")));
         let cancelled = confirm_listing_number(

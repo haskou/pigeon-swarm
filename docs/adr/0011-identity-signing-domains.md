@@ -257,7 +257,10 @@ identity key" below (points 1 to 3). A label names an existing list and changes 
      revocations either side implies) stays a semilattice.
   3. **Canonical form first.** `1 <= added_at <= version`, `floor <= version`, a floor of 0 exactly with a count of 0,
      and no tombstone below the floor: each state has one encoding, checked before any key check or signature, so the
-     cost stays linear in the record bytes.
+     cost stays linear in the record bytes. The two value rules of the floor (a floor covers an `added_at` below it,
+     row D22; a floor of 0 exactly with a count of 0) are written once, `floor_covers` and `checkpoint_is_paired` in
+     `crates/proto/src/identity_records/checkpoint_rule.rs`; the wire check, the device-list state of `crypto` and the
+     contact store call them.
   4. **The floor is the base version, not the new one.** The compacting signer sets the floor to `max(kept, held,
      fetched)`, so a key that a concurrent fork added at that version or above keeps its entry; only a key that a fork
      the signer never saw added below the floor arrives revoked (fail closed: that device links again, like a standby
@@ -266,7 +269,11 @@ identity key" below (points 1 to 3). A label names an existing list and changes 
      as stale (it only teaches), refuses at a node and does not adopt at an owner a newer list that lowers the floor,
      drops a tombstone above its own floor or shows a `compacted_count` below the held one, and a
      contact joins it, so the held tombstones and floor stay. A pre-checkpoint holder is updated by the checkpoint
-     itself: the omitted keys below the floor become revoked.
+     itself: the omitted keys below the floor become revoked. The never-lower rule of a held floor and count is one
+     function, `never_lowers` in `crates/crypto/src/identity_records/device_list/checkpoint.rs`, which the
+     node's rollback rule, the read-back of a stored join state, the reload of a contact's list and the contact
+     store's replacement call; an owner's adoption (row D17) checks the floor alone, and a lower count fails its
+     superset check.
   6. **`compacted_count` is for the own device.** It lets a device that was away during a compaction see that keys it
      never observed were added and removed (ADR 0027 §2.10, the aggregate notice), so the bound of ADR 0027 R1 still
      holds; concurrent compactions on forks make it a lower bound, which needs the seed (ADR 0027 R1, R2).
@@ -1112,9 +1119,17 @@ that its floor does not revoke.
 
 **The checkpoint** (spec section 3.10.4 points 7.1 and 7.7) is the floor and
 the compacted count of the joined list and the `added_at` of every key the
-record holds, so a restart loses no floor; its read-back and replacement
-rules are in `checkpoint`. Every held key carries an `added_at`: a record
+record holds, so a restart loses no floor; its replacement rule is in
+`checkpoint`. Every held key carries an `added_at`: a record
 without one is refused, because no later floor could drop that key.
+The read-back rules (spec §3.10.4 point 7.1, held state), one body for the
+constructor, the encoder and the decoder (`HeldCheckpoint::check`): an
+`added_at` of 0, a floor of 0 with a count that is not 0 and the reverse, a
+held key without an `added_at`, an `added_at` for a key the record does not
+hold, and a revoked key whose `added_at` is below the floor (the floor
+revokes it, so the record would hold one state twice) are refused; a floor
+or an `added_at` above the stored `DeviceList` version is kept (the floor
+may come from a verified list above it).
 
 **Replacing is a compare-and-swap** (`replace`): the new contact is written
 only if the stored value is still exactly the `expected` one the caller read,

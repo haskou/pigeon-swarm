@@ -52,6 +52,7 @@ const fn identity_records::device_list::VerifiedDeviceList::account_id(&self)->&
 const fn identity_records::device_list::VerifiedDeviceList::devices(&self)->&DeviceSet
 const fn identity_records::device_list::VerifiedDeviceList::extras(&self)->&RecordExtras
 const fn identity_records::device_list::VerifiedDeviceList::version(&self)->u64
+const fn identity_records::device_list::checkpoint::never_lowers(held_floor:u64,held_compacted_count:u32,newer_floor:u64,newer_compacted_count:u32)->bool
 const fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::listing_id(&self)->DeviceId
 const fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::own_key(&self)->&DeviceAuthPublicKey
 const fn identity_records::device_list::observation::intended::IntendedDeviceList::version(&self)->u64
@@ -1266,6 +1267,7 @@ mod identity_records::device_join
 mod identity_records::device_join::stand_in
 mod identity_records::device_list
 mod identity_records::device_list::allowed
+mod identity_records::device_list::checkpoint
 mod identity_records::device_list::observation
 mod identity_records::device_list::observation::anchor
 mod identity_records::device_list::observation::error

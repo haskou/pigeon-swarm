@@ -31,15 +31,6 @@ pub(super) fn account_number() -> CheckCode {
     CheckCode::of(&account.account_id().unwrap())
 }
 
-/// Runs `future` on a runtime like the commands' own.
-pub(super) fn run<T>(future: impl std::future::Future<Output = T>) -> T {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(future)
-}
-
 /// What `lines` left unread of its scripted input; `None` when a read still
 /// holds the source (it was given up at a deadline or a cancel).
 pub(super) fn unread(lines: Lines<Scripted>) -> Option<Vec<u8>> {

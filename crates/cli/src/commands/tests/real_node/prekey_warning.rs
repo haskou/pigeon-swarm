@@ -37,7 +37,7 @@ fn warnings_of_a_publication(node_flags: &[&str], prekeys: usize) -> String {
     // The warning is logged by the future that `block_on` polls on this thread.
     tracing::subscriber::with_default(
         crate::logging::subscriber(capture.clone(), Some("warn")),
-        || run(publish_identity(&creating, &identity)).unwrap(),
+        || block_on(publish_identity(&creating, &identity)).unwrap(),
     );
 
     capture.text()

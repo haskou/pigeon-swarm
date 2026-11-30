@@ -37,17 +37,19 @@ use crate::local_protection::factor_modes::os_keychain::{ExistingRootKeyT1Wrap, 
 use crate::local_protection::factor_modes::{FactorAccess, unlock_with_factor};
 use crate::local_protection::format::{KeySource, NONCE_LEN, SEALED_LEN, Wrap};
 use crate::local_protection::mode::{FactorKindId, Mode};
+use crate::local_protection::wrap_versioning_tests::{PASSWORD, frozen_password_only};
 use crate::local_protection::wrap_writer::{Parameters, write};
 use crate::local_protection::{
-    PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, WrappedRootKey, create_password_only,
+    PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, WrappedRootKey,
 };
 use crate::password::Password;
 use crate::random::process_context::ProcessState;
 use crate::random::tests::with_planted_r;
 use crate::test_support::exclusive_memory_lock;
 
-/// The password the profiles of these tests are made with.
-const TYPED: &str = "a t2 password to move onto t1";
+/// The password the profiles of these tests are made with: the one of the
+/// frozen password-only wrap that `t2_profile` opens.
+const TYPED: &str = PASSWORD;
 /// The start time of the process context of these tests.
 const START_MILLIS: u64 = 1_792_800_000_123;
 /// One step of Argon2 memory above the floor (ADR 0002 section 2.4).
@@ -135,13 +137,10 @@ struct Profile {
     database_key: WrappedDatabaseKey,
 }
 
-/// A T2 profile from the real chain, at the floor and unpinned.
+/// A T2 profile at the floor and unpinned: the frozen v1 password-only wrap (real
+/// Argon2id, derived once when the vector was written; no test here tests the writer).
 fn t2_profile() -> Profile {
-    let gate = UpgradeGate::new();
-    let probe = CountingProbe::unknown();
-    let (root_key, wrapped) =
-        create_password_only(&password(), &environment(&gate, &probe, &*STOPPED_CLOCK))
-            .expect("a T2 wrap");
+    let (root_key, wrapped) = frozen_password_only();
     profile_of(root_key, wrapped)
 }
 

@@ -4,6 +4,7 @@
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use super::DEVICE_LIST_DOMAIN;
+use super::checkpoint_rule::{checkpoint_is_paired, floor_covers};
 use super::error::{RecordEncodingError, RecordField};
 use super::extensions::{KNOWN_DEVICE_LIST_EXTENSIONS, RecordExtras};
 use super::field_checks::{check_count, check_strictly_ascending};
@@ -63,7 +64,8 @@ impl DeviceList {
     /// The canonical rules of the checkpoint (spec §3.10.4 point 7.1): the
     /// floor at or below the version, the floor 0 exactly when the count is 0,
     /// every `added_at` in `1..=version` and no tombstone below the floor (the
-    /// floor already revokes it: a second encoding of one state). Pure
+    /// floor already revokes it: a second encoding of one state); the pairing
+    /// and the floor are [`checkpoint_is_paired`] and [`floor_covers`]. Pure
     /// compares, so a broken checkpoint costs no key check, hash or signature.
     fn check_checkpoint(&self) -> Result<(), RecordEncodingError> {
         if self.floor > self.version {
@@ -72,7 +74,7 @@ impl DeviceList {
                 version: self.version,
             });
         }
-        if (self.floor == 0) != (self.compacted_count == 0) {
+        if !checkpoint_is_paired(self.floor, self.compacted_count) {
             return Err(RecordEncodingError::CheckpointMismatch {
                 floor: self.floor,
                 compacted_count: self.compacted_count,
@@ -85,7 +87,7 @@ impl DeviceList {
                     version: self.version,
                 });
             }
-            if entry.state == DeviceState::Revoked && entry.added_at < self.floor {
+            if entry.state == DeviceState::Revoked && floor_covers(self.floor, entry.added_at) {
                 return Err(RecordEncodingError::TombstoneBelowFloor {
                     added_at: entry.added_at,
                     floor: self.floor,

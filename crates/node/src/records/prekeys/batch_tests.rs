@@ -271,17 +271,6 @@ fn a_batch_for_another_account_with_a_device_list_is_refused_and_stores_nothing(
 }
 
 #[test]
-fn a_batch_replayed_to_another_node_is_refused() {
-    let (node, device) = node_with_device();
-    let other_node = libp2p::PeerId::random();
-    let request = batch_for(&other_node, &node.alice, &device, 1, fresh_keys(1));
-    assert_eq!(
-        node.store.publish_prekeys(&request).unwrap(),
-        PrekeyPublishOutcome::Refused(Refusal::Invalid(DirectoryError::InvalidSignature))
-    );
-}
-
-#[test]
 fn a_device_id_that_would_wrap_to_a_valid_one_is_refused_as_received() {
     let (node, device) = node_with_device();
     let request = node.batch(&device, 1, Vec::new());

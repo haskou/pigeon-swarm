@@ -12,7 +12,10 @@
 //! the directory request are in `pigeon-net`, which no front end depends on
 //! (ADR 0004). That half is open on the card.
 
-use pigeon_sdk::{Libp2pConnector, directory::DirectoryClient, port::DirectoryConnector as _};
+use pigeon_sdk::{
+    DeviceId, Libp2pConnector, OwnDeviceEvents, OwnDeviceRow, Profile, UserAuthorization,
+    directory::DirectoryClient, port::DirectoryConnector,
+};
 
 use super::*;
 use crate::{
@@ -21,43 +24,76 @@ use crate::{
         revoke_device::{publish, resolve::resolve},
     },
     notice_support::{
-        account_with_a_second_device, observe_own_list, second_device_id, unpublished_profile,
+        Fixture, PASSWORD, account_with_a_second_device, observe_own_list, second_device_id,
+        unpublished_profile,
     },
 };
 
-/// G4b, sibling: behind the authorization of another profile the revocation of
-/// a sibling is refused by the gate of the SDK, nothing is kept, and the error
-/// the CLI shows is the not-kept one. Kills: a kept flag that is constant true,
-/// a kept flag read from the variant, the two branches swapped.
+/// The first device of an account of two devices, which has read the served
+/// list, and the authorization of another profile (another account), which the
+/// gate of the SDK refuses before it keeps anything.
+struct BehindAnotherProfile {
+    fixture: Fixture,
+    profile: Profile,
+    authorization: UserAuthorization,
+    _foreign_folder: tempfile::TempDir,
+    _events: OwnDeviceEvents,
+}
+
+impl BehindAnotherProfile {
+    fn new() -> Self {
+        let fixture = account_with_a_second_device();
+        let (profile, events) = observe_own_list(&fixture);
+        let (folder, foreign) = unpublished_profile();
+        let authorization = foreign.authorize(PASSWORD.as_bytes()).unwrap();
+        Self {
+            fixture,
+            profile,
+            authorization,
+            _foreign_folder: folder,
+            _events: events,
+        }
+    }
+}
+
+/// The directory of the node at `address`, connected.
+async fn directory_at(
+    address: &str,
+) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
+    DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
+}
+
+/// Revokes the device `pick` chooses behind the authorization of another
+/// profile, and returns what `publish` returned and the device number of its
+/// target.
+fn revoke_behind_another_profile(
+    pick: impl FnOnce(&BehindAnotherProfile, &[OwnDeviceRow]) -> DeviceId,
+) -> (Result<(), CommandError>, u8) {
+    let scene = BehindAnotherProfile::new();
+    let rows = scene.profile.own_device_rows().unwrap();
+    let target = resolve(&rows, pick(&scene, &rows)).unwrap();
+    let number = device_number(&target);
+    let result = block_on(async {
+        let mut directory = directory_at(&scene.fixture.address).await;
+        publish(&scene.profile, scene.authorization, &mut directory, &target).await
+    });
+    (result.map(|_revoked| ()), number)
+}
+
+/// G4b, sibling: the gate of the SDK refuses the revocation of a sibling, nothing
+/// is kept, and the error the CLI shows is the not-kept one. Kills: a kept flag
+/// that is constant true, a kept flag read from the variant, the two branches
+/// swapped.
 #[test]
 fn a_sibling_revocation_behind_another_profiles_authorization_is_not_kept() {
-    let fixture = account_with_a_second_device();
-    let (profile, _events) = observe_own_list(&fixture);
-    let (_folder, foreign) = unpublished_profile();
-    let authorization = foreign
-        .authorize(crate::notice_support::PASSWORD.as_bytes())
-        .unwrap();
-    let rows = profile.own_device_rows().unwrap();
-    let device = pigeon_sdk::DeviceId::new(second_device_id(&fixture)).unwrap();
-    let target = resolve(&rows, device).unwrap();
-
-    let result = run(async {
-        let mut directory = DirectoryClient::new(
-            Libp2pConnector
-                .connect_directory(&fixture.address)
-                .await
-                .unwrap(),
-        );
-        publish(&profile, authorization, &mut directory, &target).await
+    let (result, number) = revoke_behind_another_profile(|scene, _| {
+        DeviceId::new(second_device_id(&scene.fixture)).unwrap()
     });
 
     assert!(
         matches!(
             result,
-            Err(CommandError::RevocationNotPublished {
-                device,
-                kept: false
-            }) if device == device_number(&target)
+            Err(CommandError::RevocationNotPublished { device, kept: false }) if device == number
         ),
         "{result:?}"
     );
@@ -66,33 +102,18 @@ fn a_sibling_revocation_behind_another_profiles_authorization_is_not_kept() {
 /// G4b, own key: the same for this device's own key (the own text).
 #[test]
 fn an_own_revocation_behind_another_profiles_authorization_is_not_kept() {
-    let fixture = account_with_a_second_device();
-    let (profile, _events) = observe_own_list(&fixture);
-    let (_folder, foreign) = unpublished_profile();
-    let authorization = foreign
-        .authorize(crate::notice_support::PASSWORD.as_bytes())
-        .unwrap();
-    let rows = profile.own_device_rows().unwrap();
-    let own = rows.iter().find(|row| row.is_this_device()).unwrap();
-    let target = resolve(&rows, own.device_id()).unwrap();
-
-    let result = run(async {
-        let mut directory = DirectoryClient::new(
-            Libp2pConnector
-                .connect_directory(&fixture.address)
-                .await
-                .unwrap(),
-        );
-        publish(&profile, authorization, &mut directory, &target).await
+    let (result, number) = revoke_behind_another_profile(|_, rows| {
+        rows.iter()
+            .find(|row| row.is_this_device())
+            .unwrap()
+            .device_id()
     });
 
     assert!(
         matches!(
             result,
-            Err(CommandError::OwnRevocationNotPublished {
-                device,
-                kept: false
-            }) if device == device_number(&target)
+            Err(CommandError::OwnRevocationNotPublished { device, kept: false })
+                if device == number
         ),
         "{result:?}"
     );
@@ -103,21 +124,11 @@ fn an_own_revocation_behind_another_profiles_authorization_is_not_kept() {
 /// constant true, the two branches swapped.
 #[test]
 fn a_device_list_publication_behind_another_profiles_authorization_is_not_kept() {
-    let fixture = account_with_a_second_device();
-    let (profile, _events) = observe_own_list(&fixture);
-    let (_folder, foreign) = unpublished_profile();
-    let authorization = foreign
-        .authorize(crate::notice_support::PASSWORD.as_bytes())
-        .unwrap();
+    let scene = BehindAnotherProfile::new();
 
-    let result = run(async {
-        let mut directory = DirectoryClient::new(
-            Libp2pConnector
-                .connect_directory(&fixture.address)
-                .await
-                .unwrap(),
-        );
-        publish_list(&profile, authorization, &mut directory).await
+    let result = block_on(async {
+        let mut directory = directory_at(&scene.fixture.address).await;
+        publish_list(&scene.profile, scene.authorization, &mut directory).await
     });
 
     assert!(

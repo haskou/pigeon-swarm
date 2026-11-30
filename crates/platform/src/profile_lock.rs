@@ -566,19 +566,4 @@ mod tests {
             .mode();
         assert_eq!(mode & 0o777, 0o600);
     }
-
-    #[test]
-    fn an_unusable_lock_file_names_itself_and_leaves_its_cause_to_the_source() {
-        use std::error::Error as _;
-
-        let error = LockError::Io(io::Error::other("refused by the test"));
-        assert_eq!(
-            error.to_string(),
-            "the lock file of the profile could not be used"
-        );
-        assert_eq!(
-            error.source().map(ToString::to_string),
-            Some("refused by the test".to_owned())
-        );
-    }
 }

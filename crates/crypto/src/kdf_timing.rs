@@ -52,8 +52,9 @@ pub(crate) fn record_unlock_elapsed(elapsed: Duration) {
 mod tests {
     use super::*;
     use crate::kdf::{RamPolicy, UnlockBudget};
+    use crate::local_protection::wrap_versioning_tests::{PASSWORD, frozen_password_only};
     use crate::local_protection::{
-        PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only, unlock_password_only,
+        PasswordRule, UnlockEnvironment, UpgradeGate, unlock_password_only,
     };
     use crate::password::Password;
     use crate::test_support::exclusive_memory_lock;
@@ -101,10 +102,11 @@ mod tests {
         }))
     }
 
-    /// Creates a password-only wrap, then unlocks it with a clock that reads
-    /// `step` further at every read, and returns what the unlock recorded and
-    /// whether it raised. The unlock reads the clock once before and once after
-    /// its derivation, so the time the raise policy gets is exactly `step`.
+    /// Unlocks the frozen password-only wrap (real Argon2id at the floor, see
+    /// `frozen_password_only`) with a clock that reads `step` further at every
+    /// read, and returns what the unlock recorded and whether it raised. The
+    /// unlock reads the clock once before and once after its derivation, so the
+    /// time the raise policy gets is exactly `step`.
     fn unlock_with(
         probe: &FixedReading,
         step: Duration,
@@ -121,14 +123,12 @@ mod tests {
             upgrade_gate: &gate,
             kdf_cost: crate::kdf::cost::KdfCost::PRODUCTION,
         };
-        let (_root_key, wrapped) =
-            create_password_only(&Password::for_set("record my time").unwrap(), &environment)
-                .unwrap();
+        let (_root_key, wrapped) = frozen_password_only();
         reset();
         let typed = if right_password {
-            "record my time"
+            PASSWORD
         } else {
-            "record my tyme"
+            "pigeon frozen wrap v2"
         };
         let unlocked = unlock_password_only(
             &wrapped,

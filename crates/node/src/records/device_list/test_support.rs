@@ -332,6 +332,139 @@ impl Fixture {
     }
 }
 
+/// Devices: `first` at id 1, K at id 2, J at id 3.
+pub(super) struct Devices {
+    pub(super) first: DeviceAuthPublicKey,
+    pub(super) k: DeviceAuthPublicKey,
+    pub(super) j: DeviceAuthPublicKey,
+}
+
+impl Devices {
+    pub(super) fn new() -> Self {
+        Self {
+            first: new_key(),
+            k: new_key(),
+            j: new_key(),
+        }
+    }
+
+    pub(super) fn all_listed(&self) -> DeviceSet {
+        set_of(&[(1, &self.first), (2, &self.k), (3, &self.j)])
+    }
+
+    /// v4: revokes K, lists J.
+    pub(super) fn v4(&self) -> DeviceSet {
+        revoking(self.all_listed(), &self.k)
+    }
+
+    /// v6: lists K, revokes J.
+    pub(super) fn v6(&self) -> DeviceSet {
+        revoking(self.all_listed(), &self.j)
+    }
+}
+
+/// The node holds v1 with every device and a bundle for K and J.
+pub(super) fn node_with_bundles(devices: &Devices) -> Fixture {
+    let node = Fixture::new();
+    node.accept(&node.alice.device_list(1, &devices.all_listed()));
+    node.seed_bundle(2, &devices.k);
+    node.seed_bundle(3, &devices.j);
+    node
+}
+
+/// The two lists a node learns a tombstone from without taking the list:
+/// one at or below its floor (`Stale`), one beside it that would bring a
+/// revoked key back (`Conflict`).
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Teacher {
+    Stale,
+    Conflict,
+}
+
+/// A node, the list `Teacher` offers it, and what the node answers.
+pub(super) struct Lesson {
+    pub(super) node: Fixture,
+    /// The signed list on offer: it revokes `revoked` and adds nothing.
+    pub(super) list: Vec<u8>,
+    pub(super) outcome: PublishOutcome,
+    /// The version the node holds.
+    pub(super) held: u64,
+    /// The id and key the list teaches the node to revoke.
+    pub(super) revoked: (u8, DeviceAuthPublicKey),
+    /// A key the node holds active, whatever the list says.
+    pub(super) kept: (u8, DeviceAuthPublicKey),
+    listing: DeviceSet,
+    version: u64,
+}
+
+impl Lesson {
+    /// `Stale`: the node holds v6 with `first` and K active and a bundle of
+    /// K; v4 revokes K and leaves `first` out. `Conflict`: the node holds v4
+    /// (K revoked) and a bundle of J; v6 lists K and revokes J.
+    pub(super) fn of(teacher: Teacher) -> Self {
+        match teacher {
+            Teacher::Stale => {
+                let (first, k) = (new_key(), new_key());
+                let node = Fixture::new();
+                node.accept(&node.alice.device_list(6, &set_of(&[(1, &first), (2, &k)])));
+                node.seed_bundle(2, &k);
+                let listing = revoking(set_of(&[(2, &k)]), &k);
+                Self {
+                    list: node.alice.device_list(4, &listing),
+                    node,
+                    outcome: PublishOutcome::Stale { current: 6 },
+                    held: 6,
+                    revoked: (2, k),
+                    kept: (1, first),
+                    listing,
+                    version: 4,
+                }
+            }
+            Teacher::Conflict => {
+                let devices = Devices::new();
+                let node = node_with_bundles(&devices);
+                node.accept(&node.alice.device_list(4, &devices.v4()));
+                Self {
+                    list: node.alice.device_list(6, &devices.v6()),
+                    node,
+                    outcome: PublishOutcome::Conflict,
+                    held: 4,
+                    revoked: (3, devices.j),
+                    kept: (1, devices.first),
+                    listing: devices.v6(),
+                    version: 6,
+                }
+            }
+        }
+    }
+
+    /// The offered list with a listed key it has no tombstone for (`added`,
+    /// id 9) and a revoked key the node never saw (`unknown`, id 8).
+    pub(super) fn with_extras(
+        &self,
+        added: &DeviceAuthPublicKey,
+        unknown: &DeviceAuthPublicKey,
+    ) -> Vec<u8> {
+        let mut listing = self.listing.clone();
+        listing.add(device(9), *added).unwrap();
+        listing.add(device(8), *unknown).unwrap();
+        listing.revoke(unknown).unwrap();
+        self.node.alice.device_list(self.version, &listing)
+    }
+
+    /// How many times the purge port was asked to purge the revoked key.
+    pub(super) fn purges_of_the_revoked_key(&self) -> usize {
+        let (id, key) = &self.revoked;
+        let purged = (*id, key.serialize());
+        self.node
+            .bundles
+            .calls()
+            .iter()
+            .filter(|call| **call == purged)
+            .count()
+    }
+}
+
 /// Stores `account`'s first `IdentityDoc` in the file at `path`, as the node's
 /// `IdentityDoc` store does.
 fn store_the_identity_doc(path: &std::path::Path, account: &Account) {

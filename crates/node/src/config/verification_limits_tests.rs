@@ -5,15 +5,7 @@
 
 use std::num::NonZeroUsize;
 
-use clap::Parser as _;
-
-use super::Config;
-
-fn parse(extra: &[&str]) -> Config {
-    let mut arguments = vec!["pigeon-node"];
-    arguments.extend_from_slice(extra);
-    Config::try_parse_from(arguments).unwrap()
-}
+use super::test_support::parse;
 
 #[test]
 fn the_defaults_are_the_recorded_values() {

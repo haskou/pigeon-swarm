@@ -539,9 +539,16 @@ mod parked_total_tests;
 mod verification_limits_tests;
 
 #[cfg(test)]
+mod range_tests;
+
+#[cfg(test)]
+pub(crate) mod test_support;
+
+#[cfg(test)]
 mod tests {
     use std::{num::NonZeroU64, time::Duration};
 
+    use super::test_support::parse;
     use super::*;
     use crate::challenge::ChallengeLimits;
     use crate::connection_gate::PrefixLengths;
@@ -569,12 +576,6 @@ mod tests {
             .unwrap()
             .validate()
             .unwrap();
-    }
-
-    fn parse(extra: &[&str]) -> Config {
-        let mut args = vec!["pigeon-node"];
-        args.extend_from_slice(extra);
-        Config::try_parse_from(args).unwrap()
     }
 
     #[test]

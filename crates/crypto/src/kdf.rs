@@ -204,14 +204,4 @@ mod tests {
             })
         );
     }
-
-    #[test]
-    fn a_header_refusal_names_itself_and_leaves_its_cause_to_the_source() {
-        let error = KdfError::from(HeaderError::Length);
-        assert_eq!(error.to_string(), "invalid KDF header");
-        assert_eq!(
-            std::error::Error::source(&error).map(ToString::to_string),
-            Some("the KDF header has the wrong length".to_owned())
-        );
-    }
 }

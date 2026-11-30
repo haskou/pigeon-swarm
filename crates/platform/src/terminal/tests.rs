@@ -527,15 +527,3 @@ mod output {
 fn hidden_input_is_supported_on_unix_and_nowhere_else() {
     assert_eq!(hidden_input_supported(), cfg!(unix));
 }
-
-#[test]
-fn a_failed_read_names_itself_and_leaves_its_cause_to_the_source() {
-    use std::error::Error as _;
-
-    let error = TerminalError::from(io::Error::other("refused by the test"));
-    assert_eq!(error.to_string(), "cannot read the input");
-    assert_eq!(
-        error.source().map(ToString::to_string),
-        Some("refused by the test".to_owned())
-    );
-}

@@ -21,16 +21,18 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod kdf_slots;
+mod key_store_support;
 mod test_files;
 
 use pigeon_crypto::log_forms::{self, Watched};
 use std::{
     io::{BufRead, BufReader, Read, Write as _},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Stdio},
 };
 
 use kdf_slots::exclusive_memory_lock;
+use key_store_support::{in_the_stage, profile_with_a_damaged_attempt_list};
 
 const PASSWORD: &str = "PS994-PASSWORD-MARKER correct horse";
 const NODE_ADDRESS: &str =
@@ -43,26 +45,6 @@ const T2_BANNER: &str = "No hardware or system key store";
 /// The numbered groups of a seed (`create::write_groups`): sixteen of four
 /// characters, a dash and the check letter, each with its number.
 const SEED_WORDS: usize = 32;
-
-fn in_the_stage() {
-    assert!(
-        std::env::var_os("PIGEON_SECRET_SERVICE_SESSION").is_some(),
-        "no test daemons: run `DEV_WASM=1 ./dev just secret-service`; this test never skips"
-    );
-    let script =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/dev/secret-service/control.py");
-    let output = Command::new("python3")
-        .arg("-I")
-        .arg(script)
-        .arg("start-keyring")
-        .output()
-        .expect("python3 can be started");
-    assert!(
-        output.status.success(),
-        "start-keyring: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
 
 /// What a `create-identity` run left.
 struct Run {
@@ -138,18 +120,6 @@ fn read_the_question(stderr: &mut impl Read, notes: &mut Vec<u8>) -> Option<usiz
     let text = String::from_utf8_lossy(notes).into_owned();
     let after = text.rsplit("Type group ").next()?;
     after.split_whitespace().next()?.parse().ok()
-}
-
-/// A profile path in a directory that holds a damaged attempt list: the store
-/// answers, the check passes, and the record of the T1 attempt is refused.
-fn profile_with_a_damaged_attempt_list(directory: &tempfile::TempDir) -> PathBuf {
-    let profile = directory.path().join("profile.db");
-    test_files::write(
-        directory.path().join("profile.db.t1-attempts"),
-        b"not a list",
-    )
-    .unwrap();
-    profile
 }
 
 #[test]

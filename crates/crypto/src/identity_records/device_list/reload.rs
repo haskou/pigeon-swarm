@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pigeon_proto::identity_records::{DeviceEntry, DeviceState};
 
-use super::checkpoint::Checkpoint;
+use super::checkpoint::{Checkpoint, never_lowers};
 use super::entry::{Entry, EntryState, KeyBytes, UNSIGNED_ADDED_AT};
 use super::{DeviceSet, VerifiedDeviceList};
 use crate::device::DeviceId;
@@ -173,8 +173,12 @@ impl VerifiedDeviceList {
             return false;
         }
         let (kept, held) = (self.devices.checkpoint, joined.devices.checkpoint);
-        let keeps_the_checkpoint =
-            kept.floor >= held.floor && kept.compacted_count >= held.compacted_count;
+        let keeps_the_checkpoint = never_lowers(
+            held.floor,
+            held.compacted_count,
+            kept.floor,
+            kept.compacted_count,
+        );
         let keeps_every_key = joined.devices.entries.iter().all(|(key_bytes, held)| {
             self.devices.entries.get(key_bytes).is_some_and(|kept| {
                 kept.device_id == held.device_id

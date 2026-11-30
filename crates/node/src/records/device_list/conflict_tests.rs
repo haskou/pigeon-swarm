@@ -1,59 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! ADR 0014 section 2.13, "Lists refused as `CONFLICT`", the tests tagged
 //! (node): v4 revokes K and lists J, v6 lists K and revokes J. The (crypto)
-//! tests of the same section live in `pigeon-crypto`.
+//! tests of the same section live in `pigeon-crypto`; the cases a conflict
+//! list shares with a stale list are tables in `stale_tests`.
 
-use std::sync::{Arc, Barrier};
-
-use pigeon_crypto::error::RecordError;
-use pigeon_crypto::identity_records::device_list::{DeviceSet, DeviceStatus};
-
-use super::test_support::{
-    Fixture, device, new_key, revoking, set_of, with_bad_classical_signature,
-    with_bad_post_quantum_signature,
-};
-use super::{DeviceListStore as _, PublishOutcome};
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 
-/// Devices: `first` at id 1, K at id 2, J at id 3.
-struct Devices {
-    first: DeviceAuthPublicKey,
-    k: DeviceAuthPublicKey,
-    j: DeviceAuthPublicKey,
-}
-
-impl Devices {
-    fn new() -> Self {
-        Self {
-            first: new_key(),
-            k: new_key(),
-            j: new_key(),
-        }
-    }
-
-    fn all_listed(&self) -> DeviceSet {
-        set_of(&[(1, &self.first), (2, &self.k), (3, &self.j)])
-    }
-
-    /// v4: revokes K, lists J.
-    fn v4(&self) -> DeviceSet {
-        revoking(self.all_listed(), &self.k)
-    }
-
-    /// v6: lists K, revokes J.
-    fn v6(&self) -> DeviceSet {
-        revoking(self.all_listed(), &self.j)
-    }
-}
-
-/// The node holds v1 with every device and a bundle for K and J.
-fn node_with_bundles(devices: &Devices) -> Fixture {
-    let node = Fixture::new();
-    node.accept(&node.alice.device_list(1, &devices.all_listed()));
-    node.seed_bundle(2, &devices.k);
-    node.seed_bundle(3, &devices.j);
-    node
-}
+use super::test_support::{Devices, node_with_bundles, revoking};
+use super::{DeviceListStore as _, PublishOutcome};
 
 #[test]
 fn a_conflict_list_that_revokes_another_key_is_conflict_and_that_key_is_purged_at_once() {
@@ -148,119 +102,4 @@ fn a_conflict_list_with_nothing_new_to_revoke_changes_nothing() {
     );
     assert_eq!(node.join_state(), state);
     assert_eq!(node.bundle_ids(), [3]);
-}
-
-#[test]
-fn a_conflict_list_with_a_broken_signature_is_invalid_and_teaches_nothing() {
-    let devices = Devices::new();
-    let node = node_with_bundles(&devices);
-    node.accept(&node.alice.device_list(4, &devices.v4()));
-    let state = node.join_state();
-    let v6 = node.alice.device_list(6, &devices.v6());
-
-    for broken in [
-        with_bad_classical_signature(&v6),
-        with_bad_post_quantum_signature(&v6),
-    ] {
-        assert_eq!(
-            node.publish(&broken),
-            PublishOutcome::Invalid(RecordError::InvalidSignature)
-        );
-    }
-
-    assert_eq!(node.join_state(), state);
-    assert!(node.is_active(3, &devices.j));
-    assert_eq!(node.bundle_ids(), [3]);
-}
-
-#[test]
-fn a_conflict_list_takes_its_tombstones_and_nothing_else() {
-    let (devices, added, unknown) = (Devices::new(), new_key(), new_key());
-    let node = node_with_bundles(&devices);
-    node.accept(&node.alice.device_list(4, &devices.v4()));
-
-    // v6 revives K and revokes J, lists a key the node never saw, and revokes
-    // another key the node never saw.
-    let mut v6 = devices.v6();
-    v6.add(device(9), added).unwrap();
-    v6.add(device(8), unknown).unwrap();
-    v6.revoke(&unknown).unwrap();
-    assert_eq!(
-        node.publish(&node.alice.device_list(6, &v6)),
-        PublishOutcome::Conflict
-    );
-
-    let join = node
-        .store
-        .join(&node.alice.account_id_bytes())
-        .unwrap()
-        .unwrap();
-    assert_eq!(join.version(), 4);
-    assert_eq!(join.devices().status(&added), None);
-    assert_eq!(
-        join.devices().status(&unknown),
-        Some(DeviceStatus::Revoked(device(8)))
-    );
-    assert_eq!(
-        join.devices().status(&devices.k),
-        Some(DeviceStatus::Revoked(device(2)))
-    );
-    assert_eq!(
-        join.devices().status(&devices.j),
-        Some(DeviceStatus::Revoked(device(3)))
-    );
-    assert!(node.is_active(1, &devices.first));
-}
-
-#[test]
-fn two_concurrent_conflict_lists_with_the_same_tombstone_apply_it_once() {
-    let devices = Devices::new();
-    let node = node_with_bundles(&devices);
-    node.accept(&node.alice.device_list(4, &devices.v4()));
-    let v6 = node.alice.device_list(6, &devices.v6());
-
-    let handles = [
-        Arc::new(node.another_handle()),
-        Arc::new(node.another_handle()),
-    ];
-    let start = Arc::new(Barrier::new(handles.len()));
-    let workers: Vec<_> = handles
-        .into_iter()
-        .map(|handle| {
-            let (start, v6) = (Arc::clone(&start), v6.clone());
-            std::thread::spawn(move || {
-                start.wait();
-                handle.publish(&v6).unwrap()
-            })
-        })
-        .collect();
-    for worker in workers {
-        assert_eq!(worker.join().unwrap(), PublishOutcome::Conflict);
-    }
-
-    // K at v4, J once.
-    assert_eq!(
-        node.bundles.calls(),
-        [(2, devices.k.serialize()), (3, devices.j.serialize())]
-    );
-}
-
-#[test]
-fn a_learned_conflict_tombstone_survives_a_restart() {
-    let devices = Devices::new();
-    let node = node_with_bundles(&devices);
-    node.accept(&node.alice.device_list(4, &devices.v4()));
-    let v6 = node.alice.device_list(6, &devices.v6());
-    assert_eq!(node.publish(&v6), PublishOutcome::Conflict);
-
-    let restarted = node.another_handle();
-    assert!(
-        restarted
-            .active_device(&node.alice.account_id_bytes(), device(3))
-            .unwrap()
-            .is_none()
-    );
-    // The replay is a conflict again and learns nothing more.
-    assert_eq!(restarted.publish(&v6).unwrap(), PublishOutcome::Conflict);
-    assert_eq!(node.bundles.calls().len(), 2);
 }

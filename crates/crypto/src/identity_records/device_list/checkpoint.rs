@@ -7,14 +7,16 @@
 //! [`DeviceSet::revokes`] (in `device_list`, with the public checkpoint API
 //! and the one compaction, [`DeviceSet::add_compacting`]); the join
 //! (`merge`), the stale step and the cap fallback (`reload::PinnedView::learn`,
-//! through [`DeviceSet::revocations_for`]) and the node's rollback rule
-//! ([`DeviceSet::rolls_back`]) live here or call it. A set is kept canonical
+//! through `DeviceSet::revocations_for`) and the node's rollback rule
+//! (`DeviceSet::rolls_back`) live here or call it. A set is kept canonical
 //! under its floor (no tombstone below it, row D22) by every join, lesson and
 //! signature.
 
 use std::collections::BTreeMap;
 
-use pigeon_proto::identity_records::{DeviceEntry, DeviceList, DeviceState};
+use pigeon_proto::identity_records::{
+    DeviceEntry, DeviceList, DeviceState, checkpoint_is_paired, floor_covers,
+};
 
 use super::DeviceSet;
 use super::entry::{KeyBytes, UNSIGNED_ADDED_AT};
@@ -39,12 +41,12 @@ impl Checkpoint {
     }
 
     /// A stored checkpoint, or `None` when the floor is 0 and the count is
-    /// not, or the reverse (spec §3.10.4 point 7.1).
+    /// not, or the reverse (spec §3.10.4 point 7.1, [`checkpoint_is_paired`]).
     pub(in crate::identity_records) const fn stored(
         floor: u64,
         compacted_count: u32,
     ) -> Option<Self> {
-        if (floor == 0) == (compacted_count == 0) {
+        if checkpoint_is_paired(floor, compacted_count) {
             Some(Self {
                 floor,
                 compacted_count,
@@ -56,19 +58,23 @@ impl Checkpoint {
 
     /// Whether the floor covers a key first listed at `added_at`: a set that
     /// lacks the key revokes it, and a tombstone of it is dropped (spec
-    /// §3.10.4 points 7.2 and 7.3). The one comparison of an `added_at` with a
-    /// floor: [`DeviceSet::revokes`] and every canonical-form rule call it.
+    /// §3.10.4 points 7.2 and 7.3). The comparison is [`floor_covers`] of
+    /// `pigeon-proto`, the one place of the rule (row D22); in this crate
+    /// [`DeviceSet::revokes`] and every canonical-form rule reach it here.
     pub(in crate::identity_records) const fn covers(self, added_at: u64) -> bool {
-        added_at < self.floor
+        floor_covers(self.floor, added_at)
     }
 
     /// Whether this checkpoint, of a node's served view, fits the join's
-    /// checkpoint `join` at `version` (spec §4.9.4): its floor at most the
-    /// join's floor and at most the version, its count at most the join's.
+    /// checkpoint `join` at `version` (spec §4.9.4): its floor and count never
+    /// above the join's ([`never_lowers`]) and its floor at most the version.
     pub(in crate::identity_records) const fn within(self, join: Self, version: u64) -> bool {
-        self.floor <= join.floor
-            && self.floor <= version
-            && self.compacted_count <= join.compacted_count
+        never_lowers(
+            self.floor,
+            self.compacted_count,
+            join.floor,
+            join.compacted_count,
+        ) && self.floor <= version
     }
 
     /// The checkpoint of a join: the larger floor and the larger count, with
@@ -79,6 +85,22 @@ impl Checkpoint {
             compacted_count: self.compacted_count.max(other.compacted_count),
         }
     }
+}
+
+/// Whether a newer checkpoint keeps a held one: the newer floor and the newer
+/// compacted count are each at or above the held ones, never lower (spec
+/// §3.10.4 point 7, ADR 0011 section 2.6.1 point 5). The one place of the
+/// rule: the node's rollback rule (`DeviceSet::rolls_back`), the read-back
+/// of a stored join state (`Checkpoint::within`) and a reload in this crate,
+/// and a contact replacement in the store, call it.
+#[must_use]
+pub const fn never_lowers(
+    held_floor: u64,
+    held_compacted_count: u32,
+    newer_floor: u64,
+    newer_compacted_count: u32,
+) -> bool {
+    newer_floor >= held_floor && newer_compacted_count >= held_compacted_count
 }
 
 impl DeviceSet {
@@ -155,8 +177,12 @@ impl DeviceSet {
     /// lesson taught, which a publisher cannot fetch); `join` is the whole
     /// join, lessons included, so no learned revocation is undone.
     pub(in crate::identity_records) fn rolls_back(&self, served: &Self, join: &Self) -> bool {
-        let lowers_the_checkpoint = self.checkpoint.floor < served.checkpoint.floor
-            || self.checkpoint.compacted_count < served.checkpoint.compacted_count;
+        let lowers_the_checkpoint = !never_lowers(
+            served.checkpoint.floor,
+            served.checkpoint.compacted_count,
+            self.checkpoint.floor,
+            self.checkpoint.compacted_count,
+        );
         let keeps_a_tombstone_out = served.entries.values().any(|tombstone| {
             tombstone.is_revoked() && !self.revokes(&tombstone.key, tombstone.added_at)
         });
@@ -202,7 +228,7 @@ mod tests {
 
     use std::collections::BTreeMap;
 
-    use super::Checkpoint;
+    use super::{Checkpoint, never_lowers};
     use crate::device::DeviceId;
     use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
     use crate::error::RecordError;
@@ -257,6 +283,49 @@ mod tests {
         );
         assert_eq!(Checkpoint::stored(0, 1), None);
         assert_eq!(Checkpoint::stored(5, 0), None);
+    }
+
+    #[test]
+    fn a_newer_checkpoint_keeps_the_held_one_only_with_neither_value_lower() {
+        // (case, held floor, held count, newer floor, newer count, kept)
+        let table = [
+            ("the same floor and count are kept", 5, 2, 5, 2, true),
+            ("floor 0 and count 0 kept by itself", 0, 0, 0, 0, true),
+            (
+                "a higher floor and a higher count are kept",
+                5,
+                2,
+                6,
+                3,
+                true,
+            ),
+            ("a floor one lower is refused", 5, 2, 4, 2, false),
+            ("a count one lower is refused", 5, 2, 5, 1, false),
+            (
+                "a higher floor with a lower count is refused",
+                5,
+                2,
+                9,
+                1,
+                false,
+            ),
+            (
+                "a higher count with a lower floor is refused",
+                5,
+                2,
+                4,
+                9,
+                false,
+            ),
+            ("a first compaction after none is kept", 0, 0, 5, 1, true),
+        ];
+        for (case, held_floor, held_count, newer_floor, newer_count, kept) in table {
+            assert_eq!(
+                never_lowers(held_floor, held_count, newer_floor, newer_count),
+                kept,
+                "{case}"
+            );
+        }
     }
 
     #[test]

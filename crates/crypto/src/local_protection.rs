@@ -42,7 +42,7 @@ pub mod seed_wrap;
 #[cfg(test)]
 mod unlocked_kind_tests;
 #[cfg(test)]
-mod wrap_versioning_tests;
+pub(crate) mod wrap_versioning_tests;
 mod wrap_writer;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -415,6 +415,11 @@ mod tests {
     //! hold `exclusive_memory_lock` so that no two run at once. The memory probe
     //! and the monotonic clock are test doubles: they are platform readings, not
     //! cryptography, and fixed values make the raise policy deterministic.
+    //!
+    //! A test whose subject is not the writer opens a frozen v1 wrap
+    //! (`wrap_versioning_tests`, real Argon2id derived once when the vector was
+    //! written) instead of deriving a wrap of its own; the writer tests (header,
+    //! round trip, seeded creation, T1 set-up) derive theirs.
 
     use std::sync::Mutex;
     use std::time::Duration;
@@ -428,6 +433,10 @@ mod tests {
     use super::format::Wrap;
     use super::hedge_key::HedgeKey;
     use super::mode::FactorKindId;
+    use super::wrap_versioning_tests::{
+        FROZEN_FACTOR, PASSWORD as FROZEN_PASSWORD, frozen_password_and_factor,
+        frozen_password_only,
+    };
     use super::*;
     use crate::kdf::KdfError;
     use crate::random::process_context::ProcessContext;
@@ -492,6 +501,11 @@ mod tests {
     /// no-password mode reads the report).
     fn factor(byte: u8) -> GatedFactor {
         GatedFactor::from_test_bytes([byte; 32], Presence::Enforced)
+    }
+
+    /// The factor of the frozen password-and-factor wrap.
+    fn frozen_factor() -> GatedFactor {
+        GatedFactor::from_test_bytes(FROZEN_FACTOR, Presence::Enforced)
     }
 
     fn macos_se() -> FactorKindId {
@@ -630,12 +644,11 @@ mod tests {
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
-        let (root_key, wrapped) =
-            create_password_only(&password("raise me"), &environment).expect("create");
+        let (root_key, wrapped) = frozen_password_only();
 
         let (unlocked_key, raised) = unlock_password_only(
             &wrapped,
-            &password_for_unlock("raise me"),
+            &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
             &environment,
         )
@@ -653,7 +666,7 @@ mod tests {
         // The raised wrap opens to the same key; the gate is taken, so no second raise.
         let (again, second_raise) = unlock_password_only(
             &raised,
-            &password_for_unlock("raise me"),
+            &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
             &environment,
         )
@@ -672,11 +685,10 @@ mod tests {
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
-        let (root_key, wrapped) =
-            create_password_only(&password("unknown"), &environment).expect("create");
+        let (root_key, wrapped) = frozen_password_only();
         let (key, raised) = unlock_password_only(
             &wrapped,
-            &password_for_unlock("unknown"),
+            &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
             &environment,
         )
@@ -697,7 +709,7 @@ mod tests {
         };
         let (key, raised) = unlock_password_only(
             &wrapped,
-            &password_for_unlock("unknown"),
+            &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
             &environment,
         )
@@ -719,8 +731,8 @@ mod tests {
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
-        let secret = password("pin me");
-        let (root_key, created) = create_password_only(&secret, &environment).expect("create");
+        let secret = password(FROZEN_PASSWORD);
+        let (root_key, created) = frozen_password_only();
         let raised = strengthen_now(&created, &secret, &environment).expect("strengthen");
         assert_eq!(memory_kib(&raised), 320 * 1024);
 
@@ -734,7 +746,7 @@ mod tests {
         };
         let (key, raise) = unlock_password_only(
             &floor,
-            &password_for_unlock("pin me"),
+            &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
             &environment,
         )
@@ -747,7 +759,7 @@ mod tests {
         // A password change keeps the pin.
         let changed = change_password(
             &floor,
-            &password_for_unlock("pin me"),
+            &password_for_unlock(FROZEN_PASSWORD),
             &password("new pin"),
             &environment,
         )
@@ -770,13 +782,12 @@ mod tests {
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
-        let (root_key, old) =
-            create_password_only(&password("old password"), &environment).expect("create");
+        let (root_key, old) = frozen_password_only();
         let old_bytes = old.to_bytes();
 
         let new = change_password(
             &old,
-            &password_for_unlock("old password"),
+            &password_for_unlock(FROZEN_PASSWORD),
             &password("new password"),
             &environment,
         )
@@ -815,7 +826,7 @@ mod tests {
         assert_eq!(
             unlock_password_only(
                 &new,
-                &password_for_unlock("old password"),
+                &password_for_unlock(FROZEN_PASSWORD),
                 RamPolicy::Checked,
                 &environment
             )
@@ -834,8 +845,7 @@ mod tests {
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &none, &clock, &gate);
-        let (root_key, wrapped) =
-            create_password_only(&password("low memory"), &environment).expect("create");
+        let (root_key, wrapped) = frozen_password_only();
 
         let low = ScriptedProbe::fixed(Some(MemInfo {
             available: 100 * MIB,
@@ -847,7 +857,7 @@ mod tests {
         };
         let refused = unlock_password_only(
             &wrapped,
-            &password_for_unlock("low memory"),
+            &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
             &environment,
         )
@@ -860,7 +870,7 @@ mod tests {
         assert!(kdf.is_retryable());
         let (key, _) = unlock_password_only(
             &wrapped,
-            &password_for_unlock("low memory"),
+            &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Proceed,
             &environment,
         )
@@ -885,12 +895,12 @@ mod tests {
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
-        let (password, factor) = (password("authenticated"), factor(0x33));
+        let (password, factor) = (password_for_unlock(FROZEN_PASSWORD), frozen_factor());
         let secrets = Secrets::PasswordAndFactor {
             password: &password,
             factor: &factor,
         };
-        let (_, wrapped) = engine::create(&secrets, macos_se(), &environment).expect("create");
+        let (_, wrapped) = frozen_password_and_factor();
         let bytes = wrapped.to_bytes();
         let edits: [(usize, u8); 3] = [(2, 0x02), (3, 0x01), (6, 0x00)];
         for (offset, value) in edits {
@@ -946,14 +956,13 @@ mod tests {
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
-        let (_, opened) =
-            create_password_only(&password("raise and bind me"), &environment).expect("create");
+        let (_, opened) = frozen_password_only();
         let (_, other_file) =
-            create_password_only(&password("raise and bind me"), &environment).expect("create");
+            create_password_only(&password(FROZEN_PASSWORD), &environment).expect("create");
 
         let unlocked = unlock_password_only(
             &opened,
-            &password_for_unlock("raise and bind me"),
+            &password_for_unlock(FROZEN_PASSWORD),
             RamPolicy::Checked,
             &environment,
         )
@@ -1555,10 +1564,10 @@ mod tests {
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
-        let (_, wrapped) = create_password_only(&password("t2 only"), &environment).expect("t2");
+        let (_, wrapped) = frozen_password_only();
         let (source, locator) = (keychain(0x80), KeyLocator::default());
         let access = FactorAccess::new(&source, &locator);
-        let typed = password_for_unlock("t2 only");
+        let typed = password_for_unlock(FROZEN_PASSWORD);
         assert_eq!(
             unlock_with_factor(
                 &wrapped,

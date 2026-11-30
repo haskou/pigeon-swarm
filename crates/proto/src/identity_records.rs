@@ -14,6 +14,7 @@
 //! are `pigeon_crypto::identity_records`'s. Notes: ADR 0011 section 2.6.8,
 //! `identity_records.rs`.
 
+mod checkpoint_rule;
 mod codec;
 mod device_fields;
 mod entry_count;
@@ -37,6 +38,7 @@ pub mod wire {
     include!(concat!(env!("OUT_DIR"), "/pigeon.identity.v1.rs"));
 }
 
+pub use checkpoint_rule::{checkpoint_is_paired, floor_covers};
 pub use device_fields::{DeviceEntry, DeviceList, DeviceState};
 pub use error::{RecordEncodingError, RecordField};
 pub use extensions::{Extension, RecordExtras};

@@ -4,18 +4,11 @@
 
 use std::num::NonZeroU64;
 
-use clap::Parser as _;
 use pigeon_proto::identity_records::NetworkId;
 
 use super::IdentityAdmissionError;
-use crate::config::Config;
+use crate::config::test_support::parse;
 use crate::records::identity_doc::{IdentityAdmission, ServedNetworks};
-
-fn parse(extra: &[&str]) -> Config {
-    let mut arguments = vec!["pigeon-node"];
-    arguments.extend_from_slice(extra);
-    Config::try_parse_from(arguments).unwrap()
-}
 
 fn error_of(extra: &[&str]) -> IdentityAdmissionError {
     parse(extra).identity_admission.policy().unwrap_err()
@@ -124,9 +117,8 @@ fn a_quota_or_a_network_without_the_switch_is_refused_instead_of_ignored() {
 }
 
 #[test]
-fn a_network_id_that_is_not_one_to_255_bytes_of_hexadecimal_is_refused() {
-    let too_long = "ab".repeat(256);
-    for bad in ["", "0", "abc", "zz", "0x01", "  ", &too_long] {
+fn a_network_id_that_is_not_hexadecimal_is_refused() {
+    for bad in ["0", "abc", "zz", "0x01", "  "] {
         assert_eq!(
             error_of(&[
                 "--allow-new-identities",

@@ -64,7 +64,7 @@ fn a_due_re_check_runs_during_receive_and_the_command_ends_with_it() {
     };
     let input = read_input(&b""[..], false).unwrap();
 
-    let ended = run(async {
+    let ended = block_on(async {
         tokio::time::timeout(
             COMMAND_DEADLINE,
             Box::pin(receive(&args, &input, &profile, &mut notices)),

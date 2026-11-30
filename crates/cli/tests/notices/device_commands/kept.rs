@@ -28,8 +28,8 @@
 //! itself is proven in the `sdk` by K1, KR2, KR6 and K6.
 
 use super::{
-    Input, Known, PASSWORD, WRONG_PASSWORD, assert_listed, assert_served, confirmed, kept_version,
-    linked_account, open, remove_at_the_node, revoke, run, runtime, served_list,
+    Fixture, Input, Known, PASSWORD, WRONG_PASSWORD, assert_listed, assert_served, confirmed,
+    kept_version, linked_account, open, remove_at_the_node, revoke, run, runtime, served_list,
 };
 use crate::{
     kdf_slots::exclusive_memory_lock,
@@ -135,12 +135,12 @@ fn a_node_that_serves_what_is_kept_is_told_so_and_nothing_is_signed() {
 /// profile kept nothing new, and no byte of either password is printed. Kills:
 /// the result of `Profile::authorize` ignored, a text that says more, a password
 /// in the log.
-#[test]
-fn a_wrong_password_at_the_gate_signs_nothing_and_prints_no_password() {
-    let fixture = linked_account();
-    let known = Known::of(&fixture);
-    let version = served_list(&fixture).version();
-    let kept = kept_version(&fixture.first_profile, &fixture);
+fn a_wrong_password_at_the_gate_signs_nothing_and_prints_no_password(
+    fixture: &Fixture,
+    known: &Known,
+) {
+    let version = served_list(fixture).version();
+    let kept = kept_version(&fixture.first_profile, fixture);
 
     let run = publish_list(
         &fixture.first_profile,
@@ -150,7 +150,7 @@ fn a_wrong_password_at_the_gate_signs_nothing_and_prints_no_password() {
         "trace",
     );
 
-    run.expect_code(1).expect_no_secret(&fixture);
+    run.expect_code(1).expect_no_secret(fixture);
     assert!(
         run.stderr
             .contains("pigeon-cli: the password is wrong; nothing was signed"),
@@ -161,9 +161,9 @@ fn a_wrong_password_at_the_gate_signs_nothing_and_prints_no_password() {
         run.stdout, "",
         "a refusal prints nothing on standard output"
     );
-    assert_served(&fixture, version, &[]);
-    assert_listed(&fixture, &known.b_key);
-    assert_eq!(kept_version(&fixture.first_profile, &fixture), kept);
+    assert_served(fixture, version, &[]);
+    assert_listed(fixture, &known.b_key);
+    assert_eq!(kept_version(&fixture.first_profile, fixture), kept);
 }
 
 /// KC4. A removed device publishes nothing (ADR 0027 section 2.4): the refusal
@@ -173,12 +173,9 @@ fn a_wrong_password_at_the_gate_signs_nothing_and_prints_no_password() {
 /// on "no password was read" instead), no notice line is written, and the node
 /// serves what it served. Kills: the refusal moved after the password read or
 /// after a request, a removed device that reaches the gate.
-#[test]
-fn a_removed_device_is_refused_before_any_password_is_read() {
-    let fixture = linked_account();
-    let known = Known::of(&fixture);
-    remove_at_the_node(&fixture, &fixture.second_profile);
-    let version = served_list(&fixture).version();
+fn a_removed_device_is_refused_before_any_password_is_read(fixture: &Fixture, known: &Known) {
+    remove_at_the_node(fixture, &fixture.second_profile);
+    let version = served_list(fixture).version();
 
     let run = publish_list(
         &fixture.second_profile,
@@ -188,7 +185,7 @@ fn a_removed_device_is_refused_before_any_password_is_read() {
         "warn",
     );
 
-    run.expect_code(1).expect_no_secret(&fixture);
+    run.expect_code(1).expect_no_secret(fixture);
     assert!(
         run.stderr
             .contains(&pigeon_sdk::error::SdkError::OwnDeviceRemoved.to_string()),
@@ -201,8 +198,19 @@ fn a_removed_device_is_refused_before_any_password_is_read() {
         run.stderr
     );
     assert_eq!(run.stdout, "");
-    assert_served(&fixture, version, &[&known.b_key]);
-    assert_listed(&fixture, &known.a_key);
+    assert_served(fixture, version, &[&known.b_key]);
+    assert_listed(fixture, &known.a_key);
+}
+
+/// The gate of `publish-device-list` through the real binary: a wrong password
+/// and a removed device each sign nothing. One account serves both, the wrong
+/// password first, because the removal cannot be undone.
+#[test]
+fn publish_device_list_signs_nothing_for_a_wrong_password_or_a_removed_device() {
+    let fixture = linked_account();
+    let known = Known::of(&fixture);
+    a_wrong_password_at_the_gate_signs_nothing_and_prints_no_password(&fixture, &known);
+    a_removed_device_is_refused_before_any_password_is_read(&fixture, &known);
 }
 
 /// The network the nodes serve, as the text of the request and as the hex the

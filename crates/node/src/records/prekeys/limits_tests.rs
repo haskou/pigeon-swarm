@@ -3,16 +3,8 @@
 //! user's defaults, the ranges, the pair checks, and the refusal to start with
 //! a value outside them. Zero is refused everywhere.
 
-use clap::Parser as _;
-
 use super::{PrekeyLimits, PrekeyLimitsError};
-use crate::config::Config;
-
-fn parse(extra: &[&str]) -> Config {
-    let mut arguments = vec!["pigeon-node"];
-    arguments.extend_from_slice(extra);
-    Config::try_parse_from(arguments).unwrap()
-}
+use crate::config::test_support::parse;
 
 fn out_of_range(flag: &'static str, min: u32, max: u32) -> PrekeyLimitsError {
     PrekeyLimitsError::OutOfRange { flag, min, max }

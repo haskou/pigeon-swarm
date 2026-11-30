@@ -15,6 +15,7 @@ use crate::{
     commands::{
         CommandError,
         linking::{Interrupt, LinkingFailure, inviting_phase, offer, wait_for_an_account},
+        tests::block_on,
     },
     notice_support::{PASSWORD, account_with_one_device, reopen},
 };
@@ -39,14 +40,6 @@ const MAY_STILL_WORK: &str = "may still work until its 2 minutes end";
 /// phase: the cause of that end follows it in the chain.
 const MAY_STILL_WORK_LINE: &str = "the node did not confirm that the code was withdrawn, so it \
                                    may still work until its 2 minutes end";
-
-fn run<T>(future: impl std::future::Future<Output = T>) -> T {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(future)
-}
 
 async fn shown_invitation(address: &str) -> NewDeviceLinking<Libp2pConnector> {
     NewDeviceLinking::publish(
@@ -78,7 +71,7 @@ async fn aborted(linking: &mut NewDeviceLinking<Libp2pConnector>) -> LinkingFail
 fn ctrl_c_with_a_withdraw_the_node_confirmed_says_the_code_no_longer_works() {
     let account = account_with_one_device();
     let profile: Profile = reopen(&account.first_profile, PASSWORD.as_bytes());
-    run(async {
+    block_on(async {
         let mut linking = shown_invitation(&account.address).await;
         let code = linking.code().unwrap().to_text();
         let failure = aborted(&mut linking).await;
@@ -97,7 +90,7 @@ fn ctrl_c_with_a_withdraw_the_node_confirmed_says_the_code_no_longer_works() {
 #[test]
 fn ctrl_c_with_a_node_that_cannot_confirm_the_withdraw_says_the_code_may_still_work() {
     let account = account_with_one_device();
-    run(async {
+    block_on(async {
         let mut linking = shown_invitation(&account.address).await;
         drop(account.node);
         let failure = aborted(&mut linking).await;
@@ -116,7 +109,7 @@ fn ctrl_c_with_a_node_that_cannot_confirm_the_withdraw_says_the_code_may_still_w
 fn ctrl_c_that_finds_the_read_running_still_withdraws_the_code_at_the_node() {
     let account = account_with_one_device();
     let profile: Profile = reopen(&account.first_profile, PASSWORD.as_bytes());
-    run(async {
+    block_on(async {
         let mut linking = shown_invitation(&account.address).await;
         let code = linking.code().unwrap().to_text();
         let (mut interrupt, press) = Interrupt::on_demand();
@@ -169,7 +162,7 @@ async fn inviting_ended(
 #[test]
 fn a_read_that_fails_with_the_node_gone_says_the_code_may_still_work() {
     let account = account_with_one_device();
-    run(async {
+    block_on(async {
         let mut linking = shown_invitation(&account.address).await;
         drop(account.node);
         let ended = inviting_ended(&mut linking, false).await;
@@ -182,7 +175,7 @@ fn a_read_that_fails_with_the_node_gone_says_the_code_may_still_work() {
 #[test]
 fn ctrl_c_during_a_read_with_the_node_gone_says_the_code_may_still_work() {
     let account = account_with_one_device();
-    run(async {
+    block_on(async {
         let mut linking = shown_invitation(&account.address).await;
         drop(account.node);
         let ended = inviting_ended(&mut linking, true).await;
@@ -195,7 +188,7 @@ fn ctrl_c_during_a_read_with_the_node_gone_says_the_code_may_still_work() {
 fn a_closed_output_after_the_code_was_shown_withdraws_the_invitation() {
     let account = account_with_one_device();
     let profile: Profile = reopen(&account.first_profile, PASSWORD.as_bytes());
-    run(async {
+    block_on(async {
         let mut linking = shown_invitation(&account.address).await;
         let code = linking.code().unwrap().to_text();
         let ended = inviting_phase(
@@ -221,7 +214,7 @@ fn a_closed_output_after_the_code_was_shown_withdraws_the_invitation() {
 #[test]
 fn a_closed_output_with_the_node_gone_says_the_code_may_still_work() {
     let account = account_with_one_device();
-    run(async {
+    block_on(async {
         let mut linking = shown_invitation(&account.address).await;
         drop(account.node);
         let ended = inviting_phase(

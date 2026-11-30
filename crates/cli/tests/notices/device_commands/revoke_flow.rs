@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The revocations `revoke-device` makes, and what it says while it asks (F07).
 
-use std::fs;
-
 use super::{
     Input, Known, NOT_YES, PASSWORD, QUESTION_START, assert_listed, assert_served, confirmed,
-    devices, kept_version, linked_account, remove_at_the_node, revoke, row, rows_of, run,
-    served_list,
+    devices, kept_version, linked_account, remove_at_the_node, revoke, row, rows_of, served_list,
 };
-use crate::test_files;
 
 /// The words the text of a revocation must not use, because a revocation does
 /// not promise them (ADR 0021 section 2.6, residuals 2 and 3): a contact that
@@ -135,72 +131,6 @@ fn a_device_the_node_already_shows_revoked_publishes_nothing_and_says_so() {
         )
     );
     assert_served(&fixture, served, &[&known.b_key]);
-}
-
-/// T3. The password of the open is not the password of the revocation: after
-/// `password`, `yes` and the end of input the command has no password line and
-/// stops with nothing signed; the same holds when the profile was opened from
-/// `--password-file` (which only opens). The control: the file and then `yes` and
-/// a typed password revoke. Kills: `Profile::authorize` fed the open password or
-/// the file, a password read before the answer, a retry loop that asks again.
-#[test]
-fn the_password_of_the_open_never_confirms_the_revocation() {
-    let fixture = linked_account();
-    let known = Known::of(&fixture);
-    let version = served_list(&fixture).version();
-    let file = fixture.directory.path().join("ps1390-password");
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        test_files::write(&file, format!("{PASSWORD}\n")).unwrap();
-        test_files::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
-    }
-    let profile = fixture.first_profile.to_string_lossy().into_owned();
-    let file_path = file.to_string_lossy().into_owned();
-
-    let typed_once = revoke(
-        &fixture.first_profile,
-        &fixture.address,
-        known.b_id,
-        &format!("{PASSWORD}\nyes\n"),
-        Input::Closed,
-    );
-    typed_once.expect_code(1).expect_no_secret(&fixture);
-    assert!(
-        typed_once.stderr.contains("pigeon-cli:"),
-        "{}",
-        typed_once.stderr
-    );
-    assert_served(&fixture, version, &[]);
-
-    let arguments = [
-        "revoke-device",
-        "--profile",
-        &profile,
-        "--password-file",
-        &file_path,
-        "--node",
-        &fixture.address,
-        "--device",
-        &known.b_id.to_string(),
-    ];
-    let from_file = run(&arguments, "yes\n", Input::Closed, "warn");
-    from_file.expect_code(1).expect_no_secret(&fixture);
-    assert!(
-        from_file.stderr.contains("pigeon-cli:"),
-        "{}",
-        from_file.stderr
-    );
-    assert_served(&fixture, version, &[]);
-    assert_listed(&fixture, &known.b_key);
-
-    let control = run(
-        &arguments,
-        &format!("yes\n{PASSWORD}\n"),
-        Input::Closed,
-        "warn",
-    );
-    control.expect_code(0).expect_no_secret(&fixture);
-    assert_served(&fixture, version + 1, &[&known.b_key]);
 }
 
 /// T7, self-revoke (D14 and D16). The own id revokes the own key through the

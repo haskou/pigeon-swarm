@@ -87,20 +87,12 @@ pub async fn run_expiry_sweep(service: Arc<IntroService>, every: Duration) {
 
 #[cfg(test)]
 mod tests {
-    use clap::Parser as _;
-
     use super::*;
-    use crate::config::Config;
-
-    fn config(extra: &[&str]) -> Config {
-        let mut args = vec!["pigeon-node"];
-        args.extend_from_slice(extra);
-        Config::try_parse_from(args).unwrap()
-    }
+    use crate::config::test_support::parse;
 
     #[test]
     fn the_sweep_runs_every_hour_unless_configured() {
-        let config = config(&[]);
+        let config = parse(&[]);
         config.validate().unwrap();
         assert_eq!(
             config
@@ -112,7 +104,7 @@ mod tests {
 
     #[test]
     fn the_sweep_interval_flag_sets_the_interval() {
-        let config = config(&["--intro-expiry-sweep-secs", "90"]);
+        let config = parse(&["--intro-expiry-sweep-secs", "90"]);
         config.validate().unwrap();
         assert_eq!(
             config
@@ -125,7 +117,7 @@ mod tests {
     #[test]
     fn a_node_refuses_to_start_with_a_sweep_interval_out_of_range() {
         for refused in ["0", "59", "86401"] {
-            let error = config(&["--intro-expiry-sweep-secs", refused])
+            let error = parse(&["--intro-expiry-sweep-secs", refused])
                 .validate()
                 .unwrap_err();
             assert!(error.contains("--intro-expiry-sweep-secs"), "{error}");

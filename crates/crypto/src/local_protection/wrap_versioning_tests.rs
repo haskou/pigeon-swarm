@@ -27,7 +27,34 @@ use crate::password::Password;
 use crate::test_support::exclusive_memory_lock;
 
 const VECTORS: &str = include_str!("../../tests/vectors/wrap_v1.txt");
-const PASSWORD: &str = "pigeon frozen wrap v1";
+
+/// The password of both frozen wraps.
+pub(crate) const PASSWORD: &str = "pigeon frozen wrap v1";
+
+/// The factor bytes of the frozen password-and-factor wrap (its kind is
+/// `0x01`, macos-se).
+pub(crate) const FROZEN_FACTOR: [u8; 32] = [0x5a; 32];
+
+/// The frozen password-only wrap and the root key it seals.
+///
+/// A real Argon2id wrap at the 256 MiB floor, derived once when the vector was
+/// written. A test whose subject is not the writer opens it instead of
+/// deriving a wrap of its own: nextest runs every test in its own process, so
+/// a fixture built once per process would still derive once per test.
+pub(crate) fn frozen_password_only() -> (RootKey, WrappedRootKey) {
+    frozen("password-only", "po-root-key")
+}
+
+/// The frozen password-and-factor wrap (factor [`FROZEN_FACTOR`], kind
+/// `0x01`) and the root key it seals; see [`frozen_password_only`].
+pub(crate) fn frozen_password_and_factor() -> (RootKey, WrappedRootKey) {
+    frozen("password-and-factor", "paf-root-key")
+}
+
+fn frozen(wrap: &str, root_key: &str) -> (RootKey, WrappedRootKey) {
+    let wrapped = WrappedRootKey::from_bytes(&frozen_wrap(wrap)).expect("a frozen v1 wrap");
+    (RootKey::from_test_bytes(row(root_key)), wrapped)
+}
 
 /// No memory reading: no raise is tried, so the frozen wrap is not rewritten.
 struct NoReading;
@@ -83,7 +110,7 @@ fn the_frozen_v1_password_and_factor_wrap_unlocks_with_its_password_and_factor()
     let _lock = exclusive_memory_lock();
     let wrapped = WrappedRootKey::from_bytes(&frozen_wrap("password-and-factor")).expect("v1");
     let password = Password::for_unlock(PASSWORD).expect("password");
-    let factor = GatedFactor::from_test_bytes([0x5a; 32], Presence::NotEnforced);
+    let factor = GatedFactor::from_test_bytes(FROZEN_FACTOR, Presence::NotEnforced);
     let secrets = Secrets::PasswordAndFactor {
         password: &password,
         factor: &factor,

@@ -47,7 +47,7 @@ fn profile_files_in(directory: &tempfile::TempDir) -> Vec<String> {
 /// refused it after the list was kept. The profile stays on disk.
 fn unconfirmed_leftover(account: &OneDevice, profile: &Path) {
     let other = tempfile::tempdir().unwrap();
-    let error = run(async {
+    let error = block_on(async {
         let late = crate::notice_support::recovery_of(&account.address, &account.seed).await;
         let first = crate::notice_support::recovery_of(&account.address, &account.seed).await;
         drop(
@@ -83,7 +83,7 @@ fn stuck_profile(account: &OneDevice) -> (tempfile::TempDir, PathBuf) {
         "{stopped}"
     );
     let (_backup, copy) = backup_of(&profile);
-    run(async {
+    block_on(async {
         let candidate = crate::notice_support::recovery_of(&account.address, &account.seed).await;
         let restored = crate::notice_support::reopen(&copy, NEW_PASSWORD);
         let authorization = restored.authorize(NEW_PASSWORD).unwrap();
@@ -116,7 +116,7 @@ fn recover_give_up_of_an_unconfirmed_leftover_says_the_profile_was_removed_and_r
     unconfirmed_leftover(&account, &profile);
     let mut notes = Vec::new();
 
-    run(give_up(
+    block_on(give_up(
         &args(&account, profile.clone(), RecoverMode::GiveUp),
         NEW_PASSWORD,
         seed_bytes(&account),
@@ -148,7 +148,7 @@ fn a_stuck_profile_is_not_given_up_without_accept_data_loss_and_nothing_is_chang
     let before = files_in(&directory);
     let mut notes = Vec::new();
 
-    let error = run(give_up(
+    let error = block_on(give_up(
         &args(&account, profile.clone(), RecoverMode::GiveUp),
         NEW_PASSWORD,
         seed_bytes(&account),
@@ -185,7 +185,7 @@ fn a_stuck_profile_whose_key_the_node_serves_revoked_is_removed_with_accept_data
     accepting.accept_data_loss = true;
     let mut notes = Vec::new();
 
-    run(give_up(
+    block_on(give_up(
         &accepting,
         NEW_PASSWORD,
         seed_bytes(&account),

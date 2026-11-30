@@ -380,6 +380,8 @@ mod tests {
         assert!(!book.redeem(&nonce, TICKET, queue_key(7).as_bytes(), &peer));
     }
 
+    /// The one call-path test of the `is_requestable` refusal in `issue`: the
+    /// proto decode refuses the purpose first, so this is the guard behind it.
     #[test]
     fn a_challenge_request_for_the_intro_ticket_purpose_issues_nothing() {
         let (_clock, book) = book();

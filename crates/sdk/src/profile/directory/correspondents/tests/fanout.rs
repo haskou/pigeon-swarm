@@ -17,8 +17,9 @@ use pigeon_store::{
 use super::{ALICE_SEED, Owner};
 use crate::test_network::network;
 use crate::{
-    contacts::StoredContact, error::SdkError, linking::GrantSender,
-    profile::test_mailboxes::add_own_mailbox,
+    contacts::StoredContact,
+    error::SdkError,
+    profile::{directory::address::GrantSender, test_mailboxes::add_own_mailbox},
 };
 
 /// The own mailbox and the correspondent's listing of each network the test

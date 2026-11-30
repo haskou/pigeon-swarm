@@ -35,7 +35,7 @@ const DEADLINE: Duration = Duration::from_secs(120);
 
 /// Runs `future` on a runtime like the commands' own, under [`DEADLINE`].
 fn run_bounded<T>(future: impl std::future::Future<Output = T>) -> T {
-    run(async {
+    block_on(async {
         tokio::time::timeout(DEADLINE, future)
             .await
             .expect("the part of the test ended in time")

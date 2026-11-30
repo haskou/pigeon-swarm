@@ -312,45 +312,7 @@ impl IntroStore {
 mod error_text_tests {
     use std::error::Error as _;
 
-    use pigeon_platform::error_chain::chain_text;
-
     use super::*;
-
-    #[test]
-    fn a_database_failure_names_itself_and_leaves_the_sqlite_error_to_the_source() {
-        let error = IntroStoreError::from(rusqlite::Error::InvalidQuery);
-        assert_eq!(
-            error.to_string(),
-            "intro store failure: the database failed"
-        );
-        assert_eq!(
-            error.source().unwrap().to_string(),
-            rusqlite::Error::InvalidQuery.to_string()
-        );
-        assert_eq!(
-            chain_text(&error),
-            format!(
-                "intro store failure: the database failed: {}",
-                rusqlite::Error::InvalidQuery
-            )
-        );
-    }
-
-    #[test]
-    fn a_policy_failure_names_itself_and_leaves_the_policy_error_to_the_source() {
-        let cause = StoragePolicyError::NotHeld {
-            setting: "journal_mode",
-            found: "wal".to_owned(),
-            expected: "delete",
-        };
-        let expected = cause.to_string();
-        let error = IntroStoreError::from(cause);
-        assert_eq!(
-            error.to_string(),
-            "intro store failure: the storage policy was not applied"
-        );
-        assert_eq!(error.source().unwrap().to_string(), expected);
-    }
 
     #[test]
     fn a_stored_queue_key_of_the_wrong_length_is_a_damaged_database_without_a_cause() {

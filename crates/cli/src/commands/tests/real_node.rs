@@ -16,7 +16,10 @@ use pigeon_crypto::{
 use pigeon_platform::clock::FixedClock;
 use pigeon_sdk::{DeviceAccount, RegistrationId};
 
-use super::super::{CommandError, finish, give_up, identity::recover_at, recover, resume};
+use super::{
+    super::{CommandError, finish, give_up, identity::recover_at, recover, resume},
+    block_on,
+};
 use crate::{
     args::{ProfileArgs, RecoverArgs, RecoverMode},
     hex,
@@ -70,14 +73,6 @@ fn account_id_text(account: &OneDevice) -> String {
     hex::encode(account.account_id().unwrap().as_bytes())
 }
 
-fn run<T>(future: impl std::future::Future<Output = T>) -> T {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(future)
-}
-
 fn files_in(directory: &tempfile::TempDir) -> Vec<String> {
     std::fs::read_dir(directory.path())
         .unwrap()
@@ -96,7 +91,7 @@ fn a_seed_with_a_typo_finds_no_account_shows_nothing_and_makes_no_profile() {
     );
     let mut notes = Vec::new();
 
-    let error = run(recover(
+    let error = block_on(recover(
         &recovering,
         NEW_PASSWORD,
         seed_with_a_typo(&account),
@@ -122,7 +117,7 @@ fn the_account_is_shown_before_the_profile_is_made_even_when_making_it_fails() {
     let recovering = args(&account, unmakeable, RecoverMode::Recover);
     let mut notes = Vec::new();
 
-    let error = run(recover(
+    let error = block_on(recover(
         &recovering,
         NEW_PASSWORD,
         seed_bytes(&account),
@@ -153,7 +148,7 @@ fn a_recovery_shows_the_account_and_makes_a_profile_that_opens_with_the_password
     let mut notes = Vec::new();
 
     // The seed as it was written down at creation, with its check letters.
-    run(recover(
+    block_on(recover(
         &recovering,
         NEW_PASSWORD,
         checked_seed_bytes(&account),
@@ -178,7 +173,7 @@ fn finishing_and_giving_up_a_profile_that_is_confirmed_are_refused_and_keep_it()
     let account = account_with_one_device();
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("phone.db");
-    run(recover(
+    block_on(recover(
         &args(&account, profile.clone(), RecoverMode::Recover),
         NEW_PASSWORD,
         seed_bytes(&account),
@@ -186,14 +181,14 @@ fn finishing_and_giving_up_a_profile_that_is_confirmed_are_refused_and_keep_it()
     ))
     .unwrap();
 
-    let finishing = run(finish(
+    let finishing = block_on(finish(
         &args(&account, profile.clone(), RecoverMode::Finish),
         NEW_PASSWORD,
         seed_bytes(&account),
         &mut Vec::new(),
     ))
     .unwrap_err();
-    let giving_up = run(give_up(
+    let giving_up = block_on(give_up(
         &args(&account, profile.clone(), RecoverMode::GiveUp),
         NEW_PASSWORD,
         seed_bytes(&account),
@@ -217,7 +212,7 @@ fn recovery_that_stopped_at_the_bundle_step(
     profile: &std::path::Path,
 ) -> CommandError {
     let recovering = args(account, profile.to_path_buf(), RecoverMode::Recover);
-    run(recover_at(
+    block_on(recover_at(
         &recovering,
         NEW_PASSWORD,
         seed_bytes(account),
@@ -239,7 +234,7 @@ fn recover_resume_ends_a_recovery_whose_bundle_step_stopped() {
     );
     let mut notes = Vec::new();
 
-    run(resume(
+    block_on(resume(
         &args(&account, profile.clone(), RecoverMode::Resume),
         NEW_PASSWORD,
         seed_bytes(&account),
@@ -259,7 +254,7 @@ fn recover_resume_on_a_finished_profile_sends_nothing() {
     let account = account_with_one_device();
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("phone.db");
-    run(recover(
+    block_on(recover(
         &args(&account, profile.clone(), RecoverMode::Recover),
         NEW_PASSWORD,
         seed_bytes(&account),
@@ -267,7 +262,7 @@ fn recover_resume_on_a_finished_profile_sends_nothing() {
     ))
     .unwrap();
 
-    let error = run(resume(
+    let error = block_on(resume(
         &args(&account, profile.clone(), RecoverMode::Resume),
         NEW_PASSWORD,
         seed_bytes(&account),
@@ -298,7 +293,7 @@ fn the_confirmed_listing_refusal_and_the_kept_profile_message_name_recover_resum
     let profile = directory.path().join("phone.db");
 
     let stopped = recovery_that_stopped_at_the_bundle_step(&account, &profile);
-    let refused = run(finish(
+    let refused = block_on(finish(
         &args(&account, profile.clone(), RecoverMode::Finish),
         NEW_PASSWORD,
         seed_bytes(&account),
@@ -317,7 +312,7 @@ fn a_wrong_password_signs_nothing_for_finish_or_give_up() {
     let account = account_with_one_device();
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("phone.db");
-    run(recover(
+    block_on(recover(
         &args(&account, profile.clone(), RecoverMode::Recover),
         NEW_PASSWORD,
         seed_bytes(&account),
@@ -328,13 +323,13 @@ fn a_wrong_password_signs_nothing_for_finish_or_give_up() {
     for settle in [RecoverMode::Finish, RecoverMode::GiveUp] {
         let recovering = args(&account, profile.clone(), settle);
         let error = match settle {
-            RecoverMode::Finish => run(finish(
+            RecoverMode::Finish => block_on(finish(
                 &recovering,
                 PASSWORD.as_bytes(),
                 seed_bytes(&account),
                 &mut Vec::new(),
             )),
-            _ => run(give_up(
+            _ => block_on(give_up(
                 &recovering,
                 PASSWORD.as_bytes(),
                 seed_bytes(&account),
@@ -440,13 +435,13 @@ mod receive_rotation {
         let fixture = account_with_a_second_device();
         let roles = NodeRoles::choose(std::slice::from_ref(&fixture.address)).unwrap();
         let first = reopen(&fixture.first_profile, PASSWORD.as_bytes());
-        run(async {
+        block_on(async {
             let messenger = Messenger::new(Libp2pConnector, &first, Arc::new(SystemClock)).unwrap();
             drop(messenger.publish_inbox(&network(), &roles).await.unwrap());
         });
         observe_served_list(&first, &fixture.seed, &fixture.address);
         let second = reopen(&fixture.second_profile, PASSWORD.as_bytes());
-        run(async {
+        block_on(async {
             let node = Libp2pConnector
                 .connect_directory(&fixture.address)
                 .await
@@ -496,7 +491,7 @@ mod receive_rotation {
     fn receive_beside(args: &ReceiveArgs, profile: &Profile, beside: impl Future<Output = ()>) {
         let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
         let input = read_input(&b""[..], false).unwrap();
-        let ended = run(async {
+        let ended = block_on(async {
             tokio::time::timeout(COMMAND_DEADLINE, async {
                 tokio::join!(
                     Box::pin(receive(args, &input, profile, &mut notices)),
@@ -518,7 +513,7 @@ mod receive_rotation {
     fn receive_until(args: &ReceiveArgs, profile: &Profile, observed: impl Future<Output = ()>) {
         let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
         let input = read_input(&b""[..], false).unwrap();
-        run(async {
+        block_on(async {
             tokio::select! {
                 outcome = Box::pin(receive(args, &input, profile, &mut notices)) => {
                     panic!("the command ended before the rotation was observed: {outcome:?}")

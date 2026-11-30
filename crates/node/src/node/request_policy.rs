@@ -129,16 +129,13 @@ impl RequestPolicy {
 
 #[cfg(test)]
 mod tests {
-    use clap::Parser as _;
-
     use super::*;
+    use crate::config::test_support::parse;
     use crate::logging::{subscriber, test_support::Capture};
 
     /// A policy of a node started with `extra` flags.
     fn policy(extra: &[&str]) -> RequestPolicy {
-        let mut arguments = vec!["pigeon-node"];
-        arguments.extend_from_slice(extra);
-        let config = Config::try_parse_from(arguments).unwrap();
+        let config = parse(extra);
         let gate_limits = config.gate_limits().unwrap();
         RequestPolicy::new(&config, &gate_limits)
     }

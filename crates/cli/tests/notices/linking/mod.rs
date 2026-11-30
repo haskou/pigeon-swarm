@@ -38,7 +38,7 @@ use pigeon_sdk::{
     Libp2pConnector, VerifiedOwnList, directory::DirectoryClient, port::DirectoryConnector,
 };
 
-use super::notice_support::{OneDevice, PASSWORD, account_with_one_device};
+use super::notice_support::{OneDevice, PASSWORD, account_with_one_device, runtime};
 use crate::kdf_slots::KdfSlot;
 
 /// The password of the new device's profile; distinct from the account's.
@@ -413,13 +413,6 @@ impl Scene {
     fn served_active(&self) -> Vec<(DeviceId, DeviceAuthPublicKey)> {
         self.served_list().devices().active()
     }
-}
-
-fn runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap()
 }
 
 /// The code `link-device` printed on standard output, and its check code.

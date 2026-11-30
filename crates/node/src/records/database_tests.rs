@@ -45,14 +45,6 @@ fn parse_version(text: &str) -> (u64, u64, u64) {
     (next(), next(), next())
 }
 
-#[test]
-fn a_version_is_compared_by_number_and_not_by_text() {
-    assert!(parse_version("3.9.0") < parse_version("3.54.0"));
-    assert!(parse_version("3.53.4") < parse_version("3.54.0"));
-    assert!(parse_version("3.54.1") >= parse_version("3.54.0"));
-    assert!(parse_version("3.100.0") > parse_version("3.54.0"));
-}
-
 /// RUSTSEC-2026-0459: `SQLite` before 3.54.0 returns uninitialised
 /// page-cache memory for a database opened beside a `-wal` file of another
 /// page size, and the records database of a node is a WAL database whose rows

@@ -4,23 +4,21 @@
 //! every revoked key and every reload pair the record holds, so a restart
 //! loses no floor and a later floor can drop a key the record holds.
 //!
-//! Read-back rules (spec §3.10.4 point 7.1, held state), one body for the
-//! constructor, the encoder and the decoder ([`HeldCheckpoint::check`]): an
-//! `added_at` of 0, a floor of 0 with a count that is not 0 and the reverse, a
-//! held key without an `added_at`, an `added_at` for a key the record does not
-//! hold, and a revoked key whose `added_at` is below the floor (the floor
-//! revokes it, so the record would hold one state twice) are refused; a floor
-//! or an `added_at` above the stored `DeviceList` version is kept (the floor
-//! may come from a verified list above it).
-//!
-//! The replacement rule ([`HeldCheckpoint::is_followed_by`] and
-//! [`HeldCheckpoint::covers`]): the floor and the count never go lower, and a
-//! revoked key or a reload pair of the held record may leave only when the
-//! floor of the replacement is above its `added_at`.
+//! [`HeldCheckpoint::check`] is the one body of the read-back rules for the
+//! constructor, the encoder and the decoder; [`HeldCheckpoint::is_followed_by`]
+//! and [`HeldCheckpoint::covers`] are the replacement rule: the floor and the
+//! count never go lower, and a revoked key or a reload pair of the held record
+//! may leave only when the floor of the replacement is above its `added_at`.
+//! The value rules live once: `pigeon_proto`'s `checkpoint_is_paired` and
+//! `floor_covers`, `pigeon_crypto`'s `checkpoint::never_lowers`. Each refusal
+//! and why: ADR 0011, module notes of `crates/store/src/contacts.rs`, "The
+//! checkpoint".
 
 use std::collections::BTreeMap;
 
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_crypto::identity_records::device_list::checkpoint;
+use pigeon_proto::identity_records::{checkpoint_is_paired, floor_covers};
 
 use super::ContactRecord;
 use super::revoked::KEY_LEN;
@@ -81,23 +79,24 @@ impl HeldCheckpoint {
         self.added_at.get(&key.serialize()).copied()
     }
 
-    /// Checks the checkpoint against the record that holds it (the rules of
-    /// the module documentation).
+    /// Checks the checkpoint against the record that holds it (the read-back
+    /// rules of ADR 0011, module notes of `contacts.rs`, "The checkpoint").
     ///
     /// # Errors
     ///
     /// [`ContactError::ContactMalformed`] when a rule is broken.
     pub(super) fn check(&self, record: &ContactRecord) -> Result<(), StoreError> {
-        let counted = (self.floor == 0) == (self.compacted_count == 0);
+        let counted = checkpoint_is_paired(self.floor, self.compacted_count);
         let revoked = record.revoked_keys.as_slice();
         let pairs: Vec<_> = record
             .reload_guard
             .iter()
             .flat_map(|guard| guard.allowed().iter().chain(guard.pinned()))
             .collect();
-        let revoked_at_or_above_the_floor = revoked
-            .iter()
-            .all(|(_, key)| self.added_at(key).is_some_and(|at| at >= self.floor));
+        let revoked_at_or_above_the_floor = revoked.iter().all(|(_, key)| {
+            self.added_at(key)
+                .is_some_and(|at| !floor_covers(self.floor, at))
+        });
         let every_pair_held = pairs.iter().all(|(_, key)| self.added_at(key).is_some());
         // The three sets hold pairwise different keys (`ReloadGuard::fits`), so
         // with every held key present, equal sizes mean no other key.
@@ -116,16 +115,23 @@ impl HeldCheckpoint {
     }
 
     /// Whether a replacement under `newer` keeps the floor and the count: never
-    /// lower.
+    /// lower ([`checkpoint::never_lowers`], the one place of the rule).
     pub(super) const fn is_followed_by(&self, newer: &Self) -> bool {
-        newer.floor >= self.floor && newer.compacted_count >= self.compacted_count
+        checkpoint::never_lowers(
+            self.floor,
+            self.compacted_count,
+            newer.floor,
+            newer.compacted_count,
+        )
     }
 
     /// Whether the floor of `newer` revokes `key`, a key this checkpoint holds:
     /// its `added_at` here is below that floor, so the key may leave the
     /// record (row D22).
     pub(super) fn covers(&self, newer: &Self, key: &KeyBytes) -> bool {
-        self.added_at.get(key).is_some_and(|&at| at < newer.floor)
+        self.added_at
+            .get(key)
+            .is_some_and(|&at| floor_covers(newer.floor, at))
     }
 }
 

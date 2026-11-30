@@ -42,7 +42,10 @@ use pigeon_sdk::{
 
 use crate::{
     kdf_slots::exclusive_memory_lock,
-    notice_support::{Fixture, PASSWORD, account_with_a_second_device, observe_own_list, reopen},
+    notice_support::{
+        Fixture, PASSWORD, account_with_a_second_device, observe_own_list, reopen, row, rows_of,
+        runtime,
+    },
 };
 
 /// The network the node serves and the first device keeps its mailbox in.
@@ -55,13 +58,6 @@ const NOT_FINISHED: &str =
 
 fn network() -> NetworkId {
     NetworkId::new(NETWORK.to_vec()).unwrap()
-}
-
-fn runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap()
 }
 
 /// What a run of the binary did.
@@ -179,20 +175,6 @@ impl Known {
     fn b_fingerprint(&self) -> String {
         DeviceFingerprint::of(&self.b_key).to_string()
     }
-}
-
-/// One row as `devices` prints it.
-fn row(id: u8, fingerprint: &str, state: &str, this_device: bool) -> String {
-    let mark = if this_device { "  (this device)" } else { "" };
-    format!("device {id}  fingerprint {fingerprint}  {state}{mark}")
-}
-
-/// The lines of `stdout` that are rows.
-fn rows_of(stdout: &str) -> Vec<&str> {
-    stdout
-        .lines()
-        .filter(|line| line.starts_with("device "))
-        .collect()
 }
 
 /// The account of two devices whose first device holds the second in its own

@@ -453,42 +453,4 @@ mod tests {
         assert!(text.contains('5'), "only the position is reported");
         assert_ne!(CryptoError::InvalidSignature.to_string(), "");
     }
-
-    #[test]
-    fn an_encoding_refusal_names_itself_and_leaves_its_cause_to_the_source() {
-        use std::error::Error as _;
-
-        let record = RecordError::from(RecordEncodingError::Malformed);
-        assert_eq!(record.to_string(), "identity record refused");
-        assert_eq!(
-            record.source().map(ToString::to_string),
-            Some(RecordEncodingError::Malformed.to_string())
-        );
-
-        let directory = DirectoryError::from(DirectoryEncodingError::Malformed);
-        assert_eq!(directory.to_string(), "directory message refused");
-        assert_eq!(
-            directory.source().map(ToString::to_string),
-            Some(DirectoryEncodingError::Malformed.to_string())
-        );
-    }
-
-    #[test]
-    fn a_registration_key_refusal_names_its_key_and_leaves_the_cause_to_the_source() {
-        use std::error::Error as _;
-
-        let mailbox = MailboxRegistrationError::MailboxKey(IdentityKeyError::BadLength);
-        assert_eq!(mailbox.to_string(), "the mailbox public key is not valid");
-        assert_eq!(
-            mailbox.source().map(ToString::to_string),
-            Some(IdentityKeyError::BadLength.to_string())
-        );
-
-        let write = MailboxRegistrationError::WriteKey(IdentityKeyError::NotCanonical);
-        assert_eq!(write.to_string(), "the write public key is not valid");
-        assert_eq!(
-            write.source().map(ToString::to_string),
-            Some(IdentityKeyError::NotCanonical.to_string())
-        );
-    }
 }

@@ -43,7 +43,7 @@ fn a_send_to_a_published_contact_card_delivers_and_ends_ok() {
     let input = read_input(&b"a message for the recipient"[..], false).unwrap();
     let profile = crate::notice_support::reopen(&sender.first_profile, PASSWORD.as_bytes());
 
-    let outcome = run(send(&sending, &input, profile));
+    let outcome = block_on(send(&sending, &input, profile));
 
     assert!(outcome.is_ok(), "{outcome:?}");
 }

@@ -62,7 +62,9 @@ pub struct Fixture {
     pub directory: tempfile::TempDir,
 }
 
-fn runtime() -> tokio::runtime::Runtime {
+/// A multi-thread runtime like the product binary's, for the test that drives
+/// the `sdk` against the node.
+pub fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -340,4 +342,19 @@ pub fn second_device_id(fixture: &Fixture) -> u8 {
     reopen(&fixture.second_profile, PASSWORD.as_bytes())
         .device_id()
         .get()
+}
+
+/// One row as `devices` prints it: `device <id>  fingerprint <XXXX-XXXX-XXXX-XXXX>  <state>`
+/// and `  (this device)` after the state of the row of the running device.
+pub fn row(id: u8, fingerprint: &str, state: &str, this_device: bool) -> String {
+    let mark = if this_device { "  (this device)" } else { "" };
+    format!("device {id}  fingerprint {fingerprint}  {state}{mark}")
+}
+
+/// The lines of `stdout` that are rows.
+pub fn rows_of(stdout: &str) -> Vec<&str> {
+    stdout
+        .lines()
+        .filter(|line| line.starts_with("device "))
+        .collect()
 }

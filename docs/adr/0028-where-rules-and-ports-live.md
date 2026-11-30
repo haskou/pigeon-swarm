@@ -223,8 +223,8 @@ A rule lives in the lowest crate that all its consumers may depend on and that m
    `store`. `store` does not decide what a caller may do next.
 
 Rules found in the wrong place by this test: contact trust (`store/correspondents/trust.rs`, 177 code lines, and
-`sdk/profile/directory/trust.rs`, 159) and the rotation rounds (`store/rotation_mark/rounds.rs`, 141) decide what the
-caller does next, so they become verdicts in `core` (item 3) and `store` applies them with the token of section 2.6.
+`sdk/profile/directory/trust.rs`, 159) and the rotation rounds (141 code lines in `store`) decide what the
+caller does next, so they are verdicts in `core` (`core/rotation/rounds.rs`, item 3) and `store` applies them with the token of section 2.6.
 The received grants (345 lines with their folder) stay: their rule is the version order of one record and the seal
 that binds the key to its mailbox and public key is a `crypto` act [A10].
 
@@ -823,6 +823,8 @@ with the numbers the pilot report states):
 5. If a pilot finding shows that `Vault` or `DeviceSigner` cannot meet H1 to H3 in the shapes of 2.5.2, W1 and W2 are
    redesigned with the security-lead before any code.
 
+**Verdict of the pilot review.** W1 and W2 are released (criteria 1 and 2 hold). W3 and W4 are stopped by criterion 4: `Records` and `Events` narrow nothing a module reads, so the four grouping handles stay on `Profile` and the pilot views are reverted.
+
 Not decided: public domain handles such as `profile.sessions().send(..)`; the public API belongs to the design of the
 client.
 
@@ -922,17 +924,25 @@ verdict; the record writer in `store` takes the verdict, never the facts. Withou
 trust or rotation transition its caller writes.
 
 **The token.** A `core` type with private fields and no public constructor, no `Default`, no `Clone` and no
-`Deserialize`, marked `#[must_use]`, made only by the `core` function that decides. **It carries its subject** (a typed
-value of `core`: the contact account of a trust verdict, the network of a rotation round), **the bytes the verdict was
-decided from and the transition.** The writer in `store` takes it by value, derives the record name from the subject
-with the one name function of its module and takes no second name argument, and applies exactly the transition the
-token names as a compare-and-swap against the carried bytes. So a stale verdict fails closed with the changed error
-that exists today, and a verdict decided for one subject cannot be applied to the record of another, whatever bytes
-both records hold: a "round complete" verdict of network A passed to the writer of network B writes nothing. A test
-holds it: a token of A applied to B, whose mark holds the same bytes, is refused and nothing is written, and the same
-token applied to A writes (the control). This is the pattern of `ObservedTransition` in `crypto`. The token proves
-where the decision came from; the facts still come from the loads of `sdk`, and the compare-and-swap is what holds a
-wrong load. A compile-fail probe from `store` and from `sdk` shows that the token cannot be built outside `core`.
+`Deserialize`, marked `#[must_use]`, made only by the `core` function that decides. **It carries its subjects** (typed
+values of `core`: the contact account of a trust verdict; for a rotation verdict the networks whose schedule it changes,
+a clamp of a mailbox that no longer holds an own mailbox included), **the bytes of the whole record the verdict was
+decided from, the transition and the next state of each subject.** The writer in `store` takes it by value, takes no
+second name or network argument, and applies exactly the transition the token names as a compare-and-swap against the
+carried bytes. The trust record has one name per account, derived from the subject with the one name function of its
+module, so a verdict decided for one account cannot be applied to the record of another, whatever bytes both records
+hold. The rotation record is one record for all networks, `own.rotation_mark.v1`: the writer requires the stored bytes
+to equal the carried bytes and replaces only the schedules of the subjects, so a verdict that completes the round of
+network A leaves the schedule of network B as it was, also when both schedules are equal byte for byte. Tests hold it:
+the trust token of A applied to B, whose record holds the same bytes, is refused and nothing is written, and the same
+token applied to A writes (the control); the completion of A writes A and leaves B byte for byte, the same verdict
+applied after another write to the record is refused and nothing is written. A stale verdict fails closed with the
+changed error that exists today. This is the pattern of `ObservedTransition` in `crypto`. The token proves where the
+decision came from; the facts still come from the loads of `sdk`, and the compare-and-swap is what holds a wrong load.
+A compile-fail probe from `store` and from `sdk` shows that the token cannot be built outside `core`. The sealed round
+of the rotation is a second value of the same shape, `DueRound`: only `due` makes one, it carries no record bytes, and
+`complete` takes it by value, so one round completes once; each step decides against the record read in its own
+transaction, so a handle whose seal was not applied is refused.
 
 **Graph.** `core` reaches neither `store` nor `net`, so there is no cycle. The closure of `store` becomes `core`,
 `crypto`, `platform`, `proto` (today `crypto`, `platform`, `proto` [C6]), and `image` as well as soon as `core`
@@ -1107,7 +1117,7 @@ are files that `grep -l` finds, test files dropped with `nontest`.
   gives 17. Code lines: `loc_under store crates/store/src/` gives 6 446; `loc_under store crates/store/src/database`
   gives 597.
 - **[A10]** Rules in `store`: `loc_under store correspondents/trust.rs` gives 177; `loc_under store rotation_mark/rounds.rs`
-  gives 141; `loc_under store crates/store/src/received_grants` gives 345; `loc_under sdk profile/directory/trust.rs`
+  gives 141 (the measurement at the base: the rules have since moved to `core::rotation::rounds`); `loc_under store crates/store/src/received_grants` gives 345; `loc_under sdk profile/directory/trust.rs`
   gives 159.
 
 **B. Device-list rules**

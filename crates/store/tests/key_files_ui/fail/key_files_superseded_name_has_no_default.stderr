@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `SupersededName` in the current scope
+ --> tests/key_files_ui/fail/key_files_superseded_name_has_no_default.rs:7:21
+  |
+7 |     SupersededName::default()
+  |                     ^^^^^^^ associated function or constant not found in `SupersededName`

@@ -44,12 +44,6 @@ use crate::{
     device_account::DeviceAccount, directory::DirectoryClient, error::SdkError, port::DirectoryNode,
 };
 
-/// How many times a send reads the record again after another handle or
-/// process wrote it between the read and the commit. Each round starts from the
-/// record that won; three rounds are far more than two writers of one profile
-/// need (the same bound as the other compare-and-swap loops of the profile).
-pub(in crate::profile) const SEND_ATTEMPTS: usize = 3;
-
 mod commit;
 mod confirmation;
 mod first_send;

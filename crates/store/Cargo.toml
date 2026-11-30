@@ -48,8 +48,8 @@ pigeon-crypto = { workspace = true, features = ["test-support"] }
 # `widen_permission_bits`) exist only with `test-support`; enabled here, never
 # under `[dependencies]` (`tools/guards` rule `platform-test-support`).
 pigeon-platform = { workspace = true, features = ["test-support"] }
-# The property test of the rounds of the rotation schedule.
+# The property test of the codec of the rotation schedule over the rules of core.
 proptest = { version = "1.7", default-features = false, features = ["std"] }
 tempfile = { workspace = true }
-# The compile-fail probes of the trust verdict (`tests/trust_verdict_ui.rs`).
+# The compile-fail probes of the verdicts the store applies (`tests/verdict_ui.rs`).
 trybuild = { workspace = true }

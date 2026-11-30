@@ -35,7 +35,7 @@ use crate::{
     directory::{DirectoryClient, PrekeyReceipt},
     error::SdkError,
     port::DirectoryNode,
-    profile::{NodeFaultCause, Profile, ProfileError},
+    profile::{NodeFaultCause, Profile, ProfileError, transaction::SWAP_ROUNDS},
 };
 
 mod outcome;
@@ -48,10 +48,6 @@ use sequence::Start;
 use state::{Raise, State};
 #[cfg(test)]
 pub(crate) use tests::{ledgered_ids, plant_published_node, retired_ids};
-
-/// How many times a write of the records is tried again after another handle
-/// replaced one of them between the read and the write.
-const HELD_ATTEMPTS: usize = 3;
 
 /// What a new batch carries besides the keys the list of the node holds.
 #[derive(Clone, Copy)]
@@ -78,7 +74,7 @@ pub(crate) enum RefillError {
     #[error(transparent)]
     Sdk(#[from] SdkError),
     /// A record of the publication, the signed counter, the retired list or the
-    /// ledger is damaged, or another handle changed them.
+    /// ledger is damaged, or another task changed them.
     #[error(transparent)]
     Profile(#[from] ProfileError),
     /// The sealed set or the sequence record could not be read or written.
@@ -97,10 +93,10 @@ pub(crate) enum RefillError {
     /// A `STALE` answer that no signature of this device answers.
     #[error("the node refused the batch as stale: {0}")]
     NodeFault(NodeFaultCause),
-    /// Another handle took the next sequence every time it was tried.
+    /// Another task took the next sequence every time it was tried.
     #[error("the batch sequence of this node kept changing")]
     SequenceContended,
-    /// Another handle replaced the held set every time it was tried.
+    /// Another task replaced the held set every time it was tried.
     #[error("the held prekeys kept changing")]
     HeldPrekeysContended,
     /// The new keys do not fit under the cap of held private keys.
@@ -327,9 +323,9 @@ impl Profile {
     }
 
     /// Reads the records, changes them with `change` and writes them in one
-    /// transaction, reading again when another handle wrote one meanwhile.
+    /// transaction, reading again when another task wrote one meanwhile.
     fn settle(&self, change: impl Fn(&mut State)) -> Result<(), RefillError> {
-        for _ in 0..HELD_ATTEMPTS {
+        for _ in 0..SWAP_ROUNDS {
             let mut state = State::read(self)?;
             change(&mut state);
             between_read_and_replace();

@@ -9,7 +9,8 @@
 //! narrow it, never widen or collapse it ([`RotationDelay::new`]), and no bound
 //! is written anywhere else. A failed draw is the error, never a substituted
 //! value (see [`DelayDraw`]; ADR 0028 section 2.5.8). The clock, the store and
-//! the generator are the caller's.
+//! the generator are the caller's. The rounds of the schedule (join, clamp,
+//! seal, link, complete) are [`rounds`].
 
 use std::num::NonZeroU64;
 
@@ -17,6 +18,8 @@ use pigeon_crypto::{error::CryptoError, prekeys::RETIRED_STATIC_PREKEY_GRACE};
 use thiserror::Error;
 
 use crate::registration::window::window_has_passed;
+
+pub mod rounds;
 
 /// The least the minimum of the delay may be: 1 h, in whole seconds (spec
 /// section 4.5.7, Q12).

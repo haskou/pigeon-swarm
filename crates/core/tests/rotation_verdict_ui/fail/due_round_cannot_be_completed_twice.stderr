@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `round`
+ --> tests/rotation_verdict_ui/fail/due_round_cannot_be_completed_twice.rs:8:28
+  |
+6 | fn probe(read: &RoundRead, round: DueRound) {
+  |                            ----- move occurs because `round` has type `DueRound`, which does not implement the `Copy` trait
+7 |     let _ = complete(read, round);
+  |                            ----- value moved here
+8 |     let _ = complete(read, round);
+  |                            ^^^^^ value used here after move

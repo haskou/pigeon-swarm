@@ -15,6 +15,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use pigeon_core::rotation::rounds::{self, DueRound};
 use pigeon_crypto::{
     clock::Clock, local_protection::RootKey, mailbox_key::MailboxKey,
     mailbox_write_key::MailboxWriteKey,
@@ -24,7 +25,7 @@ use pigeon_store::{
     database::{Database, Transaction},
     error::{MailboxError, StoreError},
     own_mailboxes::{self, Advance, OwnMailbox},
-    rotation_mark::{self, DueRound},
+    rotation_mark,
 };
 
 use crate::{error::SdkError, linking::OwnLinking};
@@ -266,8 +267,8 @@ pub fn rotate_mailbox(
 ///
 /// # Errors
 /// As [`MailboxVault::rotate`], and the errors of
-/// `pigeon_store::rotation_mark::record_rotation_in` (a round that is not sealed
-/// in the store or is linked already). Nothing is written then.
+/// `pigeon_core::rotation::rounds::link` (a round that is not sealed in the
+/// store or is linked already). Nothing is written then.
 pub(crate) fn rotate_mailbox_for_round(
     database: &Database,
     root_key: &RootKey,
@@ -275,7 +276,9 @@ pub(crate) fn rotate_mailbox_for_round(
     clock: &dyn Clock,
 ) -> Result<OwnMailbox, StoreError> {
     rotate_with(database, root_key, mailbox, clock, |transaction, step| {
-        rotation_mark::record_rotation_in(transaction, round, step.version())
+        let read = rotation_mark::read_in(transaction)?;
+        let verdict = rounds::link(&read, round, step.version())?;
+        rotation_mark::apply_in(transaction, verdict)
     })
 }
 

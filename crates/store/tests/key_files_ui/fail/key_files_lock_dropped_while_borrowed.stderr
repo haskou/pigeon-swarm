@@ -1,0 +1,25 @@
+warning: unused import: `WrappedRootKey`
+ --> tests/key_files_ui/fail/key_files_lock_dropped_while_borrowed.rs:5:53
+  |
+5 | use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey};
+  |                                                     ^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `Locator`
+ --> tests/key_files_ui/fail/key_files_lock_dropped_while_borrowed.rs:7:41
+  |
+7 | use pigeon_store::key_files::{KeyFiles, Locator};
+  |                                         ^^^^^^^
+
+error[E0505]: cannot move out of `lock` because it is borrowed
+  --> tests/key_files_ui/fail/key_files_lock_dropped_while_borrowed.rs:11:10
+   |
+ 9 | fn probe(files: &KeyFiles<'_>, mut lock: ProfileLock, token: UnlockedKind) {
+   |                                -------- binding `lock` declared here
+10 |     let lent = &mut lock;
+   |                --------- borrow of `lock` occurs here
+11 |     drop(lock);
+   |          ^^^^ move out of `lock` occurs here
+12 |     let _ = files.remove_other_locators(lent, token);
+   |                                         ---- borrow later used here

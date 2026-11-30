@@ -1,0 +1,11 @@
+error[E0599]: no associated function or constant named `default` found for struct `RemoveAnywayConfirmation` in the current scope
+ --> tests/key_files_ui/fail/remove_anyway_confirmation_has_no_default.rs:7:31
+  |
+7 |     RemoveAnywayConfirmation::default()
+  |                               ^^^^^^^ associated function or constant not found in `RemoveAnywayConfirmation`
+  |
+note: if you're trying to build a new `RemoveAnywayConfirmation`, consider using `RemoveAnywayConfirmation::confirmed_by_the_user` which returns `RemoveAnywayConfirmation`
+ --> src/key_files/remove_anyway.rs
+  |
+  |     pub const fn confirmed_by_the_user() -> Self {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

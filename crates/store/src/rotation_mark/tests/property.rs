@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The rules of one mailbox over random sequences of joins, due calls and
-//! completions at arbitrary times, forwards and backwards (a clock set back at
-//! will): the record the rules leave always decodes to the same schedule
-//! (`decode(encode(mark)) == mark`), and after a set-back no round is due later
-//! than `now` plus the maximum of the setting.
+//! The rules of `pigeon_core::rotation::rounds` over random sequences of joins, due calls and
+//! completions at arbitrary times, forwards and backwards (a clock set back at will): the record
+//! the rules leave always decodes to the same mark (`decode(encode(mark)) == mark`), and after a
+//! set-back no round is due later than `now` plus the maximum of the setting.
 
+use pigeon_core::rotation::rounds::{self, DueRound, RoundRead, RoundVerdict};
 use proptest::prelude::*;
 
-use super::{MailboxSchedule, RotationMark, key, network};
+use super::{RotationMark, key, network};
 use crate::error::StoreError;
 
 /// The most the setting lets a rotation wait: 48 hours, in whole seconds.
@@ -34,14 +34,31 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
-fn canonical(mailbox: &MailboxSchedule) -> bool {
-    let mark = RotationMark {
-        mailboxes: [(network(b"public"), mailbox.clone())]
-            .into_iter()
-            .collect(),
-    };
-    // A mailbox with nothing is never stored, as the writer decides.
-    mailbox.key_count() == 0 || RotationMark::decode(&mark.encode()).as_ref() == Ok(&mark)
+fn is_empty(mark: &RotationMark) -> bool {
+    mark.networks().next().is_none()
+}
+
+/// The mark as the store reads it: its encoding and the schedules that decode to.
+fn read_of(mark: &RotationMark) -> RoundRead {
+    if is_empty(mark) {
+        return RoundRead::absent();
+    }
+    RoundRead::stored(mark.encode(), |bytes| {
+        RotationMark::decode(bytes).map(RotationMark::into_schedules)
+    })
+    .unwrap()
+}
+
+/// What the store does with a verdict: the schedules of its subjects replace those of the mark.
+fn apply(mark: &mut RotationMark, verdict: &RoundVerdict) {
+    for (network, schedule) in verdict.next_schedules() {
+        mark.put(network.clone(), schedule.clone());
+    }
+}
+
+/// A mark with nothing is never stored, as the writer decides.
+fn canonical(mark: &RotationMark) -> bool {
+    is_empty(mark) || RotationMark::decode(&mark.encode()).as_ref() == Ok(mark)
 }
 
 proptest! {
@@ -55,35 +72,51 @@ proptest! {
     fn every_sequence_of_joins_dues_and_completions_leaves_a_record_that_decodes(
         steps in proptest::collection::vec(step(), 1..24),
     ) {
-        let mut mailbox = MailboxSchedule::default();
-        let mut handed = Vec::new();
+        let public = network(b"public");
+        let mut mark = RotationMark::default();
+        let mut handed: Vec<DueRound> = Vec::new();
         for step in steps {
             match step {
                 Step::Join { now, delay } => {
-                    mailbox
-                        .join(vec![key()], (now, MAXIMUM), || Ok::<_, StoreError>(now + delay))
-                        .unwrap();
-                    for round in &mailbox.rounds {
-                        prop_assert!(round.written_at <= now, "no round is written after now");
+                    let joined = rounds::join(
+                        &read_of(&mark),
+                        (&[key()], std::slice::from_ref(&public)),
+                        (now, MAXIMUM),
+                        |_| Ok::<_, StoreError>(now + delay),
+                    )
+                    .unwrap();
+                    if let Some(verdict) = joined {
+                        apply(&mut mark, &verdict);
+                    }
+                    for round in mark.mailbox(&public).unwrap().rounds() {
+                        prop_assert!(round.written_at() <= now, "no round is written after now");
                     }
                 }
                 Step::Due { now } => {
-                    mailbox.clamp(now, MAXIMUM);
-                    handed = mailbox.seal_due(now);
-                    for round in &mailbox.rounds {
+                    let (verdict, rounds) =
+                        rounds::due(&read_of(&mark), std::slice::from_ref(&public), (now, MAXIMUM))
+                            .unwrap();
+                    if let Some(verdict) = verdict {
+                        apply(&mut mark, &verdict);
+                    }
+                    handed = rounds;
+                    let held = mark.mailbox(&public).map_or(&[][..], |schedule| schedule.rounds());
+                    for round in held {
                         prop_assert!(
-                            round.deadline <= now + MAXIMUM,
+                            round.deadline() <= now + MAXIMUM,
                             "no deadline later than now + maximum after a set-back"
                         );
                     }
                 }
                 Step::Complete { index } => {
-                    if let Some(keys) = handed.get(index) {
-                        let _ = mailbox.complete(keys);
+                    if index < handed.len()
+                        && let Ok(verdict) = rounds::complete(&read_of(&mark), handed.remove(index))
+                    {
+                        apply(&mut mark, &verdict);
                     }
                 }
             }
-            prop_assert!(canonical(&mailbox), "decode(encode(mark)) == mark after {step:?}");
+            prop_assert!(canonical(&mark), "decode(encode(mark)) == mark after {step:?}");
         }
     }
 }

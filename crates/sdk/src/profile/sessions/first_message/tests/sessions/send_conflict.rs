@@ -17,7 +17,7 @@ use std::{
 use pigeon_store::error::{SessionError, StoreError};
 
 use super::*;
-use crate::profile::sessions::device_send::{SEND_ATTEMPTS, test_hook};
+use crate::profile::sessions::device_send::test_hook;
 
 /// Polls `future` once and returns its output. A send over a stored `0x02`
 /// session asks the directory for nothing, so it never waits, and a hook (which
@@ -165,7 +165,7 @@ async fn a_send_whose_record_moves_before_every_attempt_fails_with_no_blob() {
         ),
         "{refused:?}"
     );
-    assert_eq!(rounds.get(), SEND_ATTEMPTS);
+    assert_eq!(rounds.get(), SWAP_ROUNDS);
     assert!(
         alice.row_for(&bob).unwrap() == *last_row.borrow(),
         "the row is the other handle's last step, untouched by the lost sends"

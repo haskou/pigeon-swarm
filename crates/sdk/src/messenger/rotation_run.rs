@@ -17,11 +17,11 @@
 
 use std::sync::Arc;
 
+use pigeon_core::rotation::rounds::DueRound;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     error::{MailboxError, StoreError},
     own_mailboxes::OwnMailbox,
-    rotation_mark::DueRound,
 };
 
 use super::Messenger;
@@ -150,7 +150,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                 // every tick (module `pacing`).
                 RoundReport::before_the_messages(network, RoundOutcome::Pending(step))
             } else {
-                self.run_round(roles, queue, &round).await?
+                self.run_round(roles, queue, round).await?
             };
             rounds.push(report);
         }
@@ -172,23 +172,23 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         &self,
         roles: &NodeRoles,
         queue: &impl GrantQueue,
-        round: &DueRound,
+        round: DueRound,
     ) -> Result<RoundReport, SdkError> {
-        let network = round.network();
-        let Some(mailbox) = self.profile.round_mailbox(round, self.clock.as_ref())? else {
+        let network = round.network().clone();
+        let Some(mailbox) = self.profile.round_mailbox(&round, self.clock.as_ref())? else {
             return Ok(RoundReport::before_the_messages(
-                network,
+                &network,
                 REGISTRATION_PENDING,
             ));
         };
-        let Some(mailbox) = self.register(roles.own(), mailbox, round).await? else {
+        let Some(mailbox) = self.register(roles.own(), mailbox, &round).await? else {
             return Ok(RoundReport::before_the_messages(
-                network,
+                &network,
                 REGISTRATION_PENDING,
             ));
         };
-        let Some(sealed) = self.seal_grants(roles.named(), network).await? else {
-            return Ok(self.awaiting_the_messages(round, 0));
+        let Some(sealed) = self.seal_grants(roles.named(), &network).await? else {
+            return Ok(self.awaiting_the_messages(&round, 0));
         };
         let report = |outcome| RoundReport {
             network: network.clone(),
@@ -198,7 +198,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         match queue.queue(&sealed.messages).await {
             Ok(()) => {}
             Err(SdkError::OwnDeviceRemoved) => return Err(SdkError::OwnDeviceRemoved),
-            Err(_) => return Ok(self.awaiting_the_messages(round, sealed.unreadable_contacts)),
+            Err(_) => return Ok(self.awaiting_the_messages(&round, sealed.unreadable_contacts)),
         }
         let grant = mailbox.write_grant();
         // Row W9: the siblings get what reaches them in this run, and the round

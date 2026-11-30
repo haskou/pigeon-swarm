@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use pigeon_core::rotation::DeadlineError;
+use pigeon_core::rotation::{DeadlineError, rounds};
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     error::{CryptoError, RecordError},
@@ -59,7 +59,10 @@ fn a_round_linked_above_the_stored_version_is_refused_and_rotates_nothing() {
     scene
         .profile
         .transact(|transaction| {
-            rotation_mark::record_rotation_in(transaction, &round, above).map_err(SdkError::Store)
+            let read = rotation_mark::read_in(transaction).map_err(SdkError::Store)?;
+            let verdict = rounds::link(&read, &round, above)
+                .map_err(|refusal| SdkError::Store(StoreError::from(refusal)))?;
+            rotation_mark::apply_in(transaction, verdict).map_err(SdkError::Store)
         })
         .unwrap();
     let linked = scene.profile.due_rotation_rounds().unwrap().remove(0);
@@ -146,11 +149,14 @@ fn a_revoked_sibling_leaves_a_rotation_not_finished_in_every_own_network_in_byte
 fn a_round_that_is_due_and_sealed_is_still_not_finished_until_it_completes() {
     let (scene, _, _) = scene_with_a_pending_round();
     scene.clock.advance(Duration::from_secs(TWO_DAYS));
-    let due = scene.profile.due_rotation_rounds().unwrap();
+    let mut due = scene.profile.due_rotation_rounds().unwrap();
     assert_eq!(due.len(), 1, "the round is sealed now");
 
     assert_eq!(not_finished(&scene), vec![network(b"public")]);
-    scene.profile.complete_rotation_round(&due[0]).unwrap();
+    scene
+        .profile
+        .complete_rotation_round(due.remove(0))
+        .unwrap();
     assert_eq!(not_finished(&scene), Vec::<NetworkId>::new());
 }
 

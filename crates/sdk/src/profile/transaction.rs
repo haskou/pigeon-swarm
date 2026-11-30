@@ -14,6 +14,22 @@ use pigeon_store::{
 use super::Profile;
 use crate::error::SdkError;
 
+/// How many rounds a loop of the profile gives a compare-and-swap before it
+/// reports the contention: every loop that reads a record, decides and writes it
+/// back in a transaction (an open of a blob, a send, the observation of an own
+/// list, a write of the held records or of a contact) takes the same bound.
+///
+/// The competitor is another task of the same [`Profile`], never a second
+/// handle: [`take_the_lock`](super::error::take_the_lock) refuses a second open
+/// of the profile file, in this process or another, so only a task that shares
+/// the handle can write a record between the read and the write of a round.
+/// Each round starts from the record that won, so round 2 already decides
+/// against the competitor's write and round 3 covers a second competitor. A
+/// round that still loses is a writer that changes the record between every
+/// read and write, and a longer loop would only spin behind it; the caller gets
+/// the error of the commit.
+pub(in crate::profile) const SWAP_ROUNDS: usize = 3;
+
 /// Runs `work` in one transaction of `database` whose own errors are `E`s:
 /// when it returns an error every write it made is rolled back and the error
 /// is returned as it is (a [`StoreError`] too); when it returns `Ok` the

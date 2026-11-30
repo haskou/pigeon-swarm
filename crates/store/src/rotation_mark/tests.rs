@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The schedule of the rotation on values and bytes: the strict decoder
-//! (`decode`) and the rules of the rounds (`rules`), with a scripted time and a
-//! scripted draw. The calls that read and write the record in a transaction are
-//! covered by `tests/stored.rs` (a real `SQLCipher` file) and by the
-//! SDK tests that commit real transitions (`pigeon-sdk`,
-//! `profile::own_observation`).
+//! The record of the rotation on bytes and on a real database: the strict codec (`decode`), the
+//! round trip of the rules of `pigeon_core::rotation::rounds` through it (`property`), and the
+//! calls that read and write the record in a transaction (`stored`, `applied`, on a real
+//! `SQLCipher` file). The rules themselves are tested in core; the SDK tests commit real
+//! transitions (`pigeon-sdk`, `profile::own_observation`).
 
+use pigeon_core::rotation::rounds::{KeySet, MailboxSchedule, RoundParts};
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_proto::identity_records::NetworkId;
 
 use super::RotationMark;
-use super::record::{KEY_LEN, KeySet, MailboxSchedule, Round};
 
+mod applied;
 mod decode;
+mod profile;
 mod property;
-mod rules;
 mod stored;
 
 pub(super) fn key() -> DeviceAuthPublicKey {
@@ -38,13 +38,13 @@ pub(super) fn network(name: &[u8]) -> NetworkId {
     NetworkId::new(name.to_vec()).unwrap()
 }
 
-pub(super) fn round(
+pub(super) fn parts(
     written_at: u64,
     deadline: u64,
     sealed: bool,
     keys: &[DeviceAuthPublicKey],
-) -> Round {
-    Round {
+) -> RoundParts {
+    RoundParts {
         written_at,
         deadline,
         sealed,
@@ -54,32 +54,29 @@ pub(super) fn round(
 }
 
 /// A sealed round linked to the registration version `version`.
-pub(super) fn linked_round(
+pub(super) fn linked(
     written_at: u64,
     deadline: u64,
     version: u64,
     keys: &[DeviceAuthPublicKey],
-) -> Round {
-    Round {
+) -> RoundParts {
+    RoundParts {
         rotated_version: Some(version),
-        ..round(written_at, deadline, true, keys)
+        ..parts(written_at, deadline, true, keys)
     }
 }
 
-pub(super) fn schedule(rotated_for: &[DeviceAuthPublicKey], rounds: Vec<Round>) -> MailboxSchedule {
-    MailboxSchedule {
-        rotated_for: set_of(rotated_for),
-        rounds,
-    }
+pub(super) fn schedule(
+    rotated_for: &[DeviceAuthPublicKey],
+    rounds: Vec<RoundParts>,
+) -> MailboxSchedule {
+    MailboxSchedule::from_parts(set_of(rotated_for), rounds).unwrap()
 }
 
 pub(super) fn mark_of(mailboxes: Vec<(NetworkId, MailboxSchedule)>) -> RotationMark {
-    RotationMark {
-        mailboxes: mailboxes.into_iter().collect(),
+    let mut mark = RotationMark::default();
+    for (network, schedule) in mailboxes {
+        mark.put(network, schedule);
     }
-}
-
-#[test]
-fn the_stored_key_width_is_the_serialized_width_of_a_device_key() {
-    assert_eq!(key().serialize().len(), KEY_LEN);
+    mark
 }

@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+  --> tests/key_files_ui/fail/reported_key_file_rebuilt_into_platform_remove.rs:11:52
+   |
+11 |         let _ = pigeon_platform::key_files::remove(&rebuilt);
+   |                 ---------------------------------- ^^^^^^^^ expected `KeyFileTarget<'_>`, found `&PathBuf`
+   |                 |
+   |                 arguments to this function are incorrect
+   |
+note: function defined here
+  --> $WORKSPACE/crates/platform/src/key_files.rs
+   |
+   | pub fn remove(target: KeyFileTarget<'_>) -> io::Result<()> {
+   |        ^^^^^^

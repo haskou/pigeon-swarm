@@ -10,6 +10,7 @@ use pigeon_core::{
     account::Account,
     inbox::OpenOutcome,
     registration::{FIRST_VERSION, PublicationRoom, network_ids, one_time_prekey_batch},
+    rotation::rounds::DueRound,
 };
 use pigeon_crypto::{
     account::AccountId,
@@ -24,7 +25,7 @@ use pigeon_crypto::{
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::directory::RecordKind;
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::{own_mailboxes::OwnMailbox, rotation_mark::DueRound};
+use pigeon_store::own_mailboxes::OwnMailbox;
 
 use super::{
     mesh::Mesh,

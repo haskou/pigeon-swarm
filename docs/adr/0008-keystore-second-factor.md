@@ -1879,7 +1879,7 @@ Negative / accepted:
   `a_remove_anyway_keeps_an_attempt_of_this_boot` (`crates/store/tests/it/key_file_remove_anyway.rs`),
   `a_remove_anyway_never_drops_a_superseded_name` (`crates/store/tests/it/key_file_remove_anyway/holder.rs`), and the
   four probes `remove_anyway_confirmation_made_by_hand`, `_is_not_clone_or_copy`, `_has_no_default` and
-  `_is_not_debug_or_display` (`crates/sdk/tests/ui/fail/`). *End:* closing cards PS-969 and PS-1339 (M1.5), the row closed only when both are Done: the confirmed remove-anyway (PS-969), and its command with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach (PS-1339; its texts-only form closes the text half). *Signer:* the security lead under the delegation of the user (user decision 2026-11-14), in a run other than the owner's.
+  `_is_not_debug_or_display` (`crates/store/tests/key_files_ui/fail/`). *End:* closing cards PS-969 and PS-1339 (M1.5), the row closed only when both are Done: the confirmed remove-anyway (PS-969), and its command with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach (PS-1339; its texts-only form closes the text half). *Signer:* the security lead under the delegation of the user (user decision 2026-11-14), in a run other than the owner's.
 - **Row R-A, a copy of the same mark store (LOW, integrity).** The daemon serves a copy of the mark store that
   lacks a later item (a backup restore, a sync, a copy), before or inside an operation. The mark of the name is in both
   databases with the same object paths, so the mark window (section 2.7, The bus) sees equal replies. A read answers
@@ -1957,7 +1957,7 @@ Negative / accepted:
   `a_remove_anyway_keeps_an_attempt_of_this_boot` (`crates/store/tests/it/key_file_remove_anyway.rs`),
   `a_remove_anyway_never_drops_a_superseded_name` (`crates/store/tests/it/key_file_remove_anyway/holder.rs`), and the
   four probes `remove_anyway_confirmation_made_by_hand`, `_is_not_clone_or_copy`, `_has_no_default` and
-  `_is_not_debug_or_display` (`crates/sdk/tests/ui/fail/`). *End:* closing cards PS-969 and PS-1339 (M1.5), the row closed only when both are Done: the confirmed remove-anyway (PS-969), and its command with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach (PS-1339; its texts-only form closes the text half). *Signer:* the security lead under the delegation of the user (user decision 2026-11-14), in a run other than the owner's.
+  `_is_not_debug_or_display` (`crates/store/tests/key_files_ui/fail/`). *End:* closing cards PS-969 and PS-1339 (M1.5), the row closed only when both are Done: the confirmed remove-anyway (PS-969), and its command with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach (PS-1339; its texts-only form closes the text half). *Signer:* the security lead under the delegation of the user (user decision 2026-11-14), in a run other than the owner's.
 - **Row R-D, a copy that is no state of the store (LOW, integrity).** A provider that keeps one file per
   item, copied by a tool that walks its folder while a create runs, can yield a copy with the witness and without the
   item; served later, a read answers `KeyLost(KeyMissing)` and a removal of another boot `AbsentFinal` while the item

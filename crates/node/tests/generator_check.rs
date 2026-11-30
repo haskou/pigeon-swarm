@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-1577: `pigeon-node` runs the ADR 0013 section 3.7 start-up health check of
+//! `pigeon-node` runs the ADR 0013 section 3.7 start-up health check of
 //! the random generator, right after core dumps are disabled and before the
 //! key-log guard, the command line, the data directory, the store, the
 //! identity draw (row 18, drawn inside `libp2p`) and the listen.
@@ -15,7 +15,7 @@
 //! line on standard output, and nothing written to disk.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
+// `clippy.toml` do not reach their helper functions: a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

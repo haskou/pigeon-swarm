@@ -451,7 +451,7 @@ fn a_key_learned_after_the_seal_never_joins_the_sealed_round() {
     let (scene, mut devices, keys) = scene_with_siblings(2);
     receive_revoking(&scene, &mut devices, 3, &keys[0]);
     scene.clock.advance(seconds(maximum()));
-    let due = scene.profile.due_rotation_rounds().unwrap();
+    let mut due = scene.profile.due_rotation_rounds().unwrap();
     assert_eq!(due.len(), 1, "the rotation of the first round started");
     // The clock is set back below the deadline of the sealed round.
     scene.clock.set_back(seconds(maximum()));
@@ -459,7 +459,10 @@ fn a_key_learned_after_the_seal_never_joins_the_sealed_round() {
     receive_revoking(&scene, &mut devices, 4, &keys[1]);
 
     assert_eq!(round_count(&scene, b"public"), 2);
-    scene.profile.complete_rotation_round(&due[0]).unwrap();
+    scene
+        .profile
+        .complete_rotation_round(due.remove(0))
+        .unwrap();
     let held = stored(&scene);
     let mailbox = held.mailbox(&network(b"public")).unwrap();
     assert!(mailbox.is_rotated_for(&keys[0]));
@@ -474,7 +477,7 @@ fn a_clock_set_back_below_a_sealed_round_and_a_new_revocation_leave_a_record_tha
     let (scene, mut devices, keys) = scene_with_siblings(2);
     receive_revoking(&scene, &mut devices, 3, &keys[0]);
     scene.clock.advance(seconds(maximum()));
-    let due = scene.profile.due_rotation_rounds().unwrap();
+    let mut due = scene.profile.due_rotation_rounds().unwrap();
     assert_eq!(due.len(), 1, "the rotation of the first round started");
     // The clock is corrected to one second before the first round was written.
     scene.clock.set_back(seconds(maximum() + 1));
@@ -489,15 +492,18 @@ fn a_clock_set_back_below_a_sealed_round_and_a_new_revocation_leave_a_record_tha
     assert_eq!(round_of(&scene, b"public", 1).0, now);
     // The record still loads: the due call hands the sealed round out again
     // and its completion works.
-    let again = scene.profile.due_rotation_rounds().unwrap();
+    let mut again = scene.profile.due_rotation_rounds().unwrap();
     assert_eq!(again, due);
-    scene.profile.complete_rotation_round(&due[0]).unwrap();
+    scene
+        .profile
+        .complete_rotation_round(due.remove(0))
+        .unwrap();
     let held = stored(&scene);
     let mailbox = held.mailbox(&network(b"public")).unwrap();
     assert!(mailbox.is_rotated_for(&keys[0]) && !mailbox.is_rotated_for(&keys[1]));
     assert_eq!(round_count(&scene, b"public"), 1);
     assert_eq!(
-        scene.profile.complete_rotation_round(&due[0]),
+        scene.profile.complete_rotation_round(again.remove(0)),
         Err(SdkError::Store(StoreError::OwnDevice(
             OwnDeviceError::RotationRoundUnknown
         ))),
@@ -687,14 +693,17 @@ fn the_rounds_that_are_due_come_back_until_they_complete_and_survive_a_restart()
     receive_revoking(&scene, &mut devices, 3, &keys[0]);
     assert_eq!(scene.profile.due_rotation_rounds().unwrap().len(), 0);
     scene.clock.advance(seconds(maximum()));
-    let due = scene.profile.due_rotation_rounds().unwrap();
+    let mut due = scene.profile.due_rotation_rounds().unwrap();
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].keys().copied().collect::<Vec<_>>(), keys);
 
     let scene = scene.restart();
 
     assert_eq!(scene.profile.due_rotation_rounds().unwrap(), due);
-    scene.profile.complete_rotation_round(&due[0]).unwrap();
+    scene
+        .profile
+        .complete_rotation_round(due.remove(0))
+        .unwrap();
     assert_eq!(scene.profile.due_rotation_rounds().unwrap().len(), 0);
 }
 

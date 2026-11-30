@@ -874,19 +874,48 @@ list version and change id, so at most one aggregate is pending.
 
 **Module notes: `crates/store/src/rotation_mark.rs`.**
 
-Calls: `join_in` adds a revocation's keys and a deadline per mailbox that
-needs one; `due_in` clamps a clock set back, then seals and returns the due
-rounds (the start of their rotation); `record_rotation_in` links a sealed
-round to the version its rotation reached; `complete_in` and `complete`
-retire a round into the rotated-for set; `unfinished` only reads. One
-record, `own.rotation_mark.v1`, replaced in place: `record.rs` holds its bytes
-and what `load` refuses.
+Calls: `read_in` gives the rules the record as the transaction sees it;
+`apply_in` applies the `RoundVerdict` of `join`, `due`, `link` or `complete`
+(`crates/core/src/rotation/rounds.rs`): it requires the stored bytes to be the
+bytes the verdict was decided from (else `RotationMarkChanged`, nothing is
+written), replaces only the schedules of the verdict's subjects and writes by
+compare-and-swap. It is the only writer of the record and it takes no network.
+`unfinished` only reads. One record, `own.rotation_mark.v1`, replaced in
+place: `record.rs` holds its bytes and what `load` refuses.
+
+**Module notes: `crates/core/src/rotation/rounds.rs`.**
+
+The rules of the rounds of one mailbox, on values only (ADR 0021 section 2.6,
+"When the rotation runs"; spec section 4.5.7, "Rules of the pending mark").
+Reading and writing the record is `crates/store/src/rotation_mark.rs`; the draw
+of a deadline and the clock belong to the caller.
+
+- Join: a key joins the last round only while it is unsealed and its deadline
+  is later than `now`; otherwise that round is sealed and a new one appended;
+  `written_at` never goes down.
+- Seal: the start of a rotation; a sealed round never takes a key again, so a
+  clock set back cannot reopen it and a key is rotated for only after it was
+  learned.
+- Clamp: a round written after `now` has a deadline of at most `now` plus the
+  setting maximum. The clamp of the due call covers every mailbox of the
+  record, also one that no longer holds an own mailbox, and that mailbox is a
+  subject of the verdict.
+- Link: the version the new write key reached (at least 2), written once, in
+  the transaction that made the key, so a restart never makes a second key.
+- Complete: the keys of one sealed round become rotated-for and the round goes
+  with its link.
+
+A `DueRound` is made only by `due` and carries no record bytes: `link` reads it
+and `complete` consumes it, each deciding against the record read in its own
+transaction, so a handle whose seal was not applied is refused
+(`RotationRoundUnknown`). `MailboxSchedule::from_parts` is the one home of the
+invariants of a schedule (listed under `record.rs` below).
 
 **Module notes: `crates/store/src/rotation_mark/record.rs`.**
 
-The stored form of the rotation schedule: its types and the strict codec of
-the record `own.rotation_mark.v1` (ADR 0021 section 2.6, "When the rotation
-runs"; section 2.8).
+The stored form of the rotation schedule: the strict codec of the record
+`own.rotation_mark.v1` (ADR 0021 section 2.6, "When the rotation runs"; section
+2.8) over the schedule types of `crates/core/src/rotation/rounds.rs`.
 
 All integers are big endian:
 
@@ -910,15 +939,17 @@ the version is at least 2 (the first registration is version 1, a rotation
 reaches a later one).
 
 The decoder refuses everything the encoder would not have written, so one
-schedule has one encoding: the exact length; every count checked against
-its cap before the bytes it counts are read; each key canonical
+schedule has one encoding. The codec itself checks the exact length; every
+count against its cap before the bytes it counts are read; each key canonical
 (`DeviceAuthPublicKey::from_serialized`) and strictly ascending inside
-its set; the rotated-for set and all rounds of a mailbox pairwise disjoint;
-at most `MAX_DEVICE_ENTRIES` keys in a mailbox (a `DeviceList` names no
-more, ADR 0014 section 2.4); `written_at < deadline`; `sealed` 0 or 1, and
-only the last round of a mailbox unsealed; `linked` 0 or 1, a version only
-after 1, a link only on a sealed round and never below 2; rounds in the
-order they were written (`written_at` never goes down); no mailbox without a round and
+its set; `sealed` 0 or 1; `linked` 0 or 1, a version only after 1. It builds
+each schedule through `MailboxSchedule::from_parts` (`crates/core/src/rotation/rounds.rs`),
+which holds the invariants: the rotated-for set and all rounds of a mailbox
+pairwise disjoint; at most `MAX_DEVICE_ENTRIES` keys in a mailbox (a
+`DeviceList` names no more, ADR 0014 section 2.4); a round holds a key and
+`written_at < deadline`; only the last round of a mailbox unsealed; a link only
+on a sealed round and never below 2; rounds in the order they were written
+(`written_at` never goes down); no mailbox without a round and
 without a rotated-for key. The only caps are `MAX_DEVICE_ENTRIES` and
 `MAX_NETWORKS`, so a record is at most about 3.5 MiB, and that is checked
 before it is read. Every value is public data.

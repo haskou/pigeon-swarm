@@ -62,6 +62,7 @@ const STATE_TABLE_MODULES: [&str; 29] = [
     "crates/core/src/own_list.rs",
     "crates/core/src/own_list/adoption.rs",
     "crates/core/src/own_list/standing.rs",
+    "crates/core/src/rotation/rounds.rs",
     "crates/crypto/src/identity_records/device_join.rs",
     "crates/crypto/src/identity_records/device_list.rs",
     "crates/new-device/src/machine.rs",
@@ -82,7 +83,6 @@ const STATE_TABLE_MODULES: [&str; 29] = [
     "crates/sdk/src/profile/pending_publication.rs",
     "crates/sdk/src/recovery.rs",
     "crates/store/src/device_state.rs",
-    "crates/store/src/rotation_mark.rs",
 ];
 
 /// The line, at column 0, that makes a module refuse a catch-all arm.

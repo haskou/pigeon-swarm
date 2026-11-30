@@ -2,7 +2,7 @@
 //! The commit of a send (ADR 0011 section 2.6, R4 and point 6.5): the session
 //! row is written in the transaction that checks the stored contact against the
 //! record the holder of the device id was read from, so a revocation that
-//! another handle stored after that read stops the blob.
+//! another task stored after that read stops the blob.
 //!
 //! [`ensure_holder`] checks the holder on the contact the commit compares
 //! against: a send that waits for a bundle can meet a revocation that lands
@@ -13,7 +13,7 @@
 //! new holder. The same transaction reads the trust record again (spec section
 //! 3.2, `trust.rs`): an identity change marked while the message was sealed
 //! blocks a verified contact. A blob whose commit fails is dropped with nothing
-//! written, and the caller reads again (`SEND_ATTEMPTS` rounds).
+//! written, and the caller reads again (`SWAP_ROUNDS` rounds).
 
 use pigeon_core::outbound::OutboundConversation;
 use pigeon_crypto::{error::DirectoryError, identity_records::device_list::RemoteDevice};

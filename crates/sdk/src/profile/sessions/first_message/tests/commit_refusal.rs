@@ -371,7 +371,7 @@ fn a_keep_whose_swap_is_lost_on_every_attempt_is_bounded_and_returns_the_commit_
     } = teaching();
     let _spend = another_handle_spends_before_the_commit(&bob, &second);
     let mut inbox = bob.profile.inbox(clock());
-    let attempts = u64::try_from(OPEN_ATTEMPTS).unwrap();
+    let attempts = u64::try_from(SWAP_ROUNDS).unwrap();
     let (_hook, keeps) =
         another_handle_writes_before_each_keep(&bob, &alice, newer_identity_docs(&alice, attempts));
 
@@ -382,7 +382,7 @@ fn a_keep_whose_swap_is_lost_on_every_attempt_is_bounded_and_returns_the_commit_
         "{:?}",
         refused.map(|_| ())
     );
-    assert_eq!(keeps.get(), OPEN_ATTEMPTS, "no more keeps than the bound");
+    assert_eq!(keeps.get(), SWAP_ROUNDS, "no more keeps than the bound");
     assert!(
         !is_revoked_in(&bob.contact_of(&alice).unwrap(), &second),
         "a revocation whose every swap was lost is not stored"

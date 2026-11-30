@@ -1,0 +1,15 @@
+error[E0061]: this method takes 2 arguments but 0 arguments were supplied
+ --> tests/key_files_ui/fail/key_files_remove_profile_without_a_lock.rs:7:19
+  |
+7 |     let _ = files.remove_profile();
+  |                   ^^^^^^^^^^^^^^-- two arguments of type `&mut pigeon_platform::profile_lock::ProfileLock` and `&dyn pigeon_platform::keystore::FactorSource` are missing
+  |
+note: method defined here
+ --> src/key_files/removal.rs
+  |
+  |     pub fn remove_profile(
+  |            ^^^^^^^^^^^^^^
+help: provide the arguments
+  |
+7 |     let _ = files.remove_profile(/* &mut ProfileLock */, /* &dyn FactorSource */);
+  |                                  +++++++++++++++++++++++++++++++++++++++++++++++

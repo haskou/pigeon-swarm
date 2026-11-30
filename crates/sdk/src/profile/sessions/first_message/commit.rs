@@ -20,7 +20,8 @@ use pigeon_crypto::{
     account::AccountId, identity_records::device_list::RemoteDevice, session::peer::SessionPeer,
 };
 
-use super::{Failure, OPEN_ATTEMPTS, ProfileInbox, ReceiveError, contention, store::CommitScope};
+use super::{Failure, ProfileInbox, ReceiveError, contention, store::CommitScope};
+use crate::profile::transaction::SWAP_ROUNDS;
 use crate::{
     contacts::{Acceptance, IdentityChange, KnownTrust, Source, accept_from},
     error::SdkError,
@@ -216,7 +217,7 @@ impl ProfileInbox<'_> {
     /// Step 6 for a bound message whose records may have taught a revocation:
     /// the commit, and when it refuses the message the keep of what the stale
     /// step learned (ADR 0011 section 2.6, point 6.8). A keep that loses its
-    /// swap accepts the attached records again, at most [`OPEN_ATTEMPTS`]
+    /// swap accepts the attached records again, at most [`SWAP_ROUNDS`]
     /// keeps; the inbox is rebuilt.
     pub(super) fn commit_keeping_what_was_learned(
         &self,
@@ -266,7 +267,7 @@ impl ProfileInbox<'_> {
         let Some(attached) = attached else {
             return Err(ReceiveError::Contended);
         };
-        for _ in 1..OPEN_ATTEMPTS {
+        for _ in 1..SWAP_ROUNDS {
             match self.keep_again(account_id, attached) {
                 Err(ReceiveError::Contended) => {}
                 kept => return kept,
@@ -275,7 +276,7 @@ impl ProfileInbox<'_> {
         Err(ReceiveError::Contended)
     }
 
-    /// One more keep, from the contact as it is now: another handle wrote it
+    /// One more keep, from the contact as it is now: another task wrote it
     /// since it was read. The attached records are accepted against it again;
     /// nothing is stored when they teach nothing any more or no longer verify
     /// against it. An identity change they prove is still marked.

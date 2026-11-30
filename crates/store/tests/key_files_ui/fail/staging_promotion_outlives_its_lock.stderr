@@ -1,0 +1,11 @@
+error[E0505]: cannot move out of `lock` because it is borrowed
+  --> tests/key_files_ui/fail/staging_promotion_outlives_its_lock.rs:9:10
+   |
+ 7 | fn probe(mut lock: ProfileLock) {
+   |          -------- binding `lock` declared here
+ 8 |     let promotion = lock.staging_promotion();
+   |                     ---- borrow of `lock` occurs here
+ 9 |     drop(lock);
+   |          ^^^^ move out of `lock` occurs here
+10 |     let _ = PlatformFiles.promote_staging(promotion);
+   |                                           --------- borrow later used here

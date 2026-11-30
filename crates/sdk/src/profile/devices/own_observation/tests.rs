@@ -9,6 +9,7 @@ pub(crate) use crate::test_seed::device_id as device;
 use std::path::PathBuf;
 
 use pigeon_core::registration::network_ids;
+use pigeon_core::rotation::rounds::Round;
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
@@ -26,7 +27,7 @@ use pigeon_crypto::{
     seed::Seed,
 };
 use pigeon_platform::clock::ManualClock;
-use pigeon_store::{own_device_notices::StoredNotice, rotation_mark::Round};
+use pigeon_store::own_device_notices::StoredNotice;
 
 use super::OwnDeviceEvent;
 use crate::{

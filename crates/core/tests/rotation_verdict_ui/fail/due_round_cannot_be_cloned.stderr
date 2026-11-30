@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+ --> tests/rotation_verdict_ui/fail/due_round_cannot_be_cloned.rs:6:5
+  |
+5 | fn probe(round: &DueRound) -> DueRound {
+  |                               -------- expected `DueRound` because of return type
+6 |     round.clone()
+  |     ^^^^^^^^^^^^^ expected `DueRound`, found `&DueRound`
+  |
+note: `DueRound` does not implement `Clone`, so `&DueRound` was cloned instead
+ --> tests/rotation_verdict_ui/fail/due_round_cannot_be_cloned.rs:6:5
+  |
+6 |     round.clone()
+  |     ^^^^^

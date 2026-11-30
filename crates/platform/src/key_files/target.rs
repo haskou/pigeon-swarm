@@ -123,7 +123,7 @@ impl<'lock> KeyFileTarget<'lock> {
     /// a target of any other file.
     pub(super) fn into_attempt_list(self) -> Option<(&'lock mut ProfileLock, PathBuf)> {
         // The field keeps its leading underscore (no other code of a target
-        // reads it, and the sdk probe `key_file_target_made_by_hand` names it);
+        // reads it, and the store probe `key_file_target_made_by_hand` names it);
         // the pattern renames it here.
         let Self {
             _lock: lock,

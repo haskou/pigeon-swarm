@@ -15,17 +15,12 @@ use pigeon_store::{
 use crate::profile::{
     Profile,
     directory::{contact_device_notices, revoked_rows, trust::mark_identity_change_in},
+    transaction::SWAP_ROUNDS,
 };
 use crate::{
     contacts::{FoldOutcome, Folded, KnownTrust, Source, StoredContact, fold_answers},
     error::SdkError,
 };
-
-/// How many times an acceptance reads the contact again after another handle
-/// or process wrote it in between. Each round decides again against the
-/// record that won, so an older record loses at the second round at the
-/// latest; three rounds are far more than two writers of one profile need.
-const WRITE_ATTEMPTS: usize = 3;
 
 /// The writes of a caller that go in the transaction of the contact they belong to.
 type TransactionWrites<'a> = &'a dyn Fn(&Transaction<'_>) -> Result<(), StoreError>;
@@ -236,7 +231,7 @@ impl Profile {
     /// The decision and the store behind both: folds `answers`, stores what
     /// they taught in one compare-and-swap and, when `when_accepted` is given
     /// and none was refused, makes its writes in that transaction; a lost swap
-    /// decides again (`WRITE_ATTEMPTS`). A proved identity change
+    /// decides again (`SWAP_ROUNDS`). A proved identity change
     /// (`contacts::conflict`) is marked on every exit.
     fn settle_answers(
         &self,
@@ -245,7 +240,7 @@ impl Profile {
         answers: &[(&[u8], &[u8])],
         when_accepted: Option<TransactionWrites<'_>>,
     ) -> Result<ReadContact, SdkError> {
-        for _ in 0..WRITE_ATTEMPTS {
+        for _ in 0..SWAP_ROUNDS {
             let read = self.read_contact(account_id)?;
             let held = read.as_ref().map(|read| &read.contact);
             let trust = self.trust_before_acceptance(account_id, held)?;

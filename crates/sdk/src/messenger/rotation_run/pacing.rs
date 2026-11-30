@@ -20,9 +20,9 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
+use pigeon_core::rotation::rounds::DueRound;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::rotation_mark::DueRound;
 
 use super::PendingStep;
 use crate::registration::RotationRegisterRetry;

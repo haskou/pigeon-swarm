@@ -4,9 +4,9 @@
 
 use pigeon_proto::identity_records::{MAX_DEVICE_ENTRIES, MAX_NETWORK_ID_BYTES, MAX_NETWORKS};
 
-use super::{
-    KEY_LEN, RotationMark, Round, linked_round, mark_of, network, round, schedule, sorted_keys,
-};
+use pigeon_core::rotation::rounds::{KEY_LEN, Round};
+
+use super::{RotationMark, linked, mark_of, network, parts, schedule, sorted_keys};
 use crate::error::{OwnDeviceError, StoreError};
 
 const MALFORMED: StoreError = StoreError::OwnDevice(OwnDeviceError::RotationMarkMalformed);
@@ -111,8 +111,8 @@ fn a_schedule_decodes_to_what_was_encoded() {
             schedule(
                 &keys[..1],
                 vec![
-                    round(10, 20, true, &keys[1..2]),
-                    round(30, 40, false, &keys[2..3]),
+                    parts(10, 20, true, &keys[1..2]),
+                    parts(30, 40, false, &keys[2..3]),
                 ],
             ),
         ),
@@ -171,11 +171,6 @@ fn a_record_of_the_most_mailboxes_decodes_and_is_encoded_to_the_same_bytes() {
 fn a_record_of_one_mailbox_over_the_cap_is_refused_with_every_mailbox_complete() {
     let over = MAX_NETWORKS + 1;
     refused(&record(1, u8::try_from(over).unwrap(), &mailboxes_of(over)));
-}
-
-#[test]
-fn a_mailbox_with_no_round_and_no_rotated_for_key_is_refused() {
-    refused(&one(mailbox(b"public", &[], &[])));
 }
 
 #[test]
@@ -294,16 +289,6 @@ fn a_key_in_the_rotated_for_set_and_in_a_round_is_refused() {
 }
 
 #[test]
-fn a_key_in_two_rounds_is_refused() {
-    let keys = serialized(1);
-    let sealed = RoundBytes {
-        sealed: 1,
-        ..RoundBytes::of(&keys)
-    };
-    refused(&one(mailbox(b"n", &[], &[sealed, RoundBytes::of(&keys)])));
-}
-
-#[test]
 fn a_key_that_is_not_canonical_is_refused() {
     let mut bytes = serialized(1)[0];
     bytes[0] = 0x04;
@@ -313,19 +298,6 @@ fn a_key_that_is_not_canonical_is_refused() {
         &serialized(1),
         &[RoundBytes::of(&[bytes])],
     )));
-}
-
-#[test]
-fn a_round_written_at_or_after_its_deadline_is_refused() {
-    let keys = serialized(1);
-    for (written_at, deadline) in [(20, 20), (21, 20)] {
-        let round = RoundBytes {
-            written_at,
-            deadline,
-            ..RoundBytes::of(&keys)
-        };
-        refused(&one(mailbox(b"n", &[], &[round])));
-    }
 }
 
 #[test]
@@ -339,57 +311,11 @@ fn a_sealed_byte_that_is_not_zero_or_one_is_refused() {
 }
 
 #[test]
-fn only_the_last_round_of_a_mailbox_may_be_unsealed() {
-    let keys = serialized(2);
-    let open = RoundBytes::of(&keys[..1]);
-    let sealed = RoundBytes {
-        sealed: 1,
-        ..RoundBytes::of(&keys[1..])
-    };
-    refused(&one(mailbox(b"n", &[], &[open, sealed])));
-}
-
-#[test]
-fn rounds_that_go_back_in_time_are_refused() {
-    let keys = serialized(2);
-    let first = RoundBytes {
-        sealed: 1,
-        written_at: 30,
-        deadline: 40,
-        ..RoundBytes::of(&keys[..1])
-    };
-    let second = RoundBytes {
-        written_at: 29,
-        deadline: 40,
-        ..RoundBytes::of(&keys[1..])
-    };
-    refused(&one(mailbox(b"n", &[], &[first, second])));
-}
-
-#[test]
-fn rounds_written_in_the_same_second_are_canonical() {
-    // A clamp (`rules`) can give two rounds the same `written_at`.
-    let keys = serialized(2);
-    let first = RoundBytes {
-        sealed: 1,
-        ..RoundBytes::of(&keys[..1])
-    };
-    assert!(
-        RotationMark::decode(&one(mailbox(
-            b"n",
-            &[],
-            &[first, RoundBytes::of(&keys[1..])]
-        )))
-        .is_ok()
-    );
-}
-
-#[test]
 fn missing_and_trailing_bytes_are_refused() {
     let keys = sorted_keys(2);
     let mark = mark_of(vec![(
         network(b"n"),
-        schedule(&keys[..1], vec![round(1, 2, false, &keys[1..])]),
+        schedule(&keys[..1], vec![parts(1, 2, false, &keys[1..])]),
     )]);
     let mut short = mark.encode();
     short.pop();
@@ -451,8 +377,8 @@ fn a_built_schedule_with_a_linked_round_decodes_to_what_was_encoded() {
         schedule(
             &keys[..1],
             vec![
-                linked_round(10, 20, 2, &keys[1..2]),
-                round(30, 40, false, &keys[2..]),
+                linked(10, 20, 2, &keys[1..2]),
+                parts(30, 40, false, &keys[2..]),
             ],
         ),
     )]);
@@ -470,26 +396,6 @@ fn a_presence_byte_other_than_0_or_1_is_refused() {
         ..RoundBytes::linked(&keys[1..], 2)
     };
     refused(&with_round(&keys, round));
-}
-
-#[test]
-fn a_link_on_an_unsealed_round_is_refused() {
-    let keys = serialized(2);
-    assert_the_lawful_link_is_read(&keys);
-    let round = RoundBytes {
-        sealed: 0,
-        ..RoundBytes::linked(&keys[1..], 2)
-    };
-    refused(&with_round(&keys, round));
-}
-
-#[test]
-fn a_version_below_2_is_refused() {
-    let keys = serialized(2);
-    assert_the_lawful_link_is_read(&keys);
-    for version in [0, 1] {
-        refused(&with_round(&keys, RoundBytes::linked(&keys[1..], version)));
-    }
 }
 
 #[test]

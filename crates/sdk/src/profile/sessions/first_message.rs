@@ -22,6 +22,7 @@ use crate::profile::devices::grants::{
     gate::{Held, IntroAnswer},
     receive::Received,
 };
+use crate::profile::transaction::SWAP_ROUNDS;
 use pigeon_core::{
     account::Account,
     inbox::{
@@ -49,12 +50,6 @@ use error::contention;
 /// message from the intro queue (`devices/grants/gate/answer.rs`; the answer itself
 /// is `sessions/intro_answer.rs`).
 pub(crate) type Opened = (Received, Option<Held>, Option<IntroAnswer>);
-
-/// How many times a blob is opened again after another handle or process
-/// replaced the held record between the read and the write. Each round starts
-/// from the record that won, so a second round loses only to yet another
-/// writer; three rounds are far more than two handles of one profile need.
-const OPEN_ATTEMPTS: usize = 3;
 
 /// The receiving side of a profile: the sessions of the senders that wrote to
 /// this device, and the profile's held prekeys behind them.
@@ -144,7 +139,7 @@ impl ProfileInbox<'_> {
         blob: &[u8],
         source: BlobSource,
     ) -> Result<Opened, ReceiveError> {
-        for _ in 0..OPEN_ATTEMPTS {
+        for _ in 0..SWAP_ROUNDS {
             match self.open_once(account, blob, source) {
                 Err(ReceiveError::Contended) => {}
                 result => return result,

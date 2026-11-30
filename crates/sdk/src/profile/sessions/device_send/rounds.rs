@@ -24,7 +24,8 @@ use pigeon_crypto::{
 };
 use pigeon_store::error::{ContactError, SessionError, StoreError};
 
-use super::{FetchedDeviceList, SEND_ATTEMPTS};
+use super::FetchedDeviceList;
+use crate::profile::transaction::SWAP_ROUNDS;
 use crate::profile::{Profile, devices::grants::send::SendContent};
 use crate::{
     device_account::DeviceAccount, directory::DirectoryClient, error::SdkError, port::DirectoryNode,
@@ -99,7 +100,7 @@ impl Profile {
         .await
     }
 
-    /// The loop of a send: up to [`SEND_ATTEMPTS`] rounds while another handle
+    /// The loop of a send: up to [`SWAP_ROUNDS`] rounds while another task
     /// moves the record or the contact. `pinned` is the device the send is
     /// for when the caller already knows it; otherwise the first round chooses
     /// it.
@@ -138,7 +139,7 @@ impl Profile {
         let mut fetched = None;
         let mut chosen = pinned;
         let mut last_conflict = StoreError::Session(SessionError::SessionRecordChanged);
-        for _ in 0..SEND_ATTEMPTS {
+        for _ in 0..SWAP_ROUNDS {
             let attempt = self
                 .seal_once(
                     account,

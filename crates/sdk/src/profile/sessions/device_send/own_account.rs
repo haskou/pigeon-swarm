@@ -36,8 +36,9 @@ use pigeon_store::{
     sessions::SessionRows,
 };
 
-use super::{SEND_ATTEMPTS, Stored, before_send_commit};
+use super::{Stored, before_send_commit};
 use crate::directory::DirectoryClient;
+use crate::profile::transaction::SWAP_ROUNDS;
 use crate::{
     device_account::DeviceAccount,
     error::SdkError,
@@ -154,7 +155,7 @@ impl Profile {
     /// its id that [`Profile::own_holder_in`] answered for `list`: seals the
     /// grant batch of `message` on the stored session or a new state from the
     /// bundle, and commits the record; a record that moved is read again, up to
-    /// [`SEND_ATTEMPTS`] times.
+    /// [`SWAP_ROUNDS`] times.
     pub(in crate::profile) async fn seal_grant_to_holder<N: DirectoryNode>(
         &self,
         account: &Account,
@@ -165,7 +166,7 @@ impl Profile {
     ) -> Result<Vec<u8>, SdkError> {
         let served = ServedHolder { holder, list };
         let mut last_conflict = StoreError::Session(SessionError::SessionRecordChanged);
-        for _ in 0..SEND_ATTEMPTS {
+        for _ in 0..SWAP_ROUNDS {
             let attempt = self
                 .seal_sibling_once(account, directory, served, message, (sending, clock))
                 .await;

@@ -963,8 +963,8 @@ its deadline and whether its rotation has started (sealed). It is written from t
 that commits it (ADR 0027 §2.8, point 1), by the compare of the keys and never of list versions; a draw that fails rolls that
 transaction back. A sealed round never takes a key again, so a clock set back cannot reopen it, and a key is rotated for only
 by a rotation that began after the device learned it. The clamp of a clock that was set back runs at a join that takes a key and
-at every due call, so no round is ever appended before one written earlier and the record stays canonical. The code is `crates/store/src/rotation_mark.rs` (the record and the
-rules of the rounds), `crates/core/src/rotation.rs` (the bounds of the delay, `RotationDelay::new`, and the arithmetic of one deadline) and `crates/sdk/src/profile/devices/rotation_schedule.rs` (the stored schedule, the hedged draw and the `Profile` calls); the
+at every due call, so no round is ever appended before one written earlier and the record stays canonical. The code is `crates/core/src/rotation/rounds.rs` (the rules of the rounds),
+`crates/store/src/rotation_mark.rs` (the record), `crates/core/src/rotation.rs` (the bounds of the delay, `RotationDelay::new`, and the arithmetic of one deadline) and `crates/sdk/src/profile/devices/rotation_schedule.rs` (the stored schedule, the hedged draw and the `Profile` calls); the
 rotation itself (`crates/sdk/src/messenger/rotation_run.rs`) takes three calls from it: the rounds that are due, the
 mailbox of a round (the new write key and the link of the round to version + 1 in one transaction, or the version a resumed
 round linked already), and the completion of one.
@@ -1616,21 +1616,21 @@ Status of what other work builds; the rules themselves are in the spec.
   is not an own device or from a session below provenance `0x02`; the `DENIED` fallback not answered. It adds no
   grant-timing decoupling (Q14, accepted until the sealed sender of M4, PS-1081).
   **Built: the stored schedule, without the rotation.** Its tests, by name (store: `crates/store/src/rotation_mark/tests/`;
-  sdk: `crates/sdk/src/profile/devices/own_observation/tests/rotation.rs` and `crates/sdk/src/profile/devices/rotation_schedule/tests.rs`; core: `crates/core/src/rotation/tests.rs`):
+  sdk: `crates/sdk/src/profile/devices/own_observation/tests/rotation.rs` and `crates/sdk/src/profile/devices/rotation_schedule/tests.rs`; core: `crates/core/src/rotation/tests.rs` and `crates/core/src/rotation/rounds/tests.rs`):
   a lost mark after a restart, `a_joined_revocation_is_stored_with_a_deadline_per_mailbox_and_survives_a_restart` and
   `the_rounds_that_are_due_come_back_until_they_complete_and_survive_a_restart`; a device whose own key is revoked drawing a
   mark, `a_device_whose_own_key_is_revoked_draws_no_mark_for_keys_revoked_with_it` and `a_revocation_of_the_own_key_draws_no_mark`;
   the signing device of a revoking list drawing no mark,
   `a_revocation_this_device_keeps_starts_the_rotation_in_the_keep_transaction`; a replayed stale list drawing a mark again (set
   compare, not version), `a_replayed_list_draws_no_mark`, `a_list_older_than_the_kept_one_still_marks_a_new_revocation` and
-  `a_list_whose_revoked_keys_are_all_rotated_for_draws_no_mark`; a second delay draw,
+  `keys_the_mailbox_knows_give_no_verdict_and_no_draw` (core); a second delay draw,
   `a_revocation_learned_before_the_deadline_joins_the_round_with_no_new_draw`; a revocation learned after the deadline not
   starting a second round with its own draw, `a_revocation_learned_after_the_deadline_starts_a_second_round_with_its_own_draw`;
   a key marked rotated for by a rotation that began before it was learned, `a_key_learned_after_the_seal_never_joins_the_sealed_round`
   and `completing_the_first_round_leaves_the_second_pending`; a clock set back that holds the deadline later than now plus the
   maximum, `a_clock_set_back_cannot_hold_the_rotation_off`, `a_clamped_deadline_survives_a_reload` and
   `the_clamp_uses_the_maximum_of_the_setting`, a join after a clock set back below a sealed round
-  (`a_join_after_a_clock_set_back_below_a_sealed_round_clamps_it_and_stays_canonical`,
+  (`a_join_after_a_clock_set_back_below_a_sealed_round_clamps_it_and_stays_lawful`,
   `a_join_after_a_clock_set_back_clamps_an_open_round_and_joins_it`,
   `a_join_after_a_clock_set_back_below_a_sealed_round_leaves_a_record_that_loads_and_completes`,
   `a_clock_set_back_below_a_sealed_round_and_a_new_revocation_leave_a_record_that_completes`) and the property
@@ -1656,7 +1656,7 @@ Status of what other work builds; the rules themselves are in the spec.
   deadline and the delay draw with modulo bias stay with the rotation and the bounded draw.
   **Built: the rotation.** Its tests, by name (sdk: `crates/sdk/src/messenger/rotation_run/tests/` and
   `rotation_run/grant_queue/tests/`; store:
-  `crates/store/src/rotation_mark/tests/decode.rs` and `stored.rs`; real node: `crates/sdk/tests/it/rotation_run.rs`): a rotation
+  `crates/store/src/rotation_mark/tests/decode.rs` and `stored.rs`; core: `crates/core/src/rotation/rounds/tests/`; real node: `crates/sdk/tests/it/rotation_run.rs`): a rotation
   before the deadline, `a_round_before_its_deadline_is_not_rotated`, with
   `a_round_whose_deadline_passed_while_the_app_was_closed_is_rotated_at_the_next_open`,
   `a_round_whose_deadline_passes_while_the_app_stays_open_is_rotated_by_the_next_run` and the driver tests of `driver.rs`; a grant
@@ -1670,9 +1670,8 @@ Status of what other work builds; the rules themselves are in the spec.
   `a_restart_between_the_registration_and_the_queueing_resumes_without_signing_a_second_version` and
   `the_round_names_the_version_it_registered_and_the_name_survives_a_restart`; the stored link of a round, its codec and its
   transaction (`a_linked_round_decodes_to_its_version_and_is_encoded_to_the_same_bytes`,
-  `a_presence_byte_other_than_0_or_1_is_refused`, `a_link_on_an_unsealed_round_is_refused`, `a_version_below_2_is_refused`,
-  `a_link_is_stored_with_the_round_and_comes_back_after_a_restart`, `a_second_link_of_the_same_round_is_refused_and_the_first_stays`,
-  `a_link_and_a_failing_step_in_one_transaction_store_neither`); the recipients and the floor of the session
+  `a_presence_byte_other_than_0_or_1_is_refused`, and, in core, `a_link_is_lawful_only_on_a_sealed_round_at_the_least_version_or_later` and `a_version_below_the_least_is_not_a_link`,
+  `a_link_is_stored_with_the_round_and_comes_back_after_a_restart`, `a_link_and_a_failing_step_in_one_transaction_store_neither` (store), `a_second_link_of_the_same_round_is_refused_and_the_first_stays` (core)); the recipients and the floor of the session
   (`each_active_device_of_each_accepted_correspondent_gets_one_grant_only_message`,
   `a_contact_that_is_not_an_accepted_correspondent_gets_no_message`,
   `a_grant_only_message_opens_on_a_post_quantum_session_that_meets_the_floor`,

@@ -57,6 +57,9 @@
 //!   `IntroSigner` is not made by hand (E0451) and implements no `Clone`, `Copy`,
 //!   `Debug`, `Display`, `Default`, `Serialize` or `Deserialize` (E0277); the
 //!   compiling control is `pass/intro_signer_names_the_type.rs`.
+//! - the write token of the rotation rounds and the handle of a sealed round (ADR 0028 section
+//!   2.6): a `RoundVerdict` and a `DueRound` made by hand (E0451, private fields) and neither is
+//!   `Deserialize` (E0277); the compiling control is `pass/round_verdict_is_decided_then_applied.rs`.
 //!
 //! The expected compiler output sits in the `.stderr` next to each file, so a
 //! file that stops compiling for another reason (a typo, a missing import) is

@@ -10,11 +10,12 @@
 //! of the commit or the join rolls everything back, so the next observation of
 //! the same list tries again. A device whose own key is revoked writes no
 //! schedule. The keys are the newly revoked ones without the own key, decided
-//! per mailbox (`pigeon_store::rotation_mark`), so a replayed list draws
+//! per mailbox (`pigeon_core::rotation::rounds::join`), so a replayed list draws
 //! nothing. One draw per mailbox through [`DelayDraw`] (its failure fails the
 //! step), one clock read (a notice time before 1970 reads 0, the schedule
 //! refuses it), one compare-and-swap write.
 
+use pigeon_core::rotation::rounds::{self, RoundRefusal};
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     identity_records::device_list::observation::transition::ObservedTransition,
@@ -32,7 +33,7 @@ use crate::{
     error::SdkError,
     profile::{
         Profile,
-        devices::rotation_schedule::{DelayDraw, HedgedDelayDraw, RotationDelay},
+        devices::rotation_schedule::{DelayDraw, HedgedDelayDraw, RotationDelay, round_refusal},
         directory::{contact_device_notices::notice_seconds, revoked_rows},
         wall_clock::unix_seconds,
     },
@@ -55,6 +56,12 @@ struct StepFailure(SdkError);
 impl From<StoreError> for StepFailure {
     fn from(error: StoreError) -> Self {
         Self(own_store_error(error))
+    }
+}
+
+impl From<RoundRefusal> for StepFailure {
+    fn from(refusal: RoundRefusal) -> Self {
+        Self(round_refusal(refusal))
     }
 }
 
@@ -106,8 +113,9 @@ fn join_in(
     }
     let now = unix_seconds(schedule.clock)?;
     let mailboxes = own_mailboxes::networks(schedule.database).map_err(own_store_error)?;
-    rotation_mark::join_in(
-        transaction,
+    let read = rotation_mark::read_in(transaction).map_err(own_store_error)?;
+    let verdict = rounds::join(
+        &read,
         (&revoked, &mailboxes),
         (now, schedule.delay.maximum_seconds()),
         |_network| {
@@ -115,6 +123,9 @@ fn join_in(
         },
     )
     .map_err(|StepFailure(error)| error)?;
+    if let Some(verdict) = verdict {
+        rotation_mark::apply_in(transaction, verdict).map_err(own_store_error)?;
+    }
     Ok(())
 }
 

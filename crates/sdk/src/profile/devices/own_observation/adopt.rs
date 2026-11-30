@@ -9,7 +9,7 @@
 //! loads the store facts, runs the cheap checks first and replaces the records
 //! by a compare-and-swap; the facts of the two lists are the one function
 //! [`pigeon_core::own_list::adoption::decide`]. The bytes are verified once,
-//! outside the retry loop. At most [`OBSERVATION_ATTEMPTS`] attempts, retried
+//! outside the retry loop. At most [`SWAP_ROUNDS`] attempts, retried
 //! only on a lost local swap: a node chooses the content of an answer, never
 //! how often this runs. Held records that no longer verify fail with
 //! [`SdkError::OwnRecordInvalid`]. The `IdentityDoc` is never replaced.
@@ -31,10 +31,9 @@ use pigeon_store::{
     own_records::{self, Observed, OwnRecords},
 };
 
-use super::OBSERVATION_ATTEMPTS;
 use crate::{
     error::SdkError,
-    profile::{Profile, devices::own_records::PublishedRecords},
+    profile::{Profile, devices::own_records::PublishedRecords, transaction::SWAP_ROUNDS},
 };
 
 /// Whether `error` is a compare-and-swap another writer won: the observation
@@ -70,7 +69,7 @@ impl Profile {
     }
 
     /// The observation of `bytes`, and the adoption of `served` when given,
-    /// in up to [`OBSERVATION_ATTEMPTS`] transactions; the change of the
+    /// in up to [`SWAP_ROUNDS`] transactions; the change of the
     /// notices is reported after the commit.
     pub(super) fn observe_attempts(
         &self,
@@ -78,7 +77,7 @@ impl Profile {
         keys: &AccountKeys,
         (bytes, served): (&[u8], Option<&VerifiedOwnList>),
     ) -> Result<(), SdkError> {
-        for _ in 0..OBSERVATION_ATTEMPTS {
+        for _ in 0..SWAP_ROUNDS {
             match self.transact(|transaction| {
                 self.observe_and_adopt_in(transaction, account_id, keys, (bytes, served))
             }) {

@@ -750,7 +750,7 @@ fn a_swap_that_keeps_losing_hands_out_no_plaintext_and_keeps_the_prekey() {
     assert!(matches!(result, Err(ReceiveError::Contended)));
     let held = bob.held_ids();
     assert!(held.contains(&published[0]));
-    assert_eq!(held.len(), 5 - OPEN_ATTEMPTS);
+    assert_eq!(held.len(), 5 - SWAP_ROUNDS);
     // The transaction rolled back with the lost prekey swap: the contact the
     // records made was not stored either (nothing of the open is left).
     assert!(bob.contact_of(&alice).is_none());

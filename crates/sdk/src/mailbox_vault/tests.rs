@@ -7,12 +7,12 @@
 
 use std::time::Duration;
 
+use pigeon_core::rotation::rounds::DueRound;
 use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     error::{OwnDeviceError, StoreError},
     own_mailboxes::OwnMailbox,
-    rotation_mark::DueRound,
 };
 
 use super::MailboxVault as _;
@@ -85,11 +85,12 @@ fn a_second_link_of_a_round_rolls_its_new_version_and_its_new_key_back() {
 fn a_link_to_a_round_the_store_no_longer_holds_rolls_the_new_key_back() {
     let (scene, round) = handed_out_round();
     let before = mailbox(&scene);
-    scene.profile.complete_rotation_round(&round).unwrap();
-
     // The round as it was handed out: its rotation makes the key, and the
     // store finds no sealed round to link inside the same transaction.
-    let refused = scene.profile.round_mailbox(&round, &scene.clock);
+    let handed_out_again = scene.profile.due_rotation_rounds().unwrap().remove(0);
+    scene.profile.complete_rotation_round(round).unwrap();
+
+    let refused = scene.profile.round_mailbox(&handed_out_again, &scene.clock);
 
     assert_eq!(
         refused.map(|mailbox| mailbox.map(|held| held.registration_version())),

@@ -209,7 +209,7 @@ impl Rotating {
             .due_rotation_rounds()
             .unwrap()
             .iter()
-            .map(pigeon_store::rotation_mark::DueRound::rotated_version)
+            .map(pigeon_core::rotation::rounds::DueRound::rotated_version)
             .collect()
     }
 

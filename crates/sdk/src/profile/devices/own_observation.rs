@@ -58,12 +58,6 @@ mod intended_check;
 mod queries;
 mod rotation_join;
 
-/// How often a received list is observed again after another commit won the
-/// race for the observed set (a concurrent handle of the same profile cannot
-/// exist, the single-open lock sees to that; a second attempt only covers a
-/// writer inside this process).
-const OBSERVATION_ATTEMPTS: usize = 3;
-
 /// What a keep stores and what it means for the observation (ADR 0027 section
 /// 2.3): the signed list and which operation signed it. An exemption from the
 /// notices exists only inside the [`IntendedDeviceList`] the signer of a gated

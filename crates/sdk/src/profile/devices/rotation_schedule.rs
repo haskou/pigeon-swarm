@@ -7,8 +7,10 @@
 //! completion, and, read only for a front end that runs no rotation,
 //! [`Profile::rotations_not_finished`]. The delay setting (`RotationDelay`),
 //! the trait of the draw and the arithmetic of one deadline are
-//! `pigeon_core::rotation`; rules and record: `pigeon_store::rotation_mark`;
-//! the schedule is written by `own_observation::rotation_join`. The clock is
+//! `pigeon_core::rotation`; the rules of the rounds are
+//! `pigeon_core::rotation::rounds` and the record `pigeon_store::rotation_mark`:
+//! each call here reads the record, decides and applies in one transaction. The
+//! schedule is written by `own_observation::rotation_join`. The clock is
 //! the wall clock (`pigeon_platform::clock::WallClock` in a product build) in
 //! whole seconds since 1970; one before 1970 is
 //! [`CryptoError::ClockBeforeEpoch`]. A failed draw is the error, never a
@@ -18,7 +20,10 @@
 
 use std::{num::NonZeroU64, sync::PoisonError};
 
-use pigeon_core::rotation::DeadlineError;
+use pigeon_core::rotation::{
+    DeadlineError,
+    rounds::{self, DueRound, RoundRefusal},
+};
 pub(in crate::profile) use pigeon_core::rotation::{DelayDraw, RotationDelay};
 use pigeon_crypto::{
     error::CryptoError,
@@ -31,7 +36,7 @@ use pigeon_store::{
     error::{MailboxError, OwnDeviceError, StoreError},
     own_device_notices,
     own_mailboxes::{self, OwnMailbox},
-    rotation_mark::{self, DueRound},
+    rotation_mark,
 };
 
 use crate::profile::{
@@ -51,6 +56,12 @@ impl From<DeadlineError> for SdkError {
             )),
         }
     }
+}
+
+/// The SDK error of a refusal of a rule of the rotation rounds: the error of the
+/// record that names it, as the store errors of the own-device records map.
+pub(in crate::profile) fn round_refusal(refusal: RoundRefusal) -> SdkError {
+    own_store_error(StoreError::from(refusal))
 }
 
 /// The product draw: the bounded draw of the hedged generator for the delay
@@ -118,7 +129,13 @@ impl Profile {
             }
             let mailboxes: Vec<NetworkId> =
                 own_mailboxes::networks(&self.database).map_err(own_store_error)?;
-            rotation_mark::due_in(transaction, &mailboxes, (now, maximum)).map_err(own_store_error)
+            let read = rotation_mark::read_in(transaction).map_err(own_store_error)?;
+            let (verdict, due) =
+                rounds::due(&read, &mailboxes, (now, maximum)).map_err(round_refusal)?;
+            if let Some(verdict) = verdict {
+                rotation_mark::apply_in(transaction, verdict).map_err(own_store_error)?;
+            }
+            Ok(due)
         })
     }
 
@@ -138,12 +155,17 @@ impl Profile {
 
     /// The last call of the rotation: the write key of the mailbox was rotated
     /// for the keys of `round` and the grant queue took the grant-only messages
-    /// (spec section 4.5.7). The round goes with its link; the others stay.
+    /// (spec section 4.5.7). The round goes with its link; the others stay. The
+    /// handle is consumed: a round completes once.
     ///
     /// # Errors
     /// `Store` with `RotationRoundUnknown` for a round not sealed in the store.
-    pub fn complete_rotation_round(&self, round: &DueRound) -> Result<(), SdkError> {
-        rotation_mark::complete(&self.database, round).map_err(own_store_error)
+    pub fn complete_rotation_round(&self, round: DueRound) -> Result<(), SdkError> {
+        self.transact(|transaction| {
+            let read = rotation_mark::read_in(transaction).map_err(own_store_error)?;
+            let verdict = rounds::complete(&read, round).map_err(round_refusal)?;
+            rotation_mark::apply_in(transaction, verdict).map_err(own_store_error)
+        })
     }
 
     /// The mailbox of `round` with its new write key, the middle call of the

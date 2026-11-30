@@ -1,68 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The stored form of the rotation schedule: its types and the strict codec of the record
-//! `own.rotation_mark.v1` (ADR 0021 section 2.6, "When the rotation runs"; ADR 0027 section 2.8).
+//! The strict codec of the record `own.rotation_mark.v1` (ADR 0021 section 2.6, "When the rotation
+//! runs"; ADR 0027 section 2.8): the layout and the canonical encoding of the schedules of
+//! `pigeon_core::rotation::rounds`.
 //!
 //! Big endian: format 1, the mailbox count (1..=`MAX_NETWORKS`), and per mailbox, with network ids
 //! strictly ascending, the rotated-for keys and the rounds (`written_at`, `deadline`, `sealed`,
-//! `linked` with `rotated_version`, the keys). The round link names the registration version that
-//! the new write key of a sealed round reached (at least 2, spec section 4.5.7 and row W5), so a
-//! restart resumes at that version and never makes a second key; it is written once.
-//! The decoder refuses everything the encoder would not have written, so one schedule has one
-//! encoding: the exact length, every count checked against its cap before the bytes it counts are
-//! read, canonical keys strictly ascending, disjoint sets, at most `MAX_DEVICE_ENTRIES` keys a
-//! mailbox (ADR 0014 section 2.4), `written_at < deadline`, only the last round unsealed. A record
-//! is at most about 3.5 MiB, checked before it is read; every value is public data.
+//! `linked` with `rotated_version`, the keys). The decoder refuses everything the encoder would
+//! not have written, so one schedule has one encoding: the exact length, every count checked
+//! against its cap before the bytes it counts are read, canonical keys strictly ascending, and
+//! every schedule built through `MailboxSchedule::from_parts`, the one home of its invariants. A
+//! record is at most about 3.5 MiB, checked before it is read; every value is public data.
 //! The full list of refusals: ADR 0027 section 10.1, `record.rs`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{collections::BTreeMap, num::NonZeroU16};
 
+use pigeon_core::rotation::rounds::{KEY_LEN, KeySet, MailboxSchedule, RoundParts};
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_proto::identity_records::{MAX_DEVICE_ENTRIES, MAX_NETWORKS, NetworkId};
 
-use super::rounds::MIN_LINKED_VERSION;
 use crate::error::{OwnDeviceError, StoreError};
 
 /// The only format byte this module writes and reads.
 const FORMAT: u8 = 1;
-/// Width of a serialized device authentication public key (type byte `0x05`
-/// and the 32-byte coordinate; `DeviceAuthPublicKey::serialize`).
-pub(super) const KEY_LEN: usize = 33;
-
-/// A set of device keys, ordered by their serialized bytes.
-pub(super) type KeySet = BTreeMap<[u8; KEY_LEN], DeviceAuthPublicKey>;
 
 /// The schedule of the rotation of the mailbox write keys, per own mailbox
-/// (one per network): which keys a rotation was done for, and the rounds that
-/// wait for their deadline. Public data.
+/// (one per network). Public data.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct RotationMark {
-    pub(super) mailboxes: BTreeMap<NetworkId, MailboxSchedule>,
-}
-
-/// The schedule of one own mailbox.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct MailboxSchedule {
-    /// The keys a rotation has been done for.
-    pub(super) rotated_for: KeySet,
-    /// The rounds not completed yet, in the order they were written.
-    pub(super) rounds: Vec<Round>,
-}
-
-/// One round: the keys a rotation is pending for, with the deadline drawn when
-/// the round was written.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Round {
-    /// The wall-clock time the round was written at, in whole seconds.
-    pub(super) written_at: u64,
-    /// The time the rotation of this round is due, in whole seconds.
-    pub(super) deadline: u64,
-    /// Whether the rotation of this round has started: a sealed round never
-    /// takes another key.
-    pub(super) sealed: bool,
-    /// The registration version the rotation of this round reached, once it
-    /// made its new write key (see the format above).
-    pub(super) rotated_version: Option<u64>,
-    pub(super) keys: KeySet,
+    mailboxes: BTreeMap<NetworkId, MailboxSchedule>,
 }
 
 impl RotationMark {
@@ -77,15 +42,25 @@ impl RotationMark {
         self.mailboxes.keys()
     }
 
+    /// The schedule of every network, as the rules read it.
+    pub(super) fn into_schedules(self) -> BTreeMap<NetworkId, MailboxSchedule> {
+        self.mailboxes
+    }
+
+    /// Gives `network` the schedule `schedule`, replacing the one it held.
+    pub(super) fn put(&mut self, network: NetworkId, schedule: MailboxSchedule) {
+        self.mailboxes.insert(network, schedule);
+    }
+
     pub(super) fn encode(&self) -> Vec<u8> {
         let mut out = vec![FORMAT];
-        // At most `MAX_NETWORKS` (checked before every write), which fits.
+        // At most `MAX_NETWORKS` (checked by the rules before every write), which fits.
         out.push(u8::try_from(self.mailboxes.len()).unwrap_or(u8::MAX));
         for (network, schedule) in &self.mailboxes {
             // At most `MAX_NETWORK_ID_BYTES`, a bound of `NetworkId`.
             out.push(u8::try_from(network.as_bytes().len()).unwrap_or(u8::MAX));
             out.extend_from_slice(network.as_bytes());
-            schedule.encode_into(&mut out);
+            encode_schedule(schedule, &mut out);
         }
         out
     }
@@ -121,199 +96,109 @@ impl RotationMark {
             {
                 return None;
             }
-            mailboxes.insert(network, MailboxSchedule::read(reader)?);
+            mailboxes.insert(network, read_schedule(reader)?);
         }
         reader.is_empty().then_some(Self { mailboxes })
     }
 }
 
-impl MailboxSchedule {
-    /// The keys a rotation has been done for, in ascending byte order.
-    pub fn rotated_for(&self) -> impl Iterator<Item = &DeviceAuthPublicKey> {
-        self.rotated_for.values()
-    }
-
-    /// Whether a rotation has been done for `key`.
-    #[must_use]
-    pub fn is_rotated_for(&self, key: &DeviceAuthPublicKey) -> bool {
-        self.rotated_for.contains_key(&key.serialize())
-    }
-
-    /// The rounds that are not completed, in the order they were written.
-    #[must_use]
-    pub fn rounds(&self) -> &[Round] {
-        &self.rounds
-    }
-
-    /// How many keys the mailbox holds, in its rounds and as rotated for.
-    pub(super) fn key_count(&self) -> usize {
-        self.rotated_for.len()
-            + self
-                .rounds
-                .iter()
-                .map(|round| round.keys.len())
-                .sum::<usize>()
-    }
-
-    fn encode_into(&self, out: &mut Vec<u8>) {
-        // Both counts are at most `MAX_DEVICE_ENTRIES`, which fits.
+fn encode_schedule(schedule: &MailboxSchedule, out: &mut Vec<u8>) {
+    // Both counts are at most `MAX_DEVICE_ENTRIES`, which fits.
+    out.extend_from_slice(
+        &u16::try_from(schedule.rotated_for().count())
+            .unwrap_or(u16::MAX)
+            .to_be_bytes(),
+    );
+    write_keys(out, schedule.rotated_for());
+    out.extend_from_slice(
+        &u16::try_from(schedule.rounds().len())
+            .unwrap_or(u16::MAX)
+            .to_be_bytes(),
+    );
+    for round in schedule.rounds() {
+        out.extend_from_slice(&round.written_at().to_be_bytes());
+        out.extend_from_slice(&round.deadline().to_be_bytes());
+        out.push(u8::from(round.is_sealed()));
+        match round.rotated_version() {
+            None => out.push(0),
+            Some(version) => {
+                out.push(1);
+                out.extend_from_slice(&version.to_be_bytes());
+            }
+        }
         out.extend_from_slice(
-            &u16::try_from(self.rotated_for.len())
+            &u16::try_from(round.keys().count())
                 .unwrap_or(u16::MAX)
                 .to_be_bytes(),
         );
-        write_keys(out, &self.rotated_for);
-        out.extend_from_slice(
-            &u16::try_from(self.rounds.len())
-                .unwrap_or(u16::MAX)
-                .to_be_bytes(),
-        );
-        for round in &self.rounds {
-            out.extend_from_slice(&round.written_at.to_be_bytes());
-            out.extend_from_slice(&round.deadline.to_be_bytes());
-            out.push(u8::from(round.sealed));
-            match round.rotated_version {
-                None => out.push(0),
-                Some(version) => {
-                    out.push(1);
-                    out.extend_from_slice(&version.to_be_bytes());
-                }
-            }
-            out.extend_from_slice(
-                &u16::try_from(round.keys.len())
-                    .unwrap_or(u16::MAX)
-                    .to_be_bytes(),
-            );
-            write_keys(out, &round.keys);
-        }
-    }
-
-    fn read(reader: &mut Reader<'_>) -> Option<Self> {
-        let mut seen = BTreeSet::new();
-        let rotated_count = usize::from(reader.u16()?);
-        if rotated_count > MAX_DEVICE_ENTRIES {
-            return None;
-        }
-        let rotated_for = read_keys(reader, rotated_count, &mut seen)?;
-        let round_count = usize::from(reader.u16()?);
-        if round_count == 0 && rotated_count == 0 {
-            return None;
-        }
-        // Every round holds a key and takes it from `room`, so `Round::read`
-        // refuses the round after the room is used up: that is the bound of
-        // `round_count`, and no byte is read beyond it.
-        let mut room = MAX_DEVICE_ENTRIES - rotated_count;
-        let mut rounds: Vec<Round> = Vec::new();
-        for _ in 0..round_count {
-            let round = Round::read(reader, &mut room, &mut seen)?;
-            let in_order = rounds
-                .last()
-                .is_none_or(|last| last.sealed && last.written_at <= round.written_at);
-            if !in_order {
-                return None;
-            }
-            rounds.push(round);
-        }
-        Some(Self {
-            rotated_for,
-            rounds,
-        })
+        write_keys(out, round.keys());
     }
 }
 
-impl Round {
-    /// The wall-clock time the round was written at, in whole seconds.
-    #[must_use]
-    pub const fn written_at(&self) -> u64 {
-        self.written_at
-    }
-
-    /// The time the rotation of the round is due, in whole seconds.
-    #[must_use]
-    pub const fn deadline(&self) -> u64 {
-        self.deadline
-    }
-
-    /// Whether the rotation of the round has started.
-    #[must_use]
-    pub const fn is_sealed(&self) -> bool {
-        self.sealed
-    }
-
-    /// The registration version the rotation of the round reached, `None` while
-    /// it has not made its key. Written once, only on a sealed round, at least 2
-    /// (see the format above).
-    #[must_use]
-    pub const fn rotated_version(&self) -> Option<u64> {
-        self.rotated_version
-    }
-
-    /// The keys the round covers, in ascending byte order.
-    pub fn keys(&self) -> impl Iterator<Item = &DeviceAuthPublicKey> {
-        self.keys.values()
-    }
-
-    /// One round; `room` is how many keys the mailbox can still take, and it
-    /// goes down by the keys of this round.
-    fn read(
-        reader: &mut Reader<'_>,
-        room: &mut usize,
-        seen: &mut BTreeSet<[u8; KEY_LEN]>,
-    ) -> Option<Self> {
-        let written_at = reader.u64()?;
-        let deadline = reader.u64()?;
-        let sealed = match reader.byte()? {
-            0 => false,
-            1 => true,
-            _ => return None,
-        };
-        let rotated_version = match reader.byte()? {
-            0 => None,
-            1 => Some(reader.u64()?),
-            _ => return None,
-        };
-        let lawful_link =
-            rotated_version.is_none_or(|version| sealed && version >= MIN_LINKED_VERSION);
-        if !lawful_link {
-            return None;
-        }
-        let count = usize::from(reader.u16()?);
-        if written_at >= deadline || count == 0 || count > *room {
-            return None;
-        }
-        *room -= count;
-        let keys = read_keys(reader, count, seen)?;
-        Some(Self {
-            written_at,
-            deadline,
-            sealed,
-            rotated_version,
-            keys,
-        })
+fn write_keys<'key>(out: &mut Vec<u8>, keys: impl Iterator<Item = &'key DeviceAuthPublicKey>) {
+    for key in keys {
+        out.extend_from_slice(&key.serialize());
     }
 }
 
-fn write_keys(out: &mut Vec<u8>, keys: &KeySet) {
-    for bytes in keys.keys() {
-        out.extend_from_slice(bytes);
+/// One schedule: the counts are read against the room that `MAX_DEVICE_ENTRIES`
+/// leaves, before the bytes they count, and the invariants are those of
+/// `MailboxSchedule::from_parts`.
+fn read_schedule(reader: &mut Reader<'_>) -> Option<MailboxSchedule> {
+    let rotated_count = usize::from(reader.u16()?);
+    let mut room = MAX_DEVICE_ENTRIES.checked_sub(rotated_count)?;
+    let rotated_for = read_keys(reader, rotated_count)?;
+    // Every round takes at least one key from `room`, so the round after the
+    // room is used up is refused: that is the bound of the round count, and no
+    // byte is read beyond it.
+    let round_count = usize::from(reader.u16()?);
+    let mut rounds = Vec::new();
+    for _ in 0..round_count {
+        rounds.push(read_round(reader, &mut room)?);
+    }
+    MailboxSchedule::from_parts(rotated_for, rounds).ok()
+}
+
+/// One round; `room` is how many keys the mailbox can still take, and it goes
+/// down by the keys of this round.
+fn read_round(reader: &mut Reader<'_>, room: &mut usize) -> Option<RoundParts> {
+    let written_at = reader.u64()?;
+    let deadline = reader.u64()?;
+    let sealed = read_flag(reader)?;
+    let rotated_version = if read_flag(reader)? {
+        Some(reader.u64()?)
+    } else {
+        None
+    };
+    let count = usize::from(NonZeroU16::new(reader.u16()?)?.get());
+    *room = room.checked_sub(count)?;
+    Some(RoundParts {
+        written_at,
+        deadline,
+        sealed,
+        rotated_version,
+        keys: read_keys(reader, count)?,
+    })
+}
+
+/// A byte that is exactly 0 or 1.
+fn read_flag(reader: &mut Reader<'_>) -> Option<bool> {
+    match reader.byte()? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
     }
 }
 
-/// `count` keys: canonical, strictly ascending, and none of them in `seen`
-/// already (which makes the sets of a mailbox pairwise disjoint). `count` is
-/// within its cap, so the read is bounded.
-fn read_keys(
-    reader: &mut Reader<'_>,
-    count: usize,
-    seen: &mut BTreeSet<[u8; KEY_LEN]>,
-) -> Option<KeySet> {
+/// `count` keys: canonical and strictly ascending. `count` is within its cap, so
+/// the read is bounded.
+fn read_keys(reader: &mut Reader<'_>, count: usize) -> Option<KeySet> {
     let mut keys = KeySet::new();
     for _ in 0..count {
         let bytes = reader.array::<KEY_LEN>()?;
         if keys
             .last_key_value()
             .is_some_and(|(last, _)| *last >= bytes)
-            || !seen.insert(bytes)
         {
             return None;
         }

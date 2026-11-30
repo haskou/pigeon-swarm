@@ -1,0 +1,15 @@
+error[E0061]: this method takes 4 arguments but 3 arguments were supplied
+  --> tests/key_files_ui/fail/key_files_change_kind_without_a_t1_source.rs:15:19
+   |
+15 |     let _ = files.change_kind(lock, root_key, Some(locator));
+   |                   ^^^^^^^^^^^------------------------------- argument #4 of type `&dyn FactorSource` is missing
+   |
+note: method defined here
+  --> src/key_files/rewrite.rs
+   |
+   |     pub fn change_kind(
+   |            ^^^^^^^^^^^
+help: provide the argument
+   |
+15 |     let _ = files.change_kind(lock, root_key, Some(locator), /* &dyn FactorSource */);
+   |                                                            +++++++++++++++++++++++++

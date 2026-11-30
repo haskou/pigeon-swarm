@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `verdict`
+ --> tests/rotation_verdict_ui/fail/round_verdict_applied_twice.rs:9:35
+  |
+7 | fn probe(transaction: &Transaction<'_>, verdict: RoundVerdict) {
+  |                                         ------- move occurs because `verdict` has type `RoundVerdict`, which does not implement the `Copy` trait
+8 |     let _ = apply_in(transaction, verdict);
+  |                                   ------- value moved here
+9 |     let _ = apply_in(transaction, verdict);
+  |                                   ^^^^^^^ value used here after move

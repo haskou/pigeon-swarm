@@ -1,0 +1,29 @@
+warning: unused import: `UnlockedKind`
+ --> tests/key_files_ui/fail/key_files_change_kind_without_a_lock.rs:5:39
+  |
+5 | use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey};
+  |                                       ^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `pigeon_platform::profile_lock::ProfileLock`
+ --> tests/key_files_ui/fail/key_files_change_kind_without_a_lock.rs:7:5
+  |
+7 | use pigeon_platform::profile_lock::ProfileLock;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0061]: this method takes 4 arguments but 3 arguments were supplied
+  --> tests/key_files_ui/fail/key_files_change_kind_without_a_lock.rs:16:19
+   |
+16 |     let _ = files.change_kind(root_key, Some(locator), source);
+   |                   ^^^^^^^^^^^ -------- argument #1 of type `&mut ProfileLock` is missing
+   |
+note: method defined here
+  --> src/key_files/rewrite.rs
+   |
+   |     pub fn change_kind(
+   |            ^^^^^^^^^^^
+help: provide the argument
+   |
+16 |     let _ = files.change_kind(/* &mut ProfileLock */, root_key, Some(locator), source);
+   |                               +++++++++++++++++++++++

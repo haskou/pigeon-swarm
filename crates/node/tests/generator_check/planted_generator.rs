@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A planted bad random generator for `tests/generator_check.rs` (PS-1577), a
-//! copy of `crates/cli/tests/generator_check/planted_generator.rs` (PS-934): the
+//! A planted bad random generator for `tests/generator_check.rs` (ADR 0013
+//! section 3.7), a copy of `crates/cli/tests/generator_check/planted_generator.rs`: the
 //! `source-scope` guard refuses an `include_str!` outside the crate directory.
 //! The modes and variable names stay equal to the original.
 //!

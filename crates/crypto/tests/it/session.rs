@@ -290,43 +290,33 @@ fn edited_and_signed(peer: &Peer, edit: impl FnOnce(&mut Vec<u8>)) -> DeviceBund
     peer.sign(&edited)
 }
 
-// The three tests below move the refusal to the only way into a session now: a
+// The two tests below move the refusal to the only way into a session now: a
 // `VerifiedDeviceBundle`. A bundle with a bad prekey signature or another
 // account is refused by `VerifiedDeviceBundle::verify` and never reaches a
 // constructor, so the device-bound form has no `CryptoError` to return for it.
 
 #[test]
-fn initiate_refuses_a_bundle_with_a_forged_kyber_signature() {
+fn initiate_refuses_a_bundle_with_a_forged_prekey_signature() {
+    // Where each signature starts in the bundle bytes.
+    type SignatureStart = fn(&[u8]) -> usize;
     let bob = Peer::of(SEED_V2, 2);
-    let forged = edited_and_signed(&bob, |bytes| {
+    let cases: [(&str, SignatureStart); 2] = [
         // Layout: ... kyber_prekey_signature(64) | identity_key(33) at the end.
-        let signature_start = bytes.len() - 33 - 64;
-        bytes[signature_start] ^= 0x01;
-    });
-
-    assert_eq!(
-        bob.verify(&forged).err(),
-        Some(DirectoryError::InvalidSignature)
-    );
-    // The control: the same helper without the edit verifies, so the refusal
-    // comes from the flipped byte and not from the helper.
-    bob.verify(&edited_and_signed(&bob, |_| {}))
-        .expect("an unedited bundle verifies");
-}
-
-#[test]
-fn initiate_refuses_a_bundle_with_a_forged_signed_prekey_signature() {
-    let bob = Peer::of(SEED_V2, 2);
-    let forged = edited_and_signed(&bob, |bytes| {
+        ("kyber prekey", |bytes| bytes.len() - 33 - 64),
         // version(1) reg(4) dev(1) presence(1) otk id(4) otk(33) signed id(4) signed(33) | signature
-        let signature_start = 1 + 4 + 1 + 1 + 4 + 33 + 4 + 33;
-        bytes[signature_start] ^= 0x01;
-    });
-
-    assert_eq!(
-        bob.verify(&forged).err(),
-        Some(DirectoryError::InvalidSignature)
-    );
+        ("signed prekey", |_| 1 + 4 + 1 + 1 + 4 + 33 + 4 + 33),
+    ];
+    for (signature, start) in cases {
+        let forged = edited_and_signed(&bob, |bytes| {
+            let signature_start = start(bytes);
+            bytes[signature_start] ^= 0x01;
+        });
+        assert_eq!(
+            bob.verify(&forged).err(),
+            Some(DirectoryError::InvalidSignature),
+            "{signature} signature"
+        );
+    }
     // The control: the same helper without the edit verifies, so the refusal
     // comes from the flipped byte and not from the helper.
     bob.verify(&edited_and_signed(&bob, |_| {}))

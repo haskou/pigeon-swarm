@@ -14,7 +14,7 @@
 
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
 use pigeon_crypto::mothers;
@@ -39,13 +39,6 @@ fn account_of(seed: &[u8; 64]) -> AccountId {
         .unwrap()
         .keys()
         .account_id()
-}
-
-fn fresh_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
 }
 
 /// `key` as the device `id` of the account of `seed`, read from a real verified
@@ -87,7 +80,7 @@ fn hex(bytes: &[u8]) -> String {
 /// nothing else, so no part of the prefix depends on an id.
 #[test]
 fn the_address_of_a_key_under_any_device_id_is_the_prefix_and_the_id() {
-    let key = fresh_key();
+    let key = mothers::device_auth_public_key();
     let account = account_of(SEED_A);
     let prefix = SessionRecordKeyPrefix::of(&account, &key);
     for id in DEVICE_IDS {
@@ -100,7 +93,7 @@ fn the_address_of_a_key_under_any_device_id_is_the_prefix_and_the_id() {
 /// sessions use (`device_key_hash`, whose known answer is pinned in `address.rs`).
 #[test]
 fn the_prefix_is_the_account_and_the_hash_of_the_device_key_in_hex() {
-    let key = fresh_key();
+    let key = mothers::device_auth_public_key();
     let account = account_of(SEED_A);
     let expected = format!(
         "{}.{}.",
@@ -116,10 +109,10 @@ fn the_prefix_is_the_account_and_the_hash_of_the_device_key_in_hex() {
 /// A2: another key of the account, under the very same id.
 #[test]
 fn the_address_of_another_key_of_the_account_does_not_match() {
-    let key = fresh_key();
+    let key = mothers::device_auth_public_key();
     let prefix = SessionRecordKeyPrefix::of(&account_of(SEED_A), &key);
     for id in DEVICE_IDS {
-        let other = address_text(&device(SEED_A, id, fresh_key()));
+        let other = address_text(&device(SEED_A, id, mothers::device_auth_public_key()));
         assert!(!other.starts_with(prefix.as_str()));
     }
 }
@@ -127,7 +120,7 @@ fn the_address_of_another_key_of_the_account_does_not_match() {
 /// A2: the very same key under another account.
 #[test]
 fn the_address_of_the_same_key_under_another_account_does_not_match() {
-    let key = fresh_key();
+    let key = mothers::device_auth_public_key();
     let prefix = SessionRecordKeyPrefix::of(&account_of(SEED_A), &key);
     for id in DEVICE_IDS {
         let other = address_text(&device(SEED_B, id, key));
@@ -140,7 +133,7 @@ fn the_address_of_the_same_key_under_another_account_does_not_match() {
 /// ends where the key part ends: two names of 64 digits and their two separators.
 #[test]
 fn the_prefix_ends_at_the_key_part_and_holds_no_device_id() {
-    let key = fresh_key();
+    let key = mothers::device_auth_public_key();
     let prefix = SessionRecordKeyPrefix::of(&account_of(SEED_A), &key);
     let (id_1, id_12) = (
         address_text(&device(SEED_A, 1, key)),
@@ -159,7 +152,7 @@ fn the_prefix_ends_at_the_key_part_and_holds_no_device_id() {
 /// The prefix of a key is one value, whichever device of the list it came from.
 #[test]
 fn the_prefix_taken_from_two_ids_of_a_key_is_the_same() {
-    let key = fresh_key();
+    let key = mothers::device_auth_public_key();
     let (id_1, id_12) = (device(SEED_A, 1, key), device(SEED_A, 12, key));
     assert_eq!(
         SessionRecordKeyPrefix::of(id_1.account_id(), id_1.key()).as_str(),

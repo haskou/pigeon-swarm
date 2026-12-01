@@ -3,11 +3,11 @@
 
 use crate::shared;
 use pigeon_crypto::local_protection::RootKey;
-use pigeon_crypto::local_protection::database_key::{WrappedDatabaseKey, open_database_key};
+use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_store::contacts::SignedRecord;
 use pigeon_store::database::Database;
 use pigeon_store::own_records::{Observed, OwnRecords, load, replace};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// The name the store keeps the record under; pinned here so a rename is a
 /// visible format change.
@@ -39,18 +39,13 @@ impl Profile {
 
     /// A second handle on the same file, as another process has it.
     pub(crate) fn second_handle(&self) -> Database {
-        open(&self.path, &self.root_key, &self.wrapped)
+        shared::reopen(&self.path, &self.root_key, &self.wrapped)
     }
 
     /// Closes and reopens the database the way a restart does.
     pub(crate) fn restart(&mut self) {
-        self.database = open(&self.path, &self.root_key, &self.wrapped);
+        self.database = shared::reopen(&self.path, &self.root_key, &self.wrapped);
     }
-}
-
-pub(crate) fn open(path: &Path, root_key: &RootKey, wrapped: &WrappedDatabaseKey) -> Database {
-    let key = open_database_key(root_key, wrapped).unwrap();
-    Database::open(path, &key).unwrap()
 }
 
 pub(crate) fn records(doc: (u64, &[u8]), list: (u64, &[u8])) -> OwnRecords {

@@ -9,14 +9,14 @@
 
 mod sessions_table;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::shared;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::local_protection::RootKey;
-use pigeon_crypto::local_protection::database_key::{WrappedDatabaseKey, open_database_key};
+use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_crypto::seed::Seed;
 use pigeon_store::contacts::{self, ContactRecord, SignedRecord, load};
 use pigeon_store::database::Database;
@@ -50,18 +50,13 @@ impl Profile {
 
     /// A second handle on the same file, as another process has it.
     fn second_handle(&self) -> Database {
-        open(&self.path, &self.root_key, &self.wrapped)
+        shared::reopen(&self.path, &self.root_key, &self.wrapped)
     }
 
     /// Closes and reopens the database the way a restart does.
     fn restart(&mut self) {
-        self.database = open(&self.path, &self.root_key, &self.wrapped);
+        self.database = shared::reopen(&self.path, &self.root_key, &self.wrapped);
     }
-}
-
-fn open(path: &Path, root_key: &RootKey, wrapped: &WrappedDatabaseKey) -> Database {
-    let key = open_database_key(root_key, wrapped).unwrap();
-    Database::open(path, &key).unwrap()
 }
 
 /// The account of `seed` and the ML-DSA-87 key a contact of it is pinned to,

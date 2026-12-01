@@ -11,7 +11,7 @@ use crate::support;
 
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::dual_signature::dual_sign;
 use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_pq::PQ_SIGNATURE_LEN;
@@ -21,7 +21,7 @@ use pigeon_crypto::identity_records::profile::{
     ProfileContent, VerifiedProfile, image_reference, original_matches,
 };
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner, check_newer};
-use pigeon_crypto::mothers::Account;
+use pigeon_crypto::mothers::{self, Account};
 use pigeon_proto::identity_records as wire_records;
 use pigeon_proto::identity_records::{
     Extension, IdentityRecordFields, ImageFormat, NetworkId, RECORD_FORMAT, RecordEncodingError,
@@ -778,12 +778,7 @@ fn a_contact_at_the_cap_still_applies_every_revocation() {
     let alice = Account::of(SEED_V1);
     let signer = alice.signer();
     let fresh: Vec<DeviceAuthPublicKey> = (0..=wire_records::MAX_DEVICE_ENTRIES)
-        .map(|_| {
-            DeviceAuthKey::generate_for_tests()
-                .expect("key")
-                .public_key()
-                .expect("public")
-        })
+        .map(|_| mothers::device_auth_public_key())
         .collect();
     let (last, extra) = (
         fresh[wire_records::MAX_DEVICE_ENTRIES - 1],

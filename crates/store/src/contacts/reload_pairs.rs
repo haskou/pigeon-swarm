@@ -205,17 +205,14 @@ fn ids_by_key(pairs: &[ReloadPair]) -> BTreeMap<KeyBytes, u8> {
 
 #[cfg(test)]
 mod tests {
-    use pigeon_crypto::device_auth::DeviceAuthKey;
+    use pigeon_crypto::mothers::device_auth_public_key;
 
     use super::*;
 
     fn pair(id: u8) -> ReloadPair {
         (
             DeviceId::new(id).expect("valid id"),
-            DeviceAuthKey::generate_for_tests()
-                .expect("key")
-                .public_key()
-                .expect("public"),
+            device_auth_public_key(),
         )
     }
 

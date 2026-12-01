@@ -163,14 +163,8 @@ mod tests {
 
     use super::{Entry, EntryState};
     use crate::device::DeviceId;
-    use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
-
-    fn real_key() -> DeviceAuthPublicKey {
-        DeviceAuthKey::generate_for_tests()
-            .expect("key")
-            .public_key()
-            .expect("public")
-    }
+    use crate::device_auth::DeviceAuthPublicKey;
+    use crate::mothers::device_auth_public_key;
 
     fn entry(key: DeviceAuthPublicKey, number: u8, state: EntryState) -> Entry {
         Entry {
@@ -183,19 +177,21 @@ mod tests {
 
     #[test]
     fn a_pinned_entry_converts_to_a_tombstone() {
-        let record = entry(real_key(), 4, EntryState::Pinned).to_record();
+        let record = entry(device_auth_public_key(), 4, EntryState::Pinned).to_record();
 
         assert_eq!(record.state, DeviceState::Revoked);
         assert_eq!(record.device_id, 4);
         assert_eq!(
-            entry(real_key(), 4, EntryState::Listed).to_record().state,
+            entry(device_auth_public_key(), 4, EntryState::Listed)
+                .to_record()
+                .state,
             DeviceState::Listed
         );
     }
 
     #[test]
     fn a_pin_is_lifted_only_by_a_listed_entry_at_or_below_its_id() {
-        let key = real_key();
+        let key = device_auth_public_key();
         let pin = entry(key, 5, EntryState::Pinned);
         for (listed_id, expected) in [
             (4, entry(key, 4, EntryState::Listed)),
@@ -215,7 +211,7 @@ mod tests {
 
     #[test]
     fn a_revoked_side_wins_and_gives_the_smallest_id_of_all_sides() {
-        let key = real_key();
+        let key = device_auth_public_key();
         let revoked = entry(key, 7, EntryState::Revoked);
         for other in [EntryState::Listed, EntryState::Pinned] {
             assert_eq!(
@@ -258,7 +254,7 @@ mod tests {
         /// all sides, revoked ones included.
         #[test]
         fn the_entry_join_with_pins_is_a_semilattice(a in side(), b in side(), c in side()) {
-            let key = real_key();
+            let key = device_auth_public_key();
             let [a, b, c] = [a, b, c].map(|(number, state)| entry(key, number, state));
             prop_assert_eq!(a.join(b), b.join(a));
             prop_assert_eq!(a.join(b).join(c), a.join(b.join(c)));

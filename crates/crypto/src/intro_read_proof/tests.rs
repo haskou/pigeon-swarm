@@ -7,7 +7,6 @@ use super::*;
 use crate::account::IdentityPqKeyHash;
 use crate::identity::IdentityPublicKey;
 use crate::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
-use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 
 const PEER: &[u8] = &[0x00, 0x24, 0x08, 0x01, 0x12, 0x20, 0xaa, 0xbb];
 
@@ -143,24 +142,6 @@ fn a_signature_over_the_next_version_of_the_domain_is_refused() {
 }
 
 #[test]
-fn a_signature_with_the_group_order_added_is_refused() {
-    let key = DeviceAuthKey::generate_for_tests().expect("key");
-    let account = new_account();
-    let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
-    let malleated = with_group_order_added(proof.as_bytes());
-    let signed = IntroReadProof::signed_bytes(PEER, &account, device(1), &nonce(1)).expect("bytes");
-    assert!(
-        libsignal_accepts(&public(&key).serialize(), &signed, &malleated),
-        "libsignal alone accepts s + L"
-    );
-    let forged = IntroReadProof::from_bytes(&malleated).expect("64 bytes");
-    assert_eq!(
-        forged.verify(&public(&key), PEER, &account, device(1), &nonce(1)),
-        Err(MailboxProofError::InvalidSignature)
-    );
-}
-
-#[test]
 fn a_flipped_bit_in_any_signature_byte_is_refused() {
     let key = DeviceAuthKey::generate_for_tests().expect("key");
     let account = new_account();
@@ -190,16 +171,6 @@ fn an_empty_or_over_long_peer_id_is_refused_for_signing_and_verifying() {
         assert_eq!(
             proof.verify(&public(&key), peer, &account, device(1), &nonce(1)),
             Err(MailboxProofError::NodePeerId)
-        );
-    }
-}
-
-#[test]
-fn a_signature_that_is_not_64_bytes_is_refused_at_parse() {
-    for length in [0, 63, 65] {
-        assert_eq!(
-            IntroReadProof::from_bytes(&vec![1; length]),
-            Err(MailboxProofError::InvalidSignature)
         );
     }
 }

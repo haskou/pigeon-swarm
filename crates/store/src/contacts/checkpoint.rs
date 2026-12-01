@@ -186,20 +186,13 @@ const fn malformed() -> StoreError {
 
 #[cfg(test)]
 mod tests {
-    use pigeon_crypto::device_auth::DeviceAuthKey;
 
     use super::*;
-
-    fn key() -> DeviceAuthPublicKey {
-        DeviceAuthKey::generate_for_tests()
-            .expect("key")
-            .public_key()
-            .expect("public")
-    }
+    use pigeon_crypto::mothers::device_auth_public_key;
 
     #[test]
     fn a_key_with_two_entries_is_refused() {
-        let repeated = key();
+        let repeated = device_auth_public_key();
         assert_eq!(
             HeldCheckpoint::new(0, 0, [(repeated, 1), (repeated, 2)]).err(),
             Some(malformed())
@@ -218,13 +211,13 @@ mod tests {
 
     #[test]
     fn a_held_key_is_covered_only_by_a_floor_above_its_added_at() {
-        let k = key();
+        let k = device_auth_public_key();
         let held = HeldCheckpoint::new(0, 0, [(k, 7)]).expect("one entry");
         let floor = |floor| HeldCheckpoint::new(floor, 1, []).expect("no entry");
         assert!(!held.covers(&floor(7), &k.serialize()));
         assert!(held.covers(&floor(8), &k.serialize()));
         assert!(
-            !held.covers(&floor(8), &key().serialize()),
+            !held.covers(&floor(8), &device_auth_public_key().serialize()),
             "a key it does not hold"
         );
     }

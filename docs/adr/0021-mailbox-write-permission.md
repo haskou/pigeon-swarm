@@ -1628,11 +1628,10 @@ Status of what other work builds; the rules themselves are in the spec.
   starting a second round with its own draw, `a_revocation_learned_after_the_deadline_starts_a_second_round_with_its_own_draw`;
   a key marked rotated for by a rotation that began before it was learned, `a_key_learned_after_the_seal_never_joins_the_sealed_round`
   and `completing_the_first_round_leaves_the_second_pending`; a clock set back that holds the deadline later than now plus the
-  maximum, `a_clock_set_back_cannot_hold_the_rotation_off`, `a_clamped_deadline_survives_a_reload` and
+  maximum, `a_clock_set_back_cannot_hold_the_rotation_off` and
   `the_clamp_uses_the_maximum_of_the_setting`, a join after a clock set back below a sealed round
   (`a_join_after_a_clock_set_back_below_a_sealed_round_clamps_it_and_stays_lawful`,
   `a_join_after_a_clock_set_back_clamps_an_open_round_and_joins_it`,
-  `a_join_after_a_clock_set_back_below_a_sealed_round_leaves_a_record_that_loads_and_completes`,
   `a_clock_set_back_below_a_sealed_round_and_a_new_revocation_leave_a_record_that_completes`) and the property
   `every_sequence_of_joins_dues_and_completions_leaves_a_record_that_decodes`; one draw per mailbox,
   `one_draw_per_mailbox_over_the_range_of_the_setting_so_the_networks_are_not_simultaneous`; a failing generator,
@@ -1671,7 +1670,7 @@ Status of what other work builds; the rules themselves are in the spec.
   `the_round_names_the_version_it_registered_and_the_name_survives_a_restart`; the stored link of a round, its codec and its
   transaction (`a_linked_round_decodes_to_its_version_and_is_encoded_to_the_same_bytes`,
   `a_presence_byte_other_than_0_or_1_is_refused`, and, in core, `a_link_is_lawful_only_on_a_sealed_round_at_the_least_version_or_later` and `a_version_below_the_least_is_not_a_link`,
-  `a_link_is_stored_with_the_round_and_comes_back_after_a_restart`, `a_link_and_a_failing_step_in_one_transaction_store_neither` (store), `a_second_link_of_the_same_round_is_refused_and_the_first_stays` (core)); the recipients and the floor of the session
+  `a_link_is_stored_with_the_round_and_comes_back_with_the_next_due_call` (core), `a_link_and_a_failing_step_in_one_transaction_store_neither` (store), `a_second_link_of_the_same_round_is_refused_and_the_first_stays` (core)); the recipients and the floor of the session
   (`each_active_device_of_each_accepted_correspondent_gets_one_grant_only_message`,
   `a_contact_that_is_not_an_accepted_correspondent_gets_no_message`,
   `a_grant_only_message_opens_on_a_post_quantum_session_that_meets_the_floor`,

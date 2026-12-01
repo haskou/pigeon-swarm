@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use crate::shared;
 use pigeon_crypto::local_protection::RootKey;
-use pigeon_crypto::local_protection::database_key::{WrappedDatabaseKey, open_database_key};
+use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_store::batch_sequence::{MAX_NODE_PEER_ID_BYTES, highest_sent, raise_if, record_sent};
 use pigeon_store::database::Database;
 use pigeon_store::error::{BatchSequenceError, StoreError};
@@ -45,8 +45,7 @@ impl Profile {
     }
 
     fn open_handle(&self) -> Database {
-        let key = open_database_key(&self.root_key, &self.wrapped).unwrap();
-        Database::open(&self.path, &key).unwrap()
+        shared::reopen(&self.path, &self.root_key, &self.wrapped)
     }
 
     /// Closes and reopens the database the way a restart does.

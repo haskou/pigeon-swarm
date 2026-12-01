@@ -17,13 +17,14 @@
     reason = "the unit tests and the integration binary each use part of this fixture"
 )]
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::kdf::UnlockBudget;
 use pigeon_crypto::kdf::cost::{KdfCost, test_cost};
 use pigeon_crypto::local_protection::database_key::{
-    DatabaseKey, WrappedDatabaseKey, create_database_key,
+    DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
 };
 use pigeon_crypto::local_protection::{
     PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, WrappedRootKey, create_password_only,
@@ -31,6 +32,7 @@ use pigeon_crypto::local_protection::{
 use pigeon_crypto::password::Password;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::{ManualMonotonicClock, MonotonicClock};
+use pigeon_store::database::Database;
 use pigeon_store::key_files::KeyFile;
 
 /// Unknown memory: no advisory check and never a raise.
@@ -86,6 +88,23 @@ pub(crate) fn real_keys(password_text: &str) -> (RootKey, DatabaseKey, WrappedDa
     let (root_key, _wrapped_root) = real_password_only_root(password_text, test_cost::policy());
     let (database_key, wrapped) = create_database_key(&root_key).unwrap();
     (root_key, database_key, wrapped)
+}
+
+/// A new profile database `profile.db` in `directory`, and its path.
+pub(crate) fn new_database(
+    directory: &tempfile::TempDir,
+    key: &DatabaseKey,
+) -> (PathBuf, Database) {
+    let path = directory.path().join("profile.db");
+    let database = Database::create(&path, key).unwrap();
+    (path, database)
+}
+
+/// Closes and reopens the database the way a restart does: the database key is
+/// opened again from its wrap under the root key.
+pub(crate) fn reopen(path: &Path, root_key: &RootKey, wrapped: &WrappedDatabaseKey) -> Database {
+    let key = open_database_key(root_key, wrapped).unwrap();
+    Database::open(path, &key).unwrap()
 }
 
 /// A real password-only root key and its key file (both wraps) from the

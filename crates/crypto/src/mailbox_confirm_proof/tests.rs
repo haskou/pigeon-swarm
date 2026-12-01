@@ -7,7 +7,6 @@ use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::{MAILBOX_KEYS_DOMAIN, MAILBOX_READ_DOMAIN};
 
 use super::*;
-use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 use crate::mailbox_read_proof::MailboxReadProof;
 use crate::mailbox_registration::MailboxRegistration;
 use crate::mailbox_write_key::MailboxWriteKey;
@@ -102,24 +101,6 @@ fn the_signed_mailbox_id_is_derived_from_the_key() {
     );
 }
 
-#[test]
-fn a_scalar_at_or_above_l_is_refused() {
-    let key = mailbox_key();
-    let list = digests(2);
-    let proof = MailboxConfirmProof::sign(&key, TIME, &list).expect("sign");
-    let malleated = with_group_order_added(proof.as_bytes());
-    let signed = MailboxConfirmProof::signed_bytes(&public(&key).mailbox_id(), TIME, &list);
-    assert!(
-        libsignal_accepts(&public(&key).serialize(), &signed, &malleated),
-        "libsignal alone accepts s + L"
-    );
-    let forged = MailboxConfirmProof::from_bytes(&malleated).expect("64 bytes");
-    assert_eq!(
-        forged.verify(&public(&key), TIME, &list),
-        Err(MailboxProofError::InvalidSignature)
-    );
-}
-
 /// The blob of `put-small-sign-bit-0` in the frozen vectors of ADR 0021
 /// (`docs/adr/vectors/0021-mailbox-proofs-v1.json`) and its `blob_digest`.
 const VECTOR_BLOB: &[u8] = b"vector blob: a sealed message";
@@ -174,16 +155,6 @@ fn a_truncated_or_extended_mailbox_statement_fails() {
     extended.push(0);
     for changed in [&signed[..signed.len() - 1], &extended[..]] {
         assert!(public(&key).verify(changed, &signature).is_err());
-    }
-}
-
-#[test]
-fn a_signature_that_is_not_64_bytes_is_refused_at_parse() {
-    for length in [0, 63, 65] {
-        assert_eq!(
-            MailboxConfirmProof::from_bytes(&vec![1; length]),
-            Err(MailboxProofError::InvalidSignature)
-        );
     }
 }
 

@@ -7,8 +7,10 @@
 
 use super::notice::OwnDeviceNoticeKind::{DeviceAdded, ThisDeviceDisplaced};
 use super::observed_set::{ObservedKeyState, ObservedSet};
-use super::tests::{Owner, about, corrupt_classical, key_ordered, new_key, raised};
+use super::tests::{Owner, about, key_ordered, raised};
 use crate::dual_signature::verification_count::{self, NONE, ONE_DUAL_VERIFY};
+use crate::mothers::device_auth_public_key;
+use crate::test_directory::corrupt_classical;
 use crate::test_directory::device;
 
 /// Observes `bytes`, which must verify once, and returns the new set.
@@ -162,7 +164,7 @@ fn a_stale_list_that_lowers_the_own_id_does_not_hide_a_later_displacement() {
 fn a_replayed_displacing_or_id_lowering_list_verifies_no_signature_and_raises_nothing() {
     let owner = Owner::new();
     let tombstone = key_ordered(&owner.own, true);
-    let sibling = new_key();
+    let sibling = device_auth_public_key();
     let observed = owner.recovered(&[
         (1, owner.own, false),
         (2, tombstone, true),
@@ -207,7 +209,7 @@ fn a_replayed_displacing_or_id_lowering_list_verifies_no_signature_and_raises_no
 #[test]
 fn a_lower_id_for_a_held_key_is_verified_once_and_joined() {
     let owner = Owner::new();
-    let sibling = new_key();
+    let sibling = device_auth_public_key();
     let observed = owner.baseline(&[(1, owner.own, false), (4, sibling, false)]);
     let lower = owner.list(2, &[(1, owner.own, false), (2, sibling, false)]);
     verification_count::take();

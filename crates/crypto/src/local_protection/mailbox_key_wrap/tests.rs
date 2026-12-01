@@ -17,6 +17,7 @@ use crate::random::tests::{counting, derive_with, kat, with_planted_r};
 use crate::received_write_key::ReceivedWriteKey;
 use crate::registration_id::RegistrationId;
 use crate::secret_payload::SecretPayload;
+use crate::test_support::nonce_context;
 use crate::write_grant::{ReceivedWriteGrant, WriteGrant};
 
 /// A record of `kind` with the hedged nonce `wrap` would draw, for any pair of
@@ -518,16 +519,6 @@ fn vector_aad(label: ScalarKind, public: &str) -> Vec<u8> {
         &MailboxId::new(row("mailbox-id")),
         &row(public),
     )
-}
-
-fn nonce_context(associated_data: &[u8]) -> Vec<u8> {
-    [
-        random::length_prefix(associated_data)
-            .expect("short")
-            .as_slice(),
-        associated_data,
-    ]
-    .concat()
 }
 
 /// ADR 0013 rule 3.8.2: each nonce domain against the OpenSSL known answer

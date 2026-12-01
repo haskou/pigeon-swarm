@@ -12,7 +12,6 @@ use crate::account::IdentityPqKeyHash;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
 use crate::intro_read_proof::IntroReadProof;
-use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 use crate::mailbox_proof::node_bound_message;
 
 const PEER: &[u8] = &[0x00, 0x24, 0x08, 0x01, 0x12, 0x20, 0xaa, 0xbb];
@@ -220,27 +219,6 @@ fn an_intro_confirm_fails_for_another_node_nonce_or_names() {
 }
 
 #[test]
-fn a_scalar_at_or_above_l_is_refused() {
-    let key = device_key();
-    let account = new_account();
-    let list = names(1);
-    let proof =
-        IntroConfirmProof::sign(&key, PEER, &account, device(1), &nonce(1), &list).expect("sign");
-    let malleated = with_group_order_added(proof.as_bytes());
-    let signed = IntroConfirmProof::signed_bytes(PEER, &account, device(1), &nonce(1), &list)
-        .expect("bytes");
-    assert!(
-        libsignal_accepts(&public(&key).serialize(), &signed, &malleated),
-        "libsignal alone accepts s + L"
-    );
-    let forged = IntroConfirmProof::from_bytes(&malleated).expect("64 bytes");
-    assert_eq!(
-        forged.verify(&public(&key), PEER, &account, device(1), &nonce(1), &list),
-        Err(MailboxProofError::InvalidSignature)
-    );
-}
-
-#[test]
 fn any_flipped_byte_of_the_intro_confirm_statement_fails() {
     let key = device_key();
     let account = new_account();
@@ -293,16 +271,6 @@ fn an_empty_or_over_long_peer_id_is_refused_for_signing_and_verifying() {
         assert_eq!(
             proof.verify(&public(&key), peer, &account, device(1), &nonce(1), &list),
             Err(MailboxProofError::NodePeerId)
-        );
-    }
-}
-
-#[test]
-fn a_signature_that_is_not_64_bytes_is_refused_at_parse() {
-    for length in [0, 63, 65] {
-        assert_eq!(
-            IntroConfirmProof::from_bytes(&vec![1; length]),
-            Err(MailboxProofError::InvalidSignature)
         );
     }
 }

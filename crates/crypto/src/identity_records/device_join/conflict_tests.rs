@@ -8,12 +8,13 @@
 //! (device 2) and lists J (device 1); v6 never saw v4, so it lists K and
 //! revokes J.
 
-use super::stale_tests::{corrupt_classical, corrupt_post_quantum, third};
+use super::stale_tests::third;
 use super::tests::{Acceptor, Fixture};
 use super::*;
 use crate::device_auth::DeviceAuthKey;
 use crate::dual_signature::verification_count::{self, ONE_DUAL_VERIFY};
 use crate::identity_records::device_list::DeviceStatus;
+use crate::test_directory::{corrupt_classical, corrupt_post_quantum};
 use crate::test_directory::{device, public, set_of};
 
 /// v6's devices: J revoked, K listed.

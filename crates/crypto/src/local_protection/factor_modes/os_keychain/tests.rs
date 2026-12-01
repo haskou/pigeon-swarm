@@ -360,33 +360,6 @@ fn a_set_up_whose_create_fails_returns_the_error_and_no_attempt() {
     let _reused = RecordedAttempt::for_tests(&mut lock, T1TestStore::recorded_name());
 }
 
-/// A store that answers a stored item as a hardware key hands back
-/// no attempt; the set-up fails as an adapter fault and removes the item under
-/// the recorded name.
-#[test]
-fn a_store_that_answers_a_hardware_key_is_an_adapter_fault_and_keeps_no_item() {
-    let store = T1TestStore::new(StoreBehaviour::AnswerHardware);
-    assert_eq!(
-        set_up(&store, &new_password()).err(),
-        Some(ADAPTER_FAULT_ERROR)
-    );
-    assert_the_stored_item_was_removed(&store, 0);
-}
-
-/// A store that answers a stored item with an attempt of another
-/// name breaks the port contract like a hardware answer; the set-up fails as an
-/// adapter fault before any read-back and removes the item under the recorded
-/// name, never under the answered one.
-#[test]
-fn a_store_that_answers_an_attempt_of_another_name_is_an_adapter_fault_and_keeps_no_item() {
-    let store = T1TestStore::new(StoreBehaviour::AnswerAnotherName);
-    assert_eq!(
-        set_up(&store, &new_password()).err(),
-        Some(ADAPTER_FAULT_ERROR)
-    );
-    assert_the_stored_item_was_removed(&store, 0);
-}
-
 /// The set-up is the only T1 entry point (ADR 0008 section 2.7 rule 3):
 /// `create_with_factor` refuses an `os-keychain` adapter without asking it for
 /// anything, so no caller-made value reaches a wrap.
@@ -481,29 +454,41 @@ fn a_store_that_cannot_load_the_value_fails_the_set_up_and_keeps_no_item() {
     assert_the_stored_item_was_removed(&store, 1);
 }
 
-/// Failure point 6: a store that returns another value than it was given
-/// (the same one twice, so the determinism check passes) is an adapter fault:
-/// the read-back must be the factor of the value `crypto` drew.
+/// A store that breaks the port contract fails the set-up as an adapter fault
+/// and removes the item under the recorded name (`loads`: the read-backs made
+/// before the fault). An answer of a hardware key or of an attempt of another
+/// name hands back no attempt and fails before any read-back; failure point 6
+/// returns another value than it was given (twice, so the determinism check
+/// passes); failure point 7 gives two read-backs that differ (ADR 0008 section
+/// 2.8 rule 2, determinism at creation).
 #[test]
-fn a_store_that_returns_another_value_is_an_adapter_fault_and_keeps_no_item() {
-    let store = T1TestStore::new(StoreBehaviour::ReturnAnother);
-    assert_eq!(
-        set_up(&store, &new_password()).err(),
-        Some(ADAPTER_FAULT_ERROR)
-    );
-    assert_the_stored_item_was_removed(&store, 2);
-}
-
-/// Failure point 7: two read-backs that differ (ADR 0008 section 2.8 rule 2,
-/// determinism at creation) abort with an adapter fault.
-#[test]
-fn two_different_read_backs_are_an_adapter_fault_and_keep_no_item() {
-    let store = T1TestStore::new(StoreBehaviour::ChangeOnSecondLoad);
-    assert_eq!(
-        set_up(&store, &new_password()).err(),
-        Some(ADAPTER_FAULT_ERROR)
-    );
-    assert_the_stored_item_was_removed(&store, 2);
+fn a_store_that_breaks_the_port_contract_is_an_adapter_fault_and_keeps_no_item() {
+    for (case, behaviour, loads) in [
+        ("a hardware key answer", StoreBehaviour::AnswerHardware, 0),
+        (
+            "an attempt of another name",
+            StoreBehaviour::AnswerAnotherName,
+            0,
+        ),
+        (
+            "failure point 6: another value",
+            StoreBehaviour::ReturnAnother,
+            2,
+        ),
+        (
+            "failure point 7: two read-backs differ",
+            StoreBehaviour::ChangeOnSecondLoad,
+            2,
+        ),
+    ] {
+        let store = T1TestStore::new(behaviour);
+        assert_eq!(
+            set_up(&store, &new_password()).err(),
+            Some(ADAPTER_FAULT_ERROR),
+            "{case}"
+        );
+        assert_the_stored_item_was_removed(&store, loads);
+    }
 }
 
 /// Failure point 8: the wrap itself fails after a good read-back (here the

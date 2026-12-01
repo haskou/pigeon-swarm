@@ -2,7 +2,7 @@
 //! The layout of a contact record: each field reads back, and each field the
 //! encoder would not write is refused by `decode` alone.
 
-use pigeon_crypto::device_auth::DeviceAuthKey;
+use pigeon_crypto::mothers::device_auth_public_key;
 
 use super::super::revoked::RevokedKey;
 use super::*;
@@ -22,10 +22,7 @@ fn record(doc_version: u64, list_version: u64) -> ContactRecord {
 fn entry(id: u8) -> RevokedKey {
     (
         DeviceId::new(id).expect("valid id"),
-        DeviceAuthKey::generate_for_tests()
-            .expect("key")
-            .public_key()
-            .expect("public"),
+        device_auth_public_key(),
     )
 }
 

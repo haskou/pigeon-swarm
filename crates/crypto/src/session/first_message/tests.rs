@@ -5,7 +5,6 @@
 //! and prekeys as they were.
 
 use super::*;
-use crate::device_auth::DeviceAuthKey;
 use crate::keys::test_support::{base_key_bytes, with_group_order_added};
 use crate::mothers;
 use crate::prekeys::generate_prekeys_with_registration_id;
@@ -289,10 +288,7 @@ fn a_binding_for_another_responder_device_is_refused() {
     let message = alice.send_first(&mut at_alice, b"for bob's device");
     // The same ciphertext reaches a receiver that holds the prekeys but whose
     // device key is another: the statement it rebuilds names that other key.
-    let other_device_key = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let other_device_key = mothers::device_auth_public_key();
     let receiver = ReceiverDevice::new(
         &bob.identity,
         &bob.keys,

@@ -170,16 +170,6 @@ fn an_empty_or_over_long_peer_id_cannot_sign_or_verify() {
 }
 
 #[test]
-fn a_proof_of_another_length_is_refused() {
-    for length in [0, 63, 65] {
-        assert_eq!(
-            LinkingCloseProof::from_bytes(&vec![0; length]),
-            Err(MailboxProofError::InvalidSignature)
-        );
-    }
-}
-
-#[test]
 fn an_intro_read_proof_of_the_temporary_identity_verifies_for_device_one() {
     let identity = identity();
     let proof = identity

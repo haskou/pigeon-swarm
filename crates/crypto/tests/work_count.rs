@@ -440,40 +440,34 @@ fn a_valid_linking_bundle_costs_three_signature_checks() {
     );
 }
 
-#[test]
-fn a_linking_bundle_forged_at_the_bundle_signature_stops_after_one_check() {
-    let mut bytes = *temporary_bundle().as_bytes();
-    bytes[LINKING_BUNDLE_SIGNATURE_AT] ^= 1;
-    assert_eq!(
-        linking_check(&bytes),
-        (
-            false,
-            WorkCounts {
-                classical_signature_checks: 1,
-                ..LINKING_KEY_FORMS
-            }
-        )
-    );
-}
-
 /// The bundle signature covers the prekey signatures, so a bundle forged at
-/// the signed-prekey signature fails the first of the three checks. A bundle
-/// that passes the first check and fails the second needs the temporary
-/// identity's private key, which no public function signs with.
+/// the signed-prekey signature fails the first of the three checks, as one
+/// forged at the bundle signature does. A bundle that passes the first check
+/// and fails the second needs the temporary identity's private key, which no
+/// public function signs with.
 #[test]
-fn a_linking_bundle_forged_at_the_signed_prekey_signature_fails_at_the_first_check() {
-    let mut bytes = *temporary_bundle().as_bytes();
-    bytes[LINKING_SIGNED_PREKEY_SIGNATURE_AT] ^= 1;
-    assert_eq!(
-        linking_check(&bytes),
+fn a_linking_bundle_forged_at_either_signature_stops_after_one_check() {
+    for (forged_at, index) in [
+        ("bundle signature", LINKING_BUNDLE_SIGNATURE_AT),
         (
-            false,
-            WorkCounts {
-                classical_signature_checks: 1,
-                ..LINKING_KEY_FORMS
-            }
-        )
-    );
+            "signed-prekey signature",
+            LINKING_SIGNED_PREKEY_SIGNATURE_AT,
+        ),
+    ] {
+        let mut bytes = *temporary_bundle().as_bytes();
+        bytes[index] ^= 1;
+        assert_eq!(
+            linking_check(&bytes),
+            (
+                false,
+                WorkCounts {
+                    classical_signature_checks: 1,
+                    ..LINKING_KEY_FORMS
+                }
+            ),
+            "{forged_at}"
+        );
+    }
 }
 
 #[test]
@@ -488,11 +482,7 @@ fn an_identity_key_form_check_counts_one_canonical_key_check() {
 
 #[test]
 fn a_device_key_form_check_counts_one_canonical_key_check() {
-    let key = DeviceAuthKey::generate_for_tests()
-        .expect("random")
-        .public_key()
-        .expect("public key")
-        .serialize();
+    let key = pigeon_crypto::mothers::device_auth_public_key().serialize();
     let result = counted(|| DeviceAuthPublicKey::from_serialized(&key).is_ok());
     assert_eq!(result, (true, ONE_KEY_CHECK));
 }
@@ -599,10 +589,7 @@ fn each_identifier_hashes_its_prefix_and_its_input() {
         counted(|| bundle.fingerprint()).1,
         hashed(LINKING_FINGERPRINT_PREFIX.len() + bundle.as_bytes().len())
     );
-    let device = DeviceAuthKey::generate_for_tests()
-        .expect("device key")
-        .public_key()
-        .expect("public half");
+    let device = pigeon_crypto::mothers::device_auth_public_key();
     assert_eq!(
         counted(|| DeviceFingerprint::of(&device)).1,
         hashed(DEVICE_FINGERPRINT_PREFIX.len() + CURVE_KEY_LEN)
@@ -615,11 +602,7 @@ fn each_identifier_hashes_its_prefix_and_its_input() {
 /// is refused before the key check too.
 #[test]
 fn a_refused_device_key_encoding_hashes_nothing_for_its_fingerprint() {
-    let canonical = DeviceAuthKey::generate_for_tests()
-        .expect("device key")
-        .public_key()
-        .expect("public half")
-        .serialize();
+    let canonical = pigeon_crypto::mothers::device_auth_public_key().serialize();
     let mut second_encoding = canonical;
     second_encoding[32] |= 0x80;
     let fingerprint_of = |bytes: &[u8]| {

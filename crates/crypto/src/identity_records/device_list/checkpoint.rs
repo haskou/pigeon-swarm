@@ -230,19 +230,13 @@ mod tests {
 
     use super::{Checkpoint, never_lowers};
     use crate::device::DeviceId;
-    use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+    use crate::device_auth::DeviceAuthPublicKey;
     use crate::error::RecordError;
     use crate::identity_records::device_list::DeviceSet;
     use crate::identity_records::device_list::entry::{Entry, EntryState, UNSIGNED_ADDED_AT};
+    use crate::mothers::device_auth_public_key;
     use EntryState::{Listed, Revoked};
     use pigeon_proto::identity_records::{DeviceState, MAX_DEVICE_ENTRIES};
-
-    fn real_key() -> DeviceAuthPublicKey {
-        DeviceAuthKey::generate_for_tests()
-            .expect("key")
-            .public_key()
-            .expect("public")
-    }
 
     /// A set under `floor` and `count` of `(key, id, state, added_at)`.
     fn set(
@@ -348,7 +342,7 @@ mod tests {
 
     #[test]
     fn the_floor_revokes_an_absent_key_strictly_below_it() {
-        let (held, absent) = (real_key(), real_key());
+        let (held, absent) = (device_auth_public_key(), device_auth_public_key());
         let devices = set(6, 1, &[(held, 1, Listed, 2)]);
         assert!(devices.revokes(&absent, 5));
         assert!(!devices.revokes(&absent, 6), "at the floor is a new key");
@@ -361,7 +355,11 @@ mod tests {
 
     #[test]
     fn canonical_drops_only_the_tombstones_below_the_floor() {
-        let [below, at, live] = [real_key(), real_key(), real_key()];
+        let [below, at, live] = [
+            device_auth_public_key(),
+            device_auth_public_key(),
+            device_auth_public_key(),
+        ];
         let canonical = set(
             6,
             1,
@@ -380,7 +378,11 @@ mod tests {
 
     #[test]
     fn the_keys_not_in_another_set_are_the_ones_it_lacks_in_any_state() {
-        let [kept, tombstone, live] = [real_key(), real_key(), real_key()];
+        let [kept, tombstone, live] = [
+            device_auth_public_key(),
+            device_auth_public_key(),
+            device_auth_public_key(),
+        ];
         let previous = set(
             0,
             0,
@@ -403,7 +405,7 @@ mod tests {
 
     #[test]
     fn a_set_with_a_zero_added_at_or_a_tombstone_below_its_floor_is_not_canonical() {
-        let key = real_key();
+        let key = device_auth_public_key();
         assert!(set(0, 0, &[(key, 1, Listed, 1)]).is_canonical());
         assert!(!set(0, 0, &[(key, 1, Listed, 0)]).is_canonical());
         assert!(!set(6, 1, &[(key, 1, Revoked, 5)]).is_canonical());
@@ -413,7 +415,7 @@ mod tests {
 
     #[test]
     fn signing_gives_the_unsigned_additions_the_version_and_keeps_the_rest() {
-        let (new, old) = (real_key(), real_key());
+        let (new, old) = (device_auth_public_key(), device_auth_public_key());
         let signed = set(
             0,
             0,
@@ -432,7 +434,11 @@ mod tests {
 
     #[test]
     fn a_newer_set_that_keeps_every_revocation_does_not_roll_back() {
-        let [l, t, n] = [real_key(), real_key(), real_key()];
+        let [l, t, n] = [
+            device_auth_public_key(),
+            device_auth_public_key(),
+            device_auth_public_key(),
+        ];
         let newer = set(
             10,
             2,
@@ -448,7 +454,11 @@ mod tests {
 
     #[test]
     fn each_rollback_rule_fires_on_its_own() {
-        let [l, t, k] = [real_key(), real_key(), real_key()];
+        let [l, t, k] = [
+            device_auth_public_key(),
+            device_auth_public_key(),
+            device_auth_public_key(),
+        ];
         let held = held(l, t);
         let cases = [
             (
@@ -493,7 +503,11 @@ mod tests {
     /// the join.
     #[test]
     fn the_checkpoint_and_omission_rules_read_the_served_view_and_the_revival_rule_the_join() {
-        let [l, t, j] = [real_key(), real_key(), real_key()];
+        let [l, t, j] = [
+            device_auth_public_key(),
+            device_auth_public_key(),
+            device_auth_public_key(),
+        ];
         // Served: floor 5, count 2, its tombstone T at 8.
         let served = set(5, 2, &[(t, 2, Revoked, 8)]);
         // The join after a lesson: floor 15, count 3, T dropped below it, J
@@ -534,7 +548,11 @@ mod tests {
 
     #[test]
     fn the_served_view_keeps_the_tombstones_and_checkpoint_under_the_join_entries() {
-        let [l, t, gone] = [real_key(), real_key(), real_key()];
+        let [l, t, gone] = [
+            device_auth_public_key(),
+            device_auth_public_key(),
+            device_auth_public_key(),
+        ];
         let accepted = set(
             5,
             1,
@@ -563,7 +581,13 @@ mod tests {
 
     #[test]
     fn the_revocations_a_set_teaches_include_what_its_floor_implies() {
-        let [l, k, n, t, gone] = [real_key(), real_key(), real_key(), real_key(), real_key()];
+        let [l, k, n, t, gone] = [
+            device_auth_public_key(),
+            device_auth_public_key(),
+            device_auth_public_key(),
+            device_auth_public_key(),
+            device_auth_public_key(),
+        ];
         // The verifier holds L, K and N live; K was first listed at 1 and N
         // at 5, and its floor 3 already revokes `gone`, which it does not
         // hold.
@@ -612,7 +636,7 @@ mod tests {
                 .map(|&(key, added_at)| (key, 2, Revoked, added_at)),
         );
         while items.len() < MAX_DEVICE_ENTRIES {
-            items.push((real_key(), 2, Revoked, pad_at));
+            items.push((device_auth_public_key(), 2, Revoked, pad_at));
         }
         set(floor, count, &items)
     }
@@ -623,7 +647,11 @@ mod tests {
 
     #[test]
     fn below_the_cap_an_addition_never_compacts() {
-        let [live, tombstone, new] = [real_key(), real_key(), real_key()];
+        let [live, tombstone, new] = [
+            device_auth_public_key(),
+            device_auth_public_key(),
+            device_auth_public_key(),
+        ];
         let mut devices = set(0, 0, &[(live, 1, Listed, 1), (tombstone, 2, Revoked, 1)]);
         devices.add_compacting(id(3), new, 5).expect("added");
         assert_eq!(devices.added_at(&tombstone), Some(1), "nothing dropped");
@@ -633,7 +661,12 @@ mod tests {
 
     #[test]
     fn at_the_cap_the_addition_drops_and_counts_the_tombstones_below_the_floor() {
-        let [live, at_the_floor, below, new] = [real_key(), real_key(), real_key(), real_key()];
+        let [live, at_the_floor, below, new] = [
+            device_auth_public_key(),
+            device_auth_public_key(),
+            device_auth_public_key(),
+            device_auth_public_key(),
+        ];
         let mut devices = at_the_cap(0, 0, live, &[(at_the_floor, 5), (below, 4)], 1);
         devices.add_compacting(id(3), new, 5).expect("compacted");
         let dropped = u32::try_from(MAX_DEVICE_ENTRIES - 2).expect("small");
@@ -656,7 +689,11 @@ mod tests {
 
     #[test]
     fn a_compaction_raises_the_count_of_an_earlier_one() {
-        let [live, above, new] = [real_key(), real_key(), real_key()];
+        let [live, above, new] = [
+            device_auth_public_key(),
+            device_auth_public_key(),
+            device_auth_public_key(),
+        ];
         // Floor 5 and count 3 from an earlier compaction; the pad sits at 6.
         let mut devices = at_the_cap(5, 3, live, &[(above, 7)], 6);
         devices.add_compacting(id(3), new, 7).expect("compacted");
@@ -670,7 +707,11 @@ mod tests {
 
     #[test]
     fn at_the_cap_every_refusal_leaves_the_set_unchanged() {
-        let [live, below, new] = [real_key(), real_key(), real_key()];
+        let [live, below, new] = [
+            device_auth_public_key(),
+            device_auth_public_key(),
+            device_auth_public_key(),
+        ];
         let devices = at_the_cap(0, 0, live, &[(below, 1)], 1);
         let cases = [
             (

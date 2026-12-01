@@ -5,9 +5,10 @@
 //! set-back no round is due later than `now` plus the maximum of the setting.
 
 use pigeon_core::rotation::rounds::{self, DueRound, RoundRead, RoundVerdict};
+use pigeon_crypto::mothers::device_auth_public_key;
 use proptest::prelude::*;
 
-use super::{RotationMark, key, network};
+use super::{RotationMark, network};
 use crate::error::StoreError;
 
 /// The most the setting lets a rotation wait: 48 hours, in whole seconds.
@@ -80,7 +81,7 @@ proptest! {
                 Step::Join { now, delay } => {
                     let joined = rounds::join(
                         &read_of(&mark),
-                        (&[key()], std::slice::from_ref(&public)),
+                        (&[device_auth_public_key()], std::slice::from_ref(&public)),
                         (now, MAXIMUM),
                         |_| Ok::<_, StoreError>(now + delay),
                     )

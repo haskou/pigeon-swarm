@@ -8,15 +8,13 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use crate::shared;
+use crate::shared::{self, reopen};
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::local_protection::RootKey;
-use pigeon_crypto::local_protection::database_key::{
-    DatabaseKey, WrappedDatabaseKey, open_database_key,
-};
+use pigeon_crypto::local_protection::database_key::{DatabaseKey, WrappedDatabaseKey};
 use pigeon_crypto::local_protection::seed_wrap::SealedSeed;
 use pigeon_crypto::prekeys::MAX_PREKEY_ID;
 use pigeon_crypto::seed::Seed;
@@ -48,10 +46,6 @@ fn new_database() -> (
     let path = directory.path().join("profile.db");
     let database = Database::create(&path, &key).unwrap();
     (directory, path, database, root_key, wrapped)
-}
-
-fn reopen(path: &Path, root_key: &RootKey, wrapped: &WrappedDatabaseKey) -> Database {
-    Database::open(path, &open_database_key(root_key, wrapped).unwrap()).unwrap()
 }
 
 /// The account of `seed`, from the product signer over its two keys.

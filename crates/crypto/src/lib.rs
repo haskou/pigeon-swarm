@@ -119,4 +119,15 @@ mod test_support {
         file.lock().expect("the lock can be taken");
         file
     }
+
+    /// The context a wrap gives its hedged nonce: the length-prefixed AAD.
+    pub(crate) fn nonce_context(associated_data: &[u8]) -> Vec<u8> {
+        [
+            crate::random::length_prefix(associated_data)
+                .expect("short")
+                .as_slice(),
+            associated_data,
+        ]
+        .concat()
+    }
 }

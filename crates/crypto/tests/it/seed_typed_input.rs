@@ -503,21 +503,22 @@ fn a_group_written_in_another_slot_fails_its_check() {
     );
 }
 
-/// T7: the 64-character form without letters is a seed.
+/// T7: the 64-character form without letters and the 80-character form with
+/// letters are both a seed, the same one.
 #[test]
-fn a_64_character_seed_without_letters_is_accepted() {
+fn the_64_character_and_the_80_character_forms_are_accepted() {
     for case in checked_cases() {
-        let parsed = Seed::parse_typed(&case.seed).expect("64 characters");
-        assert_eq!(public_of(&parsed), public_of_canonical(&case.seed));
-    }
-}
-
-/// T7: the 80-character form with letters is a seed.
-#[test]
-fn an_80_character_seed_with_letters_is_accepted() {
-    for case in checked_cases() {
-        let parsed = Seed::parse_typed(&case.checked).expect("80 characters");
-        assert_eq!(public_of(&parsed), public_of_canonical(&case.seed));
+        for (form, typed) in [
+            ("64 characters", &case.seed),
+            ("80 characters", &case.checked),
+        ] {
+            let parsed = Seed::parse_typed(typed).expect(form);
+            assert_eq!(
+                public_of(&parsed),
+                public_of_canonical(&case.seed),
+                "{form}"
+            );
+        }
     }
 }
 

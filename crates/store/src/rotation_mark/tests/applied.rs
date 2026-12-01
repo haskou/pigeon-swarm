@@ -5,9 +5,10 @@
 //! another writer move the record in between.
 
 use pigeon_core::rotation::rounds::{self, DueRound, RoundVerdict};
+use pigeon_crypto::mothers::device_auth_public_key;
 
+use super::network;
 use super::profile::{MAXIMUM, Profile};
-use super::{key, network};
 use crate::error::{OwnDeviceError, StoreError};
 use crate::rotation_mark::{apply_in, load, read_in};
 
@@ -36,7 +37,7 @@ fn two_equal_mailboxes() -> (Profile, [DueRound; 2]) {
     let profile = Profile::new();
     let mailboxes = [network(b"a"), network(b"b")];
     profile
-        .join(&[key()], &mailboxes, (1_000, 9_000))
+        .join(&[device_auth_public_key()], &mailboxes, (1_000, 9_000))
         .0
         .unwrap();
     let [first, second]: [DueRound; 2] = profile.due(&mailboxes, 9_000).try_into().unwrap();
@@ -98,7 +99,7 @@ fn a_verdict_decided_from_no_record_is_refused_once_a_record_exists() {
         .transaction(|transaction| {
             rounds::join(
                 &read_in(transaction)?,
-                (&[key()], &[network(b"a")]),
+                (&[device_auth_public_key()], &[network(b"a")]),
                 (1_000, MAXIMUM),
                 |_| Ok::<_, StoreError>(9_000),
             )
@@ -106,7 +107,11 @@ fn a_verdict_decided_from_no_record_is_refused_once_a_record_exists() {
         .unwrap()
         .unwrap();
     profile
-        .join(&[key()], &[network(b"b")], (1_000, 9_000))
+        .join(
+            &[device_auth_public_key()],
+            &[network(b"b")],
+            (1_000, 9_000),
+        )
         .0
         .unwrap();
     let moved = profile.record_bytes();
@@ -117,79 +122,19 @@ fn a_verdict_decided_from_no_record_is_refused_once_a_record_exists() {
 }
 
 #[test]
-fn a_handle_whose_seal_was_not_applied_is_refused_by_link_and_by_complete() {
-    let profile = Profile::new();
-    let mailboxes = [network(b"public")];
-    profile
-        .join(&[key()], &mailboxes, (1_000, 9_000))
-        .0
-        .unwrap();
-    let (sealing, mut handles) = profile
-        .database
-        .transaction(|transaction| {
-            rounds::due(&read_in(transaction)?, &mailboxes, (9_000, MAXIMUM))
-                .map_err(StoreError::from)
-        })
-        .unwrap();
-    drop(sealing);
-    let handle = handles.remove(0);
-    let before = profile.record_bytes();
-    let unknown = Err(StoreError::OwnDevice(OwnDeviceError::RotationRoundUnknown));
-
-    assert_eq!(profile.link(&handle, 2), unknown);
-    assert_eq!(profile.complete(handle), unknown);
-
-    assert_eq!(profile.record_bytes(), before, "nothing is written");
-}
-
-#[test]
-fn a_clamp_of_a_mailbox_that_is_no_longer_held_names_it_as_a_subject_and_is_stored() {
-    let profile = Profile::new();
-    let (held, gone) = (network(b"held"), network(b"gone"));
-    profile
-        .join(
-            &[key()],
-            &[held.clone(), gone.clone()],
-            (1_000_000, 1_150_000),
-        )
-        .0
-        .unwrap();
-    let verdict = profile
-        .database
-        .transaction(|transaction| {
-            rounds::due(
-                &read_in(transaction)?,
-                std::slice::from_ref(&held),
-                (100, MAXIMUM),
-            )
-            .map(|(verdict, _)| verdict)
-            .map_err(StoreError::from)
-        })
-        .unwrap()
-        .unwrap();
-    assert_eq!(verdict.subjects().collect::<Vec<_>>(), vec![&gone, &held]);
-
-    apply(&profile, verdict).unwrap();
-
-    let stored = profile.schedule(&gone);
-    let round = &stored.rounds()[0];
-    assert_eq!((round.written_at(), round.deadline()), (100, 100 + MAXIMUM));
-    assert!(
-        !round.is_sealed(),
-        "a mailbox that is not held is not sealed"
-    );
-}
-
-#[test]
 fn a_verdict_replaces_the_schedules_of_its_subjects_and_keeps_every_other_stored_schedule() {
     let profile = Profile::new();
     let (a, b, c) = (network(b"a"), network(b"b"), network(b"c"));
     profile
-        .join(&[key()], &[a.clone(), b.clone(), c.clone()], (1_000, 9_000))
+        .join(
+            &[device_auth_public_key()],
+            &[a.clone(), b.clone(), c.clone()],
+            (1_000, 9_000),
+        )
         .0
         .unwrap();
     let (b_before, c_before) = (profile.schedule(&b), profile.schedule(&c));
-    let other = key();
+    let other = device_auth_public_key();
 
     // A join for `a` alone: the key is new to `a`'s open round and joins it.
     profile

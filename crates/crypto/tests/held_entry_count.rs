@@ -18,15 +18,16 @@
 mod support;
 
 use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::device_list::reload::StoredCheckpoint;
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, StaleListOutcome, VerifiedDeviceList,
 };
 use pigeon_crypto::mothers::Account;
+use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
-use support::SEED_V1;
+use support::{SEED_V1, listed};
 
 /// The id of the fresh pins: no listed device of these tests uses it.
 const PIN_ID: u8 = 99;
@@ -114,24 +115,8 @@ fn learn(
     VerifiedDeviceList::learn_from_stale(&bytes, signer.keys(), held).expect("learns")
 }
 
-fn new_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .expect("key")
-        .public_key()
-        .expect("public")
-}
-
 fn id(number: u8) -> DeviceId {
     DeviceId::new(number).expect("valid id")
-}
-
-/// A set of listed devices, each `(id, key)` added by the owner's operation.
-fn listed(entries: &[(u8, DeviceAuthPublicKey)]) -> DeviceSet {
-    let mut set = DeviceSet::new();
-    for (number, key) in entries {
-        set.add(id(*number), *key).expect("free id");
-    }
-    set
 }
 
 /// A set of listed devices plus the `revoked` keys, each listed under its id
@@ -150,7 +135,9 @@ fn listed_and_revoked(
 
 /// `count` fresh keys pinned under [`PIN_ID`].
 fn pins(count: usize) -> Vec<(DeviceId, DeviceAuthPublicKey)> {
-    (0..count).map(|_| (id(PIN_ID), new_key())).collect()
+    (0..count)
+        .map(|_| (id(PIN_ID), device_auth_public_key()))
+        .collect()
 }
 
 /// `list` reloaded with every active pair allowed and `pinned` pinned.
@@ -186,7 +173,12 @@ fn two_entry_list_pinned_to(
 #[test]
 fn a_join_that_fits_only_without_the_pinned_entries_takes_no_listed_key() {
     let account = alice();
-    let (anchor, second, new_device, unknown) = (new_key(), new_key(), new_key(), new_key());
+    let (anchor, second, new_device, unknown) = (
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+    );
     let held = two_entry_list_pinned_to(&account, anchor, second, MAX_DEVICE_ENTRIES - 1);
     // Newer list: the second key revoked, one new listed key, one unknown
     // revoked key. The union is 1 023 + 2 = 1 025 entries; 4 without the pins.
@@ -214,7 +206,11 @@ fn a_join_that_fits_only_without_the_pinned_entries_takes_no_listed_key() {
 #[test]
 fn a_join_whose_entries_with_the_pins_reach_the_cap_exactly_merges() {
     let account = alice();
-    let (anchor, second, new_device) = (new_key(), new_key(), new_key());
+    let (anchor, second, new_device) = (
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+    );
     let held = two_entry_list_pinned_to(&account, anchor, second, MAX_DEVICE_ENTRIES - 1);
     // Union 1 023 + 1 = 1 024: it fits.
     let newer = listed(&[(1, anchor), (5, second), (7, new_device)]);
@@ -231,7 +227,11 @@ fn a_join_whose_entries_with_the_pins_reach_the_cap_exactly_merges() {
 #[test]
 fn a_join_one_entry_past_the_cap_with_the_pins_takes_no_listed_key() {
     let account = alice();
-    let (anchor, second, new_device) = (new_key(), new_key(), new_key());
+    let (anchor, second, new_device) = (
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+    );
     let held = two_entry_list_pinned_to(&account, anchor, second, MAX_DEVICE_ENTRIES);
     // Union 1 024 + 1 = 1 025: it falls back.
     let newer = listed(&[(1, anchor), (5, second), (7, new_device)]);
@@ -257,7 +257,7 @@ fn ten_devices_and_five_pins(
     Vec<DeviceAuthPublicKey>,
     Vec<(DeviceId, DeviceAuthPublicKey)>,
 ) {
-    let keys: Vec<DeviceAuthPublicKey> = (0..10).map(|_| new_key()).collect();
+    let keys: Vec<DeviceAuthPublicKey> = (0..10).map(|_| device_auth_public_key()).collect();
     let entries: Vec<(u8, DeviceAuthPublicKey)> = (1..=10).zip(keys.iter().copied()).collect();
     let pinned = pins(5);
     let held = with_pins(&first(account, 5, &listed(&entries)), &pinned);
@@ -280,7 +280,7 @@ fn the_pins_survive_a_join_that_fits() {
     let account = alice();
     let (held, keys, pinned) = ten_devices_and_five_pins(&account);
     let mut entries: Vec<(u8, DeviceAuthPublicKey)> = (1..=10).zip(keys.iter().copied()).collect();
-    entries.extend((11..=16).map(|number| (number, new_key())));
+    entries.extend((11..=16).map(|number| (number, device_auth_public_key())));
 
     let joined = join_newer(&account, &held, 6, &listed(&entries));
 
@@ -295,7 +295,13 @@ fn the_pins_survive_learn_from_stale() {
     let account = alice();
     let (held, keys, pinned) = ten_devices_and_five_pins(&account);
     // A list below the held version that revokes two keys the held list lacks.
-    let stale = listed_and_revoked(&[(1, keys[0])], &[(20, new_key()), (21, new_key())]);
+    let stale = listed_and_revoked(
+        &[(1, keys[0])],
+        &[
+            (20, device_auth_public_key()),
+            (21, device_auth_public_key()),
+        ],
+    );
 
     let StaleListOutcome::Learned(learned) = learn(&account, &held, 4, &stale) else {
         panic!("a new tombstone is learned");
@@ -313,7 +319,7 @@ fn the_pins_survive_with_trusted_revocations() {
     let account = alice();
     let (held, _, pinned) = ten_devices_and_five_pins(&account);
 
-    let after = apply_trusted(&held, &[(id(30), new_key())]).unwrap();
+    let after = apply_trusted(&held, &[(id(30), device_auth_public_key())]).unwrap();
 
     assert_pins_kept(&after, &pinned);
     // 11 entries + 5 pins.
@@ -343,7 +349,7 @@ fn a_reload_holds_exactly_the_pairs_and_pins_it_is_given() {
 #[test]
 fn a_list_that_never_held_a_pin_holds_exactly_its_entries() {
     let account = alice();
-    let keys: Vec<DeviceAuthPublicKey> = (0..10).map(|_| new_key()).collect();
+    let keys: Vec<DeviceAuthPublicKey> = (0..10).map(|_| device_auth_public_key()).collect();
     let entries: Vec<(u8, DeviceAuthPublicKey)> = (1..=10).zip(keys.iter().copied()).collect();
     let held = first(&account, 5, &listed(&entries));
     assert_eq!(held.held_entry_count(), 10);
@@ -352,7 +358,7 @@ fn a_list_that_never_held_a_pin_holds_exactly_its_entries() {
         &account,
         &held,
         6,
-        &listed(&[(1, keys[0]), (50, new_key())]),
+        &listed(&[(1, keys[0]), (50, device_auth_public_key())]),
     );
 
     assert_eq!(joined.held_entry_count(), 11);
@@ -363,9 +369,13 @@ fn a_list_that_never_held_a_pin_holds_exactly_its_entries() {
 #[test]
 fn a_stale_list_finds_no_room_that_the_pins_hold() {
     let account = alice();
-    let (anchor, second) = (new_key(), new_key());
+    let (anchor, second) = (device_auth_public_key(), device_auth_public_key());
     let held = two_entry_list_pinned_to(&account, anchor, second, MAX_DEVICE_ENTRIES - 1);
-    let mut unknown = [new_key(), new_key(), new_key()];
+    let mut unknown = [
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+    ];
     unknown.sort_by_key(DeviceAuthPublicKey::serialize);
     let stale = listed_and_revoked(
         &[(1, anchor), (5, second)],
@@ -389,7 +399,7 @@ fn a_stale_list_finds_no_room_that_the_pins_hold() {
 #[test]
 fn at_a_full_count_a_list_that_adds_no_key_merges_as_today() {
     let account = alice();
-    let (anchor, second) = (new_key(), new_key());
+    let (anchor, second) = (device_auth_public_key(), device_auth_public_key());
     let held = two_entry_list_pinned_to(&account, anchor, second, MAX_DEVICE_ENTRIES);
 
     // Newer list: the same keys, the second under a lower free id. 1 024
@@ -406,9 +416,9 @@ fn at_a_full_count_a_list_that_adds_no_key_merges_as_today() {
 #[test]
 fn at_a_full_count_a_list_that_adds_a_key_takes_the_fallback() {
     let account = alice();
-    let (anchor, second) = (new_key(), new_key());
+    let (anchor, second) = (device_auth_public_key(), device_auth_public_key());
     let held = two_entry_list_pinned_to(&account, anchor, second, MAX_DEVICE_ENTRIES);
-    let new_device = new_key();
+    let new_device = device_auth_public_key();
 
     // The same list plus one key: 1 025 entries, over the cap.
     let merged = join_newer(

@@ -44,92 +44,58 @@ fn row(profile: &Profile, name: &str) -> Option<Vec<u8>> {
         .map(|bytes| bytes.to_vec())
 }
 
+/// One generic writer of a row, with the values the tests force on it.
+type Writer = fn(&Database, &str) -> Result<(), StoreError>;
+
+/// Each generic writer refuses the row a session commit wrote, or a row that
+/// does not exist yet, and leaves what is stored.
 #[test]
-fn database_put_refuses_a_session_row_and_leaves_the_stored_one() {
-    let (profile, address) = profile_with_a_committed_row();
-    let name = row_name(&address);
+fn every_generic_writer_refuses_a_session_row_and_leaves_what_is_stored() {
+    let writers: [(&str, bool, Writer); 6] = [
+        (
+            "database put over a committed row",
+            true,
+            |database, name| database.put(name, FLIPPED),
+        ),
+        ("database put of a new row", false, |database, name| {
+            database.put(name, FLIPPED)
+        }),
+        ("database put_if_absent", false, |database, name| {
+            database.put_if_absent(name, FLIPPED).map(drop)
+        }),
+        ("database replace_if", true, |database, name| {
+            database.replace_if(name, COMMITTED, FLIPPED).map(drop)
+        }),
+        ("transaction put_if_absent", false, |database, name| {
+            database
+                .transaction(|transaction| transaction.put_if_absent(name, FLIPPED))
+                .map(drop)
+        }),
+        ("transaction replace_if", true, |database, name| {
+            database
+                .transaction(|transaction| transaction.replace_if(name, COMMITTED, FLIPPED))
+                .map(drop)
+        }),
+    ];
+    for (writer, committed, write) in writers {
+        let (profile, address) = if committed {
+            profile_with_a_committed_row()
+        } else {
+            (Profile::new(), address(&device(1)))
+        };
+        let name = row_name(&address);
 
-    let refused = profile.database.put(&name, FLIPPED);
-
-    assert_eq!(
-        refused,
-        Err(StoreError::Session(SessionError::ReservedRecordName))
-    );
-    assert_eq!(row(&profile, &name).as_deref(), Some(COMMITTED));
-}
-
-#[test]
-fn database_put_refuses_a_session_row_that_does_not_exist_yet() {
-    let profile = Profile::new();
-    let name = row_name(&address(&device(1)));
-
-    let refused = profile.database.put(&name, FLIPPED);
-
-    assert_eq!(
-        refused,
-        Err(StoreError::Session(SessionError::ReservedRecordName))
-    );
-    assert!(row(&profile, &name).is_none());
-}
-
-#[test]
-fn database_put_if_absent_refuses_a_session_row() {
-    let profile = Profile::new();
-    let name = row_name(&address(&device(1)));
-
-    let refused = profile.database.put_if_absent(&name, FLIPPED);
-
-    assert_eq!(
-        refused,
-        Err(StoreError::Session(SessionError::ReservedRecordName))
-    );
-    assert!(row(&profile, &name).is_none());
-}
-
-#[test]
-fn database_replace_if_refuses_a_session_row_and_leaves_the_stored_one() {
-    let (profile, address) = profile_with_a_committed_row();
-    let name = row_name(&address);
-
-    let refused = profile.database.replace_if(&name, COMMITTED, FLIPPED);
-
-    assert_eq!(
-        refused,
-        Err(StoreError::Session(SessionError::ReservedRecordName))
-    );
-    assert_eq!(row(&profile, &name).as_deref(), Some(COMMITTED));
-}
-
-#[test]
-fn transaction_put_if_absent_refuses_a_session_row() {
-    let profile = Profile::new();
-    let name = row_name(&address(&device(1)));
-
-    let refused = profile
-        .database
-        .transaction(|transaction| transaction.put_if_absent(&name, FLIPPED));
-
-    assert_eq!(
-        refused,
-        Err(StoreError::Session(SessionError::ReservedRecordName))
-    );
-    assert!(row(&profile, &name).is_none());
-}
-
-#[test]
-fn transaction_replace_if_refuses_a_session_row_and_leaves_the_stored_one() {
-    let (profile, address) = profile_with_a_committed_row();
-    let name = row_name(&address);
-
-    let refused = profile
-        .database
-        .transaction(|transaction| transaction.replace_if(&name, COMMITTED, FLIPPED));
-
-    assert_eq!(
-        refused,
-        Err(StoreError::Session(SessionError::ReservedRecordName))
-    );
-    assert_eq!(row(&profile, &name).as_deref(), Some(COMMITTED));
+        assert_eq!(
+            write(&profile.database, &name),
+            Err(StoreError::Session(SessionError::ReservedRecordName)),
+            "{writer}"
+        );
+        assert_eq!(
+            row(&profile, &name).as_deref(),
+            committed.then_some(COMMITTED),
+            "{writer}"
+        );
+    }
 }
 
 /// Every writer, tried on every name that starts with the prefix: the check is

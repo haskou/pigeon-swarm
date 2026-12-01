@@ -134,14 +134,6 @@ impl Profile {
             .transaction(|transaction| complete_in(transaction, round))
     }
 
-    /// The links of the due rounds at `now`, in order.
-    pub(super) fn links(&self, mailboxes: &[NetworkId], now: u64) -> Vec<Option<u64>> {
-        self.due(mailboxes, now)
-            .iter()
-            .map(DueRound::rotated_version)
-            .collect()
-    }
-
     /// The link of the first round the stored mark holds for `network`.
     pub(super) fn stored_link(&self, network: &NetworkId) -> Option<u64> {
         load(&self.database)

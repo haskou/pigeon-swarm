@@ -2,18 +2,18 @@
 //! The anchor of the last baseline is written with the first observed set and judged against every transition.
 
 use super::support::{
-    ANCHOR_RECORD, NOTICES_RECORD, OBSERVED_SET_RECORD, Owner, RAISED_AT, commit, id, new_key,
-    set_of,
+    ANCHOR_RECORD, NOTICES_RECORD, OBSERVED_SET_RECORD, Owner, RAISED_AT, commit, id, set_of,
 };
 use crate::own_records::support::Profile;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_store::error::{OwnDeviceError, StoreError};
 use pigeon_store::own_device_notices::{load_observed_set, load_own_anchor};
 
 /// A larger key than `than` (byte order), or a smaller one.
 fn key_ordered(than: &DeviceAuthPublicKey, larger: bool) -> DeviceAuthPublicKey {
     loop {
-        let key = new_key();
+        let key = device_auth_public_key();
         if (key.serialize() > than.serialize()) == larger {
             return key;
         }
@@ -44,7 +44,7 @@ fn the_anchor_is_written_with_the_first_observed_set_and_loads_back_after_a_rest
         &set_of(&[
             (1, owner.own, false),
             (2, tombstone, true),
-            (3, new_key(), false),
+            (3, device_auth_public_key(), false),
         ]),
         baseline.observed(),
     );
@@ -72,7 +72,7 @@ fn a_transition_judged_against_another_anchor_is_refused_and_writes_nothing() {
     assert_ne!(other.anchor(), baseline.anchor());
     let transition = owner.observe(
         2,
-        &set_of(&[(1, owner.own, false), (3, new_key(), false)]),
+        &set_of(&[(1, owner.own, false), (3, device_auth_public_key(), false)]),
         baseline.observed(),
     );
     let before = profile.database.get(OBSERVED_SET_RECORD).expect("read");

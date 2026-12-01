@@ -35,6 +35,31 @@ use pigeon_crypto::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 use pigeon_platform::clock::FixedClock;
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
 
+/// A set with each `(id, key)` added as a listed device.
+pub fn listed(entries: &[(u8, DeviceAuthPublicKey)]) -> DeviceSet {
+    let mut set = DeviceSet::new();
+    for (number, key) in entries {
+        set.add(DeviceId::new(*number).expect("valid id"), *key)
+            .expect("free id");
+    }
+    set
+}
+
+/// A set built by the owner's own operations: each `(id, key, revoked)` is
+/// added and, if revoked, revoked at once (an id whose holder was revoked can
+/// be given again).
+pub fn set_of(entries: &[(u8, DeviceAuthPublicKey, bool)]) -> DeviceSet {
+    let mut set = DeviceSet::new();
+    for (number, key, revoked) in entries {
+        set.add(DeviceId::new(*number).expect("valid id"), *key)
+            .expect("free id");
+        if *revoked {
+            set.revoke(key).expect("listed");
+        }
+    }
+    set
+}
+
 /// ADR 0001 section 2.4 vector 1 seed, the test mother of account A. A test
 /// string, not an account.
 pub const SEED_V1: &[u8; 64] = mothers::provisioning_a();

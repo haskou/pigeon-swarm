@@ -109,64 +109,43 @@ fn a_flipped_public_half_is_refused() {
     );
 }
 
+/// A sealed key copied into the slot of the other kind (the write key into
+/// the mailbox record, the mailbox key into the write key record) does not
+/// open: each seal is bound to its kind.
 #[test]
-fn a_sealed_write_key_in_the_mailbox_key_slot_does_not_open() {
-    let (root_key, database_key, _) = real_keys("own mailboxes password");
-    let directory = tempfile::tempdir().unwrap();
-    let (_, database) = new_database(&directory, &database_key);
-    let public = network(b"public");
-    let id = create(
-        &database,
-        &root_key,
-        &public,
-        &mailbox_key(&root_key),
-        &write_key(&root_key),
-        1,
-    )
-    .unwrap();
-    let name = mailbox_record_name(b"public");
-    let mut mailbox = database.get(&name).unwrap().unwrap().to_vec();
-    let write = database
-        .get(&write_key_record_name(id.as_bytes(), 1))
-        .unwrap()
+fn a_sealed_key_in_the_slot_of_the_other_kind_does_not_open() {
+    for into_mailbox_slot in [true, false] {
+        let (root_key, database_key, _) = real_keys("own mailboxes password");
+        let directory = tempfile::tempdir().unwrap();
+        let (_, database) = new_database(&directory, &database_key);
+        let public = network(b"public");
+        let id = create(
+            &database,
+            &root_key,
+            &public,
+            &mailbox_key(&root_key),
+            &write_key(&root_key),
+            1,
+        )
         .unwrap();
-    mailbox[42..].copy_from_slice(&write[34..]);
-    database.put(&name, &mailbox).unwrap();
+        let mailbox_name = mailbox_record_name(b"public");
+        let write_name = write_key_record_name(id.as_bytes(), 1);
+        let mut mailbox = database.get(&mailbox_name).unwrap().unwrap().to_vec();
+        let mut write = database.get(&write_name).unwrap().unwrap().to_vec();
+        if into_mailbox_slot {
+            mailbox[42..].copy_from_slice(&write[34..]);
+            database.put(&mailbox_name, &mailbox).unwrap();
+        } else {
+            write[34..].copy_from_slice(&mailbox[42..]);
+            database.put(&write_name, &write).unwrap();
+        }
 
-    assert_eq!(
-        error_of(load(&database, &root_key, &public)),
-        StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen)
-    );
-}
-
-#[test]
-fn a_sealed_mailbox_key_in_the_write_key_slot_does_not_open() {
-    let (root_key, database_key, _) = real_keys("own mailboxes password");
-    let directory = tempfile::tempdir().unwrap();
-    let (_, database) = new_database(&directory, &database_key);
-    let public = network(b"public");
-    let id = create(
-        &database,
-        &root_key,
-        &public,
-        &mailbox_key(&root_key),
-        &write_key(&root_key),
-        1,
-    )
-    .unwrap();
-    let mailbox = database
-        .get(&mailbox_record_name(b"public"))
-        .unwrap()
-        .unwrap();
-    let name = write_key_record_name(id.as_bytes(), 1);
-    let mut write = database.get(&name).unwrap().unwrap().to_vec();
-    write[34..].copy_from_slice(&mailbox[42..]);
-    database.put(&name, &write).unwrap();
-
-    assert_eq!(
-        error_of(load(&database, &root_key, &public)),
-        StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen)
-    );
+        assert_eq!(
+            error_of(load(&database, &root_key, &public)),
+            StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen),
+            "into the mailbox key slot: {into_mailbox_slot}"
+        );
+    }
 }
 
 #[test]

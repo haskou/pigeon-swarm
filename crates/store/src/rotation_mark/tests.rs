@@ -6,7 +6,8 @@
 //! transitions (`pigeon-sdk`, `profile::own_observation`).
 
 use pigeon_core::rotation::rounds::{KeySet, MailboxSchedule, RoundParts};
-use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_proto::identity_records::NetworkId;
 
 use super::RotationMark;
@@ -17,15 +18,8 @@ mod profile;
 mod property;
 mod stored;
 
-pub(super) fn key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
-}
-
 pub(super) fn sorted_keys(count: usize) -> Vec<DeviceAuthPublicKey> {
-    let mut keys: Vec<_> = (0..count).map(|_| key()).collect();
+    let mut keys: Vec<_> = (0..count).map(|_| device_auth_public_key()).collect();
     keys.sort_by_key(DeviceAuthPublicKey::serialize);
     keys
 }

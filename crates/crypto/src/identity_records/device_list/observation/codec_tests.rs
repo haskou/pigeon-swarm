@@ -10,8 +10,9 @@ use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 use super::error::ObservationError;
 use super::notice::{NoticeAnswer, NoticeAnswerState, OwnDeviceNotice, OwnDeviceNoticeKind};
 use super::observed_set::ObservedSet;
-use super::tests::{Owner, key_ordered, new_key};
+use super::tests::{Owner, key_ordered};
 use crate::account::ACCOUNT_ID_LEN;
+use crate::mothers::device_auth_public_key;
 use crate::test_directory::{SEED_V2, TestAccount, device};
 
 /// Where the floor sits.
@@ -32,7 +33,7 @@ const ADDED_AT: usize = 36;
 /// A stored set of two keys (one listed, one revoked) and its owner.
 fn stored() -> (Owner, ObservedSet, Vec<u8>) {
     let owner = Owner::new();
-    let observed = owner.baseline(&[(1, owner.own, false), (2, new_key(), true)]);
+    let observed = owner.baseline(&[(1, owner.own, false), (2, device_auth_public_key(), true)]);
     let bytes = observed.to_bytes();
     (owner, observed, bytes)
 }
@@ -326,7 +327,7 @@ fn every_answer_state_has_one_byte_and_every_other_byte_is_refused() {
 
 #[test]
 fn a_notice_names_a_key_exactly_when_its_kind_does() {
-    let key = Some((device(2), new_key()));
+    let key = Some((device(2), device_auth_public_key()));
     assert_eq!(
         OwnDeviceNotice::new(OwnDeviceNoticeKind::ObservationFull, key),
         Err(ObservationError::NoticeKeyMismatch)
@@ -358,7 +359,7 @@ fn an_aggregate_notice_names_no_key_and_counts_one_or_more_keys() {
     assert_eq!(aggregate.removed_count(), Some(2));
     let keyed = OwnDeviceNotice::new(
         OwnDeviceNoticeKind::DeviceAddedAndRemoved,
-        Some((device(2), new_key())),
+        Some((device(2), device_auth_public_key())),
     )
     .expect("keyed");
     assert_eq!(keyed.removed_count(), None);

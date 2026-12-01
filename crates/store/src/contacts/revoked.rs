@@ -99,17 +99,14 @@ impl RevokedKeys {
 
 #[cfg(test)]
 mod tests {
-    use pigeon_crypto::device_auth::DeviceAuthKey;
+    use pigeon_crypto::mothers::device_auth_public_key;
 
     use super::*;
 
     fn entry(id: u8) -> RevokedKey {
         (
             DeviceId::new(id).expect("valid id"),
-            DeviceAuthKey::generate_for_tests()
-                .expect("key")
-                .public_key()
-                .expect("public"),
+            device_auth_public_key(),
         )
     }
 

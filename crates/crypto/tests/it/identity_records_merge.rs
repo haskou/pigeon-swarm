@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::device_join::{AcceptOutcome, DeviceListJoin, StaleOutcome};
 use pigeon_crypto::identity_records::device_list::{
@@ -36,12 +36,7 @@ fn key_pool() -> &'static [DeviceAuthPublicKey] {
     static POOL: OnceLock<Vec<DeviceAuthPublicKey>> = OnceLock::new();
     POOL.get_or_init(|| {
         (0..KEY_POOL_SIZE)
-            .map(|_| {
-                DeviceAuthKey::generate_for_tests()
-                    .expect("key")
-                    .public_key()
-                    .expect("public")
-            })
+            .map(|_| pigeon_crypto::mothers::device_auth_public_key())
             .collect()
     })
 }
@@ -406,12 +401,7 @@ fn revoking_an_unknown_key_is_refused() {
 #[test]
 fn at_the_cap_adding_and_an_oversized_merge_are_refused_and_revoking_still_works() {
     let keys: Vec<DeviceAuthPublicKey> = (0..=MAX_DEVICE_ENTRIES)
-        .map(|_| {
-            DeviceAuthKey::generate_for_tests()
-                .expect("key")
-                .public_key()
-                .expect("public")
-        })
+        .map(|_| pigeon_crypto::mothers::device_auth_public_key())
         .collect();
     let mut full = DeviceSet::new();
     for key in &keys[..MAX_DEVICE_ENTRIES] {

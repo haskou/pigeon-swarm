@@ -7,17 +7,22 @@
 use super::error::ObservationError;
 use super::intended::ListIntent;
 use super::notice::OwnDeviceNoticeKind::DeviceAdded;
-use super::tests::{Owner, about, new_key, raised, set_of};
+use super::tests::{Owner, about, raised, set_of};
 use super::transition::ObservedTransition;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::RecordError;
 use crate::identity_records::device_list::VerifiedDeviceList;
+use crate::mothers::device_auth_public_key;
 use crate::test_directory::{SEED_V2, TestAccount};
 
 #[test]
 fn the_signer_refuses_an_intent_that_its_list_does_not_make() {
     let owner = Owner::new();
-    let (listed, revoked, absent) = (new_key(), new_key(), new_key());
+    let (listed, revoked, absent) = (
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+    );
     let devices = set_of(&[
         (1, owner.own, false),
         (2, listed, false),
@@ -54,7 +59,11 @@ fn the_signer_refuses_an_intent_that_its_list_does_not_make() {
 #[test]
 fn the_carrier_holds_the_signed_list_and_the_change_its_signer_recorded() {
     let owner = Owner::new();
-    let (listed, first, second) = (new_key(), new_key(), new_key());
+    let (listed, first, second) = (
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+    );
     let places = [
         (1, owner.own, false),
         (2, listed, false),
@@ -86,7 +95,7 @@ fn the_carrier_holds_the_signed_list_and_the_change_its_signer_recorded() {
 fn a_received_list_with_the_key_a_keep_intended_still_raises_its_notice() {
     let owner = Owner::new();
     let observed = owner.baseline(&[(1, owner.own, false)]);
-    let offered = new_key();
+    let offered = device_auth_public_key();
     let places = [(1, owner.own, false), (2, offered, false)];
     // A gated operation signed a list that lists `offered` with its intent,
     // but the profile never kept it. The same list, received on any path,
@@ -108,7 +117,7 @@ fn a_received_list_with_the_key_a_keep_intended_still_raises_its_notice() {
 fn a_verified_list_is_observed_with_no_intended_change() {
     let owner = Owner::new();
     let observed = owner.baseline(&[(1, owner.own, false)]);
-    let added = new_key();
+    let added = device_auth_public_key();
     let transition = ObservedTransition::observe_verified(
         &owner.verified(2, &[(1, owner.own, false), (2, added, false)]),
         &observed,
@@ -122,7 +131,7 @@ fn a_verified_list_is_observed_with_no_intended_change() {
 fn a_kept_list_signed_with_no_intent_exempts_nothing() {
     let owner = Owner::new();
     let observed = owner.baseline(&[(1, owner.own, false)]);
-    let added = new_key();
+    let added = device_auth_public_key();
     let kept = owner.kept(
         2,
         &[(1, owner.own, false), (2, added, false)],
@@ -144,7 +153,7 @@ fn a_kept_list_of_another_account_is_refused() {
         .signer()
         .device_list_with_intent(
             2,
-            &set_of(&[(1, new_key(), false)]),
+            &set_of(&[(1, device_auth_public_key(), false)]),
             &ListIntent::default(),
             &[],
         )

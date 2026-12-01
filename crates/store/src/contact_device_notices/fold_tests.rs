@@ -7,7 +7,7 @@
 
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_crypto::mothers::{self, Account};
 
 use super::codec::{self, MAX_ENTRIES};
@@ -127,20 +127,13 @@ struct Held {
     added_at: u64,
 }
 
-fn key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
-}
-
 /// `count` revoked keys first listed at `added_at`.
 fn held(count: usize, added_at: u64) -> Vec<Held> {
     (0..count)
         .map(|index| Held {
             revoked: (
                 DeviceId::new(u8::try_from(index % 127 + 1).unwrap()).unwrap(),
-                key(),
+                device_auth_public_key(),
             ),
             added_at,
         })

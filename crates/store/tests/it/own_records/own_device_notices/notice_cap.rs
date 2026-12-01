@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The store holds 3 199 notices and no more.
 
-use super::support::{NOTICES_RECORD, Owner, RAISED_AT, commit, new_key, set_of};
+use super::support::{NOTICES_RECORD, Owner, RAISED_AT, commit, set_of};
 use crate::own_records::support::Profile;
+use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_store::error::{OwnDeviceError, StoreError};
 use pigeon_store::own_device_notices::notices;
 
 /// A notices record of `count` pending `DeviceAdded` notices of change 1, in
 /// the stored layout (module documentation of `own_device_notices`).
 fn planted_notices(count: u64) -> Vec<u8> {
-    let key = new_key().serialize();
+    let key = device_auth_public_key().serialize();
     let mut record = vec![0x02];
     record.extend_from_slice(&(count + 1).to_be_bytes());
     record.extend_from_slice(&2u64.to_be_bytes());
@@ -47,8 +48,8 @@ fn the_store_holds_3_199_notices_and_no_more() {
         2,
         &set_of(&[
             (1, owner.own, false),
-            (2, new_key(), false),
-            (3, new_key(), false),
+            (2, device_auth_public_key(), false),
+            (3, device_auth_public_key(), false),
         ]),
         baseline.observed(),
     );
@@ -68,7 +69,7 @@ fn the_store_holds_3_199_notices_and_no_more() {
     // One more reaches it exactly.
     let one = owner.observe(
         2,
-        &set_of(&[(1, owner.own, false), (2, new_key(), false)]),
+        &set_of(&[(1, owner.own, false), (2, device_auth_public_key(), false)]),
         baseline.observed(),
     );
     commit(&profile.database, &one, RAISED_AT).expect("committed");

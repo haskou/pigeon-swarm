@@ -70,6 +70,12 @@ pub(crate) fn node_bound_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity_records::linking_bundle::close_proof::LinkingCloseProof;
+    use crate::intro_confirm_proof::IntroConfirmProof;
+    use crate::intro_read_proof::IntroReadProof;
+    use crate::mailbox_confirm_proof::MailboxConfirmProof;
+    use crate::mailbox_read_proof::MailboxReadProof;
+    use crate::mailbox_write_proof::MailboxWriteProof;
 
     #[test]
     fn the_message_is_domain_length_peer_id_and_tail() {
@@ -95,6 +101,42 @@ mod tests {
             node_bound_message(b"dom", &[9_u8; 256], &[]),
             Err(MailboxProofError::NodePeerId)
         );
+    }
+
+    /// Each proof wraps its own parser; a length is the only thing a parse
+    /// reads (`s < L` is a check of `verify`).
+    #[test]
+    fn every_proof_refuses_a_signature_that_is_not_64_bytes_at_parse() {
+        type Parse = fn(&[u8]) -> Result<(), MailboxProofError>;
+        let proofs: [(&str, Parse); 6] = [
+            ("intro read", |bytes| {
+                IntroReadProof::from_bytes(bytes).map(drop)
+            }),
+            ("mailbox read", |bytes| {
+                MailboxReadProof::from_bytes(bytes).map(drop)
+            }),
+            ("intro confirm", |bytes| {
+                IntroConfirmProof::from_bytes(bytes).map(drop)
+            }),
+            ("mailbox confirm", |bytes| {
+                MailboxConfirmProof::from_bytes(bytes).map(drop)
+            }),
+            ("mailbox write", |bytes| {
+                MailboxWriteProof::from_parts(1, bytes).map(drop)
+            }),
+            ("linking close", |bytes| {
+                LinkingCloseProof::from_bytes(bytes).map(drop)
+            }),
+        ];
+        for (proof, parse) in proofs {
+            for length in [0, 63, 65, 72] {
+                assert_eq!(
+                    parse(&vec![1; length]),
+                    Err(MailboxProofError::InvalidSignature),
+                    "{proof}: {length} bytes"
+                );
+            }
+        }
     }
 
     #[test]

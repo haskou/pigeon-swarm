@@ -100,24 +100,18 @@ pub(super) fn join_known(
 
 #[cfg(test)]
 mod tests {
-    //! The cap fallback of [`join_known`] with real device keys. The whole
-    //! verify path, signatures included, is in `tests/it/contact_stale_lists.rs`;
-    //! the fallback runs after both signatures, so this module calls the join
-    //! itself.
+    //! The cap fallback of [`join_known`] with real device keys. The verify
+    //! path through the fallback, signatures included, is in
+    //! `tests/held_entry_count.rs`; the fallback runs after both signatures, so
+    //! this module calls the join itself.
 
     use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 
     use super::join_known;
     use crate::device::DeviceId;
-    use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+    use crate::device_auth::DeviceAuthPublicKey;
     use crate::identity_records::device_list::{DeviceSet, DeviceStatus};
-
-    fn new_key() -> DeviceAuthPublicKey {
-        DeviceAuthKey::generate_for_tests()
-            .expect("key")
-            .public_key()
-            .expect("public")
-    }
+    use crate::mothers::device_auth_public_key;
 
     fn id(number: u8) -> DeviceId {
         DeviceId::new(number).expect("valid id")
@@ -144,7 +138,8 @@ mod tests {
     #[test]
     fn a_device_key_dropped_at_the_cap_never_becomes_active_under_a_later_list_that_lists_it() {
         let held_len = MAX_DEVICE_ENTRIES - 2;
-        let pool: Vec<DeviceAuthPublicKey> = (0..held_len).map(|_| new_key()).collect();
+        let pool: Vec<DeviceAuthPublicKey> =
+            (0..held_len).map(|_| device_auth_public_key()).collect();
         let revoked_under_one =
             |keys: &[DeviceAuthPublicKey]| -> Vec<(u8, DeviceAuthPublicKey, bool)> {
                 keys.iter().map(|key| (1, *key, true)).collect()
@@ -155,7 +150,11 @@ mod tests {
         held_entries.push((2, active, false));
         // Received: drops the oldest key, revokes the active key and three
         // unknown keys; the union is one over the cap, with room for two.
-        let mut unknown = [new_key(), new_key(), new_key()];
+        let mut unknown = [
+            device_auth_public_key(),
+            device_auth_public_key(),
+            device_auth_public_key(),
+        ];
         unknown.sort_by_key(DeviceAuthPublicKey::serialize);
         let mut received_entries = revoked_under_one(&pool[1..held_len - 1]);
         received_entries.push((2, active, true));
@@ -163,6 +162,12 @@ mod tests {
         let held = set_of(&held_entries);
         let joined =
             join_known(Some(&held), set_of(&received_entries)).expect("the fallback joins");
+        for kept in &unknown[..2] {
+            assert!(
+                matches!(joined.status(kept), Some(DeviceStatus::Revoked(_))),
+                "a tombstone the contact has room for is kept"
+            );
+        }
         let dropped = unknown[2];
         assert_eq!(
             joined.status(&dropped),

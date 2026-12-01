@@ -15,6 +15,7 @@ use pigeon_crypto::dual_signature::dual_sign;
 use pigeon_crypto::identity_records::device_join::{AcceptOutcome, DeviceListJoin};
 use pigeon_crypto::identity_records::device_list::observation::notice::OwnDeviceNoticeKind;
 use pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition;
+use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_proto::identity_records::{
     DEVICE_LIST_DOMAIN, DeviceEntry, DeviceList, DeviceState, IdentityRecordFields as _,
     RecordExtras, RecordSignature, Signed,
@@ -22,7 +23,7 @@ use pigeon_proto::identity_records::{
 
 use super::{
     Account, DeviceAuthPublicKey, Pair, RecordError, StoredCheckpoint, VerifiedDeviceList, alice,
-    is_active, new_key, rebuild_under, revoked_pairs_of, stored_checkpoint_of,
+    is_active, rebuild_under, revoked_pairs_of, stored_checkpoint_of,
 };
 
 /// One entry of a signed list: id, key, revoked, `added_at`.
@@ -109,7 +110,7 @@ fn stored_sets(joined: &VerifiedDeviceList, newest: &VerifiedDeviceList) -> Vec<
 
 #[test]
 fn a_stored_checkpoint_refuses_what_the_held_state_rule_refuses() {
-    let key = new_key();
+    let key = device_auth_public_key();
     assert!(
         StoredCheckpoint::new(15, 1, &[(key, 16)]).is_ok(),
         "control"
@@ -132,7 +133,11 @@ fn a_stored_checkpoint_refuses_what_the_held_state_rule_refuses() {
 #[test]
 fn a_reload_under_the_stored_checkpoint_keeps_the_joined_floor_the_newest_list_lacks() {
     let account = alice();
-    let (k, l, m) = (new_key(), new_key(), new_key());
+    let (k, l, m) = (
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+    );
     // v20 compacted K (floor 15); v21 has no floor and lists K again under its
     // original `added_at`: the join keeps the floor, and K stays revoked.
     let v20 = list(
@@ -177,7 +182,7 @@ fn a_reload_under_the_stored_checkpoint_keeps_the_joined_floor_the_newest_list_l
 #[test]
 fn a_rebuild_with_the_joined_floor_and_a_lower_count_admits_more_than_the_joined_list() {
     let account = alice();
-    let (l, m) = (new_key(), new_key());
+    let (l, m) = (device_auth_public_key(), device_auth_public_key());
     let v20 = list(
         &account,
         20,
@@ -214,7 +219,7 @@ fn a_rebuild_with_the_joined_floor_and_a_lower_count_admits_more_than_the_joined
 #[test]
 fn a_rebuild_under_another_added_at_admits_more_than_the_joined_list() {
     let account = alice();
-    let (k, l) = (new_key(), new_key());
+    let (k, l) = (device_auth_public_key(), device_auth_public_key());
     let v5 = list(&account, 5, (0, 0), &[(1, k, false, 1), (2, l, false, 3)]);
     let joined = verify(&account, &v5, None);
     let honest = stored_checkpoint_of(&joined, &[&stored_sets(&joined, &joined)]);
@@ -245,7 +250,11 @@ fn accepted(account: &Account, bytes: &[u8], current: Option<&DeviceListJoin>) -
 #[test]
 fn a_join_names_the_keys_a_floor_dropped_since_the_join_before_it() {
     let account = alice();
-    let (k, l, m) = (new_key(), new_key(), new_key());
+    let (k, l, m) = (
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+    );
     let v5 = list(&account, 5, (0, 0), &[(1, k, false, 1), (2, l, false, 3)]);
     let v10 = list(&account, 10, (0, 0), &[(1, k, true, 1), (2, l, false, 3)]);
     let v20 = list(
@@ -269,7 +278,7 @@ fn a_join_names_the_keys_a_floor_dropped_since_the_join_before_it() {
 #[test]
 fn an_observed_set_reads_no_key_its_floor_dropped_as_a_new_listing() {
     let account = alice();
-    let (own, k) = (new_key(), new_key());
+    let (own, k) = (device_auth_public_key(), device_auth_public_key());
     let v5 = list(&account, 5, (0, 0), &[(1, own, false, 1), (2, k, true, 2)]);
     let baseline =
         ObservedTransition::account_creation(&verify(&account, &v5, None), &own).expect("baseline");
@@ -318,7 +327,7 @@ fn an_observed_set_reads_no_key_its_floor_dropped_as_a_new_listing() {
 #[test]
 fn a_held_sibling_a_floor_omits_below_it_is_removed_and_dropped_in_one_step() {
     let account = alice();
-    let (own, sibling) = (new_key(), new_key());
+    let (own, sibling) = (device_auth_public_key(), device_auth_public_key());
     let v5 = list(
         &account,
         5,
@@ -356,7 +365,7 @@ fn a_held_sibling_a_floor_omits_below_it_is_removed_and_dropped_in_one_step() {
 #[test]
 fn a_count_above_the_held_one_raises_one_aggregate_of_the_keys_this_device_never_saw() {
     let account = alice();
-    let (own, sibling) = (new_key(), new_key());
+    let (own, sibling) = (device_auth_public_key(), device_auth_public_key());
     let v17 = list(
         &account,
         17,

@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use pigeon_proto::directory::OneTimePrekey;
+use pigeon_proto::identity_records::{DeviceList, RecordSignature, Signed};
 
 use crate::account::IdentityPqKeyHash;
 use crate::account::claim::ClaimedPqKeyHash;
@@ -31,6 +32,33 @@ use crate::session::first_message::{
 };
 use crate::session::peer::SessionPeer;
 use crate::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
+
+/// The same signed `DeviceList` with one bit of its `XEdDSA` signature
+/// flipped.
+pub(crate) fn corrupt_classical(bytes: &[u8]) -> Vec<u8> {
+    let signed = Signed::<DeviceList>::decode(bytes).expect("decodes");
+    let mut classical = *signed.signature.classical();
+    classical[0] ^= 1;
+    let post_quantum = Box::new(*signed.signature.post_quantum());
+    let corrupted = Signed {
+        fields: signed.fields,
+        signature: RecordSignature::new(classical, post_quantum),
+    };
+    corrupted.encode().expect("encodes")
+}
+
+/// The same signed `DeviceList` with one bit of its ML-DSA-87 signature
+/// flipped.
+pub(crate) fn corrupt_post_quantum(bytes: &[u8]) -> Vec<u8> {
+    let signed = Signed::<DeviceList>::decode(bytes).expect("decodes");
+    let mut post_quantum = Box::new(*signed.signature.post_quantum());
+    post_quantum[0] ^= 1;
+    let corrupted = Signed {
+        fields: signed.fields,
+        signature: RecordSignature::new(*signed.signature.classical(), post_quantum),
+    };
+    corrupted.encode().expect("encodes")
+}
 
 /// ADR 0001 section 2.4 vector 1 seed. A test string, not an account.
 pub(crate) const SEED_V1: &[u8; 64] =

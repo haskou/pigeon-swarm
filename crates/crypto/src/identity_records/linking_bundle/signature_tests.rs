@@ -49,30 +49,23 @@ fn the_signed_message_is_1873_bytes_domain_account_and_the_first_1817_bytes() {
     assert_eq!(&message[56..], &bytes[..1817]);
 }
 
+/// A foreign key over the bundle's account, and the bundle's own key over the
+/// foreign account (the verifier derives the account from the key).
 #[test]
-fn a_bundle_signed_by_a_foreign_key_is_refused() {
+fn a_bundle_signature_by_a_foreign_key_or_for_another_account_is_refused() {
     let identity = identity();
     let foreign = super::tests::identity();
-    let bytes = forge(
-        &fields_of(&identity),
-        identity.temporary_id().as_bytes(),
-        &foreign,
-    );
-    assert_eq!(refused(&bytes), LinkingBundleError::InvalidSignature);
-}
-
-#[test]
-fn a_bundle_signature_made_for_another_account_is_refused() {
-    // The foreign key signs the message of its own account, but the bundle
-    // names the other identity: the verifier derives the account from the key.
-    let identity = identity();
-    let foreign = super::tests::identity();
-    let bytes = forge(
-        &fields_of(&identity),
-        foreign.temporary_id().as_bytes(),
-        &identity,
-    );
-    assert_eq!(refused(&bytes), LinkingBundleError::InvalidSignature);
+    for (case, account, signer) in [
+        ("a foreign key", identity.temporary_id(), &foreign),
+        ("another account", foreign.temporary_id(), &identity),
+    ] {
+        let bytes = forge(&fields_of(&identity), account.as_bytes(), signer);
+        assert_eq!(
+            refused(&bytes),
+            LinkingBundleError::InvalidSignature,
+            "{case}"
+        );
+    }
 }
 
 #[test]

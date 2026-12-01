@@ -168,6 +168,7 @@ mod tests {
         WrappedDatabaseKey, create_database_key, open_database_key,
     };
     use crate::random::tests::{counting, derive_with, kat, with_planted_r};
+    use crate::test_support::nonce_context;
 
     fn registration_id() -> RegistrationId {
         RegistrationId::new(4242).expect("valid")
@@ -290,16 +291,6 @@ mod tests {
 
     fn nonce_of(wrapped: &WrappedDeviceAuthKey) -> [u8; NONCE_LEN] {
         wrapped.nonce()
-    }
-
-    fn nonce_context(associated_data: &[u8]) -> Vec<u8> {
-        [
-            random::length_prefix(associated_data)
-                .expect("short")
-                .as_slice(),
-            associated_data,
-        ]
-        .concat()
     }
 
     /// ADR 0013 rule 3.8.2: the row 23 derivation against the OpenSSL known

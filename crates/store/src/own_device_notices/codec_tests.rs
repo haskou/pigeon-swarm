@@ -5,10 +5,10 @@
 //! Real device keys; the record holds no secret.
 
 use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::identity_records::device_list::observation::notice::{
     NoticeAnswerState, OwnDeviceNotice, OwnDeviceNoticeKind,
 };
+use pigeon_crypto::mothers::device_auth_public_key;
 
 use super::codec::{MAX_NOTICES, Notices};
 use super::{ChangeId, NoticeId, StoredNotice};
@@ -32,10 +32,7 @@ const BARE: usize = SUBJECT + 1;
 const AGGREGATE: usize = SUBJECT + 1 + 4;
 
 fn keyed(notice_id: u64, change_id: u64, kind: OwnDeviceNoticeKind) -> StoredNotice {
-    let key = DeviceAuthKey::generate_for_tests()
-        .expect("key")
-        .public_key()
-        .expect("public");
+    let key = device_auth_public_key();
     let device_id = DeviceId::new(2).expect("id");
     StoredNotice {
         notice_id: NoticeId(notice_id),

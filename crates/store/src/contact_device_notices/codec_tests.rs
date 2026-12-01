@@ -3,7 +3,7 @@
 //! other shape is refused. Real device keys, no double.
 
 use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::device_auth::DeviceAuthKey;
+use pigeon_crypto::mothers::device_auth_public_key;
 
 use super::codec::{Aggregate, Entry, MAX_ENTRIES, Notices, decode, encode};
 use super::{ContactError, MAX_REVOKED_KEYS, StoreError};
@@ -20,10 +20,7 @@ fn ascending(count: usize) -> Vec<Entry> {
     let mut entries: Vec<Entry> = (0..count)
         .map(|index| Entry {
             device_id: DeviceId::new(u8::try_from(index % 127 + 1).unwrap()).unwrap(),
-            key: DeviceAuthKey::generate_for_tests()
-                .unwrap()
-                .public_key()
-                .unwrap(),
+            key: device_auth_public_key(),
             raised_at_unix_seconds: 1_700_000_000 + index as u64,
         })
         .collect();

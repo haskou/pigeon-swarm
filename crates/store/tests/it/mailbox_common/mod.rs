@@ -6,38 +6,22 @@
 
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pigeon_crypto::local_protection::RootKey;
-use pigeon_crypto::local_protection::database_key::{
-    DatabaseKey, WrappedDatabaseKey, open_database_key,
-};
 use pigeon_crypto::mailbox_key::MailboxKey;
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox_id::MailboxId;
-use pigeon_store::database::Database;
 
 use crate::shared::FixedClock;
-pub(crate) use crate::shared::real_keys;
+pub(crate) use crate::shared::{new_database, real_keys, reopen};
 
 /// A second, unrelated root key.
 pub fn other_root_key() -> RootKey {
     real_keys("another profile's password").0
-}
-
-pub fn new_database(directory: &tempfile::TempDir, key: &DatabaseKey) -> (PathBuf, Database) {
-    let path = directory.path().join("profile.db");
-    let database = Database::create(&path, key).unwrap();
-    (path, database)
-}
-
-/// Closes and reopens the database the way a restart does.
-pub fn reopen(path: &Path, root_key: &RootKey, wrapped: &WrappedDatabaseKey) -> Database {
-    let key = open_database_key(root_key, wrapped).unwrap();
-    Database::open(path, &key).unwrap()
 }
 
 pub fn network(bytes: &[u8]) -> NetworkId {

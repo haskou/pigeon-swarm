@@ -3,21 +3,15 @@
 //! on bytes only (no database): the compare-and-swap and the transaction are
 //! covered by `tests/it/own_records.rs` with a real `SQLCipher` file.
 
-use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_crypto::mothers::device_auth_public_key;
 
 use super::{KEY_LEN, MAX_OFFERED_KEYS, OfferedKeys};
 use crate::error::{OwnRecordError, StoreError};
 
-fn key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
-}
-
 /// Keys in the byte order the encoder writes them.
 fn sorted_keys(count: usize) -> Vec<DeviceAuthPublicKey> {
-    let mut keys: Vec<_> = (0..count).map(|_| key()).collect();
+    let mut keys: Vec<_> = (0..count).map(|_| device_auth_public_key()).collect();
     keys.sort_by_key(DeviceAuthPublicKey::serialize);
     keys
 }
@@ -34,7 +28,7 @@ fn record(format: u8, count: u16, keys: &[[u8; KEY_LEN]]) -> Vec<u8> {
 
 #[test]
 fn the_stored_key_width_is_the_serialized_width_of_a_device_key() {
-    assert_eq!(key().serialize().len(), KEY_LEN);
+    assert_eq!(device_auth_public_key().serialize().len(), KEY_LEN);
 }
 
 #[test]
@@ -55,7 +49,7 @@ fn the_empty_set_has_one_encoding_and_decodes() {
 
 #[test]
 fn adding_a_key_twice_changes_nothing() {
-    let one = key();
+    let one = device_auth_public_key();
     let set = OfferedKeys::new().with(one).unwrap();
     assert_eq!(set.with(one).unwrap(), set);
 }
@@ -82,7 +76,7 @@ fn a_set_over_the_cap_is_refused_and_nothing_is_dropped() {
     }
     assert_eq!(set.len(), MAX_OFFERED_KEYS);
     assert_eq!(
-        set.with(key()),
+        set.with(device_auth_public_key()),
         Err(StoreError::OwnRecord(OwnRecordError::OfferedKeysFull))
     );
 }
@@ -174,7 +168,7 @@ fn keys_out_of_order_or_repeated_are_refused() {
 
 #[test]
 fn a_key_that_is_not_a_canonical_device_key_is_refused() {
-    let good = key().serialize();
+    let good = device_auth_public_key().serialize();
     let mut wrong_type = good;
     wrong_type[0] = 0x04;
     let mut zero_type = good;

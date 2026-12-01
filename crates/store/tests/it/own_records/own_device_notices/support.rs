@@ -2,7 +2,7 @@
 //! The fixtures of the own-device notice tests: record names, the owner with its real identity keys, and the observed sets.
 
 use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity::IdentityPrivateKey;
 use pigeon_crypto::identity_pq::IdentityPqKey;
 use pigeon_crypto::identity_records::device_list::observation::anchor::OwnDeviceAnchor;
@@ -10,6 +10,7 @@ use pigeon_crypto::identity_records::device_list::observation::observed_set::Obs
 use pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition;
 use pigeon_crypto::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
+use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_crypto::seed::Seed;
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
@@ -53,7 +54,7 @@ impl Owner {
         Self {
             identity: seed.identity().expect("identity"),
             identity_pq: seed.identity_pq().expect("pq identity"),
-            own: new_key(),
+            own: device_auth_public_key(),
             anchor: RefCell::new(None),
         }
     }
@@ -117,13 +118,6 @@ impl Owner {
     pub(crate) fn account_set(&self, database: &pigeon_store::database::Database) -> ObservedSet {
         load_observed_set(database, self.keys().account_id()).expect("loads")
     }
-}
-
-pub(crate) fn new_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .expect("key")
-        .public_key()
-        .expect("public")
 }
 
 pub(crate) fn id(number: u8) -> DeviceId {

@@ -96,38 +96,34 @@ fn a_set_at_the_cap_refuses_one_more_key_and_is_kept_with_the_ones_it_held() {
     assert_eq!(loaded.one_time_prekey_ids(), held);
 }
 
+/// The seal binds the registration id and the device id: a record loaded for
+/// another one does not open, and that is a store error, not a wrong password.
 #[test]
-fn a_record_sealed_for_another_registration_id_is_a_store_error_not_a_wrong_password() {
+fn a_record_sealed_for_another_registration_or_device_id_is_a_store_error_not_a_wrong_password() {
     let (root_key, database_key, _) = real_keys();
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     private_prekeys::keep(&database, &root_key, &prekeys(1, 7, 2)).unwrap();
 
-    let error = private_prekeys::load(&database, &root_key, registration(8), device(1))
+    for (case, registration_id, device_id) in [
+        ("another registration id", 8, 1),
+        ("another device id", 7, 2),
+    ] {
+        let error = private_prekeys::load(
+            &database,
+            &root_key,
+            registration(registration_id),
+            device(device_id),
+        )
         .err()
         .unwrap();
 
-    assert_eq!(
-        error,
-        StoreError::Prekey(PrekeyError::PrivatePrekeysDoNotOpen)
-    );
-}
-
-#[test]
-fn a_record_sealed_for_another_device_id_is_a_store_error_not_a_wrong_password() {
-    let (root_key, database_key, _) = real_keys();
-    let directory = tempfile::tempdir().unwrap();
-    let (_, database) = new_database(&directory, &database_key);
-    private_prekeys::keep(&database, &root_key, &prekeys(1, 7, 2)).unwrap();
-
-    let error = private_prekeys::load(&database, &root_key, registration(7), device(2))
-        .err()
-        .unwrap();
-
-    assert_eq!(
-        error,
-        StoreError::Prekey(PrekeyError::PrivatePrekeysDoNotOpen)
-    );
+        assert_eq!(
+            error,
+            StoreError::Prekey(PrekeyError::PrivatePrekeysDoNotOpen),
+            "{case}"
+        );
+    }
 }
 
 #[test]

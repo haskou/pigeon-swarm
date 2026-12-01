@@ -2,7 +2,7 @@
 //! Committing a transition: load after a restart, stale reads, rollback, answers, the cap and malformed records.
 
 use super::support::{
-    ANCHOR_RECORD, NOTICES_RECORD, OBSERVED_SET_RECORD, Owner, RAISED_AT, commit, new_key, set_of,
+    ANCHOR_RECORD, NOTICES_RECORD, OBSERVED_SET_RECORD, Owner, RAISED_AT, commit, set_of,
 };
 use crate::own_records::support::Profile;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
@@ -12,6 +12,7 @@ use pigeon_crypto::identity_records::device_list::observation::notice::{
     NoticeAnswer, NoticeAnswerState, OwnDeviceNoticeKind,
 };
 use pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition;
+use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_proto::identity_records::{
     DEVICE_LIST_DOMAIN, DeviceEntry, DeviceList, DeviceState, IdentityRecordFields as _,
     MAX_DEVICE_ENTRIES, RecordExtras, RecordSignature, Signed,
@@ -27,12 +28,12 @@ use pigeon_store::own_records::{Observed, OwnRecords, replace_in};
 fn a_committed_transition_and_its_notices_load_back_after_a_restart() {
     let mut profile = Profile::new();
     let owner = Owner::new();
-    let sibling = new_key();
+    let sibling = device_auth_public_key();
     let start = set_of(&[(1, owner.own, false), (2, sibling, false)]);
     assert!(owner.account_set(&profile.database).is_empty());
     let baseline = owner.baseline(&start);
     assert_eq!(commit(&profile.database, &baseline, RAISED_AT), Ok(None));
-    let added = new_key();
+    let added = device_auth_public_key();
     let transition = owner.observe(
         2,
         &set_of(&[(1, owner.own, false), (2, sibling, true), (3, added, false)]),
@@ -89,12 +90,12 @@ fn a_transition_from_a_stale_read_is_refused_and_writes_nothing() {
     // Two paths observe from the same read; the second commit loses.
     let first = owner.observe(
         2,
-        &set_of(&[(1, owner.own, false), (2, new_key(), false)]),
+        &set_of(&[(1, owner.own, false), (2, device_auth_public_key(), false)]),
         baseline.observed(),
     );
     let second = owner.observe(
         2,
-        &set_of(&[(1, owner.own, false), (3, new_key(), false)]),
+        &set_of(&[(1, owner.own, false), (3, device_auth_public_key(), false)]),
         baseline.observed(),
     );
     commit(&profile.database, &first, RAISED_AT).expect("first");
@@ -144,8 +145,8 @@ fn answering_a_change_moves_all_its_notices_out_of_pending_once() {
         2,
         &set_of(&[
             (1, owner.own, false),
-            (2, new_key(), false),
-            (3, new_key(), false),
+            (2, device_auth_public_key(), false),
+            (3, device_auth_public_key(), false),
         ]),
         baseline.observed(),
     );
@@ -187,7 +188,9 @@ fn answering_a_change_moves_all_its_notices_out_of_pending_once() {
 fn at_the_cap_a_higher_version_with_an_unheld_key_re_raises_the_one_observation_full_record() {
     let profile = Profile::new();
     let owner = Owner::new();
-    let filler: Vec<_> = (0..MAX_DEVICE_ENTRIES - 1).map(|_| new_key()).collect();
+    let filler: Vec<_> = (0..MAX_DEVICE_ENTRIES - 1)
+        .map(|_| device_auth_public_key())
+        .collect();
     let mut entries = vec![(1, owner.own, false)];
     entries.extend(filler.iter().map(|key| (2, *key, true)));
     let baseline = owner.baseline(&set_of(&entries));
@@ -197,7 +200,7 @@ fn at_the_cap_a_higher_version_with_an_unheld_key_re_raises_the_one_observation_
     let with_unheld = || {
         let mut entries = vec![(1, owner.own, false)];
         entries.extend(filler.iter().skip(1).map(|key| (2, *key, true)));
-        entries.push((3, new_key(), false));
+        entries.push((3, device_auth_public_key(), false));
         set_of(&entries)
     };
     let observed = owner.account_set(&profile.database);
@@ -238,7 +241,7 @@ fn a_malformed_stored_record_is_refused_and_never_overwritten() {
     commit(&profile.database, &baseline, RAISED_AT).expect("baseline");
     let transition = owner.observe(
         2,
-        &set_of(&[(1, owner.own, false), (2, new_key(), false)]),
+        &set_of(&[(1, owner.own, false), (2, device_auth_public_key(), false)]),
         baseline.observed(),
     );
     let mut notices_record = profile.database.get(NOTICES_RECORD).expect("read");
@@ -355,7 +358,7 @@ fn a_floor_that_drops_a_baseline_tombstone_writes_the_anchor_without_it_in_that_
     let profile = Profile::new();
     let owner = Owner::new();
     let tombstone = loop {
-        let key = new_key();
+        let key = device_auth_public_key();
         if key.serialize() > owner.own.serialize() {
             break key;
         }
@@ -400,7 +403,11 @@ fn commit_list(
 fn a_floor_deletes_the_answered_notices_of_the_keys_it_drops_and_folds_their_pending_ones() {
     let profile = Profile::new();
     let owner = Owner::new();
-    let (s, p, u) = (new_key(), new_key(), new_key());
+    let (s, p, u) = (
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+    );
     let own = (1, owner.own, false, 1);
     let baseline = owner.baseline(&set_of(&[
         (1, owner.own, false),
@@ -487,7 +494,7 @@ fn a_store_at_3_199_notices_still_commits_a_floor_step_that_drops_keys_and_raise
     const BOUND: u64 = 3 * 1_024 + 125 + 1 + 1;
     let profile = Profile::new();
     let owner = Owner::new();
-    let (d, m) = (new_key(), new_key());
+    let (d, m) = (device_auth_public_key(), device_auth_public_key());
     let own = (1, owner.own, false, 1);
     let baseline = owner.baseline(&set_of(&[(1, owner.own, false), (2, d, false)]));
     commit(&profile.database, &baseline, RAISED_AT).expect("baseline");
@@ -541,7 +548,7 @@ fn a_store_at_3_199_notices_still_commits_a_floor_step_that_drops_keys_and_raise
 fn a_notice_the_floor_step_raises_for_a_key_it_drops_folds_into_the_pending_aggregate() {
     let profile = Profile::new();
     let owner = Owner::new();
-    let (s, z) = (new_key(), new_key());
+    let (s, z) = (device_auth_public_key(), device_auth_public_key());
     let own = (1, owner.own, false, 1);
     let baseline = owner.baseline(&set_of(&[(1, owner.own, false), (2, s, false)]));
     commit(&profile.database, &baseline, RAISED_AT).expect("baseline");
@@ -593,7 +600,7 @@ fn a_notice_the_floor_step_raises_for_a_key_it_drops_folds_into_the_pending_aggr
 fn a_new_aggregate_adds_to_the_pending_one_and_replaces_an_answered_one() {
     let profile = Profile::new();
     let owner = Owner::new();
-    let z = new_key();
+    let z = device_auth_public_key();
     let own = (1, owner.own, false, 1);
     let baseline = owner.baseline(&set_of(&[(1, owner.own, false)]));
     commit(&profile.database, &baseline, RAISED_AT).expect("baseline");
@@ -635,7 +642,7 @@ fn a_list_write_is_refused_when_the_stored_anchor_is_not_the_one_the_transition_
     let profile = Profile::new();
     let owner = Owner::new();
     let tombstone = loop {
-        let key = new_key();
+        let key = device_auth_public_key();
         if key.serialize() > owner.own.serialize() {
             break key;
         }

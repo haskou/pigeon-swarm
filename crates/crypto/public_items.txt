@@ -1079,6 +1079,7 @@ fn mothers::account_keys_b()->Result<AccountKeys,RecordError>
 fn mothers::account_keys_c()->Result<AccountKeys,RecordError>
 fn mothers::account_keys_d()->Result<AccountKeys,RecordError>
 fn mothers::account_keys_e()->Result<AccountKeys,RecordError>
+fn mothers::device_auth_public_key()->DeviceAuthPublicKey
 fn mothers::seed_a()->Result<Seed,SeedError>
 fn mothers::seed_b()->Result<Seed,SeedError>
 fn mothers::seed_c()->Result<Seed,SeedError>

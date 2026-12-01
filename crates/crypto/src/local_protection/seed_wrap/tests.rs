@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::random::tests::{counting, derive_with, kat, with_planted_r};
+use crate::test_support::nonce_context;
 
 /// A canonical seed (64 bytes of `[0-9a-z]`), the seed input of
 /// `tests/vectors/hedge_kat_openssl.sh`. A test value, not the seed of any
@@ -211,16 +212,6 @@ fn the_aad_is_purpose_then_version_then_the_account_id() {
     expected.push(1);
     expected.extend_from_slice(&id);
     assert_eq!(seed_aad(1, &id).as_slice(), expected.as_slice());
-}
-
-fn nonce_context(associated_data: &[u8]) -> Vec<u8> {
-    [
-        random::length_prefix(associated_data)
-            .expect("short")
-            .as_slice(),
-        associated_data,
-    ]
-    .concat()
 }
 
 fn nonce_of(sealed: &SealedSeed) -> [u8; NONCE_LEN] {

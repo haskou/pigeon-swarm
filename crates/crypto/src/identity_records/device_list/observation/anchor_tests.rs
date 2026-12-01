@@ -12,10 +12,12 @@ use super::anchor::OwnDeviceAnchor;
 use super::error::ObservationError;
 use super::notice::OwnDeviceNoticeKind::{SiblingRemoved, ThisDeviceDisplaced};
 use super::observed_set::ObservedSet;
-use super::tests::{Owner, about, corrupt_classical, key_ordered, new_key, raised};
+use super::tests::{Owner, about, key_ordered, raised};
 use super::transition::ObservedTransition;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::dual_signature::verification_count::{self, NONE, ONE_DUAL_VERIFY};
+use crate::mothers::device_auth_public_key;
+use crate::test_directory::corrupt_classical;
 use crate::test_directory::{SEED_V2, TestAccount, device};
 
 /// The keys of `keys`, in byte order.
@@ -32,7 +34,7 @@ fn sorted(keys: &[DeviceAuthPublicKey]) -> Vec<DeviceAuthPublicKey> {
 fn relinked() -> (Owner, DeviceAuthPublicKey, DeviceAuthPublicKey, ObservedSet) {
     let owner = Owner::new();
     let old = key_ordered(&owner.own, true);
-    let sibling = new_key();
+    let sibling = device_auth_public_key();
     let activation = owner.activated(
         &[(1, old, true), (2, sibling, false)],
         &[(1, owner.own, false), (1, old, true), (2, sibling, false)],
@@ -102,7 +104,7 @@ fn a_revocation_between_provisioning_and_linking_under_the_listing_id_is_in_the_
  {
     let owner = Owner::new();
     let old = key_ordered(&owner.own, true);
-    let sibling = new_key();
+    let sibling = device_auth_public_key();
     // Window 1: the provisioning list still lists the old key under 1; the
     // user revokes it during the linking, so A9 gives this device id 1.
     let activation = owner.activated(
@@ -119,7 +121,7 @@ fn a_revocation_between_provisioning_and_linking_under_the_listing_id_is_in_the_
 fn a_revocation_between_linking_and_activation_under_another_id_raises_no_notice_on_the_linking_list()
  {
     let owner = Owner::new();
-    let (existing, sibling) = (new_key(), key_ordered(&owner.own, true));
+    let (existing, sibling) = (device_auth_public_key(), key_ordered(&owner.own, true));
     // Window 2: A9 lists this device under 3; the sibling under 2 is revoked
     // before the activation.
     let activation = owner.activated(
@@ -206,7 +208,7 @@ fn the_baseline_tombstone_set_holds_only_revoked_keys_larger_than_the_own_key() 
 #[test]
 fn an_activation_that_does_not_list_the_own_key_or_mixes_accounts_is_refused() {
     let owner = Owner::new();
-    let existing = new_key();
+    let existing = device_auth_public_key();
     let provisioning = owner.verified(2, &[(1, existing, false)]);
     for activation in [
         vec![(1, existing, false)],
@@ -242,7 +244,9 @@ fn an_activation_that_does_not_list_the_own_key_or_mixes_accounts_is_refused() {
 #[test]
 fn an_activation_with_no_room_for_the_own_key_is_refused() {
     let owner = Owner::new();
-    let filler: Vec<_> = (0..MAX_DEVICE_ENTRIES).map(|_| new_key()).collect();
+    let filler: Vec<_> = (0..MAX_DEVICE_ENTRIES)
+        .map(|_| device_auth_public_key())
+        .collect();
     let provisioning: Vec<_> = filler.iter().map(|key| (2, *key, true)).collect();
     // The activation list must leave a key out to list this device.
     let mut activation: Vec<_> = filler.iter().skip(1).map(|key| (2, *key, true)).collect();
@@ -511,7 +515,7 @@ fn a_stored_set_holding_a_revoked_key_below_its_floor_fails_the_anchor() {
 #[test]
 fn a_listed_key_and_the_own_key_below_the_floor_keep_the_anchor() {
     let owner = Owner::new();
-    let listed = new_key();
+    let listed = device_auth_public_key();
     let observed = owner.recovered(&[(1, owner.own, false), (2, listed, false)]);
     let account_id = *observed.account_id();
     let mut bytes = observed.to_bytes();

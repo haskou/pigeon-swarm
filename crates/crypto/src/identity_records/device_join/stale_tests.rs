@@ -19,7 +19,9 @@ use crate::dual_signature::dual_sign;
 use crate::dual_signature::verification_count::{self, NONE, ONE_DUAL_VERIFY};
 use crate::identity_records::device_list::DeviceStatus;
 use crate::seed::Seed;
-use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device, public, set_of};
+use crate::test_directory::{
+    SEED_V1, SEED_V2, TestAccount, corrupt_classical, corrupt_post_quantum, device, public, set_of,
+};
 
 /// The step under test, so the planted-bug control can swap it.
 type Learner = fn(&[u8], &AccountKeys, &DeviceListJoin) -> Result<StaleOutcome, RecordError>;
@@ -46,29 +48,6 @@ fn decode(bytes: &[u8]) -> Signed<DeviceList> {
 
 fn encode(signed: &Signed<DeviceList>) -> Vec<u8> {
     <DeviceList as RecordCodec>::encode(signed).expect("encodes")
-}
-
-/// The same list with one bit of its `XEdDSA` signature flipped.
-pub(super) fn corrupt_classical(bytes: &[u8]) -> Vec<u8> {
-    let signed = decode(bytes);
-    let mut classical = *signed.signature.classical();
-    classical[0] ^= 1;
-    let post_quantum = Box::new(*signed.signature.post_quantum());
-    encode(&Signed {
-        fields: signed.fields,
-        signature: RecordSignature::new(classical, post_quantum),
-    })
-}
-
-/// The same list with one bit of its ML-DSA-87 signature flipped.
-pub(super) fn corrupt_post_quantum(bytes: &[u8]) -> Vec<u8> {
-    let signed = decode(bytes);
-    let mut post_quantum = Box::new(*signed.signature.post_quantum());
-    post_quantum[0] ^= 1;
-    encode(&Signed {
-        fields: signed.fields,
-        signature: RecordSignature::new(*signed.signature.classical(), post_quantum),
-    })
 }
 
 /// The list's own fields signed by the real account under another signing

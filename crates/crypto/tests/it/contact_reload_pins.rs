@@ -24,15 +24,16 @@
 use crate::support;
 
 use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::device_list::reload::StoredCheckpoint;
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, StaleListOutcome, VerifiedDeviceList,
 };
 use pigeon_crypto::mothers::Account;
+use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
-use support::{SEED_V1, SEED_V2};
+use support::{SEED_V1, SEED_V2, listed};
 
 type Pair = (DeviceId, DeviceAuthPublicKey);
 
@@ -225,31 +226,15 @@ fn revoked_pairs_of(list: &VerifiedDeviceList) -> Vec<Pair> {
         .collect()
 }
 
-fn new_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .expect("key")
-        .public_key()
-        .expect("public")
-}
-
 /// Keys sorted ascending, as the list orders them.
 fn sorted_keys(count: usize) -> Vec<DeviceAuthPublicKey> {
-    let mut keys: Vec<DeviceAuthPublicKey> = (0..count).map(|_| new_key()).collect();
+    let mut keys: Vec<DeviceAuthPublicKey> = (0..count).map(|_| device_auth_public_key()).collect();
     keys.sort_by_key(DeviceAuthPublicKey::serialize);
     keys
 }
 
 fn id(number: u8) -> DeviceId {
     DeviceId::new(number).expect("valid id")
-}
-
-/// A set of listed devices, each `(id, key)` added by the owner's operation.
-fn listed(entries: &[(u8, DeviceAuthPublicKey)]) -> DeviceSet {
-    let mut set = DeviceSet::new();
-    for (number, key) in entries {
-        set.add(id(*number), *key).expect("free id");
-    }
-    set
 }
 
 /// The owner merge of two sets of listed devices (two devices linked
@@ -280,7 +265,7 @@ fn r6_contact() -> (
     DeviceAuthPublicKey,
 ) {
     let keys = sorted_keys(2);
-    let (small, large, k1) = (keys[0], keys[1], new_key());
+    let (small, large, k1) = (keys[0], keys[1], device_auth_public_key());
     let mut contact = Contact::first(10, &listed(&[(1, k1), (2, large)]));
     contact.accept(21, &listed(&[(1, k1), (2, small)]));
     assert_eq!(contact.status(&large), Some(DeviceStatus::Active(id(2))));
@@ -328,7 +313,7 @@ fn r7_contact() -> (
     DeviceAuthPublicKey,
 ) {
     let keys = sorted_keys(2);
-    let (key_q, key_m, k1) = (keys[0], keys[1], new_key());
+    let (key_q, key_m, k1) = (keys[0], keys[1], device_auth_public_key());
     let mut contact = Contact::first(10, &listed(&[(1, k1), (5, key_m)]));
     contact.accept(11, &listed(&[(1, k1), (5, key_q)]));
     contact.accept(21, &listed(&[(1, k1), (7, key_m)]));
@@ -363,7 +348,7 @@ fn a_key_listed_under_another_id_is_not_active_after_a_reload() {
 #[test]
 fn a_standby_key_listed_by_three_list_versions_is_counted_once_and_never_active() {
     let keys = sorted_keys(2);
-    let (standby, larger, k1) = (keys[0], keys[1], new_key());
+    let (standby, larger, k1) = (keys[0], keys[1], device_auth_public_key());
     let all_three = merged(&[(1, k1), (2, larger)], &[(2, standby)]);
     let mut contact = Contact::first(20, &all_three);
     let first_count = contact.joined.held_entry_count();
@@ -392,7 +377,7 @@ fn a_standby_key_listed_by_three_list_versions_is_counted_once_and_never_active(
 #[test]
 fn a_pin_the_joined_list_never_held_makes_no_key_active() {
     let account = alice();
-    let (k1, x) = (new_key(), new_key());
+    let (k1, x) = (device_auth_public_key(), device_auth_public_key());
     let newest = alone(&account, 21, &listed(&[(1, k1)]));
     let reloaded = rebuild_restricted(&newest, &[(id(1), k1)], &[(id(3), x)], &[]).unwrap();
 
@@ -425,9 +410,11 @@ fn pinned_s(
     account: &Account,
     fillers: usize,
 ) -> (VerifiedDeviceList, DeviceAuthPublicKey, DeviceAuthPublicKey) {
-    let (k1, s) = (new_key(), new_key());
+    let (k1, s) = (device_auth_public_key(), device_auth_public_key());
     let newest = alone(account, 21, &listed(&[(1, k1), (2, s)]));
-    let stored: Vec<Pair> = (0..fillers).map(|_| (id(9), new_key())).collect();
+    let stored: Vec<Pair> = (0..fillers)
+        .map(|_| (id(9), device_auth_public_key()))
+        .collect();
     let reloaded = rebuild_restricted(&newest, &[(id(1), k1)], &[(id(2), s)], &stored).unwrap();
     assert_eq!(
         reloaded.devices().status(&s),
@@ -468,7 +455,7 @@ fn a_pin_survives_the_cap_fallback() {
 
     // A newer list that lists S under its id and adds a key: over the cap, so
     // the fallback, which lifts no pin.
-    let new_device = new_key();
+    let new_device = device_auth_public_key();
     let bytes = signed(&account, 22, &listed(&[(1, k1), (2, s), (3, new_device)]));
     let after = verify(&account, &bytes, Some(&reloaded));
 
@@ -483,7 +470,7 @@ fn a_pin_survives_learn_from_stale() {
     let (reloaded, k1, s) = pinned_s(&account, 0);
 
     // An equal-version fork that lists S under its id and revokes a new key.
-    let unknown = new_key();
+    let unknown = device_auth_public_key();
     let fork = revoking(listed(&[(1, k1), (2, s), (4, unknown)]), &unknown);
     let StaleListOutcome::Learned(learned) =
         learn(&account, &signed(&account, 21, &fork), &reloaded)
@@ -500,7 +487,7 @@ fn a_pin_survives_trusted_revocations() {
     let account = alice();
     let (reloaded, k1, s) = pinned_s(&account, 0);
 
-    let after = apply_trusted(&reloaded, &[(id(4), new_key())]).unwrap();
+    let after = apply_trusted(&reloaded, &[(id(4), device_auth_public_key())]).unwrap();
 
     assert_eq!(after.held_entry_count(), 3);
     assert_pinned_then_lifted(&account, &after, k1, s);
@@ -515,7 +502,7 @@ fn a_pinned_winner_holds_its_id_against_an_addition() {
     // No key is active under id 2, but the pinned key is live there.
     assert_eq!(devices.active_key(id(2)), None);
     assert_eq!(
-        devices.add(id(2), new_key()),
+        devices.add(id(2), device_auth_public_key()),
         Err(RecordError::DeviceIdTaken(2))
     );
 }
@@ -562,7 +549,7 @@ fn a_pinned_key_revoked_at_the_cap_fallback_is_revoked() {
 
     // Over the cap with the new key: the fallback, whose only new tombstone
     // is the one of S.
-    let new_device = new_key();
+    let new_device = device_auth_public_key();
     let newer = revoking(listed(&[(1, k1), (2, s), (3, new_device)]), &s);
     let after = verify(&account, &signed(&account, 22, &newer), Some(&reloaded));
 
@@ -575,7 +562,11 @@ fn a_pinned_key_revoked_at_the_cap_fallback_is_revoked() {
 
 #[test]
 fn a_stale_list_whose_only_new_tombstone_revokes_a_pinned_key_revokes_it() {
-    let (k1, b, s) = (new_key(), new_key(), new_key());
+    let (k1, b, s) = (
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+    );
     let mut contact = Contact::first(21, &listed(&[(1, k1), (3, b), (2, s)]));
     // v22 omits S; after the restart S is pinned under id 2.
     contact.accept(22, &listed(&[(1, k1), (3, b)]));
@@ -616,7 +607,7 @@ fn a_device_set_with_a_pin_is_never_signed() {
         Err(RecordError::Internal)
     );
     // Control: the same keys with nothing pinned are signed.
-    let (k1, s) = (new_key(), new_key());
+    let (k1, s) = (device_auth_public_key(), device_auth_public_key());
     assert!(sign_result(&account, &listed(&[(1, k1), (2, s)])).is_ok());
 }
 
@@ -641,7 +632,11 @@ fn the_reload_pairs_pin_every_other_live_entry_under_its_joined_id() {
     // Under id 2: new standby < carried < holder.
     let keys = sorted_keys(3);
     let (new_standby, carried, holder) = (keys[0], keys[1], keys[2]);
-    let (k1, omitted, moved) = (new_key(), new_key(), new_key());
+    let (k1, omitted, moved) = (
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+    );
     // v10: `carried` is standby under id 2.
     let mut contact = Contact::first(
         10,
@@ -677,7 +672,11 @@ fn the_reload_pairs_pin_every_other_live_entry_under_its_joined_id() {
 #[test]
 fn the_reload_pairs_refuse_another_version() {
     let (contact, ..) = r7_contact();
-    let older = alone(&contact.account, 20, &listed(&[(1, new_key())]));
+    let older = alone(
+        &contact.account,
+        20,
+        &listed(&[(1, device_auth_public_key())]),
+    );
 
     assert_eq!(
         contact.joined.reload_pairs(&older),
@@ -688,7 +687,7 @@ fn the_reload_pairs_refuse_another_version() {
 #[test]
 fn the_reload_pairs_refuse_another_account() {
     let (contact, ..) = r7_contact();
-    let other_account = alone(&bob(), 21, &listed(&[(1, new_key())]));
+    let other_account = alone(&bob(), 21, &listed(&[(1, device_auth_public_key())]));
 
     assert_eq!(
         contact.joined.reload_pairs(&other_account),
@@ -723,7 +722,11 @@ impl AdmitsCase {
         let id_two = sorted_keys(2);
         let id_three = sorted_keys(2);
         let (low, high, small, large) = (id_two[0], id_two[1], id_three[0], id_three[1]);
-        let (k1, pin, revoked) = (new_key(), new_key(), new_key());
+        let (k1, pin, revoked) = (
+            device_auth_public_key(),
+            device_auth_public_key(),
+            device_auth_public_key(),
+        );
         let newest = alone(
             &account,
             30,
@@ -855,7 +858,7 @@ fn admits_refuses_a_reload_that_moves_a_key_to_another_id() {
 fn admits_refuses_a_reload_that_holds_a_live_key_the_joined_list_lacks() {
     let case = AdmitsCase::new();
     let mut pins = case.pins();
-    pins.push((id(9), new_key()));
+    pins.push((id(9), device_auth_public_key()));
 
     let reloaded = case.rebuilt(&case.allowed(), &pins, &case.stored());
 

@@ -109,23 +109,18 @@ impl SessionRecordStore for Table {
 }
 
 #[test]
-fn a_stored_pre_pqxdh_record_is_refused_at_import() {
+fn a_stored_pre_pqxdh_record_or_one_without_spqr_is_refused_at_import() {
     let (alice, bob) = (Peer::of(SEED_V1, 1), Peer::of(SEED_V2, 2));
-    let bytes = stored_form(&bob, &fixture("pre_pqxdh.alice_record"));
+    for name in ["pre_pqxdh.alice_record", "no_spqr.alice_record"] {
+        let bytes = stored_form(&bob, &fixture(name));
 
-    let imported = import(&alice, &bob, bytes);
+        let imported = import(&alice, &bob, bytes);
 
-    assert!(matches!(imported, Err(SessionRecordError::Refused)));
-}
-
-#[test]
-fn a_record_without_spqr_is_refused_at_import() {
-    let (alice, bob) = (Peer::of(SEED_V1, 1), Peer::of(SEED_V2, 2));
-    let bytes = stored_form(&bob, &fixture("no_spqr.alice_record"));
-
-    let imported = import(&alice, &bob, bytes);
-
-    assert!(matches!(imported, Err(SessionRecordError::Refused)));
+        assert!(
+            matches!(imported, Err(SessionRecordError::Refused)),
+            "{name}"
+        );
+    }
 }
 
 #[test]

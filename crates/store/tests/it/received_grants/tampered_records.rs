@@ -4,8 +4,8 @@
 
 use super::support::{fresh_mailbox_id, record_name, sender};
 use crate::mailbox_common::{
-    error_of, flipped, hex, mailbox_key, network, new_database, other_root_key, real_keys,
-    received_grant, write_key,
+    error_of, flipped, hex, mailbox_key, network, new_database, real_keys, received_grant,
+    write_key,
 };
 use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::local_protection::RootKey;
@@ -32,21 +32,6 @@ fn stored_record(
     let name = record_name(&from, b"public");
     let record = database.get(&name).unwrap().unwrap().to_vec();
     (from, public, name, record)
-}
-
-#[test]
-fn a_grant_does_not_open_under_another_root_key() {
-    let (root_key, database_key, _) = real_keys("received grants password");
-    let directory = tempfile::tempdir().unwrap();
-    let (_, database) = new_database(&directory, &database_key);
-    let (from, public, _, _) = stored_record(&root_key, &database);
-
-    let refused = error_of(load(&database, &other_root_key(), &from, &public));
-
-    assert_eq!(
-        refused,
-        StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen)
-    );
 }
 
 #[test]

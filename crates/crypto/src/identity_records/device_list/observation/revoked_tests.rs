@@ -4,8 +4,9 @@
 //! ([`ObservedSet::revoked_keys`]), with real dual-signed lists.
 
 use super::observed_set::{ObservedKeyState, ObservedSet};
-use super::tests::{Owner, new_key};
+use super::tests::Owner;
 use crate::device_auth::DeviceAuthPublicKey;
+use crate::mothers::device_auth_public_key;
 
 /// The observed set of an owner that listed itself, a sibling and a standby
 /// key, after a list that revoked the sibling.
@@ -19,8 +20,8 @@ struct Revoking {
 impl Revoking {
     fn new() -> Self {
         let owner = Owner::new();
-        let revoked = new_key();
-        let listed = new_key();
+        let revoked = device_auth_public_key();
+        let listed = device_auth_public_key();
         let baseline = owner.baseline(&[
             (1, owner.own, false),
             (2, revoked, false),
@@ -60,7 +61,7 @@ fn a_key_the_set_holds_as_listed_is_not_revoked() {
 #[test]
 fn a_key_no_observed_list_showed_is_not_revoked() {
     let scene = Revoking::new();
-    assert!(!scene.observed.is_revoked(&new_key()));
+    assert!(!scene.observed.is_revoked(&device_auth_public_key()));
     assert!(!ObservedSet::empty(*scene.observed.account_id()).is_revoked(&scene.revoked));
 }
 

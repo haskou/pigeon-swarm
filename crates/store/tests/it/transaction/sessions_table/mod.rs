@@ -19,11 +19,12 @@ mod support;
 mod key_rows {
     use pigeon_crypto::account::AccountId;
     use pigeon_crypto::device::DeviceId;
-    use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+    use pigeon_crypto::device_auth::DeviceAuthPublicKey;
     use pigeon_crypto::identity_records::RecordSigner;
     use pigeon_crypto::identity_records::device_list::{
         DeviceSet, RemoteDevice, VerifiedDeviceList,
     };
+    use pigeon_crypto::mothers::device_auth_public_key;
     use pigeon_crypto::seed::Seed;
     use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordKeyPrefix};
     use pigeon_store::database::{Database, Transaction};
@@ -35,13 +36,6 @@ mod key_rows {
 
     const OTHER_SEED: &[u8] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
     const VALUE: &[u8] = b"\x02 an opaque record";
-
-    fn fresh_key() -> DeviceAuthPublicKey {
-        DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap()
-    }
 
     /// `key` as the device `id` of the account of `seed`, from a real verified
     /// list. A list holds a key once, so each id has its own list.
@@ -124,7 +118,7 @@ mod key_rows {
     #[test]
     fn every_row_of_a_key_under_any_device_id_is_deleted() {
         let profile = Profile::new();
-        let key = fresh_key();
+        let key = device_auth_public_key();
         let rows = rows_of(key);
         plant(&profile.database, &rows);
 
@@ -137,13 +131,13 @@ mod key_rows {
     #[test]
     fn a_key_with_no_row_deletes_nothing() {
         let profile = Profile::new();
-        assert_eq!(delete(&profile.database, &fresh_key()), 0);
+        assert_eq!(delete(&profile.database, &device_auth_public_key()), 0);
     }
 
     #[test]
     fn the_rows_of_another_key_of_the_account_stay() {
         let profile = Profile::new();
-        let (key, other) = (fresh_key(), fresh_key());
+        let (key, other) = (device_auth_public_key(), device_auth_public_key());
         let (rows, kept) = (rows_of(key), rows_of(other));
         plant(&profile.database, &rows);
         plant(&profile.database, &kept);
@@ -157,7 +151,7 @@ mod key_rows {
     #[test]
     fn the_rows_of_the_same_key_under_another_account_stay() {
         let profile = Profile::new();
-        let key = fresh_key();
+        let key = device_auth_public_key();
         let rows = rows_of(key);
         let kept: Vec<String> = [1, 12]
             .into_iter()
@@ -225,7 +219,7 @@ mod key_rows {
     #[test]
     fn names_next_to_the_range_and_names_outside_the_sessions_stay() {
         let profile = Profile::new();
-        let key = fresh_key();
+        let key = device_auth_public_key();
         let rows = rows_of(key);
         let kept = names_around_the_range(&prefix_of(&key));
         plant(&profile.database, &rows);
@@ -241,7 +235,7 @@ mod key_rows {
     #[test]
     fn a_rolled_back_delete_keeps_every_row() {
         let profile = Profile::new();
-        let key = fresh_key();
+        let key = device_auth_public_key();
         let rows = rows_of(key);
         plant(&profile.database, &rows);
         let prefix = prefix_of(&key);
@@ -261,7 +255,7 @@ mod key_rows {
     #[test]
     fn a_committed_delete_stays_deleted_after_a_restart() {
         let mut profile = Profile::new();
-        let key = fresh_key();
+        let key = device_auth_public_key();
         let rows = rows_of(key);
         plant(&profile.database, &rows);
 

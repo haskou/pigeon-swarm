@@ -27,7 +27,7 @@ use std::sync::LazyLock;
 use proptest::prelude::*;
 
 use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::dual_signature::dual_sign;
 use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::device_join::{AcceptOutcome, DeviceListJoin, StaleOutcome};
@@ -35,6 +35,7 @@ use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, StaleListOutcome, VerifiedDeviceList,
 };
 use pigeon_crypto::mothers::Account;
+use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_crypto::work_count::{self, NO_WORK, WorkCounts};
 use pigeon_proto::identity_records::{
     DEVICE_LIST_DOMAIN, DeviceEntry, DeviceList, DeviceState, IdentityRecordFields, RECORD_FORMAT,
@@ -68,13 +69,6 @@ const fn tombstone(id: u8, key: DeviceAuthPublicKey, added_at: u64) -> Item {
         revoked: true,
         added_at,
     }
-}
-
-fn new_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .expect("key")
-        .public_key()
-        .expect("public")
 }
 
 fn id(number: u8) -> DeviceId {
@@ -170,7 +164,11 @@ struct Timeline {
 impl Timeline {
     fn new() -> Self {
         let account = Account::of(SEED_V1);
-        let (k, l, m) = (new_key(), new_key(), new_key());
+        let (k, l, m) = (
+            device_auth_public_key(),
+            device_auth_public_key(),
+            device_auth_public_key(),
+        );
         let v5 = list(&account, 5, 0, 0, &[live(1, k, 1), live(2, l, 3)]);
         let v10 = list(&account, 10, 0, 0, &[tombstone(1, k, 1), live(2, l, 3)]);
         let v20 = list(&account, 20, 15, 1, &[live(2, l, 3), live(3, m, 16)]);
@@ -482,7 +480,7 @@ fn a_newer_list_with_a_lower_floor_or_a_relisted_compacted_key_revives_nothing()
 #[test]
 fn a_newer_list_that_drops_a_tombstone_without_a_checkpoint_is_refused() {
     let timeline = Timeline::new();
-    let (l, m, t) = (timeline.l, timeline.m, new_key());
+    let (l, m, t) = (timeline.l, timeline.m, device_auth_public_key());
     let account = &timeline.account;
     let with_t = list(
         account,
@@ -538,8 +536,16 @@ fn accepted(outcome: AcceptOutcome, what: &str) -> DeviceListJoin {
 fn a_device_that_never_saw_a_conflict_list_is_accepted_after_its_lesson() {
     let account = Account::of(SEED_V1);
     let keys = account.keys();
-    let (k, l, n) = (new_key(), new_key(), new_key());
-    let (revoked, revived, unseen) = (new_key(), new_key(), new_key());
+    let (k, l, n) = (
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+    );
+    let (revoked, revived, unseen) = (
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+    );
     let served = list(
         &account,
         18,
@@ -607,7 +613,12 @@ fn a_device_that_never_saw_a_conflict_list_is_accepted_after_its_lesson() {
 fn a_device_that_never_saw_a_stale_list_is_accepted_after_its_lesson() {
     let account = Account::of(SEED_V1);
     let keys = account.keys();
-    let (k, l, j, n) = (new_key(), new_key(), new_key(), new_key());
+    let (k, l, j, n) = (
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+    );
     let join = node(
         &account,
         &[&list(&account, 18, 0, 0, &[live(1, k, 1), live(2, l, 3)])],
@@ -650,8 +661,16 @@ fn a_device_that_never_saw_a_stale_list_is_accepted_after_its_lesson() {
 fn the_rollback_checks_compare_with_the_served_list_after_a_lesson() {
     let account = Account::of(SEED_V1);
     let keys = account.keys();
-    let (k, l, n) = (new_key(), new_key(), new_key());
-    let (omitted, revoked, revived) = (new_key(), new_key(), new_key());
+    let (k, l, n) = (
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+    );
+    let (omitted, revoked, revived) = (
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+    );
     let served = list(
         &account,
         18,
@@ -816,8 +835,12 @@ fn the_stale_step_learns_the_revocations_a_floor_implies() {
 #[test]
 fn a_key_added_below_the_floor_on_an_unseen_fork_arrives_revoked() {
     let account = Account::of(SEED_V1);
-    let (k, t) = (new_key(), new_key());
-    let (fork_g, fork_f, added_n) = (new_key(), new_key(), new_key());
+    let (k, t) = (device_auth_public_key(), device_auth_public_key());
+    let (fork_g, fork_f, added_n) = (
+        device_auth_public_key(),
+        device_auth_public_key(),
+        device_auth_public_key(),
+    );
     // The compacting device's base is v10 (K listed, T revoked); it drops T
     // under floor 10 and adds N at v12.
     let compacted = list(&account, 12, 10, 1, &[live(1, k, 1), live(6, added_n, 12)]);
@@ -898,7 +921,7 @@ const ADDED_AT: [u64; 6] = [1, 2, 4, 6, 8, 9];
 
 static POOL: LazyLock<Pool> = LazyLock::new(|| {
     let account = Account::of(SEED_V1);
-    let keys: [DeviceAuthPublicKey; 6] = std::array::from_fn(|_| new_key());
+    let keys: [DeviceAuthPublicKey; 6] = std::array::from_fn(|_| device_auth_public_key());
     let item = |index: usize, revoked: bool| Item {
         id: u8::try_from(index + 1).expect("small"),
         key: keys[index],

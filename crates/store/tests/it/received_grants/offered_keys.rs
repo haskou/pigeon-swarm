@@ -3,6 +3,7 @@
 
 use super::support::{fresh_mailbox_id, sender};
 use crate::mailbox_common::{network, new_database, real_keys, received_grant, reopen};
+use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_store::error::{MailboxError, OwnRecordError, StoreError};
 use pigeon_store::offered_keys;
 use pigeon_store::offered_keys::OfferedKeys;
@@ -10,20 +11,13 @@ use pigeon_store::received_grants::{GrantOutcome, held_version, load, store, sto
 
 const OFFERED_RECORD: &str = "own.offered_keys.v1";
 
-fn device_key() -> pigeon_crypto::device_auth::DeviceAuthPublicKey {
-    pigeon_crypto::device_auth::DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
-}
-
 #[test]
 fn the_offered_keys_follow_the_documented_layout_and_load_back_after_a_restart() {
     let (root_key, database_key, wrapped) = real_keys("offered keys password");
     let directory = tempfile::tempdir().unwrap();
     let (path, database) = new_database(&directory, &database_key);
     assert!(offered_keys::load(&database).unwrap().is_none());
-    let key = device_key();
+    let key = device_auth_public_key();
     let set = OfferedKeys::new().with(key).unwrap();
 
     offered_keys::replace(&database, None, &set).unwrap();
@@ -42,8 +36,8 @@ fn the_offered_keys_are_replaced_only_while_the_stored_value_is_the_expected_one
     let (_, database_key, _) = real_keys("offered keys password");
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
-    let first = OfferedKeys::new().with(device_key()).unwrap();
-    let second = first.with(device_key()).unwrap();
+    let first = OfferedKeys::new().with(device_auth_public_key()).unwrap();
+    let second = first.with(device_auth_public_key()).unwrap();
     offered_keys::replace(&database, None, &first).unwrap();
 
     for expected in [None, Some(&second)] {
@@ -64,7 +58,7 @@ fn an_edited_record_of_offered_keys_is_malformed_and_is_not_rewritten() {
     let (_, database_key, _) = real_keys("offered keys password");
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
-    let set = OfferedKeys::new().with(device_key()).unwrap();
+    let set = OfferedKeys::new().with(device_auth_public_key()).unwrap();
     offered_keys::replace(&database, None, &set).unwrap();
     let mut edited = database.get(OFFERED_RECORD).unwrap().unwrap().to_vec();
     edited[3] ^= 0xFF;
@@ -91,7 +85,7 @@ fn a_grant_and_the_removal_of_the_offered_key_commit_together() {
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     let (from, public) = (sender('a', 'b'), network(b"public"));
-    let key = device_key();
+    let key = device_auth_public_key();
     let set = OfferedKeys::new().with(key).unwrap();
     offered_keys::replace(&database, None, &set).unwrap();
     let new_grant = received_grant(&public, fresh_mailbox_id(&root_key), 1);
@@ -145,11 +139,11 @@ fn a_lost_swap_of_the_offered_keys_rolls_the_grant_back() {
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     let (from, public) = (sender('a', 'b'), network(b"public"));
-    let key = device_key();
+    let key = device_auth_public_key();
     let set = OfferedKeys::new().with(key).unwrap();
     offered_keys::replace(&database, None, &set).unwrap();
     let new_grant = received_grant(&public, fresh_mailbox_id(&root_key), 1);
-    let not_stored = OfferedKeys::new().with(device_key()).unwrap();
+    let not_stored = OfferedKeys::new().with(device_auth_public_key()).unwrap();
 
     let result = database.transaction(|writes| {
         store_in(writes, &root_key, &from, &new_grant)?;
@@ -182,7 +176,7 @@ fn a_grant_that_conflicts_rolls_back_the_removal_of_the_offered_key() {
         &received_grant(&public, mailbox_id, 1),
     )
     .unwrap();
-    let key = device_key();
+    let key = device_auth_public_key();
     let set = OfferedKeys::new().with(key).unwrap();
     offered_keys::replace(&database, None, &set).unwrap();
     let conflicting = received_grant(&public, mailbox_id, 1);

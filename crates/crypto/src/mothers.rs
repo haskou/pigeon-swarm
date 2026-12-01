@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Test mothers: the fixed test seeds that the tests of every crate share, with
-//! real derivations, so the seeds stay out of product code. Compiled only with
-//! the `test-support` feature (`PAC_MARKERS` of
+//! Test mothers: the fixed test seeds that the tests of every crate share, and
+//! a fresh device key, with real derivations, so the seeds stay out of product
+//! code. Compiled only with the `test-support` feature (`PAC_MARKERS` of
 //! `tools/dev/product-artifact-check.sh`); every public function is non-generic
 //! and `#[inline(never)]` (path `7mothers`); the seed bytes are private
 //! constants.
@@ -14,6 +14,7 @@
 //! from [`RecordSigner::new`] over one seed. Notes: ADR 0001 section 2.7.4,
 //! `mothers.rs`.
 
+use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use crate::error::{RecordError, SeedError};
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::identity_pq::{IdentityPqKey, IdentityPqPublicKey};
@@ -167,6 +168,20 @@ pub fn account_keys_d() -> Result<AccountKeys, RecordError> {
 #[inline(never)]
 pub fn account_keys_e() -> Result<AccountKeys, RecordError> {
     Ok(account_keys_of(SEED_E))
+}
+
+/// A fresh device-auth public key from the product generator, random on every
+/// call, so two calls name two devices; the private half is wiped here (a test
+/// that signs keeps its own `DeviceAuthKey`).
+///
+/// # Panics
+/// If the generator or the public derivation fails; neither happens for a key
+/// of the product generator.
+#[must_use]
+#[inline(never)]
+pub fn device_auth_public_key() -> DeviceAuthPublicKey {
+    let key = built(DeviceAuthKey::generate_for_tests(), "device key");
+    built(key.public_key(), "public half of a device key")
 }
 
 /// A test account: the two identity private keys of one seed, to sign records
@@ -349,7 +364,6 @@ mod tests {
     use super::*;
     use crate::account::{AccountId, IdentityPqKeyHash};
     use crate::device::DeviceId;
-    use crate::device_auth::DeviceAuthKey;
     use crate::identity_records::device_list::VerifiedDeviceList;
     use crate::identity_records::identity_doc::VerifiedIdentityDoc;
     use crate::identity_records::profile::VerifiedProfile;
@@ -519,8 +533,7 @@ mod tests {
 
     #[test]
     fn a_device_list_verifies_under_the_account_and_lists_its_devices() {
-        let key = DeviceAuthKey::generate_for_tests().unwrap();
-        let public = key.public_key().unwrap();
+        let public = device_auth_public_key();
         let id = DeviceId::new(1).unwrap();
         let mut set = DeviceSet::new();
         set.add(id, public).unwrap();
@@ -532,6 +545,20 @@ mod tests {
             assert_eq!(list.version(), 5);
             assert_eq!(list.devices().active(), [(id, public)]);
         }
+    }
+
+    #[test]
+    fn a_device_auth_public_key_is_canonical_and_new_on_every_call() {
+        let first = device_auth_public_key();
+        assert_ne!(
+            first,
+            device_auth_public_key(),
+            "two calls name two devices"
+        );
+        assert_eq!(
+            DeviceAuthPublicKey::from_serialized(&first.serialize()),
+            Ok(first)
+        );
     }
 
     #[test]

@@ -9,6 +9,7 @@ use crate::clock::tests::{FixedClock, clock_at_millis};
 use crate::random::tests::{counting, derive_pieces_with, kat, with_planted_r};
 use crate::seed::Seed;
 use crate::test_directory::offer_holding;
+use crate::test_support::nonce_context;
 
 use super::super::hedge_key::HedgeKey;
 
@@ -37,16 +38,6 @@ fn real_prekeys() -> PrivatePrekeys {
 
 fn nonce_of(sealed: &[u8]) -> [u8; NONCE_LEN] {
     sealed[1..=NONCE_LEN].try_into().expect("nonce")
-}
-
-fn nonce_context(associated_data: &[u8]) -> Vec<u8> {
-    [
-        random::length_prefix(associated_data)
-            .expect("short")
-            .as_slice(),
-        associated_data,
-    ]
-    .concat()
 }
 
 /// The plaintext length of the row 24 known answer (`hedge_kat_openssl.sh`).

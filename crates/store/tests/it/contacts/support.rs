@@ -4,15 +4,15 @@
 use crate::shared;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::local_protection::RootKey;
-use pigeon_crypto::local_protection::database_key::{WrappedDatabaseKey, open_database_key};
+use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
+use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_crypto::seed::Seed;
 use pigeon_store::contacts::{ContactRecord, RevokedKey, SignedRecord, load};
 use pigeon_store::database::Database;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub(crate) const ALICE_SEED: &[u8] =
     b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -45,18 +45,13 @@ impl Profile {
 
     /// A second handle on the same file, as another process has it.
     pub(crate) fn second_handle(&self) -> Database {
-        open(&self.path, &self.root_key, &self.wrapped)
+        shared::reopen(&self.path, &self.root_key, &self.wrapped)
     }
 
     /// Closes and reopens the database the way a restart does.
     pub(crate) fn restart(&mut self) {
-        self.database = open(&self.path, &self.root_key, &self.wrapped);
+        self.database = shared::reopen(&self.path, &self.root_key, &self.wrapped);
     }
-}
-
-pub(crate) fn open(path: &Path, root_key: &RootKey, wrapped: &WrappedDatabaseKey) -> Database {
-    let key = open_database_key(root_key, wrapped).unwrap();
-    Database::open(path, &key).unwrap()
 }
 
 /// The account of `seed` and the ML-DSA-87 key a contact of it is pinned to,
@@ -119,13 +114,7 @@ pub(crate) fn edited(profile: &Profile, account_id: &AccountId, edit: impl FnOnc
 }
 
 pub(crate) fn revoked_key(id: u8) -> RevokedKey {
-    (
-        DeviceId::new(id).unwrap(),
-        DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap(),
-    )
+    (DeviceId::new(id).unwrap(), device_auth_public_key())
 }
 
 pub(crate) fn with_revoked(record: ContactRecord, keys: &[RevokedKey]) -> ContactRecord {

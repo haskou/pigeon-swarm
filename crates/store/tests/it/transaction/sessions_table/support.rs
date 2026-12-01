@@ -3,7 +3,6 @@
 
 use super::Profile;
 use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
 use pigeon_crypto::seed::Seed;
@@ -21,13 +20,7 @@ pub(crate) fn device(id: u8) -> RemoteDevice {
     let device_id = DeviceId::new(id).unwrap();
     let mut devices = DeviceSet::new();
     devices
-        .add(
-            device_id,
-            DeviceAuthKey::generate_for_tests()
-                .unwrap()
-                .public_key()
-                .unwrap(),
-        )
+        .add(device_id, pigeon_crypto::mothers::device_auth_public_key())
         .unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
     let list = signer.device_list(1, &devices, &[]).unwrap();

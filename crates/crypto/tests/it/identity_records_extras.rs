@@ -17,8 +17,9 @@
 // failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::support::set_of;
 use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::dual_signature::dual_sign;
 use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::AccountKeys;
@@ -28,6 +29,7 @@ use pigeon_crypto::identity_records::device_list::{
 };
 use pigeon_crypto::identity_records::identity_doc::{VerifiedIdentityDoc, account_of_doc};
 use pigeon_crypto::identity_records::profile::{ProfileContent, VerifiedProfile};
+use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_crypto::mothers::{self, Account};
 use pigeon_crypto::work_count::{self, NO_WORK, WorkCounts};
 use pigeon_proto::identity_records::{
@@ -354,28 +356,8 @@ fn named(display_name: &str) -> ProfileContent {
     }
 }
 
-fn new_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .expect("key")
-        .public_key()
-        .expect("public")
-}
-
 fn id(number: u8) -> DeviceId {
     DeviceId::new(number).expect("valid id")
-}
-
-/// A set built by the owner's own operations: each `(id, key, revoked)` is
-/// added and, if revoked, revoked at once.
-fn set_of(entries: &[(u8, DeviceAuthPublicKey, bool)]) -> DeviceSet {
-    let mut set = DeviceSet::new();
-    for (number, key, revoked) in entries {
-        set.add(id(*number), *key).expect("free id");
-        if *revoked {
-            set.revoke(key).expect("listed");
-        }
-    }
-    set
 }
 
 /// One device whose key is fixed (the identity public key of mother seed C),
@@ -433,9 +415,9 @@ struct Devices {
 impl Devices {
     fn new() -> Self {
         Self {
-            laptop: new_key(),
-            phone: new_key(),
-            tablet: new_key(),
+            laptop: device_auth_public_key(),
+            phone: device_auth_public_key(),
+            tablet: device_auth_public_key(),
         }
     }
 

@@ -15,14 +15,17 @@
 //! password-only wrap. A key file whose database the user moved away is no
 //! leftover: it is refused, nothing removed (`key_protection::clean_up`).
 
-use std::{fs, io, path::Path};
+use std::{fs, io, num::NonZeroU64, path::Path};
 
+use pigeon_core::rotation::DelayDraw;
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
     device::DeviceId,
+    error::CryptoError,
     identity_records::device_list::VerifiedDeviceList,
-    local_protection::{WrappedRootKey, database_key::WrappedDatabaseKey},
+    local_protection::{RootKey, WrappedRootKey, database_key::WrappedDatabaseKey},
     password::Password,
+    random::uniform::uniform_below,
     seed::Seed,
 };
 use pigeon_platform::{
@@ -51,7 +54,7 @@ use crate::{
     error::SdkError,
     linking::ReceivedCarriedGrant,
     profile::{
-        ProfileError,
+        ProfileError, ROTATION_DELAY_USE,
         activation_records::ActivationRecords,
         devices::{device_id::RECORD_NAME, own_observation::write_activation_baseline},
         environment::Environment,
@@ -316,6 +319,20 @@ fn draft_wraps(secrets: &Secrets) -> Result<(WrappedRootKey, WrappedDatabaseKey)
     ))
 }
 
+/// The draw of the rotation delay of a draft: the hedged draw over the draft's own root key, which
+/// is not yet a profile's, so no `Vault` exists to draw through. It draws in the one registered
+/// domain the profile's draw uses ([`ROTATION_DELAY_USE`]).
+struct DraftDelayDraw<'a> {
+    root_key: &'a RootKey,
+    clock: &'a dyn Clock,
+}
+
+impl DelayDraw for DraftDelayDraw<'_> {
+    fn below(&self, bound: NonZeroU64) -> Result<u64, CryptoError> {
+        uniform_below(ROTATION_DELAY_USE, bound, self.root_key, self.clock)
+    }
+}
+
 /// Step 2: everything the profile database holds, in the staging database the store created
 /// under the lock. `store_new` and `create` have no transaction form, so the staging database is
 /// the unit of atomicity: a failure in any step leaves a staging file and nothing else.
@@ -358,7 +375,13 @@ fn fill_staging(
         database,
         (provisioning, activation),
         &own_key,
-        (root_key, wall_clock),
+        (
+            &DraftDelayDraw {
+                root_key,
+                clock: wall_clock,
+            },
+            wall_clock,
+        ),
     )
     .map_err(|error| baseline_failure(&error))?;
     // The device's own records, after the baseline: the store takes the
@@ -448,5 +471,7 @@ fn record_registrations(
     Ok(())
 }
 
+#[cfg(test)]
+mod delay_draw_tests;
 #[cfg(test)]
 mod target_tests;

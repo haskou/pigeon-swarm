@@ -26,12 +26,9 @@ impl Profile {
         network: &NetworkId,
     ) -> Result<Option<ReceivedGrant>, SdkError> {
         let address = sender_address(device.account_id(), device.key());
-        Ok(received_grants::load(
-            &self.database,
-            &self.root_key,
-            &address,
-            network,
-        )?)
+        Ok(self
+            .vault
+            .received_grant(&self.database, &address, network)?)
     }
 
     /// Whether this device holds a grant of the mailbox of `device` in

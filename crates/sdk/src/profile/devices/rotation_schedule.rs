@@ -25,11 +25,7 @@ use pigeon_core::rotation::{
     rounds::{self, DueRound, RoundRefusal},
 };
 pub(in crate::profile) use pigeon_core::rotation::{DelayDraw, RotationDelay};
-use pigeon_crypto::{
-    error::CryptoError,
-    local_protection::RootKey,
-    random::uniform::{UniformUse, uniform_below},
-};
+use pigeon_crypto::{error::CryptoError, random::uniform::UniformUse};
 use pigeon_platform::clock::Clock;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
@@ -39,10 +35,10 @@ use pigeon_store::{
     rotation_mark,
 };
 
+use crate::error::SdkError;
 use crate::profile::{
-    Profile, devices::own_observation::own_store_error, wall_clock::unix_seconds,
+    Profile, capability::Vault, devices::own_observation::own_store_error, wall_clock::unix_seconds,
 };
-use crate::{error::SdkError, mailbox_vault};
 
 /// A failed deadline as the SDK's error: a failed draw is the crypto error it
 /// gave, a deadline that does not fit in whole seconds is the refused deadline
@@ -64,26 +60,32 @@ pub(in crate::profile) fn round_refusal(refusal: RoundRefusal) -> SdkError {
     own_store_error(StoreError::from(refusal))
 }
 
+/// The registered use of every draw of the rotation delay (ADR 0013 section
+/// 3.3 row 32). The draw of a profile and the draw of the new-device draft read
+/// this one value, so the two never draw in different domains.
+pub(crate) const ROTATION_DELAY_USE: UniformUse = UniformUse::RotationDelay;
+
 /// The product draw: the bounded draw of the hedged generator for the delay
 /// before a rotation (ADR 0013 section 3.3 row 32), hedged with the client
 /// hedge key of the unlocked profile (section 3.2). It names no random source of
-/// its own, and it derives no `Debug`: it holds a borrow of the root key.
-pub(crate) struct HedgedDelayDraw<'a> {
-    root_key: &'a RootKey,
+/// its own, and it derives no `Debug`: it holds a borrow of the vault.
+pub(in crate::profile) struct HedgedDelayDraw<'a> {
+    vault: &'a Vault,
     clock: &'a dyn Clock,
 }
 
 impl<'a> HedgedDelayDraw<'a> {
-    /// The draw over `root_key`; `clock` gives the start time of the hedge
+    /// The draw over `vault`; `clock` gives the start time of the hedge
     /// context once per process.
-    pub(crate) const fn new(root_key: &'a RootKey, clock: &'a dyn Clock) -> Self {
-        Self { root_key, clock }
+    pub(in crate::profile) const fn new(vault: &'a Vault, clock: &'a dyn Clock) -> Self {
+        Self { vault, clock }
     }
 }
 
 impl DelayDraw for HedgedDelayDraw<'_> {
     fn below(&self, bound: NonZeroU64) -> Result<u64, CryptoError> {
-        uniform_below(UniformUse::RotationDelay, bound, self.root_key, self.clock)
+        self.vault
+            .uniform_below(ROTATION_DELAY_USE, bound, self.clock)
     }
 }
 
@@ -178,9 +180,10 @@ impl Profile {
         round: &DueRound,
         clock: &dyn Clock,
     ) -> Result<Option<OwnMailbox>, SdkError> {
-        let Some(stored) =
-            mailbox_vault::load_mailbox(&self.database, &self.root_key, round.network())
-                .map_err(own_store_error)?
+        let Some(stored) = self
+            .vault
+            .mailbox(&self.database, round.network())
+            .map_err(own_store_error)?
         else {
             return Ok(None);
         };
@@ -193,12 +196,10 @@ impl Profile {
                 )));
             }
         }
-        match mailbox_vault::rotate_mailbox_for_round(
-            &self.database,
-            &self.root_key,
-            (&stored, round),
-            clock,
-        ) {
+        match self
+            .vault
+            .rotate_mailbox_for_round(&self.database, (&stored, round), clock)
+        {
             Ok(rotated) => Ok(Some(rotated)),
             Err(StoreError::Mailbox(MailboxError::OwnMailboxChanged)) => Ok(None),
             Err(other) => Err(own_store_error(other)),

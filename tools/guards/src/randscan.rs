@@ -67,7 +67,7 @@
 //! followed by `$`, see `path_hit`; a crate path handed in as a fragment
 //! (`$krate::random()`) is not.
 
-use crate::lexer::{Token, TokenKind, strip_comments, tokens};
+use crate::lexer::{Token, TokenKind, group_end, strip_comments, tokens};
 use crate::rules::{
     CRYPTO_OS_RNG_SOURCE, FROM_RNG_CONSTRUCTORS, NON_OS_RNG_NAMES, NON_OS_RNG_PREFIXES,
     NON_SECURITY_RANDOM_ALLOW, OS_RNG_SOURCE, SEED_CONSTRUCTORS, THREAD_RNG_FUNCTIONS,
@@ -452,24 +452,6 @@ fn collect_variants(tokens: &[Token], open: usize, os_source: &str, found: &mut 
         }
         index += 1;
     }
-}
-
-/// The index just after the bracket group whose opening bracket is at `open`.
-fn group_end(tokens: &[Token], open: usize) -> usize {
-    let mut depth = 0usize;
-    for (index, token) in tokens.iter().enumerate().skip(open) {
-        match token.kind {
-            TokenKind::Punct('(' | '[' | '{') => depth += 1,
-            TokenKind::Punct(')' | ']' | '}') => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return index + 1;
-                }
-            }
-            _ => {}
-        }
-    }
-    tokens.len()
 }
 
 /// The tokens between the parentheses of the call whose `(` is at `open`,

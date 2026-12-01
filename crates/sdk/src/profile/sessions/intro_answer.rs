@@ -30,7 +30,6 @@ use crate::{
     device_account::DeviceAccount,
     directory::DirectoryClient,
     error::{SdkError, TransportError},
-    mailbox_vault,
     port::DirectoryNode,
     profile::{
         Profile,
@@ -114,7 +113,9 @@ impl Profile {
         sender: &RemoteDevice,
         network: &NetworkId,
     ) -> Option<AnswerTurn<'_, SenderDeviceAddress>> {
-        let version = mailbox_vault::load_mailbox(&self.database, &self.root_key, network)
+        let version = self
+            .vault
+            .mailbox(&self.database, network)
             .ok()??
             .registration_version();
         self.intro_answers.begin(AnswerKey::new(

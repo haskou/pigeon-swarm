@@ -15,9 +15,11 @@
 //! [`OwnMailbox::in_memory`] was never stored and records nothing
 //! ([`MailboxError::OwnMailboxNotStored`]). Notes: ADR 0021 section 2.5.3, `registered.rs`.
 
-use pigeon_proto::mailbox_id::MailboxId;
+use pigeon_core::record::{RecordReader, RecordWriter};
+use pigeon_proto::mailbox_id::{MAILBOX_ID_BYTES, MailboxId};
 
 use super::OwnMailbox;
+use super::records::{layout, malformed};
 use crate::database::{Database, Transaction};
 use crate::error::{MailboxError, StoreError};
 use crate::mailbox_names::{FORMAT, VERSION_LEN, hex, network_hex, unhex};
@@ -25,10 +27,8 @@ use crate::mailbox_names::{FORMAT, VERSION_LEN, hex, network_hex, unhex};
 /// The prefix of the name of a registered record; the network id in hex, a dot
 /// and the node address in hex follow.
 const REGISTERED_PREFIX: &str = "mailbox.registered.v1.";
-/// Length of a mailbox id in a record.
-const MAILBOX_ID_LEN: usize = 32;
 /// Length of a registered record: format, mailbox id, version.
-const REGISTERED_RECORD_LEN: usize = 1 + MAILBOX_ID_LEN + VERSION_LEN;
+const REGISTERED_RECORD_LEN: usize = 1 + MAILBOX_ID_BYTES + VERSION_LEN;
 
 /// The name of the record of `network` at the node `node_address`.
 fn registered_name(network_hex: &str, node_address: &str) -> String {
@@ -58,18 +58,14 @@ pub fn registered_version(
     let Some(stored) = database.get(&name)? else {
         return Ok(None);
     };
-    let record: &[u8; REGISTERED_RECORD_LEN] = stored
-        .as_slice()
-        .try_into()
-        .map_err(|_| StoreError::Mailbox(MailboxError::OwnMailboxMalformed))?;
-    let (format, rest) = record.split_at(1);
-    let (stored_id, version) = rest.split_at(MAILBOX_ID_LEN);
-    if format != [FORMAT] || stored_id != mailbox.mailbox_id().as_bytes() {
-        return Err(StoreError::Mailbox(MailboxError::OwnMailboxMalformed));
+    let mut reader =
+        RecordReader::open_exact(&stored, FORMAT, REGISTERED_RECORD_LEN).map_err(layout)?;
+    if reader.array::<MAILBOX_ID_BYTES>().map_err(layout)? != *mailbox.mailbox_id().as_bytes() {
+        return Err(malformed());
     }
-    let version = <[u8; VERSION_LEN]>::try_from(version)
-        .map_err(|_| StoreError::Mailbox(MailboxError::OwnMailboxMalformed))?;
-    Ok(Some(u64::from_be_bytes(version)))
+    let version = reader.u64().map_err(layout)?;
+    reader.finish().map_err(layout)?;
+    Ok(Some(version))
 }
 
 /// Records that the node at `node_address` accepted the current registration
@@ -107,12 +103,11 @@ pub(super) fn require_stored(mailbox: &OwnMailbox) -> Result<(), StoreError> {
 }
 
 /// The value of a registered record.
-fn encode(mailbox_id: &MailboxId, version: u64) -> [u8; REGISTERED_RECORD_LEN] {
-    let mut out = [0_u8; REGISTERED_RECORD_LEN];
-    out[0] = FORMAT;
-    out[1..=MAILBOX_ID_LEN].copy_from_slice(mailbox_id.as_bytes());
-    out[1 + MAILBOX_ID_LEN..].copy_from_slice(&version.to_be_bytes());
-    out
+fn encode(mailbox_id: &MailboxId, version: u64) -> Vec<u8> {
+    let mut out = RecordWriter::new(FORMAT);
+    out.put(mailbox_id.as_bytes());
+    out.put_u64(version);
+    out.finish()
 }
 
 /// The registered records of one network that a move to the next version makes
@@ -162,11 +157,11 @@ pub fn stale_registrations(
         // `names_with_prefix` returns only names that start with the prefix, so
         // a miss cannot happen; it is refused rather than read as an empty part.
         let Some(node_part) = name.strip_prefix(&prefix) else {
-            return Err(StoreError::Mailbox(MailboxError::OwnMailboxMalformed));
+            return Err(malformed());
         };
         let canonical = unhex(node_part).is_some_and(|bytes| String::from_utf8(bytes).is_ok());
         if !canonical {
-            return Err(StoreError::Mailbox(MailboxError::OwnMailboxMalformed));
+            return Err(malformed());
         }
     }
     Ok(StaleRegistrations { names })

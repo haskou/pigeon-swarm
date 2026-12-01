@@ -85,16 +85,22 @@ Values: spec §3.14.2.
 
 Layouts and store-level mechanics that the module doc of the named file anchors here. What the sections above already state stays there.
 
-**Module notes: `crates/store/src/database.rs`.**
+**Module notes: `crates/store/src/database/sqlcipher/policy.rs`.**
 
 The `SQLCipher` database and its fixed policy (spec §3.3, section
-2.3).
+2.3), in the order it is applied.
 
 | Pragma | Value | Why |
 |---|---|---|
 | `key` | `x'<64 hex>'` | raw-key mode: the database key is already a random 256-bit key wrapped under the root key, so no PBKDF2 |
 | `cipher_memory_security` | `ON` | `SQLCipher` wipes its own key and page buffers; the bundled build has it off by default (M4, measured). It is a process-wide setting, so it is switched on once per process on a throwaway in-memory connection and checked again on each connection, **before** the key statement, so the key's own buffers are already wiped |
 | `cipher_log_level` | `NONE` | no `SQLCipher` log output at all (default `WARN`, measured) |
+| `cipher_page_size` | `4096` | the page size the files of this build are written with; pinned with the next five, so a library whose defaults moved refuses the file instead of reading it with other settings (a committed file, `crates/store/tests/it/database/frozen/`, opens in a test) |
+| `cipher_hmac_algorithm` | `HMAC_SHA512` | the page HMAC of the files of this build |
+| `cipher_kdf_algorithm` | `PBKDF2_HMAC_SHA512` | derives the HMAC key from the raw key; another value fails the file (measured) |
+| `kdf_iter` | `256000` | inert under the raw key (measured: a connection with `kdf_iter` 1 opens the file); read back with the rest, so a change of the key mode cannot take another count unseen |
+| `cipher_use_hmac` | `ON` | every page carries its HMAC (spec §3.3.10). Reads back as `1` |
+| `cipher_plaintext_header_size` | `0` | no plain header: page 1 is encrypted whole |
 | `secure_delete` | `ON` | deleted rows are overwritten with zeros, so a deleted secret is not left in a free page |
 | `journal_mode` | `DELETE` | rollback journal, removed at commit; no WAL, whose old frames keep superseded pages until a checkpoint (section 2.3) |
 | `temp_store` | `MEMORY` | temporary tables and indices never reach a temporary file |

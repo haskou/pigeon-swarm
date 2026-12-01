@@ -1,31 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Several record writes that commit together or not at all.
 //!
-//! [`Database::transaction`] opens one `SQLite` write transaction, hands the caller a
+//! [`Database::transaction`] opens one backend write transaction, hands the caller a
 //! [`Transaction`] and commits only if the closure returns `Ok`; any error, including a lost
 //! compare-and-swap, rolls back every write, so a contact is stored and a prekey spent in one
 //! step or not at all. The writes are the row changes of the single-record ones (`put_if_absent`,
 //! `replace_if`); each checks the tag of the row it reads and carries its change into the head
 //! row of the record set (ADR 0002 section 2.12). A read through the [`Transaction`] sees the
 //! earlier writes, so a read-then-write step uses that one handle for both.
-//! The transaction is `IMMEDIATE`: it takes the write lock at once, so a second handle waits for
-//! the busy timeout instead of failing at its first write. [`Transaction::delete_name_range`]
+//! The transaction takes the write lock at once (`begin` of the backend), so no other writer comes
+//! between a read and a write of it; a closure that panics is rolled back as it unwinds.
+//! [`Transaction::delete_name_range`]
 //! removes a run of names in one statement for a record module that owns the meaning of its names
 //! (ADR 0011 section 2.6, merge list, point 6.5); it is a range on the primary key, never a scan,
 //! and private to this crate. Notes: ADR 0002 section 2.12.1, `transaction.rs`.
 
-use rusqlite::TransactionBehavior;
 use zeroize::Zeroizing;
 
+use super::backend::RecordBackend;
 use super::rows::Rows;
-use super::{Database, authenticated, profile_format, refuse_reserved_writer_name};
+use super::{Database, profile_format, refuse_reserved_writer_name};
 use crate::error::StoreError;
 
 /// The record writes of one open transaction. It exists only inside the closure
 /// of [`Database::transaction`], so a write through it can never outlive the
 /// commit decision.
-pub struct Transaction<'connection> {
-    pub(super) rows: Rows<'connection>,
+pub struct Transaction<'database> {
+    pub(super) rows: Rows<'database>,
 }
 
 /// The read and the writes every record module is built on, for a [`Database`]
@@ -201,32 +202,67 @@ impl Database {
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
-        let begun =
-            rusqlite::Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)
-                .map_err(StoreError::from);
-        let open = authenticated(&self.connection, begun)?;
-        let transaction = Transaction {
-            rows: Rows {
-                connection: &open,
-                keys: &self.keys,
-            },
+        // The guard exists before `begin`: a `begin` that opened the backend
+        // transaction and then failed (a container that failed its
+        // authentication) is rolled back as the guard drops, so it never keeps
+        // the write lock. A rollback outside a transaction does nothing.
+        let mut open = OpenTransaction {
+            backend: self.backend.as_ref(),
+            ended: false,
         };
+        self.backend.begin()?;
+        let transaction = Transaction { rows: self.rows() };
         match work(&transaction) {
             Ok(value) => {
-                // Before the commit, so a page that failed inside `work` is
-                // rolled back with the transaction (the early return drops it);
-                // after it, because the commit reads pages too.
-                authenticated(&self.connection, Ok(()))?;
-                let committed = open.commit().map_err(StoreError::from);
-                authenticated(&self.connection, committed)?;
+                open.commit()?;
                 Ok(value)
             }
             Err(error) => {
-                // The rollback result is not the caller's: `error` is.
-                let _rolled_back = open.rollback();
-                authenticated(&self.connection, Ok(()))?;
+                open.rollback()?;
                 Err(error)
             }
+        }
+    }
+}
+
+/// The backend transaction of one [`Database::transaction`] call, from just
+/// before its `begin` to its end. Dropped before it ended (the `begin` failed,
+/// the closure panicked, the commit or the rollback failed), it rolls the
+/// transaction back, so no write of it stays and the write lock is released.
+struct OpenTransaction<'database> {
+    backend: &'database dyn RecordBackend,
+    ended: bool,
+}
+
+impl OpenTransaction<'_> {
+    /// Commits; a commit that fails is rolled back when `self` drops.
+    fn commit(&mut self) -> Result<(), StoreError> {
+        self.backend.commit()?;
+        self.ended = true;
+        Ok(())
+    }
+
+    /// Rolls back for a closure that returned an error. The rollback result is
+    /// not the caller's, the closure's error is; a container that failed its
+    /// authentication on the way is reported instead. A rollback that failed
+    /// is tried again when `self` drops.
+    fn rollback(&mut self) -> Result<(), StoreError> {
+        match self.backend.rollback() {
+            Ok(()) => {
+                self.ended = true;
+                Ok(())
+            }
+            Err(StoreError::ContainerAuthentication) => Err(StoreError::ContainerAuthentication),
+            Err(_) => Ok(()),
+        }
+    }
+}
+
+impl Drop for OpenTransaction<'_> {
+    fn drop(&mut self) {
+        if !self.ended {
+            // Nothing to report from a drop: the transaction is gone either way.
+            let _rolled_back = self.backend.rollback();
         }
     }
 }
@@ -235,9 +271,7 @@ impl Database {
 mod tests {
     use rusqlite::Connection;
 
-    use super::super::open_memory_connection;
-    use super::super::record_set::SCHEMA;
-    use super::super::rows::DELETE_NAME_RANGE;
+    use super::super::sqlcipher::{DELETE_NAME_RANGE, SCHEMA, open_memory_connection};
     use super::*;
     use crate::test_fixture::real_keys;
 
@@ -305,7 +339,7 @@ mod tests {
             .expect("delete");
         assert_eq!(removed, 3);
         assert_eq!(
-            names(&database.connection),
+            names(database.connection()),
             ["a-", "a/", "a/1", profile_format::RECORD_NAME]
         );
     }
@@ -358,5 +392,56 @@ mod tests {
 
         assert_eq!(rolled_back, Err(StoreError::StorageMissingOrPresent));
         assert_eq!(stored(&database, "rolled back"), None);
+    }
+
+    /// A closure that panics leaves no write behind and no transaction open:
+    /// its put is gone, and the next transaction of the same handle begins
+    /// and commits.
+    #[test]
+    fn a_panicking_closure_leaves_nothing_committed_and_the_next_transaction_begins() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let database = keyed_database(directory.path());
+
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _: Result<(), StoreError> = database.transaction(|transaction| {
+                RawRecords::put(transaction, "panicked", b"dropped")?;
+                panic!("the closure panics after its write");
+            });
+        }));
+
+        assert!(unwound.is_err(), "the closure panicked");
+        assert_eq!(stored(&database, "panicked"), None);
+        database
+            .transaction(|transaction| RawRecords::put(transaction, "next", b"kept"))
+            .expect("the next transaction begins and commits");
+        assert_eq!(stored(&database, "next"), Some(b"kept".to_vec()));
+    }
+
+    /// A container that fails its authentication inside the transaction is
+    /// reported in place of the closure's own error, and nothing of the
+    /// transaction stays; a closure error with no such failure is returned as
+    /// it is.
+    #[test]
+    fn a_container_that_fails_inside_a_failed_transaction_is_reported_over_its_error() {
+        use super::super::conformance::{MemoryStore, Planting as _};
+
+        let (_, key, _) = real_keys("transaction container unit test password");
+        let store = MemoryStore::new();
+        let backend = store.handle(super::super::Tables::Create).expect("handle");
+        let database =
+            Database::with_backend(backend, &key, super::super::Tables::Create).expect("create");
+        let own_error: Result<(), StoreError> = database.transaction(|transaction| {
+            RawRecords::put(transaction, "plain", b"dropped")?;
+            Err(StoreError::RecordSetAuthentication)
+        });
+        assert_eq!(own_error, Err(StoreError::RecordSetAuthentication));
+        assert_eq!(stored(&database, "plain"), None);
+
+        let failed: Result<(), StoreError> = database.transaction(|transaction| {
+            RawRecords::put(transaction, "failed", b"dropped")?;
+            store.fail_container();
+            Err(StoreError::RecordSetAuthentication)
+        });
+        assert_eq!(failed, Err(StoreError::ContainerAuthentication));
     }
 }

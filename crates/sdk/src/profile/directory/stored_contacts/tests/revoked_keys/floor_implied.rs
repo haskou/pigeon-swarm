@@ -117,13 +117,14 @@ impl Story {
         record.extend_from_slice(&[7_u8; 32]);
         record.extend_from_slice(&[9_u8; 32]);
         record.extend_from_slice(&1_u64.to_be_bytes());
-        received_grants::store(
-            &profile.database,
-            &profile.root_key,
-            &sender_address(&self.alice.account_id(), key),
-            &WriteGrant::parse(&record).unwrap(),
-        )
-        .unwrap();
+        profile
+            .vault
+            .store_received_grant(
+                &profile.database,
+                &sender_address(&self.alice.account_id(), key),
+                &WriteGrant::parse(&record).unwrap(),
+            )
+            .unwrap();
     }
 
     /// Whether the profile holds a write grant of the device that holds `key`.

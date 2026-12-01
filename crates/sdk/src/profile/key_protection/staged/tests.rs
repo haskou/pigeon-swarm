@@ -229,6 +229,10 @@ fn run(tier: Tier, files: &dyn FileSystem, start: Start) -> Run {
             (root_key, &seed),
         )
     };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "lifecycle set: the one call of the staged key-file writer, which makes the root key (ADR 0028 section 2.5.5, holder 2)"
+    )]
     let result = with_key_store(&store, || {
         // Made under the store: the environment holds the store of its thread.
         let environment = Environment::for_open();

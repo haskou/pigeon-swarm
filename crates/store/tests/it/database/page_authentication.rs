@@ -398,32 +398,3 @@ fn a_wrong_key_still_reads_as_wrong_database_key() {
         );
     }
 }
-
-/// 3.6: a store connection authenticates every page (HMAC on) and keeps no
-/// plain header, and its status is good after the open and after a full read.
-#[test]
-fn the_store_connection_authenticates_every_page() {
-    let profile = profile();
-    let database = profile.open(&profile.original);
-    assert_eq!(database.pragma("cipher_use_hmac").unwrap(), "1");
-    assert_eq!(
-        database.pragma("cipher_plaintext_header_size").unwrap(),
-        "0"
-    );
-    assert_eq!(database.pragma("cipher_status").unwrap(), "1", "after open");
-    for (name, value) in &profile.rows {
-        assert_eq!(
-            database.get(name).unwrap().as_deref().map(Vec::as_slice),
-            Some(value.as_slice())
-        );
-    }
-    assert_eq!(
-        database.names_with_prefix("row-").unwrap().len(),
-        profile.rows.len()
-    );
-    assert_eq!(
-        database.pragma("cipher_status").unwrap(),
-        "1",
-        "after a full read"
-    );
-}

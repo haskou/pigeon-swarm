@@ -25,6 +25,7 @@ use pigeon_store::{
 
 use crate::profile::{
     IntroAnswers, ListsFetched, OpenMode, Profile, ProfileError,
+    capability::Vault,
     create::create,
     devices::{
         device_id, own_observation::EventHub, own_records, own_revoked_rows,
@@ -33,9 +34,9 @@ use crate::profile::{
     directory::{contact_device_notices::ContactEventHub, revoked_rows},
     environment::Environment,
     held_lock::HeldLock,
-    held_prekeys::mark_held_ids_used,
     key_protection,
     key_unlock::{remove_other_locators, unlock},
+    prekeys::mark_held_ids_used,
     stored_seed::{self, SeedSource},
 };
 
@@ -112,9 +113,12 @@ impl Profile {
         }
         let device_id = device_id::check_held(&database, requested)?;
         let device = DeviceState::load_or_create(&database, &root_key)?;
+        // The one place a `Vault` is made, after the device state proved the
+        // root key (ADR 0028 section 2.5.1).
+        let vault = Vault::new(root_key);
         // After the device state: it proves the root key, so a held set that
         // does not open is a mismatch of ids, not a wrong password.
-        mark_held_ids_used(&database, &root_key, device.registration_id(), device_id)?;
+        mark_held_ids_used(&database, &vault, device.registration_id(), device_id)?;
         let (events, contact_events) = read_notices_and_sweep(&database, &account_id)?;
         clean_up_key_files(files, &mut lock, token, environment);
         Ok(Self {
@@ -132,7 +136,7 @@ impl Profile {
             lists_fetched: ListsFetched::default(),
             intro_answers: IntroAnswers::default(),
             contact_events,
-            root_key,
+            vault,
             _lock: lock,
         })
     }
@@ -204,6 +208,10 @@ fn unlock_or_create(
     match files.read_for_unlock() {
         Ok(_) if mode == OpenMode::CreateNew => Err(ProfileError::AlreadyExists),
         Ok((key_file, locator)) => {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "lifecycle set: the one call of the unlock, which returns the root key (ADR 0028 section 2.5.5, holder 2)"
+            )]
             let (root_key, database, token) = unlock(
                 files,
                 lock,
@@ -253,21 +261,25 @@ fn create_new(
     // The key files of a new profile are written under its lock (spec section
     // 3.15.7, "Order"). A handle without the lock (only the play of a second
     // process in a unit test) creates nothing: another handle holds the file.
-    let (root_key, database) = match lock {
-        HeldLock::Held(creation_lock) => create(
-            files,
-            creation_lock,
-            typed,
-            seed,
-            request,
-            database_path,
-            environment,
-        )?,
-        #[cfg(test)]
-        HeldLock::Shared {} => {
-            return Err(ProfileError::AlreadyOpen);
-        }
+    #[cfg(test)]
+    let HeldLock::Held(creation_lock) = lock else {
+        return Err(ProfileError::AlreadyOpen);
     };
+    #[cfg(not(test))]
+    let HeldLock::Held(creation_lock) = lock;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "lifecycle set: the one call of the creation, which returns the root key (ADR 0028 section 2.5.5, holder 2)"
+    )]
+    let (root_key, database) = create(
+        files,
+        creation_lock,
+        typed,
+        seed,
+        request,
+        database_path,
+        environment,
+    )?;
     Ok(Unlocked {
         root_key,
         database,

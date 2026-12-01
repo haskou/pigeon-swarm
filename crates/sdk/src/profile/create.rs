@@ -46,6 +46,10 @@ pub(super) fn create(
     };
     // The first bus call comes only now, after the refusals that need no
     // store (ADR 0008 section 2.10); the loser of a race writes nothing.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "lifecycle set: the one caller of the key-file writer, which lends the new root key to its records closure (ADR 0028 section 2.5.5, holder 2)"
+    )]
     let NewKeys {
         root_key,
         database_key,

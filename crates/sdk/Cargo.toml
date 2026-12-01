@@ -107,3 +107,10 @@ required-features = ["lint-negative-controls"]
 name = "forbidden_seed_reads"
 path = "tests/clippy_controls/forbidden_seed_reads.rs"
 required-features = ["lint-negative-controls"]
+
+# The negative control of the root-key entry (`Unlocked::into_parts`),
+# registered by path like the ones above.
+[[example]]
+name = "forbidden_root_key"
+path = "tests/clippy_controls/forbidden_root_key.rs"
+required-features = ["lint-negative-controls"]

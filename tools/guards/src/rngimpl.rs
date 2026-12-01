@@ -118,7 +118,7 @@
 
 pub use crate::random_sites::{AllowedImpl, RNG_IMPL_SITES, RngImplSite, allowed_rng_impls};
 
-use crate::lexer::{Token, TokenKind, tokens};
+use crate::lexer::{Token, TokenKind, group_end, tokens};
 use crate::testcode::test_code;
 
 /// The traits a hand-written generator implements, by name: the six of card
@@ -466,24 +466,6 @@ fn is_arrow_head(tokens: &[Token], index: usize) -> bool {
     index > 0
         && tokens[index - 1].end == tokens[index].start
         && (tokens[index - 1].is_punct('-') || tokens[index - 1].is_punct('='))
-}
-
-/// The index just after the bracket group opened at `open`.
-fn group_end(tokens: &[Token], open: usize) -> usize {
-    let mut depth = 0usize;
-    for (index, token) in tokens.iter().enumerate().skip(open) {
-        match token.kind {
-            TokenKind::Punct('(' | '[' | '{') => depth += 1,
-            TokenKind::Punct(')' | ']' | '}') => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return index + 1;
-                }
-            }
-            _ => {}
-        }
-    }
-    tokens.len()
 }
 
 mod invocations;

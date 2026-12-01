@@ -156,6 +156,10 @@ impl Profile {
         // another file, open with their own password and fail here, as a wrong
         // password does (ADR 0002: one error). The raised wrap, if any, is
         // dropped; the root key zeroizes on drop.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "lifecycle set: the password confirmation takes the root key from the key file each time and checks it opens the seed (ADR 0028 section 2.5.5, holder 2)"
+        )]
         let (root_key, _raised) = unlocked.into_parts();
         let seed = open_stored(&self.database, &root_key)?;
         let account = Account::for_device(seed, self.device_id, self.device.registration_id());

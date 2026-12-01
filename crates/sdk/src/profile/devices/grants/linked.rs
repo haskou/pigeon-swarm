@@ -7,7 +7,7 @@
 //! published, never before ([`crate::linking::ExistingDevice::apply_reply`]).
 
 use pigeon_crypto::{device_auth::DeviceAuthPublicKey, write_grant::ReceivedWriteGrant};
-use pigeon_store::{error::StoreError, offered_keys, received_grants};
+use pigeon_store::{error::StoreError, offered_keys};
 
 use crate::linking::GrantSender;
 use crate::profile::directory::address::carried_sender_address;
@@ -30,7 +30,8 @@ impl Profile {
         let settled = offered.as_ref().filter(|keys| keys.contains(device_key));
         let stored = self.database.transaction::<_, StoreError>(|transaction| {
             for grant in grants {
-                received_grants::store_in(transaction, &self.root_key, &address, grant)?;
+                self.vault
+                    .store_received_grant_in(transaction, &address, grant)?;
             }
             if let Some(keys) = settled {
                 offered_keys::replace_in(transaction, Some(keys), &keys.without(device_key))?;

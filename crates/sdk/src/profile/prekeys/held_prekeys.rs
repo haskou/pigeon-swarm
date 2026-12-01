@@ -8,20 +8,17 @@ use pigeon_core::{
     account::BatchSigner,
     registration::{HeldPrekeysOverCap, PublicationRoom, one_time_prekey_batch},
 };
-use pigeon_crypto::{
-    device::DeviceId, local_protection::RootKey, prekeys::PrivatePrekeys,
-    registration_id::RegistrationId,
-};
+use pigeon_crypto::{device::DeviceId, prekeys::PrivatePrekeys, registration_id::RegistrationId};
 use pigeon_proto::directory::PrekeyBatch;
 use pigeon_store::{
     database::Database,
     error::{PrekeyError, StoreError},
     prekey_ids::UsedPrekeyIds,
-    private_prekeys,
 };
 
-use super::{Profile, pending_publication::with_claimed_ids};
+use super::Profile;
 use crate::error::SdkError;
+use crate::profile::{capability::Vault, pending_publication::with_claimed_ids};
 
 /// The cap error of the store, for the one cap check of core.
 fn over_cap(_: HeldPrekeysOverCap) -> StoreError {
@@ -38,9 +35,8 @@ impl Profile {
         &self,
         requested: usize,
     ) -> Result<PublicationRoom, StoreError> {
-        let held = private_prekeys::load(
+        let held = self.vault.private_prekeys(
             &self.database,
-            &self.root_key,
             self.device.registration_id(),
             self.device_id,
         )?;
@@ -80,13 +76,13 @@ impl Profile {
     /// `PrivatePrekeysChanged` when none is held, and those of opening the held
     /// set.
     pub(crate) fn load_held_private_prekeys(&self) -> Result<PrivatePrekeys, StoreError> {
-        private_prekeys::load(
-            &self.database,
-            &self.root_key,
-            self.device.registration_id(),
-            self.device_id,
-        )?
-        .ok_or(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
+        self.vault
+            .private_prekeys(
+                &self.database,
+                self.device.registration_id(),
+                self.device_id,
+            )?
+            .ok_or(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
     }
 }
 
@@ -98,19 +94,20 @@ impl Profile {
     /// `PrivatePrekeysAlreadyHeld`, [`StoreError::Protection`],
     /// [`StoreError::BackendFault`].
     pub(crate) fn keep_private_prekeys(&self, prekeys: &PrivatePrekeys) -> Result<(), StoreError> {
-        private_prekeys::keep(&self.database, &self.root_key, prekeys)
+        self.vault.keep_prekeys(&self.database, prekeys)
     }
 
     /// The ids of the one-time prekeys whose private halves the profile holds.
     pub(crate) fn held_one_time_prekey_ids(&self) -> Result<Vec<u32>, StoreError> {
-        Ok(private_prekeys::load(
-            &self.database,
-            &self.root_key,
-            self.device.registration_id(),
-            self.device_id,
-        )?
-        .map(|held| held.one_time_prekey_ids())
-        .unwrap_or_default())
+        Ok(self
+            .vault
+            .private_prekeys(
+                &self.database,
+                self.device.registration_id(),
+                self.device_id,
+            )?
+            .map(|held| held.one_time_prekey_ids())
+            .unwrap_or_default())
     }
 }
 
@@ -118,13 +115,13 @@ impl Profile {
 /// private key is held is never drawn again even if its used record is gone;
 /// called at open, after the device state proved the root key. Errors:
 /// `PrivatePrekeysDoNotOpen`, and those of opening the set and recording ids.
-pub(super) fn mark_held_ids_used(
+pub(in crate::profile) fn mark_held_ids_used(
     database: &Database,
-    root_key: &RootKey,
+    vault: &Vault,
     registration_id: RegistrationId,
     device_id: DeviceId,
 ) -> Result<(), StoreError> {
-    let Some(held) = private_prekeys::load(database, root_key, registration_id, device_id)? else {
+    let Some(held) = vault.private_prekeys(database, registration_id, device_id)? else {
         return Ok(());
     };
     // Ids already recorded are left as they are.

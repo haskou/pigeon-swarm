@@ -136,13 +136,10 @@ mod tests {
         // the two parts would take it for an own address.
         let swapped_twin = address([0x33; 32], own);
         for sender in [&first_own, &second_own, &swapped_twin] {
-            received_grants::store(
-                &profile.database,
-                &profile.root_key,
-                sender,
-                &received_write_grant(b"public"),
-            )
-            .unwrap();
+            profile
+                .vault
+                .store_received_grant(&profile.database, sender, &received_write_grant(b"public"))
+                .unwrap();
         }
 
         let addresses = own_grant_addresses(&profile.database, &profile.account_id).unwrap();

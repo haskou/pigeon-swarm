@@ -689,25 +689,27 @@ fn a_profile_without_private_prekeys_refuses_a_first_message() {
 /// Removes the last one-time prekey of the stored record through another
 /// handle, the way a concurrent refill or spend changes it.
 fn other_handle_removes_the_last_id(other: &Profile) {
-    let mut held = private_prekeys::load_with_seal(
-        &other.database,
-        &other.root_key,
-        other.device.registration_id(),
-        other.device_id,
-    )
-    .unwrap()
-    .unwrap();
+    let mut held = other
+        .vault
+        .sealed_prekeys(
+            &other.database,
+            other.device.registration_id(),
+            other.device_id,
+        )
+        .unwrap()
+        .unwrap();
     let last = *held.prekeys.one_time_prekey_ids().last().unwrap();
     assert!(held.prekeys.remove_one_time_prekey(last));
-    private_prekeys::replace(
-        &other.database,
-        &other.root_key,
-        other.device.registration_id(),
-        other.device_id,
-        &held.sealed,
-        &held.prekeys,
-    )
-    .unwrap();
+    other
+        .vault
+        .replace_prekeys(
+            &other.database,
+            other.device.registration_id(),
+            other.device_id,
+            &held.sealed,
+            &held.prekeys,
+        )
+        .unwrap();
 }
 
 #[test]

@@ -18,7 +18,7 @@ use pigeon_crypto::{account::AccountId, identity_records::device_list::RemoteDev
 use pigeon_store::{
     database::Transaction,
     error::{SessionError, StoreError},
-    private_prekeys, seen_base_keys,
+    seen_base_keys,
     sessions::SessionRows,
 };
 
@@ -136,22 +136,18 @@ impl ProfileInbox<'_> {
         let profile = self.profile;
         let registration_id = profile.device.registration_id();
         let device_id = profile.device_id;
-        let mut held = private_prekeys::load_with_seal(
-            &profile.database,
-            &profile.root_key,
-            registration_id,
-            device_id,
-        )?
-        .ok_or(ReceiveError::NoHeldPrekeys)?;
+        let mut held = profile
+            .vault
+            .sealed_prekeys(&profile.database, registration_id, device_id)?
+            .ok_or(ReceiveError::NoHeldPrekeys)?;
         if !held.prekeys.remove_one_time_prekey(id) {
             return Err(ReceiveError::PrekeyAlreadySpent);
         }
         scope.before_store();
         before_swap();
         self.store_bound(scope, bound, |writes| {
-            private_prekeys::replace_in(
+            profile.vault.replace_prekeys_in(
                 writes,
-                &profile.root_key,
                 registration_id,
                 device_id,
                 &held.sealed,

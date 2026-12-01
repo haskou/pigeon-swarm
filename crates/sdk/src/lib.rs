@@ -100,7 +100,7 @@ pub use profile::{
     contact_device_notices::{ContactDeviceEvent, ContactDeviceEvents},
     own_exit::OwnExitError,
     own_observation::{AnswerError, OwnDeviceEvent, OwnDeviceEvents},
-    pending_publication::PublicationStatus,
+    prekeys::PublicationStatus,
 };
 pub use recovery::{Recovered, RecoveryCandidate, RecoveryError, begin_recovery};
 pub use registration::{PendingRotation, RotationRetryCause};

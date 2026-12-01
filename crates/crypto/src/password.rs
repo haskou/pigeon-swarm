@@ -404,20 +404,39 @@ mod tests {
 
     /// ADR 0002 section 2.10 R1 items 1 to 4 were read in these exact versions;
     /// a bump must re-read the residues (and pass the vectors) before this pin
-    /// moves. Read from the lockfile, the version actually built. `argon2` is
-    /// not listed: the reviewed pins of the lockfile guard
+    /// moves. Read from the lockfile, the version actually built:
+    /// `unicode-normalization` is locked at 0.1.25 and only once, and `argon2`
+    /// depends on `blake2` 0.10.6 (beside another `blake2` version, Cargo
+    /// writes the version after the name in the `dependencies` array). `argon2`
+    /// itself is not listed: the reviewed pins of the lockfile guard
     /// (`tools/guards/src/lockfile/pins.rs`) already hold it at 0.5.3.
     #[test]
     fn the_normalizer_is_the_reviewed_version() {
         let lock =
             std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock"))
                 .expect("the workspace lockfile");
-        for (name, version) in [("unicode-normalization", "0.1.25"), ("blake2", "0.10.6")] {
-            let entry = format!("name = \"{name}\"\nversion = \"{version}\"\n");
-            assert!(lock.contains(&entry), "{name} is not locked at {version}");
-            let versions = lock.matches(&format!("name = \"{name}\"\n")).count();
-            assert_eq!(versions, 1, "{name} has a second version in the lockfile");
-        }
+        let normalizer = "name = \"unicode-normalization\"\n";
+        assert!(
+            lock.contains(&format!("{normalizer}version = \"0.1.25\"\n")),
+            "unicode-normalization is not locked at 0.1.25"
+        );
+        assert_eq!(
+            lock.matches(normalizer).count(),
+            1,
+            "unicode-normalization has a second version in the lockfile"
+        );
+        assert!(
+            lock.contains("name = \"blake2\"\nversion = \"0.10.6\"\n"),
+            "blake2 is not locked at 0.10.6"
+        );
+        let argon2 = lock
+            .split("[[package]]\n")
+            .find(|entry| entry.starts_with("name = \"argon2\"\n"))
+            .expect("the argon2 lock entry");
+        assert!(
+            argon2.contains("\n \"blake2 0.10.6\",\n"),
+            "argon2 does not depend on blake2 0.10.6"
+        );
     }
 
     fn hex(bytes: &[u8]) -> String {

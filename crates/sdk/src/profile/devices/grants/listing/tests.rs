@@ -9,7 +9,7 @@ use pigeon_crypto::{mailbox_write_key::MailboxWritePublicKey, write_grant::Write
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_store::{
     error::{MailboxError, StoreError},
-    received_grants::{self, SenderDeviceAddress},
+    received_grants::SenderDeviceAddress,
 };
 
 use crate::test_network::network;
@@ -78,13 +78,10 @@ fn hold(profile: &Profile, sender_byte: u8, network_name: &[u8], version: u64) -
     let key = fresh_scalar();
     let mailbox = MailboxId::new([sender_byte; 32]);
     let grant = received_write_grant_of(network_name, &mailbox, &key, version);
-    received_grants::store(
-        &profile.database,
-        &profile.root_key,
-        &sender_address(sender_byte),
-        &grant,
-    )
-    .unwrap();
+    profile
+        .vault
+        .store_received_grant(&profile.database, &sender_address(sender_byte), &grant)
+        .unwrap();
     Held {
         sender_byte,
         network: network(network_name),
@@ -155,13 +152,10 @@ fn a_grant_replaced_by_a_higher_version_is_listed_once_at_that_version() {
     // A rotation keeps the mailbox and raises the version (ADR 0021 section 2.6).
     let key = fresh_scalar();
     let rotated = received_write_grant_of(b"public", &first.mailbox, &key, 2);
-    received_grants::store(
-        &profile.database,
-        &profile.root_key,
-        &sender_address(7),
-        &rotated,
-    )
-    .unwrap();
+    profile
+        .vault
+        .store_received_grant(&profile.database, &sender_address(7), &rotated)
+        .unwrap();
 
     let listed = profile.received_grants().unwrap();
 
@@ -286,13 +280,14 @@ fn a_key_loaded_from_the_store_is_provisioned_as_the_record_it_was_read_from() {
     let (disk, profile) = Disk::new();
     let mailbox = MailboxId::new([0x41; 32]);
     let record = grant_record(b"public", &mailbox, &fresh_scalar(), 7);
-    received_grants::store(
-        &profile.database,
-        &profile.root_key,
-        &sender_address(0x41),
-        &WriteGrant::parse(&record).unwrap(),
-    )
-    .unwrap();
+    profile
+        .vault
+        .store_received_grant(
+            &profile.database,
+            &sender_address(0x41),
+            &WriteGrant::parse(&record).unwrap(),
+        )
+        .unwrap();
     drop(profile);
 
     let payload = provisioned_payload(disk.open().received_grants().unwrap());

@@ -158,7 +158,7 @@ impl Profile {
             clock: self.wall_clock.as_ref(),
             delay: self.rotation_delay(),
         };
-        let draw = HedgedDelayDraw::new(&self.root_key, self.wall_clock.as_ref());
+        let draw = HedgedDelayDraw::new(&self.vault, self.wall_clock.as_ref());
         commit_transition(transaction, transition, &schedule, &draw)
     }
 }

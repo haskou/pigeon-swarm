@@ -41,7 +41,7 @@ type RawRow = (i64, Vec<u8>, Vec<u8>);
 
 fn raw_row(database: &Database, name: &str) -> Option<RawRow> {
     database
-        .connection
+        .connection()
         .query_row(
             "SELECT seq, tag, value FROM records WHERE name = ?1",
             [name],
@@ -53,7 +53,7 @@ fn raw_row(database: &Database, name: &str) -> Option<RawRow> {
 /// `(writes, sum)` of the head row, as stored.
 fn raw_head(database: &Database) -> (i64, Vec<u8>) {
     database
-        .connection
+        .connection()
         .query_row(
             "SELECT writes, sum FROM record_set WHERE slot = 0",
             [],
@@ -64,7 +64,7 @@ fn raw_head(database: &Database) -> (i64, Vec<u8>) {
 
 fn raw(database: &Database, statement: &str) {
     database
-        .connection
+        .connection()
         .execute_batch(statement)
         .expect("raw statement");
 }
@@ -76,7 +76,7 @@ type Tamper = fn(&Database, &str);
 const TAMPERS: [(&str, Tamper); 5] = [
     ("changed value", |database, name| {
         database
-            .connection
+            .connection()
             .execute(
                 "UPDATE records SET value = ?2 WHERE name = ?1",
                 params![name, b"the currenT value".as_slice()],
@@ -85,7 +85,7 @@ const TAMPERS: [(&str, Tamper); 5] = [
     }),
     ("changed sequence number", |database, name| {
         database
-            .connection
+            .connection()
             .execute("UPDATE records SET seq = seq + 1 WHERE name = ?1", [name])
             .expect("update");
     }),
@@ -93,7 +93,7 @@ const TAMPERS: [(&str, Tamper); 5] = [
         let (_, mut tag, _) = raw_row(database, name).expect("row");
         tag[0] ^= 1;
         database
-            .connection
+            .connection()
             .execute(
                 "UPDATE records SET tag = ?2 WHERE name = ?1",
                 params![name, tag],
@@ -102,7 +102,7 @@ const TAMPERS: [(&str, Tamper); 5] = [
     }),
     ("another record's row under this name", |database, name| {
         database
-            .connection
+            .connection()
             .execute(
                 "UPDATE records SET (seq, tag, value) = \
                  (SELECT seq, tag, value FROM records WHERE name = ?2) WHERE name = ?1",
@@ -113,7 +113,7 @@ const TAMPERS: [(&str, Tamper); 5] = [
     ("a tag of 31 bytes", |database, name| {
         raw(database, "PRAGMA ignore_check_constraints = ON;");
         database
-            .connection
+            .connection()
             .execute(
                 "UPDATE records SET tag = substr(tag, 1, 31) WHERE name = ?1",
                 [name],

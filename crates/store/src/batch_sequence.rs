@@ -15,6 +15,8 @@
 
 use std::fmt::Write as _;
 
+use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
+
 use crate::database::Database;
 use crate::error::{BatchSequenceError, StoreError};
 
@@ -48,25 +50,26 @@ fn record_name(node_peer_id: &[u8]) -> Result<String, StoreError> {
     Ok(name)
 }
 
-fn encode(sequence: u64) -> [u8; RECORD_LEN] {
-    let mut record = [0; RECORD_LEN];
-    record[0] = FORMAT;
-    record[1..].copy_from_slice(&sequence.to_be_bytes());
-    record
+fn encode(sequence: u64) -> Vec<u8> {
+    let mut record = RecordWriter::new(FORMAT);
+    record.put_u64(sequence);
+    record.finish()
 }
 
 fn decode(record: &[u8]) -> Result<u64, StoreError> {
-    let (format, sequence) = record.split_first().ok_or(StoreError::BatchSequence(
-        BatchSequenceError::BatchSequenceMalformed,
-    ))?;
-    if *format != FORMAT {
-        return Err(StoreError::BatchSequence(
-            BatchSequenceError::BatchSequenceMalformed,
-        ));
-    }
-    let bytes = <[u8; SEQUENCE_LEN]>::try_from(sequence)
-        .map_err(|_| StoreError::BatchSequence(BatchSequenceError::BatchSequenceMalformed))?;
-    Ok(u64::from_be_bytes(bytes))
+    let mut reader = RecordReader::open_exact(record, FORMAT, RECORD_LEN).map_err(layout)?;
+    let sequence = reader.u64().map_err(layout)?;
+    reader.finish().map_err(layout)?;
+    Ok(sequence)
+}
+
+const fn malformed() -> StoreError {
+    StoreError::BatchSequence(BatchSequenceError::BatchSequenceMalformed)
+}
+
+/// Every layout refusal of the record is the one malformed error.
+const fn layout(_: LayoutError) -> StoreError {
+    malformed()
 }
 
 /// The highest batch sequence sent to `node_peer_id`, or `None` when none was
@@ -156,10 +159,10 @@ mod tests {
     fn a_record_of_another_format_or_length_is_malformed() {
         let mut other_format = encode(1);
         other_format[0] = 2;
-        let mut long = encode(1).to_vec();
+        let mut long = encode(1);
         long.push(0);
         for record in [
-            other_format.to_vec(),
+            other_format,
             long,
             encode(1)[..RECORD_LEN - 1].to_vec(),
             Vec::new(),

@@ -31,15 +31,15 @@ pub(super) const MOVE_AFTER_SECONDS: u64 = 86_400;
 
 /// When another node first refused the kept publication. A public time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct FirstRefusal {
+pub(in crate::profile) struct FirstRefusal {
     /// The Unix seconds of the first refusal, at least 1.
-    pub(super) at: u64,
+    pub(in crate::profile) at: u64,
 }
 
 impl FirstRefusal {
     /// The first Unix second at which a call at another node moves the
     /// publication there (the largest `u64` when the sum does not fit).
-    pub(super) const fn may_move_after(self) -> u64 {
+    pub(in crate::profile) const fn may_move_after(self) -> u64 {
         self.at.saturating_add(MOVE_AFTER_SECONDS)
     }
 
@@ -78,7 +78,7 @@ impl FirstRefusal {
 /// the kept publication yet. Errors: `StoredRecordMalformed` (`FirstRefusal`)
 /// for a record that is not exactly what [`record_first_refusal`] writes;
 /// `Store`.
-pub(super) fn read(profile: &Profile) -> Result<Option<FirstRefusal>, ProfileError> {
+pub(in crate::profile) fn read(profile: &Profile) -> Result<Option<FirstRefusal>, ProfileError> {
     profile
         .database
         .get(FIRST_REFUSAL_RECORD_NAME)?

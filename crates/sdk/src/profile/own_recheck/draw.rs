@@ -17,11 +17,7 @@
 
 use std::{num::NonZeroU64, sync::Arc};
 
-use pigeon_crypto::{
-    clock::Clock,
-    error::CryptoError,
-    random::uniform::{UniformUse, uniform_below},
-};
+use pigeon_crypto::{clock::Clock, error::CryptoError, random::uniform::UniformUse};
 
 use crate::own_recheck::UniformDraw;
 use crate::profile::Profile;
@@ -74,12 +70,9 @@ impl UniformDraw for RecheckDraw<'_> {
             return 0;
         };
         last_of_range_on_failure(
-            uniform_below(
-                self.purpose,
-                bound,
-                &self.profile.root_key,
-                self.clock.as_ref(),
-            ),
+            self.profile
+                .vault
+                .uniform_below(self.purpose, bound, self.clock.as_ref()),
             bound,
         )
     }

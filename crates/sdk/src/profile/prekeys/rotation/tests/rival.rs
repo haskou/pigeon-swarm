@@ -7,7 +7,7 @@
 use super::{
     Answer, BundleNode, DAY, Device, GRACE, ROTATED, assert_rotated, set_between_read_and_write,
 };
-use crate::profile::pending_publication::rotation::RECORD_NAME;
+use crate::profile::prekeys::rotation::RECORD_NAME;
 
 const RIVAL: &[u8] = b"a record another handle wrote";
 

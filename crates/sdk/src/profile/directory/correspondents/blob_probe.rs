@@ -19,7 +19,6 @@ use pigeon_core::{
 use pigeon_crypto::{
     clock::Clock,
     identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
-    local_protection::database_key::create_database_key,
     session::{peer::SessionPeer, stored::StoredSessions},
 };
 use pigeon_store::{
@@ -42,7 +41,7 @@ impl Profile {
         clock: &Arc<dyn Clock>,
     ) -> OpenOutcome {
         let directory = tempfile::tempdir().unwrap();
-        let (key, _) = create_database_key(&self.root_key).unwrap();
+        let (key, _) = self.vault.scratch_database_key().unwrap();
         let copy = create_database(&directory.path().join("copy.db"), &key).unwrap();
         let identity = account.identity().unwrap();
         let own_keys = account.keys().unwrap();

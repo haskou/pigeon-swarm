@@ -786,7 +786,10 @@ fn a_revocation_the_activation_list_carries_starts_the_rotation_in_the_baseline_
         &scene.profile.database,
         (&verified(2, &provisioned), &verified(3, &activated)),
         &scene.own_key(),
-        (&scene.profile.root_key, scene.profile.wall_clock.as_ref()),
+        (
+            &HedgedDelayDraw::new(&scene.profile.vault, scene.profile.wall_clock.as_ref()),
+            scene.profile.wall_clock.as_ref(),
+        ),
     )
     .unwrap();
 
@@ -845,10 +848,22 @@ fn a_recovery_with_an_anchor_already_held_writes_nothing_and_returns_none() {
     assert_eq!((observed_of(&scene), mark(&scene)), before);
 }
 
+/// The profile's draw and the draft's draw read this one value (the draft's own
+/// adapter is `DraftDelayDraw` in `new_device_draft/stage.rs`). A draw in another
+/// registered domain would break the counters of ADR 0013 row 32, and no mutant
+/// of a function body reaches the choice of a variant.
+#[test]
+fn the_rotation_delay_draws_use_the_registered_rotation_delay_domain() {
+    assert_eq!(
+        crate::profile::ROTATION_DELAY_USE,
+        pigeon_crypto::random::uniform::UniformUse::RotationDelay
+    );
+}
+
 #[test]
 fn the_hedged_draw_of_the_product_is_not_a_constant() {
     let scene = Scene::new();
-    let draw = HedgedDelayDraw::new(&scene.profile.root_key, scene.profile.wall_clock.as_ref());
+    let draw = HedgedDelayDraw::new(&scene.profile.vault, scene.profile.wall_clock.as_ref());
     // A bound of 2^40 values: the chance that 16 draws are all equal, or all
     // at most 1, is below 2^-600.
     let bound = NonZeroU64::new(1 << 40).unwrap();
@@ -909,7 +924,10 @@ fn a_notice_of_the_activation_baseline_carries_the_clock_it_was_given() {
         &scene.profile.database,
         (&verified(2, &provisioned), &verified(3, &activated)),
         &scene.own_key(),
-        (&scene.profile.root_key, scene.profile.wall_clock.as_ref()),
+        (
+            &HedgedDelayDraw::new(&scene.profile.vault, scene.profile.wall_clock.as_ref()),
+            scene.profile.wall_clock.as_ref(),
+        ),
     )
     .unwrap();
 

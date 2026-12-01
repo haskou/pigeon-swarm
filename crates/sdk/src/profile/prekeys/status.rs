@@ -6,8 +6,10 @@
 //! signed for, when another node may take it over, and when the private keys of
 //! a replaced batch are wiped. Public data only: addresses and times.
 
-use super::{PublicationState, first_refusal, retired::StoredRetired};
-use crate::profile::{Profile, ProfileError};
+use crate::profile::{
+    Profile, ProfileError,
+    pending_publication::{PublicationState, first_refusal, retired::StoredRetired},
+};
 
 /// Where the publication of this device's bundle and one-time prekeys stands.
 /// Public data only. New fields may be added.

@@ -72,23 +72,6 @@ fn the_parts_of_an_address_are_the_account_and_the_key_hash_it_was_built_or_pars
     }
 }
 
-/// `true` when `$ty` implements `$bound`: a trait probe that compiles either way.
-macro_rules! implements {
-    ($ty:ty: $bound:path) => {{
-        #[allow(dead_code)]
-        trait Otherwise {
-            const IMPLEMENTED: bool = false;
-        }
-        impl<T: ?Sized> Otherwise for T {}
-        struct Probe<T: ?Sized>(std::marker::PhantomData<T>);
-        #[allow(dead_code)]
-        impl<T: ?Sized + $bound> Probe<T> {
-            const IMPLEMENTED: bool = true;
-        }
-        <Probe<$ty>>::IMPLEMENTED
-    }};
-}
-
 #[test]
 fn the_parts_of_an_address_cannot_be_shown() {
     // They name an account and a device; only the address shows its first

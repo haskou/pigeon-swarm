@@ -27,9 +27,7 @@ impl Profile {
         for (sender, network) in &held {
             // A record read as held and gone at load can only have been
             // removed on purpose (own-device sync): it is no grant any more.
-            let Some(grant) =
-                received_grants::load(&self.database, &self.root_key, sender, network)?
-            else {
+            let Some(grant) = self.vault.received_grant(&self.database, sender, network)? else {
                 continue;
             };
             listed.push(carried(sender, grant));

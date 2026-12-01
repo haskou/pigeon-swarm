@@ -22,9 +22,11 @@ use pigeon_crypto::local_protection::record_tag::{RecordKeys, RecordSetSum, Reco
 use pigeon_platform::key_files::create_new_private;
 use rusqlite::{Connection, OpenFlags, OptionalExtension as _, params};
 
-use super::super::rows::READ;
-use super::super::{Database, open_connection};
-use super::{SCAN, SCHEMA, check_rows, follows, read_head, verify};
+use super::super::Database;
+use super::super::sqlcipher::{
+    READ, SCAN, SCHEMA, open_connection, read_head, scan_rows, scan_snapshot,
+};
+use super::{check_set, follows};
 use crate::error::StoreError;
 use crate::test_fixture::real_keys;
 
@@ -41,6 +43,19 @@ const LEAF_INDEX_PAGE: u8 = 0x0a;
 
 fn name(index: usize) -> String {
     format!("row-{index:02}")
+}
+
+/// The open check on a plain connection: the scan of the `SQLCipher` backend
+/// (`quick_check`, then the head and the rows in one snapshot), then
+/// [`check_set`].
+pub(super) fn verify(connection: &Connection, keys: &RecordKeys) -> Result<(), StoreError> {
+    check_set(&scan_snapshot(connection)?, keys)
+}
+
+/// The row half of the open check on a plain connection, without
+/// `quick_check`.
+pub(super) fn check_rows(connection: &Connection, keys: &RecordKeys) -> Result<(), StoreError> {
+    check_set(&scan_rows(connection)?, keys)
 }
 
 /// A plain `SQLite` copy of a keyed profile whose rows were written through
@@ -70,7 +85,7 @@ fn plain_copy() -> PlainCopy {
     let plain = open_plain(&path);
     plain.execute_batch(SCHEMA).expect("schema");
     let (writes, sum): (i64, Vec<u8>) = profile
-        .connection
+        .connection()
         .query_row(
             "SELECT writes, sum FROM record_set WHERE slot = 0",
             [],
@@ -84,7 +99,7 @@ fn plain_copy() -> PlainCopy {
         )
         .expect("copy the head");
     let mut statement = profile
-        .connection
+        .connection()
         .prepare("SELECT name, seq, tag, value FROM records ORDER BY name")
         .expect("prepare");
     let rows = statement
@@ -143,7 +158,7 @@ fn sum_matches_head(connection: &Connection, keys: &RecordKeys) -> bool {
         let tag = RecordTag::from_bytes(&tag).expect("a tag of 32 bytes");
         keys.add(&mut sum, &tag).expect("add");
     }
-    sum.ct_eq(&head.sum)
+    sum.ct_eq(&RecordSetSum::from_bytes(&head.sum).expect("a sum of 32 bytes"))
 }
 
 /// The `seq` of the row `name` as a get finds it: the statement of every row

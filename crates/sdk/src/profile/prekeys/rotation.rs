@@ -16,28 +16,34 @@
 //! due. A held pair is checked against the record without the seed (`kept`).
 
 use pigeon_core::registration::{resign::FIRST_SIGNED, rotation_record::RotationRecord};
-use pigeon_store::private_prekeys::{self, HeldPrekeys};
+use pigeon_store::private_prekeys::HeldPrekeys;
 
-use super::{PublicationState, signed_floor::StoredFloor};
-use crate::{directory::DirectoryClient, port::DirectoryNode, profile::Profile};
+use crate::{
+    directory::DirectoryClient,
+    port::DirectoryNode,
+    profile::{
+        Profile,
+        pending_publication::{PublicationState, signed_floor::StoredFloor},
+    },
+};
 
 mod confirm;
 mod error;
 mod kept;
 mod rotate;
 
-pub(crate) use error::RotationError;
+use error::RotationError;
 
 /// The name of the record `prekeys.rotation.v1` in the database.
-pub(crate) const RECORD_NAME: &str = "prekeys.rotation.v1";
+const RECORD_NAME: &str = "prekeys.rotation.v1";
 
 impl Profile {
     /// Runs the static prekey step of this open on `directory`, the class N
     /// connection of the receiver's intro node (rows P5, P1 and P2 to P4, in
     /// the module documentation). Errors: [`RotationError`] for a damaged or
     /// missing record, a seed that does not open when due, a removed device or
-    /// the store; the receiver logs it.
-    pub(crate) async fn keep_static_prekeys<N: DirectoryNode>(
+    /// the store; [`Profile::keep_prekeys`] logs it.
+    pub(super) async fn keep_static_prekeys<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
     ) -> Result<(), RotationError> {
@@ -56,9 +62,8 @@ impl Profile {
     /// It has no gate: a removed device or a profile that is not `Published` keeps
     /// no old pair past its window (spec 3.2.1 row P5).
     fn drop_expired_retired_pair(&self) -> Result<(), RotationError> {
-        private_prekeys::drop_retired(
+        self.vault.drop_retired_prekeys(
             &self.database,
-            &self.root_key,
             self.device().registration_id(),
             self.device_id(),
             &*self.wall_clock,
@@ -89,9 +94,8 @@ impl Profile {
 
     /// The sealed set as it stands, with the bytes it was read from.
     fn held_static_pair(&self) -> Result<Option<HeldPrekeys>, RotationError> {
-        Ok(private_prekeys::load_with_seal(
+        Ok(self.vault.sealed_prekeys(
             &self.database,
-            &self.root_key,
             self.device().registration_id(),
             self.device_id(),
         )?)

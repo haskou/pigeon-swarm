@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The capability handles of [`Profile`](super::Profile): owned values that
+//! hold a secret and expose only the operations that use it (ADR 0028 section
+//! 2.5.2).
+//!
+//! A handle sits beside the domain modules of the profile, never above them, so
+//! no domain module can read its private field. [`Vault`] holds the root key;
+//! no method of any handle returns or lends the key (holder H1 of ADR 0028
+//! section 2.5.5).
+
+mod vault;
+
+pub(in crate::profile) use self::vault::Vault;
+
+#[cfg(test)]
+mod tests;

@@ -25,25 +25,14 @@ pub fn may_have_platform_cfg(name: &str) -> bool {
     name == PLATFORM_CRATE || name == WIN32_CRATE
 }
 
-/// The feature of [`PLATFORM_CRATE`] that exposes its test doubles
-/// (`FixedClock`, `ManualClock`); only `[dev-dependencies]` may enable it
-/// (`crates/platform/Cargo.toml`, `[features]`).
-pub const PLATFORM_TEST_SUPPORT_FEATURE: &str = "test-support";
+/// The feature of each guarded crate of `testsupport` ([`PLATFORM_CRATE`],
+/// [`CRYPTO_CRATE`], [`SDK_CRATE`]) that exposes its test-only items; only
+/// `[dev-dependencies]` may enable it (`[features]` of the crate).
+pub const TEST_SUPPORT_FEATURE: &str = "test-support";
 
-/// The feature of [`CRYPTO_CRATE`] that exposes its test-only constructors
-/// (`TemporaryIdentity::generate_with_registration_id`); only
-/// `[dev-dependencies]` may enable it (`crates/crypto/Cargo.toml`, `[features]`,
-/// PS-611).
-pub const CRYPTO_TEST_SUPPORT_FEATURE: &str = "test-support";
-
-/// The crate that owns the `test-support` feature of
-/// [`SDK_TEST_SUPPORT_FEATURE`].
+/// The crate of `Profile::device_for_test`, the device signing key of the
+/// integration tests.
 pub const SDK_CRATE: &str = "pigeon-sdk";
-
-/// The feature of [`SDK_CRATE`] that exposes `Profile::device_for_test`, the
-/// device signing key for the integration tests; only `[dev-dependencies]`
-/// may enable it (`crates/sdk/Cargo.toml`, `[features]`).
-pub const SDK_TEST_SUPPORT_FEATURE: &str = "test-support";
 
 /// The source of every crates.io package in `Cargo.lock`.
 pub const CRATES_IO_SOURCE: &str = "registry+https://github.com/rust-lang/crates.io-index";

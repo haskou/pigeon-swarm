@@ -1,47 +1,43 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The kept publication of a linked device's bundle and one-time prekeys, so
-//! that a stop in the middle can be finished (ADR 0025 section 2.8.5; ADR 0014
-//! sections 2.6.1 and 2.9.1, "Resend of a signed bundle and batch").
+//! The first publication of a linked device's bundle and one-time prekeys,
+//! kept so that a stop in the middle can be finished (ADR 0025 section 2.8.5;
+//! ADR 0014 sections 2.6.1 and 2.9.1), and the pool of one-time keys that
+//! builds on it: `refill`, `custody` (the ledger), `retired`.
 //!
 //! `XEdDSA` signatures are randomized: a node answers `STALE` to other bytes at
-//! the same version, so the exact signed bytes and the peer id of the node they
-//! are signed for are written before anything is sent, and a retry sends them
-//! again. The record holds public data only; a node verifies both messages
-//! under the device key. [`Profile::publication_state`] reads record and
-//! private keys: no/no `Fresh`; record only `Fresh` (nothing was sent, the
-//! record is replaced); both `Interrupted` (send the same bytes again); keys
-//! only `Published`. The linking tail and the recovery write through
-//! [`Profile::keep_publication`] and send through [`send_publication`], so each
-//! rule exists once. The batch is signed for one node (2.6.1 rule 3); the exits
-//! are in `exits`, the layout in `record`.
+//! the same version, so the exact signed bytes and the peer id of the node are
+//! written before anything is sent, and a retry sends them again. The record
+//! holds public data only. [`Profile::publication_state`] reads record and
+//! private keys: no/no `Fresh`; record only `Fresh` (the record is replaced);
+//! both `Interrupted` (send the same bytes again); keys only `Published`. The
+//! linking tail and the recovery write through [`Profile::keep_publication`]
+//! and send through [`send_publication`]. The batch is signed for one node
+//! (2.6.1 rule 3); the exits are in `exits`, the layout in `record`. `prekeys`
+//! imports this module; this module never imports `prekeys`.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::{
-    clock::Clock, device::DeviceId, local_protection::RootKey, prekeys::PrivatePrekeys,
-    registration_id::RegistrationId,
+    clock::Clock, device::DeviceId, prekeys::PrivatePrekeys, registration_id::RegistrationId,
 };
 use pigeon_store::{
     database::Database,
     error::{PrekeyError, StoreError},
-    private_prekeys,
 };
 
-use super::{Profile, ProfileError, wall_clock::unix_seconds};
+use super::{Profile, ProfileError, capability::Vault, wall_clock::unix_seconds};
 use crate::error::SdkError;
 
 mod custody;
-mod exits;
-mod first_refusal;
-mod new_batch;
+pub(in crate::profile) mod exits;
+pub(in crate::profile) mod first_refusal;
+pub(in crate::profile) mod new_batch;
 #[cfg(test)]
 mod not_formatted;
 mod record;
 mod refill;
-mod retired;
-mod rotation;
+pub(in crate::profile) mod retired;
 mod send;
-mod signed_floor;
-mod status;
+pub(in crate::profile) mod signed_floor;
 
 pub(crate) use exits::{DeviceNotListed, ForAnotherNode, Reached, kept_for_this_node};
 pub(crate) use new_batch::with_claimed_ids;
@@ -50,10 +46,8 @@ pub(crate) use record::PendingPublication;
 pub(crate) use refill::Attempt;
 #[cfg(test)]
 pub(crate) use refill::{RefillError, ledgered_ids, plant_published_node, retired_ids};
-pub(crate) use rotation::RotationError;
 pub(crate) use send::send_publication;
 use signed_floor::StoredFloor;
-pub use status::PublicationStatus;
 
 /// The name of the record in the database. Crate-visible so that a test can
 /// damage the record by its name.
@@ -78,13 +72,14 @@ impl Profile {
     /// [`ProfileError::Store`].
     pub(crate) fn publication_state(&self) -> Result<PublicationState, ProfileError> {
         let record = self.database.get(RECORD_NAME)?;
-        let held = private_prekeys::load(
-            &self.database,
-            &self.root_key,
-            self.device.registration_id(),
-            self.device_id,
-        )?
-        .is_some();
+        let held = self
+            .vault
+            .private_prekeys(
+                &self.database,
+                self.device.registration_id(),
+                self.device_id,
+            )?
+            .is_some();
         match (record, held) {
             (None, false) => Ok(PublicationState::Fresh),
             (None, true) => Ok(PublicationState::Published),
@@ -177,7 +172,7 @@ impl Profile {
 /// The Unix seconds of `clock` as the stamp of a record of this module. Errors:
 /// [`SdkError::ClockUnusable`] for a time at or before 1970, since the stamp 0
 /// means "not yet published" (`retired`); [`unix_seconds`] does not refuse 0.
-fn stamp_seconds(clock: &dyn Clock) -> Result<u64, SdkError> {
+pub(in crate::profile) fn stamp_seconds(clock: &dyn Clock) -> Result<u64, SdkError> {
     unix_seconds(clock)
         .ok()
         .filter(|seconds| *seconds != 0)
@@ -190,13 +185,13 @@ fn stamp_seconds(clock: &dyn Clock) -> Result<u64, SdkError> {
 /// `PublicationChanged`, or the sealed-set errors; nothing is wiped.
 pub(super) fn wipe_retired_prekeys(
     database: &Database,
-    (root_key, registration_id, device_id): (&RootKey, RegistrationId, DeviceId),
+    (vault, registration_id, device_id): (&Vault, RegistrationId, DeviceId),
     clock: &dyn Clock,
 ) -> Result<(), ProfileError> {
     retired::wipe_due(
         database,
         &retired::WipedDevice {
-            root_key,
+            vault,
             registration_id,
             device_id,
         },

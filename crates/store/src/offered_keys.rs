@@ -16,6 +16,7 @@
 
 use std::collections::BTreeMap;
 
+use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 
@@ -26,8 +27,6 @@ use crate::error::{OwnRecordError, StoreError};
 const RECORD_NAME: &str = "own.offered_keys.v1";
 /// The only format byte this module writes and reads.
 const FORMAT: u8 = 1;
-/// Width of the stored count.
-const COUNT_LEN: usize = 2;
 /// Width of a serialized device authentication public key: the type byte
 /// `0x05` and the 32-byte coordinate (`DeviceAuthPublicKey::serialize`; a unit
 /// test pins it).
@@ -114,47 +113,47 @@ impl OfferedKeys {
     }
 
     fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(1 + COUNT_LEN + self.keys.len() * KEY_LEN);
-        out.push(FORMAT);
+        let mut out = RecordWriter::new(FORMAT);
         // The count is at most `MAX_OFFERED_KEYS` (checked by `with`), which
         // fits a `u16`.
-        let count = u16::try_from(self.keys.len()).unwrap_or(u16::MAX);
-        out.extend_from_slice(&count.to_be_bytes());
+        out.put_u16(u16::try_from(self.keys.len()).unwrap_or(u16::MAX));
         for bytes in self.keys.keys() {
-            out.extend_from_slice(bytes);
+            out.put(bytes);
         }
-        out
+        out.finish()
     }
 
     fn decode(record: &[u8]) -> Result<Self, StoreError> {
-        let malformed = || StoreError::OwnRecord(OwnRecordError::OfferedKeysMalformed);
-        let (header, mut rest) = record
-            .split_at_checked(1 + COUNT_LEN)
-            .ok_or_else(malformed)?;
-        let [format, high, low] =
-            <[u8; 1 + COUNT_LEN]>::try_from(header).map_err(|_| malformed())?;
-        if format != FORMAT {
-            return Err(malformed());
-        }
-        let count = usize::from(u16::from_be_bytes([high, low]));
+        let mut reader = RecordReader::open(record, FORMAT).map_err(layout)?;
+        let count = usize::from(reader.u16().map_err(layout)?);
         // The count is checked against the cap and against the bytes that are
         // there before anything is read with it.
-        if count > MAX_OFFERED_KEYS || rest.len() != count * KEY_LEN {
+        if count > MAX_OFFERED_KEYS || reader.rest().len() != count * KEY_LEN {
             return Err(malformed());
         }
         let mut keys = BTreeMap::new();
         let mut previous: Option<[u8; KEY_LEN]> = None;
-        while let Some((bytes, after)) = rest.split_first_chunk::<KEY_LEN>() {
-            if previous.is_some_and(|last| last >= *bytes) {
+        for _ in 0..count {
+            let bytes = reader.array::<KEY_LEN>().map_err(layout)?;
+            if previous.is_some_and(|last| last >= bytes) {
                 return Err(malformed());
             }
-            let key = DeviceAuthPublicKey::from_serialized(bytes).map_err(|_| malformed())?;
-            keys.insert(*bytes, key);
-            previous = Some(*bytes);
-            rest = after;
+            let key = DeviceAuthPublicKey::from_serialized(&bytes).map_err(|_| malformed())?;
+            keys.insert(bytes, key);
+            previous = Some(bytes);
         }
+        reader.finish().map_err(layout)?;
         Ok(Self { keys })
     }
+}
+
+const fn malformed() -> StoreError {
+    StoreError::OwnRecord(OwnRecordError::OfferedKeysMalformed)
+}
+
+/// Every layout refusal of the record is the one malformed error.
+const fn layout(_: LayoutError) -> StoreError {
+    malformed()
 }
 
 /// The stored set, or `None` when the record was never written.

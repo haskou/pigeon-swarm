@@ -753,18 +753,12 @@ build shapes (the plain bundled build of `pigeon-node` alone, and the SQLCipher 
 0.41 was refused: its `sqlcipher-src` carries `SQLite` 3.53.4, still affected, while `cargo deny` would have turned
 green.
 
-**Incorrect AVX-512 scalar multiplication in `curve25519-dalek` (RUSTSEC-2026-0620).**
+**Incorrect AVX-512 scalar multiplication in `curve25519-dalek` (RUSTSEC-2026-0620): closed.**
 5.0.0 (`libsignal-core`, `ed25519-dalek` 3.0.0 and `x25519-dalek` 3.0.0, so libsignal and the `OpenMLS` provider) was
 affected only with `--cfg curve25519_dalek_backend=avx512` or the `avx512ifma` and `avx512vl` target features, which no
-build sets; closed by 5.1.0. 4.1.3 (`snow` 0.10.0, so the `libp2p` noise handshake only) has no fixed release and is
-affected only when a nightly `rustc` builds it and the CPU has AVX-512; every shipped, test and fuzz build is the stable
-pin of `rust-toolchain.toml`; the pinned analysis nightly of the key-type lint compiles the workspace only for
-`cargo check` and its doctests, never for a shipped artifact. `snow` uses only the x-only ladder, which the advisory
-excludes, and multiplication of the fixed base point, which no attacker chooses. Severity: LOW. Residual: an ignore by
-ID also hides a later 4.x or 5.0.0 consumer of an affected path; it is bounded by the stable build of every shipped
-artifact. Closing: `snow` on `curve25519-dalek` 5.1.0 or later; the ignore then fails the deny
-check (`unused-ignored-advisory = "deny"`) and the bans skip fails as unmatched, so both go in that update (M2 card
-"Drop the RUSTSEC-2026-0620 ignore").
+build sets; closed by 5.1.0. The one 4.1.3 consumer, `snow` 0.10.0 (the `libp2p` noise handshake), moved to `snow`
+0.10.2, which builds on `curve25519-dalek` 5.1.0, so no affected version is in either lock and neither `deny.toml`
+nor `fuzz/deny.toml` carries an ignore for it.
 
 ### 2.9 Denial of service against a node: open residuals
 
@@ -1729,3 +1723,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-23 | [ADR 0002 §2.12](../adr/0002-password-kdf.md#212-record-tags-and-the-record-set-sum) | Section 2.2, the bullet on an attacker without the database key: the per-page rollback and the overflow splice that the page HMAC lets through, their refusal by the record tags, the record-set sum and the name order of the open scan, the page structure check (`PRAGMA quick_check`: freelist and page-1 header), the bound at rest with its exception for an older overflow page (refused at the read, the record then unreadable, recovery by the seed), the window inside one session and the cost to the user. Section 3: the record tags and the record-set sum listed as a custom construction. No other text changed |
 | 2026-11-25 | [Spec §0, §4.8, §7.3 and §9](../architecture/v1-design.md) | Section 1: the exception to end-to-end encryption (public communities, not built). Section 2.1: the claim table of spec §4.8 in full (all nineteen rows, the table of the sender's records and the closing paragraph; the rows of surfaces that are not built are named), and the deniability of contact added to "Not protected in v1". Section 2.2: "A restored profile". Section 2.6: "History after a revoke". Section 2.9: "A publish dropped at the job bound". Section 2.15 added: the security tests of spec §7.3, the ones of unbuilt surfaces marked. Section 3: the list of custom constructions of spec §9 and, in section 3.1, its risks, those of unbuilt surfaces marked. No claim of the spec changed |
 | 2026-11-29 | [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html) | Section 2.8: the advisory RUSTSEC-2026-0620 (incorrect AVX-512 scalar multiplication in `curve25519-dalek`), its severity per version (5.0.0 closed by 5.1.0, 4.1.3 through `snow` LOW and ignored by ID in `deny.toml` and `fuzz/deny.toml`) and its closing condition. No other text changed |
+| 2026-12-01 | [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html) | Section 2.8: the advisory RUSTSEC-2026-0620 is closed (`snow` 0.10.2 on `curve25519-dalek` 5.1.0, both ignores removed). No other text changed |

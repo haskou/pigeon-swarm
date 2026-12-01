@@ -25,7 +25,7 @@ use pigeon_crypto::{
     write_grant::ReceivedWriteGrant,
 };
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::{correspondents, error::StoreError, own_mailboxes, received_grants};
+use pigeon_store::{correspondents, error::StoreError, own_mailboxes};
 
 use crate::{
     error::{GrantRefusal, SdkError},
@@ -195,7 +195,9 @@ impl Profile {
             if !is_kept(self.verdict_on_own_sender(&sender)) {
                 return Ok(());
             }
-            received_grants::store_in(transaction, &self.root_key, &address, &grant).map(drop)
+            self.vault
+                .store_received_grant_in(transaction, &address, &grant)
+                .map(drop)
         });
     }
 
@@ -311,7 +313,9 @@ impl Profile {
     /// grant is stored from another module.
     fn store_grant(&self, sender: &RemoteDevice, grant: &ReceivedWriteGrant) {
         let address = sender_address(sender.account_id(), sender.key());
-        let _ = received_grants::store(&self.database, &self.root_key, &address, grant);
+        let _ = self
+            .vault
+            .store_received_grant(&self.database, &address, grant);
     }
 }
 

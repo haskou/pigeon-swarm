@@ -25,10 +25,10 @@ use crate::{
     error::SdkError,
     own_recheck::OwnListLearner,
     profile::{
-        Profile, ProfileError, StoredRecord,
+        Profile,
         devices::grants::{gate::HeldGrant, receive::HeldGrantConfirmer},
         pending_publication::{
-            Attempt, RefillError, RotationError, ledgered_ids, plant_published_node, retired_ids,
+            Attempt, RefillError, ledgered_ids, plant_published_node, retired_ids,
         },
     },
 };
@@ -42,8 +42,6 @@ struct CountingRefills {
     reached: bool,
     /// The steps it was asked for, in order, when a test reads the order.
     steps: Option<Steps>,
-    /// The error each static step it is asked for ends with, if any.
-    static_fault: Option<fn() -> RotationError>,
 }
 
 /// The steps one class N connection was asked for, in order: `static` or
@@ -87,19 +85,16 @@ impl CountingRefills {
             fault,
             reached,
             steps: None,
-            static_fault: None,
         });
         (directory, asked)
     }
 
-    /// A connection that records the order of its steps, says its refill reached
-    /// the node (so the custody step stamps) and ends each static step with
-    /// `static_fault`, if any.
-    fn recording(static_fault: Option<fn() -> RotationError>) -> (Box<Self>, Steps) {
+    /// A connection that records the order of its steps and says its refill
+    /// reached the node (so the custody step stamps).
+    fn recording() -> (Box<Self>, Steps) {
         let steps = Steps::default();
         let (mut directory, _) = Self::reaching(None, true);
         directory.steps = Some(steps.clone());
-        directory.static_fault = static_fault;
         (directory, steps)
     }
 }
@@ -124,11 +119,14 @@ impl HeldGrantConfirmer for CountingRefills {
         Box::pin(ready(()))
     }
 
-    fn refill_prekeys<'call>(
+    fn keep_prekeys<'call>(
         &'call mut self,
         profile: &'call Profile,
         _network: &'call NetworkId,
     ) -> Pin<Box<dyn Future<Output = Attempt> + 'call>> {
+        if let Some(steps) = &self.steps {
+            steps.record("static", profile);
+        }
         self.asked.fetch_add(1, Ordering::SeqCst);
         if let Some(steps) = &self.steps {
             steps.record("refill", profile);
@@ -139,18 +137,6 @@ impl HeldGrantConfirmer for CountingRefills {
             attempt.result = Err(fault());
         }
         Box::pin(ready(attempt))
-    }
-
-    fn keep_static_prekeys<'call>(
-        &'call mut self,
-        profile: &'call Profile,
-    ) -> Pin<Box<dyn Future<Output = Result<(), RotationError>> + 'call>> {
-        if let Some(steps) = &self.steps {
-            steps.record("static", profile);
-        }
-        Box::pin(ready(
-            self.static_fault.map_or(Ok(()), |fault| Err(fault())),
-        ))
     }
 }
 
@@ -303,13 +289,19 @@ async fn a_failed_refill_that_reached_the_node_still_stamps_and_one_that_did_not
 }
 
 // ---- the static prekey step (spec 3.2.1 rows P1 to P5; ADR 0014 section 2.6.1) ----
+//
+// The double stands in for `Profile::keep_prekeys`, so these tests prove when the
+// receiver asks for the entry and that its steps run before the settle. That the
+// entry runs the static step before the refill, and that a failed static step
+// stops nothing, is proven at the entry itself
+// (`profile::prekeys::rotation::tests::record`).
 
 #[tokio::test]
 async fn the_static_step_runs_once_per_receiver_after_both_reads_and_before_the_refill_and_the_settle()
  {
     let (fixture, planted) = silent_node_fixture();
     let node = Node::default();
-    let (directory, steps) = CountingRefills::recording(None);
+    let (directory, steps) = CountingRefills::recording();
     let mut receiver = fixture.receiver(&node).with_directory(directory);
     assert_eq!(steps.taken(), Vec::<String>::new(), "nothing at open");
 
@@ -335,7 +327,7 @@ async fn a_round_that_hands_out_a_blob_runs_no_static_step_until_the_round_that_
         let (fixture, _) = silent_node_fixture();
         let node = Node::default();
         node.put(source, b"a message".to_vec());
-        let (directory, steps) = CountingRefills::recording(None);
+        let (directory, steps) = CountingRefills::recording();
         let mut receiver = fixture
             .receiver_opening(&node, Box::new(ScriptedOpens::default()))
             .with_directory(directory);
@@ -361,7 +353,7 @@ async fn a_round_that_hands_out_a_blob_runs_no_static_step_until_the_round_that_
 async fn a_linking_only_round_never_runs_the_static_step() {
     let fixture = Fixture::new();
     let node = Node::default();
-    let (directory, steps) = CountingRefills::recording(None);
+    let (directory, steps) = CountingRefills::recording();
     let mut receiver = fixture.receiver(&node).with_directory(directory);
 
     assert!(receiver.poll_linking().await.unwrap().is_none());
@@ -371,17 +363,13 @@ async fn a_linking_only_round_never_runs_the_static_step() {
     assert_eq!(steps.taken().len(), 2, "the static step and the refill");
 }
 
-fn damaged_record() -> RotationError {
-    RotationError::Profile(ProfileError::StoredRecordMalformed(
-        StoredRecord::RotationRecord,
-    ))
-}
-
 #[tokio::test]
 async fn a_failed_static_step_does_not_fail_the_poll_and_the_refill_and_the_settle_still_run() {
+    // The failure itself is injected at the entry (see the note above): here the
+    // receiver side of the rule, a poll that stays Ok, asks once and settles.
     let (fixture, planted) = silent_node_fixture();
     let node = Node::default();
-    let (directory, steps) = CountingRefills::recording(Some(damaged_record));
+    let (directory, steps) = CountingRefills::recording();
     let mut receiver = fixture.receiver(&node).with_directory(directory);
 
     assert!(receiver.poll().await.unwrap().is_none());
@@ -403,8 +391,8 @@ async fn a_failed_static_step_does_not_fail_the_poll_and_the_refill_and_the_sett
 async fn every_receiver_runs_the_static_step_on_its_own_class_n_connection_once() {
     let fixture = Fixture::new();
     let node = Node::default();
-    let (first_directory, first) = CountingRefills::recording(None);
-    let (second_directory, second) = CountingRefills::recording(None);
+    let (first_directory, first) = CountingRefills::recording();
+    let (second_directory, second) = CountingRefills::recording();
     let mut first_receiver = fixture.receiver(&node).with_directory(first_directory);
     let mut second_receiver = fixture.receiver(&node).with_directory(second_directory);
 

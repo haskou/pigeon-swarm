@@ -32,7 +32,6 @@ use pigeon_core::{
     payload::BlobSource,
 };
 use pigeon_crypto::clock::Clock;
-use pigeon_store::private_prekeys;
 
 mod begin;
 mod commit;
@@ -204,13 +203,15 @@ impl ProfileInbox<'_> {
 
     /// An inbox over the record as it is now.
     fn build_inbox(&self) -> Result<Inbox, ReceiveError> {
-        let held = private_prekeys::load(
-            &self.profile.database,
-            &self.profile.root_key,
-            self.profile.device.registration_id(),
-            self.profile.device_id,
-        )?
-        .ok_or(ReceiveError::NoHeldPrekeys)?;
+        let held = self
+            .profile
+            .vault
+            .private_prekeys(
+                &self.profile.database,
+                self.profile.device.registration_id(),
+                self.profile.device_id,
+            )?
+            .ok_or(ReceiveError::NoHeldPrekeys)?;
         Ok(Inbox::with_prekeys(held, Arc::clone(&self.clock)))
     }
 }

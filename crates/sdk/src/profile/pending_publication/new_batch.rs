@@ -83,6 +83,6 @@ pub(crate) fn with_claimed_ids<T>(
 }
 
 /// A directory-record failure of the crypto layer as the SDK's error.
-pub(in crate::profile::pending_publication) fn directory_error(error: DirectoryError) -> SdkError {
+pub(in crate::profile) fn directory_error(error: DirectoryError) -> SdkError {
     SdkError::Core(CoreError::Directory(error))
 }

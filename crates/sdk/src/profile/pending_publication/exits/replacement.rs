@@ -10,7 +10,7 @@ use pigeon_crypto::{identity_records::AccountKeys, prekeys::PrivatePrekeys};
 use pigeon_proto::directory::PrekeyBatch;
 use pigeon_store::{
     error::{PrekeyError, StoreError},
-    private_prekeys,
+    private_prekeys::HeldPrekeys,
 };
 use zeroize::Zeroizing;
 
@@ -39,14 +39,15 @@ pub(in crate::profile::pending_publication::exits) struct HeldSet {
 /// from. A profile that holds none is not the one that kept the publication.
 pub(in crate::profile::pending_publication::exits) fn held_prekeys(
     profile: &Profile,
-) -> Result<private_prekeys::HeldPrekeys, ProfileError> {
-    private_prekeys::load_with_seal(
-        &profile.database,
-        &profile.root_key,
-        profile.device().registration_id(),
-        profile.device_id(),
-    )?
-    .ok_or(ProfileError::PublicationChanged)
+) -> Result<HeldPrekeys, ProfileError> {
+    profile
+        .vault
+        .sealed_prekeys(
+            &profile.database,
+            profile.device().registration_id(),
+            profile.device_id(),
+        )?
+        .ok_or(ProfileError::PublicationChanged)
 }
 
 /// A batch of new one-time keys as `batch_for` says, and the sealed set `held`
@@ -57,7 +58,7 @@ pub(in crate::profile::pending_publication::exits) fn fresh_batch(
     profile: &Profile,
     keys: &AccountKeys,
     batch_for: &BatchFor<'_>,
-    held: private_prekeys::HeldPrekeys,
+    held: HeldPrekeys,
 ) -> Result<(PrekeyBatch, HeldSet), SdkError> {
     let held_count = held.prekeys.one_time_prekey_ids().len();
     let (batch, private) = signed_new_batch(profile, keys.account_id(), batch_for, held_count)?;
@@ -117,9 +118,8 @@ pub(in crate::profile::pending_publication::exits) fn write(
                 return Err(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged));
             }
             stored.raise_in(transaction, signed.signed_floor())?;
-            private_prekeys::replace_in(
+            profile.vault.replace_prekeys_in(
                 transaction,
-                &profile.root_key,
                 profile.device().registration_id(),
                 profile.device_id(),
                 &held.sealed,

@@ -63,7 +63,7 @@ fn a_profile_reopens_after_a_restart_with_the_password_only() {
 
     assert_eq!(public_key_of(&reopened), device_key);
     assert_eq!(
-        identity_of(&crate::test_seed::stored_seed(&reopened).unwrap()),
+        identity_of(&crate::profile::test_mailboxes::stored_seed(&reopened).unwrap()),
         identity_of_bytes(SEED)
     );
     let account = reopened.stored_account().unwrap();
@@ -254,7 +254,7 @@ fn a_recovery_profile_holds_its_sealed_seed_and_opens_it() {
 
     assert_eq!(sealed_record(&profile).map(|record| record.len()), Some(93));
     assert_eq!(
-        identity_of(&crate::test_seed::stored_seed(&profile).unwrap()),
+        identity_of(&crate::profile::test_mailboxes::stored_seed(&profile).unwrap()),
         identity_of_bytes(SEED)
     );
     drop(profile);

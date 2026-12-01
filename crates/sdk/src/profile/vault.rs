@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The profile as the keeper of the mailbox keys of its device (ADR 0021
-//! sections 2.1 and 2.2): [`MailboxVault`] over its database and root key.
+//! sections 2.1 and 2.2): [`MailboxVault`] over its database and its
+//! [`Vault`](super::capability::Vault).
 
 use pigeon_crypto::clock::Clock;
 use pigeon_proto::identity_records::NetworkId;
@@ -25,15 +26,15 @@ impl MailboxVault for Profile {
     }
 
     fn load(&self, network: &NetworkId) -> Result<Option<OwnMailbox>, StoreError> {
-        mailbox_vault::load_mailbox(&self.database, &self.root_key, network)
+        self.vault.mailbox(&self.database, network)
     }
 
     fn create(&self, network: &NetworkId, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
-        mailbox_vault::create_mailbox(&self.database, &self.root_key, network, clock)
+        self.vault.create_mailbox(&self.database, network, clock)
     }
 
     fn rotate(&self, mailbox: &OwnMailbox, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
-        mailbox_vault::rotate_mailbox(&self.database, &self.root_key, mailbox, clock)
+        self.vault.rotate_mailbox(&self.database, mailbox, clock)
     }
 
     fn registered_version(

@@ -34,6 +34,18 @@ pub(super) enum HeldLock {
     Shared {},
 }
 
+/// Pin of the unlock: it takes a `HeldLock`, never an optional lock. A `let`
+/// statement, the one kind a pinned lint-suppression site admits for a
+/// method; it comes before the pin under `cfg(not(test))`, so its owner path
+/// is the same in every build.
+const _: () = {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "lifecycle set: names the unlock, which returns the root key, only to pin its signature (ADR 0028 section 2.5.5, holder 2)"
+    )]
+    let _: UnlockSignature = unlock;
+};
+
 /// Pin of the variants: `Held` is the only one in a product build, or this
 /// pattern does not cover the type (`E0005`).
 #[cfg(not(test))]
@@ -52,9 +64,6 @@ type UnlockSignature = fn(
     &Path,
     &Environment,
 ) -> Result<OpenedKeyFile, ProfileError>;
-
-/// Pin of the unlock: it takes a `HeldLock`, never an optional lock.
-const _: UnlockSignature = unlock;
 
 /// Pin of the removal of stray locators: it takes a `HeldLock` too.
 const _: fn(&KeyFiles<'_>, &mut HeldLock, Option<UnlockedKind>) = remove_other_locators;

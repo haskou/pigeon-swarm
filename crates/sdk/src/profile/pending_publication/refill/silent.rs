@@ -32,7 +32,7 @@ impl Profile {
         let wiped = wipe_retired_prekeys(
             &self.database,
             (
-                &self.root_key,
+                &self.vault,
                 self.device().registration_id(),
                 self.device_id(),
             ),

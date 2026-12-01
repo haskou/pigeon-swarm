@@ -299,13 +299,15 @@ pub(super) fn grant_address(account: &AccountId, key: &DeviceAuthPublicKey) -> S
 
 /// `owner` holds a grant of the device with `key` of `account` in `public`.
 pub(super) fn plant_grant(owner: &Party, account: &AccountId, key: &DeviceAuthPublicKey) {
-    received_grants::store(
-        &owner.profile.database,
-        &owner.profile.root_key,
-        &grant_address(account, key),
-        &received_grant(b"public"),
-    )
-    .unwrap();
+    owner
+        .profile
+        .vault
+        .store_received_grant(
+            &owner.profile.database,
+            &grant_address(account, key),
+            &received_grant(b"public"),
+        )
+        .unwrap();
 }
 
 /// Whether `owner` holds a grant of the device with `key` of `account` in

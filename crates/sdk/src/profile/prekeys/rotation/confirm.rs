@@ -10,7 +10,6 @@
 
 use pigeon_core::{registration::rotation_record::RotationRecord, rotation::silent_bound_reached};
 use pigeon_platform::error_chain::chain_text;
-use pigeon_store::private_prekeys;
 
 use super::RotationError;
 use crate::{
@@ -61,14 +60,14 @@ impl Profile {
         {
             return Ok(());
         }
-        private_prekeys::replace(
-            &self.database,
-            &self.root_key,
-            self.device().registration_id(),
-            self.device_id(),
-            &held.sealed,
-            &prekeys,
-        )
-        .map_err(|error| RotationError::Profile(publication_changed(error)))
+        self.vault
+            .replace_prekeys(
+                &self.database,
+                self.device().registration_id(),
+                self.device_id(),
+                &held.sealed,
+                &prekeys,
+            )
+            .map_err(|error| RotationError::Profile(publication_changed(error)))
     }
 }

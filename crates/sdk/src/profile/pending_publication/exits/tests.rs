@@ -15,7 +15,6 @@ use pigeon_crypto::{
     identity_records::device_list::DeviceSet, prekey_batch::generate_one_time_prekeys,
 };
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
-use pigeon_store::private_prekeys;
 use zeroize::Zeroizing;
 
 use super::super::{
@@ -168,14 +167,15 @@ fn retired_list(profile: &crate::profile::Profile) -> StoredRetired {
 }
 
 fn held_set(profile: &crate::profile::Profile) -> HeldSet {
-    let held = private_prekeys::load_with_seal(
-        &profile.database,
-        &profile.root_key,
-        profile.device().registration_id(),
-        profile.device_id(),
-    )
-    .unwrap()
-    .unwrap();
+    let held = profile
+        .vault
+        .sealed_prekeys(
+            &profile.database,
+            profile.device().registration_id(),
+            profile.device_id(),
+        )
+        .unwrap()
+        .unwrap();
     HeldSet {
         prekeys: held.prekeys,
         sealed: held.sealed,
@@ -674,28 +674,30 @@ async fn a_profile_without_the_counter_signs_a_batch_above_the_sequence_it_kept(
 /// Makes the profile hold `total` private one-time keys, as a device that
 /// published batches before does.
 fn hold_private_keys(profile: &crate::profile::Profile, total: usize) {
-    let held = private_prekeys::load_with_seal(
-        &profile.database,
-        &profile.root_key,
-        profile.device().registration_id(),
-        profile.device_id(),
-    )
-    .unwrap()
-    .unwrap();
+    let held = profile
+        .vault
+        .sealed_prekeys(
+            &profile.database,
+            profile.device().registration_id(),
+            profile.device_id(),
+        )
+        .unwrap()
+        .unwrap();
     let mut prekeys = held.prekeys;
     let taken = prekeys.one_time_prekey_ids();
     let (_public, private) =
         generate_one_time_prekeys(total - taken.len(), &|id| taken.contains(&id)).unwrap();
     prekeys.add_one_time_prekeys(private).unwrap();
-    private_prekeys::replace(
-        &profile.database,
-        &profile.root_key,
-        profile.device().registration_id(),
-        profile.device_id(),
-        &held.sealed,
-        &prekeys,
-    )
-    .unwrap();
+    profile
+        .vault
+        .replace_prekeys(
+            &profile.database,
+            profile.device().registration_id(),
+            profile.device_id(),
+            &held.sealed,
+            &prekeys,
+        )
+        .unwrap();
 }
 
 #[tokio::test]
@@ -784,7 +786,7 @@ async fn an_o2_resign_retires_the_replaced_batch_at_stamp_0_and_the_finish_stamp
     wipe_retired_prekeys(
         &profile.database,
         (
-            &profile.root_key,
+            &profile.vault,
             profile.device().registration_id(),
             profile.device_id(),
         ),

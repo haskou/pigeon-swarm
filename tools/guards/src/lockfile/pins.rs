@@ -138,7 +138,7 @@ pub const REVIEWED_PINS: &[PinRow] = &[
     },
     PinRow {
         package: "sha2",
-        versions: &["0.10.9", "0.11.1"],
+        versions: &["0.11.1"],
         source: PinSource::CratesIo,
     },
     PinRow {

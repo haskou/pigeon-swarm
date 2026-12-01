@@ -3,6 +3,7 @@
 //! [`super`]). Decoding checks the format byte, the exact length and the
 //! canonical form of the write public key before anything is opened.
 
+use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
 use pigeon_crypto::local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey;
 use pigeon_crypto::mailbox_write_key::MailboxWritePublicKey;
 use pigeon_proto::identity_records::NetworkId;
@@ -24,13 +25,9 @@ const END_OF_SENDER: char = '.';
 /// The character right after [`END_OF_SENDER`] in byte order: the first name
 /// after every grant of one sender has it in its place.
 const END_OF_SENDER_RANGE: char = '/';
-/// Where the version starts: after the format byte and the mailbox id.
-const VERSION_OFFSET: usize = 1 + MAILBOX_ID_BYTES;
-/// Where the public half starts.
-const PUBLIC_OFFSET: usize = VERSION_OFFSET + VERSION_LEN;
 /// Length of a grant record: format, mailbox id, version, the public half, the
 /// sealed received key.
-const GRANT_RECORD_LEN: usize = PUBLIC_OFFSET + PUBLIC_LEN + SEALED_LEN;
+const GRANT_RECORD_LEN: usize = 1 + MAILBOX_ID_BYTES + VERSION_LEN + PUBLIC_LEN + SEALED_LEN;
 
 /// The name of the record of the grant from `sender` for `network`.
 pub(super) fn grant_name(sender: &SenderDeviceAddress, network: &NetworkId) -> String {
@@ -81,36 +78,25 @@ pub(super) struct GrantRecord {
 }
 
 impl GrantRecord {
-    pub(super) fn encode(&self) -> [u8; GRANT_RECORD_LEN] {
-        let mut out = [0_u8; GRANT_RECORD_LEN];
-        out[0] = GRANT_FORMAT;
-        out[1..VERSION_OFFSET].copy_from_slice(self.mailbox_id.as_bytes());
-        out[VERSION_OFFSET..PUBLIC_OFFSET].copy_from_slice(&self.version.to_be_bytes());
-        out[PUBLIC_OFFSET..PUBLIC_OFFSET + PUBLIC_LEN]
-            .copy_from_slice(&self.write_public.serialize());
-        out[PUBLIC_OFFSET + PUBLIC_LEN..].copy_from_slice(&self.sealed.to_bytes());
-        out
+    pub(super) fn encode(&self) -> Vec<u8> {
+        let mut out = RecordWriter::new(GRANT_FORMAT);
+        out.put(self.mailbox_id.as_bytes());
+        out.put_u64(self.version);
+        out.put(&self.write_public.serialize());
+        out.put(&self.sealed.to_bytes());
+        out.finish()
     }
 
     pub(super) fn decode(record: &[u8]) -> Result<Self, StoreError> {
-        let record: &[u8; GRANT_RECORD_LEN] = record
-            .try_into()
-            .map_err(|_| StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?;
-        if record[0] != GRANT_FORMAT {
-            return Err(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed));
-        }
-        let mailbox_id = MailboxId::from_slice(&record[1..VERSION_OFFSET])
-            .map_err(|_| StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?;
-        let version = u64::from_be_bytes(
-            record[VERSION_OFFSET..PUBLIC_OFFSET]
-                .try_into()
-                .map_err(|_| StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?,
-        );
-        let write_public = MailboxWritePublicKey::from_serialized(
-            &record[PUBLIC_OFFSET..PUBLIC_OFFSET + PUBLIC_LEN],
-        )
-        .map_err(|_| StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?;
-        let sealed = WrappedReceivedWriteKey::from_bytes(&record[PUBLIC_OFFSET + PUBLIC_LEN..])?;
+        let mut reader =
+            RecordReader::open_exact(record, GRANT_FORMAT, GRANT_RECORD_LEN).map_err(layout)?;
+        let mailbox_id = MailboxId::new(reader.array::<MAILBOX_ID_BYTES>().map_err(layout)?);
+        let version = reader.u64().map_err(layout)?;
+        let write_public =
+            MailboxWritePublicKey::from_serialized(reader.take(PUBLIC_LEN).map_err(layout)?)
+                .map_err(|_| malformed())?;
+        let sealed = WrappedReceivedWriteKey::from_bytes(reader.take(SEALED_LEN).map_err(layout)?)?;
+        reader.finish().map_err(layout)?;
         Ok(Self {
             mailbox_id,
             version,
@@ -118,6 +104,15 @@ impl GrantRecord {
             sealed,
         })
     }
+}
+
+const fn malformed() -> StoreError {
+    StoreError::Mailbox(MailboxError::ReceivedGrantMalformed)
+}
+
+/// Every layout refusal of the record is the one malformed error.
+const fn layout(_: LayoutError) -> StoreError {
+    malformed()
 }
 
 #[cfg(test)]

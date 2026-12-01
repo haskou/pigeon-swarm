@@ -20,19 +20,7 @@ yanked = "warn"
 # in the same change that drops the affected version.
 unused-ignored-advisory = "deny"
 # Every ignored advisory needs an ID, a reason and a follow-up card.
-ignore = [
-    # curve25519-dalek 4.1.3 (AVX-512 backend miscomputes a scalar multiplication
-    # of an attacker-chosen point) is pulled only by snow 0.10.0 (libp2p-noise
-    # 0.47.0, libp2p 0.57.1) and has no fixed release (the fix is 5.1.0). 4.x
-    # builds that backend only under a nightly rustc; every shipped, test and fuzz
-    # build is the stable pin of rust-toolchain.toml (only the key-type lint's
-    # pinned analysis nightly compiles the workspace, for cargo check and doctests).
-    # snow uses only the x-only ladder and the fixed base point, not attacker-chosen
-    # points. Closes when snow moves to curve25519-dalek >= 5.1.0: the entry stops
-    # matching and fails the check.
-    # Threat model section 2.8.
-    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 via snow 0.10.0 only; affected backend needs a nightly build; every shipped build is stable; snow uses the x-only ladder and the fixed base point only; closes when snow uses dalek >= 5.1.0 (closing card PS-1688, threat model 2.8)" },
-]
+ignore = []
 
 [licenses]
 # Licences whose terms allow distribution of the combined work under
@@ -107,11 +95,9 @@ allow-wildcard-paths = true
 # may have a macro expanded by a workspace member (keylint, docs/dev.md "Key-type lint"); a `listed-only:` reason only
 # names what the package exports, and a macro of it that a member expands is refused. Update procedure: docs/dev.md, "Key-type lint" (macro origin).
 allow = [
-    { name = "aead", version = "=0.5.2", reason = "listed-only: exports macro_rules new_test" },
     { name = "aead", version = "=0.6.1", reason = "listed-only: exports macro_rules new_fail_test, new_pass_test" },
-    { name = "aes", version = "=0.8.4" },
     { name = "aes", version = "=0.9.3" },
-    { name = "aes-gcm", version = "=0.10.3", reason = "listed-only: exports macro_rules tests" },
+    { name = "aes-gcm", version = "=0.11.1", reason = "listed-only: exports macro_rules tests" },
     { name = "aes-gcm-siv", version = "=0.12.1", reason = "listed-only: exports macro_rules tests" },
     { name = "aho-corasick", version = "=1.1.5" },
     { name = "anstream", version = "=1.0.0", reason = "listed-only: exports macro_rules eprint, eprintln, panic, print, println" },
@@ -142,6 +128,7 @@ allow = [
     { name = "bindgen", version = "=0.72.1" },
     { name = "bitflags", version = "=2.13.2", reason = "listed-only: exports macro_rules __bitflags_expr_safe_attrs, __bitflags_flag, __bitflags_flag_name, __bitflags_item_safe_attrs, __bitflags_match, __declare_internal_bitflags, __declare_public_bitflags, __impl_bitflags, __impl_external_bitflags, __impl_external_bitflags_arbitrary, __impl_external_bitflags_bytemuck, __impl_external_bitflags_my_library, __impl_external_bitflags_serde, __impl_internal_bitflags, __impl_public_bitflags, __impl_public_bitflags_consts, __impl_public_bitflags_forward, __impl_public_bitflags_iter, __impl_public_bitflags_ops, bitflags, bitflags_match" },
     { name = "blake2", version = "=0.10.6" },
+    { name = "blake2", version = "=0.11.0" },
     { name = "block-buffer", version = "=0.10.4" },
     { name = "block-buffer", version = "=0.12.1" },
     { name = "block-padding", version = "=0.4.2" },
@@ -157,9 +144,7 @@ allow = [
     { name = "cfg-if", version = "=1.0.5", reason = "listed-only: exports macro_rules cfg_if" },
     { name = "cfg_aliases", version = "=0.2.2", reason = "listed-only: exports macro_rules cfg_aliases" },
     { name = "chacha20", version = "=0.10.2" },
-    { name = "chacha20", version = "=0.9.1" },
-    { name = "chacha20poly1305", version = "=0.10.1" },
-    { name = "cipher", version = "=0.4.4", reason = "listed-only: exports macro_rules block_cipher_test, block_decryptor_bench, block_encryptor_bench, block_mode_dec_test, block_mode_enc_test, impl_simple_block_encdec, iv_state_test, stream_cipher_bench, stream_cipher_seek_test, stream_cipher_test" },
+    { name = "chacha20poly1305", version = "=0.11.0" },
     { name = "cipher", version = "=0.5.2", reason = "listed-only: exports macro_rules block_cipher_test, block_decryptor_bench, block_encryptor_bench, block_mode_test, iv_state_test, stream_cipher_bench, stream_cipher_seek_test, stream_cipher_test" },
     { name = "clang-sys", version = "=1.9.1" },
     { name = "clap", version = "=4.6.7" },
@@ -190,9 +175,7 @@ allow = [
     { name = "crypto-common", version = "=0.1.7" },
     { name = "crypto-common", version = "=0.2.2" },
     { name = "ctr", version = "=0.10.1" },
-    { name = "ctr", version = "=0.9.2" },
     { name = "ctutils", version = "=0.4.7", reason = "listed-only: exports macro_rules map, unwrap_or" },
-    { name = "curve25519-dalek", version = "=4.1.3" },
     { name = "curve25519-dalek", version = "=5.1.0" },
     { name = "curve25519-dalek-derive", version = "=0.1.1", reason = "listed-only: proc-macro package" },
     { name = "data-encoding", version = "=2.11.1" },
@@ -221,7 +204,6 @@ allow = [
     { name = "fastbloom", version = "=0.17.0" },
     { name = "fastrand", version = "=2.5.0" },
     { name = "ff", version = "=0.14.0" },
-    { name = "fiat-crypto", version = "=0.2.9" },
     { name = "fiat-crypto", version = "=0.3.0" },
     { name = "find-msvc-tools", version = "=0.1.15" },
     { name = "fixedbitset", version = "=0.5.7" },
@@ -247,7 +229,6 @@ allow = [
     { name = "getrandom", version = "=0.2.17", reason = "listed-only: exports macro_rules register_custom_getrandom" },
     { name = "getrandom", version = "=0.3.4" },
     { name = "getrandom", version = "=0.4.3" },
-    { name = "ghash", version = "=0.5.1" },
     { name = "ghash", version = "=0.6.0" },
     { name = "glob", version = "=0.3.4" },
     { name = "gloo-timers", version = "=0.2.6" },
@@ -293,7 +274,6 @@ allow = [
     { name = "igd-next", version = "=0.17.1" },
     { name = "image-webp", version = "=0.2.4" },
     { name = "indexmap", version = "=2.14.2", reason = "listed-only: exports macro_rules indexmap_with_default, indexset_with_default" },
-    { name = "inout", version = "=0.1.4" },
     { name = "inout", version = "=0.2.5" },
     { name = "ipconfig", version = "=0.3.4" },
     { name = "ipnet", version = "=2.12.2" },
@@ -387,7 +367,6 @@ allow = [
     { name = "once_cell", version = "=1.21.4" },
     { name = "once_cell_polyfill", version = "=1.70.2" },
     { name = "oorandom", version = "=11.1.5" },
-    { name = "opaque-debug", version = "=0.3.1", reason = "listed-only: exports macro_rules format_params, implement" },
     { name = "openssl-src", version = "=300.6.1+3.6.3" },
     { name = "openssl-sys", version = "=0.9.117" },
     { name = "ordered-stream", version = "=0.2.0" },
@@ -409,8 +388,7 @@ allow = [
     { name = "pkcs8", version = "=0.11.0" },
     { name = "pkg-config", version = "=0.3.34" },
     { name = "polling", version = "=3.11.0" },
-    { name = "poly1305", version = "=0.8.0" },
-    { name = "polyval", version = "=0.6.2" },
+    { name = "poly1305", version = "=0.9.1" },
     { name = "polyval", version = "=0.7.3" },
     { name = "portable-atomic", version = "=1.15.0", reason = "listed-only: exports macro_rules cfg_has_atomic_128, cfg_has_atomic_16, cfg_has_atomic_32, cfg_has_atomic_64, cfg_has_atomic_8, cfg_has_atomic_cas, cfg_no_atomic_128, cfg_no_atomic_16, cfg_no_atomic_32, cfg_no_atomic_64, cfg_no_atomic_8, cfg_no_atomic_cas" },
     { name = "potential_utf", version = "=0.1.6" },
@@ -487,7 +465,6 @@ allow = [
     { name = "serde_repr", version = "=0.1.21", reason = "listed-only: proc-macro package" },
     { name = "serde_spanned", version = "=1.1.2" },
     { name = "sha1", version = "=0.11.0" },
-    { name = "sha2", version = "=0.10.9" },
     { name = "sha2", version = "=0.11.1" },
     { name = "shake", version = "=0.1.0" },
     { name = "sharded-slab", version = "=0.1.7" },
@@ -501,7 +478,7 @@ allow = [
     { name = "siphasher", version = "=1.0.4" },
     { name = "slab", version = "=0.4.12" },
     { name = "smallvec", version = "=1.16.3", reason = "listed-only: exports macro_rules smallvec, smallvec_inline" },
-    { name = "snow", version = "=0.10.0" },
+    { name = "snow", version = "=0.10.2" },
     { name = "socket2", version = "=0.6.5" },
     { name = "sorted-vec", version = "=0.8.11" },
     { name = "spki", version = "=0.8.1" },
@@ -555,7 +532,6 @@ allow = [
     # reviewed: exports nothing: Unicode identifier-class lookup tables used by proc-macro2 and syn. Pure functions, no macro, no build script.
     { name = "unicode-ident", version = "=1.0.27" },
     { name = "unicode-normalization", version = "=0.1.25" },
-    { name = "universal-hash", version = "=0.5.1" },
     { name = "universal-hash", version = "=0.6.1" },
     { name = "unsigned-varint", version = "=0.8.0" },
     { name = "untrusted", version = "=0.9.0" },
@@ -1003,11 +979,6 @@ exact = true
 # libcrux crates; an M6 card that needs it revisits this).
 [[bans.deny]]
 crate = "libcrux-ml-dsa"
-
-# Old RustCrypto generation (digest 0.10, cipher 0.4, curve25519-dalek 4).
-# Reached only through `snow` 0.10.0, which libp2p-noise (via libp2p) uses;
-# libsignal, libp2p-identity and pigeon-crypto are on the newer generation.
-
 
 [sources]
 unknown-registry = "deny"

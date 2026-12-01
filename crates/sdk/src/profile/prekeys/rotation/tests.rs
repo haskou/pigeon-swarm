@@ -20,7 +20,7 @@ use pigeon_crypto::{
 use pigeon_platform::clock::{Clock, ManualClock};
 use pigeon_proto::directory::DeviceBundle;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
-use pigeon_store::{key_files::PlatformFiles, private_prekeys};
+use pigeon_store::key_files::PlatformFiles;
 
 use super::{RECORD_NAME, RotationError};
 use crate::{
@@ -279,13 +279,14 @@ fn first_publication(
 }
 
 fn held_of(profile: &Profile) -> Option<PrivatePrekeys> {
-    private_prekeys::load(
-        &profile.database,
-        &profile.root_key,
-        profile.device().registration_id(),
-        profile.device_id(),
-    )
-    .unwrap()
+    profile
+        .vault
+        .private_prekeys(
+            &profile.database,
+            profile.device().registration_id(),
+            profile.device_id(),
+        )
+        .unwrap()
 }
 
 fn record_of(profile: &Profile) -> Option<Vec<u8>> {
@@ -313,14 +314,15 @@ struct Snapshot {
 
 impl Snapshot {
     fn of(profile: &Profile) -> Self {
-        let sealed = private_prekeys::load_with_seal(
-            &profile.database,
-            &profile.root_key,
-            profile.device().registration_id(),
-            profile.device_id(),
-        )
-        .unwrap()
-        .map(|held| held.sealed.to_vec());
+        let sealed = profile
+            .vault
+            .sealed_prekeys(
+                &profile.database,
+                profile.device().registration_id(),
+                profile.device_id(),
+            )
+            .unwrap()
+            .map(|held| held.sealed.to_vec());
         Self {
             sealed,
             record: record_of(profile),
@@ -403,7 +405,15 @@ struct BundleNode {
     bundles: Vec<DeviceBundle>,
     /// How many requests of another kind it was sent.
     other_requests: usize,
+    /// The kind of every request it was sent, in order: [`BUNDLE`] or
+    /// [`OTHER`].
+    requests: Vec<&'static str>,
 }
+
+/// The kind of a request that carries a bundle.
+const BUNDLE: &str = "bundle";
+/// The kind of every other request (the refill sends its batch this way).
+const OTHER: &str = "other";
 
 impl BundleNode {
     /// The intro node, answering every bundle with `answer`.
@@ -419,6 +429,7 @@ impl BundleNode {
             answer,
             bundles: Vec::new(),
             other_requests: 0,
+            requests: Vec::new(),
         }
     }
 
@@ -441,6 +452,7 @@ impl BundleNode {
     fn answer_bundle(&mut self, bundle: DeviceBundle) -> Result<DirectoryResponse, TransportError> {
         let version = bundle.version;
         self.bundles.push(bundle);
+        self.requests.push(BUNDLE);
         hook_slot::run(&BEFORE_ANSWER, |hook| hook());
         match self.script.pop_front().unwrap_or(self.answer) {
             Answer::Confirm => Ok(DirectoryResponse::PublishBundle { version }),
@@ -477,6 +489,7 @@ impl DirectoryNode for BundleNode {
             | DirectoryRequest::FetchBundle { .. }
             | DirectoryRequest::Unreadable(_) => {
                 self.other_requests += 1;
+                self.requests.push(OTHER);
                 Err(TransportError::UnexpectedResponse)
             }
         };
@@ -677,23 +690,25 @@ async fn a_rival_write_between_the_read_and_the_transaction_leaves_none_of_the_t
     let device = Device::published();
     let rival = device.rival();
     let armed = set_between_read_and_write(move || {
-        let held = private_prekeys::load_with_seal(
-            &rival.database,
-            &rival.root_key,
-            rival.device().registration_id(),
-            rival.device_id(),
-        )
-        .unwrap()
-        .unwrap();
-        private_prekeys::replace(
-            &rival.database,
-            &rival.root_key,
-            rival.device().registration_id(),
-            rival.device_id(),
-            &held.sealed,
-            &held.prekeys,
-        )
-        .unwrap();
+        let held = rival
+            .vault
+            .sealed_prekeys(
+                &rival.database,
+                rival.device().registration_id(),
+                rival.device_id(),
+            )
+            .unwrap()
+            .unwrap();
+        rival
+            .vault
+            .replace_prekeys(
+                &rival.database,
+                rival.device().registration_id(),
+                rival.device_id(),
+                &held.sealed,
+                &held.prekeys,
+            )
+            .unwrap();
     });
     device.at(ROTATED);
     let old = device.current();

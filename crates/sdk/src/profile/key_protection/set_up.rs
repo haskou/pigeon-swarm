@@ -47,14 +47,15 @@ use failure::{
 
 /// What a creation writes into its staging database with the root key it made:
 /// the records the new profile holds from its first moment.
-pub(crate) type StagingRecords<'a> = &'a dyn Fn(&Database, &RootKey) -> Result<(), StoreError>;
+pub(in crate::profile) type StagingRecords<'a> =
+    &'a dyn Fn(&Database, &RootKey) -> Result<(), StoreError>;
 
 /// Makes the keys of a new profile at the tier of the selection and the choice
 /// of `environment` (ADR 0008 section 2.3 rule 3), builds its staging database,
 /// writes its key file and promotes it through [`create_staged`]; the caller
 /// refused a database file and cleared an earlier attempt. Errors:
 /// [`ProfileError::Protection`], `KeyStoreSetUp`, `AlreadyExists`.
-pub(crate) fn write_new_key_files(
+pub(in crate::profile) fn write_new_key_files(
     files: &KeyFiles<'_>,
     lock: &mut ProfileLock,
     keys: (&Password, &Seed),

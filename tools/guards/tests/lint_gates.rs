@@ -53,7 +53,7 @@ const MODULE_LEVEL: &str = "wildcard_enum_match_arm";
 /// a module outside this list: review holds that (`code-style.md`, "Device and grant states"). Error
 /// enums are not states: a catch-all over one inside these modules takes a reasoned `#[expect]` on
 /// its function.
-const STATE_TABLE_MODULES: [&str; 29] = [
+const STATE_TABLE_MODULES: [&str; 30] = [
     "crates/cli/src/commands/revoke_device/handoff.rs",
     "crates/core/src/contacts/trust.rs",
     "crates/core/src/grants/gate.rs",
@@ -81,6 +81,7 @@ const STATE_TABLE_MODULES: [&str; 29] = [
     "crates/sdk/src/profile/devices/rotation_schedule.rs",
     "crates/sdk/src/profile/linking_route.rs",
     "crates/sdk/src/profile/pending_publication.rs",
+    "crates/sdk/src/profile/prekeys.rs",
     "crates/sdk/src/recovery.rs",
     "crates/store/src/device_state.rs",
 ];

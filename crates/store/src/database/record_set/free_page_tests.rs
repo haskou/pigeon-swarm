@@ -21,8 +21,8 @@ use pigeon_platform::key_files::create_new_private;
 use rusqlite::params;
 
 use super::super::Database;
-use super::order_tests::{lookup, open_plain};
-use super::{SCHEMA, check_rows, verify};
+use super::super::sqlcipher::{PAGE_SIZE, SCHEMA};
+use super::order_tests::{check_rows, lookup, open_plain, verify};
 use crate::error::StoreError;
 use crate::test_fixture::real_keys;
 
@@ -34,8 +34,6 @@ const VALUE_LENGTH: usize = 200;
 const DELETED: std::ops::Range<usize> = 40..160;
 /// The rows added afterwards: they take some of the free pages, not all.
 const ADDED: usize = 24;
-/// The page size of the plain file.
-const PAGE_SIZE: usize = 4096;
 /// Header fields of page 1, `SQLite` file format section 1.3: the page number
 /// of the first freelist trunk page and the number of free pages.
 const FIRST_TRUNK: usize = 32;
@@ -87,10 +85,10 @@ impl Mirror {
     /// and tag, and the head is copied.
     fn apply(&self, change: impl FnOnce(&Database)) {
         change(&self.profile);
-        let wanted = rows_of(&self.profile.connection);
+        let wanted = rows_of(self.profile.connection());
         let head: (i64, Vec<u8>) = self
             .profile
-            .connection
+            .connection()
             .query_row("SELECT writes, sum FROM record_set", [], |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })

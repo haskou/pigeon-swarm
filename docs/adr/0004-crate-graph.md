@@ -421,7 +421,7 @@ list of disk words).
    run, write an implementation and receive the plain account seed, against spec §3.2 (a front end never holds it).
    `ProvisionedSeed`, `DeviceDrafter` and `MemoryDrafter` stay in `pigeon-sdk` with their `pub(crate)` seed getters; the
    crate holds the seed only as an opaque sdk type behind a port whose methods take no seed, and the accept step
-   (`Seed::from_provisioning`) stays in `pigeon-sdk`. A second hand block below it (`seed bans`) bans `Seed::from_provisioning`, `Seed::parse_typed` and `Account::seed` as clippy entries (the `core` and `sdk` blocks hold the same three; the `sdk` block adds `DeviceAccount::seed`, `Profile::stored_seed`, `AcceptedProvisioning::seed` and `ProvisionedSeed::seed`, so no other seed source reaches the provisioning writer), and their call sites in `core` and `sdk` are pinned rows of `tools/guards/keylint/suppression-sites.txt`. **There is no pinned row**: `tools/guards/keylint/suppression-sites.txt` has no row for `pigeon-new-device`, so an
+   (`Seed::from_provisioning`) stays in `pigeon-sdk`. A second hand block below it (`seed bans`) bans `Seed::from_provisioning`, `Seed::parse_typed` and `Account::seed` as clippy entries (the `core` and `sdk` blocks hold the same three; the `sdk` block adds `DeviceAccount::seed`, `Vault::stored_seed`, `AcceptedProvisioning::seed` and `ProvisionedSeed::seed`, so no other seed source reaches the provisioning writer), and their call sites in `core` and `sdk` are pinned rows of `tools/guards/keylint/suppression-sites.txt`. **There is no pinned row**: `tools/guards/keylint/suppression-sites.txt` has no row for `pigeon-new-device`, so an
    `expect(clippy::disallowed_methods)` or `expect(clippy::disallowed_types)` anywhere in the crate is a finding of
    `Rule::LintSuppression`. A test that must read a file does not belong in this crate: it runs in `pigeon-sdk`
    (decision 6). The list is hand-written because the generated sets were removed on 2026-11-02 (`docs/dev.md`, "Generated clippy sets"): they
@@ -488,7 +488,7 @@ justfile                   `just ci` = the same as CI
 crates/
   proto      network types in protobuf (prost), versioned; shared between node and client
   crypto     facade over libsignal + openmls + KDF/AEAD; the ONLY crate with cryptographic dependencies
-  store      encrypted local storage behind the record backend trait (ADR 0028 §2.1; not built yet); the record tags and the record-set sum of ADR 0002 §2.12 stay in `Database`, above the trait; SQLCipher is the one backend, a second backend is a crate of its own
+  store      encrypted local storage behind the record backend trait (ADR 0028 §2.1); the record tags and the record-set sum of ADR 0002 §2.12 stay in `Database`, above the trait; SQLCipher is the one backend, a second backend is a crate of its own
   net        the libp2p codecs of the two node protocols and the byte budget (the wire layers are in proto)
   core       account, device, network and sync logic as pure rules over values: no I/O and no ports (ADR 0028 §2.4)
   platform   per-platform adapters: keychain, disk, transport. With its leaf `win32`, the ONLY place with platform cfg
@@ -633,21 +633,22 @@ Linux CLI and the node, and every other native target refuses to start (the last
 
 ## 14. The record backend, the verdict edge and the adapter crate (ADR 0028)
 
-ADR 0028 (2026-11-25) decides three changes to the graph and to what the guards hold. Only item 2 is declared (PS-1618,
-no `Cargo.toml` dependency yet); items 1 and 3 are not built. This section
+ADR 0028 (2026-11-25) decides three changes to the graph and to what the guards hold. Items 1 and 2 are built; item 3
+is not. This section
 is what the rows, tests and probes must say when each is built. The table of section 3, `ALLOWED_EDGES` of `metadata_check.py` and the
 test `tools/guards/tests/adr_graph.rs` that compares them change together in the change that builds an edge or a crate,
 and in no other; until then the table is the graph that exists.
 
 **Rows and edges, in the order they are built.**
 
-1. **The record backend** (ADR 0028 section 2.1) adds no edge. `store` keeps `crypto`, `proto` and `platform`. The
+1. **The record backend** (ADR 0028 section 2.1) adds no edge. Built. `store` keeps `crypto`, `proto` and `platform`. The
    trait is inside `store`; a second backend is a crate of its own that depends on `store`, and its rows arrive with it.
-   `store` keeps no `cfg(target_arch)` and no `cfg(target_os)`. Probes and rows of the change: the constructor
-   `Database::with_backend` is banned in the 5 members that ban `Database::create` (the rows of the file-ban block, with
-   their plants and spellings in `tools/guards/fixtures/clippy-bans/`); the `test-support` feature of `pigeon-store` joins
-   the guarded features of `tools/guards/src/testsupport.rs`, with a fixture that shows the guard fires; no public
-   backend setter exists on `DraftEnvironment`. The record tags and the record-set sum of ADR 0002 section 2.12 stay in
+   `store` keeps no `cfg(target_arch)` and no `cfg(target_os)`. Probes and rows of the change: none in `tools/guards`.
+   The test backend and the suite sit under `cfg(test)` of `store` only, and `store` has no `test-support` feature;
+   the constructor `Database::with_backend` and `Tables` are crate-private, so the set of backends is closed by
+   visibility (a compile-fail case of `crates/store/tests/key_files_ui` pins it); the change that adds a second backend
+   crate opens the constructor and the suite access, with its own hold, under security-lead review. No public backend
+   setter exists on `DraftEnvironment`. The record tags and the record-set sum of ADR 0002 section 2.12 stay in
    `Database`, above the trait, and the suite runs their cases (an old row put back alone, a spliced row) on a test
    backend with planting hooks as well as on `SQLCipher`.
 2. **`pigeon-store` -> `pigeon-core`** (ADR 0028 section 2.6). Built: one row in the table and one entry in `ALLOWED_EDGES` of `metadata_check.py`, the fixture `edge-store-core`, `core -> store` added to

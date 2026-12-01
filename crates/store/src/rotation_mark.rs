@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The record of the mailbox write-key rotation that an own-device revocation starts (ADR 0027
-//! section 2.8; ADR 0021 section 2.6, "When the rotation runs"; spec section 4.5.7): per own
-//! mailbox, the keys a rotation has been done for and the rounds that wait for their deadline.
-//! The rules are `pigeon_core::rotation::rounds`; this module keeps the one record,
-//! `own.rotation_mark.v1`, replaced in place (`record.rs`, ADR 0027 section 10.1), and the two
-//! calls that touch it.
+//! The record of the mailbox write-key rotation that an own-device revocation
+//! starts (ADR 0027 section 2.8; ADR 0021 section 2.6, "When the rotation
+//! runs"; spec section 4.5.7): per own mailbox, the keys a rotation has been
+//! done for and the rounds that wait for their deadline. The rules are
+//! `pigeon_core::rotation::rounds`; this module keeps the one record,
+//! `own.rotation_mark.v1`, replaced in place (`record.rs`, ADR 0027 section
+//! 10.1), and the two calls that touch it.
 //!
-//! [`read_in`] gives the rules the record as it is in the transaction; [`apply_in`] is the only
-//! writer: it takes the [`RoundVerdict`] of a rule, requires the stored bytes to be the bytes the
-//! verdict was decided from ([`OwnDeviceError::RotationMarkChanged`], nothing written), replaces
-//! only the schedules of its subjects and writes by compare-and-swap. The caller reads, decides
-//! and applies in one transaction; the join runs in the transaction that commits the observed
-//! transition (ADR 0027 section 2.8, point 1), so a crash cannot leave a revocation without its
-//! mark. The read-only [`unfinished`] lists the networks with a round that is not completed.
+//! [`read_in`] gives the rules the record as it is in the transaction;
+//! [`apply_in`] is the only writer: it takes the [`RoundVerdict`] of a rule,
+//! requires the stored bytes to be the bytes the verdict was decided from
+//! ([`OwnDeviceError::RotationMarkChanged`], nothing written), replaces only
+//! the schedules of its subjects and writes by compare-and-swap. The caller
+//! reads, decides and applies in one transaction; the join runs in the
+//! transaction that commits the observed transition (ADR 0027 section 2.8,
+//! point 1), so a crash cannot leave a revocation without its mark. The
+//! read-only [`unfinished`] lists the networks with a round that is not
+//! completed.
 
 use pigeon_core::rotation::rounds::{RoundRead, RoundRefusal, RoundVerdict};
 use pigeon_proto::identity_records::NetworkId;
@@ -45,7 +49,8 @@ impl From<RoundRefusal> for StoreError {
 /// # Errors
 ///
 /// [`OwnDeviceError::RotationMarkMalformed`] for a record that is not exactly
-/// what this module writes (nothing is rewritten over it), [`StoreError::BackendFault`].
+/// what this module writes (nothing is rewritten over it),
+/// [`StoreError::BackendFault`].
 pub fn load(database: &Database) -> Result<Option<RotationMark>, StoreError> {
     database
         .get(RECORD_NAME)?
@@ -107,11 +112,11 @@ pub fn read_in(transaction: &Transaction<'_>) -> Result<RoundRead, StoreError> {
 ///
 /// # Errors
 ///
-/// [`OwnDeviceError::RotationMarkChanged`] when the record is not the bytes the
-/// verdict was decided from, or changes before the write (read and decide again;
-/// nothing was written); [`OwnDeviceError::RotationMarkMalformed`];
-/// [`StoreError::BackendFault`]. The caller returns an error from its closure, which
-/// rolls the transaction back.
+/// [`OwnDeviceError::RotationMarkChanged`] when the record is not the bytes
+/// the verdict was decided from, or changes before the write (read and decide
+/// again; nothing was written); [`OwnDeviceError::RotationMarkMalformed`];
+/// [`StoreError::BackendFault`]. The caller returns an error from its closure,
+/// which rolls the transaction back.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "the verdict is consumed so one decision writes once (tests/verdict_ui)"

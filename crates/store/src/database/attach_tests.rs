@@ -19,7 +19,8 @@ use std::path::Path;
 use rusqlite::limits::Limit;
 use rusqlite::{Connection, OpenFlags, ffi};
 
-use super::{Database, open_connection, open_memory_connection};
+use super::Database;
+use super::sqlcipher::{open_connection, open_memory_connection};
 use crate::test_fixture::real_keys;
 
 /// The file name of the profile database in each test directory.
@@ -84,7 +85,7 @@ fn an_attach_on_a_created_database_is_refused_and_creates_no_file() {
     let database = created_database(directory.path(), "attach on create test password");
     let target = directory.path().join("plaintext.db");
 
-    assert_attach_refused(attach_plaintext(&database.connection, &target));
+    assert_attach_refused(attach_plaintext(database.connection(), &target));
     assert!(!target.try_exists().expect("stat the target"));
     assert_only_the_database(directory.path());
 }
@@ -100,7 +101,7 @@ fn an_attach_on_an_opened_database_is_refused_and_creates_no_file() {
     database.put("record", b"value").expect("put");
     let target = directory.path().join("plaintext.db");
 
-    assert_attach_refused(attach_plaintext(&database.connection, &target));
+    assert_attach_refused(attach_plaintext(database.connection(), &target));
     assert!(!target.try_exists().expect("stat the target"));
     assert_only_the_database(directory.path());
 }
@@ -113,7 +114,11 @@ fn a_vacuum_into_a_file_is_refused_and_creates_no_file() {
     let target = directory.path().join("copy.db");
     let target_text = target.to_str().expect("a UTF-8 path");
 
-    assert_attach_refused(database.connection.execute("VACUUM INTO ?1", [target_text]));
+    assert_attach_refused(
+        database
+            .connection()
+            .execute("VACUUM INTO ?1", [target_text]),
+    );
     assert!(!target.try_exists().expect("stat the target"));
     assert_only_the_database(directory.path());
 }
@@ -124,7 +129,7 @@ fn a_plain_vacuum_is_refused() {
     let database = created_database(directory.path(), "plain vacuum test password");
     database.put("record", b"value").expect("put");
 
-    assert_attach_refused(database.connection.execute_batch("VACUUM"));
+    assert_attach_refused(database.connection().execute_batch("VACUUM"));
     assert_only_the_database(directory.path());
 }
 

@@ -12,7 +12,7 @@ use pigeon_platform::clock::ManualClock;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_store::{
     error::{MailboxError, StoreError},
-    received_grants::{self, SenderDeviceAddress},
+    received_grants::SenderDeviceAddress,
 };
 use zeroize::Zeroizing;
 
@@ -92,13 +92,14 @@ impl Scene {
             let sender = format!("{}.{}", "11".repeat(32), "ee".repeat(32));
             let grant =
                 received_write_grant_of(b"public", &MailboxId::new([0x11; 32]), &fresh_scalar(), 1);
-            received_grants::store(
-                &self.profile.database,
-                &self.profile.root_key,
-                &SenderDeviceAddress::parse(&sender).expect("sender address"),
-                &grant,
-            )
-            .expect("grant stored");
+            self.profile
+                .vault
+                .store_received_grant(
+                    &self.profile.database,
+                    &SenderDeviceAddress::parse(&sender).expect("sender address"),
+                    &grant,
+                )
+                .expect("grant stored");
         });
     }
 

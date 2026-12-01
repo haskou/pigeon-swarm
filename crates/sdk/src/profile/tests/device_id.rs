@@ -215,6 +215,10 @@ fn create_database_as(
     (files, lock): (&KeyFiles<'_>, &mut ProfileLock),
 ) -> Result<Database, ProfileError> {
     let password = std::str::from_utf8(PASSWORD).unwrap();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "lifecycle set: the creation returns the root key, dropped here (ADR 0028 section 2.5.5, holder 2)"
+    )]
     let (_root_key, database) = create(
         files,
         lock,

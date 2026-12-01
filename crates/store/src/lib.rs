@@ -13,6 +13,33 @@
 //! This crate names no cryptographic library: keys and wraps come from
 //! `pigeon-crypto`, file durability from `pigeon-platform`.
 
+/// `true` when `$ty` implements `$bound`: a trait probe that compiles either
+/// way, for the unit tests that prove a type lacks a bound (a value that must
+/// not be printed) and for their positive controls. Defined before every
+/// module, so each test module of the crate names it.
+#[cfg(test)]
+macro_rules! implements {
+    ($ty:ty: $bound:path) => {{
+        #[allow(
+            dead_code,
+            reason = "a probe that holds the bound never reads this constant"
+        )]
+        trait Otherwise {
+            const IMPLEMENTED: bool = false;
+        }
+        impl<T: ?Sized> Otherwise for T {}
+        struct Probe<T: ?Sized>(std::marker::PhantomData<T>);
+        #[allow(
+            dead_code,
+            reason = "a probe that lacks the bound never reads this constant"
+        )]
+        impl<T: ?Sized + $bound> Probe<T> {
+            const IMPLEMENTED: bool = true;
+        }
+        <Probe<$ty>>::IMPLEMENTED
+    }};
+}
+
 pub mod account_binding;
 pub mod batch_sequence;
 pub mod contact_device_notices;

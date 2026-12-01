@@ -362,6 +362,24 @@ pub fn tokens(src: &str) -> Vec<Token> {
     out
 }
 
+/// The index just after the bracket group whose opening bracket is at `open`.
+pub(crate) fn group_end(tokens: &[Token], open: usize) -> usize {
+    let mut depth = 0usize;
+    for (index, token) in tokens.iter().enumerate().skip(open) {
+        match token.kind {
+            TokenKind::Punct('(' | '[' | '{') => depth += 1,
+            TokenKind::Punct(')' | ']' | '}') => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return index + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    tokens.len()
+}
+
 /// The token starting at `start` (not whitespace) and the index after it.
 fn token_at(chars: &[char], start: usize) -> (TokenKind, usize) {
     if let Some((body, hashes)) = raw_string_start(chars, start, false) {

@@ -30,20 +30,13 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         }
     }
 
-    /// The static prekey step, then the refill, on the class N connection;
+    /// The prekey step of one open on the class N connection (`keep_prekeys`);
     /// whether the refill handed a batch to the node.
     async fn keep_on_directory(&mut self) -> bool {
         let network = self.mailbox.network();
         let Some(directory) = self.directory.as_mut() else {
             return false;
         };
-        if let Err(error) = directory.keep_static_prekeys(self.profile).await {
-            tracing::warn!(error = %chain_text(&error), "the static prekeys of this open were not kept");
-        }
-        let attempt = directory.refill_prekeys(self.profile, network).await;
-        if let Err(error) = attempt.result {
-            tracing::warn!(error = %chain_text(&error), "the one-time prekeys of this open were not refilled");
-        }
-        attempt.reached
+        directory.keep_prekeys(self.profile, network).await.reached
     }
 }

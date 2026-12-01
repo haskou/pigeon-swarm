@@ -8,10 +8,10 @@
 //! [`Profile::open_or_create`] runs the open chain in a fixed order: root key
 //! and key file, unlock, account binding, device state (ADR 0028 section
 //! 2.5.8). A module imports its own domain (`directory`, `devices`, `sessions`,
-//! lowest first) and those below; `key_protection` and `pending_publication`
-//! stand outside. The password goes into the zeroizing `Password` type, never
-//! copied, logged or stored; a wrong password and an edited key file are one
-//! error.
+//! lowest first) and those below; `key_protection`, `pending_publication` and
+//! `prekeys` stand outside. The password goes into the zeroizing `Password`
+//! type, never copied, logged or stored; a wrong password and an edited key
+//! file are one error.
 
 use std::{
     path::PathBuf,
@@ -21,7 +21,7 @@ use std::{
 use pigeon_core::{inbox::intro_answers::IntroAnswers, send::fetched_lists::ListsFetched};
 use pigeon_crypto::{
     account::AccountId, clock::Timer, device::DeviceId, device_auth::DeviceAuthPublicKey,
-    kdf::cost::KdfCost, local_protection::RootKey,
+    kdf::cost::KdfCost,
 };
 use pigeon_platform::clock::Clock;
 use pigeon_store::{
@@ -40,6 +40,7 @@ pub(crate) use self::authorization::SpentAuthorization;
 pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAuthorization};
 pub(crate) use self::devices::grants::receive::Received;
 pub use self::devices::removal_preview::RemovalPreview;
+pub(crate) use self::devices::rotation_schedule::ROTATION_DELAY_USE;
 pub use self::devices::{own_exit, own_observation, own_records};
 pub use self::directory::contact_device_notices;
 pub use self::directory::trust::ContactTrust;
@@ -56,7 +57,7 @@ pub use self::sessions::device_send::{FetchedDeviceList, VerifiedListFetch};
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
 pub use self::sibling_grant_send::SiblingReport;
 use self::{
-    claims::PrekeyIdClaims, devices::own_observation::EventHub,
+    capability::Vault, claims::PrekeyIdClaims, devices::own_observation::EventHub,
     directory::contact_device_notices::ContactEventHub, environment::Environment,
     held_lock::HeldLock,
 };
@@ -107,9 +108,11 @@ pub struct Profile {
     /// The events of the notice of a removed contact device (ADR 0011 section
     /// 2.6, point 6.6).
     contact_events: ContactEventHub,
-    /// Seals the private prekeys the profile keeps (spec section 3.13.10, "Records
-    /// sealed under the root key"). Zeroizes on drop.
-    root_key: RootKey,
+    /// The root key and the operations that use it (spec section 3.13.10,
+    /// "Records sealed under the root key"; ADR 0028 section 2.5.2). Declared
+    /// after the database and before the lock, so the key drops after the
+    /// database closes and before the lock is released. Zeroizes on drop.
+    vault: Vault,
     /// The single-open lock of the profile file, declared last so it is released
     /// after the database is closed (`held_lock`).
     _lock: HeldLock,
@@ -181,6 +184,7 @@ impl Profile {
 
 pub(crate) mod activation_records;
 mod authorization;
+mod capability;
 mod claims;
 mod create;
 pub(crate) mod devices;
@@ -189,7 +193,6 @@ pub(crate) mod environment;
 mod error;
 mod exists;
 mod held_lock;
-mod held_prekeys;
 pub(crate) mod key_protection;
 mod key_unlock;
 mod linking_route;
@@ -199,6 +202,7 @@ mod open_mode;
 pub mod own_recheck;
 mod password_change;
 pub(crate) mod pending_publication;
+pub(crate) mod prekeys;
 mod removal;
 mod sessions;
 #[cfg(test)]

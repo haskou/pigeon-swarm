@@ -9,7 +9,6 @@ use pigeon_crypto::{
     identity_records::device_list::{
         VerifiedDeviceList, observation::transition::ObservedTransition,
     },
-    local_protection::RootKey,
 };
 use pigeon_platform::clock::Clock;
 use pigeon_store::{
@@ -25,7 +24,7 @@ use crate::{
     error::SdkError,
     profile::{
         Profile,
-        devices::rotation_schedule::{DelayDraw, HedgedDelayDraw, RotationDelay},
+        devices::rotation_schedule::{DelayDraw, RotationDelay},
         transaction::transact_on,
     },
 };
@@ -60,24 +59,20 @@ impl Profile {
 /// its activation (ADR 0027 section 2.6; ADR 0025 section 2.8.5): the
 /// provisioning list as the first observed set, the activation list with the
 /// new key as the exempt listing, and the rotation schedule in the same
-/// transaction. Errors: `OwnRecordInvalid` (no baseline), `Store`, `Crypto`.
+/// transaction, with the delays drawn by `draw` and stamped by `clock`. Errors:
+/// `OwnRecordInvalid` (no baseline), `Store`, `Crypto`.
 pub(crate) fn write_activation_baseline(
     database: &Database,
     lists: (&VerifiedDeviceList, &VerifiedDeviceList),
     own_key: &DeviceAuthPublicKey,
-    (root_key, clock): (&RootKey, &dyn Clock),
+    (draw, clock): (&dyn DelayDraw, &dyn Clock),
 ) -> Result<(), SdkError> {
     let schedule = ScheduleInputs {
         database,
         clock,
         delay: RotationDelay::default(),
     };
-    write_activation_baseline_with(
-        database,
-        lists,
-        own_key,
-        (&schedule, &HedgedDelayDraw::new(root_key, clock)),
-    )
+    write_activation_baseline_with(database, lists, own_key, (&schedule, draw))
 }
 
 /// As [`write_activation_baseline`], with the schedule inputs and the draw

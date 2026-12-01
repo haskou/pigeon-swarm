@@ -14,7 +14,7 @@ use pigeon_crypto::{device_bundle::sign_device_bundle, prekeys::PrivatePrekeys};
 use pigeon_proto::directory::DeviceBundle;
 use pigeon_store::{
     error::{PrekeyError, StoreError},
-    private_prekeys::{self, HeldPrekeys},
+    private_prekeys::HeldPrekeys,
 };
 
 use super::{RECORD_NAME, RotationError, between_read_and_write};
@@ -59,9 +59,8 @@ impl Profile {
         between_read_and_write();
         self.database
             .transaction(|transaction| {
-                private_prekeys::replace_in(
+                self.vault.replace_prekeys_in(
                     transaction,
-                    &self.root_key,
                     self.device().registration_id(),
                     self.device_id(),
                     &sealed,

@@ -173,14 +173,16 @@ impl Kept {
 }
 
 fn held_now(scene: &Scene) -> private_prekeys::HeldPrekeys {
-    private_prekeys::load_with_seal(
-        &scene.profile.database,
-        &scene.profile.root_key,
-        scene.profile.device().registration_id(),
-        scene.profile.device_id(),
-    )
-    .unwrap()
-    .unwrap()
+    scene
+        .profile
+        .vault
+        .sealed_prekeys(
+            &scene.profile.database,
+            scene.profile.device().registration_id(),
+            scene.profile.device_id(),
+        )
+        .unwrap()
+        .unwrap()
 }
 
 fn ids_of(publication: &PendingPublication) -> Vec<u32> {
@@ -454,15 +456,17 @@ async fn a_kept_id_no_longer_held_is_not_put_on_the_retired_list() {
     let held = held_now(&kept.scene);
     let mut prekeys = held.prekeys;
     assert!(prekeys.remove_one_time_prekey(spent));
-    private_prekeys::replace(
-        &kept.scene.profile.database,
-        &kept.scene.profile.root_key,
-        kept.scene.profile.device().registration_id(),
-        kept.scene.profile.device_id(),
-        &held.sealed,
-        &prekeys,
-    )
-    .unwrap();
+    kept.scene
+        .profile
+        .vault
+        .replace_prekeys(
+            &kept.scene.profile.database,
+            kept.scene.profile.device().registration_id(),
+            kept.scene.profile.device_id(),
+            &held.sealed,
+            &prekeys,
+        )
+        .unwrap();
     let mut other = node_serving(b"the other node", listing(&kept.scene));
 
     kept.call(&mut other, REFUSED_AT + DAY).await.unwrap();
@@ -537,7 +541,7 @@ async fn a_chain_a_b_b2_stamps_every_id_at_the_last_finish() {
     wipe_retired_prekeys(
         &profile.database,
         (
-            &profile.root_key,
+            &profile.vault,
             profile.device().registration_id(),
             profile.device_id(),
         ),

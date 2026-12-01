@@ -11,7 +11,6 @@ use pigeon_core::registration::{
 };
 use pigeon_crypto::prekeys::{PrivateOneTimePrekeys, PrivatePrekeys};
 use pigeon_proto::directory::PrekeyBatch;
-use pigeon_store::private_prekeys;
 use zeroize::Zeroizing;
 
 use super::RefillError;
@@ -191,9 +190,8 @@ impl State {
             .database
             .transaction(|transaction| {
                 if self.prekeys_changed {
-                    private_prekeys::replace_in(
+                    profile.vault.replace_prekeys_in(
                         transaction,
-                        &profile.root_key,
                         profile.device().registration_id(),
                         profile.device_id(),
                         &self.sealed,

@@ -13,6 +13,12 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 
 disallowed-methods = [
+  { path = "crypto_common::KeyExport::to_bytes", reason = "returns the seed ξ by copy (condition 3)" },
+  { path = "crypto_common::Generate::try_generate_from_rng", reason = "key from a caller RNG, not from the seed (condition 6)" },
+  { path = "crypto_common::Generate::generate_from_rng", reason = "key from a caller RNG, not from the seed (condition 6)" },
+  { path = "crypto_common::Generate::generate", reason = "OS draw through UnwrapErr(SysRng), panics on failure, outside the ADR 0013 section 3.6 path; ML-DSA keys come from the seed (ADR 0012 section 2.8 condition 6)" },
+  { path = "crypto_common::Generate::try_generate", reason = "OS draw through SysRng outside the ADR 0013 section 3.6 path; ML-DSA keys come from the seed (ADR 0012 section 2.8 condition 6)" },
+  { path = "crypto_common::KeyInit::generate_key", reason = "deprecated key generation from a caller RNG; `allow(deprecated)` would silence its only warning; ML-DSA keys come from the seed" },
   { path = "rand::rng", reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)" },
   { path = "rand::random", reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)" },
   { path = "rand::random_iter", reason = "a draw from a generator the crate did not approve; draw through the aborting path of pigeon-crypto (ADR 0013 section 3.1 rule 4)" },

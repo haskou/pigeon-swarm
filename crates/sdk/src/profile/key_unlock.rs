@@ -56,6 +56,10 @@ pub(super) fn unlock(
         tracing::warn!(error = %chain_text(&error), "the key files could not be set back to owner-only");
     }
     let token = unlocked.kind();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "lifecycle set: the one place the open chain takes the root key out of an unlock (ADR 0028 section 2.5.5, holder 2)"
+    )]
     let (root_key, raised) = unlocked.into_parts();
     // The old wrap still opens, so a failed write loses nothing (ADR 0002
     // section 2.5): the raise is tried again at the next start. The same holds

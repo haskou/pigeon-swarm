@@ -43,7 +43,7 @@ impl Profile {
     fn raw(&self, statement: &str) {
         let database = self.open().expect("open");
         database
-            .connection
+            .connection()
             .execute_batch(statement)
             .expect("raw statement");
     }
@@ -51,7 +51,7 @@ impl Profile {
 
 fn raw_row(database: &Database, name: &str) -> RawRow {
     database
-        .connection
+        .connection()
         .query_row(
             "SELECT seq, tag, value FROM records WHERE name = ?1",
             [name],
@@ -63,7 +63,7 @@ fn raw_row(database: &Database, name: &str) -> RawRow {
 /// Puts `row` back under `name`, as a page of an older copy would.
 fn put_back(database: &Database, name: &str, (sequence, tag, value): &RawRow) {
     database
-        .connection
+        .connection()
         .execute(
             "UPDATE records SET seq = ?2, tag = ?3, value = ?4 WHERE name = ?1",
             rusqlite::params![name, sequence, tag, value],
@@ -169,7 +169,7 @@ fn a_record_set_other_than_the_committed_one_is_refused() {
     {
         let database = profile.open().expect("open");
         database
-            .connection
+            .connection()
             .execute(
                 "INSERT INTO records (name, seq, tag, value) VALUES ('third', ?1, ?2, ?3)",
                 rusqlite::params![foreign.0, foreign.1, foreign.2],

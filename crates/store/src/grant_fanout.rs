@@ -17,6 +17,7 @@
 
 use std::cmp::Ordering;
 
+use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
 use pigeon_crypto::account::ACCOUNT_ID_LEN;
 use pigeon_proto::identity_records::{MAX_DEVICE_ID, MAX_NETWORKS, NetworkId};
 
@@ -68,23 +69,33 @@ impl DoneEntry {
         &self.network
     }
 
-    /// The canonical bytes of the entry: the key hash, the length byte and the
-    /// network id.
-    fn encode(&self) -> Vec<u8> {
+    /// Appends the canonical bytes of the entry to `out`: the key hash, the
+    /// length byte and the network id.
+    fn write(&self, out: &mut RecordWriter) {
         let network = self.network.as_bytes();
-        let mut bytes = Vec::with_capacity(KEY_HASH_LEN + 1 + network.len());
-        bytes.extend_from_slice(&self.key_hash);
+        out.put(&self.key_hash);
         // A `NetworkId` is at most 255 bytes, so the length always fits.
-        bytes.push(u8::try_from(network.len()).unwrap_or(u8::MAX));
-        bytes.extend_from_slice(network);
-        bytes
+        out.put_u8(u8::try_from(network.len()).unwrap_or(u8::MAX));
+        out.put(network);
+    }
+
+    /// One done entry read from `reader`: a key hash, a length byte of at least
+    /// 1 and the network id of that length.
+    fn read(reader: &mut RecordReader<'_>) -> Result<Self, StoreError> {
+        let key_hash = reader.array::<KEY_HASH_LEN>().map_err(layout)?;
+        let network = reader.prefixed_u8().map_err(layout)?;
+        let network = NetworkId::new(network.to_vec()).map_err(|_| malformed())?;
+        Ok(Self { key_hash, network })
     }
 }
 
-/// Entries order by their encoded bytes, the order the record keeps them in.
+/// Entries order by their encoded bytes, the order the record keeps them in:
+/// the key hash has a fixed width, so the length byte decides next and then
+/// the network id.
 impl Ord for DoneEntry {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.encode().cmp(&other.encode())
+        let (mine, theirs) = (self.network.as_bytes(), other.network.as_bytes());
+        (self.key_hash, mine.len(), mine).cmp(&(other.key_hash, theirs.len(), theirs))
     }
 }
 
@@ -139,40 +150,37 @@ impl FanoutRecord {
             .ok()
             .filter(|count| usize::from(*count) <= MAX_DONE_ENTRIES)
             .ok_or(malformed())?;
-        let mut bytes = vec![FORMAT];
-        bytes.extend_from_slice(&self.account);
-        bytes.extend_from_slice(&count.to_be_bytes());
+        let mut out = RecordWriter::new(FORMAT);
+        out.put(&self.account);
+        out.put_u16(count);
         for entry in &self.done {
-            bytes.extend_from_slice(&entry.encode());
+            entry.write(&mut out);
         }
-        Ok(bytes)
+        Ok(out.finish())
     }
 
     /// The record stored under `name` with the value `bytes`, read strictly:
     /// the format, the exact length, the strictly ascending entries, the bound
     /// of the done count and the account bytes that equal the name.
     fn decode(name: &str, bytes: &[u8]) -> Result<Self, StoreError> {
-        let mut reader = Reader(bytes);
-        if reader.byte()? != FORMAT {
-            return Err(malformed());
-        }
-        let account = *reader.take::<ACCOUNT_ID_LEN>()?;
+        let mut reader = RecordReader::open(bytes, FORMAT).map_err(layout)?;
+        let account = reader.array::<ACCOUNT_ID_LEN>().map_err(layout)?;
         if name != record_name(&account) {
             return Err(malformed());
         }
-        let count = usize::from(u16::from_be_bytes(*reader.take::<2>()?));
+        let count = usize::from(reader.u16().map_err(layout)?);
         if count > MAX_DONE_ENTRIES {
             return Err(malformed());
         }
         let mut done: Vec<DoneEntry> = Vec::with_capacity(count);
         for _ in 0..count {
-            let entry = reader.entry()?;
+            let entry = DoneEntry::read(&mut reader)?;
             if done.last().is_some_and(|previous| *previous >= entry) {
                 return Err(malformed());
             }
             done.push(entry);
         }
-        reader.finish()?;
+        reader.finish().map_err(layout)?;
         Ok(Self { account, done })
     }
 
@@ -323,42 +331,9 @@ const fn changed() -> StoreError {
     StoreError::Contact(ContactError::FanoutChanged)
 }
 
-/// A cursor over the bytes of a record; every read is bounds-checked.
-struct Reader<'a>(&'a [u8]);
-
-impl Reader<'_> {
-    fn byte(&mut self) -> Result<u8, StoreError> {
-        let (first, rest) = self.0.split_first().ok_or(malformed())?;
-        self.0 = rest;
-        Ok(*first)
-    }
-
-    /// The next `N` bytes.
-    fn take<const N: usize>(&mut self) -> Result<&[u8; N], StoreError> {
-        let (bytes, rest) = self.0.split_first_chunk::<N>().ok_or(malformed())?;
-        self.0 = rest;
-        Ok(bytes)
-    }
-
-    /// One done entry: a key hash, a length byte of at least 1 and the network
-    /// id of that length.
-    fn entry(&mut self) -> Result<DoneEntry, StoreError> {
-        let key_hash = *self.take::<KEY_HASH_LEN>()?;
-        let length = usize::from(self.byte()?);
-        let (network, rest) = self.0.split_at_checked(length).ok_or(malformed())?;
-        self.0 = rest;
-        let network = NetworkId::new(network.to_vec()).map_err(|_| malformed())?;
-        Ok(DoneEntry { key_hash, network })
-    }
-
-    /// Nothing may follow the last entry.
-    fn finish(&self) -> Result<(), StoreError> {
-        if self.0.is_empty() {
-            Ok(())
-        } else {
-            Err(malformed())
-        }
-    }
+/// Every layout refusal of the record is the one malformed error.
+const fn layout(_: LayoutError) -> StoreError {
+    malformed()
 }
 
 #[cfg(test)]

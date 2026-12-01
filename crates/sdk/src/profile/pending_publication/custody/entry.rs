@@ -9,7 +9,6 @@
 use pigeon_core::registration::custody::CustodyBatch;
 use pigeon_crypto::prekeys::PrivatePrekeys;
 use pigeon_proto::directory::PrekeyBatch;
-use pigeon_store::private_prekeys::keep_in;
 
 use super::{StoredLedger, refused};
 use crate::profile::{Profile, ProfileError, wall_clock::unix_seconds};
@@ -67,7 +66,7 @@ impl Profile {
         let (stored, encoded) = self.ledger_with_signed_batch(&keep, node_peer_id, batch)?;
         self.database
             .transaction(|transaction| {
-                keep_in(transaction, &self.root_key, prekeys)?;
+                self.vault.keep_prekeys_in(transaction, prekeys)?;
                 stored.write_in(transaction, encoded.as_deref())
             })
             .map_err(super::super::exits::publication_changed)

@@ -14,6 +14,8 @@
 //! [`replace`] is a compare-and-swap on `expected` and refuses lower versions and other bytes at
 //! an equal version. Layout and the mark: ADR 0025 section 2.8.7, `own_records.rs`.
 
+use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
+
 use crate::contacts::{MAX_SIGNED_RECORD_BYTES, SignedRecord};
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{OwnRecordError, StoreError};
@@ -26,10 +28,6 @@ const RECORD_NAME: &str = "own.records.v1";
 const FORMAT_CONFIRMED: u8 = 1;
 /// The format byte of records whose listing is unconfirmed (the mark).
 const FORMAT_UNCONFIRMED: u8 = 2;
-/// Width of a stored version.
-const VERSION_LEN: usize = 8;
-/// Width of a stored length.
-const LENGTH_LEN: usize = 4;
 
 /// The two records the profile published, exactly as signed. Public data.
 #[derive(Clone, PartialEq, Eq)]
@@ -112,39 +110,39 @@ impl OwnRecords {
 
     fn encode(&self) -> Vec<u8> {
         let (doc, list) = (&self.identity_doc, &self.device_list);
-        let mut out = Vec::with_capacity(
-            1 + 2 * VERSION_LEN + 2 * LENGTH_LEN + doc.bytes().len() + list.bytes().len(),
-        );
-        out.push(if self.listing_unconfirmed {
+        let mut out = RecordWriter::new(if self.listing_unconfirmed {
             FORMAT_UNCONFIRMED
         } else {
             FORMAT_CONFIRMED
         });
-        out.extend_from_slice(&doc.version().to_be_bytes());
-        out.extend_from_slice(&list.version().to_be_bytes());
+        out.put_u64(doc.version());
+        out.put_u64(list.version());
         // Both lengths are at most `MAX_SIGNED_RECORD_BYTES` (checked by
         // `SignedRecord::new`), which fits a `u32`.
-        out.extend_from_slice(&u32_length(doc.bytes()).to_be_bytes());
-        out.extend_from_slice(&u32_length(list.bytes()).to_be_bytes());
-        out.extend_from_slice(doc.bytes());
-        out.extend_from_slice(list.bytes());
-        out
+        out.put_u32(u32_length(doc.bytes()));
+        out.put_u32(u32_length(list.bytes()));
+        out.put(doc.bytes());
+        out.put(list.bytes());
+        out.finish()
     }
 
     fn decode(record: &[u8]) -> Result<Self, StoreError> {
-        let mut reader = Reader(record);
-        let listing_unconfirmed = match reader.take_byte()? {
-            FORMAT_CONFIRMED => false,
-            FORMAT_UNCONFIRMED => true,
-            _ => return Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed)),
+        // The first byte is the format and the mark at once: the kit opens one
+        // format, so it is picked here first.
+        let (format, listing_unconfirmed) = match record.first() {
+            Some(&FORMAT_CONFIRMED) => (FORMAT_CONFIRMED, false),
+            Some(&FORMAT_UNCONFIRMED) => (FORMAT_UNCONFIRMED, true),
+            _ => return Err(malformed()),
         };
-        let doc_version = reader.take_u64()?;
-        let list_version = reader.take_u64()?;
-        let doc_len = reader.take_length()?;
-        let list_len = reader.take_length()?;
-        let doc = signed(doc_version, reader.take(doc_len)?)?;
-        let list = signed(list_version, reader.take(list_len)?)?;
-        reader.finish()?;
+        let mut reader = RecordReader::open(record, format).map_err(layout)?;
+        let doc_version = reader.u64().map_err(layout)?;
+        let list_version = reader.u64().map_err(layout)?;
+        // Both lengths come before both bodies, so no prefixed read fits.
+        let doc_len = take_length(&mut reader)?;
+        let list_len = take_length(&mut reader)?;
+        let doc = signed(doc_version, reader.take(doc_len).map_err(layout)?)?;
+        let list = signed(list_version, reader.take(list_len).map_err(layout)?)?;
+        reader.finish().map_err(layout)?;
         let records = Self::new(doc, list);
         Ok(if listing_unconfirmed {
             records.with_unconfirmed_listing()
@@ -157,8 +155,7 @@ impl OwnRecords {
 /// A signed record, with the contact error of its constructor made the error
 /// of this module.
 fn signed(version: u64, bytes: &[u8]) -> Result<SignedRecord, StoreError> {
-    SignedRecord::new(version, bytes.to_vec())
-        .map_err(|_| StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))
+    SignedRecord::new(version, bytes.to_vec()).map_err(|_| malformed())
 }
 
 /// A length that is at most [`MAX_SIGNED_RECORD_BYTES`].
@@ -166,54 +163,22 @@ fn u32_length(bytes: &[u8]) -> u32 {
     u32::try_from(bytes.len()).unwrap_or(u32::MAX)
 }
 
-/// Reads the fields of a record front to back; every shortfall is the same
-/// error.
-struct Reader<'record>(&'record [u8]);
-
-impl<'record> Reader<'record> {
-    fn take(&mut self, len: usize) -> Result<&'record [u8], StoreError> {
-        let (taken, rest) = self
-            .0
-            .split_at_checked(len)
-            .ok_or(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))?;
-        self.0 = rest;
-        Ok(taken)
+/// A stored length, checked against the cap before anything is read with it.
+fn take_length(reader: &mut RecordReader<'_>) -> Result<usize, StoreError> {
+    let len = usize::try_from(reader.u32().map_err(layout)?).map_err(|_| malformed())?;
+    if len > MAX_SIGNED_RECORD_BYTES {
+        return Err(malformed());
     }
+    Ok(len)
+}
 
-    fn take_byte(&mut self) -> Result<u8, StoreError> {
-        self.take(1)?
-            .first()
-            .copied()
-            .ok_or(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))
-    }
+const fn malformed() -> StoreError {
+    StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed)
+}
 
-    fn take_u64(&mut self) -> Result<u64, StoreError> {
-        let bytes = <[u8; VERSION_LEN]>::try_from(self.take(VERSION_LEN)?)
-            .map_err(|_| StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))?;
-        Ok(u64::from_be_bytes(bytes))
-    }
-
-    /// A stored length, checked against the cap before anything is read with
-    /// it.
-    fn take_length(&mut self) -> Result<usize, StoreError> {
-        let bytes = <[u8; LENGTH_LEN]>::try_from(self.take(LENGTH_LEN)?)
-            .map_err(|_| StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))?;
-        let len = usize::try_from(u32::from_be_bytes(bytes))
-            .map_err(|_| StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))?;
-        if len > MAX_SIGNED_RECORD_BYTES {
-            return Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed));
-        }
-        Ok(len)
-    }
-
-    /// Nothing may follow the last field.
-    fn finish(self) -> Result<(), StoreError> {
-        if self.0.is_empty() {
-            Ok(())
-        } else {
-            Err(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))
-        }
-    }
+/// Every layout refusal of the record is the one malformed error.
+const fn layout(_: LayoutError) -> StoreError {
+    malformed()
 }
 
 /// The records the profile published, or `None` when it published none.

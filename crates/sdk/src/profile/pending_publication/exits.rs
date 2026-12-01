@@ -149,7 +149,7 @@ pub(super) fn node_fault(kept: &PendingPublication, cause: NodeFaultCause) -> Pr
 /// ([`PrekeyError::PrivatePrekeysChanged`] stands for each of them inside the
 /// transaction) as the profile's typed error; any other store error is kept.
 #[expect(clippy::wildcard_enum_match_arm, reason = "StoreError: rest is kept")]
-pub(super) fn publication_changed(error: StoreError) -> ProfileError {
+pub(in crate::profile) fn publication_changed(error: StoreError) -> ProfileError {
     match error {
         StoreError::Prekey(PrekeyError::PrivatePrekeysChanged) => ProfileError::PublicationChanged,
         other => other.into(),

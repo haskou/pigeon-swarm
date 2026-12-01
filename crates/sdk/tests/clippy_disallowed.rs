@@ -16,7 +16,9 @@
 //!   tombstones by a method call, a fully qualified path, the `<T>::` form, a
 //!   type alias and a method value, and
 //!   `tests/clippy_controls/forbidden_seed_reads.rs` reads a seed by the two
-//!   parsers and `Account::seed` in every spelling;
+//!   parsers and `Account::seed` in every spelling, and
+//!   `tests/clippy_controls/forbidden_root_key.rs` calls `Unlocked::into_parts` in
+//!   every spelling;
 //! - coverage: the signer entries of `clippy.toml` and the entries the control
 //!   uses are compared in both directions, so a ban without a control (or a
 //!   control without a ban) fails.
@@ -92,14 +94,40 @@ const SEED_ENTRIES: &[(&str, usize)] = &[
 /// The seed entries that no example can name, because the item is `pub(crate)`: the control of
 /// each is its pinned `#[expect(clippy::disallowed_methods)]` in the crate (the provisioning
 /// writer `src/linking/wire/provisioning.rs`, `src/linking/new_device_side/new_device/draft.rs`,
-/// `src/new_device_draft/{drafter,linked_facts,publish}.rs`, `src/profile/stored_seed.rs` and the
-/// test helpers of `src/test_seed.rs`), which fails `clippy -D warnings` once the entry stops
-/// firing.
+/// `src/new_device_draft/{drafter,linked_facts,publish}.rs`, `src/profile/stored_seed.rs`, the test
+/// helpers of `src/test_seed.rs` and the test helper `stored_seed` of
+/// `src/profile/test_mailboxes.rs`), which fails `clippy -D warnings` once the entry stops firing.
 const SEED_ENTRIES_CONTROLLED_IN_CRATE: &[&str] = &[
     "pigeon_sdk::device_account::DeviceAccount::seed",
-    "pigeon_sdk::profile::Profile::stored_seed",
+    "pigeon_sdk::profile::capability::vault::Vault::stored_seed",
     "pigeon_sdk::linking::AcceptedProvisioning::seed",
     "pigeon_sdk::linking::ProvisionedSeed::seed",
+];
+
+/// The name of the negative-control example of the root-key entries, and where its source is,
+/// from the crate directory.
+const ROOT_KEY_CONTROL: &str = "forbidden_root_key";
+const ROOT_KEY_CONTROL_SOURCE: &str = "tests/clippy_controls/forbidden_root_key.rs";
+
+/// The `disallowed-methods` entries of the root key that an example can name, with how many
+/// errors clippy must report for each: one per spelling (a call, the three paths, the rename, the
+/// alias, the glob import, a function value, a closure and the inferred binding).
+const ROOT_KEY_METHODS: &[(&str, usize)] =
+    &[("pigeon_crypto::local_protection::Unlocked::into_parts", 10)];
+
+/// The root-key entries that no example can name, because the function is `pub(super)` or
+/// `pub(in crate::profile)`: the control of each is its pinned
+/// `#[expect(clippy::disallowed_methods)]` at its callers in the crate, which fails
+/// `clippy -D warnings` once the entry stops firing. The pins are `src/profile/open/from.rs`
+/// (`unlock` and `create`, each a binding with no type spelled), `src/profile/create.rs`
+/// (`write_new_key_files`), `src/profile/held_lock.rs` (the signature pin of `unlock`, a `let` in
+/// a const block), `src/profile/key_protection/staged/tests.rs` (`write_new_key_files`) and
+/// `src/profile/tests/device_id.rs` (`create`). Every pin is a `let` or an expression statement,
+/// the kinds a pinned suppression site admits for a method.
+const ROOT_KEY_ENTRIES_CONTROLLED_IN_CRATE: &[&str] = &[
+    "pigeon_sdk::profile::key_unlock::unlock",
+    "pigeon_sdk::profile::create::create",
+    "pigeon_sdk::profile::key_protection::set_up::write_new_key_files",
 ];
 
 fn crate_directory() -> PathBuf {
@@ -184,18 +212,40 @@ fn the_forbidden_seed_reads_are_refused_by_clippy() {
     assert_control_is_refused(SEED_CONTROL, SEED_ENTRIES);
 }
 
+#[test]
+fn the_forbidden_root_key_spellings_are_refused_by_clippy() {
+    assert_control_is_refused(ROOT_KEY_CONTROL, ROOT_KEY_METHODS);
+}
+
 /// The `path = "..."` values of the `disallowed-methods` array of the crate's
 /// `clippy.toml`.
 fn banned_paths() -> Vec<String> {
     let text = std::fs::read_to_string(crate_directory().join("clippy.toml")).unwrap();
     text.lines()
         .filter(|line| !line.trim_start().starts_with('#'))
-        .filter_map(|line| {
-            let start = line.find("path = \"")? + "path = \"".len();
-            let length = line[start..].find('"')?;
-            Some(line[start..start + length].to_owned())
-        })
+        .filter_map(path_value)
         .collect()
+}
+
+/// The `path = "..."` value of one line of `clippy.toml`, if it has one.
+fn path_value(line: &str) -> Option<String> {
+    let start = line.find("path = \"")? + "path = \"".len();
+    let length = line[start..].find('"')?;
+    Some(line[start..start + length].to_owned())
+}
+
+/// Asserts that `Cargo.toml` registers the control example by its source path and that the
+/// source file exists.
+fn assert_control_registered(source: &str) {
+    let manifest = std::fs::read_to_string(crate_directory().join("Cargo.toml")).unwrap();
+    assert!(
+        manifest.contains(&format!("path = \"{source}\"")),
+        "Cargo.toml must name the control source explicitly"
+    );
+    assert!(
+        crate_directory().join(source).is_file(),
+        "the control source is missing"
+    );
 }
 
 /// Whether a ban is about signing a `DeviceList`: a method of the
@@ -272,15 +322,7 @@ fn every_trusted_revocation_ban_has_a_control() {
 
 #[test]
 fn the_trusted_revocation_control_is_registered_with_its_source_path() {
-    let manifest = std::fs::read_to_string(crate_directory().join("Cargo.toml")).unwrap();
-    assert!(
-        manifest.contains(&format!("path = \"{TRUSTED_CONTROL_SOURCE}\"")),
-        "Cargo.toml must name the control source explicitly"
-    );
-    assert!(
-        crate_directory().join(TRUSTED_CONTROL_SOURCE).is_file(),
-        "the control source is missing"
-    );
+    assert_control_registered(TRUSTED_CONTROL_SOURCE);
 }
 
 #[test]
@@ -361,15 +403,7 @@ fn every_seed_ban_has_a_control() {
 
 #[test]
 fn the_seed_control_is_registered_with_its_source_path() {
-    let manifest = std::fs::read_to_string(crate_directory().join("Cargo.toml")).unwrap();
-    assert!(
-        manifest.contains(&format!("path = \"{SEED_CONTROL_SOURCE}\"")),
-        "Cargo.toml must name the control source explicitly"
-    );
-    assert!(
-        crate_directory().join(SEED_CONTROL_SOURCE).is_file(),
-        "the control source is missing"
-    );
+    assert_control_registered(SEED_CONTROL_SOURCE);
 }
 
 #[test]
@@ -398,6 +432,83 @@ fn the_seed_paths_are_found_in_the_control_source() {
         "pigeon_core::account::Account::seed(account)",
         "map(Account::seed)",
         "AS_A_CONSTANT: for<'a> fn(&'a Account) -> &'a Seed = Account::seed;",
+    ] {
+        assert!(
+            source.contains(needle),
+            "the control lost the shape `{needle}`"
+        );
+    }
+}
+
+/// The `path = "..."` values of the root-key block of the crate's `clippy.toml`: the lines
+/// between the `root key bans: begin` and `root key bans: end` markers (one block, in the methods
+/// array; the type `RootKey` has no entry).
+fn root_key_bans() -> Vec<String> {
+    let text = std::fs::read_to_string(crate_directory().join("clippy.toml")).unwrap();
+    let mut inside = false;
+    let mut paths = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_start();
+        if line.starts_with("# ---- root key bans: begin") {
+            assert!(!inside, "a root key block opens inside another");
+            inside = true;
+        } else if line.starts_with("# ---- root key bans: end") {
+            assert!(inside, "a root key block ends before it opens");
+            inside = false;
+        } else if inside && let Some(path) = path_value(line) {
+            paths.push(path);
+        }
+    }
+    assert!(!inside, "a root key block never ends");
+    paths
+}
+
+#[test]
+fn every_root_key_ban_has_a_control() {
+    let banned = root_key_bans();
+    let examples = ROOT_KEY_METHODS.iter().map(|(entry, _)| *entry);
+    let expected = examples.clone().count() + ROOT_KEY_ENTRIES_CONTROLLED_IN_CRATE.len();
+    assert_eq!(
+        banned.len(),
+        expected,
+        "the root key blocks of clippy.toml and the controls differ: {banned:?}"
+    );
+    for path in &banned {
+        assert!(
+            examples.clone().any(|entry| entry == path)
+                || ROOT_KEY_ENTRIES_CONTROLLED_IN_CRATE.contains(&path.as_str()),
+            "the ban on `{path}` has no negative control"
+        );
+    }
+    for entry in examples.chain(ROOT_KEY_ENTRIES_CONTROLLED_IN_CRATE.iter().copied()) {
+        assert!(
+            banned.iter().any(|path| path == entry),
+            "the control uses `{entry}`, which the root key blocks of clippy.toml do not ban"
+        );
+    }
+}
+
+#[test]
+fn the_root_key_control_is_registered_with_its_source_path() {
+    assert_control_registered(ROOT_KEY_CONTROL_SOURCE);
+}
+
+#[test]
+fn the_root_key_shapes_are_found_in_the_control_source() {
+    let source = std::fs::read_to_string(crate_directory().join(ROOT_KEY_CONTROL_SOURCE)).unwrap();
+    for needle in [
+        "use pigeon_crypto::local_protection::Unlocked as RenamedUnlocked;",
+        "type UnlockedAlias = Unlocked;",
+        "use pigeon_crypto::local_protection::*;",
+        "unlocked.into_parts()",
+        "Unlocked::into_parts(unlocked)",
+        "pigeon_crypto::local_protection::Unlocked::into_parts(unlocked)",
+        "<Unlocked>::into_parts(unlocked)",
+        "RenamedUnlocked::into_parts(unlocked)",
+        "UnlockedAlias::into_parts(unlocked)",
+        "= Unlocked::into_parts;",
+        "held.into_parts()",
+        "let (key, _) = unlocked.into_parts();",
     ] {
         assert!(
             source.contains(needle),

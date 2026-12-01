@@ -40,8 +40,6 @@ use std::collections::BTreeSet;
 pub(crate) struct Guarded {
     /// The package that owns the feature.
     crate_name: &'static str,
-    /// The feature that compiles the test-only items.
-    feature: &'static str,
     /// The rule reported for this crate.
     rule: Rule,
     /// What the feature exposes, for the report.
@@ -53,19 +51,16 @@ pub(crate) struct Guarded {
 const GUARDED: &[Guarded] = &[
     Guarded {
         crate_name: rules::PLATFORM_CRATE,
-        feature: rules::PLATFORM_TEST_SUPPORT_FEATURE,
         rule: Rule::PlatformTestSupport,
         exposes: "the test doubles",
     },
     Guarded {
         crate_name: rules::CRYPTO_CRATE,
-        feature: rules::CRYPTO_TEST_SUPPORT_FEATURE,
         rule: Rule::CryptoTestSupport,
         exposes: "the test-only constructors",
     },
     Guarded {
         crate_name: rules::SDK_CRATE,
-        feature: rules::SDK_TEST_SUPPORT_FEATURE,
         rule: Rule::SdkTestSupport,
         exposes: "the device-key accessor",
     },
@@ -83,7 +78,7 @@ pub(crate) fn enabling_features(
     members: &[Member<'_>],
     guarded: &Guarded,
 ) -> Result<BTreeSet<String>, Error> {
-    let mut reaching = BTreeSet::from([guarded.feature.to_owned()]);
+    let mut reaching = BTreeSet::from([rules::TEST_SUPPORT_FEATURE.to_owned()]);
     let Some(guarded_member) = members
         .iter()
         .find(|member| member.name == guarded.crate_name)

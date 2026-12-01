@@ -313,13 +313,13 @@ impl Profile {
 
     /// The sealed set as it stands, with the bytes it was read from.
     fn held_for_refill(&self) -> Result<pigeon_store::private_prekeys::HeldPrekeys, RefillError> {
-        pigeon_store::private_prekeys::load_with_seal(
-            &self.database,
-            &self.root_key,
-            self.device().registration_id(),
-            self.device_id(),
-        )?
-        .ok_or(RefillError::NoHeldPrekeys)
+        self.vault
+            .sealed_prekeys(
+                &self.database,
+                self.device().registration_id(),
+                self.device_id(),
+            )?
+            .ok_or(RefillError::NoHeldPrekeys)
     }
 
     /// Reads the records, changes them with `change` and writes them in one

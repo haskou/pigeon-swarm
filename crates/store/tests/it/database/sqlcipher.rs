@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The `SQLCipher` policy, the durability pragmas, secure deletion and the password change.
+//! The file without its key, secure deletion and the password change; the policy and the
+//! durability pragmas are unit tests of the `SQLCipher` backend
+//! (`src/database/sqlcipher/tests.rs`).
 
 use super::support::keys::{MARKER, PAGE_SIZE, RESERVE, real_keys};
 use super::support::oracle::{
@@ -16,7 +18,7 @@ use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
 use pigeon_store::key_files::{KeyFiles, PlatformFiles};
 
-/// Criterion 4: the file does not open without its key, and no plaintext of a
+/// The file does not open without its key, and no plaintext of a
 /// stored secret is in it.
 #[test]
 fn the_database_file_does_not_open_without_its_key() {
@@ -57,58 +59,7 @@ fn the_database_file_does_not_open_without_its_key() {
     );
 }
 
-/// Criterion 5: the fixed policy is applied and reads back, on the bundled
-/// `SQLCipher` (non-empty `cipher_version`).
-#[test]
-fn the_sqlcipher_policy_is_applied_and_reads_back() {
-    let directory = tempfile::tempdir().unwrap();
-    let (_, key, _) = real_keys();
-    let database = Database::create(&directory.path().join("profile.db"), &key).unwrap();
-    let version = database.pragma("cipher_version").unwrap();
-    assert!(version.starts_with('4'), "SQLCipher 4, got {version:?}");
-    for (pragma, expected) in [
-        ("cipher_memory_security", "1"),
-        ("cipher_log_level", "NONE"),
-        ("secure_delete", "1"),
-        ("journal_mode", "delete"),
-        ("temp_store", "2"),
-        ("synchronous", "3"),
-        ("fullfsync", "1"),
-    ] {
-        assert!(
-            database
-                .pragma(pragma)
-                .unwrap()
-                .eq_ignore_ascii_case(expected),
-            "{pragma}"
-        );
-    }
-    database.put("x", b"y").unwrap();
-    drop(database);
-    let names: Vec<String> = std::fs::read_dir(directory.path())
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    assert_eq!(names, ["profile.db"], "no journal, no WAL left behind");
-}
-
-/// Durability against power loss. `synchronous=EXTRA` (3) and
-/// `fullfsync=ON` (1) hold on the creating handle and again on every reopen.
-#[test]
-fn the_durability_pragmas_hold_on_create_and_on_reopen() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("profile.db");
-    let (_, key, _) = real_keys();
-    let created = Database::create(&path, &key).unwrap();
-    assert_eq!(created.pragma("synchronous").unwrap(), "3");
-    assert_eq!(created.pragma("fullfsync").unwrap(), "1");
-    drop(created);
-    let reopened = Database::open(&path, &key).unwrap();
-    assert_eq!(reopened.pragma("synchronous").unwrap(), "3");
-    assert_eq!(reopened.pragma("fullfsync").unwrap(), "1");
-}
-
-/// Criterion 5: a deleted secret is not in any decrypted page of the file.
+/// A deleted secret is not in any decrypted page of the file.
 /// The negative control (same oracle, `secure_delete` off) finds it.
 #[test]
 fn a_deleted_secret_cannot_be_recovered_from_the_file() {

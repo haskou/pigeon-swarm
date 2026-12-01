@@ -3,10 +3,10 @@
 //! account, which `crates/sdk/clippy.toml` bans (ADR 0001 section 2.5): a test calls
 //! [`from_provisioning`] for a seed of its own constant or of the bytes a created profile gave
 //! it, and [`account_seed`] for the seed a core account holds, so the reviewed `#[expect]` sites
-//! stay one per entry; [`stored_seed`] and [`accepted_seed`] do the same for the seed a profile
-//! keeps and the seed a new device accepted. Each `#[expect]` here is also the negative control of
-//! its `clippy.toml` entry: an entry that stops firing leaves the expectation unfulfilled, which
-//! fails `clippy -D warnings`.
+//! stay one per entry; [`accepted_seed`] does the same for the seed a new device accepted (the
+//! seed a profile keeps has its helper in `profile::test_mailboxes`). Each `#[expect]` here is also
+//! the negative control of its `clippy.toml` entry: an entry that stops firing leaves the
+//! expectation unfulfilled, which fails `clippy -D warnings`.
 //!
 //! The fixed seeds of a test come from `pigeon_crypto::mothers`; this module also holds the
 //! device id, the password of a profile and the password of a drafted device that the tests share.
@@ -14,10 +14,7 @@
 use pigeon_core::account::Account;
 use pigeon_crypto::{device::DeviceId, error::SeedError, seed::Seed};
 
-use crate::{
-    linking::AcceptedProvisioning,
-    profile::{Profile, ProfileError},
-};
+use crate::linking::AcceptedProvisioning;
 
 /// The password of the profiles of the tests that do not name their own.
 pub(crate) const PASSWORD: &str = "correct horse battery staple";
@@ -59,19 +56,6 @@ pub(crate) fn account_seed(account: &Account) -> &Seed {
         reason = "reviewed site (ADR 0001 section 2.5 exit A1): the one test read of the seed of a core account in pigeon-sdk"
     )]
     let seed = account.seed();
-    seed
-}
-
-/// The seed `profile` keeps, as `Profile::stored_seed` opens it.
-///
-/// # Errors
-/// As `Profile::stored_seed`.
-pub(crate) fn stored_seed(profile: &Profile) -> Result<Seed, ProfileError> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site (ADR 0001 section 2.5 exit A1): the one test open of the stored seed of a profile in pigeon-sdk"
-    )]
-    let seed = profile.stored_seed();
     seed
 }
 

@@ -12,7 +12,6 @@
 
 use pigeon_core::registration::resign::Stale;
 use pigeon_crypto::{clock::Clock, identity_records::AccountKeys};
-use pigeon_store::private_prekeys;
 
 use super::{
     PendingPublication, RECORD_NAME,
@@ -121,7 +120,7 @@ impl Profile {
     /// that waited for this publication, in one transaction: their 30 days
     /// start here, never at signing. On a failure the record stays; the next
     /// publication sends the same bytes again.
-    pub(super) fn finish_publication(&self, now: u64) -> Result<(), ProfileError> {
+    pub(in crate::profile) fn finish_publication(&self, now: u64) -> Result<(), ProfileError> {
         let retired = StoredRetired::read(&self.database)?;
         let stamped = if retired.list.is_empty() {
             retired.list.clone()
@@ -140,14 +139,15 @@ impl Profile {
 
     /// The ids of the one-time prekeys the sealed set holds (none without a set).
     fn held_one_time_ids(&self) -> Result<Vec<u32>, ProfileError> {
-        Ok(private_prekeys::load(
-            &self.database,
-            &self.root_key,
-            self.device.registration_id(),
-            self.device_id,
-        )?
-        .map(|held| held.one_time_prekey_ids())
-        .unwrap_or_default())
+        Ok(self
+            .vault
+            .private_prekeys(
+                &self.database,
+                self.device.registration_id(),
+                self.device_id,
+            )?
+            .map(|held| held.one_time_prekey_ids())
+            .unwrap_or_default())
     }
 }
 

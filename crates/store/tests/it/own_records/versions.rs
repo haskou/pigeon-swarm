@@ -157,6 +157,16 @@ fn of_two_handles_that_read_version_one_only_one_writes_version_two() {
 }
 
 #[test]
+fn the_stored_record_is_the_format_both_versions_both_lengths_and_both_bodies() {
+    let mut expected = vec![1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2];
+    expected.extend_from_slice(&[0, 0, 0, 3, 0, 0, 0, 7]);
+    expected.extend_from_slice(b"doc");
+    expected.extend_from_slice(b"list v2");
+
+    assert_eq!(encoded((1, b"doc"), (2, b"list v2")), expected);
+}
+
+#[test]
 fn an_edited_stored_value_is_malformed_and_is_not_rewritten() {
     let good = encoded((1, b"doc"), (1, b"list"));
     // Format bytes 1 and 2 are the two states of the listing mark; every other

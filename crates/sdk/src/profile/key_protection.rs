@@ -36,6 +36,7 @@ pub(crate) use clean_up::{
 pub(super) use plan::check_first_run;
 pub use plan::{FirstRunChoice, KeyProtection};
 pub use remove_anyway::{ForgetError, ForgetOutcome, ForgetReport, forget_key_store_attempts};
-pub(crate) use set_up::{DraftKeys, begin_linked_t1, draft_root_key, write_new_key_files};
+pub(in crate::profile) use set_up::write_new_key_files;
+pub(crate) use set_up::{DraftKeys, begin_linked_t1, draft_root_key};
 pub(crate) use staged::{Failed, KeyFileTier, Left, NewKeys, StagedFailure, create_staged};
 pub(super) use unlock::unlock_root_key;

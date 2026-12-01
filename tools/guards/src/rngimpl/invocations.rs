@@ -17,8 +17,8 @@
 //! A macro definition (`macro_rules! name { … }`) is not an invocation: its
 //! body is plain tokens of the file and the `impl` scan reads it.
 
-use super::{RNG_TRAIT_NAMES, RngImplFinding, group_end};
-use crate::lexer::{Token, TokenKind};
+use super::{RNG_TRAIT_NAMES, RngImplFinding};
+use crate::lexer::{Token, TokenKind, group_end};
 
 /// Words that can stand before a `!` that is a negation, not a macro call
 /// (`if !(a && b)`). They are keywords, so none can be a macro name; a word

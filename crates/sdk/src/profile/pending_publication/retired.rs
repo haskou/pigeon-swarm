@@ -16,18 +16,15 @@
 //! [`ProfileError::StoredRecordMalformed`], never "no record".
 
 use pigeon_core::registration::retired::{RetiredError, RetiredList};
-use pigeon_crypto::{
-    clock::Clock, device::DeviceId, local_protection::RootKey, registration_id::RegistrationId,
-};
+use pigeon_crypto::{clock::Clock, device::DeviceId, registration_id::RegistrationId};
 use pigeon_store::{
     database::{Database, Transaction},
     error::{PrekeyError, StoreError},
-    private_prekeys,
 };
 use zeroize::Zeroizing;
 
 use super::exits::publication_changed;
-use crate::profile::{ProfileError, StoredRecord, wall_clock::unix_seconds};
+use crate::profile::{ProfileError, StoredRecord, capability::Vault, wall_clock::unix_seconds};
 
 /// The name of the record in the database.
 pub(super) const RETIRED_RECORD_NAME: &str = "publication.retired.v1";
@@ -40,18 +37,18 @@ pub(super) fn malformed(_reason: RetiredError) -> ProfileError {
 
 /// The list as it stands in the profile, with the exact bytes it was read from,
 /// so that a write is a compare-and-swap of those bytes.
-pub(super) struct StoredRetired {
+pub(in crate::profile) struct StoredRetired {
     /// The stored bytes, or `None` when the profile holds no record.
     expected: Option<Zeroizing<Vec<u8>>>,
     /// The list in force: the record, or an empty list when there is none.
-    pub(super) list: RetiredList,
+    pub(in crate::profile) list: RetiredList,
 }
 
 impl StoredRetired {
     /// Reads the list of `database`; a profile without the record retired
     /// nothing. Errors: [`ProfileError::StoredRecordMalformed`] for a record
     /// that is not exactly what the SDK writes, and [`ProfileError::Store`].
-    pub(super) fn read(database: &Database) -> Result<Self, ProfileError> {
+    pub(in crate::profile) fn read(database: &Database) -> Result<Self, ProfileError> {
         let expected = database.get(RETIRED_RECORD_NAME)?;
         let list = match &expected {
             Some(record) => RetiredList::decode(record).map_err(malformed)?,
@@ -104,8 +101,8 @@ impl StoredRetired {
 
 /// The device a wipe works on: the keys and ids its sealed set is bound to.
 pub(super) struct WipedDevice<'a> {
-    /// The root key the set is sealed under.
-    pub(super) root_key: &'a RootKey,
+    /// The vault that holds the key the set is sealed under.
+    pub(super) vault: &'a Vault,
     /// The registration id of the device.
     pub(super) registration_id: RegistrationId,
     /// The device id of the device.
@@ -130,12 +127,10 @@ pub(super) fn wipe_due(
     if due.is_empty() {
         return Ok(());
     }
-    let Some(held) = private_prekeys::load_with_seal(
-        database,
-        device.root_key,
-        device.registration_id,
-        device.device_id,
-    )?
+    let Some(held) =
+        device
+            .vault
+            .sealed_prekeys(database, device.registration_id, device.device_id)?
     else {
         // No set holds any of them: the list goes.
         return write_list(database, &stored, &RetiredList::default());
@@ -151,9 +146,8 @@ pub(super) fn wipe_due(
     let record = StoredRetired::encoded(&left)?;
     database
         .transaction(|transaction| {
-            private_prekeys::replace_in(
+            device.vault.replace_prekeys_in(
                 transaction,
-                device.root_key,
                 device.registration_id,
                 device.device_id,
                 &held.sealed,

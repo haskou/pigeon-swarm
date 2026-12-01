@@ -28,7 +28,6 @@ use crate::test_network::network;
 use crate::{
     error::GrantRefusal,
     linking::InboxOutcome,
-    mailbox_vault,
     port::DirectoryNode,
     profile::{devices::grants::gate::GrantSource, directory::address::sender_address},
 };
@@ -36,13 +35,11 @@ use crate::{
 /// `party` makes its mailbox in `name`: the mailbox it grants and the network
 /// it is in.
 pub(super) fn with_mailbox(party: &Party, name: &[u8]) {
-    mailbox_vault::create_mailbox(
-        &party.profile.database,
-        &party.profile.root_key,
-        &network(name),
-        &TestClock,
-    )
-    .unwrap();
+    party
+        .profile
+        .vault
+        .create_mailbox(&party.profile.database, &network(name), &TestClock)
+        .unwrap();
 }
 
 /// The registration version of the grant `owner` holds from `sender`'s device

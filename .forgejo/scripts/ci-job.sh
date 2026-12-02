@@ -171,6 +171,14 @@ echo "e2e host step: exit $rc"; exit $rc' _ "$1" "$2"
 # ---------------------------------------------------------------------------------------------------------------
 # Group mode: `group-run PS-NNN [PS-MMM ...]`.
 # ---------------------------------------------------------------------------------------------------------------
+# summary_is_pending_only <summary> <card>...: the run exits 1 by design and is valid: a host step is pending, no `group-run: RED` line stands and every
+# card has its green line, the last lines the run writes. A run that died before them has the pending lines but no verdict. A missing or empty
+# summary (a run that crashed before it wrote one) is not pending-only.
+summary_is_pending_only() {
+    local file=${1:-} card; shift
+    [[ -s $file ]] && grep -q '^HOST-STEP-PENDING' "$file" && ! grep -q '^group-run: RED' "$file" || return 1
+    for card; do grep -q "^card $card: GREEN" "$file" || return 1; done
+}
 group_run() {
     read -r -a cards <<<"${CI_TITLE#group-run }"
     local first=${cards[0]}
@@ -215,7 +223,7 @@ group_run() {
     # The e2e host step runs beside the group run, as the summary asks ("start it now, beside this run"): its F06 runner
     # comes last and waits for the group volume by itself (tools/dev/guards-select/e2e.sh). It starts once the summary
     # shows the card tier green, so a run that is red in its first minutes starts no e2e step. When the group run ends
-    # red (exit not 0 and no host step pending), the runner loop is stopped: TERM to the step's subshell, its flock and
+    # red (exit not 0 and not a pending-only run: a `group-run: RED` line, a crash, a missing summary), the runner loop is stopped: TERM to the step's subshell, its flock and
     # the loop shell only, never to a runner, so no further runner starts and the running one ends with its own
     # teardown and leak check. The job waits for that runner (bounded, 15 min) and for the step before any verdict;
     # the step's result counts only when the summary ends with the e2e step pending.
@@ -242,7 +250,7 @@ group_run() {
     if [[ -n $e2e_pid ]]; then
         local stopped=0
         local -a e2e_tree=() e2e_loop=()
-        if [[ $code -ne 0 ]] && kill -0 "$e2e_pid" 2>/dev/null && ! grep -q '^HOST-STEP-PENDING' "$summary"; then
+        if [[ $code -ne 0 ]] && kill -0 "$e2e_pid" 2>/dev/null && ! summary_is_pending_only "${summary:-}" "${cards[@]}"; then
             say "the group run is red (exit $code): the e2e runner loop is stopped, the running runner ends with its teardown"
             # Every process of the step, for the wait below (breadth first).
             e2e_tree=("$e2e_pid")
@@ -313,7 +321,7 @@ group_run() {
     fi
 
     [[ $host_rc -eq 0 ]] || verdict RED "a host step failed"
-    if [[ $code -ne 0 ]] && ! grep -q '^HOST-STEP-PENDING' "$summary"; then verdict RED "the group run exited $code"; fi
+    if [[ $code -ne 0 ]] && ! summary_is_pending_only "$summary" "${cards[@]}"; then verdict RED "the group run exited $code without a pending host step and a green line for every card"; fi
     [[ -z $gate_change ]] || verdict GATE-CHANGE "green, but the diff touches gate paths:$gate_change"
     verdict GREEN "run $run_dir, tree $hash"
 }

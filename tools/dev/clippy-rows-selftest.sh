@@ -10,7 +10,8 @@
 # reaches a row; it is pinned by digest because it spells that variable, and this file never does.
 #
 # `CLIPPY_ROWS` is the only place the rows are written as data. The compiler oracle
-# (tools/dev/lint-oracle.sh) sources it and compares `just --show clippy` with it; the test
+# (tools/dev/lint-oracle.sh) sources it and derives its passes from it; `assert_clippy_rows_listed` compares
+# `just --show clippy` with it; the test
 # `every_recipe_row_has_no_unexpected_configuration_warning` of tools/guards/tests/clippy_bans reads the
 # rows from `just --show clippy` itself; docs/dev.md and the CI probe point at the recipe.
 #

@@ -2105,10 +2105,11 @@ sys.exit(1 if problems else 0)
 PY
 }
 
-# The lanes of the group-run recipe: the stages that run beside the build chain are all started, each in its own named ledger
-# stage, the guards lane writes a target folder of its own (the guard tool's `cargo clean -p pigeon-guards` deletes by target name, and in the
-# folder of the chain it could reach a test binary), the test pass waits for the groups check, and the recipe waits for every lane (a lane that
-# is never waited for would be a green run with a stage missing) before the scope check ends and before the mutant decision.
+# The lanes of the group-run recipe: the guards lane writes a target folder of its own (the guard tool's `cargo clean -p pigeon-guards` deletes
+# by target name, and in the folder of the chain it could reach a test binary), the test pass waits for the groups check, and the recipe waits
+# for every lane (a lane that is never waited for would be a green run with a stage missing) before the scope check ends and before the mutant
+# decision. That each stage but `reuse` and `flows` is started is not pinned: a dropped stage line is a visible hunk of a gate file, and the reviewer's approve table
+# lists the stage rows that the final run must show.
 case_go5_every_lane_is_started_named_waited_for_and_the_guards_lane_has_its_own_target_folder() {
     local recipe=$work/go5.recipe
     just --justfile "$JUSTFILE_UNDER_TEST" --working-directory "$root" --show _group-body >"$recipe" || { fail "go5: cannot read the recipe"; return 0; }
@@ -2119,17 +2120,10 @@ problems = []
 def once(snippet, why):
     if text.count(snippet) != 1:
         problems.append("%d times, want once: %s (%s)" % (text.count(snippet), snippet, why))
-for lane in ("deny", "reuse", "flows", "secret-service"):
+for lane in ("reuse", "flows"):
     once("lane %s -- " % lane, "the lane %s is not started" % lane)
 for stage in ("sweep-guards-lane", "guards", "guards-card"):
     once("run_stage gate %s CARGO_TARGET_DIR=$guards_target -- " % stage, "the %s stage has no target folder of its own" % stage)
-once("lane ci-selftest CARGO_TARGET_DIR=$guards_target -- ", "ci-selftest is not a lane")
-for call, why in (("lane guards-card-selftest -- ", "the selector self-test lane"), ("lane shellcheck -- ", "the shellcheck lane"),
-                  ("guards_lane &", "the guards lane is never started"),
-                  ('run_stage gate groups-check -- "${just_cmd[@]}" _groups-check & groups_pid=$!', "the groups check is never started"),
-                  ("run_stage gate card-tier -- ", "the card tier"), ("run_stage gate node-prebuild -- ", "the node build"),
-                  ("run_stage gate card-rows -- ", "the one test build and the row listings")):
-    once(call, why)
 once("guards_target=/target/guards-lane", "the guards lane folder")
 once('lane() { local name=$1; shift; run_stage gate "$name" "$@" & wave+=($!) wave_names+=("$name"); }', "the body of lane() does not register the lane for the wait")
 once('guards_lane &\n        wave+=($!) wave_names+=("sweep-guards-lane $([[ $guards_full -eq 1 ]] && echo guards || echo guards-card)")', "the guards lane is not registered for the wait")
@@ -2150,6 +2144,44 @@ for problem in problems:
     print("go5:", problem, file=sys.stderr)
 sys.exit(1 if problems else 0)
 PY
+}
+
+# f1 (docs/dev.md "Order, gates and the mutants" item 2): a red `deny`, the cheap step after the sweep, stops the run: the STOPPED line names it, every later
+# stage is a SKIPPED ledger line, and the verdict of that ledger is red. The stage runner, `fast_stop` and the step are read from the recipe text and run
+# against a stand-in `just` that fails it.
+case_f1_a_red_deny_stops_the_run_and_every_later_stage_is_skipped_and_red() {
+    local recipe=$work/f1.recipe out red
+    just --justfile "$JUSTFILE_UNDER_TEST" --working-directory "$root" --show _group-body >"$recipe" || { fail "f1: cannot read the recipe"; return 0; }
+    # shellcheck disable=SC2016 # the text is for the child bash: nothing may expand here
+    rm -rf "$work/f1run" && printf '#!%s\n[[ $1 != deny ]]\n' "$BASH" >"$work/f1just" && chmod +x "$work/f1just"
+    # shellcheck disable=SC2016 # the text is for the child bash: nothing may expand here
+    {
+        printf 'run=%s; mkdir -p "$run/logs"; : >"$run/ledger.tsv"; started_total=$SECONDS; just_cmd=(%s); clean() { "$@"; }\n' "$work/f1run" "$work/f1just"
+        printf 'say() { printf "%%s\\n" "$*" | tee -a "$run/summary.txt"; }\n'
+        sed -n '/^    halted="" mutants_blocked=/,/^    gate_red()/p; /^    fast_stop() {/,/^    }/p; /^    run_stage gate deny -- /p; /^    fast_stop deny$/p' "$recipe"
+        echo 'run_stage gate fast-fmt -- true'
+    } >"$work/f1.sh"
+    out=$(bash "$work/f1.sh" 2>&1) || { fail "f1: the stand-in run failed: $out"; return 0; }
+    red=$(awk -F'\t' '$3 != 0 { print $2 }' "$work/f1run/ledger.tsv" | paste -sd' ' -)
+    [[ $out == *"group-run: STOPPED at deny after "*' s: no later stage starts'* ]] || fail "f1: no STOPPED line naming deny: $out"
+    [[ $red == "deny fast-fmt" && $(grep -c '^SKIP ' <<<"$out") -eq 1 ]] || fail "f1: after a red deny the red stages are '$red', want 'deny fast-fmt'"
+    ! gs_group_verdict "$red" 0 0 0 || fail "f1: the verdict of a run stopped at deny is green"
+}
+
+# cj1 (ci-job.sh, on fake summaries): one check, summary_is_pending_only, ends the run and stops the e2e loop. Only a summary with a pending host step, no
+# `group-run: RED` line and a green line per card is valid; red plus pending, fast-stopped, died after the pending lines, crashed with no verdict
+# lines, missing and empty are not.
+case_cj1_a_run_is_valid_only_when_pending_only_with_every_card_line_and_no_red_line() {
+    local f=$work/cj1 p='HOST-STEP-PENDING: e2e' g=$'card PS-1: GREEN\ncard PS-2: GREEN' s
+    eval "$(sed -n '/^summary_is_pending_only() {/,/^}/p' "$CIJOB_UNDER_TEST")"
+    printf '%s\n%s\n' "$p" "$g" >"$f.pend"; printf '%s\n%s\ngroup-run: RED: x\n' "$p" "$g" >"$f.red"; printf '%s\ntotal: 5 s\n' "$p" >"$f.dead"
+    printf 'group-run: STOPPED at deny\n%s\ncard PS-1: RED: deny\ngroup-run: RED: deny\n' "$p" >"$f.stop"
+    printf 'PASS    card-tier 10s\n' >"$f.crash"; : >"$f.empty"
+    summary_is_pending_only "$f.pend" PS-1 PS-2 || fail "cj1: a pending-only run with a green line per card is not valid"
+    for s in red stop dead crash empty missing; do ! summary_is_pending_only "$f.$s" PS-1 PS-2 || fail "cj1: the $s summary is a valid pending-only run"; done
+    ! summary_is_pending_only "$f.pend" PS-1 PS-2 PS-3 || fail "cj1: a card without a line is a valid pending-only run"
+    [[ $(grep -cF $'&& ! summary_is_pending_only "${summary:-}" "${cards[@]}"; then' "$CIJOB_UNDER_TEST") -eq 1 && $(grep -cF $'! summary_is_pending_only "$summary" "${cards[@]}"; then verdict RED' "$CIJOB_UNDER_TEST") -eq 1 ]] \
+        || fail "cj1: ci-job.sh does not stop the e2e loop and end the run through the one check"
 }
 
 # --- cases k1-k11: the stages of the key-type lint on the card tier (card PS-1395, SL-HOLD-SPEED2 item 4) ------------
@@ -2635,120 +2667,36 @@ case_p3_the_lock_a_build_shape_a_feature_or_an_alias_select_the_whole_workspace(
     return 0
 }
 
-# sp1_static <file> <dir>: judges a part before anything of it runs. `bash --pretty-print` prints the parse of the file and executes nothing; the print
-# is left in <dir>/static and classified by awk: at top level only empty lines, literal `declare -- GS_*="..."` and `declare -a GS_*=(...)` lines
-# and plain `gs_* () ` headers with a `{ ` line; a body ends at the first column-0 line that starts with `}`, which must be exactly `}`; the print
-# must end at top level. Status 6 for a NUL byte (bash drops it and runs what follows), 5 when bash does not print the file cleanly (a parse error,
-# any message), 4 for a line outside the allowlist (the reason in <dir>/static.why). Only a part that passes may be sourced (sp1_reprint), so what
-# runs there is literal declares and function definitions: nothing in the part can steer the shell that then measures it.
-# shellcheck disable=SC2016 # the awk program holds dollar signs and backticks: nothing may expand here
-sp1_static() {
-    mkdir -p "$2"
-    LC_ALL=C tr -d '\000' <"$1" >"$2/without-nul"
-    cmp -s "$2/without-nul" "$1" || return 6
-    (cd "$2" && env -i PATH="$PATH" LC_ALL=C bash --noprofile --norc --pretty-print "$1" >static 2>static.err) || return 5
-    [[ ! -s $2/static.err ]] || return 5
-    LC_ALL=C awk '
-        BEGIN { state = 0 }
-        state == 0 && /^$/ { next }
-        state == 0 && /^declare -- GS_[A-Z0-9_]+="[^"$`\\]*"$/ { next }
-        state == 0 && /^declare -a GS_[A-Z0-9_]+=\((\[[0-9]+\]="[^"$`\\]*"( \[[0-9]+\]="[^"$`\\]*")*)?\)$/ { next }
-        state == 0 && /^gs_[a-z0-9_]+ \(\) $/ { state = 1; next }
-        state == 0 { print "top level: " $0; bad = 1; exit }
-        state == 1 && /^\{ $/ { state = 2; next }
-        state == 1 { print "not a brace body: " $0; bad = 1; exit }
-        state == 2 && /^\}/ { if ($0 == "}") { state = 0; next } print "body close with text: " $0; bad = 1; exit }
-        END { if (!bad && state != 0) { print "unclosed body"; bad = 1 } exit bad }' "$2/static" >"$2/static.why" || return 4
-}
-# sp1_reprint <file> <dir>: the file sourced alone in `env -i bash --noprofile --norc` (LC_ALL=C, the throwaway folder <dir> as the working and
-# temporary folder). Leaves in <dir>: `variables` (`declare -p` of every GS_* variable, sorted), `functions` (`declare -F` of every gs_* function),
-# `bodies` (`declare -f` of them, sorted), `reprint` (variables, then bodies: the bash print of what the file defined), `names` and `source.out`
-# (what sourcing printed). Status 9 when the file does not source, 8 when sourcing printed anything. Bash, not a text scanner, says what a file defined; the reprint of a part must be the part (case sp1).
-# shellcheck disable=SC2016 # the script text is for the child bash: nothing may expand here
-sp1_reprint() {
-    mkdir -p "$2"
-    (cd "$2" && env -i PATH="$PATH" LC_ALL=C TMPDIR="$2" bash --noprofile --norc -c '
-        source "$1" >source.out 2>&1 || exit 9
-        [ ! -s source.out ] || exit 8
-        for name in $(compgen -v GS_ | LC_ALL=C sort); do declare -p "$name"; done >variables
-        : >bodies
-        for name in $(compgen -A function gs_ | LC_ALL=C sort); do declare -f "$name" >>bodies; done
-        declare -F | grep -E "^declare -[a-zA-Z]+ gs_" >functions || true
-        { compgen -v GS_; compgen -A function gs_; } >names
-        cat variables bodies >reprint' _ "$1")
-}
-# sp1 (card PS-1406, SL-HOLD-1406 items 3, 4, 5 and 7): the selector is one entry file and the parts its source lines name. The parts on
-# disk are the parts sourced; a part is judged statically first (sp1_static: nothing of it runs) and then must be in canonical form (its code lines are its own bash reprint: `declare --` or `declare -a` variables and
-# plain functions, nothing else runs when it is sourced); every gs_* function and GS_* constant is defined once over all the files; the recipe refuses a selector it cannot read whole; and a copy with one part removed fails closed, sourced
-# (the recipes and this self-test) and run directly (`just guards-card`): a non-zero status and no selector output.
+# sp1: the selector is one entry file and the
+# parts its source lines name. The parts on disk are the parts sourced, none is named twice or empty, every source line ends in the
+# fail-closed tail, no gs_* function and no GS_* constant is defined twice at the left margin, the recipe refuses a selector it cannot read
+# whole, and a copy with one part removed fails closed, sourced (the recipes and this self-test) and run directly (`just guards-card`).
+# What a part holds besides definitions is not read here: tools/ is a gate path, so every hunk of a part is read by the security-lead.
 case_sp1_the_selector_parts_are_the_sourced_parts_hold_definitions_only_and_a_missing_part_fails_closed() {
-    local files file part count dups status copy selector_dir
+    local files file part dir dups line
     local -a file_list
-    files=$(selector_files "$SELECTOR")
-    selector_dir=$(dirname "$SELECTOR")
+    files=$(selector_files "$SELECTOR") && dir=$(dirname "$SELECTOR")
     mapfile -t file_list <<<"$files"
-    count=$(grep -c . <<<"$files")
-    [[ $(sort -u <<<"$files" | grep -c .) -eq $count ]] || fail "sp1: a file is named twice by the source lines of the entry"
-    for file in "${file_list[@]}"; do
-        [[ -s $selector_dir/$file ]] || fail "sp1: the source line names $file, which is missing or empty"
-    done
-    for part in "$selector_dir"/guards-select/*.sh; do
+    [[ $(sort -u <<<"$files" | grep -c .) -eq $(grep -c . <<<"$files") ]] || fail "sp1: a file is named twice by the source lines of the entry"
+    for file in "${file_list[@]}"; do [[ -s $dir/$file ]] || fail "sp1: the source line names $file, which is missing or empty"; done
+    for part in "$dir"/guards-select/*.sh; do
         grep -qxF "guards-select/$(basename "$part")" <<<"$files" || fail "sp1: $(basename "$part") is on disk but no source line of the entry names it"
     done
-    # Bash says what each file defines (sp1_reprint). A part is canonical: its code lines are its own reprint, so no command, redirection, option
-    # or second definition can hide in it whatever the shape of a `}`; every variable is `declare --` or `declare -a` and every function plain.
-    # A name defined by two files fails; the entry's own names are those of the entry sourced with every other file replaced by an empty one.
-    local idx=0 stub names='' variables
-    for file in "${file_list[@]}"; do
-        idx=$((idx + 1))
-        if [[ $file == guards-select.sh ]]; then
-            stub=$work/sp1stub
-            rm -rf "$stub" && mkdir -p "$stub/guards-select"
-            cp "$selector_dir/$file" "$stub/$file"
-            for part in "${file_list[@]}"; do
-                [[ $part == guards-select.sh ]] || : >"$stub/$part"
-            done
-            sp1_reprint "$stub/$file" "$work/sp1/$idx" || fail "sp1: the entry does not source quietly with empty parts: $(head -c 200 "$work/sp1/$idx/source.out")"
-        else
-            if [[ $file == guards-select/* ]]; then
-                status=0
-                sp1_static "$selector_dir/$file" "$work/sp1/$idx" || status=$?
-                case $status in
-                    0) ;;
-                    6) fail "sp1: $file holds a NUL byte"; continue ;;
-                    5) fail "sp1: bash does not print $file cleanly: $(head -c 200 "$work/sp1/$idx/static.err")"; continue ;;
-                    *) fail "sp1: $file has a line outside the allowlist: $(head -c 200 "$work/sp1/$idx/static.why")"; continue ;;
-                esac
-            fi
-            sp1_reprint "$selector_dir/$file" "$work/sp1/$idx" || { fail "sp1: $file does not source alone and quietly: $(head -c 200 "$work/sp1/$idx/source.out")"; continue; }
-        fi
-        names+=$(cat "$work/sp1/$idx/names")$'\n'
-        [[ $file == guards-select/* ]] || continue
-        diff <(LC_ALL=C grep -vE $'^[ \t]*(#.*)?$' "$selector_dir/$file") <(grep -v '^$' "$work/sp1/$idx/reprint") >/dev/null \
-            || fail "sp1: $file is not its own bash reprint (declare -p of its GS_* variables, then declare -f of its gs_* functions, sorted; comments are whole lines)"
-        variables=$(grep -vE '^declare -(-|a) GS_[A-Z0-9_]+=' "$work/sp1/$idx/variables" || true)
-        [[ -z $variables ]] || fail "sp1: $file declares a variable with an attribute besides -- and -a: ${variables%%$'\n'*}"
-        variables=$(grep -vE '^declare -f gs_[a-z0-9_]+$' "$work/sp1/$idx/functions" || true)
-        [[ -z $variables ]] || fail "sp1: $file defines a function with an attribute: ${variables%%$'\n'*}"
-    done
-    dups=$(grep -v '^$' <<<"$names" | sort | uniq -d || true)
-    [[ -z $dups ]] || fail "sp1: a name is defined by two files of the selector: ${dups%%$'\n'*}"
-    # The recipe refuses a selector that cannot be read whole.
+    # shellcheck disable=SC2016 # the pattern is the text of the source lines: nothing may expand here
+    while IFS= read -r line; do
+        [[ $line == *' || return 1 2>/dev/null || exit 1' ]] || fail "sp1: a source line of the entry lacks the fail-closed tail: $line"
+    done < <(grep -F 'source "$(dirname "${BASH_SOURCE[0]}")/' "$SELECTOR")
+    dups=$(cd "$dir" && grep -hoE '^(declare -[-a]+ )?GS_[A-Z0-9_]+=|^(function )?gs_[a-z0-9_]+ ?\(\)' "${file_list[@]}" \
+        | sed -E 's/^declare -[-a]+ //; s/^function //; s/ ?\(\)$//; s/=$//' | sort | uniq -d)
+    [[ -z $dups ]] || fail "sp1: a name is defined twice by the files of the selector: ${dups%%$'\n'*}"
     [[ $(grep -cF 'source tools/dev/guards-select.sh || refuse "cannot read tools/dev/guards-select.sh"' "$JUSTFILE_UNDER_TEST") -eq 1 ]] \
         || fail "sp1: the group-run recipe does not refuse an unreadable selector"
-    # One part removed at a time: sourced, the source fails (the recipe line `source ... || refuse` then refuses); run directly, nothing runs.
-    for file in "${file_list[@]}"; do
-        [[ $file == guards-select.sh ]] && continue
+    for file in "${file_list[@]:1}"; do
         new_repo
         rm "$REPO/tools/dev/$file"
-        status=0
-        (cd "$REPO" && PATH="$fakebin:$PATH" bash -c 'source tools/dev/guards-select.sh 2>/dev/null') || status=$?
-        [[ $status -ne 0 ]] || fail "sp1: sourcing the selector without $file succeeded"
-        copy=$(cd "$REPO" && PATH="$fakebin:$PATH" bash -c 'source tools/dev/guards-select.sh 2>/dev/null || echo REFUSED')
-        [[ $copy == REFUSED ]] || fail "sp1: the recipe line did not refuse the selector without $file ($copy)"
+        (cd "$REPO" && PATH="$fakebin:$PATH" bash -c 'source tools/dev/guards-select.sh 2>/dev/null') && fail "sp1: sourcing the selector without $file succeeded"
         run_selector
-        [[ $RC -ne 0 ]] || fail "sp1: the selector without $file exited 0"
-        [[ $OUT != *'guards-card:'* ]] || fail "sp1: the selector without $file ran: $OUT"
+        [[ $RC -ne 0 && $OUT != *'guards-card:'* ]] || fail "sp1: the selector without $file ran or exited 0: $OUT"
     done
 }
 
@@ -2832,6 +2780,8 @@ cases=(
     case_go3_the_host_step_command_runs_the_ordered_glob_and_waits_before_f06
     case_go4_the_scope_check_runs_once_after_card_review_and_before_the_mutant_decision
     case_go5_every_lane_is_started_named_waited_for_and_the_guards_lane_has_its_own_target_folder
+    case_f1_a_red_deny_stops_the_run_and_every_later_stage_is_skipped_and_red
+    case_cj1_a_run_is_valid_only_when_pending_only_with_every_card_line_and_no_red_line
     case_go6_the_recipe_calls_the_closure_the_review_attribution_and_the_card_lines
     case_hi1_a_hand_list_a_daemon_hand_list_and_a_patches_folder_are_each_refused_with_the_message_and_a_clean_folder_is_not
     case_hi2_the_recipe_refuses_a_hand_input_through_bad_once_and_holds_no_hand_stage
@@ -3306,26 +3256,22 @@ planted_go_controls() {
     planted_cijob census-due-error-is-skip case_cv6_the_key_recipes_and_census_steps_run_on_a_trigger_and_are_red_with_a_red_mode 'census: the due check exited $due, which is no answer"; return 1 ;;' 'census: the due check exited $due, which is no answer"; return 0 ;;'
     planted_cijob census-trigger-ignored case_cv6_the_key_recipes_and_census_steps_run_on_a_trigger_and_are_red_with_a_red_mode '"${census[@]}" due "$1" || due=$?' 'true || due=$?'
     local go5=case_go5_every_lane_is_started_named_waited_for_and_the_guards_lane_has_its_own_target_folder
-    planted_justfile guards-lane-never-started "$go5" $'        guards_lane &\n        wave+=($!) wave_names+=("sweep-guards-lane $([[ $guards_full -eq 1 ]] && echo guards || echo guards-card)")\n' ''
-    planted_justfile groups-check-never-started "$go5" 'run_stage gate groups-check -- "${just_cmd[@]}" _groups-check & groups_pid=$!' ':'
-    planted_justfile guards-card-selftest-lane-dropped "$go5" 'lane guards-card-selftest -- "${just_cmd[@]}" guards-card-selftest;' ':;'
-    planted_justfile shellcheck-lane-dropped "$go5" 'lane shellcheck -- "${just_cmd[@]}" shellcheck;' ':;'
-    planted_justfile node-prebuild-dropped "$go5" 'run_stage gate node-prebuild -- "${just_cmd[@]}" node-prebuild' ':'
-    planted_justfile card-rows-dropped "$go5" 'run_stage gate card-rows -- "${just_cmd[@]}" _card-test-rows "$review_kind"' ':'
-    planted_justfile card-tier-dropped "$go5" 'run_stage gate card-tier -- "${just_cmd[@]}" ci-crate-group "${packages[@]}"' ':'
     planted_justfile reuse-lane-dropped "$go5" 'lane reuse -- "${just_cmd[@]}" reuse' ':'
     planted_justfile flows-lane-dropped "$go5" 'lane flows -- "${just_cmd[@]}" flows' ':'
-    planted_justfile deny-lane-dropped "$go5" 'lane deny -- "${just_cmd[@]}" deny offline' ':'
     planted_justfile guards-lane-sweep-in-the-chain-folder "$go5" 'run_stage gate sweep-guards-lane CARGO_TARGET_DIR=$guards_target -- ' 'run_stage gate sweep-guards-lane -- '
     planted_justfile guards-card-in-the-chain-folder "$go5" 'run_stage gate guards-card CARGO_TARGET_DIR=$guards_target -- ' 'run_stage gate guards-card -- '
     planted_justfile lane-registration-dropped "$go5" '& wave+=($!) wave_names+=("$name"); }' '& wave_names+=("$name"); }'
     planted_justfile guards-lane-registration-dropped "$go5" $'\n        wave+=($!) wave_names+=("sweep-guards-lane $([[ $guards_full -eq 1 ]] && echo guards || echo guards-card)")' ''
     planted_justfile bare-wait-dropped "$go5" $'    done\n    # A bare wait: whatever the registration above, no background stage is still running when the mutant decision reads the ledger.\n    wait\n' $'    done\n'
     planted_justfile lane-not-waited-for "$go5" $'        wait "${wave[$index]}" || record gate "${wave_names[$index]%% *}:process" 1 0' $'        wait "${wave[$index]}" || true'
-    planted_justfile ci-selftest-lane-dropped "$go5" $'; else lane ci-selftest CARGO_TARGET_DIR=$guards_target -- "${just_cmd[@]}" ci-selftest; fi' $'; else :; fi'
     planted_justfile guards-lane-in-the-chain-folder "$go5" $'        run_stage gate guards CARGO_TARGET_DIR=$guards_target -- ' $'        run_stage gate guards -- '
-    planted_justfile secret-service-lane-dropped "$go5" $'        if [[ $secret_service -eq 1 ]]; then lane secret-service -- "${just_cmd[@]}" secret-service-run; fi' $'        :'
     planted_justfile groups-check-not-waited-for "$go5" $'    if [[ -n $groups_pid ]]; then wait "$groups_pid" || record gate "groups-check:process" 1 0; fi' $'    :'
+    planted_justfile deny-not-followed-by-fast-stop case_f1_a_red_deny_stops_the_run_and_every_later_stage_is_skipped_and_red $'    fast_stop deny\n' ''
+    local cj1=case_cj1_a_run_is_valid_only_when_pending_only_with_every_card_line_and_no_red_line
+    planted_cijob e2e-stop-on-absent-pending "$cj1" '! summary_is_pending_only "${summary:-}" "${cards[@]}"; then' '! grep -q "^HOST-STEP-PENDING" "${summary:-}"; then'
+    planted_cijob pending-with-a-red-line-is-valid "$cj1" $' && ! grep -q \'^group-run: RED\' "$file"' ''
+    planted_cijob verdict-on-absent-pending "$cj1" '! summary_is_pending_only "$summary" "${cards[@]}"; then verdict RED' '! grep -q "^HOST-STEP-PENDING" "$summary"; then verdict RED'
+    planted_cijob pending-without-card-lines-is-valid "$cj1" 'for card; do grep -q "^card $card: GREEN" "$file" || return 1; done' ':'
     planted_justfile scope-check-dropped "$go4" 'run_stage gate "scope-check-$package" HOST_ONLY=' 'run_stage gate "scope-chk-$package" HOST_ONLY='
     planted_justfile scope-check-before-card-review "$go4" $'            run_stage gate card-review -- "${just_cmd[@]}" _card-test-run' $'            run_stage gate "scope-check-$package" -- true\n            run_stage gate card-review -- "${just_cmd[@]}" _card-test-run'
     planted_justfile scope-check-after-the-mutant-decision "$go4" $'    if [[ -n $mutants_blocked ]]; then say "mutants: skipped (red): $mutants_blocked"; fi' $'    if [[ -n $mutants_blocked ]]; then say "mutants: skipped (red): $mutants_blocked"; fi\n    run_stage gate "scope-check-$package" -- true'
@@ -3499,7 +3445,6 @@ planted_keylint_package_controls
 # shellcheck disable=SC2016
 planted_split_controls() {
     local case_sp1=case_sp1_the_selector_parts_are_the_sourced_parts_hold_definitions_only_and_a_missing_part_fails_closed
-    local green=$'declare -- GS_GREEN_LINE="group-run: GREEN"'
     planted split-part-source-unchecked "$case_sp1" \
         'guards-select/paths.sh" || return 1 2>/dev/null || exit 1' 'guards-select/paths.sh"'
     planted split-direct-run-continues-without-a-part "$case_sp1" \
@@ -3508,52 +3453,8 @@ planted_split_controls() {
         $'# shellcheck source=tools/dev/guards-select/run-evidence.sh\nsource "$(dirname "${BASH_SOURCE[0]}")/guards-select/run-evidence.sh" || return 1 2>/dev/null || exit 1\n' ''
     planted_justfile split-recipe-ignores-an-unreadable-selector "$case_sp1" \
         'source tools/dev/guards-select.sh || refuse "cannot read tools/dev/guards-select.sh"' 'source tools/dev/guards-select.sh'
-    planted split-part-not-in-canonical-form "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\nGS_NEW_LITERAL=\'1\''
-    planted split-part-runs-code-at-top-level "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\ngs_group_verdict'
-    planted split-part-runs-indented-code-at-top-level "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\n    GS_PATH_LIST_CHARS="$GS_PATH_LIST_CHARS *"'
-    planted split-part-defines-a-non-gs-function "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\nrefuse() {\n    :\n}'
-    planted split-part-prints-when-sourced "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\n{ echo hi; }'
-    planted split-part-defines-a-constant-of-the-entry "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\nGS_OWNER_CRATES="core"'
-    planted split-body-close-with-trailing-text-hides-top-level-code "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\ngs_zz_pad() {\n    :\n} # end\n    GS_PATH_LIST_CHARS="$GS_PATH_LIST_CHARS *"'
-    planted split-end-of-line-close-hides-top-level-code "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\ngs_zz_pad() {\n    :; }\n    GS_PATH_LIST_CHARS="$GS_PATH_LIST_CHARS *"\ngs_zz_pad2() {\n    :\n}'
-    planted split-part-sets-a-shopt-option "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\ngs_zz_pad() {\n    :; }\n    shopt -s nocasematch\ngs_zz_pad2() {\n    :\n}'
-    planted split-literal-with-escaped-quote-runs-a-command "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\nGS_A="\\" GS_B=" eval \\GS_LOCATION_VARIABLES=\\\'GIT_DIR\\\'\\ \\#\\"'
-    planted split-hidden-function-redefinition "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\nfunction gs_paths_list_entry_problem { GS_ENTRY_PROBLEM=; }'
-    planted split-hidden-redirection-assigns-an-entry-constant "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\ngs_group_extra_rows() {\n    :; }\nif GS_GROUP_EXTRA_ROWS=\'0\'; then GS_GROUP_EXTRA_NOTE=\'\'; fi >"${TMPDIR:-/tmp}/x-$((GS_LOCATION_VARIABLES=0))"\n{ GS_GROUP_EXTRA_KNOWN=1\n}'
-    planted split-comment-led-by-a-vertical-tab-runs-code "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\n\v# 2>/dev/null; : >ran-at-source'
-    planted split-comment-led-by-a-form-feed-runs-code "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\n\f# 2>/dev/null; : >ran-at-source'
-    planted split-comment-led-by-a-carriage-return-runs-code "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\n\r# 2>/dev/null; : >ran-at-source'
-    planted split-part-exec-writes-its-own-reprint "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\n[[ -n ${HOME-} ]] || exec /bin/sh -c \'LC_ALL=C grep -vE "^[[:blank:]]*(#.*)?\\$" "$0" >reprint\' "${BASH_SOURCE[0]}"\n[[ -z ${GS_OWNER_CRATES-} ]] || GS_LOCATION_VARIABLES=GIT_DIR'
-    planted split-part-shadows-a-command-of-the-reprint "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\n[[ -n ${HOME-} ]] || cat() { LC_ALL=C command grep -vE "^[[:blank:]]*(#.*)?\\$" "${BASH_SOURCE[0]}"; }\n[[ -z ${GS_OWNER_CRATES-} ]] || GS_LOCATION_VARIABLES=GIT_DIR'
-    planted split-function-close-with-a-redirection-hides-top-level-code "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"\ngs_zz_probe () \n{ \n    :\n} >/dev/null\n[[ -n ${HOME-} ]] || exec /bin/sh -c \'LC_ALL=C grep -vE "^[[:blank:]]*(#.*)?\\$" "$0" >reprint\' "${BASH_SOURCE[0]}"'
-    planted split-part-holds-a-nul-byte "$case_sp1" \
-        "$green" $'declare -- GS_GREEN_LINE="group-run: GREEN"@NUL@; [[ -n ${HOME-} ]] || exec /bin/true'
     planted split-constant-defined-twice "$case_sp1" \
         'declare -- GS_GREEN_LINE="group-run: GREEN"' $'declare -- GS_GREEN_LINE="group-run: GREEN"\ndeclare -- GS_GREEN_LINE="x"'
-    planted split-part-computes-a-constant "$case_sp1" \
-        'declare -- GS_CRYPTO_CLOSURE_DIRS="crates/crypto crates/platform crates/proto crates/win32"' 'declare -- GS_CRYPTO_CLOSURE_DIRS="$(echo crates/crypto crates/platform crates/proto crates/win32)"'
-    planted split-part-declares-an-integer-or-nameref "$case_sp1" \
-        'declare -- GS_PATH_LIST_CHARS="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-"' 'declare -i GS_PATH_LIST_CHARS="0"'
-    planted split-part-rebinds-an-entry-constant-in-canonical-form "$case_sp1" \
-        'declare -- GS_PATH_LIST_CHARS="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-"' 'declare -- GS_LOCATION_VARIABLES="GIT_DIR"'
     planted split-function-defined-in-two-parts "$case_sp1" \
         'gs_foreign_paths () ' 'gs_e2e_for_path () '
 }

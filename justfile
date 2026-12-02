@@ -35,12 +35,12 @@ ci:
     done
     [[ ${#red_stages[@]} -eq 0 ]] && echo "ci: all stages passed" || { echo "ci: FAILED: ${red_stages[*]}" >&2; exit 1; }
 
-# Self-tests of the tooling around the gate, with planted-bug controls. Every step
-# but the last two is docker-free: `lint-oracle-selftest.sh` runs the compiler oracle of the clippy stage
-# against every route of a flag file and, as its last step, `clippy-rows-selftest.sh`, which runs each clippy
-# row of `just clippy` against planted code (PS-912); `clippy-conf-dir-selftest.sh` runs the recipes and the
-# oracle with the clippy configuration directory variable exported; all with the real cargo, so run the
-# recipe through the toolchain container.
+# Self-tests of the tooling around the gate, with planted-bug controls. Every step is docker-free; two run
+# the real cargo, so run the recipe through the toolchain container: `lint-oracle-selftest.sh` (the compiler
+# oracle of the clippy stage; its last step runs `clippy-rows-selftest.sh`, each clippy row of `just clippy` against planted
+# code) and `clippy-conf-dir-selftest.sh` (the recipes and the oracle with the clippy configuration
+# directory variable exported). This recipe is the one place that runs the self-tests of `wasm` and of
+# `product-member-check.sh`; the stage recipes run the checks themselves.
 ci-selftest:
     bash tools/dev/scratch-mount-selftest.sh
     bash tools/dev/disk-guard-selftest.sh
@@ -332,6 +332,8 @@ _card-test-rows kind: (_filter-rows-check (card_always_on_rows + if kind == "rde
 
 # The nextest run of `card-test` alone, with none of its dependencies: the group run starts the groups check, the node build and the
 # listing of every row as stages of their own (docs/dev.md "Order, gates and the mutants"), and this is its test pass.
+# `--no-tests=pass` is for the `package` kind only (owner mode of `ci-crate`): a card may name a package that has no test. Every other kind
+# fails on an empty selection.
 _card-test-run kind +packages:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -716,11 +718,11 @@ _group-accept pkgs filter mode: node-prebuild
 # the fixed `./dev` line of docs/dev.md: the recipe refuses a container with a network, a compiler wrapper, a missing
 # `DEV_MIN_FREE_GB`, no `/runs` or an existing run directory, before any stage. Order (docs/dev.md "Stage order and
 # the group volume"): tree hash; preflight of the per-card input; the selection, which refuses a tree whose diff against
-# `pigeonBase` is untrusted or leaves the cards' `paths.list`; the sweep; the fast stage (the mutant inputs `mutants-diff` and `mutants ... list`,
-# `card-fmt`, `card-clippy`, and `guards-self-tests` when the full `guards` runs: the first red one halts the run); the gates: the chain
+# `pigeonBase` is untrusted or leaves the cards' `paths.list`; the sweep; the fast stage (`deny`, the mutant inputs `mutants-diff` and
+# `mutants ... list`, `card-fmt`, `card-clippy`, and `guards-self-tests` when the full `guards` runs: the first red one halts the run); the gates: the chain
 # of the stages that build in `/target` (the card tier of the crates the diff touches, `ci-crate-group`, then the extras its paths select,
 # the acceptance rows, the node build, the one test build `card-rows` and the one test pass `card-review`) and, beside it, the lanes
-# (`deny`, `shellcheck`, `groups-check`, `reuse`, `flows`, the selector's self-test, the guards in `/target/guards-lane`, the Secret Service
+# (`shellcheck`, `groups-check`, `reuse`, `flows`, the selector's self-test, the guards in `/target/guards-lane`, the Secret Service
 # tests; for a diff of documents only, `reuse`, `flows` and `card-doc-readers`); the scope check, one gate
 # stage per generated scope, last of the gates so that it reuses the build of `card-review`; then,
 # only when every gate is green and the disk holds the floor, the
@@ -950,11 +952,12 @@ _group-body +cards:
     # --- the sweep: a forced rebuild before any test evidence. A red sweep or preflight stops every stage after it. ---
     run_stage gate sweep -- "${just_cmd[@]}" ci-crate-clean-only "$target"
     [[ $last_code == 0 || -n $halted ]] || halted="the sweep is not green"
-    # --- the fast stage (card PS-1442, docs/dev.md "Order, gates and the mutants" item 2): the cheap checks of the card's packages, run
-    # before any heavy stage, in the same mode of every run. It adds no check: each step is a recipe that a later stage runs again
-    # (`mutants-diff` and `mutants ... list` as in the mutant stages `diff-` and `mutants-`, `card-fmt` and `card-clippy` as in the card tier, `guards-self-tests`
-    # as in `guards`). The first red step sets `halted`, the existing stop of the preflight and the sweep: every later stage is SKIPPED
-    # and red, the mutants are blocked, the closing sweep and the tree hash still run. Its lines are never approve evidence. It starts
+    # --- the fast stage (docs/dev.md "Order, gates and the mutants" item 2): the cheap checks, run before any heavy stage, in the same mode
+    # of every run. The card-package steps add no check: each is a recipe that a later stage runs again (`mutants-diff` and `mutants ... list`
+    # as in the mutant stages `diff-` and `mutants-`, `card-fmt` and `card-clippy` as in the card tier, `guards-self-tests` as in `guards`),
+    # and their lines are never approve evidence; the `deny` step below is the gate stage itself. The first red
+    # step sets `halted`, the existing stop of the preflight and the sweep: every later stage is SKIPPED
+    # and red, the mutants are blocked, the closing sweep and the tree hash still run. It starts
     # after the sweep, so no step reads a build older than the sweep; the outputs of the card in /target/mut are removed around each pair.
     fast_mut_clear() { rm -rf "/target/mut/$1" "/target/mut/$1.list" "/target/mut/$1-list" "/target/mut/$1.diff"; } # <card>
     fast_stop() { # <stage>: the step that just ran (or was skipped) ended red => the run stops here
@@ -962,6 +965,11 @@ _group-body +cards:
         halted="the fast stage is red: $1"
         say "group-run: STOPPED at $1 after $((SECONDS - started_total)) s: no later stage starts"
     }
+    # `deny` comes first (docs/dev.md "Order, gates and the mutants" item 2): a red `deny` stops the run here, before the mutant inputs and every heavy
+    # stage. It is the gate stage itself (its ledger row is the evidence), not a copy of a later one. `just ci` and the milestone gate keep going after
+    # a red stage and run it too.
+    run_stage gate deny -- "${just_cmd[@]}" deny offline
+    fast_stop deny
     declare -A diff_skips=()
     for scope in "${plan_scopes[@]}"; do
         read -r package testpkgs <<<"$scope"
@@ -1025,10 +1033,7 @@ _group-body +cards:
             run_stage gate guards-card CARGO_TARGET_DIR=$guards_target -- "${just_cmd[@]}" guards-card-families
         fi
     }
-    if [[ -z $halted ]]; then
-        lane deny -- "${just_cmd[@]}" deny offline
-        if [[ $shell_check -eq 1 ]]; then lane shellcheck -- "${just_cmd[@]}" shellcheck; fi
-    fi
+    if [[ -z $halted && $shell_check -eq 1 ]]; then lane shellcheck -- "${just_cmd[@]}" shellcheck; fi
     if [[ $docs_only -eq 0 && -z $halted ]]; then
         # `ci-selftest` runs the selector's self-test itself, so `guards-card-selftest` is a lane only when it does not run.
         lane reuse -- "${just_cmd[@]}" reuse
@@ -1268,8 +1273,7 @@ fmt:
 #   type-checked too (nothing links, nothing runs).
 # - The Windows half of `pigeon-win32` (every `unsafe` block, `undocumented_unsafe_blocks`) is
 #   `cfg(windows)`: its own row, all targets. `tools/dev/clippy-rows-selftest.sh` holds these rows
-#   (`CLIPPY_ROWS`) and runs each one against planted code (`just ci-selftest`, the last step of
-#   `tools/dev/lint-oracle-selftest.sh`).
+#   (`CLIPPY_ROWS`) and runs each one against planted code (`just ci-selftest`).
 # - The dependency `lint-oracle` runs first: no row starts when it is red (below).
 clippy: lint-oracle
     cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -1284,15 +1288,16 @@ clippy: lint-oracle
     cargo clippy -p pigeon-platform --target aarch64-apple-darwin --all-targets --locked --no-deps -- -D warnings
     cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings
 
-# The compiler oracle of the clippy rows (ADR 0029, rows 6 and 7). It runs four planted
-# crates per (target, profile, all-targets) tuple of the rows above, in the environment it inherited,
-# and requires the compiler to refuse a source `allow(unsafe_code)` under the inherited forbid and a
-# disallowed method and type, to report no compiler flag at all, and to refuse an `unsafe` block with
-# no safety comment in a leaf; then it compares the text of `clippy` and of this recipe with the
-# reviewed one. It is a dependency of `clippy`, not a line of it: the rows stay plain `cargo clippy`
-# lines, and a shebang or a script recipe would hide its red. tools/dev/lint-oracle.sh is the oracle,
-# tools/dev/lint-oracle-selftest.sh proves it per route, tools/dev/clippy-rows-selftest.sh proves
-# that this recipe is the dependency of `clippy` and that its red stops the rows.
+# The compiler oracle of the clippy rows (ADR 0029, rows 6 and 7). Per (target, profile, all-targets)
+# tuple of the rows above it runs real cargo, in the environment it inherited, on small planted crates
+# and requires the compiler to refuse what a row must refuse: any compiler flag (a build script requires
+# `CARGO_ENCODED_RUSTFLAGS` to be empty), a source `allow(unsafe_code)` under the inherited forbid, and a
+# disallowed method and type of the crate's own clippy.toml. Once per run it also requires cargo to
+# refuse an unstable manifest feature, which closes the profile-flag route. It compares no recipe text:
+# the recipes are gate files. It is a dependency of `clippy`, not a line of it: the rows stay plain
+# `cargo clippy` lines, and a shebang or a script recipe would hide its red. tools/dev/lint-oracle.sh is
+# the oracle, tools/dev/lint-oracle-selftest.sh holds its negative controls, tools/dev/clippy-rows-selftest.sh
+# proves that this recipe is the dependency of `clippy` and that its red stops the rows.
 lint-oracle:
     bash tools/dev/lint-oracle.sh
 
@@ -1337,7 +1342,7 @@ test-split-check:
         exit 1
     fi
 
-# Unit and integration tests; an empty workspace passes. The thread cap and the caps of the
+# Unit and integration tests. `--no-tests=pass` is inert here: `test-split-check` runs first and fails when either pass is empty. The thread cap and the caps of the
 # test groups (the real-Argon2id tests, the nested-cargo tests) are the values of
 # `.config/nextest.toml` (PS-633), the only place that holds them. The checker first fails when a heavy test is not
 # in its group; its own tests are in `ci-selftest`. The node is built first, then
@@ -1362,12 +1367,13 @@ test:
 # --lib --bins` each, no dev targets and no feature switch: cargo unifies features per
 # invocation, so a name gated behind a feature that only another member (or a
 # dev-dependency) enables would otherwise compile in a product crate unseen
-# (PS-782, SL-PS743 finding 3). The check's own tests run first.
+# (PS-782, SL-PS743 finding 3). The member check's own tests are a step of `ci-selftest`
+# (they read only the justfile); the checker's own tests run first here, because they read
+# the real recipes, the notices and the source that a crate diff changes.
 # `notices check` is the `notices-check` recipe below, spelled as the checker call that `wiring` reads:
 # the third-party notices files of the two binaries are what cargo-about generates now.
 product:
     bash tools/dev/product-artifact-check-selftest.sh
-    bash tools/dev/product-member-check-selftest.sh
     bash tools/dev/product-artifact-check.sh scan justfile Dockerfile e2e/cli/Dockerfile
     bash tools/dev/product-artifact-check.sh sync
     bash tools/dev/product-artifact-check.sh notices check
@@ -1388,9 +1394,8 @@ notices-check:
 # Crypto tests on wasm32-unknown-unknown in Node 22 or later and in headless
 # Chromium (ADR 0005 section 2.2 gate G1, PS-068). Needs the wasm image: `./dev`
 # picks it for `just ci` and `just wasm` (docs/dev.md, "The wasm stage"). The
-# checks' own tests run first, so a broken check cannot pass.
+# checks' own tests are a step of `ci-selftest`: they read only tools/dev/wasm.
 wasm:
-    bash tools/dev/wasm/selftest.sh
     bash tools/dev/wasm/wasm-test.sh
 
 # The Linux T1 adapter against a real `dbus-daemon` and `gnome-keyring-daemon`, and the negative control of
@@ -1587,13 +1592,40 @@ guards-card-selftest:
 guards-card-families:
     bash tools/dev/guards-select.sh
 
-# Shell lint (shellcheck, pinned in the ./dev image) over `dev` and every script
-# under e2e/ and tools/ (PS-070; scope and exclusions: tools/dev/shellcheck.sh).
-# The stage's own tests run first, with planted bad scripts, so a broken stage
-# cannot pass. Then the scan of the shell scripts of tools/ for a reader that stops early under
-# `pipefail` (tools/dev/shell-pipes.sh, its self-test first).
+# Shell lint (shellcheck, pinned in the ./dev image) over `dev` and every script under e2e/ and tools/ (PS-070).
+# The stage's own tests run first, with planted bad scripts, so a broken scan cannot pass. Then the scan, then the
+# scan of the shell scripts of tools/ for a reader that stops early under `pipefail` (tools/dev/shell-pipes.sh,
+# its self-test first).
 shellcheck:
     bash tools/dev/shellcheck-selftest.sh
-    bash tools/dev/shellcheck.sh
+    {{ quote(just_executable()) }} shellcheck-scan
     bash tools/dev/shell-pipes-selftest.sh
     bash tools/dev/shell-pipes.sh
+
+# The scan of `shellcheck`: the files git lists (tracked, and untracked but not ignored, so a new script is scanned
+# before it is added; `node_modules` and `target` are ignored by git) under `dev`, `e2e` and `tools`, except the
+# fixtures that other checkers read as test data (tools/flows/fixtures, tools/guards/fixtures), the studio tooling
+# that is not part of the product (tools/kanban, tools/studio, the list of tools/guards/reuse-lint.sh) and the
+# output of the e2e runs (e2e/artifacts, e2e/.cache). A shell script is a `*.sh` or `*.bash` file or a file whose
+# first line is a shell shebang. A `# shellcheck disable=` before the first command would silence the whole file:
+# the scan refuses it. A failing git call or an empty list is red. Its self-test is tools/dev/shellcheck-selftest.sh.
+shellcheck-scan:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    list=$(mktemp)
+    trap 'rm -f "$list"' EXIT
+    git ls-files -z --cached --others --exclude-standard -- dev e2e tools ':(exclude)tools/flows/fixtures' ':(exclude)tools/guards/fixtures' ':(exclude)tools/kanban' ':(exclude)tools/studio' ':(exclude)e2e/artifacts' ':(exclude)e2e/.cache' >"$list"
+    scripts=()
+    while IFS= read -r -d '' file; do
+        [[ -f $file && ! -L $file ]] || continue
+        first=""
+        IFS= read -r first <"$file" || true
+        if [[ $file == *.sh || $file == *.bash || $first =~ ^#!.*[[:space:]/](ba|da|k)?sh([[:space:]]|$) ]]; then scripts+=("$file"); fi
+    done <"$list"
+    [[ ${#scripts[@]} -gt 0 ]] || { echo "shellcheck: no shell script found; an empty scope cannot pass" >&2; exit 1; }
+    awk 'FNR == 1 { open = 1 }
+        open && /^[[:space:]]*#[[:space:]]*shellcheck[[:space:]]+([a-z-]+=[^[:space:]]+[[:space:]]+)*disable=/ { print FILENAME ": file-wide shellcheck disable before the first command; put it directly above the line it covers" > "/dev/stderr"; bad = 1; open = 0 }
+        open && !/^[[:space:]]*(#.*)?$/ { open = 0 }
+        END { exit bad }' "${scripts[@]}"
+    echo "shellcheck $(shellcheck --version | sed -n 's/^version: //p'): ${#scripts[@]} scripts"
+    shellcheck --external-sources --source-path=SCRIPTDIR --severity=style "${scripts[@]}"

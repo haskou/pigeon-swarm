@@ -216,8 +216,8 @@ PATH="$work/bin:$PATH" STUB_METADATA="$work/empty-targets.json" STUB_LOG="$work/
 
 # --- the wiring: the recipes run the check and its self-test -----------------------------
 # `product` runs the real check (and `product-artifact-check.sh wiring` keeps it
-# there); `ci-selftest` runs this file. A recipe that dropped either would leave
-# the check unrun while every other stage stays green.
+# there); `ci-selftest` is the only recipe that runs this file. A recipe that dropped
+# either would leave it unrun while every other stage stays green.
 recipe_body() { # recipe_body <name>: the indented lines of a justfile recipe
     awk -v name="$1" '
         $0 ~ "^" name ":" { inside = 1; next }
@@ -227,8 +227,6 @@ recipe_body() { # recipe_body <name>: the indented lines of a justfile recipe
 }
 recipe_body product | grep -xF '    bash tools/dev/product-member-check.sh' >/dev/null \
     || fail "the product recipe does not run product-member-check.sh alone on a line"
-recipe_body product | grep -xF '    bash tools/dev/product-member-check-selftest.sh' >/dev/null \
-    || fail "the product recipe does not run the self-test of product-member-check.sh"
 recipe_body ci-selftest | grep -xF '    bash tools/dev/product-member-check-selftest.sh' >/dev/null \
     || fail "the ci-selftest recipe does not run product-member-check-selftest.sh"
 

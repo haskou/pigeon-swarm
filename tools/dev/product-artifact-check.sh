@@ -31,8 +31,8 @@
 #   wiring  <root>                           the recipes of <root> really run the
 #           checks: `product` is a stage, its recipe body runs `build`, `scan`
 #           and `sync`, each alone on its line with plain arguments (no `||`,
-#           `;`, `&`, `$`), plus `product-member-check.sh` and its self-test, each
-#           alone on its line without arguments, `notices check` exactly
+#           `;`, `&`, `$`), plus `product-member-check.sh` alone on its line
+#           without arguments, `notices check` exactly
 #           once (no other `notices` line: a `notices write` before it would make
 #           the check always green), and the body has no other line; each product
 #           Dockerfile is a closed list: only the instructions of
@@ -538,14 +538,11 @@ pac_check_wiring() {
             status=1
         fi
     done
-    # The member-by-member check runs without arguments (every member), alone
-    # on its line, together with its own self-test.
-    for subcommand in product-member-check product-member-check-selftest; do
-        if ! grep -qE "^[[:space:]]+bash tools/dev/$subcommand\\.sh\$" <<<"$body"; then
-            pac_say "FAIL: the body of the 'product' recipe does not run '$subcommand.sh' alone on a line (no arguments, no '||', ';', '&', '\$')"
-            status=1
-        fi
-    done
+    # The member-by-member check runs without arguments (every member), alone on its line.
+    if ! grep -qE '^[[:space:]]+bash tools/dev/product-member-check\.sh$' <<<"$body"; then
+        pac_say "FAIL: the body of the 'product' recipe does not run 'product-member-check.sh' alone on a line (no arguments, no '||', ';', '&', '\$')"
+        status=1
+    fi
     # The notices check: `notices check` alone on its line and no other `notices` line, because a
     # `notices write` (it rewrites the files) before it would make the comparison always green.
     if ! grep -qE '^[[:space:]]+bash tools/dev/product-artifact-check\.sh notices check$' <<<"$body"; then

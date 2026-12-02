@@ -21,7 +21,7 @@
 //!   does not turn the warning into a failure and the workspace row above never sees them.
 //!   The rows are read from `just --show clippy` (`recipe_rows`) and each runs with exactly
 //!   its own flags; this file holds no table of them (the reviewed one is `CLIPPY_ROWS` of
-//!   `tools/dev/clippy-rows-selftest.sh`, which the oracle compares with the recipe). A path
+//!   `tools/dev/clippy-rows-selftest.sh`, which its `assert_clippy_rows_listed` compares with the recipe). A path
 //!   that is unreachable only on one row is listed in `FOREIGN_ROWS` under the package and
 //!   the target of that row, named exactly; any other warning, any listed path that no longer
 //!   warns and any table entry that matches no row of the recipe fails. A misspelling of such

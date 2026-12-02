@@ -308,8 +308,8 @@ const FOREIGN_ROWS: [ForeignRow; 4] = [
 
 /// The rows of the `clippy` recipe, read from `just --show`: the words of each row after `cargo`
 /// and the tool name, up to the `--` that starts the arguments of clippy itself, in recipe order.
-/// The recipe is the only place the rows are written; `tools/dev/lint-oracle.sh` compares it with
-/// the reviewed `CLIPPY_ROWS` of `tools/dev/clippy-rows-selftest.sh`.
+/// The recipe is the only place the rows are written; `assert_clippy_rows_listed` of
+/// `tools/dev/clippy-rows-selftest.sh` compares it with the reviewed `CLIPPY_ROWS`.
 fn recipe_rows() -> Vec<Vec<String>> {
     let output = Command::new("just")
         .args(["--show", &tool_name()])

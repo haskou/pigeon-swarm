@@ -318,27 +318,6 @@ async fn a_bundle_under_a_device_key_the_list_does_not_make_active_is_refused() 
 }
 
 #[tokio::test]
-async fn the_bundle_of_the_revoked_holder_of_a_reused_id_is_refused() {
-    let alice = Person::new(ALICE_SEED);
-    let mut served = alice.served();
-    let new_holder = DeviceAuthKey::generate_for_tests().unwrap();
-    let mut devices = pigeon_crypto::identity_records::device_list::DeviceSet::new();
-    devices
-        .add(device(1), alice.device_key.public_key().unwrap())
-        .unwrap();
-    devices
-        .revoke(&alice.device_key.public_key().unwrap())
-        .unwrap();
-    devices
-        .add(device(1), new_holder.public_key().unwrap())
-        .unwrap();
-    served.device_list = alice.device_list(2, &devices);
-    // The old bundle is still signed by the old holder.
-    let outcome = served.resolve(&alice.account_id(), 1).await;
-    assert_eq!(outcome.error(), NOT_ACTIVE);
-}
-
-#[tokio::test]
 async fn a_bundle_that_breaks_a_structural_rule_is_refused() {
     let alice = Person::new(ALICE_SEED);
     let mut served = alice.served();

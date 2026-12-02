@@ -15,8 +15,6 @@
 //!
 //! Each test keeps an honest sibling that still gets its blob.
 
-use std::future::Future;
-
 use pigeon_core::{
     account::Account,
     registration::{FIRST_VERSION, PublicationRoom, network_ids, one_time_prekey_batch},
@@ -28,30 +26,10 @@ use pigeon_crypto::{
     mothers,
     registration_id::RegistrationId,
 };
-use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 
-use super::{
-    mesh::Mesh,
-    scene::{Household, NODE, clock, public},
-};
-use crate::{
-    error::{SdkError, TransportError},
-    port::{DirectoryConnector, DirectoryNode, NodeConnector, ViaClient},
-    profile::SiblingReport,
-    test_signing,
-};
-
-/// The device ids a stored blob was for, ascending.
-fn stored_devices(home: &Household) -> Vec<u8> {
-    let mut devices: Vec<u8> = home
-        .mesh
-        .stored_intros()
-        .iter()
-        .map(|intro| intro.device_id)
-        .collect();
-    devices.sort_unstable();
-    devices
-}
+use super::scene::stored_devices;
+use super::scene::{Household, clock, public};
+use crate::test_signing;
 
 /// The first records of device `id` of the account of `seed`, made for a fresh
 /// device key; the node serves the bundle and its one-time prekeys in the slot
@@ -92,98 +70,6 @@ fn serve_a_bundle_made_by(
     records
 }
 
-/// A directory connection of the mesh that also answers, for one other
-/// account, that account's own `IdentityDoc` and `DeviceList`: the records a
-/// hostile node holds for the account whose bundle it planted.
-struct WithForeignRecords<N: DirectoryNode> {
-    inner: N,
-    account: [u8; 32],
-    doc: Vec<u8>,
-    list: Vec<u8>,
-}
-
-impl<N: DirectoryNode> DirectoryNode for WithForeignRecords<N> {
-    fn node_peer_id(&self) -> Vec<u8> {
-        self.inner.node_peer_id()
-    }
-
-    async fn request(
-        &mut self,
-        request: DirectoryRequest,
-        via: &ViaClient,
-    ) -> Result<DirectoryResponse, TransportError> {
-        match request {
-            DirectoryRequest::FetchRecord { kind, account_id } if account_id == self.account => {
-                let record = match kind {
-                    RecordKind::IdentityDoc => self.doc.clone(),
-                    RecordKind::DeviceList | RecordKind::Profile => self.list.clone(),
-                };
-                Ok(DirectoryResponse::FetchRecord { record })
-            }
-            other => self.inner.request(other, via).await,
-        }
-    }
-}
-
-/// The mesh, with [`WithForeignRecords`] on every directory connection.
-struct ForeignMesh {
-    mesh: Mesh,
-    account: [u8; 32],
-    doc: Vec<u8>,
-    list: Vec<u8>,
-}
-
-impl DirectoryConnector for ForeignMesh {
-    type Node = WithForeignRecords<<Mesh as DirectoryConnector>::Node>;
-
-    async fn connect_directory(&self, address: &str) -> Result<Self::Node, TransportError> {
-        Ok(WithForeignRecords {
-            inner: self.mesh.connect_directory(address).await?,
-            account: self.account,
-            doc: self.doc.clone(),
-            list: self.list.clone(),
-        })
-    }
-}
-
-impl NodeConnector for ForeignMesh {
-    type Own = <Mesh as NodeConnector>::Own;
-    type Outbound = <Mesh as NodeConnector>::Outbound;
-
-    fn connect_own(
-        &self,
-        address: &str,
-    ) -> impl Future<Output = Result<Self::Own, TransportError>> + Send {
-        self.mesh.connect_own(address)
-    }
-
-    fn connect_outbound(
-        &self,
-        address: &str,
-    ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + Send {
-        self.mesh.connect_outbound(address)
-    }
-}
-
-/// One run of the sibling step of the rotating device over `connector`.
-async fn run_over<C: NodeConnector + DirectoryConnector>(
-    home: &Household,
-    connector: &C,
-) -> Result<SiblingReport, SdkError> {
-    let rotating = home.rotating();
-    let handle = rotating.profile.device_account().unwrap();
-    rotating
-        .profile
-        .send_sibling_grants(
-            &handle,
-            connector,
-            &[NODE],
-            &Household::new_grant(),
-            clock(),
-        )
-        .await
-}
-
 /// The node serves, as the own `DeviceList`, a list that names every device of
 /// the household but is signed by another account. No sibling is known from
 /// it: no bundle is fetched (no one-time prekey spent) and no blob is sent.
@@ -220,14 +106,13 @@ async fn a_foreign_bundle_with_its_own_records_served_beside_it_gets_no_blob() {
             .unwrap()
             .account_id()
             .unwrap();
-    let connector = ForeignMesh {
-        mesh: home.mesh.clone(),
-        account: *foreign_id.as_bytes(),
-        doc: foreign.identity_doc.clone(),
-        list: foreign.device_list.clone(),
-    };
+    home.mesh.serve_records(
+        *foreign_id.as_bytes(),
+        foreign.identity_doc.clone(),
+        foreign.device_list.clone(),
+    );
 
-    let report = run_over(&home, &connector).await.unwrap();
+    let report = home.run().await.unwrap();
 
     assert_eq!(
         stored_devices(&home),

@@ -11,13 +11,12 @@
 //! the exit revokes it through the served list and never removes the profile as
 //! one that sent nothing.
 
-use pigeon_proto::directory::DeviceBundle;
-use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
+use crate::support::faulty::{FaultPlan, Faulty, Op, Rule};
+use pigeon_proto::directory::{DeviceBundle, DirectoryRequest};
 use pigeon_sdk::{
     ProfileError,
     directory::FetchKind,
     new_device_draft::{publish_new_device_keys, resume_new_device_keys},
-    port::{DirectoryNode, ViaClient},
     profile::NodeFaultCause,
     recovery::{GateResult, Removal, StuckExit, begin_recovery_in},
 };
@@ -27,49 +26,22 @@ use super::{memory_draft::Capturing, *};
 /// The floor a node reports for the bundle: beyond `1 + 1 024`.
 const BEYOND_THE_WINDOW: u64 = 2_001;
 
-/// A connection to the real node that remembers the bundles that went through
-/// it and loses the answer to the first batch, so the publication stays kept.
-struct CapturingNode<N> {
-    inner: N,
-    bundles: Arc<Mutex<Vec<DeviceBundle>>>,
+/// The real connector, losing the answer to every batch of one-time prekeys so
+/// the publication stays kept. The plan logs the bundles that went through.
+fn losing_the_batch_answer() -> (Faulty<Libp2pConnector>, FaultPlan) {
+    let plan = FaultPlan::new([Rule::on(Op::PublishPrekeys).every().lose()]);
+    (Faulty::new(Libp2pConnector, plan.clone()), plan)
 }
 
-impl<N: pigeon_sdk::port::DirectoryNode> DirectoryNode for CapturingNode<N> {
-    fn node_peer_id(&self) -> Vec<u8> {
-        self.inner.node_peer_id()
-    }
-
-    async fn request(
-        &mut self,
-        request: DirectoryRequest,
-        via: &ViaClient,
-    ) -> Result<DirectoryResponse, TransportError> {
-        if let DirectoryRequest::PublishBundle(bundle) = &request {
-            self.bundles.lock().unwrap().push((**bundle).clone());
-        }
-        let lose_the_answer = matches!(request, DirectoryRequest::PublishPrekeys(_));
-        let response = self.inner.request(request, via).await?;
-        if lose_the_answer {
-            return Err(TransportError::TimedOut);
-        }
-        Ok(response)
-    }
-}
-
-#[derive(Clone, Default)]
-struct CapturingBundles {
-    bundles: Arc<Mutex<Vec<DeviceBundle>>>,
-}
-
-impl DirectoryConnector for CapturingBundles {
-    type Node = CapturingNode<<Libp2pConnector as DirectoryConnector>::Node>;
-
-    async fn connect_directory(&self, address: &str) -> Result<Self::Node, TransportError> {
-        Ok(CapturingNode {
-            inner: Libp2pConnector.connect_directory(address).await?,
-            bundles: Arc::clone(&self.bundles),
+/// The bundles that reached the node, in order.
+fn bundles_sent(plan: &FaultPlan) -> Vec<DeviceBundle> {
+    plan.requests()
+        .into_iter()
+        .filter_map(|request| match request {
+            DirectoryRequest::PublishBundle(bundle) => Some(*bundle),
+            _ => None,
         })
-    }
+        .collect()
 }
 
 /// The `DeviceList` the node serves for the account, verified.
@@ -94,13 +66,8 @@ async fn served_list(address: &str, account: &Account) -> VerifiedDeviceList {
 /// The key published after the backup: the bundle the profile sent, signed again
 /// at a floor beyond the window by the key of the profile, and taken by the real
 /// node.
-async fn the_key_goes_on_beyond_the_window(
-    profile: &Profile,
-    capturing: &CapturingBundles,
-    address: &str,
-) {
-    let kept = capturing.bundles.lock().unwrap().remove(0);
-    let mut beyond = kept;
+async fn the_key_goes_on_beyond_the_window(profile: &Profile, plan: &FaultPlan, address: &str) {
+    let mut beyond = bundles_sent(plan).remove(0);
     beyond.version = BEYOND_THE_WINDOW;
     beyond.signature = *profile
         .device_for_test()
@@ -145,14 +112,14 @@ async fn linked_new_device_restored_beyond_the_window_exits_and_recovers() {
         .expect("activation");
     let address = scene.world.addresses[0].clone();
     let account = &scene.world.existing.account;
-    let capturing = CapturingBundles::default();
+    let (connector, plan) = losing_the_batch_answer();
 
     // The publication reaches the node and its batch answer is lost: the
     // profile keeps it.
     let published =
-        publish_new_device_keys(&linked, &profile, &capturing, &address, 2, &SystemClock).await;
+        publish_new_device_keys(&linked, &profile, &connector, &address, 2, &SystemClock).await;
     assert!(published.is_err());
-    the_key_goes_on_beyond_the_window(&profile, &capturing, &address).await;
+    the_key_goes_on_beyond_the_window(&profile, &plan, &address).await;
     // The resend now meets the real floor and refuses with the cause.
     let resumed = resume_new_device_keys(
         &crate::support::test_seed::from_provisioning(SEED_TEXT).unwrap(),

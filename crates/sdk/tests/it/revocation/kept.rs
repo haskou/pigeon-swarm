@@ -15,10 +15,10 @@
 //! Everything is real except the faults: a real `pigeon-node` binary on the
 //! loopback address, real seeds, real signatures, a real `SQLCipher` profile at
 //! the test cost (Argon2id, ADR 0002 section 2.3, amendment 2026-11-10) and the
-//! node's own checks. The faults live in one wrapper of the connection
-//! ([`Flaky`]) that drops a publish before the node, forwards it and loses the
-//! answer, answers a refusal in the node's place, or fails the fetch of the
-//! list; it counts every request. Other devices of the account are played by
+//! node's own checks. The faults are rules of one `FaultPlan` over the
+//! connection (`Faulty`): drop a publish before the node, forward it and lose
+//! the answer, answer a refusal in the node's place, or fail the fetch of the
+//! list; the plan counts every request. Other devices of the account are played by
 //! signing `DeviceList`s with the account's keys, which is what any device that
 //! holds the seed can do.
 //!
@@ -45,18 +45,14 @@
 //! K3 pins the base of the next gated action, which the product has already;
 //! its first assertion is the kept fact of the call it builds on.
 
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
-};
-
+use crate::support::faulty::{FaultPlan, Op, Rule};
 use pigeon_core::account::Account;
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::{
-        device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
+        device_list::{DeviceSet, VerifiedDeviceList},
         identity_doc::VerifiedIdentityDoc,
     },
     mothers,
@@ -70,9 +66,11 @@ use pigeon_sdk::{
     directory::DirectoryClient,
     error::{SdkError, TransportError},
     own_recheck::{UniformDraw, check_own_device_list},
-    port::{DirectoryConnector, DirectoryNode, ViaClient},
+    port::DirectoryConnector,
 };
 
+use super::{error_of, reconciled_as, revoked_as};
+use crate::support::through;
 use crate::support::{self, displayed_seed::confirm_new_identity, node_process::NodeProcess};
 
 const NETWORK: &[u8] = b"public";
@@ -89,135 +87,48 @@ fn fresh_key() -> DeviceAuthPublicKey {
         .unwrap()
 }
 
-/// What the wrapper does to the requests that match.
-#[derive(Clone)]
-enum Fault {
-    /// Nothing: every request goes through.
-    Clean,
-    /// A `DeviceList` publish never reaches the node and the device sees no
-    /// answer.
-    DropPublish,
-    /// The node takes the `DeviceList` publish, and the device sees no answer.
-    LosePublishAnswer,
-    /// The node is not asked: it "answers" a refusal with this code.
-    RefusePublish(ErrorCode),
-    /// A fetch of the `DeviceList` fails on the wire.
-    FailFetch,
-    /// These bytes (another device's list) go to the node in place of the
-    /// device's publish, and the device sees no answer.
-    SwapPublish(Vec<u8>),
+const LIST_PUBLISH: Op = Op::PublishRecord(RecordKind::DeviceList);
+const LIST_FETCH: Op = Op::FetchRecord(RecordKind::DeviceList);
+
+/// A `DeviceList` publish never reaches the node and the device sees no answer.
+fn drop_publish() -> Rule {
+    Rule::on(LIST_PUBLISH)
+        .every()
+        .fails(TransportError::TimedOut)
 }
 
-/// The fault in force and the counters of a test; shared by every connection
-/// the test opens.
-struct Wire {
-    fault: Mutex<Fault>,
-    publishes: AtomicUsize,
-    requests: AtomicUsize,
+/// The node takes the `DeviceList` publish, and the device sees no answer.
+fn lose_publish_answer() -> Rule {
+    Rule::on(LIST_PUBLISH).every().lose()
 }
 
-impl Wire {
-    fn new() -> Arc<Self> {
-        Arc::new(Self {
-            fault: Mutex::new(Fault::Clean),
-            publishes: AtomicUsize::new(0),
-            requests: AtomicUsize::new(0),
+/// The node is not asked: it "answers" a refusal with `code`.
+fn refuse_publish(code: ErrorCode) -> Rule {
+    Rule::on(LIST_PUBLISH)
+        .every()
+        .answers(DirectoryResponse::error(code))
+}
+
+/// A fetch of the `DeviceList` fails on the wire.
+fn fail_fetch() -> Rule {
+    Rule::on(LIST_FETCH).every().fails(TransportError::TimedOut)
+}
+
+/// `other` (another device's list) goes to the node in place of the device's
+/// publish, and the device sees no answer.
+fn swap_publish(other: Vec<u8>) -> Rule {
+    Rule::on(LIST_PUBLISH)
+        .every()
+        .substitutes(DirectoryRequest::PublishRecord {
+            kind: RecordKind::DeviceList,
+            record: other,
         })
-    }
-
-    /// Starts a phase: `fault` from now on, the counters at zero.
-    fn begin(&self, fault: Fault) {
-        *self.fault.lock().unwrap() = fault;
-        self.publishes.store(0, Ordering::SeqCst);
-        self.requests.store(0, Ordering::SeqCst);
-    }
-
-    /// The `DeviceList` publish requests that reached the wrapper in this phase.
-    fn publishes(&self) -> usize {
-        self.publishes.load(Ordering::SeqCst)
-    }
-
-    /// Every request that reached the wrapper in this phase.
-    fn requests(&self) -> usize {
-        self.requests.load(Ordering::SeqCst)
-    }
 }
-
-/// A connection to the real node that applies the fault of its [`Wire`].
-struct Flaky<N: DirectoryNode> {
-    inner: N,
-    wire: Arc<Wire>,
-}
-
-impl<N: DirectoryNode> DirectoryNode for Flaky<N> {
-    fn node_peer_id(&self) -> Vec<u8> {
-        self.inner.node_peer_id()
-    }
-
-    async fn request(
-        &mut self,
-        request: DirectoryRequest,
-        via: &ViaClient,
-    ) -> Result<DirectoryResponse, TransportError> {
-        self.wire.requests.fetch_add(1, Ordering::SeqCst);
-        let fault = self.wire.fault.lock().unwrap().clone();
-        let list_publish = matches!(
-            request,
-            DirectoryRequest::PublishRecord {
-                kind: RecordKind::DeviceList,
-                ..
-            }
-        );
-        let list_fetch = matches!(
-            request,
-            DirectoryRequest::FetchRecord {
-                kind: RecordKind::DeviceList,
-                ..
-            }
-        );
-        if list_publish {
-            self.wire.publishes.fetch_add(1, Ordering::SeqCst);
-        }
-        match fault {
-            Fault::DropPublish if list_publish => Err(TransportError::TimedOut),
-            Fault::LosePublishAnswer if list_publish => {
-                self.inner.request(request, via).await?;
-                Err(TransportError::TimedOut)
-            }
-            Fault::RefusePublish(code) if list_publish => Ok(DirectoryResponse::error(code)),
-            Fault::SwapPublish(other) if list_publish => {
-                let swapped = DirectoryRequest::PublishRecord {
-                    kind: RecordKind::DeviceList,
-                    record: other,
-                };
-                self.inner.request(swapped, via).await?;
-                Err(TransportError::TimedOut)
-            }
-            Fault::FailFetch if list_fetch => Err(TransportError::TimedOut),
-            Fault::Clean
-            | Fault::DropPublish
-            | Fault::LosePublishAnswer
-            | Fault::RefusePublish(_)
-            | Fault::SwapPublish(_)
-            | Fault::FailFetch => self.inner.request(request, via).await,
-        }
-    }
-}
-
-type FlakyDirectory = DirectoryClient<Flaky<<Libp2pConnector as DirectoryConnector>::Node>>;
 
 async fn directory_of(
     address: &str,
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
     DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
-}
-
-/// A connection to `address` that applies the fault of `wire`.
-async fn flaky(address: &str, wire: &Arc<Wire>) -> FlakyDirectory {
-    DirectoryClient::new(Flaky {
-        inner: Libp2pConnector.connect_directory(address).await.unwrap(),
-        wire: Arc::clone(wire),
-    })
 }
 
 /// The draw of the re-check: the one node there is.
@@ -423,20 +334,7 @@ impl Scene {
         active: &[&DeviceAuthPublicKey],
         revoked: &[&DeviceAuthPublicKey],
     ) {
-        let served = self.served().await;
-        assert_eq!(served.version(), version, "the version the node serves");
-        for key in active {
-            assert!(
-                matches!(served.devices().status(key), Some(DeviceStatus::Active(_))),
-                "the node serves the key as active"
-            );
-        }
-        for key in revoked {
-            assert!(
-                matches!(served.devices().status(key), Some(DeviceStatus::Revoked(_))),
-                "the node serves the key as revoked"
-            );
-        }
+        super::assert_served(&self.served().await, version, active, revoked);
     }
 
     /// The state this device shows for `key`.
@@ -454,17 +352,17 @@ impl Scene {
     async fn revoke(
         &self,
         key: &DeviceAuthPublicKey,
-        wire: &Arc<Wire>,
+        plan: &FaultPlan,
     ) -> Result<Revoked, RevocationError> {
-        let mut directory = flaky(&self.address, wire).await;
+        let mut directory = through(&self.address, plan).await;
         self.profile
             .publish_device_revocation(self.authorization(), &mut directory, key)
             .await
     }
 
     /// `A` reconciles behind a fresh authorization through the fault in force.
-    async fn reconcile(&self, wire: &Arc<Wire>) -> Result<Reconciled, ReconcileError> {
-        let mut directory = flaky(&self.address, wire).await;
+    async fn reconcile(&self, plan: &FaultPlan) -> Result<Reconciled, ReconcileError> {
+        let mut directory = through(&self.address, plan).await;
         self.profile
             .reconcile_device_list(self.authorization(), &mut directory, &[])
             .await
@@ -473,12 +371,16 @@ impl Scene {
     /// The kept state, K1: the publish of the revocation of
     /// `B` never reached the node. The node serves version 2 with `B` active;
     /// `A` kept version 3, which revokes `B`.
-    async fn kept_but_unpublished(&self, wire: &Arc<Wire>) -> RevocationError {
-        wire.begin(Fault::DropPublish);
-        let result = self.revoke(&self.key_b, wire).await;
+    async fn kept_but_unpublished(&self, plan: &FaultPlan) -> RevocationError {
+        plan.begin([drop_publish()]);
+        let result = self.revoke(&self.key_b, plan).await;
         let error = error_of(result, "the publish never reached the node");
         assert!(error.kept(), "precondition: the call kept: {error:?}");
-        assert_eq!(wire.publishes(), 1, "one publish request left the device");
+        assert_eq!(
+            plan.calls(LIST_PUBLISH),
+            1,
+            "one publish request left the device"
+        );
         assert_eq!(self.kept_version(), 3, "precondition: A kept version 3");
         self.assert_served(2, &[&self.key_b], &[]).await;
         assert_eq!(
@@ -490,29 +392,6 @@ impl Scene {
     }
 }
 
-/// The error of `result`, asserting that it is one (a failed test is an assertion,
-/// not a panic of `unwrap`).
-fn error_of<T: std::fmt::Debug, E: std::fmt::Debug>(result: Result<T, E>, what: &str) -> E {
-    assert!(result.is_err(), "{what}: expected an error, got {result:?}");
-    result.err().unwrap()
-}
-
-/// The version and the `published` flag of a revocation, when it succeeded.
-fn revoked_as(result: &Result<Revoked, RevocationError>) -> Option<(u64, bool)> {
-    result
-        .as_ref()
-        .ok()
-        .map(|revoked| (revoked.version, revoked.published))
-}
-
-/// The version and the `published` flag of a reconcile, when it succeeded.
-fn reconciled_as(result: &Result<Reconciled, ReconcileError>) -> Option<(u64, bool)> {
-    result
-        .as_ref()
-        .ok()
-        .map(|reconciled| (reconciled.version, reconciled.published))
-}
-
 /// K1: the publish of the revocation never reached the node, so no node serves
 /// the list that revokes `B`. The call says it kept the list. The gated
 /// reconcile then publishes the join above the kept version: version 4, never
@@ -522,18 +401,18 @@ fn reconciled_as(result: &Result<Reconciled, ReconcileError>) -> Option<(u64, bo
 async fn a_publish_that_never_reached_the_node_is_kept_and_the_gated_reconcile_publishes_it_above_the_kept_version()
  {
     let scene = Scene::start().await;
-    let wire = Wire::new();
-    scene.kept_but_unpublished(&wire).await;
+    let plan = FaultPlan::default();
+    scene.kept_but_unpublished(&plan).await;
 
-    wire.begin(Fault::Clean);
-    let result = scene.reconcile(&wire).await;
+    plan.begin([]);
+    let result = scene.reconcile(&plan).await;
 
     assert_eq!(
         reconciled_as(&result),
         Some((4, true)),
         "the gated reconcile publishes version 4: {result:?}"
     );
-    assert_eq!(wire.publishes(), 1, "one list, signed once");
+    assert_eq!(plan.calls(LIST_PUBLISH), 1, "one list, signed once");
     scene
         .assert_served(
             4,
@@ -555,17 +434,20 @@ async fn a_publish_that_never_reached_the_node_is_kept_and_the_gated_reconcile_p
 async fn a_publish_whose_answer_is_lost_after_the_node_took_it_is_read_back_and_reported_published()
 {
     let scene = Scene::start().await;
-    let wire = Wire::new();
-    wire.begin(Fault::LosePublishAnswer);
+    let plan = FaultPlan::new([lose_publish_answer()]);
 
-    let result = scene.revoke(&scene.key_b, &wire).await;
+    let result = scene.revoke(&scene.key_b, &plan).await;
 
     assert_eq!(
         revoked_as(&result),
         Some((3, true)),
         "R1 reads the revocation from the served list: {result:?}"
     );
-    assert_eq!(wire.publishes(), 1, "nothing was signed or sent again");
+    assert_eq!(
+        plan.calls(LIST_PUBLISH),
+        1,
+        "nothing was signed or sent again"
+    );
     assert_eq!(scene.kept_version(), 3, "one list signed and kept");
     scene
         .assert_served(
@@ -582,19 +464,23 @@ async fn a_publish_whose_answer_is_lost_after_the_node_took_it_is_read_back_and_
 #[tokio::test(flavor = "multi_thread")]
 async fn the_next_gated_revocation_carries_the_kept_tombstones_in_its_one_list() {
     let scene = Scene::start().await;
-    let wire = Wire::new();
-    scene.kept_but_unpublished(&wire).await;
+    let plan = FaultPlan::default();
+    scene.kept_but_unpublished(&plan).await;
     let notices = scene.profile.pending_own_device_notices().unwrap().len();
 
-    wire.begin(Fault::Clean);
-    let result = scene.revoke(&scene.key_c, &wire).await;
+    plan.begin([]);
+    let result = scene.revoke(&scene.key_c, &plan).await;
 
     assert_eq!(
         revoked_as(&result),
         Some((4, true)),
         "the next gated list is version 4: {result:?}"
     );
-    assert_eq!(wire.publishes(), 1, "one list, not one for B and one for C");
+    assert_eq!(
+        plan.calls(LIST_PUBLISH),
+        1,
+        "one list, not one for B and one for C"
+    );
     scene
         .assert_served(
             4,
@@ -614,24 +500,23 @@ async fn the_next_gated_revocation_carries_the_kept_tombstones_in_its_one_list()
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reconcile_with_nothing_to_finish_signs_and_publishes_nothing() {
     let scene = Scene::start().await;
-    let wire = Wire::new();
-    wire.begin(Fault::Clean);
-    let revoked = scene.revoke(&scene.key_b, &wire).await;
+    let plan = FaultPlan::new([]);
+    let revoked = scene.revoke(&scene.key_b, &plan).await;
     assert_eq!(
         revoked_as(&revoked),
         Some((3, true)),
         "precondition: the revocation is confirmed: {revoked:?}"
     );
 
-    wire.begin(Fault::Clean);
-    let result = scene.reconcile(&wire).await;
+    plan.begin([]);
+    let result = scene.reconcile(&plan).await;
 
     assert_eq!(
         reconciled_as(&result),
         Some((3, false)),
         "the served list holds the join: {result:?}"
     );
-    assert_eq!(wire.publishes(), 0, "no list was sent");
+    assert_eq!(plan.calls(LIST_PUBLISH), 0, "no list was sent");
     assert_eq!(scene.kept_version(), 3, "the kept list is unchanged");
     scene
         .assert_served(
@@ -649,9 +534,9 @@ async fn a_reconcile_with_nothing_to_finish_signs_and_publishes_nothing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reconcile_signs_above_the_served_list_when_that_is_above_the_kept_list() {
     let scene = Scene::start().await;
-    let wire = Wire::new();
+    let plan = FaultPlan::default();
     let founded_listed = scene.listed.clone();
-    scene.kept_but_unpublished(&wire).await;
+    scene.kept_but_unpublished(&plan).await;
     let mut other = founded_listed;
     other.revoke(&scene.key_e).unwrap();
     directory_of(&scene.address)
@@ -664,8 +549,8 @@ async fn a_reconcile_signs_above_the_served_list_when_that_is_above_the_kept_lis
         .await
         .unwrap();
 
-    wire.begin(Fault::Clean);
-    let result = scene.reconcile(&wire).await;
+    plan.begin([]);
+    let result = scene.reconcile(&plan).await;
 
     assert_eq!(
         reconciled_as(&result),
@@ -673,7 +558,7 @@ async fn a_reconcile_signs_above_the_served_list_when_that_is_above_the_kept_lis
         "the join is signed above the served version 4: {result:?}"
     );
     assert_eq!(
-        wire.publishes(),
+        plan.calls(LIST_PUBLISH),
         1,
         "one list, accepted at the first request"
     );
@@ -693,12 +578,12 @@ async fn a_reconcile_signs_above_the_served_list_when_that_is_above_the_kept_lis
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reconcile_behind_another_profiles_authorization_signs_and_sends_nothing() {
     let scene = Scene::start().await;
-    let wire = Wire::new();
-    scene.kept_but_unpublished(&wire).await;
+    let plan = FaultPlan::default();
+    scene.kept_but_unpublished(&plan).await;
     let (_folder, _other, foreign) = support::confirmed_profile_for_seed(mothers::provisioning_b());
 
-    wire.begin(Fault::Clean);
-    let mut directory = flaky(&scene.address, &wire).await;
+    plan.begin([]);
+    let mut directory = through(&scene.address, &plan).await;
     let result = scene
         .profile
         .reconcile_device_list(foreign, &mut directory, &[])
@@ -710,7 +595,7 @@ async fn a_reconcile_behind_another_profiles_authorization_signs_and_sends_nothi
         "the cause is the authorization: {error:?}"
     );
     assert!(!error.kept(), "nothing was kept by this call");
-    assert_eq!(wire.requests(), 0, "no request of any kind");
+    assert_eq!(plan.requests().len(), 0, "no request of any kind");
     assert_eq!(scene.kept_version(), 3, "the kept list is unchanged");
     scene.assert_served(2, &[&scene.key_b], &[]).await;
 }
@@ -723,9 +608,8 @@ async fn a_reconcile_behind_another_profiles_authorization_signs_and_sends_nothi
 async fn the_identity_receiver_of_the_reconcile_is_gated_like_the_profile_one() {
     let founded = Founded::new().await;
     let (_folder, _other, foreign) = support::confirmed_profile_for_seed(mothers::provisioning_b());
-    let wire = Wire::new();
-    wire.begin(Fault::Clean);
-    let mut directory = flaky(&founded.address, &wire).await;
+    let plan = FaultPlan::new([]);
+    let mut directory = through(&founded.address, &plan).await;
 
     let result = founded
         .identity
@@ -738,7 +622,7 @@ async fn the_identity_receiver_of_the_reconcile_is_gated_like_the_profile_one() 
         "the cause is the authorization: {error:?}"
     );
     assert!(!error.kept(), "nothing was kept by this call");
-    assert_eq!(wire.requests(), 0, "no request of any kind");
+    assert_eq!(plan.requests().len(), 0, "no request of any kind");
     let wrong = founded
         .identity
         .authorize(b"not the password of this device");
@@ -754,9 +638,8 @@ async fn the_identity_receiver_of_the_reconcile_is_gated_like_the_profile_one() 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removed_device_publishes_nothing_for_its_own_kept_revocation() {
     let scene = Scene::start().await;
-    let wire = Wire::new();
-    wire.begin(Fault::DropPublish);
-    let mut directory = flaky(&scene.address, &wire).await;
+    let plan = FaultPlan::new([drop_publish()]);
+    let mut directory = through(&scene.address, &plan).await;
     let result = scene
         .profile
         .publish_own_key_revocation(scene.authorization(), &mut directory)
@@ -766,7 +649,11 @@ async fn a_removed_device_publishes_nothing_for_its_own_kept_revocation() {
         error.kept(),
         "the keep of the self-revocation returned: {error:?}"
     );
-    assert_eq!(wire.publishes(), 1, "one publish request left the device");
+    assert_eq!(
+        plan.calls(LIST_PUBLISH),
+        1,
+        "one publish request left the device"
+    );
     assert_eq!(
         scene.row_state(&scene.key_a),
         Some(OwnDeviceState::Removed),
@@ -774,8 +661,8 @@ async fn a_removed_device_publishes_nothing_for_its_own_kept_revocation() {
     );
     scene.assert_served(2, &[&scene.key_a], &[]).await;
 
-    wire.begin(Fault::Clean);
-    let reconciled = scene.reconcile(&wire).await;
+    plan.begin([]);
+    let reconciled = scene.reconcile(&plan).await;
     assert!(
         matches!(
             &reconciled,
@@ -783,10 +670,10 @@ async fn a_removed_device_publishes_nothing_for_its_own_kept_revocation() {
         ),
         "the removed device reconciles nothing: {reconciled:?}"
     );
-    assert_eq!(wire.requests(), 0, "no request, no fetch either");
+    assert_eq!(plan.requests().len(), 0, "no request, no fetch either");
 
-    wire.begin(Fault::Clean);
-    let mut directory = flaky(&scene.address, &wire).await;
+    plan.begin([]);
+    let mut directory = through(&scene.address, &plan).await;
     let again = scene
         .profile
         .publish_own_key_revocation(scene.authorization(), &mut directory)
@@ -802,7 +689,7 @@ async fn a_removed_device_publishes_nothing_for_its_own_kept_revocation() {
         again.as_ref().err().is_some_and(|error| !error.kept()),
         "the refused second call kept nothing: {again:?}"
     );
-    assert_eq!(wire.requests(), 0, "no request, no fetch either");
+    assert_eq!(plan.requests().len(), 0, "no request, no fetch either");
     scene.assert_served(2, &[&scene.key_a], &[]).await;
 }
 
@@ -812,9 +699,8 @@ async fn a_removed_device_publishes_nothing_for_its_own_kept_revocation() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_self_revocation_whose_answer_is_lost_after_the_node_is_read_back() {
     let scene = Scene::start().await;
-    let wire = Wire::new();
-    wire.begin(Fault::LosePublishAnswer);
-    let mut directory = flaky(&scene.address, &wire).await;
+    let plan = FaultPlan::new([lose_publish_answer()]);
+    let mut directory = through(&scene.address, &plan).await;
 
     let result = scene
         .profile
@@ -830,7 +716,11 @@ async fn a_self_revocation_whose_answer_is_lost_after_the_node_is_read_back() {
         Some((3, true)),
         "R1 reads the own revocation from the served list: {result:?}"
     );
-    assert_eq!(wire.publishes(), 1, "nothing was signed or sent again");
+    assert_eq!(
+        plan.calls(LIST_PUBLISH),
+        1,
+        "nothing was signed or sent again"
+    );
     scene
         .assert_served(
             3,
@@ -893,9 +783,8 @@ async fn a_standby_device_reconciles_nothing_and_sends_nothing() {
         Some(OwnDeviceState::Standby),
         "precondition: standby"
     );
-    let wire = Wire::new();
-    wire.begin(Fault::Clean);
-    let mut directory = flaky(&address, &wire).await;
+    let plan = FaultPlan::new([]);
+    let mut directory = through(&address, &plan).await;
 
     let result = profile
         .reconcile_device_list(
@@ -909,7 +798,7 @@ async fn a_standby_device_reconciles_nothing_and_sends_nothing() {
         matches!(&result, Err(ReconcileError::Sdk(SdkError::OwnKeyStandby))),
         "a standby device reconciles nothing: {result:?}"
     );
-    assert_eq!(wire.requests(), 0, "no request, no fetch either");
+    assert_eq!(plan.requests().len(), 0, "no request, no fetch either");
     drop(account);
 }
 
@@ -920,26 +809,25 @@ async fn a_standby_device_reconciles_nothing_and_sends_nothing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_revocation_that_fails_before_the_keep_is_not_kept_and_leaves_nothing_to_finish() {
     let scene = Scene::start().await;
-    let wire = Wire::new();
-    wire.begin(Fault::Clean);
+    let plan = FaultPlan::new([]);
     let unlisted = fresh_key();
 
-    let result = scene.revoke(&unlisted, &wire).await;
+    let result = scene.revoke(&unlisted, &plan).await;
 
     let error = error_of(result, "the key is in no list");
     assert!(!error.kept(), "no keep of this call returned: {error:?}");
-    assert_eq!(wire.publishes(), 0, "nothing left the device");
+    assert_eq!(plan.calls(LIST_PUBLISH), 0, "nothing left the device");
     assert_eq!(scene.kept_version(), 2, "the kept list is unchanged");
     assert_eq!(scene.row_state(&scene.key_b), Some(OwnDeviceState::Active));
-    wire.begin(Fault::Clean);
-    let reconciled = scene.reconcile(&wire).await;
+    plan.begin([]);
+    let reconciled = scene.reconcile(&plan).await;
     assert_eq!(
         reconciled_as(&reconciled),
         Some((2, false)),
         "nothing is kept, so nothing is signed: {reconciled:?}"
     );
-    assert_eq!(wire.publishes(), 0, "no list was sent");
-    let again = scene.revoke(&scene.key_b, &wire).await;
+    assert_eq!(plan.calls(LIST_PUBLISH), 0, "no list was sent");
+    let again = scene.revoke(&scene.key_b, &plan).await;
     assert_eq!(
         revoked_as(&again),
         Some((3, true)),
@@ -955,25 +843,24 @@ async fn a_revocation_that_fails_before_the_keep_is_not_kept_and_leaves_nothing_
 #[tokio::test(flavor = "multi_thread")]
 async fn a_revocation_whose_fetch_fails_is_not_kept_and_leaves_nothing_to_finish() {
     let scene = Scene::start().await;
-    let wire = Wire::new();
-    wire.begin(Fault::FailFetch);
+    let plan = FaultPlan::new([fail_fetch()]);
 
-    let result = scene.revoke(&scene.key_b, &wire).await;
+    let result = scene.revoke(&scene.key_b, &plan).await;
 
     let error = error_of(result, "the fetch of the served list failed");
     assert!(!error.kept(), "no keep of this call returned: {error:?}");
-    assert_eq!(wire.publishes(), 0, "nothing left the device");
+    assert_eq!(plan.calls(LIST_PUBLISH), 0, "nothing left the device");
     assert_eq!(scene.kept_version(), 2, "the kept list is unchanged");
     assert_eq!(scene.row_state(&scene.key_b), Some(OwnDeviceState::Active));
-    wire.begin(Fault::Clean);
-    let reconciled = scene.reconcile(&wire).await;
+    plan.begin([]);
+    let reconciled = scene.reconcile(&plan).await;
     assert_eq!(
         reconciled_as(&reconciled),
         Some((2, false)),
         "nothing is kept, so nothing is signed: {reconciled:?}"
     );
-    assert_eq!(wire.publishes(), 0, "no list was sent");
-    let again = scene.revoke(&scene.key_b, &wire).await;
+    assert_eq!(plan.calls(LIST_PUBLISH), 0, "no list was sent");
+    let again = scene.revoke(&scene.key_b, &plan).await;
     assert_eq!(
         revoked_as(&again),
         Some((3, true)),
@@ -989,20 +876,24 @@ async fn a_revocation_whose_fetch_fails_is_not_kept_and_leaves_nothing_to_finish
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sibling_list_at_the_same_version_that_revokes_the_key_is_not_this_calls_publication() {
     let scene = Scene::start().await;
-    let wire = Wire::new();
+    let plan = FaultPlan::default();
     let mut sibling = scene.listed.clone();
     sibling.revoke(&scene.key_b).unwrap();
     let sibling_bytes = support::signed_device_list(&scene.account, 3, &sibling);
-    wire.begin(Fault::SwapPublish(sibling_bytes.clone()));
+    plan.begin([swap_publish(sibling_bytes.clone())]);
 
-    let result = scene.revoke(&scene.key_b, &wire).await;
+    let result = scene.revoke(&scene.key_b, &plan).await;
 
     assert_eq!(
         revoked_as(&result),
         Some((3, false)),
         "R1 finds the revocation served, in another device's list: {result:?}"
     );
-    assert_eq!(wire.publishes(), 1, "one publish request reached the wire");
+    assert_eq!(
+        plan.calls(LIST_PUBLISH),
+        1,
+        "one publish request reached the wire"
+    );
     assert_eq!(
         scene.kept_version(),
         3,
@@ -1021,10 +912,9 @@ async fn a_sibling_list_at_the_same_version_that_revokes_the_key_is_not_this_cal
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refusal_after_the_keep_is_kept_and_the_gated_reconcile_finishes_it() {
     let scene = Scene::start().await;
-    let wire = Wire::new();
-    wire.begin(Fault::RefusePublish(ErrorCode::Invalid));
+    let plan = FaultPlan::new([refuse_publish(ErrorCode::Invalid)]);
 
-    let result = scene.revoke(&scene.key_b, &wire).await;
+    let result = scene.revoke(&scene.key_b, &plan).await;
 
     let error = error_of(result, "the node refused the publish");
     assert!(
@@ -1033,8 +923,8 @@ async fn a_refusal_after_the_keep_is_kept_and_the_gated_reconcile_finishes_it() 
     );
     assert_eq!(scene.kept_version(), 3, "A kept version 3");
     scene.assert_served(2, &[&scene.key_b], &[]).await;
-    wire.begin(Fault::Clean);
-    let reconciled = scene.reconcile(&wire).await;
+    plan.begin([]);
+    let reconciled = scene.reconcile(&plan).await;
     assert_eq!(
         reconciled_as(&reconciled),
         Some((4, true)),
@@ -1057,11 +947,11 @@ async fn a_refusal_after_the_keep_is_kept_and_the_gated_reconcile_finishes_it() 
 async fn a_reconcile_publication_that_never_reached_the_node_is_kept_and_the_next_reconcile_finishes_it()
  {
     let scene = Scene::start().await;
-    let wire = Wire::new();
-    scene.kept_but_unpublished(&wire).await;
-    wire.begin(Fault::DropPublish);
+    let plan = FaultPlan::default();
+    scene.kept_but_unpublished(&plan).await;
+    plan.begin([drop_publish()]);
 
-    let first = scene.reconcile(&wire).await;
+    let first = scene.reconcile(&plan).await;
 
     let error = error_of(first, "the reconcile publish never reached the node");
     assert!(
@@ -1070,15 +960,15 @@ async fn a_reconcile_publication_that_never_reached_the_node_is_kept_and_the_nex
     );
     assert_eq!(scene.kept_version(), 4, "the reconcile kept version 4");
     scene.assert_served(2, &[&scene.key_b], &[]).await;
-    wire.begin(Fault::Clean);
-    let second = scene.reconcile(&wire).await;
+    plan.begin([]);
+    let second = scene.reconcile(&plan).await;
     assert_eq!(
         reconciled_as(&second),
         Some((5, true)),
         "the next reconcile signs above the kept version 4: {second:?}"
     );
     assert_eq!(
-        wire.publishes(),
+        plan.calls(LIST_PUBLISH),
         1,
         "one list, accepted at the first request"
     );
@@ -1096,18 +986,22 @@ async fn a_reconcile_publication_that_never_reached_the_node_is_kept_and_the_nex
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reconcile_whose_answer_is_lost_after_the_node_took_it_is_read_back() {
     let scene = Scene::start().await;
-    let wire = Wire::new();
-    scene.kept_but_unpublished(&wire).await;
-    wire.begin(Fault::LosePublishAnswer);
+    let plan = FaultPlan::default();
+    scene.kept_but_unpublished(&plan).await;
+    plan.begin([lose_publish_answer()]);
 
-    let result = scene.reconcile(&wire).await;
+    let result = scene.reconcile(&plan).await;
 
     assert_eq!(
         reconciled_as(&result),
         Some((4, true)),
         "R1 finds the joined list at the node: {result:?}"
     );
-    assert_eq!(wire.publishes(), 1, "nothing was signed or sent again");
+    assert_eq!(
+        plan.calls(LIST_PUBLISH),
+        1,
+        "nothing was signed or sent again"
+    );
     scene
         .assert_served(
             4,
@@ -1123,15 +1017,15 @@ async fn a_reconcile_whose_answer_is_lost_after_the_node_took_it_is_read_back() 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reconcile_that_cannot_fetch_the_list_signs_and_keeps_nothing() {
     let scene = Scene::start().await;
-    let wire = Wire::new();
-    scene.kept_but_unpublished(&wire).await;
-    wire.begin(Fault::FailFetch);
+    let plan = FaultPlan::default();
+    scene.kept_but_unpublished(&plan).await;
+    plan.begin([fail_fetch()]);
 
-    let result = scene.reconcile(&wire).await;
+    let result = scene.reconcile(&plan).await;
 
     let error = error_of(result, "the fetch of the served list failed");
     assert!(!error.kept(), "no keep of this call returned: {error:?}");
-    assert_eq!(wire.publishes(), 0, "nothing was signed or sent");
+    assert_eq!(plan.calls(LIST_PUBLISH), 0, "nothing was signed or sent");
     assert_eq!(scene.kept_version(), 3, "the kept list is unchanged");
     scene.assert_served(2, &[&scene.key_b], &[]).await;
 }

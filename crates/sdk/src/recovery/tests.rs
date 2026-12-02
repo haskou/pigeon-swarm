@@ -5,10 +5,13 @@
 //! file) over the double. The recovery against the real node stays in
 //! `tests/it/recovery.rs`.
 
+use crate::recovery::publication::KeysRequest;
+use crate::test_files::sibling;
 use pigeon_core::{
     account::Account,
     registration::{FIRST_VERSION, network_ids},
 };
+use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::{
     clock::Clock,
     device::DeviceId,
@@ -93,11 +96,6 @@ fn list_of(account: &Account, version: u64, ids: &[u8]) -> Vec<u8> {
 
 fn record(bytes: Vec<u8>) -> DirectoryResponse {
     DirectoryResponse::FetchRecord { record: bytes }
-}
-
-/// The file beside `database` that ends in `suffix`.
-fn sibling(database: &std::path::Path, suffix: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(format!("{}{suffix}", database.display()))
 }
 
 /// A candidate of the account of `SEED` that found its first device listed.
@@ -266,3 +264,17 @@ fn a_served_record_that_does_not_verify_names_itself_and_leaves_its_cause_to_the
         );
     }
 }
+
+fn request<'a>(
+    account: &'a pigeon_core::account::Account,
+    keys: &'a AccountKeys,
+) -> KeysRequest<'a> {
+    KeysRequest {
+        account,
+        keys,
+        node_address: ADDRESS,
+        clock: &TestClock,
+    }
+}
+
+const ADDRESS: &str = "/ip4/127.0.0.1/tcp/4001/p2p/a-scripted-node";

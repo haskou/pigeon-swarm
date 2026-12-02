@@ -10,7 +10,7 @@ use crate::profile::environment::kdf_cost_of_this_build;
 use std::{
     io,
     panic::{AssertUnwindSafe, catch_unwind},
-    path::{Path, PathBuf},
+    path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
 

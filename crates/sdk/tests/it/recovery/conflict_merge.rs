@@ -19,6 +19,8 @@
 
 use std::sync::{Mutex, atomic::AtomicBool};
 
+use crate::support::faulty::{FaultPlan, Faulty, Op, Rule};
+
 use super::*;
 
 fn fresh_key() -> DeviceAuthPublicKey {
@@ -84,6 +86,10 @@ impl SiblingConnector {
     }
 }
 
+/// A directory connection to the real node that logs the list publishes.
+///
+/// Stays a hand double: it wraps the real node and answers a list fetch with the
+/// list a sibling published after a refusal, state `Faulty` has no action for.
 struct SiblingNode {
     inner: <Libp2pConnector as DirectoryConnector>::Node,
     seen: Arc<Seen>,
@@ -619,76 +625,30 @@ async fn a_merge_never_lists_the_recovering_key_beside_another_active_key_under_
     assert!(!recovered_path(&directory).exists());
 }
 
-/// Opens connections to the real node through which siblings publish just
-/// before the first three `DeviceList`s of the device, so the node answers
-/// `STALE` to the first two, and the third is answered `CONFLICT` without
-/// reaching the node (as `Fault::Conflict` does) while the node serves the
-/// newer list published before it.
-struct RacingConnector {
-    /// Lists published to the node right before each of the first publications
-    /// of the device, in order.
-    before_publication: Arc<Mutex<VecDeque<Vec<u8>>>>,
-    publishes: Arc<AtomicUsize>,
-}
+const LIST_PUBLISH: Op = Op::PublishRecord(RecordKind::DeviceList);
 
-struct RacingNode {
-    inner: <Libp2pConnector as DirectoryConnector>::Node,
-    before_publication: Arc<Mutex<VecDeque<Vec<u8>>>>,
-    publishes: Arc<AtomicUsize>,
-}
-
-impl DirectoryConnector for RacingConnector {
-    type Node = RacingNode;
-
-    async fn connect_directory(&self, address: &str) -> Result<RacingNode, TransportError> {
-        Ok(RacingNode {
-            inner: Libp2pConnector.connect_directory(address).await?,
-            before_publication: Arc::clone(&self.before_publication),
-            publishes: Arc::clone(&self.publishes),
+/// Rules under which siblings publish just before each of the first three
+/// `DeviceList`s of the device (`lists`, in order), so the node answers `STALE`
+/// to the first two, and the third is answered `CONFLICT` without reaching the
+/// node while the node serves the newer list published before it.
+fn racing(lists: [Vec<u8>; 3]) -> Vec<Rule> {
+    let mut rules: Vec<Rule> = (1..)
+        .zip(lists)
+        .map(|(number, record)| {
+            Rule::on(LIST_PUBLISH)
+                .call(number)
+                .precedes(DirectoryRequest::PublishRecord {
+                    kind: RecordKind::DeviceList,
+                    record,
+                })
         })
-    }
-}
-
-impl DirectoryNode for RacingNode {
-    fn node_peer_id(&self) -> Vec<u8> {
-        self.inner.node_peer_id()
-    }
-
-    async fn request(
-        &mut self,
-        request: DirectoryRequest,
-        via: &pigeon_sdk::port::ViaClient,
-    ) -> Result<DirectoryResponse, TransportError> {
-        let publishes_list = matches!(
-            request,
-            DirectoryRequest::PublishRecord {
-                kind: RecordKind::DeviceList,
-                ..
-            }
-        );
-        if !publishes_list {
-            return self.inner.request(request, via).await;
-        }
-        let number = self.publishes.fetch_add(1, Ordering::SeqCst) + 1;
-        let sibling = self.before_publication.lock().unwrap().pop_front();
-        if let Some(record) = sibling {
-            let taken = self
-                .inner
-                .request(
-                    DirectoryRequest::PublishRecord {
-                        kind: RecordKind::DeviceList,
-                        record,
-                    },
-                    via,
-                )
-                .await?;
-            assert!(matches!(taken, DirectoryResponse::PublishRecord { .. }));
-        }
-        if number == 3 {
-            return Ok(DirectoryResponse::error(ErrorCode::Conflict));
-        }
-        self.inner.request(request, via).await
-    }
+        .collect();
+    rules.push(
+        Rule::on(LIST_PUBLISH)
+            .call(3)
+            .answers(DirectoryResponse::error(ErrorCode::Conflict)),
+    );
+    rules
 }
 
 #[tokio::test]
@@ -711,14 +671,12 @@ async fn a_recovery_signs_at_most_the_bound_in_all_when_stale_rounds_end_in_a_co
     v3.add(id(4), fresh_key()).unwrap();
     let mut v4 = v3.clone();
     v4.add(id(5), fresh_key()).unwrap();
-    let connector = RacingConnector {
-        before_publication: Arc::new(Mutex::new(VecDeque::from([
-            sign(&scene.first.seed, 2, &v2),
-            sign(&scene.first.seed, 3, &v3),
-            sign(&scene.first.seed, 4, &v4),
-        ]))),
-        publishes: Arc::new(AtomicUsize::new(0)),
-    };
+    let plan = FaultPlan::new(racing([
+        sign(&scene.first.seed, 2, &v2),
+        sign(&scene.first.seed, 3, &v3),
+        sign(&scene.first.seed, 4, &v4),
+    ]));
+    let connector = Faulty::new(Libp2pConnector, plan.clone());
     let directory = tempfile::tempdir().unwrap();
 
     let error = activate_via(
@@ -740,7 +698,7 @@ async fn a_recovery_signs_at_most_the_bound_in_all_when_stale_rounds_end_in_a_co
     );
     assert_eq!(MAX_LISTING_ATTEMPTS, 3);
     assert_eq!(
-        connector.publishes.load(Ordering::SeqCst),
+        usize::try_from(plan.calls(LIST_PUBLISH)).unwrap(),
         MAX_LISTING_ATTEMPTS
     );
     assert_eq!(

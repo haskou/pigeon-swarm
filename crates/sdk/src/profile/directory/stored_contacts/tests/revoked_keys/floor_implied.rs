@@ -20,7 +20,7 @@ use pigeon_crypto::{
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 use pigeon_store::{
     contact_device_notices::{ContactDeviceNotice, ContactDevicesRemoved},
-    received_grants,
+    contacts, received_grants,
 };
 
 use super::super::{Disk, PUBLIC, Person, alice, fixture::device};
@@ -42,17 +42,17 @@ pub(super) fn new_key() -> DeviceAuthPublicKey {
         .unwrap()
 }
 
-pub(super) struct Story {
-    alice: Person,
+pub(crate) struct Story {
+    pub(crate) alice: Person,
     doc: Vec<u8>,
     first: DeviceAuthPublicKey,
-    pub(super) k: DeviceAuthPublicKey,
-    l: DeviceAuthPublicKey,
-    m: DeviceAuthPublicKey,
+    pub(crate) k: DeviceAuthPublicKey,
+    pub(crate) l: DeviceAuthPublicKey,
+    pub(crate) m: DeviceAuthPublicKey,
 }
 
 impl Story {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let alice = alice();
         let doc = alice.identity_doc(1, &[PUBLIC]);
         let first = alice.device_key.public_key().unwrap();
@@ -66,12 +66,12 @@ impl Story {
         }
     }
 
-    pub(super) fn first_device(&self) -> CheckpointEntry {
+    pub(crate) fn first_device(&self) -> CheckpointEntry {
         live(self.alice.account.device_id().get(), self.first, 1)
     }
 
     /// Alice's list of `version` with the checkpoint `(floor, count)`.
-    pub(super) fn list(
+    pub(crate) fn list(
         &self,
         version: u64,
         checkpoint: (u64, u32),
@@ -85,6 +85,20 @@ impl Story {
             checkpoint,
             entries,
         )
+    }
+
+    /// Whether K holds its id in `contact`.
+    pub(crate) fn k_is_active_in(&self, contact: &StoredContact) -> bool {
+        contact
+            .device_list()
+            .active_device(device(2))
+            .is_some_and(|holder| holder.key() == &self.k)
+    }
+
+    pub(crate) fn stored(&self, profile: &Profile) -> contacts::ContactRecord {
+        contacts::load(&profile.database, &self.alice.account_id())
+            .unwrap()
+            .expect("a stored contact")
     }
 
     /// The list of `version` that lists K and L live, no checkpoint.
@@ -106,7 +120,7 @@ impl Story {
         )
     }
 
-    pub(super) fn accept(&self, profile: &Profile, list: &[u8]) -> Result<StoredContact, SdkError> {
+    pub(crate) fn accept(&self, profile: &Profile, list: &[u8]) -> Result<StoredContact, SdkError> {
         profile.accept_contact(&self.alice.account_id(), &self.doc, list)
     }
 

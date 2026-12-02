@@ -27,16 +27,16 @@ use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_sdk::{
     DeviceAccount, Libp2pConnector, MailboxVault as _, Profile,
     directory::DirectoryClient,
-    libp2p_node::{ClassU, Libp2pNode},
     linking::{
         CarriedGrant, GrantSender, NewDeviceLinking, NodeAddresses, OwnDevice, ReplyOutcome,
         StepFour, WaitEnd, Watch,
     },
     new_device_draft::{DraftEnvironment, MemoryDrafter, publish_new_device_keys},
-    port::{DirectoryConnector, OwnMailboxNode as _},
+    port::DirectoryConnector,
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 
+pub(crate) use crate::support::blobs_of;
 use crate::support::mailboxes::{network, register_at};
 
 /// The one-time prekeys the linked device publishes: one per first message it
@@ -54,6 +54,23 @@ pub(crate) struct ExistingDevice<'a> {
     pub(crate) account_id: &'a AccountId,
     /// The password of the profile, which the linking asks again.
     pub(crate) password: &'a str,
+}
+
+impl<'a> ExistingDevice<'a> {
+    /// The borrowed parts of the test's own existing device, which asks `password` again.
+    pub(crate) fn of(
+        profile: &'a Profile,
+        handle: &'a DeviceAccount,
+        account_id: &'a AccountId,
+        password: &'a str,
+    ) -> Self {
+        Self {
+            profile,
+            handle,
+            account_id,
+            password,
+        }
+    }
 }
 
 /// What the provisioning of the new device carries besides the own grant of the
@@ -83,16 +100,6 @@ pub(crate) async fn registered_mailbox(profile: &Profile, address: &str) -> OwnM
     register_at(profile, &mailbox, address).await;
     profile.mark_registered(&mailbox, address).unwrap();
     mailbox
-}
-
-/// Every blob in the mailbox at `address`, oldest first.
-pub(crate) async fn blobs_of(address: &str, mailbox: &OwnMailbox) -> Vec<Vec<u8>> {
-    Libp2pNode::<ClassU>::connect(address)
-        .await
-        .unwrap()
-        .fetch(mailbox.mailbox_key())
-        .await
-        .unwrap()
 }
 
 /// The part of the linking up to the reply, from the invitation to the new

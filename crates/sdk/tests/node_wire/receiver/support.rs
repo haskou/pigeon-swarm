@@ -299,7 +299,7 @@ pub async fn write_on(
         &mailbox_id,
         blob.to_vec(),
         mailbox.write_key(),
-        crate::now_ms(),
+        crate::support::now_ms(),
         sender.permit().into(),
     )
     .await

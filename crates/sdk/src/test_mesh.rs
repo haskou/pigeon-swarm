@@ -10,6 +10,11 @@
 //! `Put` or an intro send) and its own event enum (`Mesh<E>` logs the
 //! [`MeshEvent`]s converted into `E` and the test adds its own with
 //! [`Mesh::log`]).
+//!
+//! A record is served for an account at every address, or at one address only
+//! ([`Mesh::serve_record_at`]); the own intro queue is one list of blobs
+//! ([`Mesh::serve_own_intro`]); a request that is no fetch is counted
+//! ([`Mesh::other_requests`]).
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -29,6 +34,7 @@ use pigeon_proto::{
     mailbox_v1::{IntroBlobNames, MailboxBlobDigests},
 };
 
+use crate::scripted::kind_key;
 use crate::{
     error::{IntroSendError, TransportError},
     port::{
@@ -110,6 +116,9 @@ pub(crate) struct IntroAttempt {
 #[derive(Default)]
 struct State {
     records: HashMap<([u8; 32], u8), Vec<u8>>,
+    records_at: HashMap<(String, [u8; 32], u8), Vec<u8>>,
+    own_intro: Vec<Vec<u8>>,
+    other_requests: usize,
     hidden: HashSet<[u8; 32]>,
     bundles: HashMap<([u8; 32], u8), (DeviceBundle, VecDeque<OneTimePrekey>)>,
     asks: Vec<(String, Ask)>,
@@ -156,14 +165,6 @@ impl<E> Default for Mesh<E> {
     }
 }
 
-const fn kind_key(kind: RecordKind) -> u8 {
-    match kind {
-        RecordKind::IdentityDoc => 0,
-        RecordKind::DeviceList => 1,
-        RecordKind::Profile => 2,
-    }
-}
-
 impl<E: From<MeshEvent> + Clone> Mesh<E> {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().expect("the mesh lock")
@@ -188,6 +189,21 @@ impl<E: From<MeshEvent> + Clone> Mesh<E> {
         self.state()
             .records
             .insert((account, kind_key(kind)), bytes);
+    }
+
+    /// The node at `address` serves `bytes` as the record `kind` of `account`,
+    /// whatever the other addresses serve (a hidden account is still served
+    /// here).
+    pub(crate) fn serve_record_at(
+        &self,
+        address: &str,
+        account: [u8; 32],
+        kind: RecordKind,
+        bytes: Vec<u8>,
+    ) {
+        self.state()
+            .records_at
+            .insert((address.to_owned(), account, kind_key(kind)), bytes);
     }
 
     /// The node serves `doc` and `list` as the records of `account`.
@@ -243,6 +259,12 @@ impl<E: From<MeshEvent> + Clone> Mesh<E> {
             .bundles
             .get(&(account, device_id))
             .map_or(0, |(_, prekeys)| prekeys.len())
+    }
+
+    /// The own intro queue holds `blobs`: a read of it returns them, every time
+    /// (reading removes nothing).
+    pub(crate) fn serve_own_intro(&self, blobs: Vec<Vec<u8>>) {
+        self.state().own_intro = blobs;
     }
 
     /// The next registrations are answered with `answers`, in order; every
@@ -366,6 +388,12 @@ impl<E: From<MeshEvent> + Clone> Mesh<E> {
     /// account.
     pub(crate) fn bundle_fetches_by_device(&self, device_id: u8) -> usize {
         self.count_asks(|ask| matches!(ask, Ask::Bundle(_, asked) if *asked == device_id))
+    }
+
+    /// How many directory requests were no fetch (a publish): the mesh answers
+    /// them `Invalid` and keeps no record of what they carried.
+    pub(crate) fn other_requests(&self) -> usize {
+        self.state().other_requests
     }
 
     fn count_asks(&self, wanted: impl Fn(&Ask) -> bool) -> usize {
@@ -574,7 +602,10 @@ impl<E: From<MeshEvent> + Clone + Send> DirectoryNode for MeshDirectory<E> {
                 Ask::Bundle(*account_id, *device_id),
                 Some(Fetch::Bundle(*device_id)),
             ),
-            _ => return ready(Ok(DirectoryResponse::error(ErrorCode::Invalid))),
+            _ => {
+                state.other_requests += 1;
+                return ready(Ok(DirectoryResponse::error(ErrorCode::Invalid)));
+            }
         };
         state.asks.push((self.address.clone(), ask.clone()));
         let account = match ask {
@@ -587,15 +618,19 @@ impl<E: From<MeshEvent> + Clone + Send> DirectoryNode for MeshDirectory<E> {
             Some(FetchAnswer::NotFound) => Ok(DirectoryResponse::error(ErrorCode::NotFound)),
             None => Ok(match request {
                 DirectoryRequest::FetchRecord { kind, account_id } => {
-                    let served = state.records.get(&(account_id, kind_key(kind)));
-                    match served {
-                        Some(record) if !state.hidden.contains(&account_id) => {
-                            DirectoryResponse::FetchRecord {
-                                record: record.clone(),
-                            }
-                        }
-                        _ => DirectoryResponse::error(ErrorCode::NotFound),
-                    }
+                    let here = (self.address.clone(), account_id, kind_key(kind));
+                    let served = state.records_at.get(&here).or_else(|| {
+                        state
+                            .records
+                            .get(&(account_id, kind_key(kind)))
+                            .filter(|_| !state.hidden.contains(&account_id))
+                    });
+                    served.map_or_else(
+                        || DirectoryResponse::error(ErrorCode::NotFound),
+                        |record| DirectoryResponse::FetchRecord {
+                            record: record.clone(),
+                        },
+                    )
                 }
                 DirectoryRequest::FetchBundle {
                     account_id,
@@ -720,7 +755,7 @@ impl<E: From<MeshEvent> + Clone + Send> IntroNode for MeshOutbound<E> {
         _own: &OwnIntroQueue<'_>,
         _permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        ready(Ok(Vec::new()))
+        ready(Ok(self.mesh.state().own_intro.clone()))
     }
 
     fn confirm_own_intro(
@@ -805,3 +840,5 @@ impl<E: From<MeshEvent> + Clone + Send> NodeConnector for Mesh<E> {
         })
     }
 }
+
+mod tests;

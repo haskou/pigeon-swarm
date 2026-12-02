@@ -37,12 +37,10 @@ use pigeon_crypto::{
     registration_id::RegistrationId, write_grant::ReceivedWriteGrant,
 };
 use pigeon_platform::clock::{ManualClock, SystemClock};
-use pigeon_proto::directory::RecordKind;
 use pigeon_proto::mailbox_v1::MailboxBlobDigests;
 use pigeon_sdk::{
     InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger, NodeRoles, Profile,
     PublishRequest, RotationRetryCause,
-    directory::DirectoryClient,
     error::TransportError,
     messenger::{
         MIN_RECEIVE_POLL_INTERVAL, PendingStep, RotationGrantDelivery, RoundOutcome, RoundReport,
@@ -51,6 +49,7 @@ use pigeon_sdk::{
 };
 
 use crate::grants::Contact;
+use crate::support::kept_versions;
 use crate::support::{
     self, displayed_seed::confirm_new_identity, mailboxes::network, node_process::NodeProcess,
 };
@@ -125,24 +124,13 @@ impl Rotating {
     /// Publishes the own list at `version` listing `devices` and lets A observe
     /// it as a node serves it.
     async fn publish_and_observe(&self, address: &str, version: u64, devices: &DeviceSet) {
-        let sender = support::TestSender::new();
-        let mut directory =
-            DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap());
-        let list = support::signed_device_list(&self.account, version, devices);
-        directory
-            .publish_record(RecordKind::DeviceList, list, sender.permit())
-            .await
-            .unwrap();
-        directory
-            .fetch_device_list(*self.account_id.as_bytes())
-            .await
-            .unwrap()
-            .observe(
-                &self.profile,
-                &self.account_id,
-                self.account.keys().unwrap(),
-            )
-            .unwrap();
+        support::publish_and_observe(
+            (&self.profile, &self.account, &self.account_id),
+            address,
+            version,
+            devices,
+        )
+        .await;
     }
 
     /// A sibling is listed and then revoked, both seen by A: the observation
@@ -357,18 +345,6 @@ impl Rotating {
             _directory: directory,
         }
     }
-}
-
-/// The versions of the grants of `mailbox` that `profile` keeps.
-fn kept_versions(profile: &Profile, mailbox: &pigeon_store::own_mailboxes::OwnMailbox) -> Vec<u64> {
-    profile
-        .received_grants()
-        .unwrap()
-        .iter()
-        .filter_map(|entry| entry.received_grant())
-        .filter(|grant| *grant.mailbox_id() == mailbox.mailbox_id())
-        .map(ReceivedWriteGrant::registration_version)
-        .collect()
 }
 
 /// `one` and `two` add the other's card, as the user does: each is then an

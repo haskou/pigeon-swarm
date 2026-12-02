@@ -18,6 +18,7 @@ use pigeon_sdk::linking::{ConfirmedOffer, RefusalOutcome, SendError};
 use pigeon_sdk::linking_code::CheckCode;
 
 use super::*;
+use crate::support::blobs_of;
 
 /// The seed of the observer's account, which is not the user's.
 const OBSERVER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
@@ -219,16 +220,6 @@ impl Party {
     }
 }
 
-/// What `mailbox` holds on the node at `address`.
-async fn blobs_in(address: &str, mailbox: &OwnMailbox) -> Vec<Vec<u8>> {
-    Libp2pNode::<ClassU>::connect(address)
-        .await
-        .unwrap()
-        .fetch(mailbox.mailbox_key())
-        .await
-        .unwrap()
-}
-
 /// A new device with a published invitation, the user and an observer who both
 /// know its code. The user's mailbox is the world's; the observer has one of its
 /// own on the same reply node.
@@ -303,7 +294,7 @@ impl Observation {
 
     /// What the observer's mailbox holds on the reply node.
     async fn observer_replies(&self) -> Vec<Vec<u8>> {
-        blobs_in(&self.world.addresses[1], &self.observer_mailbox).await
+        blobs_of(&self.world.addresses[1], &self.observer_mailbox).await
     }
 
     /// Arms the late race of R6: the user's real `send` of `confirmed` runs
@@ -511,7 +502,7 @@ async fn after_the_numbers_differ_neither_account_lists_a_new_device() {
         assert_eq!(scene.observer.device_list_version(address).await, 1);
     }
     assert!(
-        blobs_in(&nodes.reply_node, &scene.world.mailbox)
+        blobs_of(&nodes.reply_node, &scene.world.mailbox)
             .await
             .is_empty(),
         "the refusal went to the grant of the accepted provisioning, not to the user"

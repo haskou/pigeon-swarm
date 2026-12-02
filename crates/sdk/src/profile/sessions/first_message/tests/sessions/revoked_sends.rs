@@ -12,13 +12,12 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    sync::Arc,
 };
 
 use pigeon_crypto::{
-    device::DeviceId, device_auth::DeviceAuthKey, error::DirectoryError,
-    identity_records::device_list::DeviceStatus,
+    device::DeviceId, device_auth::DeviceAuthKey, identity_records::device_list::DeviceStatus,
 };
-use pigeon_proto::directory::DirectoryResponse;
 
 use super::{
     confirmation::{alices_devices, alices_list, send_through, serve_list},
@@ -26,52 +25,48 @@ use super::{
     send_conflict::OtherHandle,
     *,
 };
+use crate::profile::sessions::first_message::tests::sessions::is_device_not_active;
 use crate::{
-    error::TransportError, port::DirectoryNode, profile::sessions::device_send::test_hook,
+    faulty::{FaultPlan, Faulty, Op, Rule},
+    profile::sessions::device_send::test_hook,
     scripted::MemoryDirectory,
 };
+
+/// A hook a test leaves for the node to run once.
+type HookSlot = RefCell<Option<Box<dyn FnOnce()>>>;
 
 thread_local! {
     /// What runs when the next `FetchBundle` request reaches the node: another
     /// handle writing while the send awaits the bundle.
-    static ON_FETCH_BUNDLE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    static ON_FETCH_BUNDLE: HookSlot = const { RefCell::new(None) };
     /// What runs when the next `FetchRecord` request for a `DeviceList` reaches
     /// the node: another handle writing after the send read the contact and
     /// before the answer is decided.
-    static ON_FETCH_DEVICE_LIST: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    static ON_FETCH_DEVICE_LIST: HookSlot = const { RefCell::new(None) };
 }
 
-/// A directory that runs the hook of the test once, when it is asked for a
-/// bundle, and then answers like [`MemoryDirectory`].
-struct SlowBundleDirectory(MemoryDirectory);
+/// The [`MemoryDirectory`], wrapped so that its next bundle request and its
+/// next `DeviceList` request run the hook of the test, once (the thread-locals
+/// hold the hooks, which may capture handles that are not `Send`).
+type SlowDirectory = Faulty<MemoryDirectory>;
 
-impl DirectoryNode for SlowBundleDirectory {
-    fn node_peer_id(&self) -> Vec<u8> {
-        self.0.node_peer_id()
-    }
-
-    fn request(
-        &mut self,
-        request: DirectoryRequest,
-        via: &crate::port::ViaClient,
-    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
-        if matches!(request, DirectoryRequest::FetchBundle { .. })
-            && let Some(hook) = ON_FETCH_BUNDLE.take()
-        {
-            hook();
-        }
-        if matches!(
-            request,
-            DirectoryRequest::FetchRecord {
-                kind: RecordKind::DeviceList,
-                ..
+fn slow(served: MemoryDirectory) -> DirectoryClient<SlowDirectory> {
+    let run_once = |slot: &'static std::thread::LocalKey<HookSlot>| {
+        Arc::new(move || {
+            if let Some(hook) = slot.take() {
+                hook();
             }
-        ) && let Some(hook) = ON_FETCH_DEVICE_LIST.take()
-        {
-            hook();
-        }
-        self.0.request(request, via)
-    }
+        })
+    };
+    let rules = [
+        Rule::on(Op::FetchBundle)
+            .every()
+            .runs(run_once(&ON_FETCH_BUNDLE)),
+        Rule::on(Op::FetchRecord(RecordKind::DeviceList))
+            .every()
+            .runs(run_once(&ON_FETCH_DEVICE_LIST)),
+    ];
+    DirectoryClient::new(Faulty::new(served, FaultPlan::new(rules)))
 }
 
 /// The directory of `party`, wrapped so that the next bundle request runs
@@ -79,13 +74,13 @@ impl DirectoryNode for SlowBundleDirectory {
 fn directory_that_writes_during_the_bundle_fetch(
     party: &mut Party,
     hook: impl FnOnce() + 'static,
-) -> DirectoryClient<SlowBundleDirectory> {
+) -> DirectoryClient<SlowDirectory> {
     ON_FETCH_BUNDLE.set(Some(Box::new(hook)));
     let served = std::mem::replace(
         &mut party.served,
         DirectoryClient::new(MemoryDirectory::default()),
     );
-    DirectoryClient::new(SlowBundleDirectory(served.into_node()))
+    slow(served.into_node())
 }
 
 /// As [`directory_that_writes_during_the_bundle_fetch`], for the request of the
@@ -93,34 +88,27 @@ fn directory_that_writes_during_the_bundle_fetch(
 fn directory_that_writes_during_the_list_fetch(
     party: &mut Party,
     hook: impl FnOnce() + 'static,
-) -> DirectoryClient<SlowBundleDirectory> {
+) -> DirectoryClient<SlowDirectory> {
     ON_FETCH_DEVICE_LIST.set(Some(Box::new(hook)));
     let served = std::mem::replace(
         &mut party.served,
         DirectoryClient::new(MemoryDirectory::default()),
     );
-    DirectoryClient::new(SlowBundleDirectory(served.into_node()))
+    slow(served.into_node())
 }
 
-fn requests_of(directory: &DirectoryClient<SlowBundleDirectory>) -> usize {
-    directory.node().0.requests.len()
+fn requests_of(directory: &DirectoryClient<SlowDirectory>) -> usize {
+    directory.node().inner().requests.len()
 }
 
-fn bundle_fetches_of(directory: &DirectoryClient<SlowBundleDirectory>) -> usize {
+fn bundle_fetches_of(directory: &DirectoryClient<SlowDirectory>) -> usize {
     directory
         .node()
-        .0
+        .inner()
         .requests
         .iter()
         .filter(|request| matches!(request, DirectoryRequest::FetchBundle { .. }))
         .count()
-}
-
-fn is_device_not_active<T>(result: &Result<T, SdkError>) -> bool {
-    matches!(
-        result,
-        Err(SdkError::PeerBundle(DirectoryError::DeviceNotActive))
-    )
 }
 
 #[tokio::test]

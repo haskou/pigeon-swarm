@@ -2,13 +2,10 @@
 //! Adding a contact from a card (`Messenger::add_contact`): a real profile on a
 //! `SQLCipher` file, accounts and records really signed, the safety number of
 //! the real libsignal fingerprint. Only the nodes are scripted: each card node
-//! serves the records its test gives it, and logs what it was asked.
+//! serves the records its test gives it (`Mesh::serve_record_at`), and the mesh
+//! logs what it was asked.
 
-use std::{
-    collections::HashMap,
-    future::Future,
-    sync::{Arc, Mutex},
-};
+use std::sync::Arc;
 
 use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
@@ -23,25 +20,21 @@ use pigeon_crypto::{
     work_count,
 };
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
+use pigeon_proto::directory::RecordKind;
 use pigeon_proto::identity_records::{IdentityDoc, RecordSignature, Signed};
 
 use super::*;
 use crate::{
     error::TransportError,
-    port::{DirectoryNode, ViaClient},
     profile::{
         ContactTrust,
         own_observation::tests::{Scene, device},
     },
-    scripted::{NoOutbound, NoOwn},
+    test_mesh::{Ask, Mesh},
 };
 
 const BOB_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 const CAROL_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_c();
-
-const FETCH_IDENTITY_DOC: &str = "fetch identity doc";
-const FETCH_DEVICE_LIST: &str = "fetch device list";
 
 /// An account of the tests, with its first device.
 struct Peer {
@@ -86,14 +79,10 @@ impl Peer {
 
     /// The first device alone.
     fn first_devices(&self) -> DeviceSet {
-        let mut devices = DeviceSet::new();
-        devices
-            .add(
-                self.account.device_id(),
-                self.device_key.public_key().unwrap(),
-            )
-            .unwrap();
-        devices
+        crate::test_seed::first_devices(
+            self.account.device_id(),
+            self.device_key.public_key().unwrap(),
+        )
     }
 
     /// The first device and a second one with `second` as its key, revoked when
@@ -167,133 +156,34 @@ struct Served {
     device_list: Vec<u8>,
 }
 
-/// What the nodes were asked: the directory connections in order, each request
-/// with the address it went to, and how many connections of the two mailbox
-/// classes were opened (a card is added with none).
-#[derive(Default)]
-struct Seen {
-    directory_connections: Vec<String>,
-    requests: Vec<(String, &'static str)>,
-    mailbox_connections: usize,
+/// Makes the node at `address` serve `served` as the records of `claimed`, the
+/// account a card names and the nodes of that card are asked about.
+fn serve(mesh: &Mesh, address: &str, claimed: &AccountId, served: &Served) {
+    let account = *claimed.as_bytes();
+    mesh.serve_record_at(
+        address,
+        account,
+        RecordKind::IdentityDoc,
+        served.identity_doc.clone(),
+    );
+    mesh.serve_record_at(
+        address,
+        account,
+        RecordKind::DeviceList,
+        served.device_list.clone(),
+    );
 }
 
-/// A connector whose directory nodes serve the scripted records; an address with
-/// no script does not answer.
-#[derive(Default)]
-struct Network {
-    served: HashMap<String, Served>,
-    seen: Arc<Mutex<Seen>>,
+/// A mesh whose node at `address` serves `served` for the account `claimed`.
+fn serving(address: &str, claimed: &AccountId, served: &Served) -> Mesh {
+    let mesh: Mesh = Mesh::default();
+    serve(&mesh, address, claimed, served);
+    mesh
 }
 
-impl Network {
-    fn serving(mut self, address: &str, served: Served) -> Self {
-        self.served.insert(address.to_owned(), served);
-        self
-    }
-
-    fn seen(&self) -> Arc<Mutex<Seen>> {
-        Arc::clone(&self.seen)
-    }
-}
-
-struct ServedNode {
-    address: String,
-    served: Served,
-    seen: Arc<Mutex<Seen>>,
-}
-
-impl DirectoryNode for ServedNode {
-    fn node_peer_id(&self) -> Vec<u8> {
-        Vec::new()
-    }
-
-    fn request(
-        &mut self,
-        request: DirectoryRequest,
-        _via: &ViaClient,
-    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
-        let (asked, response) = match request {
-            DirectoryRequest::FetchRecord {
-                kind: RecordKind::IdentityDoc,
-                ..
-            } => (
-                FETCH_IDENTITY_DOC,
-                DirectoryResponse::FetchRecord {
-                    record: self.served.identity_doc.clone(),
-                },
-            ),
-            DirectoryRequest::FetchRecord {
-                kind: RecordKind::DeviceList,
-                ..
-            } => (
-                FETCH_DEVICE_LIST,
-                DirectoryResponse::FetchRecord {
-                    record: self.served.device_list.clone(),
-                },
-            ),
-            _ => (
-                "another request",
-                DirectoryResponse::error(pigeon_proto::directory::ErrorCode::Invalid),
-            ),
-        };
-        self.seen
-            .lock()
-            .unwrap()
-            .requests
-            .push((self.address.clone(), asked));
-        std::future::ready(Ok(response))
-    }
-}
-
-impl DirectoryConnector for Network {
-    type Node = ServedNode;
-
-    fn connect_directory(
-        &self,
-        address: &str,
-    ) -> impl Future<Output = Result<ServedNode, TransportError>> + Send {
-        self.seen
-            .lock()
-            .unwrap()
-            .directory_connections
-            .push(address.to_owned());
-        std::future::ready(self.served.get(address).map_or(
-            Err(TransportError::TimedOut),
-            |served| {
-                Ok(ServedNode {
-                    address: address.to_owned(),
-                    served: served.clone(),
-                    seen: Arc::clone(&self.seen),
-                })
-            },
-        ))
-    }
-}
-
-impl NodeConnector for Network {
-    type Own = NoOwn;
-    type Outbound = NoOutbound;
-
-    fn connect_own(
-        &self,
-        _address: &str,
-    ) -> impl Future<Output = Result<NoOwn, TransportError>> + Send {
-        self.seen.lock().unwrap().mailbox_connections += 1;
-        std::future::ready(Err(TransportError::TimedOut))
-    }
-
-    fn connect_outbound(
-        &self,
-        _address: &str,
-    ) -> impl Future<Output = Result<NoOutbound, TransportError>> + Send {
-        self.seen.lock().unwrap().mailbox_connections += 1;
-        std::future::ready(Err(TransportError::TimedOut))
-    }
-}
-
-/// The messenger of the device `scene` holds, over `network`.
-fn messenger(network: Network, scene: &Scene) -> Messenger<'_, Network> {
-    Messenger::new(network, &scene.profile, Arc::new(SystemClock)).unwrap()
+/// The messenger of the device `scene` holds, over `mesh`.
+fn messenger(mesh: Mesh, scene: &Scene) -> Messenger<'_, Mesh> {
+    Messenger::new(mesh, &scene.profile, Arc::new(SystemClock)).unwrap()
 }
 
 /// A scene with the baseline of a created account: a device that can send.
@@ -331,8 +221,7 @@ async fn adding_a_contact_from_a_card_stores_it_as_a_correspondent_and_returns_t
     let scene = device_of_an_account();
     let bob = Peer::new(BOB_SEED);
     let node = address(1);
-    let network = Network::default().serving(&node, bob.served(1));
-    let messenger = messenger(network, &scene);
+    let messenger = messenger(serving(&node, &bob.account_id(), &bob.served(1)), &scene);
     let one_number = hashed_bytes_of_one_safety_number();
     work_count::reset();
 
@@ -358,8 +247,10 @@ async fn a_card_claiming_an_account_its_served_identity_doc_does_not_hash_to_sto
     let (carol_claimed, bob) = (Peer::new(CAROL_SEED), Peer::new(BOB_SEED));
     let node = address(1);
     // The node answers the claim of Carol with the records of Bob.
-    let network = Network::default().serving(&node, bob.served(1));
-    let messenger = messenger(network, &scene);
+    let messenger = messenger(
+        serving(&node, &carol_claimed.account_id(), &bob.served(1)),
+        &scene,
+    );
     let one_number = hashed_bytes_of_one_safety_number();
     work_count::reset();
 
@@ -395,9 +286,8 @@ async fn a_served_doc_whose_keys_do_not_hash_to_the_card_claim_is_refused() {
     for (name, served) in cases {
         let named = account_of_doc(&served.identity_doc).unwrap();
         let node = address(1);
-        let network = Network::default().serving(&node, served);
-        let seen = network.seen();
-        let messenger = messenger(network, &scene);
+        let mesh = serving(&node, &claimed.account_id(), &served);
+        let messenger = messenger(mesh.clone(), &scene);
         let card = claimed.card(&[&node]);
 
         let added = messenger.add_contact(&card).await.err();
@@ -412,15 +302,10 @@ async fn a_served_doc_whose_keys_do_not_hash_to_the_card_claim_is_refused() {
                 "{name}: {refused:?}"
             );
         }
-        let asked: Vec<&str> = seen
-            .lock()
-            .unwrap()
-            .requests
-            .iter()
-            .map(|(_, asked)| *asked)
-            .collect();
+        let claim = Ask::Doc(*claimed.account_id().as_bytes());
         assert_eq!(
-            asked, [FETCH_IDENTITY_DOC; 2],
+            mesh.asks(),
+            [(node.clone(), claim.clone()), (node, claim)],
             "{name}: nothing asked after the claim"
         );
         nothing_stored(&scene, &[&claimed, &other]);
@@ -442,7 +327,7 @@ async fn a_card_whose_identity_doc_signature_does_not_verify_stores_nothing() {
     signed.signature = RecordSignature::new(classical, Box::new(*signed.signature.post_quantum()));
     served.identity_doc = signed.encode().unwrap();
     let node = address(1);
-    let messenger = messenger(Network::default().serving(&node, served), &scene);
+    let messenger = messenger(serving(&node, &bob.account_id(), &served), &scene);
     let one_number = hashed_bytes_of_one_safety_number();
     work_count::reset();
 
@@ -470,7 +355,7 @@ async fn a_card_of_this_own_account_stores_nothing() {
     let own_account = scene.account_id();
     let node = address(1);
     let own_card = ContactCard::new(&own_account, std::slice::from_ref(&node)).unwrap();
-    let messenger = messenger(Network::default().serving(&node, own_records), &scene);
+    let messenger = messenger(serving(&node, &own_account, &own_records), &scene);
 
     let added = messenger.add_contact(&own_card).await;
 
@@ -484,17 +369,13 @@ async fn a_removed_device_adds_no_contact_and_connects_to_no_node() {
     scene.remove_this_device();
     let bob = Peer::new(BOB_SEED);
     let node = address(1);
-    let network = Network::default().serving(&node, bob.served(1));
-    let seen = network.seen();
-    let messenger = messenger(network, &scene);
+    let mesh = serving(&node, &bob.account_id(), &bob.served(1));
+    let messenger = messenger(mesh.clone(), &scene);
 
     let added = messenger.add_contact(&bob.card(&[&node])).await;
 
     assert_eq!(added.err(), Some(SdkError::OwnDeviceRemoved));
-    assert_eq!(
-        seen.lock().unwrap().directory_connections,
-        Vec::<String>::new()
-    );
+    assert_eq!(mesh.directory_connections(), Vec::<String>::new());
     nothing_stored(&scene, &[&bob]);
 }
 
@@ -503,21 +384,21 @@ async fn adding_a_contact_fetches_no_bundle_and_sends_nothing() {
     let scene = device_of_an_account();
     let bob = Peer::new(BOB_SEED);
     let node = address(1);
-    let network = Network::default().serving(&node, bob.served(1));
-    let seen = network.seen();
-    let messenger = messenger(network, &scene);
+    let mesh = serving(&node, &bob.account_id(), &bob.served(1));
+    let messenger = messenger(mesh.clone(), &scene);
 
     messenger.add_contact(&bob.card(&[&node])).await.unwrap();
 
-    let seen = seen.lock().unwrap();
+    let bob_account = *bob.account_id().as_bytes();
     assert_eq!(
-        seen.requests,
+        mesh.asks(),
         [
-            (node.clone(), FETCH_IDENTITY_DOC),
-            (node, FETCH_DEVICE_LIST),
+            (node.clone(), Ask::Doc(bob_account)),
+            (node, Ask::List(bob_account)),
         ]
     );
-    assert_eq!(seen.mailbox_connections, 0);
+    assert_eq!(mesh.other_requests(), 0);
+    assert_eq!(mesh.node_connections(), 0);
 }
 
 #[tokio::test]
@@ -540,12 +421,11 @@ async fn adding_a_contact_keeps_a_revocation_that_only_one_card_node_serves() {
         identity_doc: doc,
         device_list: bob.device_list(2, &bob.with_second_device(&second, true)),
     };
-    let network = Network::default()
-        .serving(&mailbox_node, bob.served(1))
-        .serving(&stale_node, stale)
-        .serving(&revoking_node, revoking);
-    let seen = network.seen();
-    let messenger = messenger(network, &scene);
+    let bob_id = bob.account_id();
+    let mesh = serving(&mailbox_node, &bob_id, &bob.served(1));
+    serve(&mesh, &stale_node, &bob_id, &stale);
+    serve(&mesh, &revoking_node, &bob_id, &revoking);
+    let messenger = messenger(mesh.clone(), &scene);
 
     messenger
         .add_contact(&bob.card(&[&mailbox_node, &stale_node, &revoking_node]))
@@ -556,7 +436,7 @@ async fn adding_a_contact_keeps_a_revocation_that_only_one_card_node_serves() {
     assert_eq!(contact.device_list().version(), 2);
     assert!(contact.device_list().active_device(device(2)).is_none());
     assert_eq!(
-        seen.lock().unwrap().directory_connections,
+        mesh.directory_connections(),
         [stale_node, revoking_node],
         "the node of the mailbox is not an intro node: it is not asked (rule C1)"
     );
@@ -567,10 +447,10 @@ async fn a_node_that_serves_another_accounts_records_is_one_refused_answer() {
     let scene = device_of_an_account();
     let (bob, carol) = (Peer::new(BOB_SEED), Peer::new(CAROL_SEED));
     let (mailbox_node, lying_node, honest_node) = (address(1), address(2), address(3));
-    let network = Network::default()
-        .serving(&lying_node, carol.served(1))
-        .serving(&honest_node, bob.served(1));
-    let messenger = messenger(network, &scene);
+    let bob_id = bob.account_id();
+    let mesh = serving(&lying_node, &bob_id, &carol.served(1));
+    serve(&mesh, &honest_node, &bob_id, &bob.served(1));
+    let messenger = messenger(mesh, &scene);
 
     let added = messenger
         .add_contact(&bob.card(&[&mailbox_node, &lying_node, &honest_node]))
@@ -587,7 +467,9 @@ async fn a_card_none_of_whose_nodes_answers_stores_nothing() {
     let scene = device_of_an_account();
     let bob = Peer::new(BOB_SEED);
     let silent = address(1);
-    let messenger = messenger(Network::default(), &scene);
+    let mesh: Mesh = Mesh::default();
+    mesh.silence(&silent);
+    let messenger = messenger(mesh, &scene);
 
     let added = messenger.add_contact(&bob.card(&[&silent])).await;
 
@@ -626,7 +508,7 @@ async fn re_adding_a_verified_contact_reports_verified() {
     let bob = Peer::new(BOB_SEED);
     let node = address(1);
     let served = bob.served(1);
-    let first = messenger(Network::default().serving(&node, served.clone()), &scene)
+    let first = messenger(serving(&node, &bob.account_id(), &served), &scene)
         .add_contact(&bob.card(&[&node]))
         .await
         .unwrap();
@@ -641,7 +523,7 @@ async fn re_adding_a_verified_contact_reports_verified() {
         )
         .unwrap();
 
-    let again = messenger(Network::default().serving(&node, served.clone()), &scene)
+    let again = messenger(serving(&node, &bob.account_id(), &served), &scene)
         .add_contact(&bob.card(&[&node]))
         .await
         .unwrap();
@@ -656,7 +538,7 @@ async fn re_adding_a_changed_contact_reports_changed() {
     let bob = Peer::new(BOB_SEED);
     let node = address(1);
     let served = bob.served(1);
-    messenger(Network::default().serving(&node, served.clone()), &scene)
+    messenger(serving(&node, &bob.account_id(), &served), &scene)
         .add_contact(&bob.card(&[&node]))
         .await
         .unwrap();
@@ -671,7 +553,7 @@ async fn re_adding_a_changed_contact_reports_changed() {
         .profile
         .set_trust_state_for_tests(&bob.account_id(), true, Some(&changed_key), None);
 
-    let again = messenger(Network::default().serving(&node, served.clone()), &scene)
+    let again = messenger(serving(&node, &bob.account_id(), &served), &scene)
         .add_contact(&bob.card(&[&node]))
         .await
         .unwrap();

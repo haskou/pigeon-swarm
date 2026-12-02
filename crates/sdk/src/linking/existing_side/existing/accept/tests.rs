@@ -12,7 +12,7 @@ use pigeon_core::padding;
 use pigeon_crypto::{
     account::claim::ClaimedPqKeyHash,
     clock::Clock,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device_auth::DeviceAuthPublicKey,
     identity_records::{
         device_list::VerifiedDeviceList, linking_bundle::temporary::LINKING_NONCE_BYTES,
     },
@@ -34,6 +34,7 @@ use crate::linking::{
     write_reply,
 };
 use crate::profile::UserAuthorization;
+use crate::test_seed::permanent_key;
 
 const NONCE: [u8; LINKING_NONCE_BYTES] = [8; LINKING_NONCE_BYTES];
 const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
@@ -89,13 +90,6 @@ async fn linking() -> Scene {
         device,
         bound,
     }
-}
-
-fn permanent_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .expect("device key")
-        .public_key()
-        .expect("public key")
 }
 
 impl Scene {

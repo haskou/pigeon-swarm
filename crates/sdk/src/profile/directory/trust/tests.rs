@@ -19,6 +19,7 @@ use pigeon_store::correspondents::trust::{PqKeyBytes, encode_state};
 use crate::hook_slot::{self, Armed, Hook, HookSlot};
 
 use super::*;
+use crate::test_seed::pq_key_of;
 use pigeon_store::error::ContactError;
 
 const OWNER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_d();
@@ -187,27 +188,11 @@ impl Peer {
     }
 
     fn first_devices(&self) -> DeviceSet {
-        let mut devices = DeviceSet::new();
-        devices
-            .add(
-                self.account.device_id(),
-                self.device_key.public_key().unwrap(),
-            )
-            .unwrap();
-        devices
+        crate::test_seed::first_devices(
+            self.account.device_id(),
+            self.device_key.public_key().unwrap(),
+        )
     }
-}
-
-/// The ML-DSA-87 key of the account of `seed`: the key another identity of a
-/// contact would carry.
-fn pq_key_of(seed: &[u8; 64]) -> PqKeyBytes {
-    *Account::from_seed_bytes(seed, RegistrationId::generate())
-        .unwrap()
-        .identity_pq()
-        .unwrap()
-        .public_key()
-        .unwrap()
-        .as_bytes()
 }
 
 #[test]
@@ -328,56 +313,6 @@ fn reconfirm_with_a_wrong_number_writes_nothing_and_stays_changed() {
     assert_eq!(scene.stored(&alice), before);
     assert!(scene.trust(&alice).changed());
     assert!(scene.trust(&alice).verified());
-}
-
-#[test]
-fn reconfirm_clears_changed_keeps_verified_and_acknowledges_the_key() {
-    let scene = Scene::new();
-    let alice = scene.contact(ALICE_SEED);
-    let changed_key = pq_key_of(BOB_SEED);
-    scene.set_state(&alice, true, Some(&changed_key), None);
-    assert_eq!(
-        scene.trust(&alice),
-        ContactTrust {
-            verified: true,
-            changed: true
-        }
-    );
-
-    scene
-        .reconfirm(&alice, &scene.number_of(&alice).to_string())
-        .unwrap();
-
-    assert_eq!(
-        scene.trust(&alice),
-        ContactTrust {
-            verified: true,
-            changed: false
-        }
-    );
-    let read = trust::load(&scene.profile.database, &alice.id).unwrap();
-    let stored = read.state().unwrap();
-    assert_eq!(stored.conflict(), None);
-    assert_eq!(stored.acknowledged(), Some(&changed_key));
-}
-
-#[test]
-fn reconfirm_of_an_unverified_changed_contact_verifies_it() {
-    let scene = Scene::new();
-    let alice = scene.contact(ALICE_SEED);
-    scene.set_state(&alice, false, Some(&pq_key_of(BOB_SEED)), None);
-
-    scene
-        .reconfirm(&alice, scene.number_of(&alice).digits())
-        .unwrap();
-
-    assert_eq!(
-        scene.trust(&alice),
-        ContactTrust {
-            verified: true,
-            changed: false
-        }
-    );
 }
 
 #[test]

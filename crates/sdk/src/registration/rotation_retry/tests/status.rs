@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use super::scene::{Ended, RotationNode, Scene, quota_exceeded, stream_ended, timed_out};
+use crate::test_seed::hex;
 use crate::{error::TransportError, registration::RotationRetryCause};
 
 const SIXTY_SECONDS: Duration = Duration::from_secs(60);
@@ -151,13 +152,4 @@ async fn the_status_names_no_key_and_no_mailbox() {
             "the status shows the first bytes of the {name}: {shown}"
         );
     }
-}
-
-/// Lowercase hex of `bytes`.
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
 }

@@ -34,7 +34,7 @@ use pigeon_crypto::{
     identity_records::device_list::RemoteDevice, mailbox_write_proof::PutSigner, mothers,
 };
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
+use pigeon_proto::directory::RecordKind;
 use pigeon_proto::{
     identity_records::NetworkId,
     mailbox_id::MailboxId,
@@ -46,13 +46,12 @@ use crate::test_network::network;
 use crate::{
     directory::DirectoryClient,
     error::{IntroSendError, TransportError},
+    faulty::{FaultPlan, Faulty, Op},
     identity::AccountCreation,
     linking::InboxOutcome,
     mailbox_vault::MailboxVault as _,
     messenger::{Opens, ProfileOpens, Receiver},
-    port::{
-        DirectoryNode, IntroNode, OutboundNode, OwnIntroQueue, PutPermit, SendPermit, ViaClient,
-    },
+    port::{IntroNode, OutboundNode, OwnIntroQueue, PutPermit, SendPermit},
     profile::{
         Profile, ReceiveError, Received,
         devices::grants::{
@@ -226,41 +225,12 @@ impl Peer {
     }
 }
 
-/// What the class N directory connection of a receiver was asked.
-#[derive(Default)]
-struct Asked {
-    bundles: usize,
-}
-
 /// The class N directory connection of a receiver: it serves the records of one
-/// peer, and no bundle, and counts every request.
-struct RecordsOf {
-    inner: MemoryDirectory,
-    asked: Arc<Mutex<Asked>>,
-}
-
-impl DirectoryNode for RecordsOf {
-    fn node_peer_id(&self) -> Vec<u8> {
-        self.inner.node_peer_id()
-    }
-
-    fn request(
-        &mut self,
-        request: DirectoryRequest,
-        via: &ViaClient,
-    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
-        {
-            let mut asked = self.asked.lock().unwrap();
-            if matches!(request, DirectoryRequest::FetchBundle { .. }) {
-                asked.bundles += 1;
-            }
-        }
-        self.inner.request(request, via)
-    }
-}
+/// peer, and no bundle; the plan counts every request.
+type RecordsOf = Faulty<MemoryDirectory>;
 
 /// The records of `of` as a node serves them, and the count of what was asked.
-async fn records_of(of: &Peer) -> (RecordsOf, Arc<Mutex<Asked>>) {
+async fn records_of(of: &Peer) -> (RecordsOf, FaultPlan) {
     let mut served = DirectoryClient::new(MemoryDirectory::default());
     for (kind, record) in [
         (RecordKind::IdentityDoc, of.identity_doc.clone()),
@@ -271,12 +241,8 @@ async fn records_of(of: &Peer) -> (RecordsOf, Arc<Mutex<Asked>>) {
             .await
             .unwrap();
     }
-    let asked = Arc::new(Mutex::new(Asked::default()));
-    let node = RecordsOf {
-        inner: served.into_node(),
-        asked: Arc::clone(&asked),
-    };
-    (node, asked)
+    let plan = FaultPlan::default();
+    (Faulty::new(served.into_node(), plan.clone()), plan)
 }
 
 /// What the class N connection of a receiver sent, and how the node answers.
@@ -327,6 +293,10 @@ impl Sends {
 
 /// The class N connection of a receiver: it reads the intro queue of `named`
 /// and sends through [`Sends`].
+///
+/// Stays a hand double: its `Put`s and intro sends are refused as `Sends` says
+/// and its queue is the one of `named`, which `MeshOutbound` answers by call
+/// order and holds as a fixed list.
 struct Outbound {
     named: NamedConnection,
     sends: Sends,
@@ -825,7 +795,7 @@ async fn a_delivery_no_node_stores_is_tried_once_per_new_intro_message_and_never
          the third is stored, and the fourth message gets no answer"
     );
     assert_eq!(
-        asked.lock().unwrap().bundles,
+        asked.calls(Op::FetchBundle),
         0,
         "no answer fetched a bundle or spent a one-time prekey"
     );

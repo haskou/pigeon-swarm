@@ -28,6 +28,7 @@ use super::{
     },
     *,
 };
+use crate::scripted::device_list_fetches;
 use crate::{
     directory::DirectoryClient,
     profile::devices::grants::{
@@ -123,24 +124,6 @@ async fn serving(list: Vec<u8>) -> DirectoryClient<MemoryDirectory> {
     directory
 }
 
-/// How many `DeviceList` fetches `directory` saw.
-fn list_fetches(directory: &DirectoryClient<MemoryDirectory>) -> usize {
-    directory
-        .node()
-        .requests
-        .iter()
-        .filter(|request| {
-            matches!(
-                request,
-                DirectoryRequest::FetchRecord {
-                    kind: RecordKind::DeviceList,
-                    ..
-                }
-            )
-        })
-        .count()
-}
-
 /// A directory that answers `answers` in order, then nothing.
 fn answering(answers: Vec<DirectoryResponse>) -> DirectoryClient<ScriptedNode> {
     DirectoryClient::new(ScriptedNode::answering(answers))
@@ -171,10 +154,14 @@ async fn a_grant_from_a_correspondents_new_device_on_a_bound_record_is_kept_afte
         None,
         "nothing is stored before the fetch"
     );
-    let asked = list_fetches(&n.served);
+    let asked = device_list_fetches(&n.served.node().requests);
     confirms(&bob, &mut n.served, held.unwrap()).await;
 
-    assert_eq!(list_fetches(&n.served) - asked, 1, "one fetch");
+    assert_eq!(
+        device_list_fetches(&n.served.node().requests) - asked,
+        1,
+        "one fetch"
+    );
     assert_eq!(held_grant(&bob, &n.remote(), b"public"), Some(1));
     assert_eq!(bob.row_for(&n).unwrap()[0], SEND_READY);
     assert_eq!(held_list_bytes(&bob, &n), attached, "the same list, kept");
@@ -199,13 +186,17 @@ async fn a_stranger_causes_no_fetch() {
     with_mailbox(&carol, b"public");
     n.profile.add_correspondent(&carol.account_id()).unwrap();
     let first_to_carol = send(&n, &mut carol, b"hello carol").await.unwrap();
-    let asked = list_fetches(&n.served);
+    let asked = device_list_fetches(&n.served.node().requests);
 
     let (received, held) = opens_holding(&carol, &first_to_carol);
 
     assert_eq!(received.as_slice(), b"hello carol");
     assert!(held.is_none(), "a stranger's grant is not even held");
-    assert_eq!(list_fetches(&n.served), asked, "no fetch");
+    assert_eq!(
+        device_list_fetches(&n.served.node().requests),
+        asked,
+        "no fetch"
+    );
     bob_kept_nothing(&carol, &n);
     // The control: the same sender to an accepted correspondent is held.
     let (_received, held) = opens_holding(&bob, &first);
@@ -296,7 +287,7 @@ async fn a_served_list_drops_the_grant(
 
     confirms(&bob, &mut directory, held.unwrap()).await;
 
-    assert_eq!(list_fetches(&directory), 1);
+    assert_eq!(device_list_fetches(&directory.node().requests), 1);
     assert_eq!(held_grant(&bob, &n.remote(), b"public"), None);
     assert_eq!(held_list_bytes(&bob, &n), list, "what the answer taught");
     (n, bob)
@@ -340,7 +331,7 @@ async fn an_older_served_list_keeps_no_grant() {
 
     confirms(&bob, &mut directory, held.unwrap()).await;
 
-    assert_eq!(list_fetches(&directory), 1);
+    assert_eq!(device_list_fetches(&directory.node().requests), 1);
     bob_kept_nothing(&bob, &n);
     assert_eq!(held_list_bytes(&bob, &n), attached, "the held list is kept");
 }
@@ -360,7 +351,7 @@ async fn a_fork_keeps_no_grant() {
 
     confirms(&bob, &mut directory, held.unwrap()).await;
 
-    assert_eq!(list_fetches(&directory), 1);
+    assert_eq!(device_list_fetches(&directory.node().requests), 1);
     bob_kept_nothing(&bob, &n);
 }
 
@@ -388,7 +379,7 @@ async fn a_fork_of_a_held_list_that_names_the_sender_keeps_no_grant() {
 
     confirms(&bob, &mut directory, held.unwrap()).await;
 
-    assert_eq!(list_fetches(&directory), 1);
+    assert_eq!(device_list_fetches(&directory.node().requests), 1);
     assert_eq!(held_grant(&bob, &n.remote(), b"public"), None);
     assert_eq!(bob.row_for(&n).unwrap()[0], BOUND_NOT_CONFIRMED);
 }
@@ -438,7 +429,11 @@ async fn a_device_gets_one_fetch_per_open_whatever_the_answer_was() {
         .unwrap();
     let mut counting = serving(held_list_bytes(&bob, &n)).await;
     confirms(&bob, &mut counting, second).await;
-    assert_eq!(list_fetches(&counting), 0, "the device was tried");
+    assert_eq!(
+        device_list_fetches(&counting.node().requests),
+        0,
+        "the device was tried"
+    );
     bob_kept_nothing(&bob, &n);
 
     // The profile opened again: the next held grant fetches once.
@@ -497,7 +492,11 @@ async fn two_devices_of_one_correspondent_each_get_their_one_fetch() {
         confirms(&bob, &mut directory, held.unwrap()).await;
     }
 
-    assert_eq!(list_fetches(&directory), 2, "one fetch per device address");
+    assert_eq!(
+        device_list_fetches(&directory.node().requests),
+        2,
+        "one fetch per device address"
+    );
     for device in [&two, &three] {
         assert_eq!(held_grant(&bob, &device.remote(), b"public"), Some(1));
         assert_eq!(bob.row_for(device).unwrap()[0], SEND_READY);
@@ -554,14 +553,18 @@ async fn an_established_message_on_a_bound_record_is_confirmed_the_same_way() {
     let mut row = bob.row_for(&n).unwrap();
     row[0] = BOUND_NOT_CONFIRMED;
     bob.plant_row_for(&n, &row);
-    let asked = list_fetches(&n.served);
+    let asked = device_list_fetches(&n.served.node().requests);
 
     let (received, held) = opens_holding(&bob, &established);
 
     assert_eq!(received.as_slice(), b"an established message");
     assert!(held.is_some(), "the established message carries the grant");
     confirms(&bob, &mut n.served, held.unwrap()).await;
-    assert_eq!(list_fetches(&n.served) - asked, 1, "one fetch");
+    assert_eq!(
+        device_list_fetches(&n.served.node().requests) - asked,
+        1,
+        "one fetch"
+    );
     assert_eq!(bob.row_for(&n).unwrap()[0], SEND_READY);
 }
 
@@ -574,12 +577,12 @@ async fn the_next_send_to_the_device_still_runs_its_first_send_fetch() {
     } = the_new_device_wrote_first().await;
     let (_received, held) = opens_holding(&bob, &first);
     confirms(&bob, &mut n.served, held.unwrap()).await;
-    let asked = list_fetches(&n.served);
+    let asked = device_list_fetches(&n.served.node().requests);
 
     send(&bob, &mut n, b"a reply").await.unwrap();
 
     assert_eq!(
-        list_fetches(&n.served) - asked,
+        device_list_fetches(&n.served.node().requests) - asked,
         1,
         "the receive fetch did not count as the first-send fetch of the open"
     );
@@ -596,11 +599,15 @@ async fn a_record_another_handle_promoted_before_the_confirm_keeps_no_grant() {
     // A send of Bob to N confirms the record by its own R3.
     send(&bob, &mut n, b"a reply").await.unwrap();
     assert_eq!(bob.row_for(&n).unwrap()[0], SEND_READY);
-    let asked = list_fetches(&n.served);
+    let asked = device_list_fetches(&n.served.node().requests);
 
     confirms(&bob, &mut n.served, held.unwrap()).await;
 
-    assert_eq!(list_fetches(&n.served), asked, "nothing to confirm");
+    assert_eq!(
+        device_list_fetches(&n.served.node().requests),
+        asked,
+        "nothing to confirm"
+    );
     assert_eq!(held_grant(&bob, &n.remote(), b"public"), None);
 }
 
@@ -609,12 +616,12 @@ async fn a_record_another_handle_promoted_before_the_confirm_keeps_no_grant() {
 #[tokio::test]
 async fn the_public_open_or_link_path_keeps_no_bound_record_grant_and_fetches_nothing() {
     let Linked { n, bob, first, .. } = the_new_device_wrote_first().await;
-    let asked = list_fetches(&n.served);
+    let asked = device_list_fetches(&n.served.node().requests);
 
     let opened = open_or_link(&bob, &first).await;
 
     assert!(matches!(opened, InboxOutcome::UnconfirmedMessage(_)));
-    assert_eq!(list_fetches(&n.served), asked);
+    assert_eq!(device_list_fetches(&n.served.node().requests), asked);
     bob_kept_nothing(&bob, &n);
 }
 

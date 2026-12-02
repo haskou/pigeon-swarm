@@ -19,9 +19,7 @@ use std::{
 
 use pigeon_platform::{
     key_files::{KeyFileTarget, SiblingFile, StagingPromotion, TargetRole},
-    keystore::{
-        Availability, FactorSourceError, KeyLocator, KeyLossReason, Removal, TemporaryReason,
-    },
+    keystore::{FactorSourceError, KeyLocator, KeyLossReason, Removal, TemporaryReason},
 };
 use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles};
 
@@ -45,6 +43,7 @@ use crate::{
     test_file_system::{FileOverrides, Forwarding},
 };
 
+use crate::profile::test_environment::a_locked_store;
 /// The password the drafter of `super::drafter` sets.
 use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
@@ -227,16 +226,6 @@ fn a_draft_holds_no_item() {
         "no name is prepared before activation"
     );
     assert_eq!(store.calls(), Vec::<StoreCall>::new());
-}
-
-/// A store that is locked now: the environment that follows the selection gets a
-/// temporary error and keeps the draft, the one that carries the password-only
-/// choice writes the draft's T2 profile (the activation reads the choice from
-/// the environment of its drafter, and from no argument).
-fn a_locked_store() -> CountingKeyStore {
-    CountingKeyStore::new(Script::answering(Availability::Temporary(
-        TemporaryReason::StoreLocked,
-    )))
 }
 
 #[test]

@@ -14,15 +14,12 @@ use std::{
 
 use pigeon_core::{account::Account, envelope::Envelope, padding, payload::BlobSource};
 use pigeon_crypto::clock::timeout;
-use pigeon_crypto::mailbox_write_proof::PutSigner;
 use pigeon_crypto::{
     clock::Clock, mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration,
     secret_payload::SecretPayload,
 };
 use pigeon_platform::timer::TokioTimer;
-use pigeon_proto::{
-    identity_records::NetworkId, mailbox_id::MailboxId, mailbox_v1::MailboxBlobDigests,
-};
+use pigeon_proto::{identity_records::NetworkId, mailbox_v1::MailboxBlobDigests};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -34,9 +31,9 @@ use crate::{
     mailbox_vault::MailboxVault as _,
     messenger::{MIN_RECEIVE_POLL_INTERVAL, Messenger, Opens, ProfileOpens, Receiver},
     node_roles::NodeRoles,
-    port::{IntroNode, NodeConnector, OutboundNode, OwnMailboxNode},
+    port::{IntroNode, NodeConnector, OwnMailboxNode},
     profile::{Profile, ReceiveError, Received},
-    scripted::{RefusingIntro, ServedIntro},
+    scripted::{NoOutbound, RefusingIntro, ServedIntro},
 };
 
 /// The class N side of the receivers of this file: its intro queue is empty.
@@ -564,30 +561,12 @@ async fn a_reply_that_breaks_the_reader_ends_the_linking_through_the_linking_onl
 }
 
 /// A connector whose only node serves `blobs` from its own mailbox and takes no
-/// write, for a messenger over a real profile.
+/// write (its class N side is `NoOutbound`), for a messenger over a real profile.
 struct ServedConnector(Vec<Vec<u8>>);
-
-/// The class N side of [`ServedConnector`]: refuses every write, serves no intro.
-struct NoWrites;
-
-impl OutboundNode for NoWrites {
-    fn put(
-        &mut self,
-        _mailbox: &MailboxId,
-        _blob: Vec<u8>,
-        _write_key: &dyn PutSigner,
-        _timestamp_ms: u64,
-        _permit: crate::port::PutPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        std::future::ready(Err(TransportError::TimedOut))
-    }
-}
-
-crate::scripted::impl_no_intro_queue!(NoWrites);
 
 impl NodeConnector for ServedConnector {
     type Own = ServedBlobs;
-    type Outbound = NoWrites;
+    type Outbound = NoOutbound;
 
     fn connect_own(
         &self,
@@ -599,8 +578,8 @@ impl NodeConnector for ServedConnector {
     fn connect_outbound(
         &self,
         _address: &str,
-    ) -> impl Future<Output = Result<NoWrites, TransportError>> + Send {
-        std::future::ready(Ok(NoWrites))
+    ) -> impl Future<Output = Result<NoOutbound, TransportError>> + Send {
+        std::future::ready(Ok(NoOutbound))
     }
 }
 

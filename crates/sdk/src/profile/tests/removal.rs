@@ -25,6 +25,7 @@ use pigeon_store::key_files::ProfileRemoved;
 
 use super::*;
 use crate::recovery::discard::discard_through;
+use crate::test_files::sibling;
 
 /// The name of the T1 item of these tests: printable text, so a warning that
 /// showed it would be caught as text.
@@ -119,14 +120,6 @@ impl FactorSource for ScriptedSource {
     ) -> Result<usize, FactorSourceError> {
         panic!("a removal never reads a value");
     }
-}
-
-/// `<db><suffix>`, named here because the store hands out the path of no key
-/// file.
-fn sibling(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(suffix);
-    PathBuf::from(name)
 }
 
 /// The real file system that, at every removal, tries to take the lock of

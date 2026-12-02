@@ -17,12 +17,25 @@
 
 #![deny(missing_docs)]
 
+// `faulty.rs` is also included by the integration tests, where this crate is `pigeon_sdk`; the
+// alias lets the one file name its imports the same way in both.
+#[cfg(test)]
+extern crate self as pigeon_sdk;
+
 pub mod contact_card;
 pub mod contacts;
 mod device_account;
 pub mod directory;
 pub mod directory_node;
 pub mod error;
+#[cfg(test)]
+pub mod faulty;
+#[cfg(test)]
+#[path = "faulty/mailbox/tests.rs"]
+mod faulty_mailbox_tests;
+#[cfg(test)]
+#[path = "faulty/tests.rs"]
+mod faulty_tests;
 #[cfg(test)]
 mod hedge_probe;
 #[cfg(test)]
@@ -46,6 +59,8 @@ pub(crate) mod registration;
 pub mod revocation;
 #[cfg(test)]
 mod scripted;
+#[cfg(test)]
+mod test_broken_records;
 #[cfg(test)]
 mod test_file_system;
 #[cfg(test)]

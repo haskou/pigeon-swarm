@@ -8,6 +8,7 @@ use pigeon_crypto::{account::AccountId, device::DeviceId, device_auth::DeviceAut
 
 use super::{HeldData, RemovalPreview};
 use crate::profile::Profile;
+use crate::test_seed::hex;
 
 const PASSWORD: &[u8] = b"removal preview test password";
 const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
@@ -36,14 +37,6 @@ fn nothing() -> HeldData {
         sessions: 0,
         mailboxes: 0,
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        write!(text, "{byte:02x}").unwrap();
-        text
-    })
 }
 
 #[test]

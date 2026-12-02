@@ -25,8 +25,8 @@ use pigeon_store::key_files::{FileSystem, PlatformFiles};
 use super::{
     Drafted, PASSWORD,
     activation::{
-        activate, activate_through, database_path, holds_nothing, key_file_path, link_directory,
-        names, real_stat, sibling,
+        activate, activate_through, database_path, holds_nothing, key_file_path, names, real_stat,
+        sibling,
     },
     drafted,
     key_protection::{activate_on, drafted_on},
@@ -410,7 +410,7 @@ fn a_symlinked_database_path_names_the_files_beside_its_target() {
     test_files::write(target_directory.join("x"), b"").unwrap();
     // A failed `ln -s` panics; only a system without `ln` (Windows) has nothing to check.
     let target = target_directory.join("x");
-    if !link_directory(target.to_str().unwrap(), &spelled.join("new.db")) {
+    if !test_files::link_directory(target.to_str().unwrap(), &spelled.join("new.db")) {
         return;
     }
 

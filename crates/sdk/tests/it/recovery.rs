@@ -310,6 +310,11 @@ impl DirectoryConnector for FaultConnector {
     }
 }
 
+/// A directory connection to the real node that answers the faults of a test.
+///
+/// Stays a hand double: its faults keep per-node state (the lists still to serve
+/// after each `STALE`, the answer of the next list fetch) that no `Faulty` action
+/// holds.
 struct FaultNode {
     inner: <Libp2pConnector as DirectoryConnector>::Node,
     fault: Fault,

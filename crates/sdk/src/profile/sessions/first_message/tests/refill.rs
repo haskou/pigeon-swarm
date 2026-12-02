@@ -21,6 +21,8 @@ use crate::{
 };
 
 /// A node that stores every key it is sent and answers with its pool size.
+/// Stays a hand double: it stores the batches it is sent and answers with the pool
+/// size, which `Mesh` does not keep.
 struct StoringNode {
     pool: u32,
     batches: Vec<PrekeyBatch>,

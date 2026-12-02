@@ -23,6 +23,7 @@ use std::{
 use pigeon_store::key_files::{FileSystem, PlatformFiles};
 
 use super::*;
+use crate::test_files::sibling;
 
 /// The variable that names the step of [`child_process_of_the_creation_kill_tests`].
 /// Unset in every ordinary run of the test binary, where the child test returns
@@ -123,13 +124,6 @@ impl FilesLeft {
             database: database.exists(),
         }
     }
-}
-
-/// `<db><suffix>`, by the names of ADR 0008 section 2.10.
-fn sibling(database: &Path, suffix: &str) -> PathBuf {
-    let mut name = database.as_os_str().to_owned();
-    name.push(suffix);
-    name.into()
 }
 
 /// The real file system that stops a creation at one step of its order.

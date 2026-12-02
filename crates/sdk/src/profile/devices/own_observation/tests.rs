@@ -235,9 +235,7 @@ impl Scene {
 
     /// The devices of the first list: this device alone.
     pub(crate) fn first_devices(&self) -> DeviceSet {
-        let mut devices = DeviceSet::new();
-        devices.add(self.own_id(), self.own_key()).unwrap();
-        devices
+        crate::test_seed::first_devices(self.own_id(), self.own_key())
     }
 
     /// Account creation: keeps the first list, which writes the baseline.

@@ -41,7 +41,7 @@ use pigeon_crypto::{
     write_grant::WriteGrant,
 };
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
+use pigeon_proto::directory::RecordKind;
 use pigeon_proto::{
     identity_records::NetworkId, mailbox_id::MailboxId, mailbox_v1::IntroBlobNames,
 };
@@ -51,13 +51,12 @@ use crate::test_network::network;
 use crate::{
     directory::DirectoryClient,
     error::{GrantRefusal, IntroSendError, SdkError, TransportError},
+    faulty::{FaultPlan, Faulty, Op},
     identity::AccountCreation,
     mailbox_vault::MailboxVault as _,
     messenger::{Opens, ProfileOpens, Receiver},
     peer::fetch_verified_bundle,
-    port::{
-        DirectoryNode, IntroNode, OutboundNode, OwnIntroQueue, PutPermit, SendPermit, ViaClient,
-    },
+    port::{IntroNode, OutboundNode, OwnIntroQueue, PutPermit, SendPermit},
     profile::{
         Profile, ReceiveError, Received,
         devices::grants::gate::{Held, IntroAnswer, delete_session_row, session_row},
@@ -393,43 +392,6 @@ fn conflicting_doc(of: &Peer) -> Vec<u8> {
     .unwrap()
 }
 
-/// What the directory connection of Bob's receiver was asked.
-#[derive(Default)]
-struct Asked {
-    bundles: usize,
-    records: usize,
-    others: usize,
-}
-
-/// The directory of the receiver: it serves what Alice published, as a node
-/// does, and counts every request.
-struct CountingNode {
-    inner: MemoryDirectory,
-    asked: Arc<Mutex<Asked>>,
-}
-
-impl DirectoryNode for CountingNode {
-    fn node_peer_id(&self) -> Vec<u8> {
-        self.inner.node_peer_id()
-    }
-
-    fn request(
-        &mut self,
-        request: DirectoryRequest,
-        via: &ViaClient,
-    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
-        {
-            let mut asked = self.asked.lock().unwrap();
-            match request {
-                DirectoryRequest::FetchBundle { .. } => asked.bundles += 1,
-                DirectoryRequest::FetchRecord { .. } => asked.records += 1,
-                _ => asked.others += 1,
-            }
-        }
-        self.inner.request(request, via)
-    }
-}
-
 /// What the class N connection of the receiver was asked to send.
 #[derive(Default)]
 struct Sent {
@@ -439,6 +401,10 @@ struct Sent {
 
 /// The class N connection of Bob's receiver: it takes every `Put` and every
 /// intro send, counts them, and reads the intro queue of the node.
+///
+/// Stays a hand double: it reads and confirms the intro queue through the
+/// `NamedConnection` of the test, which `MeshOutbound` (a fixed list, confirm
+/// removes nothing) does not.
 struct Outbound {
     named: NamedConnection,
     sent: Arc<Mutex<Sent>>,
@@ -528,7 +494,7 @@ struct Scene {
     bob: Peer,
     node: Node,
     first: Vec<u8>,
-    asked: Arc<Mutex<Asked>>,
+    plan: FaultPlan,
     sent: Arc<Mutex<Sent>>,
 }
 
@@ -584,7 +550,7 @@ impl Scene {
             bob,
             node,
             first,
-            asked: Arc::default(),
+            plan: FaultPlan::default(),
             sent: Arc::default(),
         }
     }
@@ -612,14 +578,14 @@ impl Scene {
             asked: Rc::clone(&token_asked),
         };
         let mailbox = self.bob.profile.load(&public()).unwrap().unwrap();
-        let counting = CountingNode {
-            inner: std::mem::replace(
+        let counting = Faulty::new(
+            std::mem::replace(
                 &mut self.alice.served,
                 DirectoryClient::new(MemoryDirectory::default()),
             )
             .into_node(),
-            asked: Arc::clone(&self.asked),
-        };
+            self.plan.clone(),
+        );
         let mut receiver = Receiver::from_parts(
             &self.bob.profile,
             Arc::new(self.bob.profile.device_account().unwrap()),
@@ -638,12 +604,12 @@ impl Scene {
 
         receiver.poll().await.unwrap();
 
-        let (asked, sent) = (self.asked.lock().unwrap(), self.sent.lock().unwrap());
+        let sent = self.sent.lock().unwrap();
         Run {
             token_asked: token_asked.get(),
             row_when_asked: row_when_asked.take(),
             row_after: self.bob.row_for(&alice),
-            bundles_fetched: asked.bundles,
+            bundles_fetched: usize::try_from(self.plan.calls(Op::FetchBundle)).unwrap(),
             puts: sent.puts,
             intros: sent.intros,
         }

@@ -13,6 +13,7 @@
 
 use std::{path::Path, process::Command};
 
+use crate::support::hex;
 use pigeon_proto::{mailbox_id::MailboxId, mailbox_v1::IntroQueueKey};
 
 /// The database of the mailbox registrations and blobs (`DB_FILE` of the node).
@@ -41,14 +42,6 @@ pub struct Registration {
     pub mailbox_public_key: Vec<u8>,
     /// The public write key.
     pub write_public_key: Vec<u8>,
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
 }
 
 fn unhex(text: &str) -> Vec<u8> {

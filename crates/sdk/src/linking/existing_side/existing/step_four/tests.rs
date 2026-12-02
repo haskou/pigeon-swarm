@@ -200,20 +200,23 @@ async fn a_conflict_with_a_newer_served_list_is_merged_and_the_key_is_listed_abo
     assert!(scene.device.pending().is_none());
 }
 
+/// The bound of lists and the proof a refusal needs are held for every
+/// operation in `own_list/tests/proof.rs`; here the end of a linking that the
+/// publisher maps to a `StepFourError` (the error the user is shown) leaves no
+/// grant and no pending state behind.
 #[tokio::test]
-async fn a_node_that_keeps_answering_conflict_ends_the_linking_after_a_few_lists() {
+async fn a_node_that_keeps_refusing_ends_the_linking_after_a_few_lists() {
     let key = permanent_key();
     let mut scene = confirmed(&key).await;
+    // Each refusal is explained by a revocation the list just sent lacked
+    // (ADR 0014 section 2.9: the join must change), so each round goes on.
     scene
         .node
         .script(&[Publish::Conflict, Publish::Conflict, Publish::Conflict]);
-    // Each refusal is explained by a revocation the list just sent lacked
-    // (ADR 0014 section 2.9: the join must change), so each round goes on.
-    scene.node.serve_when_stale(
-        [5, 6, 7]
-            .map(|version| sibling_list_revoking(&scene, version, &permanent_key()))
-            .to_vec(),
-    );
+    let served = [5, 6, 7]
+        .map(|version| sibling_list_revoking(&scene, version, &permanent_key()))
+        .to_vec();
+    scene.node.serve_when_stale(served);
 
     let ended = scene.apply().await;
 
@@ -223,31 +226,16 @@ async fn a_node_that_keeps_answering_conflict_ends_the_linking_after_a_few_lists
     assert!(scene.device.pending().is_none());
 }
 
-#[tokio::test]
-async fn a_node_that_keeps_answering_stale_ends_the_linking_after_a_few_lists() {
-    let key = permanent_key();
-    let mut scene = confirmed(&key).await;
-    scene
-        .node
-        .script(&[Publish::Stale(5), Publish::Stale(6), Publish::Stale(7)]);
-    scene
-        .node
-        .serve_when_stale(sibling_lists(&scene, &[5, 6, 7]));
-    let ended = scene.apply().await;
-    assert!(matches!(ended, Err(StepFourError::VersionFloorNotReached)));
-    assert_eq!(publishes(&scene), MAX_LISTING_ATTEMPTS);
-    assert_eq!(grants_held(&scene), 0);
-    assert!(scene.device.pending().is_none());
-}
-
+/// The `current` of a refusal is not signed: believed, it would make this
+/// device sign a list at a version that locks the account.
 #[tokio::test]
 async fn a_stale_version_the_served_list_does_not_have_signs_and_keeps_nothing_more() {
-    // The `current` of a refusal is not signed: believed, it
-    // would make this device sign a list at a version that locks the account.
     let key = permanent_key();
     let mut scene = confirmed(&key).await;
     scene.node.script(&[Publish::Stale(u64::MAX - 1)]);
+
     let ended = scene.apply().await;
+
     assert!(matches!(ended, Err(StepFourError::StaleNotConfirmed)));
     assert_eq!(publishes(&scene), 1, "no second list is signed or sent");
     assert_eq!(grants_held(&scene), 0);
@@ -263,17 +251,6 @@ async fn a_stale_version_the_served_list_does_not_have_signs_and_keeps_nothing_m
         2,
         "only the first list, signed before the request, was kept"
     );
-}
-
-#[tokio::test]
-async fn a_stale_answer_while_the_served_list_is_no_newer_than_the_floor_ends_the_linking() {
-    let key = permanent_key();
-    let mut scene = confirmed(&key).await;
-    scene.node.script(&[Publish::Stale(1)]);
-    let ended = scene.apply().await;
-    assert!(matches!(ended, Err(StepFourError::StaleNotConfirmed)));
-    assert_eq!(publishes(&scene), 1);
-    assert_eq!(grants_held(&scene), 0);
 }
 
 #[tokio::test]

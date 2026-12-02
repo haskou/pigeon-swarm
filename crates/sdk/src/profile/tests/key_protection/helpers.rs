@@ -3,8 +3,10 @@
 //! suffix constants, the counting-store entry points, and the file system that
 //! fails exactly one write.
 
+pub(super) use super::super::helpers::kind_on_disk;
 use super::*;
 use crate::profile::environment::DraftEnvironment;
+pub(super) use crate::test_files::sibling;
 
 /// The kind byte of tier T1, `os-keychain` (ADR 0008 section 2.8).
 pub(super) const T1_KIND: u8 = 0x10;
@@ -37,21 +39,6 @@ pub(super) const T1_LOCATOR: &str = ".locator-10";
 /// The suffix of the T1 attempt list.
 pub(super) const ATTEMPT_LIST: &str = ".t1-attempts";
 
-/// The file beside the database at `path` that `suffix` names.
-pub(super) fn sibling(path: &Path, suffix: &str) -> PathBuf {
-    PathBuf::from(format!("{}{suffix}", path.display()))
-}
-
-/// The kind byte of the key file at `path`.
-pub(super) fn kind_on_disk(path: &Path) -> u8 {
-    KeyFiles::with_kdf_cost(path, &PlatformFiles, kdf_cost_of_this_build())
-        .unwrap()
-        .read_for_unlock()
-        .unwrap()
-        .0
-        .factor_kind()
-}
-
 /// The payload of the T1 locator of the key file at `path`.
 pub(super) fn t1_name_on_disk(path: &Path) -> Vec<u8> {
     let (_, locator) = KeyFiles::with_kdf_cost(path, &PlatformFiles, kdf_cost_of_this_build())
@@ -76,17 +63,6 @@ pub(super) fn listed(path: &Path) -> Option<Vec<Vec<u8>>> {
             .map(|entry| entry.name().bytes().to_vec())
             .collect(),
     )
-}
-
-/// The bytes of every file of the profile at `path` but its lock file.
-pub(super) fn files_of(directory: &Path) -> Vec<(String, Vec<u8>)> {
-    file_names(directory)
-        .into_iter()
-        .map(|name| {
-            let bytes = std::fs::read(directory.join(&name)).unwrap();
-            (name, bytes)
-        })
-        .collect()
 }
 
 pub(super) fn create_on(store: &CountingKeyStore, path: &Path) -> Result<Profile, ProfileError> {

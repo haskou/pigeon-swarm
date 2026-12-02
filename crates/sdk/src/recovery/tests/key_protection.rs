@@ -9,9 +9,8 @@
 //! `begin_recovery` makes, and the candidate carries to `activate`, holds it.
 //! Real Argon2id and a real `SQLCipher` file; only the transport is a double.
 
-use pigeon_platform::keystore::{Availability, TemporaryReason};
-
 use super::*;
+use crate::profile::test_environment::a_locked_store;
 use crate::{
     new_device_draft::DraftEnvironment,
     profile::{
@@ -55,13 +54,6 @@ fn a_recovery_follows_the_selection_and_a_refused_t1_record_is_an_error_not_a_t2
     assert_eq!(refused.key_store_class(), Some(KeyStoreClass::Temporary));
     assert!(!sibling(&path, KEY_FILE).exists(), "no T2 key file");
     assert!(!path.exists(), "no database");
-}
-
-/// A store that is locked now: the T1 set-up of a first run cannot be served.
-fn a_locked_store() -> CountingKeyStore {
-    CountingKeyStore::new(Script::answering(Availability::Temporary(
-        TemporaryReason::StoreLocked,
-    )))
 }
 
 /// A candidate of the account of `SEED` begun in an environment that carries

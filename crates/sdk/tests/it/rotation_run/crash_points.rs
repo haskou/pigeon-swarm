@@ -64,16 +64,6 @@ enum Answer {
     Other(String),
 }
 
-fn now_ms() -> u64 {
-    u64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis(),
-    )
-    .unwrap()
-}
-
 /// A `Put` into `mailbox` at `address`, signed with `key`, by a sender that is
 /// no profile: what a holder of that key can do at the node.
 async fn put_with(address: &str, mailbox: &MailboxId, key: &MailboxWriteKey) -> Answer {
@@ -87,7 +77,13 @@ async fn put_with(address: &str, mailbox: &MailboxId, key: &MailboxWriteKey) -> 
         .to_be_bytes();
     blob[..stamp.len()].copy_from_slice(&stamp);
     match node
-        .put(mailbox, blob, key, now_ms(), sender.permit().into())
+        .put(
+            mailbox,
+            blob,
+            key,
+            support::now_ms(),
+            sender.permit().into(),
+        )
         .await
     {
         Ok(()) => Answer::Accepted,

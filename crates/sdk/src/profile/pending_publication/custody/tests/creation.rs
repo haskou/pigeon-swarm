@@ -12,10 +12,11 @@ use pigeon_core::registration::custody::Ledger;
 
 use super::{LEDGER_RECORD_NAME, StoredLedger, sorted};
 use crate::profile::pending_publication::tests::publication;
+use crate::test_seed::publish_request;
 use crate::{
     directory::DirectoryClient,
     error::SdkError,
-    identity::{Confirmation, DeviceIdentity, PublishRequest, begin_identity},
+    identity::{Confirmation, DeviceIdentity, begin_identity},
     profile::Profile,
     scripted::{MemoryDirectory, ScriptedNode},
 };
@@ -64,14 +65,6 @@ fn created_identity() -> Created {
     }
 }
 
-fn request(prekeys: usize) -> PublishRequest {
-    PublishRequest {
-        node_address: "unused: the double needs no address".to_owned(),
-        networks: vec![b"public".to_vec()],
-        one_time_prekeys: prekeys,
-    }
-}
-
 /// The held keys and the ledger of the profile of `created`, read through
 /// another handle on its file.
 fn held_and_ledger(created: &Created) -> (Vec<u32>, Ledger) {
@@ -97,7 +90,7 @@ async fn a_new_identity_keeps_its_first_batch_in_the_ledger_and_the_answer_confi
         .identity
         .publish_through(
             &mut directory,
-            &request(25),
+            &publish_request(25),
             &ManualClock::at_unix_secs(PUBLISHED_AT),
         )
         .await
@@ -134,7 +127,7 @@ async fn a_batch_the_node_refused_is_in_the_ledger_unconfirmed() {
         .identity
         .publish_through(
             &mut directory,
-            &request(10),
+            &publish_request(10),
             &ManualClock::at_unix_secs(PUBLISHED_AT),
         )
         .await;
@@ -172,7 +165,7 @@ async fn a_creation_over_a_damaged_ledger_fails_typed_and_holds_no_key() {
         .identity
         .publish_through(
             &mut directory,
-            &request(5),
+            &publish_request(5),
             &ManualClock::at_unix_secs(PUBLISHED_AT),
         )
         .await;
@@ -200,7 +193,7 @@ async fn a_creation_beside_a_held_set_fails_with_the_store_error_and_writes_no_l
         .identity
         .publish_through(
             &mut directory,
-            &request(5),
+            &publish_request(5),
             &ManualClock::at_unix_secs(PUBLISHED_AT),
         )
         .await;

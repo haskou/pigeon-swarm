@@ -4,6 +4,7 @@
 //! open, unlock and change-password tests inject.
 
 use super::*;
+use crate::profile::environment::kdf_cost_of_this_build;
 
 pub(super) const SEED: &[u8] = pigeon_crypto::mothers::provisioning_a();
 pub(super) use crate::test_seed::PASSWORD;
@@ -23,6 +24,17 @@ pub(super) fn file_names(directory: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// The name and bytes of every file of the profile directory but its lock file.
+pub(super) fn files_of(directory: &Path) -> Vec<(String, Vec<u8>)> {
+    file_names(directory)
+        .into_iter()
+        .map(|name| {
+            let bytes = std::fs::read(directory.join(&name)).unwrap();
+            (name, bytes)
+        })
+        .collect()
 }
 
 pub(super) fn public_key_of(profile: &Profile) -> Vec<u8> {
@@ -105,4 +117,14 @@ pub(super) fn open_with(
 ) -> Result<Profile, ProfileError> {
     let seed = crate::test_seed::from_provisioning(SEED).unwrap();
     Profile::open_in(path, PASSWORD.as_bytes(), &seed, files, environment)
+}
+
+/// The kind byte of the key file at `path`.
+pub(super) fn kind_on_disk(path: &Path) -> u8 {
+    KeyFiles::with_kdf_cost(path, &PlatformFiles, kdf_cost_of_this_build())
+        .unwrap()
+        .read_for_unlock()
+        .unwrap()
+        .0
+        .factor_kind()
 }

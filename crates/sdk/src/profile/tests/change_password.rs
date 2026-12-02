@@ -23,7 +23,9 @@ use super::super::{
     key_protection::{KeyStoreClass, rewrap_root_key},
     test_environment::{CountingKeyStore, Script, StoreCall, with_key_store},
 };
+use super::helpers::kind_on_disk;
 use super::*;
+use crate::test_files::sibling;
 
 const NEW_PASSWORD: &str = "a different long passphrase 42";
 const T1_KIND: u8 = 0x10;
@@ -37,30 +39,6 @@ const LOCKED: FactorSourceError = FactorSourceError::Temporary(TemporaryReason::
 const KEY_FILE: &str = ".rootkey";
 /// The suffix of the T1 locator, `<db>.locator-10`.
 const T1_LOCATOR: &str = ".locator-10";
-
-fn sibling(path: &Path, suffix: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(format!("{}{suffix}", path.display()))
-}
-
-/// The bytes of every file of the profile directory but its lock file.
-fn files_of(directory: &Path) -> Vec<(String, Vec<u8>)> {
-    file_names(directory)
-        .into_iter()
-        .map(|name| {
-            let bytes = std::fs::read(directory.join(&name)).unwrap();
-            (name, bytes)
-        })
-        .collect()
-}
-
-fn kind_on_disk(path: &Path) -> u8 {
-    KeyFiles::with_kdf_cost(path, &PlatformFiles, kdf_cost_of_this_build())
-        .unwrap()
-        .read_for_unlock()
-        .unwrap()
-        .0
-        .factor_kind()
-}
 
 /// A T2 profile: the unit store answers `Absent`.
 fn t2_profile(path: &Path) -> Profile {

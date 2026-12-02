@@ -11,7 +11,10 @@ use pigeon_proto::directory::DeviceBundle;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
 use pigeon_store::error::{PrekeyError, StoreError};
 
-use super::TestClock;
+use super::{ADDRESS, request};
+use crate::scripted::batch_in;
+use crate::scripted::bundle_in;
+use crate::scripted::counter_record;
 use crate::{
     directory::DirectoryClient,
     error::SdkError,
@@ -21,12 +24,10 @@ use crate::{
     },
     recovery::{
         RecoveryError,
-        publication::{KeysRequest, ToPublish, publish_device_keys, sign_publication, to_publish},
+        publication::{ToPublish, publish_device_keys, sign_publication, to_publish},
     },
     scripted::ScriptedNode,
 };
-
-const ADDRESS: &str = "/ip4/127.0.0.1/tcp/4001/p2p/a-scripted-node";
 
 /// The answers of a node that takes the bundle and a batch of two keys.
 fn taking_both() -> ScriptedNode {
@@ -45,18 +46,6 @@ const BATCH: usize = 2;
 /// The proof that [`BATCH`] keys fit under the cap of this profile.
 fn room_for(profile: &Profile) -> PublicationRoom {
     profile.check_room_for_publication(BATCH).unwrap()
-}
-
-fn request<'a>(
-    account: &'a pigeon_core::account::Account,
-    keys: &'a AccountKeys,
-) -> KeysRequest<'a> {
-    KeysRequest {
-        account,
-        keys,
-        node_address: ADDRESS,
-        clock: &TestClock,
-    }
 }
 
 #[tokio::test]
@@ -294,29 +283,6 @@ fn stale_answering(current: Option<u64>) -> DirectoryResponse {
         code: ErrorCode::Stale,
         current,
     }
-}
-
-/// The bytes of `publication.signed.v1` for these numbers: the format byte 1 and
-/// the two numbers as `u64` in big-endian order, 17 bytes.
-fn counter_record(bundle_version: u64, batch_sequence: u64) -> Vec<u8> {
-    let mut record = vec![1];
-    record.extend(bundle_version.to_be_bytes());
-    record.extend(batch_sequence.to_be_bytes());
-    record
-}
-
-fn bundle_in(request: &DirectoryRequest) -> DeviceBundle {
-    let DirectoryRequest::PublishBundle(bundle) = request else {
-        panic!("not a bundle: {request:?}");
-    };
-    (**bundle).clone()
-}
-
-fn batch_in(request: &DirectoryRequest) -> pigeon_proto::directory::PrekeyBatch {
-    let DirectoryRequest::PublishPrekeys(batch) = request else {
-        panic!("not a batch: {request:?}");
-    };
-    (**batch).clone()
 }
 
 fn without_version_and_signature(mut bundle: DeviceBundle) -> DeviceBundle {

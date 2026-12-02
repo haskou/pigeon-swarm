@@ -19,6 +19,7 @@ use super::{
     resume_publication::{bundle_and_batch, resume_over, stopped_by},
     *,
 };
+use crate::support::hex;
 
 /// A floor beyond the window above a first signature at version 1.
 const BEYOND_THE_WINDOW: u64 = 2_001;
@@ -164,14 +165,6 @@ async fn exit_via<C: DirectoryConnector>(
         &SystemClock,
     )
     .await
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        write!(text, "{byte:02x}").unwrap();
-        text
-    })
 }
 
 #[tokio::test(flavor = "multi_thread")]

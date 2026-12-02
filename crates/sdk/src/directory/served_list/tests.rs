@@ -11,17 +11,11 @@ use pigeon_crypto::{
 };
 
 use super::ServedDeviceList;
+use crate::test_seed::account_id_of;
 use crate::{directory::OwnAccount, error::SdkError};
 
 const OWN_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 const CONTACT_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
-
-fn account_of(seed: &[u8; 64]) -> AccountId {
-    Account::from_seed_bytes(seed, RegistrationId::generate())
-        .unwrap()
-        .account_id()
-        .unwrap()
-}
 
 /// The token of the account of `seed`, made from its `Account`.
 fn token_of(seed: &[u8; 64]) -> OwnAccount {
@@ -35,7 +29,7 @@ fn served_for(account_id: &AccountId) -> ServedDeviceList {
 
 #[test]
 fn a_served_own_list_is_refused_as_a_contact_list() {
-    let own = account_of(OWN_SEED);
+    let own = account_id_of(OWN_SEED);
 
     assert_eq!(
         served_for(&own).of_contact(&token_of(OWN_SEED)),
@@ -45,7 +39,7 @@ fn a_served_own_list_is_refused_as_a_contact_list() {
 
 #[test]
 fn a_served_contact_list_leaves_as_the_contact_list() {
-    let contact = account_of(CONTACT_SEED);
+    let contact = account_id_of(CONTACT_SEED);
 
     assert_eq!(
         served_for(&contact).of_contact(&token_of(OWN_SEED)),
@@ -56,7 +50,7 @@ fn a_served_contact_list_leaves_as_the_contact_list() {
 #[test]
 fn the_token_of_a_seed_names_the_same_account_as_the_token_of_its_account() {
     let seed = crate::test_seed::from_provisioning(OWN_SEED).unwrap();
-    let own = account_of(OWN_SEED);
+    let own = account_id_of(OWN_SEED);
 
     assert_eq!(
         served_for(&own).of_contact(&OwnAccount::of_seed(&seed).unwrap()),
@@ -94,7 +88,7 @@ fn the_token_holds_both_keys_of_the_account() {
 #[test]
 fn the_recovery_exit_refuses_a_list_of_another_account() {
     let seed = crate::test_seed::from_provisioning(OWN_SEED).unwrap();
-    let other = account_of(CONTACT_SEED);
+    let other = account_id_of(CONTACT_SEED);
 
     assert_eq!(
         served_for(&other).for_recovery(&seed),
@@ -105,14 +99,14 @@ fn the_recovery_exit_refuses_a_list_of_another_account() {
 #[test]
 fn the_recovery_exit_gives_the_list_of_the_account_of_the_seed() {
     let seed = crate::test_seed::from_provisioning(OWN_SEED).unwrap();
-    let own = account_of(OWN_SEED);
+    let own = account_id_of(OWN_SEED);
 
     assert_eq!(served_for(&own).for_recovery(&seed), Ok(vec![1, 2, 3]));
 }
 
 #[test]
 fn the_comparison_exit_tells_the_served_bytes_from_others() {
-    let served = served_for(&account_of(OWN_SEED));
+    let served = served_for(&account_id_of(OWN_SEED));
 
     assert!(served.is(&[1, 2, 3]));
     assert!(!served.is(&[1, 2]));

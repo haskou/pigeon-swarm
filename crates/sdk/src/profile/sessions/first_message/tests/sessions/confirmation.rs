@@ -18,6 +18,7 @@ use pigeon_crypto::error::DirectoryError;
 use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 
 use super::{grants, send_conflict::OtherHandle, *};
+use crate::scripted::device_list_fetches;
 use crate::{
     port::DirectoryNode, profile::sessions::device_send::test_hook, scripted::ScriptedNode,
 };
@@ -94,23 +95,6 @@ fn node_answering(answers: Vec<DirectoryResponse>) -> DirectoryClient<ScriptedNo
     DirectoryClient::new(ScriptedNode::answering(answers))
 }
 
-fn device_list_fetches(directory: &DirectoryClient<ScriptedNode>) -> usize {
-    directory
-        .node()
-        .requests
-        .iter()
-        .filter(|request| {
-            matches!(
-                request,
-                DirectoryRequest::FetchRecord {
-                    kind: RecordKind::DeviceList,
-                    ..
-                }
-            )
-        })
-        .count()
-}
-
 /// The `DeviceList` bytes the profile of `owner` holds for `of`.
 pub(super) fn held_list_bytes(owner: &Party, of: &Party) -> Vec<u8> {
     owner
@@ -149,7 +133,7 @@ async fn a_bound_record_does_not_send_before_confirmation() {
             matches!(refused, Err(SdkError::Transport(_))),
             "{refused:?}"
         );
-        assert_eq!(device_list_fetches(&node), 1);
+        assert_eq!(device_list_fetches(&node.node().requests), 1);
         assert_eq!(node.node().requests.len(), 1, "no bundle, no identity doc");
         assert!(bob.row_for(&alice).unwrap() == row_before, "still 0x01");
         assert_eq!(held_list_bytes(&bob, &alice), list_before);
@@ -184,7 +168,7 @@ async fn a_record_bound_by_a_first_message_is_still_unconfirmed_after_a_restart(
         1,
         "exactly one request, no bundle and no one-time prekey"
     );
-    assert_eq!(device_list_fetches(&silent), 1);
+    assert_eq!(device_list_fetches(&silent.node().requests), 1);
     // A restart between the failed fetch and the retry changes nothing: the
     // next send fetches and confirms.
     bob.restart();
@@ -215,7 +199,7 @@ async fn no_grant_goes_out_on_an_unconfirmed_record_before_the_fetch_confirms_it
         2,
         "one request per send, no bundle and no one-time prekey"
     );
-    assert_eq!(device_list_fetches(&silent), 2);
+    assert_eq!(device_list_fetches(&silent.node().requests), 2);
     // Once a node confirms, a grant-only message goes like any other.
     let confirmed = grants::grant_only(&bob, &mut alice).await;
     assert!(confirmed.is_ok(), "{confirmed:?}");

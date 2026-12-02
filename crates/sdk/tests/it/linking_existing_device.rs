@@ -45,7 +45,7 @@ use pigeon_crypto::{
     write_grant::WriteGrant,
 };
 use pigeon_platform::clock::{ManualClock, SystemClock};
-use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
+use pigeon_proto::directory::RecordKind;
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_sdk::{
     DeviceAccount, InboxOutcome, Libp2pConnector, LinkingCode, Profile, PublishRequest,
@@ -56,6 +56,7 @@ use pigeon_sdk::{
     port::{DirectoryConnector, DirectoryNode, LinkingConnector, LinkingNode},
 };
 use support::displayed_seed::confirm_new_identity;
+use support::faulty::{FaultPlan, Faulty, Op, Rule};
 use support::node_process::NodeProcess;
 
 const NETWORK: &[u8] = b"public";
@@ -154,16 +155,6 @@ async fn directory_of(
     DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
 }
 
-fn now_ms() -> u64 {
-    u64::try_from(
-        SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_millis(),
-    )
-    .unwrap()
-}
-
 /// The new device: its temporary identity, published at `address`.
 struct NewDevice {
     identity: TemporaryIdentity,
@@ -172,7 +163,7 @@ struct NewDevice {
 
 async fn new_device_publishing(address: &str) -> NewDevice {
     let identity = TemporaryIdentity::generate(&SystemClock).unwrap();
-    let bundle = sign_linking_bundle(&identity, now_ms()).unwrap();
+    let bundle = sign_linking_bundle(&identity, support::now_ms()).unwrap();
     let mut node = Libp2pConnector.connect_linking(address).await.unwrap();
     node.publish_linking_bundle(&bundle).await.unwrap();
     let code = identity.with_nonce(|nonce| {
@@ -385,42 +376,22 @@ async fn a_blob_that_names_the_pending_identity_and_is_dropped_never_reaches_the
     assert!(linking.lock().await.pending().is_some(), "the wait goes on");
 }
 
-/// A connection to the real node that loses the answer to the first `DeviceList`
-/// publish request (the node stores the list) and then loses the network: every
-/// later request fails. It is the lost answer of ADR 0025 A9, with the list at
-/// the node.
-struct LosesTheAnswer<N: DirectoryNode> {
-    inner: N,
-    network_down: bool,
-}
-
-impl<N: DirectoryNode> DirectoryNode for LosesTheAnswer<N> {
-    fn node_peer_id(&self) -> Vec<u8> {
-        self.inner.node_peer_id()
-    }
-
-    async fn request(
-        &mut self,
-        request: DirectoryRequest,
-        via: &pigeon_sdk::port::ViaClient,
-    ) -> Result<DirectoryResponse, TransportError> {
-        if self.network_down {
-            return Err(TransportError::TimedOut);
-        }
-        let is_list_publish = matches!(
-            request,
-            DirectoryRequest::PublishRecord {
-                kind: RecordKind::DeviceList,
-                ..
-            }
-        );
-        let answer = self.inner.request(request, via).await;
-        if is_list_publish {
-            self.network_down = true;
-            return Err(TransportError::TimedOut);
-        }
-        answer
-    }
+/// The rules of a node that loses the answer to the first `DeviceList` publish
+/// request (the node stores the list) and then loses the network: every later
+/// `DeviceList` publish and every `DeviceList` fetch fails (the test sends
+/// nothing else). It is the lost answer of ADR 0025 A9, with the list at the
+/// node.
+fn loses_the_answer_then_the_network() -> [Rule; 3] {
+    let publish = Op::PublishRecord(RecordKind::DeviceList);
+    let fetch = Op::FetchRecord(RecordKind::DeviceList);
+    [
+        Rule::on(publish).call(1).lose(),
+        Rule::on(publish).from(2).fails(TransportError::TimedOut),
+        Rule::on(fetch)
+            .every()
+            .after(publish)
+            .fails(TransportError::TimedOut),
+    ]
 }
 
 /// The `DeviceList` the node serves for the account, as the existing device
@@ -466,10 +437,10 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
         .pending()
         .unwrap()
         .confirm_account_number();
-    let mut lossy = DirectoryClient::new(LosesTheAnswer {
-        inner: Libp2pConnector.connect_directory(&address).await.unwrap(),
-        network_down: false,
-    });
+    let mut lossy = DirectoryClient::new(Faulty::new(
+        Libp2pConnector.connect_directory(&address).await.unwrap(),
+        FaultPlan::new(loses_the_answer_then_the_network()),
+    ));
     // The fresh list is fetched before the publication, so the loss starts
     // with the publish request.
     let ended = linking

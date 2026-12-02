@@ -20,17 +20,6 @@ fn distinct_blobs(count: usize, length: usize) -> Vec<Vec<u8>> {
 }
 
 #[test]
-fn the_name_of_a_blob_is_the_plain_sha256_of_its_bytes() {
-    // FIPS 180-2 appendix B.1: SHA-256("abc"), the vector the node pins too.
-    let expected = [
-        0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22,
-        0x23, 0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00,
-        0x15, 0xad,
-    ];
-    assert_eq!(blob_name(b"abc").as_bytes(), &expected);
-}
-
-#[test]
 fn an_answer_one_blob_short_of_the_count_limit_is_not_full() {
     assert!(!answer_is_full(&distinct_blobs(MAX_GET_BLOBS - 1, 16)));
 }

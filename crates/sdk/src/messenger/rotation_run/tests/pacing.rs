@@ -15,8 +15,9 @@ use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::mailbox_v1::ErrorCode;
 
 use super::{
-    AFTER_EVERY_DEADLINE, SEED_B,
+    AFTER_EVERY_DEADLINE,
     driver::{DEADLINE, TEST_TICK, driven, registered},
+    due_scene,
     mesh::Mesh,
     outcomes,
     queue::{Queue, Run},
@@ -30,14 +31,6 @@ use crate::{
 
 /// The tick of the run while the profile is unlocked (`ROTATION_TICK`).
 const TICK: Duration = Duration::from_secs(10);
-
-/// A scene with one accepted correspondent and a round that is due.
-fn due_scene() -> Scene {
-    let mut scene = Scene::new(b"public", &[(SEED_B, 1)]);
-    scene.revoke_a_sibling();
-    scene.advance(AFTER_EVERY_DEADLINE);
-    scene
-}
 
 fn quota_exceeded() -> TransportError {
     TransportError::Rejected(ErrorCode::QuotaExceeded)

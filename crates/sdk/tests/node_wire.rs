@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use pigeon_crypto::{clock::Clock, mailbox_registration::MailboxRegistration};
+use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_sdk::{
@@ -41,17 +41,6 @@ mod receiver;
 
 const BOB_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 const MARKER: &[u8] = b"PS501-WIRE-MARKER-3b7e90a2";
-
-fn now_ms() -> u64 {
-    u64::try_from(
-        SystemClock
-            .now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis(),
-    )
-    .unwrap()
-}
 
 fn roles(addresses: &[&str]) -> NodeRoles {
     let addresses: Vec<String> = addresses.iter().map(|a| (*a).to_owned()).collect();
@@ -93,7 +82,7 @@ async fn a_mailbox_is_registered_written_and_read_with_its_own_keys_on_a_real_no
             &mailbox.mailbox_id(),
             MARKER.to_vec(),
             mailbox.write_key(),
-            now_ms(),
+            support::now_ms(),
             support::TestSender::new().permit().into(),
         )
         .await
@@ -172,7 +161,7 @@ async fn a_write_with_a_write_key_the_mailbox_does_not_have_is_denied_and_stores
             &mailbox.mailbox_id(),
             MARKER.to_vec(),
             stranger.write_key(),
-            now_ms(),
+            support::now_ms(),
             support::TestSender::new().permit().into(),
         )
         .await;
@@ -198,7 +187,7 @@ async fn a_write_with_a_timestamp_outside_the_replay_window_reports_the_node_tim
         .await
         .unwrap();
     let mut outbound = Libp2pNode::<ClassN>::connect(&address).await.unwrap();
-    let an_hour_ago = now_ms() - 3_600_000;
+    let an_hour_ago = support::now_ms() - 3_600_000;
 
     let result = outbound
         .put(
@@ -213,7 +202,7 @@ async fn a_write_with_a_timestamp_outside_the_replay_window_reports_the_node_tim
     let Some(TransportError::TimestampRefused { node_time_ms }) = result.err() else {
         panic!("expected a timestamp refusal");
     };
-    assert!(node_time_ms.abs_diff(now_ms()) < 60_000);
+    assert!(node_time_ms.abs_diff(support::now_ms()) < 60_000);
 }
 
 #[tokio::test(flavor = "multi_thread")]

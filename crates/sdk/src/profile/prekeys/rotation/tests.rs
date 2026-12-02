@@ -395,6 +395,8 @@ enum Answer {
 }
 
 /// A node's directory connection that keeps the bundles it was sent.
+/// Stays a hand double: it keeps the bundles it is sent and answers each from a
+/// script, which `Mesh` does not keep.
 struct BundleNode {
     peer_id: Vec<u8>,
     /// The answers of the next bundles, one each.

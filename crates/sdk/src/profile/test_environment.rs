@@ -358,6 +358,13 @@ impl FactorSource for UnitKeyStore {
     }
 }
 
+/// A key store that is locked now, so a first run cannot set up T1.
+pub(crate) fn a_locked_store() -> CountingKeyStore {
+    CountingKeyStore::new(Script::answering(Availability::Temporary(
+        TemporaryReason::StoreLocked,
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

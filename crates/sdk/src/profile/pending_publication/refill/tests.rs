@@ -367,6 +367,8 @@ enum Answer {
 }
 
 /// A node's directory connection with a pool: it keeps the batches it was sent.
+/// Stays a hand double: it stores the batches it is sent and counts the pool they
+/// fill, which `Mesh` does not keep.
 struct PoolNode {
     peer_id: Vec<u8>,
     pool: u32,

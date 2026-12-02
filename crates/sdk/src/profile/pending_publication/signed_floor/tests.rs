@@ -9,14 +9,8 @@ use pigeon_store::error::{PrekeyError, StoreError};
 
 use super::super::tests::{disk, publication};
 use super::{SIGNED_FLOOR_RECORD_NAME, StoredFloor};
+use crate::profile::pending_publication::tests::floor;
 use crate::profile::{ProfileError, StoredRecord};
-
-const fn floor(bundle_version: u64, batch_sequence: u64) -> SignedFloor {
-    SignedFloor {
-        bundle_version,
-        batch_sequence,
-    }
-}
 
 #[test]
 fn a_profile_without_the_record_starts_from_the_bootstrap_it_is_given() {

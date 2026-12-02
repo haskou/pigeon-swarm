@@ -24,6 +24,7 @@ use super::{
     revoked_support::{id_reuse_list, key_of, learn},
     *,
 };
+use crate::profile::sessions::first_message::tests::sessions::open_or_link;
 use crate::test_network::network;
 use crate::{
     error::GrantRefusal,
@@ -107,18 +108,6 @@ async fn grant_only_in<N: DirectoryNode>(
             clock(),
         )
         .await
-}
-
-/// `party` opens `blob` through the public reader of its mailbox, the linking
-/// handler first.
-async fn open_or_link(party: &Party, blob: &[u8]) -> InboxOutcome {
-    let handle = party.profile.device_account().unwrap();
-    party
-        .profile
-        .inbox(clock())
-        .open_or_link(&handle, blob)
-        .await
-        .unwrap()
 }
 
 /// Alice and Bob, each with a mailbox in `public` and each the other's

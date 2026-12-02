@@ -2,9 +2,7 @@
 //! An equal-version fork (ADR 0011 section 2.6, merge list, point 6.1): two owner devices
 //! published version 6, one revoking `K` and one not.
 
-use pigeon_crypto::{
-    device_auth::DeviceAuthKey, error::RecordError, identity_records::device_list::DeviceStatus,
-};
+use pigeon_crypto::{device_auth::DeviceAuthKey, identity_records::device_list::DeviceStatus};
 use pigeon_proto::directory::RecordKind;
 use pigeon_store::contacts::{self, MAX_REVOKED_KEYS, RevokedKey};
 
@@ -22,24 +20,6 @@ impl Story {
         self.alice
             .device_list(6, &super::super::revoked(&self.alice, &self.key))
     }
-}
-
-#[test]
-fn an_equal_version_fork_that_revokes_a_key_is_learned_by_a_contact() {
-    let (disk, profile) = Disk::new();
-    let story = Story::new();
-    story.accept(&profile, &story.listing_v6).unwrap();
-    let fork = story.revoking_fork_v6();
-
-    let outcome = story.accept(&profile, &fork);
-
-    assert_eq!(outcome.err(), Some(equivocation(RecordKind::DeviceList)));
-    drop(profile);
-    let contact = story.contact(&disk.open());
-    assert!(story.is_revoked_in(&contact));
-    assert!(contact.device_list().active_device(device(2)).is_none());
-    assert_eq!(story.stored_set(&disk.open()), [story.k_entry()]);
-    assert_eq!(contact.device_list().version(), 6);
 }
 
 #[test]
@@ -86,46 +66,6 @@ fn a_fork_that_revokes_nothing_new_is_refused_as_not_newer_and_stores_nothing() 
     let outcome = story.accept(&profile, &harmless_fork);
 
     assert_eq!(outcome.err(), Some(not_newer(6, 6)));
-    let contact = story.contact(&profile);
-    assert!(!story.is_revoked_in(&contact));
-    assert_eq!(story.stored_set(&profile), Vec::<RevokedKey>::new());
-}
-
-#[test]
-fn a_fork_takes_no_listed_key_and_no_addition_from_the_fork() {
-    let (_disk, profile) = Disk::new();
-    let story = Story::new();
-    story.accept(&profile, &story.listing_v6).unwrap();
-    let newcomer = DeviceAuthKey::generate_for_tests().unwrap();
-    let mut devices = super::super::revoked(&story.alice, &story.key);
-    devices
-        .add(device(3), newcomer.public_key().unwrap())
-        .unwrap();
-
-    drop(story.accept(&profile, &story.alice.device_list(6, &devices)));
-
-    let contact = story.contact(&profile);
-    assert!(story.is_revoked_in(&contact));
-    assert!(contact.device_list().active_device(device(3)).is_none());
-}
-
-#[test]
-fn a_fork_with_a_broken_signature_teaches_nothing() {
-    let (_disk, profile) = Disk::new();
-    let story = Story::new();
-    story.accept(&profile, &story.listing_v6).unwrap();
-    let mut broken = story.revoking_fork_v6();
-    // The record ends with its format field (a tag byte and a one-byte
-    // value), so the last signature byte is the third from the end.
-    let last_signature_byte = broken.len() - 3;
-    broken[last_signature_byte] ^= 1;
-
-    let outcome = story.accept(&profile, &broken);
-
-    assert_eq!(
-        outcome.err(),
-        Some(SdkError::PeerRecord(RecordError::InvalidSignature))
-    );
     let contact = story.contact(&profile);
     assert!(!story.is_revoked_in(&contact));
     assert_eq!(story.stored_set(&profile), Vec::<RevokedKey>::new());

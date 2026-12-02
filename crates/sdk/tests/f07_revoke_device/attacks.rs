@@ -44,6 +44,7 @@ use super::{
         network,
     },
 };
+use crate::support;
 
 /// The size of the blob the test puts: one bucket of a mailbox blob.
 const BLOB_BYTES: usize = 4096;
@@ -80,16 +81,6 @@ pub fn opened_error(error: &InboxError) -> Opened {
     }
 }
 
-fn now_ms() -> u64 {
-    u64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis(),
-    )
-    .unwrap()
-}
-
 impl World {
     /// A `Put` into the mailbox of the first device signed with the private write
     /// key the second device holds for it; a fresh blob each time.
@@ -116,7 +107,7 @@ impl World {
                 &target,
                 blob,
                 grant.write_key(),
-                now_ms(),
+                support::now_ms(),
                 self.sender.permit().into(),
             )
             .await;

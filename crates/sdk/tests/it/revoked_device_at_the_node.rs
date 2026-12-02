@@ -89,16 +89,6 @@ fn answer_of<T>(result: Result<T, TransportError>) -> Answer {
     }
 }
 
-fn now_ms() -> u64 {
-    u64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis(),
-    )
-    .unwrap()
-}
-
 async fn directory_of(
     address: &str,
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
@@ -118,8 +108,14 @@ async fn put_with(address: &str, mailbox: &MailboxId, key: &MailboxWriteKey) -> 
         .to_be_bytes();
     blob[..stamp.len()].copy_from_slice(&stamp);
     answer_of(
-        node.put(mailbox, blob, key, now_ms(), sender.permit().into())
-            .await,
+        node.put(
+            mailbox,
+            blob,
+            key,
+            support::now_ms(),
+            sender.permit().into(),
+        )
+        .await,
     )
 }
 

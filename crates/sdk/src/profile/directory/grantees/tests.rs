@@ -13,9 +13,9 @@ use pigeon_crypto::{
     account::AccountId, device_auth::DeviceAuthKey, mothers, registration_id::RegistrationId,
 };
 use pigeon_platform::clock::ManualClock;
-use pigeon_store::correspondents::trust::PqKeyBytes;
 
 use crate::profile::Profile;
+use crate::test_seed::pq_key_of;
 
 const PASSWORD: &str = "grantees test password";
 
@@ -72,17 +72,6 @@ impl Owner {
         let grantees = self.profile.grantees().unwrap();
         (grantees.accounts, grantees.skipped)
     }
-}
-
-/// The ML-DSA-87 key of the account of `seed`, as the key of another identity.
-fn pq_key_of(seed: &[u8; 64]) -> PqKeyBytes {
-    *Account::from_seed_bytes(seed, RegistrationId::generate())
-        .unwrap()
-        .identity_pq()
-        .unwrap()
-        .public_key()
-        .unwrap()
-        .as_bytes()
 }
 
 fn ascending(mut accounts: Vec<AccountId>) -> Vec<AccountId> {

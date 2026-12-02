@@ -27,8 +27,9 @@
 // failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::PathBuf;
-use std::process::Command;
+#[path = "support/clippy_run.rs"]
+mod clippy_run;
+use clippy_run::{crate_directory, run_clippy};
 
 /// The negative-control example.
 const CONTROL: &str = "forbidden_key_protection_calls";
@@ -70,45 +71,6 @@ const ENTRIES: &[&str] = &[
 /// The banned crate-private paths, reached once by the control inside the
 /// crate (`src/profile/key_protection/ban_control.rs`).
 const INTERNAL_ENTRIES: &[&str] = &["pigeon_sdk::profile::key_protection::set_up::draft_root_key"];
-
-fn crate_directory() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-/// Every `cargo` this file starts, without `CLIPPY_CONF_DIR`: set by a nextest
-/// setup script or the caller's shell it would point clippy at another
-/// configuration file.
-fn cargo_command() -> Command {
-    let mut command = Command::new(env!("CARGO"));
-    command.env_remove("CLIPPY_CONF_DIR");
-    command
-}
-
-/// Runs `cargo clippy` for this package with `extra` arguments and the
-/// disallowed lints denied (every other warning allowed), returning (success,
-/// stderr).
-fn run_clippy(extra: &[&str]) -> (bool, String) {
-    let output = cargo_command()
-        .args(["clippy", "--locked", "--manifest-path"])
-        .arg(crate_directory().join("Cargo.toml"))
-        .args(extra)
-        .args([
-            "--",
-            "-A",
-            "warnings",
-            "-D",
-            "clippy::disallowed_methods",
-            "-D",
-            "clippy::disallowed_types",
-        ])
-        .env("CARGO_TERM_COLOR", "never")
-        .output()
-        .expect("cargo clippy can be started");
-    (
-        output.status.success(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
-}
 
 /// The `path = "..."` values of the key-protection bans block of `clippy.toml`.
 fn banned_in_the_block() -> Vec<String> {

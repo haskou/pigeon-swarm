@@ -5,10 +5,7 @@
 //! that serves the account's real list; the flows against real nodes are in
 //! `tests/it/recovery/publication_move.rs`.
 
-use std::{
-    future::Future,
-    time::{Duration, UNIX_EPOCH},
-};
+use std::time::{Duration, UNIX_EPOCH};
 
 use pigeon_core::registration::{
     resign::SignedFloor,
@@ -18,17 +15,18 @@ use pigeon_crypto::{
     identity_records::device_list::VerifiedDeviceList, prekey_batch::VerifiedPrekeyBatch,
 };
 use pigeon_platform::clock::ManualClock;
-use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
+use pigeon_proto::directory::DirectoryResponse;
 use pigeon_store::private_prekeys;
 use zeroize::Zeroizing;
 
 use super::super::replacement::HeldSet;
 use super::super::{Exit, PendingPublication, Reached, StoredFloor, kept_for_this_node, write};
+use crate::profile::pending_publication::tests::ids_of;
 use crate::{
     directory::DirectoryClient,
-    error::{SdkError, TransportError},
+    error::SdkError,
     new_device_draft::PublishKeysError,
-    port::{DirectoryNode, ViaClient},
+    port::DirectoryNode,
     profile::{
         ProfileError, StoredRecord,
         devices::own_observation::tests::{Scene, new_key},
@@ -52,32 +50,12 @@ const DAY: u64 = 86_400;
 /// The address the other node is reached at.
 const OTHER_ADDRESS: &str = "/ip4/127.0.0.1/tcp/4002/p2p/the-other-node";
 
-/// A node with its own peer id, answering from a script.
-struct Node {
-    peer_id: Vec<u8>,
-    script: ScriptedNode,
-}
-
-impl DirectoryNode for Node {
-    fn node_peer_id(&self) -> Vec<u8> {
-        self.peer_id.clone()
-    }
-
-    fn request(
-        &mut self,
-        request: DirectoryRequest,
-        via: &ViaClient,
-    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
-        self.script.request(request, via)
-    }
-}
-
 /// A node named `peer_id` that serves `list` when the list is fetched.
-fn node_serving(peer_id: &[u8], list: Vec<u8>) -> DirectoryClient<Node> {
-    DirectoryClient::new(Node {
-        peer_id: peer_id.to_vec(),
-        script: ScriptedNode::answering(vec![DirectoryResponse::FetchRecord { record: list }]),
-    })
+fn node_serving(peer_id: &[u8], list: Vec<u8>) -> DirectoryClient<ScriptedNode> {
+    DirectoryClient::new(
+        ScriptedNode::answering(vec![DirectoryResponse::FetchRecord { record: list }])
+            .named(peer_id),
+    )
 }
 
 /// The list at version 2 that lists this device, as the other node serves it.
@@ -185,17 +163,6 @@ fn held_now(scene: &Scene) -> private_prekeys::HeldPrekeys {
         .unwrap()
 }
 
-fn ids_of(publication: &PendingPublication) -> Vec<u32> {
-    let mut ids: Vec<u32> = publication
-        .batch
-        .one_time_prekeys
-        .iter()
-        .map(|key| key.id)
-        .collect();
-    ids.sort_unstable();
-    ids
-}
-
 fn sorted(mut ids: Vec<u32>) -> Vec<u32> {
     ids.sort_unstable();
     ids
@@ -220,7 +187,7 @@ async fn a_refusal_inside_24_h_makes_no_request_and_writes_only_the_first_refusa
     assert_eq!(node_address, kept.kept.node_address());
     assert_eq!(node_peer_id, kept.kept.node_peer_id());
     assert_eq!(may_move_after, REFUSED_AT + DAY);
-    assert!(other.into_node().script.requests.is_empty(), "no request");
+    assert!(other.into_node().requests.is_empty(), "no request");
     let after = kept.snapshot();
     assert_eq!(
         after[..3],
@@ -239,10 +206,8 @@ async fn a_refusal_inside_24_h_makes_no_request_and_writes_only_the_first_refusa
 async fn a_publication_for_the_node_reached_is_sent_as_it_is_and_nothing_is_written() {
     let kept = Kept::new();
     let before = kept.snapshot();
-    let mut same = DirectoryClient::new(Node {
-        peer_id: kept.kept.node_peer_id().to_vec(),
-        script: ScriptedNode::answering(Vec::new()),
-    });
+    let mut same =
+        DirectoryClient::new(ScriptedNode::answering(Vec::new()).named(kept.kept.node_peer_id()));
 
     let sent = kept.call(&mut same, REFUSED_AT + 10 * DAY).await.unwrap();
 
@@ -298,7 +263,7 @@ async fn a_damaged_first_refusal_refuses_the_call_typed_and_signs_nothing() {
         ))
     ));
     assert_eq!(kept.snapshot(), before);
-    assert!(other.into_node().script.requests.is_empty(), "no request");
+    assert!(other.into_node().requests.is_empty(), "no request");
 }
 
 #[tokio::test]
@@ -415,7 +380,7 @@ async fn a_removed_device_signs_nothing_at_the_move() {
         "{outcome:?}"
     );
     assert_eq!(kept.snapshot(), before, "nothing signed or written");
-    assert!(other.into_node().script.requests.is_empty(), "no request");
+    assert!(other.into_node().requests.is_empty(), "no request");
 }
 
 #[tokio::test]

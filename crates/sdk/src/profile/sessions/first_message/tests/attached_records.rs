@@ -5,43 +5,10 @@
 //! both signatures).
 
 use pigeon_crypto::error::RecordError;
-use pigeon_proto::identity_records::{DeviceList, IdentityDoc, RecordSignature, Signed};
 
 use super::*;
 use crate::profile::devices::grants::receive::Received;
-
-/// Which of the two signatures of a record a test breaks.
-#[derive(Clone, Copy)]
-enum Part {
-    Classical,
-    PostQuantum,
-}
-
-const BOTH_PARTS: [Part; 2] = [Part::Classical, Part::PostQuantum];
-
-fn broken(signature: &RecordSignature, part: Part) -> RecordSignature {
-    let mut classical = *signature.classical();
-    let mut post_quantum = Box::new(*signature.post_quantum());
-    match part {
-        Part::Classical => classical[0] ^= 1,
-        Part::PostQuantum => post_quantum[0] ^= 1,
-    }
-    RecordSignature::new(classical, post_quantum)
-}
-
-/// `record` with one bit of one signature flipped.
-fn identity_doc_with_broken(record: &[u8], part: Part) -> Vec<u8> {
-    let mut signed = Signed::<IdentityDoc>::decode(record).unwrap();
-    signed.signature = broken(&signed.signature, part);
-    signed.encode().unwrap()
-}
-
-/// `record` with one bit of one signature flipped.
-fn device_list_with_broken(record: &[u8], part: Part) -> Vec<u8> {
-    let mut signed = Signed::<DeviceList>::decode(record).unwrap();
-    signed.signature = broken(&signed.signature, part);
-    signed.encode().unwrap()
-}
+use crate::test_broken_records::{BOTH_PARTS, device_list_with_broken, identity_doc_with_broken};
 
 /// Signs with the account keys of `alice`.
 pub(super) fn signed_by<T>(alice: &Sender, sign: impl FnOnce(&RecordSigner<'_>) -> T) -> T {

@@ -17,9 +17,9 @@ use pigeon_crypto::{
     account::AccountId, clock::Clock, device_auth::DeviceAuthKey, registration_id::RegistrationId,
 };
 
-use pigeon_store::correspondents::trust::PqKeyBytes;
-
 use crate::profile::Profile;
+use crate::test_seed::account_id_of;
+use crate::test_seed::pq_key_of;
 
 const OWNER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_c();
 const ALICE_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
@@ -75,14 +75,6 @@ impl Owner {
             .accept_contact(&account_id, &records.identity_doc, &records.device_list)
             .unwrap();
         account_id
-    }
-
-    /// The account of `seed`, which is no contact of this profile.
-    fn account_without_contact(seed: &[u8; 64]) -> AccountId {
-        Account::from_seed_bytes(seed, RegistrationId::generate())
-            .unwrap()
-            .account_id()
-            .unwrap()
     }
 
     fn carried(&self) -> (Vec<[u8; 32]>, usize) {
@@ -144,7 +136,7 @@ fn a_contact_that_is_not_a_correspondent_is_not_carried() {
 #[test]
 fn a_correspondent_without_a_contact_is_not_carried() {
     let owner = Owner::new();
-    let unknown = Owner::account_without_contact(ALICE_SEED);
+    let unknown = account_id_of(ALICE_SEED);
     owner.profile.add_correspondent(&unknown).unwrap();
 
     assert_eq!(owner.carried(), (Vec::new(), 0));
@@ -171,7 +163,7 @@ fn a_malformed_contact_record_is_not_carried_and_is_reported() {
     let owner = Owner::new();
     let sound = owner.contact(BOB_SEED);
     owner.profile.add_correspondent(&sound).unwrap();
-    let damaged = Owner::account_without_contact(ALICE_SEED);
+    let damaged = account_id_of(ALICE_SEED);
     owner.profile.add_correspondent(&damaged).unwrap();
     owner.profile.damage_contact_record_for_tests(&damaged);
 
@@ -204,17 +196,6 @@ fn the_carried_accounts_are_strictly_ascending_whatever_the_order_they_were_acce
     assert_eq!(accounts.len(), 3);
     assert!(accounts.is_sorted_by(|left, right| left < right));
     assert_eq!(skipped, 0);
-}
-
-/// The ML-DSA-87 key of the account of `seed`, as the key of another identity.
-fn pq_key_of(seed: &[u8; 64]) -> PqKeyBytes {
-    *Account::from_seed_bytes(seed, RegistrationId::generate())
-        .unwrap()
-        .identity_pq()
-        .unwrap()
-        .public_key()
-        .unwrap()
-        .as_bytes()
 }
 
 /// A correspondent that is a contact, accepted as the user would.

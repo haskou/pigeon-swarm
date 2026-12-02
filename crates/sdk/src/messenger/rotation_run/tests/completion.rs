@@ -6,20 +6,8 @@
 //! pending; a restart between the registration and the queueing resumes without
 //! signing a second version.
 
-use super::{
-    AFTER_EVERY_DEADLINE, SEED_B, outcomes,
-    queue::Queue,
-    scene::{Scene, two_node_roles},
-};
+use super::{due_scene, outcomes, queue::Queue, scene::two_node_roles};
 use crate::messenger::{PendingStep, RoundOutcome, RoundReport};
-
-/// A scene with one accepted correspondent, a revoked sibling and a due round.
-fn due_scene() -> Scene {
-    let mut scene = Scene::new(b"public", &[(SEED_B, 1)]);
-    scene.revoke_a_sibling();
-    scene.advance(AFTER_EVERY_DEADLINE);
-    scene
-}
 
 #[tokio::test]
 async fn a_round_completes_when_the_version_is_accepted_and_the_messages_are_queued() {

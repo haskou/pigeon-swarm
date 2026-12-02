@@ -24,25 +24,6 @@ fn is_name_refusal(opened: &Result<Profile, ProfileError>) -> bool {
     )
 }
 
-/// Makes `link` a symbolic link to `target` with the system's `ln -s`, so this
-/// crate carries no platform cfg (spec section 2.2). `false` where the system
-/// has no `ln` (Windows): the caller then has nothing to check and returns.
-fn symlink(target: &str, link: &Path) -> bool {
-    match std::process::Command::new("ln")
-        .arg("-s")
-        .arg(target)
-        .arg(link)
-        .status()
-    {
-        Ok(status) => {
-            assert!(status.success(), "ln -s failed: {status}");
-            true
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-        Err(error) => panic!("ln -s could not run: {error}"),
-    }
-}
-
 /// A profile created at `<directory>/profile.db`, closed, and the link
 /// `<directory>/link.db` to its database file; `None` where the platform makes
 /// no link.
@@ -52,7 +33,7 @@ fn profile_and_link(directory: &tempfile::TempDir) -> Option<(PathBuf, PathBuf)>
     {
         drop(Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap());
     }
-    symlink("profile.db", &link).then_some((path, link))
+    test_files::link_directory("profile.db", &link).then_some((path, link))
 }
 
 /// The open through the link takes the key file of the target, not
@@ -103,7 +84,7 @@ fn the_check_of_a_new_profile_sees_the_profile_on_either_spelling() {
 fn a_profile_is_not_created_through_a_dangling_link() {
     let directory = tempfile::tempdir().unwrap();
     let link = directory.path().join("link.db");
-    if !symlink("profile.db", &link) {
+    if !test_files::link_directory("profile.db", &link) {
         return;
     }
 
@@ -133,7 +114,7 @@ fn a_creation_through_a_linked_directory_ends_at_the_canonical_database() {
     let real = directory.path().join("real");
     test_files::create_dir(&real).unwrap();
     let link = directory.path().join("link");
-    if !symlink("real", &link) {
+    if !test_files::link_directory("real", &link) {
         return;
     }
 

@@ -22,64 +22,26 @@
     reason = "the messaging futures hold a libp2p connection and the sessions; the test awaits them once, on its own stack"
 )]
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use pigeon_crypto::intro_queue_key::intro_queue_key;
 use pigeon_platform::clock::SystemClock;
-use pigeon_sdk::{
-    InboxOutcome, Messenger,
-    messenger::{Delivery, MIN_RECEIVE_POLL_INTERVAL, Receiver},
-    port::{IntroNode, OwnMailboxNode},
-};
+use pigeon_sdk::{Messenger, messenger::Delivery};
 
 use super::{
     LATE_MESSAGES, node_store,
     tap::Actor,
     world::{BUNDLE_NODE, World, account_roles, contact_roles, network},
 };
+use crate::support::{control_of, text_of};
 
 /// What B writes first, and then again.
 const TEXT_ONE: &[u8] = b"F07 first message, contact to the account";
 const TEXT_TWO: &[u8] = b"F07 second message, contact to the account";
-/// How long a device may wait for a message that was already sent.
-const MESSAGE_WAIT: Duration = Duration::from_secs(60);
 
 /// The text of late message `index`.
 fn late_text(index: usize) -> Vec<u8> {
     format!("F07 late message {index} of the second device").into_bytes()
-}
-
-/// The next text `inbox` yields, its sender confirmed or not, skipping control
-/// messages.
-async fn text_of<N: OwnMailboxNode, I: IntroNode>(inbox: &mut Receiver<'_, N, I>) -> Vec<u8> {
-    loop {
-        match inbox
-            .receive(MESSAGE_WAIT, MIN_RECEIVE_POLL_INTERVAL)
-            .await
-            .unwrap()
-        {
-            InboxOutcome::Message(plaintext, _) | InboxOutcome::UnconfirmedMessage(plaintext) => {
-                return plaintext.to_vec();
-            }
-            InboxOutcome::Control => {}
-            InboxOutcome::Linking(_) => panic!("the linking took a blob of a messaging step"),
-        }
-    }
-}
-
-/// Waits until `inbox` yields a control message (a grant-only message).
-async fn control_of<N: OwnMailboxNode, I: IntroNode>(inbox: &mut Receiver<'_, N, I>) {
-    match inbox
-        .receive(MESSAGE_WAIT, MIN_RECEIVE_POLL_INTERVAL)
-        .await
-        .unwrap()
-    {
-        InboxOutcome::Control => {}
-        InboxOutcome::Message(..) | InboxOutcome::UnconfirmedMessage(_) => {
-            panic!("a grant-only message was expected, a text arrived")
-        }
-        InboxOutcome::Linking(_) => panic!("the linking took a blob of a messaging step"),
-    }
 }
 
 impl World {

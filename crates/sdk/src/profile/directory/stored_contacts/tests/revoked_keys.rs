@@ -191,19 +191,6 @@ fn a_newer_list_that_carries_the_revocation_leaves_the_key_in_the_set_once() {
 }
 
 #[test]
-fn the_same_older_list_again_teaches_nothing_and_is_refused() {
-    let (_disk, profile) = Disk::new();
-    let story = Story::new();
-    story.accept(&profile, &story.listing_v6).unwrap();
-    story.accept(&profile, &story.revoking_v4).unwrap();
-
-    let again = story.accept(&profile, &story.revoking_v4);
-
-    assert_eq!(again.err(), Some(not_newer(4, 6)));
-    assert_eq!(story.stored_set(&profile), [story.k_entry()]);
-}
-
-#[test]
 fn an_older_list_that_revokes_nothing_new_is_refused_as_before() {
     let (_disk, profile) = Disk::new();
     let story = Story::new();
@@ -216,6 +203,13 @@ fn an_older_list_that_revokes_nothing_new_is_refused_as_before() {
 
     assert_eq!(outcome.err(), Some(not_newer(3, 6)));
     assert_eq!(story.stored_set(&profile), Vec::<RevokedKey>::new());
+
+    // The same older list a second time, once its revocation was learned.
+    story.accept(&profile, &story.revoking_v4).unwrap();
+    let again = story.accept(&profile, &story.revoking_v4);
+
+    assert_eq!(again.err(), Some(not_newer(4, 6)));
+    assert_eq!(story.stored_set(&profile), [story.k_entry()]);
 }
 
 #[test]
@@ -241,23 +235,6 @@ fn an_older_list_with_a_broken_signature_teaches_nothing() {
 }
 
 #[test]
-fn an_older_list_of_another_account_teaches_nothing() {
-    let (_disk, profile) = Disk::new();
-    let story = Story::new();
-    story.accept(&profile, &story.listing_v6).unwrap();
-    let bob = Person::new(super::BOB_SEED);
-    let bobs_list = bob.device_list(4, &bob.first_devices());
-
-    let outcome = story.accept(&profile, &bobs_list);
-
-    assert_eq!(
-        outcome.err(),
-        Some(SdkError::PeerRecord(RecordError::WrongAccount))
-    );
-    assert_eq!(story.stored_set(&profile), Vec::<RevokedKey>::new());
-}
-
-#[test]
 fn the_same_list_served_again_does_not_bring_a_revoked_device_back() {
     let (disk, profile) = Disk::new();
     let story = Story::new();
@@ -269,6 +246,7 @@ fn the_same_list_served_again_does_not_bring_a_revoked_device_back() {
     // A node serves version 6 again: it lists `K` as active.
     let again = story.accept(&reopened, &story.listing_v6).unwrap();
 
+    assert!(again.device_list().active_device(device(1)).is_some());
     assert!(again.device_list().active_device(device(2)).is_none());
     assert!(story.is_revoked_in(&story.contact(&reopened)));
     // Control: the served list alone, without what the contact holds, has
@@ -278,24 +256,9 @@ fn the_same_list_served_again_does_not_bring_a_revoked_device_back() {
     assert!(alone.active_device(device(2)).is_some());
 }
 
-#[test]
-fn the_same_list_served_again_still_selects_the_active_device() {
-    let (disk, profile) = Disk::new();
-    let story = Story::new();
-    story.accept(&profile, &story.listing_v6).unwrap();
-    story.accept(&profile, &story.revoking_v4).unwrap();
-    drop(profile);
-    let reopened = disk.open();
-
-    let again = story.accept(&reopened, &story.listing_v6).unwrap();
-
-    assert!(again.device_list().active_device(device(1)).is_some());
-    assert!(story.is_revoked_in(&story.contact(&reopened)));
-}
-
 mod cap;
 mod device_notices;
-mod floor_implied;
+pub(super) mod floor_implied;
 mod fork;
 mod key_set;
 mod notice_bound;

@@ -20,6 +20,7 @@ use super::super::{
     test_environment::{CountingKeyStore, Script, StoreCall, with_key_store},
 };
 use super::*;
+use crate::test_files::sibling;
 
 /// The tier of the profile a test plants (ADR 0008 section 2.3).
 #[derive(Debug, Clone, Copy)]
@@ -48,24 +49,6 @@ fn seed() -> Seed {
     crate::test_seed::from_provisioning(SEED).unwrap()
 }
 
-/// `<db><suffix>`, by the names of ADR 0008 section 2.10.
-fn sibling_of(database: &Path, suffix: &str) -> PathBuf {
-    let mut name = database.as_os_str().to_owned();
-    name.push(suffix);
-    name.into()
-}
-
-/// The name and bytes of every file in `directory` but the lock sidecar.
-fn files_of(directory: &Path) -> Vec<(String, Vec<u8>)> {
-    file_names(directory)
-        .into_iter()
-        .map(|name| {
-            let bytes = std::fs::read(directory.join(&name)).unwrap();
-            (name, bytes)
-        })
-        .collect()
-}
-
 /// Creates a profile at `database` under `store`, closes it, and moves its
 /// database into `elsewhere`: what a user who moved the database away (a
 /// backup, a clean-up, a sync tool) leaves at the path. Returns where the
@@ -92,8 +75,8 @@ fn plant_a_profile_whose_database_moved_away(
 /// rename leaves it.
 fn plant_an_incomplete_creation(database: &Path) {
     drop(Profile::open_or_create(database, PASSWORD.as_bytes(), SEED).unwrap());
-    test_files::rename(database, sibling_of(database, ".creating")).unwrap();
-    assert!(sibling_of(database, ".rootkey").is_file());
+    test_files::rename(database, sibling(database, ".creating")).unwrap();
+    assert!(sibling(database, ".rootkey").is_file());
 }
 
 // ---- a database the user moved away ----
@@ -212,8 +195,8 @@ fn an_unconfirmed_open_refuses_an_incomplete_creation_and_removes_nothing() {
 fn the_refusal_comes_before_the_key_file_is_read() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    test_files::write(sibling_of(&path, ".rootkey"), b"not a key file").unwrap();
-    test_files::write(sibling_of(&path, ".creating"), b"a staging database").unwrap();
+    test_files::write(sibling(&path, ".rootkey"), b"not a key file").unwrap();
+    test_files::write(sibling(&path, ".creating"), b"a staging database").unwrap();
     let before = files_of(directory.path());
 
     let existing =
@@ -301,7 +284,7 @@ struct WatchesTheStaging {
 impl WatchesTheStaging {
     fn at(database: &Path) -> Self {
         Self {
-            staging: sibling_of(database, ".creating"),
+            staging: sibling(database, ".creating"),
             seen: Mutex::new(Vec::new()),
         }
     }

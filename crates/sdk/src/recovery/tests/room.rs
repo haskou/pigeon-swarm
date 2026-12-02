@@ -11,30 +11,20 @@ use pigeon_crypto::{identity_records::AccountKeys, prekeys::MAX_HELD_ONE_TIME_PR
 use pigeon_proto::directory::DirectoryResponse;
 use pigeon_store::error::{PrekeyError, StoreError};
 
-use super::TestClock;
+use super::request;
 use crate::{
     directory::DirectoryClient,
     error::SdkError,
     profile::{Profile, own_observation::tests::Scene, pending_publication::PublicationState},
     recovery::{
         RecoveryError,
-        publication::{KeysRequest, ToPublish, publish_device_keys},
+        publication::{ToPublish, publish_device_keys},
     },
     scripted::ScriptedNode,
 };
 
-const ADDRESS: &str = "/ip4/127.0.0.1/tcp/4001/p2p/a-scripted-node";
 /// The size of the first batch: the held set every test starts from.
 const FIRST_BATCH: usize = 2;
-
-fn request<'a>(account: &'a Account, keys: &'a AccountKeys) -> KeysRequest<'a> {
-    KeysRequest {
-        account,
-        keys,
-        node_address: ADDRESS,
-        clock: &TestClock,
-    }
-}
 
 /// A profile that already published a batch of [`FIRST_BATCH`] keys, and what
 /// a refused second publication must leave as it is.

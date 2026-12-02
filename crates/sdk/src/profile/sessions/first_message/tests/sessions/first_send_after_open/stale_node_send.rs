@@ -22,11 +22,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-use pigeon_crypto::{
-    device::DeviceId, identity_records::device_list::RemoteDevice, mailbox_write_proof::PutSigner,
-};
 use pigeon_proto::directory::DirectoryResponse;
-use pigeon_proto::mailbox_id::MailboxId;
 
 use super::super::{
     revoked_support::{key_of, revoking_list, rows_of_key},
@@ -34,16 +30,18 @@ use super::super::{
 };
 use crate::{
     ContactCard, Messenger, NodeRoles,
-    error::{IntroSendError, TransportError},
+    error::TransportError,
     messenger::Delivery,
-    port::{
-        DirectoryConnector, DirectoryNode, IntroNode, NodeConnector, OutboundNode, OwnIntroQueue,
-        OwnMailboxNode, PutPermit, SendPermit, ViaClient,
-    },
+    port::{DirectoryConnector, DirectoryNode, NodeConnector, ViaClient},
+    test_mesh::Mesh,
 };
 
 /// The directory of one node that every connection of the connector shares: what
 /// the test publishes into it is what the next connection is served.
+///
+/// Stays a hand double: it serves back what is published into one shared
+/// `MemoryDirectory`, so a publish changes the next fetch; `Mesh` keeps no
+/// publish.
 struct SharedDirectory(Arc<Mutex<MemoryDirectory>>);
 
 /// Runs `future`, which a [`MemoryDirectory`] answer always is ready, to its
@@ -70,102 +68,30 @@ impl DirectoryNode for SharedDirectory {
     }
 }
 
-/// The class U side: takes a registration and holds no blob.
-struct EmptyMailbox;
-
-impl OwnMailboxNode for EmptyMailbox {
-    fn register(
-        &mut self,
-        _record: &pigeon_crypto::mailbox_registration::MailboxRegistration,
-        _permit: SendPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        std::future::ready(Ok(()))
-    }
-
-    fn fetch(
-        &mut self,
-        _mailbox_key: &pigeon_crypto::mailbox_key::MailboxKey,
-    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        std::future::ready(Ok(Vec::new()))
-    }
-
-    fn confirm(
-        &mut self,
-        _mailbox_key: &pigeon_crypto::mailbox_key::MailboxKey,
-        _confirm_ts_ms: u64,
-        _digests: &pigeon_proto::mailbox_v1::MailboxBlobDigests,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        std::future::ready(Ok(()))
-    }
-}
-
-/// The class N side: takes every intro and records the device it was left for.
-struct IntroQueues(Arc<Mutex<Vec<DeviceId>>>);
-
-impl OutboundNode for IntroQueues {
-    fn put(
-        &mut self,
-        _mailbox: &MailboxId,
-        _blob: Vec<u8>,
-        _write_key: &dyn PutSigner,
-        _timestamp_ms: u64,
-        _permit: PutPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        std::future::ready(Err(TransportError::TimedOut))
-    }
-}
-
-impl IntroNode for IntroQueues {
-    fn send_intro(
-        &mut self,
-        device: &RemoteDevice,
-        _blob: Vec<u8>,
-        _permit: SendPermit<'_>,
-    ) -> impl Future<Output = Result<(), IntroSendError>> + Send {
-        self.0.lock().unwrap().push(device.device_id());
-        std::future::ready(Ok(()))
-    }
-
-    fn read_own_intro(
-        &mut self,
-        _own: &OwnIntroQueue<'_>,
-        _permit: SendPermit<'_>,
-    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        std::future::ready(Ok(Vec::new()))
-    }
-
-    fn confirm_own_intro(
-        &mut self,
-        _own: &OwnIntroQueue<'_>,
-        _names: &pigeon_proto::mailbox_v1::IntroBlobNames,
-        _permit: SendPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        std::future::ready(Ok(()))
-    }
-}
-
-/// One node, reached by every connection of every class.
+/// One node, reached by every connection of every class: the directory of the
+/// records the test publishes into, and the mesh that takes the registrations
+/// and the intros.
 struct StaleNode {
     directory: Arc<Mutex<MemoryDirectory>>,
-    introduced: Arc<Mutex<Vec<DeviceId>>>,
+    mesh: Mesh,
 }
 
 impl NodeConnector for StaleNode {
-    type Own = EmptyMailbox;
-    type Outbound = IntroQueues;
+    type Own = <Mesh as NodeConnector>::Own;
+    type Outbound = <Mesh as NodeConnector>::Outbound;
 
     fn connect_own(
         &self,
-        _address: &str,
-    ) -> impl Future<Output = Result<EmptyMailbox, TransportError>> + Send {
-        std::future::ready(Ok(EmptyMailbox))
+        address: &str,
+    ) -> impl Future<Output = Result<Self::Own, TransportError>> + Send {
+        self.mesh.connect_own(address)
     }
 
     fn connect_outbound(
         &self,
-        _address: &str,
-    ) -> impl Future<Output = Result<IntroQueues, TransportError>> + Send {
-        std::future::ready(Ok(IntroQueues(Arc::clone(&self.introduced))))
+        address: &str,
+    ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + Send {
+        self.mesh.connect_outbound(address)
     }
 }
 
@@ -219,7 +145,7 @@ fn the_node_of(bob: &mut Party) -> StaleNode {
     .into_node();
     StaleNode {
         directory: Arc::new(Mutex::new(node)),
-        introduced: Arc::new(Mutex::new(Vec::new())),
+        mesh: Mesh::default(),
     }
 }
 
@@ -232,10 +158,7 @@ async fn a_stale_node_lets_a_send_reach_a_revoked_key_until_it_serves_the_revoki
     send(&alice, &mut bob, b"an earlier open").await.unwrap();
     alice.restart();
     let stale_node = the_node_of(&mut bob);
-    let (directory, introduced) = (
-        Arc::clone(&stale_node.directory),
-        Arc::clone(&stale_node.introduced),
-    );
+    let (directory, mesh) = (Arc::clone(&stale_node.directory), stale_node.mesh.clone());
     let messenger = Messenger::new(stale_node, &alice.profile, clock()).unwrap();
     let address = format!("/ip4/10.0.0.1/tcp/4001/p2p/{}", libp2p::PeerId::random());
     let mut inbox = messenger
@@ -260,7 +183,10 @@ async fn a_stale_node_lets_a_send_reach_a_revoked_key_until_it_serves_the_revoki
         exposed.devices(),
         &[(bob.account.device_id(), Delivery::Intro)]
     );
-    assert_eq!(*introduced.lock().unwrap(), [bob.account.device_id()]);
+    assert_eq!(
+        mesh.intro_recipients(),
+        [(*bob.account_id().as_bytes(), bob.account.device_id().get())]
+    );
     assert_eq!(
         lists_asked(&directory) - lists_before,
         1,
@@ -290,7 +216,7 @@ async fn a_stale_node_lets_a_send_reach_a_revoked_key_until_it_serves_the_revoki
 
     assert!(after.devices().is_empty(), "{:?}", after.devices());
     assert_eq!(
-        introduced.lock().unwrap().len(),
+        mesh.intro_recipients().len(),
         1,
         "nothing more was delivered"
     );
@@ -315,7 +241,7 @@ async fn a_stale_node_lets_a_send_reach_a_revoked_key_until_it_serves_the_revoki
 async fn a_product_send_whose_list_revokes_the_device_confirms_none_of_its_messages() {
     let (alice, mut bob) = super::restored_before_a_revocation().await;
     let node = the_node_of(&mut bob);
-    let introduced = Arc::clone(&node.introduced);
+    let mesh = node.mesh.clone();
     let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
     let address = format!("/ip4/10.0.0.1/tcp/4001/p2p/{}", libp2p::PeerId::random());
     let mut inbox = messenger
@@ -333,7 +259,7 @@ async fn a_product_send_whose_list_revokes_the_device_confirms_none_of_its_messa
         .unwrap();
 
     assert!(report.devices().is_empty(), "{:?}", report.devices());
-    assert!(introduced.lock().unwrap().is_empty());
+    assert_eq!(mesh.intro_attempts(), 0, "no intro was sent");
     assert!(
         alice.profile.lists_fetched.confirm(&bob.remote()).is_none(),
         "the device the fetched list revokes is not recorded"

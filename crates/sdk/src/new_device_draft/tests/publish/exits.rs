@@ -7,40 +7,17 @@
 //! keeps no floors. The same exit against the real node is in
 //! `tests/it/linking_new_device/publication_exits.rs`.
 
-use pigeon_proto::directory::DirectoryRequest;
-use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
-
 use super::{
     node::{Kind, Loss},
     scene::{NODE_ADDRESS, Scene},
 };
+use crate::scripted::batch_in;
+use crate::scripted::bundle_in;
+use crate::scripted::counter_record;
 use crate::{
     new_device_draft::publish::PublishKeysError,
     profile::{NodeFaultCause, ProfileError, pending_publication::PublicationState},
 };
-
-/// The bytes of `publication.signed.v1` for these numbers: the format byte 1 and
-/// the two numbers as `u64` in big-endian order, 17 bytes.
-fn counter_record(bundle_version: u64, batch_sequence: u64) -> Vec<u8> {
-    let mut record = vec![1];
-    record.extend(bundle_version.to_be_bytes());
-    record.extend(batch_sequence.to_be_bytes());
-    record
-}
-
-fn bundle_in(request: &DirectoryRequest) -> DeviceBundle {
-    let DirectoryRequest::PublishBundle(bundle) = request else {
-        panic!("not a bundle: {request:?}");
-    };
-    (**bundle).clone()
-}
-
-fn batch_in(request: &DirectoryRequest) -> PrekeyBatch {
-    let DirectoryRequest::PublishPrekeys(batch) = request else {
-        panic!("not a batch: {request:?}");
-    };
-    (**batch).clone()
-}
 
 /// A publication that stopped after the bundle was sent and before its answer
 /// came back, so that the next call resends the kept bytes.

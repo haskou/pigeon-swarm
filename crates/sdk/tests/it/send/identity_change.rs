@@ -21,20 +21,21 @@
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
+use crate::support::faulty::{FaultPlan, Faulty, Op, Rule};
 use pigeon_core::account::Account;
 use pigeon_crypto::{
     account::AccountId, identity_records::RecordSigner, mothers, registration_id::RegistrationId,
     safety_number::SafetyNumber,
 };
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_proto::directory::{DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_sdk::{
     ContactCard, DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger,
     NodeRoles, Profile, PublishRequest, Receiver, SizeClass,
     directory::{DirectoryClient, FetchKind, OwnAccount},
     error::{SdkError, TransportError},
     messenger::{Delivery, MIN_RECEIVE_POLL_INTERVAL},
-    port::{DirectoryConnector, DirectoryNode, NodeConnector, ViaClient},
+    port::{DirectoryConnector, NodeConnector},
 };
 
 use super::roles_of;
@@ -184,14 +185,13 @@ impl Person {
 
     /// The directory of the node at `address` as a hostile node shows it:
     /// this account's two records are its conflict records.
-    async fn changed_at(&self, address: &str) -> DirectoryClient<HostileDirectory> {
+    async fn changed_at(&self, address: &str) -> DirectoryClient<Hostile> {
         let (identity_doc, device_list) = self.conflict_records();
-        DirectoryClient::new(HostileDirectory {
-            node: Libp2pConnector.connect_directory(address).await.unwrap(),
-            account_id: *self.account_id.as_bytes(),
-            identity_doc,
-            device_list,
-        })
+        let rules = hostile_rules(*self.account_id.as_bytes(), identity_doc, device_list);
+        DirectoryClient::new(Faulty::new(
+            Libp2pConnector.connect_directory(address).await.unwrap(),
+            FaultPlan::new(rules),
+        ))
     }
 
     /// A send of this profile to the device of `peer` through `directory`, on
@@ -199,7 +199,7 @@ impl Person {
     /// records of `peer` there and hands them to the contact rules first.
     async fn seal_through(
         &self,
-        directory: &mut DirectoryClient<HostileDirectory>,
+        directory: &mut DirectoryClient<Hostile>,
         peer: &Self,
     ) -> Result<Vec<u8>, SdkError> {
         self.profile
@@ -220,7 +220,7 @@ impl Person {
     /// rules, as a front end does with what a node served.
     async fn accepts_what_is_served(
         &self,
-        directory: &mut DirectoryClient<HostileDirectory>,
+        directory: &mut DirectoryClient<Hostile>,
         peer: &Self,
     ) -> Result<(), SdkError> {
         let account = *peer.account_id.as_bytes();
@@ -249,49 +249,23 @@ fn foreign_pq() -> pigeon_crypto::identity_pq::IdentityPqKey {
         .unwrap()
 }
 
-/// The double of a hostile node: the directory connection of a real node, but
-/// the `IdentityDoc` and the `DeviceList` of one account are answered with the
-/// bytes it holds, records that no honest node stores. Every other
-/// request goes to the real node.
-struct HostileDirectory {
-    node: <Libp2pConnector as DirectoryConnector>::Node,
-    account_id: [u8; 32],
-    identity_doc: Vec<u8>,
-    device_list: Vec<u8>,
-}
+/// A directory connection that shows a hostile node's records.
+type Hostile = Faulty<<Libp2pConnector as DirectoryConnector>::Node>;
 
-impl HostileDirectory {
-    /// The bytes this node serves in place of the stored record of `kind` of
-    /// `account_id`, if any.
-    fn planted(&self, kind: RecordKind, account_id: &[u8; 32]) -> Option<Vec<u8>> {
-        if *account_id != self.account_id {
-            return None;
-        }
-        match kind {
-            RecordKind::IdentityDoc => Some(self.identity_doc.clone()),
-            RecordKind::DeviceList => Some(self.device_list.clone()),
-            RecordKind::Profile => None,
-        }
-    }
-}
-
-impl DirectoryNode for HostileDirectory {
-    fn node_peer_id(&self) -> Vec<u8> {
-        self.node.node_peer_id()
-    }
-
-    async fn request(
-        &mut self,
-        request: DirectoryRequest,
-        via: &ViaClient,
-    ) -> Result<DirectoryResponse, TransportError> {
-        if let DirectoryRequest::FetchRecord { kind, account_id } = &request
-            && let Some(record) = self.planted(*kind, account_id)
-        {
-            return Ok(DirectoryResponse::FetchRecord { record });
-        }
-        self.node.request(request, via).await
-    }
+/// The rules of a hostile node: the real node, but the
+/// `IdentityDoc` and the `DeviceList` of one account are answered with the
+/// bytes it holds, records that no honest node stores. Every other request goes
+/// to the real node.
+fn hostile_rules(account_id: [u8; 32], identity_doc: Vec<u8>, device_list: Vec<u8>) -> [Rule; 2] {
+    let plant = |kind, record| {
+        Rule::on(Op::FetchRecord(kind))
+            .of(account_id)
+            .answers(DirectoryResponse::FetchRecord { record })
+    };
+    [
+        plant(RecordKind::IdentityDoc, identity_doc),
+        plant(RecordKind::DeviceList, device_list),
+    ]
 }
 
 /// A person's messenger, the one receiver of its mailbox and its card.

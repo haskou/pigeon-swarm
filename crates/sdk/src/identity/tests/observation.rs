@@ -24,9 +24,8 @@ use crate::{
     test_signing::{checkpoint_list, live},
 };
 
-use super::{
-    Created, DirectoryClient, MemoryDirectory, ScriptedNode, TestClock, created_identity, request,
-};
+use super::{Created, DirectoryClient, MemoryDirectory, ScriptedNode, TestClock, created_identity};
+use crate::test_seed::publish_request;
 
 /// Signs `DeviceList` bytes for the account of `created`, as another device of
 /// the account would. Every key is first listed at version 1, as in the list
@@ -59,7 +58,7 @@ async fn published() -> (Created, DirectoryClient<MemoryDirectory>) {
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     created
         .identity
-        .publish_through(&mut directory, &request(1), &TestClock)
+        .publish_through(&mut directory, &publish_request(1), &TestClock)
         .await
         .unwrap();
     (created, directory)
@@ -363,7 +362,7 @@ async fn a_removed_device_observes_the_list_that_removed_it_and_then_signs_and_p
     let mut quiet = DirectoryClient::new(ScriptedNode::answering(Vec::new()));
     let republished = created
         .identity
-        .publish_through(&mut quiet, &request(1), &TestClock)
+        .publish_through(&mut quiet, &publish_request(1), &TestClock)
         .await;
     assert!(matches!(
         republished,

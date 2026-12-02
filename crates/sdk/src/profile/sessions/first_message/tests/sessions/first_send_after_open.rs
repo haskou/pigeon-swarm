@@ -17,7 +17,7 @@
 
 use std::{fs, path::PathBuf};
 
-use pigeon_crypto::{error::DirectoryError, identity_records::device_list::DeviceStatus};
+use pigeon_crypto::identity_records::device_list::DeviceStatus;
 use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 
 use super::{
@@ -26,6 +26,8 @@ use super::{
     revoked_support::{key_of, learn, revoking_list, rows_of_key},
     *,
 };
+use crate::profile::sessions::first_message::tests::sessions::is_device_not_active;
+use crate::scripted::device_list_fetches;
 use crate::{scripted::ScriptedNode, test_files};
 
 mod mint_paths;
@@ -84,31 +86,6 @@ impl Party {
     }
 }
 
-/// How many `DeviceList` fetches the directory has seen.
-fn list_fetches(directory: &DirectoryClient<MemoryDirectory>) -> usize {
-    directory
-        .node()
-        .requests
-        .iter()
-        .filter(|request| {
-            matches!(
-                request,
-                DirectoryRequest::FetchRecord {
-                    kind: RecordKind::DeviceList,
-                    ..
-                }
-            )
-        })
-        .count()
-}
-
-fn is_device_not_active<T>(result: &Result<T, SdkError>) -> bool {
-    matches!(
-        result,
-        Err(SdkError::PeerBundle(DirectoryError::DeviceNotActive))
-    )
-}
-
 /// What the directory was asked since `before`, as (lists, requests, bundles).
 #[derive(Clone, Copy)]
 struct Counts {
@@ -120,7 +97,7 @@ struct Counts {
 impl Counts {
     fn of(directory: &DirectoryClient<MemoryDirectory>) -> Self {
         Self {
-            lists: list_fetches(directory),
+            lists: device_list_fetches(&directory.node().requests),
             requests: requests_made(directory),
             bundles: bundle_fetches(directory),
         }
@@ -288,24 +265,28 @@ async fn two_opens_make_two_list_fetches() {
     send(&alice, &mut bob, b"second to bob").await.unwrap();
     send(&alice, &mut carol, b"first to carol").await.unwrap();
     assert_eq!(
-        list_fetches(&bob.served),
+        device_list_fetches(&bob.served.node().requests),
         1,
         "one open, two sends: one fetch"
     );
-    assert_eq!(list_fetches(&carol.served), 1);
+    assert_eq!(device_list_fetches(&carol.served.node().requests), 1);
 
     alice.restart();
     send(&alice, &mut bob, b"third to bob").await.unwrap();
     send(&alice, &mut bob, b"fourth to bob").await.unwrap();
-    assert_eq!(list_fetches(&bob.served), 2, "the second open asks again");
     assert_eq!(
-        list_fetches(&carol.served),
+        device_list_fetches(&bob.served.node().requests),
+        2,
+        "the second open asks again"
+    );
+    assert_eq!(
+        device_list_fetches(&carol.served.node().requests),
         1,
         "a device Alice did not send to in this open is not asked"
     );
     send(&alice, &mut carol, b"second to carol").await.unwrap();
     assert_eq!(
-        list_fetches(&carol.served),
+        device_list_fetches(&carol.served.node().requests),
         2,
         "each device is asked once per open"
     );

@@ -8,11 +8,11 @@
 //! `Serialize` and `Deserialize` are probed like the others; the probe shows
 //! that it can tell a type that implements a trait from one that does not.
 //!
-//! The connections are the unit-test doubles below, not the libp2p adapter.
-//! They implement `Debug` and `Clone` on purpose: a messenger or a receiver
-//! that was `Debug` or `Clone` only when its parameters are would pass the
-//! negative probes with a double that has neither, so the doubles' own
-//! implementations are asserted too.
+//! The connections are the unit-test doubles `NoOwn` and `NoOutbound` of
+//! `scripted`, not the libp2p adapter. They implement `Debug` and `Clone` on
+//! purpose: a messenger or a receiver that was `Debug` or `Clone` only when its
+//! parameters are would pass the negative probes with a double that has
+//! neither, so the doubles' own implementations are asserted too.
 
 use std::{
     fmt::{Debug, Display},
@@ -20,17 +20,13 @@ use std::{
 };
 
 use pigeon_crypto::clock::timeout;
-use pigeon_crypto::{
-    mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration,
-    mailbox_write_proof::PutSigner,
-};
 use pigeon_platform::timer::TokioTimer;
-use pigeon_proto::mailbox_id::MailboxId;
 
 use super::{Messenger, Receiver};
 use crate::{
     error::TransportError,
-    port::{NodeConnector, OutboundNode, OwnMailboxNode, PutPermit, SendPermit},
+    port::NodeConnector,
+    scripted::{NoOutbound, NoOwn},
 };
 
 /// `true` when `$ty` implements `$bound`. An inherent associated constant that
@@ -56,70 +52,21 @@ macro_rules! implements {
 #[derive(Debug, Clone)]
 struct Connector;
 
-/// A class U connection that never exists.
-#[derive(Debug, Clone)]
-struct OwnNode;
-
-/// A class N connection that never exists.
-#[derive(Debug, Clone)]
-struct OutboundOnly;
-
-impl OwnMailboxNode for OwnNode {
-    fn register(
-        &mut self,
-        _record: &MailboxRegistration,
-        _permit: SendPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        std::future::ready(Err(TransportError::TimedOut))
-    }
-
-    fn fetch(
-        &mut self,
-        _mailbox_key: &MailboxKey,
-    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        std::future::ready(Err(TransportError::TimedOut))
-    }
-
-    fn confirm(
-        &mut self,
-        _mailbox_key: &MailboxKey,
-        _confirm_ts_ms: u64,
-        _digests: &pigeon_proto::mailbox_v1::MailboxBlobDigests,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        std::future::ready(Err(TransportError::TimedOut))
-    }
-}
-
-impl OutboundNode for OutboundOnly {
-    fn put(
-        &mut self,
-        _mailbox: &MailboxId,
-        _blob: Vec<u8>,
-        _write_key: &dyn PutSigner,
-        _timestamp_ms: u64,
-        _permit: PutPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        std::future::ready(Err(TransportError::TimedOut))
-    }
-}
-
-crate::scripted::impl_no_intro_queue!(OutboundOnly);
-
 impl NodeConnector for Connector {
-    type Own = OwnNode;
-    type Outbound = OutboundOnly;
+    type Own = NoOwn;
+    type Outbound = NoOutbound;
 
     fn connect_own(
         &self,
         _address: &str,
-    ) -> impl Future<Output = Result<OwnNode, TransportError>> + Send {
+    ) -> impl Future<Output = Result<NoOwn, TransportError>> + Send {
         std::future::ready(Err(TransportError::TimedOut))
     }
 
     fn connect_outbound(
         &self,
         _address: &str,
-    ) -> impl Future<Output = Result<OutboundOnly, TransportError>> + Send {
+    ) -> impl Future<Output = Result<NoOutbound, TransportError>> + Send {
         std::future::ready(Err(TransportError::TimedOut))
     }
 }
@@ -127,7 +74,7 @@ impl NodeConnector for Connector {
 crate::scripted::impl_no_directory!(Connector);
 
 type TestMessenger = Messenger<'static, Connector>;
-type TestReceiver = Receiver<'static, OwnNode, OutboundOnly>;
+type TestReceiver = Receiver<'static, NoOwn, NoOutbound>;
 
 #[test]
 fn the_probe_tells_an_implemented_trait_from_one_that_is_not() {
@@ -142,10 +89,10 @@ fn the_probe_tells_an_implemented_trait_from_one_that_is_not() {
 fn the_doubles_of_the_connections_are_debug_and_clone() {
     assert!(implements!(Connector: Debug));
     assert!(implements!(Connector: Clone));
-    assert!(implements!(OwnNode: Debug));
-    assert!(implements!(OwnNode: Clone));
-    assert!(implements!(OutboundOnly: Debug));
-    assert!(implements!(OutboundOnly: Clone));
+    assert!(implements!(NoOwn: Debug));
+    assert!(implements!(NoOwn: Clone));
+    assert!(implements!(NoOutbound: Debug));
+    assert!(implements!(NoOutbound: Clone));
 }
 
 #[test]

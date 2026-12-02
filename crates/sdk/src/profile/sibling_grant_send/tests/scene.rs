@@ -416,3 +416,15 @@ pub(super) fn key_below(key: &DeviceAuthPublicKey) -> DeviceAuthPublicKey {
         }
     }
 }
+
+/// The device ids a stored blob was for, ascending.
+pub(super) fn stored_devices(home: &Household) -> Vec<u8> {
+    let mut devices: Vec<u8> = home
+        .mesh
+        .stored_intros()
+        .iter()
+        .map(|intro| intro.device_id)
+        .collect();
+    devices.sort_unstable();
+    devices
+}

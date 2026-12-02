@@ -23,7 +23,6 @@ use pigeon_crypto::{
     prekeys::generate_static_prekeys_with_registration_id,
     registration_id::RegistrationId,
 };
-use pigeon_platform::keystore::{Availability, TemporaryReason};
 use pigeon_proto::directory::{DirectoryRequest, RecordKind};
 use pigeon_proto::identity_records::{RecordEncodingError, RecordField};
 use pigeon_store::error::{OwnRecordError, PrekeyError, StoreError};
@@ -31,12 +30,13 @@ use pigeon_store::error::{OwnRecordError, PrekeyError, StoreError};
 use super::*;
 use pigeon_proto::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode};
 
+use crate::profile::test_environment::a_locked_store;
+use crate::test_seed::publish_request;
 use crate::{
     PublicationStatus,
     profile::{
-        FirstRunChoice, KeyStoreClass, StoredRecord,
-        pending_publication::PendingPublication,
-        test_environment::{CountingKeyStore, Script, with_key_store},
+        FirstRunChoice, KeyStoreClass, StoredRecord, pending_publication::PendingPublication,
+        test_environment::with_key_store,
     },
     scripted::{MemoryDirectory, ScriptedNode},
 };
@@ -59,14 +59,6 @@ struct TestClock;
 impl Clock for TestClock {
     fn now(&self) -> SystemTime {
         UNIX_EPOCH + Duration::from_hours(500_000)
-    }
-}
-
-fn request(prekeys: usize) -> PublishRequest {
-    PublishRequest {
-        node_address: "unused: the double needs no address".to_owned(),
-        networks: vec![b"public".to_vec()],
-        one_time_prekeys: prekeys,
     }
 }
 
@@ -219,7 +211,7 @@ async fn the_records_are_published_in_the_order_a_node_accepts_them() {
     let identity = &created.identity;
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     identity
-        .publish_through(&mut directory, &request(5), &TestClock)
+        .publish_through(&mut directory, &publish_request(5), &TestClock)
         .await
         .unwrap();
 
@@ -261,7 +253,7 @@ async fn what_is_published_verifies_under_the_keys_of_the_new_account() {
     let identity = &created.identity;
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     let published = identity
-        .publish_through(&mut directory, &request(5), &TestClock)
+        .publish_through(&mut directory, &publish_request(5), &TestClock)
         .await
         .unwrap();
     assert_eq!(published.one_time_prekeys_stored, 5);
@@ -304,7 +296,7 @@ async fn a_node_that_does_not_serve_the_records_back_is_an_error() {
     node.serve_altered_records = true;
     let mut directory = DirectoryClient::new(node);
     let result = identity
-        .publish_through(&mut directory, &request(1), &TestClock)
+        .publish_through(&mut directory, &publish_request(1), &TestClock)
         .await;
     assert!(matches!(result, Err(SdkError::NotServedBack)));
 }
@@ -315,7 +307,7 @@ async fn more_prekeys_than_one_batch_holds_publish_nothing() {
     let identity = &created.identity;
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     let result = identity
-        .publish_through(&mut directory, &request(101), &TestClock)
+        .publish_through(&mut directory, &publish_request(101), &TestClock)
         .await;
     assert!(matches!(
         result,
@@ -336,7 +328,7 @@ async fn an_empty_network_id_publishes_nothing() {
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     let bad = PublishRequest {
         networks: vec![Vec::new()],
-        ..request(1)
+        ..publish_request(1)
     };
     let result = identity
         .publish_through(&mut directory, &bad, &TestClock)
@@ -362,7 +354,7 @@ async fn the_published_device_key_and_registration_id_are_the_ones_the_profile_k
     let identity = &created.identity;
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     identity
-        .publish_through(&mut directory, &request(1), &TestClock)
+        .publish_through(&mut directory, &publish_request(1), &TestClock)
         .await
         .unwrap();
 
@@ -393,7 +385,7 @@ async fn the_ids_of_the_published_batch_are_used_ids_of_the_profile_after_a_rest
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     created
         .identity
-        .publish_through(&mut directory, &request(25), &TestClock)
+        .publish_through(&mut directory, &publish_request(25), &TestClock)
         .await
         .unwrap();
     let published = published_prekey_ids(&directory.into_node().requests);
@@ -419,7 +411,7 @@ async fn the_ids_are_used_even_when_the_node_refuses_the_batch() {
 
     let result = created
         .identity
-        .publish_through(&mut directory, &request(10), &TestClock)
+        .publish_through(&mut directory, &publish_request(10), &TestClock)
         .await;
 
     assert!(matches!(result, Err(SdkError::Transport(_))));
@@ -445,7 +437,7 @@ fn reopened_profile(created: &Created) -> Result<Profile, ProfileError> {
 async fn publish_once(identity: &DeviceIdentity, prekeys: usize) -> Published {
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     identity
-        .publish_through(&mut directory, &request(prekeys), &TestClock)
+        .publish_through(&mut directory, &publish_request(prekeys), &TestClock)
         .await
         .unwrap()
 }
@@ -550,7 +542,7 @@ async fn the_held_prekeys_stay_on_disk_when_the_node_refuses_the_batch() {
     let mut directory = DirectoryClient::new(refusing);
     let result = created
         .identity
-        .publish_through(&mut directory, &request(10), &TestClock)
+        .publish_through(&mut directory, &publish_request(10), &TestClock)
         .await;
     assert!(matches!(result, Err(SdkError::Transport(_))));
 
@@ -576,7 +568,7 @@ async fn a_held_set_that_does_not_open_stops_the_publication_before_anything_is_
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     let result = created
         .identity
-        .publish_through(&mut directory, &request(5), &TestClock)
+        .publish_through(&mut directory, &publish_request(5), &TestClock)
         .await;
 
     assert!(matches!(
@@ -599,7 +591,7 @@ async fn a_second_publication_is_refused_and_the_first_set_stays_intact() {
 
     let result = created
         .identity
-        .publish_through(&mut second, &request(10), &TestClock)
+        .publish_through(&mut second, &publish_request(10), &TestClock)
         .await;
 
     assert!(matches!(
@@ -629,7 +621,7 @@ async fn a_publication_above_the_cap_of_held_prekeys_is_refused_with_the_cap_err
 
     let result = created
         .identity
-        .publish_through(&mut directory, &request(91), &TestClock)
+        .publish_through(&mut directory, &publish_request(91), &TestClock)
         .await;
 
     assert!(matches!(
@@ -761,7 +753,7 @@ async fn the_published_bytes_are_the_ones_the_profile_returns_after_a_restart() 
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     created
         .identity
-        .publish_through(&mut directory, &request(5), &TestClock)
+        .publish_through(&mut directory, &publish_request(5), &TestClock)
         .await
         .unwrap();
     let requests = directory.into_node().requests;
@@ -791,7 +783,7 @@ async fn the_bytes_are_stored_before_the_first_request_leaves() {
     let mut directory = DirectoryClient::new(ScriptedNode::answering(Vec::new()));
     let result = created
         .identity
-        .publish_through(&mut directory, &request(3), &TestClock)
+        .publish_through(&mut directory, &publish_request(3), &TestClock)
         .await;
     assert!(matches!(result, Err(SdkError::Transport(_))));
     let requests = directory.into_node().requests;
@@ -830,7 +822,7 @@ async fn records_signed_again_at_the_stored_version_stop_the_publication_before_
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
 
     let result = identity
-        .publish_through(&mut directory, &request(3), &TestClock)
+        .publish_through(&mut directory, &publish_request(3), &TestClock)
         .await;
 
     assert!(matches!(
@@ -870,13 +862,6 @@ fn a_failed_write_of_the_custody_ledger_keeps_its_own_cause() {
         custody_failure(ProfileError::PublicationChanged),
         SdkError::Store(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
     ));
-}
-
-/// A key store that is locked now, so a first run cannot set up T1.
-fn a_locked_store() -> CountingKeyStore {
-    CountingKeyStore::new(Script::answering(Availability::Temporary(
-        TemporaryReason::StoreLocked,
-    )))
 }
 
 /// `open_profile_in` takes no choice argument: the first-run choice is the one of

@@ -12,18 +12,16 @@ use std::{
 };
 
 use pigeon_crypto::{
-    clock::Clock,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    clock::Clock, device_auth::DeviceAuthPublicKey,
     identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES,
-    local_protection::MonotonicClock,
-    secret_payload::SecretPayload,
-    session::linking::responder::BoundProvisioning,
-    write_grant::WriteGrant,
+    local_protection::MonotonicClock, secret_payload::SecretPayload,
+    session::linking::responder::BoundProvisioning, write_grant::WriteGrant,
 };
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 
 use crate::profile::UserAuthorization;
+pub(crate) use crate::test_seed::permanent_key;
 use crate::{
     directory::DirectoryClient,
     error::TransportError,
@@ -97,6 +95,8 @@ impl ListState {
 
 /// A directory connection that holds one `DeviceList`, answers the publish
 /// requests from a script and remembers every request in order.
+/// Stays a hand double: it keeps the list it is sent and serves it back, so a
+/// publish changes what the next fetch gets; `Mesh` keeps no publish.
 #[derive(Clone)]
 pub(crate) struct ListNode(Arc<Mutex<ListState>>);
 
@@ -508,12 +508,4 @@ impl Scene {
             })
             .await
     }
-}
-
-/// A fresh permanent device key, as the new device draws one.
-pub(crate) fn permanent_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .expect("device key")
-        .public_key()
-        .expect("public key")
 }

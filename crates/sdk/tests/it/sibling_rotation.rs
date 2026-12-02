@@ -31,20 +31,16 @@ use pigeon_core::account::Account;
 use pigeon_crypto::{
     account::AccountId, device::DeviceId, device_auth::DeviceAuthKey,
     identity_records::device_list::DeviceSet, registration_id::RegistrationId,
-    write_grant::ReceivedWriteGrant,
 };
 use pigeon_platform::clock::{ManualClock, SystemClock};
-use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::{
     DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger, NodeRoles, Profile,
     PublishRequest,
-    directory::DirectoryClient,
     messenger::{MIN_RECEIVE_POLL_INTERVAL, RotationGrantDelivery, RoundOutcome, RoundReport},
-    port::DirectoryConnector,
 };
-use pigeon_store::own_mailboxes::OwnMailbox;
 
 use crate::linking_support::{self, Carried, ExistingDevice, blobs_of};
+use crate::support::kept_versions;
 use crate::support::mailboxes::network;
 use crate::support::{self, displayed_seed::confirm_new_identity, node_process::NodeProcess};
 
@@ -121,24 +117,13 @@ impl Rotating {
     /// Publishes the own list at `version` listing `devices` and lets E observe
     /// it as a node serves it.
     async fn publish_and_observe(&self, address: &str, version: u64, devices: &DeviceSet) {
-        let sender = support::TestSender::new();
-        let mut directory =
-            DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap());
-        let list = support::signed_device_list(&self.account, version, devices);
-        directory
-            .publish_record(RecordKind::DeviceList, list, sender.permit())
-            .await
-            .unwrap();
-        directory
-            .fetch_device_list(*self.account_id.as_bytes())
-            .await
-            .unwrap()
-            .observe(
-                &self.profile,
-                &self.account_id,
-                self.account.keys().unwrap(),
-            )
-            .unwrap();
+        support::publish_and_observe(
+            (&self.profile, &self.account, &self.account_id),
+            address,
+            version,
+            devices,
+        )
+        .await;
     }
 
     /// A third device is listed and then revoked, both seen by E: the
@@ -164,40 +149,21 @@ impl Rotating {
     }
 }
 
-impl Rotating {
-    /// The borrowed parts of this device that the linking helpers take.
-    fn for_linking(&self) -> ExistingDevice<'_> {
-        ExistingDevice {
-            profile: &self.profile,
-            handle: &self.handle,
-            account_id: &self.account_id,
-            password: PASSWORD,
-        }
-    }
-}
-
 /// Links a new device to `existing` through the node at `address` (the helper
 /// of `linking_support.rs`), which holds no correspondent to carry.
 async fn link_new_device(existing: &Rotating, address: &str, folder: &Path) -> PathBuf {
     linking_support::link_new_device(
-        &existing.for_linking(),
+        &ExistingDevice::of(
+            &existing.profile,
+            &existing.handle,
+            &existing.account_id,
+            PASSWORD,
+        ),
         (address, folder),
         NEW_DEVICE_PASSWORD,
         Carried::none(),
     )
     .await
-}
-
-/// The versions of the grants of `mailbox` that `profile` keeps.
-fn kept_versions(profile: &Profile, mailbox: &OwnMailbox) -> Vec<u64> {
-    profile
-        .received_grants()
-        .unwrap()
-        .iter()
-        .filter_map(|entry| entry.received_grant())
-        .filter(|grant| *grant.mailbox_id() == mailbox.mailbox_id())
-        .map(ReceivedWriteGrant::registration_version)
-        .collect()
 }
 
 /// Spec section 4.5.7 (Q13): once the deadline has passed, one run registers

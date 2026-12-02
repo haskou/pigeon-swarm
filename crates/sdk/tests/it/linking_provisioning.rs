@@ -47,19 +47,9 @@ struct NewDevice {
     code: zeroize::Zeroizing<String>,
 }
 
-fn now_ms() -> u64 {
-    u64::try_from(
-        SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_millis(),
-    )
-    .unwrap()
-}
-
 async fn new_device_publishing(address: &str) -> NewDevice {
     let identity = TemporaryIdentity::generate(&SystemClock).unwrap();
-    let bundle = sign_linking_bundle(&identity, now_ms()).unwrap();
+    let bundle = sign_linking_bundle(&identity, support::now_ms()).unwrap();
     let mut node = Libp2pConnector.connect_linking(address).await.unwrap();
     node.publish_linking_bundle(&bundle).await.unwrap();
     let code = identity.with_nonce(|nonce| {
@@ -173,7 +163,7 @@ async fn the_new_device_reads_and_opens_the_provisioning_the_existing_device_put
 async fn a_code_for_a_bundle_the_node_does_not_hold_is_unknown_or_expired() {
     let (_node, address) = NodeProcess::mailboxes();
     let identity = TemporaryIdentity::generate(&SystemClock).unwrap();
-    let bundle = sign_linking_bundle(&identity, now_ms()).unwrap();
+    let bundle = sign_linking_bundle(&identity, support::now_ms()).unwrap();
     let code = identity.with_nonce(|nonce| {
         LinkingCode::new(
             &address,

@@ -7,19 +7,11 @@
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 
 use super::{
-    AFTER_EVERY_DEADLINE, SEED_B, outcomes,
+    due_scene, outcomes,
     queue::Queue,
-    scene::{NAMED_NODE, OWN_NODE, Scene, one_node_roles},
+    scene::{NAMED_NODE, OWN_NODE, one_node_roles},
 };
 use crate::mailbox_vault::MailboxVault as _;
-
-/// A scene with one accepted correspondent and a round that is due.
-fn due_scene() -> Scene {
-    let mut scene = Scene::new(b"public", &[(SEED_B, 1)]);
-    scene.revoke_a_sibling();
-    scene.advance(AFTER_EVERY_DEADLINE);
-    scene
-}
 
 #[tokio::test]
 async fn the_rotation_registers_version_plus_one_with_a_new_write_key() {

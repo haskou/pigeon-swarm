@@ -31,19 +31,6 @@ fn the_device_account_of_a_profile_is_the_account_the_profile_keeps() {
 }
 
 #[test]
-fn a_device_account_from_seed_bytes_refuses_a_seed_that_is_not_canonical() {
-    let error = DeviceAccount::from_seed_bytes(b"SECRETSEED", RegistrationId::generate())
-        .err()
-        .unwrap();
-
-    assert!(matches!(error, SdkError::Core(CoreError::InvalidSeed(_))));
-    assert_no_leaks(
-        &every_print_of(&error),
-        &[Watched::bytes("the refused seed input", b"SECRETSEED")],
-    );
-}
-
-#[test]
 fn a_device_account_from_seed_bytes_names_a_bad_character_by_index_without_echoing_the_input() {
     // 64 bytes, so the length passes and the first byte outside `[0-9a-z]`
     // decides: the marker (upper case) is refused at index 0.

@@ -5,100 +5,29 @@
 //! carried. The retry after a stop is proven against the real node's own
 //! answers (`Identical` for the same signed bytes).
 
+use crate::support::faulty::{FaultPlan, Faulty, Op, Rule};
 use pigeon_crypto::device_bundle::VerifiedDeviceBundle;
 use pigeon_sdk::{
     error::SdkError,
     new_device_draft::{PublishKeysError, publish_new_device_keys, resume_new_device_keys},
-    port::DirectoryNode,
     profile::GrantsPending,
 };
 
 use super::{memory_draft::Capturing, *};
 
-/// What goes wrong with a request on its way to the node.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Loss {
-    /// The node never sees it.
-    BeforeTheNode,
-    /// The node answers and the answer is lost.
-    TheAnswer,
+/// The real connector, with the answer to the first request of `op` lost: the
+/// node takes the request.
+fn losing_the_answer(op: Op) -> Faulty<Libp2pConnector> {
+    Faulty::new(
+        Libp2pConnector,
+        FaultPlan::new([Rule::on(op).call(1).lose()]),
+    )
 }
 
-/// Which request, and how it is lost, once.
-type Plan = Arc<Mutex<Option<(&'static str, Loss)>>>;
-
-/// A connection to the real node that loses one request.
-struct Lossy<N> {
-    inner: N,
-    plan: Plan,
-}
-
-fn name_of(request: &pigeon_proto::directory::DirectoryRequest) -> &'static str {
-    use pigeon_proto::directory::DirectoryRequest::{PublishBundle, PublishPrekeys};
-    match request {
-        PublishBundle(_) => "bundle",
-        PublishPrekeys(_) => "prekeys",
-        _ => "other",
-    }
-}
-
-impl<N: DirectoryNode> DirectoryNode for Lossy<N> {
-    fn node_peer_id(&self) -> Vec<u8> {
-        self.inner.node_peer_id()
-    }
-
-    fn request(
-        &mut self,
-        request: pigeon_proto::directory::DirectoryRequest,
-        via: &pigeon_sdk::port::ViaClient,
-    ) -> impl std::future::Future<
-        Output = Result<pigeon_proto::directory::DirectoryResponse, TransportError>,
-    > + Send {
-        let loss = {
-            let mut plan = self.plan.lock().unwrap();
-            match *plan {
-                Some((name, loss)) if name == name_of(&request) => {
-                    *plan = None;
-                    Some(loss)
-                }
-                _ => None,
-            }
-        };
-        async move {
-            match loss {
-                Some(Loss::BeforeTheNode) => Err(TransportError::TimedOut),
-                Some(Loss::TheAnswer) => {
-                    let _ = self.inner.request(request, via).await;
-                    Err(TransportError::TimedOut)
-                }
-                None => self.inner.request(request, via).await,
-            }
-        }
-    }
-}
-
-/// The real connector, with one request lost on a plan.
-struct LossyConnector {
-    plan: Plan,
-}
-
-impl LossyConnector {
-    fn losing(name: &'static str, loss: Loss) -> Self {
-        Self {
-            plan: Arc::new(Mutex::new(Some((name, loss)))),
-        }
-    }
-}
-
-impl DirectoryConnector for LossyConnector {
-    type Node = Lossy<<Libp2pConnector as DirectoryConnector>::Node>;
-
-    async fn connect_directory(&self, address: &str) -> Result<Self::Node, TransportError> {
-        Ok(Lossy {
-            inner: Libp2pConnector.connect_directory(address).await?,
-            plan: Arc::clone(&self.plan),
-        })
-    }
+/// The real connector, with the first request of `op` never reaching the node.
+fn losing_before_the_node(op: Op) -> Faulty<Libp2pConnector> {
+    let rule = Rule::on(op).call(1).fails(TransportError::TimedOut);
+    Faulty::new(Libp2pConnector, FaultPlan::new([rule]))
 }
 
 /// A linked, activated device: the reply sent, `DeviceList` v2 published by
@@ -225,7 +154,7 @@ async fn the_linked_device_publishes_a_bundle_that_a_contact_verifies_under_the_
 async fn a_lost_answer_to_the_bundle_is_finished_and_the_real_node_answers_the_same_bytes_as_applied()
  {
     let device = activated().await;
-    let connector = LossyConnector::losing("bundle", Loss::TheAnswer);
+    let connector = losing_the_answer(Op::PublishBundle);
 
     let first = device.publish_with(&connector, 2).await;
     assert!(matches!(
@@ -245,7 +174,7 @@ async fn a_lost_answer_to_the_bundle_is_finished_and_the_real_node_answers_the_s
 async fn a_lost_answer_to_the_prekeys_is_finished_and_the_real_node_answers_the_same_batch_as_applied()
  {
     let device = activated().await;
-    let connector = LossyConnector::losing("prekeys", Loss::TheAnswer);
+    let connector = losing_the_answer(Op::PublishPrekeys);
 
     let first = device.publish_with(&connector, 4).await;
     assert!(first.is_err());
@@ -278,7 +207,7 @@ async fn a_device_revoked_before_activation_publishes_nothing_and_the_node_holds
 async fn after_a_restart_the_seed_finishes_a_publication_whose_answer_was_lost() {
     let device = activated().await;
     let first = device
-        .publish_with(&LossyConnector::losing("prekeys", Loss::TheAnswer), 3)
+        .publish_with(&losing_the_answer(Op::PublishPrekeys), 3)
         .await;
     assert!(first.is_err());
     let Activated {
@@ -401,7 +330,7 @@ async fn a_seed_of_another_account_is_refused_by_the_profile_before_the_real_nod
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bundle_that_never_reached_the_node_is_published_by_the_retry_with_the_kept_keys() {
     let device = activated().await;
-    let connector = LossyConnector::losing("bundle", Loss::BeforeTheNode);
+    let connector = losing_before_the_node(Op::PublishBundle);
 
     let first = device.publish_with(&connector, 2).await;
     assert!(first.is_err());
@@ -460,7 +389,7 @@ async fn purge_and_return(device: &Activated) {
 async fn a_stale_answer_to_the_resend_after_a_purge_is_signed_again_and_the_node_serves_the_new_bundle()
  {
     let device = activated().await;
-    let connector = LossyConnector::losing("prekeys", Loss::TheAnswer);
+    let connector = losing_the_answer(Op::PublishPrekeys);
     assert!(device.publish_with(&connector, 3).await.is_err());
     purge_and_return(&device).await;
 

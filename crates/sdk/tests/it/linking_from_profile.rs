@@ -101,16 +101,6 @@ impl Existing {
         }
     }
 
-    /// The borrowed parts of this device that the linking helpers take.
-    fn for_linking(&self) -> ExistingDevice<'_> {
-        ExistingDevice {
-            profile: &self.profile,
-            handle: &self.handle,
-            account_id: &self.account_id,
-            password: PASSWORD,
-        }
-    }
-
     /// The user's path on this device: the pasted code of `linking` gives an
     /// offer, the user answers yes to its check code and confirms the password,
     /// and the profile sends. The test holds no grant, key or seed.
@@ -184,7 +174,12 @@ async fn the_send_from_a_profile_carries_the_grants_the_account_received() {
     // A first linked device answers with grants of its own mailboxes, which
     // the account keeps as received grants.
     Box::pin(linking_support::link_new_device(
-        &existing.for_linking(),
+        &ExistingDevice::of(
+            &existing.profile,
+            &existing.handle,
+            &existing.account_id,
+            PASSWORD,
+        ),
         (&address, folder.path()),
         NEW_DEVICE_PASSWORD,
         Carried::none(),

@@ -20,6 +20,7 @@ use pigeon_crypto::{
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_store::received_grants;
 
+use super::own_adoption::held_list;
 use super::{
     confirmation::serve_list,
     grants::{held_grant, held_grant_confirmation::identifiers_of, with_mailbox},
@@ -451,7 +452,7 @@ async fn a_sibling_that_had_not_learned_the_revocation_learns_it_from_the_grant_
     // `two` (A) revoked C and sends its first message, which attaches its list.
     keep_revoking(two, 4, &revoking(devices, 3, &third), &third);
     let blob = sibling_send(two, one).await.unwrap();
-    let kept_before = held_list_bytes_of_own(one);
+    let kept_before = held_list(one);
 
     let (received, held) = opens_holding(one, &blob);
 
@@ -460,24 +461,9 @@ async fn a_sibling_that_had_not_learned_the_revocation_learns_it_from_the_grant_
         !holds_grant(one, &one.account_id(), &third),
         "C's grant went"
     );
-    assert_eq!(
-        held_list_bytes_of_own(one),
-        kept_before,
-        "B's list is as it was"
-    );
+    assert_eq!(held_list(one), kept_before, "B's list is as it was");
     two_keeps(one, held_own(held));
     assert_eq!(kept(one, two), Some(1), "A's grant is kept");
-}
-
-/// The bytes of the kept own list of `party`.
-fn held_list_bytes_of_own(party: &Party) -> Vec<u8> {
-    party
-        .profile
-        .published_records(&party.account_id())
-        .unwrap()
-        .unwrap()
-        .device_list_bytes()
-        .to_vec()
 }
 
 // R7

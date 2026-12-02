@@ -76,6 +76,8 @@ struct State {
 }
 
 /// A shared handle: the tests keep one and give a clone to the client.
+/// Stays a hand double: it wraps a `MemoryDirectory` that keeps what is published,
+/// which `Mesh` does not, and orders its requests by `Kind`.
 #[derive(Clone)]
 pub(super) struct Node(Arc<Mutex<State>>);
 

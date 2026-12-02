@@ -48,6 +48,7 @@ use crate::{
     profile::{Profile, ProfileError, activation_records::ActivationRecords},
 };
 
+pub(super) use crate::test_files::sibling;
 use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
 /// A profile of the account of [`seed`], on a device that is not the first.
@@ -72,13 +73,6 @@ pub(super) fn key_file_path(database: &Path) -> PathBuf {
 
 pub(super) fn staging_path(database: &Path) -> PathBuf {
     sibling(database, ".creating")
-}
-
-/// `<db><suffix>`, the name of a file beside the database by the names of ADR 0008 section 2.10.
-pub(super) fn sibling(database: &Path, suffix: &str) -> PathBuf {
-    let mut name = database.as_os_str().to_owned();
-    name.push(suffix);
-    name.into()
 }
 
 /// The entries of `directory` without the lock sidecar `<db>.lock` that every
@@ -603,25 +597,6 @@ fn a_profile_at_the_path_is_refused_and_left_alone() {
     assert!(still_holds_everything(&drafted));
 }
 
-/// Makes `link` a symbolic link to `target` with the system's `ln -s`, so this
-/// crate carries no platform cfg (spec section 2.2); `false` where the system
-/// has no `ln`.
-pub(super) fn link_directory(target: &str, link: &Path) -> bool {
-    match std::process::Command::new("ln")
-        .arg("-s")
-        .arg(target)
-        .arg(link)
-        .status()
-    {
-        Ok(status) => {
-            assert!(status.success(), "ln -s failed: {status}");
-            true
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-        Err(error) => panic!("ln -s could not run: {error}"),
-    }
-}
-
 /// The staging database is created by the store from the canonical database, so an activation
 /// through a linked directory ends with the profile in the real directory and no staging file.
 #[test]
@@ -630,7 +605,7 @@ fn an_activation_through_a_linked_directory_ends_at_the_canonical_database() {
     let real = directory.path().join("real");
     test_files::create_dir(&real).unwrap();
     let link = directory.path().join("link");
-    if !link_directory("real", &link) {
+    if !test_files::link_directory("real", &link) {
         return;
     }
     let drafted = drafted();

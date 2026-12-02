@@ -16,6 +16,7 @@
 
 use super::{super::grants::may_grant, *};
 use crate::linking::InboxOutcome;
+use crate::profile::sessions::first_message::tests::sessions::open_or_link;
 
 /// What a restored copy faces: Alice and Bob exchanged a first message and a
 /// reply, Alice copied her profile, learned Bob's key is revoked, and put the
@@ -49,17 +50,6 @@ async fn restored_with_a_thief(thief_messages: usize) -> (Party, Party, Vec<Vec<
 /// Whether `received` is a message with `text` and no sender.
 fn is_unconfirmed_with(received: &Received, text: &[u8]) -> bool {
     matches!(received, Received::Unconfirmed(shown) if shown.as_slice() == text)
-}
-
-/// `party` opens `blob` through the one public entry of its inbox.
-async fn open_or_link(party: &Party, blob: &[u8]) -> InboxOutcome {
-    let handle = party.profile.device_account().unwrap();
-    party
-        .profile
-        .inbox(clock())
-        .open_or_link(&handle, blob)
-        .await
-        .unwrap()
 }
 
 /// Alice sent to Bob and Bob opened it, so both hold a session and Alice's

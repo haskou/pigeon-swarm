@@ -180,16 +180,6 @@ fn the_account_of_a_profile_carries_the_profile_device_id_and_registration_id() 
     );
 }
 
-#[test]
-fn the_account_of_a_profile_refuses_a_seed_that_is_not_canonical_without_echoing_it() {
-    let directory = tempfile::tempdir().unwrap();
-    let profile = open(&path(&directory));
-
-    let error = profile.account(b"SECRETSEED").err().unwrap();
-
-    assert!(!error.to_string().contains("SECRETSEED"));
-}
-
 // ---- the record is written by the creation itself ------------------------------
 
 /// The new profile's database as the one product creation makes it

@@ -165,14 +165,10 @@ impl Person {
 
     /// The set with the first device only.
     fn first_device(&self) -> DeviceSet {
-        let mut devices = DeviceSet::new();
-        devices
-            .add(
-                self.account.device_id(),
-                self.device_key.public_key().unwrap(),
-            )
-            .unwrap();
-        devices
+        crate::test_seed::first_devices(
+            self.account.device_id(),
+            self.device_key.public_key().unwrap(),
+        )
     }
 }
 

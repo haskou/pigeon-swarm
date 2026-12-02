@@ -18,13 +18,14 @@ use pigeon_crypto::identity_records::device_list::VerifiedDeviceList;
 use super::{
     super::{LinkingState, NodeAddresses, ReplyOutcome, Watch, WipeReason},
     Scene, scene,
-    scripted::{AcceptingOutbound, CountingDrafter, ScriptedOwn, ScriptedOwnNodes},
+    scripted::{CountingDrafter, ScriptedOwn, ScriptedOwnNodes},
 };
 use crate::{
     error::TransportError,
     linking::LinkingError,
     new_device_draft::{DraftEnvironment, MemoryDrafter},
     port::{DirectoryConnector, NodeConnector},
+    test_mesh::MeshOutbound,
 };
 
 /// The password the drafted device protects its profile with.
@@ -86,13 +87,13 @@ impl DirectoryConnector for Directories<'_> {
 
 impl NodeConnector for Directories<'_> {
     type Own = ScriptedOwn;
-    type Outbound = AcceptingOutbound;
+    type Outbound = MeshOutbound;
 
     async fn connect_own(&self, address: &str) -> Result<ScriptedOwn, TransportError> {
         self.nodes.connect_own(address).await
     }
 
-    async fn connect_outbound(&self, address: &str) -> Result<AcceptingOutbound, TransportError> {
+    async fn connect_outbound(&self, address: &str) -> Result<MeshOutbound, TransportError> {
         self.nodes.connect_outbound(address).await
     }
 }

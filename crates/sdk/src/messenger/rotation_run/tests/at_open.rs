@@ -12,17 +12,10 @@ use pigeon_platform::timer::TokioTimer;
 use super::{
     AFTER_EVERY_DEADLINE, SEED_B,
     driver::{DEADLINE, TEST_TICK, registered},
+    due_scene,
     queue::Queue,
     scene::{Scene, two_node_roles},
 };
-
-/// A scene with one accepted correspondent and a round that is due.
-fn due_scene() -> Scene {
-    let mut scene = Scene::new(b"public", &[(SEED_B, 1)]);
-    scene.revoke_a_sibling();
-    scene.advance(AFTER_EVERY_DEADLINE);
-    scene
-}
 
 #[tokio::test]
 async fn the_rotation_due_at_the_open_ends_before_the_work_starts() {

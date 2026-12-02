@@ -7,20 +7,9 @@
 
 use pigeon_crypto::{device::DeviceId, identity_records::device_list::DeviceSet};
 
+use super::scene::stored_devices;
 use super::scene::{Household, key_below};
 use crate::error::SdkError;
-
-/// The device ids a stored blob was for, ascending.
-fn stored_devices(home: &Household) -> Vec<u8> {
-    let mut devices: Vec<u8> = home
-        .mesh
-        .stored_intros()
-        .iter()
-        .map(|intro| intro.device_id)
-        .collect();
-    devices.sort_unstable();
-    devices
-}
 
 /// A revocation of sibling 2 that the step knows from the served list, from
 /// the observed set (a stale node lists the sibling active) or from the kept

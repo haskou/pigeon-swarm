@@ -23,6 +23,8 @@ use super::super::{
 };
 use super::replacement::HeldSet;
 use super::{Exit, after_resign, numbers_for, require_unchanged, resign, stale_floor, write};
+use crate::profile::pending_publication::tests::floor;
+use crate::profile::pending_publication::tests::ids_of;
 use crate::{
     directory::DirectoryClient,
     error::{SdkError, TransportError},
@@ -40,13 +42,6 @@ use crate::{
     },
     scripted::ScriptedNode,
 };
-
-const fn floor(bundle_version: u64, batch_sequence: u64) -> SignedFloor {
-    SignedFloor {
-        bundle_version,
-        batch_sequence,
-    }
-}
 
 #[test]
 fn only_a_stale_answer_is_read_as_one_and_its_floor_is_passed_on() {
@@ -732,17 +727,6 @@ async fn with_no_room_a_batch_of_no_keys_is_signed_and_the_bundle_still_is() {
     assert_eq!(signed.bundle.version, 2);
     let held = resending.scene.profile.held_one_time_prekey_ids().unwrap();
     assert_eq!(held.len(), 100, "nothing was added over the cap");
-}
-
-fn ids_of(publication: &PendingPublication) -> Vec<u32> {
-    let mut ids: Vec<u32> = publication
-        .batch
-        .one_time_prekeys
-        .iter()
-        .map(|key| key.id)
-        .collect();
-    ids.sort_unstable();
-    ids
 }
 
 /// A Unix time at which a node took the re-signed publication (2026).

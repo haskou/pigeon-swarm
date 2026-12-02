@@ -12,9 +12,18 @@
 //! device id, the password of a profile and the password of a drafted device that the tests share.
 
 use pigeon_core::account::Account;
-use pigeon_crypto::{device::DeviceId, error::SeedError, seed::Seed};
+use pigeon_crypto::{
+    account::AccountId,
+    device::DeviceId,
+    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    error::SeedError,
+    identity_records::device_list::DeviceSet,
+    registration_id::RegistrationId,
+    seed::Seed,
+};
+use pigeon_store::correspondents::trust::PqKeyBytes;
 
-use crate::linking::AcceptedProvisioning;
+use crate::{identity::PublishRequest, linking::AcceptedProvisioning};
 
 /// The password of the profiles of the tests that do not name their own.
 pub(crate) const PASSWORD: &str = "correct horse battery staple";
@@ -67,4 +76,54 @@ pub(crate) fn accepted_seed(accepted: &AcceptedProvisioning) -> &Seed {
     )]
     let seed = accepted.seed();
     seed
+}
+
+/// The public post-quantum identity key of the account of `seed`.
+/// The ML-DSA-87 key of the account of `seed`, as the key of another identity.
+pub(crate) fn pq_key_of(seed: &[u8; 64]) -> PqKeyBytes {
+    *Account::from_seed_bytes(seed, RegistrationId::generate())
+        .unwrap()
+        .identity_pq()
+        .unwrap()
+        .public_key()
+        .unwrap()
+        .as_bytes()
+}
+
+/// The account id of the account of `seed`, which no profile of the test holds.
+pub(crate) fn account_id_of(seed: &[u8; 64]) -> AccountId {
+    Account::from_seed_bytes(seed, RegistrationId::generate())
+        .unwrap()
+        .account_id()
+        .unwrap()
+}
+
+/// The set of the first device alone: `device_id` with `key`.
+pub(crate) fn first_devices(device_id: DeviceId, key: DeviceAuthPublicKey) -> DeviceSet {
+    let mut devices = DeviceSet::new();
+    devices.add(device_id, key).unwrap();
+    devices
+}
+
+pub(crate) fn permanent_key() -> DeviceAuthPublicKey {
+    DeviceAuthKey::generate_for_tests()
+        .expect("device key")
+        .public_key()
+        .expect("public key")
+}
+
+pub(crate) fn publish_request(prekeys: usize) -> PublishRequest {
+    PublishRequest {
+        node_address: "unused: the double needs no address".to_owned(),
+        networks: vec![b"public".to_vec()],
+        one_time_prekeys: prekeys,
+    }
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        write!(text, "{byte:02x}").unwrap();
+        text
+    })
 }

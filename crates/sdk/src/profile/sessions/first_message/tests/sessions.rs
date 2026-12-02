@@ -16,11 +16,13 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::sessions::{plant_row_for_a_test, row_name};
 
 use super::*;
+use crate::linking::InboxOutcome;
 use crate::test_network::network;
 use crate::{
     directory::DirectoryClient, error::SdkError, profile::devices::grants::receive::Received,
     scripted::MemoryDirectory, test_signing,
 };
+use pigeon_crypto::error::DirectoryError;
 
 mod confirmation;
 mod first_send_after_open;
@@ -649,4 +651,23 @@ fn a_session_written_by_another_handle_after_the_open_is_not_overwritten() {
     // had overwritten the other handle's step would let the third open twice.
     assert!(later.open(&bob.device.account, &third).is_err());
     assert!(later.open(&bob.device.account, &second).is_err());
+}
+
+/// `party` opens `blob` through the public reader of its mailbox, the linking
+/// handler first.
+async fn open_or_link(party: &Party, blob: &[u8]) -> InboxOutcome {
+    let handle = party.profile.device_account().unwrap();
+    party
+        .profile
+        .inbox(clock())
+        .open_or_link(&handle, blob)
+        .await
+        .unwrap()
+}
+
+fn is_device_not_active<T>(result: &Result<T, SdkError>) -> bool {
+    matches!(
+        result,
+        Err(SdkError::PeerBundle(DirectoryError::DeviceNotActive))
+    )
 }

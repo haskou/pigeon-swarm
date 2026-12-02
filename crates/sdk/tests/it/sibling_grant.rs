@@ -96,23 +96,16 @@ impl Existing {
     }
 }
 
-impl Existing {
-    /// The borrowed parts of this device that the linking helpers take.
-    fn for_linking(&self) -> ExistingDevice<'_> {
-        ExistingDevice {
-            profile: &self.profile,
-            handle: &self.handle,
-            account_id: &self.account_id,
-            password: PASSWORD,
-        }
-    }
-}
-
 /// Links a new device to `existing` through the node at `address` (the helper
 /// of `linking_support.rs`), which holds no correspondent to carry.
 async fn link_new_device(existing: &Existing, address: &str, folder: &Path) -> PathBuf {
     linking_support::link_new_device(
-        &existing.for_linking(),
+        &ExistingDevice::of(
+            &existing.profile,
+            &existing.handle,
+            &existing.account_id,
+            PASSWORD,
+        ),
         (address, folder),
         NEW_DEVICE_PASSWORD,
         Carried::none(),

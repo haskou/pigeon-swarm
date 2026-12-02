@@ -152,6 +152,10 @@ impl DirectoryConnector for Net {
 
 /// A class N connection that records its requests and fails the `Put`s the
 /// script names.
+///
+/// Stays a hand double: it swaps the write key of a `Put` for a stranger's, so
+/// the real node refuses the proof, which no `Faulty` action does (an action
+/// never changes the arguments of a call).
 struct ScriptedOutbound {
     inner: RecordingOutbound,
     script: Arc<Mutex<Script>>,

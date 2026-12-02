@@ -18,28 +18,16 @@
 // `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::{
-    path::Path,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{path::Path, sync::Arc, time::Duration};
 
-use pigeon_crypto::{
-    account::AccountId, device::DeviceId, identity_records::device_list::RemoteDevice,
-    mailbox_write_proof::PutSigner,
-};
+use pigeon_crypto::{account::AccountId, device::DeviceId};
 use pigeon_platform::clock::{Clock, ManualClock, SystemClock};
-use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_sdk::{
     ContactCard, InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger, NodeRoles, Profile,
     PublishRequest, Receiver,
     directory::DirectoryClient,
-    error::{IntroSendError, TransportError},
     messenger::MIN_RECEIVE_POLL_INTERVAL,
-    port::{
-        DirectoryConnector, IntroNode, NodeConnector, OutboundNode, OwnIntroQueue, PutPermit,
-        SendPermit,
-    },
+    port::{DirectoryConnector, IntroNode, NodeConnector},
 };
 
 use crate::support::mailboxes::network;
@@ -47,7 +35,7 @@ use crate::support::{
     self,
     displayed_seed::confirm_new_identity,
     node_process::NodeProcess,
-    recording_connector::{Recording, RecordingDirectory, RecordingOutbound, RecordingOwn},
+    recording_connector::{Recording, RecordingOutbound, RecordingOwn},
 };
 
 const NETWORK: &[u8] = b"public";
@@ -66,122 +54,26 @@ fn roles_of(address: &str) -> NodeRoles {
 
 // ---- the connector of a sender ------------------------------------------------
 
-/// The intro blobs a connector held back, with the device each was for.
-#[derive(Default)]
-struct Held {
-    holding: bool,
-    blobs: Vec<(RemoteDevice, Vec<u8>)>,
+/// A recording connector that holds back every intro blob from now on, the way
+/// a message is late on the way.
+fn holding() -> Recording {
+    let net = Recording::new();
+    net.hold_intros();
+    net
 }
 
-/// The recording connector, holding intro blobs back while told to. Clones
-/// share the log and what is held.
-#[derive(Clone, Default)]
-struct Net {
-    log: Recording,
-    held: Arc<Mutex<Held>>,
-}
-
-impl Net {
-    /// A connector that holds back every intro blob from now on.
-    fn holding() -> Self {
-        let net = Self::default();
-        net.held.lock().unwrap().holding = true;
-        net
-    }
-
-    /// Hands every held blob to the intro queue of its device at `address`, as
-    /// a message that was late on the way.
-    async fn deliver_held(&self, address: &str) {
-        let blobs = std::mem::take(&mut self.held.lock().unwrap().blobs);
-        assert!(!blobs.is_empty(), "a blob was held");
-        let sender = support::TestSender::new();
-        let mut outbound = Libp2pConnector.connect_outbound(address).await.unwrap();
-        for (device, blob) in blobs {
-            outbound
-                .send_intro(&device, blob, sender.permit())
-                .await
-                .unwrap();
-        }
-    }
-}
-
-impl NodeConnector for Net {
-    type Own = RecordingOwn;
-    type Outbound = HoldingOutbound;
-
-    async fn connect_own(&self, address: &str) -> Result<RecordingOwn, TransportError> {
-        self.log.connect_own(address).await
-    }
-
-    async fn connect_outbound(&self, address: &str) -> Result<HoldingOutbound, TransportError> {
-        Ok(HoldingOutbound {
-            inner: self.log.connect_outbound(address).await?,
-            held: Arc::clone(&self.held),
-        })
-    }
-}
-
-impl DirectoryConnector for Net {
-    type Node = RecordingDirectory;
-
-    async fn connect_directory(&self, address: &str) -> Result<RecordingDirectory, TransportError> {
-        self.log.connect_directory(address).await
-    }
-}
-
-/// A class N connection that holds back the intro blobs of its connector.
-struct HoldingOutbound {
-    inner: RecordingOutbound,
-    held: Arc<Mutex<Held>>,
-}
-
-impl OutboundNode for HoldingOutbound {
-    async fn put(
-        &mut self,
-        mailbox: &MailboxId,
-        blob: Vec<u8>,
-        write_key: &dyn PutSigner,
-        timestamp_ms: u64,
-        permit: PutPermit<'_>,
-    ) -> Result<(), TransportError> {
-        self.inner
-            .put(mailbox, blob, write_key, timestamp_ms, permit)
+/// Hands every blob `net` held back to the intro queue of its device at
+/// `address`, as a message that was late on the way.
+async fn deliver_held(net: &Recording, address: &str) {
+    let blobs = net.take_held_intros();
+    assert!(!blobs.is_empty(), "a blob was held");
+    let sender = support::TestSender::new();
+    let mut outbound = Libp2pConnector.connect_outbound(address).await.unwrap();
+    for (device, blob) in blobs {
+        outbound
+            .send_intro(&device, blob, sender.permit())
             .await
-    }
-}
-
-impl IntroNode for HoldingOutbound {
-    async fn send_intro(
-        &mut self,
-        device: &RemoteDevice,
-        blob: Vec<u8>,
-        permit: SendPermit<'_>,
-    ) -> Result<(), IntroSendError> {
-        {
-            let mut held = self.held.lock().unwrap();
-            if held.holding {
-                held.blobs.push((*device, blob));
-                return Ok(());
-            }
-        }
-        self.inner.send_intro(device, blob, permit).await
-    }
-
-    async fn read_own_intro(
-        &mut self,
-        own: &OwnIntroQueue<'_>,
-        permit: SendPermit<'_>,
-    ) -> Result<Vec<Vec<u8>>, TransportError> {
-        self.inner.read_own_intro(own, permit).await
-    }
-
-    async fn confirm_own_intro(
-        &mut self,
-        own: &OwnIntroQueue<'_>,
-        names: &pigeon_proto::mailbox_v1::IntroBlobNames,
-        permit: SendPermit<'_>,
-    ) -> Result<(), TransportError> {
-        self.inner.confirm_own_intro(own, names, permit).await
+            .unwrap();
     }
 }
 
@@ -250,14 +142,14 @@ fn open(path: &Path, wall_clock: Option<&ManualClock>) -> Profile {
 
 /// A device in a test: its messenger and the card that reaches it.
 struct Device<'profile> {
-    net: Net,
+    net: Recording,
     roles: NodeRoles,
-    messenger: Messenger<'profile, Net>,
+    messenger: Messenger<'profile, Recording>,
     card: ContactCard,
 }
 
 impl<'profile> Device<'profile> {
-    async fn start(party: &'profile Party, net: Net, address: &str) -> Self {
+    async fn start(party: &'profile Party, net: Recording, address: &str) -> Self {
         let roles = roles_of(address);
         let messenger = Messenger::new(net.clone(), &party.profile, Arc::new(SystemClock)).unwrap();
         drop(messenger.publish_inbox(&network(), &roles).await.unwrap());
@@ -272,7 +164,7 @@ impl<'profile> Device<'profile> {
 
     /// An open of this device: a new receiver, whose first round runs the
     /// static step.
-    async fn open(&self) -> Receiver<'profile, RecordingOwn, HoldingOutbound> {
+    async fn open(&self) -> Receiver<'profile, RecordingOwn, RecordingOutbound> {
         self.messenger
             .publish_inbox(&network(), &self.roles)
             .await
@@ -368,8 +260,8 @@ async fn a_first_message_from_the_bundle_fetched_before_the_rotation_opens_durin
     let bob_party =
         Party::published_at(&scene.address, &scene.bob_clock, Some(&scene.bob_clock)).await;
     let alice_party = Party::published_at(&scene.address, &SystemClock, None).await;
-    let bob = Device::start(&bob_party, Net::default(), &scene.address).await;
-    let alice = Device::start(&alice_party, Net::holding(), &scene.address).await;
+    let bob = Device::start(&bob_party, Recording::new(), &scene.address).await;
+    let alice = Device::start(&alice_party, holding(), &scene.address).await;
     alice
         .send_first(&bob.card, b"sealed before the rotation")
         .await;
@@ -383,7 +275,7 @@ async fn a_first_message_from_the_bundle_fetched_before_the_rotation_opens_durin
         "the open at the period published the rotated bundle"
     );
 
-    alice.net.deliver_held(&scene.address).await;
+    deliver_held(&alice.net, &scene.address).await;
     scene.bob_clock.advance(DAY);
 
     assert_eq!(bob_reads_one(&bob).await, b"sealed before the rotation");
@@ -396,8 +288,8 @@ async fn a_first_message_from_the_bundle_fetched_before_the_rotation_is_not_open
     let bob_party =
         Party::published_at(&scene.address, &scene.bob_clock, Some(&scene.bob_clock)).await;
     let carol_party = Party::published_at(&scene.address, &SystemClock, None).await;
-    let bob = Device::start(&bob_party, Net::default(), &scene.address).await;
-    let carol = Device::start(&carol_party, Net::holding(), &scene.address).await;
+    let bob = Device::start(&bob_party, Recording::new(), &scene.address).await;
+    let carol = Device::start(&carol_party, holding(), &scene.address).await;
     carol.send_first(&bob.card, b"late past the grace").await;
 
     scene.bob_clock.advance(PERIOD);
@@ -410,7 +302,7 @@ async fn a_first_message_from_the_bundle_fetched_before_the_rotation_is_not_open
         "the open at the stamp plus 30 days wipes the retired pair"
     );
 
-    carol.net.deliver_held(&scene.address).await;
+    deliver_held(&carol.net, &scene.address).await;
     scene.bob_clock.advance(DAY);
     let mut read = Vec::new();
     for _ in 0..3 {
@@ -429,8 +321,8 @@ async fn a_first_message_from_the_version_two_bundle_the_node_serves_opens_after
     let bob_party =
         Party::published_at(&scene.address, &scene.bob_clock, Some(&scene.bob_clock)).await;
     let dave_party = Party::published_at(&scene.address, &SystemClock, None).await;
-    let bob = Device::start(&bob_party, Net::default(), &scene.address).await;
-    let dave = Device::start(&dave_party, Net::holding(), &scene.address).await;
+    let bob = Device::start(&bob_party, Recording::new(), &scene.address).await;
+    let dave = Device::start(&dave_party, holding(), &scene.address).await;
 
     scene.bob_clock.advance(PERIOD);
     assert_eq!(bob_opens(&bob).await, Vec::<Vec<u8>>::new());
@@ -439,7 +331,7 @@ async fn a_first_message_from_the_version_two_bundle_the_node_serves_opens_after
     scene.bob_clock.advance(GRACE);
     assert_eq!(bob_opens(&bob).await, Vec::<Vec<u8>>::new(), "the drop");
 
-    dave.net.deliver_held(&scene.address).await;
+    deliver_held(&dave.net, &scene.address).await;
     scene.bob_clock.advance(DAY);
 
     assert_eq!(bob_reads_one(&bob).await, b"sealed from version two");

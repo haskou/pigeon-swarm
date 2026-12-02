@@ -4,7 +4,10 @@
 //! that counts how often it was asked. The reply, the keys and the wait run
 //! against real nodes in `tests/it/linking_new_device.rs`.
 
-use crate::scripted::{NoDirectoryNode, NoOutbound, NoOwn, ServesRecord};
+use crate::{
+    scripted::{NoDirectoryNode, NoOutbound, NoOwn, ServesRecord},
+    test_mesh::{Mesh, MeshOutbound},
+};
 use std::{
     collections::VecDeque,
     sync::{
@@ -15,17 +18,13 @@ use std::{
 };
 
 use pigeon_platform::clock::{Clock as _, SystemClock};
-use pigeon_proto::mailbox_id::MailboxId;
 
 use super::super::{DeviceDraft, DeviceDrafter, DraftError, ProvisionedSeed};
 use crate::{
     error::TransportError,
-    port::{DirectoryConnector, NodeConnector, OutboundNode, OwnMailboxNode},
+    port::{DirectoryConnector, NodeConnector, OwnMailboxNode},
 };
-use pigeon_crypto::{
-    mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration,
-    mailbox_write_proof::PutSigner,
-};
+use pigeon_crypto::{mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration};
 
 /// Node connectors that never connect and count the tries.
 #[derive(Default)]
@@ -123,8 +122,6 @@ struct OwnScript {
     after_first_register: Mutex<Option<AfterFirstRegister>>,
     /// Whether class N dials succeed and accept the one `Put`.
     accepts_puts: AtomicBool,
-    /// How many `Put`s the class N connections accepted.
-    puts: AtomicUsize,
 }
 
 /// A connector whose class U connection answers `Register` from a script, one
@@ -134,6 +131,8 @@ struct OwnScript {
 pub(super) struct ScriptedOwnNodes {
     script: Arc<OwnScript>,
     device_list: Vec<u8>,
+    /// The class N side: it takes every `Put` and counts it.
+    outbound: Mesh,
 }
 
 impl ScriptedOwnNodes {
@@ -147,11 +146,11 @@ impl ScriptedOwnNodes {
             first_failing_dial: Mutex::new(None),
             after_first_register: Mutex::new(None),
             accepts_puts: AtomicBool::new(false),
-            puts: AtomicUsize::new(0),
         };
         Self {
             script: Arc::new(script),
             device_list: Vec::new(),
+            outbound: Mesh::default(),
         }
     }
 
@@ -194,7 +193,7 @@ impl ScriptedOwnNodes {
 
     /// How many `Put`s the class N connections accepted.
     pub(super) fn puts(&self) -> usize {
-        self.script.puts.load(Ordering::SeqCst)
+        self.outbound.all_put_attempts()
     }
 
     /// How many class N dials were tried.
@@ -250,31 +249,9 @@ impl OwnMailboxNode for ScriptedOwn {
     }
 }
 
-/// A class N connection of [`ScriptedOwnNodes::accepting_puts`]: it accepts
-/// every `Put`.
-pub(super) struct AcceptingOutbound {
-    script: Arc<OwnScript>,
-}
-
-impl OutboundNode for AcceptingOutbound {
-    async fn put(
-        &mut self,
-        _mailbox: &MailboxId,
-        _blob: Vec<u8>,
-        _write_key: &dyn PutSigner,
-        _timestamp_ms: u64,
-        _permit: crate::port::PutPermit<'_>,
-    ) -> Result<(), TransportError> {
-        self.script.puts.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }
-}
-
-crate::scripted::impl_no_intro_queue!(AcceptingOutbound);
-
 impl NodeConnector for ScriptedOwnNodes {
     type Own = ScriptedOwn;
-    type Outbound = AcceptingOutbound;
+    type Outbound = MeshOutbound;
 
     async fn connect_own(&self, _address: &str) -> Result<ScriptedOwn, TransportError> {
         let number = self.script.own_dials.fetch_add(1, Ordering::SeqCst) + 1;
@@ -289,12 +266,10 @@ impl NodeConnector for ScriptedOwnNodes {
         })
     }
 
-    async fn connect_outbound(&self, _address: &str) -> Result<AcceptingOutbound, TransportError> {
+    async fn connect_outbound(&self, address: &str) -> Result<MeshOutbound, TransportError> {
         self.script.outbound_dials.fetch_add(1, Ordering::SeqCst);
         if self.script.accepts_puts.load(Ordering::SeqCst) {
-            return Ok(AcceptingOutbound {
-                script: Arc::clone(&self.script),
-            });
+            return self.outbound.connect_outbound(address).await;
         }
         Err(TransportError::connect(std::io::Error::other(
             "the scripted node set has no class N node",

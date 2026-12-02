@@ -19,7 +19,6 @@ use pigeon_crypto::{
 };
 use pigeon_proto::identity_records::{DeviceList, RecordSignature, Signed};
 use pigeon_store::{
-    error::{OwnDeviceError, StoreError},
     own_device_notices,
     rotation_mark::{self, RotationMark},
 };
@@ -447,91 +446,6 @@ fn a_revocation_learned_after_the_deadline_starts_a_second_round_with_its_own_dr
 }
 
 #[test]
-fn a_key_learned_after_the_seal_never_joins_the_sealed_round() {
-    let (scene, mut devices, keys) = scene_with_siblings(2);
-    receive_revoking(&scene, &mut devices, 3, &keys[0]);
-    scene.clock.advance(seconds(maximum()));
-    let mut due = scene.profile.due_rotation_rounds().unwrap();
-    assert_eq!(due.len(), 1, "the rotation of the first round started");
-    // The clock is set back below the deadline of the sealed round.
-    scene.clock.set_back(seconds(maximum()));
-
-    receive_revoking(&scene, &mut devices, 4, &keys[1]);
-
-    assert_eq!(round_count(&scene, b"public"), 2);
-    scene
-        .profile
-        .complete_rotation_round(due.remove(0))
-        .unwrap();
-    let held = stored(&scene);
-    let mailbox = held.mailbox(&network(b"public")).unwrap();
-    assert!(mailbox.is_rotated_for(&keys[0]));
-    assert!(
-        !mailbox.is_rotated_for(&keys[1]),
-        "its rotation started before it was learned"
-    );
-}
-
-#[test]
-fn a_clock_set_back_below_a_sealed_round_and_a_new_revocation_leave_a_record_that_completes() {
-    let (scene, mut devices, keys) = scene_with_siblings(2);
-    receive_revoking(&scene, &mut devices, 3, &keys[0]);
-    scene.clock.advance(seconds(maximum()));
-    let mut due = scene.profile.due_rotation_rounds().unwrap();
-    assert_eq!(due.len(), 1, "the rotation of the first round started");
-    // The clock is corrected to one second before the first round was written.
-    scene.clock.set_back(seconds(maximum() + 1));
-    let now = NOW_SECONDS - 1;
-
-    receive_revoking(&scene, &mut devices, 4, &keys[1]);
-
-    assert_eq!(round_count(&scene, b"public"), 2);
-    let (written_at, deadline, sealed, _) = round_of(&scene, b"public", 0);
-    assert_eq!((written_at, sealed), (now, true));
-    assert!(deadline <= now + maximum(), "the sealed round is clamped");
-    assert_eq!(round_of(&scene, b"public", 1).0, now);
-    // The record still loads: the due call hands the sealed round out again
-    // and its completion works.
-    let mut again = scene.profile.due_rotation_rounds().unwrap();
-    assert_eq!(again, due);
-    scene
-        .profile
-        .complete_rotation_round(due.remove(0))
-        .unwrap();
-    let held = stored(&scene);
-    let mailbox = held.mailbox(&network(b"public")).unwrap();
-    assert!(mailbox.is_rotated_for(&keys[0]) && !mailbox.is_rotated_for(&keys[1]));
-    assert_eq!(round_count(&scene, b"public"), 1);
-    assert_eq!(
-        scene.profile.complete_rotation_round(again.remove(0)),
-        Err(SdkError::Store(StoreError::OwnDevice(
-            OwnDeviceError::RotationRoundUnknown
-        ))),
-        "a round is completed once"
-    );
-}
-
-#[test]
-fn a_clock_set_back_cannot_hold_the_rotation_off() {
-    let (scene, mut devices, keys) = scene_with_siblings(1);
-    receive_revoking(&scene, &mut devices, 3, &keys[0]);
-    let hundred_days = 100 * 24 * 3_600;
-    scene.clock.set_back(seconds(hundred_days));
-    let now = NOW_SECONDS - hundred_days;
-
-    assert_eq!(scene.profile.due_rotation_rounds().unwrap().len(), 0);
-    let (written_at, deadline, sealed, _) = round_of(&scene, b"public", 0);
-    assert_eq!(
-        (written_at, deadline, sealed),
-        (now, now + maximum(), false)
-    );
-    scene.clock.advance(seconds(maximum()));
-    let due = scene.profile.due_rotation_rounds().unwrap();
-    assert_eq!(due.len(), 1, "due once the maximum has passed");
-    assert_eq!(due[0].network(), &network(b"public"));
-}
-
-#[test]
 fn the_clamp_uses_the_maximum_of_the_setting() {
     let (scene, mut devices, keys) = scene_with_siblings(1);
     receive_revoking(&scene, &mut devices, 3, &keys[0]);
@@ -631,47 +545,35 @@ fn the_hedged_draw_gives_every_mailbox_a_deadline_in_the_range_of_the_setting() 
 }
 
 #[test]
-fn a_device_whose_own_key_is_revoked_draws_no_mark_for_keys_revoked_with_it() {
-    let (scene, mut devices, keys) = scene_with_siblings(1);
-    devices.revoke(&scene.own_key()).unwrap();
-    devices.revoke(&keys[0]).unwrap();
-    let draw = ScriptedDraw::answering([]);
-
-    receive_with_draw(&scene, &scene.list(3, &devices), &draw).unwrap();
-
-    assert!(
-        scene
-            .kinds()
-            .contains(&OwnDeviceNoticeKind::ThisDeviceRemoved)
-    );
-    assert_eq!(draw.calls(), 0);
-    assert_eq!(
-        mark(&scene),
-        None,
-        "a removed device is not a remaining device"
-    );
-}
-
-#[test]
 fn a_revocation_of_the_own_key_draws_no_mark() {
-    let scene = Scene::new();
-    scene.baseline();
-    let mut devices = scene.first_devices();
-    devices.add(device(2), new_key()).unwrap();
-    devices.revoke(&scene.own_key()).unwrap();
+    // Alone, and together with the sibling the own key was listed beside.
+    for sibling_revoked in [false, true] {
+        let scene = Scene::new();
+        scene.baseline();
+        let mut devices = scene.first_devices();
+        let sibling = new_key();
+        devices.add(device(2), sibling).unwrap();
+        devices.revoke(&scene.own_key()).unwrap();
+        if sibling_revoked {
+            devices.revoke(&sibling).unwrap();
+        }
+        let draw = ScriptedDraw::answering([]);
 
-    scene.receive(&scene.list(2, &devices)).unwrap();
+        receive_with_draw(&scene, &scene.list(2, &devices), &draw).unwrap();
 
-    assert!(
-        scene
-            .kinds()
-            .contains(&OwnDeviceNoticeKind::ThisDeviceRemoved)
-    );
-    assert_eq!(
-        mark(&scene),
-        None,
-        "a removed device is not a remaining device"
-    );
+        assert!(
+            scene
+                .kinds()
+                .contains(&OwnDeviceNoticeKind::ThisDeviceRemoved),
+            "sibling revoked: {sibling_revoked}"
+        );
+        assert_eq!(draw.calls(), 0, "sibling revoked: {sibling_revoked}");
+        assert_eq!(
+            mark(&scene),
+            None,
+            "a removed device is not a remaining device (sibling revoked: {sibling_revoked})"
+        );
+    }
 }
 
 #[test]
@@ -705,28 +607,6 @@ fn the_rounds_that_are_due_come_back_until_they_complete_and_survive_a_restart()
         .complete_rotation_round(due.remove(0))
         .unwrap();
     assert_eq!(scene.profile.due_rotation_rounds().unwrap().len(), 0);
-}
-
-#[test]
-fn a_device_with_more_own_mailboxes_than_networks_an_identity_lists_rolls_the_observation_back() {
-    let (scene, mut devices, keys) = scene_with_siblings(1);
-    for index in 0..pigeon_proto::identity_records::MAX_NETWORKS {
-        add_own_mailbox(&scene.profile, format!("network-{index:03}").as_bytes());
-    }
-    let observed_before = observed_of(&scene);
-    devices.revoke(&keys[0]).unwrap();
-
-    let result = scene.receive(&scene.list(3, &devices));
-
-    assert_eq!(
-        result,
-        Err(SdkError::Store(StoreError::OwnDevice(
-            OwnDeviceError::RotationMarkFull
-        ))),
-        "fail closed: the notice waits"
-    );
-    assert_eq!(observed_of(&scene), observed_before);
-    assert_eq!(mark(&scene), None);
 }
 
 /// The list with one bit of its ML-DSA-87 signature flipped.

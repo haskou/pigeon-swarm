@@ -21,6 +21,7 @@ use super::{
     record::{FORMAT, MAX_NODE_ADDRESS_BYTES},
 };
 use crate::profile::{Profile, ProfileError, StoredRecord, environment::Environment};
+use pigeon_core::registration::resign::SignedFloor;
 
 const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 const PASSWORD: &[u8] = b"pending publication test password";
@@ -611,4 +612,22 @@ fn the_canonical_gate_refuses_the_encoding_of_another_publication() {
             StoredRecord::PendingPublication
         ))
     ));
+}
+
+pub(super) fn ids_of(publication: &PendingPublication) -> Vec<u32> {
+    let mut ids: Vec<u32> = publication
+        .batch
+        .one_time_prekeys
+        .iter()
+        .map(|key| key.id)
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+pub(super) const fn floor(bundle_version: u64, batch_sequence: u64) -> SignedFloor {
+    SignedFloor {
+        bundle_version,
+        batch_sequence,
+    }
 }

@@ -18,7 +18,10 @@ use pigeon_crypto::{
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     error::RecordError,
-    identity_records::{RecordSigner, device_list::DeviceSet},
+    identity_records::{
+        RecordSigner,
+        device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
+    },
     mothers,
     registration_id::RegistrationId,
 };
@@ -32,6 +35,7 @@ use pigeon_sdk::{
 };
 
 use crate::support::{self, node_process::NodeProcess};
+use pigeon_sdk::{ReconcileError, Reconciled, RevocationError, Revoked};
 
 mod counterexamples;
 mod kept;
@@ -48,6 +52,29 @@ fn new_key() -> DeviceAuthPublicKey {
         .unwrap()
         .public_key()
         .unwrap()
+}
+
+/// Asserts what the node serves: its `version`, the keys it lists `active` and the keys it lists
+/// `revoked`.
+fn assert_served(
+    served: &VerifiedDeviceList,
+    version: u64,
+    active: &[&DeviceAuthPublicKey],
+    revoked: &[&DeviceAuthPublicKey],
+) {
+    assert_eq!(served.version(), version, "the version the node serves");
+    for key in active {
+        assert!(
+            matches!(served.devices().status(key), Some(DeviceStatus::Active(_))),
+            "the node serves the key as active"
+        );
+    }
+    for key in revoked {
+        assert!(
+            matches!(served.devices().status(key), Some(DeviceStatus::Revoked(_))),
+            "the node serves the key as revoked"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -145,4 +172,27 @@ async fn a_revocation_signed_by_the_classical_key_alone_is_refused_by_a_contact_
     let learned = contact.accept_contact(&account_id, &doc, &genuine).unwrap();
     assert_eq!(version, 2);
     assert!(learned.device_list().active_device(device(2)).is_none());
+}
+
+/// The error of `result`, asserting that it is one (a failed test is an assertion,
+/// not a panic of `unwrap`).
+fn error_of<T: std::fmt::Debug, E: std::fmt::Debug>(result: Result<T, E>, what: &str) -> E {
+    assert!(result.is_err(), "{what}: expected an error, got {result:?}");
+    result.err().unwrap()
+}
+
+/// The version and the `published` flag of a revocation, when it succeeded.
+fn revoked_as(result: &Result<Revoked, RevocationError>) -> Option<(u64, bool)> {
+    result
+        .as_ref()
+        .ok()
+        .map(|revoked| (revoked.version, revoked.published))
+}
+
+/// The version and the `published` flag of a reconcile, when it succeeded.
+fn reconciled_as(result: &Result<Reconciled, ReconcileError>) -> Option<(u64, bool)> {
+    result
+        .as_ref()
+        .ok()
+        .map(|reconciled| (reconciled.version, reconciled.published))
 }

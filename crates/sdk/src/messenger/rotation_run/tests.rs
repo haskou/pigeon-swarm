@@ -37,6 +37,15 @@ const BEFORE_EVERY_DEADLINE: Duration = Duration::from_secs(3_599);
 /// And this is after every possible deadline.
 const AFTER_EVERY_DEADLINE: Duration = Duration::from_hours(48);
 
+/// A scene with one accepted correspondent, a revoked sibling and a round that
+/// is due.
+fn due_scene() -> scene::Scene {
+    let mut scene = scene::Scene::new(b"public", &[(SEED_B, 1)]);
+    scene.revoke_a_sibling();
+    scene.advance(AFTER_EVERY_DEADLINE);
+    scene
+}
+
 /// How the rounds of a run ended; empty when the run failed or nothing was due.
 fn outcomes(run: &Run) -> Vec<RoundOutcome> {
     run.report.as_ref().map_or_else(

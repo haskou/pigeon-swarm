@@ -8,7 +8,7 @@
 use std::{cell::Cell, fmt::Write as _, rc::Rc};
 
 use pigeon_crypto::account::AccountId;
-use pigeon_proto::identity_records::{DeviceList, IdentityDoc, RecordSignature, Signed};
+use pigeon_proto::identity_records::{DeviceList, IdentityDoc, Signed};
 use pigeon_store::{
     contacts,
     error::{ContactError, StoreError},
@@ -17,6 +17,7 @@ use pigeon_store::{
 use super::{
     Disk, PUBLIC, alice, fixture::Person, held, not_newer, set_before_fold_store, signed_records,
 };
+use crate::test_broken_records::{BOTH_PARTS, broken};
 use crate::{contacts::StoredContact, error::SdkError, profile::Profile};
 
 const MALFORMED_CORRESPONDENT: [u8; 2] = [1, 0];
@@ -50,25 +51,6 @@ fn assert_nothing_stored(profile: &Profile, person: &Person) {
         !profile.is_correspondent(&account).unwrap(),
         "no correspondent"
     );
-}
-
-#[derive(Clone, Copy)]
-enum Part {
-    Classical,
-    PostQuantum,
-}
-
-const BOTH_PARTS: [Part; 2] = [Part::Classical, Part::PostQuantum];
-
-/// `signature` with one bit of one of its two signatures flipped.
-fn broken(signature: &RecordSignature, part: Part) -> RecordSignature {
-    let mut classical = *signature.classical();
-    let mut post_quantum = Box::new(*signature.post_quantum());
-    match part {
-        Part::Classical => classical[0] ^= 1,
-        Part::PostQuantum => post_quantum[0] ^= 1,
-    }
-    RecordSignature::new(classical, post_quantum)
 }
 
 #[test]

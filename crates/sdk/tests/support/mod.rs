@@ -12,6 +12,8 @@
 pub mod displayed_seed;
 pub mod existing;
 pub mod fake_network;
+#[path = "../../src/faulty.rs"]
+pub mod faulty;
 pub mod mailboxes;
 pub mod node_process;
 pub mod raw_mailbox_responder;
@@ -24,11 +26,14 @@ use std::{
     time::Duration,
 };
 
+use faulty::{FaultPlan, Faulty};
 use pigeon_core::account::Account;
 use pigeon_core::registration::FirstRecords;
+use pigeon_crypto::account::AccountId;
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::identity_records::{RecordSigner, device_list::DeviceSet};
+use pigeon_crypto::write_grant::ReceivedWriteGrant;
 use pigeon_crypto::{
     kdf::UnlockBudget,
     local_protection::{
@@ -40,12 +45,18 @@ use pigeon_crypto::{
 };
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
-use pigeon_proto::identity_records::NetworkId;
+use pigeon_proto::{directory::RecordKind, identity_records::NetworkId};
 use pigeon_sdk::{
-    DatabaseVault, DeviceState, InboxOutcome, MailboxVault as _, Profile, UserAuthorization,
-    linking::LinkingGuard, new_device_draft::DraftEnvironment, port::SendPermit,
+    DatabaseVault, DeviceState, InboxOutcome, Libp2pConnector, MailboxVault as _, Profile,
+    Receiver, UserAuthorization,
+    directory::DirectoryClient,
+    libp2p_node::{ClassU, Libp2pNode},
+    linking::LinkingGuard,
+    messenger::MIN_RECEIVE_POLL_INTERVAL,
+    new_device_draft::DraftEnvironment,
+    port::{DirectoryConnector, IntroNode, OwnMailboxNode, SendPermit},
 };
-use pigeon_store::database::Database;
+use pigeon_store::{database::Database, own_mailboxes::OwnMailbox};
 
 struct UnknownMemory;
 
@@ -296,4 +307,119 @@ pub fn first_records(
     )]
     let records = pigeon_core::registration::first_records(account, device_key, networks, clock);
     records.unwrap()
+}
+
+/// Publishes the own list of `account` at `version` listing `devices` at the node at `address`
+/// and lets `profile` observe it as the node serves it.
+pub async fn publish_and_observe(
+    (profile, account, account_id): (&Profile, &Account, &AccountId),
+    address: &str,
+    version: u64,
+    devices: &DeviceSet,
+) {
+    let sender = TestSender::new();
+    let mut directory =
+        DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap());
+    let list = signed_device_list(account, version, devices);
+    directory
+        .publish_record(RecordKind::DeviceList, list, sender.permit())
+        .await
+        .unwrap();
+    directory
+        .fetch_device_list(*account_id.as_bytes())
+        .await
+        .unwrap()
+        .observe(profile, account_id, account.keys().unwrap())
+        .unwrap();
+}
+
+/// The wall clock in milliseconds since the epoch.
+pub fn now_ms() -> u64 {
+    u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap()
+}
+
+/// Every blob in the mailbox at `address`, oldest first.
+pub async fn blobs_of(address: &str, mailbox: &OwnMailbox) -> Vec<Vec<u8>> {
+    Libp2pNode::<ClassU>::connect(address)
+        .await
+        .unwrap()
+        .fetch(mailbox.mailbox_key())
+        .await
+        .unwrap()
+}
+
+/// Waits until `inbox` yields a text message and returns its plaintext.
+pub async fn text_of<N: OwnMailboxNode, I: IntroNode>(inbox: &mut Receiver<'_, N, I>) -> Vec<u8> {
+    loop {
+        match inbox
+            .receive(MESSAGE_WAIT, MIN_RECEIVE_POLL_INTERVAL)
+            .await
+            .unwrap()
+        {
+            InboxOutcome::Message(plaintext, _) | InboxOutcome::UnconfirmedMessage(plaintext) => {
+                return plaintext.to_vec();
+            }
+            InboxOutcome::Control => {}
+            InboxOutcome::Linking(_) => panic!("the linking took a blob of a messaging step"),
+        }
+    }
+}
+
+/// Waits until `inbox` yields a control message (a grant-only message).
+pub async fn control_of<N: OwnMailboxNode, I: IntroNode>(inbox: &mut Receiver<'_, N, I>) {
+    match inbox
+        .receive(MESSAGE_WAIT, MIN_RECEIVE_POLL_INTERVAL)
+        .await
+        .unwrap()
+    {
+        InboxOutcome::Control => {}
+        InboxOutcome::Message(..) | InboxOutcome::UnconfirmedMessage(_) => {
+            panic!("a grant-only message was expected, a text arrived")
+        }
+        InboxOutcome::Linking(_) => panic!("the linking took a blob of a messaging step"),
+    }
+}
+
+/// How long a device may wait for a message that was already sent.
+pub const MESSAGE_WAIT: Duration = Duration::from_secs(60);
+
+/// The versions of the grants of `mailbox` that `profile` keeps.
+pub fn kept_versions(
+    profile: &Profile,
+    mailbox: &pigeon_store::own_mailboxes::OwnMailbox,
+) -> Vec<u64> {
+    profile
+        .received_grants()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry.received_grant())
+        .filter(|grant| *grant.mailbox_id() == mailbox.mailbox_id())
+        .map(ReceivedWriteGrant::registration_version)
+        .collect()
+}
+
+/// A connection to `address` through which `plan` sees every request.
+pub async fn through(
+    address: &str,
+    plan: &FaultPlan,
+) -> DirectoryClient<Faulty<<Libp2pConnector as DirectoryConnector>::Node>> {
+    DirectoryClient::new(Faulty::new(
+        Libp2pConnector.connect_directory(address).await.unwrap(),
+        plan.clone(),
+    ))
+}
+
+/// The lowercase hexadecimal text of `bytes`.
+pub fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        write!(text, "{byte:02x}").unwrap();
+        text
+    })
 }

@@ -23,15 +23,11 @@ use std::{
 };
 
 use pigeon_crypto::{
-    identity_records::device_list::RemoteDevice, mailbox_key::MailboxKey,
-    mailbox_registration::MailboxRegistration, mailbox_write_proof::PutSigner,
+    mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration,
     session::provenance::SessionProvenance,
 };
 use pigeon_proto::directory::RecordKind;
-use pigeon_proto::{
-    mailbox_id::MailboxId,
-    mailbox_v1::{IntroBlobNames, MailboxBlobDigests},
-};
+use pigeon_proto::mailbox_v1::MailboxBlobDigests;
 
 use super::{
     SEED_B, Scene,
@@ -41,14 +37,11 @@ use super::{
 };
 use crate::{
     contact_card::ContactCard,
-    error::{IntroSendError, TransportError},
+    error::TransportError,
     linking::InboxOutcome,
     mailbox_vault::MailboxVault as _,
     messenger::{Delivery, Messenger},
-    port::{
-        DirectoryConnector, IntroNode, NodeConnector, OutboundNode, OwnIntroQueue, OwnMailboxNode,
-        PutPermit, SendPermit,
-    },
+    port::{DirectoryConnector, NodeConnector, OwnMailboxNode, SendPermit},
 };
 
 /// Class U: serves `blobs` as the own mailbox and confirms what it is asked to.
@@ -80,54 +73,6 @@ impl OwnMailboxNode for ServesBlobs {
     }
 }
 
-/// Class N: the mesh's connection, with `queue` as the own intro queue.
-struct ServesIntro {
-    mesh: MeshOutbound,
-    queue: Vec<Vec<u8>>,
-}
-
-impl OutboundNode for ServesIntro {
-    fn put(
-        &mut self,
-        mailbox: &MailboxId,
-        blob: Vec<u8>,
-        write_key: &dyn PutSigner,
-        timestamp_ms: u64,
-        permit: PutPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        self.mesh
-            .put(mailbox, blob, write_key, timestamp_ms, permit)
-    }
-}
-
-impl IntroNode for ServesIntro {
-    fn send_intro(
-        &mut self,
-        device: &RemoteDevice,
-        blob: Vec<u8>,
-        permit: SendPermit<'_>,
-    ) -> impl Future<Output = Result<(), IntroSendError>> + Send {
-        self.mesh.send_intro(device, blob, permit)
-    }
-
-    fn read_own_intro(
-        &mut self,
-        _own: &OwnIntroQueue<'_>,
-        _permit: SendPermit<'_>,
-    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        ready(Ok(self.queue.clone()))
-    }
-
-    fn confirm_own_intro(
-        &mut self,
-        own: &OwnIntroQueue<'_>,
-        names: &IntroBlobNames,
-        permit: SendPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        self.mesh.confirm_own_intro(own, names, permit)
-    }
-}
-
 /// The node of the correspondent device: its own mailbox and intro queue hold
 /// the blobs of the test, the directory is the mesh's, and every directory
 /// connection it is asked for is remembered with its address.
@@ -135,7 +80,6 @@ impl IntroNode for ServesIntro {
 struct Wiring {
     mesh: Mesh,
     mailbox: Vec<Vec<u8>>,
-    intro: Vec<Vec<u8>>,
     directory_dials: Arc<Mutex<Vec<String>>>,
     /// Every directory connection fails.
     directory_down: bool,
@@ -144,10 +88,10 @@ struct Wiring {
 impl Wiring {
     /// A node whose mailbox holds `mailbox` and whose intro queue holds `intro`.
     fn holding(mesh: &Mesh, mailbox: Vec<Vec<u8>>, intro: Vec<Vec<u8>>) -> Self {
+        mesh.serve_own_intro(intro);
         Self {
             mesh: mesh.clone(),
             mailbox,
-            intro,
             directory_dials: Arc::default(),
             directory_down: false,
         }
@@ -161,18 +105,15 @@ impl Wiring {
 
 impl NodeConnector for Wiring {
     type Own = ServesBlobs;
-    type Outbound = ServesIntro;
+    type Outbound = MeshOutbound;
 
     async fn connect_own(&self, address: &str) -> Result<ServesBlobs, TransportError> {
         let _ = self.mesh.connect_own(address).await?;
         Ok(ServesBlobs(self.mailbox.clone()))
     }
 
-    async fn connect_outbound(&self, address: &str) -> Result<ServesIntro, TransportError> {
-        Ok(ServesIntro {
-            mesh: self.mesh.connect_outbound(address).await?,
-            queue: self.intro.clone(),
-        })
+    async fn connect_outbound(&self, address: &str) -> Result<MeshOutbound, TransportError> {
+        self.mesh.connect_outbound(address).await
     }
 }
 

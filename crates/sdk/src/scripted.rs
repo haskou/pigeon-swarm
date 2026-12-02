@@ -36,6 +36,7 @@ use crate::{
 pub(crate) struct ScriptedNode {
     pub(crate) answers: VecDeque<DirectoryResponse>,
     pub(crate) requests: Vec<DirectoryRequest>,
+    peer_id: Vec<u8>,
 }
 
 impl ScriptedNode {
@@ -43,13 +44,20 @@ impl ScriptedNode {
         Self {
             answers: answers.into(),
             requests: Vec::new(),
+            peer_id: b"scripted node".to_vec(),
         }
+    }
+
+    /// The same node, named `peer_id` by its handshake.
+    pub(crate) fn named(mut self, peer_id: &[u8]) -> Self {
+        self.peer_id = peer_id.to_vec();
+        self
     }
 }
 
 impl DirectoryNode for ScriptedNode {
     fn node_peer_id(&self) -> Vec<u8> {
-        b"scripted node".to_vec()
+        self.peer_id.clone()
     }
 
     fn request(
@@ -122,7 +130,7 @@ pub(crate) struct MemoryDirectory {
     pub(crate) serve_altered_records: bool,
 }
 
-const fn kind_key(kind: RecordKind) -> u8 {
+pub(crate) const fn kind_key(kind: RecordKind) -> u8 {
     match kind {
         RecordKind::IdentityDoc => 0,
         RecordKind::DeviceList => 1,
@@ -188,6 +196,10 @@ impl MemoryDirectory {
 }
 
 /// A directory connection that serves one record to every request.
+///
+/// Stays a hand double: it answers one record to every request, whatever
+/// account and kind it names, so a test needs not know which account the code
+/// under test asks for; `Mesh` serves per account and kind.
 pub(crate) struct ServesRecord(pub(crate) Vec<u8>);
 
 impl DirectoryNode for ServesRecord {
@@ -208,6 +220,8 @@ impl DirectoryNode for ServesRecord {
 
 /// A directory connector whose every connection is a [`ServesRecord`] of the
 /// one record it holds.
+///
+/// Stays a hand double: the connector of [`ServesRecord`], for the same reason.
 pub(crate) struct ServesRecordNodes(pub(crate) Vec<u8>);
 
 impl DirectoryConnector for ServesRecordNodes {
@@ -364,6 +378,7 @@ impl IntroNode for RefusingIntro {
 }
 
 /// A class U connection that never exists: every call times out.
+#[derive(Debug, Clone)]
 pub(crate) struct NoOwn;
 
 impl OwnMailboxNode for NoOwn {
@@ -394,6 +409,7 @@ impl OwnMailboxNode for NoOwn {
 
 /// A class N connection that never exists: a put times out and the intro queue
 /// is the one of `impl_no_intro_queue`.
+#[derive(Debug, Clone)]
 pub(crate) struct NoOutbound;
 
 impl OutboundNode for NoOutbound {
@@ -410,3 +426,42 @@ impl OutboundNode for NoOutbound {
 }
 
 impl_no_intro_queue!(NoOutbound);
+
+/// How many `DeviceList` fetches `requests` hold.
+pub(crate) fn device_list_fetches(requests: &[DirectoryRequest]) -> usize {
+    requests
+        .iter()
+        .filter(|request| {
+            matches!(
+                request,
+                DirectoryRequest::FetchRecord {
+                    kind: RecordKind::DeviceList,
+                    ..
+                }
+            )
+        })
+        .count()
+}
+
+/// The bytes of `publication.signed.v1` for these numbers: the format byte 1 and
+/// the two numbers as `u64` in big-endian order, 17 bytes.
+pub(crate) fn counter_record(bundle_version: u64, batch_sequence: u64) -> Vec<u8> {
+    let mut record = vec![1];
+    record.extend(bundle_version.to_be_bytes());
+    record.extend(batch_sequence.to_be_bytes());
+    record
+}
+
+pub(crate) fn bundle_in(request: &DirectoryRequest) -> DeviceBundle {
+    let DirectoryRequest::PublishBundle(bundle) = request else {
+        panic!("not a bundle: {request:?}");
+    };
+    (**bundle).clone()
+}
+
+pub(crate) fn batch_in(request: &DirectoryRequest) -> pigeon_proto::directory::PrekeyBatch {
+    let DirectoryRequest::PublishPrekeys(batch) = request else {
+        panic!("not a batch: {request:?}");
+    };
+    (**batch).clone()
+}

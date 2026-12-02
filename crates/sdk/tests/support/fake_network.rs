@@ -195,6 +195,9 @@ impl FakeNetwork {
 }
 
 /// One open connection.
+///
+/// Stays a hand double: it is the stand-in of the libp2p transport, a node per
+/// address with its own state, not a directory node a `Mesh` serves.
 pub struct Link {
     network: FakeNetwork,
     address: String,
@@ -403,6 +406,9 @@ impl IntroNode for Link {
 
 /// The directory of the stand-in nodes: none. The tests that need one use the
 /// real node (`tests/it/send.rs`).
+///
+/// Stays a hand double: it answers every request with a timeout, as
+/// `scripted::NoDirectoryNode` does, which this separate test crate cannot see.
 pub struct NoDirectory;
 
 impl DirectoryNode for NoDirectory {

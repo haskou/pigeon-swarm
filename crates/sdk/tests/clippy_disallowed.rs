@@ -30,8 +30,9 @@
 // failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::PathBuf;
-use std::process::Command;
+#[path = "support/clippy_run.rs"]
+mod clippy_run;
+use clippy_run::{crate_directory, run_clippy};
 
 /// The name of the negative-control example of the signers.
 const CONTROL: &str = "forbidden_device_list_signers";
@@ -129,46 +130,6 @@ const ROOT_KEY_ENTRIES_CONTROLLED_IN_CRATE: &[&str] = &[
     "pigeon_sdk::profile::create::create",
     "pigeon_sdk::profile::key_protection::set_up::write_new_key_files",
 ];
-
-fn crate_directory() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-/// Every `cargo` this file starts. `CLIPPY_CONF_DIR` is removed: set by a
-/// nextest setup script or the caller's shell it would point clippy at another
-/// configuration file, and the controls would judge that file instead of the
-/// crate's own `clippy.toml`.
-fn cargo_command() -> Command {
-    let mut command = Command::new(env!("CARGO"));
-    command.env_remove("CLIPPY_CONF_DIR");
-    command
-}
-
-/// Runs `cargo clippy` for this package with `extra` arguments and the
-/// disallowed lints denied (every other warning allowed), returning (success,
-/// stderr).
-fn run_clippy(extra: &[&str]) -> (bool, String) {
-    let output = cargo_command()
-        .args(["clippy", "--locked", "--manifest-path"])
-        .arg(crate_directory().join("Cargo.toml"))
-        .args(extra)
-        .args([
-            "--",
-            "-A",
-            "warnings",
-            "-D",
-            "clippy::disallowed_methods",
-            "-D",
-            "clippy::disallowed_types",
-        ])
-        .env("CARGO_TERM_COLOR", "never")
-        .output()
-        .expect("cargo clippy can be started");
-    (
-        output.status.success(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
-}
 
 /// Runs clippy on the example `control` and checks that it fails with exactly
 /// `entries` reported once per spelling and no other disallowed call.

@@ -65,6 +65,7 @@ use std::{
     sync::{Arc, OnceLock},
     time::Duration,
 };
+use support::{blobs_of, control_of, text_of};
 
 use pigeon_crypto::clock::{Timer, timeout};
 use pigeon_crypto::{
@@ -81,17 +82,16 @@ use pigeon_platform::{
 use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::{
     ContactCard, DeviceAccount, InboxOutcome, Libp2pConnector, LinkingCode, MailboxVault as _,
-    Messenger, NodeRoles, Profile, PublishRequest, Receiver,
+    Messenger, NodeRoles, Profile, PublishRequest,
     directory::{DirectoryClient, FetchKind, OwnAccount},
-    libp2p_node::{ClassU, Libp2pNode},
     linking::{
         CarriedGrant, GrantSender, LinkingState, NewDeviceLinking, NodeAddresses, OwnDevice,
         ReplyEvent, ReplyOutcome, StepFour, WaitEnd, Watch,
     },
     linking_code::CheckCode,
-    messenger::{Delivery, MIN_RECEIVE_POLL_INTERVAL},
+    messenger::Delivery,
     new_device_draft::{DraftEnvironment, MemoryDrafter, publish_new_device_keys},
-    port::{DirectoryConnector, IntroNode, OwnMailboxNode},
+    port::DirectoryConnector,
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 use support::displayed_seed::confirm_new_identity;
@@ -228,16 +228,6 @@ fn accept_as_correspondent(existing: &Device, contact: &Device) {
         .profile
         .add_correspondent(&contact.account_id)
         .unwrap();
-}
-
-/// Every blob in the mailbox at `address`, oldest first.
-async fn blobs_of(address: &str, mailbox: &OwnMailbox) -> Vec<Vec<u8>> {
-    Libp2pNode::<ClassU>::connect(address)
-        .await
-        .unwrap()
-        .fetch(mailbox.mailbox_key())
-        .await
-        .unwrap()
 }
 
 /// Path of `pigeon-cli` next to the test binaries, built first if needed (the
@@ -839,44 +829,10 @@ async fn a_second_device_is_linked_by_qr_and_exchanges_first_messages_with_a_con
     flow.restarted_cli_receives(&new_device_path).await;
 }
 
-/// How long a device may wait for a message that was already sent.
-const MESSAGE_WAIT: Duration = Duration::from_secs(60);
-
 /// The next message `inbox` yields, its sender confirmed or not, skipping
 /// control messages.
 fn grant_count(device: &Device) -> usize {
     device.profile.received_grants().unwrap().len()
-}
-
-async fn text_of<N: OwnMailboxNode, I: IntroNode>(inbox: &mut Receiver<'_, N, I>) -> Vec<u8> {
-    loop {
-        match inbox
-            .receive(MESSAGE_WAIT, MIN_RECEIVE_POLL_INTERVAL)
-            .await
-            .unwrap()
-        {
-            InboxOutcome::Message(plaintext, _) | InboxOutcome::UnconfirmedMessage(plaintext) => {
-                return plaintext.to_vec();
-            }
-            InboxOutcome::Control => {}
-            InboxOutcome::Linking(_) => panic!("the linking took a blob of a messaging step"),
-        }
-    }
-}
-
-/// Waits until `inbox` yields a control message (a grant-only message).
-async fn control_of<N: OwnMailboxNode, I: IntroNode>(inbox: &mut Receiver<'_, N, I>) {
-    match inbox
-        .receive(MESSAGE_WAIT, MIN_RECEIVE_POLL_INTERVAL)
-        .await
-        .unwrap()
-    {
-        InboxOutcome::Control => {}
-        InboxOutcome::Message(..) | InboxOutcome::UnconfirmedMessage(_) => {
-            panic!("a grant-only message was expected, a text arrived")
-        }
-        InboxOutcome::Linking(_) => panic!("the linking took a blob of a messaging step"),
-    }
 }
 
 /// The contact card that `pigeon-cli receive` writes once its inbox is ready;

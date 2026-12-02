@@ -20,12 +20,12 @@ use pigeon_crypto::{
     prekeys::generate_static_prekeys_with_registration_id,
     registration_id::RegistrationId,
 };
+use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
-use pigeon_proto::{
-    directory::{DeviceBundle, OneTimePrekey},
-    identity_records::{DeviceList, IdentityDoc, RecordSignature, Signed},
-};
 
+pub(super) use crate::test_broken_records::{
+    Part, device_list_with_broken, identity_doc_with_broken,
+};
 use crate::{
     directory::{DirectoryClient, OwnAccount},
     error::SdkError,
@@ -156,14 +156,10 @@ impl Person {
 
     /// The set with the first device only.
     pub(super) fn first_devices(&self) -> DeviceSet {
-        let mut devices = DeviceSet::new();
-        devices
-            .add(
-                self.account.device_id(),
-                self.device_key.public_key().unwrap(),
-            )
-            .unwrap();
-        devices
+        crate::test_seed::first_devices(
+            self.account.device_id(),
+            self.device_key.public_key().unwrap(),
+        )
     }
 
     /// The set with the first device and, as device 2, `second`.
@@ -233,37 +229,6 @@ impl Served {
             requests: directory.into_node().requests,
         }
     }
-}
-
-/// Which of the two signatures of a record to break.
-#[derive(Clone, Copy)]
-pub(super) enum Part {
-    Classical,
-    PostQuantum,
-}
-
-fn broken(signature: &RecordSignature, part: Part) -> RecordSignature {
-    let mut classical = *signature.classical();
-    let mut post_quantum = Box::new(*signature.post_quantum());
-    match part {
-        Part::Classical => classical[0] ^= 1,
-        Part::PostQuantum => post_quantum[0] ^= 1,
-    }
-    RecordSignature::new(classical, post_quantum)
-}
-
-/// `record` with one bit of one signature flipped.
-pub(super) fn identity_doc_with_broken(record: &[u8], part: Part) -> Vec<u8> {
-    let mut signed = Signed::<IdentityDoc>::decode(record).unwrap();
-    signed.signature = broken(&signed.signature, part);
-    signed.encode().unwrap()
-}
-
-/// `record` with one bit of one signature flipped.
-pub(super) fn device_list_with_broken(record: &[u8], part: Part) -> Vec<u8> {
-    let mut signed = Signed::<DeviceList>::decode(record).unwrap();
-    signed.signature = broken(&signed.signature, part);
-    signed.encode().unwrap()
 }
 
 /// `bundle` signed again by `key` after a change, so only the change can fail.

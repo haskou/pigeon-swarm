@@ -12,13 +12,10 @@
 //! group of `.config/nextest.toml` (it builds `pigeon-node` with a nested
 //! cargo), and a binary of its own would need a line there.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
-
 use super::support::displayed_seed::{confirm_new_identity, new_seed_texts};
 use super::support::node_process::NodeProcess;
+use crate::support::faulty::{FaultPlan, Op, Rule};
+use crate::support::through;
 use pigeon_core::account::Account;
 use pigeon_crypto::{
     device::DeviceId,
@@ -33,10 +30,7 @@ use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_sdk::{
     DeviceIdentity, Libp2pConnector, PublishRequest, ReconcileError, Reconciled,
-    directory::DirectoryClient,
-    error::TransportError,
-    port::{DirectoryConnector, DirectoryNode},
-    recovery::MAX_LISTING_ATTEMPTS,
+    directory::DirectoryClient, port::DirectoryConnector, recovery::MAX_LISTING_ATTEMPTS,
 };
 
 const NETWORK: &[u8] = b"public";
@@ -158,94 +152,22 @@ fn revoking(devices: &DeviceSet, key: &DeviceAuthPublicKey) -> DeviceSet {
     revoked
 }
 
-/// What a test does to the request of the device before it reaches the node.
-enum Interference {
-    /// Nothing: the request goes through.
-    None,
-    /// Another device of the account publishes this record first.
-    PublishFirst(Vec<u8>),
-    /// The node answers this and never sees the request.
-    Answer(DirectoryResponse),
-}
+const LIST_PUBLISH: Op = Op::PublishRecord(RecordKind::DeviceList);
 
-type Interfere = Box<dyn FnMut(usize, &[u8]) -> Interference + Send>;
-
-/// A connection to the real node that counts the `DeviceList` publications of
-/// the device under test and lets a test interfere with each one, given its
-/// number (from 1) and its bytes.
-struct Interfering<N: DirectoryNode> {
-    inner: N,
-    publishes: Arc<AtomicUsize>,
-    interfere: Interfere,
-}
-
-impl<N: DirectoryNode> DirectoryNode for Interfering<N> {
-    fn node_peer_id(&self) -> Vec<u8> {
-        self.inner.node_peer_id()
-    }
-
-    async fn request(
-        &mut self,
-        request: DirectoryRequest,
-        via: &pigeon_sdk::port::ViaClient,
-    ) -> Result<DirectoryResponse, TransportError> {
-        if let DirectoryRequest::PublishRecord {
+/// Another device of the account publishes `record` before the call number
+/// `number` (from 1) of the device under test, and the node must take it.
+fn publish_first(number: u32, record: Vec<u8>) -> Rule {
+    Rule::on(LIST_PUBLISH)
+        .call(number)
+        .precedes(DirectoryRequest::PublishRecord {
             kind: RecordKind::DeviceList,
             record,
-        } = &request
-        {
-            let number = self.publishes.fetch_add(1, Ordering::SeqCst) + 1;
-            match (self.interfere)(number, record) {
-                Interference::None => {}
-                Interference::PublishFirst(other) => {
-                    let response = self
-                        .inner
-                        .request(
-                            DirectoryRequest::PublishRecord {
-                                kind: RecordKind::DeviceList,
-                                record: other,
-                            },
-                            via,
-                        )
-                        .await?;
-                    assert!(
-                        matches!(response, DirectoryResponse::PublishRecord { .. }),
-                        "the node refused the list of the other device: {response:?}"
-                    );
-                }
-                Interference::Answer(response) => return Ok(response),
-            }
-        }
-        self.inner.request(request, via).await
-    }
+        })
 }
 
-/// A connection to `address` through which `interfere` sees every publication,
-/// and the counter of those publications.
-async fn interfering(
-    address: &str,
-    interfere: impl FnMut(usize, &[u8]) -> Interference + Send + 'static,
-) -> (
-    DirectoryClient<Interfering<<Libp2pConnector as DirectoryConnector>::Node>>,
-    Arc<AtomicUsize>,
-) {
-    let publishes = Arc::new(AtomicUsize::new(0));
-    let node = Interfering {
-        inner: Libp2pConnector.connect_directory(address).await.unwrap(),
-        publishes: Arc::clone(&publishes),
-        interfere: Box::new(interfere),
-    };
-    (DirectoryClient::new(node), publishes)
-}
-
-/// A connection that never interferes.
-async fn counting(
-    address: &str,
-) -> (
-    DirectoryClient<Interfering<<Libp2pConnector as DirectoryConnector>::Node>>,
-    Arc<AtomicUsize>,
-) {
-    interfering(address, |_, _| Interference::None).await
+/// The node answers `response` to every publication and never sees it.
+fn answering(response: DirectoryResponse) -> Rule {
+    Rule::on(LIST_PUBLISH).every().answers(response)
 }
 
 /// The version, whether the node took a list of this call, and the lists left out.
@@ -277,7 +199,8 @@ async fn missing_tombstone_in_order(reversed: bool) {
         received.reverse();
     }
 
-    let (mut directory, publishes) = counting(&address).await;
+    let plan = FaultPlan::default();
+    let mut directory = through(&address, &plan).await;
     let outcome = owner
         .identity
         .reconcile_device_list(
@@ -289,7 +212,7 @@ async fn missing_tombstone_in_order(reversed: bool) {
         .unwrap();
 
     assert_eq!(summary(outcome), (6, true, 0));
-    assert_eq!(publishes.load(Ordering::SeqCst), 1);
+    assert_eq!(plan.calls(LIST_PUBLISH), 1);
     let served = owner.served(&address).await;
     assert_eq!(served.version(), 6);
     assert_eq!(
@@ -311,7 +234,7 @@ async fn missing_tombstone_in_order(reversed: bool) {
         .await
         .unwrap();
     assert_eq!(summary(again), (6, false, 0));
-    assert_eq!(publishes.load(Ordering::SeqCst), 1);
+    assert_eq!(plan.calls(LIST_PUBLISH), 1);
 }
 
 #[tokio::test]
@@ -337,7 +260,8 @@ async fn a_single_tombstone_the_served_list_lacks_is_published_alone_in_v_plus_1
         .await;
     let revoking_list = owner.signed(1, &revoking(&served_devices, &listed));
 
-    let (mut directory, publishes) = counting(&address).await;
+    let plan = FaultPlan::default();
+    let mut directory = through(&address, &plan).await;
     let outcome = owner
         .identity
         .reconcile_device_list(
@@ -349,7 +273,7 @@ async fn a_single_tombstone_the_served_list_lacks_is_published_alone_in_v_plus_1
         .unwrap();
 
     assert_eq!(summary(outcome), (3, true, 0));
-    assert_eq!(publishes.load(Ordering::SeqCst), 1);
+    assert_eq!(plan.calls(LIST_PUBLISH), 1);
     let served = owner.served(&address).await;
     assert_eq!(served.version(), 3);
     assert_eq!(
@@ -379,13 +303,8 @@ async fn a_stale_answer_to_the_list_of_the_owner_is_followed_by_one_merged_v_plu
     // version 3, which lists `listed` and adds a device: the owner's version 3
     // is then a fork at the floor, answered `STALE`.
     let competing = owner.signed(3, &with(&served_devices, 3, &added));
-    let mut competing = Some(competing);
-    let (mut directory, publishes) = interfering(&address, move |_, _| {
-        competing
-            .take()
-            .map_or(Interference::None, Interference::PublishFirst)
-    })
-    .await;
+    let plan = FaultPlan::new([publish_first(1, competing)]);
+    let mut directory = through(&address, &plan).await;
 
     let outcome = owner
         .identity
@@ -398,11 +317,7 @@ async fn a_stale_answer_to_the_list_of_the_owner_is_followed_by_one_merged_v_plu
         .unwrap();
 
     assert_eq!(summary(outcome), (4, true, 0));
-    assert_eq!(
-        publishes.load(Ordering::SeqCst),
-        2,
-        "the refused one and the merge"
-    );
+    assert_eq!(plan.calls(LIST_PUBLISH), 2, "the refused one and the merge");
     let served = owner.served(&address).await;
     assert_eq!(served.version(), 4);
     assert_eq!(
@@ -431,13 +346,8 @@ async fn a_conflict_answer_to_the_list_of_the_owner_is_followed_by_one_merged_v_
     // Meanwhile another device revokes `listed` in version 3: the owner's
     // version 5 would bring it back, which is `CONFLICT`.
     let revocation = owner.signed(3, &revoking(&served_devices, &listed));
-    let mut revocation = Some(revocation);
-    let (mut directory, publishes) = interfering(&address, move |_, _| {
-        revocation
-            .take()
-            .map_or(Interference::None, Interference::PublishFirst)
-    })
-    .await;
+    let plan = FaultPlan::new([publish_first(1, revocation)]);
+    let mut directory = through(&address, &plan).await;
 
     let outcome = owner
         .identity
@@ -450,11 +360,7 @@ async fn a_conflict_answer_to_the_list_of_the_owner_is_followed_by_one_merged_v_
         .unwrap();
 
     assert_eq!(summary(outcome), (6, true, 0));
-    assert_eq!(
-        publishes.load(Ordering::SeqCst),
-        2,
-        "the refused one and the merge"
-    );
+    assert_eq!(plan.calls(LIST_PUBLISH), 2, "the refused one and the merge");
     let served = owner.served(&address).await;
     assert_eq!(served.version(), 6);
     assert_eq!(
@@ -488,7 +394,8 @@ async fn a_list_that_does_not_verify_teaches_nothing_and_publishes_nothing() {
     damaged[last] ^= 0x01;
     let not_a_list = [0_u8; 7];
 
-    let (mut directory, publishes) = counting(&address).await;
+    let plan = FaultPlan::default();
+    let mut directory = through(&address, &plan).await;
     let outcome = owner
         .identity
         .reconcile_device_list(
@@ -500,7 +407,7 @@ async fn a_list_that_does_not_verify_teaches_nothing_and_publishes_nothing() {
         .unwrap();
 
     assert_eq!(summary(outcome), (2, false, 3));
-    assert_eq!(publishes.load(Ordering::SeqCst), 0);
+    assert_eq!(plan.calls(LIST_PUBLISH), 0);
     let served = owner.served(&address).await;
     assert_eq!(served.version(), 2);
     assert_eq!(
@@ -523,18 +430,19 @@ async fn a_second_owner_device_that_wins_every_race_stops_the_owner_after_the_bo
     let relayed = owner.signed(1, &with(&served_devices, 3, &unwanted));
     // Before each publication of the owner the other device publishes the same
     // version, lists a new device and not `unwanted`.
+    let attempts = u32::try_from(MAX_LISTING_ATTEMPTS).unwrap();
     let racing_account =
         Account::from_seed_bytes(owner.seed.as_bytes(), RegistrationId::generate()).unwrap();
     let mut other_devices = served_devices.clone();
-    let mut next_id = 10_u8;
-    let (mut directory, publishes) = interfering(&address, move |number, _| {
+    let mut rules = Vec::new();
+    for (number, next_id) in (1..=attempts).zip(10_u8..) {
         // The floor is 2 and each round raises it by one.
-        let version = 2 + u64::try_from(number).unwrap();
         other_devices = with(&other_devices, next_id, &fresh_key());
-        next_id += 1;
-        Interference::PublishFirst(sign_with(&racing_account, version, &other_devices))
-    })
-    .await;
+        let record = sign_with(&racing_account, 2 + u64::from(number), &other_devices);
+        rules.push(publish_first(number, record));
+    }
+    let plan = FaultPlan::new(rules);
+    let mut directory = through(&address, &plan).await;
 
     let error = owner
         .identity
@@ -550,7 +458,7 @@ async fn a_second_owner_device_that_wins_every_race_stops_the_owner_after_the_bo
         matches!(error, ReconcileError::VersionFloorNotReached),
         "{error:?}"
     );
-    assert_eq!(publishes.load(Ordering::SeqCst), MAX_LISTING_ATTEMPTS);
+    assert_eq!(plan.calls(LIST_PUBLISH), attempts);
     let served = owner.served(&address).await;
     assert_eq!(
         served.version(),
@@ -559,68 +467,51 @@ async fn a_second_owner_device_that_wins_every_race_stops_the_owner_after_the_bo
     );
 }
 
+/// A refusal the node answers, and whether an error is the one that names it.
+type Refusal = (&'static str, DirectoryResponse, fn(&ReconcileError) -> bool);
+
+/// The proof a refusal needs is held for every operation in
+/// `own_list/tests/proof.rs`; what this path holds is that the owner stops after
+/// the one list it signed and names the refusal.
 #[tokio::test]
-async fn a_conflict_the_served_list_does_not_explain_ends_after_one_publication() {
-    let (_node, address) = NodeProcess::identities();
-    let owner = Owner::published_at(&address).await;
-    let listed = fresh_key();
-    let served_devices = with(&owner.first, 2, &listed);
-    owner
-        .publish_as_other_device(&address, 2, &served_devices)
-        .await;
-    let revoking_list = owner.signed(1, &revoking(&served_devices, &listed));
-    let (mut directory, publishes) = interfering(&address, |_, _| {
-        Interference::Answer(DirectoryResponse::error(ErrorCode::Conflict))
-    })
-    .await;
+async fn a_refusal_no_served_list_explains_ends_after_one_publication() {
+    let refusals: [Refusal; 2] = [
+        (
+            "a conflict the served list does not explain",
+            DirectoryResponse::error(ErrorCode::Conflict),
+            |error| matches!(error, ReconcileError::ConflictNotResolved),
+        ),
+        (
+            "a stale answer that reports a floor no served list shows",
+            DirectoryResponse::stale(u64::MAX - 1),
+            |error| matches!(error, ReconcileError::StaleNotConfirmed),
+        ),
+    ];
+    for (name, refusal, names_it) in refusals {
+        let (_node, address) = NodeProcess::identities();
+        let owner = Owner::published_at(&address).await;
+        let listed = fresh_key();
+        let served_devices = with(&owner.first, 2, &listed);
+        owner
+            .publish_as_other_device(&address, 2, &served_devices)
+            .await;
+        let revoking_list = owner.signed(1, &revoking(&served_devices, &listed));
+        let plan = FaultPlan::new([answering(refusal)]);
+        let mut directory = through(&address, &plan).await;
 
-    let error = owner
-        .identity
-        .reconcile_device_list(
-            owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
-            &mut directory,
-            &[&revoking_list],
-        )
-        .await
-        .unwrap_err();
+        let error = owner
+            .identity
+            .reconcile_device_list(
+                owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
+                &mut directory,
+                &[&revoking_list],
+            )
+            .await
+            .unwrap_err();
 
-    assert!(
-        matches!(error, ReconcileError::ConflictNotResolved),
-        "{error:?}"
-    );
-    assert_eq!(publishes.load(Ordering::SeqCst), 1);
-}
-
-#[tokio::test]
-async fn a_stale_answer_that_reports_a_floor_no_served_list_shows_ends_after_one_publication() {
-    let (_node, address) = NodeProcess::identities();
-    let owner = Owner::published_at(&address).await;
-    let listed = fresh_key();
-    let served_devices = with(&owner.first, 2, &listed);
-    owner
-        .publish_as_other_device(&address, 2, &served_devices)
-        .await;
-    let revoking_list = owner.signed(1, &revoking(&served_devices, &listed));
-    let (mut directory, publishes) = interfering(&address, |_, _| {
-        Interference::Answer(DirectoryResponse::stale(u64::MAX - 1))
-    })
-    .await;
-
-    let error = owner
-        .identity
-        .reconcile_device_list(
-            owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
-            &mut directory,
-            &[&revoking_list],
-        )
-        .await
-        .unwrap_err();
-
-    assert!(
-        matches!(error, ReconcileError::StaleNotConfirmed),
-        "{error:?}"
-    );
-    assert_eq!(publishes.load(Ordering::SeqCst), 1);
+        assert!(names_it(&error), "{name}: {error:?}");
+        assert_eq!(plan.calls(LIST_PUBLISH), 1, "{name}");
+    }
 }
 
 #[tokio::test]
@@ -636,7 +527,8 @@ async fn a_device_that_published_nothing_has_no_list_to_merge() {
         )
         .unwrap();
 
-    let (mut directory, publishes) = counting(&address).await;
+    let plan = FaultPlan::default();
+    let mut directory = through(&address, &plan).await;
     let error = identity
         .reconcile_device_list(
             identity.authorize(PASSWORD.as_bytes()).unwrap(),
@@ -650,5 +542,5 @@ async fn a_device_that_published_nothing_has_no_list_to_merge() {
         matches!(error, ReconcileError::NoPublishedRecords),
         "{error:?}"
     );
-    assert_eq!(publishes.load(Ordering::SeqCst), 0);
+    assert_eq!(plan.calls(LIST_PUBLISH), 0);
 }

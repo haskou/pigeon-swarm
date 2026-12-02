@@ -23,14 +23,15 @@ use pigeon_crypto::{
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 
-pub(super) use crate::test_broken_records::{
-    Part, device_list_with_broken, identity_doc_with_broken,
-};
 use crate::{
     directory::{DirectoryClient, OwnAccount},
     error::SdkError,
     peer::{PeerPins, ResolvedPeer, resolve_peer},
     scripted::ScriptedNode,
+};
+pub(super) use pigeon_crypto::mothers::{
+    SignatureHalf as Part, flipped_device_list as device_list_with_broken,
+    flipped_identity_doc as identity_doc_with_broken,
 };
 
 pub(super) const ALICE_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();

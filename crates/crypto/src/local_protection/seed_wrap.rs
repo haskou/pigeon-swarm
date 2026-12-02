@@ -23,6 +23,7 @@ use crate::account::{ACCOUNT_ID_LEN, AccountId, IdentityPqKeyHash};
 use crate::error::LocalProtectionError;
 use crate::random;
 use crate::seed::{SEED_LEN, Seed};
+use crate::version_window::VersionWindow;
 
 /// The newest format version: the one the writer writes and the highest the
 /// reader accepts (ADR 0012 AG4).
@@ -30,7 +31,9 @@ const FORMAT_VERSION: u8 = 1;
 /// The floor of the reader (ADR 0012 AG3). The coexistence window of v1 is
 /// `[1, 1]`.
 const MIN_FORMAT_VERSION: u8 = 1;
-const _: () = assert!(MIN_FORMAT_VERSION <= FORMAT_VERSION);
+/// The versions this reader accepts (ADR 0012 AG3 and AG4), checked first, on
+/// the one cleartext byte.
+const VERSIONS: VersionWindow = VersionWindow::new::<MIN_FORMAT_VERSION, FORMAT_VERSION>();
 
 /// Bytes before the ciphertext: the version and the nonce.
 const HEADER_LEN: usize = 1 + NONCE_LEN;
@@ -61,7 +64,7 @@ impl SealedSeed {
         let Some(&version) = bytes.first() else {
             return Err(LocalProtectionError::Malformed);
         };
-        check_version(version)?;
+        VERSIONS.check_wrap(version)?;
         let bytes: [u8; Self::LEN] = bytes
             .try_into()
             .map_err(|_| LocalProtectionError::Malformed)?;
@@ -211,18 +214,6 @@ fn account_of(seed: &Seed) -> Result<AccountId, LocalProtectionError> {
         &identity,
         &IdentityPqKeyHash::of(&identity_pq),
     ))
-}
-
-/// The format version must lie in `[MIN_FORMAT_VERSION, FORMAT_VERSION]`
-/// (ADR 0012 AG3 and AG4). Checked first, on the one cleartext byte.
-const fn check_version(version: u8) -> Result<(), LocalProtectionError> {
-    if version < MIN_FORMAT_VERSION {
-        Err(LocalProtectionError::FormatVersionBelowFloor)
-    } else if version > FORMAT_VERSION {
-        Err(LocalProtectionError::FormatVersionUnknown)
-    } else {
-        Ok(())
-    }
 }
 
 /// The nonce of ADR 0013 row 29: `S = HK` of `root_key`, `X` = the 64 seed

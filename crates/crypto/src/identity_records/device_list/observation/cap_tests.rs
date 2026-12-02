@@ -15,8 +15,8 @@ use super::tests::{Owner, Place, key_ordered, raised};
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::dual_signature::verification_count::{self, NONE, ONE_DUAL_VERIFY};
 use crate::mothers::device_auth_public_key;
+use crate::mothers::{SignatureHalf, flipped_device_list};
 use crate::test_directory::device;
-use crate::test_directory::{corrupt_classical, corrupt_post_quantum};
 
 /// An owner whose observed set is `filler + 2` keys: the own key (id 1), a
 /// listed sibling (id 2) and `filler` revoked keys (id 3).
@@ -141,15 +141,21 @@ fn at_the_cap_a_replayed_list_with_an_unheld_key_verifies_no_signature_and_raise
     let equal = full.list(11, false, 1, &[(5, device_auth_public_key(), false)]);
     let cases = [
         ("replay", raising.clone()),
-        ("replay, XEdDSA corrupted", corrupt_classical(&raising)),
-        ("replay, ML-DSA corrupted", corrupt_post_quantum(&raising)),
+        (
+            "replay, XEdDSA corrupted",
+            flipped_device_list(&raising, SignatureHalf::Classical),
+        ),
+        (
+            "replay, ML-DSA corrupted",
+            flipped_device_list(&raising, SignatureHalf::PostQuantum),
+        ),
         (
             "other unheld key, lower version, corrupted",
-            corrupt_classical(&lower),
+            flipped_device_list(&lower, SignatureHalf::Classical),
         ),
         (
             "other unheld key, same version, corrupted",
-            corrupt_classical(&equal),
+            flipped_device_list(&equal, SignatureHalf::Classical),
         ),
     ];
     for (case, bytes) in cases {
@@ -200,9 +206,10 @@ fn at_the_cap_an_unheld_larger_key_under_the_listing_id_is_covered_by_observatio
     assert_eq!(kinds, vec![ObservationFull]);
     assert_eq!(transition.observed().status(&unheld), None);
     verification_count::take();
-    let replay = full
-        .owner
-        .observe(&corrupt_classical(&list), transition.observed());
+    let replay = full.owner.observe(
+        &flipped_device_list(&list, SignatureHalf::Classical),
+        transition.observed(),
+    );
     assert_eq!(verification_count::take(), NONE);
     assert!(replay.changes_nothing());
     assert_eq!(replay.notices(), []);

@@ -24,6 +24,8 @@ pub mod seal;
 
 use error::HistoryError;
 
+use crate::version_window::VersionWindow;
+
 /// Length of the header in bytes (ADR 0019 section 2.5).
 pub const HEADER_LEN: usize = 35;
 /// Length of the object id in bytes (ADR 0019 section 2.4).
@@ -45,10 +47,11 @@ const MIN_CIPHER_ID: u8 = 1;
 const MIN_KEY_VERSION: u8 = 1;
 
 // `0` is reserved in every field and never valid (ADR 0019 section 2.5, ADR 0012
-// AG2), and a floor above the newest value would refuse what the writer writes.
-const _: () = assert!(1 <= MIN_FORMAT_VERSION && MIN_FORMAT_VERSION <= FORMAT_VERSION);
-const _: () = assert!(1 <= MIN_CIPHER_ID && MIN_CIPHER_ID <= CIPHER_ID);
-const _: () = assert!(1 <= MIN_KEY_VERSION && MIN_KEY_VERSION <= KEY_VERSION);
+// AG2), and a floor above the newest value would refuse what the writer writes:
+// `VersionWindow::new` refuses both at compile time.
+const FORMAT_VERSIONS: VersionWindow = VersionWindow::new::<MIN_FORMAT_VERSION, FORMAT_VERSION>();
+const CIPHER_IDS: VersionWindow = VersionWindow::new::<MIN_CIPHER_ID, CIPHER_ID>();
+const KEY_VERSIONS: VersionWindow = VersionWindow::new::<MIN_KEY_VERSION, KEY_VERSION>();
 const _: () = assert!(HEADER_LEN == 3 + OBJECT_ID_LEN);
 
 /// A history object header that passed the floors and the newest-value checks.
@@ -173,33 +176,27 @@ impl HistoryHeader {
 }
 
 fn check_format_version(value: u8) -> Result<(), HistoryError> {
-    if value < MIN_FORMAT_VERSION {
-        Err(HistoryError::FormatVersionBelowFloor)
-    } else if value > FORMAT_VERSION {
-        Err(HistoryError::FormatVersionUnknown)
-    } else {
-        Ok(())
-    }
+    FORMAT_VERSIONS.check(
+        value,
+        HistoryError::FormatVersionBelowFloor,
+        HistoryError::FormatVersionUnknown,
+    )
 }
 
 fn check_cipher_id(value: u8) -> Result<(), HistoryError> {
-    if value < MIN_CIPHER_ID {
-        Err(HistoryError::CipherBelowFloor)
-    } else if value > CIPHER_ID {
-        Err(HistoryError::CipherUnknown)
-    } else {
-        Ok(())
-    }
+    CIPHER_IDS.check(
+        value,
+        HistoryError::CipherBelowFloor,
+        HistoryError::CipherUnknown,
+    )
 }
 
 fn check_key_version(value: u8) -> Result<(), HistoryError> {
-    if value < MIN_KEY_VERSION {
-        Err(HistoryError::KeyVersionBelowFloor)
-    } else if value > KEY_VERSION {
-        Err(HistoryError::KeyVersionUnknown)
-    } else {
-        Ok(())
-    }
+    KEY_VERSIONS.check(
+        value,
+        HistoryError::KeyVersionBelowFloor,
+        HistoryError::KeyVersionUnknown,
+    )
 }
 
 #[cfg(test)]

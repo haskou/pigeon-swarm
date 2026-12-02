@@ -18,10 +18,9 @@ use crate::device_auth::DeviceAuthKey;
 use crate::dual_signature::dual_sign;
 use crate::dual_signature::verification_count::{self, NONE, ONE_DUAL_VERIFY};
 use crate::identity_records::device_list::DeviceStatus;
+use crate::mothers::{SignatureHalf, flipped_device_list};
 use crate::seed::Seed;
-use crate::test_directory::{
-    SEED_V1, SEED_V2, TestAccount, corrupt_classical, corrupt_post_quantum, device, public, set_of,
-};
+use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device, public, set_of};
 
 /// The step under test, so the planted-bug control can swap it.
 type Learner = fn(&[u8], &AccountKeys, &DeviceListJoin) -> Result<StaleOutcome, RecordError>;
@@ -282,8 +281,8 @@ fn a_stale_list_that_lists_a_revoked_key_as_active_and_revokes_nothing_new_is_no
     let stale = fixture.alice.device_list(4, &fixture.both());
     for bytes in [
         stale.clone(),
-        corrupt_classical(&stale),
-        corrupt_post_quantum(&stale),
+        flipped_device_list(&stale, SignatureHalf::Classical),
+        flipped_device_list(&stale, SignatureHalf::PostQuantum),
     ] {
         assert_eq!(learn(&fixture, &bytes, &v6), Ok(StaleOutcome::NothingNew));
     }
@@ -298,8 +297,8 @@ fn a_stale_list_with_no_new_tombstone_is_nothing_new_whatever_its_signatures() {
     let stale = fixture.alice.device_list(4, &fixture.second_revoked());
     for bytes in [
         stale.clone(),
-        corrupt_classical(&stale),
-        corrupt_post_quantum(&stale),
+        flipped_device_list(&stale, SignatureHalf::Classical),
+        flipped_device_list(&stale, SignatureHalf::PostQuantum),
         signed_under_another_domain(&stale),
     ] {
         assert_eq!(learn(&fixture, &bytes, &v6), Ok(StaleOutcome::NothingNew));
@@ -312,8 +311,14 @@ fn a_stale_list_with_a_new_tombstone_and_a_bad_signature_is_invalid_and_teaches_
     let v6 = fixture.accept(6, &fixture.both(), None).expect("v6");
     let stale = fixture.alice.device_list(4, &fixture.second_revoked());
     for (name, bytes) in [
-        ("XEdDSA", corrupt_classical(&stale)),
-        ("ML-DSA-87", corrupt_post_quantum(&stale)),
+        (
+            "XEdDSA",
+            flipped_device_list(&stale, SignatureHalf::Classical),
+        ),
+        (
+            "ML-DSA-87",
+            flipped_device_list(&stale, SignatureHalf::PostQuantum),
+        ),
     ] {
         assert_eq!(
             learn(&fixture, &bytes, &v6),
@@ -344,7 +349,10 @@ fn a_list_newer_than_the_floor_is_not_stale_and_is_not_looked_at() {
     let fixture = Fixture::new();
     let v6 = fixture.accept(6, &fixture.both(), None).expect("v6");
     let newer = fixture.alice.device_list(7, &fixture.second_revoked());
-    for bytes in [newer.clone(), corrupt_classical(&newer)] {
+    for bytes in [
+        newer.clone(),
+        flipped_device_list(&newer, SignatureHalf::Classical),
+    ] {
         assert_eq!(learn(&fixture, &bytes, &v6), Ok(StaleOutcome::NotStale));
     }
 }
@@ -400,7 +408,8 @@ fn a_stale_list_with_a_non_canonical_key_is_refused_before_the_tombstone_test_an
         .expect("v6");
     let stale = fixture.alice.device_list(4, &fixture.second_revoked());
     assert_eq!(learn(&fixture, &stale, &v6), Ok(StaleOutcome::NothingNew));
-    let malformed = with_non_canonical_listed_key(&corrupt_classical(&stale));
+    let malformed =
+        with_non_canonical_listed_key(&flipped_device_list(&stale, SignatureHalf::Classical));
     assert_eq!(
         learn(&fixture, &malformed, &v6),
         Err(RecordError::InvalidKey)
@@ -421,7 +430,10 @@ fn a_replay_of_a_learned_list_is_nothing_new_and_survives_a_restart() {
     assert_eq!(restarted, after);
     for join in [&after, &restarted] {
         // The corrupted copy proves the replay costs no signature check.
-        for bytes in [stale.clone(), corrupt_post_quantum(&stale)] {
+        for bytes in [
+            stale.clone(),
+            flipped_device_list(&stale, SignatureHalf::PostQuantum),
+        ] {
             assert_eq!(learn(&fixture, &bytes, join), Ok(StaleOutcome::NothingNew));
         }
         assert_eq!(join.devices().revoked(), vec![public(&fixture.second)]);
@@ -484,7 +496,10 @@ fn at_the_cap_an_unknown_key_tombstone_is_nothing_new_and_a_known_key_tombstone_
     let (join, listed, _) = join_with(&fixture, MAX_DEVICE_ENTRIES);
     let unknown = third();
     let stale = fixture.alice.device_list(4, &revoked_only(&[&unknown]));
-    for bytes in [stale.clone(), corrupt_classical(&stale)] {
+    for bytes in [
+        stale.clone(),
+        flipped_device_list(&stale, SignatureHalf::Classical),
+    ] {
         assert_eq!(learn(&fixture, &bytes, &join), Ok(StaleOutcome::NothingNew));
     }
     // A known listed key still gets its tombstone: it changes an entry.
@@ -521,7 +536,11 @@ fn with_room_for_one_key_only_the_first_unknown_tombstone_in_key_order_is_added(
     assert_eq!(after.devices().status(&public(&pair[1])), None);
     // The dropped tombstone is not new: the replay is signature-free.
     assert_eq!(
-        learn(&fixture, &corrupt_classical(&stale), &after),
+        learn(
+            &fixture,
+            &flipped_device_list(&stale, SignatureHalf::Classical),
+            &after
+        ),
         Ok(StaleOutcome::NothingNew)
     );
 }
@@ -572,7 +591,11 @@ fn a_stale_list_that_would_teach_stops_at_the_classical_check_when_it_fails() {
     let stale = fixture.alice.device_list(4, &fixture.second_revoked());
     verification_count::take();
     assert_eq!(
-        learn(&fixture, &corrupt_classical(&stale), &v6),
+        learn(
+            &fixture,
+            &flipped_device_list(&stale, SignatureHalf::Classical),
+            &v6
+        ),
         Err(RecordError::InvalidSignature)
     );
     let counts = verification_count::take();

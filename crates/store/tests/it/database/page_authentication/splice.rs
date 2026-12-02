@@ -24,6 +24,7 @@
 //! back, which is the older state.
 
 use crate::database::support::keys::{PAGE_SIZE, real_keys};
+use crate::shared;
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
@@ -52,9 +53,8 @@ impl Versions {
     /// `change` to it (the newer version).
     fn build(records: &Records, change: impl FnOnce(&Database)) -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("profile.db");
         let (_, key, _) = real_keys();
-        let database = Database::create(&path, &key).unwrap();
+        let (path, database) = shared::new_database(&directory, &key);
         for (name, value) in records {
             database.put(name, value).unwrap();
         }

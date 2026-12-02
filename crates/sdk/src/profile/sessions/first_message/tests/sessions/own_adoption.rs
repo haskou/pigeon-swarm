@@ -12,8 +12,8 @@ use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     identity_records::device_list::observation::observed_set::ObservedKeyState,
+    mothers::{SignatureHalf, flipped_device_list},
 };
-use pigeon_proto::identity_records::{DeviceList, RecordSignature, Signed};
 use pigeon_store::{
     offered_keys::{self, OfferedKeys},
     own_device_notices,
@@ -123,11 +123,7 @@ pub(super) fn notice_count(party: &Party) -> usize {
 
 /// `list` with its classical signature changed: the `XEdDSA` check fails.
 pub(super) fn with_a_bad_classical_signature(list: &[u8]) -> Vec<u8> {
-    let mut signed = Signed::<DeviceList>::decode(list).unwrap();
-    let mut classical = *signed.signature.classical();
-    classical[0] ^= 1;
-    signed.signature = RecordSignature::new(classical, Box::new(*signed.signature.post_quantum()));
-    signed.encode().unwrap()
+    flipped_device_list(list, SignatureHalf::Classical)
 }
 
 /// `list` with the last byte changed: the ML-DSA-87 check fails.

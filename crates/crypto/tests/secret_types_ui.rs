@@ -34,7 +34,9 @@
 //! `mailbox_registration_check_floor_is_private` (no floor check on a record
 //! whose signature was not checked), `verified_mailbox_registration_struct_literal`
 //! and `verified_mailbox_registration_from_record` (the only way to the verified
-//! type is `MailboxRegistration::verify_signature`)).
+//! type is `MailboxRegistration::verify_signature`); and `version_window_*`: a
+//! version window with a floor of 0 or a floor above its newest version does
+//! not compile).
 //!
 //! `tests/ui/pass/` is the negative control: a deliberately printable,
 //! cloneable, copyable, comparable, hashable, defaultable, serializable and

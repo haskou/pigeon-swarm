@@ -164,25 +164,19 @@ fn a_flipped_bit_in_any_signature_byte_is_refused() {
     }
 }
 
+/// Wiring: signing and verifying pass the peer id through the length rule
+/// (its case table lives in the `limits` module of `pigeon-proto`).
 #[test]
-fn an_empty_or_over_long_peer_id_is_refused_for_signing_and_verifying() {
+fn signing_and_verifying_refuse_a_peer_id_outside_the_length_rule() {
     let key = mailbox_key();
     let proof = MailboxReadProof::sign(&key, PEER, &nonce(1)).expect("sign");
-    for peer in [&[][..], &[1_u8; 256][..]] {
-        assert_eq!(
-            MailboxReadProof::sign(&key, peer, &nonce(1)),
-            Err(MailboxProofError::NodePeerId)
-        );
-        assert_eq!(
-            proof.verify(&public(&key), peer, &nonce(1)),
-            Err(MailboxProofError::NodePeerId)
-        );
-    }
-    let longest = [1_u8; 255];
-    let long_proof = MailboxReadProof::sign(&key, &longest, &nonce(1)).expect("sign");
     assert_eq!(
-        long_proof.verify(&public(&key), &longest, &nonce(1)),
-        Ok(())
+        MailboxReadProof::sign(&key, &[], &nonce(1)),
+        Err(MailboxProofError::NodePeerId)
+    );
+    assert_eq!(
+        proof.verify(&public(&key), &[1_u8; 256], &nonce(1)),
+        Err(MailboxProofError::NodePeerId)
     );
 }
 

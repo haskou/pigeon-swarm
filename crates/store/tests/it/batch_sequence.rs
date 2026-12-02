@@ -8,51 +8,12 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::PathBuf;
-
-use crate::shared;
-use pigeon_crypto::local_protection::RootKey;
-use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
+use crate::shared::Profile;
 use pigeon_store::batch_sequence::{MAX_NODE_PEER_ID_BYTES, highest_sent, raise_if, record_sent};
-use pigeon_store::database::Database;
 use pigeon_store::error::{BatchSequenceError, StoreError};
 
 const NODE_A: &[u8] = b"a node peer id";
 const NODE_B: &[u8] = b"another node peer id";
-
-/// A profile database on disk with its keys, so it can be reopened.
-struct Profile {
-    _directory: tempfile::TempDir,
-    path: PathBuf,
-    root_key: RootKey,
-    wrapped: WrappedDatabaseKey,
-    database: Database,
-}
-
-impl Profile {
-    fn new() -> Self {
-        let (root_key, database_key, wrapped) = shared::real_keys("batch sequence test password");
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("profile.db");
-        let database = Database::create(&path, &database_key).unwrap();
-        Self {
-            _directory: directory,
-            path,
-            root_key,
-            wrapped,
-            database,
-        }
-    }
-
-    fn open_handle(&self) -> Database {
-        shared::reopen(&self.path, &self.root_key, &self.wrapped)
-    }
-
-    /// Closes and reopens the database the way a restart does.
-    fn restart(&mut self) {
-        self.database = self.open_handle();
-    }
-}
 
 fn record_name_of(node_peer_id: &[u8]) -> String {
     let mut name = String::from("batch.sequence.v1.");
@@ -157,7 +118,7 @@ fn a_zero_is_accepted_for_a_node_with_no_sequence_and_then_only_higher_ones() {
 #[test]
 fn of_two_handles_that_take_the_same_sequence_only_one_may_send_it() {
     let profile = Profile::new();
-    let other = profile.open_handle();
+    let other = profile.second_handle();
     record_sent(&profile.database, NODE_A, 3).unwrap();
 
     let late = record_sent(&other, NODE_A, 3);
@@ -173,7 +134,7 @@ fn of_two_handles_that_take_the_same_sequence_only_one_may_send_it() {
 #[test]
 fn a_first_write_does_not_overwrite_a_sequence_that_appeared_meanwhile() {
     let profile = Profile::new();
-    let other = profile.open_handle();
+    let other = profile.second_handle();
     record_sent(&other, NODE_A, 8).unwrap();
 
     // The record is there, so the second handle compares instead of inserting.
@@ -189,7 +150,7 @@ fn a_first_write_does_not_overwrite_a_sequence_that_appeared_meanwhile() {
 #[test]
 fn two_threads_taking_the_same_sequence_have_exactly_one_winner() {
     let profile = Profile::new();
-    let handles = [profile.open_handle(), profile.open_handle()];
+    let handles = [profile.second_handle(), profile.second_handle()];
     let barrier = std::sync::Barrier::new(2);
 
     let outcomes: Vec<Result<(), StoreError>> = std::thread::scope(|scope| {
@@ -288,7 +249,7 @@ fn a_record_that_is_not_exactly_what_the_store_writes_is_refused_and_not_rewritt
 #[test]
 fn a_raise_from_a_stale_read_cannot_lower_what_another_handle_wrote() {
     let profile = Profile::new();
-    let other = profile.open_handle();
+    let other = profile.second_handle();
     record_sent(&profile.database, NODE_A, 3).unwrap();
     // Both handles read 3; the other one raises it to 9 first.
     record_sent(&other, NODE_A, 9).unwrap();
@@ -307,7 +268,7 @@ fn a_raise_from_a_stale_read_cannot_lower_what_another_handle_wrote() {
 #[test]
 fn a_raise_that_expects_no_record_does_not_overwrite_one_that_appeared() {
     let profile = Profile::new();
-    record_sent(&profile.open_handle(), NODE_A, 6).unwrap();
+    record_sent(&profile.second_handle(), NODE_A, 6).unwrap();
 
     let late = raise_if(&profile.database, NODE_A, None, 2);
 

@@ -13,9 +13,7 @@ use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
 use pigeon_crypto::mothers;
 use pigeon_crypto::signature_gate::VerificationGate;
-use pigeon_proto::identity_records::{
-    ACCOUNT_ID_BYTES, IdentityDoc, NetworkId, Profile, RecordSignature, Signed,
-};
+use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, IdentityDoc, NetworkId, Profile, Signed};
 use rusqlite::Connection;
 
 use super::RecordStoreError;
@@ -101,45 +99,12 @@ pub(super) fn account_id_of(account: &mothers::Account) -> AccountId {
     *account.keys().account_id()
 }
 
-/// Which signature to damage.
-#[derive(Clone, Copy)]
-pub(super) enum Signature {
-    Classical,
-    PostQuantum,
-}
-
-fn damaged(signature: &RecordSignature, which: Signature) -> RecordSignature {
-    let mut classical = *signature.classical();
-    let mut post_quantum = Box::new(*signature.post_quantum());
-    match which {
-        Signature::Classical => classical[0] ^= 1,
-        Signature::PostQuantum => post_quantum[0] ^= 1,
-    }
-    RecordSignature::new(classical, post_quantum)
-}
-
-/// The same `IdentityDoc` with one bit of one signature flipped: still
-/// canonical, no longer valid.
-pub(super) fn doc_with_bad_signature(record: &[u8], which: Signature) -> Vec<u8> {
-    let signed = Signed::<IdentityDoc>::decode(record).unwrap();
-    Signed {
-        signature: damaged(&signed.signature, which),
-        fields: signed.fields,
-    }
-    .encode()
-    .unwrap()
-}
-
-/// As [`doc_with_bad_signature`] for a `Profile`.
-pub(super) fn profile_with_bad_signature(record: &[u8], which: Signature) -> Vec<u8> {
-    let signed = Signed::<Profile>::decode(record).unwrap();
-    Signed {
-        signature: damaged(&signed.signature, which),
-        fields: signed.fields,
-    }
-    .encode()
-    .unwrap()
-}
+/// Which signature to damage, and an `IdentityDoc` or a `Profile` with one bit
+/// of it flipped: still canonical, no longer valid (`pigeon_crypto::mothers`).
+pub(super) use mothers::{
+    SignatureHalf as Signature, flipped_identity_doc as doc_with_bad_signature,
+    flipped_profile as profile_with_bad_signature,
+};
 
 /// A purge that has nothing to purge: no bundle store exists yet.
 pub(super) struct NoBundles;

@@ -24,6 +24,7 @@ use super::seal::{self, DatabaseKeyRead, database_key_aad};
 use crate::error::LocalProtectionError;
 use crate::random;
 use crate::secret::Secret;
+use crate::version_window::VersionWindow;
 
 /// The newest format version of the wrapped database key: the one the writer
 /// writes and the highest the reader accepts (ADR 0012 AG4).
@@ -32,7 +33,9 @@ pub(super) const FORMAT_VERSION: u8 = 1;
 /// up, by a decision-log row and a release note (ADR 0012 AG3). The
 /// coexistence window of v1 is `[1, 1]`.
 const MIN_FORMAT_VERSION: u8 = 1;
-const _: () = assert!(MIN_FORMAT_VERSION <= FORMAT_VERSION);
+/// The versions this reader accepts (ADR 0012 AG3 and AG4), checked first, on
+/// the one cleartext byte.
+const VERSIONS: VersionWindow = VersionWindow::new::<MIN_FORMAT_VERSION, FORMAT_VERSION>();
 /// Length of the database key (an AES-256 key for `SQLCipher`'s raw-key mode).
 const DATABASE_KEY_LEN: usize = ROOT_KEY_LEN;
 /// `PRAGMA key = "x'` before the 64 hex digits.
@@ -74,7 +77,7 @@ impl WrappedDatabaseKey {
         let Some(&version) = bytes.first() else {
             return Err(LocalProtectionError::Malformed);
         };
-        check_version(version)?;
+        VERSIONS.check_wrap(version)?;
         let bytes: [u8; Self::LEN] = bytes
             .try_into()
             .map_err(|_| LocalProtectionError::Malformed)?;
@@ -260,18 +263,6 @@ pub fn open_database_key(
         database_key.0.fill_in_place(),
     )?;
     Ok(database_key)
-}
-
-/// The format version must lie in `[MIN_FORMAT_VERSION, FORMAT_VERSION]`
-/// (ADR 0012 AG3 and AG4). Checked first, on the one cleartext byte.
-const fn check_version(version: u8) -> Result<(), LocalProtectionError> {
-    if version < MIN_FORMAT_VERSION {
-        Err(LocalProtectionError::FormatVersionBelowFloor)
-    } else if version > FORMAT_VERSION {
-        Err(LocalProtectionError::FormatVersionUnknown)
-    } else {
-        Ok(())
-    }
 }
 
 #[cfg(test)]

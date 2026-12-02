@@ -15,6 +15,7 @@ use super::mode::{FactorKindId, Mode};
 use crate::error::LocalProtectionError;
 use crate::kdf::cost::{KdfCost, PasswordHeader};
 use crate::kdf::header::{HEADER_LEN, SALT_LEN};
+use crate::version_window::VersionWindow;
 
 /// The newest format version: the one the writer writes and the highest the
 /// reader accepts (ADR 0012 AG4, row V4).
@@ -28,6 +29,10 @@ pub(crate) const MIN_FORMAT_VERSION: u8 = 1;
 // `encode` does not reproduce, so one value would have two encodings. A second version
 // needs a stored byte first.
 const _: () = assert!(MIN_FORMAT_VERSION == FORMAT_VERSION);
+/// The versions this reader accepts (ADR 0012 row V4), checked first, on the
+/// one cleartext byte, so a wrap of another version reaches no parser, no KDF
+/// and no AEAD.
+const VERSIONS: VersionWindow = VersionWindow::new::<MIN_FORMAT_VERSION, FORMAT_VERSION>();
 /// Bit 0 of the flags byte: the user re-wrapped at the floor on purpose.
 const FLAG_PINNED: u8 = 0b0000_0001;
 /// AES-GCM nonce length.
@@ -97,7 +102,7 @@ impl Wrap {
         let [version, mode, kind, flags, ..] = *bytes else {
             return Err(LocalProtectionError::Malformed);
         };
-        check_version(version)?;
+        VERSIONS.check_wrap(version)?;
         let mode = Mode::from_byte(mode).ok_or(LocalProtectionError::Malformed)?;
         let kind = FactorKindId::from_byte(kind).ok_or(LocalProtectionError::Malformed)?;
         let pinned = decode_flags(mode, flags)?;
@@ -167,19 +172,6 @@ impl Wrap {
 pub(crate) fn preamble_bytes(mode: Mode, kind: FactorKindId, pinned: bool) -> [u8; PREAMBLE_LEN] {
     let flags = if pinned { FLAG_PINNED } else { 0 };
     [FORMAT_VERSION, mode.byte(), kind.byte(), flags]
-}
-
-/// The format version must lie in `[MIN_FORMAT_VERSION, FORMAT_VERSION]`
-/// (ADR 0012 row V4). Checked first, on the one cleartext byte, so a wrap of
-/// another version reaches no parser, no KDF and no AEAD.
-fn check_version(version: u8) -> Result<(), LocalProtectionError> {
-    if version < MIN_FORMAT_VERSION {
-        Err(LocalProtectionError::FormatVersionBelowFloor)
-    } else if version > FORMAT_VERSION {
-        Err(LocalProtectionError::FormatVersionUnknown)
-    } else {
-        Ok(())
-    }
 }
 
 /// `pinned` from the flags byte. Unknown bits, and a pinned flag on the

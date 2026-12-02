@@ -150,23 +150,23 @@ fn a_non_canonical_scalar_is_refused() {
     );
 }
 
+/// Wiring: signing and verifying pass the peer id through the length rule
+/// (its case table lives in the `limits` module of `pigeon-proto`).
 #[test]
-fn an_empty_or_over_long_peer_id_cannot_sign_or_verify() {
+fn signing_and_verifying_refuse_a_peer_id_outside_the_length_rule() {
     let identity = identity();
     let bundle = signed(&identity);
-    for peer in [&[][..], &[7_u8; 256][..]] {
-        assert_eq!(
-            identity
-                .sign_linking_close(peer, &nonce(1))
-                .expect_err("refused"),
-            MailboxProofError::NodePeerId
-        );
-        let proof = identity.sign_linking_close(NODE, &nonce(1)).expect("proof");
-        assert_eq!(
-            proof.verify(&bundle, peer, &nonce(1)),
-            Err(MailboxProofError::NodePeerId)
-        );
-    }
+    assert_eq!(
+        identity
+            .sign_linking_close(&[], &nonce(1))
+            .expect_err("refused"),
+        MailboxProofError::NodePeerId
+    );
+    let proof = identity.sign_linking_close(NODE, &nonce(1)).expect("proof");
+    assert_eq!(
+        proof.verify(&bundle, &[7_u8; 256], &nonce(1)),
+        Err(MailboxProofError::NodePeerId)
+    );
 }
 
 #[test]

@@ -1,52 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The helpers the modules of the own records tests share: the real profile and the record encoder.
 
-use crate::shared;
-use pigeon_crypto::local_protection::RootKey;
-use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_store::contacts::SignedRecord;
 use pigeon_store::database::Database;
 use pigeon_store::own_records::{Observed, OwnRecords, load, replace};
-use std::path::PathBuf;
 
 /// The name the store keeps the record under; pinned here so a rename is a
 /// visible format change.
 pub(crate) const RECORD_NAME: &str = "own.records.v1";
 
-/// A profile database on disk with its keys, so it can be reopened.
-pub(crate) struct Profile {
-    pub(crate) _directory: tempfile::TempDir,
-    pub(crate) path: PathBuf,
-    pub(crate) root_key: RootKey,
-    pub(crate) wrapped: WrappedDatabaseKey,
-    pub(crate) database: Database,
-}
-
-impl Profile {
-    pub(crate) fn new() -> Self {
-        let (root_key, database_key, wrapped) = shared::real_keys("own records test password");
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("profile.db");
-        let database = Database::create(&path, &database_key).unwrap();
-        Self {
-            _directory: directory,
-            path,
-            root_key,
-            wrapped,
-            database,
-        }
-    }
-
-    /// A second handle on the same file, as another process has it.
-    pub(crate) fn second_handle(&self) -> Database {
-        shared::reopen(&self.path, &self.root_key, &self.wrapped)
-    }
-
-    /// Closes and reopens the database the way a restart does.
-    pub(crate) fn restart(&mut self) {
-        self.database = shared::reopen(&self.path, &self.root_key, &self.wrapped);
-    }
-}
+pub(crate) use crate::shared::Profile;
 
 pub(crate) fn records(doc: (u64, &[u8]), list: (u64, &[u8])) -> OwnRecords {
     OwnRecords::new(

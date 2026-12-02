@@ -17,7 +17,7 @@ use super::transition::ObservedTransition;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::dual_signature::verification_count::{self, NONE, ONE_DUAL_VERIFY};
 use crate::mothers::device_auth_public_key;
-use crate::test_directory::corrupt_classical;
+use crate::mothers::{SignatureHalf, flipped_device_list};
 use crate::test_directory::{SEED_V2, TestAccount, device};
 
 /// The keys of `keys`, in byte order.
@@ -49,7 +49,10 @@ fn relinked() -> (Owner, DeviceAuthPublicKey, DeviceAuthPublicKey, ObservedSet) 
 fn assert_no_evidence(owner: &Owner, bytes: &[u8], observed: &ObservedSet) {
     verification_count::take();
     let transition = owner
-        .try_observe(&corrupt_classical(bytes), observed)
+        .try_observe(
+            &flipped_device_list(bytes, SignatureHalf::Classical),
+            observed,
+        )
         .expect("no evidence, so no signature looked at");
     assert_eq!(verification_count::take(), NONE);
     assert!(transition.changes_nothing());

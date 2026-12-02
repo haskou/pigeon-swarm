@@ -7,7 +7,7 @@ use super::support::keys::{MARKER, PAGE_SIZE, RESERVE, real_keys};
 use super::support::oracle::{
     assert_the_oracle_reads_the_header, contains, decrypted_pages, key_hex,
 };
-use crate::shared::with_environment;
+use crate::shared::{self, with_environment};
 use pigeon_crypto::kdf::RamPolicy;
 use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::local_protection::database_key::open_database_key;
@@ -23,9 +23,8 @@ use pigeon_store::key_files::{KeyFiles, PlatformFiles};
 #[test]
 fn the_database_file_does_not_open_without_its_key() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("profile.db");
     let (_, key, _) = real_keys();
-    let database = Database::create(&path, &key).unwrap();
+    let (path, database) = shared::new_database(&directory, &key);
     database.put("seed", MARKER).unwrap();
     drop(database);
 
@@ -67,8 +66,7 @@ fn a_deleted_secret_cannot_be_recovered_from_the_file() {
     let (_, key, _) = real_keys();
     let hex_key = key_hex(&key);
 
-    let path = directory.path().join("profile.db");
-    let database = Database::create(&path, &key).unwrap();
+    let (path, database) = shared::new_database(&directory, &key);
     database.put("keep", b"other data").unwrap();
     database.put("seed", MARKER).unwrap();
     database.delete("seed").unwrap();
@@ -214,10 +212,9 @@ fn a_page_copied_over_another_page_or_one_flipped_byte_fails_the_read_with_the_r
 /// The sweep of one file of `rows` rows of `value_len` bytes.
 fn every_tampered_page_fails_the_read(rows: usize, value_len: usize) {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("profile.db");
     let (_, key, _) = real_keys();
     let value = |row: usize| vec![u8::try_from(row % 250).unwrap() + 1; value_len];
-    let database = Database::create(&path, &key).unwrap();
+    let (path, database) = shared::new_database(&directory, &key);
     for row in 0..rows {
         database.put(&format!("row-{row:03}"), &value(row)).unwrap();
     }

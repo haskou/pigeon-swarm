@@ -26,6 +26,7 @@ use crate::error::LocalProtectionError;
 use crate::prekeys::{NotEncodable, PrivatePrekeys, plaintext_shape};
 use crate::random;
 use crate::registration_id::RegistrationId;
+use crate::version_window::VersionWindow;
 
 /// The newest format version: the one the writer writes and the highest the
 /// reader accepts (ADR 0012 AG4).
@@ -33,7 +34,9 @@ pub(super) const FORMAT_VERSION: u8 = 1;
 /// The floor of the reader (ADR 0012 AG3). The coexistence window of v1 is
 /// `[1, 1]`.
 const MIN_FORMAT_VERSION: u8 = 1;
-const _: () = assert!(MIN_FORMAT_VERSION <= FORMAT_VERSION);
+/// The versions this reader accepts (ADR 0012 AG3 and AG4), checked first, on
+/// the one cleartext byte.
+const VERSIONS: VersionWindow = VersionWindow::new::<MIN_FORMAT_VERSION, FORMAT_VERSION>();
 
 /// Bytes before the ciphertext: the version and the nonce.
 const HEADER_LEN: usize = 1 + NONCE_LEN;
@@ -106,7 +109,7 @@ impl PrivatePrekeys {
         let Some(&version) = sealed.first() else {
             return Err(LocalProtectionError::Malformed);
         };
-        check_version(version)?;
+        VERSIONS.check_wrap(version)?;
         let plaintext_len = sealed
             .len()
             .checked_sub(OVERHEAD_LEN)
@@ -123,18 +126,6 @@ impl PrivatePrekeys {
             body,
             tag,
         )
-    }
-}
-
-/// The format version must lie in `[MIN_FORMAT_VERSION, FORMAT_VERSION]`
-/// (ADR 0012 AG3 and AG4). Checked first, on the one cleartext byte.
-const fn check_version(version: u8) -> Result<(), LocalProtectionError> {
-    if version < MIN_FORMAT_VERSION {
-        Err(LocalProtectionError::FormatVersionBelowFloor)
-    } else if version > FORMAT_VERSION {
-        Err(LocalProtectionError::FormatVersionUnknown)
-    } else {
-        Ok(())
     }
 }
 
@@ -168,4 +159,4 @@ mod retired_tests;
 #[cfg(test)]
 mod retired_vector;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

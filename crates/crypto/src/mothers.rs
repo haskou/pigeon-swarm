@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Test mothers: the fixed test seeds that the tests of every crate share, and
-//! a fresh device key, with real derivations, so the seeds stay out of product
-//! code. Compiled only with the `test-support` feature (`PAC_MARKERS` of
+//! Test mothers: the fixed test seeds that the tests of every crate share, a
+//! fresh device key, and records with one signature bit flipped, with real
+//! derivations, so the seeds stay out of product code. Compiled only with the
+//! `test-support` feature (`PAC_MARKERS` of
 //! `tools/dev/product-artifact-check.sh`); every public function is non-generic
 //! and `#[inline(never)]` (path `7mothers`); the seed bytes are private
 //! constants.
@@ -22,7 +23,9 @@ use crate::identity_records::device_list::DeviceSet;
 use crate::identity_records::profile::ProfileContent;
 use crate::identity_records::{AccountKeys, RecordSigner};
 use crate::seed::Seed;
-use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
+use pigeon_proto::identity_records::{
+    ACCOUNT_ID_BYTES, DeviceList, IdentityDoc, NetworkId, Profile, RecordSignature, Signed,
+};
 
 /// ADR 0001 section 2.4 vector 1 seed. A test string, not an account.
 const SEED_A: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -32,7 +35,7 @@ const SEED_B: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlk
 const SEED_C: &[u8; 64] = b"0000000000000000000000000000000000000000000000000000000000000000";
 /// Test account D: a plain fixed provisioning string, not an ADR vector (no
 /// known-answer value is pinned to it). The seed of the `DAVE_SEED` of the
-/// `pigeon-sdk` conflict tests, so those can move here with no value change.
+/// `pigeon-sdk` conflict tests.
 const SEED_D: &[u8; 64] = b"davedavedavedavedavedavedavedavedavedavedavedavedavedavedave0123";
 /// Test account E: a plain fixed provisioning string, not an ADR vector (the
 /// `ERIN_SEED` of the `pigeon-sdk` conflict tests).
@@ -343,6 +346,84 @@ impl Account {
     }
 }
 
+/// The half of a dual record signature that a test damages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignatureHalf {
+    /// The `XEdDSA` signature.
+    Classical,
+    /// The ML-DSA-87 signature.
+    PostQuantum,
+}
+
+/// `signature` with the first bit of `half` flipped. Both halves keep their
+/// lengths and the `XEdDSA` scalar `s` is untouched, so a record that carries
+/// it stays canonical and reaches the signature check, which refuses it.
+#[must_use]
+#[inline(never)]
+pub fn flipped_signature(signature: &RecordSignature, half: SignatureHalf) -> RecordSignature {
+    let mut classical = *signature.classical();
+    let mut post_quantum = Box::new(*signature.post_quantum());
+    match half {
+        SignatureHalf::Classical => classical[0] ^= 1,
+        SignatureHalf::PostQuantum => post_quantum[0] ^= 1,
+    }
+    RecordSignature::new(classical, post_quantum)
+}
+
+/// The signed `DeviceList` `record` with the first bit of `half` flipped
+/// ([`flipped_signature`]); the fields are the same bytes.
+///
+/// # Panics
+/// If `record` is not a canonical signed `DeviceList`; a test fixture that
+/// cannot be damaged is a test failure.
+#[must_use]
+#[inline(never)]
+pub fn flipped_device_list(record: &[u8], half: SignatureHalf) -> Vec<u8> {
+    let signed = built(Signed::<DeviceList>::decode(record), "decoded device list");
+    let damaged = Signed {
+        signature: flipped_signature(&signed.signature, half),
+        fields: signed.fields,
+    };
+    built(damaged.encode(), "encoded device list")
+}
+
+/// The signed `IdentityDoc` `record` with the first bit of `half` flipped
+/// ([`flipped_signature`]); the fields are the same bytes.
+///
+/// # Panics
+/// If `record` is not a canonical signed `IdentityDoc`; a test fixture that
+/// cannot be damaged is a test failure.
+#[must_use]
+#[inline(never)]
+pub fn flipped_identity_doc(record: &[u8], half: SignatureHalf) -> Vec<u8> {
+    let signed = built(
+        Signed::<IdentityDoc>::decode(record),
+        "decoded identity doc",
+    );
+    let damaged = Signed {
+        signature: flipped_signature(&signed.signature, half),
+        fields: signed.fields,
+    };
+    built(damaged.encode(), "encoded identity doc")
+}
+
+/// The signed `Profile` `record` with the first bit of `half` flipped
+/// ([`flipped_signature`]); the fields are the same bytes.
+///
+/// # Panics
+/// If `record` is not a canonical signed `Profile`; a test fixture that cannot
+/// be damaged is a test failure.
+#[must_use]
+#[inline(never)]
+pub fn flipped_profile(record: &[u8], half: SignatureHalf) -> Vec<u8> {
+    let signed = built(Signed::<Profile>::decode(record), "decoded profile");
+    let damaged = Signed {
+        signature: flipped_signature(&signed.signature, half),
+        fields: signed.fields,
+    };
+    built(damaged.encode(), "encoded profile")
+}
+
 /// `result`, or a panic that names `what` and carries no error text: a mother
 /// account that cannot be built fails the test, and the cause could hold key
 /// material.
@@ -544,6 +625,86 @@ mod tests {
             assert_eq!(list.account_id(), account_keys.account_id());
             assert_eq!(list.version(), 5);
             assert_eq!(list.devices().active(), [(id, public)]);
+        }
+    }
+
+    #[test]
+    fn a_flipped_signature_differs_only_in_the_first_bit_of_its_half() {
+        let account = Account::of(provisioning_a());
+        let signed = Signed::<DeviceList>::decode(&account.device_list(1, &DeviceSet::new()))
+            .expect("decodes");
+        let original = &signed.signature;
+
+        let classical = flipped_signature(original, SignatureHalf::Classical);
+        let mut expected_classical = *original.classical();
+        expected_classical[0] ^= 1;
+        assert_eq!(classical.classical(), &expected_classical);
+        assert_eq!(classical.post_quantum(), original.post_quantum());
+
+        let post_quantum = flipped_signature(original, SignatureHalf::PostQuantum);
+        let mut expected_post_quantum = *original.post_quantum();
+        expected_post_quantum[0] ^= 1;
+        assert_eq!(post_quantum.classical(), original.classical());
+        assert_eq!(post_quantum.post_quantum(), &expected_post_quantum);
+    }
+
+    /// The damaged records keep their fields, carry the flipped signature and
+    /// fail the product verifier on the signature, for each half.
+    #[test]
+    fn a_record_with_a_flipped_half_keeps_its_fields_and_fails_its_signature_check() {
+        let account = Account::of(provisioning_b());
+        let keys = account.keys();
+        let list = account.device_list(2, &DeviceSet::new());
+        let doc = account.doc(2, &["public"]);
+        let signed_list = Signed::<DeviceList>::decode(&list).expect("decodes");
+        let signed_doc = Signed::<IdentityDoc>::decode(&doc).expect("decodes");
+        let profile = account.profile(2, "Holder");
+        let signed_profile = Signed::<Profile>::decode(&profile).expect("decodes");
+        for half in [SignatureHalf::Classical, SignatureHalf::PostQuantum] {
+            let damaged_list = flipped_device_list(&list, half);
+            assert_eq!(
+                Signed::<DeviceList>::decode(&damaged_list).expect("canonical"),
+                Signed {
+                    fields: signed_list.fields.clone(),
+                    signature: flipped_signature(&signed_list.signature, half),
+                },
+                "{half:?}"
+            );
+            assert_eq!(
+                VerifiedDeviceList::verify(&damaged_list, keys, None).err(),
+                Some(RecordError::InvalidSignature),
+                "{half:?}"
+            );
+
+            let damaged_doc = flipped_identity_doc(&doc, half);
+            assert_eq!(
+                Signed::<IdentityDoc>::decode(&damaged_doc).expect("canonical"),
+                Signed {
+                    fields: signed_doc.fields.clone(),
+                    signature: flipped_signature(&signed_doc.signature, half),
+                },
+                "{half:?}"
+            );
+            assert_eq!(
+                VerifiedIdentityDoc::verify(&damaged_doc, keys.account_id(), None, None).err(),
+                Some(RecordError::InvalidSignature),
+                "{half:?}"
+            );
+
+            let damaged_profile = flipped_profile(&profile, half);
+            assert_eq!(
+                Signed::<Profile>::decode(&damaged_profile).expect("canonical"),
+                Signed {
+                    fields: signed_profile.fields.clone(),
+                    signature: flipped_signature(&signed_profile.signature, half),
+                },
+                "{half:?}"
+            );
+            assert_eq!(
+                VerifiedProfile::verify(&damaged_profile, keys, None).err(),
+                Some(RecordError::InvalidSignature),
+                "{half:?}"
+            );
         }
     }
 

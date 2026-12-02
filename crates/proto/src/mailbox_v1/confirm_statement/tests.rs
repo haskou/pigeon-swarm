@@ -54,22 +54,12 @@ fn a_known_statement_has_its_pinned_bytes() {
     assert_eq!(bytes.len(), 25 + 1 + 1 + 32 + 32 + 1 + 32);
 }
 
+/// Wiring: the peer id passes the length rule, whose case table is in
+/// `crate::limits`.
 #[test]
-fn an_empty_peer_id_is_refused() {
+fn a_linking_confirm_refuses_a_peer_id_outside_the_length_rule() {
     assert_eq!(
         linking_confirm_signed_bytes(&[], &queue(), &nonce(), &names(&[1])),
-        Err(ConfirmStatementError::NodePeerId)
-    );
-}
-
-#[test]
-fn a_peer_id_of_255_bytes_is_accepted_and_256_is_refused() {
-    let longest = [9_u8; 255];
-    let bytes = linking_confirm_signed_bytes(&longest, &queue(), &nonce(), &names(&[1]))
-        .expect("255 bytes fit the prefix");
-    assert_eq!(bytes[DOMAIN_BYTES], 255);
-    assert_eq!(
-        linking_confirm_signed_bytes(&[9_u8; 256], &queue(), &nonce(), &names(&[1])),
         Err(ConfirmStatementError::NodePeerId)
     );
 }
@@ -250,19 +240,14 @@ fn an_intro_statement_changes_with_every_input() {
     }
 }
 
+/// Wiring: the peer id passes the length rule, whose case table is in
+/// `crate::limits`.
 #[test]
-fn an_intro_confirm_peer_id_of_0_or_256_bytes_is_refused_and_255_accepted() {
-    assert_eq!(
-        intro_confirm_signed_bytes(&[], &queue(), &nonce(), &names(&[1])),
-        Err(ConfirmStatementError::NodePeerId)
-    );
+fn an_intro_confirm_refuses_a_peer_id_outside_the_length_rule() {
     assert_eq!(
         intro_confirm_signed_bytes(&[9_u8; 256], &queue(), &nonce(), &names(&[1])),
         Err(ConfirmStatementError::NodePeerId)
     );
-    let bytes = intro_confirm_signed_bytes(&[9_u8; 255], &queue(), &nonce(), &names(&[1]))
-        .expect("255 bytes fit the prefix");
-    assert_eq!(bytes[INTRO_DOMAIN_BYTES], 255);
 }
 
 #[test]

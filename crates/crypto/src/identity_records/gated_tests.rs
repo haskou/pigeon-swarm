@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
-use pigeon_proto::identity_records::{DeviceList, IdentityDoc, Profile, RecordSignature, Signed};
+use pigeon_proto::identity_records::IdentityDoc;
 
 use super::device_join::{AcceptOutcome, DeviceListJoin, StaleOutcome};
 use super::device_list::{DeviceSet, RemoteDevice};
@@ -20,6 +20,7 @@ use crate::clock::tests::clock_at_millis;
 use crate::device_auth::DeviceAuthKey;
 use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use crate::error::{DirectoryError, RecordError};
+use crate::mothers::{SignatureHalf, flipped_device_list, flipped_identity_doc, flipped_profile};
 use crate::prekey_batch::{
     PrekeyBatchContent, VerifiedPrekeyBatch, generate_one_time_prekeys, sign_prekey_batch,
 };
@@ -218,31 +219,6 @@ impl Fixture {
         self.bob
             .active_device(&set_of(&[(1, &self.first_device)]), 1)
     }
-}
-
-/// `bytes` with the first bit of its classical signature flipped.
-fn with_forged_classical<F: RecordCodec>(bytes: &[u8]) -> Vec<u8> {
-    let signed = F::decode(bytes).expect("decodes");
-    let mut classical = *signed.signature.classical();
-    classical[0] ^= 1;
-    let post_quantum = Box::new(*signed.signature.post_quantum());
-    F::encode(&Signed {
-        fields: signed.fields,
-        signature: RecordSignature::new(classical, post_quantum),
-    })
-    .expect("encodes")
-}
-
-/// `bytes` with the first bit of its ML-DSA-87 signature flipped.
-fn with_forged_post_quantum<F: RecordCodec>(bytes: &[u8]) -> Vec<u8> {
-    let signed = F::decode(bytes).expect("decodes");
-    let mut post_quantum = Box::new(*signed.signature.post_quantum());
-    post_quantum[0] ^= 1;
-    F::encode(&Signed {
-        fields: signed.fields,
-        signature: RecordSignature::new(*signed.signature.classical(), post_quantum),
-    })
-    .expect("encodes")
 }
 
 /// What one gated entry should have done before and after it asked the gate.
@@ -659,7 +635,7 @@ fn a_gate_refusal_runs_no_signature() {
 fn a_forged_classical_signature_holds_its_permit_and_spends_no_ml_dsa() {
     let fixture = Fixture::new();
     let keys = fixture.keys();
-    let forged = with_forged_classical::<Profile>(&fixture.profile);
+    let forged = flipped_profile(&fixture.profile, SignatureHalf::Classical);
     let gate = free_gate();
     let mut slot = gate.slot();
     start_counting();
@@ -694,8 +670,9 @@ fn gated_and_ungated_entries_answer_the_same_for_identity_docs() {
     let fixture = Fixture::new();
     let account = fixture.account();
     let other_account = *fixture.bob.keys().account_id();
-    let forged = with_forged_classical::<IdentityDoc>(&fixture.identity_doc);
-    let forged_post_quantum = with_forged_post_quantum::<IdentityDoc>(&fixture.identity_doc);
+    let forged = flipped_identity_doc(&fixture.identity_doc, SignatureHalf::Classical);
+    let forged_post_quantum =
+        flipped_identity_doc(&fixture.identity_doc, SignatureHalf::PostQuantum);
     let pinned = fixture.bob.keys();
     for (case, bytes, for_account, pinned_pq, known) in [
         ("valid", &fixture.identity_doc, &account, None, None),
@@ -730,8 +707,8 @@ fn gated_and_ungated_entries_answer_the_same_for_profiles() {
     let fixture = Fixture::new();
     let keys = fixture.keys();
     let other_keys = fixture.bob.keys();
-    let forged = with_forged_classical::<Profile>(&fixture.profile);
-    let forged_post_quantum = with_forged_post_quantum::<Profile>(&fixture.profile);
+    let forged = flipped_profile(&fixture.profile, SignatureHalf::Classical);
+    let forged_post_quantum = flipped_profile(&fixture.profile, SignatureHalf::PostQuantum);
     for (case, bytes, with_keys, known) in [
         ("valid", &fixture.profile, &keys, None),
         ("forged", &forged, &keys, None),
@@ -755,7 +732,7 @@ fn gated_and_ungated_entries_answer_the_same_for_joins() {
     let newer = fixture.alice.device_list(4, &fixture.first_revoked());
     let conflict = fixture.alice.device_list(5, &fixture.both_devices());
     let conflict_learned = fixture.alice.device_list(6, &fixture.second_revoked());
-    let forged = with_forged_classical::<DeviceList>(&newer);
+    let forged = flipped_device_list(&newer, SignatureHalf::Classical);
     let stale = fixture.alice.device_list(3, &fixture.first_revoked());
     for (case, bytes, join) in [
         ("first list", &fixture.list, None),
@@ -777,8 +754,8 @@ fn gated_and_ungated_entries_answer_the_same_for_stale_lists() {
     let keys = fixture.keys();
     let current = fixture.join(3, &fixture.both_devices());
     let teaches = fixture.alice.device_list(2, &fixture.second_revoked());
-    let forged = with_forged_classical::<DeviceList>(&teaches);
-    let forged_post_quantum = with_forged_post_quantum::<DeviceList>(&teaches);
+    let forged = flipped_device_list(&teaches, SignatureHalf::Classical);
+    let forged_post_quantum = flipped_device_list(&teaches, SignatureHalf::PostQuantum);
     let nothing_new = fixture.alice.device_list(2, &fixture.both_devices());
     let not_stale = fixture.alice.device_list(4, &fixture.both_devices());
     for (case, bytes) in [

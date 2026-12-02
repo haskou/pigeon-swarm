@@ -20,7 +20,7 @@ use super::{
     MAILBOX_CONFIRM_DOMAIN, MailboxBlobDigests,
     limits::{INTRO_BLOB_NAME_BYTES, MAILBOX_BLOB_DIGEST_BYTES},
 };
-use crate::{challenge::ChallengeNonce, limits::MAX_NODE_PEER_ID_BYTES, mailbox_id::MailboxId};
+use crate::{challenge::ChallengeNonce, limits::node_peer_id_length_prefix, mailbox_id::MailboxId};
 
 /// Why the confirm bytes could not be built. Carries no byte of any field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -103,10 +103,8 @@ fn node_bound_confirm(
     nonce: &ChallengeNonce,
     names: &IntroBlobNames,
 ) -> Result<Vec<u8>, ConfirmStatementError> {
-    let peer_id_length = u8::try_from(node_peer_id.len())
-        .ok()
-        .filter(|length| *length > 0 && usize::from(*length) <= MAX_NODE_PEER_ID_BYTES)
-        .ok_or(ConfirmStatementError::NodePeerId)?;
+    let peer_id_length =
+        node_peer_id_length_prefix(node_peer_id).ok_or(ConfirmStatementError::NodePeerId)?;
     let mut message = Vec::with_capacity(
         domain.len()
             + 1

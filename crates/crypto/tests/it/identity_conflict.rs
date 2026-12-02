@@ -25,9 +25,10 @@ use pigeon_crypto::identity_pq::IdentityPqKey;
 use pigeon_crypto::identity_records::identity_conflict::IdentityConflict;
 use pigeon_crypto::identity_records::identity_conflict::error::IdentityConflictError;
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
+use pigeon_crypto::mothers::{SignatureHalf, flipped_identity_doc};
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::work_count::{self, NO_WORK, WorkCounts};
-use pigeon_proto::identity_records::{IdentityDoc, MAX_RECORD_BYTES, RecordSignature, Signed};
+use pigeon_proto::identity_records::{IdentityDoc, MAX_RECORD_BYTES, Signed};
 use proptest::prelude::*;
 use support::{SEED_V1, SEED_V2};
 
@@ -139,12 +140,7 @@ fn no_refusal_runs_a_post_quantum_check_and_only_a_bad_signature_costs_a_classic
         .expect("signer")
         .identity_doc(2, Vec::new(), None)
         .expect("signed");
-    let forged = re_encoded(&fixture.conflicting, |signed| {
-        let mut classical = *signed.signature.classical();
-        classical[0] ^= 0x01;
-        let post_quantum = Box::new(*signed.signature.post_quantum());
-        signed.signature = RecordSignature::new(classical, post_quantum);
-    });
+    let forged = flipped_identity_doc(&fixture.conflicting, SignatureHalf::Classical);
     let oversize = vec![0_u8; MAX_RECORD_BYTES + 1];
     let cases: [(&str, &[u8], IdentityConflictError, u32); 4] = [
         (

@@ -16,11 +16,10 @@ use pigeon_crypto::{
     error::RecordError,
     identity_pq::IdentityPqKey,
     identity_records::{RecordSigner, device_list::DeviceSet},
-    mothers,
+    mothers::{self, SignatureHalf},
     registration_id::RegistrationId,
     work_count::{self, WorkCounts},
 };
-use pigeon_proto::identity_records::{IdentityDoc, RecordSignature, Signed};
 use pigeon_store::correspondents::trust::{PqKeyBytes, decode_state, encode_state};
 
 use super::*;
@@ -170,16 +169,6 @@ fn conflict_doc_of(owner: &Account, foreign_pq: &IdentityPqKey, version: u64) ->
     .unwrap()
 }
 
-/// `doc` with one bit of the `R` half of its classical signature flipped: the
-/// scalar stays canonical, so the signature reaches the check and fails it.
-fn with_forged_classical_signature(doc: &[u8]) -> Vec<u8> {
-    let mut signed = Signed::<IdentityDoc>::decode(doc).unwrap();
-    let mut classical = *signed.signature.classical();
-    classical[0] ^= 1;
-    signed.signature = RecordSignature::new(classical, Box::new(*signed.signature.post_quantum()));
-    signed.encode().unwrap()
-}
-
 /// The result of every conflicting record: refused at the account step (see the
 /// module doc), whatever the mark that is decided apart from it.
 const ACCOUNT_REFUSED: SdkError = SdkError::PeerRecord(RecordError::WrongAccount);
@@ -252,7 +241,8 @@ fn the_proof_costs_one_classical_check_and_no_hash() {
 #[test]
 fn a_forged_classical_signature_marks_nothing() {
     let held = Held::new();
-    let forged = with_forged_classical_signature(&held.conflicting_doc(BOB_SEED, 1));
+    let forged =
+        mothers::flipped_identity_doc(&held.conflicting_doc(BOB_SEED, 1), SignatureHalf::Classical);
 
     let (result, change, counts) = held.accept(Source::Served, KnownTrust::default(), &forged);
 
@@ -386,7 +376,8 @@ fn an_attached_conflicting_doc_marks_the_contact() {
 #[test]
 fn a_first_sight_proves_nothing() {
     let held = Held::new();
-    let forged = with_forged_classical_signature(&held.conflicting_doc(BOB_SEED, 1));
+    let forged =
+        mothers::flipped_identity_doc(&held.conflicting_doc(BOB_SEED, 1), SignatureHalf::Classical);
 
     let accepted = accept_from(
         Source::Served,

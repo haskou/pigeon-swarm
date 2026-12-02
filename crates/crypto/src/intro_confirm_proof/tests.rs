@@ -256,23 +256,30 @@ fn a_truncated_or_extended_intro_statement_fails() {
     }
 }
 
+/// Wiring: signing and verifying pass the peer id through the length rule
+/// (its case table lives in the `limits` module of `pigeon-proto`).
 #[test]
-fn an_empty_or_over_long_peer_id_is_refused_for_signing_and_verifying() {
+fn signing_and_verifying_refuse_a_peer_id_outside_the_length_rule() {
     let key = device_key();
     let account = new_account();
     let list = names(1);
     let proof =
         IntroConfirmProof::sign(&key, PEER, &account, device(1), &nonce(1), &list).expect("sign");
-    for peer in [&[][..], &[1_u8; 256][..]] {
-        assert_eq!(
-            IntroConfirmProof::sign(&key, peer, &account, device(1), &nonce(1), &list),
-            Err(MailboxProofError::NodePeerId)
-        );
-        assert_eq!(
-            proof.verify(&public(&key), peer, &account, device(1), &nonce(1), &list),
-            Err(MailboxProofError::NodePeerId)
-        );
-    }
+    assert_eq!(
+        IntroConfirmProof::sign(&key, &[], &account, device(1), &nonce(1), &list),
+        Err(MailboxProofError::NodePeerId)
+    );
+    assert_eq!(
+        proof.verify(
+            &public(&key),
+            &[1_u8; 256],
+            &account,
+            device(1),
+            &nonce(1),
+            &list
+        ),
+        Err(MailboxProofError::NodePeerId)
+    );
 }
 
 /// ADR 0021 §2.10: one device key, several node-bound domains. Its intro

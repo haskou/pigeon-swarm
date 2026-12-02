@@ -55,6 +55,7 @@ pub mod secret_payload;
 pub mod seed;
 pub mod session;
 pub mod signature_gate;
+pub mod version_window;
 pub mod write_grant;
 // The time an unlock measured around its Argon2id derivation, for the test that tells a host
 // too slow for the unlock time budget from a broken raise (ADR 0002 section 2.5); absent from a

@@ -24,9 +24,8 @@ use crate::dual_signature::verification_count::{self, NONE, ONE_DUAL_VERIFY};
 use crate::error::RecordError;
 use crate::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
 use crate::mothers::device_auth_public_key;
-use crate::test_directory::{
-    SEED_V1, SEED_V2, TestAccount, corrupt_classical, corrupt_post_quantum, device,
-};
+use crate::mothers::{SignatureHalf, flipped_device_list};
+use crate::test_directory::{SEED_V1, SEED_V2, TestAccount, device};
 
 /// Where a key stands in a test list: its id and whether it is revoked.
 pub(super) type Place = (u8, DeviceAuthPublicKey, bool);
@@ -342,12 +341,21 @@ fn a_replayed_or_already_observed_list_raises_nothing_and_verifies_no_signature(
     );
     let cases = [
         ("replay", second.clone()),
-        ("replay, XEdDSA corrupted", corrupt_classical(&second)),
-        ("replay, ML-DSA corrupted", corrupt_post_quantum(&second)),
-        ("older list already learned", corrupt_classical(&older)),
+        (
+            "replay, XEdDSA corrupted",
+            flipped_device_list(&second, SignatureHalf::Classical),
+        ),
+        (
+            "replay, ML-DSA corrupted",
+            flipped_device_list(&second, SignatureHalf::PostQuantum),
+        ),
+        (
+            "older list already learned",
+            flipped_device_list(&older, SignatureHalf::Classical),
+        ),
         (
             "a higher device id alone",
-            corrupt_classical(&same_keys_higher_ids),
+            flipped_device_list(&same_keys_higher_ids, SignatureHalf::Classical),
         ),
     ];
     for (case, bytes) in cases {
@@ -380,7 +388,10 @@ fn an_equal_version_fork_addition_is_observed_and_raised() {
         &[(1, owner.own, false), (3, device_auth_public_key(), false)],
     );
     assert_eq!(
-        owner.try_observe(&corrupt_post_quantum(&forged), &observed),
+        owner.try_observe(
+            &flipped_device_list(&forged, SignatureHalf::PostQuantum),
+            &observed
+        ),
         Err(ObservationError::Record(RecordError::InvalidSignature))
     );
 }

@@ -155,6 +155,7 @@ const fn session::seen_base_key::SeenBaseKey::base_key(&self)->&[u8;BASE_KEY_BYT
 const fn session::seen_base_key::SeenBaseKey::kyber_prekey_id(&self)->u32
 const fn session::seen_base_key::SeenBaseKey::signed_prekey_id(&self)->u32
 const fn signature_gate::VerificationGate::slot(&self)->Slot<'_>
+const fn version_window::VersionWindow::new<const FLOOR:u8,const NEWEST:u8>()->Self
 const history::CIPHER_ID:u8
 const history::FORMAT_VERSION:u8
 const history::HEADER_LEN:usize
@@ -291,6 +292,7 @@ derive Clone for mailbox_registration::VersionFloor
 derive Clone for mailbox_write_key::MailboxWritePublicKey
 derive Clone for mailbox_write_proof::BlobDigest
 derive Clone for mailbox_write_proof::MailboxWriteProof
+derive Clone for mothers::SignatureHalf
 derive Clone for prekey_batch::SignedPrekeyBatch
 derive Clone for prekey_batch::VerifiedPrekeyBatch
 derive Clone for prekeys::PublicBundle
@@ -312,6 +314,7 @@ derive Clone for session::record::SessionRecordError
 derive Clone for session::record::SessionStoreFailure
 derive Clone for session::seen_base_key::SeenBaseKey
 derive Clone for signature_gate::Gated
+derive Clone for version_window::VersionWindow
 derive Clone for work_count::WorkCounts
 derive Clone for write_grant::WriteGrantError
 derive Copy for account::AccountId
@@ -372,6 +375,7 @@ derive Copy for mailbox_registration::VersionFloor
 derive Copy for mailbox_write_key::MailboxWritePublicKey
 derive Copy for mailbox_write_proof::BlobDigest
 derive Copy for mailbox_write_proof::MailboxWriteProof
+derive Copy for mothers::SignatureHalf
 derive Copy for prekeys::StaticPrekeyIds
 derive Copy for random::uniform::UniformUse
 derive Copy for registration_id::RegistrationId
@@ -387,6 +391,7 @@ derive Copy for session::record::SessionRecordError
 derive Copy for session::record::SessionStoreFailure
 derive Copy for session::seen_base_key::SeenBaseKey
 derive Copy for signature_gate::Gated
+derive Copy for version_window::VersionWindow
 derive Copy for work_count::WorkCounts
 derive Copy for write_grant::WriteGrantError
 derive Debug for account::AccountId
@@ -460,6 +465,7 @@ derive Debug for mailbox_registration::RegistrationOutcome
 derive Debug for mailbox_registration::VerifiedMailboxRegistration
 derive Debug for mailbox_registration::VersionFloor
 derive Debug for mailbox_write_proof::MailboxWriteProof
+derive Debug for mothers::SignatureHalf
 derive Debug for prekey_batch::SignedPrekeyBatch
 derive Debug for prekey_batch::VerifiedPrekeyBatch
 derive Debug for prekeys::StaticPrekeyIds
@@ -477,6 +483,7 @@ derive Debug for session::record::SessionStoreFailure
 derive Debug for session::seen_base_key::SeenBaseKey
 derive Debug for signature_gate::Gated
 derive Debug for signature_gate::VerificationGate
+derive Debug for version_window::VersionWindow
 derive Debug for work_count::WorkCounts
 derive Debug for write_grant::WriteGrantError
 derive Default for identity_records::device_list::DeviceSet
@@ -564,6 +571,7 @@ derive Eq for mailbox_registration::VersionFloor
 derive Eq for mailbox_write_key::MailboxWritePublicKey
 derive Eq for mailbox_write_proof::BlobDigest
 derive Eq for mailbox_write_proof::MailboxWriteProof
+derive Eq for mothers::SignatureHalf
 derive Eq for prekey_batch::SignedPrekeyBatch
 derive Eq for prekey_batch::VerifiedPrekeyBatch
 derive Eq for prekeys::StaticPrekeyIds
@@ -580,6 +588,7 @@ derive Eq for session::record::SessionRecordError
 derive Eq for session::record::SessionStoreFailure
 derive Eq for session::seen_base_key::SeenBaseKey
 derive Eq for signature_gate::Gated
+derive Eq for version_window::VersionWindow
 derive Eq for work_count::WorkCounts
 derive Eq for write_grant::WriteGrantError
 derive Error for error::AlreadyDisplayed
@@ -703,6 +712,7 @@ derive PartialEq for mailbox_registration::VersionFloor
 derive PartialEq for mailbox_write_key::MailboxWritePublicKey
 derive PartialEq for mailbox_write_proof::BlobDigest
 derive PartialEq for mailbox_write_proof::MailboxWriteProof
+derive PartialEq for mothers::SignatureHalf
 derive PartialEq for prekey_batch::SignedPrekeyBatch
 derive PartialEq for prekey_batch::VerifiedPrekeyBatch
 derive PartialEq for prekeys::StaticPrekeyIds
@@ -719,6 +729,7 @@ derive PartialEq for session::record::SessionRecordError
 derive PartialEq for session::record::SessionStoreFailure
 derive PartialEq for session::seen_base_key::SeenBaseKey
 derive PartialEq for signature_gate::Gated
+derive PartialEq for version_window::VersionWindow
 derive PartialEq for work_count::WorkCounts
 derive PartialEq for write_grant::WriteGrantError
 derive PartialOrd for device::DeviceId
@@ -752,6 +763,7 @@ enum log_forms::Form
 enum mailbox_proof::MailboxProofError
 enum mailbox_registration::RegistrationOutcome
 enum mailbox_registration::VersionFloor
+enum mothers::SignatureHalf
 enum random::uniform::UniformUse
 enum secret_payload::SecretPayloadError
 enum session::binding::BindingError
@@ -1080,6 +1092,10 @@ fn mothers::account_keys_c()->Result<AccountKeys,RecordError>
 fn mothers::account_keys_d()->Result<AccountKeys,RecordError>
 fn mothers::account_keys_e()->Result<AccountKeys,RecordError>
 fn mothers::device_auth_public_key()->DeviceAuthPublicKey
+fn mothers::flipped_device_list(record:&[u8],half:SignatureHalf)->Vec<u8>
+fn mothers::flipped_identity_doc(record:&[u8],half:SignatureHalf)->Vec<u8>
+fn mothers::flipped_profile(record:&[u8],half:SignatureHalf)->Vec<u8>
+fn mothers::flipped_signature(signature:&RecordSignature,half:SignatureHalf)->RecordSignature
 fn mothers::seed_a()->Result<Seed,SeedError>
 fn mothers::seed_b()->Result<Seed,SeedError>
 fn mothers::seed_c()->Result<Seed,SeedError>
@@ -1179,6 +1195,7 @@ fn signature_gate::VerificationGate::for_tests(limit:NonZeroUsize,queue:NonZeroU
 fn signature_gate::VerificationGate::new(limit:NonZeroUsize,queue:NonZeroUsize)->Self
 fn signature_gate::VerificationGate::permits_out_for_tests(&self)->usize
 fn signature_gate::VerificationGate::queued_for_tests(&self)->usize
+fn version_window::VersionWindow::check<E>(self,version:u8,below_floor:E,unknown:E)->Result<(),E>
 fn work_count::reset()
 fn work_count::take()->WorkCounts
 fn write_grant::ReceivedWriteGrant::append_to(&self,payload:&mut SecretPayload)->Result<(),SecretPayloadError>
@@ -1349,6 +1366,7 @@ mod session::seen_base_key
 mod session::start
 mod session::stored
 mod signature_gate
+mod version_window
 mod work_count
 mod write_grant
 struct account::AccountId
@@ -1474,6 +1492,7 @@ struct session::seen_base_key::SeenBaseKey
 struct session::stored::StoredSessions
 struct signature_gate::Slot
 struct signature_gate::VerificationGate
+struct version_window::VersionWindow
 struct work_count::WorkCounts
 struct write_grant::ReceivedWriteGrant
 struct write_grant::WriteGrant
@@ -1675,6 +1694,8 @@ variant mailbox_registration::RegistrationOutcome::Repeat
 variant mailbox_registration::VersionFloor::Held(&'a MailboxRegistration)
 variant mailbox_registration::VersionFloor::Tombstone{highest_version:u64}
 variant mailbox_registration::VersionFloor::Unset
+variant mothers::SignatureHalf::Classical
+variant mothers::SignatureHalf::PostQuantum
 variant random::uniform::UniformUse::RecheckInterval
 variant random::uniform::UniformUse::RecheckNode
 variant random::uniform::UniformUse::RotationDelay

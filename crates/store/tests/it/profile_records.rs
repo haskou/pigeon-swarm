@@ -43,8 +43,7 @@ fn new_database() -> (
 ) {
     let (root_key, key, wrapped) = real_keys();
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("profile.db");
-    let database = Database::create(&path, &key).unwrap();
+    let (path, database) = shared::new_database(&directory, &key);
     (directory, path, database, root_key, wrapped)
 }
 

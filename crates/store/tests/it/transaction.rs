@@ -9,55 +9,16 @@
 
 mod sessions_table;
 
-use std::path::PathBuf;
-
-use crate::shared;
+use crate::shared::Profile;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_crypto::identity_records::RecordSigner;
-use pigeon_crypto::local_protection::RootKey;
-use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_crypto::seed::Seed;
 use pigeon_store::contacts::{self, ContactRecord, SignedRecord, load};
 use pigeon_store::database::Database;
 use pigeon_store::error::{ContactError, IdentityError, PrekeyError, StoreError};
 
 const ALICE_SEED: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-
-/// A profile database on disk with its keys, so it can be reopened.
-struct Profile {
-    _directory: tempfile::TempDir,
-    path: PathBuf,
-    root_key: RootKey,
-    wrapped: WrappedDatabaseKey,
-    database: Database,
-}
-
-impl Profile {
-    fn new() -> Self {
-        let (root_key, database_key, wrapped) = shared::real_keys("transaction test password");
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("profile.db");
-        let database = Database::create(&path, &database_key).unwrap();
-        Self {
-            _directory: directory,
-            path,
-            root_key,
-            wrapped,
-            database,
-        }
-    }
-
-    /// A second handle on the same file, as another process has it.
-    fn second_handle(&self) -> Database {
-        shared::reopen(&self.path, &self.root_key, &self.wrapped)
-    }
-
-    /// Closes and reopens the database the way a restart does.
-    fn restart(&mut self) {
-        self.database = shared::reopen(&self.path, &self.root_key, &self.wrapped);
-    }
-}
 
 /// The account of `seed` and the ML-DSA-87 key a contact of it is pinned to,
 /// from the product signer over its two keys.

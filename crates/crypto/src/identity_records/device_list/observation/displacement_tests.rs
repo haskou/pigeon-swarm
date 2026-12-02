@@ -10,7 +10,7 @@ use super::observed_set::{ObservedKeyState, ObservedSet};
 use super::tests::{Owner, about, key_ordered, raised};
 use crate::dual_signature::verification_count::{self, NONE, ONE_DUAL_VERIFY};
 use crate::mothers::device_auth_public_key;
-use crate::test_directory::corrupt_classical;
+use crate::mothers::{SignatureHalf, flipped_device_list};
 use crate::test_directory::device;
 
 /// Observes `bytes`, which must verify once, and returns the new set.
@@ -26,7 +26,10 @@ fn observe_verifying_once(owner: &Owner, bytes: &[u8], observed: &ObservedSet) -
 fn assert_free_replay(owner: &Owner, bytes: &[u8], observed: &ObservedSet, case: &str) {
     verification_count::take();
     let transition = owner
-        .try_observe(&corrupt_classical(bytes), observed)
+        .try_observe(
+            &flipped_device_list(bytes, SignatureHalf::Classical),
+            observed,
+        )
         .unwrap_or_else(|error| panic!("{case}: {error:?}"));
     assert_eq!(verification_count::take(), NONE, "{case}");
     assert!(transition.changes_nothing(), "{case}");

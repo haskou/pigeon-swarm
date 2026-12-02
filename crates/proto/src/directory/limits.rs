@@ -8,6 +8,7 @@
 //! `/pigeon/directory/0`.
 
 use crate::identity_records::{ACCOUNT_ID_BYTES, CLASSICAL_SIGNATURE_BYTES, MAX_RECORD_BYTES};
+pub use crate::limits::MAX_NODE_PEER_ID_BYTES;
 
 /// Every request and response of `/pigeon/directory/0` at most: the
 /// control-plane message cap of spec §4.3 (64 KiB), ADR 0014 §2.8.
@@ -50,9 +51,6 @@ pub const ML_KEM_1024_KEY_TYPE: u8 = 0x0A;
 /// An `XEdDSA` signature: by the identity on a prekey, by the device key on a
 /// bundle or a batch.
 pub const SIGNATURE_BYTES: usize = CLASSICAL_SIGNATURE_BYTES;
-/// Longest node peer id in a batch's signed message: its one-byte length
-/// prefix (ADR 0014 §2.6 rule 3).
-pub const MAX_NODE_PEER_ID_BYTES: usize = u8::MAX as usize;
 
 /// The content of a `DeviceBundle`: the fields of its signed layout (ADR 0014
 /// §2.6) plus its own signature. ADR 0014 §2.8 gives 1 913.

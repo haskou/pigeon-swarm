@@ -42,6 +42,8 @@ pub mod seed_wrap;
 #[cfg(test)]
 mod unlocked_kind_tests;
 #[cfg(test)]
+mod wrap_table_tests;
+#[cfg(test)]
 pub(crate) mod wrap_versioning_tests;
 mod wrap_writer;
 

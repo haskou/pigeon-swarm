@@ -4,8 +4,8 @@
 //!
 //! Errors, identifiers, the challenge and the `/1` limits all read these
 //! values, so they sit below all of them in the module graph. The public paths
-//! are the re-exports in [`crate::mailbox_id`], [`crate::challenge`] and
-//! [`crate::mailbox_v1::limits`].
+//! are the re-exports in [`crate::mailbox_id`], [`crate::challenge`],
+//! [`crate::mailbox_v1::limits`] and [`crate::directory::limits`].
 
 /// Mailbox identifiers are random 256-bit values (spec §4.5).
 pub const MAILBOX_ID_BYTES: usize = 32;
@@ -21,6 +21,17 @@ pub const MAILBOX_PUBLIC_KEY_BYTES: usize = 33;
 /// `libp2p` peer id is at most 64 bytes of digest plus a few of header; the
 /// bound only has to fit the one-byte length prefix of the message.
 pub const MAX_NODE_PEER_ID_BYTES: usize = 255;
+
+/// The one-byte length prefix of `node_peer_id` in a node-bound signed message
+/// (ADR 0021 section 2.4; ADR 0014 section 2.6 rule 3): `None` for an empty id
+/// or one longer than [`MAX_NODE_PEER_ID_BYTES`], which has no prefix. Each
+/// builder maps `None` to its own error.
+#[must_use]
+pub fn node_peer_id_length_prefix(node_peer_id: &[u8]) -> Option<u8> {
+    u8::try_from(node_peer_id.len())
+        .ok()
+        .filter(|length| *length > 0 && usize::from(*length) <= MAX_NODE_PEER_ID_BYTES)
+}
 
 /// Largest blob: the biggest padding bucket of spec §4.5 (4, 16, 64, 256 KiB).
 ///
@@ -44,3 +55,28 @@ const FRAMING_BYTES: usize = 4096;
 /// Largest encoded response (above the spec §4.3 64 KiB control-plane cap, see
 /// [`MAX_GET_RESPONSE_BLOB_BYTES`]).
 pub const MAX_RESPONSE_BYTES: usize = MAX_GET_RESPONSE_BLOB_BYTES + FRAMING_BYTES;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The case table of the peer-id length rule; each builder that uses it
+    /// keeps one wiring test.
+    #[test]
+    fn a_peer_id_of_1_to_255_bytes_has_its_length_as_prefix_and_0_or_256_bytes_has_none() {
+        for (length, prefix) in [
+            (0, None),
+            (1, Some(1)),
+            (3, Some(3)),
+            (255, Some(255)),
+            (256, None),
+            (257, None),
+        ] {
+            assert_eq!(
+                node_peer_id_length_prefix(&vec![9; length]),
+                prefix,
+                "{length} bytes"
+            );
+        }
+    }
+}

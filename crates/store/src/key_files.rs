@@ -22,6 +22,7 @@ use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::kdf::cost::KdfCost;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_crypto::local_protection::{WrappedRootKey, factor_kind_is_none};
+use pigeon_crypto::version_window::VersionWindow;
 use pigeon_platform::key_files::{KeyFileTarget, ReadError, SiblingFile};
 use pigeon_platform::profile_lock::{ProfileLock, canonical_database_path};
 
@@ -55,7 +56,9 @@ const FORMAT_VERSION: u8 = 1;
 /// only goes up, by a decision-log row and a release note (ADR 0012 AG3). The
 /// locator file keeps the single-error classification of ADR 0008 section 2.10.
 const MIN_KEY_FILE_FORMAT_VERSION: u8 = 1;
-const _: () = assert!(MIN_KEY_FILE_FORMAT_VERSION <= FORMAT_VERSION);
+/// The key file versions this reader accepts (ADR 0012 AG3 and AG4).
+const KEY_FILE_VERSIONS: VersionWindow =
+    VersionWindow::new::<MIN_KEY_FILE_FORMAT_VERSION, FORMAT_VERSION>();
 /// Largest key file: version, the longest wrapped root key, the database key.
 pub const KEY_FILE_MAX_LEN: usize = 1 + WrappedRootKey::MAX_LEN + WrappedDatabaseKey::LEN;
 
@@ -111,14 +114,12 @@ impl KeyFile {
 
 /// The key file version must lie in `[MIN_KEY_FILE_FORMAT_VERSION,
 /// FORMAT_VERSION]` (ADR 0012 AG3 and AG4).
-const fn check_key_file_version(version: u8) -> Result<(), StoreError> {
-    if version < MIN_KEY_FILE_FORMAT_VERSION {
-        Err(StoreError::KeyFile(KeyFileError::KeyFileVersionBelowFloor))
-    } else if version > FORMAT_VERSION {
-        Err(StoreError::KeyFile(KeyFileError::KeyFileVersionUnknown))
-    } else {
-        Ok(())
-    }
+fn check_key_file_version(version: u8) -> Result<(), StoreError> {
+    KEY_FILE_VERSIONS.check(
+        version,
+        StoreError::KeyFile(KeyFileError::KeyFileVersionBelowFloor),
+        StoreError::KeyFile(KeyFileError::KeyFileVersionUnknown),
+    )
 }
 
 /// A fault inside a wrap of the key file: the wraps' own version errors keep

@@ -17,7 +17,7 @@ use pigeon_crypto::identity_records::device_list::DeviceSet;
 use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
 use pigeon_crypto::mothers;
 use pigeon_crypto::signature_gate::Slot;
-use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, DeviceList, RecordSignature, Signed};
+use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::{Connection, params};
 
 use super::{
@@ -103,25 +103,12 @@ pub(super) fn revoking(mut set: DeviceSet, key: &DeviceAuthPublicKey) -> DeviceS
 /// The same record with one bit of its `XEdDSA` signature flipped: still
 /// canonical, no longer valid.
 pub(super) fn with_bad_classical_signature(record: &[u8]) -> Vec<u8> {
-    resigned(record, |classical, _| classical[0] ^= 1)
+    mothers::flipped_device_list(record, mothers::SignatureHalf::Classical)
 }
 
 /// The same record with one bit of its ML-DSA-87 signature flipped.
 pub(super) fn with_bad_post_quantum_signature(record: &[u8]) -> Vec<u8> {
-    resigned(record, |_, post_quantum| post_quantum[0] ^= 1)
-}
-
-fn resigned(record: &[u8], tamper: impl FnOnce(&mut [u8], &mut [u8])) -> Vec<u8> {
-    let signed = Signed::<DeviceList>::decode(record).unwrap();
-    let mut classical = *signed.signature.classical();
-    let mut post_quantum = Box::new(*signed.signature.post_quantum());
-    tamper(&mut classical, post_quantum.as_mut_slice());
-    Signed {
-        fields: signed.fields,
-        signature: RecordSignature::new(classical, post_quantum),
-    }
-    .encode()
-    .unwrap()
+    mothers::flipped_device_list(record, mothers::SignatureHalf::PostQuantum)
 }
 
 /// The keys the node's `IdentityDoc` store would give, by account.

@@ -14,7 +14,7 @@ use super::*;
 use crate::device_auth::DeviceAuthKey;
 use crate::dual_signature::verification_count::{self, ONE_DUAL_VERIFY};
 use crate::identity_records::device_list::DeviceStatus;
-use crate::test_directory::{corrupt_classical, corrupt_post_quantum};
+use crate::mothers::{SignatureHalf, flipped_device_list};
 use crate::test_directory::{device, public, set_of};
 
 /// v6's devices: J revoked, K listed.
@@ -167,7 +167,10 @@ fn a_refused_list_with_a_bad_signature_is_invalid_and_teaches_nothing() {
     let keys = fixture.alice.keys();
     // Control: the genuine list teaches.
     learned_join(DeviceListJoin::accept(&v6, &keys, Some(&v4)));
-    for corrupted in [corrupt_classical(&v6), corrupt_post_quantum(&v6)] {
+    for corrupted in [
+        flipped_device_list(&v6, SignatureHalf::Classical),
+        flipped_device_list(&v6, SignatureHalf::PostQuantum),
+    ] {
         assert_eq!(
             DeviceListJoin::accept(&corrupted, &keys, Some(&v4)),
             Err(RecordError::InvalidSignature)

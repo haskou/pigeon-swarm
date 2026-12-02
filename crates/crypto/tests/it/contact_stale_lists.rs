@@ -25,10 +25,10 @@ use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, StaleListOutcome, VerifiedDeviceList,
 };
-use pigeon_crypto::mothers::Account;
 use pigeon_crypto::mothers::device_auth_public_key;
+use pigeon_crypto::mothers::{Account, SignatureHalf, flipped_device_list};
 use pigeon_proto::identity_records::{
-    DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceList, DeviceState, RecordSignature, Signed,
+    DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceList, DeviceState, Signed,
 };
 use support::{SEED_V1, SEED_V2, set_of};
 
@@ -96,32 +96,6 @@ fn receive_dropping_lists_below_the_held_version(
     held: VerifiedDeviceList,
 ) -> VerifiedDeviceList {
     VerifiedDeviceList::verify(bytes, account.keys(), Some(&held)).unwrap_or(held)
-}
-
-/// A corrupted copy of the list: one bit of the `XEdDSA` signature flipped.
-fn corrupt_classical(bytes: &[u8]) -> Vec<u8> {
-    let signed = Signed::<DeviceList>::decode(bytes).expect("decodes");
-    let mut classical = *signed.signature.classical();
-    classical[0] ^= 1;
-    Signed {
-        fields: signed.fields,
-        signature: RecordSignature::new(classical, Box::new(*signed.signature.post_quantum())),
-    }
-    .encode()
-    .expect("encodes")
-}
-
-/// A corrupted copy of the list: one bit of the ML-DSA-87 signature flipped.
-fn corrupt_post_quantum(bytes: &[u8]) -> Vec<u8> {
-    let signed = Signed::<DeviceList>::decode(bytes).expect("decodes");
-    let mut post_quantum = Box::new(*signed.signature.post_quantum());
-    post_quantum[0] ^= 1;
-    Signed {
-        fields: signed.fields,
-        signature: RecordSignature::new(*signed.signature.classical(), post_quantum),
-    }
-    .encode()
-    .expect("encodes")
 }
 
 /// Devices of the scenarios: `revoked` is listed in the lists that never saw
@@ -292,15 +266,27 @@ fn a_stale_list_with_no_new_tombstone_teaches_a_contact_nothing_and_verifies_no_
         ("an identical copy of the held version", held_bytes.clone()),
         ("a lower list", lower.clone()),
         ("a lower list that lists a revoked key", unrevoking.clone()),
-        ("XEdDSA corrupted", corrupt_classical(&lower)),
-        ("ML-DSA corrupted", corrupt_post_quantum(&lower)),
+        (
+            "XEdDSA corrupted",
+            flipped_device_list(&lower, SignatureHalf::Classical),
+        ),
+        (
+            "ML-DSA corrupted",
+            flipped_device_list(&lower, SignatureHalf::PostQuantum),
+        ),
         (
             "both corrupted",
-            corrupt_post_quantum(&corrupt_classical(&held_bytes)),
+            flipped_device_list(
+                &flipped_device_list(&held_bytes, SignatureHalf::Classical),
+                SignatureHalf::PostQuantum,
+            ),
         ),
         (
             "both corrupted, lists a revoked key",
-            corrupt_post_quantum(&corrupt_classical(&unrevoking)),
+            flipped_device_list(
+                &flipped_device_list(&unrevoking, SignatureHalf::Classical),
+                SignatureHalf::PostQuantum,
+            ),
         ),
     ] {
         assert_eq!(
@@ -314,7 +300,10 @@ fn a_stale_list_with_no_new_tombstone_teaches_a_contact_nothing_and_verifies_no_
     let with_tombstone = list(&alice, 4, &devices.with_phone_revoked());
     assert_eq!(
         VerifiedDeviceList::learn_from_stale(
-            &corrupt_post_quantum(&corrupt_classical(&with_tombstone)),
+            &flipped_device_list(
+                &flipped_device_list(&with_tombstone, SignatureHalf::Classical),
+                SignatureHalf::PostQuantum
+            ),
             alice.keys(),
             &held_without,
         ),
@@ -332,8 +321,14 @@ fn a_stale_list_with_a_new_tombstone_and_a_bad_signature_teaches_a_contact_nothi
 
     // The genuine list's own copies with one signature corrupted.
     for (name, bytes) in [
-        ("XEdDSA corrupted", corrupt_classical(&genuine)),
-        ("ML-DSA corrupted", corrupt_post_quantum(&genuine)),
+        (
+            "XEdDSA corrupted",
+            flipped_device_list(&genuine, SignatureHalf::Classical),
+        ),
+        (
+            "ML-DSA corrupted",
+            flipped_device_list(&genuine, SignatureHalf::PostQuantum),
+        ),
     ] {
         assert_eq!(
             VerifiedDeviceList::learn_from_stale(&bytes, alice.keys(), &held),
@@ -401,7 +396,11 @@ fn a_list_newer_than_the_held_one_is_not_stale() {
     let held = verified(&alice, 4, &devices.unmerged());
     let newer = list(&alice, 5, &devices.with_phone_revoked());
     assert_eq!(
-        VerifiedDeviceList::learn_from_stale(&corrupt_classical(&newer), alice.keys(), &held),
+        VerifiedDeviceList::learn_from_stale(
+            &flipped_device_list(&newer, SignatureHalf::Classical),
+            alice.keys(),
+            &held
+        ),
         Ok(StaleListOutcome::NotStale),
         "no signature is looked at"
     );

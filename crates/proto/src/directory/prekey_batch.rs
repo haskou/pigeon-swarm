@@ -20,6 +20,7 @@ use super::limits::{
 use super::prekey_count::check_one_time_prekey_count;
 use super::{PREKEY_BATCH_DOMAIN, decode_canonical, device_id_from_wire, exact, wire};
 use crate::identity_records::ACCOUNT_ID_BYTES;
+use crate::limits::node_peer_id_length_prefix;
 
 /// One one-time prekey: libsignal's id and the 33-byte key. Unsigned by the
 /// identity (ADR 0011 §2.6, bundle list, point 3); the batch signature covers it. Public
@@ -83,13 +84,12 @@ impl PrekeyBatch {
     /// values break.
     pub fn signed_message(&self, node_peer_id: &[u8]) -> Result<Vec<u8>, DirectoryEncodingError> {
         self.validate()?;
-        let peer_id_length = u8::try_from(node_peer_id.len())
-            .ok()
-            .filter(|length| *length > 0)
-            .ok_or(DirectoryEncodingError::FieldLength {
+        let peer_id_length = node_peer_id_length_prefix(node_peer_id).ok_or(
+            DirectoryEncodingError::FieldLength {
                 field: DirectoryField::NodePeerId,
                 len: node_peer_id.len(),
-            })?;
+            },
+        )?;
         let count = u8::try_from(self.one_time_prekeys.len()).map_err(|_| {
             DirectoryEncodingError::TooManyPrekeys {
                 count: self.one_time_prekeys.len(),

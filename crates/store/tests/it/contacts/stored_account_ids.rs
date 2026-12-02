@@ -7,9 +7,10 @@ use pigeon_crypto::account::AccountId;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::identity_doc::account_of_doc;
+use pigeon_crypto::mothers::{self, SignatureHalf, flipped_signature};
 use pigeon_crypto::seed::Seed;
-use pigeon_crypto::{mothers, work_count};
-use pigeon_proto::identity_records::{IdentityDoc, RecordSignature, Signed};
+use pigeon_crypto::work_count;
+use pigeon_proto::identity_records::{IdentityDoc, Signed};
 use pigeon_store::contacts::{
     ContactRecord, SignedRecord, held_account_of_claim, replace, stored_account_ids,
 };
@@ -262,13 +263,8 @@ fn a_contact_row_whose_doc_pq_key_is_not_its_pin_is_malformed() {
 fn the_listing_checks_no_signature() {
     let profile = Profile::new();
     let doc = edited_doc(ALICE_SEED, |signed| {
-        let (mut classical, mut post_quantum) = (
-            *signed.signature.classical(),
-            Box::new(*signed.signature.post_quantum()),
-        );
-        classical[0] ^= 1;
-        post_quantum[0] ^= 1;
-        signed.signature = RecordSignature::new(classical, post_quantum);
+        let classical = flipped_signature(&signed.signature, SignatureHalf::Classical);
+        signed.signature = flipped_signature(&classical, SignatureHalf::PostQuantum);
     });
     let alice = store(&profile.database, ALICE_SEED, doc);
     work_count::reset();

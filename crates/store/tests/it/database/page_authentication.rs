@@ -22,6 +22,7 @@
 //! and reads the changed page from the file.
 
 use super::support::keys::{PAGE_SIZE, real_keys};
+use crate::shared;
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
@@ -48,7 +49,6 @@ struct Profile {
 
 fn profile() -> Profile {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("profile.db");
     let (_, key, _) = real_keys();
     let rows: Vec<(String, Vec<u8>)> = (0..ROWS_1000)
         .map(|row| (format!("row-1000-{row:02}"), 1000))
@@ -56,7 +56,7 @@ fn profile() -> Profile {
         .enumerate()
         .map(|(index, (name, length))| (name, vec![u8::try_from(index).unwrap() + 1; length]))
         .collect();
-    let database = Database::create(&path, &key).unwrap();
+    let (path, database) = shared::new_database(&directory, &key);
     for (name, value) in &rows {
         database.put(name, value).unwrap();
     }

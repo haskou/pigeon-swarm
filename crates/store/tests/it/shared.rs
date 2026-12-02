@@ -8,8 +8,8 @@
 //! `create_database_key`). No doubles of cryptography; the two doubles here are
 //! a memory probe and a wall clock, which are ports and not cryptography.
 //!
-//! The modules keep only what differs: their password text, their `Profile`
-//! shape and their record names.
+//! The modules keep only what differs: their password text, a `Profile` of
+//! another shape and their record names.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![allow(
@@ -105,6 +105,43 @@ pub(crate) fn new_database(
 pub(crate) fn reopen(path: &Path, root_key: &RootKey, wrapped: &WrappedDatabaseKey) -> Database {
     let key = open_database_key(root_key, wrapped).unwrap();
     Database::open(path, &key).unwrap()
+}
+
+/// A profile database on disk with its keys, so it can be reopened: the
+/// record suites (contacts, own records, transactions, batch sequences) share
+/// it. Its password is a fixture value that no assertion reads.
+pub(crate) struct Profile {
+    pub(crate) _directory: tempfile::TempDir,
+    pub(crate) path: PathBuf,
+    pub(crate) root_key: RootKey,
+    pub(crate) wrapped: WrappedDatabaseKey,
+    pub(crate) database: Database,
+}
+
+impl Profile {
+    /// A new profile database from real keys at the test cost.
+    pub(crate) fn new() -> Self {
+        let (root_key, database_key, wrapped) = real_keys("record suites test password");
+        let directory = tempfile::tempdir().unwrap();
+        let (path, database) = new_database(&directory, &database_key);
+        Self {
+            _directory: directory,
+            path,
+            root_key,
+            wrapped,
+            database,
+        }
+    }
+
+    /// A second handle on the same file, as another process has it.
+    pub(crate) fn second_handle(&self) -> Database {
+        reopen(&self.path, &self.root_key, &self.wrapped)
+    }
+
+    /// Closes and reopens the database the way a restart does.
+    pub(crate) fn restart(&mut self) {
+        self.database = self.second_handle();
+    }
 }
 
 /// A real password-only root key and its key file (both wraps) from the

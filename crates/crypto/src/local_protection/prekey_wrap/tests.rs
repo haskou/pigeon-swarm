@@ -37,11 +37,11 @@ pub(super) fn identity() -> IdentityPrivateKey {
         .expect("identity")
 }
 
-pub(super) fn registration_id() -> RegistrationId {
+pub(in crate::local_protection) fn registration_id() -> RegistrationId {
     RegistrationId::new(4242).expect("valid")
 }
 
-pub(super) fn device() -> DeviceId {
+pub(in crate::local_protection) fn device() -> DeviceId {
     DeviceId::new(2).expect("valid")
 }
 
@@ -51,7 +51,7 @@ fn clock() -> Arc<FixedClock> {
 
 /// Real prekeys for device 2 holding `one_time` one-time prekeys (at least
 /// one: the first is the one the offer carries).
-pub(super) fn prekeys_holding(one_time: usize) -> (Offer, PrivatePrekeys) {
+pub(in crate::local_protection) fn prekeys_holding(one_time: usize) -> (Offer, PrivatePrekeys) {
     offer_holding(
         &identity(),
         device(),
@@ -69,7 +69,7 @@ fn seal_it(root_key: &RootKey, prekeys: &PrivatePrekeys) -> Vec<u8> {
     prekeys.seal(root_key).expect("seal")
 }
 
-pub(super) fn open_it(
+pub(in crate::local_protection) fn open_it(
     root_key: &RootKey,
     sealed: &[u8],
 ) -> Result<PrivatePrekeys, LocalProtectionError> {
@@ -159,18 +159,6 @@ fn another_registration_id_or_device_id_does_not_open_them() {
 }
 
 #[test]
-fn an_edit_of_any_byte_is_refused() {
-    let root_key = RootKey::generate(None);
-    let (_, prekeys) = prekeys_holding(2);
-    let sealed = seal_it(&root_key, &prekeys);
-    for index in 0..sealed.len() {
-        let mut edited = sealed.clone();
-        edited[index] ^= 0x01;
-        assert!(open_it(&root_key, &edited).is_err(), "edit at byte {index}");
-    }
-}
-
-#[test]
 fn the_stored_form_holds_no_private_key_and_differs_per_seal() {
     let root_key = RootKey::generate(None);
     let (_, prekeys) = prekeys_holding(2);
@@ -186,30 +174,6 @@ fn the_stored_form_holds_no_private_key_and_differs_per_seal() {
         assert!(!first.windows(secret.len()).any(|window| window == secret));
     }
     assert_eq!(first.len(), OVERHEAD_LEN + plaintext.len());
-}
-
-#[test]
-fn the_version_is_checked_before_the_length_and_before_any_decryption() {
-    let root_key = RootKey::generate(None);
-    let (_, prekeys) = prekeys_holding(1);
-    let sealed = seal_it(&root_key, &prekeys);
-    let empty = Some(LocalProtectionError::Malformed);
-    assert_eq!(open_it(&root_key, &[]).err(), empty);
-    for (version, error) in [
-        (0, LocalProtectionError::FormatVersionBelowFloor),
-        (2, LocalProtectionError::FormatVersionUnknown),
-        (255, LocalProtectionError::FormatVersionUnknown),
-    ] {
-        assert_eq!(
-            open_it(&root_key, &[version, 1, 2]).err(),
-            Some(error),
-            "short record, version {version}"
-        );
-        let mut edited = sealed.clone();
-        edited[0] = version;
-        assert_eq!(open_it(&root_key, &edited).err(), Some(error));
-    }
-    assert_eq!(open_it(&root_key, &[1, 2, 3]).err(), empty);
 }
 
 #[test]

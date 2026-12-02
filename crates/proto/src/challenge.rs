@@ -16,7 +16,10 @@
 use std::fmt;
 
 use crate::error::ProtoError;
-pub use crate::limits::{CHALLENGE_NONCE_BYTES, MAILBOX_PUBLIC_KEY_BYTES, MAX_NODE_PEER_ID_BYTES};
+pub use crate::limits::{
+    CHALLENGE_NONCE_BYTES, MAILBOX_PUBLIC_KEY_BYTES, MAX_NODE_PEER_ID_BYTES,
+    node_peer_id_length_prefix,
+};
 
 /// **Retired** (ADR 0021 §2.10, ADR 0001 \[A21\]): the signing domain of the
 /// device-key `Get` proof of the retired `/pigeon/mailbox/0`. Nothing signs it

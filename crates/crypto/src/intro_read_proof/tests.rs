@@ -158,21 +158,21 @@ fn a_flipped_bit_in_any_signature_byte_is_refused() {
     }
 }
 
+/// Wiring: signing and verifying pass the peer id through the length rule
+/// (its case table lives in the `limits` module of `pigeon-proto`).
 #[test]
-fn an_empty_or_over_long_peer_id_is_refused_for_signing_and_verifying() {
+fn signing_and_verifying_refuse_a_peer_id_outside_the_length_rule() {
     let key = DeviceAuthKey::generate_for_tests().expect("key");
     let account = new_account();
     let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
-    for peer in [&[][..], &[1_u8; 256][..]] {
-        assert_eq!(
-            IntroReadProof::sign(&key, peer, &account, device(1), &nonce(1)),
-            Err(MailboxProofError::NodePeerId)
-        );
-        assert_eq!(
-            proof.verify(&public(&key), peer, &account, device(1), &nonce(1)),
-            Err(MailboxProofError::NodePeerId)
-        );
-    }
+    assert_eq!(
+        IntroReadProof::sign(&key, &[], &account, device(1), &nonce(1)),
+        Err(MailboxProofError::NodePeerId)
+    );
+    assert_eq!(
+        proof.verify(&public(&key), &[1_u8; 256], &account, device(1), &nonce(1)),
+        Err(MailboxProofError::NodePeerId)
+    );
 }
 
 #[test]
@@ -298,23 +298,22 @@ fn raw_account_bytes_refuse_another_key_node_account_device_or_nonce() {
     );
 }
 
+/// Wiring of the raw-account verifier to the peer-id length rule.
 #[test]
-fn raw_account_bytes_refuse_an_empty_or_over_long_peer_id() {
+fn raw_account_bytes_refuse_a_peer_id_outside_the_length_rule() {
     let key = DeviceAuthKey::generate_for_tests().expect("key");
     let account = new_account();
     let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
-    for peer in [&[][..], &[1_u8; 256][..]] {
-        assert_eq!(
-            proof.verify_for_account_bytes(
-                &public(&key),
-                peer,
-                account.as_bytes(),
-                device(1),
-                &nonce(1)
-            ),
-            Err(MailboxProofError::NodePeerId)
-        );
-    }
+    assert_eq!(
+        proof.verify_for_account_bytes(
+            &public(&key),
+            &[],
+            account.as_bytes(),
+            device(1),
+            &nonce(1)
+        ),
+        Err(MailboxProofError::NodePeerId)
+    );
 }
 
 #[test]

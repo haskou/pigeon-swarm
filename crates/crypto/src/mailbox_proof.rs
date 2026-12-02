@@ -11,7 +11,7 @@
 //! the values it holds, so one value has one encoding. Signers and messages:
 //! ADR 0011 section 2.6.8, `mailbox_proof.rs`.
 
-use pigeon_proto::challenge::MAX_NODE_PEER_ID_BYTES;
+use pigeon_proto::challenge::node_peer_id_length_prefix;
 use thiserror::Error;
 
 /// Why a mailbox proof could not be built, was not read, or was refused. It
@@ -52,10 +52,8 @@ pub(crate) fn node_bound_message(
     node_peer_id: &[u8],
     tail: &[&[u8]],
 ) -> Result<Vec<u8>, MailboxProofError> {
-    let length_prefix = u8::try_from(node_peer_id.len())
-        .ok()
-        .filter(|length| *length > 0 && usize::from(*length) <= MAX_NODE_PEER_ID_BYTES)
-        .ok_or(MailboxProofError::NodePeerId)?;
+    let length_prefix =
+        node_peer_id_length_prefix(node_peer_id).ok_or(MailboxProofError::NodePeerId)?;
     let tail_len: usize = tail.iter().map(|part| part.len()).sum();
     let mut message = Vec::with_capacity(domain.len() + 1 + node_peer_id.len() + tail_len);
     message.extend_from_slice(domain);
@@ -83,20 +81,12 @@ mod tests {
         assert_eq!(message, [b'd', b'o', b'm', 2, 7, 8, 1, 2, 3]);
     }
 
+    /// Wiring: the peer id passes the length rule, whose case table is in the
+    /// `limits` module of `pigeon-proto`. The proofs that call
+    /// [`node_bound_message`] (mailbox read, intro read and linking close) keep
+    /// one wiring test each.
     #[test]
-    fn an_empty_peer_id_is_refused() {
-        assert_eq!(
-            node_bound_message(b"dom", &[], &[]),
-            Err(MailboxProofError::NodePeerId)
-        );
-    }
-
-    #[test]
-    fn a_peer_id_of_255_bytes_is_accepted_and_256_is_refused() {
-        let longest = [9_u8; 255];
-        let message = node_bound_message(b"dom", &longest, &[]).expect("message");
-        assert_eq!(message[3], 255);
-        assert_eq!(message.len(), 3 + 1 + 255);
+    fn a_peer_id_outside_the_length_rule_is_refused() {
         assert_eq!(
             node_bound_message(b"dom", &[9_u8; 256], &[]),
             Err(MailboxProofError::NodePeerId)

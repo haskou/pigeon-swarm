@@ -299,7 +299,7 @@ text and the picture as size-checked bytes of the one accepted format (2.4, 2.5,
 received preview, never hands out a fetch function for it, and a bot that wants the picture decoded asks the decoder
 of the SDK. For a preview a bot sends, the bot uses the same wrapper as every client (2.1) or sends none.
 
-## 3. Consequences: what each actor learns (rows to add to spec §4.8 if accepted)
+## 3. Consequences: what each actor learns (rows proposed for the spec threat table, if accepted)
 
 | Actor | Can learn | Cannot learn |
 |---|---|---|

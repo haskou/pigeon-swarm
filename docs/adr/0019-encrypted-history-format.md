@@ -291,7 +291,7 @@ secret type, zeroized on drop, with no `Debug`, `Display`, `Clone`, `Serialize` 
 locked-allocation port where `HistoryKey` is (spec §3.13.5 rule 11). Plaintext buffers inside the crate are
 `Zeroizing`.
 
-### 2.9 Floors, coexistence window and downgrade (spec §3.12.1, AG1 to AG9)
+### 2.9 Floors, coexistence window and downgrade (AG1 to AG9)
 
 | Rule | How this format meets it |
 |---|---|
@@ -474,7 +474,7 @@ Until then the writer is unreachable from product code, which is what ADR
 one through a `#[cfg(test)]` constructor that does not exist in any other
 build and is not behind a cargo feature.
 
-## 3. Test vectors (normative; frozen, spec §3.12.1 AG9)
+## 3. Test vectors (normative; frozen, AG9)
 
 The full vectors, the per-chunk nonces and tags, and the negative cases are in
 `docs/adr/vectors/0019-history-v1.json`. Test values only: the seed is vector 1 of spec §3.13.2, `HK` and `R` are fixed

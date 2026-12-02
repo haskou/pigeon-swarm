@@ -60,7 +60,7 @@ Not protected in v1 (left for later phases): onion routing or OHTTP to hide the 
 | Swarm readers | The records, in each network where the account publishes them | Unchanged |
 | Wire observers | IPs, timing, padded sizes | Unchanged, except that a short record-carrying message is larger than a short later one |
 
-The records in clear in the envelope were rejected: every node that stores or replicates the blob would get the sender's whole records, and the sender's whole account would be tied to every blob it stores; sealed sender would have to undo it ([spec §3.11.1](../architecture/v1-design.md#3111-the-records-in-the-first-message-frame-sizes-bucket); the reasons are in [ADR 0011 §2.6.2](../adr/0011-identity-signing-domains.md#262-the-senders-records-in-the-first-message-spec-3111-to-3113)). The mailbox key is random and names no device ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), ADR 0021), so the old map from the sender's mailbox keys to its account no longer exists. Everything on one connection to a node is still linked, whatever the client's `PeerId`: a bundle fetch and a `Put` on one connection tell the node which device the mailbox belongs to, without the key, which is why a client keeps own-mailbox requests and account-named requests on different connections ([spec §4.5.12](../architecture/v1-design.md#4512-connections-the-two-connection-rule), amending ADR 0018 §3.1 item 2).
+The records in clear in the envelope were rejected: every node that stores or replicates the blob would get the sender's whole records, and the sender's whole account would be tied to every blob it stores; sealed sender would have to undo it ([spec §3.11.1](../architecture/v1-design.md#3111-the-records-in-the-first-message-frame-sizes-bucket); the reasons are in [ADR 0011 §2.6.2](../adr/0011-identity-signing-domains.md#262-the-senders-records-in-the-first-message)). The mailbox key is random and names no device ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), ADR 0021), so the old map from the sender's mailbox keys to its account no longer exists. Everything on one connection to a node is still linked, whatever the client's `PeerId`: a bundle fetch and a `Put` on one connection tell the node which device the mailbox belongs to, without the key, which is why a client keeps own-mailbox requests and account-named requests on different connections ([spec §4.5.12](../architecture/v1-design.md#4512-connections-the-two-connection-rule), amending ADR 0018 §3.1 item 2).
 
 The mailbox key is not the device authentication key (user decision 2026-10-24): each mailbox has its own random key,
 in no record, and its own write key. Only holders of the write key, which the owner gives inside an end-to-end
@@ -537,7 +537,7 @@ account must use a **new seed**. And there is no successor statement in v1
 ([ADR 0012 §5, question Q3](../adr/0012-crypto-agility-and-pq-roadmap.md#5-decided-values-q1-to-q9)): contacts do not follow the old account by
 themselves, they must be told and must verify the new safety number. A later successor statement anchors on a
 commitment in the `IdentityDoc` to a successor key that is not derived from the seed, and a successor verifies against
-that pinned commitment ([ADR 0012 §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#104-what-forces-a-new-account-former-spec-3124)).
+that pinned commitment ([ADR 0012 §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#104-what-forces-a-new-account)).
 
 There is also a window. A node may hold a newer `DeviceList` that still lists a revoked key, until the list that revokes
 it reaches the node. Until then the node does not know about the revocation, and the revoked key can still write its
@@ -622,7 +622,7 @@ The approval screen shows the whole operation
 The user's own copy of A's key, in the old account's closing state, signs the replacement where A is the only
 administrator (settled); in every other network it counts only if the user confirms Q3(a) (and gets through dummy
 approvals by the seed holder only with Q3(c) as well, below), and until then the
-two-administrator deadlock of [ADR 0022 §2.8](../adr/0022-account-seal.md#28-owned-nodes-and-network-administration-spec-377)
+two-administrator deadlock of [ADR 0022 §2.8](../adr/0022-account-seal.md#28-owned-nodes-and-network-administration)
 stands ([spec §4.6.18 AR2](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
 A replacement is final only when the witnesses finalize it, under the witnessed finality of
 [ADR 0024](../adr/0024-witnessed-governance-finality.md), which is also **Proposed**; until then a conflicting operation
@@ -1024,7 +1024,7 @@ These are the mitigations that the rows below cite by name.
 - **M-hash:** it refuses to continue if the temporary id in the code is not the hash of the temporary identity key of the
   fetched bundle. The temporary identity has no post-quantum key, so its id is a `LinkingTemporaryId` with the formula of
   the temporary identity alone and never an `AccountId`
-  ([ADR 0025 §2.3, "The temporary id"](../adr/0025-device-linking-bundle.md#23-what-is-signed-and-by-which-key-spec-382);
+  ([ADR 0025 §2.3, "The temporary id"](../adr/0025-device-linking-bundle.md#23-what-is-signed-and-by-which-key);
   [spec §3.2](../architecture/v1-design.md#32-devices)). There is no continue-anyway action.
 - **M-check-code:** it computes the 16-character check code (80 bits) from that fetched key, never from the pasted text,
   and shows it. The user confirms that the new device shows the same code. The confirmation is **required on the paste
@@ -1239,7 +1239,7 @@ the bound.
   [ADR 0012 §2.8, "What it does not give"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)).
   At first sight of an account the next residual applies. CB1 is not the weaker link: an adversary that can forge the device
   authentication key could also break the classical authentication of PQXDH itself
-  ([ADR 0011 §2.6.3, "What it does not give"](../adr/0011-identity-signing-domains.md#263-the-bound-reply-session-cb1-spec-3114)).
+  ([ADR 0011 §2.6.3, "What it does not give"](../adr/0011-identity-signing-domains.md#263-the-bound-reply-session-cb1)).
 - *Closes it:* the crypto-agility review of each gate (Gate M5 holds it) checks libsignal upstream for PQ-authenticated
   sessions and opens the adoption card in the next milestone when it exists (PQ-16, Gate M5). Until then nothing in
   ADR 0012 closes it. The post-quantum key inside `AccountId` and the PQ verification string of PQ-18 do not make
@@ -1467,7 +1467,7 @@ the bound.
 **Where the seed is.** Every profile keeps the seed, sealed under the device's root key with AES-256-GCM. The
 associated data names the account the profile is bound to, and after the tag the seed must derive that account. The
 sealed record is stored inside `SQLCipher`, whose key the same root key wraps
-([ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes-spec-3133);
+([ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes);
 [spec §3.3](../architecture/v1-design.md#33-local-key-protection);
 [spec §3.4, invariant 2](../architecture/v1-design.md#34-invariants-on-secrets)). The nonce of the seal is hedged with
 the client hedge key `HK`, which is derived from the root key
@@ -1511,7 +1511,7 @@ cannot be rotated in v1 ([spec §3.5](../architecture/v1-design.md#35-recovery))
    of the spec.
 2. The design needs the seed on the device. A profile reopens with the password and the factor alone, without the user
    typing the seed again
-   ([ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes-spec-3133)),
+   ([ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes)),
    and linking sends the seed from an existing device to the new one, because the identity and the history key are
    derived from it ([spec §3.2, linking step 2](../architecture/v1-design.md#32-devices)).
 3. The seed is no weaker than any other local secret. The spec gives the local data one unlock, the root key
@@ -1530,7 +1530,7 @@ only remedy, is by design ([spec §3.5](../architecture/v1-design.md#35-recovery
 [spec §1, "Seed exposure" row](../architecture/v1-design.md#1-decisions), user decision 2026-10-24). No card closes it
 in v1: the successor statement that would keep an identity across an exposure is kept out of v1 by user decision
 ([spec §3.12.4](../architecture/v1-design.md#3124-what-forces-a-new-account)); its anchor is a commitment in the
-`IdentityDoc` to an off-seed successor key ([ADR 0012 §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#104-what-forces-a-new-account-former-spec-3124)). The ways to reach the root key keep
+`IdentityDoc` to an off-seed successor key ([ADR 0012 §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#104-what-forces-a-new-account)). The ways to reach the root key keep
 their own entries: secret pages in swap or a hibernation image (section 2.2, closed by the locked-memory port card of
 M2, Gate M2), an old key-file copy with the old password (section 2.2, closed by the root-key and database-key
 rotation card of M4, Gate M4), and the limits of each tier (section 2.3).
@@ -1690,7 +1690,7 @@ Each row records a change to this page. The page still makes no decisions; the d
 |---|---|---|
 | 2026-11-07 | ADR 0023 (old section 7, row F8) | Section 2.6: paragraphs on node reclaim and administrator replacement added at its end (what each does and does not do, and residuals R1, R5, R7, R10 and R11), restating ADR 0023 (Proposed). Section 4 (this change log) added. No other text changed |
 | 2026-11-07 | [ADR 0023 §2.8](../adr/0023-node-reclaim-and-administrator-replacement.md#28-custom-construction-checklist-the-attestation-the-consent-and-the-reclaim-code) | Section 3: the three ADR 0023 custom constructions (node ownership attestation, administrator consent, reclaim code) listed with their ADR anchors and review state. Section 2.6: the Q1 clause names the ADR 0023 §2.5 item 5 exception for the user's own new local account; two lines rewrapped to the page width. No other text changed |
-| 2026-11-07 | [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-and-the-first-message-spec-310-and-311) | Sections 2.6 and 2.8: the link text of every citation of a numbered point of ADR 0011 §2.6 names its list (merge list). No other text changed |
+| 2026-11-07 | [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-and-the-first-message) | Sections 2.6 and 2.8: the link text of every citation of a numbered point of ADR 0011 §2.6 names its list (merge list). No other text changed |
 | 2026-11-07 | [ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2) | Section 2.12 added: three post-quantum residuals (active impersonation of a device session, trust on first use of identity records, transport metadata), in the form of section 2.9, restating ADR 0012 (§1.3, §2.4, §2.6, §2.8, §2.10, §4, §5 and §7) and the CB1 binding of ADR 0011 §2.6, with the roadmap cards PQ-7 and PQ-18. Section 2.6: the paragraph "The remedy is a new account" no longer names a planned guided move to a new account or says its steps are not yet in the spec; it states, as [ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account) does, that v1 has no such flow and moves no account. No other text changed |
 | 2026-11-07 | [ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2) | Section 2.1: the squatter row states that what the attacker cannot do holds only against a classical attacker, and points to section 2.12 for an attacker with a quantum computer, as the row of [spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn) now does. No other text changed |
 | 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "QUIC Initial flood", "Bound today": the public network no longer exposes a QUIC port by default; the bound for an owner who turns QUIC on is the residual of spec §4.5, with its numbers, user sign-off pending. No other text changed |
@@ -1708,7 +1708,7 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-12 | [Spec §3.4](../architecture/v1-design.md#34-invariants-on-secrets) | Sections 2.2 and 2.4: section 2.4 states that `mlock` and `MADV_DONTDUMP` are not built yet and that secret buffers are plain zeroizing boxes; section 2.2 adds one residual, "Secret pages can reach swap or a hibernation image" (MEDIUM, closed by the locked-memory port card of M2, Gate M2). No other text changed |
 | 2026-11-13 | [ADR 0006 §2.3](../adr/0006-openmls-for-communities.md#23-storage) | Section 2.8: the advisory RUSTSEC-2026-0459 (`SQLite` uninitialised memory through a planted `-wal` file) and RUSTSEC-2026-0486 (`rustix`), their severity per path and their closing by the upgrade to `rusqlite` 0.42.0 (`SQLite` 3.54.1 on both build shapes, `rustix` 1.1.6, two pinning tests). No other text changed |
 | 2026-11-13 | [Spec §4.6.18](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator) | Sections 2.5 and 2.6: the citations of ADR 0023 point to the rules of spec §4.6.18, which now holds the values ADR 0023 used to carry. No other text changed |
-| 2026-11-14 | [ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes-spec-3133) | Section 2.13 added: the seed is stored sealed under the root key inside `SQLCipher`; what a root-key compromise exposes (the seed, hence the identity and every derived key, the rest of the database and `HK`); why this is accepted, from spec §1, §3.2, §3.3, §3.5 and §3.7.8 and ADRs 0001, 0002, 0008 and 0013; no residual open. No value is new. No other text changed |
+| 2026-11-14 | [ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes) | Section 2.13 added: the seed is stored sealed under the root key inside `SQLCipher`; what a root-key compromise exposes (the seed, hence the identity and every derived key, the rest of the database and `HK`); why this is accepted, from spec §1, §3.2, §3.3, §3.5 and §3.7.8 and ADRs 0001, 0002, 0008 and 0013; no residual open. No value is new. No other text changed |
 | 2026-11-14 | [Spec §3.13.1](../architecture/v1-design.md#3131-the-seed-canonical-form-and-typed-input-adr-0001-21-22) | Section 2.14 added: a mistyped or mis-copied seed and the check letters (what they catch, what they leak, why there is no oracle on the stored seed, and that phishing stays attack 5 of section 2.10). Section 2.10, attack 5: the seed is typed as 64 characters or as 80 with the check letters. |
 | 2026-11-14 | [Spec §3.3](../architecture/v1-design.md#33-local-key-protection) | Section 2.2: the residual of an old key-file copy together with the old password names its closer, the card of M4 that rotates the root key and the database key after a suspected compromise (Gate M4, user decision 2026-10-23), and what stays open after it (a copy of the database made before the change); section 2.13 names the same closer. No value is new. No other text changed |
 | 2026-11-14 | [ADR 0002 §2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Sections 2.2 and 2.4: the R7 text no longer says that no one can forge a message after a restore. It states what a restored contact list does: the send side is closed at a current node by the first send per device after each profile open, and the receive side is bounded (user decision of 2026-11-14): a message names its sender only when a list a node served in this open confirmed the device, every other message is shown with no sender, so at a node that serves the revoking list no message of a removed device is shown as the contact's. What stays on both sides is the residual of a node that withholds the list (spec §4.9.9, row 1). No value is new |

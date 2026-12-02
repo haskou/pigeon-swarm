@@ -67,20 +67,7 @@ Each subsection 2.N states the values and rules of its part first and the reason
   the fixed HMAC and RSA inputs are **not** stored: `crypto` recomputes them from their DST or label at every use
   (section 2.8 rule 3).
 
-The reasons:
-
-- The factor is exactly 32 bytes and the input is a constant **per kind**; the per-install secret is the hardware key
-  (or the T1 value). The output is still unique per install because the key is.
-- A factor is never a signature (K1). **`platform` returns only the raw hardware output**, because `platform`
-  never derives, encrypts or signs (ADR 0004 §2 rule 2). **`crypto` turns the raw output into the factor**: it runs
-  HKDF with a domain label of the form `pigeon.factor.<kind>.v1`, so the output is uniform and tied to its purpose.
-  The raw output is never the factor and never leaves `crypto` and `platform` buffers. These labels sit **below** the
-  port and do not touch the ADR 0002 labels.
-- The factor **kind** is a byte id recorded in the wrap header and in the AAD (spec §3.3.6, §3.3.7), so a
-  downgrade is never silent (2.3, 2.9).
-- The state that finds the key is stored next to the database, outside SQLCipher because it is needed to open it. None
-  of it is a secret by itself. The peer point and the fixed HMAC and RSA inputs are **not** stored: `crypto`
-  recomputes them from their DST or label at every use.
+The reasons: the four items above state their own reasons and are not repeated here.
 
 ### 2.2 macOS: Secure Enclave factor (proven)
 
@@ -275,7 +262,12 @@ Rules:
 1. **The buffer is Rust's.** `crypto` allocates the `RawOutput` (through the locked-allocation port of spec §3.13.5
    rule 11 once that port is built, `Box<Zeroizing<[u8; 256]>>` until then), sets its length to the kind's raw length
    (section 2.8) and lends it to the adapter as `&mut`. The adapter writes exactly that many bytes and returns the count;
-   `crypto` refuses any other count.
+   `crypto` refuses any other count. No buffer allocated by Swift or C crosses the boundary and there is no foreign `free`.
+   Copies inside the foreign library (CryptoKit's `SharedSecret`, `tss-esapi`'s `Digest`, CNG buffers) are dropped by
+   the adapter right after the copy; whether they are wiped is the library's (residual risk, the same class as
+   ADR 0002 §2.10). Each platform binding records what its library
+   does with its copy and closes this residual for its platform: the copy is avoided (the library writes into a
+   caller buffer that the adapter wipes) or wiped.
 2. **The adapter never sees a label.** It receives `HardwareInput` bytes and returns raw bytes. Labels, DSTs,
    HKDF and `hash_to_curve` are in `crypto` only (ADR 0004 rule 2).
 3. **T1 values are made by `crypto`.** At creation `crypto` draws the 32 bytes through the hedged derivation of ADR
@@ -436,7 +428,7 @@ Rules:
   answers `/` for real and also gets the repeats: 100 ms more, the same answer.
   **Residual R-FCR (Low, availability only): closed by PS-1273 on 2026-11-19.** A loaded run on a reduced cpuset
   reproduced the first-call race, and the repeat healed every race it met
-  ([M1 review](../security/M1-review.md#what-blocks-what-in-slice-m13)). If the repeats do not heal a race,
+  (recorded in the review of slice M1.3). If the repeats do not heal a race,
   the operation still fails closed as `Temporary(Unclassified)` and a retry is safe.
   A read sends the opening mark read and the search of the name first, and opens its session only on the present
   path, right before `GetSecret`; the closing mark read comes last. With the handshake, and `c` the number of listed
@@ -505,24 +497,8 @@ Rules:
   writers `pigeon_platform::key_files::record_attempt` and `retire_attempts` and the reborrow
   `RecordedAttempt::lock_mut` are banned by a hand-written block of the member lint files, right after the neighbouring block and byte-equal in all seven (checked by `tools/guards/tests/clippy_bans.rs`).
 
-The reasons:
+The reasons: the first paragraph and rules 1 to 6 above state the reason of each rule and are not repeated here.
 
-- The port is owned by `crates/platform`: it is an operating-system service and `platform` is the leaf (ADR 0004
-  decision 1). Its types carry bytes only, never a derivation.
-- **The buffer is Rust's.** No buffer allocated by Swift or C crosses the boundary and there is no foreign `free`.
-  Copies inside the foreign library (CryptoKit's `SharedSecret`, `tss-esapi`'s `Digest`, CNG buffers) are dropped by
-  the adapter right after the copy; whether they are wiped is the library's (residual risk, the same class as
-  ADR 0002 §2.10). Each platform binding records what its library
-  does with its copy and closes this residual for its platform: the copy is avoided (the library writes into a
-  caller buffer that the adapter wipes) or wiped.
-- **The adapter never sees a label.** Labels, DSTs, HKDF and `hash_to_curve` are in `crypto` only (ADR 0004 rule 2).
-- **T1 values are made by `crypto`**, through the hedged derivation of ADR 0013 row 20, not a bare OS draw; the
-  adapter only stores and loads them.
-- **The kind comes from the header, not from the adapter**: a missing adapter or another kind is a temporary
-  failure (wrong build or wrong platform), never by trying another kind.
-- **The secret-carrying types are sealed** (no `Debug`, `Display`, `Serialize` or `Clone`); compile-fail tests
-  bound to the real types prove it.
-- **The hardware keys are non-exportable.**
 - **The T1 adapter on Linux** is pinned in section 2.7: the bounds, the bus address and peer checks, how each
   answer is classified, `create`, `prepare_locator` and the store mark, and the type chain from `PreparedLocator` to
   `create_t1`. The reasons for each pin are stated beside it there.
@@ -569,18 +545,7 @@ Rules:
 5. **Registry.** Every string of this table is registered in spec §3.13.10 (amendment [A7]): the labels as
    "HKDF info", the two DSTs as "hash-to-curve DST", the two fixed messages as "hardware input".
 
-The reasons:
-
-- **`crypto` validates the raw output before HKDF**: the exact length of its kind and not all zero. An all-zero
-  output is a temporary failure with its own reason, `AdapterFault`: an adapter fault is not evidence of key loss
-  (2.3 rule 1), and the UI must not tell the user to unlock a key store for it.
-- **Determinism at creation:** `crypto` asks the adapter twice before anything is written, so an adapter that is not
-  deterministic (PSS padding, a randomized ECDH wrapper) can never write a wrap that does not open again.
-- **Inputs are constants of the kind, recomputed, never stored.** A stored point would be one more attacker-writable
-  input to the factor; `hash_to_curve` output has no known discrete logarithm, so no peer private key exists
-  anywhere; and one constant per kind makes the vectors cross-platform.
-- **One construction per kind.** Changing a construction means a new id and a new label (`.v2`), never a new meaning
-  for an old one (spec §3.13.2 label rule).
+The reasons: rules 1 to 5 above state the reason of each rule and are not repeated here.
 
 ### 2.9 Unlock modes, header and AAD, no silent downgrade
 

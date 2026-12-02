@@ -5,6 +5,7 @@
   are recommendations pending the user's decision; no text treats them as settled.
 - Spec: [`v1-design.md`](../architecture/v1-design.md) §4.6.18 holds every rule and value below (also §1 row "Seed
   exposure"; §3.7.7 and §3.7.8; §4.2; §4.6; §4.8; §7.3)
+- Source: the user decision that an account move or migration is a non-goal (Non-goals below); Q1, Q2 and Q3 are recommendations pending the user (section 8).
 - Related: ADR 0011 §2.7 (governance log, finding G1) and ADR 0024 (witnessed finality; spec §4.6.9 to §4.6.17); ADR
   0022 and spec §3.7 (seal, owned nodes, closing state); spec §3.13.10 and [A19] (signing domains); threat model
   `docs/security/threat-model.md` §2.6 (a thief who holds the seed) and §2.8 (whoever can write the node's disk)

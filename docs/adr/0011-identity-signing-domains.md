@@ -18,7 +18,7 @@
   (identity records, device list merge, device address) and §3.11 (first message, padding version 2,
   decrypt-then-bind, the bound reply session CB1) in 2.6.4 to 2.6.6. This ADR holds the context, the decisions with
   their reasons, the rejected alternatives, the consequences and the residuals.
-- Inputs: spec §3.13.10 (the registry of `pigeon.` strings) and [A5] (rules for identity-key domains), spec
+- Inputs: ADR 0001 section 2.3.1 (the registry of `pigeon.` strings) and [A5] (rules for identity-key domains), spec
   §3.13.6 (libsignal pin), spec §3.14.3 (MLS binding certificate) and its blocker B7
 - Versions: libsignal **v0.105.4**, commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d` (crates `libsignal-protocol`
   and `libsignal-core` 0.1.0 at that commit, `Cargo.lock`); `prost` **0.14.4**
@@ -47,7 +47,7 @@ administrator key is sealed, equivocates or is stolen (2.7).
 
 ## 2. Decision
 
-### 2.1 One domain per record; the registry stays where it is (spec §3.9.1)
+### 2.1 One domain per record; the registry stays where it is
 
 Every record the identity key signs has its own domain `pigeon.<purpose>.v<N>`, the signed message is
 `domain || fields`, and the identity key signs nothing else for Pigeon: no bare protobuf, no bare hash, no unprefixed
@@ -65,7 +65,7 @@ bytes. The single registry of strings is the table of ADR 0001 section 2.3.1 wit
   signature cannot be moved to another account, version or log. An administrator seal carries no position by design:
   its meaning does not depend on one.
 
-### 2.2 Records and their domains (spec §3.9)
+### 2.2 Records and their domains
 
 This section holds the values and rules of spec §3.9. The "Defined in" cells of the table cite the homes of the records (a record
 that is not built says so there). The test `the_spec_table_lists_exactly_the_identity_key_domains`
@@ -75,11 +75,11 @@ each rule are in 2.1 and 2.3 to 2.5.
 
 The account identity key (a libsignal `IdentityKeyPair`, §3.1) signs two families of messages with `XEdDSA` (`PrivateKey::calculate_signature`): **libsignal's own messages** (the serialized signed prekey and Kyber prekey of every device, §3.2) and **Pigeon records** (the records of §3.9.2, and the governance operations of administrators and owners, §4.6). A signature made for one purpose must never be valid for another. This section holds the domain of every record, the rules that keep them apart and the non-collision check; the reasons are in [ADR 0011](../adr/0011-identity-signing-domains.md).
 
-#### The rules (spec §3.9.1)
+#### The rules
 
 - Every record the identity key signs has **its own** domain `pigeon.<purpose>.v<N>`, and the signed message is `domain || fields` (ASCII domain, no NUL, no length prefix; §3.13.10, [A5]). All [A4] and [A5] rules apply: prefix-free, distinct from every other `pigeon.` string, defined in `pigeon-proto` next to the function that builds the message, never `.v10`, a retired domain stays registered.
 - **The identity key signs nothing else** for Pigeon: no bare protobuf, no bare hash, no unprefixed bytes. Its only other messages are the libsignal ones of §3.9.3, which libsignal builds itself.
-- The single registry of strings is the §3.13.10 table with `IDENTITY_KEY_SIGNING_DOMAINS` in `crates/proto/src/signing_domains.rs`. The table of §3.9.2 maps records to domains.
+- The single registry of strings is the table of ADR 0001 section 2.3.1 with `IDENTITY_KEY_SIGNING_DOMAINS` in `crates/proto/src/signing_domains.rs`. The table of §3.9.2 maps records to domains.
 - A record with several kinds keeps **one** domain and carries a kind byte right after it, as `HandleEntry` does (§3.6.4). A different record format gets a different domain. Verifier rules for the kind byte:
   1. it is **exactly one byte**, right after the domain;
   2. each domain has its **own closed list** of kind values (for `HandleEntry`: `0x01` entry, `0x02` withdrawal); a value not in that list is rejected before anything after it is decoded;
@@ -89,7 +89,7 @@ The account identity key (a libsignal `IdentityKeyPair`, §3.1) signs two famili
 - **Versions and floors.** Every domain, and every other versioned carrier, follows the agility rules of §3.12.1 (the version inside the authenticated bytes, a floor per verifier, a format ratchet per account) and has a row in the registry of §3.12.2.
 - **The fields bind their context.** The canonical bytes carry the values that fix where and when a signature is valid, so a signature cannot be moved to another account, version or log: `account_id` and `version` for the identity records (`IdentityDoc`, `DeviceList`, `Profile`), `network_id` and the id of the previous spine entry for governance operations (§4.6.2). An administrator seal carries no position by design (its meaning does not depend on one).
 
-#### The table of records and domains (spec §3.9.2)
+#### The table of records and domains
 
 <!-- identity-signing-domains:start -->
 | Record | Domain | Signed message | Defined in |
@@ -119,7 +119,7 @@ The domains of the **device authentication key** are not in this table: the devi
 
 **To be registered by their design** (also signed by identities, but their format is not designed yet; each design adds its domain here and in the §3.13.10 table under §3.9.4): the membership certificate (§4.2, "signed according to the governance policy"), the join request (§4.6, joining step 1, if it is signed) and the node administration actions (§4.6, "signed by the owner's identity").
 
-#### Why no domain collides: the check in full (spec §3.9.3)
+#### Why no domain collides: the check in full
 
 Two signing contexts under the same key collide exactly when their fixed prefixes are **prefix-related** (one starts with the other, or they are equal): then some message is valid in both. Prefixes that differ at a byte before either one ends can never produce the same message, whatever follows.
 
@@ -141,12 +141,12 @@ For the two prekeys, libsignal defines the message (the serialized key) but Pige
 
 **(c) Pigeon against protobuf.** `0x70` is a valid protobuf key (field 14, wire type 0), so the first byte alone does not separate a Pigeon record from a protobuf message. The third byte does: `pi` is field 14 with the varint `0x69`, and the next key byte `g` (`0x67`) has wire type 7, which protobuf does not define and every decoder rejects (`prost` 0.14.4: `WireType::try_from`, `InvalidWireType`). So **no byte string that starts with `pig` is a protobuf encoding of any message type**, whatever follows; every `pigeon.` domain starts with `pig`. In the other direction, a protobuf message is never a Pigeon signed message, because the identity key signs only `domain || fields` (§3.9.1). Protobuf has several encodings of one value (field order, default fields, varint padding), so the signed bytes are `domain || canonical bytes`, never the bare protobuf message, and the canonical-form rule of §3.9.1 applies in full: the verifier rebuilds the signed bytes from the decoded record and rejects any record whose received bytes differ (§3.6.4).
 
-#### The rules for later changes in full (spec §3.9.4)
+#### The rules for later changes in full
 
 - A new record signed by the identity key: a new domain, a row in the table of §3.9.2, a row in the §3.13.10 table, one line in `IDENTITY_KEY_SIGNING_DOMAINS`.
 - **A new protocol that the identity key signs** (an MLS credential scheme, libsignal's alternate identity, a libsignal feature such as `kyber768` or `mlkem1024`, any new `calculate_signature` caller after a libsignal bump): add its fixed prefix to `LIBSIGNAL_SIGNING_CONTEXTS` (or a new list for a non-libsignal protocol) and to the table of §3.9.3 (b) before the code ships. A libsignal bump re-reads every `calculate_signature` caller in the libsignal crates of `Cargo.lock` (checklist of §3.13.6, [A6]).
 
-### 2.3 Why no domain collides (spec §3.9.3)
+### 2.3 Why no domain collides
 
 Two signing contexts under the same key collide exactly when their fixed prefixes are prefix-related: then some
 message is valid in both. Prefixes that differ at a byte before either one ends can never produce the same message,
@@ -164,7 +164,7 @@ whatever follows. The decision rests on three checks, each with a test over both
   protobuf message, and every `pigeon.` domain starts with `pig`. In the other direction a protobuf message is never a
   Pigeon signed message, because the identity key signs only `domain || fields`.
 
-### 2.4 Rules for later changes, and 2.5 tests (spec §3.9.4)
+### 2.4 Rules for later changes, and 2.5 tests
 
 A new record or a new protocol that the identity key signs gets a new domain by addendum, and its prefix goes into the
 libsignal context list and the table of spec §3.9.3 (b) before the code ships; a libsignal bump re-reads every
@@ -172,7 +172,7 @@ libsignal context list and the table of spec §3.9.3 (b) before the code ships; 
 submodules (each with planted-bug controls): prefix-freeness within and across the two key lists, the label form, the
 first-byte rule, the registry scan, the table check of 2.2, the libsignal contexts and the protobuf tests.
 
-### 2.6 The identity records and the first message (spec §3.10 and §3.11)
+### 2.6 The identity records and the first message
 
 Spec §3.1; dual signatures from ADR 0012 section 10.6. The three numbered lists that other documents cite by point
 (merge list, record check list, decrypt-then-bind list) are in 2.6.4 and 2.6.5 (the numbered list of "`DeviceList`:
@@ -180,7 +180,7 @@ keys, ids and the merge", the receiver order of "Signed bytes, wire form and the
 of "Decrypt-then-bind"); the *bundle list* is the numbered list of "The device bundle record is not signed by the
 identity key" below (points 1 to 3). A label names an existing list and changes no rule.
 
-#### 2.6.1 Identity records (spec §3.10.1 to §3.10.4)
+#### 2.6.1 Identity records
 
 - **Both signatures cover the same bytes**, the domain being the FIPS 204 context of the post-quantum one. The state
   byte of a device and the format byte of an image are closed lists in the sense of 2.1 and are per-entry fields, so no
@@ -359,7 +359,7 @@ publishes in the swarms gets no Pigeon identity signature and no domain:
    Signing every bundle publication with the identity would put a 4.7 KB dual signature (4 627 bytes of ML-DSA-87 and 64 of `XEdDSA`) on every one-time-prekey
    refill and bring the identity key into a hot path for this.
 
-#### 2.6.2 The sender's records in the first message (spec §3.11.1 to §3.11.3)
+#### 2.6.2 The sender's records in the first message
 
 The user decided that the first message carries the sender's signed `IdentityDoc` and `DeviceList`, so
 the receiver verifies them with no node lookup, and that the first message uses the 16 KiB bucket, or the smallest
@@ -417,7 +417,7 @@ from their first cipher block on and, by CBC chaining, in every later block. The
 which is allowed only because nothing hashes, signs, identifies or deduplicates a padded plaintext: any later hash,
 signature, identifier or deduplication takes the unpadded payload (spec §3.11.2).
 
-*Decrypt-then-bind.* `Session::accept_from_device` needs the sender's `RemoteDevice`, and under B the `DeviceList`
+*Decrypt-then-bind.* `bind` needs the sender's `RemoteDevice`, and under B the `DeviceList`
 that yields it is inside the ciphertext. The steps are split by crate (ADR 0004: `crypto` ← `core` ← `sdk`, so
 `crypto` cannot depend on `core`, and the padding and the frame live in `core`): `crypto` owns the unbound
 first-message type and `bind`, `core` the unpad and the frame parse, `sdk` the record verification by the contact
@@ -447,7 +447,7 @@ record only from a verified bundle or a verified binding, so every promotion lan
 reply must go out on the very state the initiator holds, which separate send and receive records would make
 impossible.
 
-#### 2.6.3 The bound reply session CB1 (spec §3.11.4)
+#### 2.6.3 The bound reply session CB1
 
 Status: **Accepted (independent security review and a spike). Custom construction (CW1): the
 review was by a reviewer who is not its author; no CRITICAL, HIGH or MEDIUM finding is open, and its LOW findings are
@@ -502,7 +502,7 @@ exists without a device key.
   and an older contact list, so a send could seal for a key the current list revokes. **The first send per device
   address after each profile open therefore runs the R3 fetch whatever the byte says** (spec §3.11.4, R4,
   `first_send.rs`): it seals only on what the answer teaches, and no answer seals nothing and keeps the message. The
-  set of fetched addresses (`devices/lists_fetched.rs`) is in memory only, so a restart fetches again, and the product path (`Messenger`) asks for the list on every
+  set of fetched addresses (`ListsFetched`, `crates/core/src/send/fetched_lists.rs`) is in memory only, so a restart fetches again, and the product path (`Messenger`) asks for the list on every
   send. What stays is a node that withholds a newer list or serves an older one that teaches nothing: the send goes on from
   the held list. That exposure, with its bound in numbers (at most 127 copies per send, one list fetch per send or per
   device and open, unbounded in time against a withholding node), its attacker cost and its closer (planned, not built yet), is residual R9 of ADR 0014; the recovery from a stale node is R10. Pins:
@@ -651,14 +651,13 @@ accepted; the tests are in `crates/crypto` (session, device auth), `crates/core/
 `crates/sdk`. The frozen vector of the binding bytes and signature is `docs/adr/vectors/0011-session-binding-v1.json`
 (generator and independent oracle: not in the repository).
 
-#### 2.6.4 Identity records: values and rules (former spec §3.1 and §3.10)
+#### 2.6.4 Identity records: values and rules
 
 This block holds the values and rules of spec §3.10 and the records of spec §3.1. Section
-numbers written §3.x or §4.x inside this text are spec sections; the headings of this block name the
-spec section each part came from. The domains and the context binding are in 2.2; the reasons are in 2.6.1 to
+numbers written §3.x or §4.x inside this text are spec sections. The domains and the context binding are in 2.2; the reasons are in 2.6.1 to
 2.6.3.
 
-##### The records, the version rule, the merge and the revoked key (former spec §3.1)
+##### The records, the version rule, the merge and the revoked key
 
 - **Identity records** (public, signed by the identity, with a monotonic version):
   - `IdentityDoc`: the two identity public keys (classical and ML-DSA-87), networks. **It carries no pointer** to the device list or to the prekeys: the `DeviceList` and the device bundles are located from the `AccountId` (and the device id) under the swarm keys of §4.9.3. The fields are in §3.10.3.
@@ -677,19 +676,19 @@ spec section each part came from. The domains and the context binding are in 2.2
 - **A revoked key is refused from the moment the revocation reaches the node.** In detail (§4.9.4): from the commit of the first signed `DeviceList` that revokes a key to reach a node, whatever its version and in whatever order the lists arrive, that node accepts no bundle or prekey batch from the key and no list of any version makes it active again. A node cannot refuse a key for a revocation it has not received, so until then a key that a newer list still lists is an active writer there (§4.9.4). A revoked key never becomes active again: a device that holds the seed and wants to act again must sign a `DeviceList` that lists a **new** key (§3.2, "Revoking a device"; §3.10.4 point 1).
 - **A revocation is a tombstone or a floor.** A list may stop carrying the tombstones of the keys first listed below its signed **floor** (tombstone compaction, §3.10.4 point 7): such a list revokes every key first listed below its floor that it does not list. Every rule above and below that speaks of a list that revokes a key, "of any version" included, counts such an implied revocation like a tombstone, so "never active again" holds under a floor too. A key that a floor dropped is forgotten by every holder; listing it again is a new listing (§3.10.4 point 7.8).
 
-##### Identity records: signed bytes, wire form, device list rules, device address (former spec §3.10)
+##### Identity records: signed bytes, wire form, device list rules, device address
 
 §3.1 says what the identity records are. This section holds how they are signed, checked and merged, and how a device is addressed in libsignal. The domains and the context binding are §3.9. Dual signatures are §3.12.6. Code: `crates/proto/src/identity_records/` (wire form, structure, signed bytes) and `crates/crypto/src/identity_records/` (keys, account, version, signatures, merge). The reasons are in 2.6.1 to 2.6.3 of this ADR.
 
 **Cited lists.** Three numbered lists of this section are cited by point or step, so a citation names its list by a label: the *merge list* is the numbered list of §3.10.4 (points 1 to 6; the sub-points of point 6 are cited as 6.1 to 6.8); the *record check list* is the receiver order (1) to (7) of §3.10.1 (cited as steps); the *decrypt-then-bind list* is the numbered list of §3.11.3 (steps 1 to 6). A label names an existing list and changes no rule.
 
-##### Signed bytes, wire form and the receiver order (former spec §3.10.1)
+##### Signed bytes, wire form and the receiver order
 
 **Signed bytes.** The layouts of §3.9.2: the domain, then `account_id` and `version` (the context binding of §3.9.1), then the record's fields, then the **extras** tail that the three records share: the capabilities and the extensions of §3.10.3 (`u8` count and the `u32` ids; `u8` count and, per extension, `u32` type, `u8` critical flag, `u16` length and the value). The `format` field is not in the layout: it selects the domain, so it is authenticated through it (§3.10.3). Integers are big-endian; every variable part has a length prefix and every list a count, so the message parses without its total length. Lists are strictly ascending (sorted, no duplicates), so a list has one order. Both signatures cover the same bytes: `XEdDSA` by the identity key over `domain || layout`, and ML-DSA-87 by the PQ identity key over the same bytes with the domain as FIPS 204 context. The device state byte, the avatar format byte and the critical flag of an extension are closed lists in the sense of the kind-byte rules of §3.9.1 (an unknown value is refused before anything after it is read; a retired value is never reused); they are per-entry fields, not record kinds, so no record carries a kind byte.
 
 **Wire form and canonical rebuild.** The records travel as protobuf (`crates/proto/proto/identity.proto`); the signatures never cover the protobuf bytes. A receiver: (1) refuses more than `MAX_RECORD_BYTES` (65 520, §3.10.3) before decoding, and more entries of a repeated field (network ids, device entries, capabilities, extensions) than its cap, counted from the bytes before protobuf collects them; (2) decodes and refuses unless the values re-encode to exactly the received bytes (no unknown field, no field out of order, no explicit default, no padded varint, no repeated singular field; so the capabilities are packed and a critical flag is written only when it is set, as `1`): one value, one encoding; then refuses every `format` other than 2 (0, the retired 1 and every higher value) before any other check; (3) checks every exact length and cap, the strictly ascending order of the capabilities and of the extension types (no duplicate, no 0) and the total length of the extension values, and refuses a record that carries an extension marked critical whose type is not known for its record kind (`UnknownCriticalExtension`; today every type, the registry of §3.12.2 V23 is empty); (4) validates every key in canonical form (§3.13.7) before hashing or verifying anything; (5) checks the account; (6) applies the version rule; (7) rebuilds `domain || layout` from the decoded values and verifies both signatures over the rebuilt bytes, never over received bytes. Steps (1) to (3) are the one decoder of every path that reads an identity record (the node's accept, stale step and `CONFLICT` teaching; a contact's verify, stale step and cap fallback; the own observation; the first-message frame; the linking and recovery read-back; every store reload), so a stale or `CONFLICT` `DeviceList` that carries an unknown critical extension teaches nothing. **One encoding of the classical signature**: at libsignal `b2a5c30`, `verify_signature` (`rust/core/src/curve/curve25519.rs`) refuses only `s >= 2^253` and then reduces `s` modulo `L`, so `R || s` and `R || s + L` both verify. Every Pigeon `XEdDSA` verifier (identity records and device authentication proofs) refuses `s >= L` first (`crates/crypto/src/keys/curve.rs`, `signature_scalar_is_canonical`; tests with the `s + L` variant of the frozen `IdentityDoc` vector).
 
-##### Which keys verify, the identity conflict, the version rule (former spec §3.10.2)
+##### Which keys verify, the identity conflict, the version rule
 
 **Which keys verify.** An `IdentityDoc` is verified with its own two keys: its two keys must hash to the account being checked and to the record's `account_id` (`AccountId` v2, §3.13.7: the SHA-256 over the identity key and the hash of the ML-DSA-87 key), and the PQ key is inside the bytes the classical signature covers. A `DeviceList` or `Profile` is verified with the keys of a verified `IdentityDoc` or of the account's own seed (type `AccountKeys`, which only those two make), never with a key from an unsigned field. A PQ key other than the one the verifier pinned for the account is refused (§3.12.6).
 
@@ -697,7 +696,7 @@ spec section each part came from. The domains and the context binding are in 2.2
 
 **Version rule** (§3.1: a record whose version is equal to or lower than the known one is refused, whatever its signatures). `u64::MAX` has no successor. The one exception, for `DeviceList` only (§3.1): a list refused for its version still teaches its revocations (point 6 of §3.10.4 for contacts, §4.9.4 for nodes). It stays refused as a record: the held version, ids and additions do not change.
 
-##### Fields and caps (former spec §3.10.3)
+##### Fields and caps
 
 **Fields.**
 
@@ -714,7 +713,7 @@ spec section each part came from. The domains and the context binding are in 2.2
 
 **Caps.** A record is at most 65 520 encoded bytes (`MAX_RECORD_BYTES`: the §4.3 cap less the 16-byte directory framing, so a record that decodes always fits the `record` field of a directory message), at most 64 networks per `IdentityDoc`, display name at most 128 bytes, at most 1 024 `DeviceList` entries per list (per list, not over the account's lifetime, since tombstone compaction, §3.10.4 point 7); per record, at most 32 capability ids (`MAX_CAPABILITIES`), at most 8 extensions (`MAX_EXTENSIONS`) and at most 4 096 bytes of extension values in all (`MAX_EXTENSION_BYTES`; an empty value counts 0). The image values (exact thumbnail sizes, byte and pixel limits of thumbnails and originals; approved by the user) are the table of §3.1, named constants in `crates/proto/src/identity_records/limits.rs`. A compile-time check proves that a record with every field at its cap fits in `MAX_RECORD_BYTES` (65 520) (a `DeviceList` entry is exactly bounded at 52 encoded bytes: its tag and one-byte length 2, the key 35, the device id 2, the revoked flag 2 and `added_at` at most 11) and that every count and length fits its layout prefix (the `u8` capability count, the `u8` extension count, the `u16` length of an extension value), so a final value that breaks the cap fails the build. **Size budget of the extras** (the bound of that check): `format` 12 encoded bytes, the capabilities 172 (32 ids of at most 5 varint bytes, with framing), the extensions 4 480 (the 4 096 value bytes and 48 bytes of framing per extension): 4 664 per record. The bounds are then `IdentityDoc` 29 172, `Profile` 46 767 and `DeviceList` at 1 024 entries 62 707 bytes (the 1 024 entries of 52 bytes, `floor` and `compacted_count` with generous framing, 24), all below 65 520.
 
-##### `DeviceList`: keys, ids and the merge (former spec §3.10.4)
+##### `DeviceList`: keys, ids and the merge
 
 **Devices keyed by key, ids reused (a user decision: "find more margin").** A tombstone per device id would limit an account to 127 device ids for its whole life, so:
 
@@ -748,7 +747,7 @@ spec section each part came from. The domains and the context binding are in 2.2
    7. **Retention.** Every holder keeps its state under its floor, in the commit that raises it (row D22): the node's join (stored layout `0x02`, §4.9.4) and the floor rows of every dropped key (§4.9.10; a bundle of a dropped key is refused, because the key is not listed); the contact store (its revoked set and its pairs carry `added_at`, and the record the floor and the count, in store format 5) and the contact's notices of the keys the floor drops, which are counted in its aggregate notice (point 6.6); the own observed set and the fixed anchor T (ADR 0027 §2.10). A dropped key is `absent`: it is never active again except as a new listing.
    8. **What it does not change.** A seed holder can list a compacted key again with a new `added_at` at or above the floor. That is a new listing, accepted as a new key, as a revoked device that holds the seed can already authorize a new key of its own (§4.9.4, "What authorization does not give"); the own-device notice raises `DeviceAdded` (ADR 0027 §2.10). Disagreeing `added_at` values for one key, and concurrent compactions on two forks (then `compacted_count` is a lower bound), need the seed as well and are covered by ADR 0027 R1 and R2; no residual is added. **Availability, fail closed** (not a residual, like the standby state): a key added on a fork that the compacting device never saw, with an `added_at` below the floor, arrives revoked (test `a_key_added_below_the_floor_on_an_unseen_fork_arrives_revoked`); that device links again.
 
-##### The device address (former spec §3.10.5)
+##### The device address
 
 The libsignal address name of a device is
 
@@ -758,19 +757,19 @@ hex(AccountId) "." hex(SHA-256("pigeon.device-address.v1" || device_auth_public_
 
 (`crates/crypto/src/address.rs`, `device_address`; the hash prefix is registered in §3.13.10, A13). A new device under a reused id is a different address, so no session opened with the revoked holder can be found for it: the sender finds no session, libsignal refuses to encrypt (`SessionNotFound`), and a new session is started from the new device's bundle. The names are not libsignal service ids, so libsignal leaves addresses out of the message MAC (`SignalMessage::serialize_addresses`, `rust/protocol/src/protocol.rs`); the address only selects the session, and nothing on the wire changes.
 
-The peer of a device-bound session is a `RemoteDevice`, which only `VerifiedDeviceList::active_device` makes (the active holder of an id in a verified list): `Session::initiate_to_device_with_registration_id` and `Session::accept_from_device`. There is no constructor that names a peer by account and device id only: every session is made through `RemoteDevice`, so an id that is reused is always a different address.
+The peer of a device-bound session is a `RemoteDevice`, which only `VerifiedDeviceList::active_device` makes (the active holder of an id in a verified list): `Session::initiate_to_device_with_registration_id` and `Session::accept_from_device`; the session that `accept_from_device` returns refuses a `PreKeySignalMessage` in `Session::decrypt` (`BindingRequired`), so a first message goes through `PendingFirstMessage::bind`. There is no constructor that names a peer by account and device id only: every session is made through `RemoteDevice`, so an id that is reused is always a different address.
 
-##### What a device id proves (former spec §3.10.6)
+##### What a device id proves
 
-A first message is authenticated by the account identity key and names a device id: the `Envelope` carries the sender identity and the device id, never the device key. The receiver is given the `RemoteDevice` of the **current** holder of the claimed id (`Inbox::open_from_device` in `crates/core/src/inbox.rs`, `Session::accept_from_device` in `crates/crypto/src/session/`); the device key only labels the receiver's session slot and is not on the wire. Every session-starting message carries a binding signed by the sending device's authentication key, verified under the key of the current holder of the claimed id (§3.11.4). A first message sealed by the revoked earlier holder of a reused id is therefore **refused**, not attributed.
+A first message is authenticated by the account identity key and names a device id: the `Envelope` carries the sender identity and the device id, never the device key. The receiver is given the `RemoteDevice` of the **current** holder of the claimed id (`Inbox::begin_first_message`, then `PendingFirstMessage::bind`, in `crates/core/src/inbox/first_message.rs`); the device key only labels the receiver's session slot and is not on the wire. Every session-starting message carries a binding signed by the sending device's authentication key, verified under the key of the current holder of the claimed id (§3.11.4). A first message sealed by the revoked earlier holder of a reused id is therefore **refused**, not attributed.
 
 No message is signed by a device key except that binding, so the device id in a received message is a claim that selects a session slot, never proof of which device wrote. **A client never uses the device id of a received message as an authorization** (a permission, a membership, a handle claim): those rest on the account or on signed records. The safety number, the conversation, the author line, delivery receipts and read state are per account (§3.6).
 
-##### The device bundle is not signed by the identity key (former spec §3.10.7)
+##### The device bundle is not signed by the identity key
 
 The bundle a device publishes in the swarms (§3.2: `device_id`, `registration_id`, signed prekey, Kyber prekey, one-time prekeys) gets no Pigeon identity signature and no domain. A client uses a bundle only for a device id that is active in a verified `DeviceList`, and only if the bundle's identity key equals the verified `IdentityDoc`'s (both checks belong to the change that fetches bundles); the session is opened with that `RemoteDevice`, so a reused id gets a new session (§3.10.5). The identity key keeps signing only the messages of §3.9.2 and the libsignal prekeys of §3.9.3 (b). The reasons are the bundle list of ADR 0011 §2.6.1 (points 1 to 3).
 
-#### 2.6.5 The first message and the bound reply session: values and rules (former spec §3.11)
+#### 2.6.5 The first message and the bound reply session: values and rules
 
 This block holds the values and rules of spec §3.11. The
 records of the first message are those of 2.6.4; the reasons, the options that were weighed and the residuals are in
@@ -778,7 +777,7 @@ records of the first message are those of 2.6.4; the reasons, the options that w
 
 How a session starts and how it becomes two-way. A message that starts a session carries the sender's signed `IdentityDoc` and `DeviceList`, so the receiver verifies them with no node lookup. A device-bound session starts only with a binding signed by the sending device's authentication key (construction CB1, §3.11.4; CB1 ships in v1). The reasons, the options that were weighed and the residuals are in 2.6.2 and 2.6.3 of this ADR. Two named exceptions: the linking provisioning is a session start with its own rules (§3.8.7, §3.8.9), and a seal-only first message carries no binding (§3.7.5).
 
-##### The records in the first message: frame, sizes, bucket (former spec §3.11.1)
+##### The records in the first message: frame, sizes, bucket
 
 The records travel **inside the padded Signal plaintext**, never in clear in the envelope, and a typed decrypt-then-bind step (§3.11.3) separates the unverified plaintext from the verified session. The envelope header stays in clear (`crates/core/src/envelope.rs`, version 2: a version byte, the sender's 33-byte identity key, the sender's 32-byte `pq_key_hash` claim, the sender's device id; 67 bytes before the ciphertext). The claim is the `pq_key_hash` of the sender's PQ key, except in the one reply of a temporary linking identity, which has no PQ key and writes 32 zero bytes; the linking handler refuses any other claim there, after the decrypt (§3.8.9, A2). Padding stays inside the encryption (§4.5, `crates/core/src/padding.rs`).
 
@@ -792,7 +791,7 @@ The records travel **inside the padded Signal plaintext**, never in clear in the
 - The 16 KiB bucket has 13 307 bytes of payload room (13 312 bytes of padded plaintext, `PADDED_PLAINTEXT_BYTES[1]`, minus the 5-byte padding header): **1 044 bytes, about 1.0 KiB, are left for the message payload.** The frame alone passes the bucket at about 27 (all revoked) to 28 (all listed) device entries with one short network id, or at 5 network ids of 255 bytes with two devices; at the caps (about 71.0 KiB, 79.5 KiB with the capabilities and extensions of both records at their caps) it passes the 64 KiB bucket too and goes in the 256 KiB one (§4.5).
 - **Never below 16 KiB** holds by construction: the records alone (more than 11 KiB: the ML-DSA-87 key and the two ML-DSA-87 signatures take 11 855 encoded bytes) are larger than the 1 024 bytes of padded plaintext of the 4 KiB bucket (`padding.rs`, `PADDED_PLAINTEXT_BYTES[0]`), so `padding::pad_session_start` would never pick it even without its 16 KiB floor.
 
-##### Plain ratchet padding, padding version 2 (former spec §3.11.2)
+##### Plain ratchet padding, padding version 2
 
 Every message that is not session-starting (a plain `SignalMessage`: every message of the responder, every message of the initiator once it decrypted a reply, the linking reply of ADR 0025 §2.8.4, every message and every grant-only control message of §4.5.5 on a two-way session) is padded in the **plain ratchet layout**, padding version 2. The pinned libsignal encrypts the body with AES-256-CBC under a key and an IV that both come from the message key, so a profile put back to an older copy encrypts again under a used key and IV (ADR 0002 §2.10, R7); the fresh bytes fill the rest of the first 16-byte AES block, so two such messages differ from their first cipher block on and, by CBC chaining, in every later block:
 
@@ -806,9 +805,9 @@ Every message that is not session-starting (a plain `SignalMessage`: every messa
 
 The padded sizes are those of version 1 (1 024, 13 312, 62 464 and 258 048 bytes), so the stored blob length still depends only on the bucket and the message type (§4.5, §4.8); the payload room of each size shrinks by 11 bytes, to 1 008, 13 296, 62 448 and 258 032 bytes (`padding::MAX_RATCHET_PAYLOAD_BYTES`). The one writer of the header is `padding::ratchet_header`, with `padding::ratchet_padded_size` for the size; a plaintext built inside a `SecretPayload` (the linking reply, a message that carries a write grant) writes that header, never one by hand. **Write grants (§4.5.5, way 1):** a grant is a record of the payload, so it sits at offset 16 or later and never in the first block; every grant byte comes after the fresh block, so two restored sends of one text and one grant share no grant block either, and a grant-only message (at most 335 payload bytes) still fits the 1 024-byte size of the 4 KiB bucket. **Reader rule (canonical):** `padding::unpad_ratchet` checks, in this order, that the size is one of the padded sizes (before any byte is read), that byte 0 is `0x02` (version 1 is refused, `PaddingError::UnknownVersion`, and so is any other value), that the length fits after offset 16, that every byte after the payload is zero, and that the size is the smallest that holds 16 + `n` bytes; it never reads or checks bytes 5 to 16, so any value, all zero included, is accepted. `padding::unpad_session_start` accepts version 1 only. One payload therefore has one encoding up to the fresh bytes. That freedom is allowed only because nothing hashes, signs, identifies or deduplicates a padded plaintext (the libsignal MAC covers the ciphertext, the `Put` digest of §4.5.6 covers the stored blob, which is meant to differ, and the history id of ADR 0013 row 22 binds the history plaintext, not this one): **any later hash, signature, identifier or deduplication takes the unpadded payload, never the padded plaintext.** The version byte is a version carrier (§3.12.2, V22).
 
-##### Decrypt-then-bind (former spec §3.11.3)
+##### Decrypt-then-bind
 
-*Decrypt-then-bind.* `Session::accept_from_device` needs the sender's `RemoteDevice`, and under B the `DeviceList` that yields it is inside the ciphertext. The steps, split by crate (ADR 0004: `crypto` ← `core` ← `sdk`, so `crypto` cannot depend on `core`, and the padding and the frame live in `core`):
+*Decrypt-then-bind.* `bind` needs the sender's `RemoteDevice`, and under B the `DeviceList` that yields it is inside the ciphertext. The steps, split by crate (ADR 0004: `crypto` ← `core` ← `sdk`, so `crypto` cannot depend on `core`, and the padding and the frame live in `core`):
 
 - **`pigeon-crypto`** owns only the **unbound first-message type** and **`bind`** (steps 3 and 5), plus the record verifiers it already has (`VerifiedDeviceList`, the `IdentityDoc` verifier, `active_device`). It never unpads and never parses the frame. **Plaintext release rule**: before `bind` the unbound type only **lends** the padded plaintext, `untrusted_plaintext() -> &[u8]`, so core can unpad and parse the frame and the sdk can verify the records and read the binding (the `DeviceList` that yields the `RemoteDevice` is inside it); nothing read through the loan is shown, stored or acted on except that verification. The **owned** plaintext (`Zeroizing<Vec<u8>>`) is released only by `bind`, which consumes the unbound type; a dropped unbound type wipes it. **The open writes only copies:** the open runs on copies of every libsignal store it writes, the session record (step 3), the identity store (`message_decrypt_prekey` calls `save_identity` after decrypting) and the prekey stores (borrowed), so it changes no stored session or identity record, and only the commit of a bound message (step 6) stores the copies. A refused message stores none of them; its own transaction (step 6) stores only the contact with what the stale step learned and deletes the session rows of the keys that contact newly revokes.
 - **`pigeon-core`** owns the **unpad** (`padding.rs`, `unpad_session_start`, padding version 1) and the **frame parse** (`frame.rs`, next to `padding.rs` and `envelope.rs`), and the inbox flow that calls crypto's unbound open, unpads, parses and calls `bind` (steps 1, 2 and the parse of step 4).
@@ -823,7 +822,7 @@ The padded sizes are those of version 1 (1 024, 13 312, 62 464 and 258 048 bytes
 
 This is the "otherwise right after" case of point 6.5: the decryption runs before the device is known, and the session it made is dropped with the message when the device is not an active holder.
 
-##### The bound reply session CB1 (former spec §3.11.4)
+##### The bound reply session CB1
 
 CB1 is a custom construction, Accepted after an independent security review and a spike. Primitives: libsignal `XEdDSA` through `DeviceAuthKey::sign` and `DeviceAuthPublicKey::verify` (`crates/crypto/src/device_auth.rs`). No new primitive, no new key, no new randomness: the signature randomness is row 15 of ADR 0013 (hedged by libsignal). The **initiator** is the sender of the first message, the **responder** its receiver. The initiator proves, inside the encryption, that the holder of the claimed device's authentication key started that very session state, so the responder can reply on it and the session becomes two-way.
 
@@ -901,7 +900,7 @@ No kind byte: CB1 has one format, and a new format is a new domain (§3.9.1). Th
 
 **Frozen vector.** The bytes and signature of S2 and S3 are frozen in `docs/adr/vectors/0011-session-binding-v1.json`, made by a generator and checked by an independent oracle (it rebuilds the 190 bytes and verifies the `XEdDSA` signature without libsignal); neither is in the repository.
 
-##### Bypass paths and session persistence (former spec §3.11.5)
+##### Bypass paths and session persistence
 
 Every `PreKeySignalMessage` goes through `bind` (step 2); a `SignalMessage` cannot create a state. The call-signal path (ADR 0015 §2.4) never creates a session. Two paths deliver a first message to a device, and both end in the same decrypt-then-bind step: the `Put` into a contact mailbox (write proof, §4.5.6) and the intro queue read by `ReadIntro` (§4.5.8). On the outbound side a sender attaches only records its account signed: the receiver checks that the `IdentityDoc` key is the one libsignal authenticated. Bridges never copy mailboxes (§4.7).
 
@@ -1668,7 +1667,8 @@ The initiator builds a session from the verified bundle of one device
 (`Session::initiate_to_device_with_registration_id`); the responder builds
 one from the private halves of the bundle it published
 (`Session::accept_from_device`) and the first message it receives completes
-the handshake. Messages are framed with a one-byte type tag (see `framing`)
+the handshake; first messages go through `UnboundFirstMessage::open`
+(`crates/crypto/src/session/first_message.rs`). Messages are framed with a one-byte type tag (see `framing`)
 and travel as opaque bytes.
 
 While it is used a session's state is in memory, in stores implemented
@@ -2229,7 +2229,7 @@ commit refuses the message and stores no session. A message of a sibling carries
 grant and the receiver keeps it. The record the message came on, `0x01` or `0x02`, is never promoted by it, and the
 message outcome never depends on the grant.
 
-### 2.7 Governance log: spine, epochs and fork choice with finality (spec §4.6.1 to §4.6.9)
+### 2.7 Governance log: spine, epochs and fork choice with finality
 
 Status: **Accepted as a design**. Custom construction: spec §4.6 marks the governance log for external
 review, and that **external review is still pending**. The governance build covers it. Finding **G1**, below,
@@ -2362,7 +2362,7 @@ split (D2), so witnesses vote in epochs under the rules of Casper FFG.
 accepted at the same time" is true only under the condition stated above (every two majorities share an administrator
 who never approves twice at one height); spec §4.6 now says so and points to spec §4.6.9.
 
-#### Answer to the replacement requirements (spec §4.6.18, CF1 to CF4)
+#### Answer to the replacement requirements (CF1 to CF4)
 
 The rules of spec §4.6.1 to §4.6.8 answer each requirement: no validity rule on shared keys (equivocation evidence only gives zero weight
 in O2); the order O1 to O5 stays; a replacement that met its threshold stands against every admission and every seal

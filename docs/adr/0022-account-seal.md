@@ -5,6 +5,7 @@
   run; that review may change the values in spec §3.7. The user decided that the seal ships in v1, whole.
 - Spec: [`v1-design.md`](../architecture/v1-design.md) §3.7 holds every value and rule below (also §1 rows "Seed
   exposure", "Account seal in v1", "Seal notices through the intro fallback"; §3.1, §3.6.4, §4.4 to §4.8, §7.3)
+- Source: the user decision that the seal ships in v1, whole (Status above); the reasons of the record rules are ADR 0011 section 2.6 and 2.7.
 - Related: spec §3.10 and §4.6.6 (record rules, governance side entries S1 to S5; ADR 0011 §2.6 and §2.7 are the reasons), ADR 0014 (directory protocol),
   ADR 0021 (intro queue), ADR 0023 (reclaim, administrator replacement), ADR 0024 (witnessed finality, "Seal keeping")
 - Custom construction: **yes** (a new identity-signed record with a verifier rule at every node and client, and a
@@ -32,7 +33,7 @@ end an account that is already compromised.
 Values and rules: spec §3.7. This section says what was decided and why. The numbers 2.1 to 2.9, the six paths of
 2.7 and the ids R1 to R19 are cited elsewhere and stay stable.
 
-### 2.1 The record (spec §3.7.1)
+### 2.1 The record
 
 `AccountSeal` is `account_id` plus an XEdDSA and an ML-DSA-87 signature over `domain || account_id`, verified only under
 the keys of an `IdentityDoc` the verifier already holds. It deliberately carries:
@@ -50,7 +51,7 @@ and an owner who deleted the keys cannot sign a `v2` seal. A `v1` seal is verifi
 `IdentityDoc` it was verified under, the key its `AccountId` commits to (spec §3.7.1, §3.13.7), so every holder keeps that
 `IdentityDoc`.
 
-### 2.2 The absorbing rule (spec §3.7.2)
+### 2.2 The absorbing rule
 
 An account is open or sealed at a verifier and sealed absorbs everything: a semilattice like the `DeviceList` merge, so
 arrival order does not matter and the state never goes back. It is not retroactive, because the seal carries no trusted
@@ -64,7 +65,7 @@ is over", so both signatures mean the same, two seals are equivalent, and a seal
 the rule, not by authority or order. A thief cannot use a seal to redirect anyone. The spec §1 seed-exposure row, which
 said a thief can "revive a retired account", is reworded accordingly in the spec.
 
-### 2.4 Who may issue it, and the gate (spec §3.7.3)
+### 2.4 Who may issue it, and the gate
 
 Any holder of the identity key; the design cannot prevent a thief from sealing and does not try. The gate sits in the
 core/SDK operation, not only the UI: password or presence as for revoking, plus an explicit acknowledgement, because
@@ -95,7 +96,7 @@ connections of its own, or a node could link those profiles to the exposed accou
   old account where the seal is not yet listed. After a seal this device signed, the core refuses every governance
   signature.
 
-### 2.5 Node-side checks (spec §3.7.4)
+### 2.5 Node-side checks
 
 Cheap checks come before expensive ones; an already sealed account costs a lookup and every other write for it is
 refused before any signature, so a sealed account costs a node less than an open one. The non-obvious reasons:
@@ -114,7 +115,7 @@ refused before any signature, so a sealed account costs a node less than an open
 - The frozen `IdentityDoc` is kept so any peer can verify the seal, and the seal outlives the owner's removal of the
   account unless the owner explicitly purges tombstones: a dropped seal is a revival hole.
 
-### 2.6 Client-side rules (spec §3.7.5)
+### 2.6 Client-side rules
 
 A client verifies a seal under a held `IdentityDoc` and then, in one transaction, stores it, deletes the account's
 sessions, drops queued copies and blocks the account, which rotates the write key away from it (the seed holder holds
@@ -147,7 +148,7 @@ the account-wide grants the account received and must lose them).
 - Strangers are checked at accept or reply by the existing CB1 `DeviceList` fetch, not at receive time (a privacy cost
   the user rejected).
 
-### 2.7 Propagation (spec §3.7.6)
+### 2.7 Propagation
 
 The seal is the highest-priority publication. Six paths, because no one path reaches everyone: (1) every swarm key of
 the account in every listed network, confirmed only by a read-back from another responsible node, so one lying node
@@ -167,7 +168,7 @@ the node no authority; a lying "none" only delays. The one new fact is the link 
 administrator account, which the gateway already holds and each fallback extends to one more member node, at most
 once per needed administrator and per change of the client's provisional head. The cost bound is in spec §3.7.6.
 
-### 2.8 Owned nodes and network administration (spec §3.7.7)
+### 2.8 Owned nodes and network administration
 
 **Owned nodes.** Ownership is one node's local decision, so local knowledge of the seal is enough. A thief who seals
 leaves the node without a remote owner until the host reclaims it: a denial of remote administration, never control.
@@ -203,7 +204,7 @@ ground for free.
   so a seed holder's dummy approvals cannot stop it. Until the user confirms, only the one-administrator handover is
   settled.
 
-### 2.9 The old account on this device after CA-03 (spec §3.7.8)
+### 2.9 The old account on this device after CA-03
 
 **Decided (Q2): a closing state, then deletion.** One active account, the new one. The old account can only seal,
 re-publish and hand over. The device holds the only copy of the old key that the user certainly controls; the key is

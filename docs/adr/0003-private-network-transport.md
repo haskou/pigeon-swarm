@@ -51,7 +51,7 @@ to give.
 
 ## 2. Options
 
-### Option 1 — Private networks over TCP+pnet only (the plan B of spec §8, S3 row)
+### Option 1 — Private networks over TCP+pnet only (plan B, row S3)
 
 Each private network listens only on TCP → pnet (XSalsa20) → Noise → Yamux. Control plane and data plane
 of a private network both run on that connection. The public network keeps QUIC+TCP.

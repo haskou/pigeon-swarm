@@ -1569,8 +1569,9 @@ for a received grant".
 Checked for the registry rules (ADR 0001 section 2.3): the six signing domains of this construction (the four above and the two
 confirms) are prefix-free against each other and
 against every registered or proposed domain (`pigeon.mailbox-get.v1`, `pigeon.mailbox-register.v1`,
-`pigeon.device-bundle.v1`, `pigeon.prekey-batch.v1`, `pigeon.handle-entry.v1`, `pigeon.identity-doc.v1`,
-`pigeon.device-list.v1`, `pigeon.profile.v1`, `pigeon.governance-op.v1`, `pigeon.mls-binding.v1`,
+`pigeon.device-bundle.v1`, `pigeon.prekey-batch.v1`, `pigeon.handle-entry.v1`, the live `pigeon.identity-doc.v2`,
+`pigeon.device-list.v2` and `pigeon.profile.v2` (their `.v1` names are retired and still registered, and stay in this
+check; each differs from its `.v2` name at the last byte), `pigeon.governance-op.v1`, `pigeon.mls-binding.v1`,
 `pigeon.rendezvous-envelope.v1`, and the proposed `pigeon.session-binding.v1` and `pigeon.signal-listen.v1`); every
 string is distinct from every other; all start with `p` (`0x70`), never a libsignal key-type byte. The two new key
 kinds get their own lists (`MAILBOX_KEY_SIGNING_DOMAINS`, `MAILBOX_WRITE_KEY_SIGNING_DOMAINS`) with the rules of the

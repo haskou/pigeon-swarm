@@ -240,7 +240,7 @@ stop working once the remaining devices rotate them (ADR 0021 §2.6, spec §4.5.
 | # | Attacker | Attack | Defence | Result |
 |---|---|---|---|---|
 | H-T1 | Public node of the code | learns the account's private nodes from the provisioning | encrypted to the temporary identity; constant 258 048 bytes (LV8) | nothing learned |
-| H-T2 | Someone who saw the code and sends a provisioning of its own account (ADR 0025 T12) with hints to its own nodes | steers the new device's first connections to attacker nodes | N4, N5, N6 refuse before N9; a lone racer is caught at the safety number, before N9 dials anything | no dial happens before the user confirmed the right account |
+| H-T2 | Someone who saw the code and sends a provisioning of its own account (ADR 0025 T12) with hints to its own nodes | steers the new device's first connections to attacker nodes | N4, N5, N6 refuse before N9; a lone racer is caught at the account number, before N9 dials anything | no dial happens before the user confirmed the right account |
 | H-T3 | A compromised existing device | lists attacker nodes as the account's gateways | the new device authenticates each node by its `/p2p` peer id; a node of the wrong network cannot serve the account's records (they are signed, ADR 0014) and the new device's own requests are those of any client | a compromised existing device already holds the seed; nothing is worse |
 | H-T4 | Anyone | a malformed trailer (bad counts, oversized length, wrong order, unknown network, the public network id, non-canonical or relayed address) | caps before allocation; strict parse with the spec §4.3.3.1 parser, public network id refused (4.2); any failure refuses the blob | refused; nothing stored or logged |
 | H-T5 | A trailer that lists LAN or RFC 1918 addresses | makes the new device dial inside its LAN | only an authenticated provisioning of the confirmed account can carry it; spec §4.3.3.1 allows private ranges on purpose (LAN-only networks) | at most 8 authenticated dials per network, each with a fresh key (as the ADR 0010 §2.3.2 residual) |
@@ -269,7 +269,7 @@ stop working once the remaining devices rotate them (ADR 0021 §2.6, spec §4.5.
    nothing is accepted for a network outside the account (4.4).
 4. No secret is carried: no PSK, no certificate, no key; the trailer is not a credential and needs no revocation
    (4.1, 4.7).
-5. The trailer is used only after N4 to N6 and the safety-number confirmation; no dial happens before (4.4, H-T2).
+5. The trailer is used only after N4 to N6 and the account-number confirmation; no dial happens before (4.4, H-T2).
 6. Each dial is authenticated by the address's `/p2p` peer id; a mismatch is a failure, never a fallback (4.4). The
    check proves the node's key, not its current membership of the network (H-T6, H-R5).
 6a. Class U and class N go to different hinted nodes when two are reachable (spec §4.5.12, Q3); the existing device
@@ -341,3 +341,12 @@ and there is no new row, because the private gateway learns what the "Gateway no
   accepted correspondents, and the payload length is `87 + sum of entry lengths + 2 + 32 x correspondent_count`; no
   trailer is built yet. The code and spec §3.8.7 agree; the two sentences of section 4.2, and its heading
   "a trailer after the grant entries", are the stale side.
+
+## 12. Consequences
+
+This section adds no rule and no claim; it points at the text that holds each one.
+
+- What option H leaves open, with the status of each: [section 8, decisions and residual risks](#8-decisions-and-residual-risks).
+- What each actor learns: section 4.6. The threats: section 5.
+- The effect on the work and its cost: section 6.
+- What is not decided yet: section 11.

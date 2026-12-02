@@ -39,7 +39,7 @@ The v1 formats are being frozen now (identity records, wrap formats, signing dom
 | Surface | Primitive today | Harvest now, decrypt later | Forgery by a future quantum computer |
 |---|---|---|---|
 | 1:1 messages | PQXDH (X25519 + ML-KEM-1024) then Triple Ratchet (X25519 + SPQR ML-KEM-768) | **Protected** (F2, F3) | Open: identity key and prekey signatures are XEdDSA (F5) |
-| Device linking (seed in a libsignal session, spec §3.2) | The same session | **Protected**: the seed travels inside a PQXDH session | Open (authentication is the safety number) |
+| Device linking (seed in a libsignal session, spec §3.2) | The same session | **Protected**: the seed travels inside a PQXDH session | Open (authentication is the account number) |
 | Small groups on libsignal (phase 2) | Pairwise sessions, possibly sender keys | Protected for the distribution of keys inside pairwise sessions (assumption: the design keeps that); sender-key chains are symmetric | Open |
 | Communities (OpenMLS, ciphersuite `0x0001`, ADR 0006) | HPKE with DHKEM X25519 in every Welcome and every commit | **Not protected.** A recorded Welcome and recorded commits let a quantum attacker derive every later epoch secret | Open: Ed25519 leaf keys and XEdDSA binding certificates |
 | `IdentityDoc`, `DeviceList`, `Profile` (in code) and governance operations (not yet in code) | XEdDSA and ML-DSA-87, both required (2.8, Q7); the `AccountId` commits to the ML-DSA-87 key (2.4) | n/a (public or signed data) | **Protected**, at first sight too, on every path anchored by an `AccountId`: a record with another PQ key is another account and is refused before any signature (2.4). An `AccountId` that came by a route the attacker controls is an account the attacker chose, as always |
@@ -580,17 +580,17 @@ Residuals accepted or open, each with what closes it. The abuse cases of Track B
 - RustCrypto: https://crates.io/crates/ml-dsa · https://crates.io/crates/slh-dsa · https://crates.io/crates/ml-kem · https://crates.io/crates/x-wing · libcrux https://github.com/cryspen/libcrux · libp2p connections https://github.com/libp2p/specs/blob/master/connections/README.md
 - Decision D-SIG (read and run on 2026-10-23): crate sources `ml-dsa` 0.1.1 (`src/signing.rs`, `src/verifying.rs`, `src/hint.rs`, `src/crypto.rs`, `tests/README.md`, `CHANGELOG.md`), `shake` 0.1.0 (`src/lib.rs`), `libcrux-ml-dsa` 0.0.11 (`src/types.rs`, `src/ml_dsa_65.rs`, `src/constants.rs`, `Cargo.toml`, `README.md`, `CHANGELOG.md`) · advisories: OSV https://api.osv.dev/v1/query for `ml-dsa`, `libcrux-ml-dsa`, `keccak`, `ctutils`, `cmov`; RUSTSEC-2026-0076, RUSTSEC-2026-0125, RUSTSEC-2026-0126, RUSTSEC-2026-0077, RUSTSEC-2025-0133, RUSTSEC-2025-0144, RUSTSEC-2026-0012, RUSTSEC-2026-0385 at https://rustsec.org/advisories/ · CVE-2026-24850 · GHSA-h37v-hp6w-2pp8 · GHSA-3rjw-m598-pq24 · Symbolic Software series on Cryspen https://symbolic.software/blog/2026-02-05-cryspen (third-party findings, not an audit) · NIST ACVP vectors https://github.com/usnistgov/ACVP-Server/tree/975de31eb83d87039ec88934fdc47d8c312b892d/gen-val/json-files · OpenSSL 3.6.3 as the independent oracle of the probe (the committed ML-DSA-87 vectors are made with OpenSSL 4.1.0, spec §3.12.7 condition 8).
 
-## 10. Values and rules of crypto agility and the post-quantum stages (former spec §3.12)
+## 10. Values and rules of crypto agility and the post-quantum stages
 
 This section holds the values and rules of spec §3.12.1 to §3.12.7 and the decision rows of spec §1
 about crypto agility. Section numbers written §3.x or §4.x inside this text are spec sections;
-the headings of this section name the spec section each part came from. The community layer (spec
+10.N holds the former spec §3.12.N, N from 1 to 7. The community layer (spec
 §3.12.8, Stage Q1, not on in v1) is not part of this section. The reasons, the facts read in primary sources, the
 measured costs and the rejected alternatives are in sections 1 to 9.
 
 This section holds the rules every versioned construction follows (§3.12.1), the registry of those constructions (§3.12.2), how a version changes and what cannot change in place (§3.12.3, §3.12.4), and the post-quantum stages: one-to-one chats (§3.12.5), dual signatures (§3.12.6), the ML-DSA implementation (§3.12.7) and the community layer (§3.12.8). The reasons, the facts read in primary sources, the measured costs and the rejected alternatives are in sections 1 to 9 of this ADR. Its migration rules (§3.12.1 to §3.12.4) and the Track B construction (§3.12.8) are custom constructions flagged for security-lead review (§9). Stage Q1 (communities) is not on in v1.
 
-### 10.1 Rules (AG1 to AG9) (former spec §3.12.1)
+### 10.1 Rules (AG1 to AG9)
 
 These rules apply to every construction in §3.12.2 and to every one a later change adds. They extend, and do not replace, the rules of §3.13.10 and [A5] and §3.9.1.
 
@@ -606,7 +606,7 @@ These rules apply to every construction in §3.12.2 and to every one a later cha
 
 **Pre-release amendment to AG2 and AG4 (a user rule: no legacy; ADR 0012 §2.12).** Until the first public release no coexistence window exists and no old form is read. A changed definition is replaced in place: it gets a new string, byte value or enum member, the old form is removed from the code (no old path, no migration, no dual accept, no shim), every vector and fixture is regenerated, and only the retired string stays registered (§3.13.10), so it is never reused with another meaning. The windows of §3.12.3, the floors of AG3 and the state machine of AG4 apply from the first public release on.
 
-### 10.2 Registry of versioned constructions (former spec §3.12.2)
+### 10.2 Registry of versioned constructions
 
 The registry is the one table of versioned constructions; it moves whole. A row of a construction that no code
 defines yet says so in its first cell (V11, V12, V14, and V7 for the part it names); V19 says so in its own text.
@@ -639,7 +639,7 @@ defines yet says so in its first cell (V11, V12, V14, and V7 for the part it nam
 | V22 | Padding layout of the session plaintext (§3.11.2; `crates/core/src/padding.rs`): the **padding version byte** at offset 0 of every padded Signal plaintext, then the 4-byte BE payload length. Version 1 is the session-starting layout (the first-message frame, V15; also the provisioning plaintext of §3.8.7); version 2 is the plain ratchet layout (§3.11.2). The byte is inside the authenticated bytes (AG1) | A layout v3 is a new version byte for one message kind; the writer of each kind writes the newest version of that kind. | No negotiation: each reader accepts exactly one version, the newest of its message kind (`unpad_session_start` version 1, `unpad_ratchet` version 2), and refuses every other with `PaddingError::UnknownVersion` before it reads the length; the floor is the newest per message kind. Floor, downgrade and frozen-vector tests: `crates/core/src/padding/tests.rs` (AG3, AG9). Pre-release: no padded plaintext is stored (history stores payloads), so no version 1 plain ratchet reader is kept and there is no window. | No. |
 | V23 | Capability ids and extension types of `IdentityDoc`, `DeviceList` and `Profile` (§3.10.3): closed lists of the known values in `crates/proto/src/identity_records/extensions.rs`, one list of capability ids for the three record kinds and one list of extension types per record kind, all empty today, so every id and every type is unknown | A new id or type is a new value in that list, never a reused one (AG2); its row here says which record kinds carry it and what it means. A writer emits an extension marked critical only once every reader of the window knows its type (AG4). A non-critical extension must stay correct when a device that does not know it re-signs it unchanged (the writer carry-forward of §3.10.3); a value that cannot meet this rule is critical, or a new domain version (V5). | No negotiation beyond AG5: ids and types are read only from a verified record. An unknown critical extension refuses the record on every path, before any signature; an unknown non-critical extension is kept byte-exact under both signatures; an unknown capability is kept and ignored. Frozen vectors with and without capabilities and extensions (AG9): `crates/proto/tests/vectors/identity_records.txt`. | No. |
 
-### 10.3 Negotiation, window and downgrade protection by class (former spec §3.12.3)
+### 10.3 Negotiation, window and downgrade protection by class
 
 - **Data at rest on one device (V1, V3, V4, V13, V17).** There is no negotiation: the reader accepts [floor, newest], the writer writes the newest, and a rewrite on unlock or on write moves the data. The window is closed by raising the floor in a later release. An older complete copy of a file is not detected (accepted, ADR 0002 R7). For V17 the "data" is the session store keyed by the address name; sessions not moved are re-established from bundles.
 - **Display only (V18).** Nothing is stored, sent or parsed, so there is no floor and no downgrade to defend; the only rule is that the user never compares texts of two versions as if they were one (V18, version skew).
@@ -650,7 +650,7 @@ defines yet says so in its first cell (V11, V12, V14, and V7 for the part it nam
 - **Groups (V11, V12).** The suite is part of the group context that every member confirms (RFC 9420 §8.1); it is chosen at creation by the community policy. A change needs a new group (ReInit). The floor is part of the signed policy, so no single member can lower it.
 - **Coexistence window.** Before the first public release there is none (§3.12.1, pre-release amendment). From then on, opening and closing are decision-log rows. A window is never shorter than the longest lifetime of an object of the old version (90 days for a `HandleEntry`, §1; at most 90 days for a binding certificate, §3.14.3) plus the time clients need to update. The lengths: **local formats** (wrap, history) stay readable for **24 months**; **network objects** for their lifetime plus **30 days**; **protocol ids** for **180 days**. A window is not closed before every live object of the old version has had the chance to be rewritten.
 
-### 10.4 What forces a new account (former spec §3.12.4)
+### 10.4 What forces a new account
 
 The seed is the only root that cannot be migrated: `AccountId` (§3.1; construction in §3.13.7) is the identifier in every record, `DeviceList`, handle suffix, safety number, pinned contact, governance list and community credential, and §3.5 states that rotating the identity is creating an account.
 
@@ -665,7 +665,7 @@ The seed is the only root that cannot be migrated: `AccountId` (§3.1; construct
 
 **The `AccountId` commits to the ML-DSA-87 identity key** (a user decision, reversing the earlier decision that kept it classical; before any public release, greenfield; §1; ADR 0012 §2.4). The identity root is post-quantum, so the day a post-quantum authenticated session design exists no account has to move: the anchor is `AccountId` → ML-DSA-87 key → a dual-signed `IdentityDoc` that lists any later session key (AG6). Libsignal sessions, device authentication keys and the MLS community credentials stay classical (§3.12.6, "Not given").
 
-### 10.5 Stages, and one-to-one chats (stage Q0) (former spec §3.12.5)
+### 10.5 Stages, and one-to-one chats (stage Q0)
 
 | Stage | Meaning | State |
 |---|---|---|
@@ -679,7 +679,7 @@ The seed is the only root that cannot be migrated: `AccountId` (§3.1; construct
 
 **Session floor.** Every session record Pigeon keeps or imports must have a current state established with PQXDH that carries the SPQR state: `SessionUsabilityRequirements::EstablishedWithPqxdh` and `Spqr`, judged by libsignal's `has_usable_sender_chain` (`crates/crypto/src/session/floor.rs`, PQ-2). A stored record below the floor is refused at import and never written. A pin bump re-reads `min_version` and the usability flags (§3.13.6).
 
-### 10.6 Dual signatures (stage Q2) (former spec §3.12.6)
+### 10.6 Dual signatures (stage Q2)
 
 User decision (Q7): the records below carry **both** a classical (`XEdDSA`) and an ML-DSA-87 signature from v1, and verifiers **require both**. The reasons, and the alternative the security lead recommended, are in ADR 0012 §2.8 and §7; the choice of parameter set (category 5) is in ADR 0012 §2.11.
 
@@ -696,7 +696,7 @@ User decision (Q7): the records below carry **both** a classical (`XEdDSA`) and 
 - **Per-leaf credentials stay small.** The MLS binding certificate v2 (PQ-9) carries only a 32-byte hash of the PQ key, never a 4 627-byte signature per leaf: a Welcome carries one certificate per existing leaf (§3.14.3, B6). The hash gives a post-quantum root to chain to; it does not authenticate the leaf, so the certificate stays classical until PQ-16 finds a post-quantum signature suite (threat model §2.12).
 - **Not given.** Libsignal sessions still authenticate by the classical identity key, and the session binding by the classical device authentication key (§3.11.4); the dual signatures protect the records, not the sessions. The `AccountId` commitment closes the first sight of a foreign PQ key on every path anchored by an `AccountId` and puts the PQ key into the safety number (§3.2, "Verification"), but it does not make sessions post-quantum authenticated: an active attacker with a quantum computer still impersonates a listed device (ADR 0012 §2.6, R3; threat model §2.12). PQ-18 keeps only the part of its scope that the commitment does not cover.
 
-### 10.7 The ML-DSA implementation: RustCrypto `ml-dsa` `=0.1.1` (former spec §3.12.7)
+### 10.7 The ML-DSA implementation: RustCrypto `ml-dsa` `=0.1.1`
 
 Decision D-SIG (security lead): the one ML-DSA implementation is RustCrypto `ml-dsa`, pinned `=0.1.1`, with `shake` `=0.1.0` to turn on the wiping of the SHAKE state. Neither candidate has an independent audit; the reasons are in ADR 0012 §2.8. These conditions are in force; each one is enforced by the code named in it.
 

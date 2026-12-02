@@ -38,7 +38,7 @@ Witnesses add the one thing that the log lacks: a record, signed by parties outs
 The rules, with every value, are in the spec (§4.6.9 to §4.6.17). This section says why each group of rules has its
 form. A label such as H4 c, J2 or WS5 names the rule in the spec.
 
-### 2.1 Quorum and assumption (spec §4.6.9)
+### 2.1 Quorum and assumption
 
 The witness quorum is `q(n) = floor(2n / 3) + 1` (Q-W1, decided; the options are in section 4). A quorum of `q` out of
 `n` witnesses is safe against `b` dishonest witnesses only while `b < 2q − n` (D1), so the quorum has a security meaning:
@@ -47,7 +47,7 @@ up. Safety needs only assumption A-W; liveness also needs `q(n)` honest witnesse
 connected to `q(n) − 1` others when they sign (H10 a, W-12). The claimed properties P1 to P8 are what the tests of
 section 5 assert.
 
-### 2.2 The restore race and the acknowledged intent (spec §4.6.10, §4.6.13 H10)
+### 2.2 The restore race and the acknowledged intent (H10)
 
 The witness key is the node's per-network key, which the log pins at admission: no second key, no key registration, no
 binding statement, and nothing new that can be revoked apart from membership. No seed derives it, so stealing a seed
@@ -69,7 +69,7 @@ The options for the restore race (accept and guide the operators; skip an epoch 
 with a strict restart; acknowledged intent with the strict restart only after a declared or detected restore) are in
 section 4; the choice is Q-W3, option (D), with the strong wait.
 
-### 2.3 Why justification and finality count as they do (spec §4.6.12)
+### 2.3 Why justification and finality count as they do
 
 The rules are those of Casper FFG over (entry, epoch) pairs, as Ethereum's Gasper does, adapted to a log with no clock:
 epochs advance on messages only, so no timer value is needed and none is invented (D2).
@@ -80,13 +80,13 @@ epochs advance on messages only, so no timer value is needed and none is invente
 
 **Liveness.** From any state, honest witnesses that reach the quorum can justify and finalize a new point without breaking H1 or H2, by voting from the highest justified point to a target at a new epoch (FFG's plausible liveness; §2.5). No message-only protocol can guarantee termination against a scheduler that controls delivery (Fischer, Lynch and Paterson); in practice the witnesses converge as soon as they see the same votes (spec §4.6.13).
 
-### 2.4 Why the provisional head follows head messages (spec §4.6.11, §4.6.14)
+### 2.4 Why the provisional head follows head messages
 
 **The head message.** Votes are paced by epochs, which open only when `q(n)` witnesses vote (H5), and a witness casts one vote per epoch (H1); with fewer than `q(n)` witnesses voting, latest votes would carry the provisional head one entry and then stop, so a later removal would never reach the gate. The provisional head therefore counts a second, lighter signed object that needs no epoch and never enters justification or finality (spec §4.6.11, head message; L2 and L3 in §4.6.14).
 
 **Results of the delivery model.** The model v3.1 of the model check W-S (a throwaway script; its inputs are not in the public tree) runs the rules of this text with honest witnesses that follow H3 to H10 and dishonest witnesses that vote anything, equivocate, replay, forge and flood. In 2 000 runs (seed 552) of the rule as written: no conflicting final entries (P1); no loss of finality while a node's data only grows (P7); no divergence of provisional head or gate set between honest nodes connected by honest paths (22 runs had a non-witness member whose every peer was dishonest, R-W6, and were excluded); no P8 failure in 1 542 checked runs; a restore detected in 1 690 runs, every detection at a restored witness; a restored witness still waiting at the end in 8 runs, 4 of which left fewer than `q(n)` honest witnesses active (H10 e). Broken rules each fail a check: floors as bare values (runs with finality 582 against 809), refusals accepted without verification (463, with 30 restored or falsely detected witnesses still waiting), detection from objects the store does not hold (508, 45 waiting), the floor read from the latest head (2 margin breaches), no head coalescing under a flood (725 backlog, 90 divergent runs, 229 runs whose honest quorum was lost to blocked traffic; with coalescing the backlog stayed at 17 and nothing diverged). The model also showed why H10 a keeps one intent per target epoch: a witness re-forming an unfinished intent for the same epoch with another target detected itself as restored. The directed restore check A.3 shows the intent floor is needed. The churn figures are in R-W2, the margin-breach figures in R-W12.
 
-### 2.5 Why H3 to H6 never break H1 or H2, and what a split costs (spec §4.6.13)
+### 2.5 Why H3 to H6 never break H1 or H2, and what a split costs
 
 **Why H3 to H6 never break H1 or H2** (FFG's plausible-liveness lemma). Every earlier source of the witness was a justified point no higher than its current highest justified point, and every earlier target epoch is below the new one; a vote from the highest justified point to the next epoch therefore neither surrounds nor is surrounded by an earlier vote, and uses a new target epoch. For a restored node (H6) the same holds: the votes it forgot had justified sources no higher than the highest justified point it now knows, and target epochs below the epoch it now uses.
 
@@ -98,7 +98,7 @@ Examples, under the decided quorum (Q-W1, option (c)):
 - `n = 3`, `{H1, H2, N}`: `H1` heads and votes for `X`, `H2` for `Y`, `N` signs two heads with one counter, one for each, and votes for both. In the weights `X` and `Y` have one each (`N` counts for none); seniority chooses, and the minority moves. With `q = 3` nothing becomes final while `N` withholds; the provisional head follows the two honest witnesses. With a quorum of more than half (`q = 2`), `X` and `Y` would both be final (D1).
 - `n = 2`, split 1 to 1: seniority chooses; the junior witness moves.
 
-### 2.6 Why seals act through the witnesses (spec §4.6.14)
+### 2.6 Why seals act through the witnesses
 
 S5 stays a validity rule, because validity that depended on which seals a node holds would undo quorum-signed operations
 (Exploits A and B of ADR 0011 §2.7). The witnesses' refusal rule gives the same effect through the fork choice, and
@@ -110,7 +110,7 @@ validity stays a function of ancestors and checkpoints. What follows from it:
 
 - **Why `F`, and not the provisional head or the highest justified point.** The provisional head moves on head messages alone (P8), so an entry that removes `A` reaches it before it is justified; dropping by the provisional head would let that entry shed the very seal that must beat it. A justified point that is not final can still lose to a conflicting justified point of a later epoch (J8 stops only on two of one epoch), and a dropped seal is not offered again by itself (spec §3.7.6 path 6 step 2 offers it again only when the log adds that account), so dropping at justification could lose the seal for the branch that wins. Keeping a seal past a justified removal changes no vote: H3 and H4 c never apply a seal to the source or below it, so an entry justified first still beats a later seal. A final removal never leaves the spine (P2); the seal is then of no further use and is dropped.
 
-### 2.7 Removals at once, additions at finality (spec §4.6.15)
+### 2.7 Removals at once, additions at finality
 
 A removal acts at the gate as soon as the expelling entry is the provisional head, and an addition, a join bundle and a
 key switch wait for finality, so that no key reaches a node that is a member only of a branch that can still lose (G3, K1
@@ -124,7 +124,7 @@ in L2 and L3 for good and receives every later entry, vote, head message and sea
 key, no data plane, no other protocol). Its weight is one witness among the counted set, so it does not move the provisional
 head against the honest majority.
 
-### 2.8 Why the relief from R3 exists (spec §4.6.15)
+### 2.8 Why the relief from R3 exists
 
 Without it, a seal that reaches the witnesses before a complete entry `E` is justified freezes governance whenever an honest administrator approved `E`: the witnesses leave `E` out (H4 c, spec §4.6.14), and the entry that folds the seal in at `E`'s height needs that administrator's vote, which R3 forbids because `E` met its threshold. Example: of `{A, B, C}`, the seed holder of `A` proposes `X` and `C`'s user approves it; `A`'s owner seals `A` before `X` is justified; `X` dies, and the checkpoint at `X`'s parent needs `B` and `C` (more than half of two after the checkpoint). The same with `{A, B}` and a handover approved by `A` and `B`. So, at the client of an administrator, a complete entry `E` at its head height does not count for R3 and R4 or as an open proposal for S4, while conditions a to c of the relief hold (spec §4.6.15).
 
@@ -605,7 +605,7 @@ governance log stays marked for external review. Each row gives the result and t
 | Secrets reaching env, disk or logs | The witness key stays on the node's disk and never appears in a vote, a log, an error or a metric; logs name entry ids, heights, epochs and `PeerId`s, never key bytes (spec §4.6.10). Votes, certificates and evidence are public to the members. Join bundles and `pnet` keys travel E2EE and only to nodes allowed by G3 and K1 |
 | Canonical form of every hashed or signed input | Fixed field lengths and two length bytes, one encoding, rebuilt and compared; `network_id` 1 to 255 bytes with its length byte; canonical Ed25519 `PeerId` (spec §4.2.3 rule 6); heights and the previous id checked against the held entries; deterministic Ed25519 with `verify_strict`, so no second valid signature and no small-order key; entry ids over rebuilt signed messages only; kind `0x03` items in the checkpoint's (kind, key) order and one kind per admission; the grant list strictly ascending; seniority from the log only (spec §4.6.2, §4.6.10, §4.6.11) |
 
-## 7. Answers to the requirements of ADR 0011 §2.7 and spec §4.6.18 CF4
+## 7. Answers to the requirements of ADR 0011 §2.7 (CF4)
 
 **ADR 0011 §2.7, the requirements on witnessed finality:**
 

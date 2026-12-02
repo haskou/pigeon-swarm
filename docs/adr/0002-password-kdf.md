@@ -33,11 +33,11 @@ Values: 2.1.1 (the scheme) and 2.1.2.
 - **`p` is fixed at 4.** `p` changes the output but not the attacker's memory cost, and the sequential implementation gives the defender nothing back from other values, so the window is a single value. A different `p` is a new `alg` id.
 - **Exact pins, only `crates/crypto`.** `alloc` stays off to remove the one-shot API from our own build; `libsignal-account-keys` requests default features, so Cargo's feature unification puts `alloc`, `password-hash` and `rand` back into the product graph. That is why 2.4 forbids the API with a lint and not only by feature choice. A move to 0.6.x is allowed together with libsignal, with the vectors of 2.9 unchanged.
 
-#### 2.1.1 Local key protection: the scheme and its rules (former spec §3.3)
+#### 2.1.1 Local key protection: the scheme and its rules
 
 Sections 2.1.1 to 2.11.1 and 2.13 hold the values and rules of spec §3.3 (except §3.3.8, the web, which
 stays in the spec) and the decision row of the seed and password KDF values. Section numbers written §3.x or §4.x
-inside that text are spec headings; the headings of the blocks name the spec section each part came from.
+inside that text are spec headings.
 The reasons are in the section each block sits in.
 
 The scheme is the current one, with each piece equal or stronger.
@@ -58,7 +58,7 @@ The scheme is the current one, with each piece equal or stronger.
 - **The `SQLCipher` database key is random and wrapped under the root key, never derived** (audit item 3, user 2026-11-12). It is 32 random bytes made once per profile and stored as a 61-byte wrapped record under the root key (AES-256-GCM; version 1 byte, nonce 12, sealed key 32, tag 16; AAD `pigeon.store.sqlcipher.v1` followed by the version; `crates/crypto/src/local_protection/database_key.rs`). A password change therefore re-wraps only the root key, a root-key change only the 61-byte database key, and neither re-encrypts the database; the database key never depends on the password. The consequence is stated in the [threat model §2.2](../security/threat-model.md#22-a-thief-with-the-disk-or-a-copy-of-the-database): a key-file copy made before a password change, together with the old password, still opens the database. Reasons and rejected alternatives: 2.11 of this ADR.
 - When the factor falls back to the OS credential store (T1), the name of the new item is written to a per-profile attempt list before the item is created, so an item whose creation answered late is found and removed later. The list holds at most **8** entries per profile (user decision 2026-11-05); with a full list a new T1 set-up is a temporary failure until a clean-up retires an entry. The key files, the list and the clean-up rules are in §3.15.7.
 
-#### 2.1.2 Argon2id parameters and crates (former spec §3.3.1)
+#### 2.1.2 Argon2id parameters and crates
 
 The reasons are in 2.1 of this ADR.
 
@@ -93,7 +93,7 @@ The type keeps its storage in a fixed `[u8; 1024]` array filled by a bounded wri
 - **Stabilized strings.** Unicode guarantees that normalization of *assigned* characters never changes. A code point unassigned in Unicode 17.0.0 that later gets a decomposition would normalize differently after a crate bump, and the password would look wrong. So **new passwords may not contain unassigned code points or noncharacters**. Every stored password then consists of code points that were stable when it was set. The check never runs at unlock: a refusal there could not be told from a typo, and it would lock out nobody who could set the password. What is left is R6.
 - **Private-use code points are rejected at set time for portability, not for normalization stability.** Normalization never changes them. The reason is that their meaning is defined by the OS, the font or the vendor, so they **cannot be typed portably**: U+F8FF is the Apple logo on macOS and a missing-glyph box on Windows, Linux and most web fonts, with no keyboard path to enter it. A password set with it on one device would be unreproducible on the others and would look like "wrong password", with the seed as the only way back. The same `is_public_assigned` test covers them, at set time only, for the reason above. The UI holds the typed text locally (R3) and may point at the offending character itself; the crypto error stays empty and names no character, position or length.
 
-#### 2.2.1 The password: `Password` and its normalization (former spec §3.3.2)
+#### 2.2.1 The password: `Password` and its normalization
 
 `Password` is the only way a password enters `crates/crypto`. Two constructors share one normalizer: `Password::for_set(&str)` (creating or changing a password) and `Password::for_unlock(&str)` (typing an existing one). Both return `Result<Password, PasswordError>` with the variants `Empty`, `TooLong` and `UnassignedCodePoint`. No `Debug`, `Display`, `Clone`, `Serialize` or `PartialEq`; compile-fail tests (§3.4 invariant 3).
 
@@ -123,7 +123,7 @@ The header cannot be authenticated before it is used: its AAD check needs the ke
 - **The test tuple is not a lower bound of the product window.** It is the window of a separate policy that no product artifact contains. Argon2id at the test tuple is real Argon2id (same crate, same `alg`, same normalization), not fake cryptography. A test that pins a production property runs at the production tuple.
 - **The test tuple's `m` is a test speed value, not a security value**. It carries no security assertion: every production property is pinned at the production tuple (above), and the separation from the product is by type and build (a separate cost policy, compiled only under `test-support`, no runtime selector, the exact-byte test reader, the product reader's `MemoryBelowFloor` refusal, the `test_cost` marker of the product-artifact check), not by the size of `m`. A leaked test-cost wrap would be unacceptable at any `m`, so these guards, not `m`, bound it; a smaller `m` only widens the gap to the floor (16 MiB is 16 times below 256 MiB). A measurement found the 64 MiB tuple to be 55 to 61 % of the `pigeon-sdk` test CPU; 16 MiB cuts its Argon2 cost by about 78 %. The value stays a multiple of `4·p` KiB (canonical header form), stays multi-segment Argon2id with a real fallible allocation, and no test whose assertion depends on `m` exists (no `NotEnoughMemory` threshold between 16 MiB + 256 MiB and 64 MiB + 256 MiB, no duration).
 
-#### 2.3.1 The KDF header and the reader window (former spec §3.3.3)
+#### 2.3.1 The KDF header and the reader window
 
 The header is 30 bytes, little-endian integers, and the first part of the AAD of the wrap (§3.3.7):
 
@@ -165,7 +165,7 @@ Values: 2.4.1 (steps, `Proceed` rules, the ban list).
 - **`alloc_zeroed` or `unsafe` allocation is rejected**: it needs `unsafe` in a crate whose point is to be reviewable; `try_reserve_exact` plus `resize` plus `Zeroizing` is safe code.
 - **The ban list forbids types, not only methods**, because clippy cannot name the default constructors (section 1). Forbidding `Argon2`, `Params` and `ParamsBuilder` outside the one `kdf` module catches `Argon2::default()`, `Params::default()`, `ParamsBuilder::new().build()` and every other way to a hasher with silent parameters. Feature unification makes the guard real, not hypothetical. A `clippy.toml` path that resolves to nothing would forbid nothing silently, so each entry has a negative control that must fire.
 
-#### 2.4.1 The derivation sequence (former spec §3.3.4)
+#### 2.4.1 The derivation sequence
 
 All Argon2 calls in the product go through one function in `crates/crypto` (`kdf::pw_key`, `crates/crypto/src/kdf/derivation.rs`). In this order:
 
@@ -204,7 +204,7 @@ Values: 2.5.1.
 - **`MemoryProbe` is a port** in `crates/platform`, so `crates/crypto` keeps platform `cfg` out (spec §2.2).
 - **The probe per target (`crates/platform/src/memory.rs`).** Linux and Android: `MemAvailable` and `MemTotal` of `/proc/meminfo`, each clamped by the cgroup v2 limits of the process's own cgroup and of every ancestor up to the root of the hierarchy (`memory.max` - `memory.current` for `available`, `memory.max` for `total`). A container or flatpak limit is invisible to `MemAvailable`, which is why the clamp exists. A kernel without `MemAvailable` (before 3.14) gives `None`. Browser (`wasm32`): `None`. Browsers do not expose free memory reliably, so the web never raises the parameters (section 2.8). Every other target (macOS, Windows, ...): `None`. The readings of spec §3.3.5 there (macOS free + inactive + purgeable pages, Windows `ullAvailPhys` of `GlobalMemoryStatusEx`) are not bound yet (spec §3.3.5, "As built"; Windows goes through `pigeon-win32`, ADR 0004 section 11). `None` is the safe answer of the contract: unlock still works and parameters are never raised on a reading that does not exist. An unknown reading lets an unlock proceed without the advisory question and forbids every parameter raise (fail closed).
 
-#### 2.5.1 Raising `m` on unlock; the floor re-wrap (former spec §3.3.5)
+#### 2.5.1 Raising `m` on unlock; the floor re-wrap
 
 "Raised on unlock if the machine allows it" (§3.3) means this policy, the pure function `plan_upgrade` in `crates/crypto/src/kdf/upgrade.rs`:
 
@@ -235,7 +235,7 @@ Values: 2.6.1.
 - **Mode confusion is harmless**: different IKM lengths, labels and salts give different keys, so switching the mode in a stored blob only makes GCM fail.
 - **A weak-but-present factor does not weaken `pw_key`, and a leaked `pw_key` does not give the factor;** both are needed. This is an own construction, flagged for security-lead review.
 
-#### 2.6.1 Combining password and factor (HKDF labels) (former spec §3.3.6)
+#### 2.6.1 Combining password and factor (HKDF labels)
 
 "HKDF-SHA256(pw_key ‖ factor)" (§3.3) is frozen as:
 
@@ -269,7 +269,7 @@ Values: 2.7.1.
 
 A new salt for every wrap means one Argon2 derivation never serves two wraps, and a password change, a raise and a password removal never reuse a key. A password change only re-wraps the root key (spec §3.3), so it costs one derivation and re-encrypts nothing (2.11).
 
-#### 2.7.1 Salt, fresh values, password change; the wrap (former spec §3.3.7)
+#### 2.7.1 Salt, fresh values, password change; the wrap
 
 - **Salt.** 16 bytes from the OS CSPRNG, generated for every wrap: first creation, password change and parameter raise. Never derived from the password and never reused. It is drawn through ADR 0013: the aborting draw path (§3.6) and the hedged derivation of row 5 with `HK` (§3.2); the nonce of the same wrap is row 6. The salt is fresh per wrap whenever the generator works; ADR 0013 §6 R4 (a cloned or twice-resumed VM) states what a constant generator still repeats.
 - **Every re-wrap opens the current wrap first**, in the same call, so the root key, `m` and `pinned` come from a verified tag.
@@ -305,7 +305,7 @@ docker run --rm --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp:exec -e HOME
 sh spikes/s2-argon/openssl_check.sh
 ```
 
-#### 2.9.1 Known-answer vectors (normative) (former spec §3.3.9)
+#### 2.9.1 Known-answer vectors (normative)
 
 The vectors were computed outside this code base: Argon2id v0x13 by the reference C implementation through `argon2-cffi` 25.1.0 (`hash_secret_raw`, type ID, version 19), HKDF per RFC 5869 over Python `hmac` and `hashlib`, NFKC by Python `unicodedata` (Unicode 17.0.0). Each was then re-derived by a second oracle, OpenSSL 3.6.3 (`openssl kdf ARGON2ID`, `openssl kdf HKDF`). The Rust path is also checked against the RFC 9106 §5.3 Argon2id vector through the own-buffer allocation. These are test inputs, not passwords. `crates/crypto` holds them as unit tests with real Argon2 and HKDF (no mocks): `crates/crypto/src/kdf/vectors.rs`. The test must pass unchanged on every `argon2`, `unicode-normalization`, `hkdf` and `sha2` bump.
 
@@ -391,7 +391,7 @@ The `SQLCipher` database key is 32 bytes from the OS CSPRNG, made once per profi
 
 Consequence, stated in the threat model: because the root key and the database key do not change with the password, a key-file copy made before a password change, together with the old password, still unwraps the root key and then the database key and opens the database ([threat model 2.2](../security/threat-model.md#22-a-thief-with-the-disk-or-a-copy-of-the-database); the closer is the M4 work that rotates the root key and the database key after a suspected compromise). The residual is accepted for the normal password change (user decision 2026-10-23); the spec states the rule in [spec 3.3](../architecture/v1-design.md#33-local-key-protection).
 
-#### 2.11.1 The `SQLCipher` database settings (former spec §3.3.10)
+#### 2.11.1 The `SQLCipher` database settings
 
 The client profile database is `SQLCipher` built from bundled sources with a vendored OpenSSL, opened with the raw database key (§3.3, so no PBKDF2). On every open `crates/store` applies, in this order: `cipher_memory_security` `ON` (process-wide, proved before the key statement, so `SQLCipher` wipes its own key and page buffers), the key, the `cipher_version` check (an empty one, a plain `SQLite`, fails the open before any data is written), then `cipher_log_level` `NONE`, the cipher settings a file of this build is written with (`cipher_page_size` 4096, `cipher_hmac_algorithm` `HMAC_SHA512`, `cipher_kdf_algorithm` `PBKDF2_HMAC_SHA512`, `kdf_iter` 256000, inert under the raw key, `cipher_use_hmac` `ON` and `cipher_plaintext_header_size` 0, so a library whose defaults moved refuses the file instead of reading it otherwise; a committed database file, `crates/store/tests/it/database/frozen/`, opens in a test), `secure_delete` `ON` (a deleted secret is not left in a free page), `journal_mode` `DELETE` (a rollback journal; no WAL, whose old frames keep superseded pages), `temp_store` `MEMORY`, `synchronous` `EXTRA` and `fullfsync` `ON`. Every value is read back, and a value that does not read back as set fails the open. Code and the reason for each value: `crates/store/src/database/sqlcipher/policy.rs`, ADR 0006 §2.3. A test decrypts every page with the `openssl` command, independently of `SQLCipher`, to show that a deleted secret cannot be recovered (`a_deleted_secret_cannot_be_recovered_from_the_file`, `crates/store/tests/it/database/sqlcipher.rs`). After every statement `crates/store` reads `PRAGMA cipher_status`, and a page that failed its HMAC fails the operation with `StoreError::ContainerAuthentication` and every later one on that connection (`SQLCipher` zeroes such a page and hands it to `SQLite` as read, so an overflow page would otherwise come back as a zero value tail with no error).
 
@@ -413,6 +413,7 @@ The client profile database is `SQLCipher` built from bundled sources with a ven
 2. Every row change runs inside one `IMMEDIATE` transaction (its own for the single-record operations of `Database`, the caller's for `Transaction`) that reads the head, applies `S := S - e(old) + e(new)` and `W := seq`, and writes the row and the head; the two commit together (rollback journal, `synchronous` `EXTRA`), so a power loss never leaves them apart. Neither `S` nor `W` is cached between transactions (two handles on one file). The no-op paths (a `put_if_absent` that finds a row, a `replace_if` that finds another value) change nothing.
 3. Every open, after the `SQLCipher` checks, runs `PRAGMA quick_check`, then reads the head and then the `name` and the `tag` of every row (never a value) in primary-key order, all three in one `DEFERRED` read transaction so that they see one snapshot (a commit of another handle between them would otherwise look like tampering). `quick_check` is the standard structure check of `SQLite`: it walks every b-tree and the freelist and reports a page used twice or never, a free-page count that does not match the header of page 1 and a page beyond the file; any answer other than the single row `ok` is `StoreError::RecordSetAuthentication`. It covers what the rows cannot show: a freelist trunk page of an older copy put back still lists a page that a later commit took into `records`, so the rows, the sum and the order are current and the next write that needs a page would take that live leaf and overwrite it, and an older page 1 holds an older first trunk, free-page count and page count. An older trunk page or page 1 whose free list or page count differs from the current file is refused; one that agrees with it changes nothing. It reads every page in use (b-tree, overflow and freelist trunk pages), so each of them also passes its page HMAC at the open; a free leaf page is listed, not read, and holds no row. It checks the length of each tag, sums the elements and compares the sum with the head, and checks that each name is strictly greater than the one before in byte order, which is the `BINARY` collation of `name`: any difference is `StoreError::RecordSetAuthentication`. The sum checks which rows the file holds, the order checks that they form a search tree: an interior page of an older copy put back over current leaves that hold the same rows in another layout keeps the sum but sends a lookup to the wrong leaf, so a get would find no row for a name that is there (the scan walks the b-tree itself, with no sort step, so it sees that tree out of order). A value is checked against its tag when it is read, not at the open.
 4. The listing of names reads names only; a value of a listed name is read through a get, which checks it.
+5. The row `profile.format` is a row like any other, so rules 1 to 4 cover it. Its value, its creation and its refusals are in [ADR 0028 section 2.5.9](0028-where-rules-and-ports-live.md#259-the-profile-format-record-and-the-absence-rule).
 
 **Bound.** At rest (a thief, a backup, a sync folder, a local writer without `Kd`): an open accepts only a set of rows whose sum equals the head the store committed. Putting back any subset of older leaf, interior, head or freelist pages or page 1, from one copy or from several, fails the open unless the rows seen are the whole set of one committed state, in name order (an older interior page over leaves of another layout keeps the set but not the order), in a file whose free pages and page-1 header pass `quick_check` (an older freelist trunk or page 1 whose free list or page count differs from the current file does not; one that agrees with it changes nothing), which is a rollback of the whole file: accepted risk R7 (2.10), unchanged. An overflow page is the exception: the open checks the tags of the local parts of the cells, and `quick_check` the overflow chain but not its bytes, so an older overflow page put back under the cell of a current record passes the open and is refused at the read of that record (its tag). That record then cannot be read, overwritten or deleted, because a put, a `replace_if` and a delete read and check the old row first; the other records stay readable, and the recovery of the profile is the seed (spec §3.5). An older leaf whose cell points to an overflow page that now holds another record is refused at the open (the sum). Forging a tag succeeds with probability 2^-256 per try and a set collision with at most 2^-255 per try, and each try costs the victim an open: without `Kd` there is no offline oracle. Inside one session (a writer of the file while the app runs, threat model §2.3): a read can return an earlier whole value of a record, or no value, never a mixed one (the tag); the next open refuses the file, and app writes in between do not repair it, because every write has a new `seq`. The window is until the next open. Cost to the user: a refused open means the profile does not open, and the recovery is the seed (spec §3.5); the same attacker can already delete the file, so no availability is lost that was not lost before.
 
@@ -815,7 +816,7 @@ process hardening. `tests::the_normalizer_is_the_reviewed_version` fails when
 the locked `unicode-normalization` version changes, so a bump re-opens the
 residue review (and the vectors of section 2.9) before it lands.
 
-### 2.13 Decision row of the password KDF values (former spec §1)
+### 2.13 Decision row of the password KDF values
 
 The row of the decision table of the former spec §1 about the seed and password KDF values, as the table states it
 (the seed half of the row is in ADR 0001 2.14). The values it cites are in 2.1.1 to 2.9.1.

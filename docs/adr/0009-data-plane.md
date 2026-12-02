@@ -136,10 +136,6 @@ bullet); checked in the code (`crates/proto/src/limits.rs`, `crates/proto/src/di
   `MAX_RESPONSE_BYTES` (about 1 MiB: `MAX_GET_RESPONSE_BLOB_BYTES` plus 4 KiB of framing), both above the 64 KiB cap,
   bounded by the read and response byte budgets of the mailbox byte budgets (ADR 0021, `docs/guide/node.md`) and by the
   hard limit read before any decoding. That move closes the exception.
-- **Mailbox blobs.** The same protocol carries the mailbox blobs above 64 KiB (M2.7; the cap above versus
-  the 256 KiB bucket of ADR 0021). Until that move, `/pigeon/mailbox/1` carries blobs of up to 256 KiB and answers
-  a `Get` with up to `MAX_RESPONSE_BYTES`, above the 64 KiB cap of the first bullet, bounded by the mailbox byte
-  budgets (ADR 0021, `docs/guide/node.md`).
 
 ## 3. Consequences
 

@@ -160,8 +160,8 @@ pub enum CryptoError {
     SessionBelowFloor,
     /// A secret was offered to a session that is not `0x02` send-ready, or
     /// `Session::encrypt` was called on a session that holds no record yet
-    /// (accepted from a device, no first message bound into it, so no state to
-    /// seal with); nothing was encrypted (ADR 0011 section 2.6, R4; ADR 0021
+    /// (the responder step ran and no first message was opened yet, so no state
+    /// to seal with); nothing was encrypted (ADR 0011 section 2.6, R4; ADR 0021
     /// section 2.5).
     #[error("the session is not send-ready")]
     SessionNotSendReady,

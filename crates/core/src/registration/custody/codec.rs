@@ -16,7 +16,7 @@
 //! trailing bytes, and a record that does not re-encode to exactly its bytes.
 
 use pigeon_crypto::prekeys::MAX_PREKEY_ID;
-use pigeon_proto::directory::{PrekeyBatch, limits::MAX_NODE_PEER_ID_BYTES};
+use pigeon_proto::{challenge::node_peer_id_length_prefix, directory::PrekeyBatch};
 
 use super::{CustodyBatch, Ledger, LedgerError, ListedKeys, MAX_LEDGER_IDS, NodeCustody};
 use crate::record::{LayoutError, RecordReader, RecordWriter, require_canonical};
@@ -186,7 +186,7 @@ fn check_rules(ledger: &Ledger) -> Result<(), LedgerError> {
     let mut seen: Vec<u32> = Vec::new();
     let mut previous_peer: Option<&[u8]> = None;
     for node in &ledger.nodes {
-        if !(1..=MAX_NODE_PEER_ID_BYTES).contains(&node.peer_id.len()) {
+        if node_peer_id_length_prefix(&node.peer_id).is_none() {
             return Err(LedgerError::PeerIdLength);
         }
         if previous_peer.is_some_and(|previous| previous >= node.peer_id.as_slice()) {

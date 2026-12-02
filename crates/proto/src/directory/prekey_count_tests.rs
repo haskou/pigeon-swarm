@@ -167,6 +167,24 @@ fn a_tag_byte_with_the_continuation_bit_set_is_not_canonical() {
     );
 }
 
+/// The wiring of `one_body::skip_varint`; its case table is in
+/// `one_body/tests.rs`.
+#[test]
+fn a_device_id_or_sequence_that_does_not_end_is_malformed_and_a_padded_one_passes() {
+    for tag in [DEVICE_ID, SEQUENCE] {
+        assert_eq!(
+            check_one_time_prekey_count(&[tag, 0x80]),
+            Err(DirectoryEncodingError::Malformed),
+            "{tag:#04x}"
+        );
+        assert_eq!(
+            check_one_time_prekey_count(&[tag, 0x83, 0x00]),
+            Ok(()),
+            "{tag:#04x}"
+        );
+    }
+}
+
 #[test]
 fn the_singular_fields_are_skipped_without_counting() {
     let mut body = vec![ACCOUNT_ID, 32];

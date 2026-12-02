@@ -294,20 +294,6 @@ fn another_account_does_not_confirm_the_session() {
 }
 
 #[test]
-fn a_session_with_no_state_cannot_be_confirmed() {
-    let alice = Peer::of(SEED_V1, 1);
-    let bob = Peer::of(SEED_V2, 2);
-    let published = bob.publish(true);
-    let mut waiting = bob.accept_from(&alice, &published.private).expect("accept");
-
-    assert_eq!(
-        waiting.confirm_send_ready(&alice.peer()),
-        Err(SessionRecordError::NoSessionState)
-    );
-    assert_eq!(waiting.provenance(), SessionProvenance::BoundNotConfirmed);
-}
-
-#[test]
 fn a_new_holder_of_the_id_does_not_inherit_the_send_ready_byte_of_the_old_holder() {
     let bob = Peer::of(SEED_V2, 2);
     let old_holder = Peer::of(SEED_V1, 1);
@@ -525,18 +511,6 @@ fn a_record_of_another_local_account_is_refused() {
     assert_eq!(
         import(&carol, &scene.alice, &row).err(),
         Some(SessionRecordError::Refused)
-    );
-}
-
-#[test]
-fn a_session_with_no_state_exports_nothing() {
-    let alice = Peer::of(SEED_V1, 1);
-    let bob = Peer::of(SEED_V2, 2);
-    let published = bob.publish(true);
-    let waiting = bob.accept_from(&alice, &published.private).expect("accept");
-    assert_eq!(
-        waiting.export_record().err(),
-        Some(SessionRecordError::NotExportable)
     );
 }
 

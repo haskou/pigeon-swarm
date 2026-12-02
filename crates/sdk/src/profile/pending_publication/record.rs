@@ -14,6 +14,7 @@
 //! own, so a test shows each fires without the other covering for it.
 
 use pigeon_core::record::{LayoutError, RecordReader, RecordWriter, require_canonical};
+use pigeon_proto::challenge::node_peer_id_length_prefix;
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
 
 use crate::profile::{ProfileError, StoredRecord};
@@ -103,7 +104,9 @@ impl PendingPublication {
     pub(super) fn encode(&self) -> Result<Vec<u8>, ProfileError> {
         let malformed = || StoredRecord::PendingPublication.malformed();
         let address = self.node_address.as_bytes();
-        if self.node_peer_id.is_empty() || !(1..=MAX_NODE_ADDRESS_BYTES).contains(&address.len()) {
+        if node_peer_id_length_prefix(&self.node_peer_id).is_none()
+            || !(1..=MAX_NODE_ADDRESS_BYTES).contains(&address.len())
+        {
             return Err(malformed());
         }
         let bundle = self.bundle.encode().map_err(|_| malformed())?;
@@ -134,7 +137,7 @@ impl PendingPublication {
     pub(super) fn parse(record: &[u8]) -> Result<Self, ProfileError> {
         let malformed = || StoredRecord::PendingPublication.malformed();
         let fields = read_fields(record).map_err(StoredRecord::PendingPublication.refusing())?;
-        if fields.node_peer_id.is_empty()
+        if node_peer_id_length_prefix(fields.node_peer_id).is_none()
             || !(1..=MAX_NODE_ADDRESS_BYTES).contains(&fields.node_address.len())
         {
             return Err(malformed());

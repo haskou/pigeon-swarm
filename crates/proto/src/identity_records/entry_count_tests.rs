@@ -210,6 +210,24 @@ fn a_packed_value_that_does_not_end_inside_its_field_is_refused() {
     );
 }
 
+/// The wiring of `one_body::skip_varint` for a varint field (here
+/// `IdentityDoc.version`) and a packed value; its case table is in
+/// `one_body/tests.rs`.
+#[test]
+fn a_varint_field_that_does_not_end_is_malformed_and_padded_varints_pass() {
+    assert_eq!(
+        check_entry_counts(IdentityDoc::FIELDS, &[0x10, 0x80]),
+        Err(RecordEncodingError::Malformed)
+    );
+    for padded in [&[0x10, 0x87, 0x00][..], &[0x4a, 0x02, 0x87, 0x00]] {
+        assert_eq!(
+            check_entry_counts(IdentityDoc::FIELDS, padded),
+            Ok(()),
+            "{padded:02x?}"
+        );
+    }
+}
+
 #[test]
 fn the_version_varint_is_skipped_without_counting() {
     for (record, tag, cap, field) in counted_lists() {

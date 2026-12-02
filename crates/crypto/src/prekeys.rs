@@ -348,15 +348,15 @@ impl PublicBundle {
 ///
 /// The one-time, signed and Kyber private keys stay in wiped heap blocks
 /// (`OneTimePrekeySecret`, `SignedPrekeySecret`, `KyberPrekeySecret`)
-/// until [`crate::session::Session::accept_from_device`] builds the libsignal records from
-/// them. The records libsignal holds from then on are not wiped on drop
-/// (residual risks in ADR 0001 section 3; process hardening is the backstop).
-/// No `Debug`, `Clone` or `Serialize`. Borrowed by
-/// [`crate::session::Session::accept_from_device`], which leaves the set whole whatever
-/// becomes of the first message. The store keeps them only sealed under
-/// the root key: `PrivatePrekeys::seal` and `PrivatePrekeys::open` in
-/// `crate::local_protection::prekey_wrap`, which hold at most
-/// [`MAX_HELD_ONE_TIME_PREKEYS`] one-time prekeys.
+/// until the open of a first message
+/// ([`crate::session::first_message::UnboundFirstMessage::open`]) builds the
+/// libsignal records from them. The records libsignal holds from then on are
+/// not wiped on drop (residual risks in ADR 0001 section 3; process hardening
+/// is the backstop). No `Debug`, `Clone` or `Serialize`. Borrowed by that
+/// open, which leaves the set whole whatever becomes of the first message. The
+/// store keeps them only sealed under the root key: `PrivatePrekeys::seal` and
+/// `PrivatePrekeys::open` in `crate::local_protection::prekey_wrap`, which hold
+/// at most [`MAX_HELD_ONE_TIME_PREKEYS`] one-time prekeys.
 pub struct PrivatePrekeys {
     pub(crate) registration_id: u32,
     pub(crate) device_id: DeviceId,

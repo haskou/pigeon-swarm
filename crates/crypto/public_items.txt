@@ -1151,7 +1151,6 @@ fn seed::Seed::identity_pq(&self)->Result<IdentityPqKey,CryptoError>
 fn seed::Seed::parse_typed(input:&str)->Result<Self,SeedError>
 fn seed::Seed::provision_into(&self,plaintext:&mut ProvisioningPlaintext)->Result<(),ProvisioningError>
 fn seed::SeedGroups::indexes(self)->impl Iterator<Item=usize>
-fn session::Session::accept_from_device(own:&IdentityPrivateKey,own_keys:&AccountKeys,prekeys:&PrivatePrekeys,remote:&SessionPeer,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::Session::decrypt(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u8>>,CryptoError>
 fn session::Session::encrypt(&mut self,plaintext:&[u8])->Result<Vec<u8>,CryptoError>
 fn session::binding::PendingBinding<'_>::seal(self,plaintext:&[u8])->Result<Vec<u8>,BindingError>

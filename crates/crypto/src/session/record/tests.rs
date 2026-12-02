@@ -10,7 +10,7 @@ use crate::mothers;
 use crate::secret_payload::SecretPayload;
 use crate::session::binding::BindingError;
 use crate::session::fixture::{Party, SEED_A, SEED_B, SEED_C, clock, receive_first};
-use crate::session::provenance::Provenance;
+use crate::session::provenance::{Provenance, SessionProvenance};
 
 fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
 
@@ -101,6 +101,29 @@ fn a_record_of_another_account_under_the_right_address_is_not_confirmed() {
     assert_eq!(
         at_bob.confirm_send_ready(&alice.peer()),
         Err(SessionRecordError::DeviceMismatch)
+    );
+}
+
+#[test]
+fn a_session_with_no_state_cannot_be_confirmed() {
+    let (alice, bob) = (Party::of(SEED_A, 1), Party::of(SEED_B, 2));
+    let mut waiting = bob.accepted_from(&alice, &bob.publish().private);
+
+    assert_eq!(
+        waiting.confirm_send_ready(&alice.peer()),
+        Err(SessionRecordError::NoSessionState)
+    );
+    assert_eq!(waiting.provenance(), SessionProvenance::BoundNotConfirmed);
+}
+
+#[test]
+fn a_session_with_no_state_exports_nothing() {
+    let (alice, bob) = (Party::of(SEED_A, 1), Party::of(SEED_B, 2));
+    let waiting = bob.accepted_from(&alice, &bob.publish().private);
+
+    assert_eq!(
+        waiting.export_record().err(),
+        Some(SessionRecordError::NotExportable)
     );
 }
 

@@ -9,7 +9,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::shared::Profile;
-use pigeon_store::batch_sequence::{MAX_NODE_PEER_ID_BYTES, highest_sent, raise_if, record_sent};
+use pigeon_proto::challenge::MAX_NODE_PEER_ID_BYTES;
+use pigeon_store::batch_sequence::{highest_sent, raise_if, record_sent};
 use pigeon_store::error::{BatchSequenceError, StoreError};
 
 const NODE_A: &[u8] = b"a node peer id";
@@ -189,6 +190,12 @@ fn a_peer_id_of_no_bytes_or_above_the_cap_is_refused_everywhere() {
         );
         assert_eq!(
             record_sent(&profile.database, peer_id, 1),
+            Err(StoreError::BatchSequence(
+                BatchSequenceError::NodePeerIdInvalid
+            ))
+        );
+        assert_eq!(
+            raise_if(&profile.database, peer_id, None, 1),
             Err(StoreError::BatchSequence(
                 BatchSequenceError::NodePeerIdInvalid
             ))

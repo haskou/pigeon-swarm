@@ -68,11 +68,11 @@ impl Session {
     /// The state checks of the plain `encrypt`, on one load of the record for
     /// the remote device. Nothing is encrypted and nothing changes on a refusal.
     ///
-    /// A session with no record (accepted from a device, no first message bound
-    /// into it yet) has no state to seal with, so it is not send-ready (ADR 0021
-    /// section 2.5; ADR 0011 section 2.6, R4): `SessionNotSendReady`, the class
-    /// the sdk send rule gives the same session. A record whose current state is
-    /// still session-starting needs the CB1 binding (rule I1):
+    /// A session with no record (the responder step ran and no first message
+    /// was opened yet) has no state to seal with, so it is not send-ready (ADR
+    /// 0021 section 2.5; ADR 0011 section 2.6, R4): `SessionNotSendReady`, the
+    /// class the sdk send rule gives the same session. A record whose current
+    /// state is still session-starting needs the CB1 binding (rule I1):
     /// `BindingRequired`. libsignal sets the pending Kyber ciphertext when it
     /// starts a state and clears it when the state decrypts a reply.
     pub(super) fn refuse_unless_sealable(&self) -> Result<(), CryptoError> {

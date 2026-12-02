@@ -757,7 +757,7 @@ hex(AccountId) "." hex(SHA-256("pigeon.device-address.v1" || device_auth_public_
 
 (`crates/crypto/src/address.rs`, `device_address`; the hash prefix is registered in §3.13.10, A13). A new device under a reused id is a different address, so no session opened with the revoked holder can be found for it: the sender finds no session, libsignal refuses to encrypt (`SessionNotFound`), and a new session is started from the new device's bundle. The names are not libsignal service ids, so libsignal leaves addresses out of the message MAC (`SignalMessage::serialize_addresses`, `rust/protocol/src/protocol.rs`); the address only selects the session, and nothing on the wire changes.
 
-The peer of a device-bound session is a `RemoteDevice`, which only `VerifiedDeviceList::active_device` makes (the active holder of an id in a verified list): `Session::initiate_to_device_with_registration_id` and `Session::accept_from_device`; the session that `accept_from_device` returns refuses a `PreKeySignalMessage` in `Session::decrypt` (`BindingRequired`), so a first message goes through `PendingFirstMessage::bind`. There is no constructor that names a peer by account and device id only: every session is made through `RemoteDevice`, so an id that is reused is always a different address.
+The peer of a device-bound session is a `RemoteDevice`, which only `VerifiedDeviceList::active_device` makes (the active holder of an id in a verified list): `Session::initiate_to_device_with_registration_id` and `UnboundFirstMessage::bind`; every session refuses a `PreKeySignalMessage` in `Session::decrypt` (`BindingRequired`), so a first message goes through `PendingFirstMessage::bind`. There is no constructor that names a peer by account and device id only: every session is made through `RemoteDevice`, so an id that is reused is always a different address.
 
 ##### What a device id proves
 
@@ -1665,10 +1665,9 @@ A one-to-one libsignal session: PQXDH key agreement and the Double Ratchet
 
 The initiator builds a session from the verified bundle of one device
 (`Session::initiate_to_device_with_registration_id`); the responder builds
-one from the private halves of the bundle it published
-(`Session::accept_from_device`) and the first message it receives completes
-the handshake; first messages go through `UnboundFirstMessage::open`
-(`crates/crypto/src/session/first_message.rs`). Messages are framed with a one-byte type tag (see `framing`)
+one from the private halves of the bundle it published by opening the first
+message it receives (`UnboundFirstMessage::open`,
+`crates/crypto/src/session/first_message.rs`), which completes the handshake. Messages are framed with a one-byte type tag (see `framing`)
 and travel as opaque bytes.
 
 While it is used a session's state is in memory, in stores implemented

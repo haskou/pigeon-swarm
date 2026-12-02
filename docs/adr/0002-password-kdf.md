@@ -812,8 +812,8 @@ stack (`TinyVec`), and a segment longer than that (a base letter with 4 or
 more combining marks, or a compatibility expansion such as U+FDFA, 18
 characters) spills to a heap `Vec` that is freed without wiping. Ordinary
 text never spills. These are accepted risks of the ADR; the mitigation is
-process hardening. `tests::the_normalizer_is_the_reviewed_version` fails when
-the locked `unicode-normalization` version changes, so a bump re-opens the
+process hardening. The `[bans] allow` list of `deny.toml` holds the exact
+`unicode-normalization` version and refuses any other, so a bump re-opens the
 residue review (and the vectors of section 2.9) before it lands.
 
 ### 2.13 Decision row of the password KDF values

@@ -299,19 +299,32 @@ fn an_address_over_the_cap_is_not_written_and_one_at_the_cap_is() {
 }
 
 #[test]
-fn a_publication_for_an_empty_peer_id_is_not_written() {
+fn a_publication_for_a_peer_id_of_no_bytes_or_256_bytes_is_not_written() {
     let disk = disk();
     let (pending, _private) = publication(&disk.profile);
     let (bundle, batch) = pending.into_messages();
-    let no_peer = PendingPublication::new(Vec::new(), ADDRESS.to_owned(), bundle, batch);
 
-    assert!(matches!(
-        disk.profile.keep_pending_publication(&no_peer),
-        Err(ProfileError::StoredRecordMalformed(
-            StoredRecord::PendingPublication
-        ))
-    ));
-    assert!(disk.profile.database.get(RECORD_NAME).unwrap().is_none());
+    for length in [0, 256] {
+        let refused = PendingPublication::new(
+            vec![1; length],
+            ADDRESS.to_owned(),
+            bundle.clone(),
+            batch.clone(),
+        );
+        assert!(
+            matches!(
+                disk.profile.keep_pending_publication(&refused),
+                Err(ProfileError::StoredRecordMalformed(
+                    StoredRecord::PendingPublication
+                ))
+            ),
+            "{length} bytes"
+        );
+        assert!(
+            disk.profile.database.get(RECORD_NAME).unwrap().is_none(),
+            "{length} bytes"
+        );
+    }
 }
 
 /// The reader of a record refuses a record cut at any byte, as the structure

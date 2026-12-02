@@ -4,7 +4,8 @@
 //! `/pigeon/directory/0` request and response decoders of [`crate::directory`], so
 //! the arithmetic and the varint rules exist once. The entry walk of a
 //! mailbox blob response reads its fields through `split_length_delimited`,
-//! the same reader.
+//! the same reader, and the entry counts of the directory and identity
+//! records pass over a varint field through `skip_varint`.
 //!
 //! The check runs before protobuf reads anything. A protobuf `oneof` keeps the
 //! last body it reads, so the first byte of a message does not fix the kind of
@@ -97,28 +98,47 @@ const fn is_length_delimited_tag(tag: u8) -> bool {
     tag < 0x80 && tag >> 3 != 0 && tag & 0x07 == LENGTH_DELIMITED
 }
 
+/// The bytes after the varint at the start of `bytes`. A padded varint passes:
+/// the canonical re-encode check that follows protobuf refuses it. The value is
+/// not read, so a 64-bit value passes on a 32-bit target too.
+///
+/// # Errors
+/// [`OneBodyError::Malformed`] for a varint that does not end or does not fit
+/// 64 bits.
+pub(crate) fn skip_varint(bytes: &[u8]) -> Result<&[u8], OneBodyError> {
+    varint_end(bytes)
+        .and_then(|end| bytes.get(end..))
+        .ok_or(OneBodyError::Malformed)
+}
+
 /// The value and the encoded length of the length varint at the start of
-/// `bytes`. A varint has at most 10 bytes; one whose last byte is zero after a
-/// first byte has a shorter encoding and is not canonical.
+/// `bytes`. One whose last byte is zero after a first byte has a shorter
+/// encoding and is not canonical.
 fn read_length_varint(bytes: &[u8]) -> Result<(usize, usize), OneBodyError> {
-    let mut value: u64 = 0;
-    for (index, byte) in bytes.iter().take(MAX_VARINT_BYTES).enumerate() {
-        let payload = u64::from(byte & 0x7F);
-        // The tenth byte holds bit 63 only; more would not fit 64 bits.
-        if index == MAX_VARINT_BYTES - 1 && payload > 1 {
-            return Err(OneBodyError::Malformed);
-        }
-        let shift = 7 * u32::try_from(index).map_err(|_| OneBodyError::Malformed)?;
-        value |= payload << shift;
-        if byte & 0x80 == 0 {
-            if index > 0 && *byte == 0 {
-                return Err(OneBodyError::NotCanonical);
-            }
-            let value = usize::try_from(value).map_err(|_| OneBodyError::Malformed)?;
-            return Ok((value, index + 1));
-        }
+    let end = varint_end(bytes).ok_or(OneBodyError::Malformed)?;
+    let varint = bytes.get(..end).unwrap_or_default();
+    if end > 1 && varint.last() == Some(&0) {
+        return Err(OneBodyError::NotCanonical);
     }
-    Err(OneBodyError::Malformed)
+    let value = varint
+        .iter()
+        .rev()
+        .fold(0_u64, |value, byte| (value << 7) + u64::from(byte & 0x7F));
+    let value = usize::try_from(value).map_err(|_| OneBodyError::Malformed)?;
+    Ok((value, end))
+}
+
+/// The length of the varint at the start of `bytes`: `None` when it does not
+/// end within [`MAX_VARINT_BYTES`], or when it does not fit 64 bits (the tenth
+/// byte holds bit 63 only).
+fn varint_end(bytes: &[u8]) -> Option<usize> {
+    let last = bytes
+        .iter()
+        .take(MAX_VARINT_BYTES)
+        .position(|byte| byte & 0x80 == 0)?;
+    let fits_64_bits =
+        last < MAX_VARINT_BYTES - 1 || bytes.get(last).is_some_and(|byte| *byte <= 1);
+    fits_64_bits.then_some(last + 1)
 }
 
 #[cfg(test)]

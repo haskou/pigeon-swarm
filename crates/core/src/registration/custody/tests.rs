@@ -221,6 +221,23 @@ fn a_record_the_writer_would_not_produce_is_refused() {
 }
 
 #[test]
+fn a_peer_id_of_no_bytes_or_256_bytes_is_never_written() {
+    let of_peer = |peer: &[u8]| Ledger::of(vec![node(peer, 1, vec![batch(1, &[1], false)])]);
+    for length in [0, 256] {
+        assert_eq!(
+            codec::encode(&of_peer(&vec![1; length])),
+            Err(LedgerError::PeerIdLength),
+            "{length} bytes"
+        );
+    }
+    let at_cap = of_peer(&[1; 255]);
+    assert_eq!(
+        codec::decode(&codec::encode(&at_cap).unwrap()).unwrap(),
+        at_cap
+    );
+}
+
+#[test]
 fn nodes_ids_and_sequences_must_be_in_order_and_unique() {
     let unordered_nodes = Ledger::of(vec![
         node(OTHER_PEER, 1, vec![batch(1, &[1], false)]),

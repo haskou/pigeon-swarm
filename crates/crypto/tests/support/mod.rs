@@ -300,22 +300,6 @@ impl Peer {
         )
     }
 
-    /// This device prepares to receive the first message of `initiator`, with
-    /// the prekeys it holds.
-    pub fn accept_from(
-        &self,
-        initiator: &Self,
-        prekeys: &PrivatePrekeys,
-    ) -> Result<Session, CryptoError> {
-        Session::accept_from_device(
-            &self.identity,
-            &self.keys,
-            prekeys,
-            &initiator.peer(),
-            clock(),
-        )
-    }
-
     /// The first message of `session`, which this peer started: the CB1
     /// binding followed by `payload`, the shape of core's frame without the
     /// records (ADR 0011 section 2.6, I4). A plain `Session::encrypt` refuses a

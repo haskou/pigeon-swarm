@@ -2,9 +2,9 @@
 //! A one-to-one libsignal session: PQXDH key agreement and the Double Ratchet
 //! (spec section 3.2, spike S1). The initiator builds it from the verified
 //! bundle of one device ([`Session::initiate_to_device_with_registration_id`]),
-//! the responder from the private halves it published
-//! ([`Session::accept_from_device`]); messages carry a one-byte type tag
-//! (`framing`).
+//! the responder from the private halves it published, by opening a first
+//! message ([`first_message::UnboundFirstMessage`]); messages carry a one-byte
+//! type tag (`framing`).
 //!
 //! `record` is the stored form, `provenance` says whether it may send a secret
 //! (ADR 0011 section 2.6, R1 to R3); no libsignal type is public. The guard (I1
@@ -26,16 +26,12 @@ use zeroize::Zeroizing;
 // The unit tests of this module reach `device_address` through `use super::*`.
 #[cfg(test)]
 use crate::address::device_address;
-use crate::address::protocol_address;
 use crate::clock::Clock;
 use crate::error::{CryptoError, map_protocol_error};
 use crate::framing;
-use crate::identity::IdentityPrivateKey;
-use crate::identity_records::AccountKeys;
 #[cfg(test)]
 use crate::identity_records::device_list::RemoteDevice;
 use crate::keys::store::LocalIdentityStore;
-use crate::prekeys::PrivatePrekeys;
 use crate::random::AbortingRng;
 use crate::ready::run_ready;
 #[cfg(test)]
@@ -43,7 +39,6 @@ use crate::{device::DeviceId, registration_id::RegistrationId};
 use addressing::GuardedSessions;
 use binding::Initiation;
 use decrypt::{KyberPreKeys, decrypt_wrapped};
-use peer::{SessionPeer, own_account};
 use provenance::Provenance;
 use record::StoredSnapshot;
 
@@ -94,11 +89,12 @@ pub const MAX_CIPHERTEXT_BYTES: usize = MAX_PLAINTEXT_BYTES + CIPHERTEXT_OVERHEA
 /// ADR 0001 section 2.7 rule 3 says the identity private key is derived inside
 /// one function scope. A session lives across many calls and libsignal asks the
 /// identity store for the key pair on every one, so the session keeps a heap
-/// copy of the 32-byte [`IdentityPrivateKey`] (`Zeroizing`, wiped when the
-/// session is dropped). That is the cache form rule 3 allows ("cache the
-/// 32-byte `IdentityPrivateKey`, never libsignal types"); the libsignal pair is
-/// still rebuilt per call and never stored (see `keys::store`). The copy
-/// lives exactly as long as the `Session`.
+/// copy of the 32-byte
+/// [`IdentityPrivateKey`](crate::identity::IdentityPrivateKey)
+/// (`Zeroizing`, wiped when the session is dropped). That is the cache form
+/// rule 3 allows ("cache the 32-byte `IdentityPrivateKey`, never libsignal
+/// types"); the libsignal pair is still rebuilt per call and never stored (see
+/// `keys::store`). The copy lives exactly as long as the `Session`.
 pub struct Session {
     local: ProtocolAddress,
     remote: ProtocolAddress,
@@ -125,45 +121,6 @@ pub struct Session {
 }
 
 impl Session {
-    /// Prepares the responder side from the private prekeys of the bundle that
-    /// was published, for a first message from the device `remote` names, bound
-    /// to that device's key (decision S2). `remote` comes from the sender's
-    /// verified `DeviceList` with its account's verified keys; the identity key
-    /// inside the first message must be exactly `remote`'s key. `own_keys` are
-    /// this account's keys (`RecordSigner::new` over the own seed pair). The
-    /// private prekeys are only borrowed: the
-    /// session copies the records it needs, so a first message that fails to
-    /// open (garbled, replayed or forged) leaves the held set intact. A
-    /// one-time prekey starts one session, and removing the spent one is the
-    /// caller's step after a successful open
-    /// (`PrivatePrekeys::remove_one_time_prekey`).
-    ///
-    /// First messages go through `session::first_message::UnboundFirstMessage`;
-    /// the session this returns refuses a `PreKeySignalMessage` in
-    /// [`Session::decrypt`] ([`CryptoError::BindingRequired`]).
-    ///
-    /// # Errors
-    ///
-    /// [`CryptoError::UnpairedIdentityKeys`] if `own_keys` are not the keys of
-    /// `own`; [`CryptoError::Internal`] if the prekeys cannot be loaded.
-    pub fn accept_from_device(
-        own: &IdentityPrivateKey,
-        own_keys: &AccountKeys,
-        prekeys: &PrivatePrekeys,
-        remote: &SessionPeer,
-        clock: Arc<dyn Clock>,
-    ) -> Result<Self, CryptoError> {
-        let local = protocol_address(&own_account(own, own_keys)?, prekeys.device_id)?;
-        Self::accept_at(
-            own,
-            prekeys,
-            local,
-            remote.address()?,
-            *remote.identity_key(),
-            clock,
-        )
-    }
-
     /// Encrypts `plaintext` for the remote device.
     ///
     /// The output is the framed ciphertext. Until the first reply is decrypted
@@ -175,9 +132,9 @@ impl Session {
     /// 0011 section 2.6), so it goes through [`Session::session_binding`] and
     /// `PendingBinding::seal`. Once the state has decrypted a reply, and for a
     /// state the peer started, this is the call. A session that holds no record
-    /// yet (accepted from a device, no first message bound into it) has no state
-    /// to seal with and is not send-ready. Both refusals come before libsignal
-    /// is touched, so nothing advances.
+    /// yet (the responder step ran and no first message was opened yet) has no
+    /// state to seal with and is not send-ready. Both refusals come before
+    /// libsignal is touched, so nothing advances.
     ///
     /// This call does not read the provenance: a secret goes through
     /// `SecretPayload::encrypt`, which does, and the send rule for every other

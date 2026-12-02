@@ -273,7 +273,7 @@ impl DeviceSet {
 /// A device that a verified `DeviceList` lists as the active holder of its
 /// id: the account, the id and the device key. The only way to name a peer
 /// for a device-bound session (`Session::initiate_to_device_with_registration_id`,
-/// `Session::accept_from_device`; decision S2): its libsignal address includes
+/// `UnboundFirstMessage::bind`; decision S2): its libsignal address includes
 /// the key, so a new holder of a reused id is a new address. Made only by
 /// [`VerifiedDeviceList::active_device`] and `DeviceListJoin::active_device`.
 /// Public data.

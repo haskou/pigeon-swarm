@@ -105,14 +105,7 @@ fn initiate_with_a_non_canonical_one_time_prekey_is_an_invalid_bundle() {
 /// Bob's session accepted from Alice's device, with no first message bound
 /// into it: the store holds no record for Alice.
 fn accepted_with_no_record(alice: &Party, bob: &Party, published: &Published) -> Session {
-    let accepted = Session::accept_from_device(
-        &bob.identity,
-        &bob.keys,
-        &published.private,
-        &alice.peer(),
-        clock(),
-    )
-    .expect("accept");
+    let accepted = bob.accepted_from(alice, &published.private);
     assert!(holds_no_record(&accepted));
     accepted
 }

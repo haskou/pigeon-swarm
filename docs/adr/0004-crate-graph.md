@@ -26,7 +26,7 @@
 
 Spec §2.2 fixes two chains, `crypto` ← `core` ← `sdk` ← {`client`, `cli`, `sdk-node`} and
 `node` → {`proto`, `crypto`, `net`} (never `core` or `sdk`). It does not say where `proto`, `store`,
-`net` and `platform` sit; this ADR fixes the whole graph (section 3). Two edges go beyond the spec's
+`net` and `platform` sit; this ADR fixes the whole graph (section 3). Two edges go beyond those
 chains:
 
 1. **`crypto -> platform`.** spec §3.13.5 rule 11: the heap buffers of `Seed`, `IdentityPrivateKey` and
@@ -87,7 +87,7 @@ normal-dependency cycle but accepts one closed by a dev-dependency, so the guard
    use cryptographic libraries (§2.2, `[crypto]` of `metadata_check.py`), and that rule applies to `platform` too:
    `platform` allocates, locks and wipes bytes, it never derives, encrypts or signs.
 3. **`node -> platform` is allowed** (process hardening). `node` already reaches `platform`
-   through `net`; the direct edge only lets it name `harden_process`. `node` still never reaches
+   through `crypto`; the direct edge only lets it name `harden_process`. `node` still never reaches
    `core` or `sdk`, not even transitively.
 4. **The clock conflict is resolved by moving the `Clock` trait into `platform`.** The port is a
    generic time source, not cryptography. `pigeon_platform::clock` defines the trait and the `SystemClock`
@@ -228,7 +228,7 @@ amendment adds an entry, reviewed by security-lead. The feature-unification effe
 follow-up is in section 13.3. The check reads `Cargo.lock` only, so it runs offline on
 hand-written fixtures.
 
-**The decision row of the spec table** (the recorded exceptions, as the table of the design states them):
+**The decision row** (the recorded exceptions):
 
 | Topic | Decision |
 |---|---|
@@ -322,7 +322,7 @@ DACL or WER calls) and a scoped exception inside `platform` (option B: it would 
 more code and every other platform `cfg`).
 
 **Decision.** The values are in section 13.3, "The Win32 leaf". Items 1 to 4 below are items 1 to 4 there, item 5 is
-items 5 and 6 there, item 6 is item 7 there and item 7 is item 8 there. Item 8 is recorded here only.
+items 5 and 6 there, item 6 is item 7 there and item 7 is item 8 there. Item 8 is part of item 5 there.
 
 1. **One crate, `pigeon-win32`, in `crates/win32`.** A leaf with one dependent, `pigeon-platform`. The two rows of
    the section 3 table carry the edge, so a second dependent fails `[direction]`. `platform` stays a leaf of the
@@ -333,7 +333,7 @@ items 5 and 6 there, item 6 is item 7 there and item 7 is item 8 there. Item 8 i
    `Display`, `Clone` or `Serialize` and zeroizes on `clear`, on drop and on a failed read. Nothing else in the
    crate touches a secret and nothing in it is a cryptographic primitive.
 4. **The five functions** (durable rename, owner-only access, console input, crash-dump control, memory status) and
-   what each does are in the spec. The rename is three steps (flush the source, move with write-through, flush the
+   what each does are in section 13.3, "The Win32 leaf", item 4. The rename is three steps (flush the source, move with write-through, flush the
    moved file), so the new name never points at data that is still only in the cache; its flag set is the one of
    the power-loss rule.
 5. **`unsafe_code` stays `forbid` everywhere else, held by the compiler and one manifest rule.** `rustc` refuses an
@@ -342,24 +342,16 @@ items 5 and 6 there, item 6 is item 7 there and item 7 is item 8 there. Item 8 i
    outside the manifests were probed: only `--cap-lints` lifts the `forbid`, through every variable that carries
    rustc flags, so the build files that can carry the cap are gate paths and the compiler oracle refuses the cap
    in the environment of the build (rows 6 and 7 of ADR 0029). The levels, the variables, the tests and the
-   holders are written once, in the spec, §2.2.1, "The Win32 leaf", item 6.
+   holders are written once, in section 13.3, "The Win32 leaf", item 6.
 6. **A closed `windows-sys` feature list**, so the binding surface of the leaf cannot grow without a reviewed change
-   of the list, the manifest and the spec.
+   of the list, the manifest and this ADR.
 7. **Platform `cfg` in `win32`.** The Windows half exists only under `cfg(windows)`, so `Rule::PlatformCfg`
    exempts `pigeon-win32` like `pigeon-platform` and scans every other member as before.
-8. **Recorded exception: two planted generators in test trees.** `crates/cli/tests/generator_check/planted_generator.rs`
-   and `crates/node/tests/generator_check/planted_generator.rs` hold raw `unsafe` (a shadow of the C library's
-   `getrandom` that the test loads with `LD_PRELOAD` into the real binary). They are not cargo targets: the tests
-   compile them with plain `rustc` at test time, so the workspace `forbid` of item 5 does not reach them, and
-   no safe form exists, because a preloaded shadow of a C symbol is an `extern "C"` definition. What holds them is review
-   of those two paths: a diff that touches either file is read as `unsafe` code by the reviewer of its card, and no guard
-   scans them. Nothing else in a test tree is built that way: the seccomp filter of the `pigeon-cli` core-limit
-   test comes from the `seccompiler` crate behind the `test-support` feature of `pigeon-platform`, so that test holds no
-   `unsafe` and compiles nothing.
+8. **Recorded exception: two planted generators in test trees.** Section 13.3, "The Win32 leaf", item 5.
 
 **Consequences.**
 
-- Review holds what no guard reads (section 13.3, "The Win32 leaf", item 9) and the two files of item 8.
+- Review holds what no guard reads: section 13.3, "The Win32 leaf", item 9, and the two files of item 5.
 - Windows behaviour is proved by unit tests built for a Windows target and run on real runners; a Linux CI run proves the portable half and the type-check of the Windows half.
 
 **Source.** User decision 2026-11-01 (option C of the runners question); the Win32 documentation of
@@ -386,7 +378,7 @@ list of disk words).
 **Decision.**
 
 1. **One crate, `pigeon-new-device` (`crates/new-device`, library `pigeon_new_device`).** It holds the new-device state
-   machine of ADR 0025 sections 2.8.3 to 2.8.5: accept the provisioning, wait for the confirmation of the safety number,
+   machine of ADR 0025 sections 2.8.3 to 2.8.5: accept the provisioning, wait for the confirmation of the account number,
    send the one reply, wait for the `DeviceList` that lists the device, wipe on every other exit.
 2. **Edges** (the four rows of section 3). Out: `crypto` (keys, bundle types, `Clock`, `MonotonicClock`), `proto` (the
    wire types of `/pigeon/mailbox/1` and `/pigeon/directory/0` that the connector port names, the directory layer being
@@ -473,11 +465,7 @@ fixture tests of `tools/guards/tests/clippy_bans.rs` on the pinned toolchain; th
 
 ## 13. Values: the crate list, the dependency rules and the decision rows
 
-The values and rules that sections 1 to 12 give the reasons for. They are the text of the design document sections
-2.1 (structure), 2.2 (dependency rules) and 2.2.1 (crate graph), the `sdk` and `cli` bullets of its section 5 and the
-rows of its decision table about the crate graph, moved here on 2026-11-24. `just guards` checks
-13.3; the tables of sections 3 and 9 are the ones that `tools/guards/tests/adr_graph.rs` reads. What the workspace does
-not build yet is marked "Not built yet", as of that date.
+The values and rules that sections 1 to 12 give the reasons for: the crate list (13.1), the dependency rules (13.2), the values and rules of the crate graph (13.3), the `sdk` and `cli` crates (13.4) and the decision rows about the crate graph (13.5). `just guards` checks 13.3; the tables of sections 3 and 9 are the ones that `tools/guards/tests/adr_graph.rs` reads. What the workspace does not build yet is marked "Not built yet".
 
 ### 13.1 Structure
 
@@ -513,8 +501,7 @@ transport adapters of `platform` and the node discovery and selection (`net` hol
 `/pigeon/directory/0` and `/pigeon/mailbox/1` and the byte budget; their wire layers are in `proto`); the swarms, the governance, the administration and the serving of
 the web client of `node` (it is the public-network mailbox node, and its manifest has no feature for the web); the
 `napi-rs` binding of `sdk-node` (an empty skeleton); the Dioxus UI of `client` (a placeholder that holds the start-up
-guards). Every crate and folder of the listing exists, except `libp2p-client` (ADR 0028 section 2.4), and `store` has
-no record backend trait yet.
+guards). Every crate and folder of the listing exists, except `libp2p-client` (ADR 0028 section 2.4).
 
 ### 13.2 Dependency rules (checked in CI)
 
@@ -601,11 +588,11 @@ The values and rules of this ADR follow; sections 1 to 12 hold the reasons. The 
    - `console::ConsoleInput`: raw mode without echo, line editing or `Ctrl-C` processing for its life, restored on drop (also on unwind); `Ctrl-C` arrives as a unit so the caller ends the read with the mode put back.
    - `dump::disable_crash_dumps`: the error mode (`SetErrorMode` with the three "no dialog" bits, read back), an unhandled-exception filter that ends the process without the default filter (which is what starts WER and its dump), and `WerSetFlags` (no heap, no UI), reported per control. A fail-fast (`abort`) bypasses the filter and goes to WER, so a `LocalDumps` policy still gets a dump there: that residual is the caller's to state.
    - `memory::read_memory_status`: `GlobalMemoryStatusEx`, `available` never above `total`.
-5. `unsafe_code` is `forbid` in the root `[workspace.lints.rust]` and every member inherits it with `[lints] workspace = true`, except the leaf. Under `forbid`, `rustc` refuses an `allow(unsafe_code)` anywhere in the crate (error E0453), including one behind `cfg_attr`; the test `tools/guards/tests/unsafe_leaf.rs` runs `rustc` on a probe member with each spelling and requires E0453. That holds only for a member that inherits the table, so `[unsafe-leaf]` fails on a member other than the leaf without `[lints] workspace = true` or with any other key under `lints` (a `[lints.rust]` table, a dotted or inline spelling, a `[workspace]` table with `lints`), and on a root table whose `unsafe_code` is not `"forbid"`. The rule reads each manifest as TOML, as Cargo does, so text inside a multi-line string cannot pass for `[lints]` or `workspace = true` (fixtures `bad-unsafe-leaf-fake-{inheritance,forbid,entry}`). The leaf has a lints table of its own, because Cargo does not merge `workspace = true` with other keys: the guard requires it to be the workspace table with `unsafe_code = "deny"` (each module with `unsafe` opts in with `#[allow(unsafe_code)]` on its own `mod`, so the portable half cannot hold one) and `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block` added at `deny`, and nothing else.
-6. Flags from outside the manifests: only the lint cap (`--cap-lints`) lifts the `forbid`; `-A`, `-W`, `-D` and `--force-warn` on `unsafe_code` do not. The levels, the variables that carry the cap, the tests and the holders are written once, in the spec, §2.2.1, "The Win32 leaf (ADR 0004 section 11)", item 6.
+5. `unsafe_code` is `forbid` in the root `[workspace.lints.rust]` and every member inherits it with `[lints] workspace = true`, except the leaf. Under `forbid`, `rustc` refuses an `allow(unsafe_code)` anywhere in the crate (error E0453), including one behind `cfg_attr`; the test `tools/guards/tests/unsafe_leaf.rs` runs `rustc` on a probe member with each spelling and requires E0453. That holds only for a member that inherits the table, so `[unsafe-leaf]` fails on a member other than the leaf without `[lints] workspace = true` or with any other key under `lints` (a `[lints.rust]` table, a dotted or inline spelling, a `[workspace]` table with `lints`), and on a root table whose `unsafe_code` is not `"forbid"`. The rule reads each manifest as TOML, as Cargo does, so text inside a multi-line string cannot pass for `[lints]` or `workspace = true` (fixtures `bad-unsafe-leaf-fake-{inheritance,forbid,entry}`). The leaf has a lints table of its own, because Cargo does not merge `workspace = true` with other keys: the guard requires it to be the workspace table with `unsafe_code = "deny"` (each module with `unsafe` opts in with `#[allow(unsafe_code)]` on its own `mod`, so the portable half cannot hold one) and `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block` added at `deny`, and nothing else. Recorded exception: two planted generators in test trees. `crates/cli/tests/generator_check/planted_generator.rs` and `crates/node/tests/generator_check/planted_generator.rs` hold raw `unsafe` (a shadow of the C library's `getrandom` that the test loads with `LD_PRELOAD` into the real binary). They are not cargo targets: the tests compile them with plain `rustc` at test time, so the workspace `forbid` does not reach them, and no safe form exists, because a preloaded shadow of a C symbol is an `extern "C"` definition. What holds them is review of those two paths: a diff that touches either file is read as `unsafe` code by the reviewer of its card, and no guard scans them. Nothing else in a test tree is built that way: the seccomp filter of the `pigeon-cli` core-limit test comes from the `seccompiler` crate behind the `test-support` feature of `pigeon-platform`, so that test holds no `unsafe` and compiles nothing. A third such file is an edit of this item, read by the security-lead; no check counts the files. The compiler bounds the exception: the `forbid` covers every target that cargo builds for a member (library, binary, test, bench, example and build script), so a planted file that is pulled into one with `mod`, `#[path]` or `include!` does not compile (item 6 names the one way to lift the `forbid`), and no product artifact can hold it.
+6. Flags from outside the manifests: `-A unsafe_code`, `-A warnings`, `-W unsafe_code`, `-D unsafe_code` and `--force-warn unsafe_code` in `RUSTFLAGS` do not lift the `forbid`; only the cap does. `--cap-lints allow` and `--cap-lints warn` let even a bare `unsafe` block compile, `--cap-lints deny` removes the E0453 refusal of a source `allow(unsafe_code)`, so that source's `unsafe` block compiles while a bare block stays refused, and `--cap-lints forbid` is refused with E0453, so `forbid` is the only harmless level. The cap does so through every variable that carries rustc flags (`RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS` with the separator `0x1f`, `CARGO_BUILD_RUSTFLAGS`, `CARGO_TARGET_<host>_RUSTFLAGS`), so one cap in the environment of the build lifts the `forbid` for every member, the leaf rule of item 5 included. The test `only_the_lint_cap_lifts_the_forbid_from_outside_the_manifests` sets each of the four variables on a probe and pins that `allow` and `warn` lift the `forbid` for a bare block, and `the_cap_level_deny_lifts_a_source_allow_and_forbid_still_refuses_it` pins that `deny` lifts it for a source `allow` and not for a bare block and that `forbid` is refused with E0453, so a `rustc` change is seen; the lint flags and the levels `deny` and `forbid` are probed in `RUSTFLAGS` only. The `rows_probe_case` of `tools/dev/clippy-rows-selftest.sh` plants the source `allow` and an `unsafe` block under the inherited `forbid` and requires E0453 on every clippy row but `win32`. The build files that can carry the cap are gate paths (row 6 of ADR 0029: an edit needs the `GATE-CHANGE` approve), a cargo configuration file is refused anywhere by `Rule::ClippyCfg` and the root one must decode empty (`tools/guards/keylint/lib-holders.sh`), and the compiler oracle refuses the cap in the environment of the build and in the root `.cargo` (row 7; `docs/dev.md`, "The compiler oracle").
 7. The leaf's one binding dependency is `windows-sys` 0.61.2, `default-features = false`, with exactly the features of `WIN32_SYS_FEATURES` of `metadata_check.py`, one per Win32 module the crate calls: `Win32_Foundation`, `Win32_Security`, `Win32_Security_Authorization`, `Win32_Storage_FileSystem`, `Win32_System_Console`, `Win32_System_Diagnostics_Debug`, `Win32_System_ErrorReporting`, `Win32_System_Kernel`, `Win32_System_SystemInformation`, `Win32_System_Threading`. `[unsafe-leaf]` requires the manifest to carry exactly this list (a stale entry fails too) and refuses a feature of the leaf that forwards to a `windows-sys` feature. It does not check default features (`windows-sys` 0.61.2 has `default = []`) or a rename (the rule matches the real package name). Adding a feature is a change of the list, the manifest and this section in one reviewed change.
 8. The Windows half exists only under `cfg(windows)`, in the source and in the manifest (`[target.'cfg(windows)'.dependencies]`). `Rule::PlatformCfg` therefore exempts `pigeon-win32` like `pigeon-platform` (`rules::may_have_platform_cfg`); every other member is scanned as before (fixtures `bad-platform-cfg`, `bad-win32-edges`).
-9. Review holds what no guard reads: that every `unsafe` block has one operation and a true `// SAFETY:` comment (the two clippy lints check that the comment exists and the operation count, not that the comment is right), that a public function is never `unsafe` or raw-pointer typed, and that a new `allow` or `expect` stays inside the leaf. Security-lead reads every `unsafe` block of this crate in the change that adds it.
+9. Review holds what no guard reads: that every `unsafe` block has one operation and a true `// SAFETY:` comment (the two clippy lints check that the comment exists and the operation count, not that the comment is right), that a public function is never `unsafe` or raw-pointer typed, and that a new `allow` or `expect` stays inside the leaf. Security-lead reads every `unsafe` block of this crate in the change that adds it. Review of the two planted generators is item 5.
 10. The two `unsafe` lints must fire on the Windows half, which no host `clippy` run compiles. `tools/guards/tests/unsafe_leaf_lints.rs` runs `clippy` for `x86_64-pc-windows-msvc` on a probe with the leaf's real lints tables: an undocumented block and a two-operation block each fire once, a documented one-operation block does not, and the same probe is clean for the host target. The `clippy` recipe of the `justfile` lints `pigeon-win32` itself for that target (`cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings`), which also proves the closed feature list, because `-p` alone has no feature unification from other members. A dependency of `windows-sys` that is not in the lock fails the license and ban check (`deny`); the crate adds none.
 
 ### 13.4 The `sdk` and `cli` crates
@@ -614,10 +601,9 @@ The values and rules of this ADR follow; sections 1 to 12 hold the reasons. The 
 - Its contract is stable and versioned with semver. Secret types are not serializable (§3.4). Not built yet: the contract is not stable (the workspace version is 0.0.0), and the SDK has no managing of networks, no administering of the node and no general stream of typed events (only the device-change event streams `OwnDeviceEvents` and `ContactDeviceEvents`).
 - `cli` is a headless client on top of `sdk`: it serves for scripts, for the e2e harness and as a bot runner.
 
-### 13.5 Decision rows of the design table
+### 13.5 Decision rows about the crate graph
 
-The rows about the crate graph, as the table of the design states them (one cite re-pointed to section 13.2). The `Platforms` row is split at its sentence boundary: the web sentence is
-in ADR 0005 section 2.6. The desktop UI of the first sentence is not built yet; the native targets that exist are the
+The decision rows about the crate graph. The web sentence of the `Platforms` decision is in ADR 0005 section 2.6. The desktop UI of the `Platforms` row is not built yet; the native targets that exist are the
 Linux CLI and the node, and every other native target refuses to start (the last row).
 
 | Topic | Decision |
@@ -626,15 +612,15 @@ Linux CLI and the node, and every other native target refuses to start (the last
 | Platforms | Native first (desktop). |
 | Licence | AGPL-3.0 across the whole monorepo, with REUSE compliance |
 | Docker | One image, one node. Several nodes only in `e2e/` |
-| Internal crate graph (amendment 2026-10-22; ADR 0004) | `node` may also depend on `platform` (process hardening); `crypto` may depend on `platform` (locked-memory port; the `Clock` trait lives in `pigeon_platform::clock` and `crypto` re-exports it); `platform` is a leaf of the product graph apart from `win32` (section 13.2); a twelfth crate, the leaf `image` (image codec), may have one edge in, from `core` (§3.17.8, ADR 0004 §7; allowed and not built, the dependency is added with the first use of the codec); a thirteenth crate, the leaf `win32` (Win32 `unsafe` calls), has one edge in, from `platform` (ADR 0004 §11); a fourteenth crate, `new-device` (the new-device side of device linking), takes `crypto`, `proto` and `core`, has one edge in, from `sdk`, and no edge to `net`, `store` or `platform` in any dependency kind (ADR 0004 §12); decided 2026-11-25 (ADR 0028 §2.4, §2.6): `store` may depend on `core` (declared in the graph tables, not used yet), and a fifteenth crate, `libp2p-client`, holds the libp2p adapters of `sdk` and has one edge in, from each composition root (not built yet) |
-| Where rules and ports live (user decision 2026-11-25; ADR 0028) | The store is a trait over the record key-value (`RecordBackend` in `store`, 12 operations; the record tags and the record-set sum of ADR 0002 §2.12 stay in `Database`, above the trait), so the storage backend is swappable; `SQLCipher` is the only implementation now, and a second backend ships only with the amendment of the claims that name `SQLCipher` (ADR 0028 §2.1, §3). `store` may depend on `core` and takes verdict tokens that only `core` makes (§2.6). The ports stay in `sdk` and the libp2p adapters move to a fifteenth crate, `libp2p-client` (§2.4). `Profile` gets capability handles, a pilot first (§2.5). The device-list rules stay in `crypto` (§2.3). No web work now. The edge `store` -> `core` is declared in the graph tables and not used yet; the rest is not built yet |
+| Internal crate graph (amendment 2026-10-22; ADR 0004) | `node` may also depend on `platform` (process hardening); `crypto` may depend on `platform` (locked-memory port; the `Clock` trait lives in `pigeon_platform::clock` and `crypto` re-exports it); `platform` is a leaf of the product graph apart from `win32` (section 13.2); a twelfth crate, the leaf `image` (image codec), may have one edge in, from `core` (§3.17.8, ADR 0004 §7; allowed and not built, the dependency is added with the first use of the codec); a thirteenth crate, the leaf `win32` (Win32 `unsafe` calls), has one edge in, from `platform` (ADR 0004 §11); a fourteenth crate, `new-device` (the new-device side of device linking), takes `crypto`, `proto` and `core`, has one edge in, from `sdk`, and no edge to `net`, `store` or `platform` in any dependency kind (ADR 0004 §12); decided 2026-11-25 (ADR 0028 §2.4, §2.6): `store` may depend on `core` and does (ADR 0028 §2.6; built, section 14 item 2), and a fifteenth crate, `libp2p-client`, holds the libp2p adapters of `sdk` and has one edge in, from each composition root (not built yet) |
+| Where rules and ports live (user decision 2026-11-25; ADR 0028) | The store is a trait over the record key-value (`RecordBackend` in `store`, 12 operations; the record tags and the record-set sum of ADR 0002 §2.12 stay in `Database`, above the trait), so the storage backend is swappable; `SQLCipher` is the only implementation now, and a second backend ships only with the amendment of the claims that name `SQLCipher` (ADR 0028 §2.1, §3). `store` depends on `core` and takes verdict tokens that only `core` makes (`TrustVerdict`, applied by `correspondents::trust`; ADR 0028 §2.6). The ports stay in `sdk`; the libp2p adapters move to a fifteenth crate, `libp2p-client` (§2.4): of step one, these parts are built: the domain files take `PeerId` and `Multiaddr` from `libp2p-identity` and `multiaddr`, the unit tests under `crates/sdk/src` outside the adapter drive scripted nodes, and the intro proofs are signed through the sealed `IntroSigner`. Not built: `transport.rs` and several tests still name the `libp2p` facade, the tests under `crates/sdk/tests` use the real adapter, and the crate and the move do not exist. `Profile` gets capability handles (§2.5): `Vault` is built, the other waves are not. The device-list rules stay in `crypto` (§2.3). No web work now. |
 | Key adapter macro and clippy holders (user decision 2026-10-30, option O1+O3) | The source-text rules that guarded macro use and clippy suppressions inside `crates/crypto/src/keys` are replaced by compiler-based holders: the keylint driver checks that every macro expansion called from `src/keys` is defined in `src/keys` or in a trusted crate identified by origin (std, core, alloc by sysroot path; proptest by locked registry source), refuses `include!` and out-of-folder modules there, and fails closed on any invocation it did not see; a second clippy pass over `pigeon-crypto` with `--cfg pigeon_keys_audit` applies every non-key row to `src/keys`. A separate key crate (option O5) was not chosen. |
 | macOS and Windows move to MPLAT; native targets other than Linux refuse (user decision 2026-11-21) | Every native target other than Linux fails closed until its lift (Windows and macOS, in MPLAT) is built: `pigeon_platform` answers every owner-only check, owner-only restriction and directory barrier with `io::ErrorKind::Unsupported` off unix until the platform's own implementation replaces it, and refuses in `harden_process` and in `ProfileLock::acquire` on every native target it does not admit, so `pigeon-cli`, `pigeon-node` and every SDK or Node-binding call that opens a profile return a typed refusal before any key file, password file, lock or database is created or read. No test switch, environment variable, feature or configuration value admits a target; only a code change of the admitted list does. The refusal is compiled natively under `cfg(test)` and tested on Linux, and the cross clippy rows type-check it for Windows and macOS. No product binary or Node-binding prebuild for a target other than Linux is built for release or published before Gate MPLAT. wasm32 is outside this rule; the web keeps F24 and its own gate in M4. |
 
 ## 14. The record backend, the verdict edge and the adapter crate (ADR 0028)
 
-ADR 0028 (2026-11-25) decides three changes to the graph and to what the guards hold. Items 1 and 2 are built; item 3
-is not. This section
+ADR 0028 decides three changes to the graph and to what the guards hold. Items 1 and 2 are built; item 3
+is not, apart from the parts of step one that section 13.5 names. This section
 is what the rows, tests and probes must say when each is built. The table of section 3, `ALLOWED_EDGES` of `metadata_check.py` and the
 test `tools/guards/tests/adr_graph.rs` that compares them change together in the change that builds an edge or a crate,
 and in no other; until then the table is the graph that exists.

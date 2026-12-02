@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The handshake steps of a [`Session`] once the remote address is fixed:
-//! the initiator (PQXDH, `initiate_at`) and the responder (`accept_at`),
-//! shared by the device-bound constructors. The callers fix both addresses
-//! and the expected remote identity key from verified state.
+//! the initiator (PQXDH, `initiate_at`), shared by the device-bound
+//! constructors, and the responder (`accept_at`), which only the open of a
+//! first message runs. The callers fix both addresses and the expected
+//! remote identity key from verified state.
 
 use std::sync::Arc;
 

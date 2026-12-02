@@ -10,12 +10,14 @@
 //! against the value the caller read ([`raise_if`], [`BatchSequenceError::BatchSequenceChanged`]),
 //! so a writer with an older read cannot lower what a newer one wrote. [`highest_sent`] refuses
 //! anything the writer would not have produced, and a node peer id of zero bytes or above
-//! [`MAX_NODE_PEER_ID_BYTES`] is refused before a name is built. Notes: ADR 0014 section 2.6.2,
+//! [`MAX_NODE_PEER_ID_BYTES`](pigeon_proto::challenge::MAX_NODE_PEER_ID_BYTES)
+//! is refused before a name is built. Notes: ADR 0014 section 2.6.2,
 //! `batch_sequence.rs`.
 
 use std::fmt::Write as _;
 
 use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
+use pigeon_proto::challenge::node_peer_id_length_prefix;
 
 use crate::database::Database;
 use crate::error::{BatchSequenceError, StoreError};
@@ -29,14 +31,9 @@ const SEQUENCE_LEN: usize = 8;
 /// Width of a record: the format byte and the sequence.
 const RECORD_LEN: usize = 1 + SEQUENCE_LEN;
 
-/// Longest node peer id the store keeps, in bytes: the same value as
-/// `pigeon_proto::limits::MAX_NODE_PEER_ID_BYTES` and the 1 to 255 bytes
-/// `pigeon-crypto` signs into a batch (this crate does not name `pigeon-proto`).
-pub const MAX_NODE_PEER_ID_BYTES: usize = 255;
-
 /// The name of the record of `node_peer_id`.
 fn record_name(node_peer_id: &[u8]) -> Result<String, StoreError> {
-    if node_peer_id.is_empty() || node_peer_id.len() > MAX_NODE_PEER_ID_BYTES {
+    if node_peer_id_length_prefix(node_peer_id).is_none() {
         return Err(StoreError::BatchSequence(
             BatchSequenceError::NodePeerIdInvalid,
         ));
@@ -181,23 +178,6 @@ mod tests {
         assert_eq!(
             record_name(&[0x00, 0xAB, 0x7F]).as_deref(),
             Ok("batch.sequence.v1.00ab7f")
-        );
-    }
-
-    #[test]
-    fn a_peer_id_of_no_bytes_or_above_the_cap_has_no_name() {
-        assert_eq!(
-            record_name(&[]),
-            Err(StoreError::BatchSequence(
-                BatchSequenceError::NodePeerIdInvalid
-            ))
-        );
-        assert!(record_name(&[1; MAX_NODE_PEER_ID_BYTES]).is_ok());
-        assert_eq!(
-            record_name(&[1; MAX_NODE_PEER_ID_BYTES + 1]),
-            Err(StoreError::BatchSequence(
-                BatchSequenceError::NodePeerIdInvalid
-            ))
         );
     }
 }

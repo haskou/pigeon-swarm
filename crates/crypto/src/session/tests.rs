@@ -9,16 +9,19 @@
 use crate::registration_id::RegistrationId;
 use libsignal_protocol::{SessionStore, SignalProtocolError};
 
+use super::peer::SessionPeer;
 use super::*;
 use crate::account::IdentityPqKeyHash;
 use crate::account::claim::ClaimedPqKeyHash;
+use crate::address::protocol_address;
 use crate::clock::tests::clock_at_millis;
 use crate::device_auth::DeviceAuthKey;
 use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use crate::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
 use crate::mothers::{self, Account};
 use crate::prekeys::{
-    generate_prekeys_with_registration_id, generate_static_prekeys_with_registration_id,
+    PrivatePrekeys, generate_prekeys_with_registration_id,
+    generate_static_prekeys_with_registration_id,
 };
 use crate::test_directory::SeenSet;
 
@@ -348,8 +351,8 @@ fn a_device_bound_session_exchanges_messages_both_ways() {
     assert_eq!(&**alice_side.decrypt(&reply).expect("decrypt"), b"hi");
 }
 
-/// `accept_from_device` borrows the held prekeys, so a first
-/// message that does not open leaves them able to open the real one.
+/// The open of a first message borrows the held prekeys, so one that does
+/// not open leaves them able to open the real one.
 #[test]
 fn a_device_bound_accept_keeps_the_held_set_after_first_messages_that_do_not_open() {
     let alice = Account::of(mothers::provisioning_a());
@@ -541,15 +544,6 @@ mod v2_entries {
         );
         assert_eq!(start.err(), unpaired, "start_new_state");
 
-        let accept = Session::accept_from_device(
-            &bob.identity,
-            &alice.keys,
-            &for_bob.private,
-            &alice.peer(),
-            clock(),
-        );
-        assert_eq!(accept.err(), unpaired, "accept_from_device");
-
         let import = Session::import_record(
             &alice.identity,
             &bob.keys,
@@ -593,7 +587,7 @@ mod v2_entries {
         let for_twin = twin.publish();
 
         // The verified peer: the only way to the responder entries
-        // (`accept_from_device`, `import_record`, `confirm_send_ready`, `bind`).
+        // (`import_record`, `confirm_send_ready`, `bind`).
         for (keys, device) in [(&twin.keys, &alice.contact), (&alice.keys, &twin.contact)] {
             assert_eq!(
                 SessionPeer::new(keys, device).err(),

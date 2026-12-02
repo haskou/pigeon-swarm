@@ -82,18 +82,6 @@ fn an_initiator_without_a_reply_seals_every_message_session_starting_with_a_bind
 }
 
 #[test]
-fn a_session_the_responder_prepared_cannot_make_a_binding() {
-    let alice = Peer::of(SEED_V1, 1);
-    let bob = Peer::of(SEED_V2, 2);
-    let published = bob.publish(false);
-    let mut at_bob = bob.accept_from(&alice, &published.private).expect("accept");
-    assert_eq!(
-        at_bob.session_binding(&bob.device_key, &bob.list).err(),
-        Some(BindingError::NotSessionStarting)
-    );
-}
-
-#[test]
 fn the_debug_form_of_a_binding_hides_its_bytes() {
     let binding = SessionBinding::from_bytes(&[0xCD; 64]).expect("64 bytes");
     let printed = format!("{binding:?}");

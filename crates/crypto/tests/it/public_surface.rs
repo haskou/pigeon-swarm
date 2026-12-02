@@ -194,14 +194,6 @@ fn every_public_function_has_the_documented_signature() {
     // A spent one-time prekey is dropped from the held set.
     let _: fn(&mut PrivatePrekeys, u32) -> bool = PrivatePrekeys::remove_one_time_prekey;
     // session.rs
-    // Decision S2 (ADR 0011 section 2.6): the device-bound constructors.
-    let _: fn(
-        &IdentityPrivateKey,
-        &AccountKeys,
-        &PrivatePrekeys,
-        &SessionPeer,
-        Arc<dyn Clock>,
-    ) -> Result<Session, CryptoError> = Session::accept_from_device;
     // AccountId v2: the remote classical key comes with its device
     // only from the account's verified keys.
     let _: fn(&AccountKeys, &RemoteDevice) -> Result<SessionPeer, CryptoError> = SessionPeer::new;

@@ -20,16 +20,17 @@ use super::peer::SessionPeer;
 use super::*;
 use crate::account::claim::ClaimedPqKeyHash;
 use crate::account::{AccountId, IdentityPqKeyHash};
+use crate::address::protocol_address;
 use crate::clock::tests::clock_at_millis;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthKey;
 use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
-use crate::identity::IdentityPublicKey;
+use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::identity_pq::IdentityPqKey;
 use crate::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
 use crate::identity_records::{AccountKeys, RecordSigner};
 use crate::prekey_batch::generate_one_time_prekeys;
-use crate::prekeys::{PublicBundle, generate_static_prekeys_with_registration_id};
+use crate::prekeys::{PrivatePrekeys, PublicBundle, generate_static_prekeys_with_registration_id};
 use crate::registration_id::RegistrationId;
 use crate::seed::Seed;
 use crate::test_directory::SeenSet;
@@ -262,6 +263,22 @@ impl Party {
             &self.seen,
         )
         .expect("own keys")
+    }
+
+    /// This device's session at the address of `initiator`'s device before any
+    /// first message: the responder step alone. It holds no record and no
+    /// Kyber prekey, as the copy that the open of a first message starts from.
+    pub(super) fn accepted_from(&self, initiator: &Self, private: &PrivatePrekeys) -> Session {
+        let peer = initiator.peer();
+        Session::accept_at(
+            &self.identity,
+            private,
+            protocol_address(self.keys.account_id(), self.device_id).expect("address"),
+            peer.address().expect("address"),
+            *peer.identity_key(),
+            clock(),
+        )
+        .expect("accept")
     }
 
     /// The first message of `session` (started by this party): the 64-byte

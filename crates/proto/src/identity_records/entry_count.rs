@@ -19,10 +19,7 @@ use super::error::{RecordEncodingError, RecordField};
 use super::fields::IdentityDoc;
 use super::limits::{MAX_CAPABILITIES, MAX_DEVICE_ENTRIES, MAX_EXTENSIONS, MAX_NETWORKS};
 use super::profile_fields::Profile;
-use crate::one_body::split_length_delimited;
-
-/// Most bytes a protobuf varint has (it holds 64 bits, seven per byte).
-const MAX_VARINT_BYTES: usize = 10;
+use crate::one_body::{skip_varint, split_length_delimited};
 
 /// A repeated field whose entries the walk counts: its cap and the field a
 /// refusal names.
@@ -233,21 +230,6 @@ fn count_entry(counts: &mut [usize; 4], list: CountedList) -> Result<(), RecordE
     }
     *count += 1;
     Ok(())
-}
-
-/// The bytes after a varint. A padded varint passes here: the canonical
-/// re-encode check after protobuf refuses it.
-fn skip_varint(bytes: &[u8]) -> Result<&[u8], RecordEncodingError> {
-    for (index, byte) in bytes.iter().take(MAX_VARINT_BYTES).enumerate() {
-        if byte & 0x80 == 0 {
-            // The tenth byte holds bit 63 only; more would not fit 64 bits.
-            if index == MAX_VARINT_BYTES - 1 && byte & 0x7F > 1 {
-                return Err(RecordEncodingError::Malformed);
-            }
-            return Ok(bytes.get(index + 1..).unwrap_or_default());
-        }
-    }
-    Err(RecordEncodingError::Malformed)
 }
 
 #[cfg(test)]

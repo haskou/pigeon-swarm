@@ -8,7 +8,6 @@ use serde_json::Value;
 
 use super::*;
 use crate::keys::CurvePublicKey;
-use crate::session::Session;
 use crate::session::fixture::{
     MovableClock, Party, SEED_A, SEED_B, clock, from_hex, receive_first, record_bytes,
 };
@@ -216,14 +215,7 @@ fn a_session_the_device_did_not_start_has_no_binding() {
     let first = alice.send_first(&mut started, b"hello");
 
     // The responder's own session is not started here.
-    let mut accepted = Session::accept_from_device(
-        &bob.identity,
-        &bob.keys,
-        &published.private,
-        &alice.peer(),
-        clock(),
-    )
-    .unwrap();
+    let mut accepted = bob.accepted_from(&alice, &published.private);
     assert_eq!(
         accepted.session_binding(&bob.device_key, &bob.list).err(),
         Some(BindingError::NotSessionStarting)

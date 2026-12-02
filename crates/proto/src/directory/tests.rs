@@ -461,19 +461,16 @@ fn a_batch_signed_for_one_node_differs_from_the_same_batch_for_another() {
     );
 }
 
+/// The wiring of the peer-id length rule; its case table is in `limits.rs`.
 #[test]
-fn a_node_peer_id_that_is_empty_or_past_255_bytes_is_refused() {
-    let batch = batch(1);
-    for length in [0_usize, 256] {
-        assert_eq!(
-            batch.signed_message(&vec![1; length]),
-            Err(DirectoryEncodingError::FieldLength {
-                field: DirectoryField::NodePeerId,
-                len: length
-            })
-        );
-    }
-    assert!(batch.signed_message(&[1; 255]).is_ok());
+fn a_batch_message_for_a_node_peer_id_of_256_bytes_is_refused() {
+    assert_eq!(
+        batch(1).signed_message(&[1; 256]),
+        Err(DirectoryEncodingError::FieldLength {
+            field: DirectoryField::NodePeerId,
+            len: 256
+        })
+    );
 }
 
 #[test]

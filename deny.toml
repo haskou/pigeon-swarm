@@ -127,6 +127,8 @@ allow = [
     { name = "base64ct", version = "=1.8.3", reason = "listed-only: exports macro_rules impl_tests" },
     { name = "bindgen", version = "=0.72.1" },
     { name = "bitflags", version = "=2.13.2", reason = "listed-only: exports macro_rules __bitflags_expr_safe_attrs, __bitflags_flag, __bitflags_flag_name, __bitflags_item_safe_attrs, __bitflags_match, __declare_internal_bitflags, __declare_public_bitflags, __impl_bitflags, __impl_external_bitflags, __impl_external_bitflags_arbitrary, __impl_external_bitflags_bytemuck, __impl_external_bitflags_my_library, __impl_external_bitflags_serde, __impl_internal_bitflags, __impl_public_bitflags, __impl_public_bitflags_consts, __impl_public_bitflags_forward, __impl_public_bitflags_iter, __impl_public_bitflags_ops, bitflags, bitflags_match" },
+    # The hasher of argon2 0.5.3. Before this pin moves, read the residues again (ADR 0002 section 2.10, R1) and
+    # pass the vectors of section 2.9.
     { name = "blake2", version = "=0.10.6" },
     { name = "blake2", version = "=0.11.0" },
     { name = "block-buffer", version = "=0.10.4" },
@@ -531,6 +533,8 @@ allow = [
     { name = "unarray", version = "=0.1.4" },
     # reviewed: exports nothing: Unicode identifier-class lookup tables used by proc-macro2 and syn. Pure functions, no macro, no build script.
     { name = "unicode-ident", version = "=1.0.27" },
+    # The password normalizer. Before this pin moves, read the residues again (ADR 0002 section 2.10, R1) and pass
+    # the vectors of section 2.9.
     { name = "unicode-normalization", version = "=0.1.25" },
     { name = "universal-hash", version = "=0.6.1" },
     { name = "unsigned-varint", version = "=0.8.0" },

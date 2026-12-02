@@ -284,17 +284,6 @@ fn a_length_varint_that_does_not_end_or_does_not_fit_64_bits_is_malformed() {
 }
 
 #[test]
-fn a_tenth_length_byte_over_bit_63_is_malformed_in_the_check_itself() {
-    let mut too_wide = vec![FETCH_RECORD_TAG];
-    too_wide.extend_from_slice(&[0x80; 9]);
-    too_wide.push(0x02);
-    assert_eq!(
-        check_one_body_field(&too_wide),
-        Err(DirectoryWireError::Malformed)
-    );
-}
-
-#[test]
 fn an_empty_body_spanning_the_whole_message_passes_the_check() {
     assert_eq!(check_one_body_field(&[FETCH_RECORD_TAG, 0x00]), Ok(()));
 }

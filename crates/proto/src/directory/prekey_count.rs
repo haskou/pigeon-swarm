@@ -12,20 +12,20 @@
 
 use super::error::DirectoryEncodingError;
 use super::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
-use crate::one_body::split_length_delimited;
+use crate::one_body::{skip_varint, split_length_delimited};
 
+// The wire type fills the three low bits that the shift leaves zero, so each
+// sum is the protobuf `(number << 3) | wire_type`.
 /// Tag of `PublishPrekeysRequest.account_id` (field 1, wire type 2).
-const ACCOUNT_ID_TAG: u8 = (1 << 3) | 2;
+const ACCOUNT_ID_TAG: u8 = (1 << 3) + 2;
 /// Tag of `device_id` (field 2, wire type 0).
 const DEVICE_ID_TAG: u8 = 2 << 3;
 /// Tag of `sequence` (field 3, wire type 0).
 const SEQUENCE_TAG: u8 = 3 << 3;
 /// Tag of `one_time_prekeys` (field 4, wire type 2): the counted list.
-const ONE_TIME_PREKEY_TAG: u8 = (4 << 3) | 2;
+const ONE_TIME_PREKEY_TAG: u8 = (4 << 3) + 2;
 /// Tag of `signature` (field 5, wire type 2).
-const SIGNATURE_TAG: u8 = (5 << 3) | 2;
-/// Most bytes a protobuf varint has (it holds 64 bits, seven per byte).
-const MAX_VARINT_BYTES: usize = 10;
+const SIGNATURE_TAG: u8 = (5 << 3) + 2;
 
 /// Counts the `one_time_prekeys` entries of the request body `body` and refuses
 /// the first entry past [`MAX_ONE_TIME_PREKEYS_PER_PUBLISH`], before protobuf
@@ -80,21 +80,6 @@ fn count_entry(count: &mut usize) -> Result<(), DirectoryEncodingError> {
 fn length_delimited(after_tag: &[u8]) -> Result<&[u8], DirectoryEncodingError> {
     let (_contents, after_field) = split_length_delimited(after_tag)?;
     Ok(after_field)
-}
-
-/// The bytes after the varint of `device_id` or `sequence`. A padded varint
-/// passes here: the canonical re-encode check after protobuf refuses it.
-fn skip_varint(bytes: &[u8]) -> Result<&[u8], DirectoryEncodingError> {
-    for (index, byte) in bytes.iter().take(MAX_VARINT_BYTES).enumerate() {
-        if byte & 0x80 == 0 {
-            // The tenth byte holds bit 63 only; more would not fit 64 bits.
-            if index == MAX_VARINT_BYTES - 1 && byte & 0x7F > 1 {
-                return Err(DirectoryEncodingError::Malformed);
-            }
-            return Ok(bytes.get(index + 1..).unwrap_or_default());
-        }
-    }
-    Err(DirectoryEncodingError::Malformed)
 }
 
 #[cfg(test)]

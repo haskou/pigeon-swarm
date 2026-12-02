@@ -490,7 +490,7 @@ first listed below its floor, and its floor still revokes them. The observation 
    the same commit raises included, into the one pending aggregate `DeviceAddedAndRemoved` of point 4 (its n grows by
    one per such key, and the records leave; security-lead pick of 2026-11-29, replacing the pick of 2026-11-26 that
    kept them, under which the pending count had no bound across floors). So every notice that names a key names a key
-   the set holds, and the bound of 2.4 holds by construction (row D22 of spec §3.2.1). So the 1 024-entry cap of 2.1
+   the set holds, and the bound of 2.4 holds by construction (row D22 of ADR 0025 Appendix A). So the 1 024-entry cap of 2.1
    holds per floor.
 3. **The anchor reads the floor.** For rule (a) of 2.4, a key whose `added_at` is below the floor the set holds is
    revoked, as a key of T is, so an old list that lists a compacted key raises no displacement. For rule (c), a key
@@ -1093,7 +1093,7 @@ revoked; an id only moves down; a mark only moves from unset to set and the
 id set only grows; the floor and the count only go up. The set shrinks
 only by its floor: the step that raises the floor drops every key but the
 own key that the set holds as revoked with an `added_at` below it (row D22
-of spec section 3.2.1; the own key stays, the anchor names it), so the set
+of ADR 0025 Appendix A; the own key stays, the anchor names it), so the set
 holds at most `MAX_DEVICE_ENTRIES` keys per floor (the cap of the
 `DeviceList`, ADR 0011 section 2.6). It is used for
 notices only: it never feeds a signature, an authorisation, a session or a

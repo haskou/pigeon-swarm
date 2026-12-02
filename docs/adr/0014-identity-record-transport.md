@@ -298,7 +298,7 @@ becomes the served view (its tombstones `0x02`, every other revoked entry of the
 revokes `0x03` and drops only `0x03` entries below the raised floor, so a tombstone of the served list stays until a
 newer accepted list's floor covers it; a stored join of format `0x01`, or one without the checkpoint fields, is corruption, never read
 (no old format, no migration). It is the join under floors of §3.10.4 point 7.3, kept canonical under its two floors (row
-D22 of §3.2.1); past the 1 024-entry cap it keeps the contacts' rule (the received revocations applied, nothing added).
+D22 of ADR 0025 Appendix A); past the 1 024-entry cap it keeps the contacts' rule (the received revocations applied, nothing added).
 
 **Revocations that arrive below the floor.** The floor of section 2.9.1 refuses a `DeviceList` at or below
 the stored version before any signature (section 2.5.1 step 4). Alone, that would lose a revocation: the node stores v6 from an owner
@@ -702,9 +702,10 @@ the stamp plus `G`, a clock that gives no time and a sum that overflows wipe not
 **When the pair rotates, and what is kept.** The rotation period `R` is 30 days of 24 hours (2 592 000 s), the constant
 `STATIC_PREKEY_ROTATION_PERIOD` beside `G`, not a setting: a set rotates only while it holds no retired pair, so rotations
 are at least `G` apart whatever `R` is, and a longer `R` only widens the forward-secrecy window (a key lives about
-`R + G` plus the gaps between opens). The static prekey step of the open, in its row order P5, P1, P2 to P4 (spec section
-3.2.1, "Transitions of the own static prekey pair"), runs once per receiver on the class N directory connection of the
-intro node of its network, after the reads and before the refill. It rotates when no retired pair is held, the current
+`R + G` plus the gaps between opens). The static prekey step of the open, in its row order P5, P1, P2 to P4
+([ADR 0025 Appendix A, "Transitions of the own static prekey pair"](0025-device-linking-bundle.md#transitions-of-the-own-static-prekey-pair)),
+runs once per receiver on the class N directory connection of the intro node of its network, after the reads and before
+the refill. It rotates when no retired pair is held, the current
 signed prekey was created at least `R` before on the profile wall clock, the publication is `Published` and the own key is
 not removed; a clock that gives no time or is before the creation, a sum that overflows and a signed counter with no
 successor never rotate. The rotation signs the bundle with the device key at the signed counter + 1 and writes the sealed
@@ -1563,7 +1564,7 @@ the floor row is all that is left: a bundle version or a batch sequence at or be
   past that cap. The transaction that finishes the publication stamps every
   entry at 0 with the finish time, so the 30 days start when the fresh batch is published, never at signing; a later
   move keeps the stamps already set. The refill adds entries (section 2.6.1, the paragraph on the refill and the custody ledger): the keys
-  that a node's answer shows gone, stamped with the time of the answer, and all the ids of a node that gave no answer for 30 days, stamped with the time of the step of the network that last sent it a batch (section 2.6.1 says which nodes a step stamps). At every open, after that
+  that a node's answer shows gone, stamped with the time of the answer, all the ids of a node that gave no answer for 30 days, stamped with the time of the step of the network that last sent it a batch (section 2.6.1 says which nodes a step stamps), the keys taken from the list of a node that the node answers with anything but a receipt, the keys of kept bytes sent again that a node refuses or answers `STALE`, and the keys of a list that a batch was signed after (the gap rule of the same paragraph), each stamped with the time of the answer or of the new batch, or at 0 when the clock gives no time. At every open, after that
   open's mailbox and intro reads and refills, never at the opening of the profile, the entries stamped at least
   2 592 000 seconds (30 days, the same row of section 8) before the clock are removed from the sealed set and from the list
   in one transaction; their `prekey.used.v1` records stay, so a wiped id is never drawn again. A clock set back or
@@ -1608,7 +1609,7 @@ no `AccountId`, swarm key, prekey id or requester prefix reaches a log line at i
 | Item | Stored | Kept until |
 |---|---|---|
 | The latest accepted `IdentityDoc`, `DeviceList`, `Profile` of an account | the received bytes, unchanged | the node's owner removes the account or the network ends it; **no time-based expiry** (§4.5 states it for mailboxes; these records have no lifetime in §3.1). Nothing is deleted to make room: a new account that enters through this node is refused at `max_identities` (replicated and bridged accounts: O6) |
-| The floors of each kind, and the join of the accepted `DeviceList`s (section 2.4.1) | numbers and a set of up to 1 024 entries with the checkpoint floor and count of §3.10.4 point 7 and the served floor and count (section 2.4.1), derived (tombstones and floors learned from stale lists and from lists refused as `CONFLICT` included, section 2.4.1); the tombstones below the floor are dropped in the commit that raises it (row D22 of §3.2.1), except a tombstone of the served list, kept until the served floor covers it (section 2.4.1) | as long as the account is kept (a floor that is dropped with the record is a rollback hole) |
+| The floors of each kind, and the join of the accepted `DeviceList`s (section 2.4.1) | numbers and a set of up to 1 024 entries with the checkpoint floor and count of §3.10.4 point 7 and the served floor and count (section 2.4.1), derived (tombstones and floors learned from stale lists and from lists refused as `CONFLICT` included, section 2.4.1); the tombstones below the floor are dropped in the commit that raises it (row D22 of ADR 0025 Appendix A), except a tombstone of the served list, kept until the served floor covers it (section 2.4.1) | as long as the account is kept (a floor that is dropped with the record is a rollback hole) |
 | The latest `DeviceBundle` of each device id | the received bytes and the writer key | until an accepted `DeviceList`, or tombstones learned from a list answered `STALE` or `CONFLICT` (section 2.4.1), make the writer key not the active one for that id (immediate purge; the floor stays, next row), or the account is removed |
 | The one-time prekey pool of each device id | id and key of each unserved key, in arrival order; the sequence floor; **the SHA-256 digest of the last accepted batch request body** (a local comparison value, never sent, so it needs no domain) **and the `rejected` count of that batch**, which is what makes the byte-identical retry of section 2.6.1 rule 3 answerable after the keys were served | until the key is handed out (deleted in the same transaction), or the writer key stops being active (purge; the sequence floor stays, next row) |
 | The floor row of each device authentication key that ever wrote a bundle or a batch here (section 2.6.1) | the highest bundle `version` and the highest batch `sequence`, nothing else; at most one row per entry of the account's join (1 024) | as long as the key is an entry of the account's join; a purge does not delete it; the rows of a key the join's floor drops are deleted in that commit (section 2.6.1 (c), (d)) |

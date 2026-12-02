@@ -494,7 +494,7 @@ refused). It travels in two ways:
 2. **As a grant-only control message** (a payload with only the grant record, padded to the 4 KiB bucket on a two-way
    session; a grant-only message that starts a session carries the sender records, so it travels in the 16 KiB bucket
    at least: 12 263 bytes of frame without its payload and 1 044 bytes of payload room for a grant of at most 329 bytes,
-   §3.11.1, and in a larger bucket by the padding rule of §3.11.1 when the records need it, 64 KiB from about 28 device
+   §3.11.1, and in a larger bucket by the padding rule of §3.11.1 when the records need it, 64 KiB from about 27 device
    entries), sent by the owner device, and only to devices of
    accepted correspondents:
    - at each rotation (section 2.6.1), to every active device of every remaining grantee account, as its verified
@@ -1111,7 +1111,7 @@ networks are not simultaneous. The mark and its deadline are stored, so closing 
   modulo bias (ADR 0013).
 
 **Cost of a rotation**: one registration write per mailbox of the rotating device, submitted to its class U nodes
-(replication does the rest), plus one grant-only message per device of every accepted correspondent: 4 KiB on a two-way session, and at least 16 KiB when it starts a session, because it then carries the sender records (§3.11.1: 12 255 bytes of frame without its payload and 1 052 bytes of payload room in the 16 KiB bucket, for a grant of at most 329 bytes; a larger bucket by the padding rule of §3.11.1 when the records need it, 64 KiB from about 28 device entries on). The registration record names
+(replication does the rest), plus one grant-only message per device of every accepted correspondent: 4 KiB on a two-way session, and at least 16 KiB when it starts a session, because it then carries the sender records (§3.11.1: 12 263 bytes of frame without its payload and 1 044 bytes of payload room in the 16 KiB bucket, for a grant of at most 329 bytes; a larger bucket by the padding rule of §3.11.1 when the records need it, 64 KiB from about 27 device entries on). The registration record names
 nothing, but each grant-only message is a `Put` with the clear v1 sender header (account and device), sent at about the
 time of the registration (section 2.6, residual 5). An own-device revoke costs this once per remaining device and network, however many revocations were pending.
 

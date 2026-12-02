@@ -58,7 +58,7 @@ pub(super) fn plan(
 ) -> Result<Plan, OwnListError> {
     match work {
         Work::Linking { offered, .. } => {
-            let key = *offered.key();
+            let key = offered.key().to_crypto();
             refuse_observed_key(listed, &key, served, profile)?;
             Ok(Plan::Sign(
                 listing_change(listed, OwnListChange::ListLinked(key)),
@@ -178,7 +178,7 @@ fn decide(
     profile: &Profile,
 ) -> Result<Plan, OwnListError> {
     let own_key = own_key(profile)?;
-    let device_id: DeviceId = profile.device_id();
+    let device_id: DeviceId = profile.crypto_device_id();
     let served_standing = standing_of(served.devices(), device_id, &own_key);
     if served_standing == Standing::Revoked {
         return Ok(Plan::KeyRevoked);

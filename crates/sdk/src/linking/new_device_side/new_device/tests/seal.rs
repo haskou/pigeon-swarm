@@ -7,6 +7,7 @@
 //! token is made the only way there is, by the R3 fetch, against a scripted
 //! directory that serves the list the test chooses.
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use crate::scripted::{ServesRecord, ServesRecordNodes};
 use std::{sync::Arc, time::Duration};
 
@@ -110,9 +111,11 @@ async fn a_confirmed_reply_is_sealed_when_the_fresh_list_shows_the_initiator_act
     let (key, grants) = the_new_key_and_no_grants();
     let held = &mut scene.held;
 
-    let sealed = held
-        .provisioning
-        .seal_confirmed_reply(&fresh, &key, &grants);
+    let sealed = held.provisioning.seal_confirmed_reply(
+        &fresh,
+        &SdkDeviceAuthPublicKey::from_crypto(key),
+        &grants,
+    );
 
     assert!(
         sealed.is_ok(),
@@ -131,9 +134,11 @@ async fn a_confirmed_reply_is_refused_when_the_fresh_list_shows_the_initiator_re
     let (key, grants) = the_new_key_and_no_grants();
     let held = &mut scene.held;
 
-    let sealed = held
-        .provisioning
-        .seal_confirmed_reply(&fresh, &key, &grants);
+    let sealed = held.provisioning.seal_confirmed_reply(
+        &fresh,
+        &SdkDeviceAuthPublicKey::from_crypto(key),
+        &grants,
+    );
 
     assert_eq!(
         sealed,
@@ -161,9 +166,11 @@ async fn the_session_seals_one_reply_only() {
     let held = &mut scene.held;
     held.provisioning.seal_refused_reply().expect("first seal");
 
-    let confirmed_after = held
-        .provisioning
-        .seal_confirmed_reply(&fresh, &key, &grants);
+    let confirmed_after = held.provisioning.seal_confirmed_reply(
+        &fresh,
+        &SdkDeviceAuthPublicKey::from_crypto(key),
+        &grants,
+    );
     let refused_after = held.provisioning.seal_refused_reply();
 
     let already = Err(SealReplyError::Session(ProvisioningError::AlreadySealed));
@@ -236,7 +243,7 @@ async fn a_reply_with_a_grant_for_the_initiator_is_put_once() {
     let new = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
     let sender = GrantSender::of_device(
         &existing.account.account_id().expect("account id"),
-        &existing.device_key.public_key().expect("public key"),
+        &SdkDeviceAuthPublicKey::from_crypto(existing.device_key.public_key().expect("public key")),
     );
     let grants = vec![CarriedGrant::new(sender, write_grant(b"public"))];
     let provisioning = accepted_provisioning(&existing, &new, grants, &clock);

@@ -20,6 +20,7 @@ use crate::{error::TransportError, linking_code::LinkingCodeError};
 /// device's invitation and machine, and the existing device's offer (checks E1
 /// to E8) and step four. The send of E9 has its own [`crate::linking::SendError`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum LinkingError {
     /// No node address was given to publish at.
     #[error("no node address was given")]

@@ -6,6 +6,7 @@
 //! backs.
 
 use pigeon_crypto::identity_records::device_list::{DeviceSet, DeviceStatus};
+use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 
 use super::{Bench, Op, Scene, device, new_key};
 use crate::{
@@ -50,6 +51,43 @@ async fn a_valid_list_other_than_the_one_published_is_not_the_listing_read_back(
         Ok(true),
         "the mark stays: the node did not serve this device's list back"
     );
+}
+
+/// The check of the taken id comes first: a served list that shows another key under the id of
+/// this device and is as full as a list can be is refused for the taken id, not for the join of it
+/// with the kept list that the full list breaks later.
+#[tokio::test]
+async fn the_taken_id_is_refused_before_the_base_is_joined() {
+    let mut bench = Bench::recovering();
+    bench.scene.baseline();
+    let mut devices = DeviceSet::new();
+    devices.add(bench.scene.own_id(), new_key()).unwrap();
+    for _ in 1..MAX_DEVICE_ENTRIES {
+        let gone = new_key();
+        devices.add(device(3), gone).unwrap();
+        devices.revoke(&gone).unwrap();
+    }
+    bench.first = bench.scene.list(2, &devices);
+    bench.node.serve(bench.first.clone());
+    let served = bench.verified(bench.first.clone());
+    let joined = bench
+        .scene
+        .profile
+        .next_list_base(&bench.fixture.account_id, &[&served], None);
+    assert!(
+        joined.is_err(),
+        "the join of the kept list and the served one refuses too, with an error of its own"
+    );
+    let published = bench.node.published().len();
+
+    let result = bench.list_recovering().await;
+
+    assert!(
+        matches!(result, Err(OwnListError::DeviceIdTaken)),
+        "{:?}",
+        result.err()
+    );
+    assert_eq!(bench.node.published().len(), published, "nothing was sent");
 }
 
 #[tokio::test]

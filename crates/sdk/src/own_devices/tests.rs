@@ -4,6 +4,9 @@
 //! one that keeps its first list. The state of each key is `rows_from`, tested
 //! in `tests/notices/device_commands/listing` of `pigeon-cli`.
 
+use crate::identifiers::{
+    DeviceAuthPublicKey as SdkDeviceAuthPublicKey, RegistrationId as SdkRegistrationId,
+};
 use crate::test_seed::device_id as id;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -72,7 +75,7 @@ fn a_profile_that_keeps_its_first_list_has_one_active_row_for_its_own_key() {
 
     let own_key = profile.device().auth_key().public_key().unwrap();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].key(), &own_key);
+    assert_eq!(rows[0].key(), &SdkDeviceAuthPublicKey::from_crypto(own_key));
     assert_eq!(rows[0].device_id(), profile.device_id());
     assert_eq!(rows[0].state(), OwnDeviceState::Active);
     assert!(rows[0].is_this_device());
@@ -109,22 +112,31 @@ fn listed(entries: &[(u8, DeviceAuthPublicKey)]) -> DeviceSet {
 fn rows_of(held: &DeviceSet, own: &DeviceAuthPublicKey) -> Vec<OwnDeviceRow> {
     let account_id = DeviceAccount::from_seed_bytes(
         pigeon_crypto::mothers::provisioning_a(),
-        RegistrationId::generate(),
+        SdkRegistrationId::from_crypto(RegistrationId::generate()),
     )
     .unwrap()
     .account_id()
     .unwrap();
-    rows_from(held, &ObservedSet::empty(account_id), own)
+    rows_from(
+        held,
+        &ObservedSet::empty(account_id),
+        &SdkDeviceAuthPublicKey::from_crypto(*own),
+    )
 }
 
 /// Every key the entry may be asked about: no key, the own key, a key of
 /// another device, and a key that no row holds.
-fn asked_keys<'keys>(
-    own: &'keys DeviceAuthPublicKey,
-    other: &'keys DeviceAuthPublicKey,
-    stranger: &'keys DeviceAuthPublicKey,
-) -> [Option<&'keys DeviceAuthPublicKey>; 4] {
-    [None, Some(own), Some(other), Some(stranger)]
+fn asked_keys(
+    own: &DeviceAuthPublicKey,
+    other: &DeviceAuthPublicKey,
+    stranger: &DeviceAuthPublicKey,
+) -> [Option<SdkDeviceAuthPublicKey>; 4] {
+    [
+        None,
+        Some(SdkDeviceAuthPublicKey::from_crypto(*own)),
+        Some(SdkDeviceAuthPublicKey::from_crypto(*other)),
+        Some(SdkDeviceAuthPublicKey::from_crypto(*stranger)),
+    ]
 }
 
 /// A standby device signs only the revocation of its own key: the own key
@@ -150,14 +162,17 @@ fn a_standby_device_may_name_only_its_own_key() {
         "premise"
     );
 
-    assert_eq!(refuse_signing_unless_allowed(&rows, Some(&own)), Ok(()));
     assert_eq!(
-        refuse_signing_unless_allowed(&rows, Some(&large)),
+        refuse_signing_unless_allowed(&rows, Some(&SdkDeviceAuthPublicKey::from_crypto(own))),
+        Ok(())
+    );
+    assert_eq!(
+        refuse_signing_unless_allowed(&rows, Some(&SdkDeviceAuthPublicKey::from_crypto(large))),
         Err(SdkError::OwnKeyStandby),
         "the active key under the own id"
     );
     assert_eq!(
-        refuse_signing_unless_allowed(&rows, Some(&sibling)),
+        refuse_signing_unless_allowed(&rows, Some(&SdkDeviceAuthPublicKey::from_crypto(sibling))),
         Err(SdkError::OwnKeyStandby)
     );
     assert_eq!(
@@ -185,7 +200,7 @@ fn a_removed_device_may_name_no_key() {
 
     for revoking in asked_keys(&own, &sibling, &stranger) {
         assert_eq!(
-            refuse_signing_unless_allowed(&rows, revoking),
+            refuse_signing_unless_allowed(&rows, revoking.as_ref()),
             Err(SdkError::OwnDeviceRemoved),
             "naming {revoking:?}"
         );
@@ -200,7 +215,10 @@ fn an_active_device_may_name_any_key() {
     let rows = rows_of(&listed(&[(1, own), (2, sibling)]), &own);
 
     for revoking in asked_keys(&own, &sibling, &stranger) {
-        assert_eq!(refuse_signing_unless_allowed(&rows, revoking), Ok(()));
+        assert_eq!(
+            refuse_signing_unless_allowed(&rows, revoking.as_ref()),
+            Ok(())
+        );
     }
 }
 
@@ -215,6 +233,9 @@ fn a_device_with_no_row_of_its_own_may_name_any_key() {
     assert!(!rows.iter().any(OwnDeviceRow::is_this_device), "premise");
 
     for revoking in asked_keys(&own, &first, &stranger) {
-        assert_eq!(refuse_signing_unless_allowed(&rows, revoking), Ok(()));
+        assert_eq!(
+            refuse_signing_unless_allowed(&rows, revoking.as_ref()),
+            Ok(())
+        );
     }
 }

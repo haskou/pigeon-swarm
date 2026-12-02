@@ -10,7 +10,7 @@ use pigeon_store::key_files::{FileSystem, PlatformFiles};
 
 use crate::profile::{
     OpenMode, Profile, ProfileError,
-    environment::{DraftEnvironment, Environment},
+    environment::{Environment, ProfileEnvironment},
     error,
     stored_seed::SeedSource,
 };
@@ -34,7 +34,7 @@ impl Profile {
             database_path,
             password,
             seed_bytes,
-            &DraftEnvironment::for_open(),
+            &ProfileEnvironment::for_open(),
         )
     }
 
@@ -49,7 +49,7 @@ impl Profile {
         database_path: &Path,
         password: &[u8],
         seed_bytes: &[u8],
-        environment: &DraftEnvironment,
+        environment: &ProfileEnvironment,
     ) -> Result<Self, ProfileError> {
         #[expect(
             clippy::disallowed_methods,
@@ -71,7 +71,7 @@ impl Profile {
         database_path: &Path,
         password: &[u8],
         seed: &Seed,
-        environment: &DraftEnvironment,
+        environment: &ProfileEnvironment,
     ) -> Result<Self, ProfileError> {
         Self::open_in(
             database_path,

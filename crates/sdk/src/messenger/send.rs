@@ -33,6 +33,7 @@ use crate::{
     contacts::{StoredContact, block_or},
     directory::{DirectoryClient, FetchKind},
     error::SdkError,
+    identifiers::NetworkId as SdkNetworkId,
     mailbox_vault::MailboxVault as _,
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
 };
@@ -82,10 +83,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
         card: &ContactCard,
-        network: &NetworkId,
+        network: &SdkNetworkId,
         text: &[u8],
     ) -> Result<SendReport, SdkError> {
-        self.deliver(inbox, card, network, Content::Text(text))
+        self.deliver(inbox, card, network.as_proto(), Content::Text(text))
             .await
     }
 
@@ -101,9 +102,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
         card: &ContactCard,
-        network: &NetworkId,
+        network: &SdkNetworkId,
     ) -> Result<SendReport, SdkError> {
-        self.deliver(inbox, card, network, Content::GrantOnly).await
+        self.deliver(inbox, card, network.as_proto(), Content::GrantOnly)
+            .await
     }
 
     /// Fetches the `DeviceList` of the account `card` names the way step 1 of a

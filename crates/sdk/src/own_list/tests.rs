@@ -9,6 +9,7 @@
 //! `RevokeOwn` ends the device (its key is revoked in the list it keeps), so
 //! the tests that need a second round use [`MULTI_ROUND`].
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use std::{sync::Arc, time::Duration};
 
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
@@ -189,7 +190,7 @@ impl Bench {
     ) -> Result<OwnListOutcome, OwnListError> {
         let profile = &self.scene.profile;
         let subject = self.fixture.subject();
-        let offered = OfferedListing::for_test(key);
+        let offered = OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(key));
         let fetched = fetch_served(&mut self.directory, profile, &subject).await?;
         let held = held_list(profile, &self.fixture, &self.first);
         let window = LinkingWindow {
@@ -358,7 +359,7 @@ impl Bench {
 /// The list the profile kept, or `first` when it holds none that reads.
 fn held_list(profile: &Profile, fixture: &Fixture, first: &[u8]) -> VerifiedOwnList {
     match profile.published_records(&fixture.account_id) {
-        Ok(Some(records)) => records.kept_list().clone(),
+        Ok(Some(records)) => records.core_list().clone(),
         _ => VerifiedOwnList::verify(first.to_vec(), &fixture.keys).unwrap(),
     }
 }

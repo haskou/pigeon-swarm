@@ -19,13 +19,13 @@ use pigeon_crypto::{
     session::linking::{error::ProvisioningError, plaintext::ProvisioningPlaintext},
     write_grant::{ReceivedWriteGrant, WriteGrant},
 };
-use pigeon_proto::identity_records::{MAX_NETWORKS, NetworkId};
+use pigeon_proto::identity_records::{MAX_NETWORKS, NetworkId as ProtoNetworkId};
 
 use super::payload::{
     CORRESPONDENT_COUNT_BYTES, GRANT_SENDER_BYTES, GrantSender, MAX_CARRIED_CORRESPONDENTS,
     PAYLOAD_HEADER_BYTES,
 };
-use crate::profile::devices::grants::gate::network_listed;
+use crate::{identifiers::NetworkId, profile::devices::grants::gate::network_listed};
 
 /// The record of an entry on its way out: a key this device made or one the
 /// account received. The store of the existing device holds the second kind,
@@ -70,7 +70,12 @@ impl CarriedGrant {
 
     /// The network of the grant.
     #[must_use]
-    pub fn network_id(&self) -> &NetworkId {
+    pub fn network_id(&self) -> NetworkId {
+        NetworkId::from_proto(self.proto_network_id().clone())
+    }
+
+    /// The network of the grant as the lower crates hold it.
+    fn proto_network_id(&self) -> &ProtoNetworkId {
         match &self.grant {
             OutgoingGrant::Own(grant) => grant.network_id(),
             OutgoingGrant::Received(grant) => grant.network_id(),
@@ -99,7 +104,7 @@ impl CarriedGrant {
 
     /// The order of the payload: sender, then network id.
     pub(super) fn order_key(&self) -> (&GrantSender, &[u8]) {
-        (&self.sender, self.network_id().as_bytes())
+        (&self.sender, self.proto_network_id().as_bytes())
     }
 
     /// Writes the grant record of the entry.
@@ -150,6 +155,7 @@ impl ReceivedCarriedGrant {
 
 /// Why the grants cannot be planned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum GrantError {
     /// Two grants have the same sender and network. One account holds one
     /// grant per (sender, network), so the caller has a bug.
@@ -170,6 +176,7 @@ pub enum GrantError {
 
 /// The grants and the accepted correspondents split by what fits. It holds
 /// the user's contact graph, so it has no `Debug`, `Clone` or `Display`.
+#[non_exhaustive]
 pub struct GrantPlan {
     /// In the provisioning, ascending.
     pub in_message: Vec<CarriedGrant>,
@@ -223,15 +230,31 @@ pub struct GrantPlan {
 /// lists networks; [`GrantError::OwnGrantsDoNotFit`] when the own grants alone
 /// pass `room`. An own grant is never dropped to make a plan.
 pub fn plan_grants(
-    mut grants: Vec<CarriedGrant>,
+    grants: Vec<CarriedGrant>,
     correspondents: Vec<[u8; ACCOUNT_ID_LEN]>,
     own: &GrantSender,
     room: usize,
     listed: &[NetworkId],
 ) -> Result<GrantPlan, GrantError> {
+    let listed: Vec<ProtoNetworkId> = listed.iter().map(|id| id.as_proto().clone()).collect();
+    plan_grants_listed(grants, correspondents, own, room, &listed)
+}
+
+/// As [`plan_grants`], for the networks as the lower crates hold them.
+///
+/// # Errors
+///
+/// The errors of [`plan_grants`].
+pub(in crate::linking) fn plan_grants_listed(
+    mut grants: Vec<CarriedGrant>,
+    correspondents: Vec<[u8; ACCOUNT_ID_LEN]>,
+    own: &GrantSender,
+    room: usize,
+    listed: &[ProtoNetworkId],
+) -> Result<GrantPlan, GrantError> {
     // First, before any count or bound: what the new device would refuse is
     // not part of the plan.
-    grants.retain(|carried| network_listed(listed, carried.network_id()));
+    grants.retain(|carried| network_listed(listed, carried.proto_network_id()));
     let total = u32::try_from(grants.len()).map_err(|_| GrantError::TooMany)?;
     grants.sort_by(|left, right| left.order_key().cmp(&right.order_key()));
     if grants
@@ -325,10 +348,7 @@ mod tests {
 
     /// The networks of `grants`: an `IdentityDoc` that lists all of them.
     fn networks_of(grants: &[CarriedGrant]) -> Vec<NetworkId> {
-        grants
-            .iter()
-            .map(|carried| carried.network_id().clone())
-            .collect()
+        grants.iter().map(CarriedGrant::network_id).collect()
     }
 
     /// `plan_grants` for an `IdentityDoc` that lists every network of `grants`.
@@ -475,7 +495,7 @@ mod tests {
             Vec::new(),
             &sender_of(200),
             10 * ENTRY,
-            &[network(b"public")],
+            &[NetworkId::from_proto(network(b"public"))],
         )
         .expect("plan");
         assert_eq!(senders(&plan.in_message), vec![1, 200]);
@@ -487,7 +507,9 @@ mod tests {
     fn stale_own_grants_of_left_networks_are_dropped_before_the_bound_of_sixty_four() {
         let name = |index: u8| [b'n', index];
         let grants: Vec<CarriedGrant> = (0..65).map(|index| grant(200, &name(index))).collect();
-        let listed: Vec<NetworkId> = (0..64).map(|index| network(&name(index))).collect();
+        let listed: Vec<NetworkId> = (0..64)
+            .map(|index| NetworkId::from_proto(network(&name(index))))
+            .collect();
         let plan =
             plan_grants(grants, Vec::new(), &sender_of(200), 1_000_000, &listed).expect("plan");
         assert_eq!(plan.in_message.len(), 64);

@@ -47,15 +47,27 @@ mod linking;
 /// Class U of ADR 0021 section 2.13 (own, unnamed): the marker of a
 /// [`Libp2pNode`] that serves the device's own mailboxes. It has no values.
 #[derive(Debug, Clone, Copy)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "uninhabited marker of the class U connection: it has no value, so no variant is added"
+)]
 pub enum ClassU {}
 
 /// Class N of ADR 0021 section 2.13 (named or outbound): the marker of a
 /// [`Libp2pNode`] that writes into another party's mailbox. It has no values.
 #[derive(Debug, Clone, Copy)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "uninhabited marker of the class N connection: it has no value, so no variant is added"
+)]
 pub enum ClassN {}
 
 /// Opens libp2p connections to nodes.
 #[derive(Debug, Default, Clone, Copy)]
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "a unit connector with no state, built by name"
+)]
 pub struct Libp2pConnector;
 
 impl NodeConnector for Libp2pConnector {

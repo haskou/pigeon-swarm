@@ -11,7 +11,7 @@ use pigeon_store::{
 };
 
 use crate::profile::{
-    OpenMode, Profile, ProfileError, environment::DraftEnvironment, environment::Environment,
+    OpenMode, Profile, ProfileError, environment::Environment, environment::ProfileEnvironment,
     held_lock::HeldLock, stored_seed::SeedSource,
 };
 
@@ -28,7 +28,7 @@ impl Profile {
     pub fn open_existing_in(
         database_path: &Path,
         password: &[u8],
-        environment: &DraftEnvironment,
+        environment: &ProfileEnvironment,
     ) -> Result<Self, ProfileError> {
         Self::open_from(
             crate::profile::error::take_the_lock(database_path)?,

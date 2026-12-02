@@ -213,7 +213,11 @@ impl<'a> Run<'a> {
             return Ok(());
         };
         let own = device_key.public_key().map_err(SdkError::from)?;
-        match self.served.devices().active_key(self.profile.device_id()) {
+        match self
+            .served
+            .devices()
+            .active_key(self.profile.crypto_device_id())
+        {
             Some(holder) if holder != own => Err(OwnListError::DeviceIdTaken),
             _ => Ok(()),
         }
@@ -348,9 +352,14 @@ impl<'a> Run<'a> {
             },
             Sent::Unanswered(error) => {
                 if let Work::Linking { offered, .. } = &self.work {
-                    return learn_result(directory, self.profile, self.subject, offered.key())
-                        .await
-                        .map(Some);
+                    return learn_result(
+                        directory,
+                        self.profile,
+                        self.subject,
+                        offered.key().as_crypto(),
+                    )
+                    .await
+                    .map(Some);
                 }
                 // A revocation or a reconcile whose answer was lost may have
                 // been taken: one fetch decides, and signs nothing (spec

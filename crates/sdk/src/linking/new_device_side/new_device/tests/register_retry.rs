@@ -8,6 +8,9 @@
 //! are real. Every wait is bounded by [`WAIT_LIMIT`], far below the timeout of
 //! a mutant run, so a broken resend fails a test instead of hanging it.
 
+use crate::identifiers::{
+    DeviceAuthPublicKey as SdkDeviceAuthPublicKey, NetworkId as SdkNetworkId,
+};
 use std::{
     sync::{
         Arc,
@@ -18,14 +21,14 @@ use std::{
 
 use pigeon_crypto::clock::{Timer, timeout};
 use pigeon_crypto::{
-    clock::Clock, device_auth::DeviceAuthPublicKey,
-    identity_records::identity_doc::VerifiedIdentityDoc, local_protection::MonotonicClock,
+    clock::Clock, identity_records::identity_doc::VerifiedIdentityDoc,
+    local_protection::MonotonicClock,
 };
 use pigeon_new_device::{
     CancelHandle, RegisterOutcome, ReplyConnector as _, ReplyContext, register_reply_mailboxes,
 };
 use pigeon_platform::timer::TokioTimer;
-use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
+use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 use super::{
@@ -45,7 +48,7 @@ use crate::{
         test_support::{Existing, ManualMonotonic, manual_clock},
     },
     mailbox_vault::{MailboxVault, SendPermit, SharedVault, sealed},
-    new_device_draft::{DraftEnvironment, MemoryDrafter},
+    new_device_draft::{MemoryDrafter, ProfileEnvironment},
     registration::retry::RetrySchedule,
 };
 
@@ -69,7 +72,7 @@ const AN_HOUR: RetrySchedule = RetrySchedule::new(Duration::from_hours(1), Durat
 
 fn draft() -> Box<dyn DeviceDraft> {
     let seed = crate::test_seed::from_provisioning(&[b'a'; 64]).expect("a well-formed seed");
-    MemoryDrafter::new(PASSWORD, DraftEnvironment::for_open())
+    MemoryDrafter::new(PASSWORD, ProfileEnvironment::for_open())
         .expect("a password that can be set")
         .draft(&ProvisionedSeed::new(&seed))
         .expect("a draft")
@@ -134,7 +137,7 @@ impl Registering {
         let network = &self.doc.network_ids()[0];
         self.draft
             .mailboxes()
-            .load(network)
+            .load(&SdkNetworkId::from_proto(network.clone()))
             .expect("the vault reads")
             .expect("the mailbox was made")
     }
@@ -462,14 +465,14 @@ impl MailboxVault for RefusesTheSecondSend {
 
     fn load(
         &self,
-        network: &NetworkId,
+        network: &SdkNetworkId,
     ) -> Result<Option<OwnMailbox>, pigeon_store::error::StoreError> {
         self.inner.load(network)
     }
 
     fn create(
         &self,
-        network: &NetworkId,
+        network: &SdkNetworkId,
         clock: &dyn Clock,
     ) -> Result<OwnMailbox, pigeon_store::error::StoreError> {
         self.inner.create(network, clock)
@@ -503,13 +506,13 @@ impl MailboxVault for RefusesTheSecondSend {
 /// The draft of a device whose vault is [`RefusesTheSecondSend`].
 struct RemovedMeanwhile {
     vault: SharedVault,
-    device_key: DeviceAuthPublicKey,
+    device_key: SdkDeviceAuthPublicKey,
     _keys: Box<dyn DeviceDraft>,
 }
 
 impl DeviceDraft for RemovedMeanwhile {
-    fn device_key(&self) -> &DeviceAuthPublicKey {
-        &self.device_key
+    fn device_key(&self) -> SdkDeviceAuthPublicKey {
+        self.device_key
     }
 
     fn mailboxes(&self) -> &SharedVault {
@@ -526,7 +529,7 @@ async fn a_device_removed_while_the_retry_waits_sends_no_more() {
         inner: keys.mailboxes().clone(),
         asked: AtomicUsize::new(0),
     });
-    let device_key = *keys.device_key();
+    let device_key = keys.device_key();
     let scene = Registering::over(Box::new(RemovedMeanwhile {
         vault,
         device_key,
@@ -569,7 +572,7 @@ async fn a_cancel_while_the_register_waits_wipes_the_linking() {
             cancel.cancel();
         });
     });
-    let drafter = MemoryDrafter::new(PASSWORD, DraftEnvironment::for_open())
+    let drafter = MemoryDrafter::new(PASSWORD, ProfileEnvironment::for_open())
         .expect("a password that can be set");
 
     let outcome = timeout(
@@ -591,7 +594,7 @@ async fn a_quota_exceeded_on_the_register_is_reported_and_the_linking_stays_acce
     let quota = TransportError::Rejected(ErrorCode::QuotaExceeded);
     let (mut scene, nodes) =
         confirmed_scene_and_nodes(ScriptedOwnNodes::answering(vec![Err(quota.clone())])).await;
-    let drafter = MemoryDrafter::new(PASSWORD, DraftEnvironment::for_open())
+    let drafter = MemoryDrafter::new(PASSWORD, ProfileEnvironment::for_open())
         .expect("a password that can be set");
 
     let outcome = timeout(

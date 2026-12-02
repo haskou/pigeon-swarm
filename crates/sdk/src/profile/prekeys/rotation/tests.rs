@@ -253,7 +253,7 @@ fn first_publication(
     let key: &DeviceAuthKey = profile.device().auth_key();
     let (public, mut private) = generate_static_prekeys_with_registration_id(
         &identity,
-        device_id,
+        device_id.to_crypto(),
         profile.device().registration_id(),
         clock,
     )
@@ -284,7 +284,7 @@ fn held_of(profile: &Profile) -> Option<PrivatePrekeys> {
         .private_prekeys(
             &profile.database,
             profile.device().registration_id(),
-            profile.device_id(),
+            profile.device_id().to_crypto(),
         )
         .unwrap()
 }
@@ -319,7 +319,7 @@ impl Snapshot {
             .sealed_prekeys(
                 &profile.database,
                 profile.device().registration_id(),
-                profile.device_id(),
+                profile.device_id().to_crypto(),
             )
             .unwrap()
             .map(|held| held.sealed.to_vec());
@@ -353,7 +353,9 @@ fn remove_this_device(profile: &Profile) {
         .unwrap();
     let own_key = profile.device().auth_key().public_key().unwrap();
     let mut devices = DeviceSet::new();
-    devices.add(profile.device_id(), own_key).unwrap();
+    devices
+        .add(profile.device_id().to_crypto(), own_key)
+        .unwrap();
     let sibling = DeviceAuthKey::generate_for_tests()
         .unwrap()
         .public_key()
@@ -697,7 +699,7 @@ async fn a_rival_write_between_the_read_and_the_transaction_leaves_none_of_the_t
             .sealed_prekeys(
                 &rival.database,
                 rival.device().registration_id(),
-                rival.device_id(),
+                rival.device_id().to_crypto(),
             )
             .unwrap()
             .unwrap();
@@ -706,7 +708,7 @@ async fn a_rival_write_between_the_read_and_the_transaction_leaves_none_of_the_t
             .replace_prekeys(
                 &rival.database,
                 rival.device().registration_id(),
-                rival.device_id(),
+                rival.device_id().to_crypto(),
                 &held.sealed,
                 &held.prekeys,
             )

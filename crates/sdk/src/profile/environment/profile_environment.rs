@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Doc-dense by design: public setters document each bound.
-//!
-//! [`DraftEnvironment`]: the public name of the one [`Environment`], and every
-//! option a caller can give an entry of a profile.
+//! The public name of the one [`Environment`], and every option a caller can give an entry of a
+//! profile. Doc-dense by design: public setters document each bound; each delegates to the
+//! setter of [`Environment`].
 
 use std::sync::Arc;
 
-use pigeon_crypto::{
-    kdf::{UnlockBudget, cost::KdfCost},
-    local_protection::MonotonicClock,
-};
+use pigeon_crypto::{kdf::cost::KdfCost, local_protection::MonotonicClock};
 use pigeon_platform::{
     clock::{Clock, WallClock},
     memory::MemoryProbe,
 };
 
-use super::Environment;
+use super::{Environment, UnlockBudget};
 use crate::profile::key_protection::FirstRunChoice;
 
 /// The one `Environment` of a profile under a public name, for the key
@@ -23,9 +19,9 @@ use crate::profile::key_protection::FirstRunChoice;
 /// of a profile, so the two unlock chains cannot drift apart. Each setter takes
 /// the type that bounds its value; none takes a T1 store. No secret, no
 /// `Debug`, `Display`, `Serialize` or `Default`.
-pub struct DraftEnvironment(Environment);
+pub struct ProfileEnvironment(Environment);
 
-impl DraftEnvironment {
+impl ProfileEnvironment {
     /// The real memory reading and the suspend-counting clock of this process.
     #[must_use]
     pub fn system() -> Self {
@@ -52,9 +48,8 @@ impl DraftEnvironment {
     /// [`KdfCost::PRODUCTION`]: the test cost (ADR 0002 section 2.3) exists only
     /// with the `test-support` feature, and no variable or flag reaches this call.
     #[must_use]
-    pub const fn with_kdf_cost(mut self, cost: KdfCost) -> Self {
-        self.0.kdf_cost = cost;
-        self
+    pub fn with_kdf_cost(self, cost: KdfCost) -> Self {
+        Self(self.0.with_kdf_cost(cost))
     }
 
     /// This environment with `budget` as the unlock time budget of the raise of
@@ -62,9 +57,8 @@ impl DraftEnvironment {
     /// [`UnlockBudget::new`] refuses anything outside 250 to 3000 ms, and the
     /// 256 MiB floor and the other raise limits stay.
     #[must_use]
-    pub const fn with_unlock_budget(mut self, budget: UnlockBudget) -> Self {
-        self.0.budget = budget;
-        self
+    pub fn with_unlock_budget(self, budget: UnlockBudget) -> Self {
+        Self(self.0.with_unlock_budget(budget.to_crypto()))
     }
 
     /// This environment with `clock` and `monotonic` as the linking state's clocks

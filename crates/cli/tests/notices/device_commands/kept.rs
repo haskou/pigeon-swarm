@@ -31,6 +31,7 @@ use super::{
     Fixture, Input, Known, PASSWORD, WRONG_PASSWORD, assert_listed, assert_served, confirmed,
     kept_version, linked_account, open, remove_at_the_node, revoke, run, runtime, served_list,
 };
+use crate::notice_support::lower_key;
 use crate::{
     kdf_slots::exclusive_memory_lock,
     notice_support::{
@@ -437,13 +438,13 @@ fn a_kept_revocation_that_a_node_does_not_serve_is_finished_by_the_command() {
     let at_node_one = nodes.served(&nodes.first.address);
     assert_eq!(at_node_one.version(), 3, "node 1 serves the revocation");
     assert!(matches!(
-        at_node_one.devices().status(&b_key),
+        at_node_one.devices().status(&lower_key(&b_key)),
         Some(DeviceStatus::Revoked(_))
     ));
     let at_node_two = nodes.served(&nodes.second.address);
     assert_eq!(at_node_two.version(), 2, "node 2 never saw the revocation");
     assert!(!matches!(
-        at_node_two.devices().status(&b_key),
+        at_node_two.devices().status(&lower_key(&b_key)),
         None | Some(DeviceStatus::Revoked(_))
     ));
     assert_eq!(nodes.kept_version(), 3);
@@ -476,14 +477,14 @@ fn a_kept_revocation_that_a_node_does_not_serve_is_finished_by_the_command() {
     assert_eq!(finished.version(), 4, "the version node 2 serves");
     assert!(
         matches!(
-            finished.devices().status(&b_key),
+            finished.devices().status(&lower_key(&b_key)),
             Some(DeviceStatus::Revoked(_))
         ),
         "node 2 serves B as revoked"
     );
     assert!(
         !matches!(
-            finished.devices().status(&a_key),
+            finished.devices().status(&lower_key(&a_key)),
             None | Some(DeviceStatus::Revoked(_))
         ),
         "node 2 keeps A listed"

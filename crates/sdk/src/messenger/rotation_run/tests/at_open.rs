@@ -4,6 +4,7 @@
 //! of the mailbox first and the inbox registers the mailbox as it reads it then. From one tick on
 //! the rotation runs beside the work and stops with it.
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use std::time::Duration;
 
 use pigeon_crypto::clock::Timer;
@@ -25,7 +26,7 @@ async fn the_rotation_due_at_the_open_ends_before_the_work_starts() {
     let seen_by_the_work = scene
         .messenger()
         .run_with_rotation(
-            &scene.network,
+            &SdkNetworkId::from_proto(scene.network.clone()),
             &two_node_roles(),
             &queue,
             Duration::from_hours(1),
@@ -50,7 +51,7 @@ async fn the_rotation_runs_every_tick_beside_the_work_and_stops_when_it_ends() {
     let reached = scene
         .messenger()
         .run_with_rotation(
-            &scene.network,
+            &SdkNetworkId::from_proto(scene.network.clone()),
             &two_node_roles(),
             &queue,
             TEST_TICK,
@@ -81,7 +82,7 @@ async fn a_failed_run_at_the_open_does_not_stop_the_work() {
     let returned = scene
         .messenger()
         .run_with_rotation(
-            &scene.network,
+            &SdkNetworkId::from_proto(scene.network.clone()),
             &two_node_roles(),
             &queue,
             Duration::from_hours(1),

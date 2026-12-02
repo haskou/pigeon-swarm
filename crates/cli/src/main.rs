@@ -59,7 +59,7 @@ mod notice_support;
 /// command opens what the fixture made. `tests/notices.rs` gives the product
 /// one, because the binary it spawns opens those profiles.
 #[cfg(test)]
-fn notice_fixture_environment() -> pigeon_sdk::new_device_draft::DraftEnvironment {
+fn notice_fixture_environment() -> pigeon_sdk::new_device_draft::ProfileEnvironment {
     profile::profile_environment()
 }
 

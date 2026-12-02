@@ -30,6 +30,10 @@ use crate::profile::{
 /// Why the files of an activation that did not finish are still at a path: the only thing a
 /// log carries of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a leftover file is either not removed or not checked: the two classes the user is told"
+)]
 pub enum LeftoverClass {
     /// The files were proved the leftover of an activation, and a removal failed.
     NotRemoved,

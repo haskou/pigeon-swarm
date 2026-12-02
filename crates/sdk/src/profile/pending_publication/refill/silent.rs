@@ -34,7 +34,7 @@ impl Profile {
             (
                 &self.vault,
                 self.device().registration_id(),
-                self.device_id(),
+                self.crypto_device_id(),
             ),
             &*self.wall_clock,
         )

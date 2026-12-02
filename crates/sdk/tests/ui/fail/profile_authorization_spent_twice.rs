@@ -3,7 +3,7 @@
 //! revocation of another device through the opened `Profile`
 //! with the same `UserAuthorization` uses a moved value and
 //! does not compile (spec section 3.2, "Revoking a device").
-use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_sdk::DeviceAuthPublicKey;
 use pigeon_sdk::{Profile, UserAuthorization, directory::DirectoryClient, port::DirectoryNode};
 
 async fn probe<N: DirectoryNode>(
@@ -12,8 +12,12 @@ async fn probe<N: DirectoryNode>(
     authorization: UserAuthorization,
     key: &DeviceAuthPublicKey,
 ) {
-    let _ = profile.publish_device_revocation(authorization, directory, key).await;
-    let _ = profile.publish_device_revocation(authorization, directory, key).await;
+    let _ = profile
+        .publish_device_revocation(authorization, directory, key)
+        .await;
+    let _ = profile
+        .publish_device_revocation(authorization, directory, key)
+        .await;
 }
 
 fn main() {}

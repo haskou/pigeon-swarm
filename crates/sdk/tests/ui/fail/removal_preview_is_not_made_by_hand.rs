@@ -4,7 +4,7 @@
 //! `RecoveryCandidate::preview_stuck_publication` makes one, from the
 //! profile it is about. A caller cannot name an account, a key or a count
 //! of its own, so the exit never runs on data the user did not confirm.
-use pigeon_crypto::device::DeviceId;
+use pigeon_sdk::DeviceId;
 use pigeon_sdk::recovery::RemovalPreview;
 
 fn probe() -> RemovalPreview {

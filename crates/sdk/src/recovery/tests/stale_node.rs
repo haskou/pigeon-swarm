@@ -10,6 +10,7 @@
 //! (`profile/sessions/first_message/tests/sessions/first_send_after_open.rs`).
 
 use super::*;
+use crate::identifiers::DeviceId as SdkDeviceId;
 
 #[tokio::test]
 async fn a_recovery_from_a_stale_node_takes_the_free_id_of_the_list_it_serves() {
@@ -26,13 +27,13 @@ async fn a_recovery_from_a_stale_node_takes_the_free_id_of_the_list_it_serves() 
     assert_eq!(from_the_stale_node.list_version(), 2);
     assert_eq!(
         from_the_stale_node.device_id().unwrap(),
-        id(2),
+        SdkDeviceId::from_crypto(id(2)),
         "the id the stale list leaves free is taken in the current list"
     );
     assert_eq!(from_the_current_node.list_version(), 5);
     assert_eq!(
         from_the_current_node.device_id().unwrap(),
-        id(3),
+        SdkDeviceId::from_crypto(id(3)),
         "control: a current node leaves the next id"
     );
 }

@@ -18,7 +18,7 @@
 use std::{future::Future, pin::Pin};
 
 use pigeon_core::{
-    grants::gate::{NetworkFacts, SendFacts, send_refusal},
+    grants::gate::{GrantRefusal, NetworkFacts, SendFacts, send_refusal},
     payload::BlobSource,
 };
 use pigeon_crypto::{identity_records::device_list::RemoteDevice, mailbox_write_proof::PutSigner};
@@ -26,7 +26,7 @@ use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 
 use super::IntroAnswer;
 use crate::{
-    error::{GrantRefusal, IntroSendError, SdkError},
+    error::{IntroSendError, SdkError},
     port::{PutPermit, SendPermit},
     profile::Profile,
 };

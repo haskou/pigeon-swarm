@@ -5,6 +5,7 @@
 //! tests can read what was put; the wire against a real node is in
 //! `tests/it/linking_provisioning.rs`.
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use std::{sync::Arc, time::Duration};
 
 use pigeon_crypto::{
@@ -161,7 +162,7 @@ async fn sending_starts_the_pending_linking_with_the_temporary_id() {
     );
     assert_eq!(
         pending.temporary_device_key(),
-        scene.new.bundle.device_auth_public_key()
+        &SdkDeviceAuthPublicKey::from_crypto(*scene.new.bundle.device_auth_public_key())
     );
     assert!(!pending.account_number_confirmed());
     pending.confirm_account_number();

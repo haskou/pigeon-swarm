@@ -49,8 +49,8 @@ use notice_support::{
 /// The environment `notice_support` makes and opens its profiles in here: the
 /// one of the default entries, at the product cost, because the binary these
 /// tests spawn is a product build and refuses a key file at the test cost.
-fn notice_fixture_environment() -> pigeon_sdk::new_device_draft::DraftEnvironment {
-    pigeon_sdk::new_device_draft::DraftEnvironment::for_open()
+fn notice_fixture_environment() -> pigeon_sdk::new_device_draft::ProfileEnvironment {
+    pigeon_sdk::new_device_draft::ProfileEnvironment::for_open()
 }
 
 const MISSING_CARD: &str = "/nonexistent/ps805.card";

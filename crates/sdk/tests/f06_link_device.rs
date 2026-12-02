@@ -58,6 +58,7 @@
 
 mod support;
 
+use crate::support::ids::{lower_key, sdk_device};
 use std::{
     io::Write as _,
     path::{Path, PathBuf},
@@ -90,12 +91,12 @@ use pigeon_sdk::{
     },
     linking_code::CheckCode,
     messenger::Delivery,
-    new_device_draft::{DraftEnvironment, MemoryDrafter, publish_new_device_keys},
+    new_device_draft::{MemoryDrafter, ProfileEnvironment, publish_new_device_keys},
     port::DirectoryConnector,
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 use support::displayed_seed::confirm_new_identity;
-use support::mailboxes::{network, registered_mailbox};
+use support::mailboxes::{lower_network, network, registered_mailbox};
 use support::node_process::NodeProcess;
 
 const NETWORK: &[u8] = b"public";
@@ -121,6 +122,11 @@ fn id(value: u8) -> DeviceId {
     DeviceId::new(value).unwrap()
 }
 
+/// The id of device `value` as the SDK names it.
+fn sdk_id(value: u8) -> pigeon_sdk::DeviceId {
+    sdk_device(id(value))
+}
+
 async fn directory_of(
     address: &str,
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
@@ -142,7 +148,7 @@ impl Device {
     /// the password alone.
     fn reopened(path: &Path, password: &str, seed_text: &str) -> Self {
         let profile =
-            Profile::open_existing_in(path, password.as_bytes(), &DraftEnvironment::for_open())
+            Profile::open_existing_in(path, password.as_bytes(), &ProfileEnvironment::for_open())
                 .expect("opens with the password");
         let handle = profile.device_account().expect("the stored seed opens");
         let account_id = handle.account_id().unwrap();
@@ -361,7 +367,7 @@ impl Flow {
         let carried = CarriedGrant::new(
             GrantSender::of_device(&existing.account_id, &existing_key),
             WriteGrant::new(
-                network(),
+                lower_network(),
                 mailbox.mailbox_id(),
                 mailbox.write_key(),
                 mailbox.registration_version(),
@@ -510,7 +516,7 @@ impl Flow {
             .await
             .expect("A6 to A9")
             .expect("a held, confirmed reply");
-        assert_eq!(listed.device_id(), id(2));
+        assert_eq!(listed.device_id(), sdk_device(id(2)));
         assert_eq!(listed.list_version(), 2);
         replicate_records(
             &existing.profile,
@@ -533,7 +539,7 @@ impl Flow {
         assert_eq!(list.version(), 2);
         assert_eq!(list.devices().active().len(), 2);
         assert_eq!(
-            list.devices().status(listed.device_key()),
+            list.devices().status(&lower_key(listed.device_key())),
             Some(DeviceStatus::Active(id(2)))
         );
     }
@@ -556,7 +562,7 @@ impl Flow {
         .unwrap() else {
             panic!("the verified listing lists the device");
         };
-        assert_eq!(linked.device_id(), id(2));
+        assert_eq!(linked.device_id(), sdk_device(id(2)));
         let path = self.directory.path().join("new-device.db");
         let profile =
             tokio::task::block_in_place(|| drafter.activate(&linked, &path)).expect("activation");
@@ -656,7 +662,7 @@ impl Flow {
             .unwrap();
         assert_eq!(
             first.devices(),
-            &[(id(1), Delivery::Intro), (id(2), Delivery::Intro)],
+            &[(sdk_id(1), Delivery::Intro), (sdk_id(2), Delivery::Intro)],
             "no grant exists yet: both devices get the first message through their intro queues"
         );
         assert_eq!(text_of(&mut new_inbox).await, TO_ACCOUNT);
@@ -683,7 +689,7 @@ impl Flow {
             .unwrap();
         assert_eq!(
             accepted.devices(),
-            &[(id(1), Delivery::Put)],
+            &[(sdk_id(1), Delivery::Put)],
             "the device holds the grant the contact's first message carried, so it writes by Put"
         );
         control_of(&mut contact_inbox).await;
@@ -697,7 +703,7 @@ impl Flow {
             .unwrap();
         assert_eq!(
             second.devices(),
-            &[(id(1), Delivery::Intro), (id(2), Delivery::Put)],
+            &[(sdk_id(1), Delivery::Intro), (sdk_id(2), Delivery::Put)],
             "the device that granted its mailbox is written to by Put, the other by its intro queue"
         );
         assert_eq!(text_of(&mut new_inbox).await, TO_ACCOUNT_AGAIN);
@@ -714,7 +720,7 @@ impl Flow {
             .send(&mut new_inbox, &contact_card, &network(), TO_CONTACT)
             .await
             .unwrap();
-        assert_eq!(answer.devices(), &[(id(1), Delivery::Put)]);
+        assert_eq!(answer.devices(), &[(sdk_id(1), Delivery::Put)]);
         assert_eq!(text_of(&mut contact_inbox).await, TO_CONTACT);
     }
 
@@ -776,7 +782,9 @@ impl Flow {
             .await
             .unwrap();
         assert!(
-            report.devices().contains(&(id(2), Delivery::Put)),
+            report
+                .devices()
+                .contains(&(sdk_device(id(2)), Delivery::Put)),
             "the restarted device got the message by Put into the mailbox it granted: {:?}",
             report.devices()
         );
@@ -799,7 +807,7 @@ async fn a_second_device_is_linked_by_qr_and_exchanges_first_messages_with_a_con
     let flow = Flow::start().await;
     let (mut linking, code_text) = flow.invite().await;
     let existing_mailbox = flow.scan_and_provision(&mut linking, &code_text).await;
-    let drafter = MemoryDrafter::new(NEW_DEVICE_PASSWORD, DraftEnvironment::system()).unwrap();
+    let drafter = MemoryDrafter::new(NEW_DEVICE_PASSWORD, ProfileEnvironment::system()).unwrap();
     flow.reply(&mut linking, &drafter).await;
     flow.existing_lists_the_new_device(&existing_mailbox).await;
     let new_device_path = flow.activate_and_publish(&mut linking, &drafter).await;
@@ -811,7 +819,7 @@ async fn a_second_device_is_linked_by_qr_and_exchanges_first_messages_with_a_con
         NEW_DEVICE_PASSWORD,
         &flow.existing.seed_text,
     );
-    assert_eq!(new_device.profile.device_id(), id(2));
+    assert_eq!(new_device.profile.device_id(), sdk_device(id(2)));
     assert_eq!(new_device.account_id, flow.existing.account_id);
     // The correspondent the existing device accepted arrived with the
     // provisioning (ADR 0025 section 2.8.2); the contact's first message below

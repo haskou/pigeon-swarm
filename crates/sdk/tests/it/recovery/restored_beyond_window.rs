@@ -9,6 +9,7 @@
 //! (`FaultConnector`) play only a lying node and a lost answer. The profiles,
 //! the lists, the signatures and the node's checks are the real ones.
 
+use crate::support::ids::{lower_key, sdk_device};
 use pigeon_proto::directory::DeviceBundle;
 use pigeon_sdk::{
     profile::NodeFaultCause,
@@ -89,11 +90,11 @@ fn key_of_the_profile(seed: &str, path: &Path) -> DeviceAuthPublicKey {
         path,
         PASSWORD.as_bytes(),
         seed.as_bytes(),
-        id(2),
+        sdk_device(id(2)),
         &support::test_cost_environment(),
     )
     .unwrap();
-    profile.device_public_key().unwrap()
+    lower_key(&profile.device_public_key().unwrap())
 }
 
 /// The kept bundle's content signed again at `version` with the key of the
@@ -109,7 +110,7 @@ fn signed_at(kept: &DirectoryRequest, version: u64, seed: &str, path: &Path) -> 
         path,
         PASSWORD.as_bytes(),
         seed.as_bytes(),
-        id(2),
+        sdk_device(id(2)),
         &support::test_cost_environment(),
     )
     .unwrap();
@@ -222,7 +223,7 @@ async fn preview_counts_each_family_and_holds_no_key_bytes() {
     assert_eq!(preview.write_grants(), 0);
     assert_eq!(preview.contacts_with_a_session(), 0);
     assert_eq!(preview.mailboxes(), 0);
-    assert_eq!(preview.device_id(), id(2));
+    assert_eq!(preview.device_id(), sdk_device(id(2)));
     assert_eq!(
         preview.account_id().as_bytes(),
         account_of(&stuck.first.seed)

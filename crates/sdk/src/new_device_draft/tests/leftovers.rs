@@ -40,7 +40,7 @@ use crate::{
     },
     profile::{
         Profile,
-        environment::DraftEnvironment,
+        environment::ProfileEnvironment,
         test_environment::{CountingKeyStore, Script, StoreCall},
         tests::log_capture::Capture,
     },
@@ -533,7 +533,7 @@ fn a_retry_that_activates_at_the_path_leaves_nothing_for_the_wipe() {
     let reopened = Profile::open_existing_in(
         &database,
         PASSWORD.as_bytes(),
-        &DraftEnvironment::for_open(),
+        &ProfileEnvironment::for_open(),
     );
     assert!(reopened.is_ok(), "{:?}", reopened.err());
 }
@@ -554,7 +554,7 @@ fn a_retry_at_another_path_keeps_the_first_path_recorded() {
     let reopened = Profile::open_existing_in(
         &at_second,
         PASSWORD.as_bytes(),
-        &DraftEnvironment::for_open(),
+        &ProfileEnvironment::for_open(),
     );
     assert!(reopened.is_ok(), "{:?}", reopened.err());
 }

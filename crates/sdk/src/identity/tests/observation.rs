@@ -4,6 +4,7 @@
 //! a reconcile receives or fetches are observed before it joins and signs
 //! them. Real seeds, keys and signatures; only the directory is a double.
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use pigeon_crypto::{
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
@@ -11,16 +12,14 @@ use pigeon_crypto::{
         RecordSigner,
         device_list::{
             DeviceSet,
-            observation::{
-                intended::ListIntent, notice::OwnDeviceNoticeKind, observed_set::ObservedKeyState,
-            },
+            observation::{intended::ListIntent, observed_set::ObservedKeyState},
         },
     },
 };
 use pigeon_proto::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode, RecordKind};
 
 use crate::{
-    profile::UserAuthorization,
+    profile::{UserAuthorization, own_observation::OwnDeviceNoticeKind},
     test_signing::{checkpoint_list, live},
 };
 
@@ -113,7 +112,10 @@ async fn a_reconcile_input_raises_the_notice_once_and_the_join_it_signs_is_not_a
         .unwrap();
     assert_eq!(pending.len(), 1, "once: the input, not the kept join again");
     assert_eq!(pending[0].notice().kind(), OwnDeviceNoticeKind::DeviceAdded);
-    assert_eq!(pending[0].notice().key().map(|(_, key)| key), Some(other));
+    assert_eq!(
+        pending[0].notice().key().map(|(_, key)| key),
+        Some(SdkDeviceAuthPublicKey::from_crypto(other))
+    );
 }
 
 /// Reconcile's signer records the failure-rule tombstone of an
@@ -147,7 +149,7 @@ async fn reconcile_after_a_linking_that_did_not_settle_revokes_the_offered_key_a
             &account_id,
             held.identity_doc_bytes(),
             &offering,
-            &crate::linking::OfferedListing::for_test(offered),
+            &crate::linking::OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(offered)),
         )
         .unwrap();
 
@@ -240,7 +242,8 @@ fn device_added_is_pending(created: &Created, key: &DeviceAuthPublicKey) -> bool
         .iter()
         .any(|notice| {
             notice.notice().kind() == OwnDeviceNoticeKind::DeviceAdded
-                && notice.notice().key().map(|(_, listed)| listed) == Some(*key)
+                && notice.notice().key().map(|(_, listed)| listed)
+                    == Some(SdkDeviceAuthPublicKey::from_crypto(*key))
         })
 }
 
@@ -327,7 +330,7 @@ async fn a_removed_device_observes_the_list_that_removed_it_and_then_signs_and_p
         .unwrap();
     let mut devices = DeviceSet::new();
     devices
-        .add(created.identity.profile.device_id(), own)
+        .add(created.identity.profile.device_id().to_crypto(), own)
         .unwrap();
     devices.add(DeviceId::new(2).unwrap(), new_key()).unwrap();
     devices.revoke(&own).unwrap();

@@ -5,7 +5,8 @@
 //! `SQLCipher` profiles with the production Argon2id.
 
 use super::*;
-use crate::profile::environment::DraftEnvironment;
+use crate::identifiers::DeviceId as SdkDeviceId;
+use crate::profile::environment::ProfileEnvironment;
 use pigeon_platform::profile_lock::lock_path;
 use pigeon_store::error::KeyFileError;
 
@@ -32,24 +33,25 @@ fn every_way_to_open_the_file_is_refused_while_a_profile_is_open() {
             &path,
             PASSWORD.as_bytes(),
             SEED,
-            device_one(),
-            &DraftEnvironment::for_open(),
+            SdkDeviceId::from_crypto(device_one()),
+            &ProfileEnvironment::for_open(),
         )
         .err(),
-        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open()).err(),
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
+            .err(),
         Profile::create_with_seed_as_device(
             &path,
             PASSWORD.as_bytes(),
             &seed,
             device_one(),
-            &crate::profile::environment::DraftEnvironment::for_open(),
+            &crate::profile::environment::ProfileEnvironment::for_open(),
         )
         .err(),
         Profile::open_unconfirmed_with_seed(
             &path,
             PASSWORD.as_bytes(),
             &seed,
-            &crate::profile::environment::DraftEnvironment::for_open(),
+            &crate::profile::environment::ProfileEnvironment::for_open(),
         )
         .err(),
     ];

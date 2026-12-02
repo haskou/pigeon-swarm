@@ -12,6 +12,7 @@
 //! one that sent nothing.
 
 use crate::support::faulty::{FaultPlan, Faulty, Op, Rule};
+use crate::support::ids::sdk_device;
 use pigeon_proto::directory::{DeviceBundle, DirectoryRequest};
 use pigeon_sdk::{
     ProfileError,
@@ -149,7 +150,7 @@ async fn linked_new_device_restored_beyond_the_window_exits_and_recovers() {
     let preview = candidate
         .preview_stuck_publication(&database, super::memory_draft::PASSWORD.as_bytes())
         .unwrap();
-    assert_eq!(preview.device_id(), id(2));
+    assert_eq!(preview.device_id(), sdk_device(id(2)));
 
     let exit = candidate
         .give_up_stuck_publication(

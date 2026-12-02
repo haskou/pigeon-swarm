@@ -9,11 +9,8 @@ use std::{
 
 use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::{
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
-    local_protection::database_key::create_database_key,
-    password::Password,
-    registration_id::RegistrationId,
-    seed::Seed,
+    device_auth::DeviceAuthKey, local_protection::database_key::create_database_key,
+    password::Password, registration_id::RegistrationId, seed::Seed,
 };
 use pigeon_platform::clock::SystemClock;
 use zeroize::Zeroizing;
@@ -22,10 +19,11 @@ use super::leftovers::{LeftoverRecord, LeftoverReport, clear_recorded, log_not_c
 use super::secrets::{Secrets, Shared, locked};
 use super::vault::MemoryVault;
 use crate::{
+    identifiers::DeviceAuthPublicKey,
     linking::{DeviceDraft, DeviceDrafter, DraftError, ProvisionedSeed},
     mailbox_vault::SharedVault,
     profile::{
-        environment::{DraftEnvironment, Environment},
+        environment::{Environment, ProfileEnvironment},
         key_protection::draft_root_key,
     },
 };
@@ -53,7 +51,7 @@ pub(super) struct Slots {
     live: Mutex<Option<Shared>>,
     /// The environment of the activations, shared with the drafts so every wipe clears in the
     /// environment (and the one T1 store) that the activation used.
-    environment: DraftEnvironment,
+    environment: ProfileEnvironment,
     /// The paths of the activations that did not finish, cleared at every wipe (ADR 0025 R19).
     pub(super) leftovers: LeftoverRecord,
 }
@@ -102,7 +100,7 @@ impl MemoryDrafter {
     ///
     /// [`DraftError`] when the password cannot be set (empty, too long, or a
     /// code point that is not assigned).
-    pub fn new(password: &str, environment: DraftEnvironment) -> Result<Self, DraftError> {
+    pub fn new(password: &str, environment: ProfileEnvironment) -> Result<Self, DraftError> {
         Password::for_set(password).map_err(|_| DraftError)?;
         Ok(Self {
             slots: Arc::new(Slots {
@@ -202,12 +200,14 @@ impl DeviceDrafter for MemoryDrafter {
         )]
         let held = seed.seed();
         let secrets = self.make(held)?;
-        let device_key = secrets
-            .device_key
-            .as_ref()
-            .ok_or(DraftError)?
-            .public_key()
-            .map_err(|_| DraftError)?;
+        let device_key = DeviceAuthPublicKey::from_crypto(
+            secrets
+                .device_key
+                .as_ref()
+                .ok_or(DraftError)?
+                .public_key()
+                .map_err(|_| DraftError)?,
+        );
         let shared: Shared = Arc::new(Mutex::new(secrets));
         let previous = self
             .slots
@@ -243,8 +243,8 @@ pub struct MemoryDraft {
 }
 
 impl DeviceDraft for MemoryDraft {
-    fn device_key(&self) -> &DeviceAuthPublicKey {
-        &self.device_key
+    fn device_key(&self) -> DeviceAuthPublicKey {
+        self.device_key
     }
 
     fn mailboxes(&self) -> &SharedVault {

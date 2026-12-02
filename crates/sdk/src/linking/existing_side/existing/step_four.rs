@@ -14,10 +14,10 @@
 mod error;
 mod listing;
 
-use pigeon_core::own_list::VerifiedOwnList;
+use pigeon_core::own_list::VerifiedOwnList as CoreVerifiedOwnList;
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey,
-    identity_records::identity_doc::VerifiedIdentityDoc, write_grant::ReceivedWriteGrant,
+    account::AccountId, identity_records::identity_doc::VerifiedIdentityDoc,
+    write_grant::ReceivedWriteGrant,
 };
 
 pub use error::StepFourError;
@@ -28,13 +28,19 @@ use crate::{
     device_account::DeviceAccount,
     directory::DirectoryClient,
     error::SdkError,
+    identifiers::{DeviceAuthPublicKey, DeviceId},
     linking::{CarriedGrant, GrantSender, PendingLinking},
     own_list::OwnListSubject,
     port::DirectoryNode,
     profile::Profile,
+    verified_own_list::VerifiedOwnList,
 };
 
 /// What step four reads and writes, borrowed from the caller.
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "the borrowed inputs of step four, built by the caller field by field"
+)]
 pub struct StepFour<'step, N: DirectoryNode> {
     /// The directory of the node this device publishes its records at.
     pub directory: &'step mut DirectoryClient<N>,
@@ -180,7 +186,7 @@ impl ExistingDevice {
         // reply is read, with the pending state ended like any refusal.
         if let Err(refusal) = step.profile.refuse_linking_unless_active(
             &account_id,
-            &[fresh.list(), step.held_device_list.list()],
+            &[fresh.list(), step.held_device_list.as_core().list()],
         ) {
             self.finish_pending();
             return Err(refusal.into());
@@ -203,7 +209,7 @@ impl ExistingDevice {
             step.directory,
             &context,
             &fresh,
-            step.held_device_list,
+            step.held_device_list.as_core(),
             &offered,
             &grants,
         )
@@ -211,7 +217,7 @@ impl ExistingDevice {
         let overflow = self.finish_pending();
         outcome.map(|listed| {
             Some(LinkedDevice {
-                device_id: listed.device_id,
+                device_id: DeviceId::from_crypto(listed.device_id),
                 device_key,
                 list_version: listed.version,
                 overflow,
@@ -252,8 +258,8 @@ fn check_authorized_account<N: DirectoryNode>(
 async fn list_and_store<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     context: &PublishContext<'_>,
-    fetched: &VerifiedOwnList,
-    held: &VerifiedOwnList,
+    fetched: &CoreVerifiedOwnList,
+    held: &CoreVerifiedOwnList,
     offered: &OfferedListing,
     grants: &[ReceivedWriteGrant],
 ) -> Result<Listed, StepFourError> {
@@ -262,7 +268,7 @@ async fn list_and_store<N: DirectoryNode>(
     let sender = GrantSender::of_device(context.account_id, device_key);
     context
         .profile
-        .store_linked_device_grants(&sender, grants, device_key)
+        .store_linked_device_grants(&sender, grants, device_key.as_crypto())
         .map_err(StepFourError::GrantsNotStored)?;
     Ok(listed)
 }

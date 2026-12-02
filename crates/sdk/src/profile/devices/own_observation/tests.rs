@@ -5,6 +5,8 @@
 //! profile dropped and opened again from its file. Only the transport is
 //! absent: the lists are handed to the observation functions the paths call.
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
+use crate::identifiers::DeviceId as SdkDeviceId;
 pub(crate) use crate::test_seed::device_id as device;
 use std::path::PathBuf;
 
@@ -27,13 +29,17 @@ use pigeon_crypto::{
     seed::Seed,
 };
 use pigeon_platform::clock::ManualClock;
-use pigeon_store::own_device_notices::StoredNotice;
 
-use super::OwnDeviceEvent;
+use pigeon_store::own_device_notices::{self, StoredNotice};
+
+use super::{
+    OwnDeviceEvent,
+    notices::{OwnDeviceNoticeKind as SdkNoticeKind, StoredNotice as SdkStoredNotice},
+};
 use crate::{
     error::SdkError,
     identity::AccountCreation,
-    new_device_draft::DraftEnvironment,
+    new_device_draft::ProfileEnvironment,
     profile::{Profile, test_mailboxes::add_own_mailbox},
 };
 
@@ -117,7 +123,7 @@ impl Scene {
     }
 
     fn open_at(path: &std::path::Path, clock: &ManualClock) -> Profile {
-        let environment = DraftEnvironment::for_open().with_wall_clock(clock.wall_clock());
+        let environment = ProfileEnvironment::for_open().with_wall_clock(clock.wall_clock());
         Profile::open_or_create_in(path, PASSWORD.as_bytes(), SEED, &environment).unwrap()
     }
 
@@ -163,7 +169,7 @@ impl Scene {
     }
 
     pub(crate) fn own_id(&self) -> DeviceId {
-        self.profile.device_id()
+        self.profile.device_id().to_crypto()
     }
 
     /// The signed bytes of a `DeviceList` at `version` with `devices`.
@@ -319,6 +325,11 @@ impl Scene {
     }
 
     pub(crate) fn pending(&self) -> Vec<StoredNotice> {
+        own_device_notices::pending_notices(&self.profile.database).unwrap()
+    }
+
+    /// The pending notices as the public query returns them.
+    pub(crate) fn pending_through_the_api(&self) -> Vec<SdkStoredNotice> {
         self.profile.pending_own_device_notices().unwrap()
     }
 
@@ -344,13 +355,16 @@ fn a_key_another_device_added_raises_device_added_and_an_event_after_the_commit(
 
     scene.receive(&scene.list(2, &devices)).unwrap();
 
-    let pending = scene.pending();
+    let pending = scene.pending_through_the_api();
     assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].notice().kind(), SdkNoticeKind::DeviceAdded);
     assert_eq!(
-        pending[0].notice().kind(),
-        pigeon_crypto::identity_records::device_list::observation::notice::OwnDeviceNoticeKind::DeviceAdded
+        pending[0].notice().key(),
+        Some((
+            SdkDeviceId::from_crypto(device(2)),
+            SdkDeviceAuthPublicKey::from_crypto(other)
+        ))
     );
-    assert_eq!(pending[0].notice().key(), Some((device(2), other)));
     match events.try_next() {
         Some(OwnDeviceEvent::OwnDeviceListNotice { change_id, notices }) => {
             assert_eq!(change_id, pending[0].change_id());

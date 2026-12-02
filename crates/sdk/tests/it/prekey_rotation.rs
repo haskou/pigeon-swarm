@@ -20,7 +20,7 @@
 
 use std::{path::Path, sync::Arc, time::Duration};
 
-use pigeon_crypto::{account::AccountId, device::DeviceId};
+use pigeon_crypto::account::AccountId;
 use pigeon_platform::clock::{Clock, ManualClock, SystemClock};
 use pigeon_sdk::{
     ContactCard, InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger, NodeRoles, Profile,
@@ -83,7 +83,7 @@ async fn deliver_held(net: &Recording, address: &str) {
 struct Party {
     profile: Profile,
     account_id: AccountId,
-    device: DeviceId,
+    device: pigeon_sdk::DeviceId,
     _directory: tempfile::TempDir,
 }
 

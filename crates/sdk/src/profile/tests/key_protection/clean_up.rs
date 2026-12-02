@@ -2,7 +2,7 @@
 //! The clean-up of the attempt list at an open and at a creation.
 
 use super::*;
-use crate::profile::environment::DraftEnvironment;
+use crate::profile::environment::ProfileEnvironment;
 
 #[test]
 fn a_stray_listed_at_this_open_is_removed_at_this_open() {
@@ -102,7 +102,7 @@ fn a_refused_open_runs_no_clean_up() {
     let store = CountingKeyStore::new(Script::present());
 
     let wrong_password = with_key_store(&store, || {
-        Profile::open_existing_in(&path, b"another password", &DraftEnvironment::for_open())
+        Profile::open_existing_in(&path, b"another password", &ProfileEnvironment::for_open())
     });
     let other_account = with_key_store(&store, || {
         Profile::open_or_create(&path, PASSWORD.as_bytes(), OTHER_SEED)
@@ -371,7 +371,7 @@ fn a_discarded_t1_recovery_leaves_no_unnamed_item() {
             PASSWORD.as_bytes(),
             &seed,
             DeviceId::new(2).unwrap(),
-            &crate::profile::environment::DraftEnvironment::for_open(),
+            &crate::profile::environment::ProfileEnvironment::for_open(),
         )
     })
     .unwrap();

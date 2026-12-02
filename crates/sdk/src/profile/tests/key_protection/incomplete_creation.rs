@@ -39,7 +39,7 @@ fn a_creation_clears_an_incomplete_creation_and_creates() {
                         PASSWORD.as_bytes(),
                         &seed,
                         DeviceId::new(2).unwrap(),
-                        &crate::profile::environment::DraftEnvironment::for_open(),
+                        &crate::profile::environment::ProfileEnvironment::for_open(),
                     )
                 } else {
                     Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED)

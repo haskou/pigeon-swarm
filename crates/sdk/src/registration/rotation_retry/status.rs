@@ -3,10 +3,14 @@
 //! `retrying` of the own-key states): public, with no key, no mailbox id and no
 //! record. The retry that fills it is the parent module.
 
-use pigeon_proto::identity_records::NetworkId;
+use crate::identifiers::NetworkId;
 
 /// Why a rotation is pending: what the last failed `Register` was answered with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "why a rotation registration is retried (quota or no answer): the two causes a caller shows"
+)]
 pub enum RotationRetryCause {
     /// The node answered `QUOTA_EXCEEDED`: the commit bound of the mailbox.
     QuotaExceeded,

@@ -22,7 +22,7 @@
     reason = "test helpers outside a #[test] function unwrap like the tests"
 )]
 
-use pigeon_sdk::new_device_draft::DraftEnvironment;
+use pigeon_sdk::new_device_draft::ProfileEnvironment;
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
@@ -264,7 +264,7 @@ fn opens(profile: &Path) -> Result<(), String> {
     pigeon_sdk::Profile::open_existing_in(
         profile,
         PASSWORD.as_bytes(),
-        &DraftEnvironment::for_open(),
+        &ProfileEnvironment::for_open(),
     )
     .map(drop)
     .map_err(|error| error.to_string())

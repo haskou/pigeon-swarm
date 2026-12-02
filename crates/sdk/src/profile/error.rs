@@ -18,6 +18,7 @@ use super::{held_lock::HeldLock, key_protection::SetUpRefusal};
 /// Why a profile could not be opened or created. No variant carries the
 /// password, the seed or a key.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ProfileError {
     /// The password bytes are not UTF-8 text.
     #[error("the password is not valid UTF-8 text")]

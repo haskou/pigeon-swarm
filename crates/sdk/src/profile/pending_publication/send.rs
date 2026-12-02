@@ -27,15 +27,11 @@ use crate::{
     profile::{Profile, ProfileError},
 };
 
-/// What a send did: what the node reported for the batch, and whether any
-/// message was signed again on the way (then the sealed set of the profile holds
-/// private keys that the kept set the caller loaded before does not).
+/// What a send did: what the node reported for the batch it took.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Sent {
     /// What the node reported for the batch it took.
     pub(crate) receipt: PrekeyReceipt,
-    /// Whether the bundle or the batch was signed again after a `STALE` answer.
-    pub(crate) signed_again: bool,
 }
 
 /// Sends the bundle and then the batch of `pending` and deletes the record. A
@@ -55,7 +51,6 @@ where
 {
     let mut pending = pending;
     let mut batch_signed_again = false;
-    let mut signed_again = false;
     let permit = profile.refuse_sending_when_removed()?;
     if let Err(error) = directory
         .publish_bundle(pending.bundle.clone(), permit)
@@ -73,7 +68,6 @@ where
         )
         .await?;
         batch_signed_again = true;
-        signed_again = true;
         let permit = profile.refuse_sending_when_removed()?;
         directory
             .publish_bundle(pending.bundle.clone(), permit)
@@ -95,7 +89,6 @@ where
             pending =
                 exits::resign::<N, E>(directory, profile, keys, &pending, Stale::Batch(reported.0))
                     .await?;
-            signed_again = true;
             let permit = profile.refuse_sending_when_removed()?;
             directory
                 .publish_prekeys(pending.batch.clone(), permit)
@@ -108,10 +101,7 @@ where
     profile.confirm_published_batch(&pending.node_peer_id, &pending.batch, receipt)?;
     let finished_at = stamp_seconds(clock)?;
     profile.finish_publication(finished_at)?;
-    Ok(Sent {
-        receipt,
-        signed_again,
-    })
+    Ok(Sent { receipt })
 }
 
 impl Profile {

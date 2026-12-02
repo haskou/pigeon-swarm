@@ -92,7 +92,7 @@ impl Queue {
             .map(|message| Queued {
                 peer: *message.peer(),
                 device_id: message.device_id().get(),
-                network: message.network().clone(),
+                network: message.network().clone().as_proto().clone(),
                 blob: message.blob().to_vec(),
             })
             .collect();

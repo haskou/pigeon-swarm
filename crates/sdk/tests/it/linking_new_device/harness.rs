@@ -2,10 +2,14 @@
 //! The world the tests of the new device's linking share: the nodes, the scene, the recording connector and the drafts. The submodules of the parent take them with `use super::*`.
 
 use crate::support;
+pub(super) use crate::support::ids::{lower_key, sdk_key};
 use crate::support::mailboxes::register_at;
 use crate::support::node_process::NodeProcess;
 use crate::support::{LinkingHolder, TestProfile};
-pub(super) use crate::support::{mailboxes::network, recording_connector::Recording};
+pub(super) use crate::support::{
+    mailboxes::{lower_network, network},
+    recording_connector::Recording,
+};
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
@@ -105,8 +109,8 @@ pub(super) struct TestDraft {
 }
 
 impl DeviceDraft for TestDraft {
-    fn device_key(&self) -> &DeviceAuthPublicKey {
-        &self.public
+    fn device_key(&self) -> pigeon_sdk::DeviceAuthPublicKey {
+        sdk_key(&self.public)
     }
 
     fn mailboxes(&self) -> &SharedVault {
@@ -283,10 +287,10 @@ impl Scene {
         let confirmed = offer.confirm_displayed_match();
         let sender = GrantSender::of_device(
             &world.existing.account.account_id().unwrap(),
-            &world.existing.public_key(),
+            &sdk_key(&world.existing.public_key()),
         );
         let grant = WriteGrant::new(
-            network(),
+            lower_network(),
             world.mailbox.mailbox_id(),
             world.mailbox.write_key(),
             world.mailbox.registration_version(),
@@ -303,7 +307,7 @@ impl Scene {
         // The same mailbox with a key the node does not know: a put with it
         // is refused, so a reply that took the decoy would never arrive.
         let decoy_grant = WriteGrant::new(
-            network(),
+            lower_network(),
             world.mailbox.mailbox_id(),
             &wrong_write_key,
             world.mailbox.registration_version(),

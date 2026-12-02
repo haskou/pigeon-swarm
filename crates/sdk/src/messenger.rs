@@ -25,7 +25,7 @@ mod tests;
 use std::{sync::Arc, time::UNIX_EPOCH};
 
 use pigeon_crypto::clock::Clock;
-use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
+use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 pub use self::contact_add::AddedContact;
@@ -43,6 +43,7 @@ use crate::{
     device_account::DeviceAccount,
     directory::DirectoryClient,
     error::{SdkError, TransportError},
+    identifiers::NetworkId,
     linking::OwnLinking,
     mailbox_vault::MailboxVault as _,
     node_roles::NodeRoles,

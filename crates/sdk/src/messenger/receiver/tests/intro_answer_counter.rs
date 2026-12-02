@@ -17,7 +17,9 @@
 //! open run; only the nodes are stand-ins, which keep the queues, count every
 //! `Put` and intro send and answer them as the scene says.
 
-use crate::profile::environment::DraftEnvironment;
+use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
+use crate::profile::environment::ProfileEnvironment;
+use crate::size_class::SizeClass as SdkSizeClass;
 use std::{
     future::{Future, ready},
     sync::{Arc, Mutex, MutexGuard},
@@ -26,7 +28,7 @@ use std::{
 
 use pigeon_core::{
     account::Account,
-    payload::{BlobSource, SizeClass},
+    payload::BlobSource,
     registration::{FIRST_VERSION, PublicationRoom, network_ids, one_time_prekey_batch},
 };
 use pigeon_crypto::{
@@ -104,8 +106,8 @@ async fn peer(seed: &'static [u8; 64]) -> (Peer, Published) {
         &directory.path().join("profile.db"),
         PASSWORD.as_bytes(),
         seed,
-        DeviceId::new(1).unwrap(),
-        &DraftEnvironment::for_open(),
+        SdkDeviceId::from_crypto(DeviceId::new(1).unwrap()),
+        &ProfileEnvironment::for_open(),
     )
     .unwrap();
     let account = profile.account(seed).unwrap();
@@ -134,7 +136,9 @@ async fn peer(seed: &'static [u8; 64]) -> (Peer, Published) {
     profile
         .keep_published_records(&account_id, &records.identity_doc, &records.device_list)
         .unwrap();
-    profile.create(&public(), &SystemClock).unwrap();
+    profile
+        .create(&SdkNetworkId::from_proto(public()), &SystemClock)
+        .unwrap();
     profile
         .keep_created_records(
             &account_id,
@@ -199,7 +203,7 @@ impl Peer {
         &self,
         (to, to_them): (&Peer, &mut Published),
         text: &[u8],
-        class: SizeClass,
+        class: SdkSizeClass,
     ) -> Vec<u8> {
         let handle = self.profile.device_account().unwrap();
         self.profile
@@ -207,9 +211,9 @@ impl Peer {
                 &handle,
                 to_them,
                 &to.id(),
-                to.account.device_id(),
+                SdkDeviceId::from_crypto(to.account.device_id()),
                 text,
-                &public(),
+                &SdkNetworkId::from_proto(public()),
                 class,
                 clock(),
             )
@@ -220,7 +224,7 @@ impl Peer {
     /// `self` writes `text` for the device of `to` into the intro queue that
     /// `node` holds.
     async fn writes_to_intro_queue(&self, to: (&Peer, &mut Published), node: &Node, text: &[u8]) {
-        let blob = self.writes(to, text, SizeClass::IntroQueue).await;
+        let blob = self.writes(to, text, SdkSizeClass::IntroQueue).await;
         node.put(BlobSource::IntroQueue, blob);
     }
 }
@@ -363,7 +367,10 @@ fn receiver_of<'p>(
     (node, sends): (&Node, &Sends),
     directory: RecordsOf,
 ) -> Receiver<'p, OwnConnection, Outbound> {
-    let mailbox = owner.load(&public()).unwrap().unwrap();
+    let mailbox = owner
+        .load(&SdkNetworkId::from_proto(public()))
+        .unwrap()
+        .unwrap();
     let directory: Box<dyn HeldGrantConfirmer + 'p> = Box::new(DirectoryClient::new(directory));
     Receiver::over(
         owner,
@@ -421,7 +428,7 @@ async fn a_second_receiver_of_the_same_open_does_not_answer_a_device_the_first_o
     } = bob_accepted_alice().await;
     let (node, sends) = (Node::default(), Sends::default());
     let first = alice
-        .writes((&bob, &mut to_bob), b"first", SizeClass::IntroQueue)
+        .writes((&bob, &mut to_bob), b"first", SdkSizeClass::IntroQueue)
         .await;
     node.put(BlobSource::IntroQueue, first);
     let mut receiver = receiver_of(&bob.profile, (&node, &sends), records_of(&alice).await.0);
@@ -435,7 +442,7 @@ async fn a_second_receiver_of_the_same_open_does_not_answer_a_device_the_first_o
     );
     node.drop_oldest(BlobSource::IntroQueue);
     let second = alice
-        .writes((&bob, &mut to_bob), b"second", SizeClass::IntroQueue)
+        .writes((&bob, &mut to_bob), b"second", SdkSizeClass::IntroQueue)
         .await;
     node.put(BlobSource::IntroQueue, second);
 
@@ -451,7 +458,7 @@ async fn a_second_receiver_of_the_same_open_does_not_answer_a_device_the_first_o
     );
     node.drop_oldest(BlobSource::IntroQueue);
     let third = alice
-        .writes((&bob, &mut to_bob), b"third", SizeClass::IntroQueue)
+        .writes((&bob, &mut to_bob), b"third", SdkSizeClass::IntroQueue)
         .await;
     node.put(BlobSource::IntroQueue, third);
     let other_open = bob.other_open();
@@ -479,7 +486,7 @@ async fn a_message_read_by_take_grants_from_mailbox_is_never_answered() {
         .writes(
             (&bob, &mut to_bob),
             b"by the mailbox",
-            SizeClass::MailboxPut,
+            SdkSizeClass::MailboxPut,
         )
         .await;
     node.put(BlobSource::Mailbox, in_the_mailbox);
@@ -501,7 +508,7 @@ async fn a_message_read_by_take_grants_from_mailbox_is_never_answered() {
         .writes(
             (&bob, &mut to_bob),
             b"by the intro queue",
-            SizeClass::IntroQueue,
+            SdkSizeClass::IntroQueue,
         )
         .await;
     node.put(BlobSource::IntroQueue, in_the_intro_queue);
@@ -576,7 +583,7 @@ async fn poll_leaving_a_token(leaves: Leaves, garbage_first: bool) -> (bool, Sen
         mut to_bob,
     } = bob_accepted_alice().await;
     let first = alice
-        .writes((&bob, &mut to_bob), b"first", SizeClass::IntroQueue)
+        .writes((&bob, &mut to_bob), b"first", SdkSizeClass::IntroQueue)
         .await;
     let mut direct = ProfileOpens::new(bob.profile.inbox(clock()));
     direct
@@ -591,7 +598,7 @@ async fn poll_leaving_a_token(leaves: Leaves, garbage_first: bool) -> (bool, Sen
         .writes(
             (&bob, &mut to_bob),
             b"a message request",
-            SizeClass::IntroQueue,
+            SdkSizeClass::IntroQueue,
         )
         .await;
     let (node, sends) = (Node::default(), Sends::default());
@@ -605,7 +612,11 @@ async fn poll_leaving_a_token(leaves: Leaves, garbage_first: bool) -> (bool, Sen
         leaves,
         left: None,
     };
-    let mailbox = bob.profile.load(&public()).unwrap().unwrap();
+    let mailbox = bob
+        .profile
+        .load(&SdkNetworkId::from_proto(public()))
+        .unwrap()
+        .unwrap();
     let mut receiver = Receiver::from_parts(
         &bob.profile,
         Arc::new(bob.profile.device_account().unwrap()),
@@ -775,7 +786,7 @@ async fn a_delivery_no_node_stores_is_tried_once_per_new_intro_message_and_never
             sends.wire().intros_refused = false;
         }
         let blob = alice
-            .writes((&bob, &mut to_bob), text, SizeClass::IntroQueue)
+            .writes((&bob, &mut to_bob), text, SdkSizeClass::IntroQueue)
             .await;
         node.put(BlobSource::IntroQueue, blob);
         let polled = receiver.poll().await.unwrap();

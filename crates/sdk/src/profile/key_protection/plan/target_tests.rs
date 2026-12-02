@@ -15,7 +15,7 @@ use std::path::Path;
 use pigeon_platform::target_gate::TargetRefused;
 
 use super::{FirstRunChoice, ProfileError, check_first_run_after};
-use crate::profile::environment::DraftEnvironment;
+use crate::profile::environment::ProfileEnvironment;
 use crate::test_files;
 
 /// A directory that already holds a key file and a database file, both
@@ -38,7 +38,7 @@ fn check_with(
     database: &Path,
     password: &[u8],
 ) -> Result<(), ProfileError> {
-    let environment = DraftEnvironment::for_open();
+    let environment = ProfileEnvironment::for_open();
     check_first_run_after(
         clearance,
         database,

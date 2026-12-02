@@ -9,7 +9,7 @@ use super::{UnknownMemory, seed};
 use crate::{
     hedge_probe::{PASSED_LINE, child_case, clock_before_1970, clock_in_2026, run_child},
     linking::{DeviceDrafter, ProvisionedSeed},
-    new_device_draft::{DraftEnvironment, MemoryDrafter},
+    new_device_draft::{MemoryDrafter, ProfileEnvironment},
 };
 
 const CHILD_TEST: &str = "new_device_draft::tests::root_key_hedge::child";
@@ -17,7 +17,7 @@ const CHILD_TEST: &str = "new_device_draft::tests::root_key_hedge::child";
 fn drafter(wall_clock: pigeon_platform::clock::WallClock) -> MemoryDrafter {
     MemoryDrafter::new(
         crate::test_seed::NEW_DEVICE_PASSWORD,
-        DraftEnvironment::with_ports(
+        ProfileEnvironment::with_ports(
             Box::new(UnknownMemory),
             Box::new(ManualMonotonicClock::stopped()),
         )

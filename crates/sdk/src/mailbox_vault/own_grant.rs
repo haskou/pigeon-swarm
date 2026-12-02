@@ -12,7 +12,7 @@
 //! registration of the new device's mailboxes) call it.
 
 use pigeon_crypto::write_grant::WriteGrant;
-use pigeon_proto::identity_records::NetworkId;
+use pigeon_proto::identity_records::NetworkId as ProtoNetworkId;
 use pigeon_store::{
     error::{MailboxError, StoreError},
     own_mailboxes::OwnMailbox,
@@ -49,11 +49,9 @@ impl OwnMailboxGrant for OwnMailbox {
 /// store failures.
 pub(crate) fn load_own_mailbox_or_fault(
     vault: &impl MailboxVault,
-    network: &NetworkId,
+    network: &ProtoNetworkId,
 ) -> Result<OwnMailbox, StoreError> {
-    vault
-        .load(network)?
-        .ok_or(StoreError::Mailbox(MailboxError::OwnMailboxChanged))
+    super::load_for(vault, network)?.ok_or(StoreError::Mailbox(MailboxError::OwnMailboxChanged))
 }
 
 #[cfg(test)]

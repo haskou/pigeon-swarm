@@ -15,6 +15,8 @@
 //! devices the fetched list shows active, which is what confirms a sender on
 //! the receive side.
 
+use crate::identifiers::DeviceId as SdkDeviceId;
+use crate::identifiers::NetworkId as SdkNetworkId;
 use std::{
     future::Future,
     pin::pin,
@@ -163,7 +165,7 @@ async fn a_stale_node_lets_a_send_reach_a_revoked_key_until_it_serves_the_revoki
     let address = format!("/ip4/10.0.0.1/tcp/4001/p2p/{}", libp2p::PeerId::random());
     let mut inbox = messenger
         .publish_inbox(
-            &public(),
+            &SdkNetworkId::from_proto(public()),
             &NodeRoles::choose(std::slice::from_ref(&address)).unwrap(),
         )
         .await
@@ -175,13 +177,21 @@ async fn a_stale_node_lets_a_send_reach_a_revoked_key_until_it_serves_the_revoki
 
     // The node is stale: the revoked key is sealed for and delivered.
     let exposed = messenger
-        .send(&mut inbox, &card, &public(), b"to a revoked key")
+        .send(
+            &mut inbox,
+            &card,
+            &SdkNetworkId::from_proto(public()),
+            b"to a revoked key",
+        )
         .await
         .unwrap();
 
     assert_eq!(
         exposed.devices(),
-        &[(bob.account.device_id(), Delivery::Intro)]
+        &[(
+            SdkDeviceId::from_crypto(bob.account.device_id()),
+            Delivery::Intro
+        )]
     );
     assert_eq!(
         mesh.intro_recipients(),
@@ -210,7 +220,12 @@ async fn a_stale_node_lets_a_send_reach_a_revoked_key_until_it_serves_the_revoki
         .await
         .unwrap();
     let after = messenger
-        .send(&mut inbox, &card, &public(), b"after the revocation")
+        .send(
+            &mut inbox,
+            &card,
+            &SdkNetworkId::from_proto(public()),
+            b"after the revocation",
+        )
         .await
         .unwrap();
 
@@ -246,7 +261,7 @@ async fn a_product_send_whose_list_revokes_the_device_confirms_none_of_its_messa
     let address = format!("/ip4/10.0.0.1/tcp/4001/p2p/{}", libp2p::PeerId::random());
     let mut inbox = messenger
         .publish_inbox(
-            &public(),
+            &SdkNetworkId::from_proto(public()),
             &NodeRoles::choose(std::slice::from_ref(&address)).unwrap(),
         )
         .await
@@ -254,7 +269,12 @@ async fn a_product_send_whose_list_revokes_the_device_confirms_none_of_its_messa
     let card = ContactCard::new(&bob.account_id(), &[address]).unwrap();
 
     let report = messenger
-        .send(&mut inbox, &card, &public(), b"to a revoked key")
+        .send(
+            &mut inbox,
+            &card,
+            &SdkNetworkId::from_proto(public()),
+            b"to a revoked key",
+        )
         .await
         .unwrap();
 

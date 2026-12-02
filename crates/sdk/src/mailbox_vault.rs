@@ -20,7 +20,7 @@ use pigeon_crypto::{
     clock::Clock, local_protection::RootKey, mailbox_key::MailboxKey,
     mailbox_write_key::MailboxWriteKey,
 };
-use pigeon_proto::identity_records::NetworkId;
+use pigeon_proto::identity_records::NetworkId as ProtoNetworkId;
 use pigeon_store::{
     database::{Database, Transaction},
     error::{MailboxError, StoreError},
@@ -28,7 +28,7 @@ use pigeon_store::{
     rotation_mark,
 };
 
-use crate::{error::SdkError, linking::OwnLinking};
+use crate::{error::SdkError, identifiers::NetworkId, linking::OwnLinking};
 
 mod database_vault;
 mod own_grant;
@@ -204,14 +204,37 @@ impl MailboxVault for SharedVault {
     }
 }
 
+/// [`MailboxVault::load`] of `vault` for a network as the lower crates hold it.
+///
+/// # Errors
+/// As [`MailboxVault::load`].
+pub(crate) fn load_for(
+    vault: &(impl MailboxVault + ?Sized),
+    network: &ProtoNetworkId,
+) -> Result<Option<OwnMailbox>, StoreError> {
+    vault.load(&NetworkId::from_proto(network.clone()))
+}
+
+/// [`MailboxVault::create`] of `vault` for a network as the lower crates hold it.
+///
+/// # Errors
+/// As [`MailboxVault::create`].
+pub(crate) fn create_for(
+    vault: &(impl MailboxVault + ?Sized),
+    network: &ProtoNetworkId,
+    clock: &dyn Clock,
+) -> Result<OwnMailbox, StoreError> {
+    vault.create(&NetworkId::from_proto(network.clone()), clock)
+}
+
 /// [`MailboxVault::load`] over a database and the root key of its profile.
 ///
 /// # Errors
 /// As [`MailboxVault::load`].
-pub fn load_mailbox(
+pub(crate) fn load_mailbox(
     database: &Database,
     root_key: &RootKey,
-    network: &NetworkId,
+    network: &ProtoNetworkId,
 ) -> Result<Option<OwnMailbox>, StoreError> {
     own_mailboxes::load(database, root_key, network)
 }
@@ -220,10 +243,10 @@ pub fn load_mailbox(
 ///
 /// # Errors
 /// As [`MailboxVault::create`].
-pub fn create_mailbox(
+pub(crate) fn create_mailbox(
     database: &Database,
     root_key: &RootKey,
-    network: &NetworkId,
+    network: &ProtoNetworkId,
     clock: &dyn Clock,
 ) -> Result<OwnMailbox, StoreError> {
     let mailbox_key = MailboxKey::generate(root_key, clock)?;

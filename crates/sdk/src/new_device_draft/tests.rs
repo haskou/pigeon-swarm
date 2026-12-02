@@ -7,6 +7,7 @@ mod activation;
 mod activation_failure_order;
 mod activation_listing;
 mod activation_lock;
+mod activation_written;
 mod baseline;
 mod binding;
 mod carried_correspondents;
@@ -28,7 +29,7 @@ use pigeon_platform::{
     monotonic::ManualMonotonicClock,
 };
 
-use super::{DraftEnvironment, MemoryDrafter, secrets::Shared};
+use super::{MemoryDrafter, ProfileEnvironment, secrets::Shared};
 use crate::linking::{DeviceDraft, DeviceDrafter, ProvisionedSeed};
 use crate::profile::FirstRunChoice;
 use crate::test_network::network;
@@ -62,7 +63,7 @@ pub(super) fn drafter() -> MemoryDrafter {
 pub(super) fn drafter_choosing(choice: FirstRunChoice) -> MemoryDrafter {
     MemoryDrafter::new(
         PASSWORD,
-        DraftEnvironment::with_ports(
+        ProfileEnvironment::with_ports(
             Box::new(UnknownMemory),
             Box::new(ManualMonotonicClock::stopped()),
         )

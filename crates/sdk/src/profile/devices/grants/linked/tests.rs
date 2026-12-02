@@ -2,6 +2,7 @@
 //! The grants of a linked device, stored under its sender address in a real
 //! profile (`SQLCipher`, Argon2id at its production cost, real write keys).
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use pigeon_crypto::{
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     registration_id::RegistrationId,
@@ -41,7 +42,10 @@ fn sender() -> (GrantSender, DeviceAuthPublicKey) {
         .public_key()
         .unwrap();
     (
-        GrantSender::of_device(&account.account_id().unwrap(), &key),
+        GrantSender::of_device(
+            &account.account_id().unwrap(),
+            &SdkDeviceAuthPublicKey::from_crypto(key),
+        ),
         key,
     )
 }

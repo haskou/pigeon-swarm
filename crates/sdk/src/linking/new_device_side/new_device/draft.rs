@@ -14,11 +14,13 @@
 //! [`DeviceDraft`] that is dropped erases itself too: the order is the
 //! explicit statement of the rule, the drop is the safety net.
 
-use pigeon_crypto::{device_auth::DeviceAuthPublicKey, seed::Seed};
+use pigeon_crypto::{device_auth::DeviceAuthPublicKey as CryptoDeviceAuthPublicKey, seed::Seed};
 pub use pigeon_new_device::{DraftError, NodeAddresses};
 use pigeon_new_device::{NewDeviceDraft, SeedDraft};
 
-use crate::{linking::AcceptedProvisioning, mailbox_vault::SharedVault};
+use crate::{
+    identifiers::DeviceAuthPublicKey, linking::AcceptedProvisioning, mailbox_vault::SharedVault,
+};
 
 /// The keys and the profile of a new device that is not active yet. It is a
 /// secret holder: no `Debug`, `Clone`, `Display` or `Serialize`.
@@ -31,7 +33,7 @@ use crate::{linking::AcceptedProvisioning, mailbox_vault::SharedVault};
 pub trait DeviceDraft: Send + Sync {
     /// The permanent device authentication key the reply offers (never the
     /// temporary one).
-    fn device_key(&self) -> &DeviceAuthPublicKey;
+    fn device_key(&self) -> DeviceAuthPublicKey;
 
     /// The vault that holds, creates and registers the new device's own
     /// mailboxes. Nothing in it may reach the disk before activation.
@@ -118,40 +120,46 @@ impl<'d> SeedDraft<dyn DeviceDrafter + 'd> for HeldSeed<'_> {
             reason = "reviewed site (ADR 0001 section 2.5 exit A1): the one lend of the accepted seed to the drafter handle"
         )]
         let seed = self.0.seed();
-        drafter.draft(&ProvisionedSeed::new(seed)).map(SdkDraft)
+        drafter
+            .draft(&ProvisionedSeed::new(seed))
+            .map(SdkDraft::new)
     }
 }
 
 /// A [`DeviceDraft`] as the crate of the ports sees it: the device key and the
 /// erase order, and nothing else.
-pub(super) struct SdkDraft(Box<dyn DeviceDraft>);
+pub(super) struct SdkDraft {
+    draft: Box<dyn DeviceDraft>,
+    /// The key of `draft` as the port of the lower crate borrows it.
+    device_key: CryptoDeviceAuthPublicKey,
+}
 
 impl SdkDraft {
-    /// Hands `draft` to the ports (a test makes a draft of its own).
-    #[cfg(test)]
+    /// Hands `draft` to the ports.
     pub(super) fn new(draft: Box<dyn DeviceDraft>) -> Self {
-        Self(draft)
+        let device_key = draft.device_key().to_crypto();
+        Self { draft, device_key }
     }
 
     /// The draft the drafter made, for the SDK's own steps.
     pub(super) fn into_inner(self) -> Box<dyn DeviceDraft> {
-        self.0
+        self.draft
     }
 
     /// The vault of the draft's own mailboxes, for the registrar of the
     /// reply.
     pub(super) fn mailboxes(&self) -> &SharedVault {
-        self.0.mailboxes()
+        self.draft.mailboxes()
     }
 }
 
 impl NewDeviceDraft for SdkDraft {
-    fn device_key(&self) -> &DeviceAuthPublicKey {
-        self.0.device_key()
+    fn device_key(&self) -> &CryptoDeviceAuthPublicKey {
+        &self.device_key
     }
 
     fn erase(&mut self) {
-        self.0.erase();
+        self.draft.erase();
     }
 }
 

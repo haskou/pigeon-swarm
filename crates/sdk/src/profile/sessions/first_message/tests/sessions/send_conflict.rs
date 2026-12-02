@@ -6,6 +6,9 @@
 //! by another one under the same message key, so the send must either read the
 //! record again and seal on the one that won, or give up without a blob.
 
+use crate::identifiers::DeviceId as SdkDeviceId;
+use crate::identifiers::NetworkId as SdkNetworkId;
+use crate::size_class::SizeClass as SdkSizeClass;
 use std::{
     cell::{Cell, RefCell},
     future::Future,
@@ -85,10 +88,10 @@ impl OtherHandle {
             &self.handle,
             &mut directory,
             &self.peer,
-            self.device_id,
+            SdkDeviceId::from_crypto(self.device_id),
             plaintext,
-            &public(),
-            SizeClass::MailboxPut,
+            &SdkNetworkId::from_proto(public()),
+            SdkSizeClass::MailboxPut,
             clock(),
         ))
         .unwrap()

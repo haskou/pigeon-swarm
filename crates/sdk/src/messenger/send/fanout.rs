@@ -15,7 +15,6 @@
 //!
 //! No log line or error carries an account, device, grant or blob.
 
-use pigeon_core::payload::SizeClass;
 use pigeon_crypto::identity_records::device_list::RemoteDevice;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
@@ -31,9 +30,11 @@ use crate::{
     contacts::StoredContact,
     directory::DirectoryClient,
     error::{SdkError, TransportError},
+    identifiers::NetworkId as SdkNetworkId,
     mailbox_vault::MailboxVault as _,
     node_roles::NodeRoles,
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
+    size_class::SizeClass,
 };
 
 /// What one run of the fan-out did, in counts only: it names no account, device
@@ -103,9 +104,10 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// the report, never here.
     pub async fn fan_out_grants(
         &self,
-        network: &NetworkId,
+        network: &SdkNetworkId,
         roles: &NodeRoles,
     ) -> Result<FanoutReport, SdkError> {
+        let network = network.as_proto();
         let _ = self.profile.refuse_when_removed()?;
         let pending = self.profile.pending_fanouts()?;
         let mut report = FanoutReport {

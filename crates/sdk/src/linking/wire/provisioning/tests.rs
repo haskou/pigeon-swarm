@@ -3,6 +3,7 @@
 //! and 2.8.2, ADR 0021 section 2.7 writer side): what the new device reads
 //! back, the always-full bucket, the grant room and the overflow.
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use pigeon_core::{
     envelope::{ENVELOPE_HEADER_BYTES, Envelope},
     frame::FrameLayout,
@@ -168,7 +169,10 @@ fn the_own_grant_sender_names_this_device_by_its_listed_key() {
     );
     assert_eq!(
         sender,
-        GrantSender::of_device(listed.account_id(), listed.key())
+        GrantSender::of_device(
+            listed.account_id(),
+            &SdkDeviceAuthPublicKey::from_crypto(*listed.key())
+        )
     );
 }
 
@@ -375,7 +379,10 @@ fn the_provisioning_always_carries_the_existing_device_own_grants() {
         .verified_list
         .active_device(existing.account.device_id())
         .expect("this device is active");
-    let initiator_address = GrantSender::of_device(initiator.account_id(), initiator.key());
+    let initiator_address = GrantSender::of_device(
+        initiator.account_id(),
+        &SdkDeviceAuthPublicKey::from_crypto(*initiator.key()),
+    );
     assert!(
         parsed
             .grants()

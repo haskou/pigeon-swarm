@@ -14,3 +14,11 @@ use pigeon_proto::identity_records::NetworkId;
 pub(crate) fn network(name: &[u8]) -> NetworkId {
     NetworkId::new(name.to_vec()).expect("a network id")
 }
+
+/// The id of the network called `name`, as a client names it.
+///
+/// # Panics
+/// As [`network`].
+pub(crate) fn sdk_network(name: &[u8]) -> crate::identifiers::NetworkId {
+    crate::identifiers::NetworkId::from_proto(network(name))
+}

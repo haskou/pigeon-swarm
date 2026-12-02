@@ -5,6 +5,7 @@
 //! its notice once and is never absorbed; and a keep refuses a list whose
 //! signer recorded a change its operation may not intend.
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use crate::linking::OfferedListing;
 use pigeon_crypto::identity_records::device_list::observation::notice::OwnDeviceNoticeKind;
 
@@ -84,7 +85,7 @@ fn a_key_this_device_offers_at_linking_raises_nothing_when_it_is_listed() {
             &scene.account_id(),
             &scene.identity_doc(),
             &scene.offering_list(2, &devices, &offered, &[]),
-            &OfferedListing::for_test(offered),
+            &OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(offered)),
         )
         .unwrap();
 
@@ -111,7 +112,7 @@ fn a_key_listed_beside_the_offered_one_in_the_same_keep_still_raises_its_notice(
             &scene.account_id(),
             &scene.identity_doc(),
             &scene.offering_list(2, &devices, &offered, &[]),
-            &OfferedListing::for_test(offered),
+            &OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(offered)),
         )
         .unwrap();
 
@@ -213,7 +214,7 @@ fn an_offering_whose_signer_recorded_another_key_than_the_witness_is_refused() {
         &scene.account_id(),
         &scene.identity_doc(),
         &scene.offering_list(2, &devices, &recorded, &[]),
-        &OfferedListing::for_test(offered),
+        &OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(offered)),
     );
 
     assert_eq!(
@@ -240,7 +241,7 @@ fn the_failure_rule_tombstone_raises_nothing_and_a_sibling_revoked_in_the_same_j
             &scene.account_id(),
             &scene.identity_doc(),
             &scene.offering_list(3, &devices, &offered, &[]),
-            &OfferedListing::for_test(offered),
+            &OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(offered)),
         )
         .unwrap();
     devices.revoke(&offered).unwrap();

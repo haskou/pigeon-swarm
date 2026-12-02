@@ -18,7 +18,7 @@ use std::{
 use pigeon_sdk::{
     DeviceId, LinkingError, ProfileError, SendError,
     error::SdkError,
-    linking::{NotSent, RefusalOutcome, StepFourError, WipeReason, Withdrawal},
+    linking::{RefusalOutcome, StepFourError, WipeReason, Withdrawal},
     new_device_draft::{ActivationError, LeftoverClass, PublishKeysError},
 };
 
@@ -256,21 +256,10 @@ impl LinkingFailure {
     /// line.
     #[must_use]
     pub fn activation_failed(device: DeviceId, reason: ActivationError) -> Self {
-        match reason {
-            ActivationError::NotOpened(_) | ActivationError::WrittenUnsynced(_) => {
-                Self::WrittenNotOpened { device, reason }
-            }
-            ActivationError::Erased
-            | ActivationError::NotTheLinkedDraft
-            | ActivationError::NotListed
-            | ActivationError::SeedMismatch
-            | ActivationError::GrantNetworkNotListed
-            | ActivationError::OwnRecordsInvalid(_)
-            | ActivationError::AlreadyExists
-            | ActivationError::TargetRefused(_)
-            | ActivationError::Step(_)
-            | ActivationError::Leftover(_)
-            | ActivationError::KeyProtection(_) => Self::NotActivated { device, reason },
+        if reason.profile_written() {
+            Self::WrittenNotOpened { device, reason }
+        } else {
+            Self::NotActivated { device, reason }
         }
     }
 
@@ -362,13 +351,14 @@ pub const fn send_stage(error: &SendError) -> SendStage {
         | SendError::OwnRecordUnusable
         | SendError::Grants(_)
         | SendError::Payload(_) => SendStage::NothingSent,
+        // A reason the SDK adds later: the message may have reached the node.
+        _ => SendStage::MayHaveReached,
     }
 }
 
 /// [`send_stage`] of an error the send shares with the other steps.
 const fn shared_send_stage(error: &LinkingError) -> SendStage {
     match error {
-        LinkingError::Transport(_) => SendStage::MayHaveReached,
         LinkingError::NoNodeAddress
         | LinkingError::Code(_)
         | LinkingError::PeerIdMismatch
@@ -398,6 +388,9 @@ const fn shared_send_stage(error: &LinkingError) -> SendStage {
         | LinkingError::DeviceListUnavailable
         | LinkingError::ReplyNotWritable(_)
         | LinkingError::NoGrantForTheInitiator => SendStage::NothingSent,
+        // A transport failure, or a reason the SDK adds later: the message may have reached the
+        // node.
+        _ => SendStage::MayHaveReached,
     }
 }
 
@@ -422,13 +415,10 @@ pub fn step_four_failure(error: StepFourError) -> Option<LinkingFailure> {
         }
         StepFourError::Reply(reply) => Some(LinkingFailure::ReplyRefused(reply)),
         StepFourError::GrantsNotStored(source) => Some(LinkingFailure::GrantsNotStored(source)),
-        StepFourError::DeadlineOver
-        | StepFourError::DeviceListConflict
-        | StepFourError::Refused(_)
-        | StepFourError::VersionFloorNotReached
-        | StepFourError::StaleNotConfirmed
-        | StepFourError::OutcomeUnknown
-        | StepFourError::Sdk(_) => Some(LinkingFailure::ListingUnsettled(error)),
+        // Every other reason (the deadline, a conflicting list, a refusal, a floor not reached, a
+        // stale list not confirmed, an unknown outcome, a failure of the SDK, and one the SDK adds
+        // later) leaves the listing unsettled.
+        _ => Some(LinkingFailure::ListingUnsettled(error)),
     }
 }
 
@@ -477,6 +467,6 @@ pub fn with_the_withdrawal(error: CommandError, withdrawal: Withdrawal) -> Comma
 pub const fn refusal_told(outcome: &RefusalOutcome) -> bool {
     match outcome {
         RefusalOutcome::Sent => true,
-        RefusalOutcome::NotSent(NotSent::CutOff(_) | NotSent::Failed(_)) => false,
+        RefusalOutcome::NotSent(_) => false,
     }
 }

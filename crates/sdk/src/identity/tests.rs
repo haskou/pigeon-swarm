@@ -20,7 +20,7 @@ use pigeon_crypto::{
     },
     prekey_batch::VerifiedPrekeyBatch,
     prekey_batch::generate_one_time_prekeys,
-    prekeys::generate_static_prekeys_with_registration_id,
+    prekeys::{PrivatePrekeys, generate_static_prekeys_with_registration_id},
     registration_id::RegistrationId,
 };
 use pigeon_proto::directory::{DirectoryRequest, RecordKind};
@@ -288,6 +288,31 @@ async fn what_is_published_verifies_under_the_keys_of_the_new_account() {
     );
 }
 
+/// A receipt is its three public values: the pattern has no `..`, so a field
+/// added to [`Published`], whatever its name or visibility, does not compile.
+#[tokio::test]
+async fn a_receipt_is_the_account_and_the_two_counts_and_holds_nothing_else() {
+    let created = created_identity();
+    let identity = &created.identity;
+    let mut directory = DirectoryClient::new(MemoryDirectory::default());
+
+    let Published {
+        account_id,
+        one_time_prekeys_stored,
+        one_time_prekeys_rejected,
+    } = identity
+        .publish_through(&mut directory, &publish_request(3), &TestClock)
+        .await
+        .unwrap();
+
+    let values: ([u8; 32], u32, u32) = (
+        account_id,
+        one_time_prekeys_stored,
+        one_time_prekeys_rejected,
+    );
+    assert_eq!(values, (identity.account_id().unwrap(), 3, 0));
+}
+
 #[tokio::test]
 async fn a_node_that_does_not_serve_the_records_back_is_an_error() {
     let created = created_identity();
@@ -434,12 +459,15 @@ fn reopened_profile(created: &Created) -> Result<Profile, ProfileError> {
     })
 }
 
-async fn publish_once(identity: &DeviceIdentity, prekeys: usize) -> Published {
+/// Publishes `prekeys` one-time prekeys at a fresh node and returns the ids of
+/// the batch that node received.
+async fn publish_once(identity: &DeviceIdentity, prekeys: usize) -> BTreeSet<u32> {
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     identity
         .publish_through(&mut directory, &publish_request(prekeys), &TestClock)
         .await
-        .unwrap()
+        .unwrap();
+    published_prekey_ids(&directory.into_node().requests)
 }
 
 /// Real private prekeys for the device `device_id` with `registration_id` of
@@ -519,15 +547,13 @@ fn the_publication_status_of_an_identity_shows_the_publication_its_profile_kept(
 #[tokio::test]
 async fn the_private_prekeys_that_were_published_are_kept_by_the_profile() {
     let created = created_identity();
-    let published = publish_once(&created.identity, 25).await;
+    let sent = publish_once(&created.identity, 25).await;
 
-    let mut returned = published.private_prekeys.one_time_prekey_ids();
-    returned.sort_unstable();
     let reopened = reopened_profile(&created).unwrap();
     let mut held = reopened.held_one_time_prekey_ids().unwrap();
     held.sort_unstable();
     assert_eq!(held.len(), 25);
-    assert_eq!(held, returned);
+    assert_eq!(held, Vec::from_iter(sent));
 }
 
 #[tokio::test]
@@ -586,7 +612,7 @@ async fn a_held_set_that_does_not_open_stops_the_publication_before_anything_is_
 #[tokio::test]
 async fn a_second_publication_is_refused_and_the_first_set_stays_intact() {
     let created = created_identity();
-    let first = publish_once(&created.identity, 10).await;
+    let first_sent = publish_once(&created.identity, 10).await;
     let mut second = DirectoryClient::new(MemoryDirectory::default());
 
     let result = created
@@ -601,11 +627,9 @@ async fn a_second_publication_is_refused_and_the_first_set_stays_intact() {
         )))
     ));
     assert_eq!(second.into_node().requests, Vec::<DirectoryRequest>::new());
-    let mut expected = first.private_prekeys.one_time_prekey_ids();
-    expected.sort_unstable();
     let mut held = created.identity.profile.held_one_time_prekey_ids().unwrap();
     held.sort_unstable();
-    assert_eq!(held, expected);
+    assert_eq!(held, Vec::from_iter(first_sent));
     // The refusal came before any id was drawn: no id was burnt.
     assert_eq!(
         created.identity.profile.used_prekey_ids().unwrap().len(),
@@ -874,7 +898,7 @@ fn open_profile_in_a_locked_store(
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
     let opened = with_key_store(&store, || {
-        let environment = DraftEnvironment::for_open().with_first_run_choice(choice);
+        let environment = ProfileEnvironment::for_open().with_first_run_choice(choice);
         confirmed.open_profile_in(&database, PASSWORD.as_bytes(), &environment)
     });
     (

@@ -18,6 +18,7 @@ use crate::error::SdkError;
 /// is stored with the deletion of its newly revoked keys' session rows, unless
 /// its swap was lost on every attempt.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ReceiveError {
     /// The profile holds no private prekeys (nothing was published).
     #[error("the profile holds no private prekeys")]

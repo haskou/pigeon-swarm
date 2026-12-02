@@ -18,13 +18,13 @@
 use std::time::Duration;
 
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey,
-    identity::IdentityPublicKey,
+    account::AccountId, identity::IdentityPublicKey,
     identity_records::linking_bundle::temporary_id::LinkingTemporaryId,
     session::linking::initiator::ProvisioningSession,
 };
 
 use crate::{
+    identifiers::{DeviceAuthPublicKey, DeviceId},
     linking::{CarriedGrant, ConfirmedReply},
     linking_code::CheckCode,
 };

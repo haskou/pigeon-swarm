@@ -6,12 +6,13 @@
 //! a real profile is `real_node/handoff`. The keys are real device keys.
 
 use pigeon_crypto::{
-    device::DeviceId,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device::DeviceId as LowerDeviceId,
+    device_auth::{DeviceAuthKey, DeviceAuthPublicKey as LowerKey},
     identity_records::device_list::{DeviceSet, observation::observed_set::ObservedSet},
 };
 use pigeon_sdk::{
-    DeviceAccount, DeviceFingerprint, OwnDeviceRow, RegistrationId, own_devices::rows_from,
+    DeviceAccount, DeviceAuthPublicKey, DeviceFingerprint, DeviceId, OwnDeviceRow, RegistrationId,
+    own_devices::rows_from,
 };
 
 mod answer;
@@ -28,9 +29,9 @@ pub(super) fn id(value: u8) -> DeviceId {
     DeviceId::new(value).unwrap()
 }
 
-/// Real device keys, ascending by their bytes (the order the lists keep).
+/// Real device keys as the SDK names them, ascending by their bytes (the order the lists keep).
 pub(super) fn keys<const N: usize>() -> [DeviceAuthPublicKey; N] {
-    let mut keys: Vec<DeviceAuthPublicKey> = (0..N)
+    let mut keys: Vec<LowerKey> = (0..N)
         .map(|_| {
             DeviceAuthKey::generate_for_tests()
                 .unwrap()
@@ -38,7 +39,11 @@ pub(super) fn keys<const N: usize>() -> [DeviceAuthPublicKey; N] {
                 .unwrap()
         })
         .collect();
-    keys.sort_by_key(DeviceAuthPublicKey::serialize);
+    keys.sort_by_key(LowerKey::serialize);
+    let keys: Vec<DeviceAuthPublicKey> = keys
+        .iter()
+        .map(|key| DeviceAuthPublicKey::from_serialized(&key.serialize()).unwrap())
+        .collect();
     keys.try_into().unwrap()
 }
 
@@ -63,9 +68,15 @@ pub(super) fn rows_of(held: &DeviceSet, own: &DeviceAuthPublicKey) -> Vec<OwnDev
 pub(super) fn listed(entries: &[(u8, DeviceAuthPublicKey)]) -> DeviceSet {
     let mut set = DeviceSet::new();
     for (device, key) in entries {
-        set.add(id(*device), *key).unwrap();
+        set.add(LowerDeviceId::new(*device).unwrap(), lower(key))
+            .unwrap();
     }
     set
+}
+
+/// The key as the lower crates hold it, for a list built below the SDK.
+pub(super) fn lower(key: &DeviceAuthPublicKey) -> LowerKey {
+    LowerKey::from_serialized(&key.serialize()).unwrap()
 }
 
 /// The text of the fingerprint of `key`.

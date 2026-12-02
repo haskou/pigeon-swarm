@@ -19,6 +19,7 @@
     reason = "the linking and the messaging futures hold a libp2p connection and the sessions; the test awaits them once, on its own stack"
 )]
 
+use crate::support::ids::lower_device;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -38,7 +39,7 @@ use pigeon_sdk::{
     DeviceAccount, Libp2pConnector, MailboxVault as _, NodeRoles, Profile, PublishRequest,
     directory::{DirectoryClient, FetchKind},
     libp2p_node::{ClassU, Libp2pNode},
-    new_device_draft::DraftEnvironment,
+    new_device_draft::ProfileEnvironment,
     port::{DirectoryConnector, OwnMailboxNode as _},
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
@@ -74,8 +75,13 @@ pub const PASSWORD_THIRD: &str = "f07 third device password";
 /// The password of the contact.
 pub const PASSWORD_CONTACT: &str = "f07 contact password";
 
-/// The network of the flow as a type.
-pub fn network() -> NetworkId {
+/// The network of the flow as the SDK names it.
+pub fn network() -> pigeon_sdk::NetworkId {
+    pigeon_sdk::NetworkId::new(NETWORK.to_vec()).unwrap()
+}
+
+/// The network of the flow as the lower crates name it, for a record built below the SDK.
+pub fn lower_network() -> NetworkId {
     NetworkId::new(NETWORK.to_vec()).unwrap()
 }
 
@@ -101,7 +107,7 @@ impl Member {
         path: &Path,
         password: &'static str,
         actor: Actor,
-        environment: &DraftEnvironment,
+        environment: &ProfileEnvironment,
     ) -> Self {
         let profile =
             Profile::open_existing_in(path, password.as_bytes(), environment).expect("opens");
@@ -174,7 +180,7 @@ pub fn unix_secs(clock: &ManualClock) -> u64 {
 }
 
 /// The environment of a profile of A: the test cost and the manual clock.
-pub fn environment_of(clock: &ManualClock) -> DraftEnvironment {
+pub fn environment_of(clock: &ManualClock) -> ProfileEnvironment {
     support::test_cost_environment().with_wall_clock(clock.wall_clock())
 }
 
@@ -512,13 +518,13 @@ impl World {
 fn second_prekey_material(seed: &str, second: &Member) -> (Account, PrivatePrekeys) {
     let account = Account::for_device(
         crate::support::test_seed::from_provisioning(seed.as_bytes()).unwrap(),
-        second.profile.device_id(),
+        lower_device(second.profile.device_id()),
         RegistrationId::generate(),
     );
     let first = support::first_records(
         &account,
         second.profile.device_for_test().auth_key(),
-        vec![network()],
+        vec![lower_network()],
         &SystemClock,
     );
     (account, first.private_prekeys)

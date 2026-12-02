@@ -54,7 +54,11 @@ pub(in crate::profile::pending_publication) fn signed_batch_offering(
     again: &[OneTimePrekey],
 ) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), SdkError> {
     let room = PublicationRoom::up_to(held, batch_for.count);
-    let signer = BatchSigner::new(account_id, profile.device().auth_key(), profile.device_id());
+    let signer = BatchSigner::new(
+        account_id,
+        profile.device().auth_key(),
+        profile.crypto_device_id(),
+    );
     with_claimed_ids(profile, |is_used| {
         signed_batch(
             &signer,

@@ -9,6 +9,9 @@
 //! Bob is the responder: Alice's first message made his `0x01` record of her
 //! device, and her directory (`alice.served`) is the node he fetches from.
 
+use crate::identifiers::DeviceId as SdkDeviceId;
+use crate::identifiers::NetworkId as SdkNetworkId;
+use crate::size_class::SizeClass as SdkSizeClass;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -81,10 +84,10 @@ pub(super) async fn send_through<N: DirectoryNode>(
             &handle,
             directory,
             &to.account_id(),
-            to.account.device_id(),
+            SdkDeviceId::from_crypto(to.account.device_id()),
             plaintext,
-            &public(),
-            SizeClass::MailboxPut,
+            &SdkNetworkId::from_proto(public()),
+            SdkSizeClass::MailboxPut,
             clock(),
         )
         .await

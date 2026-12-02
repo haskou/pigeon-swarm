@@ -15,13 +15,14 @@
 //! change ([`AddedContact::trust`]). No log line or error carries a card byte, address or account
 //! id. Further reasoning: ADR 0021 section 2.15.
 
-use pigeon_crypto::{account::AccountId, safety_number::SafetyNumber};
+use pigeon_crypto::account::AccountId;
 
 use super::{Messenger, send::resolve_claimed_account};
 use crate::{
     contact_card::{CardNodes, ContactCard},
     directory::{DirectoryClient, OwnAccount},
     error::SdkError,
+    identifiers::SafetyNumber,
     mailbox_vault::MailboxVault as _,
     port::{DirectoryConnector, NodeConnector},
     profile::ContactTrust,

@@ -31,13 +31,13 @@ use pigeon_sdk::{
         CarriedGrant, GrantSender, NewDeviceLinking, NodeAddresses, OwnDevice, ReplyOutcome,
         StepFour, WaitEnd, Watch,
     },
-    new_device_draft::{DraftEnvironment, MemoryDrafter, publish_new_device_keys},
+    new_device_draft::{MemoryDrafter, ProfileEnvironment, publish_new_device_keys},
     port::DirectoryConnector,
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 pub(crate) use crate::support::blobs_of;
-use crate::support::mailboxes::{network, register_at};
+use crate::support::mailboxes::{lower_network, network, register_at};
 
 /// The one-time prekeys the linked device publishes: one per first message it
 /// is sent in these tests.
@@ -120,7 +120,7 @@ async fn provision_and_reply(
     let own_grant = CarriedGrant::new(
         GrantSender::of_device(existing.account_id, &existing_key),
         WriteGrant::new(
-            network(),
+            lower_network(),
             mailbox.mailbox_id(),
             mailbox.write_key(),
             mailbox.registration_version(),
@@ -240,7 +240,7 @@ pub(crate) async fn link_new_device(
 ) -> PathBuf {
     let drafter = MemoryDrafter::new(
         new_device_password,
-        DraftEnvironment::system().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy()),
+        ProfileEnvironment::system().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy()),
     )
     .unwrap();
     let mut linking = NewDeviceLinking::publish(

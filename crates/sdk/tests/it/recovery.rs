@@ -14,6 +14,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support;
+use crate::support::ids::{lower_network_of, sdk_device};
 
 use std::{
     collections::VecDeque,
@@ -523,7 +524,7 @@ fn assert_profile_is_kept_unconfirmed(directory: &tempfile::TempDir, seed: &str,
         &recovered_path(directory),
         PASSWORD.as_bytes(),
         seed.as_bytes(),
-        device,
+        sdk_device(device),
         &support::test_cost_environment(),
     );
     assert!(matches!(opened, Err(ProfileError::ListingUnconfirmed)));
@@ -569,7 +570,7 @@ async fn a_second_device_recovers_the_account_and_is_listed_under_id_two_with_it
         scene.first.identity.account_id().unwrap()
     );
     assert_eq!(candidate.networks()[0].as_bytes(), NETWORK);
-    assert_eq!(candidate.device_id().unwrap(), id(2));
+    assert_eq!(candidate.device_id().unwrap(), sdk_device(id(2)));
     let recovered = {
         candidate
             .activate(
@@ -607,17 +608,17 @@ async fn a_second_device_recovers_the_account_and_is_listed_under_id_two_with_it
         &recovered_path(&scene.directory),
         PASSWORD.as_bytes(),
         scene.first.seed.as_bytes(),
-        id(2),
+        sdk_device(id(2)),
         &support::test_cost_environment(),
     )
     .unwrap();
-    assert_eq!(reopened.device_id(), id(2));
+    assert_eq!(reopened.device_id(), sdk_device(id(2)));
     drop(reopened);
     let as_another = Profile::open_or_create_as_device_in(
         &recovered_path(&scene.directory),
         PASSWORD.as_bytes(),
         scene.first.seed.as_bytes(),
-        id(3),
+        sdk_device(id(3)),
         &support::test_cost_environment(),
     );
     assert!(matches!(as_another, Err(ProfileError::DeviceIdMismatch)));
@@ -713,7 +714,7 @@ async fn a_device_that_takes_the_chosen_id_meanwhile_ends_the_recovery_with_devi
     )
     .await
     .unwrap();
-    assert_eq!(candidate.device_id().unwrap(), id(2));
+    assert_eq!(candidate.device_id().unwrap(), sdk_device(id(2)));
     // The sibling's list keeps the first device and takes id 2.
     let first_key = scene
         .first
@@ -787,7 +788,7 @@ async fn the_id_of_a_revoked_first_device_is_taken_again_and_its_key_stays_revok
     )
     .await
     .unwrap();
-    assert_eq!(candidate.device_id().unwrap(), id(1));
+    assert_eq!(candidate.device_id().unwrap(), sdk_device(id(1)));
     let recovered = {
         candidate
             .activate(
@@ -850,7 +851,9 @@ async fn a_node_that_holds_the_document_and_not_the_list_is_refused_and_creates_
         .unwrap()
         .identity_doc(
             1,
-            vec![pigeon_sdk::NetworkId::new(NETWORK.to_vec()).unwrap()],
+            vec![lower_network_of(
+                &pigeon_sdk::NetworkId::new(NETWORK.to_vec()).unwrap(),
+            )],
             None,
         )
         .unwrap();

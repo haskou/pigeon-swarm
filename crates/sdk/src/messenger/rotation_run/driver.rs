@@ -5,15 +5,14 @@
 
 use std::{future::Future, pin::pin, time::Duration};
 
-use pigeon_platform::error_chain::chain_text;
-use pigeon_proto::identity_records::NetworkId;
-
 use super::GrantQueue;
 use crate::{
+    identifiers::NetworkId,
     messenger::Messenger,
     node_roles::NodeRoles,
     port::{DirectoryConnector, NodeConnector},
 };
+use pigeon_platform::error_chain::chain_text;
 
 /// How often [`Messenger::run_rotations_while_unlocked`] reads the clock of the
 /// profile: the most a due round is late, as for the re-check

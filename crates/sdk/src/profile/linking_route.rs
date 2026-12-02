@@ -37,6 +37,7 @@ where
 /// Why a blob of the own mailbox could not be taken. No variant carries a key,
 /// a plaintext or a blob.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum InboxError {
     /// The linking handler took the blob and the reply broke the strict reader
     /// (A3): the linking is over.

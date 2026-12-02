@@ -5,6 +5,7 @@
 //! signatures and the node's checks are the real ones; the faults of
 //! `FaultConnector` only stop a request or its answer, as a network does.
 
+use crate::support::ids::sdk_device;
 use pigeon_sdk::recovery::{Finish, GateResult, Removal};
 
 use super::*;
@@ -141,11 +142,11 @@ async fn the_next_start_confirms_a_list_the_node_took_and_goes_on_with_the_bundl
         &recovered_path(&scene.directory),
         PASSWORD.as_bytes(),
         scene.first.seed.as_bytes(),
-        id(2),
+        sdk_device(id(2)),
         &support::test_cost_environment(),
     )
     .unwrap();
-    assert_eq!(reopened.device_id(), id(2));
+    assert_eq!(reopened.device_id(), sdk_device(id(2)));
 }
 
 #[tokio::test]
@@ -560,7 +561,7 @@ async fn the_resume_confirms_the_listing_of_a_marked_profile_on_the_list_the_nod
         &recovered_path(&scene.directory),
         PASSWORD.as_bytes(),
         scene.first.seed.as_bytes(),
-        id(2),
+        sdk_device(id(2)),
         &support::test_cost_environment(),
     )
     .unwrap();

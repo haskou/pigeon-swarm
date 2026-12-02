@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The surface, the rows of `devices` and the rows of the `sdk` read behind them.
 
+use crate::notice_support::{sdk_device, sdk_key};
 use std::{collections::BTreeSet, fmt::Write as _};
 
 use pigeon_crypto::{
@@ -298,10 +299,13 @@ fn the_rows_of_the_sdk_say_active_standby_revoked_and_removed_and_mark_only_the_
         "premise: own, large and spare are active"
     );
 
-    let rows = rows_from(&held, &observed, &own);
+    let rows = rows_from(&held, &observed, &sdk_key(&own));
 
     let state_of = |key: &DeviceAuthPublicKey| {
-        let found: Vec<_> = rows.iter().filter(|row| row.key() == key).collect();
+        let found: Vec<_> = rows
+            .iter()
+            .filter(|row| row.key() == &sdk_key(key))
+            .collect();
         assert_eq!(found.len(), 1, "one row per key");
         found[0].state()
     };
@@ -313,7 +317,11 @@ fn the_rows_of_the_sdk_say_active_standby_revoked_and_removed_and_mark_only_the_
     assert_eq!(state_of(&spare), OwnDeviceState::Active);
     let marked: Vec<_> = rows.iter().filter(|row| row.is_this_device()).collect();
     assert_eq!(marked.len(), 1, "one row is this device");
-    assert_eq!(marked[0].key(), &own, "the mark is on the own key");
+    assert_eq!(
+        marked[0].key(),
+        &sdk_key(&own),
+        "the mark is on the own key"
+    );
     for row in &rows {
         assert_eq!(
             row.fingerprint().to_string(),
@@ -323,22 +331,25 @@ fn the_rows_of_the_sdk_say_active_standby_revoked_and_removed_and_mark_only_the_
     }
     let own_id = rows
         .iter()
-        .find(|row| row.key() == &own)
+        .find(|row| row.key() == &sdk_key(&own))
         .unwrap()
         .device_id();
-    assert_eq!(own_id, id(1));
+    assert_eq!(own_id, sdk_device(id(1)));
 
     // The own key revoked is `Removed`, and no other row changes its name.
     let mut removing = held.clone();
     removing.revoke(&own).unwrap();
-    let removed_rows = rows_from(&removing, &observed, &own);
-    let removed = removed_rows.iter().find(|row| row.key() == &own).unwrap();
+    let removed_rows = rows_from(&removing, &observed, &sdk_key(&own));
+    let removed = removed_rows
+        .iter()
+        .find(|row| row.key() == &sdk_key(&own))
+        .unwrap();
     assert_eq!(removed.state(), OwnDeviceState::Removed);
     assert!(removed.is_this_device());
     assert!(
         removed_rows
             .iter()
-            .filter(|row| row.key() != &own)
+            .filter(|row| row.key() != &sdk_key(&own))
             .all(|row| row.state() != OwnDeviceState::Removed),
         "only the own key is removed"
     );

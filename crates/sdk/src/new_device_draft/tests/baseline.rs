@@ -6,13 +6,14 @@
 //! the activation transaction (the staging database). Real keys, real
 //! signatures, real `SQLCipher` files.
 
-use crate::profile::environment::DraftEnvironment;
+use crate::identifiers::{DeviceAuthPublicKey as SdkDeviceAuthPublicKey, DeviceId as SdkDeviceId};
+use crate::profile::{environment::ProfileEnvironment, own_observation::OwnDeviceNoticeKind};
 use pigeon_crypto::{
     account::AccountId,
     device_auth::DeviceAuthPublicKey,
     identity_records::{
         RecordSigner,
-        device_list::{DeviceSet, VerifiedDeviceList, observation::notice::OwnDeviceNoticeKind},
+        device_list::{DeviceSet, VerifiedDeviceList},
     },
     seed::Seed,
 };
@@ -73,8 +74,8 @@ struct Relink {
 fn relink(extra_at_activation: Option<DeviceAuthPublicKey>) -> Relink {
     let drafted = drafted();
     let seed = seed();
-    let new_key = *drafted.draft.device_key();
-    let old = key_larger_than(&new_key);
+    let new_key = drafted.draft.device_key();
+    let old = key_larger_than(new_key.as_crypto());
     let existing = pigeon_crypto::device_auth::DeviceAuthKey::generate_for_tests()
         .unwrap()
         .public_key()
@@ -84,7 +85,7 @@ fn relink(extra_at_activation: Option<DeviceAuthPublicKey>) -> Relink {
     provisioned.add(device(2), old).unwrap();
     provisioned.revoke(&old).unwrap();
     let mut activated = provisioned.clone();
-    activated.add(device(2), new_key).unwrap();
+    activated.add(device(2), new_key.to_crypto()).unwrap();
     if let Some(sneaked) = extra_at_activation {
         activated.add(device(3), sneaked).unwrap();
     }
@@ -167,7 +168,7 @@ fn the_listing_id_and_baseline_tombstones_survive_a_restart_unchanged() {
         Profile::open_existing_in(
             &database_path(&directory),
             PASSWORD.as_bytes(),
-            &DraftEnvironment::for_open(),
+            &ProfileEnvironment::for_open(),
         )
         .unwrap()
     };
@@ -196,7 +197,13 @@ fn a_key_anyone_else_listed_between_provisioning_and_activation_raises_a_notice_
     let pending = profile.pending_own_device_notices().unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].notice().kind(), OwnDeviceNoticeKind::DeviceAdded);
-    assert_eq!(pending[0].notice().key(), Some((device(3), sneaked)));
+    assert_eq!(
+        pending[0].notice().key(),
+        Some((
+            SdkDeviceId::from_crypto(device(3)),
+            SdkDeviceAuthPublicKey::from_crypto(sneaked)
+        ))
+    );
     let mut events = profile.own_device_events().unwrap();
     assert!(matches!(
         events.try_next(),

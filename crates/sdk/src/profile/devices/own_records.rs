@@ -16,7 +16,7 @@
 //! [`SdkError::OwnRecordInvalid`], not `PeerRecord`: local corruption.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
-use pigeon_core::own_list::VerifiedOwnList;
+use pigeon_core::own_list::VerifiedOwnList as CoreVerifiedOwnList;
 use pigeon_crypto::{
     account::AccountId,
     device_auth::DeviceAuthPublicKey,
@@ -31,7 +31,10 @@ use pigeon_store::{
 };
 
 use crate::profile::{Profile, devices::own_observation::Keep};
-use crate::{error::SdkError, identity::AccountCreation};
+use crate::{
+    error::SdkError, identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey,
+    identity::AccountCreation, verified_own_list::VerifiedOwnList,
+};
 
 pub(in crate::profile) mod holder;
 pub(in crate::profile) mod listing;
@@ -71,7 +74,7 @@ impl PublishedRecords {
     /// The `DeviceList`, verified.
     #[must_use]
     pub const fn device_list(&self) -> &VerifiedDeviceList {
-        self.device_list.list()
+        self.device_list.as_core().list()
     }
 
     /// The `DeviceList`, verified, with the bytes it verified from: the form
@@ -79,6 +82,11 @@ impl PublishedRecords {
     #[must_use]
     pub const fn kept_list(&self) -> &VerifiedOwnList {
         &self.device_list
+    }
+
+    /// The kept list as the lower crates hold it.
+    pub(crate) const fn core_list(&self) -> &CoreVerifiedOwnList {
+        self.device_list.as_core()
     }
 
     /// The `DeviceList` bytes exactly as signed and published. **Does not check
@@ -111,8 +119,12 @@ impl PublishedRecords {
     /// otherwise, so the list is not handed out again; the next one revokes
     /// them (`next_list_base`).
     #[must_use]
-    pub fn unsettled_offered_keys(&self) -> &[DeviceAuthPublicKey] {
-        &self.unsettled_offered_keys
+    pub fn unsettled_offered_keys(&self) -> Vec<SdkDeviceAuthPublicKey> {
+        self.unsettled_offered_keys
+            .iter()
+            .copied()
+            .map(SdkDeviceAuthPublicKey::from_crypto)
+            .collect()
     }
 
     /// Whether the kept list may be handed out as it is (no offered key is

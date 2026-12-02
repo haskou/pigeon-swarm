@@ -6,6 +6,7 @@
 //! one transaction that builds the profile. Real keys, a real `SQLCipher`
 //! file, the production Argon2id.
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_store::{
     database::Database,
@@ -94,7 +95,7 @@ fn activation_stores_every_carried_grant_under_its_sender_and_network() {
     assert_eq!(held.len(), 2);
     let public = held
         .iter()
-        .find(|grant| grant.network_id() == &network(b"public"))
+        .find(|grant| grant.network_id() == SdkNetworkId::from_proto(network(b"public")))
         .expect("the public grant is stored");
     assert_eq!(public.sender(), &sender(2));
     assert_eq!(
@@ -113,7 +114,7 @@ fn activation_stores_every_carried_grant_under_its_sender_and_network() {
     );
     let private = held
         .iter()
-        .find(|grant| grant.network_id() == &network(b"private"))
+        .find(|grant| grant.network_id() == SdkNetworkId::from_proto(network(b"private")))
         .expect("the private grant is stored");
     assert_eq!(private.sender(), &sender(1));
     assert_eq!(private.received_grant().unwrap().registration_version(), 3);

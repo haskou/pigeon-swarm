@@ -7,7 +7,7 @@
 use std::{cell::RefCell, collections::VecDeque, time::Duration};
 
 use super::{RECHECK_FLOOR, RecheckSchedule, RecheckSettings, RecheckSettingsError, UniformDraw};
-use crate::test_network::network;
+use crate::test_network::sdk_network as network;
 
 /// Answers `below(bound)` from a script, and remembers every bound it was
 /// asked for.

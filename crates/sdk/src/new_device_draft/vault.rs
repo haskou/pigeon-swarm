@@ -18,7 +18,10 @@ use pigeon_store::{
 };
 
 use super::secrets::{Registration, SealedMailbox, Secrets, Shared, locked};
-use crate::mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault, sealed};
+use crate::{
+    identifiers::NetworkId as SdkNetworkId,
+    mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault, sealed},
+};
 
 /// The mailbox keys of one draft.
 pub(super) struct MemoryVault {
@@ -53,7 +56,8 @@ fn current<'a>(
 impl sealed::Sealed for MemoryVault {}
 
 impl MailboxVault for MemoryVault {
-    fn load(&self, network: &NetworkId) -> Result<Option<OwnMailbox>, StoreError> {
+    fn load(&self, network: &SdkNetworkId) -> Result<Option<OwnMailbox>, StoreError> {
+        let network = network.as_proto();
         let secrets = locked(&self.shared);
         let root_key = secrets.root_key()?;
         find(&secrets, network)
@@ -61,7 +65,8 @@ impl MailboxVault for MemoryVault {
             .transpose()
     }
 
-    fn create(&self, network: &NetworkId, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
+    fn create(&self, network: &SdkNetworkId, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
+        let network = network.as_proto();
         let mut secrets = locked(&self.shared);
         let root_key = secrets.root_key()?;
         if let Some(existing) = find(&secrets, network) {

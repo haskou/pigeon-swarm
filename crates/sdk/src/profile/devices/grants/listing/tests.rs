@@ -3,6 +3,7 @@
 //! temporary directory, Argon2id at its production cost, real write keys sealed
 //! under the root key. A restart is the profile dropped and opened again.
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use std::{fmt::Write as _, path::PathBuf};
 
 use pigeon_crypto::{mailbox_write_key::MailboxWritePublicKey, write_grant::WriteGrant};
@@ -98,7 +99,7 @@ fn assert_lists(listed: &[CarriedGrant], expected: &[Held]) {
             .iter()
             .find(|carried| {
                 carried.sender().account_id() == &[held.sender_byte; 32]
-                    && carried.network_id() == &held.network
+                    && carried.network_id() == SdkNetworkId::from_proto(held.network.clone())
             })
             .expect("the held grant is listed");
         assert_eq!(
@@ -253,10 +254,7 @@ fn the_listed_grants_are_what_the_provisioning_planner_takes_and_it_orders_them(
 
     let listed: Vec<CarriedGrant> = profile.received_grants().unwrap();
     let nobody = GrantSender::from_parts([0xEE; 32], [0xEE; 32]);
-    let networks: Vec<NetworkId> = listed
-        .iter()
-        .map(|carried| carried.network_id().clone())
-        .collect();
+    let networks: Vec<SdkNetworkId> = listed.iter().map(CarriedGrant::network_id).collect();
     let plan = plan_grants(listed, Vec::new(), &nobody, ROOM_FOR_TWO_GRANTS, &networks).unwrap();
 
     assert_eq!(

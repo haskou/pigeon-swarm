@@ -23,11 +23,11 @@ use std::{
 
 use pigeon_crypto::{clock::Clock, local_protection::MonotonicClock};
 use pigeon_platform::error_chain::chain_text;
-use pigeon_proto::identity_records::NetworkId;
 
 use super::{RecheckSchedule, RecheckSettings, UniformDraw, check_own_device_list};
 use crate::{
     error::SdkError,
+    identifiers::NetworkId,
     port::DirectoryConnector,
     profile::{Profile, own_recheck::RecheckDraw},
 };

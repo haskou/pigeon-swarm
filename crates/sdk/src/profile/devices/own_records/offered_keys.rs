@@ -140,7 +140,7 @@ impl Profile {
         let kept = self.published_records(account_id)?;
         let known: Vec<&VerifiedOwnList> = kept
             .iter()
-            .map(PublishedRecords::kept_list)
+            .map(PublishedRecords::core_list)
             .chain(lists.iter().copied())
             .collect();
         let join = VerifiedJoin::of(account_id, &known).map_err(|error| match error {
@@ -273,7 +273,7 @@ impl Profile {
             let kept = self.observe_kept(
                 transaction,
                 account_id,
-                new.device_list.list(),
+                new.device_list.as_core().list(),
                 (keep, before.as_ref()),
             )?;
             if kept.transition.is_none() {

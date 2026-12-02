@@ -3,6 +3,7 @@
 //! section 3.2): a real profile, real signatures, a
 //! scripted directory node.
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use pigeon_core::account::Account;
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
@@ -260,7 +261,7 @@ async fn a_profile_with_the_authorization_of_another_device_revokes_nothing() {
         .publish_device_revocation(
             UserAuthorization::for_test(&stranger),
             &mut directory,
-            &second,
+            &SdkDeviceAuthPublicKey::from_crypto(second),
         )
         .await;
 
@@ -280,7 +281,11 @@ async fn a_standby_profile_revokes_no_other_device() {
 
     let refused = scene
         .profile
-        .publish_device_revocation(authorization(&scene), &mut directory, &other)
+        .publish_device_revocation(
+            authorization(&scene),
+            &mut directory,
+            &SdkDeviceAuthPublicKey::from_crypto(other),
+        )
         .await;
 
     assert!(matches!(
@@ -301,7 +306,11 @@ async fn a_removed_profile_revokes_no_other_device() {
 
     let refused = scene
         .profile
-        .publish_device_revocation(authorization(&scene), &mut directory, &new_key())
+        .publish_device_revocation(
+            authorization(&scene),
+            &mut directory,
+            &SdkDeviceAuthPublicKey::from_crypto(new_key()),
+        )
         .await;
 
     assert!(matches!(
@@ -329,7 +338,11 @@ async fn a_profile_with_an_unconfirmed_listing_revokes_nothing_and_keeps_nothing
 
     let refused = scene
         .profile
-        .publish_device_revocation(authorization(&scene), &mut directory, &second)
+        .publish_device_revocation(
+            authorization(&scene),
+            &mut directory,
+            &SdkDeviceAuthPublicKey::from_crypto(second),
+        )
         .await;
 
     assert!(matches!(
@@ -348,7 +361,11 @@ async fn a_profile_publishes_the_revocation_of_another_device_like_the_identity_
 
     let revoked = scene
         .profile
-        .publish_device_revocation(authorization(&scene), &mut directory, &second)
+        .publish_device_revocation(
+            authorization(&scene),
+            &mut directory,
+            &SdkDeviceAuthPublicKey::from_crypto(second),
+        )
         .await
         .unwrap();
 
@@ -384,13 +401,21 @@ async fn a_second_call_of_the_profile_publishes_no_second_list() {
     let (scene, second, mut directory, node) = two_devices();
     scene
         .profile
-        .publish_device_revocation(authorization(&scene), &mut directory, &second)
+        .publish_device_revocation(
+            authorization(&scene),
+            &mut directory,
+            &SdkDeviceAuthPublicKey::from_crypto(second),
+        )
         .await
         .unwrap();
 
     let again = scene
         .profile
-        .publish_device_revocation(authorization(&scene), &mut directory, &second)
+        .publish_device_revocation(
+            authorization(&scene),
+            &mut directory,
+            &SdkDeviceAuthPublicKey::from_crypto(second),
+        )
         .await
         .unwrap();
 

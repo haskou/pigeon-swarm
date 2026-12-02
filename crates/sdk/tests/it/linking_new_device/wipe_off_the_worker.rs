@@ -64,7 +64,7 @@ fn ticking(tick: Sender<()>) -> tokio::task::JoinHandle<()> {
 }
 
 impl DeviceDraft for BlockingDraft {
-    fn device_key(&self) -> &DeviceAuthPublicKey {
+    fn device_key(&self) -> pigeon_sdk::DeviceAuthPublicKey {
         self.inner.device_key()
     }
 

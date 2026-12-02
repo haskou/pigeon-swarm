@@ -45,7 +45,7 @@ pub(in crate::profile::pending_publication::exits) fn held_prekeys(
         .sealed_prekeys(
             &profile.database,
             profile.device().registration_id(),
-            profile.device_id(),
+            profile.crypto_device_id(),
         )?
         .ok_or(ProfileError::PublicationChanged)
 }
@@ -121,7 +121,7 @@ pub(in crate::profile::pending_publication::exits) fn write(
             profile.vault.replace_prekeys_in(
                 transaction,
                 profile.device().registration_id(),
-                profile.device_id(),
+                profile.crypto_device_id(),
                 &held.sealed,
                 &held.prekeys,
             )?;

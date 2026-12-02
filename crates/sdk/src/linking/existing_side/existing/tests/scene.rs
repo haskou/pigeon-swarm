@@ -5,6 +5,8 @@
 //! device, and the one reply sealed on the real libsignal session. Only the
 //! wire is scripted ([`ListNode`]).
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
+use crate::verified_own_list::VerifiedOwnList as SdkVerifiedOwnList;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -471,7 +473,7 @@ impl Scene {
         grants: &[WriteGrant],
     ) -> Vec<u8> {
         self.blob_of(&ReplyBody::Confirmed {
-            device_key: key,
+            device_key: &SdkDeviceAuthPublicKey::from_crypto(*key),
             grants,
         })
     }
@@ -504,7 +506,7 @@ impl Scene {
                 account: &self.existing.handle,
                 identity_doc: &self.existing.doc,
                 identity_doc_bytes: &self.existing.identity_doc,
-                held_device_list: held,
+                held_device_list: &SdkVerifiedOwnList::from_core(held.clone()),
             })
             .await
     }

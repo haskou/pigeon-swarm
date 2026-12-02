@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The reply to the existing device and the wait for the listing, to its end or its wipe.
 
+use crate::support::ids::sdk_device;
 use pigeon_crypto::clock::{Timer, timeout};
 use pigeon_platform::timer::TokioTimer;
 
@@ -61,8 +62,8 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
         .await
         .expect("A6 to A9")
         .expect("a held, confirmed reply");
-    assert_eq!(listed.device_key(), &scene.new_key());
-    assert_eq!(listed.device_id(), id(2));
+    assert_eq!(listed.device_key(), &sdk_key(&scene.new_key()));
+    assert_eq!(listed.device_id(), sdk_device(id(2)));
     assert_eq!(listed.list_version(), 2);
     let stored = profile.received_grants().unwrap();
     assert_eq!(stored.len(), 1, "one mailbox grant per network");
@@ -89,8 +90,8 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
     else {
         panic!("the verified listing lists the device");
     };
-    assert_eq!(linked.device_id(), id(2));
-    assert_eq!(linked.draft().device_key(), &scene.new_key());
+    assert_eq!(linked.device_id(), sdk_device(id(2)));
+    assert_eq!(linked.draft().device_key(), sdk_key(&scene.new_key()));
     assert_eq!(
         scene.wiped.erase_calls.load(Ordering::SeqCst),
         0,

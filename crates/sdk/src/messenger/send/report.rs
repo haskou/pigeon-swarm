@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a send reports: the outcome for each device of the recipient.
 
-use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::device::DeviceId as CryptoDeviceId;
 
-use crate::error::SdkError;
+use crate::{error::SdkError, identifiers::DeviceId};
 
 /// No card node of the card took the message for this device: its intro queue
 /// could not be written at any of them. It carries no cause: a node answers one
@@ -11,6 +11,10 @@ use crate::error::SdkError;
 /// (ADR 0021 section 2.7; ADR 0022 section 2.4, item 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("no card node took the message for the device")]
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "one field that names the device; a report compares it by value"
+)]
 pub struct DeviceUnreachable {
     /// The device that could not be reached.
     pub device: DeviceId,
@@ -18,6 +22,10 @@ pub struct DeviceUnreachable {
 
 /// What happened to the message for one device.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "how one device was reached (Put, Intro, Unreachable, Failed): the four ways of the send, which a caller must each report"
+)]
 pub enum Delivery {
     /// Written to the mailbox the device granted, with `Put`.
     Put,
@@ -42,9 +50,12 @@ pub struct SendReport {
 impl SendReport {
     /// The report of a send that handled `devices`, in device-id order;
     /// `identity_changed` is the warning of the send gate.
-    pub(super) const fn new(devices: Vec<(DeviceId, Delivery)>, identity_changed: bool) -> Self {
+    pub(super) fn new(devices: Vec<(CryptoDeviceId, Delivery)>, identity_changed: bool) -> Self {
         Self {
-            devices,
+            devices: devices
+                .into_iter()
+                .map(|(device, delivery)| (DeviceId::from_crypto(device), delivery))
+                .collect(),
             identity_changed,
         }
     }

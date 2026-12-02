@@ -6,7 +6,7 @@
 //! can send. Real keys and signatures, a real `SQLCipher` file, the production
 //! Argon2id.
 
-use crate::profile::environment::DraftEnvironment;
+use crate::profile::environment::ProfileEnvironment;
 use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::{
     device_auth::DeviceAuthKey,
@@ -59,7 +59,7 @@ fn the_activation_keeps_the_identity_doc_and_the_list_that_listed_the_device_as_
         kept.device_list()
             .active_device(device(DEVICE))
             .map(|holder| *holder.key()),
-        Some(*draft.draft.device_key())
+        Some(draft.draft.device_key().to_crypto())
     );
 }
 
@@ -74,7 +74,7 @@ fn the_own_records_of_a_linked_device_are_read_back_after_a_restart() {
     let reopened = Profile::open_existing_in(
         &database_path(&directory),
         PASSWORD.as_bytes(),
-        &DraftEnvironment::for_open(),
+        &ProfileEnvironment::for_open(),
     )
     .unwrap();
 
@@ -106,9 +106,9 @@ fn an_activation_with_own_records_that_do_not_verify_writes_nothing() {
     let other = other_seed();
     let draft = drafted();
     let seed = seed();
-    let key = *draft.draft.device_key();
-    let ours = baseline_lists(&seed, &key, device(DEVICE));
-    let theirs = baseline_lists(&other, &key, device(DEVICE));
+    let key = draft.draft.device_key();
+    let ours = baseline_lists(&seed, key.as_crypto(), device(DEVICE));
+    let theirs = baseline_lists(&other, key.as_crypto(), device(DEVICE));
     let garbage: &[u8] = b"not a signed record";
     let cases = [
         (
@@ -204,13 +204,13 @@ fn list_bytes_of_another_version_than_the_listing_are_refused_and_nothing_is_wri
     let directory = tempfile::tempdir().unwrap();
     let draft = drafted();
     let seed = seed();
-    let key = *draft.draft.device_key();
+    let key = draft.draft.device_key();
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
     // The list lists the key at the id, one version below the listing: only
     // the half "this is the list the activation observes" fails.
     let mut devices = DeviceSet::new();
-    devices.add(device(DEVICE), key).unwrap();
+    devices.add(device(DEVICE), key.to_crypto()).unwrap();
     let (_, below) = leaked_list(&signer, LISTED_VERSION - 1, &devices);
     let facts = LinkedFacts {
         activation_list_bytes: below,

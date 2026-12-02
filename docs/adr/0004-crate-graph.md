@@ -134,8 +134,8 @@ keep the format (backticked package names, three cells).
 | `pigeon-new-device` | `pigeon-proto` | The wire types of the mailbox and directory protocols that its connector port carries (section 12). |
 | `pigeon-new-device` | `pigeon-core` | Padding, envelope and account derivation that the two sides of the linking share (section 12); `core` has no I/O, so the edge adds none. |
 | `pigeon-sdk` | `pigeon-core` | §2.2 chain `core` ← `sdk`: the stable API over the domain logic. |
-| `pigeon-sdk` | `pigeon-crypto` | Hands crypto types (`Clock`, keys' public halves) across the public API. |
-| `pigeon-sdk` | `pigeon-proto` | Exposes wire-level identifiers in events. |
+| `pigeon-sdk` | `pigeon-crypto` | Uses the crypto facade inside its use cases and in the signatures of its ports, which the adapters of `pigeon-libp2p-client` implement (ADR 0028 section 2.4). A type a client names is an sdk type: the sdk re-exports no item of `crypto`, `store`, `proto` or `core` but `check_generator` (spec section 3.16.7); held by the sdk types and the compile-fail case `sdk_types_are_not_the_lower_types` of `crates/sdk/tests/ui`, a new re-export by review. |
+| `pigeon-sdk` | `pigeon-proto` | Names wire-level identifiers in its ports and use cases; a client sees them as sdk types (the same compile-fail case). |
 | `pigeon-sdk` | `pigeon-store` | Opens the profile database and uses the typed record modules over the record backend of `store` (ADR 0028 section 2.1). |
 | `pigeon-sdk` | `pigeon-net` | Uses the wire codecs of `net` and hosts the libp2p adapters of its ports; both leave `sdk` for `pigeon-libp2p-client` and this row goes with them (ADR 0028 section 2.4). |
 | `pigeon-sdk` | `pigeon-platform` | Wires platform adapters (clock, keychain) into the ports of `sdk`. |
@@ -648,7 +648,7 @@ and in no other; until then the table is the graph that exists.
    the constructor `Database::with_backend` and `Tables` are crate-private, so the set of backends is closed by
    visibility (a compile-fail case of `crates/store/tests/key_files_ui` pins it); the change that adds a second backend
    crate opens the constructor and the suite access, with its own hold, under security-lead review. No public backend
-   setter exists on `DraftEnvironment`. The record tags and the record-set sum of ADR 0002 section 2.12 stay in
+   setter exists on `ProfileEnvironment`. The record tags and the record-set sum of ADR 0002 section 2.12 stay in
    `Database`, above the trait, and the suite runs their cases (an old row put back alone, a spliced row) on a test
    backend with planting hooks as well as on `SQLCipher`.
 2. **`pigeon-store` -> `pigeon-core`** (ADR 0028 section 2.6). Built: one row in the table and one entry in `ALLOWED_EDGES` of `metadata_check.py`, the fixture `edge-store-core`, `core -> store` added to

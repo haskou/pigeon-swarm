@@ -9,6 +9,7 @@
 //! ([`OtherHandle`]); the gaps are the hook between seal and commit and a node
 //! that answers a bundle request only after the other handle has written.
 
+use crate::identifiers::DeviceId as SdkDeviceId;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -687,7 +688,7 @@ async fn a_learned_revocation_of_another_device_leaves_the_send_to_this_device_w
     let notices = alice.profile.pending_contact_device_notices().unwrap();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].account_id(), &bob.account_id());
-    assert_eq!(notices[0].device_id(), removed_id);
+    assert_eq!(notices[0].device_id(), SdkDeviceId::from_crypto(removed_id));
     assert_eq!(notices[0].key().serialize(), removed_key.serialize());
     let second = second.unwrap();
     assert_eq!(open(&bob, &first).unwrap().as_slice(), b"first");

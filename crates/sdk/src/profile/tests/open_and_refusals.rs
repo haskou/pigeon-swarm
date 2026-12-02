@@ -2,7 +2,8 @@
 //! Creating and reopening a profile, and what it refuses before it writes a file.
 
 use super::*;
-use crate::profile::environment::DraftEnvironment;
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
+use crate::profile::environment::ProfileEnvironment;
 
 #[test]
 fn a_new_profile_is_a_database_and_its_key_file() {
@@ -31,7 +32,10 @@ fn the_public_key_of_a_profile_is_the_public_half_of_its_device_key() {
 
     let key = profile.device_public_key().unwrap();
 
-    assert_eq!(key, profile.device().auth_key().public_key().unwrap());
+    assert_eq!(
+        key,
+        SdkDeviceAuthPublicKey::from_crypto(profile.device().auth_key().public_key().unwrap())
+    );
     assert_ne!(key, other.device_public_key().unwrap());
 }
 
@@ -206,7 +210,7 @@ fn a_new_profile_can_be_checked_before_the_seed_is_shown() {
     Profile::check_new_in(
         &database_path(&directory),
         PASSWORD.as_bytes(),
-        &DraftEnvironment::for_open(),
+        &ProfileEnvironment::for_open(),
     )
     .unwrap();
 
@@ -219,7 +223,7 @@ fn a_new_profile_is_not_checked_over_an_existing_one() {
     let path = database_path(&directory);
     Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
 
-    let error = Profile::check_new_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+    let error = Profile::check_new_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
         .err()
         .unwrap();
 
@@ -232,7 +236,7 @@ fn a_database_file_alone_stops_the_check_of_a_new_profile() {
     let path = database_path(&directory);
     test_files::write(&path, b"someone else's file").unwrap();
 
-    let error = Profile::check_new_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+    let error = Profile::check_new_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
         .err()
         .unwrap();
 
@@ -245,13 +249,13 @@ fn a_password_that_cannot_be_set_stops_the_check_of_a_new_profile() {
     let path = database_path(&directory);
 
     assert!(matches!(
-        Profile::check_new_in(&path, b"", &DraftEnvironment::for_open())
+        Profile::check_new_in(&path, b"", &ProfileEnvironment::for_open())
             .err()
             .unwrap(),
         ProfileError::Password(PasswordError::Empty)
     ));
     assert!(matches!(
-        Profile::check_new_in(&path, &[0xff, 0xfe], &DraftEnvironment::for_open())
+        Profile::check_new_in(&path, &[0xff, 0xfe], &ProfileEnvironment::for_open())
             .err()
             .unwrap(),
         ProfileError::PasswordEncoding

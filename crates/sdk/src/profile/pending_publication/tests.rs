@@ -90,7 +90,7 @@ pub(super) fn publication_at(
     let key: &DeviceAuthKey = profile.device().auth_key();
     let (public, mut private) = generate_static_prekeys_with_registration_id(
         &identity,
-        device_id,
+        device_id.to_crypto(),
         profile.device().registration_id(),
         &SystemClock,
     )

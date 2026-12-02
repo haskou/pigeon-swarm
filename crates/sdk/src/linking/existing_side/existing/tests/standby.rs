@@ -30,11 +30,11 @@ fn put_the_existing_device_on_standby(scene: &Scene) {
         }
     };
     let mut own = DeviceSet::new();
-    own.add(scene.profile.device_id(), own_key)
+    own.add(scene.profile.device_id().to_crypto(), own_key)
         .expect("own key listed");
     let mut other = DeviceSet::new();
     other
-        .add(scene.profile.device_id(), larger)
+        .add(scene.profile.device_id().to_crypto(), larger)
         .expect("larger key listed");
     let joined = own.merge(&other).expect("join");
     scene
@@ -66,7 +66,7 @@ async fn an_active_existing_device_with_kept_records_still_sends() {
     let account_id = scene.existing.account.account_id().expect("account id");
     let mut own = DeviceSet::new();
     own.add(
-        scene.profile.device_id(),
+        scene.profile.device_id().to_crypto(),
         scene
             .profile
             .device()

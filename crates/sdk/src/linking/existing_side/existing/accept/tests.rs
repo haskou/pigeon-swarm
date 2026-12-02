@@ -5,6 +5,7 @@
 //! and answers on the session, and the reply comes back as a blob. Each
 //! refusal is asserted by the rule that fired.
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use std::{sync::Arc, time::Duration};
 
 use pigeon_core::envelope::Envelope;
@@ -109,7 +110,7 @@ impl Scene {
 
     fn confirmed_blob(&mut self, key: &DeviceAuthPublicKey, grants: &[WriteGrant]) -> Vec<u8> {
         self.blob_of(&ReplyBody::Confirmed {
-            device_key: key,
+            device_key: &SdkDeviceAuthPublicKey::from_crypto(*key),
             grants,
         })
     }
@@ -163,7 +164,10 @@ async fn a_valid_confirmed_reply_is_held_then_accepted_after_the_local_confirmat
     let grant = write_grant(b"public");
     scene.held_and_confirmed(&key, std::slice::from_ref(&grant));
     let accepted = scene.accept().expect("accepted").expect("ready");
-    assert_eq!(accepted.device_key(), &key);
+    assert_eq!(
+        accepted.device_key(),
+        &SdkDeviceAuthPublicKey::from_crypto(key)
+    );
     assert_eq!(accepted.grants().len(), 1);
     assert_eq!(accepted.grants()[0].network_id(), grant.network_id());
 }
@@ -227,7 +231,7 @@ async fn a_reply_from_a_grant_holder_that_does_not_decrypt_on_the_pending_sessio
         &scene.clock,
     );
     let payload = write_reply(&ReplyBody::Confirmed {
-        device_key: &permanent_key(),
+        device_key: &SdkDeviceAuthPublicKey::from_crypto(permanent_key()),
         grants: &[],
     })
     .expect("written");
@@ -271,7 +275,7 @@ async fn a_reply_whose_header_claims_a_pq_key_hash_is_taken_by_the_linking_handl
     // `pq_key_hash` of a real account instead of the all-zero claim of a
     // temporary identity (ADR 0025 section 2.8.4).
     let payload = write_reply(&ReplyBody::Confirmed {
-        device_key: &permanent_key(),
+        device_key: &SdkDeviceAuthPublicKey::from_crypto(permanent_key()),
         grants: &[],
     })
     .expect("written");
@@ -298,7 +302,7 @@ async fn a_blob_naming_the_pending_identity_with_a_pq_claim_that_does_not_decryp
  {
     let mut scene = linking().await;
     let payload = write_reply(&ReplyBody::Confirmed {
-        device_key: &permanent_key(),
+        device_key: &SdkDeviceAuthPublicKey::from_crypto(permanent_key()),
         grants: &[],
     })
     .expect("written");
@@ -340,7 +344,7 @@ async fn a_second_or_replayed_reply_is_ignored() {
     let accepted = scene.accept().expect("accepted").expect("ready");
     assert_eq!(
         accepted.device_key(),
-        &key,
+        &SdkDeviceAuthPublicKey::from_crypto(key),
         "the first reply is the one kept"
     );
 }
@@ -470,7 +474,7 @@ async fn the_new_device_replies_only_after_r3_confirms_the_initiator() {
     let join =
         VerifiedDeviceList::verify(&revoked_list, scene.existing.doc.keys(), None).expect("list");
     let payload = write_reply(&ReplyBody::Confirmed {
-        device_key: &permanent_key(),
+        device_key: &SdkDeviceAuthPublicKey::from_crypto(permanent_key()),
         grants: &[],
     })
     .expect("written");

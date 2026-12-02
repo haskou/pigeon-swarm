@@ -24,7 +24,7 @@ use std::{
 use pigeon_crypto::{
     clock::Clock, mailbox_registration::MailboxRegistration, mailbox_write_key::MailboxWriteKey,
 };
-use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
+use pigeon_proto::{identity_records::NetworkId as ProtoNetworkId, mailbox_v1::ErrorCode};
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 use self::kept_record::{KeptRecord, registers};
@@ -34,7 +34,8 @@ use super::{
 };
 use crate::{
     error::{SdkError, TransportError},
-    mailbox_vault::MailboxVault,
+    identifiers::NetworkId,
+    mailbox_vault::{self, MailboxVault},
     port::OwnMailboxNode,
 };
 
@@ -96,7 +97,7 @@ struct Failing {
 
 /// The waits and the status of the rotations of one device, one per mailbox.
 pub(crate) struct RotationRegisterRetry {
-    failing: Mutex<BTreeMap<NetworkId, Failing>>,
+    failing: Mutex<BTreeMap<ProtoNetworkId, Failing>>,
 }
 
 impl RotationRegisterRetry {
@@ -137,10 +138,10 @@ impl RotationRegisterRetry {
         node_address: &str,
         vault: &V,
         clock: &dyn Clock,
-        network: &NetworkId,
+        network: &ProtoNetworkId,
         kind: RegisterKind,
     ) -> Result<RotationRegisterOutcome, SdkError> {
-        let mailbox = vault.load(network)?.ok_or(SdkError::NoNodeAddress)?;
+        let mailbox = mailbox_vault::load_for(vault, network)?.ok_or(SdkError::NoNodeAddress)?;
         let mut turn = Turn {
             retry: self,
             network,
@@ -163,7 +164,7 @@ impl RotationRegisterRetry {
     /// caller asks before it opens a connection that [`Self::register`] would
     /// not use. A reading of `clock` before the last failure restarts the wait
     /// from that reading.
-    pub(crate) fn is_waiting(&self, network: &NetworkId, clock: &dyn Clock) -> bool {
+    pub(crate) fn is_waiting(&self, network: &ProtoNetworkId, clock: &dyn Clock) -> bool {
         let now = clock.now();
         let mut failing = self.lock();
         let Some(entry) = failing.get_mut(network) else {
@@ -184,7 +185,7 @@ impl RotationRegisterRetry {
         self.lock()
             .iter()
             .map(|(network, entry)| PendingRotation {
-                network: network.clone(),
+                network: NetworkId::from_proto(network.clone()),
                 cause: entry.cause,
                 failed_attempts: entry.failed_attempts,
             })
@@ -195,7 +196,7 @@ impl RotationRegisterRetry {
     /// of the mailbox starts the schedule, every later one takes the next wait.
     fn failed(
         &self,
-        network: &NetworkId,
+        network: &ProtoNetworkId,
         record: MailboxRegistration,
         cause: RotationRetryCause,
         now: SystemTime,
@@ -277,7 +278,7 @@ impl RotationRegisterRetry {
 
     /// The state, also after a call that panicked: it holds no invariant that a
     /// half-done update could break.
-    fn lock(&self) -> MutexGuard<'_, BTreeMap<NetworkId, Failing>> {
+    fn lock(&self) -> MutexGuard<'_, BTreeMap<ProtoNetworkId, Failing>> {
         self.failing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -302,7 +303,7 @@ const fn retried_cause(error: &TransportError, kind: RegisterKind) -> Option<Rot
 /// into the state of the retry instead of an error.
 struct Turn<'a> {
     retry: &'a RotationRegisterRetry,
-    network: &'a NetworkId,
+    network: &'a ProtoNetworkId,
     kind: RegisterKind,
     clock: &'a dyn Clock,
     /// Whether the next send is the first of this call. A later one is the

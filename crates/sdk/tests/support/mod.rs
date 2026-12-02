@@ -14,6 +14,7 @@ pub mod existing;
 pub mod fake_network;
 #[path = "../../src/faulty.rs"]
 pub mod faulty;
+pub mod ids;
 pub mod mailboxes;
 pub mod node_process;
 pub mod raw_mailbox_responder;
@@ -47,16 +48,16 @@ use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_proto::{directory::RecordKind, identity_records::NetworkId};
 use pigeon_sdk::{
-    DatabaseVault, DeviceState, InboxOutcome, Libp2pConnector, MailboxVault as _, Profile,
-    Receiver, UserAuthorization,
+    DatabaseVault, InboxOutcome, Libp2pConnector, MailboxVault as _, Profile, Receiver,
+    UserAuthorization,
     directory::DirectoryClient,
     libp2p_node::{ClassU, Libp2pNode},
     linking::LinkingGuard,
     messenger::MIN_RECEIVE_POLL_INTERVAL,
-    new_device_draft::DraftEnvironment,
+    new_device_draft::ProfileEnvironment,
     port::{DirectoryConnector, IntroNode, OwnMailboxNode, SendPermit},
 };
-use pigeon_store::{database::Database, own_mailboxes::OwnMailbox};
+use pigeon_store::{database::Database, device_state::DeviceState, own_mailboxes::OwnMailbox};
 
 struct UnknownMemory;
 
@@ -68,14 +69,14 @@ impl MemoryProbe for UnknownMemory {
 
 /// The environment of every profile, recovery and identity an integration test
 /// opens when its subject is not the Argon2id cost: the default environment of
-/// the product entries ([`DraftEnvironment::for_open`]) with the test cost of
+/// the product entries ([`ProfileEnvironment::for_open`]) with the test cost of
 /// ADR 0002 section 2.3 (amendment 2026-11-10), which only the `test-support`
 /// build of `pigeon-crypto` can name. Only the cost moves; the memory reading,
 /// the clocks, the T1 store and the raise attempt stay the product's. A test
 /// whose assertion depends on the product cost (rule R-REAL) opens through the
 /// default entries instead.
-pub fn test_cost_environment() -> DraftEnvironment {
-    DraftEnvironment::for_open().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy())
+pub fn test_cost_environment() -> ProfileEnvironment {
+    ProfileEnvironment::for_open().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy())
 }
 
 /// The password of the profiles of [`confirmed_profile_for_seed`].

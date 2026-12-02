@@ -26,7 +26,7 @@ use super::super::write_new_key_files;
 use super::*;
 use crate::profile::{
     Profile, ProfileError,
-    environment::{DraftEnvironment, kdf_cost_of_this_build},
+    environment::{ProfileEnvironment, kdf_cost_of_this_build},
     key_protection::NewKeys,
     open::staging,
     test_environment::{CountingKeyStore, Script, with_key_store},
@@ -389,7 +389,7 @@ fn a_promotion_whose_sync_fails_after_the_rename_keeps_the_database_and_the_key_
             Profile::open_existing_in(
                 &run.path(),
                 PASSWORD.as_bytes(),
-                &DraftEnvironment::for_open(),
+                &ProfileEnvironment::for_open(),
             )
         });
         assert!(reopened.is_ok(), "{tier:?}: {:?}", reopened.err());

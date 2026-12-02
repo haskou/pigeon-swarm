@@ -4,6 +4,7 @@
 //! and correspondents with real profiles, real keys, real signed records and
 //! real bundles. Argon2id runs at the test cost, as for every sdk unit test.
 
+use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use pigeon_core::{
@@ -36,7 +37,7 @@ use crate::{
     identity::AccountCreation,
     mailbox_vault::MailboxVault as _,
     messenger::{Messenger, RotationRunReport},
-    new_device_draft::DraftEnvironment,
+    new_device_draft::ProfileEnvironment,
     node_roles::NodeRoles,
     profile::Profile,
     test_signing,
@@ -158,7 +159,7 @@ pub(super) struct Scene {
 }
 
 fn open(path: &std::path::Path, seed: &[u8; 64], clock: &ManualClock) -> Profile {
-    let environment = DraftEnvironment::for_open().with_wall_clock(clock.wall_clock());
+    let environment = ProfileEnvironment::for_open().with_wall_clock(clock.wall_clock());
     Profile::open_or_create_in(path, PASSWORD.as_bytes(), seed, &environment).unwrap()
 }
 
@@ -190,11 +191,13 @@ impl Scene {
                 &AccountCreation::for_tests(),
             )
             .unwrap();
-        profile.create(&network, &clock).unwrap();
+        profile
+            .create(&SdkNetworkId::from_proto(network.clone()), &clock)
+            .unwrap();
         let mut own_devices = DeviceSet::new();
         own_devices
             .add(
-                profile.device_id(),
+                profile.device_id().to_crypto(),
                 profile.device().auth_key().public_key().unwrap(),
             )
             .unwrap();
@@ -410,8 +413,8 @@ impl Scene {
             &directory.path().join("profile.db"),
             PASSWORD.as_bytes(),
             self.seed,
-            device_id,
-            &DraftEnvironment::for_open(),
+            SdkDeviceId::from_crypto(device_id),
+            &ProfileEnvironment::for_open(),
         )
         .unwrap();
         let account = profile.account(self.seed).unwrap();
@@ -535,7 +538,11 @@ impl Scene {
         queue: &Queue,
     ) -> Result<RotationRunReport, SdkError> {
         self.messenger()
-            .run_due_rotations(&self.network, roles, queue)
+            .run_due_rotations(
+                &SdkNetworkId::from_proto(self.network.clone()),
+                roles,
+                queue,
+            )
             .await
     }
 
@@ -549,7 +556,10 @@ impl Scene {
 
     /// The own mailbox in the network, as stored.
     pub(super) fn mailbox(&self) -> OwnMailbox {
-        self.profile.load(&self.network).unwrap().unwrap()
+        self.profile
+            .load(&SdkNetworkId::from_proto(self.network.clone()))
+            .unwrap()
+            .unwrap()
     }
 
     /// The registration the node at `address` last accepted for the own mailbox.

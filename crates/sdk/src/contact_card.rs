@@ -43,6 +43,7 @@ pub const MAX_CARD_BYTES: usize =
 /// Why a card could not be built or read. Every variant is a fixed text with no
 /// byte of the input in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum ContactCardError {
     /// Larger than [`MAX_CARD_BYTES`]; refused before the version is read.
     #[error("the contact card is too large")]

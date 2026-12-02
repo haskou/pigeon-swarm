@@ -18,7 +18,6 @@
 use std::sync::Arc;
 
 use pigeon_core::rotation::rounds::DueRound;
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     error::{MailboxError, StoreError},
     own_mailboxes::OwnMailbox,
@@ -27,6 +26,7 @@ use pigeon_store::{
 use super::Messenger;
 use crate::{
     error::SdkError,
+    identifiers::NetworkId,
     mailbox_vault::{MailboxVault as _, OwnMailboxGrant as _},
     node_roles::NodeRoles,
     port::{DirectoryConnector, NodeConnector},
@@ -44,6 +44,10 @@ pub(super) use self::pacing::RotationPacing;
 
 /// Where a round stopped before it completed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "where a round stopped: a caller handles each step, a step added later must break the match"
+)]
 pub enum PendingStep {
     /// No node accepted version + 1.
     Registration,
@@ -54,6 +58,10 @@ pub enum PendingStep {
 
 /// How one round of one mailbox ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "how a round ended: completed or still due, which a caller must each handle"
+)]
 pub enum RoundOutcome {
     /// A node accepted version + 1, the messages are queued and the keys of the
     /// round are rotated for.
@@ -135,7 +143,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         let _ = self.profile.refuse_when_removed()?;
         let mut rounds: Vec<RoundReport> = Vec::new();
         for round in self.profile.due_rotation_rounds()? {
-            if round.network() != network {
+            if round.network() != network.as_proto() {
                 continue;
             }
             // The rounds of the mailbox run in stored order, each to its own
@@ -174,7 +182,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         queue: &impl GrantQueue,
         round: DueRound,
     ) -> Result<RoundReport, SdkError> {
-        let network = round.network().clone();
+        let network = NetworkId::from_proto(round.network().clone());
         let Some(mailbox) = self.profile.round_mailbox(&round, self.clock.as_ref())? else {
             return Ok(RoundReport::before_the_messages(
                 &network,
@@ -187,7 +195,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                 REGISTRATION_PENDING,
             ));
         };
-        let Some(sealed) = self.seal_grants(roles.named(), &network).await? else {
+        let Some(sealed) = self.seal_grants(roles.named(), network.as_proto()).await? else {
             return Ok(self.awaiting_the_messages(&round, 0));
         };
         let report = |outcome| RoundReport {
@@ -276,7 +284,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     fn awaiting_the_messages(&self, round: &DueRound, unreadable_contacts: usize) -> RoundReport {
         self.rotation.park(round, PendingStep::GrantMessages);
         RoundReport {
-            network: round.network().clone(),
+            network: NetworkId::from_proto(round.network().clone()),
             outcome: MESSAGES_PENDING,
             unreadable_contacts,
         }

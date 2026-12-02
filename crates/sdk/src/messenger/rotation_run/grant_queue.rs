@@ -16,12 +16,12 @@
 
 use std::future::Future;
 
-use pigeon_crypto::{account::AccountId, device::DeviceId};
-use pigeon_proto::identity_records::NetworkId;
+use pigeon_crypto::account::AccountId;
 
 use crate::{
     contact_card::CardNodes,
     error::{SdkError, is_refusal},
+    identifiers::{DeviceId, NetworkId},
     messenger::{Delivery, Messenger},
     node_roles::NodeRoles,
     port::{DirectoryConnector, NodeConnector},
@@ -115,8 +115,8 @@ impl<'messenger, 'profile, C: NodeConnector + DirectoryConnector>
                 .messenger
                 .deliver_sealed_grant(
                     &nodes,
-                    (message.peer(), message.device_id()),
-                    message.network(),
+                    (message.peer(), message.device_id().to_crypto()),
+                    message.network().as_proto(),
                     message.blob().to_vec(),
                 )
                 .await;

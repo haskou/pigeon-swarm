@@ -25,7 +25,6 @@ use pigeon_crypto::{
     clock::Clock,
     creation::{self, PendingSeed},
     error::ConfirmError,
-    prekeys::PrivatePrekeys,
     seed::Seed,
 };
 use pigeon_proto::directory::RecordKind;
@@ -35,7 +34,7 @@ use crate::{
     error::SdkError,
     port::{DirectoryConnector, DirectoryNode},
     profile::{
-        KeyProtection, Profile, ProfileError, environment::DraftEnvironment,
+        KeyProtection, Profile, ProfileError, environment::ProfileEnvironment,
         own_records::PublishedRecords,
     },
 };
@@ -70,6 +69,10 @@ pub fn begin_identity() -> Result<PendingIdentity, SdkError> {
 }
 
 /// What the user's answer to the confirmation did.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the answer to the identity confirmation is right or wrong: the two answers of the prompt"
+)]
 pub enum Confirmation {
     /// The answer was the asked group: the seed is confirmed and waits for a
     /// profile ([`ConfirmedIdentity::open_profile`]).
@@ -137,17 +140,17 @@ impl ConfirmedIdentity {
         database_path: &Path,
         password: &[u8],
     ) -> Result<DeviceIdentity, ProfileError> {
-        self.open_profile_in(database_path, password, &DraftEnvironment::for_open())
+        self.open_profile_in(database_path, password, &ProfileEnvironment::for_open())
     }
 
     /// As [`ConfirmedIdentity::open_profile`], in `environment`: the profile
     /// keeps the Argon2id cost of `environment` for every read and write of its
-    /// key files. The default entry passes [`DraftEnvironment::for_open`]; a
+    /// key files. The default entry passes [`ProfileEnvironment::for_open`]; a
     /// test passes the test cost of ADR 0002 section 2.3, which only a
     /// `test-support` build of `pigeon-crypto` can name.
     ///
     /// The first-run choice for the new profile is the one of `environment`
-    /// ([`DraftEnvironment::with_first_run_choice`], ADR 0008 section 2.3 rule
+    /// ([`ProfileEnvironment::with_first_run_choice`], ADR 0008 section 2.3 rule
     /// 3): with `FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`, a T1 set-up
     /// that the OS credential store cannot serve now, and that wrote nothing but
     /// the record of its attempt, makes a T2 profile instead. Use
@@ -161,12 +164,12 @@ impl ConfirmedIdentity {
         self,
         database_path: &Path,
         password: &[u8],
-        environment: &DraftEnvironment,
+        environment: &ProfileEnvironment,
     ) -> Result<DeviceIdentity, ProfileError> {
         let profile =
             Profile::open_or_create_with_seed(database_path, password, &self.seed, environment)?;
         let registration_id = profile.device().registration_id();
-        let account = Account::for_device(self.seed, profile.device_id(), registration_id);
+        let account = Account::for_device(self.seed, profile.crypto_device_id(), registration_id);
         Ok(DeviceIdentity { account, profile })
     }
 }
@@ -181,6 +184,10 @@ pub struct DeviceIdentity {
 
 /// Where and what to publish.
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "the request of one publication, built by the caller field by field"
+)]
 pub struct PublishRequest {
     /// The node: a multiaddr ending in `/p2p/<peer-id>`.
     pub node_address: String,
@@ -190,8 +197,9 @@ pub struct PublishRequest {
     pub one_time_prekeys: usize,
 }
 
-/// What a node took, and what the device must keep. No `Debug`, `Clone` or
-/// `Serialize`: the private prekeys are secrets.
+/// What a node took: public values only. The private prekeys stay sealed in the profile. No
+/// `Debug`, `Clone` or `Serialize`.
+#[non_exhaustive]
 pub struct Published {
     /// The account the records belong to (public).
     pub account_id: [u8; 32],
@@ -199,10 +207,6 @@ pub struct Published {
     pub one_time_prekeys_stored: u32,
     /// One-time prekeys of the batch that the node did not add.
     pub one_time_prekeys_rejected: u32,
-    /// The private halves of the published prekeys. The profile keeps its own
-    /// sealed copy; this one is for a caller that needs the keys now,
-    /// and it is wiped when dropped.
-    pub private_prekeys: PrivatePrekeys,
 }
 
 impl DeviceIdentity {
@@ -349,6 +353,9 @@ impl DeviceIdentity {
         self.profile
             .keep_first_keys(&private_prekeys, &directory.node_peer_id(), &batch)
             .map_err(custody_failure)?;
+        // The profile holds the sealed copy: this one is wiped before the first
+        // request, so none waits in memory for an answer.
+        drop(private_prekeys);
         // The exact signed bytes are stored too: signatures are
         // randomized, so records signed again at this version would be a fork
         // that every receiver reports. What is handed out later is read back
@@ -396,7 +403,6 @@ impl DeviceIdentity {
             account_id,
             one_time_prekeys_stored: receipt.stored,
             one_time_prekeys_rejected: receipt.rejected,
-            private_prekeys,
         })
     }
 }

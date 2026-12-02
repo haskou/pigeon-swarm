@@ -17,7 +17,7 @@ use pigeon_core::envelope::{Envelope, TEMPORARY_SENDER_CLAIM};
 use pigeon_crypto::{
     clock::Clock,
     device::DeviceId,
-    device_auth::DeviceAuthPublicKey,
+    device_auth::DeviceAuthPublicKey as CryptoDeviceAuthPublicKey,
     identity::IdentityPublicKey,
     identity_records::{
         device_list::{RemoteDevice, VerifiedDeviceList},
@@ -29,6 +29,7 @@ use pigeon_crypto::{
 use pigeon_new_device::{AcceptRounds, LinkingError as PortError, ProvisioningPort, Round};
 
 use super::error_map::port_error;
+use crate::identifiers::DeviceAuthPublicKey;
 use crate::linking::{
     AcceptedProvisioning, FreshDeviceList, GrantSender, ProvisioningRounds, ReceivedCarriedGrant,
     RoundOutcome,
@@ -96,11 +97,15 @@ impl ProvisioningPort<AcceptedProvisioning, dyn DeviceDrafter + '_> for SdkProvi
         provisioning: &mut AcceptedProvisioning,
         temporary_identity_key: &IdentityPublicKey,
         fresh: &FreshDeviceList,
-        device_key: &DeviceAuthPublicKey,
+        device_key: &CryptoDeviceAuthPublicKey,
         grants: &RegisteredGrants,
     ) -> Result<Vec<u8>, PortError> {
         let ciphertext = provisioning
-            .seal_confirmed_reply(fresh, device_key, grants.as_slice())
+            .seal_confirmed_reply(
+                fresh,
+                &DeviceAuthPublicKey::from_crypto(*device_key),
+                grants.as_slice(),
+            )
             .map_err(|error| port_error(error.into()))?;
         reply_envelope(temporary_identity_key, ciphertext)
     }
@@ -128,7 +133,8 @@ impl ProvisioningPort<AcceptedProvisioning, dyn DeviceDrafter + '_> for SdkProvi
 pub(super) fn initiator_grant(
     provisioning: &AcceptedProvisioning,
 ) -> Option<&ReceivedCarriedGrant> {
-    let sender = GrantSender::of_device(provisioning.account_id(), provisioning.initiator().key());
+    let sender =
+        GrantSender::of_crypto_key(provisioning.account_id(), provisioning.initiator().key());
     provisioning
         .grants()
         .iter()

@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A verified `DeviceList` is not the token: the list the provisioning
 //! carried, or any cached one, cannot stand in for the one R3 just fetched.
-use pigeon_crypto::{
-    device_auth::DeviceAuthPublicKey, identity_records::device_list::VerifiedDeviceList,
-    write_grant::WriteGrant,
-};
-use pigeon_sdk::linking::AcceptedProvisioning;
+use pigeon_crypto::{identity_records::device_list::VerifiedDeviceList, write_grant::WriteGrant};
+use pigeon_sdk::{DeviceAuthPublicKey, linking::AcceptedProvisioning};
 
 fn probe(
     provisioning: &mut AcceptedProvisioning,

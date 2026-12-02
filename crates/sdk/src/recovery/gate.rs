@@ -18,6 +18,10 @@ use super::error::RecoveryError;
 
 /// What the check in front of a signature of a `DeviceList` answered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the three answers of the recovery gate (password verified, presence confirmed, refused): a new one has to break every caller"
+)]
 pub enum GateResult {
     /// The client says the user typed the password. The operation unlocks the
     /// profile with the password again; this value proves nothing by itself.

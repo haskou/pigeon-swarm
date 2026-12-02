@@ -7,7 +7,8 @@
 //! `activation_listing`, the failing file system in `activation_failure_order`,
 //! the lock in `activation_lock`.
 
-use crate::profile::environment::DraftEnvironment;
+use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
+use crate::profile::environment::ProfileEnvironment;
 use crate::profile::environment::kdf_cost_of_this_build;
 use crate::test_files;
 pub(super) use crate::test_seed::device_id as device;
@@ -167,13 +168,13 @@ pub(super) fn listed<'a>(
     seed: &'a Seed,
     device_id: DeviceId,
 ) -> LinkedFacts<'a> {
-    let key = *drafted.draft.device_key();
-    let records = baseline_lists(seed, &key, device_id);
+    let key = drafted.draft.device_key();
+    let records = baseline_lists(seed, key.as_crypto(), device_id);
     LinkedFacts {
         seed,
         device_id,
-        offered_key: key,
-        listed_key: Some(key),
+        offered_key: key.to_crypto(),
+        listed_key: Some(key.to_crypto()),
         grants: &[],
         correspondents: &[],
         networks: &[],
@@ -260,8 +261,12 @@ pub(super) fn holds_nothing(drafted: &Drafted) -> bool {
 pub(super) fn with_mailboxes() -> Drafted {
     let drafted = drafted();
     let vault = drafted.draft.mailboxes();
-    let public = vault.create(&network(b"public"), &SystemClock).unwrap();
-    vault.create(&network(b"private"), &SystemClock).unwrap();
+    let public = vault
+        .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
+        .unwrap();
+    vault
+        .create(&SdkNetworkId::from_proto(network(b"private")), &SystemClock)
+        .unwrap();
     vault.mark_registered(&public, "node-a").unwrap();
     drafted
 }
@@ -309,7 +314,10 @@ fn nothing_is_on_disk_before_activation() {
     let directory = tempfile::tempdir().unwrap();
     let drafted = with_mailboxes();
     let vault = drafted.draft.mailboxes();
-    let mailbox = vault.load(&network(b"public")).unwrap().unwrap();
+    let mailbox = vault
+        .load(&SdkNetworkId::from_proto(network(b"public")))
+        .unwrap()
+        .unwrap();
     vault.rotate(&mailbox, &SystemClock).unwrap();
 
     assert_eq!(names(&directory), Vec::<String>::new());
@@ -320,27 +328,38 @@ fn activation_opens_the_profile_of_the_draft() {
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
     let drafted = with_mailboxes();
-    let device_key = *drafted.draft.device_key();
+    let device_key = drafted.draft.device_key();
     let registration_id = locked(&drafted.items).registration_id;
     let public_id = drafted
         .draft
         .mailboxes()
-        .load(&network(b"public"))
+        .load(&SdkNetworkId::from_proto(network(b"public")))
         .unwrap()
         .unwrap()
         .mailbox_id();
 
     let profile = activate(&drafted, &database).unwrap();
 
-    assert_eq!(profile.device_id(), device(DEVICE));
+    assert_eq!(
+        profile.device_id(),
+        SdkDeviceId::from_crypto(device(DEVICE))
+    );
     assert_eq!(profile.device().registration_id(), registration_id);
     assert_eq!(
         profile.device().auth_key().public_key().unwrap(),
-        device_key
+        device_key.to_crypto()
     );
-    let loaded = profile.load(&network(b"public")).unwrap().unwrap();
+    let loaded = profile
+        .load(&SdkNetworkId::from_proto(network(b"public")))
+        .unwrap()
+        .unwrap();
     assert_eq!(loaded.mailbox_id(), public_id);
-    assert!(profile.load(&network(b"private")).unwrap().is_some());
+    assert!(
+        profile
+            .load(&SdkNetworkId::from_proto(network(b"private")))
+            .unwrap()
+            .is_some()
+    );
 }
 
 /// Spec section 3.4 invariant 2: step 2 seals the seed with the
@@ -377,12 +396,15 @@ fn a_crash_after_the_rename_leaves_a_profile_that_opens_with_the_password_alone(
         Profile::open_existing_in(
             &database,
             PASSWORD.as_bytes(),
-            &DraftEnvironment::for_open(),
+            &ProfileEnvironment::for_open(),
         )
         .unwrap()
     };
 
-    assert_eq!(profile.device_id(), device(DEVICE));
+    assert_eq!(
+        profile.device_id(),
+        SdkDeviceId::from_crypto(device(DEVICE))
+    );
     let account = profile.stored_account().unwrap();
     let expected = *seed_account_keys(&seed).unwrap().account_id();
     assert_eq!(account.account_id().unwrap(), expected);
@@ -399,12 +421,15 @@ fn an_activated_profile_reopens_with_the_password_alone() {
         Profile::open_existing_in(
             &database,
             PASSWORD.as_bytes(),
-            &DraftEnvironment::for_open(),
+            &ProfileEnvironment::for_open(),
         )
         .unwrap()
     };
 
-    assert_eq!(reopened.device_id(), device(DEVICE));
+    assert_eq!(
+        reopened.device_id(),
+        SdkDeviceId::from_crypto(device(DEVICE))
+    );
     let expected = *seed_account_keys(&seed()).unwrap().account_id();
     assert_eq!(
         reopened.stored_account().unwrap().account_id().unwrap(),
@@ -419,8 +444,14 @@ fn activation_keeps_the_registration_of_a_mailbox() {
 
     let profile = activate(&drafted, &database_path(&directory)).unwrap();
 
-    let public = profile.load(&network(b"public")).unwrap().unwrap();
-    let private = profile.load(&network(b"private")).unwrap().unwrap();
+    let public = profile
+        .load(&SdkNetworkId::from_proto(network(b"public")))
+        .unwrap()
+        .unwrap();
+    let private = profile
+        .load(&SdkNetworkId::from_proto(network(b"private")))
+        .unwrap()
+        .unwrap();
     assert_eq!(
         profile.registered_version(&public, "node-a").unwrap(),
         Some(1)
@@ -444,8 +475,8 @@ fn the_device_id_is_stored_where_the_profile_reads_it() {
         &database,
         PASSWORD.as_bytes(),
         super::SEED_TEXT,
-        device(DEVICE),
-        &DraftEnvironment::for_open(),
+        SdkDeviceId::from_crypto(device(DEVICE)),
+        &ProfileEnvironment::for_open(),
     )
     .unwrap();
     let kept_id = same.device_id();
@@ -454,11 +485,11 @@ fn the_device_id_is_stored_where_the_profile_reads_it() {
         &database,
         PASSWORD.as_bytes(),
         super::SEED_TEXT,
-        device(DEVICE - 1),
-        &DraftEnvironment::for_open(),
+        SdkDeviceId::from_crypto(device(DEVICE - 1)),
+        &ProfileEnvironment::for_open(),
     );
 
-    assert_eq!(kept_id, device(DEVICE));
+    assert_eq!(kept_id, SdkDeviceId::from_crypto(device(DEVICE)));
     assert!(matches!(other, Err(ProfileError::DeviceIdMismatch)));
 }
 

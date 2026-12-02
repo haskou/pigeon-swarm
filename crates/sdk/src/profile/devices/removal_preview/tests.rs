@@ -4,6 +4,7 @@
 //! on disk; the counts of the families with data are proven against a real node
 //! in `tests/it/recovery/restored_beyond_window.rs`.
 
+use crate::identifiers::{DeviceAuthPublicKey as SdkDeviceAuthPublicKey, DeviceId as SdkDeviceId};
 use pigeon_crypto::{account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey};
 
 use super::{HeldData, RemovalPreview};
@@ -55,7 +56,7 @@ fn a_new_profile_holds_nothing_and_the_preview_names_its_own_account_key_and_dev
     assert_eq!(preview.account_id(), disk.profile.account_id());
     assert_eq!(
         preview.device_key,
-        disk.profile.device().auth_key().public_key().unwrap()
+        SdkDeviceAuthPublicKey::from_crypto(disk.profile.device().auth_key().public_key().unwrap())
     );
 }
 
@@ -101,7 +102,8 @@ fn a_preview_binds_to_the_device_id_too() {
     let disk = profile_of(SEED);
     let preview = disk.profile.removal_preview().unwrap();
     let mut other_id = disk.profile.removal_preview().unwrap();
-    other_id.device_id = DeviceId::new(preview.device_id.get() + 1).unwrap();
+    other_id.device_id =
+        SdkDeviceId::from_crypto(DeviceId::new(preview.device_id.get() + 1).unwrap());
 
     assert!(!preview.binds_to(&other_id));
 }
@@ -146,9 +148,13 @@ fn a_preview_holds_no_secret_type_and_a_new_field_must_be_typed_here() {
         device_id,
         held,
     } = preview;
-    let typed: (AccountId, DeviceAuthPublicKey, DeviceId, HeldData) =
-        (account_id, device_key, device_id, held);
-    assert_eq!(typed.2, disk.profile.device_id());
+    let typed: (AccountId, DeviceAuthPublicKey, DeviceId, HeldData) = (
+        account_id,
+        device_key.to_crypto(),
+        device_id.to_crypto(),
+        held,
+    );
+    assert_eq!(typed.2, disk.profile.device_id().to_crypto());
 }
 
 #[test]

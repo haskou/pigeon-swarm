@@ -13,9 +13,9 @@
 //!   and counted, and the other correspondents still get their messages.
 
 use pigeon_crypto::{account::AccountId, mothers};
-use pigeon_proto::identity_records::NetworkId;
 
 use super::people::{Correspondent, PUBLIC, Rotating, TakingQueue, outcomes};
+use crate::identifiers::NetworkId as SdkNetworkId;
 use crate::messenger::{RoundOutcome, RoundReport};
 use crate::test_network::network;
 
@@ -46,14 +46,18 @@ async fn a_run_over_the_nodes_of_one_network_leaves_the_round_of_another_network
     let report = rotating.run_in_into(PUBLIC, &queue).await;
 
     assert_eq!(outcomes(&report), vec![RoundOutcome::Completed]);
-    let networks: Vec<NetworkId> = report
+    let networks: Vec<SdkNetworkId> = report
         .as_ref()
         .unwrap()
         .rounds()
         .iter()
         .map(|round| round.network().clone())
         .collect();
-    assert_eq!(networks, vec![network(PUBLIC)], "the run's network only");
+    assert_eq!(
+        networks,
+        vec![SdkNetworkId::from_proto(network(PUBLIC))],
+        "the run's network only"
+    );
     assert_eq!(
         rotating.nodes.registered_mailboxes(),
         vec![public_mailbox],

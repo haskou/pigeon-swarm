@@ -14,6 +14,7 @@
 //! parameters are would pass the negative probes with a double that has
 //! neither, so the doubles' own implementations are asserted too.
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use std::{
     fmt::{Debug, Display},
     future::Future,
@@ -128,7 +129,9 @@ async fn the_re_check_of_a_messenger_runs_until_the_stop_signal() {
     let recheck = messenger
         .own_list_recheck(
             vec![crate::own_recheck::NetworkNodes::new(
-                pigeon_proto::identity_records::NetworkId::new(b"public".to_vec()).unwrap(),
+                SdkNetworkId::from_proto(
+                    pigeon_proto::identity_records::NetworkId::new(b"public".to_vec()).unwrap(),
+                ),
                 vec!["/ip4/127.0.0.1/tcp/1".to_owned()],
             )],
             crate::own_recheck::RecheckSettings::default(),

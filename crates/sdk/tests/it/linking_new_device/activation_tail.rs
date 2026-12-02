@@ -6,6 +6,7 @@
 //! answers (`Identical` for the same signed bytes).
 
 use crate::support::faulty::{FaultPlan, Faulty, Op, Rule};
+use crate::support::ids::sdk_device;
 use pigeon_crypto::device_bundle::VerifiedDeviceBundle;
 use pigeon_sdk::{
     error::SdkError,
@@ -228,7 +229,7 @@ async fn after_a_restart_the_seed_finishes_a_publication_whose_answer_was_lost()
             &database,
             memory_draft::PASSWORD.as_bytes(),
             SEED_TEXT,
-            id(2),
+            sdk_device(id(2)),
             &support::test_cost_environment(),
         )
     })

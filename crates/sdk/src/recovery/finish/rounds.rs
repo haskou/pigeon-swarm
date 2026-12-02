@@ -68,7 +68,7 @@ impl Unfinished {
         Self {
             account: Account::for_device(
                 seed,
-                profile.device_id(),
+                profile.crypto_device_id(),
                 profile.device().registration_id(),
             ),
             account_id,
@@ -156,7 +156,11 @@ pub(super) async fn ensure_leftover_unlisted<N: DirectoryNode>(
 ) -> Result<(), RecoveryError> {
     let own_key = context.device_key.public_key().map_err(SdkError::from)?;
     let served = fetch_served(directory, context.profile, &context.subject()).await?;
-    match standing_of(served.devices(), context.profile.device_id(), &own_key) {
+    match standing_of(
+        served.devices(),
+        context.profile.crypto_device_id(),
+        &own_key,
+    ) {
         Standing::Absent => Ok(()),
         Standing::Revoked | Standing::Shared | Standing::Alone => {
             Err(RecoveryError::LeftoverIsListed)

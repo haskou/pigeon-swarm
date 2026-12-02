@@ -30,6 +30,7 @@
 //! here because the one of `kept` is private to its module.
 
 use crate::support::faulty::{FaultPlan, Op, Rule};
+use crate::support::ids::sdk_key;
 use pigeon_core::account::Account;
 use pigeon_crypto::{
     account::AccountId,
@@ -273,7 +274,7 @@ impl Scene {
             .own_device_rows()
             .unwrap()
             .into_iter()
-            .find(|row| row.key() == key)
+            .find(|row| row.key() == &sdk_key(key))
             .map(|row| row.state())
     }
 
@@ -286,7 +287,7 @@ impl Scene {
     ) -> Result<Revoked, RevocationError> {
         let mut directory = through(&self.address, plan).await;
         self.profile
-            .publish_device_revocation(self.authorization(), &mut directory, key)
+            .publish_device_revocation(self.authorization(), &mut directory, &sdk_key(key))
             .await
     }
 

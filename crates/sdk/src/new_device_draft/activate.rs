@@ -42,6 +42,7 @@ use crate::{
 /// Why a draft was not activated. No variant carries a key, the password or
 /// the seed.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ActivationError {
     /// The draft was erased (or never made): there is nothing to activate.
     #[error("the draft holds nothing to activate")]
@@ -114,6 +115,29 @@ pub enum ActivationError {
     WrittenUnsynced(#[source] StoreError),
 }
 
+impl ActivationError {
+    /// Whether the profile is written when this error is returned: it is the profile of a listed
+    /// device, so a caller tells its user to open it again and never to revoke the device (ADR
+    /// 0025 R19). Every other error ends before the write or removes what the call made.
+    #[must_use]
+    pub const fn profile_written(&self) -> bool {
+        match self {
+            Self::NotOpened(_) | Self::WrittenUnsynced(_) => true,
+            Self::Erased
+            | Self::NotTheLinkedDraft
+            | Self::NotListed
+            | Self::SeedMismatch
+            | Self::GrantNetworkNotListed
+            | Self::OwnRecordsInvalid(_)
+            | Self::AlreadyExists
+            | Self::TargetRefused(_)
+            | Self::Step(_)
+            | Self::Leftover(_)
+            | Self::KeyProtection(_) => false,
+        }
+    }
+}
+
 /// The two things activation asks of the platform, so a test can make either
 /// fail: the file system and the stat of the database path.
 pub(crate) struct Ports<'a> {
@@ -133,7 +157,7 @@ impl MemoryDrafter {
     /// `linked`, the result of `NewDeviceLinking::wait`.
     ///
     /// The first-run choice for the new profile is the one of the environment
-    /// the drafter was made in (`DraftEnvironment::with_first_run_choice`, ADR
+    /// the drafter was made in (`ProfileEnvironment::with_first_run_choice`, ADR
     /// 0008 section 2.3 rule 3): with
     /// `FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`, a T1 set-up that the
     /// OS credential store cannot serve now, and that wrote nothing but the
@@ -233,7 +257,7 @@ pub(super) fn open_activated(
         password,
         facts,
         lock,
-        crate::profile::environment::DraftEnvironment::for_open().environment(),
+        crate::profile::environment::ProfileEnvironment::for_open().environment(),
     )
 }
 
@@ -257,7 +281,7 @@ pub(super) fn open_activated_in(
     profile
         .check_account(&account_id)
         .map_err(ActivationError::NotOpened)?;
-    if profile.device_id() == facts.device_id {
+    if profile.crypto_device_id() == facts.device_id {
         Ok(profile)
     } else {
         Err(ActivationError::NotOpened(ProfileError::DeviceIdMismatch))

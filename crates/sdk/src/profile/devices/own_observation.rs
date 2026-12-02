@@ -35,7 +35,7 @@ use pigeon_platform::error_chain::chain_text;
 use pigeon_store::{
     database::Transaction,
     offered_keys::OfferedKeys,
-    own_device_notices::{self, ChangeId, StoredNotice},
+    own_device_notices::{self, ChangeId as StoreChangeId},
 };
 
 #[cfg(test)]
@@ -46,6 +46,10 @@ pub(in crate::profile) use self::errors::own_store_error;
 pub(in crate::profile) use self::events::EventHub;
 pub use self::events::{OwnDeviceEvent, OwnDeviceEvents};
 use self::intended_check::check_intended_change;
+pub use self::notices::{
+    ChangeId, NoticeAnswer, NoticeAnswerState, NoticeId, OwnDeviceNotice, OwnDeviceNoticeKind,
+    StoredNotice,
+};
 pub use self::queries::AnswerError;
 use crate::profile::Profile;
 use crate::{error::SdkError, linking::OfferedListing, own_list::RevocationWitness};
@@ -55,6 +59,7 @@ mod baselines;
 mod errors;
 mod events;
 mod intended_check;
+mod notices;
 mod queries;
 mod rotation_join;
 
@@ -106,7 +111,7 @@ impl Keep<'_> {
     /// The key this keep offers, if it is an A9 keep.
     pub(in crate::profile) const fn offered(&self) -> Option<&DeviceAuthPublicKey> {
         match self {
-            Keep::Offering(offered, _) => Some(offered.key()),
+            Keep::Offering(offered, _) => Some(offered.key().as_crypto()),
             Keep::Plain(_)
             | Keep::Joined(_)
             | Keep::Revoking(..)
@@ -132,7 +137,7 @@ impl Keep<'_> {
 #[derive(Default)]
 pub(in crate::profile) struct Kept {
     /// The notices the keep raised, if any.
-    pub(in crate::profile) change: Option<ChangeId>,
+    pub(in crate::profile) change: Option<StoreChangeId>,
     /// The observation of the kept list.
     pub(in crate::profile) transition: Option<ObservedTransition>,
 }
@@ -239,18 +244,21 @@ impl Profile {
     /// Queues the event of the notices a commit raised. Called after the
     /// commit, never inside it (ADR 0027 section 2.5). A notice that cannot be
     /// read back stays in the store and is reported at the next unlock.
-    pub(in crate::profile) fn report(&self, change: Option<ChangeId>) {
+    pub(in crate::profile) fn report(&self, change: Option<StoreChangeId>) {
         let Some(change_id) = change else {
             return;
         };
         match own_device_notices::notices(&self.database) {
             Ok(all) => {
                 let notices: Vec<StoredNotice> = all
-                    .into_iter()
+                    .iter()
                     .filter(|notice| notice.change_id() == change_id)
+                    .map(StoredNotice::from_store)
                     .collect();
-                self.events
-                    .emit(OwnDeviceEvent::OwnDeviceListNotice { change_id, notices });
+                self.events.emit(OwnDeviceEvent::OwnDeviceListNotice {
+                    change_id: ChangeId::from_store(change_id),
+                    notices,
+                });
             }
             Err(error) => {
                 tracing::warn!(error = %chain_text(&error), "raised notices could not be read back for the event");

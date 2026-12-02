@@ -15,8 +15,10 @@
 //! revoking list (ADR 0014 section 2.9, row 1).
 
 use super::{super::grants::may_grant, *};
+use crate::identifiers::NetworkId as SdkNetworkId;
 use crate::linking::InboxOutcome;
 use crate::profile::sessions::first_message::tests::sessions::open_or_link;
+use crate::size_class::SizeClass as SdkSizeClass;
 
 /// What a restored copy faces: Alice and Bob exchanged a first message and a
 /// reply, Alice copied her profile, learned Bob's key is revoked, and put the
@@ -196,8 +198,8 @@ async fn a_first_message_is_confirmed_only_by_a_served_list_never_by_its_attache
             &handle,
             &mut bob.served,
             &peer,
-            &public(),
-            SizeClass::MailboxPut,
+            &SdkNetworkId::from_proto(public()),
+            SdkSizeClass::MailboxPut,
             clock(),
         )
         .await

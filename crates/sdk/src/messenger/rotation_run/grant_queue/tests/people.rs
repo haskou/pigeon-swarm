@@ -6,6 +6,7 @@
 //! account with a real profile on its device 1, real signed records and a real
 //! bundle with one-time prekeys that the nodes serve.
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use std::{cell::RefCell, future::Future, sync::Arc, time::Duration};
 
 use pigeon_core::{
@@ -182,7 +183,7 @@ impl Rotating {
         queue: &impl GrantQueue,
     ) -> Result<RotationRunReport, SdkError> {
         self.messenger()
-            .run_due_rotations(&network(name), &roles(), queue)
+            .run_due_rotations(&SdkNetworkId::from_proto(network(name)), &roles(), queue)
             .await
     }
 
@@ -199,7 +200,11 @@ impl Rotating {
 
     /// The own mailbox in the network `name`, as stored.
     pub(super) fn mailbox(&self, name: &[u8]) -> OwnMailbox {
-        self.scene.profile.load(&network(name)).unwrap().unwrap()
+        self.scene
+            .profile
+            .load(&SdkNetworkId::from_proto(network(name)))
+            .unwrap()
+            .unwrap()
     }
 
     /// The link of each due round to the version its rotation reached.
@@ -369,7 +374,10 @@ impl Correspondent {
     /// for a network this device has a mailbox in, row G2).
     pub(super) fn accept(&self, rotating: &Rotating) {
         self.profile
-            .create(&network(PUBLIC), &rotating.scene.clock)
+            .create(
+                &SdkNetworkId::from_proto(network(PUBLIC)),
+                &rotating.scene.clock,
+            )
             .unwrap();
         let account = rotating.account_id();
         self.profile

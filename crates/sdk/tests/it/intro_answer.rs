@@ -40,7 +40,6 @@ use std::{
 
 use pigeon_crypto::{
     account::AccountId,
-    device::DeviceId,
     log_forms::{self, Leak, Watched},
     mailbox_write_key::MailboxWriteKey,
     mailbox_write_proof::PutSigner,
@@ -234,7 +233,7 @@ struct Party {
     path: PathBuf,
     profile: Option<Profile>,
     account_id: AccountId,
-    device: DeviceId,
+    device: pigeon_sdk::DeviceId,
     _directory: tempfile::TempDir,
 }
 

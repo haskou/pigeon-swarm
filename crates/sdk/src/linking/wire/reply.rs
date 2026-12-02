@@ -17,11 +17,12 @@
 
 use pigeon_core::padding;
 use pigeon_crypto::{
-    device_auth::DeviceAuthPublicKey,
     secret_payload::SecretPayload,
     write_grant::{ReceivedWriteGrant, WriteGrant},
 };
 pub use pigeon_new_device::ReplyError;
+
+use crate::identifiers::{DEVICE_KEY_BYTES, DeviceAuthPublicKey};
 
 /// The only reply version (ADR 0025 section 2.8.4).
 pub const REPLY_VERSION: u8 = 1;
@@ -36,10 +37,12 @@ pub const REFUSED_REPLY_BYTES: usize = 2;
 /// kind, the 33-byte key and the grant count.
 pub const CONFIRMED_REPLY_HEADER_BYTES: usize = 2 + DEVICE_KEY_BYTES + 1;
 
-/// The serialized length of a device authentication public key.
-const DEVICE_KEY_BYTES: usize = 33;
-
 /// A reply that passed the strict reader.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the two kinds of the reply wire format: a third kind is a format change that every \
+              reader of the kind byte must meet, so a caller's match names both"
+)]
 pub enum ParsedReply {
     /// The new device confirmed the account number and gives its permanent
     /// device key and the write grants of its own mailboxes.
@@ -78,6 +81,7 @@ impl ConfirmedReply {
 }
 
 /// What a reply says, to be written.
+#[non_exhaustive]
 pub enum ReplyBody<'a> {
     /// Kind "confirmed" with the permanent key and the grants of the new
     /// device's own mailboxes, ascending by network id.

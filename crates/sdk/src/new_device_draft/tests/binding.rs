@@ -9,6 +9,7 @@
 //! property of the signature (`MemoryDrafter::activate(&Linked, path)`): the
 //! seed and the id are read from the `Linked`, so no test can state it.
 
+use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
 use crate::test_files;
 use std::{fs, io};
 
@@ -137,7 +138,7 @@ fn a_listed_draft_is_activated_under_the_listed_id() {
         )
         .unwrap();
 
-    assert_eq!(profile.device_id(), device(5));
+    assert_eq!(profile.device_id(), SdkDeviceId::from_crypto(device(5)));
 }
 
 #[test]
@@ -256,7 +257,7 @@ fn a_refused_activation_keeps_the_password_for_a_retry() {
     drafted
         .draft
         .mailboxes()
-        .create(&network(b"public"), &SystemClock)
+        .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
         .unwrap();
 
     let refused = drafted

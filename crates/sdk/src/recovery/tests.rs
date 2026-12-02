@@ -5,6 +5,7 @@
 //! file) over the double. The recovery against the real node stays in
 //! `tests/it/recovery.rs`.
 
+use crate::identifiers::DeviceId as SdkDeviceId;
 use crate::recovery::publication::KeysRequest;
 use crate::test_files::sibling;
 use pigeon_core::{
@@ -205,13 +206,20 @@ async fn a_list_with_one_device_leaves_id_two_for_the_new_device() {
     let node = OneNode::answering(vec![record(doc), record(list)]);
     let candidate = begin(&node, SEED).await.unwrap();
     assert_eq!(candidate.list_version(), 4);
-    assert_eq!(candidate.device_id().unwrap(), id(2));
+    assert_eq!(
+        candidate.device_id().unwrap(),
+        SdkDeviceId::from_crypto(id(2))
+    );
     assert_eq!(
         candidate.account_id(),
         &account_of(SEED).account_id().unwrap()
     );
     assert_eq!(
-        candidate.networks(),
+        candidate
+            .networks()
+            .iter()
+            .map(|id| id.as_proto().clone())
+            .collect::<Vec<_>>(),
         network_ids(&[b"public".to_vec()]).unwrap()
     );
 }

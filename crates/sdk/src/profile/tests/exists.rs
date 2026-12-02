@@ -5,10 +5,10 @@
 use pigeon_store::error::{KeyFileError, StoreError};
 
 use super::*;
-use crate::profile::environment::DraftEnvironment;
+use crate::profile::environment::ProfileEnvironment;
 
 fn exists(path: &Path) -> Result<bool, ProfileError> {
-    Profile::exists_in(path, &DraftEnvironment::for_open())
+    Profile::exists_in(path, &ProfileEnvironment::for_open())
 }
 
 #[test]

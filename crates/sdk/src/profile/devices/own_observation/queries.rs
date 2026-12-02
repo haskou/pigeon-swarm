@@ -5,16 +5,18 @@
 //! observation step that raises the notices is in the parent module.
 
 use pigeon_crypto::{
-    account::AccountId,
-    identity_records::device_list::observation::{notice::NoticeAnswer, observed_set::ObservedSet},
+    account::AccountId, identity_records::device_list::observation::observed_set::ObservedSet,
 };
 use pigeon_store::{
     database::Database,
     error::{OwnDeviceError, StoreError},
-    own_device_notices::{self, ChangeId, StoredNotice},
+    own_device_notices,
 };
 
-use super::{EventHub, OwnDeviceEvent, OwnDeviceEvents, own_store_error};
+use super::{
+    ChangeId, EventHub, NoticeAnswer, OwnDeviceEvent, OwnDeviceEvents, StoredNotice,
+    own_store_error,
+};
 use crate::{error::SdkError, profile::Profile};
 
 /// Why an answer to a change was not taken (ADR 0027 section 2.4: the only
@@ -43,7 +45,9 @@ impl EventHub {
         let hub = Self::new();
         let pending = own_device_notices::pending_notices(database)?;
         if !pending.is_empty() {
-            hub.emit(OwnDeviceEvent::PendingOwnDeviceListNotices { notices: pending });
+            hub.emit(OwnDeviceEvent::PendingOwnDeviceListNotices {
+                notices: pending.iter().map(StoredNotice::from_store).collect(),
+            });
         }
         Ok(hub)
     }
@@ -65,7 +69,9 @@ impl Profile {
     /// # Errors
     /// `OwnRecordInvalid` for a record that does not decode, `Store`.
     pub fn pending_own_device_notices(&self) -> Result<Vec<StoredNotice>, SdkError> {
-        own_device_notices::pending_notices(&self.database).map_err(own_store_error)
+        let pending =
+            own_device_notices::pending_notices(&self.database).map_err(own_store_error)?;
+        Ok(pending.iter().map(StoredNotice::from_store).collect())
     }
 
     /// Answers one change, every notice of it, `Mine` or `NotMine`: the only
@@ -83,15 +89,16 @@ impl Profile {
         change_id: ChangeId,
         answer: NoticeAnswer,
     ) -> Result<(), AnswerError> {
-        own_device_notices::answer(&self.database, change_id, answer).map_err(|error| match error {
-            StoreError::OwnDevice(OwnDeviceError::NoticeChangeUnknown) => {
-                AnswerError::UnknownChange
-            }
-            StoreError::OwnDevice(OwnDeviceError::NoticeChangeAnswered) => {
-                AnswerError::AlreadyAnswered
-            }
-            other => AnswerError::Own(own_store_error(other)),
-        })
+        own_device_notices::answer(&self.database, change_id.to_store(), answer.to_crypto())
+            .map_err(|error| match error {
+                StoreError::OwnDevice(OwnDeviceError::NoticeChangeUnknown) => {
+                    AnswerError::UnknownChange
+                }
+                StoreError::OwnDevice(OwnDeviceError::NoticeChangeAnswered) => {
+                    AnswerError::AlreadyAnswered
+                }
+                other => AnswerError::Own(own_store_error(other)),
+            })
     }
 
     /// The observed set of the own account: every device key any verified own

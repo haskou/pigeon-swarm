@@ -19,7 +19,7 @@
 
 use std::{path::Path, sync::Arc};
 
-use pigeon_crypto::{account::AccountId, device::DeviceId};
+use pigeon_crypto::account::AccountId;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, Profile, PublishRequest,
@@ -47,7 +47,7 @@ pub(crate) struct Contact {
     pub(crate) profile: Profile,
     handle: DeviceAccount,
     pub(crate) account_id: AccountId,
-    pub(crate) device: DeviceId,
+    pub(crate) device: pigeon_sdk::DeviceId,
     _directory: tempfile::TempDir,
 }
 

@@ -19,6 +19,8 @@ use pigeon_crypto::{
 };
 use pigeon_store::received_grants::{SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash};
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
+
 /// The device that sent a grant: the account part and the device part of its
 /// address (ADR 0011 section 2.6, decision S2). Public data. It has no text
 /// form: the one text of an address and its one reader are the store's
@@ -32,13 +34,18 @@ pub struct GrantSender {
 impl GrantSender {
     /// The sender address of the device of `account_id` that holds
     /// `device_key`: the device part is computed by `pigeon-crypto`
-    /// ([`DeviceAuthPublicKey::device_address_hash`]) from the canonical key,
+    /// (`device_address_hash` of its device key) from the canonical key,
     /// the same derivation as the libsignal address of that device (ADR 0011
     /// section 2.6, S2). The way to name a device whose key is known (this
     /// device, a key of a verified `DeviceList`), so no address is rebuilt
     /// from stored text.
     #[must_use]
-    pub fn of_device(account_id: &AccountId, device_key: &DeviceAuthPublicKey) -> Self {
+    pub fn of_device(account_id: &AccountId, device_key: &SdkDeviceAuthPublicKey) -> Self {
+        Self::of_crypto_key(account_id, device_key.as_crypto())
+    }
+
+    /// As [`GrantSender::of_device`], for a key as the lower crates hold it.
+    pub(crate) fn of_crypto_key(account_id: &AccountId, device_key: &DeviceAuthPublicKey) -> Self {
         Self {
             account_id: *account_id.as_bytes(),
             device_key_hash: device_key.device_address_hash(),
@@ -78,7 +85,7 @@ pub(in crate::profile) fn sender_address(
     account_id: &AccountId,
     key: &DeviceAuthPublicKey,
 ) -> SenderDeviceAddress {
-    carried_sender_address(&GrantSender::of_device(account_id, key))
+    carried_sender_address(&GrantSender::of_crypto_key(account_id, key))
 }
 
 /// The address a grant from `sender`, the typed parts of a device address, is
@@ -176,7 +183,10 @@ mod tests {
         let device_key =
             DeviceAuthPublicKey::from_serialized(&VECTOR_2_PUBLIC_KEY).expect("canonical");
         let known = SenderDeviceAddress::parse(VECTOR_DEVICE_ADDRESS).expect("canonical text");
-        let sender = GrantSender::of_device(&vector_account(), &device_key);
+        let sender = GrantSender::of_device(
+            &vector_account(),
+            &SdkDeviceAuthPublicKey::from_crypto(device_key),
+        );
 
         assert_eq!(sender_address(&vector_account(), &device_key), known);
         assert_eq!(grant_sender_of(&known), sender);
@@ -188,8 +198,14 @@ mod tests {
     fn two_device_keys_of_one_account_are_two_grant_senders() {
         let first = DeviceAuthPublicKey::from_serialized(&VECTOR_2_PUBLIC_KEY).expect("canonical");
         let second = DeviceAuthPublicKey::from_serialized(&VECTOR_1_PUBLIC_KEY).expect("canonical");
-        let first_sender = GrantSender::of_device(&vector_account(), &first);
-        let second_sender = GrantSender::of_device(&vector_account(), &second);
+        let first_sender = GrantSender::of_device(
+            &vector_account(),
+            &SdkDeviceAuthPublicKey::from_crypto(first),
+        );
+        let second_sender = GrantSender::of_device(
+            &vector_account(),
+            &SdkDeviceAuthPublicKey::from_crypto(second),
+        );
         assert_eq!(first_sender.account_id(), second_sender.account_id());
         assert_ne!(
             first_sender.device_key_hash(),

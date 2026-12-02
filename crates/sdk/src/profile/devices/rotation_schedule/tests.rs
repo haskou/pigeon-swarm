@@ -99,7 +99,8 @@ fn scene_with_a_pending_round() -> (Scene, DeviceSet, DeviceAuthPublicKey) {
 }
 
 fn not_finished(scene: &Scene) -> Vec<NetworkId> {
-    scene.profile.rotations_not_finished().unwrap()
+    let networks = scene.profile.rotations_not_finished().unwrap();
+    networks.iter().map(|id| id.as_proto().clone()).collect()
 }
 
 /// The stored record as bytes.

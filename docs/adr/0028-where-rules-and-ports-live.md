@@ -176,7 +176,7 @@ on `store` for the trait: `store` keeps `SQLCipher` only, holds no `cfg(target_a
 `platform` and `win32` may), and a platform primitive of another backend (the OPFS sync handle, for one) lives in `platform`.
 
 **The set of backends is closed.** A product caller never passes a backend. The environment draft of the profile
-entries (`DraftEnvironment`) gains no public backend setter. The backend is chosen in one reviewed place of `sdk`,
+entries (`ProfileEnvironment`) gains no public backend setter. The backend is chosen in one reviewed place of `sdk`,
 by a selector that takes no argument and fills a field no caller fills, in the way `os_keychain_source` chooses the
 keychain; it is never chosen through a Cargo feature or a `cfg` of `sdk` (section 2.7). The selector, its place and
 the profile lifecycle of a second backend are designed by the change that builds that backend, with the security-lead;
@@ -645,8 +645,8 @@ Every item that spells `DeviceState` or calls one of the methods carries `#[expe
 names the device state in its signature, an alias, a re-export or a carrier that holds it is red until a reviewed
 `expect` is added; a method call is pinned on its `let` or expression statement. Cost today:
 54 lines name `RootKey` in 16 non-test files and 8 lines name `DeviceState` in 3 [E8]; after W1 and W2 the product names
-`RootKey` in the lifecycle set, the draft, `mailbox_vault` and `vault.rs` only, and `DeviceState` in `device_signer.rs`,
-`profile.rs` (`device_for_test`) and `lib.rs` (the re-export). Not entered: the type `DeviceAuthKey` (198 lines in 67
+`RootKey` in the lifecycle set, the draft, `mailbox_vault` and `vault.rs` only, and `DeviceState` in `device_signer.rs`
+and `profile.rs` (`device_for_test`); the sdk does not export it (a trybuild fail fixture holds that). Not entered: the type `DeviceAuthKey` (198 lines in 67
 test files name it). A `&DeviceAuthKey` of the profile's has one source, `auth_key`, banned outside `device_signer.rs`
 (the other `DeviceAuthKey` values in `sdk` are fresh keys of the draft and test keys); a type or method that names it
 cannot be given one. The test code calls `DeviceState::auth_key` in 64 places in 42 files [E8] (12 through
@@ -852,7 +852,7 @@ files (the `DeviceState` type entry, the `auth_key` and `DeviceAuthKey::sign` en
 gate shape, and the change names them in its submit. W1 lists those on `into_parts` (`key_unlock.rs`,
 `authorization.rs`) and on the three producers (their callers in the lifecycle set), each with its row in
 `tools/guards/keylint/suppression-sites.txt`. W2 lists those on `DeviceState` (`device_signer.rs`,
-`profile.rs`, `lib.rs`), on `auth_key` (`device_signer.rs`, and `device_key_for_test` for the tests) and the three on
+`profile.rs`), on `auth_key` (`device_signer.rs`, and `device_key_for_test` for the tests) and the three on
 `DeviceAuthKey::sign`. The `expect` of `first_records` named in the W2 row is one of them.
 
 **Criteria at the pilot review** (the security-lead reads the pilot diff and the capability files; the producer decides

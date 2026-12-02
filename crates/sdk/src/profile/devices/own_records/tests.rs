@@ -76,7 +76,7 @@ impl Disk {
             &self.path,
             PASSWORD.as_bytes(),
             &seed,
-            &crate::profile::environment::DraftEnvironment::for_open(),
+            &crate::profile::environment::ProfileEnvironment::for_open(),
         )
         .unwrap()
     }

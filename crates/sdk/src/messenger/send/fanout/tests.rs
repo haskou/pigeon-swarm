@@ -12,6 +12,7 @@ mod resume;
 mod scene;
 mod size;
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use crate::linking::InboxOutcome;
 use scene::{Correspondent, Scene, clock, two_node_roles};
 
@@ -36,7 +37,10 @@ fn in_64_kib_bucket(blob: &[u8]) -> bool {
 async fn run(scene: &Scene) -> crate::messenger::FanoutReport {
     scene
         .messenger()
-        .fan_out_grants(&scene.network, &two_node_roles())
+        .fan_out_grants(
+            &SdkNetworkId::from_proto(scene.network.clone()),
+            &two_node_roles(),
+        )
         .await
         .unwrap()
 }

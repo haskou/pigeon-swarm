@@ -44,6 +44,10 @@ use crate::{
 
 /// What the exit of a stuck publication ended with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a stuck publication exits resumed or removed: the two exits of the command, which a caller must each handle"
+)]
 pub enum StuckExit {
     /// The resend of the kept publication that the exit makes first was taken
     /// by the node (or answered inside the window and signed again): the
@@ -290,7 +294,11 @@ async fn served_shows_revoked<N: DirectoryNode>(
 ) -> Result<Settled, RecoveryError> {
     let own_key = context.device_key.public_key().map_err(SdkError::from)?;
     let served = fetch_served(directory, context.profile, &context.subject()).await?;
-    match standing_of(served.devices(), context.profile.device_id(), &own_key) {
+    match standing_of(
+        served.devices(),
+        context.profile.crypto_device_id(),
+        &own_key,
+    ) {
         Standing::Revoked => Ok(Settled::KeyRevoked),
         Standing::Absent | Standing::Shared | Standing::Alone => {
             Err(RecoveryError::RevocationNotServed)

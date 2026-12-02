@@ -16,8 +16,9 @@
 
 use std::sync::Mutex;
 
-use pigeon_store::own_device_notices::{ChangeId, StoredNotice};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+use super::{ChangeId, StoredNotice};
 
 /// What a front end hears about the account's own `DeviceList` (ADR 0027
 /// section 2.5). Public data.

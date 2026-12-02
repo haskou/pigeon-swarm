@@ -64,7 +64,7 @@ impl Profile {
             .replace_prekeys(
                 &self.database,
                 self.device().registration_id(),
-                self.device_id(),
+                self.crypto_device_id(),
                 &held.sealed,
                 &prekeys,
             )

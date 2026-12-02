@@ -2,7 +2,8 @@
 //! The device id a profile keeps: a real `SQLCipher` profile with the
 //! production Argon2id, a real seed and real accounts.
 
-use crate::profile::environment::DraftEnvironment;
+use crate::identifiers::DeviceId as SdkDeviceId;
+use crate::profile::environment::ProfileEnvironment;
 use crate::profile::environment::kdf_cost_of_this_build;
 use crate::test_files;
 use crate::test_seed::device_id as id;
@@ -46,8 +47,8 @@ fn open_as(path: &std::path::Path, device_id: DeviceId) -> Result<Profile, Profi
         path,
         PASSWORD,
         SEED,
-        device_id,
-        &DraftEnvironment::for_open(),
+        SdkDeviceId::from_crypto(device_id),
+        &ProfileEnvironment::for_open(),
     )
 }
 
@@ -61,7 +62,7 @@ fn the_first_device_of_an_account_gets_id_one() {
 
     let profile = open(&path(&directory));
 
-    assert_eq!(profile.device_id(), id(1));
+    assert_eq!(profile.device_id(), SdkDeviceId::from_crypto(id(1)));
 }
 
 #[test]
@@ -70,7 +71,7 @@ fn a_profile_made_for_device_two_holds_id_two() {
 
     let profile = open_as(&path(&directory), id(2)).unwrap();
 
-    assert_eq!(profile.device_id(), id(2));
+    assert_eq!(profile.device_id(), SdkDeviceId::from_crypto(id(2)));
 }
 
 #[test]
@@ -80,7 +81,7 @@ fn a_device_two_profile_reopened_without_asking_keeps_id_two() {
 
     let reopened = open(&path(&directory));
 
-    assert_eq!(reopened.device_id(), id(2));
+    assert_eq!(reopened.device_id(), SdkDeviceId::from_crypto(id(2)));
 }
 
 #[test]
@@ -138,8 +139,11 @@ fn a_profile_with_its_device_id_record_opens_with_no_request_and_with_its_own_id
     drop(without_a_request);
     let asking_for_its_own = open_as(&path, id(2)).unwrap();
 
-    assert_eq!(kept, id(2));
-    assert_eq!(asking_for_its_own.device_id(), id(2));
+    assert_eq!(kept, SdkDeviceId::from_crypto(id(2)));
+    assert_eq!(
+        asking_for_its_own.device_id(),
+        SdkDeviceId::from_crypto(id(2))
+    );
 }
 
 #[test]
@@ -308,7 +312,7 @@ fn creating_a_profile_where_one_exists_is_refused_and_leaves_it_whole() {
             PASSWORD,
             &seed(),
             id(2),
-            &crate::profile::environment::DraftEnvironment::for_open(),
+            &crate::profile::environment::ProfileEnvironment::for_open(),
         )
         .err()
         .unwrap()
@@ -317,7 +321,7 @@ fn creating_a_profile_where_one_exists_is_refused_and_leaves_it_whole() {
     assert!(matches!(refused, ProfileError::AlreadyExists));
     assert_eq!(
         open_as(&path(&directory), id(2)).unwrap().device_id(),
-        id(2)
+        SdkDeviceId::from_crypto(id(2))
     );
 }
 
@@ -331,12 +335,12 @@ fn creating_a_profile_where_none_exists_makes_one_with_the_given_id() {
             PASSWORD,
             &seed(),
             id(3),
-            &crate::profile::environment::DraftEnvironment::for_open(),
+            &crate::profile::environment::ProfileEnvironment::for_open(),
         )
         .unwrap()
     };
 
-    assert_eq!(made.device_id(), id(3));
+    assert_eq!(made.device_id(), SdkDeviceId::from_crypto(id(3)));
 }
 
 #[test]
@@ -345,11 +349,11 @@ fn opening_the_existing_profile_keeps_its_id_and_creates_nothing_new() {
     drop(open_as(&path(&directory), id(2)).unwrap());
 
     let reopened = {
-        Profile::open_existing_in(&path(&directory), PASSWORD, &DraftEnvironment::for_open())
+        Profile::open_existing_in(&path(&directory), PASSWORD, &ProfileEnvironment::for_open())
             .unwrap()
     };
 
-    assert_eq!(reopened.device_id(), id(2));
+    assert_eq!(reopened.device_id(), SdkDeviceId::from_crypto(id(2)));
 }
 
 #[test]
@@ -357,7 +361,7 @@ fn opening_an_existing_profile_where_there_is_none_creates_no_file() {
     let directory = tempfile::tempdir().unwrap();
 
     let refused = {
-        Profile::open_existing_in(&path(&directory), PASSWORD, &DraftEnvironment::for_open())
+        Profile::open_existing_in(&path(&directory), PASSWORD, &ProfileEnvironment::for_open())
             .err()
             .unwrap()
     };
@@ -563,10 +567,10 @@ fn a_creation_whose_directory_sync_fails_is_an_error_and_the_profile_opens_with_
         refused.err()
     );
     let reopened = {
-        Profile::open_existing_in(&path(&directory), PASSWORD, &DraftEnvironment::for_open())
+        Profile::open_existing_in(&path(&directory), PASSWORD, &ProfileEnvironment::for_open())
             .unwrap()
     };
-    assert_eq!(reopened.device_id(), id(2));
+    assert_eq!(reopened.device_id(), SdkDeviceId::from_crypto(id(2)));
 }
 
 /// Case 22: the key file is created before the staging database is promoted,
@@ -587,8 +591,8 @@ fn a_creation_creates_the_key_file_before_it_promotes_the_staging_database() {
 // ---- what each mode of an open may do ---------------------------------------------
 
 /// The environment of an open with the production cost of this build.
-fn open_environment() -> crate::profile::environment::DraftEnvironment {
-    crate::profile::environment::DraftEnvironment::for_open()
+fn open_environment() -> crate::profile::environment::ProfileEnvironment {
+    crate::profile::environment::ProfileEnvironment::for_open()
 }
 
 /// A profile at `database_path` that carries the unconfirmed mark of a recovery,
@@ -661,11 +665,11 @@ fn a_profile_with_the_unconfirmed_mark_is_refused_to_every_mode_but_the_recovery
             &path,
             PASSWORD,
             SEED,
-            id(1),
-            &DraftEnvironment::for_open(),
+            SdkDeviceId::from_crypto(id(1)),
+            &ProfileEnvironment::for_open(),
         )
         .err(),
-        Profile::open_existing_in(&path, PASSWORD, &DraftEnvironment::for_open()).err(),
+        Profile::open_existing_in(&path, PASSWORD, &ProfileEnvironment::for_open()).err(),
     ];
     let recovery =
         Profile::open_unconfirmed_with_seed(&path, PASSWORD, &seed(), &open_environment());

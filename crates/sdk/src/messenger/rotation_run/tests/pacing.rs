@@ -8,6 +8,7 @@
 //! the "next open" on a new one. The clock is the manual wall clock of the
 //! scene, moved by hand.
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use std::time::Duration;
 
 use pigeon_crypto::clock::{Timer, timeout};
@@ -45,7 +46,11 @@ async fn run_on(scene: &Scene, messenger: &Messenger<'_, Mesh>) -> Run {
 /// One run of the open `messenger` into `queue`.
 async fn run_into(scene: &Scene, messenger: &Messenger<'_, Mesh>, queue: Queue) -> Run {
     let report = messenger
-        .run_due_rotations(&scene.network, &two_node_roles(), &queue)
+        .run_due_rotations(
+            &SdkNetworkId::from_proto(scene.network.clone()),
+            &two_node_roles(),
+            &queue,
+        )
         .await;
     Run { report, queue }
 }
@@ -69,7 +74,7 @@ async fn retried_after_60_seconds(failure: TransportError, cause: RotationRetryC
             .iter()
             .map(|rotation| (rotation.network().clone(), rotation.cause()))
             .collect::<Vec<_>>(),
-        vec![(scene.network.clone(), cause)],
+        vec![(SdkNetworkId::from_proto(scene.network.clone()), cause)],
         "the status appears after the first refusal"
     );
     for _tick in 1..=5 {

@@ -60,6 +60,11 @@
 //! - the write token of the rotation rounds and the handle of a sealed round (ADR 0028 section
 //!   2.6): a `RoundVerdict` and a `DueRound` made by hand (E0451, private fields) and neither is
 //!   `Deserialize` (E0277); the compiling control is `pass/round_verdict_is_decided_then_applied.rs`.
+//! - the types of the lower crates that the SDK replaces by a type of its own (ADR 0004 section 3,
+//!   rows `pigeon-sdk` -> `pigeon-crypto` and `pigeon-sdk` -> `pigeon-proto`): one function per type
+//!   returns the SDK value as the lower one (E0308 each, `sdk_types_are_not_the_lower_types`), so a
+//!   re-export, a rename, a glob or an alias of the lower type turns its function into a compiling
+//!   one; the device state of `pigeon-store` is held by `device_state_is_not_exported_by_the_sdk`.
 //!
 //! The expected compiler output sits in the `.stderr` next to each file, so a
 //! file that stops compiling for another reason (a typo, a missing import) is

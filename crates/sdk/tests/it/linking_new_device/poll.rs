@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The poll of the invitation: a cancel during it and a register the node drops.
 
+use crate::support::ids::sdk_key;
 use pigeon_crypto::clock::Timer;
 use pigeon_platform::timer::TokioTimer;
 use pigeon_sdk::linking::Withdrawal;
@@ -157,10 +158,10 @@ async fn a_cancel_that_arrives_while_the_queue_is_read_accepts_nothing() {
     let confirmed = offer.confirm_displayed_match();
     let sender = GrantSender::of_device(
         &world.existing.account.account_id().unwrap(),
-        &world.existing.public_key(),
+        &sdk_key(&world.existing.public_key()),
     );
     let grant = WriteGrant::new(
-        network(),
+        lower_network(),
         world.mailbox.mailbox_id(),
         world.mailbox.write_key(),
         world.mailbox.registration_version(),

@@ -20,6 +20,7 @@ use crate::{
 /// request leaves and removes it only when the linking is settled (ADR 0025 A9,
 /// "Scope" and "The record of K").
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum StepFourError {
     /// The reply broke A7 or A8 against the `DeviceList` just fetched.
     #[error(transparent)]

@@ -2,6 +2,7 @@
 //! The erase of the draft: each item by itself, all together, on drop, and
 //! for every handle that outlives the draft (ADR 0025 section 2.8.5, "Wipe").
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use pigeon_crypto::clock::Clock;
 use pigeon_platform::clock::SystemClock;
 use zeroize::ZeroizeOnDrop;
@@ -89,8 +90,12 @@ fn held(secrets: &Secrets) -> Held {
 fn full() -> Drafted {
     let drafted = drafted();
     let vault = drafted.draft.mailboxes();
-    let first = vault.create(&network(b"public"), &SystemClock).unwrap();
-    vault.create(&network(b"private"), &SystemClock).unwrap();
+    let first = vault
+        .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
+        .unwrap();
+    vault
+        .create(&SdkNetworkId::from_proto(network(b"private")), &SystemClock)
+        .unwrap();
     vault.mark_registered(&first, "node-a").unwrap();
     drafted
 }
@@ -227,7 +232,10 @@ fn a_second_draft_erases_the_first() {
 fn a_vault_handle_that_outlives_the_erase_refuses_every_call() {
     let mut drafted = full();
     let survivor = drafted.draft.mailboxes().clone();
-    let mailbox = survivor.load(&network(b"public")).unwrap().unwrap();
+    let mailbox = survivor
+        .load(&SdkNetworkId::from_proto(network(b"public")))
+        .unwrap()
+        .unwrap();
     drafted.draft.erase();
     let clock: &dyn Clock = &SystemClock;
     let refused = |result: Result<(), StoreError>| {
@@ -236,9 +244,21 @@ fn a_vault_handle_that_outlives_the_erase_refuses_every_call() {
             "{result:?}"
         );
     };
-    refused(survivor.load(&network(b"public")).map(drop));
-    refused(survivor.create(&network(b"public"), clock).map(drop));
-    refused(survivor.create(&network(b"new"), clock).map(drop));
+    refused(
+        survivor
+            .load(&SdkNetworkId::from_proto(network(b"public")))
+            .map(drop),
+    );
+    refused(
+        survivor
+            .create(&SdkNetworkId::from_proto(network(b"public")), clock)
+            .map(drop),
+    );
+    refused(
+        survivor
+            .create(&SdkNetworkId::from_proto(network(b"new")), clock)
+            .map(drop),
+    );
     refused(survivor.rotate(&mailbox, clock).map(drop));
     refused(survivor.registered_version(&mailbox, "node-a").map(drop));
     refused(survivor.mark_registered(&mailbox, "node-a"));

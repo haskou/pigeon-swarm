@@ -687,18 +687,18 @@ mod tests {
             .unwrap()
             .identity_pq()
             .unwrap();
+        let contact_id = account_id_of(contact);
+        let own = open(contact);
+        let records = own.published_records(&contact_id).unwrap().unwrap();
+        let (_, list) = records.records_to_hand_out().unwrap();
         let doc = RecordSigner::conflicting_identity_doc_for_tests(
             &seed.identity().unwrap(),
             &account_keys_of(&contact.seed),
             &foreign_pq,
             1,
-            vec![NetworkId::new(b"public".to_vec()).unwrap()],
+            records.identity_doc().network_ids().to_vec(),
         )
         .unwrap();
-        let contact_id = account_id_of(contact);
-        let own = open(contact);
-        let records = own.published_records(&contact_id).unwrap().unwrap();
-        let (_, list) = records.records_to_hand_out().unwrap();
 
         let refused = viewer.accept_contact(&contact_id, &doc, list);
 

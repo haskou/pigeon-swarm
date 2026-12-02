@@ -10,12 +10,12 @@
 //! payload cannot be sealed through the method that skips R3.
 
 use pigeon_crypto::{
-    device_auth::DeviceAuthPublicKey, identity_records::device_list::VerifiedDeviceList,
-    secret_payload::SecretPayload, session::linking::error::ProvisioningError,
-    write_grant::WriteGrant,
+    identity_records::device_list::VerifiedDeviceList, secret_payload::SecretPayload,
+    session::linking::error::ProvisioningError, write_grant::WriteGrant,
 };
 
 use super::AcceptedProvisioning;
+use crate::identifiers::DeviceAuthPublicKey;
 use crate::linking::{
     LinkingError, ReplyBody, ReplyError, new_device_side::new_device::FreshDeviceList, write_reply,
 };
@@ -23,6 +23,7 @@ use crate::linking::{
 /// Why the one reply of the linking could not be sealed. No variant carries a
 /// key, a grant or a payload byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum SealReplyError {
     /// The reply does not fit the format (too many grants, a field too long).
     #[error(transparent)]

@@ -25,7 +25,6 @@ use pigeon_core::{
 };
 use pigeon_crypto::{
     clock::Clock,
-    device::DeviceId,
     error::DirectoryError,
     identity_records::device_list::RemoteDevice,
     session::{binding::BindingError, peer::SessionPeer, record::SessionRecordError},
@@ -42,9 +41,11 @@ use crate::profile::transaction::SWAP_ROUNDS;
 use crate::{
     device_account::DeviceAccount,
     error::SdkError,
+    identifiers::DeviceId as SdkDeviceId,
     peer::fetch_verified_bundle,
     port::DirectoryNode,
     profile::{Profile, devices::own_records::PublishedRecords, sessions::session_commit_error},
+    size_class::SizeClass as SdkSizeClass,
 };
 use pigeon_core::error::CoreError;
 
@@ -83,10 +84,11 @@ impl Profile {
         &self,
         account: &DeviceAccount,
         directory: &mut DirectoryClient<N>,
-        device_id: DeviceId,
-        message: (&WriteGrant, SizeClass),
+        device_id: SdkDeviceId,
+        message: (&WriteGrant, SdkSizeClass),
         clock: Arc<dyn Clock>,
     ) -> Result<Vec<u8>, SdkError> {
+        let (device_id, message) = (device_id.to_crypto(), (message.0, message.1.to_core()));
         let account = account.account();
         let _ = self.refuse_sending_when_removed()?;
         let own_records = self.sibling_records()?;

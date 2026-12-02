@@ -15,6 +15,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support;
+use crate::support::ids::{sdk_device, sdk_key, sdk_network_of, sdk_registration};
 
 use std::{sync::Arc, time::SystemTime};
 
@@ -117,7 +118,9 @@ impl Existing {
         .unwrap();
         let registration_id = RegistrationId::generate();
         let account = Account::from_seed_bytes(seed.as_bytes(), registration_id).unwrap();
-        let handle = DeviceAccount::from_seed_bytes(seed.as_bytes(), registration_id).unwrap();
+        let handle =
+            DeviceAccount::from_seed_bytes(seed.as_bytes(), sdk_registration(registration_id))
+                .unwrap();
         let account_id = account.account_id().unwrap();
         let records = profile.published_records(&account_id).unwrap().unwrap();
         let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
@@ -250,7 +253,7 @@ fn reply_blob(
     grants: &[WriteGrant],
 ) -> Vec<u8> {
     let payload = write_reply(&ReplyBody::Confirmed {
-        device_key: key,
+        device_key: &sdk_key(key),
         grants,
     })
     .unwrap();
@@ -311,7 +314,7 @@ async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_befor
         .await
         .unwrap()
         .expect("linked");
-    assert_eq!(linked.device_id(), id(2));
+    assert_eq!(linked.device_id(), sdk_device(id(2)));
     assert_eq!(linked.list_version(), 2);
 
     let list = served_list(&mut directory, &existing).await;
@@ -346,9 +349,9 @@ async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_befor
     };
     assert_eq!(
         stored.sender(),
-        &GrantSender::of_device(&existing.account_id, &permanent_key)
+        &GrantSender::of_device(&existing.account_id, &sdk_key(&permanent_key))
     );
-    assert_eq!(stored.network_id(), granted.network_id());
+    assert_eq!(stored.network_id(), sdk_network_of(granted.network_id()));
     assert!(
         linking.lock().await.pending().is_none(),
         "the pending state is wiped"

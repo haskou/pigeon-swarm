@@ -21,10 +21,7 @@ use std::{
 };
 
 use pigeon_core::registration::{PublicationRoom, one_time_prekey_batch};
-use pigeon_crypto::{
-    identity_records::device_list::observation::notice::OwnDeviceNoticeKind,
-    intro_queue_key::intro_queue_key,
-};
+use pigeon_crypto::intro_queue_key::intro_queue_key;
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::mailbox_v1::ErrorCode;
@@ -208,7 +205,9 @@ impl World {
         match notices.as_slice() {
             [] => OwnDeviceNotice::None,
             [notice] => match notice.notice().kind() {
-                OwnDeviceNoticeKind::ThisDeviceRemoved => OwnDeviceNotice::ThisDeviceRemoved,
+                pigeon_sdk::OwnDeviceNoticeKind::ThisDeviceRemoved => {
+                    OwnDeviceNotice::ThisDeviceRemoved
+                }
                 other => OwnDeviceNotice::Other(format!("{other:?}")),
             },
             many => OwnDeviceNotice::Other(format!("{} notices", many.len())),

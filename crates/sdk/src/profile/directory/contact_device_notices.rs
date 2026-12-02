@@ -18,9 +18,11 @@ use std::sync::Mutex;
 
 use pigeon_crypto::account::AccountId;
 use pigeon_platform::clock::{Clock, SystemClock};
-pub use pigeon_store::contact_device_notices::ContactDevicesRemoved;
 use pigeon_store::{
-    contact_device_notices::{self, ContactDeviceNotice, ContactNotices},
+    contact_device_notices::{
+        self, ContactDeviceNotice as StoreContactDeviceNotice,
+        ContactDevicesRemoved as StoreContactDevicesRemoved, ContactNotices,
+    },
     contacts::{ContactRecord, RevokedKey},
     database::{Database, Transaction},
     error::StoreError,
@@ -28,7 +30,77 @@ use pigeon_store::{
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::error::SdkError;
+use crate::identifiers::{DeviceAuthPublicKey, DeviceId};
 use crate::profile::{Profile, wall_clock::unix_seconds};
+
+/// One pending notice that names a removed device of a contact. Public data.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ContactDeviceNotice(StoreContactDeviceNotice);
+
+impl ContactDeviceNotice {
+    /// The contact whose device was removed.
+    #[must_use]
+    pub const fn account_id(&self) -> &AccountId {
+        self.0.account_id()
+    }
+
+    /// The id the removed device had in the contact's list.
+    #[must_use]
+    pub const fn device_id(&self) -> DeviceId {
+        DeviceId::from_crypto(self.0.device_id())
+    }
+
+    /// The key of the removed device.
+    #[must_use]
+    pub const fn key(&self) -> DeviceAuthPublicKey {
+        DeviceAuthPublicKey::from_crypto(*self.0.key())
+    }
+
+    /// The local time the profile learned of the removal, in Unix seconds: for display only,
+    /// never used for a decision.
+    #[must_use]
+    pub const fn raised_at_unix_seconds(&self) -> u64 {
+        self.0.raised_at_unix_seconds()
+    }
+}
+
+/// The aggregate notice of a contact: how many of its devices were removed whose notice no longer
+/// names them (spec section 3.10.4 point 6.6). Public data; it names no device.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ContactDevicesRemoved(StoreContactDevicesRemoved);
+
+impl ContactDevicesRemoved {
+    /// The contact whose devices were removed.
+    #[must_use]
+    pub const fn account_id(&self) -> &AccountId {
+        self.0.account_id()
+    }
+
+    /// How many removed devices the notice counts, at least 1, as it was read; it saturates at
+    /// `u32::MAX`.
+    #[must_use]
+    pub const fn count(&self) -> u32 {
+        self.0.count()
+    }
+
+    /// The local time of the last removal it counted, in Unix seconds: for display only, never
+    /// used for a decision.
+    #[must_use]
+    pub const fn raised_at_unix_seconds(&self) -> u64 {
+        self.0.raised_at_unix_seconds()
+    }
+}
+
+/// What the store raised, as the notices of this crate: the device notices and the aggregates.
+fn from_store(
+    notices: Vec<StoreContactDeviceNotice>,
+    removed: Vec<StoreContactDevicesRemoved>,
+) -> (Vec<ContactDeviceNotice>, Vec<ContactDevicesRemoved>) {
+    (
+        notices.into_iter().map(ContactDeviceNotice).collect(),
+        removed.into_iter().map(ContactDevicesRemoved).collect(),
+    )
+}
 
 /// What a front end hears about the devices of its contacts. Public data.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,6 +170,7 @@ impl ContactEventHub {
         let pending = contact_device_notices::pending(database)?;
         if !pending.is_empty() {
             let (notices, removed) = pending.into_parts();
+            let (notices, removed) = from_store(notices, removed);
             hub.send(ContactDeviceEvent::PendingContactDeviceNotices { notices, removed });
         }
         Ok(hub)
@@ -109,6 +182,7 @@ impl ContactEventHub {
     pub(in crate::profile) fn removed(&self, raised: ContactNotices) {
         if !raised.is_empty() {
             let (notices, removed) = raised.into_parts();
+            let (notices, removed) = from_store(notices, removed);
             self.send(ContactDeviceEvent::ContactDeviceRemoved { notices, removed });
         }
     }
@@ -178,9 +252,8 @@ impl Profile {
     /// `Store` (`ContactDeviceNoticesMalformed`) for a record that does not
     /// decode.
     pub fn pending_contact_device_notices(&self) -> Result<Vec<ContactDeviceNotice>, SdkError> {
-        Ok(contact_device_notices::pending(&self.database)?
-            .into_parts()
-            .0)
+        let (notices, removed) = contact_device_notices::pending(&self.database)?.into_parts();
+        Ok(from_store(notices, removed).0)
     }
 
     /// The aggregates still pending, at most one per contact: how many removed
@@ -190,9 +263,8 @@ impl Profile {
     /// # Errors
     /// As [`Profile::pending_contact_device_notices`].
     pub fn pending_contact_devices_removed(&self) -> Result<Vec<ContactDevicesRemoved>, SdkError> {
-        Ok(contact_device_notices::pending(&self.database)?
-            .into_parts()
-            .1)
+        let (notices, removed) = contact_device_notices::pending(&self.database)?.into_parts();
+        Ok(from_store(notices, removed).1)
     }
 
     /// Acknowledges `notices`: the user has seen these devices removed. They
@@ -206,9 +278,10 @@ impl Profile {
         &self,
         notices: &[ContactDeviceNotice],
     ) -> Result<(), SdkError> {
+        let notices: Vec<_> = notices.iter().map(|notice| notice.0.clone()).collect();
         Ok(contact_device_notices::acknowledge(
             &self.database,
-            notices,
+            &notices,
             &[],
         )?)
     }
@@ -223,10 +296,14 @@ impl Profile {
         &self,
         removed: &[ContactDevicesRemoved],
     ) -> Result<(), SdkError> {
+        let removed: Vec<_> = removed
+            .iter()
+            .map(|aggregate| aggregate.0.clone())
+            .collect();
         Ok(contact_device_notices::acknowledge(
             &self.database,
             &[],
-            removed,
+            &removed,
         )?)
     }
 }

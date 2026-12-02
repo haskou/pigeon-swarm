@@ -312,7 +312,7 @@ async fn a_stale_bundle_is_signed_again_above_the_floor_with_a_new_batch_and_the
         },
     ]);
 
-    let published = kept.resume(&mut directory).await.unwrap();
+    kept.resume(&mut directory).await.unwrap();
 
     let sent = directory.into_node().requests;
     assert_eq!(sent.len(), 4, "bundle, list, bundle again, batch");
@@ -340,11 +340,35 @@ async fn a_stale_bundle_is_signed_again_above_the_floor_with_a_new_batch_and_the
     );
     assert_eq!(kept.counter(), Some(counter_record(2, 2)));
     assert_eq!(kept.record(), None, "the publication ended");
-    let mut returned = published.private_prekeys.one_time_prekey_ids();
+    let mut held = kept.scene.profile.held_one_time_prekey_ids().unwrap();
     let mut expected: Vec<u32> = kept.batch_ids.iter().chain(&new_ids).copied().collect();
-    returned.sort_unstable();
+    held.sort_unstable();
     expected.sort_unstable();
-    assert_eq!(returned, expected, "the private halves of both batches");
+    assert_eq!(
+        held, expected,
+        "the profile holds the private halves of both batches"
+    );
+}
+
+#[tokio::test]
+async fn the_profile_holds_the_private_halves_of_the_batch_a_resume_sends_again() {
+    let kept = kept_publication();
+    let mut directory = DirectoryClient::new(taking_both());
+
+    kept.resume(&mut directory).await.unwrap();
+
+    let sent = directory.into_node().requests;
+    let mut named: Vec<u32> = batch_in(&sent[1])
+        .one_time_prekeys
+        .iter()
+        .map(|key| key.id)
+        .collect();
+    assert_eq!(named, kept.batch_ids, "the kept batch, key for key");
+    let mut held = kept.scene.profile.held_one_time_prekey_ids().unwrap();
+    named.sort_unstable();
+    held.sort_unstable();
+    assert_eq!(named.len(), BATCH);
+    assert_eq!(held, named);
 }
 
 #[tokio::test]

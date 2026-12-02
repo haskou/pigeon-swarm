@@ -17,6 +17,7 @@
 //! A node that cannot hold those would not start (`--intro-budget-bytes` has a
 //! 16 MiB floor), so a change of the defaults shows here first.
 
+use crate::support::ids::sdk_device;
 use std::path::PathBuf;
 
 use pigeon_core::account::Account;
@@ -198,8 +199,11 @@ async fn an_intro_read_proved_by_another_key_for_the_same_device_id_is_denied() 
     let (_directory, restored) = receiver.restored_elsewhere();
     // Preconditions of the case: the same account and device id 1 (the first
     // device of a seed), and a device key the node never listed.
-    assert_eq!(receiver.profile.device_id(), DeviceId::new(1).unwrap());
-    assert_eq!(restored.device_id(), DeviceId::new(1).unwrap());
+    assert_eq!(
+        receiver.profile.device_id(),
+        sdk_device(DeviceId::new(1).unwrap())
+    );
+    assert_eq!(restored.device_id(), sdk_device(DeviceId::new(1).unwrap()));
     assert_ne!(
         restored.device_public_key().unwrap().serialize(),
         receiver.profile.device_public_key().unwrap().serialize()
@@ -337,7 +341,7 @@ fn an_own_intro_queue_carries_the_account_and_device_id_of_its_profile() {
         &path,
         PASSWORD.as_bytes(),
         STRANGER_SEED,
-        second,
+        sdk_device(second),
         &support::test_cost_environment(),
     )
     .unwrap();

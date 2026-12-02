@@ -4,6 +4,7 @@
 //! both the same fingerprint, the warnings stand where the screens place them,
 //! and at `RUST_LOG=trace` no secret reaches either stream.
 
+use crate::notice_support::sdk_key;
 use pigeon_crypto::{
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
@@ -99,7 +100,10 @@ fn a_device_is_linked_end_to_end_by_two_cli_processes() {
         .iter()
         .find(|(id, _)| id.get() == device)
         .expect("the new device is active under its id");
-    assert_eq!(DeviceFingerprint::of(new_key).to_string(), fingerprint);
+    assert_eq!(
+        DeviceFingerprint::of(&sdk_key(new_key)).to_string(),
+        fingerprint
+    );
 
     // L11: W2 before the acceptance on the new device; W1 before the code and
     // W2 before the send on the existing one.

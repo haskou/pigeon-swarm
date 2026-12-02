@@ -249,7 +249,7 @@ where
         .auth_key()
         .public_key()
         .map_err(ProfileError::from)?;
-    match list.active_device(profile.device_id()) {
+    match list.active_device(profile.crypto_device_id()) {
         Some(device) if *device.key() == own_key => Ok(device),
         _ => Err(DeviceNotListed.into()),
     }

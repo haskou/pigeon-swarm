@@ -55,7 +55,7 @@ async fn a_retired_pair_held_without_its_record_is_a_typed_error_and_nothing_is_
         .sealed_prekeys(
             &device.profile.database,
             device.profile.device().registration_id(),
-            device.profile.device_id(),
+            device.profile.device_id().to_crypto(),
         )
         .unwrap()
         .unwrap();
@@ -73,7 +73,7 @@ async fn a_retired_pair_held_without_its_record_is_a_typed_error_and_nothing_is_
         .replace_prekeys(
             &device.profile.database,
             device.profile.device().registration_id(),
-            device.profile.device_id(),
+            device.profile.device_id().to_crypto(),
             &held.sealed,
             &rotated,
         )

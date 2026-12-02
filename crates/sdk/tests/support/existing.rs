@@ -3,6 +3,7 @@
 //! the account of a seed, its first device and the records that device signed,
 //! held in memory. One copy for the tests of both sides of the linking.
 
+use crate::support::ids::sdk_registration;
 use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
     device::DeviceId,
@@ -52,7 +53,8 @@ impl Existing {
     pub fn with_seed(seed_text: &[u8; 64]) -> Self {
         let registration_id = RegistrationId::generate();
         let account = Account::from_seed_bytes(seed_text, registration_id).unwrap();
-        let handle = DeviceAccount::from_seed_bytes(seed_text, registration_id).unwrap();
+        let handle =
+            DeviceAccount::from_seed_bytes(seed_text, sdk_registration(registration_id)).unwrap();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let networks = network_ids(&[PUBLIC_NETWORK.to_vec()]).unwrap();
         let records = super::first_records(&account, &device_key, networks, &SystemClock);

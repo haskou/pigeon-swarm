@@ -2,7 +2,7 @@
 //! The dispatch of an unlock by the kind of the key file.
 
 use super::*;
-use crate::profile::environment::DraftEnvironment;
+use crate::profile::environment::ProfileEnvironment;
 
 #[test]
 fn a_t1_profile_reopens_with_password_and_factor() {
@@ -33,7 +33,7 @@ fn a_wrong_password_and_a_wrong_factor_are_one_error() {
     let before = files_of(directory.path());
 
     let wrong_password = with_key_store(&store, || {
-        Profile::open_existing_in(&path, b"another password", &DraftEnvironment::for_open())
+        Profile::open_existing_in(&path, b"another password", &ProfileEnvironment::for_open())
     });
     store.overwrite_item(&name, [0x5a; 32]);
     let wrong_factor = open_on(&store, &path);

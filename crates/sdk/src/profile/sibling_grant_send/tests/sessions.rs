@@ -2,7 +2,8 @@
 //! Row W9, "on an own-device session `0x02` started from the sibling's verified
 //! bundle": which stored record the step continues and which it replaces.
 
-use pigeon_core::payload::SizeClass;
+use crate::identifiers::DeviceId as SdkDeviceId;
+use crate::size_class::SizeClass;
 use pigeon_crypto::{device::DeviceId, session::record::SessionRecordAddress};
 use pigeon_store::sessions::row_name;
 
@@ -40,7 +41,7 @@ async fn sibling_two_bound_by_its_first_message(home: &Household) {
         .seal_grant_for_sibling(
             &handle,
             &mut directory,
-            DeviceId::new(1).unwrap(),
+            SdkDeviceId::from_crypto(DeviceId::new(1).unwrap()),
             (&Household::new_grant(), SizeClass::MailboxPut),
             clock(),
         )

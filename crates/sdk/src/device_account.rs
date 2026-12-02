@@ -16,11 +16,14 @@
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, error::CryptoError, identity::IdentityPrivateKey,
-    registration_id::RegistrationId, seed::Seed,
+    account::AccountId, device::DeviceId as CryptoDeviceId, error::CryptoError,
+    identity::IdentityPrivateKey, seed::Seed,
 };
 
-use crate::error::SdkError;
+use crate::{
+    error::SdkError,
+    identifiers::{DeviceId, RegistrationId},
+};
 
 /// The account of this device as a front end may hold it: which account, which
 /// device, and nothing that can sign.
@@ -76,7 +79,7 @@ impl DeviceAccount {
     ) -> Result<Self, SdkError> {
         Ok(Self::of(Account::from_seed_bytes(
             seed_bytes,
-            registration_id,
+            registration_id.to_crypto(),
         )?))
     }
 
@@ -91,6 +94,11 @@ impl DeviceAccount {
     /// This device's id in the account (spec section 3.2).
     #[must_use]
     pub const fn device_id(&self) -> DeviceId {
+        DeviceId::from_crypto(self.account.device_id())
+    }
+
+    /// This device's id as the lower crates hold it.
+    pub(crate) const fn crypto_device_id(&self) -> CryptoDeviceId {
         self.account.device_id()
     }
 
@@ -98,7 +106,7 @@ impl DeviceAccount {
     /// session of the device (spec section 3.2).
     #[must_use]
     pub const fn registration_id(&self) -> RegistrationId {
-        self.account.registration_id()
+        RegistrationId::from_crypto(self.account.registration_id())
     }
 }
 

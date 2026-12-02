@@ -4,12 +4,12 @@
 //! [`Vault`](super::capability::Vault).
 
 use pigeon_crypto::clock::Clock;
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{error::StoreError, own_mailboxes::OwnMailbox};
 
 use super::Profile;
 use crate::{
     error::SdkError,
+    identifiers::NetworkId,
     linking::OwnLinking,
     mailbox_vault::{self, MailboxVault, SendPermit, sealed},
 };
@@ -26,11 +26,12 @@ impl MailboxVault for Profile {
     }
 
     fn load(&self, network: &NetworkId) -> Result<Option<OwnMailbox>, StoreError> {
-        self.vault.mailbox(&self.database, network)
+        self.vault.mailbox(&self.database, network.as_proto())
     }
 
     fn create(&self, network: &NetworkId, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
-        self.vault.create_mailbox(&self.database, network, clock)
+        self.vault
+            .create_mailbox(&self.database, network.as_proto(), clock)
     }
 
     fn rotate(&self, mailbox: &OwnMailbox, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {

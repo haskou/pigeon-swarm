@@ -40,7 +40,10 @@ use pigeon_sdk::{
 
 use super::roles_of;
 use crate::support::{
-    self, displayed_seed::confirm_new_identity, mailboxes::network, message,
+    self,
+    displayed_seed::confirm_new_identity,
+    mailboxes::{lower_network, network},
+    message,
     node_process::NodeProcess,
 };
 
@@ -178,7 +181,7 @@ impl Person {
             self.account.keys().unwrap(),
             &foreign_pq(),
             version,
-            vec![network()],
+            vec![lower_network()],
         )
         .unwrap()
     }

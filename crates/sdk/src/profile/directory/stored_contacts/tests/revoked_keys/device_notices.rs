@@ -7,6 +7,7 @@
 //! The profile is a real `SQLCipher` file, the accounts and the lists are really
 //! signed, and a restart is the profile opened again from its file.
 
+use crate::identifiers::DeviceId as SdkDeviceId;
 use std::{
     fmt::Write as _,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -22,7 +23,6 @@ use pigeon_crypto::{
 use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
-    contact_device_notices::ContactDeviceNotice,
     contacts,
     error::{ContactError, StoreError},
 };
@@ -33,7 +33,7 @@ use super::{
     key_set::revoking_many_keys,
 };
 use crate::{
-    ContactDeviceEvent, ContactDeviceEvents,
+    ContactDeviceEvent, ContactDeviceEvents, ContactDeviceNotice,
     contacts::StoredContact,
     error::SdkError,
     profile::{Profile, directory::revoked_rows::newly_revoked},
@@ -49,7 +49,7 @@ fn the_notice_of_k(profile: &Profile, story: &Story) -> ContactDeviceNotice {
     assert_eq!(pending.len(), 1);
     let notice = pending.remove(0);
     assert_eq!(notice.account_id(), &story.alice.account_id());
-    assert_eq!(notice.device_id(), device(2));
+    assert_eq!(notice.device_id(), SdkDeviceId::from_crypto(device(2)));
     assert_eq!(
         notice.key().serialize(),
         story.key.public_key().unwrap().serialize()
@@ -92,7 +92,7 @@ fn notice_record_names(profile: &Profile) -> Vec<String> {
 }
 
 /// The local clock in Unix seconds, as a test reads it.
-fn unix_seconds() -> u64 {
+pub(super) fn unix_seconds() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()

@@ -4,6 +4,9 @@
 //! profiles, real keys, real signed records and real bundles. Argon2id runs at
 //! the test cost, as for every sdk unit test.
 
+use crate::identifiers::{
+    DeviceAuthPublicKey as SdkDeviceAuthPublicKey, NetworkId as SdkNetworkId,
+};
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -161,7 +164,9 @@ impl Scene {
                 &crate::identity::AccountCreation::for_tests(),
             )
             .unwrap();
-        profile.create(&network, &TestClock).unwrap();
+        profile
+            .create(&SdkNetworkId::from_proto(network.clone()), &TestClock)
+            .unwrap();
         let mut scene = Self {
             _directory: directory,
             path,
@@ -309,7 +314,10 @@ impl Scene {
         device_id: DeviceId,
         key: &DeviceAuthPublicKey,
     ) {
-        let sender = GrantSender::of_device(&correspondent.id(), key);
+        let sender = GrantSender::of_device(
+            &correspondent.id(),
+            &SdkDeviceAuthPublicKey::from_crypto(*key),
+        );
         let grant = grant_for(&self.network, correspondent.mailbox(device_id.get()));
         self.profile
             .store_linked_device_grants(&sender, &[grant], key)
@@ -378,7 +386,9 @@ impl Scene {
         let id = self.account.account_id().unwrap();
         let own_key = self.profile.device().auth_key().public_key().unwrap();
         let mut devices = DeviceSet::new();
-        devices.add(self.profile.device_id(), own_key).unwrap();
+        devices
+            .add(self.profile.device_id().to_crypto(), own_key)
+            .unwrap();
         let sibling = DeviceAuthKey::generate_for_tests()
             .unwrap()
             .public_key()
@@ -404,7 +414,9 @@ impl Scene {
         let id = self.account.account_id().unwrap();
         let own_key = self.profile.device().auth_key().public_key().unwrap();
         let mut devices = DeviceSet::new();
-        devices.add(self.profile.device_id(), own_key).unwrap();
+        devices
+            .add(self.profile.device_id().to_crypto(), own_key)
+            .unwrap();
         for number in 2..=count {
             let key = DeviceAuthKey::generate_for_tests()
                 .unwrap()

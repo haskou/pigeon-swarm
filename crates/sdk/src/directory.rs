@@ -32,6 +32,7 @@ pub use served_list::{ObservedOwnList, ServedDeviceList};
 /// one of them: it is fetched by [`DirectoryClient::fetch_device_list`], as a
 /// [`ServedDeviceList`] whose bytes leave only by its exits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FetchKind {
     /// The `IdentityDoc` of an account.
     IdentityDoc,
@@ -71,6 +72,10 @@ impl ViaClient {
 
 /// What the node reports about a batch of one-time prekeys it took.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "the receipt of one publication, built by the `DirectoryNode` implementers: the two counters the node answers"
+)]
 pub struct PrekeyReceipt {
     /// Keys now in the pool of the device on this node.
     pub stored: u32,
@@ -82,6 +87,10 @@ pub struct PrekeyReceipt {
 /// out, a one-time prekey. Neither is verified here: `crate::peer` checks both
 /// against the signed records of the account.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "built by the `DirectoryNode` implementers: the two things one fetch returns"
+)]
 pub struct FetchedBundle {
     /// The static part of the device bundle, as the node stored it.
     pub bundle: DeviceBundle,

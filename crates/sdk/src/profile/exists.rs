@@ -14,7 +14,7 @@ use pigeon_store::{
     key_files::{KeyFiles, PlatformFiles},
 };
 
-use super::{Profile, ProfileError, environment::DraftEnvironment};
+use super::{Profile, ProfileError, environment::ProfileEnvironment};
 
 impl Profile {
     /// Whether a profile is made at `database_path`: `true` when its key file
@@ -26,7 +26,7 @@ impl Profile {
     /// password.
     pub fn exists_in(
         database_path: &Path,
-        environment: &DraftEnvironment,
+        environment: &ProfileEnvironment,
     ) -> Result<bool, ProfileError> {
         let files = KeyFiles::with_kdf_cost(
             database_path,

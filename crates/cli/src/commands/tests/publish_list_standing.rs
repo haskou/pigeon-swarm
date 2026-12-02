@@ -9,7 +9,7 @@
 use clap::Parser as _;
 use pigeon_sdk::error::SdkError;
 
-use super::device_commands::{keys, listed, rows_of};
+use super::device_commands::{keys, listed, lower, rows_of};
 use crate::args::{Cli, Command};
 use crate::commands::{
     CommandError,
@@ -22,7 +22,7 @@ use crate::commands::{
 fn an_active_device_may_publish_whatever_state_the_other_rows_have() {
     let [first, second, third] = keys();
     let mut held = listed(&[(1, first), (2, second), (3, third)]);
-    held.revoke(&third).unwrap();
+    held.revoke(&lower(&third)).unwrap();
 
     let refused = refuse_unless_active(&rows_of(&held, &first));
 
@@ -35,7 +35,7 @@ fn an_active_device_may_publish_whatever_state_the_other_rows_have() {
 fn a_removed_device_is_refused_with_the_typed_error_of_the_sdk() {
     let [first, second] = keys();
     let mut held = listed(&[(1, first), (2, second)]);
-    held.revoke(&second).unwrap();
+    held.revoke(&lower(&second)).unwrap();
 
     let refused = refuse_unless_active(&rows_of(&held, &second));
 

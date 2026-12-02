@@ -29,7 +29,7 @@ use crate::profile::{
     create::create,
     devices::{
         device_id, own_observation::EventHub, own_records, own_revoked_rows,
-        rotation_schedule::RotationDelay,
+        rotation_schedule::CoreRotationDelay,
     },
     directory::{contact_device_notices::ContactEventHub, revoked_rows},
     environment::Environment,
@@ -130,7 +130,7 @@ impl Profile {
             kdf_cost: environment.kdf_cost(),
             wall_clock: environment.wall_clock_handle(),
             timer: environment.timer_handle(),
-            rotation_delay: Mutex::new(RotationDelay::default()),
+            rotation_delay: Mutex::new(CoreRotationDelay::default()),
             database,
             events,
             lists_fetched: ListsFetched::default(),

@@ -19,7 +19,7 @@ use pigeon_proto::identity_records::NetworkId;
 use super::provisioning::RegisteredGrants;
 use crate::{
     error::SdkError,
-    mailbox_vault::{MailboxVault, OwnMailboxGrant as _, SharedVault},
+    mailbox_vault::{self, OwnMailboxGrant as _, SharedVault},
     port::NodeConnector,
     registration::{Ensured, Resend, ensure_registered_with, is_no_answer, retry::RetrySchedule},
 };
@@ -70,15 +70,11 @@ impl<K: NodeConnector> MailboxRegistrar for SdkRegistrar<'_, K> {
         let mut node = self.connector.connect_own(&self.own_node).await?;
         let mut grants = Vec::with_capacity(networks.len());
         for network in networks {
-            let existing = self
-                .vault
-                .load(network)
+            let existing = mailbox_vault::load_for(&self.vault, network)
                 .map_err(|_| PortError::NewDeviceKeys)?;
             let mailbox = match existing {
                 Some(mailbox) => mailbox,
-                None => self
-                    .vault
-                    .create(network, clock)
+                None => mailbox_vault::create_for(&self.vault, network, clock)
                     .map_err(|_| PortError::NewDeviceKeys)?,
             };
             let mut resend = Redial {

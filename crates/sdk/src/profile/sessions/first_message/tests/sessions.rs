@@ -8,8 +8,11 @@
 //!
 //! The replay of a first message after a restart is not tested here.
 
-use crate::profile::environment::DraftEnvironment;
-use pigeon_core::{payload::SizeClass, registration::FirstRecords};
+use crate::identifiers::DeviceId as SdkDeviceId;
+use crate::identifiers::NetworkId as SdkNetworkId;
+use crate::profile::environment::ProfileEnvironment;
+use crate::size_class::SizeClass as SdkSizeClass;
+use pigeon_core::registration::FirstRecords;
 use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_proto::directory::{DirectoryRequest, RecordKind};
 use pigeon_proto::identity_records::NetworkId;
@@ -77,8 +80,8 @@ async fn party_as_device(word: &str, one_time_prekeys: usize, device_id: u8) -> 
             &directory.path().join("profile.db"),
             PASSWORD.as_bytes(),
             &seed,
-            DeviceId::new(device_id).unwrap(),
-            &DraftEnvironment::for_open(),
+            SdkDeviceId::from_crypto(DeviceId::new(device_id).unwrap()),
+            &ProfileEnvironment::for_open(),
         )
         .unwrap()
     };
@@ -241,10 +244,10 @@ async fn send_at(
             &handle,
             &mut to.served,
             &peer,
-            device_id,
+            SdkDeviceId::from_crypto(device_id),
             plaintext,
-            &public(),
-            SizeClass::MailboxPut,
+            &SdkNetworkId::from_proto(public()),
+            SdkSizeClass::MailboxPut,
             at,
         )
         .await

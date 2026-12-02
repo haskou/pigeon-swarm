@@ -24,7 +24,7 @@ use crate::{
     error::SdkError,
     profile::{
         Profile,
-        devices::rotation_schedule::{DelayDraw, RotationDelay},
+        devices::rotation_schedule::{CoreRotationDelay, DelayDraw},
         transaction::transact_on,
     },
 };
@@ -70,7 +70,7 @@ pub(crate) fn write_activation_baseline(
     let schedule = ScheduleInputs {
         database,
         clock,
-        delay: RotationDelay::default(),
+        delay: CoreRotationDelay::default(),
     };
     write_activation_baseline_with(database, lists, own_key, (&schedule, draw))
 }

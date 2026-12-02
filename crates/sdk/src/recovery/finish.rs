@@ -43,6 +43,10 @@ pub(super) use self::rounds::{Intent, Settled, settle};
 
 /// Why a profile of a recovery was removed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "how a recovery was removed (nothing sent, key revoked): the two causes a caller words differently"
+)]
 pub enum Removal {
     /// The profile never kept a `DeviceList`: nothing of it ever left the
     /// device (the leftover of a stop between the creation of the profile and
@@ -57,6 +61,10 @@ pub enum Removal {
 
 /// What [`RecoveryCandidate::finish`] ended with. No `Debug`, `Clone` or
 /// `Serialize`.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a recovery finishes recovered or removed: the two ends of the command, which a caller must each handle"
+)]
 pub enum Finish {
     /// The node shows the device listed, the mark is cleared and the bundle and
     /// the one-time prekeys are published: the recovery is complete.

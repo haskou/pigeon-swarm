@@ -11,6 +11,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use crate::support::ids::lower_device;
 use pigeon_core::envelope::Envelope;
 use pigeon_crypto::{
     account::claim::ClaimedPqKeyHash, device::DeviceId, identity_records::device_list::RemoteDevice,
@@ -56,7 +57,7 @@ fn forged_header_naming(owner: &Contact, ciphertext: Vec<u8>) -> Vec<u8> {
     Envelope {
         sender_identity: owner.identity,
         sender_claim: ClaimedPqKeyHash::from_bytes(pq_key_hash),
-        sender_device: owner.device,
+        sender_device: lower_device(owner.device),
         ciphertext,
     }
     .encode()

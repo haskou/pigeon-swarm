@@ -8,20 +8,21 @@
 //! every constructor takes it from [`os_keychain_source`], which takes no
 //! argument, so no caller or integration test can hand a profile another store.
 //! Unit tests get `UnitKeyStore`, which answers `Absent` and refuses every
-//! call, so none reaches a session bus. [`DraftEnvironment`] (in `draft`) is
-//! its public name for a new device's draft. The clock is
+//! call, so none reaches a session bus. [`ProfileEnvironment`] (in `profile_environment`) is
+//! its public name for every entry of a profile. The clock is
 //! `pigeon_platform::monotonic::SuspendCountingClock`, which counts suspended
 //! time (ADR 0025 section 2.8.4; `Instant` does not on every target); its
 //! `start` is banned in `clippy.toml` and called at three reviewed statements
 //! of this crate.
 
-mod draft;
+mod profile_environment;
+mod unlock_budget;
 
 use std::sync::Arc;
 
 use pigeon_crypto::{
     clock::Timer,
-    kdf::{UnlockBudget, cost::KdfCost},
+    kdf::{UnlockBudget as CryptoUnlockBudget, cost::KdfCost},
     local_protection::{MonotonicClock, PasswordRule, UnlockEnvironment, UpgradeGate},
 };
 #[cfg(not(test))]
@@ -34,7 +35,7 @@ use pigeon_platform::{
     timer::TokioTimer,
 };
 
-pub use self::draft::DraftEnvironment;
+pub use self::{profile_environment::ProfileEnvironment, unlock_budget::UnlockBudget};
 use super::key_protection::FirstRunChoice;
 use crate::linking::OwnLinking;
 
@@ -62,8 +63,8 @@ pub(crate) struct Environment {
     /// 2.3 rule 3); [`FirstRunChoice::FollowSelection`] unless the caller asked.
     first_run_choice: FirstRunChoice,
     /// The unlock time budget of the raise (ADR 0002 section 2.5 step 3),
-    /// range-checked by [`UnlockBudget::new`], never a raw number.
-    budget: UnlockBudget,
+    /// range-checked by [`CryptoUnlockBudget::new`], never a raw number.
+    budget: CryptoUnlockBudget,
     /// The clocks of the linking state (`None` is the platform clocks), chosen
     /// before the profile exists (rule A1 of ADR 0025 section 2.8.4).
     linking_clocks: Option<LinkingClocks>,
@@ -140,7 +141,7 @@ impl Environment {
             gate: gate_of_this_build(),
             os_keychain: os_keychain_of_this_build(),
             first_run_choice: FirstRunChoice::FollowSelection,
-            budget: UnlockBudget::DEFAULT,
+            budget: CryptoUnlockBudget::DEFAULT,
             linking_clocks: None,
             kdf_cost: kdf_cost_of_this_build(),
         }
@@ -148,7 +149,7 @@ impl Environment {
 
     /// This environment with `budget` as the unlock time budget of the raise
     /// (ADR 0002 section 2.5 step 3): the only way to leave the default.
-    pub(crate) const fn with_unlock_budget(mut self, budget: UnlockBudget) -> Self {
+    pub(crate) const fn with_unlock_budget(mut self, budget: CryptoUnlockBudget) -> Self {
         self.budget = budget;
         self
     }
@@ -305,24 +306,25 @@ fn os_keychain_of_this_build() -> Box<dyn FactorSource> {
 /// Pins: no constructor takes a T1 store (ADR 0008 section 2.13 rule (a)).
 const _: fn() -> Environment = Environment::system;
 const _: fn() -> Environment = Environment::for_open;
-const _: fn(Environment, UnlockBudget) -> Environment = Environment::with_unlock_budget;
+const _: fn(Environment, CryptoUnlockBudget) -> Environment = Environment::with_unlock_budget;
 const _: fn() -> Environment = Environment::without_raise;
 const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> Environment = Environment::with_ports;
 const _: fn(Environment, KdfCost) -> Environment = Environment::with_kdf_cost;
 const _: fn(Environment, Arc<dyn Clock>, Arc<dyn MonotonicClock>) -> Environment =
     Environment::with_linking_clocks;
-const _: fn() -> DraftEnvironment = DraftEnvironment::system;
-const _: fn() -> DraftEnvironment = DraftEnvironment::for_open;
-const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> DraftEnvironment =
-    DraftEnvironment::with_ports;
-const _: fn(DraftEnvironment, KdfCost) -> DraftEnvironment = DraftEnvironment::with_kdf_cost;
-const _: fn(DraftEnvironment, WallClock) -> DraftEnvironment = DraftEnvironment::with_wall_clock;
-const _: fn(DraftEnvironment, FirstRunChoice) -> DraftEnvironment =
-    DraftEnvironment::with_first_run_choice;
-const _: fn(DraftEnvironment, UnlockBudget) -> DraftEnvironment =
-    DraftEnvironment::with_unlock_budget;
-const _: fn(DraftEnvironment, Arc<dyn Clock>, Arc<dyn MonotonicClock>) -> DraftEnvironment =
-    DraftEnvironment::with_linking_clocks;
+const _: fn() -> ProfileEnvironment = ProfileEnvironment::system;
+const _: fn() -> ProfileEnvironment = ProfileEnvironment::for_open;
+const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> ProfileEnvironment =
+    ProfileEnvironment::with_ports;
+const _: fn(ProfileEnvironment, KdfCost) -> ProfileEnvironment = ProfileEnvironment::with_kdf_cost;
+const _: fn(ProfileEnvironment, WallClock) -> ProfileEnvironment =
+    ProfileEnvironment::with_wall_clock;
+const _: fn(ProfileEnvironment, FirstRunChoice) -> ProfileEnvironment =
+    ProfileEnvironment::with_first_run_choice;
+const _: fn(ProfileEnvironment, UnlockBudget) -> ProfileEnvironment =
+    ProfileEnvironment::with_unlock_budget;
+const _: fn(ProfileEnvironment, Arc<dyn Clock>, Arc<dyn MonotonicClock>) -> ProfileEnvironment =
+    ProfileEnvironment::with_linking_clocks;
 
 /// A memory reading that reports nothing: no advisory check and no raise.
 struct UnreadMemory;

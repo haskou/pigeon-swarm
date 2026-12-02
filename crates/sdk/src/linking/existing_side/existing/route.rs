@@ -13,16 +13,20 @@
 //! with the temporary identity.
 
 use pigeon_core::send::fetched_lists::ConfirmedSender;
-use pigeon_crypto::{account::AccountId, device::DeviceId};
+use pigeon_crypto::account::AccountId;
 use zeroize::Zeroizing;
 
 use super::{ExistingDevice, accept::ReplyEvent};
-use crate::{linking::LinkingError, profile::VerifiedListFetch};
+use crate::{identifiers::DeviceId, linking::LinkingError, profile::VerifiedListFetch};
 
 /// What one blob of the own mailbox came to, for every reader of that mailbox
 /// that asks the linking state first (rule A1): the profile inbox
 /// (`ProfileInbox::open_or_link`) and the messenger's
 /// [`Receiver`](crate::Receiver).
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "what one received blob was (message, unconfirmed message, control, linking): the four kinds, which a caller must each handle"
+)]
 pub enum InboxOutcome {
     /// An ordinary message whose sender a `DeviceList` served in this open of
     /// the profile confirmed: its text, opened by the normal handler, and its
@@ -77,7 +81,7 @@ impl MessageSender {
     /// The device of that account that sent the message.
     #[must_use]
     pub fn device_id(&self) -> DeviceId {
-        self.0.as_ref().device_id()
+        DeviceId::from_crypto(self.0.as_ref().device_id())
     }
 }
 

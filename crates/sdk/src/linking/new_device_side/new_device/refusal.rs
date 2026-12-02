@@ -21,6 +21,10 @@ use crate::{
 /// What [`NewDeviceLinking::numbers_differ`] did. The linking is wiped in both
 /// cases.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a refusal is either sent or not sent: the two ends of the refusal"
+)]
 pub enum RefusalOutcome {
     /// The reply of kind "refused" is in the existing device's mailbox.
     Sent,
@@ -31,6 +35,7 @@ pub enum RefusalOutcome {
 
 /// Why the reply of kind "refused" did not leave.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NotSent {
     /// The cancel, the hard cap or the reply cut-off came first, so nothing
     /// was sent (the reason is [`WipeReason::Cancelled`],

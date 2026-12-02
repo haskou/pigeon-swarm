@@ -15,13 +15,16 @@
 //! This module holds the types that name the SDK's own `AcceptedProvisioning` and `DeviceDraft` and
 //! the two methods that read the directory through [`SdkDirectory`](super::ports::SdkDirectory).
 
-use pigeon_crypto::{device::DeviceId, identity_records::device_list::VerifiedDeviceList};
+use pigeon_crypto::{
+    device::DeviceId as CryptoDeviceId, identity_records::device_list::VerifiedDeviceList,
+};
 
 use super::{
     DeviceDraft, NewDeviceLinking, WipeReason,
     ports::{SdkDirectory, outcome, sdk_error},
 };
 use crate::{
+    identifiers::DeviceId,
     linking::{LinkingError, new_device_side::receive::AcceptedProvisioning},
     port::{DirectoryConnector, LinkingConnector},
 };
@@ -41,14 +44,14 @@ impl Linked {
     /// The linked device the machine reported, with its draft as the SDK's own
     /// trait object.
     pub(super) fn new(
-        device_id: DeviceId,
+        device_id: CryptoDeviceId,
         device_list: VerifiedDeviceList,
         device_list_bytes: Vec<u8>,
         provisioning: AcceptedProvisioning,
         draft: Box<dyn DeviceDraft>,
     ) -> Self {
         Self {
-            device_id,
+            device_id: DeviceId::from_crypto(device_id),
             device_list,
             device_list_bytes,
             provisioning,
@@ -112,6 +115,10 @@ impl Linked {
 }
 
 /// How the wait ended.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the wait ends linked or wiped: the two ends of the linking state machine, which a caller must each handle"
+)]
 pub enum WaitEnd {
     /// The verified listing lists this device as active.
     Linked(Box<Linked>),
@@ -120,6 +127,10 @@ pub enum WaitEnd {
 }
 
 /// What one fetch of the wait did.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a caller handles both steps of the wait: fetch again, or the wait is over"
+)]
 pub enum WaitStep {
     /// Nothing decided; fetch again after the interval.
     Waiting,

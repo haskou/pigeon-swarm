@@ -5,7 +5,7 @@
 
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    DeviceIdentity, Libp2pConnector, PublishRequest, new_device_draft::DraftEnvironment,
+    DeviceIdentity, Libp2pConnector, PublishRequest, new_device_draft::ProfileEnvironment,
 };
 
 use super::{NETWORK, PASSWORD, PREKEYS, support};
@@ -29,7 +29,7 @@ pub(super) async fn first_device(address: &str) -> FirstDevice {
 /// As `first_device`, with its profile in `environment`: the race of
 /// `resume::race::two_activations_on_one_path_leave_one_profile_and_the_loser_removes_nothing`
 /// keeps every profile at the product cost.
-pub(super) async fn first_device_in(address: &str, environment: DraftEnvironment) -> FirstDevice {
+pub(super) async fn first_device_in(address: &str, environment: ProfileEnvironment) -> FirstDevice {
     let (confirmed, SeedTexts { checked, canonical }) = confirm_new_identity();
     let directory = tempfile::tempdir().unwrap();
     let identity = {

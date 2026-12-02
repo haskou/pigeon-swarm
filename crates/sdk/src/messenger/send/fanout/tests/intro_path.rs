@@ -7,6 +7,7 @@
 //! second; the fan-out leaves the device pending for the first and ends the run
 //! for the second.
 
+use crate::identifiers::DeviceId as SdkDeviceId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_proto::mailbox_v1::ErrorCode;
 
@@ -49,7 +50,7 @@ async fn the_route_makes_a_device_unreachable_when_the_intro_send_fails_with_a_r
     assert_eq!(
         delivery,
         Ok(Delivery::Unreachable(DeviceUnreachable {
-            device: DeviceId::new(1).unwrap()
+            device: SdkDeviceId::from_crypto(DeviceId::new(1).unwrap())
         })),
         "a node that answered with a code refused: a later try would be refused again"
     );

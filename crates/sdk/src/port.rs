@@ -45,6 +45,10 @@ pub use own_intro_queue::{IntroSigner, OwnIntroQueue};
 /// account, or the [`PreActivationPermit`] of a new device that puts its
 /// linking reply before it is a device of the account (ADR 0025 section
 /// 2.8.4). Every other send takes exactly one permit type.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the two witnesses a put needs (an account send permit or a pre-activation permit): a new one has to break every adapter that matches it"
+)]
 pub enum PutPermit<'a> {
     /// A put for the account by a device that is not removed.
     Account(SendPermit<'a>),

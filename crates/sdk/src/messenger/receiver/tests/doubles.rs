@@ -5,6 +5,7 @@
 //! of the connection it came on; and a normal handler that follows a script per
 //! blob.
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use std::{
     collections::{HashMap, VecDeque},
     future::{Future, ready},
@@ -343,7 +344,10 @@ impl Fixture {
 
     fn over(scene: Scene) -> Self {
         let network = NetworkId::new(b"public".to_vec()).unwrap();
-        scene.profile.create(&network, &SystemClock).unwrap();
+        scene
+            .profile
+            .create(&SdkNetworkId::from_proto(network.clone()), &SystemClock)
+            .unwrap();
         Self { scene, network }
     }
 
@@ -362,7 +366,12 @@ impl Fixture {
         node: &Node,
         opens: Box<dyn Opens + 'p>,
     ) -> Receiver<'p, OwnConnection, NamedConnection> {
-        let mailbox = self.scene.profile.load(&self.network).unwrap().unwrap();
+        let mailbox = self
+            .scene
+            .profile
+            .load(&SdkNetworkId::from_proto(self.network.clone()))
+            .unwrap()
+            .unwrap();
         Receiver::from_parts(
             &self.scene.profile,
             Arc::new(self.scene.profile.device_account().unwrap()),

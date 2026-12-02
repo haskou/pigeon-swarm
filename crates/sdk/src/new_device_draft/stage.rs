@@ -262,7 +262,7 @@ pub(super) fn build(
         own_records,
     };
     let (root_key, database_key) = draft_wraps(secrets).map_err(ActivationError::Step)?;
-    let environment = crate::profile::environment::DraftEnvironment::for_open();
+    let environment = crate::profile::environment::ProfileEnvironment::for_open();
     stage_profile(
         &content,
         (key_files, lock),

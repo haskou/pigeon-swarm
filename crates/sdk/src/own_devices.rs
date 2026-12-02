@@ -19,19 +19,22 @@
 use std::collections::BTreeMap;
 
 use pigeon_core::own_list::standing::{OwnKeyStanding, refuse_signing};
-use pigeon_crypto::{
-    device::DeviceId,
-    device_auth::DeviceAuthPublicKey,
-    device_fingerprint::DeviceFingerprint,
-    identity_records::device_list::{
-        DeviceSet, DeviceStatus, observation::observed_set::ObservedSet,
-    },
+use pigeon_crypto::identity_records::device_list::{
+    DeviceSet, DeviceStatus, observation::observed_set::ObservedSet,
 };
 
-use crate::{error::SdkError, profile::Profile};
+use crate::{
+    error::SdkError,
+    identifiers::{DeviceAuthPublicKey, DeviceFingerprint, DeviceId},
+    profile::Profile,
+};
 
 /// What one device key of the account is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the four standings of a device in its list (active, standby, revoked, removed), fixed by the device-list format"
+)]
 pub enum OwnDeviceState {
     /// Listed, not revoked, and the key that holds its id.
     Active,
@@ -121,12 +124,26 @@ pub fn rows_from(
         } else {
             live_state
         };
-        rows.insert(key.serialize(), row_of(device_id, key, state, own_key));
+        rows.insert(
+            key.serialize(),
+            row_of(
+                DeviceId::from_crypto(device_id),
+                DeviceAuthPublicKey::from_crypto(key),
+                state,
+                own_key,
+            ),
+        );
     }
     for key in observed.revoked_keys() {
         if let Some((device_id, _)) = observed.status(&key) {
-            rows.entry(key.serialize())
-                .or_insert_with(|| row_of(device_id, key, OwnDeviceState::Revoked, own_key));
+            rows.entry(key.serialize()).or_insert_with(|| {
+                row_of(
+                    DeviceId::from_crypto(device_id),
+                    DeviceAuthPublicKey::from_crypto(key),
+                    OwnDeviceState::Revoked,
+                    own_key,
+                )
+            });
         }
     }
     rows.into_values().collect()
@@ -204,7 +221,11 @@ impl Profile {
         };
         let observed = self.observed_device_set(self.account_id())?;
         let own_key = self.device().auth_key().public_key()?;
-        Ok(rows_from(kept.device_list().devices(), &observed, &own_key))
+        Ok(rows_from(
+            kept.device_list().devices(),
+            &observed,
+            &DeviceAuthPublicKey::from_crypto(own_key),
+        ))
     }
 }
 

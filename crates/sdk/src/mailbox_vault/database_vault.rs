@@ -20,13 +20,13 @@ use std::{
 };
 
 use pigeon_crypto::{clock::Clock, local_protection::RootKey};
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{database::Database, error::StoreError, own_mailboxes::OwnMailbox};
 
 use super::{
     MailboxVault, create_mailbox, load_mailbox, mark_registered, registered_version,
     rotate_mailbox, sealed,
 };
+use crate::identifiers::NetworkId;
 
 /// The mailbox keys of a device, in `database`, sealed under `root_key`.
 ///
@@ -66,11 +66,16 @@ impl<K: Borrow<RootKey>> sealed::Sealed for DatabaseVault<K> {}
 
 impl<K: Borrow<RootKey>> MailboxVault for DatabaseVault<K> {
     fn load(&self, network: &NetworkId) -> Result<Option<OwnMailbox>, StoreError> {
-        load_mailbox(&self.database, self.root_key.borrow(), network)
+        load_mailbox(&self.database, self.root_key.borrow(), network.as_proto())
     }
 
     fn create(&self, network: &NetworkId, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
-        create_mailbox(&self.database, self.root_key.borrow(), network, clock)
+        create_mailbox(
+            &self.database,
+            self.root_key.borrow(),
+            network.as_proto(),
+            clock,
+        )
     }
 
     fn rotate(&self, mailbox: &OwnMailbox, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {

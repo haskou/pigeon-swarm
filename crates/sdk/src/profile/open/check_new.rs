@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use crate::profile::{
-    Profile, ProfileError, environment::DraftEnvironment, key_protection::check_first_run,
+    Profile, ProfileError, environment::ProfileEnvironment, key_protection::check_first_run,
 };
 
 impl Profile {
@@ -21,7 +21,7 @@ impl Profile {
     pub fn check_new_in(
         database_path: &Path,
         password: &[u8],
-        environment: &DraftEnvironment,
+        environment: &ProfileEnvironment,
     ) -> Result<(), ProfileError> {
         let environment = environment.environment();
         check_first_run(

@@ -15,7 +15,7 @@ use super::{
     *,
 };
 use crate::{
-    profile::{Profile, environment::DraftEnvironment},
+    profile::{Profile, environment::ProfileEnvironment},
     recovery::{
         Finish, GateResult,
         publication::{ToPublish, to_publish},
@@ -99,7 +99,7 @@ fn kept_with_an_unconfirmed_list(directory: &tempfile::TempDir) -> std::path::Pa
 /// Whether the profile at `path` is still there with its unconfirmed mark.
 fn still_marked(path: &std::path::Path) -> bool {
     let seed = crate::test_seed::from_provisioning(SEED.as_bytes()).unwrap();
-    Profile::open_unconfirmed_with_seed(path, PASSWORD, &seed, &DraftEnvironment::for_open())
+    Profile::open_unconfirmed_with_seed(path, PASSWORD, &seed, &ProfileEnvironment::for_open())
         .unwrap()
         .listing_unconfirmed()
         .unwrap()

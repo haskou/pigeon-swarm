@@ -3,6 +3,7 @@
 //! warnings W1 and W2 and `SENT_NOTE`, byte for byte against the oracle written
 //! out here.
 
+use crate::notice_support::sdk_key;
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_sdk::{
     DeviceFingerprint, DeviceId, linking::ProvisioningReceipt, profile::GrantsPending,
@@ -157,7 +158,7 @@ fn the_fingerprint_lines_come_after_the_listing_hyphenated() {
         .unwrap()
         .public_key()
         .unwrap();
-    let fingerprint = DeviceFingerprint::of(&key);
+    let fingerprint = DeviceFingerprint::of(&sdk_key(&key));
     let text = fingerprint.to_string();
     assert_eq!(text.len(), 19);
     let device = DeviceId::new(2).unwrap();

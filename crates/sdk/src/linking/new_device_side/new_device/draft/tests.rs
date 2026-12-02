@@ -8,7 +8,7 @@ use std::sync::{
 };
 
 use super::*;
-use crate::new_device_draft::{DraftEnvironment, MemoryDrafter};
+use crate::new_device_draft::{MemoryDrafter, ProfileEnvironment};
 
 /// A draft that counts the erase orders it gets and lends everything else of
 /// the real draft under it.
@@ -18,7 +18,7 @@ struct CountsErases {
 }
 
 impl DeviceDraft for CountsErases {
-    fn device_key(&self) -> &DeviceAuthPublicKey {
+    fn device_key(&self) -> DeviceAuthPublicKey {
         self.inner.device_key()
     }
 
@@ -36,7 +36,7 @@ fn real_draft() -> Box<dyn DeviceDraft> {
     let seed = crate::test_seed::from_provisioning(&[b'a'; 64]).expect("a well-formed seed");
     MemoryDrafter::new(
         crate::test_seed::NEW_DEVICE_PASSWORD,
-        DraftEnvironment::for_open(),
+        ProfileEnvironment::for_open(),
     )
     .expect("a password that can be set")
     .draft(&ProvisionedSeed::new(&seed))
@@ -46,7 +46,7 @@ fn real_draft() -> Box<dyn DeviceDraft> {
 #[test]
 fn the_erase_order_of_the_port_reaches_the_draft_once() {
     let erases = Arc::new(AtomicUsize::new(0));
-    let mut draft = SdkDraft(Box::new(CountsErases {
+    let mut draft = SdkDraft::new(Box::new(CountsErases {
         inner: real_draft(),
         erases: Arc::clone(&erases),
     }));
@@ -59,8 +59,8 @@ fn the_erase_order_of_the_port_reaches_the_draft_once() {
 #[test]
 fn the_port_shows_the_device_key_of_the_draft() {
     let inner = real_draft();
-    let expected = *inner.device_key();
-    let draft = SdkDraft(inner);
+    let expected = inner.device_key().to_crypto();
+    let draft = SdkDraft::new(inner);
 
     assert_eq!(*NewDeviceDraft::device_key(&draft), expected);
 }

@@ -12,6 +12,8 @@
 //! list, an own-device session). Each of those has its control: the same call
 //! with that one input put right stores the grant.
 
+use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
+use crate::size_class::SizeClass as SdkSizeClass;
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     session::provenance::SessionProvenance,
@@ -102,9 +104,9 @@ async fn grant_only_in<N: DirectoryNode>(
             &handle,
             directory,
             peer,
-            device_id,
-            network,
-            SizeClass::MailboxPut,
+            SdkDeviceId::from_crypto(device_id),
+            &SdkNetworkId::from_proto(network.clone()),
+            SdkSizeClass::MailboxPut,
             clock(),
         )
         .await
@@ -436,12 +438,16 @@ async fn bob_accepts_alice_with_a_mixed_list()
             &handle,
             &mut alice.served,
             &peer,
-            &public(),
-            SizeClass::MailboxPut,
+            &SdkNetworkId::from_proto(public()),
+            SdkSizeClass::MailboxPut,
             clock(),
         )
         .await
         .unwrap();
+    let sealed = sealed
+        .into_iter()
+        .map(|(id, sealed)| (id.to_crypto(), sealed))
+        .collect();
     (alice, bob, sealed)
 }
 

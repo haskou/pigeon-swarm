@@ -9,7 +9,10 @@
 //! The receiver-level cases (what the answer does on the wire, in which order,
 //! how often) are in `tests/it/intro_answer.rs`, against the real node.
 
-use crate::profile::environment::DraftEnvironment;
+use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
+use crate::profile::environment::ProfileEnvironment;
+use crate::size_class::SizeClass as SdkSizeClass;
+use pigeon_core::grants::gate::GrantRefusal as CoreGrantRefusal;
 use std::{
     cell::{Cell, RefCell},
     future::{Future, ready},
@@ -50,7 +53,7 @@ use super::doubles::{Fixture, NamedConnection, Node, OwnConnection};
 use crate::test_network::network;
 use crate::{
     directory::DirectoryClient,
-    error::{GrantRefusal, IntroSendError, SdkError, TransportError},
+    error::{IntroSendError, SdkError, TransportError},
     faulty::{FaultPlan, Faulty, Op},
     identity::AccountCreation,
     mailbox_vault::MailboxVault as _,
@@ -103,7 +106,7 @@ fn own_device(fixture: &Fixture) -> RemoteDevice {
         .unwrap()
         .unwrap()
         .device_list()
-        .active_device(profile.device_id())
+        .active_device(profile.device_id().to_crypto())
         .unwrap()
 }
 
@@ -149,7 +152,7 @@ fn the_answer_gate_refuses_a_stranger_and_passes_the_same_device_once_accepted()
     profile.add_correspondent(stranger.account_id()).unwrap();
     let after = profile.intro_answer_refusal(&stranger, &public).unwrap();
 
-    assert_eq!(before, Err(GrantRefusal::NotACorrespondent));
+    assert_eq!(before, Err(CoreGrantRefusal::NotACorrespondent));
     assert_eq!(after, Ok(()), "the control: accepted, the device passes");
 }
 
@@ -173,7 +176,7 @@ fn the_answer_gate_refuses_a_peer_whose_identity_doc_does_not_list_the_network()
         .unwrap();
 
     assert_eq!(passes, Ok(()), "the control: the doc lists the network");
-    assert_eq!(refused, Err(GrantRefusal::NetworkNotListed));
+    assert_eq!(refused, Err(CoreGrantRefusal::NetworkNotListed));
 }
 
 // The receiver-level cases (T3 at the open, T7, T8, T13): two or three real
@@ -226,8 +229,8 @@ async fn peer(word: &str, device_id: u8) -> Peer {
         &directory.path().join("profile.db"),
         PASSWORD.as_bytes(),
         &seed,
-        DeviceId::new(device_id).unwrap(),
-        &DraftEnvironment::for_open(),
+        SdkDeviceId::from_crypto(DeviceId::new(device_id).unwrap()),
+        &ProfileEnvironment::for_open(),
     )
     .unwrap();
     let account = profile.account(&seed).unwrap();
@@ -325,10 +328,10 @@ impl Peer {
                 &handle,
                 &mut to.served,
                 &peer,
-                device_id,
+                SdkDeviceId::from_crypto(device_id),
                 text,
-                &public(),
-                SizeClass::IntroQueue,
+                &SdkNetworkId::from_proto(public()),
+                SdkSizeClass::IntroQueue,
                 clock(),
             )
             .await
@@ -527,7 +530,9 @@ impl Scene {
     async fn new() -> Self {
         let alice = peer("alice", 1).await;
         let mut bob = peer("bob", 1).await;
-        bob.profile.create(&public(), &SystemClock).unwrap();
+        bob.profile
+            .create(&SdkNetworkId::from_proto(public()), &SystemClock)
+            .unwrap();
         bob.profile
             .keep_created_records(
                 &bob.id(),
@@ -577,7 +582,12 @@ impl Scene {
             before: Rc::new(RefCell::new(before)),
             asked: Rc::clone(&token_asked),
         };
-        let mailbox = self.bob.profile.load(&public()).unwrap().unwrap();
+        let mailbox = self
+            .bob
+            .profile
+            .load(&SdkNetworkId::from_proto(public()))
+            .unwrap()
+            .unwrap();
         let counting = Faulty::new(
             std::mem::replace(
                 &mut self.alice.served,
@@ -749,10 +759,10 @@ async fn a_message_of_an_accepted_correspondent_from_the_own_mailbox_hands_no_an
                 &handle,
                 &mut scene.bob.served,
                 &peer,
-                device_id,
+                SdkDeviceId::from_crypto(device_id),
                 b"a later message",
-                &public(),
-                SizeClass::MailboxPut,
+                &SdkNetworkId::from_proto(public()),
+                SdkSizeClass::MailboxPut,
                 clock(),
             )
             .await

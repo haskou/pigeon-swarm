@@ -11,6 +11,7 @@ use super::DeviceIdentity;
 use crate::{
     directory::DirectoryClient,
     error::SdkError,
+    identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey,
     own_list::{
         OwnListError, OwnListOperation, OwnListOutcome, OwnListSubject, PublishFailure,
         publish_noting_the_keep,
@@ -60,14 +61,14 @@ impl DeviceIdentity {
         &self,
         authorization: UserAuthorization,
         directory: &mut DirectoryClient<N>,
-        key: &DeviceAuthPublicKey,
+        key: &SdkDeviceAuthPublicKey,
     ) -> Result<Revoked, RevocationError> {
         publish_revocation(
             &self.account,
             &self.profile,
             authorization,
             directory,
-            Some(*key),
+            Some(key.to_crypto()),
         )
         .await
     }
@@ -97,10 +98,17 @@ impl Profile {
         &self,
         authorization: UserAuthorization,
         directory: &mut DirectoryClient<N>,
-        key: &DeviceAuthPublicKey,
+        key: &SdkDeviceAuthPublicKey,
     ) -> Result<Revoked, RevocationError> {
         let account = self.stored_account()?;
-        publish_revocation(&account, self, authorization, directory, Some(*key)).await
+        publish_revocation(
+            &account,
+            self,
+            authorization,
+            directory,
+            Some(key.to_crypto()),
+        )
+        .await
     }
 }
 

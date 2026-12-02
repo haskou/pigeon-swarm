@@ -13,7 +13,7 @@
 //! is reached before the kill whatever the scheduling. Real Argon2id at the
 //! test cost, real AES-256-GCM wraps and real `SQLCipher` databases.
 
-use crate::profile::environment::DraftEnvironment;
+use crate::profile::environment::ProfileEnvironment;
 use std::{
     io::{self, BufRead, BufReader, Write},
     path::Path,
@@ -265,14 +265,14 @@ fn assert_the_next_creation_takes_the_path(database: &Path) {
         Profile::open_existing_in(
             database,
             SECOND_PASSWORD.as_bytes(),
-            &DraftEnvironment::for_open()
+            &ProfileEnvironment::for_open()
         )
         .is_ok()
     );
     assert!(is_wrong_password(&Profile::open_existing_in(
         database,
         PASSWORD.as_bytes(),
-        &DraftEnvironment::for_open()
+        &ProfileEnvironment::for_open()
     )));
 }
 
@@ -286,7 +286,7 @@ fn a_creation_killed_before_its_key_file_is_taken_by_the_next_creation() {
     let opened = Profile::open_existing_in(
         &database,
         PASSWORD.as_bytes(),
-        &DraftEnvironment::for_open(),
+        &ProfileEnvironment::for_open(),
     );
     assert!(
         matches!(
@@ -311,7 +311,7 @@ fn a_creation_killed_between_its_key_file_and_its_promotion_is_taken_by_the_next
     let opened = Profile::open_existing_in(
         &database,
         PASSWORD.as_bytes(),
-        &DraftEnvironment::for_open(),
+        &ProfileEnvironment::for_open(),
     );
     assert!(
         matches!(opened, Err(ProfileError::IncompleteCreation)),
@@ -331,7 +331,7 @@ fn a_creation_killed_after_its_promotion_opens() {
     let opened = Profile::open_existing_in(
         &database,
         PASSWORD.as_bytes(),
-        &DraftEnvironment::for_open(),
+        &ProfileEnvironment::for_open(),
     );
     assert!(opened.is_ok(), "{:?}", opened.err());
 }

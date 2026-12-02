@@ -91,7 +91,7 @@ impl RecoveryCandidate {
         let device_list_version = self.list_version();
         let account = Account::for_device(
             self.seed,
-            profile.device_id(),
+            profile.crypto_device_id(),
             profile.device().registration_id(),
         );
         let node = connector.connect_directory(&self.node_address).await?;

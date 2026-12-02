@@ -34,7 +34,7 @@ use pigeon_sdk::{
 };
 
 use crate::linking_support::{self, Carried, ExistingDevice, blobs_of};
-use crate::support::mailboxes::network;
+use crate::support::mailboxes::{lower_network, network};
 use crate::support::{self, displayed_seed::confirm_new_identity, node_process::NodeProcess};
 
 const NETWORK: &[u8] = b"public";
@@ -142,7 +142,7 @@ async fn a_rotating_device_hands_its_new_grant_to_a_linked_sibling_through_the_i
         .expect("a mailbox");
     let next_version = mailbox.registration_version() + 1;
     let grant = WriteGrant::new(
-        network(),
+        lower_network(),
         mailbox.mailbox_id(),
         mailbox.write_key(),
         next_version,
@@ -173,7 +173,7 @@ async fn a_rotating_device_hands_its_new_grant_to_a_linked_sibling_through_the_i
     );
     let held = linked.received_grants().unwrap();
     assert_eq!(held.len(), 1, "the sibling keeps one grant");
-    assert_eq!(held[0].network_id(), &network());
+    assert_eq!(held[0].network_id(), network());
     let kept = held[0].received_grant().expect("a received grant");
     assert_eq!(*kept.mailbox_id(), mailbox.mailbox_id());
     assert_eq!(kept.registration_version(), next_version);

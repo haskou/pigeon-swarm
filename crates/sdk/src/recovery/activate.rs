@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use pigeon_core::{account::Account, device_id::lowest_free_device_id};
-use pigeon_crypto::{clock::Clock, device::DeviceId};
+use pigeon_crypto::{clock::Clock, device::DeviceId as CryptoDeviceId};
 
 use super::{
     TypedSeedProof,
@@ -18,6 +18,7 @@ use super::{
 use crate::{
     directory::DirectoryClient,
     error::SdkError,
+    identifiers::DeviceId,
     identity::{DeviceIdentity, Published},
     port::DirectoryConnector,
     profile::Profile,
@@ -26,6 +27,7 @@ use crate::{
 /// A device that recovered its account: its identity (the account, the profile
 /// that keeps its keys), and what the node took. No `Debug`, `Clone` or
 /// `Serialize`.
+#[non_exhaustive]
 pub struct Recovered {
     /// The identity of this device, ready for `send` and `receive`.
     pub identity: DeviceIdentity,
@@ -42,6 +44,11 @@ impl RecoveryCandidate {
     /// # Errors
     /// [`RecoveryError::Sdk`] with `NoFreeDeviceId` when all 127 ids are held.
     pub fn device_id(&self) -> Result<DeviceId, RecoveryError> {
+        self.crypto_device_id().map(DeviceId::from_crypto)
+    }
+
+    /// As [`RecoveryCandidate::device_id`], as the lower crates hold the id.
+    fn crypto_device_id(&self) -> Result<CryptoDeviceId, RecoveryError> {
         lowest_free_device_id(self.listed()).map_err(|error| SdkError::from(error).into())
     }
 
@@ -60,7 +67,7 @@ impl RecoveryCandidate {
     /// at the product cost Argon2id runs for about a second and uses 256 MiB.
     ///
     /// The first-run choice for the new profile is the one of that environment
-    /// (`DraftEnvironment::with_first_run_choice`, ADR 0008 section 2.3 rule 3):
+    /// (`ProfileEnvironment::with_first_run_choice`, ADR 0008 section 2.3 rule 3):
     /// with `FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`, a T1 set-up that the
     /// OS credential store cannot serve now, and that wrote nothing but the
     /// record of its attempt, makes a T2 profile instead.
@@ -111,7 +118,7 @@ impl RecoveryCandidate {
         // The check and the creation run in the environment the recovery was
         // begun in, with its first-run choice.
         Profile::check_new_in(database_path, password, &self.environment)?;
-        let device_id = self.device_id()?;
+        let device_id = self.crypto_device_id()?;
         // The profile is made exclusively.
         let profile = Profile::create_with_seed_as_device(
             database_path,
@@ -153,7 +160,7 @@ impl RecoveryCandidate {
         let proof = TypedSeedProof(self.account_id);
         let account = Account::for_device(
             self.seed,
-            profile.device_id(),
+            profile.crypto_device_id(),
             profile.device().registration_id(),
         );
         let node = connector.connect_directory(&self.node_address).await?;

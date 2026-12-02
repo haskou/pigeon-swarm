@@ -18,13 +18,11 @@ use pigeon_core::{
     account::Account,
     own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
 };
-use pigeon_crypto::{
-    account::AccountId, clock::Clock, device_auth::DeviceAuthPublicKey, write_grant::WriteGrant,
-};
+use pigeon_crypto::{account::AccountId, clock::Clock, write_grant::WriteGrant};
 use pigeon_platform::monotonic::{ManualMonotonicClock, MonotonicClock, SuspendCountingClock};
 use pigeon_sdk::{
-    ContactCard, DeviceAccount, DeviceIdentity, Messenger, NetworkId, NodeRoles, Profile, Receiver,
-    UserAuthorization,
+    ContactCard, DeviceAccount, DeviceAuthPublicKey, DeviceIdentity, Messenger, NetworkId,
+    NodeRoles, Profile, Receiver, UserAuthorization,
     directory::DirectoryClient,
     linking::{
         AcceptedProvisioning, ExistingDevice, FreshDeviceList, InboxOutcome, LinkingGuard,

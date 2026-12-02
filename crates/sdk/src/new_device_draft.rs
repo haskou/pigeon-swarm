@@ -33,7 +33,7 @@ pub use self::{
     leftovers::{LeftoverClass, LeftoverFiles, LeftoverReport, leftover_file_names},
     publish::{PublishKeysError, PublishedKeys, publish_new_device_keys, resume_new_device_keys},
 };
-pub use crate::profile::environment::DraftEnvironment;
+pub use crate::profile::environment::ProfileEnvironment;
 
 #[cfg(test)]
 mod tests;

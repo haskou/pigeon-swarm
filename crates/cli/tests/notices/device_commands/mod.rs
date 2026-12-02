@@ -30,6 +30,7 @@ mod refusals;
 mod revoke_flow;
 mod trace_logging;
 
+use crate::notice_support::{lower_key, sdk_key};
 use std::{
     io::Write as _,
     path::Path,
@@ -247,19 +248,19 @@ impl Known {
         let known = Self {
             a_id: a.device_id().get(),
             b_id: b.device_id().get(),
-            a_key: a.device_public_key().unwrap(),
-            b_key: b.device_public_key().unwrap(),
+            a_key: lower_key(&a.device_public_key().unwrap()),
+            b_key: lower_key(&b.device_public_key().unwrap()),
         };
         assert_ne!(known.a_id, known.b_id, "two devices, two ids");
         known
     }
 
     fn a_fingerprint(&self) -> String {
-        DeviceFingerprint::of(&self.a_key).to_string()
+        DeviceFingerprint::of(&sdk_key(&self.a_key)).to_string()
     }
 
     fn b_fingerprint(&self) -> String {
-        DeviceFingerprint::of(&self.b_key).to_string()
+        DeviceFingerprint::of(&sdk_key(&self.b_key)).to_string()
     }
 }
 

@@ -37,6 +37,7 @@ pub type Hook = Arc<dyn Fn() + Send + Sync>;
 
 /// What a connector opens a connection to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Connection {
     /// A class U connection to the device's own node.
     Own,
@@ -48,6 +49,7 @@ pub enum Connection {
 
 /// The operations a rule can name; a counter of the plan exists for each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Op {
     /// A directory `FetchRecord` of this kind.
     FetchRecord(RecordKind),
@@ -112,6 +114,7 @@ impl Op {
 
 /// Which calls of the operation a rule applies to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Nth {
     /// Only this call, counted from 1.
     Call(u32),
@@ -133,6 +136,7 @@ impl Nth {
 
 /// How a call fails before it reaches the node.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Fault {
     /// The call ends in this transport error.
     Transport(TransportError),
@@ -143,6 +147,7 @@ pub enum Fault {
 
 /// What a matching rule does to the call.
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum Action {
     /// The node never sees the call; it fails this way.
     Fail(Fault),
@@ -344,6 +349,7 @@ impl When {
 
 /// One call that reached a wrapper, as the plan logged it.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Call {
     /// The operation; `None` for a directory request that fits none.
     pub op: Option<Op>,
@@ -366,6 +372,7 @@ pub struct Call {
 
 /// A `put` a rule kept back.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct HeldPut {
     /// The tag of the wrapper that held it.
     pub tag: u32,
@@ -377,6 +384,7 @@ pub struct HeldPut {
 
 /// A `send_intro` a rule kept back.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct HeldIntro {
     /// The tag of the wrapper that held it.
     pub tag: u32,

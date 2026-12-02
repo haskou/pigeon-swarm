@@ -95,6 +95,10 @@ impl From<RemoveAnywayReport> for ForgetReport {
 /// ends are the whole of the order of the module documentation.
 #[must_use]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the command forgets nothing, is declined or forgets: its three answers, which a caller must each handle"
+)]
 pub enum ForgetOutcome {
     /// No entry could be forgotten now: nobody was asked and nothing changed.
     NothingToForget,
@@ -112,6 +116,10 @@ pub enum ForgetOutcome {
 /// lock, the list and its writes, and the answer; the payloads that can grow are
 /// [`ProfileError`] and the error of `confirm`.
 #[derive(Debug, thiserror::Error)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the three stages of the forget command (lock, attempts, confirm), each with its own payload type, which a caller must each map"
+)]
 pub enum ForgetError<E: std::error::Error + 'static> {
     /// The profile lock could not be taken: another handle or process holds it
     /// ([`ProfileError::AlreadyOpen`]), the target is refused, or the lock file

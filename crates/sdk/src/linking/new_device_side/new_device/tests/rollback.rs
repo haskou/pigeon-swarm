@@ -23,7 +23,7 @@ use super::{
 use crate::{
     error::TransportError,
     linking::LinkingError,
-    new_device_draft::{DraftEnvironment, MemoryDrafter},
+    new_device_draft::{MemoryDrafter, ProfileEnvironment},
     port::{DirectoryConnector, NodeConnector},
     test_mesh::MeshOutbound,
 };
@@ -134,7 +134,7 @@ async fn a_list_older_than_the_carried_one_is_skipped_and_the_next_node_gives_th
     let carried = scene.existing.device_list.clone();
     let nodes = ScriptedOwnNodes::answering(Vec::new()).accepting_puts();
     let directories = Directories::serving(&nodes, first, carried);
-    let drafter = MemoryDrafter::new(PASSWORD, DraftEnvironment::for_open())
+    let drafter = MemoryDrafter::new(PASSWORD, ProfileEnvironment::for_open())
         .expect("a password that can be set");
 
     let outcome = scene

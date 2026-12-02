@@ -5,10 +5,13 @@
 
 use std::path::Path;
 
-use pigeon_crypto::{device::DeviceId, seed::Seed};
+use pigeon_crypto::{device::DeviceId as CryptoDeviceId, seed::Seed};
 use pigeon_store::key_files::PlatformFiles;
 
-use crate::profile::{OpenMode, Profile, ProfileError, environment::DraftEnvironment};
+use crate::{
+    identifiers::DeviceId,
+    profile::{OpenMode, Profile, ProfileError, environment::ProfileEnvironment},
+};
 
 impl Profile {
     /// As [`Profile::open_or_create_in`], for a device that is not necessarily
@@ -23,7 +26,7 @@ impl Profile {
         password: &[u8],
         seed_bytes: &[u8],
         device_id: DeviceId,
-        environment: &DraftEnvironment,
+        environment: &ProfileEnvironment,
     ) -> Result<Self, ProfileError> {
         #[expect(
             clippy::disallowed_methods,
@@ -34,7 +37,7 @@ impl Profile {
             database_path,
             password,
             &seed,
-            (Some(device_id), OpenMode::OpenOrCreate),
+            (Some(device_id.to_crypto()), OpenMode::OpenOrCreate),
             &PlatformFiles,
             environment.environment(),
         )
@@ -49,8 +52,8 @@ impl Profile {
         database_path: &Path,
         password: &[u8],
         seed: &Seed,
-        device_id: DeviceId,
-        environment: &DraftEnvironment,
+        device_id: CryptoDeviceId,
+        environment: &ProfileEnvironment,
     ) -> Result<Self, ProfileError> {
         Self::open_in_as(
             database_path,
@@ -71,7 +74,7 @@ impl Profile {
         database_path: &Path,
         password: &[u8],
         seed: &Seed,
-        environment: &DraftEnvironment,
+        environment: &ProfileEnvironment,
     ) -> Result<Self, ProfileError> {
         Self::open_in_as(
             database_path,

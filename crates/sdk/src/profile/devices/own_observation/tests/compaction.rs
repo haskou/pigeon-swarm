@@ -20,7 +20,7 @@ use pigeon_crypto::{
     identity_records::device_list::{
         VerifiedDeviceList,
         observation::{
-            notice::{NoticeAnswer, NoticeAnswerState, OwnDeviceNoticeKind},
+            notice::{NoticeAnswerState, OwnDeviceNoticeKind},
             observed_set::ObservedKeyState,
         },
     },
@@ -28,6 +28,7 @@ use pigeon_crypto::{
 use pigeon_store::own_device_notices::{self, StoredNotice};
 
 use super::{Scene, device, key_larger_than, new_key};
+use crate::profile::devices::own_observation::{ChangeId, NoticeAnswer};
 use crate::{
     error::SdkError,
     test_signing::{CheckpointEntry, live, tombstone},
@@ -83,7 +84,10 @@ impl Scene {
             .find(|stored| stored.notice().kind() == kind)
             .expect("the notice was raised");
         self.profile
-            .answer_own_device_list_change(notice.change_id(), NoticeAnswer::Mine)
+            .answer_own_device_list_change(
+                ChangeId::from_store(notice.change_id()),
+                NoticeAnswer::Mine,
+            )
             .unwrap();
     }
 }
@@ -117,6 +121,14 @@ fn an_own_device_away_during_a_compaction_raises_one_aggregate_device_added_and_
     assert_eq!(aggregates.len(), 1, "one aggregate notice");
     assert_eq!(aggregates[0].removed_count(), Some(3));
     assert_eq!(aggregates[0].list_version(), 9);
+    let counted: Vec<Option<u32>> = scene
+        .profile
+        .pending_own_device_notices()
+        .unwrap()
+        .iter()
+        .filter_map(|notice| notice.removed_count().map(Some))
+        .collect();
+    assert_eq!(counted, [Some(3)], "the profile reports the count it holds");
     assert!(
         scene.pending().iter().any(|stored| {
             stored.notice().kind() == OwnDeviceNoticeKind::DeviceAdded
@@ -151,12 +163,12 @@ fn a_device_that_held_every_dropped_tombstone_raises_no_aggregate_notice() {
     let changes: BTreeSet<_> = scene
         .pending()
         .iter()
-        .map(StoredNotice::change_id)
+        .map(pigeon_store::own_device_notices::StoredNotice::change_id)
         .collect();
     for change in changes {
         scene
             .profile
-            .answer_own_device_list_change(change, NoticeAnswer::Mine)
+            .answer_own_device_list_change(ChangeId::from_store(change), NoticeAnswer::Mine)
             .unwrap();
     }
 

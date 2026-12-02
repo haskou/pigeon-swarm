@@ -13,8 +13,8 @@
 
 use pigeon_core::{
     grants::gate::{
-        EntryNames, GrantFacts, GrantVerdict, NetworkFacts, SendFacts, SiblingEntry, gate,
-        network_refusal, send_refusal,
+        EntryNames, GrantFacts, GrantRefusal, GrantVerdict, NetworkFacts, SendFacts, SiblingEntry,
+        gate, network_refusal, send_refusal,
     },
     payload::{OwnGrantBatch, OwnGrantEntry},
 };
@@ -28,7 +28,7 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{correspondents, error::StoreError, own_mailboxes};
 
 use crate::{
-    error::{GrantRefusal, SdkError},
+    error::SdkError,
     profile::{Profile, directory::address::sender_address},
 };
 

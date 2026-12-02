@@ -14,6 +14,7 @@
 //! the late race of R6. The wrapper forwards every request unchanged; nothing is
 //! faked.
 
+use crate::support::ids::sdk_key;
 use pigeon_sdk::linking::{ConfirmedOffer, RefusalOutcome, SendError};
 use pigeon_sdk::linking_code::CheckCode;
 
@@ -147,10 +148,10 @@ impl Party {
     fn grant(&self, mailbox: &OwnMailbox) -> CarriedGrant {
         let sender = GrantSender::of_device(
             &self.existing.account.account_id().unwrap(),
-            &self.existing.public_key(),
+            &sdk_key(&self.existing.public_key()),
         );
         let grant = WriteGrant::new(
-            network(),
+            lower_network(),
             mailbox.mailbox_id(),
             mailbox.write_key(),
             mailbox.registration_version(),

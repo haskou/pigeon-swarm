@@ -93,7 +93,7 @@ pub async fn resume_new_device_keys<C: DirectoryConnector>(
         seed,
         account_id: &account_id,
         keys: doc.keys(),
-        device_id: profile.device_id(),
+        device_id: profile.crypto_device_id(),
         device_key,
         listed_version,
     };

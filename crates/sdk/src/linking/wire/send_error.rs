@@ -16,6 +16,7 @@ use crate::{
 
 /// The part of the own profile that [`SendError::OwnProfileUnreadable`] names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum OwnProfilePart {
     /// The standing of this device (removed or on standby): the stored observed
     /// set or a kept record does not verify, or the store failed.
@@ -47,6 +48,7 @@ impl fmt::Display for OwnProfilePart {
 /// session) come as [`SendError::Linking`]; every other variant is the send's
 /// own. Nothing is put on any of them.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum SendError {
     /// The password confirmation does not serve this account or device (spec
     /// section 3.2, step 2). Nothing was sent.

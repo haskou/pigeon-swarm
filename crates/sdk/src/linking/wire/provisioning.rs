@@ -40,7 +40,7 @@ use crate::device_account::DeviceAccount;
 
 use super::{
     LinkingError, SendError,
-    grants::{GrantPlan, entry_room, plan_grants},
+    grants::{GrantPlan, entry_room, plan_grants_listed},
     payload::{
         CORRESPONDENT_COUNT_BYTES, CarriedGrant, GrantSender, PAYLOAD_HEADER_BYTES, write_payload,
     },
@@ -48,6 +48,10 @@ use super::{
 
 /// What the existing device sends from: its account and the records it
 /// signed. Borrowed, so the caller keeps the owner of every secret.
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "the borrowed inputs of the provisioning of a device, built by the caller field by field"
+)]
 pub struct OwnDevice<'a> {
     /// The account of this device. The provisioning reads the seed, the
     /// device id and the registration id from it: the seed is borrowed from
@@ -79,7 +83,7 @@ impl OwnDevice<'_> {
     /// [`LinkingError::Crypto`] if a key of the account or the device cannot
     /// be derived, which an honest key never causes.
     pub fn grant_sender(&self) -> Result<GrantSender, LinkingError> {
-        Ok(GrantSender::of_device(
+        Ok(GrantSender::of_crypto_key(
             &self.account.account().account_id()?,
             &self.device_key.public_key()?,
         ))
@@ -176,13 +180,13 @@ fn seal_for_networks(
     let mut session = ProvisioningSession::start(
         &identity,
         own_keys,
-        own.account.device_id(),
-        own.account.registration_id(),
+        own.account.crypto_device_id(),
+        own.account.registration_id().to_crypto(),
         target,
         clock,
     )?;
     let fixed = FRAME_OVERHEAD_BYTES + own.identity_doc.len() + own.device_list.len();
-    let plan = plan_grants(
+    let plan = plan_grants_listed(
         grants,
         correspondents,
         &own.grant_sender()?,
@@ -217,7 +221,7 @@ fn seal_for_networks(
     let envelope = Envelope {
         sender_identity: *own_keys.identity_public_key(),
         sender_claim: ClaimedPqKeyHash::from_bytes(*own_keys.pq_key_hash().as_bytes()),
-        sender_device: own.account.device_id(),
+        sender_device: own.account.crypto_device_id(),
         ciphertext,
     };
     Ok(Sealed {

@@ -3,7 +3,8 @@
 //! in a real profile: a `SQLCipher` file, real signatures. The
 //! lists name the profile's own device key, since the mark is about it.
 
-use crate::profile::environment::DraftEnvironment;
+use crate::identifiers::{DeviceAuthPublicKey as SdkDeviceAuthPublicKey, DeviceId as SdkDeviceId};
+use crate::profile::environment::ProfileEnvironment;
 use crate::test_seed::device_id as id;
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
 use pigeon_crypto::{
@@ -174,13 +175,13 @@ fn a_profile_with_the_mark_does_not_open_as_an_identity() {
         &disk.path,
         super::PASSWORD.as_bytes(),
         super::ALICE_SEED,
-        id(1),
-        &DraftEnvironment::for_open(),
+        SdkDeviceId::from_crypto(id(1)),
+        &ProfileEnvironment::for_open(),
     );
     let by_open_existing = Profile::open_existing_in(
         &disk.path,
         super::PASSWORD.as_bytes(),
-        &DraftEnvironment::for_open(),
+        &ProfileEnvironment::for_open(),
     );
 
     for refused in [by_open_or_create, by_device_id, by_open_existing] {
@@ -190,7 +191,7 @@ fn a_profile_with_the_mark_does_not_open_as_an_identity() {
     let profile = disk.open_unconfirmed();
     let account = Account::for_device(
         crate::test_seed::from_provisioning(super::ALICE_SEED).unwrap(),
-        profile.device_id(),
+        profile.device_id().to_crypto(),
         profile.device().registration_id(),
     );
     assert!(matches!(
@@ -311,9 +312,11 @@ fn confirming_a_listing_on_a_served_list_with_evidence_raises_the_notice() {
     assert!(!profile.listing_unconfirmed().unwrap());
     let pending = profile.pending_own_device_notices().unwrap();
     assert!(
-        pending
-            .iter()
-            .any(|stored| stored.notice().key() == Some((id(2), added))),
+        pending.iter().any(|stored| stored.notice().key()
+            == Some((
+                SdkDeviceId::from_crypto(id(2)),
+                SdkDeviceAuthPublicKey::from_crypto(added)
+            ))),
         "the key the served list added raised its notice: {pending:?}"
     );
 }

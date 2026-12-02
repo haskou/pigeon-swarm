@@ -3,7 +3,9 @@
 //! request, on every path (spec section 3.8.11, "Kind"). The sibling step is
 //! the one sender to an own device.
 
-use pigeon_core::payload::SizeClass;
+use crate::identifiers::DeviceId as SdkDeviceId;
+use crate::identifiers::NetworkId as SdkNetworkId;
+use crate::size_class::SizeClass as SdkSizeClass;
 use pigeon_crypto::device::DeviceId;
 
 use super::scene::{Household, clock, public};
@@ -27,9 +29,9 @@ async fn a_grant_only_message_to_the_own_account_is_refused_before_any_directory
             &handle,
             &mut directory,
             &home.account_id(),
-            DeviceId::new(2).unwrap(),
-            &public(),
-            SizeClass::IntroQueue,
+            SdkDeviceId::from_crypto(DeviceId::new(2).unwrap()),
+            &SdkNetworkId::from_proto(public()),
+            SdkSizeClass::IntroQueue,
             clock(),
         )
         .await;

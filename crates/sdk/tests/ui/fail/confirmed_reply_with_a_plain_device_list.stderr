@@ -1,7 +1,7 @@
 error[E0308]: mismatched types
-  --> tests/ui/fail/confirmed_reply_with_a_plain_device_list.rs:16:47
+  --> tests/ui/fail/confirmed_reply_with_a_plain_device_list.rs:13:47
    |
-16 |     let _ = provisioning.seal_confirmed_reply(list, device_key, grants);
+13 |     let _ = provisioning.seal_confirmed_reply(list, device_key, grants);
    |                          -------------------- ^^^^ expected `&FreshDeviceList`, found `&VerifiedDeviceList`
    |                          |
    |                          arguments to this method are incorrect

@@ -21,7 +21,7 @@ use std::{
 };
 
 use pigeon_crypto::clock::Clock;
-use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
+use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_sdk::{
     MailboxVault as _, Messenger, NodeRoles, Profile,
     error::{SdkError, TransportError},
@@ -71,7 +71,7 @@ impl Device {
         Messenger::new(fake.clone(), &self.profile, Arc::new(TestClock)).unwrap()
     }
 
-    fn mailbox(&self, network: &NetworkId) -> OwnMailbox {
+    fn mailbox(&self, network: &pigeon_sdk::NetworkId) -> OwnMailbox {
         self.profile
             .load(network)
             .unwrap()

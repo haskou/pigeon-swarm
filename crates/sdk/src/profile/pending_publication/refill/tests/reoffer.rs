@@ -66,7 +66,9 @@ fn remove_this_device(device: &Device) {
         .unwrap();
     let own_key = profile.device().auth_key().public_key().unwrap();
     let mut devices = DeviceSet::new();
-    devices.add(profile.device_id(), own_key).unwrap();
+    devices
+        .add(profile.device_id().to_crypto(), own_key)
+        .unwrap();
     let sibling = DeviceAuthKey::generate_for_tests()
         .unwrap()
         .public_key()

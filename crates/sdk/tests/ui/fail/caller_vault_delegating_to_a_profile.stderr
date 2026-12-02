@@ -1,13 +1,13 @@
 error[E0277]: the trait bound `DelegatesToAProfile: mailbox_vault::sealed::Sealed` is not satisfied
-  --> tests/ui/fail/caller_vault_delegating_to_a_profile.rs:13:23
+  --> tests/ui/fail/caller_vault_delegating_to_a_profile.rs:12:23
    |
-13 | impl MailboxVault for DelegatesToAProfile {
+12 | impl MailboxVault for DelegatesToAProfile {
    |                       ^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
    |
 help: the trait `mailbox_vault::sealed::Sealed` is not implemented for `DelegatesToAProfile`
-  --> tests/ui/fail/caller_vault_delegating_to_a_profile.rs:11:1
+  --> tests/ui/fail/caller_vault_delegating_to_a_profile.rs:10:1
    |
-11 | struct DelegatesToAProfile(Profile);
+10 | struct DelegatesToAProfile(Profile);
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: the following other types implement trait `mailbox_vault::sealed::Sealed`
   --> src/mailbox_vault.rs

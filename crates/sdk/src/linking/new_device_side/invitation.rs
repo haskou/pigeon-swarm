@@ -44,6 +44,10 @@ use crate::{
 /// Where an invitation is in its life, by the local clock since the node
 /// accepted it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a client handles every phase of an invitation: a phase added later must break the match, not land in a wildcard that keeps the code on screen"
+)]
 pub enum Phase {
     /// The two minutes in which the code may be shown and the node serves the
     /// bundle.

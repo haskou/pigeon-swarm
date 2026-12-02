@@ -4,7 +4,7 @@
 //! linking was checked and the reply accepted. The keep exempts the
 //! listed key from the own-device notice only for this witness, never
 //! for a bare key (ADR 0027 section 2.3 and card C2).
-use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_sdk::DeviceAuthPublicKey;
 use pigeon_sdk::linking::OfferedListing;
 
 fn probe(key: DeviceAuthPublicKey) -> OfferedListing {

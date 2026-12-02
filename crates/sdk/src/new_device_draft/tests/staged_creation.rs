@@ -7,6 +7,7 @@
 //! `profile::key_protection::staged::tests`; the same mappings on T2 are proved in
 //! `activation`.
 
+use crate::identifiers::DeviceId as SdkDeviceId;
 use std::{
     io,
     path::Path,
@@ -31,7 +32,7 @@ use crate::{
     new_device_draft::{ActivationError, secrets::locked},
     profile::{
         KeyProtection, Profile,
-        environment::DraftEnvironment,
+        environment::ProfileEnvironment,
         test_environment::{CountingKeyStore, Script, with_key_store},
     },
     test_file_system::{FileOverrides, Forwarding},
@@ -153,14 +154,18 @@ fn a_t1_promotion_whose_sync_fails_after_the_rename_is_written_unsynced_and_keep
         ["profile.db", "profile.db.rootkey"]
     );
     let opened = open_with_the_password(&store, &database_path(&directory));
-    assert_eq!(opened.device_id(), device(DEVICE));
+    assert_eq!(opened.device_id(), SdkDeviceId::from_crypto(device(DEVICE)));
     assert_eq!(opened.key_protection().unwrap(), KeyProtection::OsKeychain);
 }
 
 /// Opens the profile at `database` with the password of the drafter.
 fn open_with_the_password(store: &CountingKeyStore, database: &Path) -> Profile {
     with_key_store(store, || {
-        Profile::open_existing_in(database, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+        Profile::open_existing_in(
+            database,
+            PASSWORD.as_bytes(),
+            &ProfileEnvironment::for_open(),
+        )
     })
     .unwrap()
 }

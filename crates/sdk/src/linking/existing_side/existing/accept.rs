@@ -17,7 +17,6 @@
 
 use pigeon_core::envelope::{Envelope, TEMPORARY_SENDER_CLAIM};
 use pigeon_crypto::{
-    device_auth::DeviceAuthPublicKey,
     identity_records::{
         device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc,
         linking_bundle::verified::LINKING_DEVICE_ID,
@@ -26,11 +25,16 @@ use pigeon_crypto::{
 };
 
 use super::ExistingDevice;
+use crate::identifiers::DeviceAuthPublicKey;
 use crate::linking::{ConfirmedReply, LinkingError, ParsedReply, read_padded_reply};
 use crate::profile::devices::grants::gate::network_listed;
 
 /// What one blob did to the pending linking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "what a poll of the linking reply did: dropped, held or cancelled, which a caller must each handle"
+)]
 pub enum ReplyEvent {
     /// The blob is not for the linking handler (A1), or does not decrypt on the
     /// pending session (A2), or is a second message (A4). Nothing changed and
@@ -201,7 +205,11 @@ fn check_reply(
     if &device_key == temporary_key {
         return Err(LinkingError::ReplyKeyIsTemporary);
     }
-    if device_list.devices().status(&device_key).is_some() {
+    if device_list
+        .devices()
+        .status(device_key.as_crypto())
+        .is_some()
+    {
         return Err(LinkingError::ReplyKeyKnown);
     }
     let networks = identity_doc.network_ids();

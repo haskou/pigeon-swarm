@@ -4,6 +4,7 @@
 //! reaches the normal handler, whatever the handler does with it. Real signed records, a real
 //! profile and real libsignal sessions; only the node that serves the mailbox is a stand-in.
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use std::{
     sync::{
         Arc,
@@ -126,7 +127,7 @@ fn receiver_with<'p>(
     let network = NetworkId::new(b"public".to_vec()).expect("network");
     let mailbox = scene
         .profile
-        .create(&network, clock.as_ref())
+        .create(&SdkNetworkId::from_proto(network.clone()), clock.as_ref())
         .expect("mailbox");
     let account = scene.profile.device_account().expect("account");
     Receiver::from_parts(
@@ -292,7 +293,7 @@ async fn receive_with_interval(interval: Duration) -> (Result<InboxOutcome, SdkE
     let network = NetworkId::new(b"public".to_vec()).expect("network");
     let mailbox = scene
         .profile
-        .create(&network, clock.as_ref())
+        .create(&SdkNetworkId::from_proto(network.clone()), clock.as_ref())
         .expect("mailbox");
     let account = scene.profile.device_account().expect("account");
     let mut receiver = Receiver::from_parts(
@@ -620,7 +621,7 @@ async fn the_receiver_of_a_messenger_over_a_profile_hands_the_pending_reply_to_t
     let network = NetworkId::new(b"public".to_vec()).expect("network");
     let roles = NodeRoles::choose(&["/node/a".to_owned()]).expect("roles");
     let mut receiver = messenger
-        .publish_inbox(&network, &roles)
+        .publish_inbox(&SdkNetworkId::from_proto(network.clone()), &roles)
         .await
         .expect("inbox published");
 
@@ -683,7 +684,7 @@ fn two_source_receiver<'p>(
     let network = NetworkId::new(b"public".to_vec()).expect("network");
     let mailbox = scene
         .profile
-        .create(&network, clock.as_ref())
+        .create(&SdkNetworkId::from_proto(network.clone()), clock.as_ref())
         .expect("mailbox");
     let account = scene.profile.device_account().expect("account");
     Receiver::from_parts(
@@ -792,7 +793,7 @@ fn receiver_over<'p, N: OwnMailboxNode, I: IntroNode>(
     let network = NetworkId::new(b"public".to_vec()).expect("network");
     let mailbox = scene
         .profile
-        .create(&network, clock.as_ref())
+        .create(&SdkNetworkId::from_proto(network.clone()), clock.as_ref())
         .expect("mailbox");
     let account = scene.profile.device_account().expect("account");
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));

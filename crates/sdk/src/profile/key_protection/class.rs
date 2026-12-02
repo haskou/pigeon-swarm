@@ -14,6 +14,10 @@ use super::super::ProfileError;
 /// Whether a failure asks the user to retry or to restore from the seed (ADR
 /// 0008 section 2.3 rule 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the two classes of a key store that cannot answer (temporary, lost), which a caller words differently"
+)]
 pub enum KeyStoreClass {
     /// The key store cannot answer now, or a set-up was refused before it wrote
     /// anything: retry; nothing is sent to the seed and nothing changes.
@@ -26,6 +30,7 @@ pub enum KeyStoreClass {
 /// attempt. Data-free: it names no file and no item. Each one is temporary, and
 /// the explicit password-only choice creates a T2 profile instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum SetUpRefusal {
     /// The attempt list of this profile path holds its eight entries and the
     /// clean-up could not empty one (a store that cannot remove them now).

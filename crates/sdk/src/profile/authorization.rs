@@ -66,6 +66,7 @@ impl SpentAuthorization {
 
 /// Why an authorization could not serve an operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum AuthorizationError {
     /// The authorization was made by a profile of another account or another
     /// device than the one the operation acts for.

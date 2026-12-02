@@ -27,6 +27,7 @@
 // test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::support::ids::{lower_network_of, sdk_device};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -49,7 +50,7 @@ use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::{
     Libp2pConnector, NetworkId, Profile, ProfileError, RecoveryError, UnlockBudget,
     directory::DirectoryClient,
-    new_device_draft::DraftEnvironment,
+    new_device_draft::ProfileEnvironment,
     port::DirectoryConnector,
     profile::{FirstRunChoice, KeyProtection},
     recovery::{GateResult, RecoveryCandidate, begin_recovery, begin_recovery_in},
@@ -114,8 +115,8 @@ impl MemoryProbe for UnknownMemory {
 }
 
 /// An environment that never raises, at `cost`.
-fn quiet_environment_at(cost: KdfCost) -> DraftEnvironment {
-    DraftEnvironment::with_ports(
+fn quiet_environment_at(cost: KdfCost) -> ProfileEnvironment {
+    ProfileEnvironment::with_ports(
         Box::new(UnknownMemory),
         Box::new(ManualMonotonicClock::stopped()),
     )
@@ -157,17 +158,17 @@ fn is_wrong_password(result: &Result<Profile, ProfileError>) -> bool {
 
 /// The life of a profile with its key file, in `environment` every time: the
 /// same outcomes and the same error variants whatever the cost.
-fn contract(environment: fn() -> DraftEnvironment) {
+fn contract(environment: fn() -> ProfileEnvironment) {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
     let seed = mothers::provisioning_a();
 
     let created = Profile::open_or_create_in(&database, PASSWORD, seed, &environment()).unwrap();
-    assert_eq!(created.device_id(), DeviceId::new(1).unwrap());
+    assert_eq!(created.device_id(), sdk_device(DeviceId::new(1).unwrap()));
     drop(created);
 
     let reopened = Profile::open_existing_in(&database, PASSWORD, &environment()).unwrap();
-    assert_eq!(reopened.device_id(), DeviceId::new(1).unwrap());
+    assert_eq!(reopened.device_id(), sdk_device(DeviceId::new(1).unwrap()));
     drop(reopened);
 
     let wrong = Profile::open_existing_in(&database, WRONG_PASSWORD, &environment());
@@ -199,7 +200,7 @@ fn contract(environment: fn() -> DraftEnvironment) {
     ));
 }
 
-/// An entry of a profile in the default environment (`DraftEnvironment::for_open`,
+/// An entry of a profile in the default environment (`ProfileEnvironment::for_open`,
 /// plus at most one option that is not the cost), at `path` with [`PASSWORD`]
 /// and the seed of test account A.
 type DefaultEntry = fn(&Path) -> Result<Profile, ProfileError>;
@@ -215,8 +216,8 @@ fn creating_default_entries() -> [(&'static str, DefaultEntry); 5] {
                 path,
                 PASSWORD,
                 mothers::provisioning_a(),
-                DeviceId::new(1).unwrap(),
-                &DraftEnvironment::for_open(),
+                sdk_device(DeviceId::new(1).unwrap()),
+                &ProfileEnvironment::for_open(),
             )
         }),
         ("open_or_create_in with linking clocks", |path| {
@@ -224,7 +225,7 @@ fn creating_default_entries() -> [(&'static str, DefaultEntry); 5] {
                 path,
                 PASSWORD,
                 mothers::provisioning_a(),
-                &DraftEnvironment::for_open().with_linking_clocks(
+                &ProfileEnvironment::for_open().with_linking_clocks(
                     Arc::new(SystemClock),
                     Arc::new(ManualMonotonicClock::stopped()),
                 ),
@@ -235,7 +236,7 @@ fn creating_default_entries() -> [(&'static str, DefaultEntry); 5] {
                 path,
                 PASSWORD,
                 mothers::provisioning_a(),
-                &DraftEnvironment::for_open().with_unlock_budget(UnlockBudget::DEFAULT),
+                &ProfileEnvironment::for_open().with_unlock_budget(UnlockBudget::DEFAULT),
             )
         }),
         ("open_or_create_in with a first-run choice", |path| {
@@ -243,7 +244,7 @@ fn creating_default_entries() -> [(&'static str, DefaultEntry); 5] {
                 path,
                 PASSWORD,
                 mothers::provisioning_a(),
-                &DraftEnvironment::for_open()
+                &ProfileEnvironment::for_open()
                     .with_first_run_choice(FirstRunChoice::FollowSelection),
             )
         }),
@@ -283,7 +284,11 @@ fn node_with_account_a(runtime: &tokio::runtime::Runtime) -> (NodeProcess, Strin
     let identity_pq = account.identity_pq().unwrap();
     let doc = RecordSigner::new(&identity, &identity_pq)
         .unwrap()
-        .identity_doc(1, vec![NetworkId::new(NETWORK.to_vec()).unwrap()], None)
+        .identity_doc(
+            1,
+            vec![lower_network_of(&NetworkId::new(NETWORK.to_vec()).unwrap())],
+            None,
+        )
         .unwrap();
     let first_key = DeviceAuthKey::generate_for_tests()
         .unwrap()
@@ -345,7 +350,7 @@ fn is_malformed_key_file_of_a_recovery<T>(result: &Result<T, RecoveryError>) -> 
 mod production {
     use super::*;
 
-    fn environment() -> DraftEnvironment {
+    fn environment() -> ProfileEnvironment {
         quiet_environment_at(KdfCost::PRODUCTION)
     }
 
@@ -414,7 +419,7 @@ mod production {
             is_malformed_key_file(&Profile::open_existing_in(
                 &database,
                 PASSWORD,
-                &DraftEnvironment::for_open()
+                &ProfileEnvironment::for_open()
             )),
             "open refuses a test-cost key file before any derivation"
         );
@@ -428,7 +433,7 @@ mod production {
             is_malformed_key_file(&Profile::check_new_in(
                 &database,
                 PASSWORD,
-                &DraftEnvironment::for_open()
+                &ProfileEnvironment::for_open()
             )),
             "check_new_in refuses a test-cost key file"
         );
@@ -436,7 +441,7 @@ mod production {
             is_malformed_key_file(&Profile::check_new_in(
                 &database,
                 PASSWORD,
-                &DraftEnvironment::for_open()
+                &ProfileEnvironment::for_open()
                     .with_first_run_choice(FirstRunChoice::FollowSelection)
             )),
             "check_new_in with a first-run choice refuses a test-cost key file"
@@ -464,7 +469,7 @@ mod production {
                 &database,
                 PASSWORD,
                 mothers::provisioning_a(),
-                DeviceId::new(2).unwrap(),
+                sdk_device(DeviceId::new(2).unwrap()),
                 &quiet_environment_at(test_cost_policy()),
             )
             .unwrap(),
@@ -534,7 +539,7 @@ mod production {
 mod test_cost {
     use super::*;
 
-    fn environment() -> DraftEnvironment {
+    fn environment() -> ProfileEnvironment {
         quiet_environment_at(test_cost_policy())
     }
 
@@ -581,7 +586,7 @@ mod test_cost {
                 &database,
                 PASSWORD,
                 seed,
-                DeviceId::new(1).unwrap(),
+                sdk_device(DeviceId::new(1).unwrap()),
                 &environment(),
             )
             .unwrap(),

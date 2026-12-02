@@ -4,6 +4,7 @@
 //! the plain ratchet unpad (padding version 2), and every rule the strict
 //! reader enforces.
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use pigeon_core::padding::{
     self, PADDED_PLAINTEXT_BYTES, PaddingError, RATCHET_HEADER_BYTES, SESSION_START_HEADER_BYTES,
 };
@@ -16,6 +17,11 @@ use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use super::*;
 use crate::linking::wire::test_support::manual_clock;
 use crate::test_seed::permanent_key;
+
+/// The key of a device as the reply carries it: the SDK type of the shared test key.
+fn device_key() -> DeviceAuthPublicKey {
+    SdkDeviceAuthPublicKey::from_crypto(permanent_key())
+}
 
 fn grant_for(network: &[u8]) -> WriteGrant {
     let key = MailboxWriteKey::generate_for_tests().expect("write key");
@@ -53,7 +59,7 @@ fn a_confirmed_reply_round_trips_with_no_one_and_several_grants() {
         vec![b"alpha".to_vec()],
         vec![b"alpha".to_vec(), b"beta".to_vec()],
     ] {
-        let key = permanent_key();
+        let key = device_key();
         let grants: Vec<WriteGrant> = networks.iter().map(|n| grant_for(n)).collect();
         let bytes = confirmed_bytes(&key, &grants);
         let expected = CONFIRMED_REPLY_HEADER_BYTES
@@ -86,7 +92,7 @@ fn a_refused_reply_is_exactly_two_bytes_in_the_smallest_bucket() {
 #[test]
 fn the_padded_plaintext_is_the_smallest_size_and_unpads_canonically() {
     let payload = write_reply(&ReplyBody::Confirmed {
-        device_key: &permanent_key(),
+        device_key: &device_key(),
         grants: &[grant_for(b"alpha")],
     })
     .expect("written");
@@ -115,13 +121,13 @@ fn a_refused_reply_with_a_byte_after_its_kind_is_refused() {
 #[test]
 fn a_truncated_key_is_refused() {
     let mut bytes = vec![1, 1];
-    bytes.extend_from_slice(&permanent_key().serialize()[..32]);
+    bytes.extend_from_slice(&device_key().serialize()[..32]);
     assert_eq!(parse_reply(&bytes).err(), Some(ReplyError::Truncated));
 }
 
 #[test]
 fn a_key_that_is_not_canonical_is_refused() {
-    let mut key = permanent_key().serialize();
+    let mut key = device_key().serialize();
     key[0] = 0x04;
     let mut bytes = vec![1, 1];
     bytes.extend_from_slice(&key);
@@ -132,14 +138,14 @@ fn a_key_that_is_not_canonical_is_refused() {
 #[test]
 fn a_grant_count_above_the_grants_present_is_refused() {
     let mut bytes = vec![1, 1];
-    bytes.extend_from_slice(&permanent_key().serialize());
+    bytes.extend_from_slice(&device_key().serialize());
     bytes.push(1);
     assert!(parse_reply(&bytes).is_err());
 }
 
 #[test]
 fn a_byte_after_the_last_grant_is_refused() {
-    let key = permanent_key();
+    let key = device_key();
     let mut bytes = confirmed_bytes(&key, &[]);
     bytes.push(0);
     assert_eq!(parse_reply(&bytes).err(), Some(ReplyError::TrailingBytes));
@@ -147,7 +153,7 @@ fn a_byte_after_the_last_grant_is_refused() {
 
 #[test]
 fn grants_out_of_order_or_repeating_a_network_are_refused_by_the_reader_and_the_writer() {
-    let key = permanent_key();
+    let key = device_key();
     let (alpha, beta) = (grant_for(b"alpha"), grant_for(b"beta"));
     let again = grant_for(b"alpha");
     let encoded = |grants: &[&WriteGrant]| {
@@ -179,14 +185,14 @@ fn grants_out_of_order_or_repeating_a_network_are_refused_by_the_reader_and_the_
 
 /// The wire record of a grant, read back through a real session.
 fn grant_bytes(grant: &WriteGrant) -> Vec<u8> {
-    let key = permanent_key();
+    let key = device_key();
     let bytes = confirmed_bytes(&key, std::slice::from_ref(grant));
     bytes[CONFIRMED_REPLY_HEADER_BYTES..].to_vec()
 }
 
 #[test]
 fn a_grant_record_that_is_not_canonical_is_refused() {
-    let key = permanent_key();
+    let key = device_key();
     let mut bytes = vec![1, 1];
     bytes.extend_from_slice(&key.serialize());
     bytes.push(1);
@@ -244,7 +250,7 @@ fn grants_for_reply_of(reply_bytes: usize) -> Vec<WriteGrant> {
 #[test]
 fn the_written_plaintext_equals_the_normal_padding_of_the_reply_at_the_bucket_edge() {
     let clock = manual_clock();
-    let key = permanent_key();
+    let key = device_key();
     let largest_in_the_smallest_bucket = PADDED_PLAINTEXT_BYTES[0] - RATCHET_HEADER_BYTES;
     assert_eq!(largest_in_the_smallest_bucket, 1_008);
     for (reply_bytes, bucket) in [

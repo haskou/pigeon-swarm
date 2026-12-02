@@ -4,7 +4,8 @@
 //! records and prekey batches. The only doubles are the hooks that make another
 //! handle write in the gap between reading a record and replacing it.
 
-use crate::profile::environment::DraftEnvironment;
+use crate::identifiers::DeviceId as SdkDeviceId;
+use crate::profile::environment::ProfileEnvironment;
 use std::{
     path::PathBuf,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -322,8 +323,8 @@ fn receiver_as_device(batch_size: usize, device_id: u8) -> Receiver {
             &directory.path().join("profile.db"),
             PASSWORD.as_bytes(),
             &seed,
-            DeviceId::new(device_id).unwrap(),
-            &DraftEnvironment::for_open(),
+            SdkDeviceId::from_crypto(DeviceId::new(device_id).unwrap()),
+            &ProfileEnvironment::for_open(),
         )
         .unwrap()
     };
@@ -426,7 +427,10 @@ fn a_first_message_opens_with_the_prekeys_the_profile_holds() {
 fn a_device_with_id_two_receives_a_first_message_from_a_contact() {
     let bob = receiver_as_device(3, 2);
     let alice = sender("alice");
-    assert_eq!(bob.profile.device_id(), DeviceId::new(2).unwrap());
+    assert_eq!(
+        bob.profile.device_id(),
+        SdkDeviceId::from_crypto(DeviceId::new(2).unwrap())
+    );
     let first = bob.first_message_from(&alice, 0, b"hello device two");
     let mut inbox = bob.profile.inbox(clock());
 

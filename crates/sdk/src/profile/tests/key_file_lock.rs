@@ -8,7 +8,7 @@
 //! that a kind change writes: it never opens, it only names the kind, as in the
 //! tests of `pigeon-store`.
 
-use crate::profile::environment::DraftEnvironment;
+use crate::profile::environment::ProfileEnvironment;
 use crate::profile::environment::kdf_cost_of_this_build;
 use crate::test_files;
 use std::{
@@ -105,7 +105,7 @@ fn a_locator_of_another_kind_goes_when_the_lock_holder_opens_the_profile() {
     leave_a_stray_locator(&path);
 
     let profile =
-        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open());
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open());
 
     assert!(profile.is_ok());
     assert!(!stray_locator(&path).exists());
@@ -116,18 +116,18 @@ fn a_second_open_is_refused_and_removes_no_locator_while_the_first_holds_the_loc
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     let first =
-        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
             .unwrap();
     leave_a_stray_locator(&path);
 
     let second =
-        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open());
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open());
 
     assert!(matches!(second, Err(ProfileError::AlreadyOpen)));
     assert!(stray_locator(&path).exists());
     drop(first);
     assert!(
-        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
             .is_ok()
     );
     assert!(!stray_locator(&path).exists());
@@ -138,12 +138,12 @@ fn a_handle_without_the_lock_removes_no_locator() {
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     let _first =
-        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
             .unwrap();
     leave_a_stray_locator(&path);
 
     let sharing = Profile::sharing_the_file(|| {
-        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
     });
 
     assert!(sharing.is_ok());
@@ -159,7 +159,7 @@ fn a_handle_without_the_lock_removes_no_locator_when_no_handle_holds_it() {
     leave_a_stray_locator(&path);
 
     let sharing = Profile::sharing_the_file(|| {
-        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
     });
 
     assert!(sharing.is_ok());
@@ -187,7 +187,7 @@ fn a_wrong_password_removes_no_locator() {
     leave_a_stray_locator(&path);
 
     let refused =
-        Profile::open_existing_in(&path, b"another password", &DraftEnvironment::for_open());
+        Profile::open_existing_in(&path, b"another password", &ProfileEnvironment::for_open());
 
     assert!(refused.is_err());
     assert!(stray_locator(&path).exists());
@@ -510,7 +510,7 @@ fn a_refused_open_leaves_a_stray_t1_locator_untouched() {
     let before = stray_t1_state(&path);
 
     let refused =
-        Profile::open_existing_in(&path, b"another password", &DraftEnvironment::for_open());
+        Profile::open_existing_in(&path, b"another password", &ProfileEnvironment::for_open());
 
     assert!(refused.is_err());
     assert_eq!(stray_t1_state(&path), before);
@@ -523,13 +523,13 @@ fn a_handle_without_a_lock_lists_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     let _first =
-        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
             .unwrap();
     leave_a_stray_t1_locator(&path);
     let before = stray_t1_state(&path);
 
     let sharing = Profile::sharing_the_file(|| {
-        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
     });
 
     assert!(sharing.is_ok());

@@ -14,11 +14,12 @@
 //! test of [`race`] is the exception: its window is the Argon2id run itself, so
 //! it derives at the product cost and stays in the group (rule R-REAL 6).
 
+use crate::support::ids::{sdk_device, sdk_key};
 use pigeon_platform::{
     memory::{MemInfo, MemoryProbe},
     monotonic::ManualMonotonicClock,
 };
-use pigeon_sdk::new_device_draft::{DraftEnvironment, MemoryDrafter};
+use pigeon_sdk::new_device_draft::{MemoryDrafter, ProfileEnvironment};
 use pigeon_store::error::{KeyFileError, StoreError};
 
 use super::*;
@@ -39,9 +40,9 @@ impl MemoryProbe for UnknownMemory {
 
 /// The environment of a drafter: unknown memory (no raise) and a stopped
 /// clock. The Argon2id cost is the one of the build, so each caller states its
-/// own with `DraftEnvironment::with_kdf_cost`.
-fn drafter_environment() -> DraftEnvironment {
-    DraftEnvironment::with_ports(
+/// own with `ProfileEnvironment::with_kdf_cost`.
+fn drafter_environment() -> ProfileEnvironment {
+    ProfileEnvironment::with_ports(
         Box::new(UnknownMemory),
         Box::new(ManualMonotonicClock::stopped()),
     )
@@ -81,7 +82,7 @@ impl DeviceDrafter for Capturing {
     fn draft(&self, seed: &ProvisionedSeed<'_>) -> Result<Box<dyn DeviceDraft>, DraftError> {
         let draft = self.inner.draft(seed)?;
         *self.vault.lock().unwrap() = Some(draft.mailboxes().clone());
-        *self.device_key.lock().unwrap() = Some(*draft.device_key());
+        *self.device_key.lock().unwrap() = Some(lower_key(&draft.device_key()));
         Ok(draft)
     }
 }
@@ -160,7 +161,7 @@ pub(super) async fn the_existing_device_lists_the_new_key(
         .await
         .expect("A6 to A9")
         .expect("a held, confirmed reply");
-    assert_eq!(listed.device_key(), expected);
+    assert_eq!(listed.device_key(), &sdk_key(expected));
     let served = scene.world.existing.list_bytes(
         directory
             .fetch_device_list(
@@ -214,14 +215,14 @@ async fn the_linked_device_is_activated_into_a_profile_with_the_keys_it_register
     let WaitEnd::Linked(linked) = ended(step.unwrap()) else {
         panic!("the verified listing lists the device");
     };
-    assert_eq!(linked.device_id(), id(2));
+    assert_eq!(linked.device_id(), sdk_device(id(2)));
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("new-device.db");
     let profile = tokio::task::block_in_place(|| drafter.inner.activate(&linked, &database))
         .expect("activation");
 
-    assert_eq!(profile.device_id(), id(2));
-    assert_eq!(profile.device_public_key().unwrap(), device_key);
+    assert_eq!(profile.device_id(), sdk_device(id(2)));
+    assert_eq!(profile.device_public_key().unwrap(), sdk_key(&device_key));
     let stored = profile.load(&network()).unwrap().expect("the mailbox");
     assert_eq!(stored.mailbox_id(), registered.mailbox_id());
     assert_eq!(

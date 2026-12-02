@@ -33,7 +33,9 @@ use crate::{
     error::SdkError,
     profile::{
         Profile,
-        devices::rotation_schedule::{DelayDraw, HedgedDelayDraw, RotationDelay, round_refusal},
+        devices::rotation_schedule::{
+            CoreRotationDelay, DelayDraw, HedgedDelayDraw, round_refusal,
+        },
         directory::{contact_device_notices::notice_seconds, revoked_rows},
         wall_clock::unix_seconds,
     },
@@ -47,7 +49,7 @@ pub(crate) struct ScheduleInputs<'a> {
     /// The wall clock of the profile.
     pub(crate) clock: &'a dyn Clock,
     /// The delay setting of the draws.
-    pub(crate) delay: RotationDelay,
+    pub(crate) delay: CoreRotationDelay,
 }
 
 /// A failure of the step, which the closure of the store returns to roll back.
@@ -156,7 +158,7 @@ impl Profile {
         let schedule = ScheduleInputs {
             database: &self.database,
             clock: self.wall_clock.as_ref(),
-            delay: self.rotation_delay(),
+            delay: self.stored_rotation_delay(),
         };
         let draw = HedgedDelayDraw::new(&self.vault, self.wall_clock.as_ref());
         commit_transition(transaction, transition, &schedule, &draw)

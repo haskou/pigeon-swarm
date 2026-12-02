@@ -28,6 +28,7 @@
 // `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::support::ids::{lower_device, lower_key, sdk_device};
 use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -59,7 +60,10 @@ use pigeon_store::own_mailboxes::OwnMailbox;
 
 use crate::grants::Contact;
 use crate::support::{
-    self, displayed_seed::confirm_new_identity, mailboxes::network, node_process::NodeProcess,
+    self,
+    displayed_seed::confirm_new_identity,
+    mailboxes::{lower_network, network},
+    node_process::NodeProcess,
 };
 
 const PASSWORD: &str = "revoked device at the node test password";
@@ -189,7 +193,7 @@ impl Household {
             &folder.path().join("second.db"),
             PASSWORD.as_bytes(),
             texts.canonical.as_bytes(),
-            id_b,
+            sdk_device(id_b),
             &environment,
         )
         .unwrap();
@@ -202,16 +206,16 @@ impl Household {
         let second_prekeys = support::first_records(
             &second_account,
             second.device_for_test().auth_key(),
-            vec![network()],
+            vec![lower_network()],
             &SystemClock,
         )
         .private_prekeys;
         let mut household = Self {
             address,
             account: Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap(),
-            key_a: first.device_public_key().unwrap(),
-            id_a,
-            key_b: second.device_public_key().unwrap(),
+            key_a: lower_key(&first.device_public_key().unwrap()),
+            id_a: lower_device(id_a),
+            key_b: lower_key(&second.device_public_key().unwrap()),
             second,
             second_account,
             second_prekeys,

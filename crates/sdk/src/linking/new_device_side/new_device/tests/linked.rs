@@ -6,6 +6,7 @@
 //! draft (real keys, the unit-test Argon2id cost) and lists the existing device
 //! really signed; only the directory is scripted.
 
+use crate::identifiers::{DeviceAuthPublicKey as SdkDeviceAuthPublicKey, DeviceId as SdkDeviceId};
 use crate::scripted::ServesRecordNodes;
 use std::{sync::Mutex, time::Duration};
 
@@ -32,7 +33,7 @@ use crate::{
             Existing, NewDevice, accepted_provisioning, manual_clock, millis_now, write_grant,
         },
     },
-    new_device_draft::{DraftEnvironment, MemoryDrafter},
+    new_device_draft::{MemoryDrafter, ProfileEnvironment},
 };
 
 /// The password the drafted device protects its profile with.
@@ -48,7 +49,7 @@ struct RecordingDrafter {
 impl DeviceDrafter for RecordingDrafter {
     fn draft(&self, seed: &ProvisionedSeed<'_>) -> Result<Box<dyn DeviceDraft>, DraftError> {
         let draft = self.inner.draft(seed)?;
-        *self.device_key.lock().expect("lock") = Some(*draft.device_key());
+        *self.device_key.lock().expect("lock") = Some(draft.device_key().to_crypto());
         Ok(draft)
     }
 }
@@ -61,7 +62,7 @@ impl DeviceDrafter for RecordingDrafter {
 async fn waiting_for_its_listing() -> (Scene, Vec<u8>) {
     let mut scene = Scene::confirmed().await;
     let drafter = RecordingDrafter {
-        inner: MemoryDrafter::new(PASSWORD, DraftEnvironment::for_open())
+        inner: MemoryDrafter::new(PASSWORD, ProfileEnvironment::for_open())
             .expect("a password that can be set"),
         device_key: Mutex::new(None),
     };
@@ -105,7 +106,10 @@ async fn the_linked_device_holds_the_list_that_listed_it_exactly_as_the_node_ser
         VerifiedDeviceList::verify(linked.device_list_bytes(), scene.existing.doc.keys(), None)
             .expect("the kept bytes verify as the list that listed the device");
     assert_eq!(verified.version(), linked.device_list().version());
-    assert_eq!(linked.device_id(), DeviceId::new(2).unwrap());
+    assert_eq!(
+        linked.device_id(),
+        SdkDeviceId::from_crypto(DeviceId::new(2).unwrap())
+    );
 }
 
 #[tokio::test]
@@ -138,14 +142,14 @@ fn a_waiting_device_counts_the_grants_its_provisioning_carried() {
     let new = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
     let sender = GrantSender::of_device(
         &existing.account.account_id().expect("account id"),
-        &existing.device_key.public_key().expect("public key"),
+        &SdkDeviceAuthPublicKey::from_crypto(existing.device_key.public_key().expect("public key")),
     );
     let grants = vec![
         CarriedGrant::new(sender, write_grant(b"public")),
         CarriedGrant::new(sender, write_grant(b"other")),
     ];
     let provisioning = accepted_provisioning(&existing, &new, grants, &clock);
-    let draft = MemoryDrafter::new(PASSWORD, DraftEnvironment::for_open())
+    let draft = MemoryDrafter::new(PASSWORD, ProfileEnvironment::for_open())
         .expect("a password that can be set")
         .draft(&ProvisionedSeed::new(crate::test_seed::accepted_seed(
             &provisioning,

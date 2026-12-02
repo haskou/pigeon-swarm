@@ -20,7 +20,6 @@ use pigeon_core::{
     account::Account,
     error::CoreError,
     outbound::{OutboundConversation, SendingDevice},
-    payload::SizeClass,
 };
 use pigeon_crypto::{
     account::AccountId,
@@ -35,13 +34,17 @@ use pigeon_crypto::{
         record::{SessionRecordAddress, SessionRecordError, SessionRecordStore as _},
     },
 };
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::sessions::SessionTable;
 
 use crate::profile::Profile;
 use crate::profile::devices::grants::send::SendContent;
 use crate::{
-    device_account::DeviceAccount, directory::DirectoryClient, error::SdkError, port::DirectoryNode,
+    device_account::DeviceAccount,
+    directory::DirectoryClient,
+    error::SdkError,
+    identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId},
+    port::DirectoryNode,
+    size_class::SizeClass as SdkSizeClass,
 };
 
 mod commit;
@@ -106,17 +109,17 @@ impl Profile {
         account: &DeviceAccount,
         directory: &mut DirectoryClient<N>,
         peer: &AccountId,
-        device_id: DeviceId,
+        device_id: SdkDeviceId,
         plaintext: &[u8],
-        network: &NetworkId,
-        class: SizeClass,
+        network: &SdkNetworkId,
+        class: SdkSizeClass,
         clock: Arc<dyn Clock>,
     ) -> Result<Vec<u8>, SdkError> {
         self.seal_content_for_device(
             account,
             directory,
-            (peer, device_id),
-            &SendContent::text(plaintext, network, class),
+            (peer, device_id.to_crypto()),
+            &SendContent::text(plaintext, network.as_proto(), class.to_core()),
             clock,
         )
         .await

@@ -13,7 +13,7 @@
 //!   the PQ key of another seed) and expects the node to refuse it as invalid: under `AccountId` v2
 //!   its keys do not hash to its account;
 
-use pigeon_sdk::new_device_draft::DraftEnvironment;
+use pigeon_sdk::new_device_draft::ProfileEnvironment;
 use std::{
     fmt::Write as _,
     io::{self, BufRead, Read},
@@ -31,9 +31,9 @@ use pigeon_crypto::{
     seed::Seed,
 };
 use pigeon_platform::key_files::write_user_file;
-use pigeon_proto::directory::RecordKind;
+use pigeon_proto::{directory::RecordKind, identity_records::NetworkId};
 use pigeon_sdk::{
-    ContactCard, Libp2pConnector, MailboxVault as _, NetworkId, Profile,
+    ContactCard, Libp2pConnector, MailboxVault as _, Profile,
     directory::{DirectoryClient, FetchKind, OwnAccount},
     error::{SdkError, TransportError},
     port::DirectoryConnector,
@@ -349,7 +349,7 @@ async fn serve_conflict(args: &[String], secrets: &Secrets) -> Result<(), ToolEr
     let profile = Profile::open_existing_in(
         &profile_path,
         secrets.password.as_bytes(),
-        &DraftEnvironment::for_open(),
+        &ProfileEnvironment::for_open(),
     )
     .map_err(|_| ToolError::Step("cannot open the profile".into()))?;
 

@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use pigeon_core::error::CoreError;
+use pigeon_core::{error::CoreError, grants::gate::GrantRefusal as CoreGrantRefusal};
 use pigeon_crypto::error::{
     AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, MailboxRegistrationError,
     RecordError,
@@ -15,8 +15,35 @@ use pigeon_store::error::StoreError;
 
 use crate::{contact_card::ContactCardError, linking::LinkingError};
 
-pub use pigeon_core::grants::gate::GrantRefusal;
 pub use pigeon_new_device::{TransportCause, TransportError};
+
+/// Why no write grant goes to a device (spec section 4.5.5). A text message then goes without a
+/// grant; a grant-only message is refused. No variant names the account or the network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum GrantRefusal {
+    /// The peer is not an accepted correspondent: an account this device started a conversation
+    /// with, replied to, or added as a contact.
+    #[error("the account is not an accepted correspondent")]
+    NotACorrespondent,
+    /// This device has no mailbox in the network, so it has nothing to grant there.
+    #[error("this device has no mailbox in the network")]
+    NoOwnMailbox,
+    /// The verified `IdentityDoc` the profile holds for the peer does not list the network.
+    #[error("the peer does not list the network")]
+    NetworkNotListed,
+}
+
+impl GrantRefusal {
+    /// The refusal as this crate holds it, from the verdict of the rule in `pigeon-core`.
+    pub(crate) const fn from_core(refusal: CoreGrantRefusal) -> Self {
+        match refusal {
+            CoreGrantRefusal::NotACorrespondent => Self::NotACorrespondent,
+            CoreGrantRefusal::NoOwnMailbox => Self::NoOwnMailbox,
+            CoreGrantRefusal::NetworkNotListed => Self::NetworkNotListed,
+        }
+    }
+}
 
 /// Whether the node answered `error` with a refusal of this request: the
 /// record, the proof or the device is refused, and asking again gets the same
@@ -52,6 +79,7 @@ pub(crate) const fn is_refusal(error: &TransportError) -> bool {
 /// variant and dropped: the node says `DENIED` for every refusal of a ticket
 /// and no reason with it, so this type invents none.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum IntroSendError {
     /// The blob is not a size the node stores in an intro queue: no longer
     /// than the smallest bucket, or longer than the largest blob. Nothing was
@@ -81,6 +109,7 @@ pub enum IntroSendError {
 
 /// Everything the messenger can fail with.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum SdkError {
     /// The domain layer refused (bad card, bad seed, crypto failure).
     #[error(transparent)]
@@ -261,6 +290,7 @@ pub enum SdkError {
 /// (spec section 3.2, "Verification"; flow F09). No variant carries a digit of
 /// the typed number, a key or an account.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum TrustError {
     /// The profile holds no contact for the account: a number is compared with
     /// the keys the profile pinned, so there is nothing to compare with.
@@ -304,6 +334,19 @@ impl SdkError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_refusal_of_the_lower_rule_becomes_the_refusal_of_the_same_name_and_text() {
+        for refusal in [
+            CoreGrantRefusal::NotACorrespondent,
+            CoreGrantRefusal::NoOwnMailbox,
+            CoreGrantRefusal::NetworkNotListed,
+        ] {
+            let mirrored = GrantRefusal::from_core(refusal);
+            assert_eq!(format!("{mirrored:?}"), format!("{refusal:?}"));
+            assert_eq!(mirrored.to_string(), refusal.to_string());
+        }
+    }
 
     /// What the rotation passes over and what it waits for (`is_refusal`): a
     /// refusal of the request, or a failure of the node, the wire or the own

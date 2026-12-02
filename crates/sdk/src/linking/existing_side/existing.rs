@@ -29,6 +29,10 @@ use crate::{linking::LinkingError, port::LinkingConnector};
 
 /// What a sent provisioning carried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "a plain report of five counters, worded and compared field by field"
+)]
 pub struct ProvisioningReceipt {
     /// The grants in the provisioning.
     pub grants_sent: usize,

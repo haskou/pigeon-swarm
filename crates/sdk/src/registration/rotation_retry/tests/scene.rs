@@ -3,6 +3,7 @@
 //! manual clock, a class U node that answers `Register` from a script, and a
 //! vault that refuses the permit of a removed device after a number of sends.
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use std::{
     collections::VecDeque,
     future::Future,
@@ -28,7 +29,7 @@ use crate::{
     error::{SdkError, TransportError},
     linking::{DeviceDraft, DeviceDrafter, ProvisionedSeed},
     mailbox_vault::{MailboxVault, SendPermit, SharedVault, sealed},
-    new_device_draft::{DraftEnvironment, MemoryDrafter},
+    new_device_draft::{MemoryDrafter, ProfileEnvironment},
     port::OwnMailboxNode,
     registration::{
         PendingRotation, RegisterKind, RotationRegisterOutcome, RotationRegisterRetry,
@@ -210,11 +211,11 @@ impl MailboxVault for RemovedAfterSends {
         self.inner.refuse_when_removed()
     }
 
-    fn load(&self, network: &NetworkId) -> Result<Option<OwnMailbox>, StoreError> {
+    fn load(&self, network: &SdkNetworkId) -> Result<Option<OwnMailbox>, StoreError> {
         self.inner.load(network)
     }
 
-    fn create(&self, network: &NetworkId, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
+    fn create(&self, network: &SdkNetworkId, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
         self.inner.create(network, clock)
     }
 
@@ -245,7 +246,7 @@ pub(super) struct Scene {
 impl Scene {
     pub(super) fn new() -> Self {
         let seed = mothers::seed_a().expect("a well-formed seed");
-        let keys = MemoryDrafter::new(PASSWORD, DraftEnvironment::for_open())
+        let keys = MemoryDrafter::new(PASSWORD, ProfileEnvironment::for_open())
             .expect("a password that can be set")
             .draft(&ProvisionedSeed::new(&seed))
             .expect("a draft");
@@ -273,7 +274,7 @@ impl Scene {
         let network = Self::network(name);
         let created = self
             .vault()
-            .create(&network, &self.clock)
+            .create(&SdkNetworkId::from_proto(network.clone()), &self.clock)
             .expect("a mailbox is made");
         self.vault()
             .mark_registered(&created, OWN_NODE)
@@ -289,7 +290,7 @@ impl Scene {
     pub(super) fn inserting(&self, name: &str) -> NetworkId {
         let network = Self::network(name);
         self.vault()
-            .create(&network, &self.clock)
+            .create(&SdkNetworkId::from_proto(network.clone()), &self.clock)
             .expect("a mailbox is made");
         network
     }
@@ -307,7 +308,7 @@ impl Scene {
     /// The mailbox as the vault holds it now.
     pub(super) fn stored(&self, network: &NetworkId) -> OwnMailbox {
         self.vault()
-            .load(network)
+            .load(&SdkNetworkId::from_proto(network.clone()))
             .expect("the vault reads")
             .expect("the mailbox exists")
     }
@@ -383,7 +384,7 @@ impl Scene {
             .iter()
             .map(|rotation: &PendingRotation| {
                 (
-                    rotation.network().clone(),
+                    rotation.network().as_proto().clone(),
                     rotation.cause(),
                     rotation.failed_attempts(),
                 )

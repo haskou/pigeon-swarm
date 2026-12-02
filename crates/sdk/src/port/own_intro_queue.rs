@@ -44,7 +44,7 @@ impl<'profile> OwnIntroQueue<'profile> {
     pub fn of(profile: &'profile Profile) -> Self {
         Self {
             account_id: *profile.account_id(),
-            device_id: profile.device_id(),
+            device_id: profile.crypto_device_id(),
             auth_key: profile.device().auth_key(),
         }
     }

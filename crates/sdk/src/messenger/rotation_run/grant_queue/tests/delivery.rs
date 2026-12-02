@@ -10,6 +10,10 @@
 //! completes; a node that does not answer, on the `Put` or on the intro route,
 //! leaves the round waiting for its messages.
 
+use crate::identifiers::{
+    DeviceAuthPublicKey as SdkDeviceAuthPublicKey, DeviceId as SdkDeviceId,
+    NetworkId as SdkNetworkId,
+};
 use pigeon_crypto::{device::DeviceId, mothers};
 use pigeon_proto::mailbox_v1::ErrorCode;
 
@@ -42,7 +46,7 @@ pub(super) async fn run_delivering(rotating: &Rotating) -> Result<RotationRunRep
     let messenger = rotating.messenger();
     let queue = RotationGrantDelivery::new(&messenger, &roles());
     messenger
-        .run_due_rotations(&network(PUBLIC), &roles(), &queue)
+        .run_due_rotations(&SdkNetworkId::from_proto(network(PUBLIC)), &roles(), &queue)
         .await
 }
 
@@ -53,7 +57,10 @@ pub(super) fn hold_a_grant_from_device_one(rotating: &Rotating, correspondent: &
         .scene
         .profile
         .store_linked_device_grants(
-            &GrantSender::of_device(&correspondent.id(), &correspondent.key(1)),
+            &GrantSender::of_device(
+                &correspondent.id(),
+                &SdkDeviceAuthPublicKey::from_crypto(correspondent.key(1)),
+            ),
             &[received_write_grant(b"public")],
             &correspondent.key(1),
         )
@@ -208,7 +215,9 @@ async fn an_intro_route_with_one_refusing_and_one_silent_node_makes_the_device_u
 
     assert_eq!(
         delivery,
-        Ok(Delivery::Unreachable(DeviceUnreachable { device })),
+        Ok(Delivery::Unreachable(DeviceUnreachable {
+            device: SdkDeviceId::from_crypto(device)
+        })),
         "a node refused: a later try would be refused again, so the round must not wait"
     );
     assert_eq!(rotating.nodes.intro_recipients(), Vec::new());

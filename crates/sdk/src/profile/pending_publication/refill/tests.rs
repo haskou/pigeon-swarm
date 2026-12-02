@@ -265,7 +265,7 @@ fn keep_published_batch(profile: &Profile, count: usize, rejected: usize) -> Vec
         .unwrap();
     let (_public, mut private) = generate_static_prekeys_with_registration_id(
         &identity,
-        profile.device_id(),
+        profile.device_id().to_crypto(),
         profile.device().registration_id(),
         &SystemClock,
     )

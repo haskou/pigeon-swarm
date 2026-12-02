@@ -15,6 +15,8 @@
 //! - what the first send records as fetched (`mint_paths.rs`) and who a received
 //!   message is from after an open (`receive_standing.rs`).
 
+use crate::identifiers::NetworkId as SdkNetworkId;
+use crate::size_class::SizeClass as SdkSizeClass;
 use std::{fs, path::PathBuf};
 
 use pigeon_crypto::identity_records::device_list::DeviceStatus;
@@ -196,8 +198,8 @@ async fn a_restored_profile_fetches_the_list_before_accepting_a_correspondent_an
             &handle,
             &mut bob.served,
             &peer,
-            &public(),
-            SizeClass::MailboxPut,
+            &SdkNetworkId::from_proto(public()),
+            SdkSizeClass::MailboxPut,
             clock(),
         )
         .await

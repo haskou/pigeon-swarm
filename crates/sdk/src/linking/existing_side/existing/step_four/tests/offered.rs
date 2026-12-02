@@ -5,6 +5,7 @@
 //! the next own list is signed above `max(kept, held, fetched)` and revokes the
 //! key the failed list offered. Each test names the behaviour it holds.
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use std::time::Duration;
 
 use pigeon_crypto::clock::timeout;
@@ -413,7 +414,7 @@ async fn grants_that_cannot_be_stored_after_the_publication_clear_the_key_and_st
     // A grant of the same network with another mailbox is held under the
     // address of the device: the store refuses the grant of the reply.
     let account_id = scene.existing.account.account_id().expect("account id");
-    let sender = GrantSender::of_device(&account_id, &first);
+    let sender = GrantSender::of_device(&account_id, &SdkDeviceAuthPublicKey::from_crypto(first));
     scene
         .profile
         .store_linked_device_grants(&sender, &[received_write_grant(b"public")], &first)
@@ -547,7 +548,7 @@ async fn a_publication_that_cannot_start_signs_and_records_nothing() {
     let failed = publish_listing(
         &mut scene.directory,
         &context,
-        &super::super::OfferedListing::for_test(key),
+        &super::super::OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(key)),
         &held,
         &held,
     )

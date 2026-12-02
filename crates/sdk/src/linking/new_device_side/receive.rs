@@ -49,6 +49,7 @@ use crate::profile::devices::grants::gate::network_listed;
 /// The rule of N1 to N5 that refused a blob. No variant carries a key, a seed
 /// byte or a blob.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum BlobRefusal {
     /// N1: the bytes are no envelope.
     #[error(transparent)]
@@ -335,6 +336,10 @@ fn read_payload(
 }
 
 /// What one read round decided for the invitation (N6).
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the N6 verdict of a read round: a verdict added later must break every caller, not be read as waiting"
+)]
 pub enum RoundOutcome {
     /// No provisioning can be accepted yet: no blob passed, or the answer was
     /// full and more blobs follow.

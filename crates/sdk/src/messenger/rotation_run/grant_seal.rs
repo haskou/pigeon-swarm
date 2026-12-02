@@ -13,7 +13,6 @@
 
 use std::sync::Arc;
 
-use pigeon_core::payload::SizeClass;
 use pigeon_crypto::account::AccountId;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::error::{ContactError, StoreError};
@@ -23,8 +22,10 @@ use crate::{
     contacts::StoredContact,
     directory::DirectoryClient,
     error::{SdkError, is_refusal},
+    identifiers::{DeviceId, NetworkId as SdkNetworkId},
     messenger::Messenger,
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
+    size_class::SizeClass,
 };
 
 /// The sealed grant-only messages of one round, and how many grantees were
@@ -72,8 +73,8 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                         &self.account,
                         &mut directory,
                         &peer,
-                        device_id,
-                        network,
+                        DeviceId::from_crypto(device_id),
+                        &SdkNetworkId::from_proto(network.clone()),
                         SizeClass::MailboxPut,
                         Arc::clone(&self.clock),
                     )
@@ -81,8 +82,8 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                 match blob {
                     Ok(blob) => sealed.messages.push(RotationGrantMessage {
                         peer,
-                        device_id,
-                        network: network.clone(),
+                        device_id: DeviceId::from_crypto(device_id),
+                        network: SdkNetworkId::from_proto(network.clone()),
                         blob,
                     }),
                     Err(SdkError::Transport(error)) if !is_refusal(&error) => return Ok(None),

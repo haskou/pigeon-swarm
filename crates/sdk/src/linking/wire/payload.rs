@@ -82,6 +82,7 @@ pub fn write_payload(
 
 /// Why the payload could not be written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum PayloadWriteError {
     /// More entries than the two-byte count holds.
     #[error("the provisioning payload has more entries than its count holds")]
@@ -96,6 +97,7 @@ pub enum PayloadWriteError {
 
 /// Why a received payload was refused (N3). No variant carries payload bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum PayloadError {
     /// The version byte is not [`PROVISIONING_VERSION`].
     #[error("the provisioning payload has an unknown version")]

@@ -3,7 +3,7 @@
 //! production Argon2id, real seeds and real accounts. The sealed record is
 //! edited, swapped and removed through the profile's own database handle.
 
-use crate::profile::environment::DraftEnvironment;
+use crate::profile::environment::ProfileEnvironment;
 use pigeon_crypto::log_forms;
 
 use super::*;
@@ -17,7 +17,7 @@ fn create(path: &Path, seed: &[u8]) -> Profile {
 }
 
 fn open_password_only(path: &Path, password: &[u8]) -> Result<Profile, ProfileError> {
-    Profile::open_existing_in(path, password, &DraftEnvironment::for_open())
+    Profile::open_existing_in(path, password, &ProfileEnvironment::for_open())
 }
 
 fn open_with_seed(path: &Path, seed: &[u8]) -> Result<Profile, ProfileError> {
@@ -67,7 +67,7 @@ fn a_profile_reopens_after_a_restart_with_the_password_only() {
         identity_of_bytes(SEED)
     );
     let account = reopened.stored_account().unwrap();
-    assert_eq!(account.device_id(), reopened.device_id());
+    assert_eq!(account.device_id(), reopened.device_id().to_crypto());
 }
 
 #[test]
@@ -247,7 +247,7 @@ fn a_recovery_profile_holds_its_sealed_seed_and_opens_it() {
             PASSWORD.as_bytes(),
             &seed,
             DeviceId::new(2).unwrap(),
-            &crate::profile::environment::DraftEnvironment::for_open(),
+            &crate::profile::environment::ProfileEnvironment::for_open(),
         )
         .unwrap()
     };

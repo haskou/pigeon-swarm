@@ -44,7 +44,7 @@ use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 
 use super::{
     sdk::{
-        DeviceAccount,
+        DeviceAccount, RegistrationId as SdkRegistrationId,
         linking::{CarriedGrant, GrantSender, OwnDevice},
         profile::Profile,
     },
@@ -94,7 +94,11 @@ impl Existing {
     ) -> Self {
         let registration_id = RegistrationId::generate();
         let account = Account::from_seed_bytes(seed_bytes, registration_id).expect("account");
-        let handle = DeviceAccount::from_seed_bytes(seed_bytes, registration_id).expect("handle");
+        let handle = DeviceAccount::from_seed_bytes(
+            seed_bytes,
+            SdkRegistrationId::new(registration_id.get()).expect("a registration id"),
+        )
+        .expect("handle");
         let device_key = DeviceAuthKey::generate_for_tests().expect("device key");
         let networks = network_ids(listed).expect("networks");
         let records = seam::first_records(&account, &device_key, networks, clock);

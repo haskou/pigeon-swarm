@@ -7,9 +7,7 @@ use std::{sync::Arc, time::Duration};
 
 use pigeon_core::account::Account;
 use pigeon_crypto::clock::Clock;
-use pigeon_crypto::{
-    device::DeviceId, identity::IdentityPublicKey, registration_id::RegistrationId,
-};
+use pigeon_crypto::{identity::IdentityPublicKey, registration_id::RegistrationId};
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_sdk::{
@@ -36,7 +34,7 @@ pub fn roles_of(address: &str) -> NodeRoles {
 /// One account's first device: its profile, published at the node.
 pub struct Contact {
     pub profile: Profile,
-    pub device: DeviceId,
+    pub device: pigeon_sdk::DeviceId,
     /// The identity key the account's messages name in their clear header.
     pub identity: IdentityPublicKey,
     _directory: tempfile::TempDir,

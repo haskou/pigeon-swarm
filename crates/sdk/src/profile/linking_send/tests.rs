@@ -7,7 +7,8 @@
 
 mod refusals;
 
-use pigeon_proto::identity_records::NetworkId;
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
+use crate::identifiers::NetworkId as SdkNetworkId;
 
 use crate::linking::GrantSender;
 use crate::profile::devices::own_observation::tests::Scene;
@@ -21,7 +22,9 @@ fn a_profile_with_one_mailbox_gives_one_own_grant_for_its_network_under_the_send
     scene.baseline();
     let sender = GrantSender::of_device(
         &scene.account_id(),
-        &scene.profile.device().auth_key().public_key().unwrap(),
+        &SdkDeviceAuthPublicKey::from_crypto(
+            scene.profile.device().auth_key().public_key().unwrap(),
+        ),
     );
 
     let grants = scene.profile.own_write_grants(sender).unwrap();
@@ -29,7 +32,7 @@ fn a_profile_with_one_mailbox_gives_one_own_grant_for_its_network_under_the_send
     assert_eq!(grants.len(), 1);
     assert_eq!(
         grants[0].network_id(),
-        &NetworkId::new(b"public".to_vec()).unwrap()
+        SdkNetworkId::new(b"public".to_vec()).unwrap()
     );
     assert_eq!(grants[0].sender(), &sender);
     assert!(grants[0].received_grant().is_none(), "an own grant");

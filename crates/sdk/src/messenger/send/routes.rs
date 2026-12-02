@@ -15,7 +15,6 @@
 
 use std::sync::Arc;
 
-use pigeon_core::payload::SizeClass;
 use pigeon_crypto::{
     account::AccountId, device::DeviceId, error::DirectoryError,
     identity_records::device_list::RemoteDevice,
@@ -27,9 +26,11 @@ use super::{CardNodes, Content, Delivery, DeviceUnreachable, Target};
 use crate::{
     directory::DirectoryClient,
     error::{IntroSendError, SdkError, TransportError, is_refusal},
+    identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId},
     mailbox_vault::MailboxVault as _,
     messenger::{Messenger, Receiver, timestamp_ms},
     port::{DirectoryConnector, DirectoryNode, IntroNode, NodeConnector, OutboundNode},
+    size_class::SizeClass,
 };
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
@@ -197,7 +198,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         match silent {
             Some(error) if !refused => Ok(Delivery::Failed(SdkError::Transport(error))),
             _ => Ok(Delivery::Unreachable(DeviceUnreachable {
-                device: target.device_id,
+                device: SdkDeviceId::from_crypto(target.device_id),
             })),
         }
     }
@@ -260,6 +261,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             network,
             content,
         } = *target;
+        let device_id = SdkDeviceId::from_crypto(device_id);
+        let network = &SdkNetworkId::from_proto(network.clone());
         match content {
             Content::Text(text) => {
                 self.profile

@@ -13,6 +13,7 @@ use pigeon_crypto::{
 
 use super::{ExistingDevice, ProvisioningReceipt, put_retry::put_until_stored};
 use crate::{
+    identifiers::DeviceAuthPublicKey,
     linking::{
         CarriedGrant, ConfirmedOffer, LinkingError, OwnDevice, OwnProfilePart, SendError,
         existing_side::{
@@ -222,7 +223,9 @@ impl ExistingDevice {
             session: sealed.session,
             temporary_id: *bundle.temporary_id(),
             temporary_identity_key: *bundle.identity_public_key(),
-            temporary_device_key: *bundle.device_auth_public_key(),
+            temporary_device_key: DeviceAuthPublicKey::from_crypto(
+                *bundle.device_auth_public_key(),
+            ),
             sent_at: self.monotonic.now(),
             overflow: sealed.overflow,
             total_grants: sealed.total,

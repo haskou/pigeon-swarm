@@ -17,6 +17,7 @@
 //! directory, and remembers the addresses it was asked a directory connection
 //! for.
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use std::{
     future::{Future, ready},
     sync::{Arc, Mutex},
@@ -186,7 +187,7 @@ impl Fanned {
         };
         let new_device = contact
             .device_list()
-            .active_device(self.scene.profile.device_id())
+            .active_device(self.scene.profile.device_id().to_crypto())
             .expect("the new device is listed");
         correspondent
             .profile
@@ -206,7 +207,11 @@ impl Fanned {
 async fn the_core_inbox_hands_out_the_grant_of_the_new_device_on_a_bound_record() {
     let Fanned { scene, blob } = Fanned::with(true).await;
     let correspondent = &scene.correspondents[0];
-    let own_mailbox = scene.profile.load(&scene.network).unwrap().unwrap();
+    let own_mailbox = scene
+        .profile
+        .load(&SdkNetworkId::from_proto(scene.network.clone()))
+        .unwrap()
+        .unwrap();
 
     // What the core inbox reads, on a copy of the sessions table.
     let mut outcome =
@@ -246,7 +251,10 @@ async fn the_receiver_keeps_the_grant_of_the_new_device_after_one_fetch_on_the_c
     let wiring = Wiring::holding(&fanned.scene.mesh, vec![fanned.blob.clone()], Vec::new());
     let messenger = fanned.correspondent_messenger(&wiring);
     let mut receiver = messenger
-        .publish_inbox(&fanned.scene.network, &two_node_roles())
+        .publish_inbox(
+            &SdkNetworkId::from_proto(fanned.scene.network.clone()),
+            &two_node_roles(),
+        )
         .await
         .unwrap();
     assert!(!fanned.correspondent_holds_the_grant());
@@ -270,7 +278,10 @@ async fn a_stranger_causes_no_fetch_at_the_receiver() {
     let wiring = Wiring::holding(&fanned.scene.mesh, vec![fanned.blob.clone()], Vec::new());
     let messenger = fanned.correspondent_messenger(&wiring);
     let mut receiver = messenger
-        .publish_inbox(&fanned.scene.network, &two_node_roles())
+        .publish_inbox(
+            &SdkNetworkId::from_proto(fanned.scene.network.clone()),
+            &two_node_roles(),
+        )
         .await
         .unwrap();
 
@@ -290,7 +301,10 @@ async fn the_intro_queue_source_takes_the_same_confirmation() {
     let wiring = Wiring::holding(&fanned.scene.mesh, Vec::new(), vec![fanned.blob.clone()]);
     let messenger = fanned.correspondent_messenger(&wiring);
     let mut receiver = messenger
-        .publish_inbox(&fanned.scene.network, &two_node_roles())
+        .publish_inbox(
+            &SdkNetworkId::from_proto(fanned.scene.network.clone()),
+            &two_node_roles(),
+        )
         .await
         .unwrap();
     let mesh = &fanned.scene.mesh;
@@ -326,7 +340,10 @@ async fn a_directory_that_cannot_be_dialled_drops_the_grant_and_still_publishes_
     wiring.directory_down = true;
     let messenger = fanned.correspondent_messenger(&wiring);
     let mut receiver = messenger
-        .publish_inbox(&fanned.scene.network, &two_node_roles())
+        .publish_inbox(
+            &SdkNetworkId::from_proto(fanned.scene.network.clone()),
+            &two_node_roles(),
+        )
         .await
         .expect("a dial failure is no error of publish_inbox");
 
@@ -347,7 +364,10 @@ async fn the_correspondent_writes_to_the_new_device_by_put_with_no_intro() {
     let wiring = Wiring::holding(&scene.mesh, vec![fanned.blob.clone()], Vec::new());
     let messenger = fanned.correspondent_messenger(&wiring);
     let mut receiver = messenger
-        .publish_inbox(&scene.network, &two_node_roles())
+        .publish_inbox(
+            &SdkNetworkId::from_proto(scene.network.clone()),
+            &two_node_roles(),
+        )
         .await
         .unwrap();
     assert!(receiver.poll().await.unwrap().is_some());
@@ -356,10 +376,19 @@ async fn the_correspondent_writes_to_the_new_device_by_put_with_no_intro() {
     let node = format!("/ip4/10.0.0.9/tcp/4001/p2p/{}", libp2p::PeerId::random());
     let card = ContactCard::new(&scene.account.account_id().unwrap(), &[node]).unwrap();
     let intros_before = scene.mesh.intro_attempts();
-    let own_mailbox = scene.profile.load(&scene.network).unwrap().unwrap();
+    let own_mailbox = scene
+        .profile
+        .load(&SdkNetworkId::from_proto(scene.network.clone()))
+        .unwrap()
+        .unwrap();
 
     let report = messenger
-        .send(&mut receiver, &card, &scene.network, b"hello new device")
+        .send(
+            &mut receiver,
+            &card,
+            &SdkNetworkId::from_proto(scene.network.clone()),
+            b"hello new device",
+        )
         .await
         .unwrap();
 

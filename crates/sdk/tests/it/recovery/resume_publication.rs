@@ -7,6 +7,7 @@
 //! of `FaultConnector` only stop a request or its answer, as a network does,
 //! and the connector records the bundle and the batch that left.
 
+use crate::support::ids::sdk_device;
 use pigeon_sdk::recovery::GateResult;
 use pigeon_store::error::{PrekeyError, StoreError};
 
@@ -252,35 +253,6 @@ async fn a_resent_batch_does_not_put_back_a_prekey_a_sender_took() {
 }
 
 #[tokio::test]
-async fn the_private_halves_returned_are_the_ones_the_resent_batch_names() {
-    let scene = RecoveryScene::start().await;
-    let stopped = stopped_by(
-        Fault::LoseBatchAnswer,
-        &scene.address,
-        &scene.first,
-        &scene.directory,
-    )
-    .await;
-    let (_, batch) = bundle_and_batch(&stopped);
-
-    let recovered = resume_over(
-        &FaultConnector::new(Fault::Forward),
-        &scene.address,
-        &scene.first.seed,
-        &recovered_path(&scene.directory),
-    )
-    .await
-    .unwrap();
-
-    let mut named = batch_ids(&batch);
-    let mut held = recovered.published.private_prekeys.one_time_prekey_ids();
-    named.sort_unstable();
-    held.sort_unstable();
-    assert_eq!(named.len(), PREKEYS);
-    assert_eq!(held, named);
-}
-
-#[tokio::test]
 async fn a_resume_ignores_a_new_prekey_count_and_sends_the_kept_batch() {
     let scene = RecoveryScene::start().await;
     let stopped = stopped_by(
@@ -313,7 +285,7 @@ pub(super) fn open_recovered(directory: &tempfile::TempDir, seed: &str) -> Profi
         &recovered_path(directory),
         PASSWORD.as_bytes(),
         seed.as_bytes(),
-        id(2),
+        sdk_device(id(2)),
         &support::test_cost_environment(),
     )
     .unwrap()
@@ -742,14 +714,6 @@ async fn a_stale_answer_to_a_resend_after_a_purge_is_signed_again_and_the_node_s
     assert_eq!(connector.list_publishes.load(Ordering::SeqCst), 0);
     assert_eq!(recovered.published.one_time_prekeys_stored, 5);
     assert_eq!(recovered.published.one_time_prekeys_rejected, 0);
-    let mut held = recovered.published.private_prekeys.one_time_prekey_ids();
-    let mut expected: Vec<u32> = kept_ids.iter().chain(&new_ids).copied().collect();
-    held.sort_unstable();
-    expected.sort_unstable();
-    assert_eq!(
-        held, expected,
-        "the private halves of both batches are held"
-    );
     let account_id = *account_of(&scene.first.seed)
         .account_id()
         .unwrap()

@@ -5,6 +5,7 @@
 //! the one raise attempt of the process (ADR 0002 section 2.5 step 1, cases
 //! P2 to P4): every environment of a thread shares it.
 
+use super::unlock_budget::UnlockBudget as SdkUnlockBudget;
 use std::{sync::Arc, time::Duration};
 
 use pigeon_crypto::kdf::{UnlockBudget, cost::KdfCost};
@@ -15,7 +16,7 @@ use pigeon_platform::{
 };
 use pigeon_store::key_files::PlatformFiles;
 
-use super::{DraftEnvironment, Environment};
+use super::{Environment, ProfileEnvironment};
 use crate::{
     profile::Profile,
     profile::{FirstRunChoice, test_environment::UnknownMemory},
@@ -55,13 +56,13 @@ fn every_constructor_keeps_the_default_unlock_budget() {
         budget_of(&Environment::without_raise()),
         UnlockBudget::DEFAULT
     );
-    let draft = DraftEnvironment::with_ports(
+    let draft = ProfileEnvironment::with_ports(
         Box::new(UnknownMemory),
         Box::new(ManualMonotonicClock::stopped()),
     );
     assert_eq!(budget_of(draft.environment()), UnlockBudget::DEFAULT);
     assert_eq!(
-        budget_of(DraftEnvironment::system().environment()),
+        budget_of(ProfileEnvironment::system().environment()),
         UnlockBudget::DEFAULT
     );
 }
@@ -71,7 +72,7 @@ fn every_constructor_keeps_the_default_unlock_budget() {
 /// (case K2).
 #[test]
 fn the_public_open_environment_keeps_the_defaults_and_its_cost_setter_only_the_cost() {
-    let open = DraftEnvironment::for_open();
+    let open = ProfileEnvironment::for_open();
     assert_eq!(budget_of(open.environment()), UnlockBudget::DEFAULT);
     assert_eq!(
         open.environment().first_run_choice(),
@@ -79,8 +80,8 @@ fn the_public_open_environment_keeps_the_defaults_and_its_cost_setter_only_the_c
     );
 
     let max = budget_of_millis(3000);
-    let chosen = DraftEnvironment::for_open()
-        .with_unlock_budget(max)
+    let chosen = ProfileEnvironment::for_open()
+        .with_unlock_budget(SdkUnlockBudget::from_crypto(max))
         .with_first_run_choice(FirstRunChoice::PasswordOnlyIfStoreCannotAnswer)
         .with_kdf_cost(KdfCost::PRODUCTION);
     assert_eq!(budget_of(chosen.environment()), max);
@@ -104,11 +105,12 @@ fn the_budget_that_the_builder_sets_reaches_the_unlock_environment() {
 /// The public setter carries the budget to the unlock chain and changes nothing
 /// else of the environment (case K7).
 #[test]
-fn the_draft_environment_carries_the_budget_it_is_asked_for_and_nothing_else() {
+fn the_profile_environment_carries_the_budget_it_is_asked_for_and_nothing_else() {
     let max = budget_of_millis(3000);
     let min = budget_of_millis(250);
     for budget in [max, min, UnlockBudget::DEFAULT] {
-        let open = DraftEnvironment::for_open().with_unlock_budget(budget);
+        let open =
+            ProfileEnvironment::for_open().with_unlock_budget(SdkUnlockBudget::from_crypto(budget));
         assert_eq!(budget_of(open.environment()), budget);
         assert_eq!(
             open.environment().first_run_choice(),
@@ -134,7 +136,7 @@ fn every_entry_opens_the_profile_in_an_environment_with_a_set_budget() {
             &path,
             PASSWORD.as_bytes(),
             SEED,
-            &DraftEnvironment::for_open().with_unlock_budget(max),
+            &ProfileEnvironment::for_open().with_unlock_budget(SdkUnlockBudget::from_crypto(max)),
         )
         .unwrap(),
     );
@@ -142,7 +144,8 @@ fn every_entry_opens_the_profile_in_an_environment_with_a_set_budget() {
         Profile::open_existing_in(
             &path,
             PASSWORD.as_bytes(),
-            &DraftEnvironment::for_open().with_unlock_budget(budget_of_millis(250)),
+            &ProfileEnvironment::for_open()
+                .with_unlock_budget(SdkUnlockBudget::from_crypto(budget_of_millis(250))),
         )
         .unwrap(),
     );
@@ -156,7 +159,7 @@ async fn the_linking_clocks_of_the_environment_are_the_ones_of_the_profile_state
     let directory = tempfile::tempdir().unwrap();
     let manual = ManualMonotonicClock::stopped();
     manual.advance(Duration::from_secs(7));
-    let environment = DraftEnvironment::for_open()
+    let environment = ProfileEnvironment::for_open()
         .with_linking_clocks(Arc::new(SystemClock), Arc::new(manual.clone()));
 
     let profile = Profile::open_or_create_in(

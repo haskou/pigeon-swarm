@@ -19,10 +19,7 @@ use std::{
 };
 
 use pigeon_core::{inbox::intro_answers::IntroAnswers, send::fetched_lists::ListsFetched};
-use pigeon_crypto::{
-    account::AccountId, clock::Timer, device::DeviceId, device_auth::DeviceAuthPublicKey,
-    kdf::cost::KdfCost,
-};
+use pigeon_crypto::{account::AccountId, clock::Timer, device::DeviceId, kdf::cost::KdfCost};
 use pigeon_platform::clock::Clock;
 use pigeon_store::{
     database::Database, device_state::DeviceState, error::StoreError, prekey_ids::UsedPrekeyIds,
@@ -41,7 +38,10 @@ pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAutho
 pub(crate) use self::devices::grants::receive::Received;
 pub use self::devices::removal_preview::RemovalPreview;
 pub(crate) use self::devices::rotation_schedule::ROTATION_DELAY_USE;
-pub use self::devices::{own_exit, own_observation, own_records};
+pub use self::devices::{
+    own_exit, own_observation, own_records,
+    rotation_schedule::{RotationDelay, RotationDelayError},
+};
 pub use self::directory::contact_device_notices;
 pub use self::directory::trust::ContactTrust;
 pub use self::error::{NodeFaultCause, ProfileError, StoredRecord};
@@ -57,13 +57,15 @@ pub use self::sessions::device_send::{FetchedDeviceList, VerifiedListFetch};
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
 pub use self::sibling_grant_send::SiblingReport;
 use self::{
-    capability::Vault, claims::PrekeyIdClaims, devices::own_observation::EventHub,
-    directory::contact_device_notices::ContactEventHub, environment::Environment,
+    capability::Vault,
+    claims::PrekeyIdClaims,
+    devices::{own_observation::EventHub, rotation_schedule::CoreRotationDelay},
+    directory::contact_device_notices::ContactEventHub,
+    environment::Environment,
     held_lock::HeldLock,
 };
 pub use crate::linking::{InboxOutcome, MessageSender};
-use crate::{error::SdkError, linking::OwnLinking};
-pub use pigeon_core::rotation::{RotationDelay, RotationDelayError};
+use crate::{error::SdkError, identifiers::DeviceAuthPublicKey, linking::OwnLinking};
 
 /// A device's profile, open: what the device keeps between runs.
 ///
@@ -95,7 +97,7 @@ pub struct Profile {
     timer: Arc<dyn Timer>,
     /// The delay before a rotation that new draws use: the default at every
     /// open, changed by [`Profile::set_rotation_delay`] (spec section 4.5.7).
-    rotation_delay: Mutex<RotationDelay>,
+    rotation_delay: Mutex<CoreRotationDelay>,
     database: Database,
     /// The device addresses whose `DeviceList` this open already fetched (spec
     /// section 3.11.4, rule R4); in memory only, so a restart fetches again.
@@ -154,7 +156,9 @@ impl Profile {
     /// # Errors
     /// [`SdkError::Crypto`] when the derived key is not canonical.
     pub fn device_public_key(&self) -> Result<DeviceAuthPublicKey, SdkError> {
-        Ok(self.device.auth_key().public_key()?)
+        Ok(DeviceAuthPublicKey::from_crypto(
+            self.device.auth_key().public_key()?,
+        ))
     }
 
     /// The state of this device, for integration tests; only with

@@ -7,7 +7,8 @@
 //! Seeds, keys, records and signatures are real; only the transport is a
 //! double.
 
-use crate::profile::environment::DraftEnvironment;
+use crate::identifiers::DeviceId as SdkDeviceId;
+use crate::profile::environment::ProfileEnvironment;
 use pigeon_crypto::{device_auth::DeviceAuthPublicKey, identity_records::device_list::DeviceSet};
 
 use super::*;
@@ -54,7 +55,7 @@ pub(super) fn recovery_profile(directory: &tempfile::TempDir) -> (std::path::Pat
         PASSWORD,
         &seed,
         id(2),
-        &crate::profile::environment::DraftEnvironment::for_open(),
+        &crate::profile::environment::ProfileEnvironment::for_open(),
     )
     .unwrap();
     (path, profile)
@@ -68,8 +69,8 @@ fn other_profile(directory: &tempfile::TempDir) -> (std::path::PathBuf, Profile)
         &path,
         PASSWORD,
         SEED.as_bytes(),
-        id(2),
-        &DraftEnvironment::for_open(),
+        SdkDeviceId::from_crypto(id(2)),
+        &ProfileEnvironment::for_open(),
     )
     .unwrap();
     (path, profile)

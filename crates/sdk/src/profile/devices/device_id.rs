@@ -20,7 +20,10 @@ use pigeon_store::database::Database;
 
 #[cfg(test)]
 use crate::profile::stored_seed;
-use crate::profile::{Profile, ProfileError, StoredRecord};
+use crate::{
+    identifiers::DeviceId as SdkDeviceId,
+    profile::{Profile, ProfileError, StoredRecord},
+};
 
 /// The name of the record in the database. The new device's draft writes the
 /// same record when it activates (`new_device_draft`).
@@ -30,7 +33,12 @@ impl Profile {
     /// The id of this device in its account: 1 for the first device, otherwise
     /// the lowest free id it took when the profile was made (ADR 0025 A9).
     #[must_use]
-    pub const fn device_id(&self) -> DeviceId {
+    pub const fn device_id(&self) -> SdkDeviceId {
+        SdkDeviceId::from_crypto(self.device_id)
+    }
+
+    /// The id of this device as the lower crates hold it.
+    pub(crate) const fn crypto_device_id(&self) -> DeviceId {
         self.device_id
     }
 

@@ -18,12 +18,13 @@
 use std::sync::Arc;
 
 use pigeon_core::{
+    grants::gate::GrantRefusal as CoreGrantRefusal,
     outbound::{OutboundConversation, SendingDevice},
     payload::{OutgoingPayload, SizeClass},
 };
 use pigeon_crypto::{
-    account::AccountId, clock::Clock, device::DeviceId,
-    identity_records::device_list::RemoteDevice, write_grant::WriteGrant,
+    account::AccountId, clock::Clock, identity_records::device_list::RemoteDevice,
+    write_grant::WriteGrant,
 };
 use pigeon_proto::identity_records::NetworkId;
 
@@ -32,8 +33,10 @@ use crate::{
     device_account::DeviceAccount,
     directory::DirectoryClient,
     error::{GrantRefusal, SdkError},
+    identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId},
     mailbox_vault::{OwnMailboxGrant as _, load_own_mailbox_or_fault},
     port::DirectoryNode,
+    size_class::SizeClass as SdkSizeClass,
 };
 
 /// What one send puts in its payload envelope, as the caller asked: a text or
@@ -86,13 +89,15 @@ impl Profile {
         account: &DeviceAccount,
         directory: &mut DirectoryClient<N>,
         peer: &AccountId,
-        device_id: DeviceId,
-        network: &NetworkId,
-        class: SizeClass,
+        device_id: SdkDeviceId,
+        network: &SdkNetworkId,
+        class: SdkSizeClass,
         clock: Arc<dyn Clock>,
     ) -> Result<Vec<u8>, SdkError> {
+        let (device_id, network, class) =
+            (device_id.to_crypto(), network.as_proto(), class.to_core());
         if let Err(refusal) = self.held_contact_grant_refusal(peer, network)? {
-            return Err(SdkError::GrantNotSent(refusal));
+            return Err(SdkError::GrantNotSent(GrantRefusal::from_core(refusal)));
         }
         self.seal_content_for_device(
             account,
@@ -116,10 +121,10 @@ impl Profile {
         account: &DeviceAccount,
         directory: &mut DirectoryClient<N>,
         peer: &AccountId,
-        network: &NetworkId,
-        class: SizeClass,
+        network: &SdkNetworkId,
+        class: SdkSizeClass,
         clock: Arc<dyn Clock>,
-    ) -> Result<Vec<(DeviceId, Result<Vec<u8>, SdkError>)>, SdkError> {
+    ) -> Result<Vec<(SdkDeviceId, Result<Vec<u8>, SdkError>)>, SdkError> {
         self.add_correspondent(peer)?;
         let Some(read) = self.read_contact(peer)? else {
             return Ok(Vec::new());
@@ -131,13 +136,13 @@ impl Profile {
                     account,
                     directory,
                     peer,
-                    device_id,
+                    SdkDeviceId::from_crypto(device_id),
                     network,
                     class,
                     Arc::clone(&clock),
                 )
                 .await;
-            sealed.push((device_id, blob));
+            sealed.push((SdkDeviceId::from_crypto(device_id), blob));
         }
         Ok(sealed)
     }
@@ -158,7 +163,9 @@ impl Profile {
             (Some(text), Ok(grant)) => OutgoingPayload::text(text).with_grant(grant),
             (Some(text), Err(_)) => OutgoingPayload::text(text),
             (None, Ok(grant)) => OutgoingPayload::grant_only(grant),
-            (None, Err(refusal)) => return Err(SdkError::GrantNotSent(*refusal)),
+            (None, Err(refusal)) => {
+                return Err(SdkError::GrantNotSent(GrantRefusal::from_core(*refusal)));
+            }
         };
         Ok(conversation.seal_from_device(&payload, content.class, sending)?)
     }
@@ -173,7 +180,7 @@ impl Profile {
         peer: &AccountId,
         basis: &ReadContact,
         network: &NetworkId,
-    ) -> Result<Result<WriteGrant, GrantRefusal>, SdkError> {
+    ) -> Result<Result<WriteGrant, CoreGrantRefusal>, SdkError> {
         if let Err(refusal) = self.seal_refusal(peer, basis.contact.identity_doc(), network)? {
             return Ok(Err(refusal));
         }

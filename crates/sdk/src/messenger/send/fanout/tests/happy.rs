@@ -2,6 +2,7 @@
 //! The run that completes: every active device of every carried correspondent
 //! gets its one message, the records go, and nobody else is asked.
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_proto::directory::RecordKind;
 
@@ -103,7 +104,10 @@ async fn a_removed_device_sends_nothing_and_opens_no_connection() {
 
     let refused = scene
         .messenger()
-        .fan_out_grants(&scene.network, &two_node_roles())
+        .fan_out_grants(
+            &SdkNetworkId::from_proto(scene.network.clone()),
+            &two_node_roles(),
+        )
         .await;
 
     assert_eq!(refused.err(), Some(SdkError::OwnDeviceRemoved));
@@ -173,7 +177,10 @@ async fn publishing_the_inbox_runs_the_fan_out_once_the_mailbox_is_open() {
     let messenger = scene.messenger();
 
     let receiver = messenger
-        .publish_inbox(&scene.network, &one_node_roles())
+        .publish_inbox(
+            &SdkNetworkId::from_proto(scene.network.clone()),
+            &one_node_roles(),
+        )
         .await;
 
     assert!(receiver.is_ok());
@@ -196,7 +203,10 @@ async fn publishing_the_inbox_returns_its_receiver_when_the_fan_out_fails() {
     let messenger = scene.messenger();
 
     let receiver = messenger
-        .publish_inbox(&scene.network, &one_node_roles())
+        .publish_inbox(
+            &SdkNetworkId::from_proto(scene.network.clone()),
+            &one_node_roles(),
+        )
         .await;
 
     assert!(receiver.is_ok(), "the fan-out never fails the publish");

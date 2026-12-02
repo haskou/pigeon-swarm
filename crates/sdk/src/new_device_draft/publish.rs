@@ -168,7 +168,7 @@ impl<'a> KeyFacts<'a> {
     fn of(linked: &'a Linked) -> Result<Self, PublishKeysError> {
         let device = linked
             .device_list()
-            .active_device(linked.device_id())
+            .active_device(linked.device_id().to_crypto())
             .ok_or(PublishKeysError::NotTheLinkedProfile)?;
         let provisioning = linked.provisioning();
         #[expect(
@@ -180,7 +180,7 @@ impl<'a> KeyFacts<'a> {
             seed,
             account_id: provisioning.account_id(),
             keys: provisioning.identity_doc().keys(),
-            device_id: linked.device_id(),
+            device_id: linked.device_id().to_crypto(),
             device_key: *device.key(),
             listed_version: linked.device_list().version(),
         })
@@ -282,7 +282,7 @@ fn check_profile(facts: &KeyFacts<'_>, profile: &Profile) -> Result<(), PublishK
         .auth_key()
         .public_key()
         .map_err(|_| PublishKeysError::NotTheLinkedProfile)?;
-    if profile.device_id() == facts.device_id && key == facts.device_key {
+    if profile.crypto_device_id() == facts.device_id && key == facts.device_key {
         Ok(())
     } else {
         Err(PublishKeysError::NotTheLinkedProfile)

@@ -12,6 +12,7 @@
 //! `0x01` record: the grant leaves the open as a `HeldGrant` and the
 //! confirmation (`device_send/grant_confirm.rs`) decides.
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use std::fmt::Write as _;
 
 use crate::mailbox_vault::MailboxVault as _;
@@ -665,7 +666,12 @@ async fn the_hold_and_the_keep_log_nothing_and_name_no_mailbox() {
         let Linked {
             mut n, bob, first, ..
         } = the_new_device_wrote_first().await;
-        let mailbox = n.profile.load(&public()).unwrap().unwrap().mailbox_id();
+        let mailbox = n
+            .profile
+            .load(&SdkNetworkId::from_proto(public()))
+            .unwrap()
+            .unwrap()
+            .mailbox_id();
         let (_received, held) = opens_holding(&bob, &first);
         if revoked {
             let mut devices = alices_devices(&n);

@@ -42,7 +42,7 @@ fn remove_the_existing_device(scene: &Scene) {
         .expect("own key");
     let mut devices = DeviceSet::new();
     devices
-        .add(scene.profile.device_id(), own_key)
+        .add(scene.profile.device_id().to_crypto(), own_key)
         .expect("own key listed");
     let first = scene.existing.signed_list(1, &devices);
     scene

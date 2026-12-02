@@ -5,6 +5,7 @@
 //! profiles, real key files, real `SQLCipher` databases; the file system
 //! fails one operation and passes the rest to the real one.
 
+use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
 use std::io;
 
 use pigeon_platform::{
@@ -27,7 +28,7 @@ use super::{
 use crate::{
     mailbox_vault::MailboxVault as _,
     new_device_draft::{ActivationError, activate::Ports, secrets::locked},
-    profile::{Profile, environment::DraftEnvironment},
+    profile::{Profile, environment::ProfileEnvironment},
     test_file_system::{FileOverrides, Forwarding},
     test_files,
     test_network::network,
@@ -96,7 +97,7 @@ fn a_mailbox_that_does_not_open_fails_the_mailbox_step_and_cleans_up() {
     theirs
         .draft
         .mailboxes()
-        .create(&public, &SystemClock)
+        .create(&SdkNetworkId::from_proto(public.clone()), &SystemClock)
         .unwrap();
     let foreign = locked(&theirs.items).mailboxes.remove(&public).unwrap();
     locked(&ours.items).mailboxes.insert(public, foreign);
@@ -192,7 +193,10 @@ fn an_activation_whose_promotion_fails_returns_no_profile_and_leaves_no_file() {
     assert_eq!(names(&directory), Vec::<String>::new());
     assert!(still_holds_everything(&drafted));
     let profile = activate(&drafted, &database).unwrap();
-    assert_eq!(profile.device_id(), device(DEVICE));
+    assert_eq!(
+        profile.device_id(),
+        SdkDeviceId::from_crypto(device(DEVICE))
+    );
 }
 
 /// Case 17 (ADR 0025 R19): a sync that fails after the rename leaves the profile of a listed
@@ -234,11 +238,11 @@ fn an_activation_whose_directory_sync_fails_is_written_unsynced_and_erases_the_d
         &database,
         PASSWORD.as_bytes(),
         super::SEED_TEXT,
-        device(DEVICE),
-        &DraftEnvironment::for_open(),
+        SdkDeviceId::from_crypto(device(DEVICE)),
+        &ProfileEnvironment::for_open(),
     )
     .unwrap();
-    assert_eq!(opened.device_id(), device(DEVICE));
+    assert_eq!(opened.device_id(), SdkDeviceId::from_crypto(device(DEVICE)));
 }
 
 /// A step of the activation that [`RecordingOrder`] records.

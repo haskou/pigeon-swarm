@@ -8,7 +8,7 @@
 //! Real profiles, real Argon2id and real files in a temporary directory; the
 //! credential store is a scripted source, never the real bus.
 
-use crate::profile::environment::DraftEnvironment;
+use crate::profile::environment::ProfileEnvironment;
 use crate::test_files;
 use std::cell::RefCell;
 
@@ -233,7 +233,7 @@ fn a_handle_without_the_lock_removes_nothing() {
     let (path, first) = profile_with_stray_locators(&directory);
     let second = {
         Profile::sharing_the_file(|| {
-            Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+            Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
         })
         .unwrap()
     };
@@ -256,7 +256,7 @@ fn a_handle_without_a_lock_asks_the_source_nothing() {
     let (path, first) = profile_with_stray_locators(&directory);
     let second = {
         Profile::sharing_the_file(|| {
-            Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+            Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
         })
         .unwrap()
     };

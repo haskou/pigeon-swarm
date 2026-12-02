@@ -4,6 +4,8 @@
 //! device to B: the call is refused before anything is fetched, signed or stored, and the pending
 //! linking of A stays usable.
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
+use crate::verified_own_list::VerifiedOwnList as SdkVerifiedOwnList;
 use pigeon_core::account::Account;
 use pigeon_crypto::registration_id::RegistrationId;
 
@@ -57,7 +59,7 @@ async fn step_four_for_another_account_is_refused() {
             account: &account_b.handle,
             identity_doc: &account_b.doc,
             identity_doc_bytes: &account_b.identity_doc,
-            held_device_list: &account_b.held_list(),
+            held_device_list: &SdkVerifiedOwnList::from_core(account_b.held_list()),
         })
         .await;
     assert!(matches!(
@@ -81,7 +83,7 @@ async fn step_four_for_the_account_with_the_profile_of_another_is_refused() {
             account: &scene.existing.handle,
             identity_doc: &scene.existing.doc,
             identity_doc_bytes: &scene.existing.identity_doc,
-            held_device_list: &scene.existing.held_list(),
+            held_device_list: &SdkVerifiedOwnList::from_core(scene.existing.held_list()),
         })
         .await;
     assert!(matches!(
@@ -109,7 +111,7 @@ async fn step_four_for_another_device_of_the_account_is_refused() {
             account: &second_device,
             identity_doc: &scene.existing.doc,
             identity_doc_bytes: &scene.existing.identity_doc,
-            held_device_list: &scene.existing.held_list(),
+            held_device_list: &SdkVerifiedOwnList::from_core(scene.existing.held_list()),
         })
         .await;
     assert!(matches!(
@@ -134,10 +136,13 @@ async fn after_a_refusal_the_authorized_account_still_links_the_device() {
             account: &account_b.handle,
             identity_doc: &account_b.doc,
             identity_doc_bytes: &account_b.identity_doc,
-            held_device_list: &account_b.held_list(),
+            held_device_list: &SdkVerifiedOwnList::from_core(account_b.held_list()),
         })
         .await;
     assert!(refused.is_err());
     let linked = scene.apply().await.expect("applied").expect("linked");
-    assert_eq!(linked.device_key(), &key);
+    assert_eq!(
+        linked.device_key(),
+        &SdkDeviceAuthPublicKey::from_crypto(key)
+    );
 }

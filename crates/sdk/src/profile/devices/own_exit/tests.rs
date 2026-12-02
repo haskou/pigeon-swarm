@@ -4,6 +4,7 @@
 //! a standby device, the removed device that signs and sends nothing, and the
 //! deletion of the profile, its T1 item included.
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use crate::test_files;
 use std::{
     future::Future,
@@ -313,7 +314,10 @@ async fn a_messenger_over_the_profile_of_a_removed_device_sends_nothing() {
     let network = NetworkId::new(b"public".to_vec()).unwrap();
     // The receiver exists before the removal: a removed device cannot publish an
     // inbox, but one that was running when its key was revoked still holds one.
-    let mailbox = scene.profile.create(&network, clock.as_ref()).unwrap();
+    let mailbox = scene
+        .profile
+        .create(&SdkNetworkId::from_proto(network.clone()), clock.as_ref())
+        .unwrap();
     let mut inbox = Receiver::from_parts(
         &scene.profile,
         Arc::new(scene.profile.device_account().unwrap()),
@@ -336,7 +340,14 @@ async fn a_messenger_over_the_profile_of_a_removed_device_sends_nothing() {
     .unwrap();
     let messenger = Messenger::new(NoConnections, &scene.profile, clock).unwrap();
 
-    let sent = messenger.send(&mut inbox, &card, &network, b"hello").await;
+    let sent = messenger
+        .send(
+            &mut inbox,
+            &card,
+            &SdkNetworkId::from_proto(network.clone()),
+            b"hello",
+        )
+        .await;
 
     assert_eq!(sent.err(), Some(SdkError::OwnDeviceRemoved));
 }
@@ -350,7 +361,10 @@ async fn a_messenger_over_the_profile_of_a_removed_device_registers_no_inbox() {
     let roles = crate::node_roles::NodeRoles::choose(&["/node".to_owned()]).unwrap();
 
     let published = messenger
-        .publish_inbox(&NetworkId::new(b"public".to_vec()).unwrap(), &roles)
+        .publish_inbox(
+            &SdkNetworkId::from_proto(NetworkId::new(b"public".to_vec()).unwrap()),
+            &roles,
+        )
         .await;
 
     assert!(matches!(published, Err(SdkError::OwnDeviceRemoved)));
@@ -688,7 +702,10 @@ async fn a_removed_device_stops_the_poll_at_once() {
     scene.baseline();
     let clock = Arc::new(SystemClock);
     let network = NetworkId::new(b"public".to_vec()).unwrap();
-    let mailbox = scene.profile.create(&network, clock.as_ref()).unwrap();
+    let mailbox = scene
+        .profile
+        .create(&SdkNetworkId::from_proto(network.clone()), clock.as_ref())
+        .unwrap();
     // The mailbox read fails and is kept; the intro read then refuses the
     // removed device, which ends the poll with that error and not with the
     // transport error of the other source.

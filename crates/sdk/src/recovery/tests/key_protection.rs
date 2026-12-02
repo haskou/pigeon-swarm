@@ -12,7 +12,7 @@
 use super::*;
 use crate::profile::test_environment::a_locked_store;
 use crate::{
-    new_device_draft::DraftEnvironment,
+    new_device_draft::ProfileEnvironment,
     profile::{
         FirstRunChoice, KeyStoreClass, ProfileError,
         test_environment::{CountingKeyStore, Script, with_key_store},
@@ -64,7 +64,7 @@ fn candidate_choosing_on(
 ) -> RecoveryCandidate {
     let (doc, list) = records(SEED, 1, &[1]);
     let node = OneNode::answering(vec![record(doc), record(list)]);
-    let environment = DraftEnvironment::for_open().with_first_run_choice(choice);
+    let environment = ProfileEnvironment::for_open().with_first_run_choice(choice);
     runtime
         .block_on(begin_recovery_in(
             &node,

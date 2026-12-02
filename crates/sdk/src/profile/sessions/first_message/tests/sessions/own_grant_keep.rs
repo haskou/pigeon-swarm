@@ -8,8 +8,9 @@
 //! (`messenger/receiver/tests/own_grant_keep.rs` shows the receiver's side of
 //! step 5).
 
+use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
 use crate::mailbox_vault::MailboxVault as _;
-use crate::profile::environment::DraftEnvironment;
+use crate::profile::environment::ProfileEnvironment;
 use pigeon_core::{
     outbound::{OutboundConversation, SendingDevice},
     payload::{OutgoingOwnGrant, OutgoingPayload},
@@ -295,8 +296,8 @@ fn through_another_handle_before_the_keep(
             &path,
             PASSWORD.as_bytes(),
             &seed,
-            device_id,
-            &DraftEnvironment::for_open(),
+            SdkDeviceId::from_crypto(device_id),
+            &ProfileEnvironment::for_open(),
         )
     })
     .unwrap();
@@ -535,7 +536,9 @@ async fn the_hold_and_the_keep_log_nothing_and_name_no_mailbox() {
     let own_mailbox = siblings
         .two
         .profile
-        .load(&NetworkId::new(b"public".to_vec()).unwrap())
+        .load(&SdkNetworkId::from_proto(
+            NetworkId::new(b"public".to_vec()).unwrap(),
+        ))
         .unwrap()
         .unwrap()
         .mailbox_id();

@@ -29,6 +29,7 @@
     reason = "the linking futures hold a libp2p connection and the sessions; the test awaits them once, on its own stack"
 )]
 
+use crate::support::ids::{lower_device, lower_key, sdk_device};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -48,7 +49,7 @@ use pigeon_sdk::{
 };
 
 use crate::linking_support::{self, Carried, ExistingDevice, registered_mailbox};
-use crate::support::mailboxes::network;
+use crate::support::mailboxes::{lower_network, network};
 use crate::support::{
     self, displayed_seed::confirm_new_identity, message, node_process::NodeProcess,
     recording_connector::Recording,
@@ -71,7 +72,7 @@ struct Party {
     profile: Profile,
     handle: DeviceAccount,
     account_id: AccountId,
-    device: DeviceId,
+    device: pigeon_sdk::DeviceId,
     _directory: tempfile::TempDir,
 }
 
@@ -128,7 +129,7 @@ impl Party {
         to: &Self,
         text: &[u8],
     ) -> Vec<u8> {
-        self.seal_text_for(directory, (&to.account_id, to.device), text)
+        self.seal_text_for(directory, (&to.account_id, lower_device(to.device)), text)
             .await
     }
 
@@ -145,7 +146,7 @@ impl Party {
                 &self.handle,
                 directory,
                 peer,
-                device,
+                sdk_device(device),
                 text,
                 &network(),
                 SizeClass::MailboxPut,
@@ -276,7 +277,7 @@ async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
     )
     .unwrap();
     let handle = linked.device_account().unwrap();
-    assert_eq!(linked.device_id(), DeviceId::new(2).unwrap());
+    assert_eq!(linked.device_id(), sdk_device(DeviceId::new(2).unwrap()));
     assert!(linked.is_correspondent(&friend.account_id).unwrap());
     assert!(!linked.is_correspondent(&stranger.account_id).unwrap());
 
@@ -316,7 +317,7 @@ async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
     let first = friend
         .seal_text_for(
             &mut directory,
-            (&existing.account_id, linked.device_id()),
+            (&existing.account_id, lower_device(linked.device_id())),
             b"a first message to the linked device",
         )
         .await;
@@ -347,7 +348,7 @@ async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
     assert!(matches!(friend.open(&grant).await, InboxOutcome::Control));
     let held = friend.profile.received_grants().unwrap();
     assert_eq!(held.len(), 1, "C stored the grant of the linked device");
-    assert_eq!(held[0].network_id(), &network());
+    assert_eq!(held[0].network_id(), network());
 }
 
 /// Spec section 3.8.10, "Success is activation": the activation keeps the
@@ -392,9 +393,9 @@ async fn the_activated_device_keeps_the_activation_list_as_its_own_records() {
     assert!(kept.is_settled());
     assert_eq!(
         kept.device_list()
-            .active_device(linked.device_id())
+            .active_device(lower_device(linked.device_id()))
             .map(|holder| *holder.key()),
-        Some(linked.device_public_key().unwrap())
+        Some(lower_key(&linked.device_public_key().unwrap()))
     );
 }
 
@@ -417,7 +418,10 @@ async fn a_device_no_card_node_delivers_is_device_unreachable_and_the_others_are
     let (first, second) = (existing.device, linked.device_id());
     assert_eq!(
         (first, second),
-        (DeviceId::new(1).unwrap(), DeviceId::new(2).unwrap())
+        (
+            sdk_device(DeviceId::new(1).unwrap()),
+            sdk_device(DeviceId::new(2).unwrap())
+        )
     );
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
     let card = ContactCard::new(&existing.account_id, std::slice::from_ref(&address)).unwrap();
@@ -426,7 +430,7 @@ async fn a_device_no_card_node_delivers_is_device_unreachable_and_the_others_are
         Messenger::new(recording.clone(), &sender.profile, Arc::new(SystemClock)).unwrap();
     let mut outbox = sending.publish_inbox(&network(), &roles).await.unwrap();
     // The node takes no ticket for the first device of the account.
-    recording.refuse_intro_for(first);
+    recording.refuse_intro_for(lower_device(first));
 
     let report = sending
         .send(&mut outbox, &card, &network(), b"to both devices")
@@ -557,7 +561,7 @@ async fn a_linked_device_sends_its_grant_to_a_carried_correspondent_once_across_
     let carried = CarriedGrant::new(
         GrantSender::of_device(&friend.account_id, &friend_key),
         WriteGrant::new(
-            network(),
+            lower_network(),
             friend_mailbox.mailbox_id(),
             friend_mailbox.write_key(),
             friend_mailbox.registration_version(),
@@ -658,7 +662,7 @@ async fn a_correspondent_keeps_the_grant_of_the_linked_device_and_its_put_reache
     let carried = CarriedGrant::new(
         GrantSender::of_device(&friend.account_id, &friend_key),
         WriteGrant::new(
-            network(),
+            lower_network(),
             friend_mailbox.mailbox_id(),
             friend_mailbox.write_key(),
             friend_mailbox.registration_version(),
@@ -692,7 +696,7 @@ async fn a_correspondent_keeps_the_grant_of_the_linked_device_and_its_put_reache
     assert!(matches!(outcome, InboxOutcome::Control));
     let held = friend.profile.received_grants().unwrap();
     assert_eq!(held.len(), 1, "C kept the grant of the linked device");
-    assert_eq!(held[0].network_id(), &network());
+    assert_eq!(held[0].network_id(), network());
     let fetches = recording
         .events()
         .into_iter()

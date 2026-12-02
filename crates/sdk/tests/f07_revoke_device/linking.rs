@@ -31,13 +31,14 @@ use pigeon_sdk::{
         CarriedGrant, GrantSender, NewDeviceLinking, NodeAddresses, OwnDevice, ReplyEvent,
         ReplyOutcome, StepFour, WaitEnd, Watch,
     },
-    new_device_draft::{DraftEnvironment, MemoryDrafter, publish_new_device_keys},
+    new_device_draft::{MemoryDrafter, ProfileEnvironment, publish_new_device_keys},
     port::OwnMailboxNode as _,
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 use super::world::{
-    ACCOUNT_NODE, BUNDLE_NODE, Member, PREKEYS, directory_of, network, replicate_records,
+    ACCOUNT_NODE, BUNDLE_NODE, Member, PREKEYS, directory_of, lower_network, network,
+    replicate_records,
 };
 
 /// How long the new device waits for the listing.
@@ -55,7 +56,7 @@ pub async fn link_device(
 ) {
     let drafter = MemoryDrafter::new(
         password,
-        DraftEnvironment::system()
+        ProfileEnvironment::system()
             .with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy())
             .with_wall_clock(clock.wall_clock()),
     )
@@ -105,7 +106,7 @@ async fn scan_and_provision(
     let carried = CarriedGrant::new(
         GrantSender::of_device(&existing.account_id, &existing_key),
         WriteGrant::new(
-            network(),
+            lower_network(),
             mailbox.mailbox_id(),
             mailbox.write_key(),
             mailbox.registration_version(),

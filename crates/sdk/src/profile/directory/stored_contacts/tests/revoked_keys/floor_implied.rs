@@ -18,14 +18,14 @@ use pigeon_crypto::{
     write_grant::WriteGrant,
 };
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
-use pigeon_store::{
-    contact_device_notices::{ContactDeviceNotice, ContactDevicesRemoved},
-    contacts, received_grants,
-};
+use pigeon_store::{contacts, received_grants};
 
-use super::super::{Disk, PUBLIC, Person, alice, fixture::device};
+use super::{
+    super::{Disk, PUBLIC, Person, alice, fixture::device},
+    device_notices::unix_seconds,
+};
 use crate::{
-    ContactDeviceEvent, StoredContact,
+    ContactDeviceEvent, ContactDeviceNotice, ContactDevicesRemoved, StoredContact,
     error::SdkError,
     profile::{Profile, directory::address::sender_address},
     test_network::network,
@@ -163,7 +163,7 @@ impl Story {
         );
         notices
             .iter()
-            .map(|notice| (notice.device_id().get(), *notice.key()))
+            .map(|notice| (notice.device_id().get(), notice.key().to_crypto()))
             .collect()
     }
 
@@ -215,6 +215,7 @@ fn a_newer_list_whose_floor_revokes_a_live_key_deletes_its_grant_and_counts_it_i
     let story = Story::new();
     story.holding_k_and_l(&profile, 10);
     let mut events = profile.contact_device_events().unwrap();
+    let before = unix_seconds();
 
     let accepted = story.accept(&profile, &story.compacted(20)).unwrap();
 
@@ -224,6 +225,7 @@ fn a_newer_list_whose_floor_revokes_a_live_key_deletes_its_grant_and_counts_it_i
     assert_eq!(notices, []);
     assert_eq!(removed.len(), 1);
     assert_eq!(removed[0].count(), 1);
+    assert!((before..=unix_seconds()).contains(&removed[0].raised_at_unix_seconds()));
     assert!(events.try_next().is_none());
 }
 

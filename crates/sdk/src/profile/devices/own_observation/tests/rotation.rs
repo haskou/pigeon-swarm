@@ -7,6 +7,7 @@
 //! of draws matters, a scripted draw that counts its calls. The rotation itself
 //! is a separate step; the schedule is written here and gets two calls.
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use std::{cell::RefCell, collections::VecDeque, num::NonZeroU64, time::Duration};
 
 use pigeon_crypto::{
@@ -103,7 +104,7 @@ fn receive_with_draw(scene: &Scene, bytes: &[u8], draw: &dyn DelayDraw) -> Resul
         let schedule = ScheduleInputs {
             database: &profile.database,
             clock: profile.wall_clock.as_ref(),
-            delay: profile.rotation_delay(),
+            delay: profile.stored_rotation_delay(),
         };
         commit_transition(transaction, &transition, &schedule, draw).map(drop)
     })
@@ -290,7 +291,7 @@ fn offer_then_revoke_by_the_failure_rule(scene: &Scene) -> DeviceAuthPublicKey {
             &scene.account_id(),
             &scene.identity_doc(),
             &scene.offering_list(2, &devices, &offered, &[]),
-            &OfferedListing::for_test(offered),
+            &OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(offered)),
         )
         .unwrap();
     devices.revoke(&offered).unwrap();
@@ -327,7 +328,7 @@ fn a_replayed_or_own_kept_revocation_starts_no_second_rotation() {
             &scene.account_id(),
             &scene.identity_doc(),
             &scene.offering_list(2, &devices, &offered, &[]),
-            &OfferedListing::for_test(offered),
+            &OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(offered)),
         )
         .unwrap();
     devices.revoke(&offered).unwrap();

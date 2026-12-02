@@ -125,7 +125,7 @@ impl Profile {
         let kept = PublishedRecords::from_record(account_id, &held)?;
         let anchor = transition.anchor();
         let this_device = ThisDevice::new(*anchor.own_key(), anchor.listing_id());
-        if decide(kept.kept_list(), served, &this_device) != AdoptionVerdict::Adopt {
+        if decide(kept.core_list(), served, &this_device) != AdoptionVerdict::Adopt {
             return Ok(());
         }
         if let Some(failure) = before_adoption_swap() {

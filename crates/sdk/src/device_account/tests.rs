@@ -3,6 +3,7 @@
 //! what it holds. The compile-fail side (no key leaves it, no core account
 //! goes in) is in `tests/ui/fail`.
 
+use crate::identifiers::{DeviceId as SdkDeviceId, RegistrationId as SdkRegistrationId};
 use pigeon_core::{account::Account, error::CoreError};
 use pigeon_crypto::{
     error::SeedError,
@@ -27,7 +28,10 @@ fn the_device_account_of_a_profile_is_the_account_the_profile_keeps() {
 
     assert_eq!(&handle.account_id().unwrap(), profile.account_id());
     assert_eq!(handle.device_id(), profile.device_id());
-    assert_eq!(handle.registration_id(), profile.device().registration_id());
+    assert_eq!(
+        handle.registration_id(),
+        SdkRegistrationId::from_crypto(profile.device().registration_id())
+    );
 }
 
 #[test]
@@ -39,9 +43,12 @@ fn a_device_account_from_seed_bytes_names_a_bad_character_by_index_without_echoi
     let input = format!("{marker}{tail}");
     assert_eq!(input.len(), 64);
 
-    let error = DeviceAccount::from_seed_bytes(input.as_bytes(), RegistrationId::generate())
-        .err()
-        .unwrap();
+    let error = DeviceAccount::from_seed_bytes(
+        input.as_bytes(),
+        SdkRegistrationId::from_crypto(RegistrationId::generate()),
+    )
+    .err()
+    .unwrap();
 
     assert!(matches!(
         error,
@@ -63,12 +70,20 @@ fn a_device_account_from_seed_bytes_names_a_bad_character_by_index_without_echoi
 fn a_device_account_from_seed_bytes_is_the_first_device_of_its_account() {
     let registration_id = RegistrationId::generate();
 
-    let handle = DeviceAccount::from_seed_bytes(SEED, registration_id).unwrap();
+    let handle =
+        DeviceAccount::from_seed_bytes(SEED, SdkRegistrationId::from_crypto(registration_id))
+            .unwrap();
     let core = Account::from_seed_bytes(SEED, registration_id).unwrap();
 
-    assert_eq!(handle.device_id(), core.device_id());
+    assert_eq!(
+        handle.device_id(),
+        SdkDeviceId::from_crypto(core.device_id())
+    );
     assert_eq!(handle.device_id().get(), 1);
-    assert_eq!(handle.registration_id(), registration_id);
+    assert_eq!(
+        handle.registration_id(),
+        SdkRegistrationId::from_crypto(registration_id)
+    );
     assert_eq!(handle.account_id().unwrap(), core.account_id().unwrap());
 }
 
@@ -76,7 +91,11 @@ fn wipes<T: ZeroizeOnDrop>(_held: &T) {}
 
 #[test]
 fn the_device_account_holds_only_a_seed_that_wipes_on_drop() {
-    let handle = DeviceAccount::from_seed_bytes(SEED, RegistrationId::generate()).unwrap();
+    let handle = DeviceAccount::from_seed_bytes(
+        SEED,
+        SdkRegistrationId::from_crypto(RegistrationId::generate()),
+    )
+    .unwrap();
 
     // The exhaustive pattern breaks the build when a field is added: a new
     // field must be looked at here before it can hold a secret of its own.

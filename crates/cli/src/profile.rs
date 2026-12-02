@@ -16,7 +16,7 @@ use pigeon_platform::{
 };
 use pigeon_sdk::{
     Profile, ProfileError, RecoveryError,
-    new_device_draft::DraftEnvironment,
+    new_device_draft::ProfileEnvironment,
     profile::{FirstRunChoice, KeyProtection, KeyStoreClass},
 };
 use zeroize::Zeroizing;
@@ -107,13 +107,13 @@ fn open_with_password(path: &Path, password: &[u8]) -> Result<Profile, CommandEr
 /// `open_with_password`, the check of [`new_profile_password`], the creation
 /// of `create-identity` and the recovery of `recover` (the candidate keeps it
 /// for activate, resume, finish and give up). It is the one of the default
-/// entries of the SDK ([`DraftEnvironment::for_open`]), so a product build
+/// entries of the SDK ([`ProfileEnvironment::for_open`]), so a product build
 /// reads and writes key files at the product Argon2id cost and no other (ADR
 /// 0002 section 2.3). It names no cost: a product build of this crate has
 /// none to give. The binary that the integration tests spawn is such a build.
 #[cfg(not(test))]
-pub(crate) fn profile_environment() -> DraftEnvironment {
-    DraftEnvironment::for_open()
+pub(crate) fn profile_environment() -> ProfileEnvironment {
+    ProfileEnvironment::for_open()
 }
 
 /// The environment of the unit tests of this crate: the product one at the
@@ -121,8 +121,8 @@ pub(crate) fn profile_environment() -> DraftEnvironment {
 /// `test-support` feature of `pigeon-crypto` can name (a dev-only edge, ADR 0004
 /// section 9). No variable, flag or file selects it: the `cfg(test)` build does.
 #[cfg(test)]
-pub(crate) fn profile_environment() -> DraftEnvironment {
-    DraftEnvironment::for_open().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy())
+pub(crate) fn profile_environment() -> ProfileEnvironment {
+    ProfileEnvironment::for_open().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy())
 }
 
 /// The T1 notice of ADR 0008 section 2.3 (the table), shown once when a profile

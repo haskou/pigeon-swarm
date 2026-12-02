@@ -11,6 +11,7 @@
 //! window runs before the window ends, whatever the load of the host, and a
 //! deadline that expires means the driver did not do the work.
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use std::time::Duration;
 
 use pigeon_crypto::clock::{Timer, timeout};
@@ -53,13 +54,9 @@ pub(super) async fn driven<T>(
     let queue = Queue::default().logging_into(scene.mesh.clone());
     let roles = two_node_roles();
     let stop = Notify::new();
-    let driver = messenger.run_rotations_while_unlocked(
-        &scene.network,
-        &roles,
-        &queue,
-        tick,
-        stop.notified(),
-    );
+    let network = SdkNetworkId::from_proto(scene.network.clone());
+    let driver =
+        messenger.run_rotations_while_unlocked(&network, &roles, &queue, tick, stop.notified());
     let play = async {
         let result = script(scene).await;
         stop.notify_one();

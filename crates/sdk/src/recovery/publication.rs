@@ -121,7 +121,7 @@ pub(super) async fn publish_device_keys<N: DirectoryNode>(
     what: ToPublish,
     request: &KeysRequest<'_>,
 ) -> Result<Published, RecoveryError> {
-    let (pending, private_prekeys) = match what {
+    let pending = match what {
         ToPublish::Again(pending) => {
             let reached = Reached {
                 node_address: request.node_address,
@@ -146,15 +146,6 @@ pub(super) async fn publish_device_keys<N: DirectoryNode>(
         pending,
     )
     .await?;
-    // A message signed again added private keys to the sealed set after the set
-    // above was read: the ones returned are the ones the sent batch names.
-    let private_prekeys = if sent.signed_again {
-        profile
-            .load_held_private_prekeys()
-            .map_err(SdkError::from)?
-    } else {
-        private_prekeys
-    };
     Ok(Published {
         account_id: *request
             .account
@@ -163,23 +154,24 @@ pub(super) async fn publish_device_keys<N: DirectoryNode>(
             .as_bytes(),
         one_time_prekeys_stored: sent.receipt.stored,
         one_time_prekeys_rejected: sent.receipt.rejected,
-        private_prekeys,
     })
 }
 
 /// A kept publication for this node (`kept_for_this_node` decided it), to be
 /// sent again: the device must not be removed, and the private halves are
 /// loaded **before** the first request, so a set that does not open sends
-/// nothing.
+/// nothing. The loaded halves are only a check: they are wiped here.
 fn reload(
     profile: &Profile,
     pending: PendingPublication,
-) -> Result<(PendingPublication, PrivatePrekeys), RecoveryError> {
+) -> Result<PendingPublication, RecoveryError> {
     let _ = profile.refuse_sending_when_removed()?;
-    let held = profile
-        .load_held_private_prekeys()
-        .map_err(SdkError::from)?;
-    Ok((pending, held))
+    drop(
+        profile
+            .load_held_private_prekeys()
+            .map_err(SdkError::from)?,
+    );
+    Ok(pending)
 }
 
 /// Nothing was sent: sign the bundle and the batch, write the record, then keep
@@ -189,12 +181,12 @@ fn start<N: DirectoryNode>(
     profile: &Profile,
     request: &KeysRequest<'_>,
     room: PublicationRoom,
-) -> Result<(PendingPublication, PrivatePrekeys), RecoveryError> {
+) -> Result<PendingPublication, RecoveryError> {
     // A removed device publishes no bundle (ADR 0027 section 2.4).
     let _ = profile.refuse_sending_when_removed()?;
     let (pending, private_prekeys) = sign_publication(directory, profile, request, room)?;
     profile.keep_publication::<RecoveryError>(&pending, &private_prekeys)?;
-    Ok((pending, private_prekeys))
+    Ok(pending)
 }
 
 /// Signs the bundle and the batch `room` allows for the node of `directory`, and

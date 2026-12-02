@@ -11,7 +11,7 @@
 //! have nothing to check and return.
 
 use super::*;
-use crate::profile::environment::DraftEnvironment;
+use crate::profile::environment::ProfileEnvironment;
 
 /// Whether the open refused the database name the way the store does for a name it
 /// cannot make safe: an invalid input, before any file is written.
@@ -47,13 +47,13 @@ fn a_profile_opens_through_a_symlinked_database_file_with_the_key_file_of_its_ta
     };
     let device_key = {
         public_key_of(
-            &Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+            &Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
                 .unwrap(),
         )
     };
 
     let through_the_link = {
-        Profile::open_existing_in(&link, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+        Profile::open_existing_in(&link, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
             .unwrap()
     };
 
@@ -72,7 +72,11 @@ fn the_check_of_a_new_profile_sees_the_profile_on_either_spelling() {
 
     for spelling in [&path, &link] {
         assert!(matches!(
-            Profile::check_new_in(spelling, PASSWORD.as_bytes(), &DraftEnvironment::for_open()),
+            Profile::check_new_in(
+                spelling,
+                PASSWORD.as_bytes(),
+                &ProfileEnvironment::for_open()
+            ),
             Err(ProfileError::AlreadyExists)
         ));
     }

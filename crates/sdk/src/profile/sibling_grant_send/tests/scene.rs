@@ -5,7 +5,8 @@
 //! a kept own list that names them all. Device 1 is the rotating device; the
 //! siblings are the others. The only double is the network (`mesh`).
 
-use crate::profile::environment::DraftEnvironment;
+use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
+use crate::profile::environment::ProfileEnvironment;
 use std::{
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -111,8 +112,8 @@ impl Household {
                 &directory.path().join("profile.db"),
                 PASSWORD.as_bytes(),
                 seed,
-                DeviceId::new(id).unwrap(),
-                &DraftEnvironment::for_open(),
+                SdkDeviceId::from_crypto(DeviceId::new(id).unwrap()),
+                &ProfileEnvironment::for_open(),
             )
             .unwrap();
             let account = profile.account(seed).unwrap();
@@ -137,7 +138,9 @@ impl Household {
                 .unwrap();
             // A mailbox in `public`: the keep of a sibling's grant needs one
             // (spec section 4.5.5, step 4 of the own-device keep rule).
-            profile.create(&public(), &TestClock).unwrap();
+            profile
+                .create(&SdkNetworkId::from_proto(public()), &TestClock)
+                .unwrap();
             mesh.serve_bundle(
                 *own_id.as_bytes(),
                 id,

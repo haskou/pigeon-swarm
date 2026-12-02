@@ -26,7 +26,8 @@ const FINGERPRINT: &str = "0123-4567-89AB-CDEF";
 fn line(kind: OwnDeviceNoticeKind) -> NoticeLine {
     NoticeLine {
         kind,
-        device: kind.names_a_key().then(|| (7, FINGERPRINT.to_owned())),
+        // Every kind but `ObservationFull` names a key.
+        device: (kind != OwnDeviceNoticeKind::ObservationFull).then(|| (7, FINGERPRINT.to_owned())),
         removed_count: None,
         list_version: 12,
     }

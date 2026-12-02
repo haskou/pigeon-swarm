@@ -5,6 +5,7 @@
 //! the link, nothing of the rotation is left: the mailbox keeps its version and its write key. A
 //! real profile on a `SQLCipher` file with really signed own lists; nothing is a double.
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use std::time::Duration;
 
 use pigeon_core::rotation::rounds::DueRound;
@@ -43,7 +44,9 @@ pub(crate) fn handed_out_round() -> (Scene, DueRound) {
 pub(crate) fn mailbox(scene: &Scene) -> OwnMailbox {
     scene
         .profile
-        .load(&NetworkId::new(b"public".to_vec()).unwrap())
+        .load(&SdkNetworkId::from_proto(
+            NetworkId::new(b"public".to_vec()).unwrap(),
+        ))
         .unwrap()
         .unwrap()
 }

@@ -9,7 +9,6 @@ use pigeon_crypto::{
     identity_records::{device_list::DeviceSet, identity_doc::VerifiedIdentityDoc},
     seed::Seed,
 };
-use pigeon_proto::identity_records::NetworkId;
 
 use super::{
     error::RecoveryError,
@@ -18,9 +17,10 @@ use super::{
 use crate::{
     directory::{DirectoryClient, FetchKind},
     error::SdkError,
+    identifiers::NetworkId,
     peer::verify_identity_doc,
     port::DirectoryConnector,
-    profile::environment::DraftEnvironment,
+    profile::environment::ProfileEnvironment,
 };
 
 /// An account found on a node for a typed seed, before it is activated. Holds
@@ -39,7 +39,7 @@ pub struct RecoveryCandidate {
     /// activation, the resume, the finishing, the giving up and the exits of
     /// this candidate create or open is in it, so the profile keeps its
     /// Argon2id cost for its whole life.
-    pub(super) environment: DraftEnvironment,
+    pub(super) environment: ProfileEnvironment,
 }
 
 impl RecoveryCandidate {
@@ -52,8 +52,13 @@ impl RecoveryCandidate {
 
     /// The networks the account's `IdentityDoc` lists.
     #[must_use]
-    pub fn networks(&self) -> &[NetworkId] {
-        self.identity_doc.network_ids()
+    pub fn networks(&self) -> Vec<NetworkId> {
+        self.identity_doc
+            .network_ids()
+            .iter()
+            .cloned()
+            .map(NetworkId::from_proto)
+            .collect()
     }
 
     /// Every device the fetched list names, revoked ones included.
@@ -97,7 +102,7 @@ pub async fn begin_recovery<C: DirectoryConnector>(
         connector,
         node_address,
         typed_seed,
-        DraftEnvironment::for_open(),
+        ProfileEnvironment::for_open(),
     )
     .await
 }
@@ -113,7 +118,7 @@ pub async fn begin_recovery_in<C: DirectoryConnector>(
     connector: &C,
     node_address: &str,
     typed_seed: &str,
-    environment: DraftEnvironment,
+    environment: ProfileEnvironment,
 ) -> Result<RecoveryCandidate, RecoveryError> {
     #[expect(
         clippy::disallowed_methods,

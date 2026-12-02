@@ -17,15 +17,15 @@ use std::{
     time::Duration,
 };
 
+use crate::identifiers::NetworkId;
 use pigeon_crypto::clock::{Timer, timeout};
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_platform::timer::TokioTimer;
-use pigeon_proto::identity_records::NetworkId;
 use tokio::sync::Notify;
 
 use super::{NetworkNodes, OwnListRecheck};
-use crate::test_network::network;
+use crate::test_network::sdk_network as network;
 use crate::{
     error::{SdkError, TransportError},
     linking::ListNode,

@@ -5,6 +5,8 @@
 //! signed lists. Both parties sign with the one account's keys; each keeps its
 //! own `IdentityDoc`, as two devices do.
 
+use crate::identifiers::DeviceId as SdkDeviceId;
+use crate::size_class::SizeClass as SdkSizeClass;
 use pigeon_core::inbox::{OpenOutcome, ReceivingDevice};
 use pigeon_crypto::session::{peer::SessionPeer, stored::StoredSessions};
 use pigeon_crypto::{
@@ -224,8 +226,8 @@ pub(super) async fn sibling_send(from: &Party, to: &mut Party) -> Result<Vec<u8>
         .seal_grant_for_sibling(
             &handle,
             &mut to.served,
-            to.account.device_id(),
-            (&own_mailbox_grant(), SizeClass::MailboxPut),
+            SdkDeviceId::from_crypto(to.account.device_id()),
+            (&own_mailbox_grant(), SdkSizeClass::MailboxPut),
             clock(),
         )
         .await

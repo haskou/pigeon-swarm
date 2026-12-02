@@ -62,7 +62,7 @@ impl Profile {
                 self.vault.replace_prekeys_in(
                     transaction,
                     self.device().registration_id(),
-                    self.device_id(),
+                    self.crypto_device_id(),
                     &sealed,
                     &prekeys,
                 )?;

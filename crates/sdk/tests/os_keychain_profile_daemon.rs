@@ -31,6 +31,7 @@
 
 mod support;
 
+use crate::support::ids::sdk_device;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -50,14 +51,14 @@ use pigeon_sdk::{
         CarriedGrant, GrantSender, NewDeviceLinking, NodeAddresses, OwnDevice, ReplyEvent,
         ReplyOutcome, StepFour, WaitEnd, Watch,
     },
-    new_device_draft::{DraftEnvironment, MemoryDrafter},
+    new_device_draft::{MemoryDrafter, ProfileEnvironment},
     port::{DirectoryConnector, OwnMailboxNode as _},
 };
 use pigeon_sdk::{Profile, ProfileError};
 use pigeon_store::key_files::{KeyFiles, PlatformFiles};
 use pigeon_store::own_mailboxes::OwnMailbox;
 use support::displayed_seed::confirm_new_identity;
-use support::mailboxes::{network, registered_mailbox};
+use support::mailboxes::{lower_network, registered_mailbox};
 use support::node_process::NodeProcess;
 
 const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
@@ -153,7 +154,11 @@ fn create(database: &Path) -> Result<Profile, ProfileError> {
 }
 
 fn open(database: &Path) -> Result<Profile, ProfileError> {
-    Profile::open_existing_in(database, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+    Profile::open_existing_in(
+        database,
+        PASSWORD.as_bytes(),
+        &ProfileEnvironment::for_open(),
+    )
 }
 
 #[test]
@@ -433,7 +438,7 @@ async fn first_device(path: &Path, node_address: &str) -> (Profile, DeviceAccoun
     let profile = Profile::open_existing_in(
         path,
         EXISTING_PASSWORD.as_bytes(),
-        &DraftEnvironment::for_open(),
+        &ProfileEnvironment::for_open(),
     )
     .unwrap();
     let account = profile.device_account().unwrap();
@@ -455,7 +460,7 @@ async fn provision(
     let carried = CarriedGrant::new(
         GrantSender::of_device(account_id, &existing_key),
         WriteGrant::new(
-            network(),
+            lower_network(),
             mailbox.mailbox_id(),
             mailbox.write_key(),
             mailbox.registration_version(),
@@ -529,7 +534,7 @@ async fn link_a_new_device(directory: &Path, addresses: &[String]) -> PathBuf {
     let existing_linking = existing.linking().clone();
 
     // The new device confirms and replies.
-    let drafter = MemoryDrafter::new(NEW_DEVICE_PASSWORD, DraftEnvironment::system()).unwrap();
+    let drafter = MemoryDrafter::new(NEW_DEVICE_PASSWORD, ProfileEnvironment::system()).unwrap();
     linking.confirm_account_number().unwrap();
     let nodes = NodeAddresses {
         own_node: addresses[NEW_DEVICE_NODE].clone(),
@@ -597,7 +602,7 @@ async fn link_a_new_device(directory: &Path, addresses: &[String]) -> PathBuf {
     .unwrap() else {
         panic!("the verified listing lists the device");
     };
-    assert_eq!(linked.device_id(), DeviceId::new(2).unwrap());
+    assert_eq!(linked.device_id(), sdk_device(DeviceId::new(2).unwrap()));
     let path = directory.join("new-device.db");
     let profile = tokio::task::block_in_place(|| drafter.activate(&linked, &path)).unwrap();
     assert_eq!(profile.key_protection().unwrap(), KeyProtection::OsKeychain);
@@ -642,10 +647,14 @@ async fn a_linked_profile_on_a_real_keyring_is_t1_and_reopens() {
     );
     assert!(!sibling(&path, ".t1-attempts").exists());
     let reopened = reopened.expect("the linked profile reopens on T1");
-    assert_eq!(reopened.device_id(), DeviceId::new(2).unwrap());
+    assert_eq!(reopened.device_id(), sdk_device(DeviceId::new(2).unwrap()));
     drop(spawned);
 }
 
 fn open_as(database: &Path, password: &str) -> Result<Profile, ProfileError> {
-    Profile::open_existing_in(database, password.as_bytes(), &DraftEnvironment::for_open())
+    Profile::open_existing_in(
+        database,
+        password.as_bytes(),
+        &ProfileEnvironment::for_open(),
+    )
 }

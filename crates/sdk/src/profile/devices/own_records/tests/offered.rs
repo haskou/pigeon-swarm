@@ -3,6 +3,7 @@
 //! (ADR 0025 A9, "The record of K") in a real profile: a `SQLCipher` file, real
 //! signatures, a restart is the file opened again.
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use crate::test_seed::device_id;
 use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::{
@@ -122,7 +123,7 @@ fn keep_offering(
         &person.account_id(),
         doc,
         list,
-        &crate::linking::OfferedListing::for_test(*key),
+        &crate::linking::OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(*key)),
     )
 }
 
@@ -572,7 +573,10 @@ fn a_kept_list_that_offers_an_unsettled_key_is_flagged_and_a_settled_one_is_not(
 
     // The kept list lists the key as active: handing it out republishes it.
     assert!(!unsettled.is_settled());
-    assert_eq!(unsettled.unsettled_offered_keys(), [key]);
+    assert_eq!(
+        unsettled.unsettled_offered_keys(),
+        [SdkDeviceAuthPublicKey::from_crypto(key)]
+    );
     assert!(matches!(
         unsettled.records_to_hand_out(),
         Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState))

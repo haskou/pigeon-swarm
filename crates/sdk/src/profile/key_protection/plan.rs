@@ -28,6 +28,10 @@ use super::super::{Environment, Profile, ProfileError};
 /// derived from an error: no `Default`, no parse, so a caller that does not
 /// name it cannot get the password-only tier on a machine whose store answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the two choices of the first run (follow the selection, or password only if the store cannot answer)"
+)]
 pub enum FirstRunChoice {
     /// Follow the selection: a store that cannot answer now is a temporary
     /// error, the user retries, and nothing is written but the record of the

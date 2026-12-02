@@ -3,7 +3,9 @@
 //! records, a real profile and real libsignal sessions; only the directory wire
 //! is scripted. Each test names the rule it holds.
 
+use crate::identifiers::{DeviceAuthPublicKey as SdkDeviceAuthPublicKey, DeviceId as SdkDeviceId};
 use crate::test_seed::device_id as device;
+use crate::verified_own_list::VerifiedOwnList as SdkVerifiedOwnList;
 use std::time::Duration;
 
 use pigeon_core::own_list::VerifiedOwnList;
@@ -62,9 +64,12 @@ async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_first
     let key = permanent_key();
     let mut scene = confirmed(&key).await;
     let linked = scene.apply().await.expect("applied").expect("linked");
-    assert_eq!(linked.device_id(), device(2));
+    assert_eq!(linked.device_id(), SdkDeviceId::from_crypto(device(2)));
     assert_eq!(linked.list_version(), 2);
-    assert_eq!(linked.device_key(), &key);
+    assert_eq!(
+        linked.device_key(),
+        &SdkDeviceAuthPublicKey::from_crypto(key)
+    );
     let published = scene.node.published();
     let [bytes] = published.as_slice() else {
         panic!("exactly one list is published");
@@ -102,7 +107,10 @@ async fn the_grants_of_the_reply_are_stored_under_the_address_of_the_new_device_
     let [stored] = held.as_slice() else {
         panic!("the one grant of the reply is stored");
     };
-    assert_eq!(stored.sender(), &GrantSender::of_device(&account_id, &key));
+    assert_eq!(
+        stored.sender(),
+        &GrantSender::of_device(&account_id, &SdkDeviceAuthPublicKey::from_crypto(key))
+    );
     assert_eq!(stored.network_id().as_bytes(), b"public");
     assert_eq!(publishes(&scene), 1);
 }
@@ -289,7 +297,7 @@ async fn no_publish_request_starts_at_the_deadline() {
     let refused = publish_listing(
         &mut scene.directory,
         &context,
-        &super::OfferedListing::for_test(key),
+        &super::OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(key)),
         &held,
         &held,
     )
@@ -304,7 +312,7 @@ async fn an_answer_lost_after_the_node_stored_the_list_is_learned_by_a_fetch() {
     let mut scene = confirmed(&key).await;
     scene.node.script(&[Publish::Lost { stored: true }]);
     let linked = scene.apply().await.expect("applied").expect("linked");
-    assert_eq!(linked.device_id(), device(2));
+    assert_eq!(linked.device_id(), SdkDeviceId::from_crypto(device(2)));
     assert_eq!(
         grants_held(&scene),
         1,
@@ -410,7 +418,7 @@ async fn a_revocation_the_node_hides_is_not_lost_from_the_new_list() {
             account: &scene.existing.handle,
             identity_doc: &scene.existing.doc,
             identity_doc_bytes: &scene.existing.identity_doc,
-            held_device_list: &held_verified,
+            held_device_list: &SdkVerifiedOwnList::from_core(held_verified),
         })
         .await
         .expect("applied")
@@ -423,7 +431,7 @@ async fn a_revocation_the_node_hides_is_not_lost_from_the_new_list() {
     assert_eq!(list.version(), 3);
     assert_eq!(
         linked.device_id(),
-        device(2),
+        SdkDeviceId::from_crypto(device(2)),
         "the id of a revoked key is free again (ADR 0011 section 2.6, merge list, point 2)"
     );
 }

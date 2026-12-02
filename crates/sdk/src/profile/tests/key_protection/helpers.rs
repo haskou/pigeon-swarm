@@ -5,7 +5,7 @@
 
 pub(super) use super::super::helpers::kind_on_disk;
 use super::*;
-use crate::profile::environment::DraftEnvironment;
+use crate::profile::environment::ProfileEnvironment;
 pub(super) use crate::test_files::sibling;
 
 /// The kind byte of tier T1, `os-keychain` (ADR 0008 section 2.8).
@@ -81,14 +81,14 @@ pub(super) fn create_choosing_on(
             path,
             PASSWORD.as_bytes(),
             SEED,
-            &DraftEnvironment::for_open().with_first_run_choice(choice),
+            &ProfileEnvironment::for_open().with_first_run_choice(choice),
         )
     })
 }
 
 pub(super) fn open_on(store: &CountingKeyStore, path: &Path) -> Result<Profile, ProfileError> {
     with_key_store(store, || {
-        Profile::open_existing_in(path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+        Profile::open_existing_in(path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
     })
 }
 

@@ -6,6 +6,7 @@
 //! without it, or with a list whose signer recorded another change, is refused
 //! and writes nothing.
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     error::RecordError,
@@ -224,7 +225,7 @@ fn the_failure_rule_tombstone_of_an_offered_key_rides_with_the_revocation() {
             &scene.account_id(),
             &scene.identity_doc(),
             &scene.offering_list(3, &devices, &offered, &[]),
-            &OfferedListing::for_test(offered),
+            &OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(offered)),
         )
         .unwrap();
     devices.revoke(&sibling).unwrap();

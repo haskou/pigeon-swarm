@@ -8,7 +8,7 @@
 //! the counting store of `profile::test_environment`, installed on the thread
 //! while the draft is made, so the environment of the draft holds it.
 
-use crate::profile::environment::DraftEnvironment;
+use crate::profile::environment::ProfileEnvironment;
 use crate::profile::environment::kdf_cost_of_this_build;
 use std::{
     io,
@@ -180,7 +180,7 @@ fn a_linked_profile_on_an_answering_store_is_t1_with_the_draft_root_key() {
     let database = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
     let drafted = drafted_on(&store);
-    let draft_key = *drafted.draft.device_key();
+    let draft_key = drafted.draft.device_key();
 
     let linked = activate_on(&store, &drafted, &database, &PlatformFiles).unwrap();
     assert_eq!(linked.key_protection().unwrap(), KeyProtection::OsKeychain);
@@ -190,7 +190,7 @@ fn a_linked_profile_on_an_answering_store_is_t1_with_the_draft_root_key() {
             Profile::open_existing_in(
                 &database,
                 PASSWORD.as_bytes(),
-                &DraftEnvironment::for_open(),
+                &ProfileEnvironment::for_open(),
             )
         })
     }
@@ -207,7 +207,7 @@ fn a_linked_profile_on_an_answering_store_is_t1_with_the_draft_root_key() {
     // device key of the draft is the one of the profile.
     assert_eq!(
         reopened.device().auth_key().public_key().unwrap(),
-        draft_key
+        draft_key.to_crypto()
     );
     assert_eq!(store.item_names(), names_created);
     assert!(!attempt_list_path(&database).exists());

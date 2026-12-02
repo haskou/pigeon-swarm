@@ -5,7 +5,8 @@
 //! real ones; the faults of `FaultConnector` only stop a request or its
 //! answer, as a network does.
 
-use pigeon_sdk::new_device_draft::DraftEnvironment;
+use crate::support::ids::sdk_device;
+use pigeon_sdk::new_device_draft::ProfileEnvironment;
 use pigeon_store::error::{KeyFileError, PrekeyError, StoreError};
 
 use super::*;
@@ -81,7 +82,7 @@ async fn a_recovery_that_stopped_after_its_list_was_taken_resumes_without_a_seco
     )
     .await
     .unwrap();
-    assert_eq!(again.device_id().unwrap(), id(3));
+    assert_eq!(again.device_id().unwrap(), sdk_device(id(3)));
     drop(again);
     let connector = FaultConnector::new(Fault::Forward);
 
@@ -117,11 +118,11 @@ async fn a_recovery_that_stopped_after_its_list_was_taken_resumes_without_a_seco
         &recovered_path(&scene.directory),
         PASSWORD.as_bytes(),
         scene.first.seed.as_bytes(),
-        id(2),
+        sdk_device(id(2)),
         &support::test_cost_environment(),
     )
     .unwrap();
-    assert_eq!(reopened.device_id(), id(2));
+    assert_eq!(reopened.device_id(), sdk_device(id(2)));
 }
 
 #[tokio::test]
@@ -239,7 +240,7 @@ async fn a_profile_that_never_sent_its_list_is_not_resumed_and_the_id_is_not_bur
             &recovered_path(&scene.directory),
             PASSWORD.as_bytes(),
             scene.first.seed.as_bytes(),
-            id(2),
+            sdk_device(id(2)),
             &support::test_cost_environment(),
         )
         .unwrap(),
@@ -288,7 +289,7 @@ async fn a_resume_on_a_profile_no_recovery_made_is_refused_though_the_list_holds
             &recovered_path(&scene.directory),
             PASSWORD.as_bytes(),
             scene.first.seed.as_bytes(),
-            id(2),
+            sdk_device(id(2)),
             &support::test_cost_environment(),
         )
         .unwrap(),
@@ -450,7 +451,7 @@ mod race {
     fn two_activations_on_one_path_leave_one_profile_and_the_loser_removes_nothing() {
         let (_node, address) = NodeProcess::busy_identities();
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let first = runtime.block_on(first_device_in(&address, DraftEnvironment::for_open()));
+        let first = runtime.block_on(first_device_in(&address, ProfileEnvironment::for_open()));
         let directory = tempfile::tempdir().unwrap();
         let path = recovered_path(&directory);
         let barrier = std::sync::Barrier::new(2);
@@ -502,11 +503,11 @@ mod race {
             &path,
             PASSWORD.as_bytes(),
             first.seed.as_bytes(),
-            id(2),
-            &DraftEnvironment::for_open(),
+            sdk_device(id(2)),
+            &ProfileEnvironment::for_open(),
         )
         .unwrap();
-        assert_eq!(reopened.device_id(), id(2));
+        assert_eq!(reopened.device_id(), sdk_device(id(2)));
         assert_eq!(
             runtime.block_on(served_ids(&address, &first.seed)),
             vec![1, 2]

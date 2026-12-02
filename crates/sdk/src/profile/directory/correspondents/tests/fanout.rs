@@ -5,6 +5,7 @@
 //! network is in, never made, or removed after its entry was recorded; the
 //! correspondent lists a network or not.
 
+use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use pigeon_crypto::{
     account::AccountId, device_auth::DeviceAuthPublicKey,
     identity_records::device_list::RemoteDevice, write_grant::WriteGrant,
@@ -205,7 +206,11 @@ impl Outstanding {
         let grant = WriteGrant::parse(&record).unwrap();
         self.owner
             .profile
-            .store_linked_device_grants(&GrantSender::of_device(&self.peer, key), &[grant], key)
+            .store_linked_device_grants(
+                &GrantSender::of_device(&self.peer, &SdkDeviceAuthPublicKey::from_crypto(*key)),
+                &[grant],
+                key,
+            )
             .unwrap();
     }
 

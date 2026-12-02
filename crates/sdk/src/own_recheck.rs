@@ -17,10 +17,9 @@
 
 use std::time::Duration;
 
-use pigeon_proto::identity_records::NetworkId;
-
 use crate::{
-    directory::DirectoryClient, error::SdkError, port::DirectoryConnector, profile::Profile,
+    directory::DirectoryClient, error::SdkError, identifiers::NetworkId, port::DirectoryConnector,
+    profile::Profile,
 };
 use pigeon_crypto::{account::AccountId, identity_records::AccountKeys};
 

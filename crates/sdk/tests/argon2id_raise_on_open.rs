@@ -4,7 +4,7 @@
 //!
 //! An integration test is built against the product variant of `pigeon-sdk`
 //! (no `cfg(test)` in the library), so `Profile::open_or_create_in` with
-//! `DraftEnvironment::with_unlock_budget` runs here with the real memory reading and the real suspend-counting clock,
+//! `ProfileEnvironment::with_unlock_budget` runs here with the real memory reading and the real suspend-counting clock,
 //! exactly as a client does. The unit tests of the crate cannot reach that
 //! wiring: their `Environment::for_open` reads unknown memory on purpose, so a
 //! product probe that always answered "unknown" survived the whole suite.
@@ -61,7 +61,7 @@
 // test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use pigeon_sdk::new_device_draft::DraftEnvironment;
+use pigeon_sdk::new_device_draft::ProfileEnvironment;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -385,7 +385,7 @@ fn open_in_this_process(database_path: &Path, budget: UnlockBudget) -> ChildOpen
             database_path,
             PASSWORD,
             SEED,
-            &DraftEnvironment::for_open().with_unlock_budget(budget),
+            &ProfileEnvironment::for_open().with_unlock_budget(budget),
         )
         .unwrap(),
     );
@@ -484,7 +484,7 @@ fn opening_a_profile_on_the_product_path_raises_the_stored_argon2id_memory_cost(
             &database_path,
             PASSWORD,
             SEED,
-            &DraftEnvironment::for_open().with_unlock_budget(budget),
+            &ProfileEnvironment::for_open().with_unlock_budget(budget),
         )
         .unwrap(),
     );

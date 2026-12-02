@@ -34,6 +34,26 @@ use pigeon_sdk::{
 
 use self::node_process::NodeProcess;
 
+/// The device key of the SDK as the lower crates hold it, through its bytes: the SDK offers no
+/// conversion, and the records the tests read are built below it.
+pub fn lower_key(
+    key: &pigeon_sdk::DeviceAuthPublicKey,
+) -> pigeon_crypto::device_auth::DeviceAuthPublicKey {
+    pigeon_crypto::device_auth::DeviceAuthPublicKey::from_serialized(&key.serialize()).unwrap()
+}
+
+/// The device key of the lower crates as the SDK names it, through its bytes.
+pub fn sdk_key(
+    key: &pigeon_crypto::device_auth::DeviceAuthPublicKey,
+) -> pigeon_sdk::DeviceAuthPublicKey {
+    pigeon_sdk::DeviceAuthPublicKey::from_serialized(&key.serialize()).unwrap()
+}
+
+/// The device id of the lower crates as the SDK names it.
+pub fn sdk_device(id: pigeon_crypto::device::DeviceId) -> pigeon_sdk::DeviceId {
+    pigeon_sdk::DeviceId::new(id.get()).unwrap()
+}
+
 /// The network the node serves and the first device enters.
 const NETWORK: &[u8] = b"public";
 /// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.

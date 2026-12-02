@@ -6,6 +6,7 @@
 //! recorded the new mailbox as accepted. Real keys; the
 //! records are signed by real mailbox keys.
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use std::time::SystemTime;
 
 use pigeon_crypto::{
@@ -20,7 +21,7 @@ use super::{RotationRegisterRetry, RotationRetryCause, registers};
 use crate::{
     linking::{DeviceDraft, DeviceDrafter, ProvisionedSeed},
     mailbox_vault::MailboxVault,
-    new_device_draft::{DraftEnvironment, MemoryDrafter},
+    new_device_draft::{MemoryDrafter, ProfileEnvironment},
     registration::sign_record,
 };
 
@@ -29,14 +30,14 @@ const PASSWORD: &str = "a password for the kept record tests";
 /// The mailbox of a device draft made from `seed`, at version 1, in `network`.
 fn mailbox_of(seed: &[u8; 64], network: &NetworkId) -> OwnMailbox {
     let seed = crate::test_seed::from_provisioning(seed).expect("a well-formed seed");
-    let draft: Box<dyn DeviceDraft> = MemoryDrafter::new(PASSWORD, DraftEnvironment::for_open())
+    let draft: Box<dyn DeviceDraft> = MemoryDrafter::new(PASSWORD, ProfileEnvironment::for_open())
         .expect("a password that can be set")
         .draft(&ProvisionedSeed::new(&seed))
         .expect("a draft");
     let clock = ManualClock::at_unix_secs(1_800_000_000);
     draft
         .mailboxes()
-        .create(network, &clock)
+        .create(&SdkNetworkId::from_proto(network.clone()), &clock)
         .expect("a mailbox is made")
 }
 

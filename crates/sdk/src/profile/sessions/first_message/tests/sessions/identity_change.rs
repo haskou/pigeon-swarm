@@ -9,6 +9,9 @@
 //! honest node refuses such a record (spec section 3.13.7), so the directory
 //! that serves it on the send path is the double of a hostile node.
 
+use crate::identifiers::DeviceId as SdkDeviceId;
+use crate::identifiers::NetworkId as SdkNetworkId;
+use crate::size_class::SizeClass as SdkSizeClass;
 use pigeon_core::contacts::trust::SendGate;
 use pigeon_crypto::{
     error::RecordError, identity_pq::IdentityPqKey, mothers, safety_number::SafetyNumber,
@@ -194,10 +197,10 @@ async fn the_gate_hashes_no_byte() {
             &handle,
             &mut bob.served,
             &peer,
-            device_id,
+            SdkDeviceId::from_crypto(device_id),
             b"never sealed",
-            &public(),
-            SizeClass::MailboxPut,
+            &SdkNetworkId::from_proto(public()),
+            SdkSizeClass::MailboxPut,
             clock(),
         )
         .await;

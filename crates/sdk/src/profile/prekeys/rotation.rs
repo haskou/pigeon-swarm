@@ -65,7 +65,7 @@ impl Profile {
         self.vault.drop_retired_prekeys(
             &self.database,
             self.device().registration_id(),
-            self.device_id(),
+            self.crypto_device_id(),
             &*self.wall_clock,
         )?;
         Ok(())
@@ -97,7 +97,7 @@ impl Profile {
         Ok(self.vault.sealed_prekeys(
             &self.database,
             self.device().registration_id(),
-            self.device_id(),
+            self.crypto_device_id(),
         )?)
     }
 }

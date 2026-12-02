@@ -6,6 +6,7 @@
 //! exit itself (the live resend and the revocation) runs against the real node in
 //! `tests/it/recovery/restored_beyond_window.rs`.
 
+use crate::identifiers::NetworkId as SdkNetworkId;
 use std::path::{Path, PathBuf};
 
 use pigeon_core::{account::Account, registration::network_ids};
@@ -210,7 +211,9 @@ async fn a_preview_older_than_the_data_is_refused_and_signs_nothing() {
         // did not show.
         let profile = Profile::open_or_create(&path, PASSWORD, SEED.as_bytes()).unwrap();
         let network = network_ids(&[b"public".to_vec()]).unwrap().remove(0);
-        profile.create(&network, &TestClock).unwrap();
+        profile
+            .create(&SdkNetworkId::from_proto(network.clone()), &TestClock)
+            .unwrap();
     }
     let connector = OneNode::answering(vec![]);
 

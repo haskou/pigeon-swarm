@@ -15,7 +15,7 @@
 //! ([`port::SendPermit`], [`port::PreActivationPermit`], [`port::ViaClient`]; ADR 0027 sections 2.2
 //! and 2.4) are defined beside their only makers and re-exported by [`port`].
 
-#![deny(missing_docs)]
+#![deny(missing_docs, clippy::exhaustive_enums, clippy::exhaustive_structs)]
 
 // `faulty.rs` is also included by the integration tests, where this crate is `pigeon_sdk`; the
 // alias lets the one file name its imports the same way in both.
@@ -40,6 +40,7 @@ mod faulty_tests;
 mod hedge_probe;
 #[cfg(test)]
 mod hook_slot;
+mod identifiers;
 pub mod identity;
 pub mod libp2p_node;
 pub mod linking;
@@ -59,6 +60,7 @@ pub(crate) mod registration;
 pub mod revocation;
 #[cfg(test)]
 mod scripted;
+mod size_class;
 #[cfg(test)]
 mod test_broken_records;
 #[cfg(test)]
@@ -74,10 +76,25 @@ mod test_seed;
 #[cfg(test)]
 mod test_signing;
 pub(crate) mod transport;
+mod verified_own_list;
+
+/// The number of display groups the 64 seed characters are split into (spec section 1, "Seed
+/// confirmation"): the value of the account creation of `pigeon-crypto`.
+pub const SEED_GROUP_COUNT: usize = pigeon_crypto::creation::GROUP_COUNT;
+/// The seed characters per display group, before the check letter of the group (spec section
+/// 3.13.1).
+pub const SEED_GROUP_LEN: usize = pigeon_crypto::creation::GROUP_LEN;
+/// The most one-time prekeys one publication carries (ADR 0014 section 2.8): the wire limit of
+/// `pigeon-proto`.
+pub const MAX_ONE_TIME_PREKEYS_PER_PUBLISH: usize =
+    pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 
 pub use contact_card::{ContactCard, ContactCardError};
 pub use contacts::StoredContact;
 pub use device_account::DeviceAccount;
+pub use identifiers::{
+    DeviceAuthPublicKey, DeviceFingerprint, DeviceId, NetworkId, RegistrationId, SafetyNumber,
+};
 pub use identity::{
     AccountCreation, Confirmation, ConfirmedIdentity, DeviceIdentity, PendingIdentity,
     PublishRequest, Published, ReconcileError, Reconciled, begin_identity,
@@ -92,31 +109,23 @@ pub use messenger::{Messenger, Receiver};
 pub use node_roles::NodeRoles;
 pub use own_devices::{OwnDeviceRow, OwnDeviceState, refuse_signing_unless_allowed};
 pub use own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings};
-pub use pigeon_core::{own_list::VerifiedOwnList, payload::SizeClass};
-pub use pigeon_crypto::creation::{GROUP_COUNT as SEED_GROUP_COUNT, GROUP_LEN as SEED_GROUP_LEN};
-pub use pigeon_crypto::identity_records::device_list::observation::notice::{
-    NoticeAnswer, NoticeAnswerState, OwnDeviceNoticeKind,
-};
-pub use pigeon_crypto::kdf::UnlockBudget;
 pub use pigeon_crypto::random::check_generator;
-pub use pigeon_crypto::safety_number::SafetyNumber;
-pub use pigeon_crypto::{
-    device::DeviceId, device_auth::DeviceAuthPublicKey, device_fingerprint::DeviceFingerprint,
-    registration_id::RegistrationId,
-};
-pub use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
-pub use pigeon_proto::identity_records::NetworkId;
-pub use pigeon_store::contact_device_notices::{ContactDeviceNotice, ContactDevicesRemoved};
-pub use pigeon_store::device_state::DeviceState;
-pub use pigeon_store::own_device_notices::{ChangeId, NoticeId, StoredNotice};
 pub use profile::{
     AuthorizationError, AuthorizationMethod, ContactTrust, InboxError, InboxOutcome, MessageSender,
     Profile, ProfileError, RotationDelay, RotationDelayError, UserAuthorization,
-    contact_device_notices::{ContactDeviceEvent, ContactDeviceEvents},
+    contact_device_notices::{
+        ContactDeviceEvent, ContactDeviceEvents, ContactDeviceNotice, ContactDevicesRemoved,
+    },
+    environment::UnlockBudget,
     own_exit::OwnExitError,
-    own_observation::{AnswerError, OwnDeviceEvent, OwnDeviceEvents},
+    own_observation::{
+        AnswerError, ChangeId, NoticeAnswer, NoticeAnswerState, NoticeId, OwnDeviceEvent,
+        OwnDeviceEvents, OwnDeviceNotice, OwnDeviceNoticeKind, StoredNotice,
+    },
     prekeys::PublicationStatus,
 };
 pub use recovery::{Recovered, RecoveryCandidate, RecoveryError, begin_recovery};
 pub use registration::{PendingRotation, RotationRetryCause};
 pub use revocation::{RevocationError, Revoked};
+pub use size_class::SizeClass;
+pub use verified_own_list::VerifiedOwnList;

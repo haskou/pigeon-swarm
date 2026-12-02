@@ -1,10 +1,11 @@
 error[E0382]: use of moved value: `authorization`
-  --> tests/ui/fail/authorization_spent_twice.rs:17:48
+  --> tests/ui/fail/authorization_spent_twice.rs:20:36
    |
 13 |     authorization: UserAuthorization,
    |     ------------- move occurs because `authorization` has type `UserAuthorization`, which does not implement the `Copy` trait
 ...
-16 |     let _ = identity.publish_device_revocation(authorization, directory, key).await;
-   |                                                ------------- value moved here
-17 |     let _ = identity.publish_device_revocation(authorization, directory, key).await;
-   |                                                ^^^^^^^^^^^^^ value used here after move
+17 |         .publish_device_revocation(authorization, directory, key)
+   |                                    ------------- value moved here
+...
+20 |         .publish_device_revocation(authorization, directory, key)
+   |                                    ^^^^^^^^^^^^^ value used here after move

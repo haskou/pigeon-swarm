@@ -16,7 +16,7 @@ use pigeon_platform::keystore::Availability;
 
 use super::super::{
     FirstRunChoice,
-    environment::DraftEnvironment,
+    environment::ProfileEnvironment,
     test_environment::{CountingKeyStore, Script, StoreCall, with_key_store},
 };
 use super::*;
@@ -103,14 +103,14 @@ fn a_creation_beside_a_key_file_whose_database_moved_away_keeps_every_file() {
                 PASSWORD.as_bytes(),
                 &seed(),
                 DeviceId::new(2).unwrap(),
-                &DraftEnvironment::for_open(),
+                &ProfileEnvironment::for_open(),
             )
         });
         let check = with_key_store(&store, || {
             Profile::check_new_in(
                 &path,
                 PASSWORD.as_bytes(),
-                &DraftEnvironment::for_open()
+                &ProfileEnvironment::for_open()
                     .with_first_run_choice(FirstRunChoice::FollowSelection),
             )
         });
@@ -137,7 +137,7 @@ fn a_creation_beside_a_key_file_whose_database_moved_away_keeps_every_file() {
         assert_eq!(store.count(is_remove), 0, "{tier:?}");
         test_files::rename(&moved, &path).unwrap();
         let reopened = with_key_store(&store, || {
-            Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+            Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
         });
         assert!(reopened.is_ok(), "{tier:?}: {:?}", reopened.err());
     }
@@ -156,7 +156,7 @@ fn an_existing_open_refuses_an_incomplete_creation_and_removes_nothing() {
     let before = files_of(directory.path());
 
     let existing =
-        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open());
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open());
 
     assert!(
         matches!(existing, Err(ProfileError::IncompleteCreation)),
@@ -178,7 +178,7 @@ fn an_unconfirmed_open_refuses_an_incomplete_creation_and_removes_nothing() {
         &path,
         PASSWORD.as_bytes(),
         &seed(),
-        &DraftEnvironment::for_open(),
+        &ProfileEnvironment::for_open(),
     );
 
     assert!(
@@ -200,7 +200,7 @@ fn the_refusal_comes_before_the_key_file_is_read() {
     let before = files_of(directory.path());
 
     let existing =
-        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open());
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open());
 
     assert!(
         matches!(existing, Err(ProfileError::IncompleteCreation)),
@@ -223,7 +223,7 @@ fn checking_a_new_profile_at_an_incomplete_creation_removes_nothing() {
     let checked = Profile::check_new_in(
         &path,
         PASSWORD.as_bytes(),
-        &DraftEnvironment::for_open().with_first_run_choice(FirstRunChoice::FollowSelection),
+        &ProfileEnvironment::for_open().with_first_run_choice(FirstRunChoice::FollowSelection),
     );
 
     assert!(checked.is_ok(), "{checked:?}");
@@ -242,14 +242,14 @@ fn an_existing_open_beside_a_database_moved_away_reports_as_before() {
     let before = files_of(directory.path());
 
     let existing = with_key_store(&store, || {
-        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open())
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open())
     });
     let unconfirmed = with_key_store(&store, || {
         Profile::open_unconfirmed_with_seed(
             &path,
             PASSWORD.as_bytes(),
             &seed(),
-            &DraftEnvironment::for_open(),
+            &ProfileEnvironment::for_open(),
         )
     });
 
@@ -422,7 +422,7 @@ fn assert_the_next_creation_takes(path: &Path, failure: OneFailure) {
     assert!(next.is_ok(), "{failure:?}: {:?}", next.err());
     drop(next);
     let reopened =
-        Profile::open_existing_in(path, PASSWORD.as_bytes(), &DraftEnvironment::for_open());
+        Profile::open_existing_in(path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open());
     assert!(reopened.is_ok(), "{failure:?}: {:?}", reopened.err());
 }
 
@@ -489,6 +489,6 @@ fn a_creation_whose_promotion_fails_after_the_rename_keeps_a_profile_that_opens(
         ["profile.db", "profile.db.rootkey"]
     );
     let reopened =
-        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &DraftEnvironment::for_open());
+        Profile::open_existing_in(&path, PASSWORD.as_bytes(), &ProfileEnvironment::for_open());
     assert!(reopened.is_ok(), "{:?}", reopened.err());
 }

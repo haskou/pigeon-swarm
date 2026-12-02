@@ -3,7 +3,7 @@
 //! clone of `Profile::linking()` taken earlier would survive as a
 //! second state that the readers of the own mailbox do not ask (rule
 //! A1 of ADR 0025 section 2.8.4). The clocks of the state are chosen
-//! when the profile is opened (`DraftEnvironment::with_linking_clocks`).
+//! when the profile is opened (`ProfileEnvironment::with_linking_clocks`).
 use std::sync::Arc;
 
 use pigeon_crypto::clock::Clock;

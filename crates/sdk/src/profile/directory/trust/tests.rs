@@ -4,6 +4,7 @@
 //! of the real libsignal fingerprint. The trust state is read and written
 //! through the store, as a mark of an identity change would write it.
 
+use crate::identifiers::RegistrationId as SdkRegistrationId;
 use std::fmt::Write as _;
 
 use pigeon_core::{account::Account, contacts::trust::TrustState, registration::network_ids};
@@ -55,7 +56,11 @@ impl Scene {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
         let profile = Profile::open_or_create(&path, PASSWORD.as_bytes(), OWNER_SEED).unwrap();
-        let owner = DeviceAccount::from_seed_bytes(OWNER_SEED, RegistrationId::generate()).unwrap();
+        let owner = DeviceAccount::from_seed_bytes(
+            OWNER_SEED,
+            SdkRegistrationId::from_crypto(RegistrationId::generate()),
+        )
+        .unwrap();
         Self {
             directory,
             profile,

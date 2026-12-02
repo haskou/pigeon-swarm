@@ -25,6 +25,7 @@ use crate::{
 
 /// Why a recovery from the seed stopped.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum RecoveryError {
     /// The typed seed is not 64 characters of the seed alphabet (ADR 0001
     /// section 2.2). The error names the position of the first refused

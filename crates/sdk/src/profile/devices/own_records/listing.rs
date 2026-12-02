@@ -76,7 +76,7 @@ impl Profile {
     ) -> Result<bool, SdkError> {
         let own_key = self.device().auth_key().public_key()?;
         let alone = |devices: &DeviceSet| {
-            standing_of(devices, self.device_id(), &own_key) == Standing::Alone
+            standing_of(devices, self.crypto_device_id(), &own_key) == Standing::Alone
         };
         if !alone(served.devices()) {
             return Ok(false);

@@ -57,7 +57,7 @@ pub(crate) struct LinkedFacts<'a> {
 
 impl<'a> LinkedFacts<'a> {
     pub(super) fn of(linked: &'a Linked) -> Self {
-        let device_id = linked.device_id();
+        let device_id = linked.device_id().to_crypto();
         #[expect(
             clippy::disallowed_methods,
             reason = "reviewed site (ADR 0001 section 2.5 exit A1): the one read of the accepted seed for the linked facts of the publish"
@@ -66,7 +66,7 @@ impl<'a> LinkedFacts<'a> {
         Self {
             seed,
             device_id,
-            offered_key: *linked.draft().device_key(),
+            offered_key: linked.draft().device_key().to_crypto(),
             listed_key: linked
                 .device_list()
                 .active_device(device_id)

@@ -24,7 +24,7 @@ use pigeon_core::rotation::{
     DeadlineError,
     rounds::{self, DueRound, RoundRefusal},
 };
-pub(in crate::profile) use pigeon_core::rotation::{DelayDraw, RotationDelay};
+pub(in crate::profile) use pigeon_core::rotation::{DelayDraw, RotationDelay as CoreRotationDelay};
 use pigeon_crypto::{error::CryptoError, random::uniform::UniformUse};
 use pigeon_platform::clock::Clock;
 use pigeon_proto::identity_records::NetworkId;
@@ -35,10 +35,13 @@ use pigeon_store::{
     rotation_mark,
 };
 
+pub use self::delay::{RotationDelay, RotationDelayError};
 use crate::error::SdkError;
 use crate::profile::{
     Profile, capability::Vault, devices::own_observation::own_store_error, wall_clock::unix_seconds,
 };
+
+mod delay;
 
 /// A failed deadline as the SDK's error: a failed draw is the crypto error it
 /// gave, a deadline that does not fit in whole seconds is the refused deadline
@@ -98,12 +101,17 @@ impl Profile {
         *self
             .rotation_delay
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = delay;
+            .unwrap_or_else(PoisonError::into_inner) = delay.to_core();
     }
 
     /// The delay a new draw uses.
     #[must_use]
     pub fn rotation_delay(&self) -> RotationDelay {
+        RotationDelay::from_core(self.stored_rotation_delay())
+    }
+
+    /// The delay a new draw uses, as the rules below hold it.
+    pub(in crate::profile) fn stored_rotation_delay(&self) -> CoreRotationDelay {
         // A `Copy` value written in one assignment: a poisoned lock holds a
         // whole value.
         *self
@@ -121,7 +129,7 @@ impl Profile {
     /// `Crypto` (clock before 1970), `OwnRecordInvalid`, `Store`.
     pub fn due_rotation_rounds(&self) -> Result<Vec<DueRound>, SdkError> {
         let now = unix_seconds(self.wall_clock.as_ref())?;
-        let maximum = self.rotation_delay().maximum_seconds();
+        let maximum = self.stored_rotation_delay().maximum_seconds();
         let own_key = self.device.auth_key().public_key()?;
         self.transact(|transaction| {
             let observed = own_device_notices::load_observed_set_in(transaction, &self.account_id)
@@ -147,12 +155,17 @@ impl Profile {
     ///
     /// # Errors
     /// `OwnRecordInvalid`, `Store`.
-    pub fn rotations_not_finished(&self) -> Result<Vec<NetworkId>, SdkError> {
+    pub fn rotations_not_finished(&self) -> Result<Vec<crate::identifiers::NetworkId>, SdkError> {
         if self.own_device_is_removed()? {
             return Ok(Vec::new());
         }
         let mailboxes = own_mailboxes::networks(&self.database).map_err(own_store_error)?;
-        rotation_mark::unfinished(&self.database, &mailboxes).map_err(own_store_error)
+        let unfinished =
+            rotation_mark::unfinished(&self.database, &mailboxes).map_err(own_store_error)?;
+        Ok(unfinished
+            .into_iter()
+            .map(crate::identifiers::NetworkId::from_proto)
+            .collect())
     }
 
     /// The last call of the rotation: the write key of the mailbox was rotated

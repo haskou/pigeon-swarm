@@ -2,15 +2,15 @@
 # ADR 0008 — Keystore second factor: hardware PRF per platform and three explicit tiers
 
 - Status: **Accepted** for the factor contract, the per-platform mechanisms and the tier policy
-  (technical-director decision within spec §3.3 and the S6 row of §8), the exact factor port (2.7), the kind byte
+  (technical-director decision within ADR 0002 section 2.1.1 and the S6 row of §8), the exact factor port (2.7), the kind byte
   ids and one construction per kind (2.8), the unlock modes and the no-downgrade checks (2.9), the locator file
   (2.10), the known-answer vectors (2.11) and what same-user malware can do with the chip (2.12). **Two decisions
   are open and are not taken here** (2.5): the macOS route (Swift shim or signed app) and whether the host may run
   Rust on macOS hardware. The third, whether the T0 no-password mode needs user presence (2.5 D3), was decided by the project owner: it does. The factor derivations are own constructions and need the security-lead's
-  review (spec §9).
+  review (threat model section 3.1).
 - Spec: `docs/architecture/v1-design.md` §2.1 (`platform`), §3.3, §3.4, §3.5, §8 (S6), §9. The values and rules of
   the second factor are in section 2 of this page.
-- Inputs: spike S6 report (not in the public tree), spec §3.3.5, §3.3.6 (the factor port and the unlock labels), spec §3.13.2
+- Inputs: spike S6 report (not in the public tree), ADR 0002 section 2.5.1, ADR 0002 section 2.6.1 (the factor port and the unlock labels), ADR 0001 section 2.4.1
   (label style and the registry of `pigeon.` strings), ADR 0004 (`platform` is a leaf), the first security re-review
 - Evidence: Swift probes `spikes/s6/se_probe.swift` and `se_persist_probe.swift` (throwaway, not in the public tree),
   captured output `run.out` and `run-persist.out`, run on an Apple M5 host on 2026-10-22. **The Rust bindings of the T0
@@ -22,8 +22,8 @@
 
 ## 1. Context
 
-Spec §3.3 replaces the current non-extractable WebCrypto key by a "hardware-backed OS keychain: Secure Enclave on
-macOS, TPM on Windows/Linux", combined with the password as `HKDF-SHA256(pw_key ‖ factor)`. Spec §3.3.6 fixes
+ADR 0002 section 2.1.1 replaces the current non-extractable WebCrypto key by a "hardware-backed OS keychain: Secure Enclave on
+macOS, TPM on Windows/Linux", combined with the password as `HKDF-SHA256(pw_key ‖ factor)`. ADR 0002 section 2.6.1 fixes
 the port: the factor is **exactly 32 bytes**, a PRF output over an input that is constant per kind (the per-install secret is the hardware key or the T1 value, section 2.1), and the unlock labels
 are `pigeon.unlock.v1` (password and factor) and `pigeon.unlock.nopw.v1` (factor only, desktop only). The spec's
 fail path for S6 is "Keychain without hardware, with a warning in the UI". What is missing is how each platform
@@ -59,7 +59,7 @@ Each subsection 2.N states the values and rules of its part first and the reason
   other input the hardware needs (the fixed HMAC input, the RFC 9380 peer point of section 2.2). The raw output is
   never the factor and never leaves `crypto` and `platform` buffers. These labels sit **below** the port and do not
   touch the ADR 0002 labels. The constructions are section 2.8.
-- The factor **kind** is a byte id recorded in the wrap header and in the AAD (spec §3.3.6, §3.3.7), so a
+- The factor **kind** is a byte id recorded in the wrap header and in the AAD (ADR 0002 section 2.6.1, ADR 0002 section 2.7.1), so a
   downgrade is never silent (ADR 0008 §2.3, section 2.9). The ids are in section 2.8.
 - The state that finds the key (the Secure Enclave blob on macOS, the key name on Windows, the TPM blobs on Linux,
   the item name at T1) is stored next to the database, outside SQLCipher because it is needed to open it, in a
@@ -83,7 +83,7 @@ The factor port reports a kind; three tiers exist. Kind names and byte ids are t
 |---|---|---|---|
 | T0 | `macos-se` (0x01), `windows-tpm` (0x02), `windows-tpm-rsa` (0x03), `linux-tpm` (0x04) | the hardware PRF (sections 2.2, 2.4 and 2.8) | label "Hardware-protected" |
 | T1 | `os-keychain` (0x10) | a random 32-byte value in the OS credential store; software, protected by the user's login (exception, rule 7) | notice: "This device has no hardware key store. Your key is protected by your system login only." |
-| T2 | `none` (0x20) | no factor; the password only (Argon2id floor, spec §3.3.1), unlock label `pigeon.unlock.pwonly.v1` (rule 6) | persistent banner: "No hardware or system key store. Your data depends on your password alone. Use a long password." |
+| T2 | `none` (0x20) | no factor; the password only (Argon2id floor, ADR 0002 section 2.1.2), unlock label `pigeon.unlock.pwonly.v1` (rule 6) | persistent banner: "No hardware or system key store. Your data depends on your password alone. Use a long password." |
 
 Rules:
 1. **Never downgrade silently, and tell key loss from a temporary failure.** The adapter reports one of two error
@@ -108,7 +108,7 @@ Rules:
    unavailable; mobile has no password-free mode in v1 (2.5 D3, decided by the project owner on 2026-10-23).
 3. **Selection order at first run:** T0 if the platform adapter reports `available()`, else T1 if the OS store
    answers, else T2 with a mandatory password. The choice is stored in the header. The user may move from T1 to
-   T0 later: a new factor and a re-wrap, both explicit user actions (spec §3.3.7). Only an
+   T0 later: a new factor and a re-wrap, both explicit user actions (ADR 0002 section 2.7.1). Only an
    `Absent` answer of `available()` (section 2.7: no chip, no TPM, no Secret Service) moves the selection to the next tier.
    A `Temporary` answer (busy TPM, `EACCES` on `/dev/tpmrm0`, a locked store) never selects a lower tier by itself:
    first run shows the retryable message of rule 1 and offers the lower tier only as an explicit user choice,
@@ -133,7 +133,7 @@ Rules:
    `password_only_wrap_key_has_its_own_label_and_is_not_unlock_v1_with_a_zero_factor` (2.11).
 7. **T1 is an explicit exception to the handbook rule** that no secret rests outside SQLCipher. The random 32-byte
    T1 value lives in the OS credential store (Keychain, Credential Manager, Secret Service), protected by the user's
-   login, not in the database. The S6 fail path in spec §8 ("Keychain without hardware, with a warning in the UI")
+   login, not in the database. The S6 fail path in the design that is not built yet ("Keychain without hardware, with a warning in the UI")
    allows it, the UI says so (T1 notice), and the value alone is not enough to open the database (the password
    is still required). It is recorded here so that no reviewer reads it as an oversight. **Conditions of the exception:**
    (a) the T1 value exists only in the OS credential store and in `crypto`'s zeroizing buffers (on Linux also in
@@ -141,7 +141,7 @@ Rules:
    environment variable, a file (the locator file of section 2.10 included), a log, an error, a cache for a retry, or a
    mock or file-backed store;
    (b) **threat model** (security-lead). `docs/security/threat-model.md` section 2.3 quotes this sentence verbatim,
-   and spec §9 carries the presence text of 2.12. The text: an unencrypted
+   and threat model section 3.1 carries the presence text of 2.12. The text: an unencrypted
    Secret Service collection (an empty login password, autologin, a collection stored in clear under
    `~/.local/share/keyrings`) reduces T1 to T2, although the UI says "protected by your system login"; and other
    processes of the same user can read the item, because Secret Service and Credential Manager have no per-app
@@ -173,7 +173,7 @@ The constructions, the key lifecycle and the non-exportable key templates: Not b
 |---|---|---|---|
 | D1 | macOS Rust route: **A** a Swift shim (about 60 lines of Swift built by `build.rs` with `swiftc -emit-library -static`, exported with `@_cdecl`), or **B** `security-framework` with a signed app, a Developer ID, a provisioning profile and the `keychain-access-groups` entitlement (dev builds cannot run the real path: K4). S6 and the technical-director recommend A (it is the route proven on hardware). | technical-director and the project owner | **Open.** |
 | D2 | May the host run Rust on macOS, or is there a macOS CI runner, to compile and run the Rust binding? S6 is research only on the Rust side. | the project owner | **Open** |
-| D3 | Does the T0 no-password mode require user presence (Touch ID, Windows Hello, a TPM policy), given that same-user malware can ask the chip for the factor (K3)? | security-lead, with the project owner if it changes UX | **Decided by the project owner, 2026-10-23: yes.** The no-password mode requires user presence (Touch ID on macOS, Windows Hello on Windows, a TPM policy) at every unlock, enforced by the access policy of the hardware key (Secure Enclave access control, a Windows Hello key, a TPM policy), never by a prompt inside the app. It is **not offered where presence is unavailable**: there is no no-password mode on Linux (a TPM PIN is a password), on the web (spec §3.3.8) or on mobile, where the password is mandatory in v1. Where it is offered, the password is the primary choice and the screen states the risks before the user picks the mode. How each platform attaches the policy to its key is for the platform bindings (not built yet); the construction of section 2.8 does not change, but the pairs of section 2.9 do (no `0x04`, `0x03` only with the Windows Hello policy, "presence enforced" reported by the adapter). The residual is in the threat model (2.12) |
+| D3 | Does the T0 no-password mode require user presence (Touch ID, Windows Hello, a TPM policy), given that same-user malware can ask the chip for the factor (K3)? | security-lead, with the project owner if it changes UX | **Decided by the project owner, 2026-10-23: yes.** The no-password mode requires user presence (Touch ID on macOS, Windows Hello on Windows, a TPM policy) at every unlock, enforced by the access policy of the hardware key (Secure Enclave access control, a Windows Hello key, a TPM policy), never by a prompt inside the app. It is **not offered where presence is unavailable**: there is no no-password mode on Linux (a TPM PIN is a password), on the web (not built yet) or on mobile, where the password is mandatory in v1. Where it is offered, the password is the primary choice and the screen states the risks before the user picks the mode. How each platform attaches the policy to its key is for the platform bindings (not built yet); the construction of section 2.8 does not change, but the pairs of section 2.9 do (no `0x04`, `0x03` only with the Windows Hello policy, "presence enforced" reported by the adapter). The residual is in the threat model (2.12) |
 | Q1 | Exact wording and placement of the T1 and T2 warnings. | ux-designer | Open, not blocking |
 
 The port of section 2.7 does not depend on D1 or D3: both routes of D1 write into the same Rust buffer, and user presence
@@ -188,7 +188,7 @@ Versions of the crates.io API on 2026-10-22; each row says whether it was compil
 | T1 store, Linux | `zbus` **=6.2.1**, `default-features = false`, features exactly `default-rt`, `target_os = "linux"` only; `zruntime` 0.2.2 below it | compiled and run against `dbus-daemon` 1.14.10 and `gnome-keyring` 42.1. Tracing off, plain session (signed residual, ADR 0008 §2.3 rule 7 (b)). No `dbus-secret-service`, `libdbus` or store crate. The lockfile gains `endi` 1.1.1, `memoffset` 0.9.1, `ordered-stream` 0.2.0, `serde_repr` 0.1.21, `uds_windows` 1.2.1, `zbus_macros` 6.2.1, `zbus_utils` 6.1.0 and `zcheapstr` 1.2.0; no build script runs in a unit of ours. The exact versions of `zbus` and `zruntime` are rows of the pin table of `Rule::ClippyBans` |
 | Peer point (`crypto`) | `p256` **=0.14.0**, `default-features = false`, features `arithmetic`, `group-digest` | compiled and run (ADR 0008 §2.11); see below |
 
-Each is added when it is validated, with an exact pin; all of them live in `crates/platform` (spec §2.1,
+Each is added when it is validated, with an exact pin; all of them live in `crates/platform` (ADR 0004 section 13.1,
 the only crate with platform `cfg`) and none in `crates/crypto`. The derivation crates live in `crates/crypto`
 (ADR 0004 §2 rule 2): `hkdf` and `sha2` for the factor, and a RustCrypto P-256 implementation with RFC 9380
 `hash_to_curve` for the peer point.
@@ -199,7 +199,7 @@ stable release. The `GroupDigest` implementation for `NistP256` (`HASH_TO_CURVE_
 (`src/arithmetic/hash2curve.rs`: `#[cfg(feature = "group-digest")]`); a build with only `hash2curve` has no
 `hash_from_bytes` (found by compiling). `group-digest` pulls `hash2curve` 0.14.0 and `sha2` 0.11; resolved together with `elliptic-curve` 0.14.3, `primeorder` 0.14.0, `primefield` 0.14.0, `digest` 0.11.3, `sha2` 0.11.1,
 the same `sha2`/`digest` series as the workspace lock, so no second `sha2` appears among our direct
-dependencies (spec §3.13.5 rule 9). `crypto` needs no `ecdh` feature (the hardware does the ECDH); the oracle of
+dependencies (ADR 0001 section 2.7.1 rule 9). `crypto` needs no `ecdh` feature (the hardware does the ECDH); the oracle of
 ADR 0008 §2.11 enables it only to compute the chain vectors. `crates/crypto/Cargo.toml` and `Cargo.lock` carry `p256` for the factor module of section 2.7 (ADR 0008 §2.11).
 
 ### 2.7 The factor port
@@ -243,7 +243,7 @@ pub trait FactorSource: Send + Sync {
 
 ```rust
 // crates/crypto, module `factor` (no Debug, Display, Clone, Serialize; zeroize on drop)
-pub struct Factor(/* Zeroizing<[u8; 32]> in the locked-allocation handle of spec §3.13.5 rule 11 once that port is built */);
+pub struct Factor(/* Zeroizing<[u8; 32]> in the locked-allocation handle of ADR 0001 section 2.7.1 rule 11 once that port is built */);
 pub fn derive_factor(source: &dyn FactorSource, locator: &KeyLocator) -> Result<Factor, FactorError>;
 ```
 
@@ -259,7 +259,7 @@ itself (`pigeon_crypto::local_protection::factor_modes`: `FactorAccess`, `create
 the kind check of rule 4, the presence report, `check_mode`, the input/mode check and only then the factor call.
 
 Rules:
-1. **The buffer is Rust's.** `crypto` allocates the `RawOutput` (through the locked-allocation port of spec §3.13.5
+1. **The buffer is Rust's.** `crypto` allocates the `RawOutput` (through the locked-allocation port of ADR 0001 section 2.7.1
    rule 11 once that port is built, `Box<Zeroizing<[u8; 256]>>` until then), sets its length to the kind's raw length
    (section 2.8) and lends it to the adapter as `&mut`. The adapter writes exactly that many bytes and returns the count;
    `crypto` refuses any other count. No buffer allocated by Swift or C crosses the boundary and there is no foreign `free`.
@@ -278,7 +278,7 @@ Rules:
    unlock fails as a temporary failure (wrong build or wrong platform), never by trying another kind.
 5. **The secret-carrying types are sealed.** `RawOutput`, `Factor` and the type that carries the T1 value
    have no `Debug`, `Display`, `Serialize` or `Clone` (a bare `Zeroizing<T>` is `Clone`, and `Serialize` under
-   `zeroize`'s `serde` feature, so neither is used as the public type). Compile-fail tests (`trybuild`) bound to the real types prove it, the spec §3.13.3 pattern.
+   `zeroize`'s `serde` feature, so neither is used as the public type). Compile-fail tests (`trybuild`) bound to the real types prove it, the ADR 0001 section 2.5.1 pattern.
 6. **The hardware keys are non-exportable.** Not built yet: no hardware adapter exists.
 
 **Error classes** (the T1 store row is pinned and tested):
@@ -515,7 +515,7 @@ The reasons: the first paragraph and rules 1 to 6 above state the reason of each
 
 The tier is the high nibble (`0x0_` T0, `0x1_` T1, `0x2_` T2) for readability only: the reader matches the
 whole byte against this table and refuses anything else. The web factor kinds (passkey PRF, non-extractable
-WebCrypto key; spec §2.2.2 G3) are not assigned here: they are added to this table by amendment when the web factor is built (not built yet).
+WebCrypto key; ADR 0005 section 2.4 G3) are not assigned here: they are added to this table by amendment when the web factor is built (not built yet).
 
 Rules:
 1. **`factor = HKDF-SHA256(salt = none, IKM = raw, info = label, L = 32)`.** "No salt" is RFC 5869's string of
@@ -541,26 +541,26 @@ Rules:
    vectors cross-platform.
 4. **One construction per kind.** Two constructions never share an id or a label (the RSA fallback is its own
    kind, not a mode of `windows-tpm`). Changing a construction means a new id and a new label (`.v2`), never a new
-   meaning for an old one (spec §3.13.2 label rule).
-5. **Registry.** Every string of this table is registered in spec §3.13.10 (amendment [A7]): the labels as
+   meaning for an old one (ADR 0001 section 2.4.1 label rule).
+5. **Registry.** Every string of this table is registered in ADR 0001 section 2.3.1 (amendment [A7]): the labels as
    "HKDF info", the two DSTs as "hash-to-curve DST", the two fixed messages as "hardware input".
 
 The reasons: rules 1 to 5 above state the reason of each rule and are not repeated here.
 
 ### 2.9 Unlock modes, header and AAD, no silent downgrade
 
-The wrap format (`crates/crypto/src/local_protection/format.rs`; the header window is spec §3.3.3) writes the
-**mode** (spec §3.3.6) and the **kind byte** (section 2.8) into the header, covers both with the AAD and fixes their
+The wrap format (`crates/crypto/src/local_protection/format.rs`; the header window is ADR 0002 section 2.3.1) writes the
+**mode** (ADR 0002 section 2.6.1) and the **kind byte** (section 2.8) into the header, covers both with the AAD and fixes their
 offsets. Only these pairs exist:
 
 | Mode | Allowed kinds | Unlock label | IKM, salt |
 |---|---|---|---|
-| password and factor | `0x01`-`0x04`, `0x10` | `pigeon.unlock.v1` (spec §3.3.6) | `pw_key ‖ factor`, 64 B; no salt |
+| password and factor | `0x01`-`0x04`, `0x10` | `pigeon.unlock.v1` (ADR 0002 section 2.6.1) | `pw_key ‖ factor`, 64 B; no salt |
 | no password | Not built yet | Not built yet | Not built yet |
-| password only | `0x20` only | `pigeon.unlock.pwonly.v1` (23 B, new) | `pw_key`, 32 B; no salt (`pw_key` is new for every wrap, its Argon2 salt is, spec §3.3.7) |
+| password only | `0x20` only | `pigeon.unlock.pwonly.v1` (23 B, new) | `pw_key`, 32 B; no salt (`pw_key` is new for every wrap, its Argon2 salt is, ADR 0002 section 2.7.1) |
 
 Rules:
-1. The writer and the reader check the pair with one function (the `check_mode` of spec §3.3.6, extended with
+1. The writer and the reader check the pair with one function (the `check_mode` of ADR 0002 section 2.6.1, extended with
    the kind) **before** any Argon2 work, adapter call, HKDF or AEAD. Refused: an unknown or `0x00` kind; no password with T1 or
    T2; no password with `0x04` (`linux-tpm`: no presence prompt, a TPM PIN is a password); no password with
    `0x03` (`windows-tpm-rsa`) unless its key carries the Windows Hello presence policy; password only with any kind but
@@ -569,8 +569,8 @@ Rules:
    wrap when it does not report it; this check also runs before any adapter factor call, HKDF or AEAD. Mobile has no
    no-password mode in v1 (platform capability, as on the web).
 2. `pigeon.unlock.pwonly.v1` is a new label with its own IKM length, so no pair can share a wrap key with
-   another (vectors `pwonly.*` and the zero-factor test of ADR 0008 §2.11). Spec §3.3.6 carries the row for the label registry, and
-   spec §3.13.10 [A7] registers the label.
+   another (vectors `pwonly.*` and the zero-factor test of ADR 0008 §2.11). ADR 0002 section 2.6.1 carries the row for the label registry, and
+   ADR 0001 section 2.3.1 [A7] registers the label.
 3. **No silent downgrade.** A changed kind or mode in the header fails the GCM check. A missing or failing adapter
    is an error of ADR 0008 §2.3 rule 1, never a fallback. The kind changes only by an explicit user action that re-wraps
    (T1 to T0, T2 to T1 or T0 when the hardware appears; a move down to T1 or T2, for example before moving the
@@ -879,7 +879,7 @@ The reasons:
   once, and tightened back to 0600 only after a successful unlock.
 - **Changing the kind** (an explicit re-wrap, section 2.9 rule 3), in this order: (1) create the new key and write the
   new kind's locator (atomic, durable); (2) write the new wrap whose header names the new kind (the atomic replace
-  of spec §3.3.5, durable); (3) only then remove the old kind's locator, and the old T1 item or hardware key
+  of ADR 0002 section 2.5.1, durable); (3) only then remove the old kind's locator, and the old T1 item or hardware key
   (ADR 0008 §2.3 rule 7 (c)). Away from T1, step 3 is: (3a) list the old T1 name with origin `0x02` (the Superseded names writer, the header now of the new kind), (3b) remove the locator `0x10`, (3c) run the clean-up with the
   `os-keychain` source `change_kind` is given (required, asked only when the old kind is `0x10`). Every refusal comes
   before step 1 with nothing written: a source of another kind (`KindMismatch`), a malformed list, a full list that
@@ -892,10 +892,10 @@ The reasons:
   stored database key still opens, not the T1 set-up of a new profile, which makes a new
   root key. That wrap comes only from `pigeon_crypto::local_protection::factor_modes::os_keychain::rewrap_onto_os_keychain`: it refuses a password not built for a new wrap, an adapter of another kind, an attempt with no
   name and a current wrap that is not password only (T2) before any derivation; it opens the current wrap with the
-  password (the proving open of a password change, spec §3.3.7: no raise, no upgrade gate), so a typo never becomes
+  password (the proving open of a password change, ADR 0002 section 2.7.1: no raise, no upgrade gate), so a typo never becomes
   the password of the T1 wrap; it checks that the root key opens the given wrapped database key; only then does it draw
   the T1 value (ADR 0013 row 20, with the process context), store it under the name of the attempt, read it back twice
-  and write the new wrap with the `m` of the current header and its authenticated `pinned` flag (spec §3.3.5: every
+  and write the new wrap with the `m` of the current header and its authenticated `pinned` flag (ADR 0002 section 2.5.1: every
   re-wrap carries `pinned` unchanged), removing the stored item on any failure after `create`, as the set-up does. It
   returns the token `ExistingRootKeyT1Wrap` (private fields, no constructor, test mint, `Clone` or `Debug`): the new
   wrap, the current wrap it opened, the wrapped database key it checked and the attempt. `change_kind_to_t1` takes only
@@ -927,7 +927,7 @@ The reasons:
 - **The key files (`crates/platform/src/key_files.rs`).** Steps 2 to 4 of the write rules above, the link of an exclusive create and every removal of a key file are the commits of the one barrier, module `barrier` (unix): no other code of the crate renames, links or syncs a directory, and a barrier failure is always the result. Off unix nothing here can prove or make a file owner-only, nor sync a directory, yet: every owner-only check, owner-only restriction, exclusive create and barrier commit answers `io::ErrorKind::Unsupported`, never `true` and never success (module `off_unix`), so a key file is never taken as protected where nothing protects it. The profile lock refuses those targets before any of this runs (module `crate::target_gate`). Nothing here interprets the bytes of a key file or a locator (the formats of `pigeon-crypto` and `pigeon-store`); the attempt list is the one exception (module `attempt_list`, this section). The `key_files` module reads with a size cap, writes atomically, removes, and reports or tightens the mode. **Every mutation is bound to the profile lock.** `write_atomically`, `create_new_atomically` and `remove` take a `KeyFileTarget`, minted only from a `&mut` `ProfileLock` (module `target`), and no path: overwriting a live key file with garbage or removing it under another open of the profile is key loss, so no code may do either without holding the lock of that very database. The reads, the mode report and `restrict_to_owner` change no content and keep a path. The forms that take a path are private to `key_files`. A rewrite and a removal also clear the temporaries of their file (module `temporaries`). The rename of the staging database onto the database path takes a `StagingPromotion`, minted from the lock too, and goes through the same barrier (module `promotion`).
 - **The lock-bound target (`crates/platform/src/key_files/target.rs`).** Replacing, creating or removing `<db>.rootkey`, a `<db>.locator-<kk>` or the database file itself destroys or strands the keys of a profile when it happens under another process that has the profile open. So the mutators take no path. The suffix is closed because an open one escapes the lock: with the lock of `<dir>/profile`, a suffix `x.rootkey` would name `<dir>/profilex.rootkey`, the live key file of another profile whose lock is held elsewhere. The eight forms of `SiblingFile` and the database name rule of `profile_lock::reserved_names` together keep every name a target can take apart from every file of every other profile (collision table; pinned by the closure test of `reserved_names`). The target is neither `Clone` nor `Copy` nor `Default`, its fields are private, and it holds the exclusive borrow of the lock, so the lock cannot be dropped while a target of it lives, and a rewrite mints its targets one after the other. A test double tells targets apart by `KeyFileTarget::role`. The attempt list `<db>.t1-attempts` (this section) is written only by the four writers of module `attempt_list`: a target of it is refused by `KeyFileTarget::into_path`, the one place a target becomes a path for the raw mutators, and reaches its writers through `KeyFileTarget::into_attempt_list` alone.
 - **The database file name rule (`crates/platform/src/profile_lock/reserved_names.rs`).** Every file of a profile is named after its database `<db>`: the lock sidecar `<db>.lock`, the files of `key_files::SiblingFile` (the key file, the locators, the `SQLite` sidecars, the staging database and its journal, the attempt list), and the temporary files of an atomic write, `<file>.tmp` and `<file>.tmp-<n>`. A database whose own name were one of these, say `<other>.rootkey`, would get the lock `<other>.rootkey.lock`, which is not the lock of `<other>`; with it, the removal of that "profile" would remove the live key file of `<other>` while another process holds the lock of `<other>`. Two names a file system treats as one are the same hazard: a database `profile.db.loc<U+212A>` is `profile.db.lock` on a volume that folds the Kelvin sign to `k` (APFS), `profile.db:x` is a stream of `profile.db` on NTFS, `PROFIL~1` can be the 8.3 alias of a long name, and `NUL` or `COM1.db` is a device on Windows. ASCII case is the only fold every target file system shares, so the name is held to an ASCII allowlist and every other comparison ignores ASCII case only. The directory of the profile is not affected. With the closed set of `SiblingFile`, this keeps every name a key-file target or a temporary file can take apart from every file of every other profile in the directory, which the closure test of `reserved_names` checks over every pair of name kinds.
-- **The temporaries (`crates/platform/src/key_files/temporaries.rs`).** A crash, or a failed unlink after the hard link of a creation, leaves such a file behind, and it holds a sealed wrap. The sweep runs before a removal, and a failure keeps the file. The invariant is that a file that is gone has no temporary left. The other order is a dead end: a crash after the key file went leaves a profile that cannot open, its deletion is out of reach and the wrap stays for good. This one leaves the key file, and the removal can be repeated. It runs before a rewrite, and a failure leaves the file unchanged. The temporary of a creation can be a second link of the first key file. A password change or a KDF raise renames a new inode over the key file, the link keeps the wrap under the old password or weaker parameters, and the root key does not change (spec section 3.3, ADR 0002 section 2.7: a password change only re-wraps the root key). **The binding rule.** The listing is compared ignoring ASCII case, because a profile whose database is absent keeps the file name as it was spelled: on a volume that folds case, `WORK.db` finds `Work.db.rootkey.tmp-3`, and an exact match would leave a sealed wrap and report success. Removing the listed name would, on a volume that does not fold, remove the temporary of another profile, `Work.db`. The rebuilt name goes on the first volume and is not found on the second, where the file of the other profile stays.
+- **The temporaries (`crates/platform/src/key_files/temporaries.rs`).** A crash, or a failed unlink after the hard link of a creation, leaves such a file behind, and it holds a sealed wrap. The sweep runs before a removal, and a failure keeps the file. The invariant is that a file that is gone has no temporary left. The other order is a dead end: a crash after the key file went leaves a profile that cannot open, its deletion is out of reach and the wrap stays for good. This one leaves the key file, and the removal can be repeated. It runs before a rewrite, and a failure leaves the file unchanged. The temporary of a creation can be a second link of the first key file. A password change or a KDF raise renames a new inode over the key file, the link keeps the wrap under the old password or weaker parameters, and the root key does not change (ADR 0002 section 2.1.1, ADR 0002 section 2.7: a password change only re-wraps the root key). **The binding rule.** The listing is compared ignoring ASCII case, because a profile whose database is absent keeps the file name as it was spelled: on a volume that folds case, `WORK.db` finds `Work.db.rootkey.tmp-3`, and an exact match would leave a sealed wrap and report success. Removing the listed name would, on a volume that does not fold, remove the temporary of another profile, `Work.db`. The rebuilt name goes on the first volume and is not found on the second, where the file of the other profile stays.
 - **The promotion of the staging database (`crates/platform/src/key_files/promotion.rs`).** A `StagingPromotion` is not a `KeyFileTarget` role: a target names one file, this one names two, so passing a key-file target where a promotion is expected does not compile. Like a target it has private fields, no getter, `AsRef<Path>`, `Deref`, `Display` or `Clone`, a `Debug` that shows no path, and it holds the exclusive borrow of the lock, so the lock outlives it and no second target of that lock exists at once. In the barrier the staging name is looked at as a regular file only and a link is not followed: a directory or a link moved onto the database path would be no database. Without the last step, the directory sync, a power loss after an activation returned could leave the key file and the staging file and no database: the profile would be on disk under the password, but nothing would open it. **Windows.** A directory cannot be opened for a sync there, so the barrier is `pigeon_win32::rename::durable_rename` with `DestinationPolicy::CreateOnly`: a flush of the staging file, `MoveFileExW` with write-through, a flush of the moved file (ADR 0004 section 11 item 4), and a database that is there is never replaced. Never the directory sync of the other platforms, which cannot open a directory there. Elsewhere (no file locks, so no lock and no promotion) the call is `io::ErrorKind::Unsupported`.
 
 The reasons:
@@ -1176,7 +1176,7 @@ and re-exports `PasswordRule` as `pigeon_crypto::local_protection::PasswordRule`
 **Module notes: `crates/platform/src/key_files/attempt_list.rs`.**
 
 The durable list of T1 set-up attempts, `<db>.t1-attempts` (ADR 0008 section
-2.10, spec section 3.3).
+2.10, ADR 0002 section 2.1.1).
 
 A T1 item is created only under a name already on this list, so an item whose
 `CreateItem` answered past the bound and landed later is still named by a
@@ -1226,7 +1226,7 @@ fail and leave it byte for byte.
 
 The fourth writer of the attempt list: it drops attempt names whose items the
 credential store cannot be asked to remove, for the remove-anyway of a profile
-(ADR 0008 section 2.10; spec section 3.15.7, the attempt list).
+(ADR 0008 section 2.10; section 2.10, the attempt list).
 
 An entry stays on the list until the store proves its item gone. When the store
 cannot prove it, a remove-anyway confirmed by the user may still let some
@@ -1296,8 +1296,7 @@ the locator of kind `0x10` mints.
 
 **Module notes: `crates/platform/src/key_files/barrier.rs`.**
 
-The one durability barrier of every profile-file write on unix (spec section
-3.15.7, ADR 0008 section 2.10): a move that a later step or a success report
+The one durability barrier of every profile-file write on unix (section 2.10, ADR 0008 section 2.10): a move that a later step or a success report
 relies on is on disk before it is reported.
 
 Four commits, each a fixed order of the steps of `BarrierSteps`:
@@ -1315,7 +1314,7 @@ Four commits, each a fixed order of the steps of `BarrierSteps`:
   never replaced), remove the temporary (best effort, the link is the commit),
   sync the directory. The first directory sync makes every entry made before
   the create durable before the new name can exist: the staging database of a
-  creation is on disk before its key file (spec section 3.15.7, "Order"), so a
+  creation is on disk before its key file (section 2.10, "Order"), so a
   power loss never keeps a key file whose staging database was lost;
 - `remove_through`: remove the file, sync the directory; a file that is
   already gone is a removal that already happened and syncs nothing.
@@ -1429,7 +1428,7 @@ it (`retires_the_record`).
 **Module notes: `crates/platform/src/keystore/secret_service.rs`.**
 
 The Secret Service adapter of the T1 tier on Linux (ADR 0008 sections 2.3, 2.7
-and 2.10; spec section 3.15.5, T1 on Linux, pinned).
+and 2.10; section 2.7, T1 on Linux, pinned).
 
 It stores the 32-byte value `crypto` made in the default collection and returns
 it, over `zbus` with the hand-written calls of `service_calls` and
@@ -1442,7 +1441,7 @@ Every check that needs no bus runs first, so a malformed locator, a wrong input
 or a missing value opens no socket.
 
 A T1 item is stored only under a name that `prepare_locator` wrote and the
-caller recorded durably (spec section 3.15.5, Prepare and the store mark): the
+caller recorded durably (section 2.7, Prepare and the store mark): the
 name carries the boot it was prepared in (`boot`) and the mark of the store
 (`store_mark`), so a later `remove` can tell a final absence from one where a
 late `CreateItem` or another store may still hold the item. `raw_output`, `remove`
@@ -1508,7 +1507,7 @@ the call can be sent again once the idle has run.
 **Module notes: `crates/platform/src/keystore/secret_service/daemon_tests/mark_window.rs`.**
 
 The mark window against a real `gnome-keyring-daemon` whose backing database is
-switched under one unique bus name (spec section 3.15.5, The bus). The pin of row
+switched under one unique bus name (section 2.7, The bus). The pin of row
 R-A is covered by the witness tests of `super::witness`, which use the helpers
 of this module.
 
@@ -1553,7 +1552,7 @@ uniqueness against anything already in the store.
 
 **Module notes: `crates/platform/src/keystore/secret_service/mark_window.rs`.**
 
-The mark window of an operation (spec section 3.15.5, The bus; ADR 0008 section 3).
+The mark window of an operation (section 2.7, The bus; ADR 0008 section 3).
 
 `gnome-keyring` 42.1 reloads a replaced backing database under the same unique
 bus name, so the owner pin of `super::bus` cannot tell that the calls of one
@@ -1581,7 +1580,7 @@ stated with its bound in ADR 0008 section 3.
 
 **Module notes: `crates/platform/src/keystore/secret_service/store_mark.rs`.**
 
-The store mark (ADR 0008 section 2.10; spec section 3.15.5, Prepare and the store
+The store mark (ADR 0008 section 2.10; section 2.7, Prepare and the store
 mark).
 
 Another provider can own `org.freedesktop.secrets` with its own collections
@@ -1602,7 +1601,7 @@ is temporary, not key loss, and a removal is pending, not final.
 
 **Module notes: `crates/platform/src/keystore/secret_service/witness.rs`.**
 
-The witness of a name (spec section 3.15.5, The witness of a name; ADR 0008
+The witness of a name (section 2.7, The witness of a name; ADR 0008
 section 3, row R-A).
 
 The mark window (`super::mark_window`) cannot tell a store from an older copy of
@@ -1636,8 +1635,7 @@ RSA stand-in is shown as `00 01 .. ff`, the file has it in full). The test
 `crates/crypto/tests/it/factor_vectors.rs` checks every HKDF, HMAC and SHA-256 row with the crate's own `hkdf`,
 `hmac` and `sha2`, refuses unknown, missing and duplicate keys, and checks that every line below is printed here
 verbatim. Inputs are **test values, not keys of any device**: device scalar `40 41 .. 5f`, HMAC key `60 61 .. 7f`,
-T1 value `80 81 .. 9f`, common raw output `20 21 .. 3f` (the factor bytes of spec §3.3.9), `pw_key`s of spec
-§3.3.9 vector A. HKDF everywhere is SHA-256, no salt, L = 32; peer points are SEC1 uncompressed; `raw` is what the
+T1 value `80 81 .. 9f`, common raw output `20 21 .. 3f` (the factor bytes of ADR 0002 section 2.9.1), `pw_key`s of ADR 0002 section 2.9.1 vector A. HKDF everywhere is SHA-256, no salt, L = 32; peer points are SEC1 uncompressed; `raw` is what the
 adapter returns; for the ECDH kinds `raw` is the x-coordinate of `device_scalar · peer_pub`, so a platform test can
 check its adapter with a software key of that scalar where the hardware cannot import one.
 
@@ -1694,7 +1692,6 @@ each platform:** every platform binding shows that its adapter plus `crypto` rep
 kind's `raw` and `factor` rows (with the software key of `device_scalar` where the hardware key cannot be
 imported).
 
-<a id="212-ps-189-same-user-malware-and-the-chip-threat-note"></a>
 ### 2.12 Same-user malware and the chip (threat note)
 
 Decision: the T0 no-password mode requires user presence (2.5 D3, decided by the project owner on 2026-10-23). The gate is `check_mode` in `crates/crypto/src/local_protection/mode.rs`; it runs on write and on read, before any factor
@@ -1723,7 +1720,7 @@ Rules:
 5. The no-password wrap is protected by the factor alone. A user who picks it accepts that anyone who can pass the
    presence check on that device opens the data. The screen states this before the user picks the mode (2.5 D3).
 
-Threat-model text (it opens the hardware-factor risk bullet of spec §9): "The hardware second
+Threat-model text (it opens the hardware-factor risk bullet of threat model section 3.1): "The hardware second
 factor is bound to the device, not to the application. With a password, the factor needs no user presence, so
 malware running as the same user can ask the chip for it and is stopped only by the password. In the no-password
 mode (desktop, Touch ID or Windows Hello enforced by the hardware key) the chip answers only after the user
@@ -1841,8 +1838,7 @@ Negative / accepted:
   (`0x02`), the name of an old wrap after a re-wrap, is never dropped this way and keeps the R4 promise: it is removed
   when that store answers again, or by hand. *Bound:* only `0x01` entries of another boot that no locator `0x10`
   names, whose store answered `AbsentPending` or `Temporary(ServiceUnavailable)`; at most 8 per confirmed call, one
-  user confirmation per call, items only in a store the app cannot reach; at most 80 s of store time per call (spec
-  section 2.10, Remove anyway). *Tests:* `a_remove_anyway_drops_an_attempt_of_another_boot_whose_store_does_not_answer` and
+  user confirmation per call, items only in a store the app cannot reach; at most 80 s of store time per call (section 2.10, Remove anyway). *Tests:* `a_remove_anyway_drops_an_attempt_of_another_boot_whose_store_does_not_answer` and
   `a_remove_anyway_keeps_an_attempt_of_this_boot` (`crates/store/tests/it/key_file_remove_anyway.rs`),
   `a_remove_anyway_never_drops_a_superseded_name` (`crates/store/tests/it/key_file_remove_anyway/holder.rs`), and the
   four probes `remove_anyway_confirmation_made_by_hand`, `_is_not_clone_or_copy`, `_has_no_default` and
@@ -1969,7 +1965,7 @@ their rows (2.3 rule 7 (b), 2.7, section 3).
 ## 6. References
 
 - S6 report (not in the public tree): sections 1 to 5, and its output files `run.out` and `run-persist.out`.
-- Spec §3.3.3, §3.3.5, §3.3.6, §3.3.7, §3.3.9 (header, AAD, unlock labels, vectors); spec §3.13.2 (label style) and §3.13.10 (registry,
+- ADR 0002 section 2.3.1, ADR 0002 section 2.5.1, ADR 0002 section 2.6.1, ADR 0002 section 2.7.1, ADR 0002 section 2.9.1 (header, AAD, unlock labels, vectors); ADR 0001 section 2.4.1 (label style) and §3.13.10 (registry,
   [A7]); ADR 0004 (`platform` is a leaf).
 - RFC 9380 (hash to curve), Appendix J.1.1: https://www.rfc-editor.org/rfc/rfc9380 ·
   RFC 5869 (HKDF): https://www.rfc-editor.org/rfc/rfc5869
@@ -1982,7 +1978,7 @@ their rows (2.3 rule 7 (b), 2.7, section 3).
 
 ## 7. Where the contract is stated
 
-Section 2 of this page holds the factor contract (2.1), the mechanisms per platform (2.2 and 2.4; not built yet), the kinds, constructions and labels (2.8), the unlock modes (2.9), the port and the Linux T1 adapter (2.7), the crates (2.6), the locator file and the attempt list (2.10) and the T1 store rules (2.13). The labels are registered in spec §3.13.10 [A7] and the unlock labels in spec §3.3.6. The S6 row of spec §8 points here.
+Section 2 of this page holds the factor contract (2.1), the mechanisms per platform (2.2 and 2.4; not built yet), the kinds, constructions and labels (2.8), the unlock modes (2.9), the port and the Linux T1 adapter (2.7), the crates (2.6), the locator file and the attempt list (2.10) and the T1 store rules (2.13). The labels are registered in ADR 0001 section 2.3.1 [A7] and the unlock labels in ADR 0002 section 2.6.1. The S6 row of the design that is not built yet points here.
 
 ## 8. Reproduce
 

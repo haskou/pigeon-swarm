@@ -9,9 +9,11 @@ stores, and where the post-quantum protection starts and stops.
 Read it with three rules in mind:
 
 - It describes code, not intentions. Normative values (sizes, limits, labels, flows) have one
-  home each, in the [decision records](../adr/) and in the [design document](v1-design.md), and
-  this page links them instead of owning them. Where a design document says something else than
-  the code does, this page says what the code does, and the last section lists the difference.
+  home each, in the [decision records](../adr/) and, for the flows, in
+  [e2e/README.md](../../e2e/README.md), and this page links them instead of owning them. The
+  [design index](v1-design.md) maps each heading of the old spec to its home. Where a decision
+  record says something else than the code does, this page says what the code does, and the last
+  section lists the difference.
 - Every paragraph ends with a `Source:` line: the crate and module path that hold the behaviour,
   or the decision record section that fixes the rule. Read those when you need the exact rule.
 - It was checked against the code at commit `a6acca16`. Two guides list what the binaries do
@@ -1541,7 +1543,7 @@ Each item is one line; the guides list the details of what the binaries cannot d
 - OpenMLS and communities: OpenMLS is not a dependency yet.
 - The desktop and web client, and the Node.js binding.
 
-## Where the design documents differ from the code
+## Where the decision records differ from the code
 
 Each line names the document and its section, what it says, and what the code does.
 
@@ -1549,13 +1551,12 @@ Each line names the document and its section, what it says, and what the code do
   13.2 — say the secret buffers come from a locked-allocation port in `pigeon-platform`;
   `pigeon-platform` has no such port ([ADR 0001](../adr/0001-seed-and-identity-derivation.md)
   section 2.7, rule 11, marks it "Not built yet").
-- [ADR 0011](../adr/0011-identity-signing-domains.md) section 2.6, `Profile` images (and the
-  same text in `docs/architecture/v1-design.md` section 3.1) — say that originals "use the same
-  simple form" (WebP only); an original reference may name PNG, JPEG or WebP (`pigeon-proto`
+- [ADR 0011](../adr/0011-identity-signing-domains.md) section 2.6, `Profile` images — say that originals
+  "use the same simple form" (WebP only); an original reference may name PNG, JPEG or WebP (`pigeon-proto`
   `identity_records::profile_fields`); only thumbnails must be WebP.
 - [ADR 0018](../adr/0018-client-peer-id.md) header — "Proposed", with nothing decided; every
   client connection already uses a fresh `libp2p` identity (`pigeon-sdk` `transport`), and the
   one decided row, no proof of work for client peer ids, sits in section 11 of the same ADR.
-- `docs/architecture/v1-design.md` section 4.3, "Node address and authentication" — a node address
-  is `pigeon://<peer-id>@host:port`; every address in the code is a `libp2p` multiaddr ending in
+- [ADR 0018](../adr/0018-client-peer-id.md) section 1 — says the client dials a node by its
+  address `pigeon://<peer-id>@host:port`; every address in the code is a `libp2p` multiaddr ending in
   `/p2p/<peer-id>` (CLI `--node`, contact card, linking code).

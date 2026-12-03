@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0028 — Where rules and ports live: the record backend, the placement rule, the ports of `sdk` and the handles of `Profile`
 
-- Status: **Accepted**. A technical-director decision within spec §2.1 and §2.2, on the user decisions
+- Status: **Accepted**. A technical-director decision within ADR 0004 section 13.1 and ADR 0004 section 13.2, on the user decisions
   (section 2.7) and the picks and conditions of the security-lead, which are the rules of
   the text below. Custom construction: **yes, two**. (1) The verdict token of section 2.6 is a compile-time seal of the
   kind `ObservedTransition` already is (visibility only, no cryptographic step) and it carries the subject it was decided
@@ -22,7 +22,7 @@
 
 ## 1. Context
 
-Spec §2.1 describes `store` as "trait; native=SQLCipher, web=encrypted IndexedDB" and `core` as "No direct I/O
+ADR 0004 section 13.1 describes `store` as "trait; native=SQLCipher, web=encrypted IndexedDB" and `core` as "No direct I/O
 (ports/traits)"; ADR 0005 gate G4 says "behind the `store` trait". The code has neither: `core` holds no trait [C1] and
 `store` is one concrete `SQLCipher` crate. The audit asked four questions about where rules and ports
 live, and the user added one requirement: the storage backend must be swappable (SQL, Mongo or any other).
@@ -67,7 +67,7 @@ only implementation now. `Database` becomes a handle over a boxed backend. The r
 ADR 0002 section 2.12 are in `Database`, above the trait, so that every backend inherits them and none designs them: the
 backend stores rows `(name, seq, tag, value)` and one head row, never computes or checks a tag and never holds the record
 keys. The typed modules, their record layouts and every rule in them are not ports and are written once, not once per
-backend. The OpenMLS `StorageProvider` is one of these typed modules (ADR 0006 section 2.3, spec 3.14.2): MLS state is
+backend. The OpenMLS `StorageProvider` is one of these typed modules (ADR 0006 section 2.3, not built yet): MLS state is
 records under a prefix reserved like the sessions namespace (rule 1), inside the tags and the sum, and no backend hands a
 raw connection to it.
 
@@ -137,7 +137,7 @@ stays in that backend too.
 5. **One writer per profile.** The backend runs under the profile lock (`ProfileLock` of `platform`, held by `sdk` for
    as long as the profile is open); a backend that cannot keep a second process or handle off its store waits or
    fails, it never interleaves.
-6. **Protection at rest of the whole record set under the profile's database key** (spec §3.3, §3.4): the values, the
+6. **Protection at rest of the whole record set under the profile's database key** (ADR 0002 section 2.1.1, ADR 0001 section 2.7.2): the values, the
    record names, and the number and order of the names under a prefix are not readable without the key. The names
    carry identities: `contact.v1.<account hex>`, `correspondent.v1.<hex>`, the session names with the device address,
    `grant.v1.<sender device address>.<network>`. A backend that exposes a name, or the number or order of names under a
@@ -266,7 +266,7 @@ rule, recorded here so that the question does not come back.
 
 **Why not ports in `core` with the adapters in `net`.** An adapter in `net` that implements a `core` trait needs the
 edge `net -> core`; `node -> net`; so `core` enters the closure of `node` (today `crypto`, `net`, `platform`,
-`proto` [C6]). Spec §2.2 and rule 5 of §2.2.1 forbid exactly that, and `[direction]` of `metadata_check.py` refuses it. It cannot be
+`proto` [C6]). ADR 0004 section 13.2 and rule 5 of §2.2.1 forbid exactly that, and `[direction]` of `metadata_check.py` refuses it. It cannot be
 built.
 
 **Why not ports in `core` with the adapters in a new crate.** `core` calls no port [C1]. The ports take
@@ -279,7 +279,7 @@ the same shape, with ports it owns and `sdk` implements.
 `libp2p_node.rs` with its folder, `transport.rs` and `directory_node.rs`, 679 code lines [C3]. The crate may depend
 on `sdk`, `core`, `crypto`, `proto`, `net` and `platform` (the edge row lists what it uses) and on `libp2p`. A
 composition root depends on it: `cli` now (14 files name the adapters [C5]), `client` and `sdk-node` when they wire a
-node. `sdk` has no edge to it. Spec §2.1 changes: `core` is pure rules with no I/O and no ports, `sdk` owns the ports.
+node. `sdk` has no edge to it. ADR 0004 section 13.1 changes: `core` is pure rules with no I/O and no ports, `sdk` owns the ports.
 
 Effects: `sdk` loses its direct `libp2p` dependency; after the directory wire layer is in `proto` its only use of
 `pigeon_net` is the `mailbox_v1` codec in the adapter files (5 files [C2]), so its edge to `net` goes as well and
@@ -386,7 +386,7 @@ change, with the field private; today only `signer()` is [E4]. The methods are a
 `DeviceSigner` wave and not a seventh handle.
 
 ```rust
-// vault.rs: every method is one record family sealed under the root key (spec 3.13.10).
+// vault.rs: every method is one record family sealed under the root key (ADR 0001 section 2.3.1).
 pub(in crate::profile) struct Vault { root_key: RootKey }
 impl Vault {
     pub(in crate::profile) const fn new(root_key: RootKey) -> Self;
@@ -883,7 +883,7 @@ code is compared against: the folders are the output of `ls -d crates/sdk/src/pr
 `ls crates/sdk/src/profile/*.rs` (31: 27 product files and the 4 test files `tests.rs`, `sharing.rs`,
 `test_environment.rs`, `test_mailboxes.rs`). A root file `x.rs` is the module `x`, with the folder `x/` when it has one.
 
-**The open chain.** `Profile::open_or_create` (spec section 3.3; ADR 0002; ADR 0008) runs four steps in this order
+**The open chain.** `Profile::open_or_create` (ADR 0002 section 2.1.1; ADR 0002; ADR 0008) runs four steps in this order
 (`open/from.rs`):
 
 1. No `<db>.rootkey` yet: a new root key is made under the password, hedged with the account's seed (ADR 0013 row 3), at
@@ -899,7 +899,7 @@ code is compared against: the folders are the output of `ls -d crates/sdk/src/pr
    them. A seed of another account is `ProfileError::AccountMismatch`, before anything is sent to a node, so the device
    key and the published prekeys of one account never run under the identity of another. `Profile::open_existing_in` takes the
    password only and opens the sealed seed instead (`stored_seed`).
-4. Only then is the `DeviceState` read from the database, or drawn and written on the first use (spec section 3.2): the
+4. Only then is the `DeviceState` read from the database, or drawn and written on the first use (ADR 0025 section 10): the
    registration id and the device authentication key of the bundles. The binding comes first, so a refused seed leaves
    no device state behind.
 
@@ -908,7 +908,7 @@ ports, so a test can make a write fail or force a raise (`Profile::open_in`). Th
 straight into the zeroizing `Password` type; the profile module never copies, logs or stores it. A wrong password and an
 edited key file are one error on purpose (ADR 0002).
 
-**The order of the domains**, lowest first: `directory`, `devices`, `sessions` (spec section 3.2.2 maps each row of the
+**The order of the domains**, lowest first: `directory`, `devices`, `sessions` (the code maps each row of the
 state tables to its function). A module of a domain imports its own domain and the domains below it, never one above:
 `directory` imports neither `devices` nor `sessions`, and `devices` does not import `sessions`. What two domains share
 lives in the lowest domain that needs it (the sender address of a grant in `directory/address.rs`), and a rule that
@@ -1027,7 +1027,7 @@ record backend trait of `store`".
 2. Ports in `sdk` with no `libp2p` type in the domain code and the adapters in a crate of their own (section 2.4):
    a web client links `sdk` without the native transport; the workspace `libp2p` features are native ones (`tokio`,
    `tcp`, `quic`, `noise`, `yamux`, `request-response`, `identify`, `ping`, `macros`, `ed25519`) [C7].
-3. Platform `cfg` only in `platform` and `win32`, and none in `store` or `sdk` (spec §2.2).
+3. Platform `cfg` only in `platform` and `win32`, and none in `store` or `sdk` (ADR 0004 section 13.2).
 4. The clock injected through `platform` (ADR 0004 section 4), the one place with the browser clock.
 
 A web client adds its backend crate and its adapter crate as siblings; the domain code of `sdk` does not change. The
@@ -1052,7 +1052,7 @@ backends is closed").
 
 ## 3. Consequences
 
-**Amended with this ADR.** Spec §1 (the rows "Internal crate graph" and "Crypto-library exceptions" gain a not-built
+**Amended with this ADR.** Project decisions (the rows "Internal crate graph" and "Crypto-library exceptions" gain a not-built
 note, and a row for this ADR is added; the rows "Internal crate graph" and "Image codec" say that `core` may depend on
 `image`, which no crate does), §2.1 (the `store`, `core` and `sdk` lines and a `libp2p-client` line), §2.2
 (two bullets and the `image` bullet), §2.2.1 (rules 3, 6 and 7, the new rules 10 and 11, the image paragraph, the
@@ -1098,7 +1098,7 @@ are one implementation in `Database`, and the list of Pins gets the new paths. N
    "Synchronous").
 6. **A second backend contradicts claims that name `SQLCipher`.** The threat model says that secrets are on disk
    only inside `SQLCipher`, and accepts the record-name binding of the mailbox records only on the native `SQLCipher`
-   store; spec §3.3 ("Local data": everything in `SQLCipher`) and §3.4 invariant 2 say the same; ADR 0002 R7 and section
+   store; ADR 0002 section 2.1.1 ("Local data": everything in `SQLCipher`) and §3.4 invariant 2 say the same; ADR 0002 R7 and section
    2.12 accept only a rollback of the whole file at rest, and the page-level cases of 2.12 (a partial restore of
    pages, an overflow page under a current cell) are claims about `SQLCipher` pages. A second backend ships only
    together with the amendment of those texts,

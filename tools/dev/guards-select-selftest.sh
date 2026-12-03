@@ -54,8 +54,6 @@ install_keylint_lib() {
 }
 # The justfile that fake_cargo_tree copies: the real one, or a planted copy (planted_justfile).
 JUSTFILE_UNDER_TEST=$root/justfile
-# The developer guide whose host-step command the go cases read: the real one, or a planted copy (planted_doc).
-DEVDOC_UNDER_TEST=$root/docs/dev.md
 
 failures=0
 fail() { echo "SELFTEST FAIL: $*" >&2; failures=$((failures + 1)); }
@@ -1794,7 +1792,7 @@ case_gr1_the_group_run_refuses_every_bad_call_before_a_stage() {
 }
 
 # --- case hs1: the e2e host step (card PS-1398, N8, F1) ---------------------------------------------------------------
-# hs1 (N8): the host-step command of docs/dev.md, run on a temp tree with stub runners: a green step exits 0, a red runner or a tree
+# hs1 (N8): the host-step command of ci-job.sh (`run_e2e_host_step`), run on a temp tree with stub runners: a green step exits 0, a red runner or a tree
 # that changed exits non-zero; only F06 gets the group volume (F1 of the review of PS-1398).
 # n8_run <scenario ok|red|void>: builds a tree, runs the command, leaves its status in N8_STATUS, its output in N8_OUT, the tree in N8_DIR.
 n8_run() {
@@ -1822,9 +1820,9 @@ n8_run() {
     git -C "$wt" -c user.name=t -c user.email=t@t commit -q -m base
     N8_DIR=$dir
     N8_HASH=$(python3 -I "$wt/tools/dev/tree-hash.py" "$wt" "$dir/snapshot.txt")
-    # The command is the text of `bash -c '...' _ psNNN "$HASH"` in the guide; the script is read from there, never retyped.
-    awk '/^LOCK=/ { on = 1; next } on { print } /^echo "e2e host step: exit/ { exit }' "$DEVDOC_UNDER_TEST" >"$dir/command.txt"
-    sed -i "\$s/' _ psNNN \"\\\$HASH\"\$//" "$dir/command.txt"
+    # The command is the text of `bash -c '...' _ "$1" "$2"` in `run_e2e_host_step`; the script is read from there, never retyped.
+    awk '/^run_e2e_host_step\(\) \{/ { in_function = 1 } in_function && /bash -c .$/ { on = 1; next } on { print } /^echo "e2e host step: exit/ { exit }' "$CIJOB_UNDER_TEST" >"$dir/command.txt"
+    sed -i "\$s/' _ \"\\\$1\" \"\\\$2\"\$//" "$dir/command.txt"
     N8_STATUS=0
     N8_OUT=$(cd "$wt" && env -i PATH="$dir/bin:$PATH" HOME="$HOME" bash "$dir/command.txt" ps1398 "$N8_HASH" 2>&1) || N8_STATUS=$?
 }
@@ -1847,7 +1845,7 @@ case_hs1_the_host_step_fails_on_a_red_runner_or_a_changed_tree_and_gives_only_f0
     [[ $N8_STATUS -ne 0 ]] || fail "hs1 N8: a tree that changed during the step exits 0"
 }
 
-# The e2e host step order (card PS-1398, SL-HOLD-SPEED1 O5 and O6): the pure function that puts F06 last, the command of docs/dev.md that
+# The e2e host step order (card PS-1398, SL-HOLD-SPEED1 O5 and O6): the pure function that puts F06 last, the command of ci-job.sh that
 # sources it, and the place of the scope check in the group-run recipe (O1 to O3). The group-run controls G3 and G4 of the holder note
 # (a red scope check on the final tree, the host step on its tree hash) are the producer's, on the final tree.
 # go_tree <folder> [flow folder]...: a tree with the harness runner and one runner per flow folder named.
@@ -1880,14 +1878,14 @@ case_go2_without_f06_every_runner_still_runs_in_glob_order() {
     [[ $status -eq 0 ]] || fail "go2: a tree with no F06 folder is an error (status $status)"
     [[ $got == "$want" ]] || fail "go2: the order is '$got', want '$want'"
 }
-# The host-step command of the developer guide (the lines from the `mapfile` of the runner list to the `echo` that names them) runs on a
+# The host-step command of `run_e2e_host_step` in ci-job.sh (the lines from the `mapfile` of the runner list to the `echo` that names them) runs on a
 # tree and prints the runners in the order of the function; the loop that follows runs that list, the wait for the group volume stays
 # right before F06 inside it, and the list is the glob (no typed name).
 case_go3_the_host_step_command_runs_the_ordered_glob_and_waits_before_f06() {
     local tree=$work/go3 snippet=$work/go3.snippet got want text
     go_tree "$tree" f01_x f06_link_device f10_planted skeleton_x
-    text=$(<"$DEVDOC_UNDER_TEST")
-    awk '/^mapfile -t runners/ { on = 1 } on { print } /^echo "e2e host step: runners/ { exit }' "$DEVDOC_UNDER_TEST" >"$snippet"
+    text=$(<"$CIJOB_UNDER_TEST")
+    awk '/^mapfile -t runners/ { on = 1 } on { print } /^echo "e2e host step: runners/ { exit }' "$CIJOB_UNDER_TEST" >"$snippet"
     [[ -s $snippet ]] || { fail "go3: the host-step command has no runner list"; return 0; }
     got=$(cd "$tree" && bash -c 'source "$1" && source "$2"' _ "$SELECTOR" "$snippet" 2>&1) || fail "go3: the runner list of the command failed: $got"
     want="e2e host step: runners 5: harness f01_x f10_planted skeleton_x f06_link_device"
@@ -2889,21 +2887,6 @@ planted_cijob() {
         pass "planted bug caught: $label"
     fi
 }
-# planted_doc <label> <case> <old text> <new text>: the same control for a planted copy of docs/dev.md (DEVDOC_UNDER_TEST).
-planted_doc() {
-    local label=$1 case_name=$2 before
-    plant_copy "$root/docs/dev.md" "$work/planted/$label.dev.md" "$3" "$4"
-    DEVDOC_UNDER_TEST=$work/planted/$label.dev.md
-    before=$failures
-    "$case_name" >/dev/null 2>&1
-    DEVDOC_UNDER_TEST=$root/docs/dev.md
-    if [[ $failures -eq $before ]]; then
-        fail "the planted bug '$label' was NOT caught by $case_name (the case is vacuous)"
-    else
-        failures=$before
-        pass "planted bug caught: $label"
-    fi
-}
 planted empty-set-skips case_34_an_empty_changed_set_selects_every_family \
     'gs_fail_closed "the changed set is empty"' ':'
 planted rename-dropped case_19_a_rename_lists_both_paths \
@@ -3189,14 +3172,14 @@ planted_run_evidence_controls() {
 }
 planted_run_evidence_controls
 
-# The mutation controls of the e2e host step command (card PS-1398, N8, F1): each is broken in turn in a copy of the guide; case hs1 must fail.
+# The mutation controls of the e2e host step command (card PS-1398, N8, F1): each is broken in turn in a copy of ci-job.sh; case hs1 must fail.
 # shellcheck disable=SC2016
 planted_host_step_controls() {
     local hs1=case_hs1_the_host_step_fails_on_a_red_runner_or_a_changed_tree_and_gives_only_f06_the_group_volume
-    planted_doc red-runner-ignored "$hs1" '  [ "$code" -eq 0 ] || rc=1' '  :'
-    planted_doc void-tree-end-ignored "$hs1" 'tree end || { echo "e2e host step: VOID, the tree changed during the step"; rc=1; }' 'tree end || echo void'
-    planted_doc every-runner-gets-the-group-volume "$hs1" '  vol=pigeon-$ps-e2e-other' '  vol=pigeon-target-$ps'
-    planted_doc f06-gets-no-group-volume "$hs1" $'    vol=pigeon-target-$ps\n    for c in' $'    for c in'
+    planted_cijob red-runner-ignored "$hs1" '  [ "$code" -eq 0 ] || rc=1' '  :'
+    planted_cijob void-tree-end-ignored "$hs1" 'tree end || { echo "e2e host step: VOID, the tree changed during the step"; rc=1; }' 'tree end || echo void'
+    planted_cijob every-runner-gets-the-group-volume "$hs1" '  vol=pigeon-$ps-e2e-other' '  vol=pigeon-target-$ps'
+    planted_cijob f06-gets-no-group-volume "$hs1" $'    vol=pigeon-target-$ps\n    for c in' $'    for c in'
 }
 planted_host_step_controls
 
@@ -3213,10 +3196,10 @@ planted_go_controls() {
     planted runner-list-typed "$go1" $'    for run in "$@";' $'    for run in e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f06_link_device/run.sh e2e/flows/skeleton_x/run.sh;'
     planted glob-order-changed "$go1" $'        printf \'%s\\n\' "${first[@]}";' $'        printf \'%s\\n\' "${first[@]}" | LC_ALL=C sort -r;'
     planted missing-f06-aborts "$go2" $'    first+=("${last[@]}")' $'    [[ ${#last[@]} -gt 0 ]] || return 1\n    first+=("${last[@]}")'
-    planted_doc doc-runner-list-typed "$go3" 'gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh)' 'gs_e2e_runner_order e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f06_link_device/run.sh e2e/flows/skeleton_x/run.sh)'
-    planted_doc doc-loop-over-the-glob "$go3" $'for run in "${runners[@]}"; do\n  name=$(basename' $'for run in e2e/harness/run.sh e2e/flows/*/run.sh; do\n  name=$(basename'
-    planted_doc doc-wait-before-f06-dropped "$go3" '    for c in $(docker ps -q --filter volume=pigeon-target-$ps); do docker wait "$c" >/dev/null; done' '    :'
-    planted_doc doc-order-function-not-sourced "$go3" 'source tools/dev/guards-select.sh ||' 'true ||'
+    planted_cijob doc-runner-list-typed "$go3" 'gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh)' 'gs_e2e_runner_order e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f06_link_device/run.sh e2e/flows/skeleton_x/run.sh)'
+    planted_cijob doc-loop-over-the-glob "$go3" $'for run in "${runners[@]}"; do\n  name=$(basename' $'for run in e2e/harness/run.sh e2e/flows/*/run.sh; do\n  name=$(basename'
+    planted_cijob doc-wait-before-f06-dropped "$go3" '    for c in $(docker ps -q --filter volume=pigeon-target-$ps); do docker wait "$c" >/dev/null; done' '    :'
+    planted_cijob doc-order-function-not-sourced "$go3" 'source tools/dev/guards-select.sh ||' 'true ||'
     local cv1=case_cv1_a_red_stage_belongs_to_the_card_it_names_the_test_pass_to_the_cards_it_implicates_and_any_other_stage_to_all
     local cv2=case_cv2_the_card_lines_name_the_red_stages_of_each_card_and_say_green_only_for_a_card_with_none
     local cv3=case_cv3_the_closure_of_a_card_with_no_package_or_no_plan_is_star_so_that_it_is_implicated_by_any_failure

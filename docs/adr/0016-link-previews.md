@@ -1,8 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0016 — Link previews built by the sender
 
-- Status: **Proposed** (2026-10-24). A design note. The project owner decided only the three facts in spec §1
-  (the sender's client builds the preview, it travels inside the encrypted message, nobody else fetches the link, the
+- Status: **Proposed** (2026-10-24). A design note. The project owner decided only the three facts in a project decision (the sender's client builds the preview, it travels inside the encrypted message, nobody else fetches the link, the
   user can turn previews off). **Every number, field, default and option below is "proposed, needs decision"**, for the
   technical director and the security lead to confirm or change, except O1 (the default of creating previews), which the project owner decided on 2026-10-24 (closed): creating previews is **on by default** and the user can turn it off. No
   code follows from it until the Phase 2 message design and the image codec ADR exist.
@@ -16,7 +15,7 @@
 - Non-goals: any code; the message envelope itself (Phase 2 design); the image codec and its limits (the codec ADR
   of seam 5); the markdown parser; link previews in communities (Phase 6); a spec edit (the sentence proposed in section 7 is for the maintainers of the spec).
 - Where the values are: **the values of this page are proposals and are not in the spec.** The decided facts are in the
-  spec §1 row "Link previews"; the decided rules this note relies on are cited from the spec: §3.1 (image decoding),
+  project decision row "Link previews"; the decided rules this note relies on are cited from the spec: §3.1 (image decoding),
   §4.5 (padding buckets, `MAX_PLAINTEXT`), §4.8 (what each actor can learn).
 
 Amended 2026-10-24: written; reworked with the address list, URL form, pinning, certificate rules, the shared wrapper, own fuzz targets, link-author case and SDK view.
@@ -29,8 +28,8 @@ A link preview is a small card under a message: the title, a short description a
 link points to. Somebody has to fetch the page to build it. The user decided that this somebody is the **sender's
 client**, and that the finished preview is sent inside the encrypted message. Two other choices were available and
 are ruled out: the receiver fetches (the receiver's IP address would reach any site a stranger can name in a
-message, with no click), or a node fetches (the spec row says no node does, and a node would read the link, which
-spec §4.8 says a gateway never learns).
+message, with no click), or a node fetches (a project decision says no node does, and a node would read the link, which
+threat model section 2 says a gateway never learns).
 
 What is left is a smaller problem, and it has three honest costs, which this note exists to state:
 
@@ -44,14 +43,14 @@ What is left is a smaller problem, and it has three honest costs, which this not
 
 Facts this note builds on:
 
-- Spec §3.1: pictures that arrive from the network are untrusted; decoding happens in Rust, never in libwebp or the
+- ADR 0017 section 2.4: pictures that arrive from the network are untrusted; decoding happens in Rust, never in libwebp or the
   webview; the sender always re-encodes, so metadata (location, camera) is dropped.
-- Spec §4.5: a message is padded to a fixed bucket; the buckets and the largest plaintext of one message
+- ADR 0021 section 2.0: a message is padded to a fixed bucket; the buckets and the largest plaintext of one message
   (`MAX_PLAINTEXT`) are defined there.
-- Spec §8, Phase 2: markdown is a safe subset, parsed in Rust, with **no HTML at all**. A preview must not reopen
+- not built yet, Phase 2: markdown is a safe subset, parsed in Rust, with **no HTML at all**. A preview must not reopen
   that door.
 - `core` does no I/O (ADR 0004): the fetch needs ports that an adapter implements.
-- Spec §1 "Link previews": no node fetches a link. That excludes any design where a node fetches or proxies a preview
+- A project decision, "Link previews": no node fetches a link. That excludes any design where a node fetches or proxies a preview
   (2.3, option C); it is a decided rule, not an open question.
 
 ## 2. Decision (all proposed, needs decision)
@@ -115,7 +114,7 @@ All values here are proposed, needs decision.
 | Failure | Any error, timeout or cap gives **no preview**; the message is sent with the plain link and no error text that quotes the page | Failing closed keeps the page's bytes out of the UI |
 
 The page text is parsed by a small purpose-written tokenizer in Rust (no DOM, no script engine, no entity-expansion
-beyond a fixed table). The markdown parser's fuzz target (spec §8, Phase 2) does not reach an HTML head, so this
+beyond a fixed table). The markdown parser's fuzz target (not built yet, Phase 2) does not reach an HTML head, so this
 needs **its own fuzz targets** under `fuzz/`: one for the tokenizer and sanitizer together (any bytes in, a bounded
 preview or nothing out, never a panic or an over-cap field) and one for the receiver-side preview validator (2.7).
 Both are follow-ups in section 4. Which parser or crate is a code decision for the work that builds it.
@@ -130,7 +129,7 @@ resolved against the final URL of the page and then judged like any other.
 **What the site (and anything on the path) learns:** the sender's IP address, the moment, the exact URL, and that
 somebody at that address is about to share it. If the link carries a secret (a private document link with a token
 in it), the site operator now sees that secret URL from the sender's address even if the message never goes out.
-The receiver learns nothing about the fetch. No Pigeon node is involved at all, so spec §4.8 gains no row for a node
+The receiver learns nothing about the fetch. No Pigeon node is involved at all, so threat model section 2 gains no row for a node
 that fetches (3).
 
 **Who else sees it:** the name resolver sees the host name; and **anyone on the path between the sender and the site
@@ -150,7 +149,7 @@ Options, and the proposal. Needs decision on each.
 |---|---|---|---|
 | A | **Direct fetch, with a notice on first use** | The first time a user's message would trigger a fetch, a dialog says in plain words: the site will see your IP address and that you are sharing the link. Buttons: send with a preview, send without, turn previews off. The answer is remembered; the setting stays visible in the settings screen | **Proposed baseline** (the "warning" half of the card) |
 | B | **Fetch through the user's own proxy setting** | An optional setting (an HTTPS or SOCKS5 proxy address, for example a Tor client or a VPN the user runs). The fetcher uses it and refuses to fall back to a direct connection if it fails. No Pigeon infrastructure. Details below | **Proposed as an addition to A**, optional, off by default |
-| C | **Fetch through the user's node** | The node fetches for the client | **Rejected by the spec:** the "Link previews" row says no node fetches the link. It would also let the node read the plain URL, which spec §4.8 says a gateway never learns, and add an outbound-HTTP surface to every node |
+| C | **Fetch through the user's node** | The node fetches for the client | **Rejected by a project decision:** the "Link previews" decision says no node fetches the link. It would also let the node read the plain URL, which threat model section 2 says a gateway never learns, and add an outbound-HTTP surface to every node |
 | D | **A preview service run by the project** | One server fetches for everybody | **Rejected.** A central party that sees every shared link |
 | E | **Previews off** | No fetch, ever | Always available (2.8) |
 
@@ -193,29 +192,28 @@ a tracker through the preview (2.6).
 
 ### 2.5 Preview images follow the image decoding policy
 
-Today's rule is spec §3.1: image bytes from outside are untrusted; they are decoded in Rust, never in libwebp or the
+Today's rule is ADR 0017 section 2.4: image bytes from outside are untrusted; they are decoded in Rust, never in libwebp or the
 webview; the sender always re-encodes. Previews follow the **same rule**, with one difference that makes the
 sender's side harder: a profile picture is a file the user chose, while a preview picture comes from an arbitrary
 site.
 
 - **Sender.** Fetches the picture under every rule of 2.2; downloads it (own time cap, proposed
   2 MiB download cap, not retried); decodes it in Rust, scales it down and **re-encodes** it into the one format
-  that travels. Proposed: the format of the profile thumbnails (WebP, lossy VP8 only, the simple form of spec
-  §3.1), a box of at most 320 x 320 pixels and at most **12 KiB**, the same size as an avatar thumbnail. Metadata is
+  that travels. Proposed: the format of the profile thumbnails (WebP, lossy VP8 only, the simple form of ADR 0017 section 2.4), a box of at most 320 x 320 pixels and at most **12 KiB**, the same size as an avatar thumbnail. Metadata is
   dropped because the bytes are rebuilt. A picture that fails any step is left out and the preview goes without it.
 - **Requirements on the decoder (the numbers are the codec ADR's).** The transfer cap is not enough, because a small
   file can decode to a huge picture. The decoder must enforce an **allocation limit on decoded bytes itself**, not
   only by reading the header first, and must accept **one frame only**: an animated picture (a GIF, an animated
   WebP or PNG) is refused, not cut to its first frame. This note proposes that the limits are at least as strict as
   those for profile originals; the final values are fixed in the codec ADR.
-- **Input formats.** Spec §3.1 has a lossy-WebP decoder and nothing else. Whether the sender also accepts JPEG and
+- **Input formats.** ADR 0017 section 2.4 has a lossy-WebP decoder and nothing else. Whether the sender also accepts JPEG and
   PNG pictures from sites, each a new decoder and so new attack surface, is **proposed to the codec ADR, not
   decided**; without them, previews work only for sites that serve WebP. SVG is excluded because it is a document,
   not a picture.
 - **Receiver.** Never sees the original. Checks the byte length against the cap, then validates the container, then
   decodes in Rust with the profile-image decoder (no second decoder is added). The rule that the webview is given
   only a picture that our own code generated (a PNG regenerated from the decode) is **proposed by the image codec
-  ADR, which is not written yet**; spec §3.1 says only that decoding is not done in libwebp or the webview. The
+  ADR, which is not written yet**; ADR 0017 section 2.4 says only that decoding is not done in libwebp or the webview. The
   picture is decoded **lazily, when the card is shown**, not on receipt, and **not at all** if the user switched
   showing off (2.8) or the sender is not yet accepted (a message from a stranger waiting for acceptance, if the
   conversation design has such a state).
@@ -229,7 +227,7 @@ site.
 - The receiver's client makes **no request** for a preview: not for the page, not for the picture, not for a
   favicon, not to a Pigeon node on behalf of the preview. A client that is offline shows the same preview as one that
   is online.
-- No node ever fetches a link. A node sees an ordinary padded blob (spec §4.8).
+- No node ever fetches a link. A node sees an ordinary padded blob (threat model section 2).
 
 ### 2.7 The preview is asserted by the sender
 
@@ -254,7 +252,7 @@ shows one thing to a preview fetcher and another to a person. The receiver canno
 
 ### 2.8 Settings and privacy defaults
 
-Two independent switches in User settings (spec §6.2), because sending and showing expose different things:
+Two independent switches in User settings (not built yet), because sending and showing expose different things:
 
 | Switch | Turns off | Effect |
 |---|---|---|
@@ -277,11 +275,11 @@ Defaults:
 
 The whole preview (all four fields and the picture bytes, framed) is capped at proposed **14 KiB**: 200 + 500 bytes of
 text, at most 12 KiB of picture, and framing. A message of up to about 1 KiB of text plus a full preview fits the
-**16 KiB** padding bucket (spec §4.5), far under the 256 KiB maximum, so a preview can never push a message toward the
+**16 KiB** padding bucket (ADR 0021 section 2.0), far under the 256 KiB maximum, so a preview can never push a message toward the
 limit or crowd out the text. The receiver checks the size **before** it parses the preview (the same rule as every
 network input).
 
-One honest leak: a node, and a watcher of the connection, see the padded size (spec §4.8). A short message is normally
+One honest leak: a node, and a watcher of the connection, see the padded size (threat model section 2). A short message is normally
 in the 4 KiB bucket; with a picture it lands in 16 KiB, so an observer can guess "this message carries a preview
 picture". It cannot see the link, the site or the picture. Accepted for v1; the alternative (padding every message that
 has a link up to 16 KiB, or every message) trades bandwidth for hiding a fact that is already weak. Needs decision.
@@ -321,7 +319,7 @@ of the SDK. For a preview a bot sends, the bot uses the same wrapper as every cl
 | O7 | The wire field names and where the preview sits in the message envelope: Phase 2 message design | sdk-engineer, crypto-engineer |
 | O8 | Where the TLS stack of the fetch adapter sits, since ADR 0004 gives cryptographic libraries only to `crypto` (2.1). **Stays open until the technical director settles it; no code for the fetch starts before that** | technical-director |
 | O9 | The numbers of 2.1 (pause before the fetch, fetches per minute) and the URL length cap and port rule of 2.2 | technical-director, security-lead |
-| O10 | The size claim of 2.9 against the spec: 2.9 says about 1 KiB of text plus a full preview (proposed 14 KiB) fits the 16 KiB padding bucket, but the payload room of that bucket is 13 296 bytes (spec §3.11.1, §3.11.2), so such a message lands in the 64 KiB bucket and the bucket leak of 2.9 changes with it. **Decided before this ADR leaves Proposed** | technical-director, security-lead |
+| O10 | The size claim of 2.9 against the spec: 2.9 says about 1 KiB of text plus a full preview (proposed 14 KiB) fits the 16 KiB padding bucket, but the payload room of that bucket is 13 296 bytes (ADR 0011, ADR 0011), so such a message lands in the 64 KiB bucket and the bucket leak of 2.9 changes with it. **Decided before this ADR leaves Proposed** | technical-director, security-lead |
 
 Work that would follow after acceptance:
 
@@ -337,7 +335,7 @@ Work that would follow after acceptance:
 
 1. **The receiver fetches.** Shows every receiver's IP address to any site a stranger can name, with no click; also a
    tracking pixel with extra steps.
-2. **A node fetches or proxies.** Ruled out by the spec row; the node reads the plain URL; every node gains an outbound
+2. **A node fetches or proxies.** Ruled out by a project decision; the node reads the plain URL; every node gains an outbound
    HTTP surface (2.3, option C).
 3. **A project preview service.** A central party that sees every shared link.
 4. **Send the picture address and let the receiver load it.** Same as 1, for the picture.
@@ -350,13 +348,13 @@ Work that would follow after acceptance:
 
 ## 6. Sources
 
-- Spec §1 (the 2026-10-24 row "Link previews"; "Profile images and presence"; "Mailbox padding buckets"), §3.1, §4.5,
+- Project decisions (the 2026-10-24 row "Link previews"; "Profile images and presence"; "Mailbox padding buckets"), §3.1, §4.5,
   §4.8, §5, §6.2, §8 (Phase 2, seam 5).
 - ADR 0004 (ports), ADR 0015 §3 (form of the "what each actor learns" statement).
 
 ## 7. Proposed spec sentence (for the maintainers of the spec; this note does not edit the spec)
 
-To add to the 2026-10-24 row "Link previews" in spec §1, marked as a consequence and not as a decision of the project owner (the decided half, creating is on by default and the user can turn it off, is already in that row):
+To add to the 2026-10-24 row "Link previews" in the project decisions, marked as a consequence and not as a decision of the project owner (the decided half, creating is on by default and the user can turn it off, is already in that row):
 
 > **Consequences (design, not decided by the project owner; ADR 0016):** the sender's fetch shows the sender's IP address, and
 > the fact that they are sharing the link, to the linked site (and so to whoever authored the link), so the first use

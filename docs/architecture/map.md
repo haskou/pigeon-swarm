@@ -1,10 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Map: from a topic or a flow to the rule, the explanation and the code
 
-Find your topic or flow, then open the three places of its row. This page holds links only; every value lives in
-[the spec](v1-design.md), and [how it works](how-it-works.md) says what the code does today.
+Find your topic or flow, then open the three places of its row. This page holds links only; the values live in the
+[decision records](../adr/), which the [design index](v1-design.md) links heading by heading, and
+[how it works](how-it-works.md) says what the code does today.
 
-- **Spec**: the rule, with its values (normative).
+- **Design**: the heading of the rule in the [design index](v1-design.md); the line under it links the decision record or guide that holds the rule with its values (normative there).
 - **How it works**: the explanation, checked against the code. Where the two disagree, the code wins.
 - **Code**: the crate and module path that hold it, relative to the repository root. A module is a `.rs` file or a folder.
 - **not built**: the flow has no code yet ([section 8](how-it-works.md#8-what-is-not-built-yet)); its test is `pending` in `e2e/flows.yaml`.
@@ -12,7 +13,7 @@ Find your topic or flow, then open the three places of its row. This page holds 
 
 ## Topics
 
-| Topic (how it works) | Spec | How it works | Code |
+| Topic (how it works) | Design | How it works | Code |
 |---|---|---|---|
 | The eight journeys | [§7.2](v1-design.md#72-v1-flows-each-with-its-e2e-test-in-e2eflowsyaml) | [what happens when you use it](how-it-works.md#what-happens-when-you-use-it) | `crates/cli/src/commands/identity`, `crates/cli/src/commands/messaging`, `crates/cli/src/commands/contacts`, `crates/cli/src/commands/linking`, `crates/cli/src/commands/revoke_device` |
 | 1 The parts, crate rules | [§2.1](v1-design.md#21-structure), [§2.2.1](v1-design.md#221-crate-graph-the-values-and-rules-of-adr-0004) | [1](how-it-works.md#1-the-parts-and-how-they-fit) | `crates/platform/src/target_gate`, `crates/platform/src/hardening`, `crates/net/src/mailbox_v1`, `crates/proto/src/mailbox_v1`, `tools/guards/metadata_check.py` |
@@ -46,13 +47,13 @@ Find your topic or flow, then open the three places of its row. This page holds 
 | 7.3 Own-device notices | [§3.10.8](v1-design.md#3108-own-device-notice-observed-set-notices-and-bounds) | [7.3](how-it-works.md#73-own-device-notices) | `crates/crypto/src/identity_records/device_list`, `crates/store/src/own_device_notices`, `crates/cli/src/notices` |
 | 7.4 Revoking a device | [§4.5.7](v1-design.md#457-revocation-of-the-permission-blocking-own-device-revoke-the-rotation), [§3.2](v1-design.md#32-devices) | [7.4](how-it-works.md#74-revoking-a-device) | `crates/sdk/src/revocation`, `crates/core/src/rotation`, `crates/core/src/registration` |
 | 8 Not built yet | [§8](v1-design.md#8-phases) | [8](how-it-works.md#8-what-is-not-built-yet) | none |
-| Where the design documents differ from the code | none | [where the design documents differ from the code](how-it-works.md#where-the-design-documents-differ-from-the-code) | none |
+| Where the decision records differ from the code | none | [where the decision records differ from the code](how-it-works.md#where-the-decision-records-differ-from-the-code) | none |
 
 ## Flows F01-F28
 
-The flow list is [§7.2 of the spec](v1-design.md#72-v1-flows-each-with-its-e2e-test-in-e2eflowsyaml). F08 is split into F08a and F08b.
+The flow list is [§7.2 of the design index](v1-design.md#72-v1-flows-each-with-its-e2e-test-in-e2eflowsyaml), which links the table in [e2e/README.md](../../e2e/README.md). F08 is split into F08a and F08b.
 
-| Flow | Spec | How it works | Code and test |
+| Flow | Design | How it works | Code and test |
 |---|---|---|---|
 | F01 | [§3.1](v1-design.md#31-identity), [§3.10](v1-design.md#310-identity-records-signed-bytes-wire-form-device-list-rules-device-address), [§4.9.4](v1-design.md#494-who-may-write) | [create an account](how-it-works.md#create-an-account), [4.1](how-it-works.md#41-the-three-identity-records) | `crates/cli/src/commands/identity`, `crates/sdk/src/identity`, `crates/core/src/registration`, `e2e/flows/f01_create_identity` |
 | F02 | [§4.2](v1-design.md#42-networks), [§4.7](v1-design.md#47-identity-propagation-between-networks) | [8](how-it-works.md#8-what-is-not-built-yet) | not built |

@@ -4,40 +4,39 @@
 - Status: **Accepted**. By part:
   - 2.1 to 2.6: Accepted. The domain strings of `IdentityDoc`, `DeviceList`, `Profile` and the governance-log
     operation are decisions of this ADR, taken because neither the spec nor any other ADR fixed them;
-    `pigeon.mls-binding.v1` comes from spec §3.14.3. The CB1 block of 2.6 (the bound reply session): **Accepted**
+    `pigeon.mls-binding.v1` comes from the design that is not built yet. The CB1 block of 2.6 (the bound reply session): **Accepted**
     (independent security review and a spike).
   - 2.7, the governance log's spine, epochs and fork choice with finality: **Accepted as a design**. The
-    **external review** that spec §4.6 asks for the governance log is **still pending**, and the witnessed finality
-    of spec §4.6.9 to §4.6.17 (ADR 0024, Proposed) extends 2.7. Its finding G1 is resolved by design (option B;
+    **external review** that the design that is not built yet asks for the governance log is **still pending**, and the witnessed finality
+    of the design that is not built yet (ADR 0024, Proposed) extends 2.7. Its finding G1 is resolved by design (option B;
     ADR 0024).
   - Custom constructions: CB1 (2.6, independently reviewed), the governance log (2.7, external review pending) and
     the tombstone compaction of the `DeviceList` (2.6.1, a signed checkpoint floor; designed by the security lead,
     reviewed with its code).
-- Spec: [`v1-design.md`](../architecture/v1-design.md) holds the values and rules of §4.6.1 to §4.6.9 (governance
-  log), §3.6.4 (`HandleEntry`) and §4.5. The values and rules of §3.9 (signing domains) are in 2.2, those of §3.10
+- Spec: the values and rules of the governance log and of `HandleEntry` are not built yet, and those of the mailbox
+  quotas are in ADR 0021 section 2.0. The values and rules of §3.9 (signing domains) are in 2.2, those of §3.10
   (identity records, device list merge, device address) and §3.11 (first message, padding version 2,
   decrypt-then-bind, the bound reply session CB1) in 2.6.4 to 2.6.6. This ADR holds the context, the decisions with
   their reasons, the rejected alternatives, the consequences and the residuals.
-- Inputs: ADR 0001 section 2.3.1 (the registry of `pigeon.` strings) and [A5] (rules for identity-key domains), spec
-  §3.13.6 (libsignal pin), spec §3.14.3 (MLS binding certificate) and its blocker B7
+- Inputs: ADR 0001 section 2.3.1 (the registry of `pigeon.` strings) and [A5] (rules for identity-key domains), ADR 0001 section 2.8.1 (libsignal pin), the design that is not built yet (MLS binding certificate) and its blocker B7
 - Versions: libsignal **v0.105.4**, commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d` (crates `libsignal-protocol`
   and `libsignal-core` 0.1.0 at that commit, `Cargo.lock`); `prost` **0.14.4**
 
 ## 1. Context
 
-The account identity key (a libsignal `IdentityKeyPair`, spec §3.13.2) signs two families of messages with
+The account identity key (a libsignal `IdentityKeyPair`, ADR 0001 section 2.4.1) signs two families of messages with
 XEdDSA (`PrivateKey::calculate_signature`):
 
-1. **libsignal's own messages**: the serialized signed prekey and Kyber prekey of every device (spec §3.2).
-2. **Pigeon records**: `HandleEntry` (spec §3.6.4), the identity records `IdentityDoc`, `DeviceList` and `Profile`
-   (spec §3.1), the MLS binding certificate of a device (spec §3.14.3), and, signed by administrators' and owners'
-   identities, the governance operations of a private network and the node administration actions (spec §4.6).
+1. **libsignal's own messages**: the serialized signed prekey and Kyber prekey of every device (ADR 0025 section 10).
+2. **Pigeon records**: `HandleEntry` (not built yet), the identity records `IdentityDoc`, `DeviceList` and `Profile`
+   (section 2.6), the MLS binding certificate of a device (not built yet), and, signed by administrators' and owners'
+   identities, the governance operations of a private network and the node administration actions (not built yet).
 
 If a message valid in one context could be read as a message valid in another, a signature made for one purpose
-would be accepted for the other. Spec §3.13.10 [A5] already keeps Pigeon domains prefix-free and away from the libsignal
+would be accepted for the other. ADR 0001 section 2.3.1 [A5] already keeps Pigeon domains prefix-free and away from the libsignal
 key type bytes `0x05`, `0x07`, `0x08` and `0x0A`. This ADR names the domain of every record the identity key signs, and proves the
 non-collision against **every** libsignal signing context and against Pigeon's own records, including the protobuf
-encoding that Pigeon uses on the wire (spec §3.14.3, B7: the first byte `p`, `0x70`, is also a valid protobuf key).
+encoding that Pigeon uses on the wire (not built yet, B7: the first byte `p`, `0x70`, is also a valid protobuf key).
 
 The same key and the same records raise four more questions that this ADR also decides: how a device id and a
 device key relate when ids are reused (2.6), where the sender's records travel in a first message and what the
@@ -67,7 +66,7 @@ bytes. The single registry of strings is the table of ADR 0001 section 2.3.1 wit
 
 ### 2.2 Records and their domains
 
-This section holds the values and rules of spec §3.9. The "Defined in" cells of the table cite the homes of the records (a record
+This section holds the values and rules of section 2.2. The "Defined in" cells of the table cite the homes of the records (a record
 that is not built says so there). The test `the_spec_table_lists_exactly_the_identity_key_domains`
 (`crates/proto/src/signing_domains/spec_identity_domains.rs`) reads the table between its two markers in this file
 and keeps it equal to `IDENTITY_KEY_SIGNING_DOMAINS`, in both directions, so the two cannot drift. The reasons of
@@ -155,7 +154,7 @@ whatever follows. The decision rests on three checks, each with a test over both
 - **Pigeon against Pigeon:** the registry is prefix-free, so `A || x` never equals `B || y`, for any framing, including
   the `0x00` separator of the MLS binding.
 - **Pigeon against libsignal:** every `calculate_signature` caller in the libsignal crates of `Cargo.lock` was read in
-  source and its fixed prefix listed (spec §3.9.3 (b)); Pigeon makes the call for the two prekeys, so their real
+  source and its fixed prefix listed (ADR 0011 (b)); Pigeon makes the call for the two prekeys, so their real
   signer is checked too. Every Pigeon domain starts with `p` (`0x70`), none of those prefixes. The test checks the full
   prefixes, not only the first byte, and includes the messages signed by other keys, so the claim stays true if a key
   is ever shared.
@@ -167,14 +166,14 @@ whatever follows. The decision rests on three checks, each with a test over both
 ### 2.4 Rules for later changes, and 2.5 tests
 
 A new record or a new protocol that the identity key signs gets a new domain by addendum, and its prefix goes into the
-libsignal context list and the table of spec §3.9.3 (b) before the code ships; a libsignal bump re-reads every
-`calculate_signature` caller (spec §3.13.6). The tests are in `crates/proto/src/signing_domains.rs` and its
+libsignal context list and the table of ADR 0011 (b) before the code ships; a libsignal bump re-reads every
+`calculate_signature` caller (ADR 0001 section 2.8.1). The tests are in `crates/proto/src/signing_domains.rs` and its
 submodules (each with planted-bug controls): prefix-freeness within and across the two key lists, the label form, the
 first-byte rule, the registry scan, the table check of 2.2, the libsignal contexts and the protobuf tests.
 
 ### 2.6 The identity records and the first message
 
-Spec §3.1; dual signatures from ADR 0012 section 10.6. The three numbered lists that other documents cite by point
+The values and rules are in 2.6.4 to 2.6.6; dual signatures from ADR 0012 section 10.6. The three numbered lists that other documents cite by point
 (merge list, record check list, decrypt-then-bind list) are in 2.6.4 and 2.6.5 (the numbered list of "`DeviceList`:
 keys, ids and the merge", the receiver order of "Signed bytes, wire form and the receiver order", the numbered list
 of "Decrypt-then-bind"); the *bundle list* is the numbered list of "The device bundle record is not signed by the
@@ -192,19 +191,19 @@ identity key" below (points 1 to 3). A label names an existing list and changes 
 - **The identity conflict is a proof, never a record.** A refused `IdentityDoc` that names the pinned account, carries
   the pinned classical key and carries another PQ key is read only by `IdentityConflict::prove`, with the keys the
   reader pinned. The verifier itself refuses such a record at the `AccountId` step, before any signature, because its
-  keys do not hash to the pinned account (ADR 0012 §2.4, spec §3.12.6). Step 6, the version rule, is skipped on
+  keys do not hash to the pinned account (ADR 0012 §2.4, ADR 0012 section 10.6). Step 6, the version rule, is skipped on
   purpose: under `pigeon.identity-pq.v2` no record of the account, at any version, may carry another PQ key. A pin
   mismatch is required, so a record with the pinned PQ key goes to the verifier; the ML-DSA-87 signature is required at
-  its exact length and never checked; the result is never a verified record or a key to pin (spec §3.12.6, §3.10.2).
+  its exact length and never checked; the result is never a verified record or a key to pin (ADR 0012 section 10.6, ADR 0011).
   What it proves is that the pinned classical key signed a conflicting PQ key, that is, that this key is broken.
 - **`IdentityDoc` carries no pointer**: the `DeviceList` and the per-device bundles are found
   from the `AccountId` and the device id under the swarm keys. **`Profile`** has inline
   thumbnails of the exact slot size and descriptors (SHA-256, length, format, declared size) of the originals stored
-  elsewhere; the hash is a content address, not a signed message, so it has no domain. Image values: spec §3.1.
+  elsewhere; the hash is a content address, not a signed message, so it has no domain. Image values: ADR 0017 section 2.4.
 - **A new field no longer breaks every peer** (a design review before the network stage). Strict re-encode refuses any
   field a reader does not know, so before this change a record with a new field was refused by every older reader. The
   three records now carry, in one shape, a `format`, a set of capability ids and a list of extensions, each with a type,
-  a critical flag and opaque bytes (spec §3.10.3). Why each rule:
+  a critical flag and opaque bytes (ADR 0011). Why each rule:
   1. **One carrier of the format.** The format is the version of the domain and is not repeated in the layout: a second
      copy could disagree with the first. It is authenticated through the domain it selects (AG1), so a changed format
      fails both signatures; refusing on it before the signatures is allowed, accepting on it is not.
@@ -244,7 +243,7 @@ identity key" below (points 1 to 3). A label names an existing list and changes 
   admits no more than the joined list did, frees no room and never undoes a revocation; a joined-active device the
   newest list omits stays unusable until a newer list relists it (availability only, fail closed).
 - **Tombstone compaction: a signed checkpoint floor** (security-lead holder of 2026-11-26 under the user delegation;
-  the rules are spec §3.10.4 point 7). Tombstones were never pruned, so the 1 024-entry cap was a lifetime cap: a
+  the rules are ADR 0011 point 7). Tombstones were never pruned, so the 1 024-entry cap was a lifetime cap: a
   long-lived account, or a web client whose storage is cleared and links again, would run out of entries. Why each rule:
   1. **The checkpoint is a floor inside the `DeviceList`, not a record of its own.** A carried revoked set is exactly
      what grows. A separate checkpoint record would add a kind, a domain, a swarm key and a fetch path, and every reader
@@ -279,8 +278,8 @@ identity key" below (points 1 to 3). A label names an existing list and changes 
      holds; concurrent compactions on forks make it a lower bound, which needs the seed (ADR 0027 R1, R2).
   7. **A compacted key listed again with a new `added_at` is a new key.** Only a seed holder can sign it, and a revoked
      device that holds the seed can already authorize a new key of its own ("What a device id proves", reason 2;
-     spec §4.9.4, "What authorization does not give"); the own-device notice raises `DeviceAdded`. No residual is added.
-- **Contacts learn the tombstones of a list below the one they hold** (the client side of spec §4.9.4). The version
+     ADR 0014 section 2.4, "What authorization does not give"); the own-device notice raises `DeviceAdded`. No residual is added.
+- **Contacts learn the tombstones of a list below the one they hold** (the client side of ADR 0014 section 2.4). The version
   rule refuses a list at or below the held version before any signature, so a contact that holds v6 from an owner
   device that never saw v4 would lose the revocation of key K in a late v4: `verify` answers `NotNewer`, and K stays
   the active holder of its id until a merged v7 reaches it, which may be never. So every list the verifier receives,
@@ -295,22 +294,21 @@ identity key" below (points 1 to 3). A label names an existing list and changes 
   would accept a `PreKeySignalMessage` that names the revoked address, because it checks only the identity key that
   every device shares. This refusal binds an honest or locked revoked device only; a revoked device whose identity key
   is in an attacker's hands can name another device's address on a later message of a session it holds, which is the
-  limit of spec §4.9.4 "What authorization does not give". Messages accepted before the commit stay, because a
+  limit of ADR 0014 section 2.4 "What authorization does not give". Messages accepted before the commit stay, because a
   `DeviceList` carries no revocation time. The safety number does not change, so sending is not blocked; one system
   notice per removed device says it. The notice is stored in the same transaction as the revoked key, one per key newly
   in the contact's revoked set (or held live and revoked by a floor) and none for a contact seen for the first time,
   and it stays until the user acknowledges it, so a client that was closed, or a bot that never reads events, still
   shows it (the pattern of ADR 0027 §2.5). A notice names a device only while the contact record holds its key as
-  revoked; the notices of keys the record no longer holds (a floor dropped them, spec §3.10.4 point 7.7) are counted
+  revoked; the notices of keys the record no longer holds (a floor dropped them, ADR 0011 point 7.7) are counted
   in one aggregate notice per contact, so a contact keeps at most 1 024 + 1 notices and a full store of notices never
-  refuses a revocation (spec §3.10.4 point 6.6).
+  refuses a revocation (ADR 0011 point 6.6).
 - Residual (LOW, as on the node): a node or relay that holds a genuine stale list whose tombstone the client has not
   learned can corrupt its ML-DSA signature and make the client spend one ML-DSA-87 verification per answer, bounded by
   the fetches the client itself makes. A client cannot refuse a key for a revocation it was never given; the merged
   list (ADR 0014 F6) and the reconciliation of ADR 0014 O7 bound how long that lasts.
 
-**Reusing an id is made safe by the address** (decision S2, confirmed by the security lead; spec
-§3.10.5). At the pinned libsignal, `message_encrypt` (`rust/protocol/src/session_management.rs`) finds the session by
+**Reusing an id is made safe by the address** (decision S2, confirmed by the security lead; ADR 0011). At the pinned libsignal, `message_encrypt` (`rust/protocol/src/session_management.rs`) finds the session by
 `ProtocolAddress`, which is only (name, device id) (`rust/core/src/address.rs`), and the only check before it encrypts
 is `is_trusted_identity` on the remote **identity** key; the remote registration id is not checked on send. Every
 device of an account shares the identity key, so with an address that names only the account and the id, a contact that
@@ -324,30 +322,30 @@ Rejected: S1 (bind each session to the device key and archive it when the list c
 client remembers to check before every send; and no reuse, which brings back the 127-id lifetime limit.
 
 **What a device id proves.** A first message is authenticated by the account identity key and names a device id. CB1
-refuses a first message sealed by the revoked earlier holder of a reused id (spec §3.10.6); the reasons below describe
+refuses a first message sealed by the revoked earlier holder of a reused id (ADR 0011); the reasons below describe
 what a device id proves outside first messages (receipts, read state):
 
 1. **The authentication is by account, and it is the same in both cases.** Every device of an account shares the
-   identity key (spec §3.1), and no message is signed by a device key except the CB1 binding of a session-starting
-   message (spec §3.10.4 point 6.5), so the device id in the envelope is a claim that selects a session slot, never
+   identity key (ADR 0001 section 2.1.1), and no message is signed by a device key except the CB1 binding of a session-starting
+   message (ADR 0011 point 6.5), so the device id in the envelope is a claim that selects a session slot, never
    proof of which device wrote.
 2. **Binding the device key would stop only the case that is already out of scope.** A device that holds the identity
-   key can write any device key into an envelope, and a revoked device that holds the seed can re-authorize itself (spec section 4.9.4, "What authorization does not give"); a locked device sends nothing. What remains is the honest
+   key can write any device key into an envelope, and a revoked device that holds the seed can re-authorize itself (ADR 0014 section 2.4, "What authorization does not give"); a locked device sends nothing. What remains is the honest
    revoked device that has not yet learned its revocation: its message is the account's own and is shown as the
    contact's. The seed holder of this reason is out of scope.
-3. **The id was reused, so the old holder is not refused by the rule of spec §3.10.4 point 6.5.** The address, not the id,
+3. **The id was reused, so the old holder is not refused by the rule of ADR 0011 point 6.5.** The address, not the id,
    names the holder (S2). A modified revoked device that holds the identity key can claim **any** active id of the
    account, not only a reused one; this widens the exposure of the reply path (so the provenance rule matters for every
    id), but it is not a new attacker: it is the seed holder of reason 2.
 4. **What a client attributes.** The safety number, the conversation, the author line, delivery receipts and read state
-   are per account (spec §3.6); no screen of v1 shows the sending device of a message, and the device id on a receipt is
+   are per account (not built yet); no screen of v1 shows the sending device of a message, and the device id on a receipt is
    the same unauthenticated claim. A client must therefore never use the device id of a received message as an
    authorization: those rest on the account or on signed records.
 
-**The device bundle record is not signed by the identity key** (the *bundle list*; spec §3.10.7). The bundle a device
+**The device bundle record is not signed by the identity key** (the *bundle list*; ADR 0011). The bundle a device
 publishes in the swarms gets no Pigeon identity signature and no domain:
 
-1. the two keys that matter for PQXDH are already signed by the identity key, by libsignal's own messages (spec §3.9.3
+1. the two keys that matter for PQXDH are already signed by the identity key, by libsignal's own messages (ADR 0011
    (b): the serialized signed prekey and Kyber prekey), and libsignal checks them when it starts a session. Those are
    classical signatures only, as ADR 0012 §2.8 ("What it does not give") already accepts for libsignal sessions;
 2. the device itself is authenticated by the dual-signed `DeviceList`: a client uses a bundle only for a device id
@@ -355,7 +353,7 @@ publishes in the swarms gets no Pigeon identity signature and no domain:
    the session is opened with that `RemoteDevice`, so a reused id gets a new session (S2);
 3. what stays unsigned is what Signal's server also serves unsigned: the one-time prekeys and the registration id. A
    swarm node that withholds a one-time prekey lowers the initial message to the no-one-time-prekey case of PQXDH; one
-   that swaps it for its own makes the first message undeliverable (spec §4.9.6); it learns no key in either case.
+   that swaps it for its own makes the first message undeliverable (ADR 0014 section 2.6); it learns no key in either case.
    Signing every bundle publication with the identity would put a 4.7 KB dual signature (4 627 bytes of ML-DSA-87 and 64 of `XEdDSA`) on every one-time-prekey
    refill and bring the identity key into a hot path for this.
 
@@ -366,12 +364,12 @@ the receiver verifies them with no node lookup, and that the first message uses 
 larger bucket that holds it. This block decides where the records travel and what follows from it.
 
 *What nodes already see (the baseline).* The envelope header is in clear (`crates/core/src/envelope.rs`: a version
-byte, the sender's 33-byte identity key, a 32-byte claim of the sender's `pq_key_hash`, the sender's device id; the claim stays a claim until the records are verified, ADR 0012 §2.4, spec §3.13.7). So the node that stores a blob, and every replica
+byte, the sender's 33-byte identity key, a 32-byte claim of the sender's `pq_key_hash`, the sender's device id; the claim stays a claim until the records are verified, ADR 0012 §2.4, ADR 0001 section 2.9.1). So the node that stores a blob, and every replica
 the `Put` reaches, already learns the sender's `AccountId` and device id for every blob, together with the mailbox id,
-the time and the padded size: "who sends to whom" is not protected until the adapted sealed sender (not built yet; spec §1, the sealed-sender row of the decision log, and §4.8). A mailbox is registered and read with its own
-mailbox key, a random key pair that is not the device authentication key and is in no record (spec §4.5, §4.5.1; a user decision), so the node that holds the registration learns neither the recipient device nor its
+the time and the padded size: "who sends to whom" is not protected until the adapted sealed sender (not built yet, the sealed-sender row of the decision log, and §4.8). A mailbox is registered and read with its own
+mailbox key, a random key pair that is not the device authentication key and is in no record (ADR 0021 section 2.0, ADR 0021 section 2.1.1; a user decision), so the node that holds the registration learns neither the recipient device nor its
 account from a key. Registrations are local to the node today (`crates/node/src/registration.rs`,
-`RegistrationService`); spec §4.5 ("any node of the swarm can verify the signature") means replicas will hold the
+`RegistrationService`); ADR 0021 section 2.0 ("any node of the swarm can verify the signature") means replicas will hold the
 mailbox record too.
 
 *Options.* A: the records in clear in the envelope, the blob padded outside the encryption to 16 KiB. B: the records
@@ -383,18 +381,18 @@ records, rejected (a custom construction that gives nothing B does not).
 1. B changes nothing that any node or observer learns (table below). A gives every node that stores or replicates the
    blob the sender's records without a fetch, also where it holds no copy: the ML-DSA key, the `network_ids` and every
    device authentication key the account ever listed, revoked ones included.
-2. **Stable-key linkage: withdrawn as a reason.** The mailbox key is a separate random key (spec §4.5.1, §3.1), so
+2. **Stable-key linkage: withdrawn as a reason.** The mailbox key is a separate random key (ADR 0021 section 2.1.1, ADR 0001 section 2.1.1), so
    neither A nor B maps mailbox keys to accounts.
-3. The adapted sealed sender, a planned part of v1 (not built yet; spec §1, the sealed-sender row of the decision log), hides
+3. The adapted sealed sender, a planned part of v1 (not built yet, the sealed-sender row of the decision log), hides
    the sender from the node. Records in clear would name the sender, so A would have to be undone then; B already puts
    them where sealed sender needs them.
-4. A changes the privacy statements of spec §4.8, so it would need the user; B keeps them.
-5. Padding stays inside the encryption (spec §4.5, `crates/core/src/padding.rs`), so the size of the records is hidden
-   by the bucket, except past the overflow (spec §3.11.1).
+4. A changes the privacy statements of threat model section 2, so it would need the user; B keeps them.
+5. Padding stays inside the encryption (ADR 0021 section 2.0, `crates/core/src/padding.rs`), so the size of the records is hidden
+   by the bucket, except past the overflow (ADR 0011).
 
 | Actor | What it learns under B (records inside the plaintext) |
 |---|---|
-| Recipient device | The records with the blob; it decrypts, verifies, then binds (spec §3.11.3) |
+| Recipient device | The records with the blob; it decrypts, verifies, then binds (ADR 0011) |
 | Recipient mailbox node (where the blob is put and read) | The sender's `AccountId` and device id (clear header), the mailbox id, the mailbox key and its write key (random, naming neither the recipient device nor its account: ADR 0021), the sender's IP at `Put`, the recipient's IP at `Get`, sizes and times. A record-carrying message is at least the 16 KiB bucket, so its size marks it |
 | Replica nodes | As the mailbox node, without the clients' IPs (the `Put` comes from a node) and without the mailbox record until registrations replicate |
 | Node serving a record or bundle fetch | The sender's fetch of the recipient's bundle (this IP opens a session with that device). A reply goes out on the bound session (CB1 below): no bundle fetch and no one-time prekey for it; instead one fetch of the sender's `DeviceList` before the first reply on each record in state `0x01` (once per new device address bound by CB1) (this IP is interested in that account) |
@@ -405,7 +403,7 @@ records, rejected (a custom construction that gives nothing B does not).
 connection is linked. If the sender fetches the recipient's bundle and puts the first message on one connection to the
 same node, that node learns which mailbox belongs to which device without the mailbox key; the recipient's `Get`
 (signed by its random mailbox key) and its reply fetches are linked the same way if they share a connection. B does
-not change this. spec §4.5.12 amends ADR 0018 §3.1 item 2: a client never sends its own-mailbox requests (class U)
+not change this. ADR 0021 section 2.13.1 amends ADR 0018 §3.1 item 2: a client never sends its own-mailbox requests (class U)
 and account-named requests (class N: directory fetches, the first-message `Put`, intro requests) on one connection,
 and by default sends them to different nodes (ADR 0018 §6). A mailbox key does not link a device's reads to an
 account across IP changes (ADR 0021 §3.1); what still links them is IP and timing.
@@ -415,7 +413,7 @@ a profile put back to an older copy encrypts again under a used key and IV (ADR 
 the start of every plain ratchet message fill the rest of the first 16-byte AES block, so two such messages differ
 from their first cipher block on and, by CBC chaining, in every later block. The reader never checks those bytes,
 which is allowed only because nothing hashes, signs, identifies or deduplicates a padded plaintext: any later hash,
-signature, identifier or deduplication takes the unpadded payload (spec §3.11.2).
+signature, identifier or deduplication takes the unpadded payload (ADR 0011).
 
 *Decrypt-then-bind.* `bind` needs the sender's `RemoteDevice`, and under B the `DeviceList`
 that yields it is inside the ciphertext. The steps are split by crate (ADR 0004: `crypto` ← `core` ← `sdk`, so
@@ -424,12 +422,12 @@ first-message type and `bind`, `core` the unpad and the frame parse, `sdk` the r
 rules and the one transaction. A refused message stores one thing, what the stale step learned, because a first
 message may be the only carrier of a revocation (a list below the held one, or a fork of it, may never be served
 again) and a client refuses a key from the commit of the first verified list that revokes it, whatever its version
-(spec §3.10.4 points 6.1 and 6.8).
+(ADR 0011 points 6.1 and 6.8).
 
 *Decisions of the user on the first-message questions.*
 
 - **Q2, overflow: decided, option (a).** A first-message frame that passes the 16 KiB bucket goes in the smallest
-  bucket that holds it, never below 16 KiB (spec §3.11.1). Not taken: (b) the records first and the payload in the next messages of the same session;
+  bucket that holds it, never below 16 KiB (ADR 0011). Not taken: (b) the records first and the payload in the next messages of the same session;
   (c) refuse to send.
 - **Q3, reply session: decided, CB1 ships in v1** (2.6.3, "What it gives").
 - **Deniability of contact:** the `XEdDSA` signature binding of CB1 is accepted, with the
@@ -440,7 +438,7 @@ again) and a client refuses a key from the commit of the first verified list tha
 *The provenance rule (why a state's origin matters).* The session that a stale first message would create sits in the
 slot of the new holder, but it was started by the stale device, so a client that sent on it would reach the stale
 device, not the new holder. A check of the session's key label cannot tell the two apart. The rule is about how a
-session state was made (spec §3.11.4). At the pinned libsignal a received first message makes a new session state and
+session state was made (section 2.6.3). At the pinned libsignal a received first message makes a new session state and
 promotes it over the current one of the same record (`process_prekey`, `SessionRecord::promote_state`), and a message
 that decrypts under an archived state promotes that state (`promote_old_session`); under CB1 a state enters a stored
 record only from a verified bundle or a verified binding, so every promotion lands on a state that may send, and the
@@ -461,27 +459,27 @@ sender (the **initiator**) started, because the initiator proves, inside the enc
 claimed device's authentication key started that very session state. CB1 stops any party that holds the account
 identity key but not the claimed device's authentication key: the revoked earlier holder of a reused id, a sibling
 device that claims another id, a modified revoked device (reason 3 of "What a device id proves", 2.6.1). **Every linked device holds the
-account seed (spec §3.2)**, so a modified revoked or sibling device can also sign a new `DeviceList` with a key of its
-own; that seed holder is out of scope (spec §4.9.4). What CB1 gives against such a device is that
+account seed (ADR 0025 section 10)**, so a modified revoked or sibling device can also sign a new `DeviceList` with a key of its
+own; that seed holder is out of scope (ADR 0014 section 2.4). What CB1 gives against such a device is that
 impersonating another device now needs a visible, signed `DeviceList` change instead of nothing; it does not stop a
 device that holds the seed.
 
 *What it gives (why CB1 ships in v1).* The provenance rule alone makes every session one-way: no DH ratchet or SPQR
-step ever runs, so post-compromise security is lost (spec §1 promises the Triple Ratchet with SPQR), every message is
+step ever runs, so post-compromise security is lost (a project decision promises the Triple Ratchet with SPQR), every message is
 a `PreKeySignalMessage` carrying the records in the 16 KiB bucket or larger, and each reply fetches a bundle and
 spends a one-time prekey. CB1 lets the responder reply only on a session state that the holder of the claimed device's
-key started; the DH ratchet and SPQR run, so 1:1 gets its post-compromise security back (spec §1); the records and the
+key started; the DH ratchet and SPQR run, so 1:1 gets its post-compromise security back; the records and the
 Kyber material stop after the first reply; one bundle fetch and one one-time prekey fewer per pair and direction; and
 a stale first message is refused instead of attributed. Every sender is device-bound and gets CB1: the account-only skeleton path does not exist, so no session
 exists without a device key.
 
 *What it does not give (residuals).*
 
-- Protection against a seed holder (spec §4.9.4, "What authorization does not give").
+- Protection against a seed holder (ADR 0014 section 2.4, "What authorization does not give").
 - **Deniability of contact.** The binding is a signature, so the responder can show a third party that the initiator's
   device started a session with it. Signal's PQXDH avoids such signatures so that a transcript does not prove who
-  talked to whom. The spec makes no deniability promise, "who sends to whom" is not protected in v1 (spec §4.8), and
-  the binding proves no message content. **Accepted by the user**; spec §4.8 lists deniability of contact
+  talked to whom. The spec makes no deniability promise, "who sends to whom" is not protected in v1 (threat model section 2), and
+  the binding proves no message content. **Accepted by the user**; threat model section 2 lists deniability of contact
   under "Not protected in v1". To limit the proof to the responder's own device, the responder **discards the binding
   signature right after verifying it**: it is never stored, forwarded, synced to its other devices, logged or exported
   (the initiator does not store it either, I1). A deniable binding was considered and not taken (alternatives below); the
@@ -493,19 +491,19 @@ exists without a device key.
   initiator never saw only through R3 or a later list. A bound state that enters a `0x02` record gets no new fetch
   (R2). A device whose key was revoked and that the responder does not yet know is revoked can start a new state and
   receive the responder's next send, grants included, until the first verified list that revokes the key reaches the
-  responder (spec §3.10.4 point 6.8). This adds nothing to what the responder's current state in that record already exposes, except
+  responder (ADR 0011 point 6.8). This adds nothing to what the responder's current state in that record already exposes, except
   for an honest stale device that lost its record, or a seed holder (out of scope). Attacker cost: holding the device
   authentication key and one PQXDH initiation. LOW; pinned by test
   `a_revoked_key_cannot_bind_a_new_state_into_its_send_ready_record`. Signed off by the user.
 - Freshness of a `0x02` record after a restore, and of the list a send asks a node for (a user rule, security first). The claim of R3 that a `0x02` record needs no new
   fetch holds for a profile that was not put back. A restored profile puts back the rows that a revocation had deleted
   and an older contact list, so a send could seal for a key the current list revokes. **The first send per device
-  address after each profile open therefore runs the R3 fetch whatever the byte says** (spec §3.11.4, R4,
+  address after each profile open therefore runs the R3 fetch whatever the byte says** (section 2.6.3, R4,
   `first_send.rs`): it seals only on what the answer teaches, and no answer seals nothing and keeps the message. The
   set of fetched addresses (`ListsFetched`, `crates/core/src/send/fetched_lists.rs`) is in memory only, so a restart fetches again, and the product path (`Messenger`) asks for the list on every
   send. What stays is a node that withholds a newer list or serves an older one that teaches nothing: the send goes on from
   the held list. That exposure, with its bound in numbers (at most 127 copies per send, one list fetch per send or per
-  device and open, unbounded in time against a withholding node), its attacker cost and its closer (planned, not built yet), is residual R9 of ADR 0014; the recovery from a stale node is R10. Pins:
+  device and open, unbounded in time against a withholding node), its attacker cost and its closer (the second-source list fetch work, before Gate M2; planned, not built yet), is residual R9 of ADR 0014; the recovery from a stale node is R10. Pins:
   `a_restored_profile_fetches_the_list_before_its_first_send_and_seals_nothing_for_a_revoked_key`,
   `a_first_send_after_open_without_an_answer_seals_nothing_and_keeps_the_row`, `two_opens_make_two_list_fetches`,
   `a_stale_node_lets_a_send_reach_a_revoked_key_until_it_serves_the_revoking_list`.
@@ -529,13 +527,13 @@ exists without a device key.
   state, the set is not asked, and it opens. Cost: the refusal comes after the PQXDH decapsulation and the decrypt on
   copies, the cost of any first message that fails its MAC today; storage is one row of about 110 bytes per accepted
   first message that starts a state, with no cap, bounded by the number of accepted first messages until the wipe of a retired prekey pair
-  prunes its rows (the rows are keyed by the pair; spec §4.9.6). A repeated
+  prunes its rows (the rows are keyed by the pair; ADR 0014 section 2.6). A repeated
   first message from a known device replaces its session row and keeps its contact, so these rows are its only
   growth; a first message from a new account already stores a contact of kilobytes, so the set adds no new growth
   class. The linking provisioning of a temporary identity keeps its own set in memory for its one provisioning (ADR
   0025). A profile restored from an older copy rolls the set back together with its sessions and contacts, like every
   other record of the copy, so a first message accepted after the copy was made can open once more on the restored
-  profile: that is the restored-profile residual of ADR 0002 §2.10, R7, closed by a planned change (not built yet). Pins:
+  profile: that is the restored-profile residual of ADR 0002 §2.10, R7, closed by the restored-profile detection work, before Gate M3 (a planned change, not built yet). Pins:
   `a_replayed_first_message_is_refused_after_reopening_the_profile`,
   `a_replayed_first_message_is_refused_after_its_state_left_the_archived_states`,
   `a_replayed_first_message_is_refused_after_its_session_row_was_deleted`,
@@ -554,7 +552,7 @@ wire observers are there: session starts are at least 16 KiB and later messages 
 | Initiator device | Signs one binding per session-starting message; after the first reply its session is two-way and later messages are `SignalMessage`s without records |
 | Responder device | Verifies the binding; after one `DeviceList` fetch (R3) replies on the same session: no bundle, no one-time prekey, no records |
 | Revoked earlier holder of a reused id, or any device that holds the identity key but not the claimed device key | Its first message is refused (V4) |
-| Seed holder | As without CB1: it can add a key of its own to a signed `DeviceList` and bind with it (spec §4.9.4) |
+| Seed holder | As without CB1: it can add a key of its own to a signed `DeviceList` and bind with it (ADR 0014 section 2.4) |
 | A third party to whom the responder shows its data | The binding is a **transferable proof** that the initiator's device started a session with the responder's device (both accounts, both devices, the base key); it proves nothing about any message content. Without it no signature links the two (PQXDH authenticates with Diffie-Hellman) |
 
 *Per-message cost.*
@@ -595,12 +593,12 @@ The spike measures the signing, verification and second-open times; no rule here
   The call-signal path (ADR 0015 §2.4) never creates a session. **The linking provisioning is not an exemption** (ADR
   0025): it is a session-starting message of this section with the first-message frame and a CB1 binding, sent to a
   verified linking target that `pigeon-crypto` builds only from a `VerifiedLinkingBundle`; no other target without a
-  `DeviceList` exists or may be added, and the new device runs R3 only before its confirmed reply (spec §3.11.5,
-  §3.8.7). There is no account-only exemption: the two account-only constructors are gone, the guard of the
+  `DeviceList` exists or may be added, and the new device runs R3 only before its confirmed reply (ADR 0011,
+  ADR 0025 section 9.7). There is no account-only exemption: the two account-only constructors are gone, the guard of the
   session's libsignal store is unconditional, and the guard behaviour tests judge the result.
 - **Revocation and expiry timing.** No expiry: the key a binding names is judged by the held list at every bind and
-  every send; spec §3.10.4 point 6.8 and R3 bound the window. A send judges a `0x02` record by a list fetched in this
-  profile open (the first send per device address after each open, spec §3.11.4 R4); a restored profile therefore
+  every send; ADR 0011 point 6.8 and R3 bound the window. A send judges a `0x02` record by a list fetched in this
+  profile open (the first send per device address after each open, section 2.6.3 R4); a restored profile therefore
   learns a revocation at its first send, on the profile path, and on every send, on the product path. On the receive
   side a message names its sender only when a list fetched in this open confirmed the device, so a restored profile
   shows a message of a revoked key with no sender, never as the contact's, unless a node withheld the revoking list
@@ -622,28 +620,28 @@ The spike measures the signing, verification and second-open times; no rule here
 *Review checklist (security-lead rules), for B and decrypt-then-bind.*
 
 - **DoS cost before rejection.** A `Put` into a contact mailbox carries a signature by the write key that every node
-  checks before it stores the blob (spec §4.5.5; `crates/node/src/mailbox_v1/write.rs`, `WriteService::put`, step 6,
+  checks before it stores the blob (ADR 0021 section 2.5.1; `crates/node/src/mailbox_v1/write.rs`, `WriteService::put`, step 6,
   at the same cost for an unknown mailbox), and a stranger's first message reaches the receiver only through the intro queue,
-  one blob per single-use ticket, under the ticket and rate limits and the separate intro budget of spec §4.5 (spec §4.5.8). A mailbox id alone lets nobody store anything. Per admitted blob the receiver pays: the envelope decode; a
+  one blob per single-use ticket, under the ticket and rate limits and the separate intro budget of ADR 0021 section 2.0 (ADR 0021 section 2.7.1). A mailbox id alone lets nobody store anything. Per admitted blob the receiver pays: the envelope decode; a
   libsignal parse; a PQXDH decapsulation (ML-KEM-1024 and X25519) only if the message names prekeys it holds; the unpad;
   a frame and record decode bounded by the plaintext; then at most two `XEdDSA` and two ML-DSA-87 verifications, the
-  classical one first, each only after the `AccountId` of its record was recomputed from the record's keys and matched (spec §3.12.6, refusal order). The attacker pays a PQXDH initiation with any identity key and the public bundle. Bounded by the
-  write-key holders (contacts), the intro tickets and their limits, the intro budget and the quota (spec §4.5, ADR 0021). A held contact's identical records cost no signature. A would verify
+  classical one first, each only after the `AccountId` of its record was recomputed from the record's keys and matched (ADR 0012 section 10.6, refusal order). The attacker pays a PQXDH initiation with any identity key and the public bundle. Bounded by the
+  write-key holders (contacts), the intro tickets and their limits, the intro budget and the quota (ADR 0021 section 2.0, ADR 0021). A held contact's identical records cost no signature. A would verify
   first and then decrypt, for the same total. LOW, accepted.
-- **Bypass paths.** Two paths deliver a first message to a device: the `Put` into a contact mailbox (write proof, spec §4.5.6) and the intro queue read by `ReadIntro` (spec §4.5.8); both end in the same decrypt-then-bind step, as
-  does the linking provisioning to a temporary identity (spec §3.11.5). The call-signal path (ADR 0015 §2.4) accepts a
+- **Bypass paths.** Two paths deliver a first message to a device: the `Put` into a contact mailbox (write proof, ADR 0021 section 2.5.2) and the intro queue read by `ReadIntro` (ADR 0021 section 2.7.1); both end in the same decrypt-then-bind step, as
+  does the linking provisioning to a temporary identity (ADR 0011). The call-signal path (ADR 0015 §2.4) accepts a
   signal only under an existing session, so it never creates a session or carries records; that must stay so. Bridges
-  never copy mailboxes (spec §4.7). On the outbound side a sender can attach only records its account signed: the
+  never copy mailboxes (not built yet). On the outbound side a sender can attach only records its account signed: the
   receiver checks that the `IdentityDoc` key is the one libsignal authenticated.
 - **Revocation timing.** The attached `DeviceList` is as fresh as the sender's view, so a receiver without the contact
   cannot refuse a key revoked in a list it has never seen. Under CB1 (v1) the first reply on a bound session waits for
   the `DeviceList` fetch of rule R3, and a reply that starts a new session goes through a bundle fetch, for which a node
-  serves no bundle of a key revoked in its join. Messages shown before the revocation was learned stay (spec §3.10.4 point 6.5).
+  serves no bundle of a key revoked in its join. Messages shown before the revocation was learned stay (ADR 0011 point 6.5).
 - **Bootstrap and stale state.** A receiver that holds the contact applies the attached records by the normal rules, so a
   replayed old first message can only teach revocations; a first message never lowers the held version.
 - **Secrets.** The records are public. The plaintext and the unbound session stay in memory (`Zeroizing`) and are
   dropped on refusal; nothing of the frame is logged (`Receiver::poll` logs the error kind only).
-- **Canonical form.** Every record by the receiver order (spec §3.10.1); the frame by exact lengths with no trailing bytes; the
+- **Canonical form.** Every record by the receiver order (ADR 0011); the frame by exact lengths with no trailing bytes; the
   CB1 message by fixed-length fields, rebuilt from authenticated values and never parsed (CB1 rule V3).
 
 *Tests.* The refusals of CB1 and of decrypt-then-bind each have a planted-bug control that skips the check and is then
@@ -653,7 +651,7 @@ accepted; the tests are in `crates/crypto` (session, device auth), `crates/core/
 
 #### 2.6.4 Identity records: values and rules
 
-This block holds the values and rules of spec §3.10 and the records of spec §3.1. Section
+This block holds the values and rules of the identity records of section 2.6. Section
 numbers written §3.x or §4.x inside this text are spec sections. The domains and the context binding are in 2.2; the reasons are in 2.6.1 to
 2.6.3.
 
@@ -771,7 +769,7 @@ The bundle a device publishes in the swarms (§3.2: `device_id`, `registration_i
 
 #### 2.6.5 The first message and the bound reply session: values and rules
 
-This block holds the values and rules of spec §3.11. The
+This block holds the values and rules of section 2.6.5. The
 records of the first message are those of 2.6.4; the reasons, the options that were weighed and the residuals are in
 2.6.2 and 2.6.3.
 
@@ -869,7 +867,7 @@ No kind byte: CB1 has one format, and a new format is a new domain (§3.9.1). Th
 
 - **R1.** **One libsignal record per device address**, `device_address(account, key)` (§3.10.5), holding every state of that device: the ones started here and the ones bound by CB1 (the provenance rule above). A state enters a stored record only through `initiate_to_device_with_registration_id`, `Session::start_new_state` (a new state from a verified bundle in the record a session already holds, R2 and R4) or a successful `bind`, and a stored record changes only in a commit transaction. The **current state can move back**: when a delayed session-starting message of an archived state commits after V5, libsignal makes that state current again, the responder's next send follows it, and the initiator opens it through its archived state; when both sides send at once, the pair settles after one more round. This is sound, since every state was bound at its own first message, and is the delivery-order behaviour of Signal itself (replay, below).
 - **R2.** **The provenance byte**, stored with the record in its opaque export. Layout: provenance (1) || device id (1) || device address name (129) || libsignal record; the address field must equal the row's address, and the libsignal record must re-encode to the same bytes. Closed list, in the sense of the kind-byte rules of §3.9.1: `0x01` **bound, not confirmed** (made by `bind`; may not send yet); `0x02` **send-ready** (started here from a verified bundle, or bound and then confirmed by R3). Import refuses a missing byte or any other value, and a refused import counts as no record (the next send starts from a bundle). The byte only moves from `0x01` to `0x02`: when R3 confirms, or when this client starts a state in that record from a verified bundle. A bound state that enters a `0x02` record leaves it `0x02` (same key, same address, already confirmed). Nothing moves it back: the record of a revoked key is deleted (point 6.5), not downgraded. **Simultaneous initiation:** when both devices start a session at once, each side's record is already `0x02` (each started its own state from a verified bundle at the address named by the peer's device key hash) and the peer-started state it then binds enters a `0x02` record and stays `0x02`, so the first send on that peer-started state needs no R3 fetch. The side whose next message goes out first picks the state; the peer opens it through its archived state, and with both sending at once the pair settles after one more round; no new rule is needed.
-- **R3.** **When an inbound-created session may send (confirmation).** Before the first send on a `0x01` record, and before it keeps a write grant received on one (§4.5.5), the client fetches the initiator account's `DeviceList` from **the nodes a bundle fetch for that device would ask** (the same node set as the provenance rule, so one stale node cannot confirm alone) and passes every answer through the join or the stale step (point 6.1). When the fetch completes (every node asked has answered with a list, answered not found, or timed out), the client reads the active holder of the record's id in the list the join and the stale step leave, and decides in this order. **Another holder:** if that holder is not the record's key (revoked, standby, or the id reused), whichever answer taught it, nothing is sent to that key (the record of a revoked key is deleted by point 6.5; a standby key gets no send, because a send goes only to `active_device`) and the queued copy for that device is dropped, never sent to another device. **Confirmation:** otherwise, if at least one answer was a list that verified and is now the held list (a higher version, joined, or the same bytes as the held list) and no answer was an equal-version fork of it, the byte becomes `0x02` in the same transaction as the list update and the queued message goes out. **No confirmation:** in every other case (no answer, not found, a list that does not verify, a fork, a list older than the held one) the byte stays `0x01` and the message stays queued like any send while offline; what the answers taught is stored. Only a served list confirms: reading the holder from the held list after answers that taught nothing would let the list attached to the first message confirm itself (spec section 4.5). No timeout moves the byte: while every node asked lacks the list or is behind the held one, the responder cannot reply. Why: the attached list is only as fresh as the initiator's own view, so a revoked device that never learned its revocation presents itself as active to a responder that has never seen the account; the fetch closes that gap exactly as the bundle fetch of the provenance rule did (a node serves no bundle for a revoked key). A node that hides the list costs availability only, and a node that serves the stale list the initiator holds still confirms: the fetch protects against honest staleness, not against a lying node (that is the timing limit of point 8).
+- **R3.** **When an inbound-created session may send (confirmation).** Before the first send on a `0x01` record, and before it keeps a write grant received on one (§4.5.5), the client fetches the initiator account's `DeviceList` from **the nodes a bundle fetch for that device would ask** (the same node set as the provenance rule, so one stale node cannot confirm alone) and passes every answer through the join or the stale step (point 6.1). When the fetch completes (every node asked has answered with a list, answered not found, or timed out), the client reads the active holder of the record's id in the list the join and the stale step leave, and decides in this order. **Another holder:** if that holder is not the record's key (revoked, standby, or the id reused), whichever answer taught it, nothing is sent to that key (the record of a revoked key is deleted by point 6.5; a standby key gets no send, because a send goes only to `active_device`) and the queued copy for that device is dropped, never sent to another device. **Confirmation:** otherwise, if at least one answer was a list that verified and is now the held list (a higher version, joined, or the same bytes as the held list) and no answer was an equal-version fork of it, the byte becomes `0x02` in the same transaction as the list update and the queued message goes out. **No confirmation:** in every other case (no answer, not found, a list that does not verify, a fork, a list older than the held one) the byte stays `0x01` and the message stays queued like any send while offline; what the answers taught is stored. Only a served list confirms: reading the holder from the held list after answers that taught nothing would let the list attached to the first message confirm itself (ADR 0021 section 2.0). No timeout moves the byte: while every node asked lacks the list or is behind the held one, the responder cannot reply. Why: the attached list is only as fresh as the initiator's own view, so a revoked device that never learned its revocation presents itself as active to a responder that has never seen the account; the fetch closes that gap exactly as the bundle fetch of the provenance rule did (a node serves no bundle for a revoked key). A node that hides the list costs availability only, and a node that serves the stale list the initiator holds still confirms: the fetch protects against honest staleness, not against a lying node (that is the timing limit of point 8).
 - **R4.** **The send rule.** **Every** send to a device uses the current state of its address's record only if the byte is `0x02`; on `0x01` it runs R3 first, except the one send of the refused reply of device linking (kind `0x02`), which goes out without R3 (§3.11.5, §3.8.7). "Every send" includes grant-only and other control messages (§4.5.5: a write grant goes only on a bound and send-ready session), not only chat messages: a grant-only message sent before R3 would hand the write key to an honest stale device that a new responder bound from a stale attached list. **The first send per device address after each profile open** (the row "First send after a profile open" of §1; a user rule, security first) runs the R3 fetch **whatever the byte says**, `0x02` as well as `0x01`, before any state is used, because a restored profile puts back session rows that a revocation had deleted and an older contact list, so a stored byte cannot prove the device is still active (ADR 0002 §2.10, R7). The answer goes through the contact rules like any served list (a newer list is joined, an older or forked one teaches its revocations, and the rows of every key it newly revokes go in the same transaction, §3.10.4 point 6.5), and the send then goes on from the stored contact; a `0x01` record confirms from that same answer, so a send asks once. The set of device addresses already fetched is in memory only (never in the database, so a restart, a restore and a second open all fetch again), and an address is added only after an answer that verified. **No answer seals nothing**: a node that does not answer, a `NotFound` and a list that does not verify return their typed error, add nothing and leave the row as it was; there is no outbox yet, so the caller keeps the message and retries, and only `DeviceNotActive` drops it. A device with no stored session fetches the records when it resolves (R4, below), and a send through the `Messenger` fetches the list on every send, so both are the fetch of this rule. What stays open is a node that withholds a newer list: the send goes on from the held list (§4.9.9, row 1; closing is planned, not built yet). **The receive side of this rule** (the row "Receive side of the first send after a profile open" of §1; a user decision): a received message names its sender only when a list a node served in this open recorded the device address of the session it opened on; every other message is handed out with its text and no sender (`InboxOutcome::UnconfirmedMessage`), and a client shows it with no sender name. The set is the same in-memory set, the receive path never adds to it, and the list a first message carries confirms nothing (it is the sender's own claim). A restored profile therefore shows no message of a removed device as the contact's at a node that serves the revoking list; a node that withholds that list is the same residual (§4.9.9, row 1; ADR 0002 §2.10, R7). "Current state" is read at send time, after any move back (R1). A record that is missing, empty or refused on import, or whose current state `message_encrypt` refuses as a stale unacknowledged start (I2, `SessionNotFound` after 30 days), means: start a new session from the device's verified bundle (byte `0x02`). **Replay and delivery order.** A replayed first message (the same bytes) changes no stored record: its base key matches a state of the record, libsignal promotes that state on the copy and refuses the used message key (`DuplicatedMessage`), and the copy is dropped (R1). The cases where a replay opens again (after the record is lost, or without a one-time prekey) and the delivery-order rollback are residuals, stated in ADR 0011 §2.6.3, "Replay and delivery order". A binding moved to another session state fails V3 (another `base_key`); moved to another responder or responder device, V3 (other responder fields); made by another key of the same account (the revoked holder of a reused id, a sibling device that claims the id), V4 (it is verified only under the claimed id's active holder). A binding has no expiry: it names one session state, which only its initiator can extend, and the key it names is judged by the held list at every bind and every send.
 
 **Revocation and newer lists.**
@@ -914,7 +912,7 @@ There are no account-only constructors, so no session lacks a device key and a p
 
 #### 2.6.6 Decision rows of the identity records and the first message
 
-The rows of the decision table of spec §1 about the identity records, the records in the first message and
+The rows of the decision table of the project decisions about the identity records, the records in the first message and
 the revocations that an older `DeviceList` still teaches, as the table states them. The values and rules they cite
 are in 2.6.4 and 2.6.5.
 
@@ -922,7 +920,7 @@ are in 2.6.4 and 2.6.5.
 |---|---|
 | `IdentityDoc` carries no pointer (§3.10.3) | The `DeviceList` and the device bundles are located from the `AccountId` (and the device id), not from a field of the `IdentityDoc` (§3.1) |
 | Sender records in the first message (§3.11) | A first message carries the sender's signed `IdentityDoc` and `DeviceList`, so the receiver verifies them with no node lookup (what the receiver shows as the sender is the receive side of §3.11.4 R4, decision row "Receive side of the first send after a profile open"), and it uses the 16 KiB bucket (user decision). **Placement (decided by the security lead):** inside the end-to-end encrypted, padded plaintext, never in clear in the envelope, so no node and no observer learns more than before (§4.8); the receiver decrypts, verifies the records, then binds the session to the sender's device (decrypt-then-bind, §4.5). The records travel in every message a session sends while it is session-starting. **Overflow (a user decision):** a first-message frame that passes 16 KiB goes in the smallest padding bucket that holds it (the 4, 16, 64, 256 KiB ladder above), never below 16 KiB. **Reply session (a user decision):** the bound reply session CB1 ships in v1, so 1:1 sessions are two-way once bound and keep the Triple Ratchet's post-compromise security and SPQR steps: the sender's device signs, with its device authentication key under `pigeon.session-binding.v1`, a binding of its device and the receiver's device to the session's PQXDH base key, carried inside the encrypted frame; the receiver verifies it under the current holder of the claimed device id and refuses the message without it; it replies on that session after one `DeviceList` fetch from a node, unless its record for that device key is already send-ready (§3.11.4, R2). **Deniability (a user decision):** the signature binding is accepted, with the loss of deniability of contact listed in §4.8; the receiver discards the signature after verifying it; the independent review weighs a deniable MAC binding, which would cost a new domain and frame version. CB1 is a custom construction, Accepted (independent security review and a spike; §3.11.4). |
-| An older `DeviceList` still teaches its revocations (§4.9.4, spec §3.10.4 point 6) | A verified `DeviceList` rejected for its version is not used as the current list, but its revocations are learned, by nodes and by contacts (§3.1). A revoked key is refused from the moment the revocation reaches the node (§3.1, §4.5, §7.3) |
+| An older `DeviceList` still teaches its revocations (§4.9.4, ADR 0011 point 6) | A verified `DeviceList` rejected for its version is not used as the current list, but its revocations are learned, by nodes and by contacts (§3.1). A revoked key is refused from the moment the revocation reaches the node (§3.1, §4.5, §7.3) |
 
 #### 2.6.7 Module notes: the stored forms and rules of the identity records, sessions and first messages (`crates/store`, `crates/core`)
 
@@ -933,8 +931,7 @@ Layouts and store-level mechanics that the module doc of the named file anchors 
 The version floor of a served record against the one a caller holds, and
 the verdict of a waiting device on a served `DeviceList`: the rule of ADR
 0014 section 2.9 for an `IdentityDoc` (`verify_identity_doc`) and for a
-`DeviceList` (`verify_device_list`; spec section 3.1; section
-2.6), and the pure judgement of ADR 0025 section 2.8.5 (`judge`).
+`DeviceList` (`verify_device_list`; section 2.6), and the pure judgement of ADR 0025 section 2.8.5 (`judge`).
 
 **Who may call it.** The contact rules do not call `verify_device_list`:
 every received `DeviceList` of a contact goes to the stale step first,
@@ -1024,8 +1021,7 @@ the change is the closed `OwnListChange`.
 The floor is part of the join: the highest version among its lists. No
 caller passes a floor, so a caller cannot sign below a list it holds. The
 lists themselves are part of it too: the signer carries the unknown
-capabilities and extensions of the base among them into the new list (spec
-§3.10.3, writer carry-forward), so no caller can drop them.
+capabilities and extensions of the base among them into the new list (ADR 0011, writer carry-forward), so no caller can drop them.
 
 Pure construction, like `crate::registration`: nothing is sent and nothing
 is stored. The caller keeps the bytes it publishes before they leave and
@@ -1064,8 +1060,7 @@ rewritten.
 **Module notes: `crates/store/src/contacts.rs`.**
 
 The contacts of a profile: for each account, the key it is pinned to and the
-signed `IdentityDoc` and `DeviceList` bytes the profile last accepted (spec
-section 3.1, ADR 0014 section 2.9).
+signed `IdentityDoc` and `DeviceList` bytes the profile last accepted (section 2.6, ADR 0014 section 2.9).
 
 The store keeps the bytes and the two versions; it verifies no signature.
 The caller derives each version from the **verified** bytes (never from the
@@ -1116,12 +1111,12 @@ count before it is used). Edits and the replacement rule are in
 `ReloadGuard` and `reload_pairs`; a replacement never forgets a held pin
 that its floor does not revoke.
 
-**The checkpoint** (spec section 3.10.4 points 7.1 and 7.7) is the floor and
+**The checkpoint** (ADR 0011 points 7.1 and 7.7) is the floor and
 the compacted count of the joined list and the `added_at` of every key the
 record holds, so a restart loses no floor; its replacement rule is in
 `checkpoint`. Every held key carries an `added_at`: a record
 without one is refused, because no later floor could drop that key.
-The read-back rules (spec §3.10.4 point 7.1, held state), one body for the
+The read-back rules (ADR 0011 point 7.1, held state), one body for the
 constructor, the encoder and the decoder (`HeldCheckpoint::check`): an
 `added_at` of 0, a floor of 0 with a count that is not 0 and the reverse, a
 held key without an `added_at`, an `added_at` for a key the record does not
@@ -1191,7 +1186,7 @@ Neither set holds a secret: every entry is a public device key and an id.
 
 The trust record of a contact: whether the user verified its safety number,
 whether its identity was marked as changed, and the changed identity the user
-last acknowledged (spec section 3.2, "Verification", and section 3.6.6 item
+last acknowledged (ADR 0025 section 10, "Verification", and section 3.6.6 item
 3; flow F09).
 
 The record lives beside the correspondent record of `super` and is not a new
@@ -1318,7 +1313,7 @@ out of the message MAC (`SignalMessage::serialize_addresses`,
 
 **Module notes: `crates/crypto/src/identity_records.rs`.**
 
-Signing and verifying the identity records of spec §3.1:
+Signing and verifying the identity records of section 2.6:
 `IdentityDoc`, `DeviceList` and `Profile`, dual-signed from v1 (ADR 0012
 section 2.8). `pigeon-proto` owns their wire form, their structural rules
 and the canonical bytes the identity signs (`pigeon_proto::identity_records`);
@@ -1332,9 +1327,8 @@ nothing is hashed or verified before the canonical-form check):
    `DeviceAuthPublicKey::from_serialized`; ADR 0001 section 2.9);
 3. the account: `account_id` is the account being checked, and for an
    `IdentityDoc` it is `AccountId::of` the record's own two identity keys
-   (the classical key and the hash of the PQ key, spec section 3.13.7);
-4. the version: higher than the one the verifier knows, or refused (spec
-   §3.1, `check_newer`);
+   (the classical key and the hash of the PQ key, ADR 0001 section 2.9.1);
+4. the version: higher than the one the verifier knows, or refused (section 2.6, `check_newer`);
 5. the pin: a PQ key other than the one the verifier pinned is refused (ADR
    0012 section 2.8);
 6. both signatures over `domain || layout`, rebuilt from the decoded values
@@ -1347,8 +1341,7 @@ The entries named `*_gated` are a node's: the same body with a
 `Slot`, asked between steps 5 and 6
 (`crate::signature_gate`).
 
-`device_list::DeviceSet` is the content of a `DeviceList` with the merge of spec
-§3.1: additions and revocations are unioned and a revocation always wins.
+`device_list::DeviceSet` is the content of a `DeviceList` with the merge of section 2.6: additions and revocations are unioned and a revocation always wins.
 `device_join::DeviceListJoin` is a node's view of an account's devices:
 the same join, kept as state, refusing a list that revives a revoked key
 (ADR 0014 section 2.4). `linking_bundle` is the temporary bundle of device
@@ -1370,14 +1363,14 @@ to pin (ADR 0012 section 2.8).
 **Module notes: `crates/crypto/src/identity_records/device_list.rs`.**
 
 `DeviceList`: the account's devices, and the merge of concurrent lists
-(spec §3.1: additions are unioned, revocations too, and a revocation always
+(section 2.6: additions are unioned, revocations too, and a revocation always
 wins; the result is signed as version + 1).
 
 **Keyed by device key, not by device id** (ADR 0011 section 2.6). A list holds one entry per
 device authentication key it carries: the id the key was added under, whether it is revoked,
 and `added_at`, the version of the first list that listed it. A revocation is a tombstone on
 the key, so a revoked key is never valid again under any id, while its id can be given to a new
-device. Beside the entries a list carries a signed checkpoint (`checkpoint`, spec §3.10.4 point
+device. Beside the entries a list carries a signed checkpoint (`checkpoint`, ADR 0011 point
 7): its floor revokes every key first listed below it that the list does not carry. The merge
 is a join under both checkpoints (point 7.3), per key:
 
@@ -1469,7 +1462,7 @@ replacement that drops a pinned key through its writer API.
 No pin is signed, hashed or written to the wire: the record entry of a pin
 is a tombstone and the signer refuses a set that holds one.
 
-**Why a stored checkpoint** (spec §3.10.4 points 7.1 and 7.7, row D22 of ADR 0025 Appendix A). The
+**Why a stored checkpoint** (ADR 0011 points 7.1 and 7.7, row D22 of ADR 0025 Appendix A). The
 joined list can hold a floor above the newest list's (learned from a stale
 list or a fork) and an `added_at` for keys the newest list does not carry
 (a stored tombstone, a pin) or carries higher (the join keeps the smaller).
@@ -1642,7 +1635,7 @@ function.
 **Module notes: `crates/crypto/src/secret_payload.rs`.**
 
 The plaintext buffer that may hold a secret on its way into a session (ADR
-0021 section 2.2, "Secret exits": spec section 1).
+0021 section 2.2, "Secret exits": a project decision).
 
 A write grant carries the private write key. It may leave the device only
 inside a payload that a libsignal session then encrypts. `SecretPayload`
@@ -1661,7 +1654,7 @@ buffer never reallocates and leaves no unwiped copy of a secret behind.
 **Module notes: `crates/crypto/src/session.rs`.**
 
 A one-to-one libsignal session: PQXDH key agreement and the Double Ratchet
-(spec §3.2, spike S1).
+(ADR 0025 section 10, spike S1).
 
 The initiator builds a session from the verified bundle of one device
 (`Session::initiate_to_device_with_registration_id`); the responder builds
@@ -1841,7 +1834,7 @@ is held by its reviewed digest in `tests/capability_files.txt`.
 
 **Module notes: `crates/proto/src/identity_records.rs`.**
 
-The public identity records of spec §3.1: `IdentityDoc`, `DeviceList`
+The public identity records of section 2.6: `IdentityDoc`, `DeviceList`
 and `Profile`, their signing domains (ADR 0011 §2.2), the canonical
 bytes the identity signs, and their protobuf form.
 
@@ -1854,11 +1847,11 @@ What this module guarantees, before any other code sees a record:
   caps before protobuf collects them all.
 - **One value, one encoding, one format.** A record is accepted only if it
   re-encodes to exactly the received bytes (ADR 0011 §2.3 c), then only
-  with `format` `RECORD_FORMAT` (spec §3.10.1 step 2).
+  with `format` `RECORD_FORMAT` (ADR 0011 step 2).
 - **Structure.** Every field has its exact length or its limit, lists are in
   strictly ascending order (no duplicates), the closed lists (device state,
   image format) refuse unknown values, and an unknown extension marked
-  critical refuses the record (spec §3.10.3).
+  critical refuses the record (ADR 0011).
 - **Signed bytes rebuilt, never received.** The signed message is
   `IdentityRecordFields::signed_message`, rebuilt from the decoded values:
   `domain || layout` (the layouts are in `layout.rs` and ADR 0011 §2.2), so
@@ -1906,7 +1899,7 @@ Profile      "pigeon.profile.v2"      || account_id (32) || u64 version
 ```
 
 The record's `format` is not in the layout: it is the version of the
-domain (spec §3.10.3).
+domain (ADR 0011).
 
 The functions take validated values (`IdentityRecordFields::signed_message`
 validates before it calls them), so every count and length fits its prefix.
@@ -1916,7 +1909,7 @@ validates before it calls them), so every count and length fits its prefix.
 Versioned network types (protobuf via `prost`), shared by node and client.
 
 Every type that arrives from the network is size-checked here, before any
-other code sees it (spec §4.5 and the handbook rule "everything from the
+other code sees it (ADR 0021 section 2.0 and the handbook rule "everything from the
 network is validated against size limits before processing").
 
 Module graph, without cycles: `limits` ← `error` ← `mailbox_id` ←
@@ -1926,7 +1919,7 @@ the shared `mailbox_id::MailboxId`, its length and the
 `mailbox_id::ProtoError` of a wrong length. The retired protocol
 `/pigeon/mailbox/0` has no module left (ADR 0021 §2.12).
 
-`identity_records` holds the identity records of spec §3.1 (`IdentityDoc`,
+`identity_records` holds the identity records of section 2.6 (`IdentityDoc`,
 `DeviceList`, `Profile`): their signing domains, the canonical bytes the
 identity signs and their protobuf form. It depends on nothing else in the
 crate.
@@ -1952,7 +1945,7 @@ of `directory` and depends on nothing in the crate.
 `session_binding` holds the CB1 session binding statement (ADR 0011 §2.6): the
 signing domain and the 190 bytes the initiating device signs.
 
-`payload_envelope` holds the versioned payload envelope (spec §8 seam 1,
+`payload_envelope` holds the versioned payload envelope (seam 1 of the design that is not built yet,
 ADR 0012 row V21): the version byte, the kind of each entry, the size limit
 and the one canonical layout, checked before any body is read. It depends on
 nothing else in the crate.
@@ -2051,7 +2044,7 @@ type. No cryptography here (ADR 0004): the signature is `pigeon-crypto`'s.
 
 **Module notes: `crates/proto/src/payload_envelope.rs`.**
 
-The versioned payload envelope (spec §8 seam 1, ADR 0012 row V21): the
+The versioned payload envelope (seam 1 of the design that is not built yet, ADR 0012 row V21): the
 bytes inside the session-authenticated plaintext that say what a message
 carries. A message is a list of entries, each with its own kind, so one
 message can carry text beside a write grant (ADR 0021 §2.5, way 1).
@@ -2128,7 +2121,7 @@ the active holder of a device id is and the signature itself are
 **Module notes: `crates/proto/src/signing_domains.rs`.**
 
 The registry of domain-separation prefixes signed with the device auth key
-or with the account identity key (spec §3.13.10, rules A4 and A5), and the
+or with the account identity key (ADR 0001 section 2.3.1, rules A4 and A5), and the
 tests that keep it complete.
 
 A signed message is `domain || fields`, and the domain carries no length.
@@ -2137,7 +2130,7 @@ would also start with the shorter one, and the domain would no longer name
 one purpose. The tests here fail when two registered domains are
 prefix-related or equal, across both keys. An identity-key domain must also
 not start with a libsignal key type byte, because the identity key also
-signs serialized prekeys (spec §3.13.10 [A5]).
+signs serialized prekeys (ADR 0001 section 2.3.1 [A5]).
 
 `DEVICE_AUTH_SIGNING_DOMAINS`, `IDENTITY_KEY_SIGNING_DOMAINS`,
 `NODE_KEY_SIGNING_DOMAINS`, `MAILBOX_KEY_SIGNING_DOMAINS` and
@@ -2175,8 +2168,7 @@ advanced ratchet in one transaction before the plaintext is returned). Every `Pr
 contact, is opened on copies, unpadded, and its attached records are verified by the contact rules (`contacts::accept_from`)
 with no lookup on a node; a message that does not bind spends nothing and stores nothing but the revocations its attached
 list taught (`commit.rs`, `keep_what_was_learned`), and the same holds for a bound message whose commit is refused. An
-attached `IdentityDoc` that proves an identity change of a held contact marks it before the refusal returns (spec section
-3.2).
+attached `IdentityDoc` that proves an identity change of a held contact marks it before the refusal returns (ADR 0025 section 10).
 
 Order of a first message that binds. Steps 3 to 5 open and bind the blob and write nothing, so garbage cannot burn a
 prekey. Step 6: take the spent one-time prekey from the bound message, never from the wire (the id in a message-2 wrapper
@@ -2184,7 +2176,7 @@ is not authenticated); read the prekey record again with its exact sealed bytes 
 means another handle spent it: no plaintext); then in one database transaction replace the contact (compare-and-swap of
 the record read at the start), replace the prekey record (compare-and-swap of the sealed bytes read just before), write
 the session record with its provenance byte (compare-and-swap against the record the message was opened on,
-`Session::commit_record`; spec section 3.11.4, R1 and R2) and store the base key of the state the message started
+`Session::commit_record`; section 2.6.3, R1 and R2) and store the base key of the state the message started
 (`seen_base_keys::insert_in`, refused when already stored). A lost swap in any of them rolls back the others: the contact
 is not stored when the prekey was not spent, the prekey is not spent when the session was not stored, no session is stored
 for a contact that was not, and none without its base key. Then the prekey leaves the inbox's held set and only then is the
@@ -2196,8 +2188,7 @@ The held set is read again for every session-starting blob, so a prekey another 
 the store has it; the cached inbox serves the blobs that start no session. A failure once the prekey record is involved
 discards the whole inbox, because its held set may no longer agree with the store; the next open builds one from the
 record as it is. A lost compare-and-swap does that and retries the same blob up to `SWAP_ROUNDS` times; the other errors
-are returned. The inbox holds no session (the sessions table is the only copy), so dropping it loses none (spec section
-3.11.5, "Session persistence").
+are returned. The inbox holds no session (the sessions table is the only copy), so dropping it loses none (ADR 0011, "Session persistence").
 
 Who sent it: a message names its sender only through the confirmation of this open (`pigeon_core::send::fetched_lists`,
 the receive side): the device it opened on must be in the set of addresses whose list a node served since the profile
@@ -2216,25 +2207,24 @@ another claim is refused with `ReceiveError::OwnKeyForeignClaim` (no notice: the
 contact's message. The own branch never reads a contact row and never stores one. The holder of the claimed device id is
 read from the own lists (`Profile::own_holder`: the kept list, minus the keys the observed set holds as revoked), so a
 sibling that is revoked, on standby or unknown is refused with `OwnHolderNotKept` (the receiver then fetches the own list
-once per profile open, opens the blob again and takes the second result as final; spec section 3.10.4 point 4) or, for a
+once per profile open, opens the blob again and takes the second result as final; ADR 0011 point 4) or, for a
 device whose own key is revoked, `NoActiveHolder`, and nothing is stored. A first message carries the sender's own
 `DeviceList`; it goes through the observation step (`Profile::observe_received_own_list`, ADR 0027 section 2.2) and what
 that learns is stored whether the message is accepted or not, but it teaches the holder nothing: the kept list changes
 only by a keep or by the adoption of a list a node served on a learning fetch, never by a list attached to a message (ADR
 0027 section 2.1). The attached `IdentityDoc` is neither verified nor stored: the keys of the own account come from the
 seed. The commit asks for the holder again inside its transaction, so a revocation committed between the bind and the
-commit refuses the message and stores no session. A message of a sibling carries one own-device grant batch (spec section
-3.8.11); once accepted, the grant gate reads it (`Profile::hold_own_grant`), the open hands out what passes as a held
+commit refuses the message and stores no session. A message of a sibling carries one own-device grant batch (ADR 0025 section 9.11); once accepted, the grant gate reads it (`Profile::hold_own_grant`), the open hands out what passes as a held
 grant and the receiver keeps it. The record the message came on, `0x01` or `0x02`, is never promoted by it, and the
 message outcome never depends on the grant.
 
 ### 2.7 Governance log: spine, epochs and fork choice with finality
 
-Status: **Accepted as a design**. Custom construction: spec §4.6 marks the governance log for external
+Status: **Accepted as a design**. Custom construction: the design that is not built yet marks the governance log for external
 review, and that **external review is still pending**. The governance build covers it. Finding **G1**, below,
 is resolved by design (option B: finality witnessed by member nodes), which the same
 build covers. The design is ADR 0024 (Proposed; witness quorum decided as `floor(2n / 3) + 1`, ADR 0024 Q-W1),
-which amends this section; the list of what it changes is spec §4.6.9.
+which amends this section; the list of what it changes is not built yet.
 
 **Why a single chain fails.** One hash chain that holds every governance entry, the entries below majority (a
 threshold-1 admission and the *administrator sealed* entry) included, with entries at older positions held as
@@ -2256,10 +2246,10 @@ There are two causes. An entry below majority could take a position in the chain
 operation. And the tie-break was computed over bytes that a signer can vary for free: `XEdDSA` signatures carry 64
 random bytes and ML-DSA-87 signs in hedged mode, so every re-signature and every new seal is a new byte string.
 
-**Principle** (spec §4.6.1). An entry below majority never takes a position in the chain. The operations that need a
+**Principle** (not built yet). An entry below majority never takes a position in the chain. The operations that need a
 majority form the spine; admissions and seals are side entries of an epoch, folded into the spine only by the next
 majority-signed entry, which lists them. The rules (terms, signed messages, validity V1 to V7, fork choice with R1 to
-R4 and O1 to O5, finality, seals S1 to S5, admissions, bounds) are in spec §4.6.1 to §4.6.8. The labels keep their
+R4 and O1 to O5, finality, seals S1 to S5, admissions, bounds) are not built yet. The labels keep their
 meaning wherever other documents cite them.
 
 **Why S4 refuses only for a pending seal, and why S5 stays.** An honest administrator's client refuses to approve a
@@ -2270,7 +2260,7 @@ nothing. No security property changes: S5 gives the sealed key a vote only in an
 an administrator (V2), which is exactly where V5 makes the seal listable, so every checkpoint in which an omitted seal
 would leave the sealed key a vote is still refused. Above a removal of the account its approvals count in no entry, an
 honest approval there adds nothing to an omitting quorum, and if that branch loses the provisional head everything
-above it loses too; an operation that adds the account again makes a kept seal of it pending again (spec §4.6.14), so
+above it loses too; an operation that adds the account again makes a kept seal of it pending again (not built yet), so
 S4 refuses again from there. Without the narrowing an honest administrator's client could approve nothing above an
 unfinalised replacement of the sealed account: a liveness failure. S5 itself stays because a seal that a node merely
 holds must not count against spine entries: a spine entry's validity would depend on what each node happens to hold,
@@ -2280,12 +2270,12 @@ which is exactly how Exploits A and B undo quorum-signed operations.
 
 | Item | Result |
 |---|---|
-| DoS cost before rejection | The verification order of spec §4.6.8 ("Verification order"): cheap checks first, duplicates and lower-round approvals dropped, one dual verification per approver and entry. Seals: S1. Only members and the network's clients reach the governance protocol (spec §4.2.3), and every connection is under the request rate of spec §4.5, so a sender of invalid approvals pays one dual verification per request at that rate |
-| Bypass paths | Governance entries travel only on the network's own gated control plane; bridges never carry them to another network (`network_id` is in every signed message); relays carry signalling only (spec §4.3). A seal that reaches a node by another path (directory protocol, bridge, the owner channel of ADR 0022 §2.7) enters the governance side set only through S1, under the log's pinned keys. **Governance intake of seals stored by other paths** (ADR 0022 §2.7 path 6 step 2; not built yet): a member node offers to its own S1 intake every seal it stores by another path (its directory store, path 1; a bridge copy, path 5; its ownership store, path 2) whose account is one whose seal a node keeps (spec §4.6.14, "Seal keeping"), when it stores it and again when the log adds that account as an administrator; the intake is the same S1 check, cheapest first, adds one lookup per stored seal and no authority, and a seal whose signatures failed S1 is not offered again. Outbound side: a node's or an administrator client's own entries go through the same validator before they are stored or sent, with no local fast path; the CLI and SDK administration calls use the same core function |
-| Revocation and expiry timing | An expulsion acts when its spine entry is accepted and no side entry can undo it; the gate closes the expelled node's connections at once (spec §4.2.3 rule 8), then the key rotation of spec §4.6 follows. A voided provisional admission closes that node's connections at the re-check. A seal acts on the open epoch's admissions on receipt (S2) and on spine approvals from its checkpoint (S3). Nothing depends on time: entries carry none and no rule reads a clock |
-| Bootstrap and stale-state recovery | A new member receives the canonical spine, the listed side entries of every closed epoch, the open epoch's side entries, the kept competitors and the height vote records (spec §4.6, joining step 3) and validates from genesis. A node that is behind refuses side entries with unknown anchors and catches up by range sync first; a node that held a losing sibling switches when it learns the greater one and recomputes its provisional state. A node that missed a key rotation follows spec §4.2.5 unchanged. After a restart the node recomputes the canonical spine from what it persisted (spine, listed side sets, open side set, kept competitors, height vote records); an administrator's client keeps its votes per height and round in its account state |
-| Secrets in env, disk or logs | Governance entries hold public data only: operations, public keys, account ids, signatures, seals. The `pnet` key never enters an entry; it travels E2EE (spec §4.6). Logs name entry ids and heights, never key material |
-| Canonical form of hashed and signed inputs | Every signed message is rebuilt from decoded values and compared (spec §3.9.1); `network_id` is length-prefixed; checkpoint items are strictly ascending; entry ids cover the rebuilt message only; the seal has one encoding (ADR 0022 §2.1); approvals are one per approver (per round for spine entries, the round signed after the message), and a re-signature is the same approval |
+| DoS cost before rejection | The verification order of the design that is not built yet ("Verification order"): cheap checks first, duplicates and lower-round approvals dropped, one dual verification per approver and entry. Seals: S1. Only members and the network's clients reach the governance protocol (not built yet), and every connection is under the request rate of ADR 0021 section 2.0, so a sender of invalid approvals pays one dual verification per request at that rate |
+| Bypass paths | Governance entries travel only on the network's own gated control plane; bridges never carry them to another network (`network_id` is in every signed message); relays carry signalling only (not built yet). A seal that reaches a node by another path (directory protocol, bridge, the owner channel of ADR 0022 §2.7) enters the governance side set only through S1, under the log's pinned keys. **Governance intake of seals stored by other paths** (ADR 0022 §2.7 path 6 step 2; not built yet): a member node offers to its own S1 intake every seal it stores by another path (its directory store, path 1; a bridge copy, path 5; its ownership store, path 2) whose account is one whose seal a node keeps (not built yet, "Seal keeping"), when it stores it and again when the log adds that account as an administrator; the intake is the same S1 check, cheapest first, adds one lookup per stored seal and no authority, and a seal whose signatures failed S1 is not offered again. Outbound side: a node's or an administrator client's own entries go through the same validator before they are stored or sent, with no local fast path; the CLI and SDK administration calls use the same core function |
+| Revocation and expiry timing | An expulsion acts when its spine entry is accepted and no side entry can undo it; the gate closes the expelled node's connections at once (rule 8 of the design that is not built yet), then the key rotation of the design that is not built yet follows. A voided provisional admission closes that node's connections at the re-check. A seal acts on the open epoch's admissions on receipt (S2) and on spine approvals from its checkpoint (S3). Nothing depends on time: entries carry none and no rule reads a clock |
+| Bootstrap and stale-state recovery | A new member receives the canonical spine, the listed side entries of every closed epoch, the open epoch's side entries, the kept competitors and the height vote records (not built yet, joining step 3) and validates from genesis. A node that is behind refuses side entries with unknown anchors and catches up by range sync first; a node that held a losing sibling switches when it learns the greater one and recomputes its provisional state. A node that missed a key rotation follows the design that is not built yet unchanged. After a restart the node recomputes the canonical spine from what it persisted (spine, listed side sets, open side set, kept competitors, height vote records); an administrator's client keeps its votes per height and round in its account state |
+| Secrets in env, disk or logs | Governance entries hold public data only: operations, public keys, account ids, signatures, seals. The `pnet` key never enters an entry; it travels E2EE (not built yet). Logs name entry ids and heights, never key material |
+| Canonical form of hashed and signed inputs | Every signed message is rebuilt from decoded values and compared (ADR 0011); `network_id` is length-prefixed; checkpoint items are strictly ascending; entry ids cover the rebuilt message only; the seal has one encoding (ADR 0022 §2.1); approvals are one per approver (per round for spine entries, the round signed after the message), and a re-signature is the same approval |
 
 **Alternatives rejected**
 
@@ -2310,13 +2300,13 @@ which is exactly how Exploits A and B undo quorum-signed operations.
 The finality property holds against every entry below majority. It does not hold against conflicting spine entries
 signed with a stolen key that was decisive, and no rule computed from administrator signatures alone can make it hold.
 
-- **Exploit G1-a, history rewrite.** Every private network starts with one administrator (spec §4.6), whose key alone
+- **Exploit G1-a, history rewrite.** Every private network starts with one administrator (not built yet), whose key alone
   met every threshold at the first heights; the same holds at any height where one key, or one set of keys, met the
   threshold without anyone else. Whoever later obtains that seed (the scenario of ADR 0022) signs a sibling of a spine
   entry at such a height and continues that branch with the same key; on its own branch it can add administrators and
   admit nodes of its own. Every authority on the honest branch after that height also derives from that key's votes,
   so the two branches have the same shape, and a log-only rule that prefers the honest one prefers the thief's one when
-  the roles are swapped. Under the order O1 to O5 (spec §4.6.4) the thief makes its branch taller (O1); under any other log-only order
+  the roles are swapped. Under the order O1 to O5 (not built yet) the thief makes its branch taller (O1); under any other log-only order
   it wins through the remaining tie-breaks. Result on every node: the honest history after that height is replaced,
   honest nodes are expelled, and the key is rotated to the thief's members.
 - **Exploit G1-b, the seal does not bind a decisive key.** In a one-administrator network sealed without handover, the
@@ -2335,11 +2325,11 @@ signed with a stolen key that was decisive, and no rule computed from administra
 **Options** considered:
 
 - **B, decided: finality witnessed by member nodes.** Member nodes with witness status vote with their per-network
-  node keys, which no seed derives (node-key domains in spec §3.13.10), so finality rests on key material separate from
-  the administrator seeds. The rules are spec §4.6.9 to §4.6.17 (reasons: ADR 0024): a spine entry is final under spec §4.6.12 (quorum
+  node keys, which no seed derives (node-key domains in ADR 0001 section 2.3.1), so finality rests on key material separate from
+  the administrator seeds. The rules are not built yet (reasons: ADR 0024): a spine entry is final under the design that is not built yet (quorum
   `floor(2n / 3) + 1`, Q-W1; more than half is unsafe against one thief-hosted witness, D1); no sibling of a final
-  entry is ever canonical; the voters of each height are fixed by the last final entry (spec §4.6.10 WS5), so a branch's
-  own admissions cannot vote; witnesses that hold a seal refuse to vote, with no seal attestation (spec §4.6.14). G1-a
+  entry is ever canonical; the voters of each height are fixed by the last final entry (not built yet), so a branch's
+  own admissions cannot vote; witnesses that hold a seal refuse to vote, with no seal attestation (not built yet). G1-a
   and G1-b are closed while the dishonest witnesses of each counted set stay within the margin of the quorum
   (assumption A-W), so the zero-administrator freeze binds the seed holder too. Cost: a second custom construction,
   with its own design, spike and independent review.
@@ -2351,33 +2341,33 @@ signed with a stolen key that was decisive, and no rule computed from administra
 **Decision: option B**, designed before the governance log is built (security first; no shortcut that a
 later version must redo). **Design: ADR 0024** (Proposed): it adds the attestations, the finality certificates and the
 seal witnessing on top of this section, and narrows S5 through the witnesses: the sealed key's approvals count for
-nothing in every entry that is not yet justified when the seal reaches the witnesses (spec §4.6.14). Test 1 f below
+nothing in every entry that is not yet justified when the seal reaches the witnesses (not built yet). Test 1 f below
 is a refusal test. ADR 0024 found that a witness quorum of "more than half" is
 not safe against one thief-hosted witness when the number of witnesses is odd (ADR 0024 D1), so the quorum was asked
 (Q-W1) and decided as more than two thirds, and that "never attest two siblings at one height", read literally, freezes finality after any
 split (D2), so witnesses vote in epochs under the rules of Casper FFG.
 
-**Spec pointer.** The sentence of spec §4.6 "requiring a majority prevents two conflicting operations from being
+**Spec pointer.** The sentence of the design that is not built yet "requiring a majority prevents two conflicting operations from being
 accepted at the same time" is true only under the condition stated above (every two majorities share an administrator
-who never approves twice at one height); spec §4.6 now says so and points to spec §4.6.9.
+who never approves twice at one height); the design that is not built yet now says so and points to the rule that holds it.
 
 #### Answer to the replacement requirements (CF1 to CF4)
 
-The rules of spec §4.6.1 to §4.6.8 answer each requirement: no validity rule on shared keys (equivocation evidence only gives zero weight
+The rules of the design that is not built yet answer each requirement: no validity rule on shared keys (equivocation evidence only gives zero weight
 in O2); the order O1 to O5 stays; a replacement that met its threshold stands against every admission and every seal
-as side entries ("Finality": side entries take no height), and it is final only under spec §4.6.12; a seal of the
+as side entries ("Finality": side entries take no height), and it is final only under the design that is not built yet; a seal of the
 replaced administrator that reaches the witnesses before the replacement is justified beats a replacement that needs
 that administrator's approval and omits its seal, because an honest witness that keeps the seal does not vote for such
-an entry above its source or for anything above such an entry (spec §4.6.13 H4 c) and lets an unsigned intent for it
-lapse (spec §4.6.13 H10 a; spec §4.6.14), even when the provisional head already follows the replacement (ADR 0024
+an entry above its source or for anything above such an entry (H4 c of the design that is not built yet) and lets an unsigned intent for it
+lapse (H10 a of the design that is not built yet), even when the provisional head already follows the replacement (ADR 0024
 test W6 c); a replacement whose threshold is met without that administrator's approval is not such an entry; so in a
 one-administrator network a seal of `A` that reaches the witnesses before the replacement is justified freezes the
-network, even when the user's replacement met its threshold first (spec §4.6.18 CF2, first and third rows); O2, O4 and O5
+network, even when the user's replacement met its threshold first (not built yet, first and third rows); O2, O4 and O5
 are not a defence against a compromised key, and nor is O1, and the witnessed finality of ADR 0024 decides every conflicting quorum-signed pair;
 the closing-state vote rule is R4 and test 18 (Pending the user's decision on ADR 0023 Q3(c)); the S4 exemption is S4,
 last sentences (Pending the user's decision on ADR 0023 Q3(b)).
 
-**Aligned in the spec.** Spec §4.6.18 AR2, CF3 (the conflict cases and the corrected claim) and TS3 (the move test)
+**Aligned in the spec.** AR2 of the design that is not built yet, CF3 (the conflict cases and the corrected claim) and TS3 (the move test)
 state moves (R3). With moves, one compromised key can produce a conflicting quorum
 pair for any number of administrators. Example with two administrators: `B` moves from `Q1` to `Q2`; the thief completes
 `Q1` with `B`'s earlier approval and its copy of `A`; O2 is 1 to 1, O4 is equal, and O5 is chosen by the thief. The
@@ -2385,7 +2375,7 @@ even-n property holds only without moves (test 19 here says "no move").
 
 #### Requirements on the witnessed finality (ADR 0024)
 
-ADR 0024 (the design of G1 option B) answers each item in its section 7; where spec §4.6.13 refines an item (item 6:
+ADR 0024 (the design of G1 option B) answers each item in its section 7; where the design that is not built yet refines an item (item 6:
 D2, a witness never votes for two siblings once it knows one is justified), the spec applies.
 
 1. **Spine provisional state.** V7's spine part is provisional before finality and after an equivocation, a move or a
@@ -2405,7 +2395,7 @@ D2, a witness never votes for two siblings once it knows one is justified), the 
    first valid sibling they see at a height, never two siblings at one height, and never choose by O4 or O5; a
    witnessed head wins against a later sibling completed by a moved or stale vote, in both arrival orders.
 7. **Same key, two operations.** A witnessed head wins against a conflicting operation signed by the same key, in
-   both arrival orders (spec §4.6.18 CF4).
+   both arrival orders (not built yet).
 8. **Seals.** How a witnessed seal narrows S5 (the sealed key's approvals count for nothing in entries that are not
    yet final), and the S4 exemption's caveat (the exemption is pending the user's decision on ADR 0023 Q3(b)): a seal
    witnessed first beats a replacement that is not yet final.
@@ -2434,7 +2424,7 @@ Applied in ADR 0022 §2.8; ADR 0022 applies.
 6. The one-administrator row "seal without handover", R4 and the share analysis: the freeze binds everyone except a seed
    holder of the sole administrator, who keeps the power to sign spine entries and to rewrite history at heights where
    its key alone met the threshold, until the finality witnessed by member nodes of ADR 0024 (G1 option B, decided) voids
-   its approvals in entries that are not yet justified when the seal reaches the witnesses (spec §4.6.14); hand over
+   its approvals in entries that are not yet justified when the seal reaches the witnesses (not built yet); hand over
    first remains the protection.
 7. R13, R16 and the timing note for R13 (S12b): replaced by S2, S3 and S5. The fork `T -> Q1` against `T -> E -> Q2`
    cannot arise as such: `E` takes no height. Two complete siblings at one height need an equivocation, a move (R3) or
@@ -2456,7 +2446,7 @@ set on every node.
    - a. Any of the seals, before or after `X` arrives: `X` stays canonical, `N` is not a member, the provisional
      administrator set is empty, one seal of `A` is held and at most one seal verification succeeds. **This holds as
      written only without witnesses** (no witness information, as tests 14, 16 and 17). With witnesses, a seal that
-     reaches the witnesses before `X` is justified kills `X` (`X` needs `A` and omits the seal, spec §4.6.13 H4 c and
+     reaches the witnesses before `X` is justified kills `X` (`X` needs `A` and omits the seal, H4 c of the design that is not built yet and
      ADR 0024 §2.6) and `N` is back in the gate set; after `X` is justified the seal changes nothing and `X` becomes final (ADR
      0022 §2.8, Exploit A; R19). ADR 0024 test W6 e asserts both; no exemption is added to make this test pass with
      witnesses.
@@ -2468,7 +2458,7 @@ set on every node.
    - e. Re-signing every approval and re-minting every seal with fresh randomness changes no entry id, no head and no
      state.
    - f. G1: a sibling of `X` signed with `A`'s key and extended by it is refused once `X` is final
-     (witnessed final under spec §4.6.12: votes from a quorum of `floor(2n / 3) + 1` of the counted witness set in two
+     (witnessed final under the design that is not built yet: votes from a quorum of `floor(2n / 3) + 1` of the counted witness set in two
      consecutive epochs); the exact finality test is ADR 0024 test W1.
 2. **Exploit B** (`A`, `B`, `C`; `A` and `C` expel `N` at `X`; `A` sealed afterwards):
    - a. `B` hands the seal to every node, before and after `X`: `X` stays canonical, `N` stays expelled, the
@@ -2538,11 +2528,11 @@ set on every node.
     zero and O4 is equal, and O5 decides): every node picks the same one, in both
     orders, after every approval is re-signed with fresh randomness (the residual of G1 is asserted: the choice is the
     O5 byte order, which the seed holder can choose).
-18. **Closing state** (spec §4.6.18 CF4 and TS4; pending the user's decision on ADR 0023 Q3(a) and (c)): two administrators, `A`
+18. **Closing state** (not built yet; pending the user's decision on ADR 0023 Q3(a) and (c)): two administrators, `A`
    (the user in the closing state, and a seed holder) and `B`; the seed holder approves a dummy proposal as `A` at
    every new height: the closing-state device still votes, and the replacement approved by the user's `A` and `B` is
    valid, in both orders of arrival. The same with three administrators and `C` offline.
-19. **The other tests of spec §4.6.18 (TS2 to TS4) for this build**: one administrator, two conflicting replacements, both orders:
+19. **The other tests of the design that is not built yet (TS2 to TS4) for this build**: one administrator, two conflicting replacements, both orders:
     without witnesses the seed holder's branch wins once it extends it (with the user's replacement witnessed first it
     stands: a test of ADR 0024); two administrators with the user's copy of `A` (pending the user's decision on ADR 0023
     Q3(a)): a lone seed-holder operation is ignored, with
@@ -2617,7 +2607,7 @@ notices of `pigeon-cli`).
 ## 3. Consequences
 
 - A signature by the identity key names one purpose: one Pigeon record kind, or one libsignal message kind.
-- Records can travel as protobuf (spec §2.1) without weakening the separation, as long as the signed bytes carry
+- Records can travel as protobuf (ADR 0004 section 13.1) without weakening the separation, as long as the signed bytes carry
   the domain first.
 - The code that builds the identity records and the governance log builds its signed messages on these domains, and
   defines the domains in `pigeon-proto`, taking them off `DESIGNED_NOT_YET_IN_CODE`.
@@ -2643,7 +2633,7 @@ notices of `pigeon-cli`).
 - **Separation only by the first byte.** The first-byte rule of [A5] is necessary, not sufficient: it says nothing
   about libsignal's alternate identity prefix in full or about protobuf, where `p` is a valid key (B7).
 - **Signing a hash of the record instead of its bytes.** The hash would still need a domain, and the verifier
-  would lose the canonical-bytes check of spec §3.6.4.
+  would lose the canonical-bytes check of the design that is not built yet.
 - The options weighed for the identity records, the first message and CB1 are in 2.6 (S1 and no id reuse; options A and
   C for the records; one-way sessions, the wire-level binding, a signature by the identity key, a deniable MAC binding,
   a signature over a transcript hash); those of the governance log are in 2.7 ("Alternatives rejected" and finding G1).

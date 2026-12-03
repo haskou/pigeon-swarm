@@ -14,7 +14,7 @@ e2e/artifacts/
 .DS_Store
 .claude/settings.local.json
 
-# Studio material: stays on disk for the studio, never versioned (PS-150, docs/dev.md "Studio-only folders").
+# Studio material: stays on disk for the studio, never versioned.
 .studio/
 .claude/
 planning/

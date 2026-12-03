@@ -13,7 +13,7 @@
 //!
 //! What no file shows (a macro that builds the name, a string a dependency macro parses, an escape
 //! in a manifest string) is row 6 of ADR 0029; the `[bans] allow` list of `deny.toml` with the
-//! macro-export census (`just census`) holds dependency macros. Update procedure: `docs/dev.md`, "Key-type lint".
+//! macro-export census (`just census`) holds dependency macros. Update procedure: read the release of a new package or version for macro claims, then add the reviewed row.
 
 mod cargoconfig;
 mod locks;

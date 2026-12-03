@@ -87,7 +87,9 @@ These rules are not negotiable, and a review will stop a change that breaks one.
 - A hash, identifier or signature computed over serialized external bytes first checks that the bytes are in
   canonical form (exact length, type byte, canonical encoding), so one value cannot have several encodings.
 
-The design these rules come from is [`docs/architecture/v1-design.md`](docs/architecture/v1-design.md).
+The decisions these rules come from are in [`docs/adr/`](docs/adr/); the crate layering is
+[ADR 0004](docs/adr/0004-crate-graph.md). [How Pigeon Swarm works](docs/architecture/how-it-works.md) shows
+the parts together.
 
 ## Licensing: SPDX header or REUSE sidecar on every file
 

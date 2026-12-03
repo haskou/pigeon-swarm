@@ -90,11 +90,11 @@ ci-selftest:
 # fails when one lists no test, so a renamed test cannot leave the union silently smaller (SL-HOLD-PS1228 D2).
 #
 # The tests that read a document (SL-HOLD-PS1228 D2, rows R1 to R6; probe P1 listed 59, 12, 1, 42, 1 and 1 tests):
-#   R1 pigeon-proto `signing_domains::`: the registry and `spec_identity_domains` read docs/architecture/v1-design.md.
+#   R1 pigeon-proto `signing_domains::`: the registry tests read docs/adr/0001-seed-and-identity-derivation.md section 2.3.1 (`REGISTRY_PATH` of crates/proto/src/signing_domains.rs); `spec_identity_domains` reads docs/adr/0011-identity-signing-domains.md section 2.2 (`TABLE_PATH` of crates/proto/src/signing_domains/spec_identity_domains.rs).
 #   R2 pigeon-cli `guide_tests::`: docs/guide/cli.md.
 #   R3 pigeon-cli `profile::tests::the_t1_notice_is_the_adr_text`: docs/adr/0008-keystore-second-factor.md.
-#   R4 pigeon-node `guide_tests::`: docs/guide/node.md, v1-design.md, security/threat-model.md, security/M1-review.md, ADR 0021.
-#   R5 pigeon-node `request_limiter::tests::the_stated_prefix_count_...`: v1-design.md.
+#   R4 pigeon-node `guide_tests::`: docs/guide/node.md and docs/security/threat-model.md (the two homes of the signed QUIC residual), ADR 0021.
+#   R5 pigeon-node `request_limiter::tests::the_stated_prefix_count_...`: docs/guide/node.md.
 #   R6 pigeon-crypto `it` `factor_vectors::adr_0008_prints_the_same_vectors_as_the_file`: ADR 0008.
 # The frozen vectors of docs/adr/vectors are read by pigeon-crypto tests too; a group that changes them runs the
 # pigeon-crypto card tier (tools/dev/guards-select.sh, `gs_group_document_row`), not these rows.
@@ -1544,10 +1544,10 @@ guards-scan: _guards-clean
 # The key-type lint (PS-796): a rustc driver on the pinned analysis nightly that refuses libsignal key
 # types outside crates/crypto/src/keys over every unit of every member. It runs only in the derived
 # analysis image, which `./dev just guards` and `./dev just guards-keylint` select by themselves
-# (docs/dev.md "Key-type lint"), and FAILS in any other image: a lint that cannot run never passes.
+# (the keylint image), and FAILS in any other image: a lint that cannot run never passes.
 # The run is the stages below in the order of KEYLINT_ALL_STAGES (tools/guards/keylint/lib.sh), each the recipe
 # `keylint-<stage>`; `keylint_sequence` owns the token of the run, the folder of the passes and the PARTIAL exit of a
-# subset (KEYLINT_STAGES, KEYLINT_PACKAGES, KEYLINT_RESULT: docs/dev.md, "Key-type lint"). The logic of every stage is
+# subset (KEYLINT_STAGES, KEYLINT_PACKAGES, KEYLINT_RESULT). The logic of every stage is
 # in the library, where its self-test is; a stage recipe only names the stage. `keylint-merge` judges every pass once.
 guards-keylint:
     #!/usr/bin/env bash

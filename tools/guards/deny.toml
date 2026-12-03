@@ -74,8 +74,8 @@ allow-wildcard-paths = true
 # (`just census`, justfile; this file serves the guard workspace and the key-lint workspace, so the list is the union of both graphs) holds that set equal to the rows that carry a reason, both ways, and that the
 # list equals `cargo metadata` of the manifest, both ways (cargo-deny 0.20 has no unmatched-allow lint). A
 # `reviewed:` reason says what the macros convert and where the output goes; a `listed-only:` reason only names what the
-# package exports (the lock digests of tools/guards/src/clippycfg/locks.rs hold these two graphs). Update procedure: docs/dev.md,
-# "Key-type lint" (macro origin).
+# package exports (the lock digests of tools/guards/src/clippycfg/locks.rs hold these two graphs). Update procedure: read the release of a new
+# package or version for macro claims, name in the `reason` what the macros convert and where the output goes, add the row, and run `just census`.
 allow = [
     { name = "block-buffer", version = "=0.10.4" },
     { name = "cfg-if", version = "=1.0.5", reason = "listed-only: exports macro_rules cfg_if" },

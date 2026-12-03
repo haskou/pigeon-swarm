@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0005 — Web client: it stays in v1, behind six named gates
 
-- Status: **Accepted**. A technical-director decision within spec §1 "Platforms" and the S1 row of §8.
+- Status: **Accepted**. A technical-director decision within a project decision, "Platforms" and the S1 row of §8.
   A gate that fails reopens this ADR. The security-lead reviews the gates that touch keys (G3, G6).
 - Spec: `docs/architecture/v1-design.md` §1 (Platforms), §2.1 (`store`), §2.2, §3.3.8, §4.2.8, §6.1,
   §7.2 (F24), §8 (S1, S3, S5), §9 (the web is less secure). The gates and the wasm settings
@@ -13,7 +13,7 @@
 
 ## 1. Context
 
-Spec §1 says "Native first (desktop). Web optional, with the same code", §0 requires that "the web version is
+A project decision says "Native first (desktop). Web optional, with the same code", §0 requires that "the web version is
 literally the same code as the installable version", and the v1 success criterion needs every flow of §7.2
 green, including F24 (the web serves the same UI). The S1 row of §8 asks whether `libsignal-protocol` compiles
 to `wasm32-unknown-unknown` and works in the browser; its fail path is "The web is postponed; desktop is not
@@ -28,8 +28,8 @@ Facts (each from the spike named; versions are the ones the spike used):
 | W2 | Compiling needs two Cargo settings in the consuming build: `getrandom` 0.3 and 0.4 (both versions are in the graph) with the feature `wasm_js`. `--cfg getrandom_backend="wasm_js"` was not needed with 0.3.4. | S1 error log |
 | W3 | Two runtime traps that do not fail at compile time: `KyberPreKeyRecord::generate` calls `SystemTime::now()`, which panics on this target; the clock must be passed in. Sealed-sender fan-out uses `rayon` and falls back to one thread; it was not tested. | S1 error log |
 | W4 | Debian's Node 18.20.4 crashes V8 on the test `.wasm`; Node 22 and Chromium 155 pass. Firefox and Safari were not tested for crypto. | S1 "Failures found outside libsignal" |
-| W5 | The browser reaches a rust-libp2p node only through WebRTC-direct (server crate in alpha, native-to-native dial unproven in Docker, never tried with a real browser). rust-libp2p has no WebTransport server. Crate versions: spec §4.2.8. | S3 (d), spec §4.2.8 |
-| W6 | The Argon2id floor of spec §3.3.1 is allowed inside a 32-bit wasm linear memory but is a large allocation for browsers; wasm memory only grows; no web value is decided. | S2 §4.2 item 4, spec §3.3.8 |
+| W5 | The browser reaches a rust-libp2p node only through WebRTC-direct (server crate in alpha, native-to-native dial unproven in Docker, never tried with a real browser). rust-libp2p has no WebTransport server. Crate versions: not built yet. | S3 (d), the design that is not built yet |
+| W6 | The Argon2id floor of ADR 0002 section 2.1.2 is allowed inside a 32-bit wasm linear memory but is a large allocation for browsers; wasm memory only grows; no web value is decided. | S2 §4.2 item 4, the design that is not built yet |
 | W7 | `openmls_sqlite_storage` does not support wasm32, so MLS state on the web needs another `StorageProvider` (option B or C of S4 §3.3); the provider over the `Database` handle (ADR 0006 section 2.3) serves every backend, so the web needs no own one. | S4 §3.3, §7 item 7 |
 | W8 | The same Dioxus crate runs on desktop and on web; Playwright tests it on Chromium, Firefox and WebKit. | S5 verdict |
 
@@ -38,8 +38,8 @@ Facts (each from the spike named; versions are the ones the spike used):
 ### 2.1 The web client is in v1
 
 S1 passed, so the fail path "the web is postponed" is **not** taken. The web is the same Dioxus crate compiled to
-WASM (spec §2.2, §6.1). Flow F24 stays in `e2e/flows.yaml`. The web remains "less secure" in the UI and in the
-risks of spec §9, because the origin that serves the code could change it.
+WASM (ADR 0004 section 13.2; not built yet: the web gates and the wasm settings). Flow F24 stays in `e2e/flows.yaml`. The web remains "less secure" in the UI and in the
+risks of threat model section 3.1, because the origin that serves the code could change it.
 
 ### 2.2 Gates
 
@@ -52,7 +52,7 @@ Why each gate exists:
   crashes (W4).
 - **G2, browser to node transport.** The only route is WebRTC-direct, and nobody has tried it with a real
   browser (W5). The gate makes the check a test, so nobody learns late that the web transport does not work.
-- **G3, local protection.** The web has no password-free mode (spec §3.3.6). The floor of spec §3.3.1 is a large
+- **G3, local protection.** The web has no password-free mode (ADR 0002 section 2.6.1). The floor of ADR 0002 section 2.1.2 is a large
   allocation in a browser (W6), so the web value is decided with measurements, and no web value below the
   desktop floor is written before that. The second factor is a passkey PRF or a non-extractable WebCrypto key,
   and the client never falls silently from one to the other.
@@ -133,7 +133,7 @@ The two rows about the web, as the table of the design states them (one cite re-
 ## 3. Consequences
 
 Positive:
-- One UI and one crypto stack on desktop and web (spec §0).
+- One UI and one crypto stack on desktop and web (threat model section 1).
 - The postponement trigger is explicit and owned by named work items, so nobody learns late that the web transport
   does not work.
 
@@ -145,14 +145,14 @@ Negative / accepted:
 - Sealed sender on the web is untested (W3); the web sealed-sender test in M4 owns it, and it is not a gate.
 - Invariant 3.4.4 cannot be met on the web (G6). G6 limits the damage; it does not remove it.
 - The web build is a large allocation for Argon2id (W6); G3 may force a smaller floor, which would be a
-  visible weakening that spec §3.3.8 forbids until the web floor is decided there.
+  visible weakening that the design that is not built yet forbids until the web floor is decided there.
 
 ## 4. Alternatives rejected
 
 1. **Postpone the web now.** S1 passed; G2 and G3 are cheaper to test than to leave open, and F24 is part of
    the v1 success criterion.
-2. **A separate web crypto stack (WebCrypto or JavaScript libsignal).** Violates "same code" (spec §0) and the
-   single crypto facade (spec §2.2).
+2. **A separate web crypto stack (WebCrypto or JavaScript libsignal).** Violates "same code" (threat model section 1) and the
+   single crypto facade (ADR 0004 section 13.2).
 3. **Put the `getrandom` entries in `platform`, in a `wasm32` target table.** Allowed by the `cfg` rule, but it
    relies on Cargo unifying the features of `getrandom` across the graph (unproven) and gains nothing over the
    plain feature in `crypto`. Both variants fail loudly; the plain feature was chosen, see 2.3.
@@ -161,7 +161,7 @@ Negative / accepted:
 ## 5. References
 
 - S1 report (not in the repository): libsignal on wasm, sections "Verdict", "Error log", "Recommendations".
-- Spec §3.3.8 (web; reasons in ADR 0002 section 2.8), spec §4.2.8 (browser transport; reasons in ADR 0003
+- not built yet (web; reasons in ADR 0002 section 2.8), the design that is not built yet (browser transport; reasons in ADR 0003
   section 3.7), ADR 0004 section 4 (the `Clock` in `platform`; values in ADR 0004 section 13.3).
-- Spec §0, §1, §2.2, §6.1, §8, §9; sections 2.4 and 2.5 of this ADR.
+- threat model section 1, ADR 0004 section 13.2, threat model section 3.1; not built yet: the web gates and the wasm settings; sections 2.4 and 2.5 of this ADR.
 - libsignal `rust/protocol/src/state/kyber_prekey.rs` l.63 and `sealed_sender.rs` l.1585 (tag `v0.105.4`).

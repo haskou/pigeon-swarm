@@ -131,11 +131,12 @@ run_census() {
     done
 }
 
-# The e2e host step: the command of docs/dev.md "Group run", "The e2e host step", unchanged. $1 run name, $2 tree hash.
+# The e2e host step. Its command is written only here; docs/dev.md "Group run", "The e2e host step", says what it does and why.
+# $1 run name, $2 tree hash.
 run_e2e_host_step() {
     local lock_dir
     lock_dir=$(git rev-parse --path-format=absolute --git-common-dir) || return 1
-    # shellcheck disable=SC2016 # the body is the documented command, expanded by its own bash
+    # shellcheck disable=SC2016 # the body is expanded by its own bash
     "${host_env[@]}" flock "$lock_dir/pigeon-e2e-host-step.lock" bash -c '
 ps=$1 hash=$2 rc=0
 scratch=$(cd ../scratch && pwd) || { echo "e2e host step: refused, there is no ../scratch folder"; exit 1; }

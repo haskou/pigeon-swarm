@@ -708,21 +708,17 @@ fn a_guide_without_the_floor_or_a_named_fix_is_reported() {
     );
 }
 
-/// The QUIC residual of spec section 4.5 ("Residual, QUIC listener turned on
-/// by its owner"), one string. It is the signed text,
-/// so the four documents that hold it must read the same word for word; a change
+/// The QUIC residual of the threat model, section 2.9 ("Residual, QUIC
+/// listener turned on by its owner"), one string. It is the signed text, so
+/// the two documents that hold it must read the same word for word; a change
 /// here is a change of the signed text. The signature marker and its date stand
 /// outside it, in the surrounding text.
 const SIGNED_QUIC_RESIDUAL: &str = "QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, every Initial costs the node one ECDHE and one signature before any limit, from any spoofed source, and the node caps neither their rate nor that cost: 10 000 spoofed Initials a second (about 12 MB/s) cut a running transfer from 947 to between 267 and 815 Mbit/s and timed out 13 of 36 member connects (ADR 0009 section 1.2, a Docker VM with 4 vCPUs); each Initial also takes one of the 128 shared handshake slots for up to 5 s, so about 26 spoofed Initials a second (about 31 KB/s) from 8 or more spoofed IPv4 addresses refuse every new incoming connection on TCP and QUIC while they last and up to 5 s after; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood, and a client idle 60 s is refused at its next connect; limit numbers are the defaults, the 26 a second and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured";
 
 /// The documents that hold [`SIGNED_QUIC_RESIDUAL`] verbatim, by path from the
 /// repository root.
-const SIGNED_QUIC_RESIDUAL_HOMES: [&str; 4] = [
-    "docs/architecture/v1-design.md",
-    "docs/security/threat-model.md",
-    "docs/security/M1-review.md",
-    "docs/guide/node.md",
-];
+const SIGNED_QUIC_RESIDUAL_HOMES: [&str; 2] =
+    ["docs/security/threat-model.md", "docs/guide/node.md"];
 
 /// `text` with every run of white space (a hard wrap too) as one space.
 fn collapse_white_space(text: &str) -> String {

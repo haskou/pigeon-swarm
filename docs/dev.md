@@ -47,7 +47,7 @@ What `./dev <cmd...>` does:
   The exit code of the command is the exit code of `./dev`.
 - Mounts a 6 GiB tmpfs at `/tmp-tests` (mode 1777). The card-tier recipes `card-test`, `card-always-on` and `card-doc-readers` run nextest
   with `TMPDIR=/tmp-tests`, because fsync on the disk was most of the test time (730 tests: 83.6 s on disk, 22.1 s on
-  tmpfs). Mutant copies, target dirs, `just test` (the milestone gate) and the `#[ignore]` measurements stay on disk.
+  tmpfs). Mutant copies, target dirs, `just test` (the stage gate) and the `#[ignore]` measurements stay on disk.
   An owner run can use it too: `./dev env TMPDIR=/tmp-tests cargo nextest run -p <crate>`.
 - Sets `CARGO_BUILD_JOBS=8` by default (16-thread, 32 GiB host). A session that
   runs several builds at once sets a lower value in its environment; override per
@@ -143,8 +143,7 @@ Options (environment variables):
 
 ## Warm volume
 
-`pigeon-target` is the warm build volume that every card clones (handbook,
-"Warm volumes"; command in `.studio/guides/docker-resources.md`). Cargo never
+`pigeon-target` is the warm build volume that every card clones. Cargo never
 removes the artifacts of an older build, so the volume only grows: a
 measurement (2026-11-08) found 17.9 GB, of which 5.9 GB (30 percent) were not produced by a build of
 the current tree (stale `debug/deps` test binaries and dependency copies, an
@@ -210,7 +209,7 @@ bash tools/dev/warm-target.sh                # the rebuild (20 to 30 min, run it
 bash tools/dev/warm-target.sh --swap-only    # step 4 again from a pigeon-target-next whose build finished
 ```
 
-The rebuild is a producer step, taken at each milestone gate and whenever
+The rebuild is a producer step, taken at each stage gate and whenever
 `--status` says `rebuild due`, from a tree that holds the state the cards
 start from. The script:
 
@@ -274,12 +273,12 @@ stage alone while iterating:
 
 | Recipe | Checks |
 | --- | --- |
-| `./dev just guards` | The gate: architecture rules of spec section 2.2 (crate graph, ADR 0004) as the three families below, always all of them, in this order, with no selector, variable or environment read on the path: `guards-self-tests` (the guard tool's own fmt, clippy and tests), `guards-scan` (the guard tool over the real workspace, which it reads as the tracked files of `git ls-files`: an untracked file is not scanned by a local `just guards`, and the gate tree is a checkout, so a file counts once it is tracked; then the file-size counter `tools/refactor/loc.py --limit 400 crates apps`, which prints a `WARNING` line for a non-test Rust file over 400 lines and never fails), `guards-keylint` (the key-type lint, below). `just ci` keeps it as its `guards` stage |
+| `./dev just guards` | The gate: architecture rules of spec section 2.2 (crate graph, ADR 0004) as the three families below, always all of them, in this order, with no selector, variable or environment read on the path: `guards-self-tests` (the guard tool's own fmt, clippy and tests), `guards-scan` (the guard tool over the real workspace, which it reads as the tracked files of `git ls-files`: an untracked file is not scanned by a local `just guards`, and the gate tree is a checkout, so a file counts once it is tracked; then the file-size counter `tools/refactor/loc.py --limit 400 crates apps`, which prints a `WARNING` line for a non-test Rust file over 400 lines and never fails), `guards-keylint` (the key-type lint of `tools/guards/keylint`: a rustc driver that refuses libsignal key types outside `crates/crypto/src/keys`; it needs the derived analysis image: build it once on the host with `bash tools/guards/keylint/image.sh`, and `./dev` selects it and stops with that command when it is missing). `just ci` keeps it as its `guards` stage |
 | `./dev just guards-card` | The same families on the card tier (stage `guards` of `ci-crate` and `ci-crate-group`; no parameters): the selector's own self-test first, then `guards-scan` always and the other two families only when the changed files can turn them red, and inside the keylint family its `selftest` and `audit` stages only when the changed files are their inputs ("Guard families on the card tier" below). The gate is `guards`, never this |
-| `./dev just clippy` | `-D warnings`, eleven plain rows, each reading code the others cannot reach (see "Clippy rows" under "Per-target checks"): the workspace with `--all-targets`; `pigeon-platform` on `wasm32-unknown-unknown`; `pigeon-node` and `pigeon-cli` each alone (no dev targets, so no dev-dependency feature is switched on), in the dev and in the `--release` profile; `pigeon-platform` on `x86_64-pc-windows-msvc` and `aarch64-apple-darwin` (`--all-targets --no-deps`); `pigeon-win32` on `x86_64-pc-windows-msvc` with `--all-targets`. It depends on `lint-oracle`, which runs first: no row starts when the oracle is red |
-| `./dev just lint-oracle` | The compiler oracle of the clippy rows (`tools/dev/lint-oracle.sh`, "The compiler oracle" under "Clippy rows"): three planted crates per (target, profile, all-targets) tuple of the rows and the `stable` crate once, run with real cargo in the environment it inherited. `just clippy` and `just guards-self-tests` run it first |
+| `./dev just clippy` | `-D warnings`, eleven plain rows, each reading code the others cannot reach: the workspace with `--all-targets`; `pigeon-platform` on `wasm32-unknown-unknown`; `pigeon-node` and `pigeon-cli` each alone (no dev targets, so no dev-dependency feature is switched on), in the dev and in the `--release` profile; `pigeon-platform` on `x86_64-pc-windows-msvc` and `aarch64-apple-darwin` (`--all-targets --no-deps`); `pigeon-win32` on `x86_64-pc-windows-msvc` with `--all-targets`. It depends on `lint-oracle`, which runs first: no row starts when the oracle is red |
+| `./dev just lint-oracle` | The compiler oracle of the clippy rows (`tools/dev/lint-oracle.sh`): three planted crates per (target, profile, all-targets) tuple of the rows and the `stable` crate once, run with real cargo in the environment it inherited. `just clippy` and `just guards-self-tests` run it first |
 | `./dev just deny` | `cargo deny`: licences compatible with AGPL-3.0-only, RustSec advisories, the closed package list (`[bans] allow`: every package of the build graph pinned `=x.y.z`, members by name), sources (`deny.toml`) |
-| `just census` | The macro-export and generator census (host only, `tools/refactor` image): the `[bans] allow` rows equal the packages of `cargo metadata --all-features`, the exporters of a macro equal the rows that carry a `reason`, the generator types equal the type rows of `crates/crypto/clippy.toml`, all both ways; `selftest` runs the planted controls, `due <base>` says whether a trigger file differs from base ("Key-type lint", "Macro origin") |
+| `just census` | The macro-export and generator census (host only, `tools/refactor` image): the `[bans] allow` rows equal the packages of `cargo metadata --all-features`, the exporters of a macro equal the rows that carry a `reason`, the generator types equal the type rows of `crates/crypto/clippy.toml`, all both ways; `selftest` runs the planted controls, `due <base>` says whether a trigger file differs from base (the macro rows of `deny.toml`) |
 | `just deny offline` | The same three `cargo deny` runs with `--offline`, over the advisory database that the host fetched before (the form `just group-run` uses, which has no network; "Group run: `just group-run`"); any other argument is refused |
 | `./dev just group-run PS-NNN ...` | The producer's group run, one fixed call line with a network-less container ("Group run: `just group-run`"): tree hash, preflight, sweep, gates, then the generated mutants of each card, one run directory with a log per stage and the seconds per stage |
 | `./dev just product` | The product binaries (`pigeon-node`, `pigeon-cli`) are built without tests, benches, examples or `--all-features`, so the `test-support` features of `pigeon-crypto` and `pigeon-platform` (switched on by dev-dependencies) cannot be unified into them. `tools/dev/product-artifact-check.sh` has six subcommands (the sixth, `notices`, is the third-party notices check, see "Third-party notices"). `build` runs `cargo build --locked` with the JSON message format and fails when a workspace artifact was built with `test-support`, when `pigeon-crypto` or `pigeon-platform` was not built at all (an empty log never passes), when a `compiler-artifact` line lacks `package_id` or a parsable `features` array, or when a built library or binary contains the mangled name (`<length><name>`) of a `test-support` item (`PAC_MARKERS`). `scan` refuses a `cargo` line that builds (`b`, `build`, `install`, `rustc`, `r`, `run`, after any `+toolchain` or `-option`) with `--tests`, `--test`, `--all-targets`, `--all-features`, `--benches`, `--examples` or the feature. `wiring` checks that the `product` recipe body runs the checker `build`, `scan` and `sync`, each alone on its line with plain arguments (no `\|\|`, `;`, `&`, `$`) and with no other line in the body, and that each product Dockerfile is a closed list: only the instructions in `PAC_DOCKERFILE_INSTRUCTIONS`, no exec-form `RUN`, no `cargo` word in a `RUN`, and every `RUN` has a shape in `PAC_DOCKERFILE_RUN_PATTERNS` or `PAC_DOCKERFILE_RUN_EXACT` (the build `RUN` is `bash tools/dev/product-artifact-check.sh build --release -p <package> && install ...` and nothing else; a new `RUN` needs its shape added there in a reviewed change). Comments never count. `sync` lists the items gated by `feature = "test-support"` in `crates/crypto/src` and `crates/platform/src` and fails when one is neither in `PAC_MARKERS` nor in the reviewed exclusion list (`PAC_SYNC_EXCLUDED`, with a reason each): add the name of every new `test-support` item to one of them. Negative control: `bash tools/dev/product-artifact-check.sh build --all-targets -p pigeon-node` must exit 1 naming the feature. The checker's own tests with planted bugs (every marker, malformed logs, scan and wiring escapes, sync) run first (docker-free: `bash tools/dev/product-artifact-check-selftest.sh`) After that, every workspace member is checked ALONE with `bash tools/dev/product-member-check.sh`: one `cargo check -p <member> --locked --lib --bins` per member (`--lib` or `--bins` only when the member has that target; a member with neither is skipped with a reason), no dev targets and no feature switch. Cargo unifies features per invocation, so `cargo check -p a -p b` or a workspace clippy would compile a name gated behind a feature that only `b`, or a dev-dependency of `b`, enables into `a`; a product crate calling a test-support-only constructor would stay green. The member check reports every failing member and fails when no member was checked; its own tests (stub cargo, docker-free: `bash tools/dev/product-member-check-selftest.sh`) are a step of `just ci-selftest` (they read only the justfile), and `wiring` requires the `product-member-check.sh` line in the `product` recipe. `wiring` also requires the line `notices check` once, alone, and no other `notices` line in the body. Negative control: a call of `TemporaryIdentity::generate_with_registration_id` planted in `crates/node/src` fails this stage (E0599 for `pigeon-node`) while `cargo clippy --workspace --all-targets` passes. |
@@ -295,14 +294,25 @@ stage alone while iterating:
 | Generated clippy sets (removed 2026-11-02) | Gone: `just clippy-sets-check`, `just clippy-sets-regenerate`, the `clippy-sets*.sh` scripts, the `[[generated]]`, `[[generated-closure]]` and `[[generated-stamp]]` tables of `tools/guards/clippy-bans.toml`, the `pigeon-guards clippy-sets` command and their tests. All 51 generated blocks were staged (`applies-to = "none"`) and none was applied, so they banned nothing, while every `Cargo.lock` change turned `just guards` red. Every `clippy.toml` of the repository was byte-identical before and after the removal. The `[[ban]]` entries and the reviewed pin table are unchanged, and the list reader still refuses a table it does not know, so a leftover `[[generated]]` fails `just guards`. The pinned nightly of `tools/refactor/Dockerfile` stays for `just public-api` and the key-type lint |
 | `just loc [--limit N] [dir ...]` | Non-test code lines per Rust file under `crates/` and `apps/`, largest first; files over 400 code lines print a `WARNING` line and never fail. A file over 400 is a review prompt to check for several responsibilities; a split needs a named responsibility, never the number alone. Blank lines, comment and doc lines (`//`, `///`, `//!`, block comments) and test code (`#[cfg(test)]` items, files they declare, `tests/` and `benches/` directories) are not counted. A parse problem or an empty scan is an error, never a zero. Tests run in `just flows` (`tools/refactor/test_loc.py`). `guards-scan` runs it as its last line with `--limit 400`, as a warning (no Rust wrapper) |
 
+## Testing
+
+No test uses fake crypto. The network or the disk may be simulated, but never encryption or signatures.
+
+- **Unit and property tests.** `./dev cargo nextest run -p <crate>` runs one crate and `./dev just test` the whole
+  workspace ("Prebuilt node and the two passes"). `proptest` drives the state machines and the encodings that must
+  have one valid form, for example the merge and order of device lists (`crates/crypto`) and the rotation mark
+  (`crates/store`).
+- **Fuzzing.** Everything that comes from the network, and the profile files read before the database opens, has a
+  `cargo-fuzz` target in `fuzz/`. `./dev just fuzz-check` checks the harness; `just fuzz-run <seconds> <target>`
+  fuzzes on the host. See "The fuzz stages" and [`docs/security/fuzzing.md`](security/fuzzing.md).
+- **End to end.** `e2e/harness/run.sh` runs real nodes and CLIs in Docker; see [`e2e/README.md`](../e2e/README.md).
+
 ## Coverage report: `cargo llvm-cov nextest`
 
-Every milestone gate carries a line-coverage report of the product code
-(`.studio/guides/gates-and-milestones.md`, "Coverage report"). It is a report, not a
+Every stage gate carries a line-coverage report of the product code. It is a report, not a
 threshold, and it has no recipe: it is the standard `cargo llvm-cov` run inside `./dev`, on a
-throwaway volume, in a heavy slot (`.studio/guides/docker-resources.md`), once on the gate
-tree. No e2e run and no other build may run beside it. The first report is
-`internal/gates/M1.4-coverage.md`.
+throwaway volume, in a heavy slot, once on the gate
+tree. No e2e run and no other build may run beside it.
 
 ```sh
 DEV_VOL_TARGET=pigeon-<card>-cov DEV_MIN_FREE_GB=60 DEV_SCCACHE=0 ./dev bash -c '
@@ -356,77 +366,7 @@ in 374 s, 2 slow); 23 GB in the volume after the run; 8492 tests, all passed.
 
 ## Residual outside the repository
 
-The guards and the gate scripts hold against a careless contributor (the T1 class of ADR 0029): a shape that such a contributor can produce is an escape, it fails the gate and is closed in code, and so is a fact that the diff cannot show (dependency or macro output, feature unification, the compiled set, shipped artifacts). They cannot hold what runs before or beneath them, or a deliberate writer to the repository, and they are not read as a proof about these. A check-gaming edit of a gate file is held by the `GATE-CHANGE` verdict, the approve of the security-lead or the technical-director and the diff-tree hash of ADR 0029, row 8; a check-gaming shape in product source is held only where a compiler-level holder sees it, and every other such shape (the module-tree reference shapes that the tracked-file walk no longer follows) is row 6 of that ADR. Three things sit outside the repository, and a change in one of them changes what every row runs: the host shell that starts the wrapper (`./dev` forwards into the container the names of its own list, and it appends `DEV_DOCKER_ARGS` raw to `docker run`, so `-e RUSTFLAGS=...` set there reaches the container; a shell function or alias on the host that replaces the wrapper or `docker` itself runs before any file of the repository), the Docker daemon (its configuration, a registry mirror, an image tag that is rebuilt under the same name), and the base images that the Dockerfiles pin by digest (trust in a base image is trust in its publisher at that digest). Five more are named in ADR 0029: the fetches of an image build (the rustup components, targets and toolchain installs, `cargo install` and the apt mirrors in the four Dockerfiles `tools/dev/Dockerfile`, `tools/guards/keylint/Dockerfile`, `tools/refactor/Dockerfile` and `tools/dev/wasm/Dockerfile` are not pinned by digest, and a digest-pinned base image does not cover them), the named volumes (the extracted registry source is not re-verified), an edit of a gate file (the `justfile` stage list and recipe bodies, `deny.toml`, `clippy.toml`, a script no self-test reads: no test pins them, so one edit turns nothing red, in the working tree or at the gate; review holds it, and the two-step lane has one reviewer), the Forgejo gate executor (the runner as the host user, the token file that can write a commit status, the reused volumes, the host steps that run scripts of the head tree with the Docker socket; "Done evidence and the Forgejo gate executor" below), and a `--cap-lints` flag in the environment of the build (a `--cap-lints` below `forbid` in the environment lifts `forbid(unsafe_code)` for every member, and only code or configuration on the gate can set it). The files of the repository that can carry it are gate paths, so an edit of one is the "edit of a gate file" row, and the compiler oracle `tools/dev/lint-oracle.sh` refuses every other route at the clippy stage ("The compiler oracle" below). The rule is written once, in spec §2.2.1, "The Win32 leaf (ADR 0004 section 11)", item 6. ADR 0029, rows 1, 6, 7 and 8, names the closing card of each. They are accepted as residual only by a decision recorded in that ADR with the user's sign-off on each row, not by a guard; the milestone gate runs on the Forgejo runner in a checkout of the milestone tip with a new target volume (the milestone mode of the job, "Done evidence and the Forgejo gate executor" below) so that it does not rely on the state of the working tree or of an earlier build.
-
-## Key-type lint: libsignal key types only inside `crates/crypto/src/keys`
-
-`just guards` ends with `just guards-keylint` (the library `tools/guards/keylint/lib.sh` and its parts, with one justfile recipe per stage), a rustc driver (spec section 2.2, spec section 3.13.7, plan decision D8 A6). It reads the type-check results of every body and item of every workspace member and refuses any type that reaches a libsignal key type outside `crates/crypto/src/keys`. A text scan or a clippy `disallowed-types` row cannot hold this: `bytes.try_into()?` names no type, and clippy sees only the types a line spells.
-
-**What it checks.** The key types are the libsignal rows of `disallowed-types` in `crates/crypto/clippy.toml` (`PublicKey`, `PrivateKey`, `KeyPair`, `IdentityKey`, `IdentityKeyPair`, `kem::Key` with any arguments, `kem::KeyPair`); there is no second list. Per body (typeck results of the root owner, so closures, `async` blocks, constants, statics and inline constants are included): the type of every expression, pattern, binding and local, the generic arguments of every path and method call (`check::<PublicKey>(bytes)`), the adjusted types (auto-deref and overloaded deref targets) and the pattern adjustments (on the pinned nightly every peeled type lies inside the type of the pattern itself, so this channel is a guard for a later compiler and no fixture reaches it alone), and the types a coroutine holds across an `.await`. Per item: fields, aliases, constants, statics, associated types, function signatures, `impl` headers, generic defaults, where-clauses and the bounds of `impl Trait`. Every type is walked (`Ty::walk`: generic arguments, references, tuples, arrays, function pointers, trait objects, closure arguments, so `Option<KeyPair>` and `Result<PublicKey, _>` count) as the compiler recorded it and again after normalization, with an opaque `impl Trait` revealed to its hidden type. Inside or outside is decided by the module and the source file of the item that owns the body, never by the span of an expression. The adapter is the library of the package `pigeon-crypto` (entry `src/lib.rs`, a normal build or `--test`) at `crates/crypto/src/lib.rs` below `KEYLINT_ROOT`, and its folder is the `src/keys` next to that file; every other unit is outside, whatever its crate or folders are called (an integration test named `pigeon_crypto` with a `keys` folder, or another package whose library is called `pigeon_crypto`, is checked like any other code). A key row that no longer resolves, or that names an alias, a function or anything but a struct, enum or union (with modules on the way), fails the run. Macros and files: a macro written in the adapter but invoked elsewhere is outside; a file pulled into the adapter with `#[path]` or `include!` from outside `src/keys` is outside; there is no exemption for tests, file names, `#[allow]` or `cfg(test)`. Findings are errors of the driver diagnostic context, not lints, so `#[allow]`, `#[expect]` and the suppression of lints in external macros cannot hide them. It does not claim: the contents of the adapter newtypes (a field is not walked), libsignal containers as values (their key getters are bans in `clippy-bans.toml` and their results are caught here), dyn-erased values, code inside libsignal, and edits inside `src/keys` (the digest test of `crates/crypto/tests/it/keys_digest.rs`).
-
-**How to run it.** The driver needs the pinned analysis nightly with `rustc-dev`, `llvm-tools` and `clippy`, which the `./dev` image does not carry (and must not gain: editing `tools/dev/Dockerfile` rebuilds everyone's image). It runs in a derived image, built on the host from the `./dev` image and the recipe in `tools/guards/keylint/Dockerfile` and `pin.env`:
-
-```sh
-bash tools/guards/keylint/image.sh   # on the host; prints pigeon-ps796-nightly:<./dev image tag>; first build takes minutes
-./dev just guards                    # ./dev selects the image by itself
-DEV_WASM=1 ./dev just ci             # the wasm image is built on top of it
-```
-
-`./dev` uses the derived image for `just guards`, `just guards-keylint`, `just guards-card`, `just ci`, `just ci-crate` (`DEV_KEYLINT=1` forces it, `DEV_KEYLINT=0` forbids it; `KEYLINT_IMAGE_REPO` renames the repository). It never builds it: when the image is missing, or was built from an older recipe (`Dockerfile` or `pin.env` changed), `./dev` stops and prints `bash tools/guards/keylint/image.sh`, so the lint cannot pass in an image that lacks the driver. The selection is `tools/dev/keylint-image.sh`; its docker-free test is `tools/dev/keylint-image-selftest.sh` (`just ci-selftest`). Products never use the image: they build on the stable toolchain. In any other image the `toolchain` stage fails with the reason, because a lint that cannot run never passes. `KEYLINT_STAGES="build"` (a subset of `selftest toolchain cargo-config build workspace audit doctests merge`) runs part of it while iterating (an unknown stage name is refused with exit 2, and a subset run ends with a `PARTIAL` line naming the skipped stages and exit 3, so it never reads as a pass of the lint); `./dev` passes `KEYLINT_STAGES`, `KEYLINT_TARGET` and `KEYLINT_WS_TARGET` into the container; `KEYLINT_TARGET` and `KEYLINT_WS_TARGET` move the two build folders (default `/target/keylint` and `/target/keylint-ws`, in the card volume). The first run builds libsignal and the other dependencies for the nightly (`check` for `--all-features` and for default features, plus the build the doctests need): expect many minutes, then a warm volume makes it fast.
-
-**Stages.** `selftest` (docker-free checks of `lib.sh` and `image.sh` with planted bad input) then `toolchain` (the pin equals the nightly of `tools/refactor/Dockerfile`; `rustc -vV` reports the pinned commit; the three components are installed) then `cargo-config` (cargo decodes the configuration of the repository root, with the stable and with the pinned cargo, and must print `{}`; planted configurations must each be refused; below) then `build` (`cargo fmt --check` on stable, build and `clippy -D warnings --all-targets` on the nightly under `held_cargo`, the driver's `--keylint-pin` equals the pinned commit, the planted crates of the unstable gates, and the driver's own tests, in their own target folder: fixture workspaces with a planted violation for every escape, and a control for each fail-closed condition below) then `workspace` (the passes of the plan, below: `cargo check --workspace --all-targets` with the driver as `RUSTC_WORKSPACE_WRAPPER`, for all features and for default features, each in the dev profile and in the release profile, the wasm32 run of `pigeon-platform`, the product and wasm build rows and the release builds of the two shipped binaries; before each pass the members are cleaned so cargo cannot skip a fresh unit; the stage runs the passes and files what each produced, it judges none of it) then `audit` (the audit clippy pass, below) then `doctests` (`cargo test --doc` with the driver as rustdoc's `--test-builder`; every library whose doctests ran must have a report) then `merge` (below).
-
-**How a run is made.** `just guards-keylint` runs `keylint_sequence keylint_just_stage` (`lib.sh`): it validates `KEYLINT_STAGES` and `KEYLINT_PACKAGES`, hides `KEYLINT_RESULT` and `KEYLINT_PACKAGES` from every child (`export -n`), empties the folder of the passes (`/target/keylint-passes`, the folder `KEYLINT_PASSES` names, which must end in `/keylint-passes`), sets the token of the run (`KEYLINT_RUN`) and the stages asked for (`KEYLINT_REQUESTED`), and runs `just keylint-<stage>` for each requested stage, in the order of `KEYLINT_ALL_STAGES`, until one fails. The recipes `keylint-selftest`, `keylint-toolchain`, `keylint-cargo-config`, `keylint-build`, `keylint-workspace`, `keylint-audit`, `keylint-doctests` and `keylint-merge` are entry points only for that sequence: each runs `keylint_stage <stage>` in a bash of its own, which refuses to start outside a run (no token, no folder of passes) and files the marker `stage-<stage>` in the folder of the passes when the stage function returned. `keylint_stage` refuses (exit 2, before anything runs) a shell with errexit or pipefail off and a call that stands where errexit is ignored (after `||` or `&&`, after `!`, in an `if`), because a red command of the stage would not end it and its marker would be filed; `selftest.sh` pins the text of the recipes `guards-keylint` and `_keylint-stage` and plants each of those calls. The stage functions are `keylint_stage_<name>` in `lib-stages.sh`. The library is `lib.sh` and seven parts (`lib-toolchain.sh`, `lib-verdicts.sh`, `lib-holders.sh`, `lib-planted.sh`, `lib-passes.sh`, `lib-merge.sh`, `lib-stages.sh`) that its literal source lines name; `selftest.sh` judges each part as its own canonical bash reprint, so a part holds functions and `KEYLINT_*` variables only.
-
-**The plan and the merge.** The passes of a run are the rows of two reviewed tables, joined by `keylint_plan`: `tools/guards/keylint/passes.tsv` (the four workspace passes, the wasm32 run of `pigeon-platform`, and the release builds of `-p pigeon-node` and `-p pigeon-cli`, each alone: the Dockerfile and the CLI image build each alone, and cargo unifies features per invocation, so code under `cfg(not(debug_assertions))` that depends on the feature set of one binary is compiled only by its own build) and `product-runs.tsv` (the product artifact, member-alone and wasm rows, compared with the recipes as below). Each row of `passes.tsv` is validated (`keylint_plan_row`: seven non-empty fields, a closed kind, triple, profile and feature set, a gate that is `-` or `pigeon-*` packages, and the one shape of each kind), the two tables and the member plan are read with their status checked, and a member plan with no member is refused: a row that no run reads would otherwise stay green. The tuple of a pass is `triple|profile|features|units` (`keylint_tuple`; the units are the packages and targets of its cargo arguments): a pass is removed only when its tuple equals another's, and the plan refuses a repeated tuple or name (`keylint_plan_duplicates`, in the `workspace` stage before any pass runs and again in the merge). On the current tables no two tuples are equal, so no pass was removed. Each pass writes `$passes/<name>/` with its `tuple`, the coverage `basis`, the driver `reports/`, a `graph.json` for a row that has a unit graph, and, only after it succeeded, `ok` with the token of the run. The `merge` stage reads results, never the text of a recipe or a script: (1) the marker of every earlier requested stage carries the token of this run (a stage that did not run to its end, or an earlier run's marker, fails) and a stage that runs planted controls or judges rows (`cargo-config`, `build`) reports how many verdicts it judged, which must equal its table: a passing verdict counts itself (`judged_*`, `lib-verdicts.sh`), so a verdict replaced by `true`, a dropped call or a control that silently stopped is a smaller count, not a green stage. The counts are `root-config-channels` (2: the stable and the pinned cargo) and `planted-cargo-configurations` (the rows of `cases.tsv`) for `cargo-config`; `build-runs` (3: the held build, the held clippy and the test build, each judged from its verbose cargo log: every compile line starts with the wrapper of the holder, the driver and the helper were compiled in this run, the clippy compiled the test targets, the test run compiled the driver) and `planted-crate-runs` for `build`; (2) every planned pass has its folder with the tuple the plan says, the token of this run, reports and a basis, and no other folder exists; (3) every pass reports every unit of its expected set (`pigeon-keylint coverage`: `cargo metadata` for the feature set of a workspace pass on a whole-workspace run, the unit graph cargo plans for the arguments of the pass for every other pass), with no report for another unit; (4) the union judgements (`adapter-sites`, `suppression-sites`) run once over the reports of every pass. The driver reports are judged only here, never per pass. Planted controls of the merge (`keylint_merge_controls`, over the trees of `fixtures/merge`): a missing unit, a duplicated tuple, a pass that ran as another tuple, and a pass of an earlier run each turn their tree red with their own message, and each of the two checks that carry the merge is skipped or inverted in a copy of its function, which must then let the planted tree through (the coverage skipped, the tuple comparison inverted); the controls judge their own number (10: 7 of the plan half and 3 of the units half), which the merge compares with the count it ran. The planted workspace `fixtures/release-alone` (a key type behind `cfg(all(not(debug_assertions), not(feature = "cli-surface")))`, a feature only the cli crate turns on) is refused by the release build of the node crate alone and by no other row of the plan (`driver/tests/shipped_branch.rs`). A run without the `workspace` stage has no pass to judge, and the merge then reads the markers only.
-
-**The adapter rules (spec section 3.13.7, the typed key funnel).** Two checks hold what the digest of `crates/crypto/tests/it/keys_digest.rs` cannot, in place of the Rust-source rules that `tests/keys_inputs/` and `tests/keys_clippy_rows.rs` used to carry.
-- *Definition-site check.* In the `workspace` stage the driver enumerates every macro expansion of the crate (bang, attribute and derive; every link of a chain) and every item owned by the `keys` module. An expansion whose call site is in `src/keys` must not expand a macro written in the adapter crate or outside it (the adapter defines none, see below) and must not be one of the file loaders `include!`, `include_str!` and `include_bytes!` of the standard library (crate name and source path under the sysroot). Which registry crates may export a macro at all is no longer this rule: it is the closed package list of `deny.toml` with the macro-export census (see "Macro origin" below). The name of a macro never decides. **The adapter defines no macro** (criterion 16): the parser pass refuses every `macro_rules!` and `macro` item in every `cfg` branch of every file of `src/keys`, and the tokens `macro_rules` and `macro` in any token stream (macro arguments, attribute arguments, the bodies of other macros), because a macro of the adapter can split a `cfg` identifier from its group in a matcher and rebuild the attribute in its body (`#[cfg_attr(all(), $name $predicate)]` called with `cfg (test), (not(debug_assertions))`, or `$pound [$name $predicate]` called with `#`), which no reading of the body or of the call can see. A macro written anywhere in the crate, a sibling `#[macro_export]` or a `#[macro_use]` module included, is refused. The review of a new package row of `deny.toml` that exports a macro checks that its macros never split and rejoin an ident with a tt. The `probes` of the key newtypes (`implements!`) live in the `cfg(test)` module `crates/crypto/src/key_probes.rs`, outside `src/keys`. `include!`, `include_str!` and `include_bytes!` in `src/keys`, an item of the `keys` module defined in a file outside `src/keys` (a `path` attribute), and a `cfg`, `cfg_attr` or `cfg!` predicate outside the closed set (`test`, `feature = "test-support"`, `pigeon_keys_audit`) are errors; `pigeon_keys_audit` is accepted only in the one `cfg_attr` of `src/keys/mod.rs`. The rule is positive: every `cfg` and `cfg_attr` identifier in any token stream of `src/keys` (attribute arguments, macro arguments, the matchers and bodies of `macro_rules!`) must be directly followed by a parenthesis group (`cfg!` may have a `!` first), and an attribute inside a `macro_rules!` body must not start with `$`. A predicate forwarded through a macro (`#[cfg $p]`, `#[$name(..)]` with the name `cfg` passed by the call, `cfg! $p`) is therefore an error, not an unread branch. A parser pass over every `.rs` file of `src/keys` records each macro invocation as `file:offset`, and `pigeon-keylint adapter-sites` requires the parsed invocations and the expansion call sites to match over both feature runs. Findings are driver errors; any condition the driver cannot decide fails the run.
-- *Audit clippy pass.* The `audit` stage runs `cargo clippy` a second time on `pigeon-crypto` four times (`audit::PASSES`: the default features and `--features test-support`, each in the dev and in the release profile, and always `--no-deps`, so a workspace dependency such as `pigeon-platform` keeps its own rows while the adapter and the macros expanded in it stay judged; the default-feature runs lint the library alone (`--lib`) and the test-support runs every target (`--all-targets`), because `pigeon-crypto` has a dev-dependency on itself with `test-support` and cargo unifies that feature into any run that builds a dev unit: only the `--lib` runs compile `cfg(not(feature = "test-support"))`, the product itself, and the release runs are the only ones that compile `cfg(not(debug_assertions))`; `--features test-support` and not `--all-features`, because `lint-negative-controls` compiles deliberate violations of every row; a test of the support crate fails when the crate gains a feature nobody classified) with `--cfg pigeon_keys_audit` (which removes the one `cfg_attr(not(pigeon_keys_audit), allow(...))` of `src/keys/mod.rs`) and a generated `clippy.toml`: the committed one without the rows whose `reason` carries the adapter tag (the key bans). The generator reads its output back and fails unless it is exactly the committed file minus those rows, and it refuses a tagged row whose path does not start with `libsignal_` (a free-text edit of a `reason` must not switch a non-key ban off inside `src/keys`). The adapter therefore has to satisfy every other row of `crates/crypto/clippy.toml` (the `argon2`, `password_hash` and `ml_dsa` rows, for instance) without a suppression. `tools/dev/clippy-conf-dir-selftest.sh` names the Rust helper that sets `CLIPPY_CONF_DIR` for this pass as its one exception. The cfg is declared in the `unexpected_cfgs` check-cfg of the root `Cargo.toml`.
-- Adding a package row that exports a macro or changing the closed cfg set is a reviewed change: the security lead reads the macros that would then be available to the adapter.
-
-**The randomness rules (ADR 0013 section 3.1 rule 4, section 3.8).** The driver no longer judges them; three standard or kept mechanisms hold them. (1) *Generator types.* The `disallowed-types` rows of `crates/crypto/clippy.toml` name the defining item of every generator the dependency graph defines (`rand_core::OsRng` of both versions, `getrandom::SysRng`, `rand::rngs::ThreadRng`, `rand::rngs::mock::StepRng`); clippy matches the defining item through every re-export path, so the 13 public paths of the census (`argon2::password_hash::rand_core::OsRng`, `sha2::digest::common::getrandom::SysRng`, and the rest) are each one fixture spelling of the `rand-spellings` member of `tools/guards/fixtures/clippy-bans` that the rows must report (`tools/guards/tests/clippy_bans/randomness.rs`), and `just census` compares the generator types the graph defines with the rows both ways. The draw functions keep a fn-level `#[expect(clippy::disallowed_types)]` and one written generator type inside the body, so the suppression-site digest pins each draw body. (2) *Value positions.* clippy sees only spellings of a type, not the value of a unit struct (`let _ = argon2::password_hash::rand_core::OsRng;`). The lexical scan `tools/guards/src/drawsite.rs` refuses an `OsRng` or `SysRng` identifier in any path segment or value position of non-test code in every file, and in the approved site file (`crates/crypto/src/random.rs`) only inside the bodies of the `DRAW_SITES` functions that list it (`random::fill`, `random::{impl#0}::try_fill`; matched by module path and `impl` ordinal, closures belong to the body, a nested `fn` does not); fixtures `tools/guards/fixtures/bad-draw-sites`. A re-export under a name other than `OsRng` or `SysRng` is red in the census. (3) *Generator implementations.* The lexical scan `tools/guards/src/rngimpl.rs` requires every `impl` of a trait named by `RNG_TRAIT_NAMES` to match one row of `RNG_IMPL_SITES`, once (fixtures `bad-rng-impls`). The data of the scans, `DRAW_SITES`, `GENERATOR_TYPES` and `RNG_IMPL_SITES`, is one file, `tools/guards/src/random_sites.rs` (consts only). What the retired rule V held beyond this is the identity of the draw bodies by the type the compiler recorded (a glob, an alias or an inferred `Default` that names no type); the scans hold the careless spellings, and the fn-level suppression keeps the pinned digest of each draw body.
-
-**Release-profile code (criterion 15).** Code under `cfg(not(debug_assertions))` is compiled by no dev-profile run, so the type lint, the clippy rows and the audit pass would never see it. The `workspace` stage therefore also runs the workspace check with the driver in the release profile (all features and default features; the macro coverage of the adapter is judged over all four runs), the `clippy` recipe runs its rows with `--release` too (the node, cli, workspace and wasm rows; `just clippy`, not a stage of the lint), and the audit pass has the release runs above. The mechanism is the compiler, not a spelling rule: a build script or a proc macro can switch a cfg on the profile without writing `debug_assertions`, and the release profile compiles that too. `passes.tsv` has the two release workspace passes and the two release-alone rows, and the `merge` stage compares what ran with that plan (a pass that did not run, or that ran as another tuple, fails it). Cost: two more workspace checks, two release builds of the shipped binaries and three more crypto clippy runs per `just guards`.
-
-**Macro origin: every package of the build graph is a pinned row (holder H-MO).** The text rule for the `clippy` cfg atom reads files, and a procedural macro of a dependency writes none: it can join an identifier from pieces (`paste`), build a `cfg(not(clippy))` from input, or tell a nightly from a stable compiler (`rustversion`), so the code clippy reads would differ from the code the product builds. The driver's own list of reviewed macro crates (`expanded-macro-crates.toml`) and every file that read it are retired; the one list is `deny.toml`, held by three mechanisms. (0) The driver keeps one reduced judgement, `tools/guards/keylint/driver/src/expansions.rs`: every macro that a workspace member expands (and that is not written in its own crate, `core`, `alloc` or `std` of the sysroot) must be defined in a crates.io release whose package is a `reviewed:` row of the root `deny.toml`; an expansion from a package that is only `listed-only:`, from a path, git, patched or generated definition, or with no definition, is red, whatever way the macro is named (rustc has resolved it already). The planted controls are `tools/guards/keylint/driver/tests/macro_origin.rs`. (1) and (2) below hold the list itself. (1) `deny.toml` `[bans] allow` is the closed list of every package of the build graph: a non-empty `allow` makes `cargo deny check bans` refuse every unlisted package, workspace members included (so the members are rows by name), and every external row pins `version = "=x.y.z"`, so a new package or another version of a listed one is red until the row is reviewed. A row of a package that exports a macro (a proc-macro package, or a `#[macro_export]` in its source) carries a `reason` of one of two kinds: `reviewed: <text>` states what the macros convert and where the output goes (the text a security lead read; the driver trusts a member's expansion only from such a row), and `listed-only: <fact>` says that the package is in the closed list and reviewed for nothing (a member that expands its macro is red in the driver); a package that exports nothing has no reason, and any other reason is red in the census. `heck`, `proc-macro2` and `unicode-ident` keep their reviewed text as comment rows. `[sources]` still refuses every registry and git source but crates.io and the two git repositories of `allow-git` (libsignal and SparsePostQuantumRatchet, each pinned by its commit in the lock), and a path package is refused by `tools/guards/metadata_check.py` (`path-dep`). `multiple-versions` is `allow` and there are no `[[bans.skip]]` rows (a deviation from the earlier policy of `multiple-versions = "deny"` with the reviewed duplicates skipped), because cargo-deny 0.20.2 refuses a package that is in both `skip` and `allow`. The duplicate-version control is still held: every version of every package is its own row pinned `=x.y.z`, so a second version of a package is red until it has a reviewed row of its own, and a row for a version that is not locked is red in `just census`. `tools/guards/deny.toml` carries the same list for the guard and key-lint workspaces (the union of both graphs). (2) `just census` (host only, the `tools/refactor` image) compares the rows with `cargo metadata --all-features` both ways (cargo-deny has no unmatched-allow lint: a row for an absent package, or pinning a version that is not locked, is red), and the packages that export a macro with the rows that carry a `reason`, both ways; a git package that exports a macro is red unless it is the libsignal revision stamped in `tools/guards/key-bans/key-type-exclusions.toml` (the only git exporter allowed: a git source is pinned by commit, not by the version of its row, so the stamp is the pin; any other git exporter, or the same package at another revision, is red). The recipe calls `tools/guards/key-bans/census.sh`. The group run runs it as a host step of `.forgejo/scripts/ci-job.sh` (`run_census`, beside the key recipes, `run` then `selftest`, in the verdict: a red census is a red run, and when `due` says no trigger differs the run says so on a line) when any trigger differs from base (`Cargo.lock` of the root, `tools/guards` and the keylint workspace, the two `deny.toml`, `tools/guards/clippy-bans.toml`, `crates/crypto/clippy.toml`, `tools/guards/fixtures/census`, the justfile, `tools/guards/key-bans/census.sh`, the stamp `tools/guards/key-bans/key-type-exclusions.toml`, and `tools/refactor/public-api.sh` and `tools/refactor/Dockerfile`, which are the image the census runs in; a missing or unreadable base is due; a `due` that fails any other way than exit 1 is a red run), and the milestone gate runs it always; `just census selftest` runs the planted controls (`tools/guards/fixtures/census`, and `due` in a throwaway repository): a package not in the list, a package at another version, an absent row, a stale pin, an unreasoned exporter, an exporter by `cfg_attr`, reviewed text on `paste`, a git exporter, a renamed generator. The planted allow lists of `tools/guards/tests/deny_dependency_policy.rs` (a nextest test, run by the card tier, not by `selftest`) judge `cargo deny` itself, including that a `[[bans.deny]]` row still fires on a package that the closed list also names. The fuzz workspace is judged by its own `fuzz/deny.toml`, not by this list.
-
-*Update procedure for a row.* A new package (or a version bump) fails `cargo deny check bans` with its name and version. For a package that exports a macro, read the release for the same claims the existing rows make (no identifier, path or cfg built from input pieces that reaches an attribute, a cfg predicate or a macro call; no output that depends on the environment, the command line, files, time or the compiler; no cfg written that names clippy; the build script read and its outputs named), apply the risky-pattern list to the source in `$CARGO_HOME/registry/src` (`clippy`, `format_ident`, `Ident::new`, `parse_str`, `from_str`, parsing into a token stream, `env::`, `env!`, `option_env!`, `std::fs`, `include_`, `current_exe`, `args(`, `SystemTime`, `Instant`, `RUSTC_WORKSPACE_WRAPPER`, `CLIPPY`, `rustc_version`, `version_check`, `autocfg`; the text-to-token classes `parse_str`, `.parse::<T>()`, `meta.value()?.parse`, `LitStr` with `.value()`, `.parse` and `parse_with`, `parse2`, `parse_quote`, `stringify!`), read every hit at its line and name it in the `reason`, write the row with the lock's version, run `just census`, and have the security lead review the diff. Do not add a row to make a run pass without that reading. `paste`, `pastey` and `rustversion` have a `listed-only:` row (they are in the build graph, and a package of the graph is a row) and never get reviewed text: an identifier joiner can spell a `cfg` atom from pieces that no text names, and a toolchain discriminator expands differently on the lint nightly and the product stable. A `reviewed:` row for one of them is an error in the driver (`NEVER_REVIEWED` in `tools/guards/keylint/support/src/reviewed.rs`, the twin of `FORBIDDEN_PACKAGES` in `tools/guards/src/clippycfg/locks.rs`) and red in the census; a member that needs one of them replaces the dependency.
-
-**String literals (the string channel of H-MO).** A reviewed macro can still turn text of a member into tokens: it can parse a string of its input (`syn::parse_str`, `.parse::<T>()`, `meta.value()?.parse`, `LitStr::parse`, `Ident::new`, `TokenStream::from_str`, `format_ident!`) and print the result into a type, path, const-generic or attribute position. libp2p-swarm-derive does it with the `to_swarm` string of a `#[behaviour]` attribute (`syn::parse_str` into `type ToSwarm = ...`), so `cfg(not(clippy))` can be spelled inside a string where no identifier of the file names it, and stable clippy passes the file. No guard reads string literals: a string that a dependency macro turns into tokens is a deliberate shape, not a careless one, and is row 6 of ADR 0029 (closed by the M5 hardening work). What holds the product build is the key-type lint's key rule (K01) on the product-profile build, and the `reason` of each exporter row of `deny.toml`, which states what its macros convert and where the output goes; a reviewer of a new row reads that position. The clippy-cfg rule reads the identifier `clippy` inside an attribute or a `cfg!`, `cfg_select!` or `cfg_if!` call only (`tools/guards/src/clippycfg/scan.rs`; comments and strings skipped, `clippy::` paths allowed).
-
-The driver runs in the dev and release profiles of the workspace (all and default features), on `pigeon-platform` for wasm32, in the doctests and, as built, in every product and wasm row: the `workspace` stage also runs, as passes of its plan, `cargo check --locked` for the artifact build of the justfile `product` recipe (dev and release), each member alone as `tools/dev/product-member-check.sh` does (`pmc_plan`: `--lib` and `--bins`, no feature switch) the two wasm test targets of `tools/dev/wasm/wasm-test.sh` and the release builds of `pigeon-node` and `pigeon-cli` each alone, each with a clean slate of the members and a report required. Cargo unifies features per invocation, so these builds compile code that no workspace run does. The list of rows is `tools/guards/keylint/product-runs.tsv`, compared with the recipes by `keylint_product_runs_verdict` in `lib-verdicts.sh` before anything runs (a row without a recipe and a recipe without a row both fail, and so does a line of the `product` and `wasm` recipes that builds or runs something the rows are not derived from: an added cargo command, a renamed script, a feature switch; `tools/dev/wasm/wasm-test.sh`, `checks.sh` and `image.sh` are pinned by SHA-256 (`KEYLINT_WASM_SCRIPT_SHA256`, checked by `keylint_wasm_scripts_pinned` at the start of the `workspace` stage), because a rule over the lines of a shell script cannot see every way it builds something, so a change of one of them moves the digest in `lib-verdicts.sh`; `selftest.sh` plants each), and every driver run is started in one place per kind of pass (`check_workspace`, `check_wasm_platform` and the doctests stage with `KEYLINT_BUILD=workspace`, `product_run` with `KEYLINT_BUILD=product`; the driver's own fixture tests also use `KEYLINT_BUILD=fixture`, which skips only the member-expansion judgement, because a fixture workspace carries no reviewed rows of the repository, and no recipe starts it). The driver refuses to start without the variable and refuses any value but these three. The product and wasm rows use `product`: the key-type rule and the adapter rules, without the suppression-site rule, because a product feature set is another set of nodes than the workspace runs compile and the pinned digests of the suppression rule describe those, while the key rule has no pins. The key rule must run on the rows: every workspace run (default features included) builds the dev units, where the dependency of `pigeon-crypto` on itself with `test-support` switches that feature on, so the default workspace runs do not compile `cfg(not(feature = "test-support"))` and a key type held only there (by inference, in a generic argument or across an await) outside the adapter would pass them; the rows, which build each library alone, and the audit pass (`--lib`), compile that shipped branch. Only `product_run` starts a driver as `product`; a workspace pass that ran in that mode files an empty suppression section, and the `suppression-sites` judgement of the merge stage fails it. The key rule on the rows does not feed the adapter macro-site comparison of the workspace runs, which stays fail-closed for an adapter macro call that only a shipped-only branch holds.
-
-*Update procedure for the reviewed text of a row.* A member that expands a macro of a package with no `reviewed:` row (a new package, a version bump of one, or a `listed-only:` row) fails the `workspace` run with the package, its version and where it expanded. Read the release for the same claims the existing rows make (no identifier, path or cfg built from input pieces that reaches an attribute, a cfg predicate or a macro call; no output that depends on the environment, the command line, files, time or the compiler; no cfg written that names clippy; the build script read and its outputs named), apply the risky-pattern list to the source in `$CARGO_HOME/registry/src` (the environment and identity words, and the text-to-token API classes: `parse_str`, `.parse::<T>()` and a typed `.parse()?`, `meta.value()?.parse`, `LitStr` with `.value()`, `.parse` and `parse_with`, `require_str_lit`-style helpers, `from_str` on a token stream, `parse2`, `parse_quote`, `Ident::new`, `format_ident!`, and `stringify!`), read every hit at its line and name it in the `reason` after `reviewed:` with the position its output reaches (attribute, cfg predicate, macro path, path, type, expression or binding name), write the row with the lock's version, run `just census`, and have the security lead review the diff. Do not add a row to make a run pass without that reading. Every other exporter that no member expands stays `listed-only:`, and the first member that expands one needs reviewed text for it, or drops the dependency; `paste`, `pastey` and `rustversion` are never reviewed (see above).
-
-*Tooling workspaces (tool lock digests).* The tooling workspaces (`tools/guards`, `tools/guards/keylint`, `tools/dev/selftest`) are not members of the run above. Their holder is `REVIEWED_TOOLING_LOCKS` in `tools/guards/src/clippycfg/locks.rs`, the same family as `REVIEWED_BUILD_SCRIPTS`: the SHA-256 of every `Cargo.lock` that git tracks under `tools/` (outside the exempt fixture trees), each row naming the procedural-macro crates of its lock (`serde_derive` and `thiserror-impl` for the two real workspaces) and stating that the lock holds no joiner and no discriminator. A lock whose bytes changed (a new package, a new dependency edge, another version or checksum), a lock without a row and a row without a lock fail `just guards`, and so does a tooling lock that names `paste`, `pastey` or `rustversion`, whatever its digest. To update: run the tooling build, read what changed in the lock (every new procedural-macro crate with the risky-pattern list above), compute `shasum -a 256 <lock>`, and replace the digest and, if the macro crates changed, the list and the reason in the row. No `cargo metadata` of a tooling workspace is needed for it.
-
-**The unstable gates.** The text rule for the `clippy` cfg atom (`tools/guards/src/clippycfg`) allows `#[allow(clippy::x)]`, and on a compiler that accepts `#![feature(macro_attr)]` or `#![feature(macro_derive)]` a `macro_rules!` attribute or derive receives the item it wraps together with that allowed attribute and can split the atom out of it (`#[cfg(not($head))]` with `$head` bound to `clippy`): the code clippy reads then differs from the code the product builds. Cargo and the environment can open that channel in more ways than any text rule reads (a configuration key in any spelling, an `@argfile`, an `include`, a wrapper, an `[alias]`), so the holders are mechanisms, each with planted crates that fail without every element, and not lists of spellings. Four of them, one per place:
-
-- *The cargo configuration is empty (the `cargo-config` stage, between `toolchain` and `build`).* Cargo reads `.cargo/config.toml` (and the older `.cargo/config`) from the directory it runs in and from every ancestor, plus `$CARGO_HOME/config.toml`, and almost any key changes what a build or a clippy run does: `[alias] clippy = ["run", "-q", "--manifest-path", "<no-op>/Cargo.toml", "--"]` turns every `cargo clippy` into a program that exits 0 (a planted `unwrap` then passes `clippy -D warnings`), `[env] RUSTC_BOOTSTRAP` (plain, forced or crate-scoped `___,pigeon_platform`) lets stable code enable `#![feature]`, `rustflags` (inline, per target, in an `@argfile`), `build.rustc-wrapper`, `build.rustc` and `include` reach the compiler another way. The stage asks cargo what it decodes: from the repository root, in the environment of the run, `RUSTC_BOOTSTRAP=1 cargo -Zunstable-options config get --format json` with the stable cargo of `rust-toolchain.toml` and again with the pinned nightly cargo must print exactly `{}` on stdout and exit 0 (the variable is the command's own requirement, and it opens nothing else). Cargo's stderr is passed through, never swallowed; a failure prints the offending key paths and the files they come from with every value stripped (`keylint_config_offenders` keeps what stands before the first ` = ` and after the last ` # `). Every cargo command of a stage runs from the repository root (`keylint_init` changes into it and each call runs in a `( cd "$root" && ... )` subshell: cargo takes its configuration from the working directory). The stage ends with `check_cargo_config_controls`: planted roots in a temporary folder (`fixtures/cargo-config/cases.tsv`) each judged by the same `check_cargo_config`: an `[alias]` no-op, an `include` of a file with a forced crate-scoped `[env] RUSTC_BOOTSTRAP`, an `@argfile` in `build.rustflags`, rustflags under `[target.wasm32-unknown-unknown]`, `build.rustc-wrapper`, `build.rustc`, an escaped key (`["build"]`), the legacy `.cargo/config` file name, a configuration in the parent of the root, and `CARGO_HOME` pointing at a folder with a `config.toml` each fail with their key named and print no value (every planted value carries the text `PLANTED_VALUE_MARKER`, which must not appear in the output); the clean root passes. The files themselves are refused: the clippy-cfg rule (`tools/guards/src/clippycfg/cargoconfig.rs`) walks the file system below the repository root, whether git tracks a file or not, and refuses every entry (file, directory or link) of a directory named `.cargo`, whatever its name, unless it lies in an exempt fixture tree: a checkout that folds names resolves other spellings to `config.toml` (`.CARGO/Config.toml`; on APFS `con` plus U+FB01 plus `g.toml`), so no name inside `.cargo` is allowed. The directory name is compared ASCII-case-insensitively with its non-ASCII characters dropped (HFS+ ignores U+200C and similar), and a `.cargo` that is a symbolic link is a finding too. A setting that a command needs goes in a manifest, in the justfile or in an environment variable of that command. Fixtures `bad-clippy-cfg` (a config at the root, in a member, in a tooling crate, the legacy name, a `.cargo` link) and `pass-clippy-cfg` (no config at all), and unit tests in `tools/guards/src/clippycfg/tests.rs`, cover each.
-- *The nightly keylint workspace* (`tools/guards/keylint`, built and linted by the `build` stage). Every nightly compile of it goes through one function, `held_cargo` in `lib-holders.sh`: `build` and `clippy --all-targets` (a gate in an integration test or an example is compiled by that run only). Every unit it compiles, build scripts and procedural macros included, gets `-Zallow-features=rustc_private` (the `allowed_features` row of `lib.sh`: the one gate the driver uses) as the last compiler argument, which no flag source can widen because rustc keeps the last `-Zallow-features` it is given: `rustc-held.sh` is the `RUSTC_WRAPPER` and appends it, outermost in the chain wrapper, workspace wrapper, compiler. The ablation of this function (every element removed in turn, each run over every row of `cases.tsv` in both modes; table below) decided the element list: an element that no row needs is not in it. The driver binary that the later stages run is the one built under `held_cargo`; the driver's own tests (`nightly_cargo test`) run in a target folder of their own, `KEYLINT_TEST_TARGET` (default `/target/keylint-test`, in the card volume; `./dev` does not forward the variable, so the default applies unless it is set inside the container; `keylint_init` refuses two equal folders), because their fixture tests start child cargos that inherit the environment and a test build relinks the driver. `build` ends with `check_unstable_features`: every crate of `tools/guards/keylint/fixtures/unstable-features/cases.tsv` is copied to a temporary folder (`@HOST@` becomes the host triple) and run under `held_cargo` as `cargo build` and as `cargo-clippy clippy --all-targets` (a row names one or both), and each must be refused with the exact text of its row (`error[E0725]: the feature `macro_attr` is not in the list of allowed features`, with the name of the gate in backticks as rustc prints it; the `-Zcrate-attr` row ends in E0658 because its feature line is not there): N2 and N3 (`macro_attr`, `macro_derive`), `cfg_attr`-wrapped, an integration test, every rustflags source (`build.rustflags`, `[target.'cfg(all())'] rustflags`, `[profile.dev] rustflags` under `profile-rustflags`, `[unstable] allow-features`, `cargo-features` in the manifest with and without `-Zcrate-attr`, `RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS`), a config `build.rustc-wrapper`, `build.rustc-workspace-wrapper` and `build.rustc` and the same through the environment (`RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, `RUSTC`), a `build.rs` with a feature under `[unstable] host-config` and `target-applies-to-host = false` without and with `[host] rustflags` widening the list, under `CARGO_BUILD_TARGET=<host triple>` and under a config `build.target`, a procedural-macro crate with a feature under `CARGO_BUILD_TARGET` and under `target-applies-to-host = false`, and a planted clippy-warning crate that the held clippy must still fail with `CARGO_ALIAS_CLIPPY=<no-op>` and with `CARGO=<no-op script>` in the environment; the `ok` crate with `rustc_private` alone must build. The effect is judged, not the text: the planted crates above must each be refused with their exact text, so a `held_cargo` that lost an element, or a keylint compile that bypassed it, fails the `build` stage; the stage files the number of planted runs it judged and the `merge` stage compares it with the rows of `cases.tsv`.
-- *Stable code: the clippy rows hold the channel through the lint oracle.* The rows of `just clippy` (the dev rows and the four release rows: node, cli, workspace with `--all-targets`, and `pigeon-platform` on `wasm32-unknown-unknown`) run plain `cargo clippy`; the compiler oracle that is their dependency (`lint-oracle`, ADR 0029 rows 6 and 7) refuses a cargo that accepts unstable features (`RUSTC_BOOTSTRAP`) once per run (the `stable` case), and a flag, a cap or a lowered lint per (target, profile, scope) tuple of the rows (the `flags`, `forbid` and `ban` cases; a wrapper named by a variable is refused by `_group-body`, ADR 0029 row 7), and `tools/dev/clippy-rows-selftest.sh` runs each row against a banned call planted where only that row sees it (the release-only call is red on the release rows and green on the others).
-- *Source: the toolchain refuses feature gates.* No source rule reads `#![feature]`: the pinned stable toolchain refuses it in every member (E0554; `RUSTC_BOOTSTRAP` is refused by the `stable` case C24b of the lint oracle and is absent from the `env -i` list of the stages), and the nightly tooling (the keylint driver) lies under `tools/`, a gate path, so an edit of its gates is a reviewed change. A backslash in a TOML basic string of a manifest or cargo config, which can spell a cfg name by an escape, is row 6 of ADR 0029.
-
-Ablation of `held_cargo` (29 planted rows, build and clippy each):
-
-| Element removed | Rows it alone refuses (compiled when removed) |
-| --- | --- |
-| `RUSTC_WRAPPER=rustc-held.sh` (the appender) | `env-RUSTC_WRAPPER`, `host-build-script-nohost-widened` (`[host] rustflags` under `target-applies-to-host = false` beats every other flag source) |
-| `RUSTC_WORKSPACE_WRAPPER=` (empty) | `config-workspace-wrapper`, `env-RUSTC_WORKSPACE_WRAPPER` (build) |
-| `RUSTC=rustc` | `config-rustc`, `env-RUSTC` |
-| `RUSTUP_TOOLCHAIN=<nightly>` | all 29 rows (the stable cargo would run) |
-| `cargo-clippy clippy` (the program) | `env-CARGO_ALIAS_CLIPPY` |
-| `CARGO=<pinned nightly cargo>` | `env-CARGO` |
-| `CARGO_ENCODED_RUSTFLAGS` and the CLI `-Zallow-features` (the card's list) | none of the 29 rows: with the appender last, no flag source can widen the list, so neither is in the function |
-
-Not covered here, and each a separate guard: an environment that only a `justfile` or CI recipe sets for the product build (that is the invocation, not a file the rule reads or a stage that runs from the repository root: `CARGO_ALIAS_CLIPPY`, `RUSTC_BOOTSTRAP` in a recipe).
-
-**Currency of the key list.** One recipe of the justfile, not a stage of the lint, holds the key rows of `crates/crypto/clippy.toml` against the public API of the locked libsignal; it reads rustdoc JSON with `jq` (`tools/guards/key-bans`) and runs on the host in the derived image of `tools/refactor/Dockerfile`, never in the keylint image. `just key-currency` requires the key rows (reason ending in `(libsignal key ban)`) plus the exclusions of `key-type-exclusions.toml` to equal the public types of `libsignal_core::curve`, `libsignal_protocol::kem` and `libsignal_protocol::identity_key`, and the revision stamped in that file to be the locked one. A new public type nobody classified, a removed key type and a libsignal bump whose stamp was not reviewed fail. The key-type lint reads the same rows as its key list, so the recipe keeps that list current at every bump; the lint, not a second list, judges every other form of a key (alias, inferred type, struct literal, constant). After a bump: read the new public types, classify each one as a key row or an entry of that file, set the stamp, and have the security lead review the diff. `just key-recipes-selftest` runs the planted controls. `just key-recipes <base>` runs the selftest and `currency` when `Cargo.lock`, a `Cargo.toml`, `deny.toml`, `tools/guards/clippy-bans.toml`, `crates/crypto/clippy.toml`, `tools/refactor/Dockerfile`, `tools/refactor/public-api.sh`, the justfile, `tools/guards/key-bans` or `tools/guards/fixtures/key-recipes` differs from `<base>`; the group run job and the milestone gate run those two as a host step ("Group run", host steps) on the target volume of the run. `currency` also refuses a key row that names two public types.
-
-**Fails closed** (each has a control in `tools/guards/keylint/driver/tests/fail_closed.rs` or `doctests.rs`): the driver binary missing or not started by a pass of the plan (no `KEYLINT_ROOT` or `KEYLINT_REPORT_DIR`); the nightly of `pin.env` differing from `tools/refactor/Dockerfile`, a different `rustc -vV` commit, or a missing component; an unreadable, malformed or empty key list; a key path that a dependency no longer defines; an adapter crate that does not declare the module `keys` exactly once; a type that cannot be normalized; a unit that never reported (cargo skipped it as fresh); a doctest run that never started the driver; a libsignal revision that differs from the stamp.
-
-**Bumping the nightly.** Change `NIGHTLY` and `RUSTC_COMMIT` in `tools/guards/keylint/pin.env` together with `ARG NIGHTLY` in `tools/refactor/Dockerfile` (the pin shared by `just public-api` and the key-type lint), rebuild the image with `image.sh`, and fix whatever rustc changed in `tools/guards/keylint/driver` (`#![feature(rustc_private)]` has no stability promise). The structure is one driver crate with one module per rule, so a later rule (the planned `cfg` witness check) is a sibling module that reuses the unit, report and coverage code.
+The guards and the gate scripts hold against a careless contributor (the T1 class of ADR 0029): a shape that such a contributor can produce is an escape, it fails the gate and is closed in code, and so is a fact that the diff cannot show (dependency or macro output, feature unification, the compiled set, shipped artifacts). They cannot hold what runs before or beneath them, or a deliberate writer to the repository, and they are not read as a proof about these. A check-gaming edit of a gate file is held by the `GATE-CHANGE` verdict, the approve of the security-lead or the technical-director and the diff-tree hash of ADR 0029, row 8; a check-gaming shape in product source is held only where a compiler-level holder sees it, and every other such shape (the module-tree reference shapes that the tracked-file walk no longer follows) is row 6 of that ADR. Three things sit outside the repository, and a change in one of them changes what every row runs: the host shell that starts the wrapper (`./dev` forwards into the container the names of its own list, and it appends `DEV_DOCKER_ARGS` raw to `docker run`, so `-e RUSTFLAGS=...` set there reaches the container; a shell function or alias on the host that replaces the wrapper or `docker` itself runs before any file of the repository), the Docker daemon (its configuration, a registry mirror, an image tag that is rebuilt under the same name), and the base images that the Dockerfiles pin by digest (trust in a base image is trust in its publisher at that digest). Five more are named in ADR 0029: the fetches of an image build (the rustup components, targets and toolchain installs, `cargo install` and the apt mirrors in the four Dockerfiles `tools/dev/Dockerfile`, `tools/guards/keylint/Dockerfile`, `tools/refactor/Dockerfile` and `tools/dev/wasm/Dockerfile` are not pinned by digest, and a digest-pinned base image does not cover them), the named volumes (the extracted registry source is not re-verified), an edit of a gate file (the `justfile` stage list and recipe bodies, `deny.toml`, `clippy.toml`, a script no self-test reads: no test pins them, so one edit turns nothing red, in the working tree or at the gate; review holds it, and the two-step lane has one reviewer), the Forgejo gate executor (the runner as the host user, the token file that can write a commit status, the reused volumes, the host steps that run scripts of the head tree with the Docker socket; "Done evidence and the Forgejo gate executor" below), and a `--cap-lints` flag in the environment of the build (a `--cap-lints` below `forbid` in the environment lifts `forbid(unsafe_code)` for every member, and only code or configuration on the gate can set it). The files of the repository that can carry it are gate paths, so an edit of one is the "edit of a gate file" row, and the compiler oracle `tools/dev/lint-oracle.sh` refuses every other route at the clippy stage. The rule is written once, in ADR 0004 section 13.3, "The Win32 leaf", item 6. ADR 0029, rows 1, 6, 7 and 8, names the closing card of each. They are accepted as residual only by a decision recorded in that ADR with the user's sign-off on each row, not by a guard; the stage gate runs on the Forgejo runner in a checkout of the tip of the stage branch with a new target volume (the milestone mode of the job, "Done evidence and the Forgejo gate executor" below) so that it does not rely on the state of the working tree or of an earlier build.
 
 ## Card tier: `just ci-crate`
 
@@ -515,21 +455,21 @@ Owner mode checks the packages you name and everything that depends on them:
    cannot leave the union silently smaller. That check is not a completeness guard: a
    new test that reads files outside its crate goes into the rows in the same card, and
    the reviewer of a card that adds one checks it (a test missing from the rows still
-   runs in the milestone `just ci`, so the gap is a delay and never a silent pass at a
+   runs in the stage gate's `just ci`, so the gap is a delay and never a silent pass at a
    gate; ADR 0029, row 5).
 
-   **The tests that read a document** (`card_doc_readers`, SL-HOLD-PS1228 D2; probe P1
+   **The tests that read a document** (`card_doc_readers`; probe P1
    listed 59, 12, 1, 42, 1 and 1 tests). A group run whose every changed path is a
    document runs these and no crate tier (`just card-doc-readers`, "What the diff
    selects"); they also join every test run of `ci-crate` and `ci-crate-review` through `card_always_on`:
 
    | Row | Tests | Document |
    | --- | --- | --- |
-   | R1 | `pigeon-proto` `signing_domains::` | `docs/architecture/v1-design.md` (the registry and the identity-key domains) |
+   | R1 | `pigeon-proto` `signing_domains::` | `docs/adr/0001-seed-and-identity-derivation.md` section 2.3.1 (the registry tests; `REGISTRY_PATH` of `crates/proto/src/signing_domains.rs`) and `docs/adr/0011-identity-signing-domains.md` section 2.2 (`spec_identity_domains`; `TABLE_PATH` of `crates/proto/src/signing_domains/spec_identity_domains.rs`) |
    | R2 | `pigeon-cli` `guide_tests::` | `docs/guide/cli.md` |
    | R3 | `pigeon-cli` `profile::tests::the_t1_notice_is_the_adr_text` | `docs/adr/0008-keystore-second-factor.md` |
-   | R4 | `pigeon-node` `guide_tests::` | `docs/guide/node.md`, `v1-design.md`, `docs/security/threat-model.md`, `docs/security/M1-review.md`, ADR 0021 |
-   | R5 | `pigeon-node` `request_limiter::tests::the_stated_prefix_count_is_the_first_that_evicts_at_the_default_limits` | `v1-design.md` |
+   | R4 | `pigeon-node` `guide_tests::` | `docs/guide/node.md` and `docs/security/threat-model.md` (the two homes of the signed QUIC residual), ADR 0021 |
+   | R5 | `pigeon-node` `request_limiter::tests::the_stated_prefix_count_is_the_first_that_evicts_at_the_default_limits` | `docs/guide/node.md` |
    | R6 | `pigeon-crypto` `it` `factor_vectors::adr_0008_prints_the_same_vectors_as_the_file` | ADR 0008 |
 
    `card-doc-readers` builds only the packages of `card_doc_reader_packages`
@@ -547,7 +487,7 @@ Owner mode checks the packages you name and everything that depends on them:
    base commit, the number of changed files, one `RAN` or `SKIP` line per family (paths
    only, never git configuration, remote URLs or git's own messages) and the seconds each
    family took, and the cross-namespace reminder when a changed path asks for it (item 7). The gate does not select: `just guards`, and with it `just ci` and the
-   milestone gate, runs all three families whatever changed, so a skip on a card is a
+   stage gate, runs all three families whatever changed, so a skip on a card is a
    deferral to the gate and never an exemption.
 
    The selection is a closed table over the changed paths, first row wins, and a path that
@@ -687,7 +627,7 @@ Owner mode checks the packages you name and everything that depends on them:
    untracked files that `.gitignore` files do not hide (`.git/info/exclude` and
    `core.excludesFile` are not read, so they cannot hide a change), listed by git in a
    closed environment with the configuration it depends on switched off. There is no
-   `refs/heads/main` fallback: the milestone branch runs far ahead of `main`, and a merge
+   `refs/heads/main` fallback: the stage branch runs far ahead of `main`, and a merge
    base with `main` counted every commit since as the card's (a docs-only card once listed 1189
    paths and ran every family). Every family runs when that set cannot be trusted: no git, any git call that
    fails, not a repository, another repository around the tree, a detached `HEAD`, a
@@ -708,7 +648,7 @@ Owner mode checks the packages you name and everything that depends on them:
    A tracked file at one of those names, or a path below one, is an unknown path and selects
    every family.
 
-   What a skip defers to the gate (`just guards`, or the milestone gate):
+   What a skip defers to the gate (`just guards`, or the stage gate):
    - Self-tests skipped (a source change under a member other than `core`, `crypto`,
      `platform`; a change under `docs`, `design`, `site` or `.config/nextest.toml`): the guard
      tool's own `cargo fmt`, `clippy` and tests are not run, including its tests of the
@@ -745,9 +685,9 @@ Owner mode checks the packages you name and everything that depends on them:
    and the `just` command of each stage, and runs nothing.
 6. **What a group run adds.** The stages of a group run come from its diff ("Group run: `just group-run`",
    "What the diff selects"); a change to `.config/nextest.toml` selects every member and the cross-ns host step.
-   The full `./dev just ci` runs only at the milestone gate and in a group with a `tools/dev/Dockerfile` card.
+   The full `./dev just ci` runs only at the stage gate and in a group with a `tools/dev/Dockerfile` card.
 
-   A card that changes a file under `docs/` or `internal/` still names the crate whose
+   A card that changes a file under `docs/` still names the crate whose
    tests read it (the always-on guide tests run in every call, but the `fmt`, `clippy`
    and `doc` stages cover only the crates you name):
 
@@ -808,11 +748,11 @@ Review mode and its approve table are review evidence, never Done evidence: Done
 
 **Why a clean is needed.** Cargo decides that a unit is fresh from the mtime of its sources
 against the build time it recorded. A source edit with an old mtime (`rsync -a` copy-back,
-`touch -d`, a restored copy) therefore leaves a stale green on a reused target volume (probe
-SL-ASK-RERUN F1: `touch -d 2020` returned exit 0, a plain `touch` exit 101). A clean of the
+`touch -d`, a restored copy) therefore leaves a stale green on a reused target volume (a probe:
+`touch -d 2020` returned exit 0, a plain `touch` exit 101). A clean of the
 members alone is not enough: a `#[derive(Debug)]` added to a secret type with an old mtime
 stayed green in a trybuild compile-fail case, because trybuild keeps its own build output under
-`<target>/tests/trybuild` (finding S1 of SL-HOLD-PS953). The one-time proof of
+`<target>/tests/trybuild` (a probe found it). The one-time proof of
 the replacement (logs on its card) planted an old-mtime edit that breaks a test and showed the
 review run rebuilding it and red.
 
@@ -841,7 +781,7 @@ reused target folders too, and each now cleans first:
 - Checked and without a hole: the keylint workspace rows (they clean the members of each profile
   and target first) and the doctests (members cleaned by the same runs).
 
-**R0**, the cost of the review run: measured once on one card (2026-11-04), `./dev just ci-crate-review pigeon-store pigeon-core`, on the card volume (a clone of the warm `pigeon-target`), sccache on, two other containers running on the host: 1103 s in all, of which `review_test` 1039 s (the rebuild of the 13 workspace packages after the clean, then 2123 tests: `pigeon-core` has dependents in sdk, node, cli and sdk-node) and `review_clippy` 43 s. The sweep found one `.fingerprint` folder (`target/debug`): the volume held no nested trybuild build, so any trybuild case built cold inside `review_test`. The earlier 62 s (SL-PS952) predates the sweep and the forced rebuild. The cost is the price of a result that an old-mtime edit cannot make stale; a leaf crate has fewer dependents and costs less. Run it once, on the final tree.
+**R0**, the cost of the review run: measured once on one card (2026-11-04), `./dev just ci-crate-review pigeon-store pigeon-core`, on the card volume (a clone of the warm `pigeon-target`), sccache on, two other containers running on the host: 1103 s in all, of which `review_test` 1039 s (the rebuild of the 13 workspace packages after the clean, then 2123 tests: `pigeon-core` has dependents in sdk, node, cli and sdk-node) and `review_clippy` 43 s. The sweep found one `.fingerprint` folder (`target/debug`): the volume held no nested trybuild build, so any trybuild case built cold inside `review_test`. The earlier 62 s predates the sweep and the forced rebuild. The cost is the price of a result that an old-mtime edit cannot make stale; a leaf crate has fewer dependents and costs less. Run it once, on the final tree.
 
 **The clean**: `just ci-crate-clean-only <target> [prebuilt]` is the forced rebuild of the review mode and the
 producer's sweep before the card tier of a group run ("Group-run mutants"). It is the one piece of own code of
@@ -1085,7 +1025,7 @@ store is `Present` and round-trips a value, and `count-check.sh` fails the run u
 tests ran and passed. A change to the peer-credential read, the bus adapter or the crates that make it (`zbus`, `rustix`,
 `nix`) can break this case while `just secret-service` stays green.
 
-It is a **host step** (review SL-PS982, finding F-B): one container has one pid namespace, `./dev` has no `CAP_SYS_ADMIN`
+It is a **host step**: one container has one pid namespace, `./dev` has no `CAP_SYS_ADMIN`
 and no docker socket, so no recipe, stage or `just ci` runs it and nothing runs it for you. From the repository root, on
 the host:
 
@@ -1106,39 +1046,39 @@ DEV_VOL_TARGET=pigeon-target-<card> bash tools/dev/secret-service/cross-ns.sh --
 One step needs the host and is in no recipe: it is done by hand, and its result goes into the gate report or the card's
 hand-back: `DEV_VOL_TARGET=pigeon-target-<name> bash tools/dev/secret-service/cross-ns.sh --prefix pigeon-<name>` as above, with a target
 volume of the run. It runs at **every slice end**, after the last card of the slice is integrated, whether or not a card of it touched the
-Secret Service. At a **milestone gate** nothing is run by hand: the milestone mode of the Forgejo job runs the full `just ci`,
+Secret Service. At a **stage gate** nothing is run by hand: the milestone mode of the Forgejo job runs the full `just ci`,
 `just ci-selftest`, this step and the e2e step on one new target volume ("Done evidence and the Forgejo gate executor" below), and
 its verdict line is the gate's result.
 
 ### Done evidence and the Forgejo gate executor
 
-The local Forgejo runs every group run and the milestone gate. `.forgejo/workflows/group-run.yml` (`pull_request_target`) takes `.forgejo/scripts/ci-job.sh` from the
+The local Forgejo runs every group run and the stage gate (the full check at the end of a development stage, named like `M1.5`). `.forgejo/workflows/group-run.yml` (`pull_request_target`) takes `.forgejo/scripts/ci-job.sh` from the
 base commit of the pull request `group-run PS-NNN [PS-MMM ...]`; the head commit is only the tree under test. The job runs host steps 1 and 2 of
 "Group run: `just group-run`", and the host steps that the summary names (the e2e step beside the group run once the card tier is green, else after it,
 the cross-namespace step and the key recipes step (`recipe.sh due` against the merge base, then `selftest` and `currency`) after the group run), each on the tree hash the group run printed, and ends with `CI-VERDICT GREEN`, `RED`, `GATE-CHANGE` or `REFUSED`. A run that exits non-zero and is not pending-only stops the e2e runner loop; it is pending-only, and so valid, only with a host step pending, no `group-run: RED` line and a `card PS-NNN: GREEN` line for every card, so a red run, a crashed one, one with no or an empty summary and one that died before its verdict lines stop e2e and end `RED`. The commit status of the head is what the
-board reads (`tools/kanban/ci.mjs`). Those host steps run scripts of the head tree on the host with the Docker socket, so `e2e/` (the harness and every
-flow) is a path of `.forgejo/gate-paths.txt` like `tools/` and `.forgejo/`: a diff that touches one ends `GATE-CHANGE`, and the board then needs an
+task tracker reads (`tools/kanban/ci.mjs`). Those host steps run scripts of the head tree on the host with the Docker socket, so `e2e/` (the harness and every
+flow) is a path of `.forgejo/gate-paths.txt` like `tools/` and `.forgejo/`: a diff that touches one ends `GATE-CHANGE`, and the tracker then needs an
 approve of `security-lead` or `technical-director` given after the card's last rework (only the card's reviewer can approve, so a card whose diff
 touches a gate path names one of these two as its reviewer at definition, else Done is refused). The approve names the gate files it covers (the
 security-lead's, or the technical-director's when the security-lead wrote the change). What the executor trusts, and what no test can hold, is
-ADR 0029, row 8. The CI tree is a worktree of the head commit: it holds the files of the commit and nothing else (no `internal/`,
-no `spikes/`, no studio file); the guards read tracked files only and the flows checks skip `internal/` when it is absent. The job hands its
+ADR 0029, row 8. The CI tree is a worktree of the head commit: it holds the files of the commit and nothing else (no `spikes/`,
+no studio file); the guards read tracked files only and the flows checks skip the untracked studio folder when it is absent. The job hands its
 token to the one `git` process that fetches, through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0` and `GIT_CONFIG_VALUE_0` in that process's
 environment only (never in an argument), and unsets it after the fetch, so no script of the head tree sees it.
 
 **Milestone mode.** A pull request titled `milestone-gate <milestone>` (the title matches `^milestone-gate M[0-9A-Z]+(\.[0-9]+)?$`, for
-example `milestone-gate M1.5`), from the branch `gate/<milestone>` of the same repository into the milestone branch, runs the gate of the
-milestone in place of a group run. Mechanically any holder of a Forgejo token can open it: the job
+example `milestone-gate M1.5`), from the branch `gate/<milestone>` of the same repository into the stage branch, runs the gate of the
+stage in place of a group run. Mechanically any holder of a Forgejo token can open it: the job
 cannot authenticate the opener and claims no identity, and `tools/kanban/ci.mjs` never matches this title, so the run is never the Done
-evidence of a card. The head is an empty commit on the milestone tip (Forgejo needs a head that differs from the base) whose tree is the tip tree.
+evidence of a card. The head is an empty commit on the tip of the stage branch (Forgejo needs a head that differs from the base) whose tree is the tip tree.
 The job (`.forgejo/scripts/ci-job.sh` of the base, which is a file of the tested tree, so the tree hash binds the judge too):
 
 1. Refuses (`CI-VERDICT REFUSED`, exit 2, before any build) a title or a head branch that does not match (the branch is exactly
    `gate/<milestone>` of the title), a head from another repository, a head that has not exactly one parent equal to the base, a head
    tree that is not the base tree, a CI tree that holds anything but the files of the commit (`git status --porcelain=v1 --ignored=matching --untracked-files=all`
    prints nothing) or whose `./dev @where` prints a `studio_mount` line, and a target volume `pigeon-target-<name>-gate` or an e2e volume
-   `pigeon-<name>-gate-e2e-other` that exists, where `<name>` is the milestone lower-cased with every character but letters and digits
-   dropped (`M1.5` gives `m15`). It takes the lock `scratch/ci-<name>-gate.lock` before it fetches or looks at a volume, so two runs of one milestone never overlap.
+   `pigeon-<name>-gate-e2e-other` that exists, where `<name>` is the stage name lower-cased with every character but letters and digits
+   dropped (`M1.5` gives `m15`). It takes the lock `scratch/ci-<name>-gate.lock` before it fetches or looks at a volume, so two runs of one stage never overlap.
 2. Creates the volume itself (label `pigeon.gate.head=<head sha>`), checks inside the container that none of `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, `CARGO_BUILD_RUSTC_WRAPPER`,
    `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER`, `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS` and `CARGO_TARGET_<triple>_RUSTFLAGS` is set,
    and that the volume carries the label of this run (a volume that already existed is refused), and prints the stage list of `just ci` and the steps of `just ci-selftest`, so the gate report can compare
@@ -1152,16 +1092,15 @@ The job (`.forgejo/scripts/ci-job.sh` of the base, which is a file of the tested
 4. Prints one line per step, `milestone step <name>: exit <n>`, and ends `CI-VERDICT GREEN: milestone <milestone>, head <head sha>, tree <tree id>, tree hash <hash>` only when
    the four exits are 0 and every hash was equal; otherwise `CI-VERDICT RED`. It never ends `GATE-CHANGE`: the tested tree is the judge's own tree.
    Its worktree, its branch `ci/<name>-gate` and its `refs/ci/<name>-gate/` are removed on every path out. The two volumes are kept: the producer removes
-   them when the gate closes, and a rerun for the same milestone is refused until then.
+   them when the gate closes, and a rerun for the same stage is refused until then.
 
 What this mode holds: each refusal and each red above was proved by a planted edit on a probe pull request when the mode was built (an unclean
 tree, a changed tree, a wrong parent, a wrong title, an existing volume, a deleted tracked file, the compiler cache, a `RUSTFLAGS` through
-`DEV_DOCKER_ARGS`, a write after the tree hash, and planted failures in each of the four steps). A later edit of the milestone mode is a change of `.forgejo/`, so it
+`DEV_DOCKER_ARGS`, a write after the tree hash, and planted failures in each of the four steps). A later edit of the milestone mode (the stage-gate mode) is a change of `.forgejo/`, so it
 needs the approve of the security-lead or the technical-director and reruns the probes of the hunks it touches.
 
-The board refuses `./kw done` unless the most recently updated `group-run` pull request that names the card has a green status on its head and the
-card has had no claim, submit, changes or reject since; a later push to the pull request is a new head with no status. The further checks of
-the producer before a card goes to Done, and before the squash of a milestone, are in `internal/studio/done-procedure.md`.
+The task tracker refuses `./kw done` unless the most recently updated `group-run` pull request that names the card has a green status on its head and the
+card has had no claim, submit, changes or reject since; a later push to the pull request is a new head with no status.
 
 ## The fuzz stages
 
@@ -1281,116 +1220,6 @@ scope), so a test of a foreign target is type-checked and linted but never execu
 Another target needs a line in
 `tools/dev/Dockerfile` (a new image tag); never `rustup target add` in a run.
 
-### Clippy rows
-
-`just clippy` has eleven plain `cargo clippy` rows (no wrapper, no parser, no digest) because one
-cargo invocation reads only part of the code. The rows are the lines of `just --show clippy`; this section
-describes what each reads and copies none of them (the reviewed table is `CLIPPY_ROWS`, below). `--workspace --all-targets` unifies the
-dev-dependency features: a dev-dependency that switches `test-support` on makes code under
-`cfg(not(feature = "test-support"))` compile out of it, so no workspace row would lint that code.
-It also compiles the dev profile (`cfg(not(debug_assertions))` is never seen) and the host target
-(`cfg(windows)` and `cfg(target_os = "macos")` are never seen). The rows that close this:
-
-| Row | Code it alone reads |
-| --- | --- |
-| `-p pigeon-node`, `-p pigeon-cli` (no `--all-targets`) | what each product binary compiles with no dev-dependency feature, the way `just product` and the Dockerfiles build it |
-| the same two with `--release`; `--workspace --all-targets --release`; `-p pigeon-platform --target wasm32-unknown-unknown --release --no-deps` | `cfg(not(debug_assertions))` code of the product, of every workspace member (with `--all-targets`) and of the wasm half of `pigeon-platform` |
-| `-p pigeon-platform --target x86_64-pc-windows-msvc`, `--target aarch64-apple-darwin` (`--all-targets --no-deps`) | the Windows and macOS halves of `pigeon-platform`, test code included (the wasm row, already there, reads `cfg(not(unix))` of the library only): type-checked and linted, never linked or run |
-| `-p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets` | the Windows half of `pigeon-win32`: every `unsafe` block, with `undocumented_unsafe_blocks` and `multiple_unsafe_ops_per_block` (the `--no-deps` platform rows lint `pigeon-platform` only) |
-
-`tools/dev/clippy-rows-selftest.sh` holds the one reviewed table of the eleven rows
-(`CLIPPY_ROWS`, the only place they are written as data): the recipe must run exactly those lines (a row deleted or weakened fails), and a
-docker-free behaviour check runs `just clippy` with a fake cargo that exits 101 for one reviewed row at a
-time and requires the recipe to turn red for each (the text of the rows cannot show that a shebang line or a
-`[script(...)]` attribute, which run the body as one script without `-e`, hides a red row; both are
-permanent plants). `just ci-selftest` runs the file as the last step of `tools/dev/lint-oracle-selftest.sh`
-(`./dev bash tools/dev/clippy-rows-selftest.sh` alone; it needs cargo and fails, never skips, when a tool is
-missing, and refuses to start while a `CLIPPY_*` variable is exported). The test
-`every_recipe_row_has_no_unexpected_configuration_warning` of `tools/guards/tests/clippy_bans` and the
-probe workflow `.github/workflows/probe.yml` take the rows from `just --show clippy`, so they follow a row
-edit with no table of their own. Its probe workspace has
-members named like the real ones (`pigeon-node` and `pigeon-cli` with a dev-dependency on themselves
-that switches `test-support` on, `pigeon-platform`, and a copy of the real `pigeon-win32`), runs the
-eleven row texts in it and checks the whole matrix for each planted case: a banned call under
-`cfg(not(feature = "test-support"))` is red on the product rows and green on the `--all-targets` row; a
-banned call under `cfg(not(debug_assertions))` is red only on the release rows that build that code (the product row and the workspace release row for `pigeon-node`; every release row for `pigeon-platform`, and the wasm release row alone when the attribute adds `target_family = "wasm"`); a banned call under
-`cfg(windows)` (or `cfg(target_os = "macos")`) in `pigeon-platform` is red only on the Windows (or macOS)
-row; a type error in a test module under `cfg(all(test, windows))` (or `cfg(all(test, target_os = "macos"))`) is red
-only on that row, and one under plain `cfg(test)` is red on the workspace, Windows and macOS rows (the rows that build test code of `pigeon-platform`); an `unsafe` block without a `// SAFETY:` comment in `crates/win32/src/sys` is red only on the
-`pigeon-win32` row. A red row must show the planted marker (a missing target or an unresolved
-dependency is a failure, not a catch). The probe builds in its own target folder with no compiler
-wrapper.
-
-#### The compiler oracle (`lint-oracle`)
-
-A review of the gate files cannot see every way to lower a lint or to hide code from the rows: a file named by
-`RUSTFLAGS=@file` holds `--cap-lints` or `-A clippy::disallowed_methods` without a word in any file of the repository,
-and a file with `--cfg` hides a banned call from every row. The `clippy` recipe therefore depends on a
-recipe of its own, `lint-oracle` (`bash tools/dev/lint-oracle.sh`, one line; a dependency and not a line of
-`clippy`, because a shebang recipe would swallow the red of a first line). The oracle does not read text.
-It runs real cargo with the whole environment it inherited (nothing is blanked and there is no skip switch),
-from the repository root (so the repository's `.cargo` is seen), on planted crates with no dependency
-that resolve offline, each in its own target directory: three per tuple of the clippy rows and the `stable` crate once per run:
-
-| Case | The compiler must |
-| --- | --- |
-| `flags` | report no flag at all: a build script requires `CARGO_ENCODED_RUSTFLAGS` to be present and empty, so any flag a variable or a config file puts there, whatever it holds, is refused: `lint oracle: effective compiler flags on target <t> are not empty` |
-| `forbid` | refuse a source `allow(unsafe_code)` under the inherited `forbid` (E0453) |
-| `ban` | refuse a disallowed method and a disallowed type of the crate's own `clippy.toml`, and print both reasons (a lint cap prints them with exit 0) |
-| `stable` (once per run) | refuse a manifest with `cargo-features = ["profile-rustflags"]`, with the marker `requires a nightly version of Cargo`: a profile flag needs a cargo that accepts unstable features (`RUSTC_BOOTSTRAP=1`, the cargo channel override), so such a cargo fails the stage, and a profile flag of any kind, a lint cap or a `--cfg` that hides code, cannot pass |
-
-A case that fails without its marker (a missing target, an unusable wrapper, an alias that runs another
-command) is not a refusal: `lint oracle: target <t>: case <name> did not refuse the planted code`. The cases
-`flags`, `forbid` and `ban` run once per distinct (target, profile, all-targets) tuple of the clippy rows, read from `CLIPPY_ROWS`
-(eight passes today, one `lint oracle: ok <pass>` line each), because a variable can name one target
-(`CARGO_TARGET_<triple>_RUSTFLAGS`) or one profile (`RUSTC_BOOTSTRAP=1`, `CARGO_UNSTABLE_PROFILE_RUSTFLAGS=true`
-and `CARGO_PROFILE_RELEASE_RUSTFLAGS` cap the release rows only, and a build script does not see a profile
-flag; the `stable` case, which runs once and not per tuple, closes that route: `lint oracle: case stable did not refuse the planted code`).
-The oracle compares no recipe text: the `clippy`, `lint-oracle` and `guards-self-tests` recipes are gate files, so an edit of one
-(a prefix on a row, `--config`, an attribute, a parameter, a second dependency) is held by the gate path and the approve
-of its diff-tree hash (ADR 0029, rows 6 and 8). A new option on a clippy row that the oracle does not
-read is an error until it is read there. A compiler wrapper never
-reaches `CARGO_ENCODED_RUSTFLAGS` and the oracle carries no wrapper case. A wrapper named by a variable is refused
-before any stage: `_group-body` refuses `RUSTC_WRAPPER` and `CARGO_BUILD_RUSTC_WRAPPER` and drops the others in its
-`clean` list, and the milestone mode refuses the four wrapper variables (ADR 0029, row 7). A wrapper set in a cargo
-configuration file (`build.rustc-wrapper` in a `CARGO_HOME` file) is refused by neither: it meets the `forbid` and
-`ban` cases when it caps or lowers a lint, and any other flag it adds is row 6 of ADR 0029 (a program on the gate path). The oracle claims no canary of `undocumented_unsafe_blocks`: a lint lowered by a flag
-is the `flags` case or the `stable` case, a lint lowered in a manifest or a source is held by the guard tool. Every run that is not a usage error ends with exactly one closing line: `lint oracle: all <n> passes ok`,
-or `lint oracle: FAILED, <n> check(s) did not hold` with <n> the number of named lines.
-
-The stage runner is the `ci` recipe of the `justfile`: for each word of `ci_stages` it runs
-`/usr/bin/env -i <names> <just> --justfile <justfile> <stage>`, keeps going after a red stage and exits 1 when any
-stage was red. `just` reads `JUST_NO_DEPS`, `JUST_DRY_RUN`, `JUST_JUSTFILE` and more from its environment, so a variable
-exported by the justfile, prefixed to a recipe line or set outside would make the child `just clippy` skip the oracle
-(a dependency), run dry or read another justfile. `env -i` removes all of them, and `RUSTFLAGS`, `BASH_ENV` and the
-exported functions of the outer process with them: only the names of one literal list in the recipe (`PATH`, `HOME`,
-the cargo and rustup homes, `CARGO_TARGET_DIR`, the cargo build knobs, the git configuration that `./dev` injects,
-the compiler cache variables, `RUST_BACKTRACE`, `RUST_LOG`) are copied from the outer process, and a name that is unset
-stays unset. There is no glob or prefix expansion: a prefix such as `CARGO_` would carry `CARGO_ENCODED_RUSTFLAGS` and
-the target flag variables. A stage that needs another variable gets its name added to that list in a reviewed edit.
-`/usr/bin/env` and `just` are absolute paths, so a function of that name cannot replace them. Code that a shell of the
-gate runs from a file or a variable (a `BASH_ENV` or `ENV` file, an exported function, a `set shell` program) can still replace a builtin of the
-shell that runs the recipe: that is the "edit of a gate file" row of ADR 0029, not a case of this oracle. What
-sets the environment of the outer `just ci` process itself (the host shell, `DEV_DOCKER_ARGS`) is the host shell row of
-ADR 0029 (row 1).
-
-`tools/dev/lint-oracle-selftest.sh` runs the oracle against these routes, one planted control each: the clean run (C1), the cap at allow, warn and
-deny in a `RUSTFLAGS=@file` (C2 to C4), `CARGO_ENCODED_RUSTFLAGS` (C11), `CARGO_BUILD_RUSTFLAGS` (C12), the target variable of the host (C13) and of each
-foreign target (C14), a config file in `CARGO_HOME` (C15) and in the repository root (C16); the fail-closed controls (C18b a run that is red without
-its marker, C19 a cargo that exits 0, K3 a cargo whose failing output is 300 KB); `RUSTC_BOOTSTRAP=1` alone for the `stable` case (C24b); the
-real `guards-self-tests` recipe with a cap exported, which must stop at the oracle before the clippy row of the guard tool, and the same justfile without the dependency, which must fail that check (C25);
-and the rows: an option the oracle does not read (K1), no rows (K2) and a row on a new tuple, which gets its own pass (K4). Every case
-also checks the closing line. The planted flag text is assembled at run time. Two files hold what the oracle cannot judge about itself, one job each:
-`tools/dev/clippy-rows-selftest.sh` proves that `clippy` depends on `lint-oracle` and that a red oracle stops the
-recipe before any row (a red stub, with a shebang, a script attribute and a second definition of the recipe as
-planted controls), and `tools/dev/clippy-conf-dir-selftest.sh` proves that a clippy configuration directory
-exported to the oracle is named. Both run in `just ci-selftest` (the first as the last step of the oracle
-self-test), and a missing `just` is a failure of each, never a skip.
-The oracle takes about 5 s through `./dev`, container start included. It also stands
-before the guard tool's own clippy row: `guards-self-tests` depends on `lint-oracle` after `_guards-clean` (ADR 0029, row 7), an edit of that recipe is held by the gate path (row 6) and case C25 proves
-the order; the card-tier clippy
-(`card-clippy`) depends on the oracle like `clippy`.
-
 ## Compiler cache (sccache)
 
 Every `./dev` run compiles through `sccache` 0.18.0, so a new target volume
@@ -1445,7 +1274,7 @@ no remote or cloud backend is configured and nothing is sent anywhere.
   run `./dev` on it, like the cargo registry volume; a process in a `./dev`
   container can write any entry. Entries are checked by their key only, so this
   is a convenience cache for a developer machine, not a build-provenance
-  store: a release or an audit build uses `DEV_SCCACHE=0`. The milestone gate
+  store: a release or an audit build uses `DEV_SCCACHE=0`. The stage gate
   (the milestone mode of `.forgejo/scripts/ci-job.sh`) follows that rule: its step
   environment forces `DEV_SCCACHE=0` and no caller value overrides it (the runner has no
   caller), and it refuses to start when a compiler wrapper or a rustc flag reaches the
@@ -1708,7 +1537,7 @@ DEV_DOCKER_ARGS="--network none -e DEV_MIN_FREE_GB -e MUTANTS_JOBS -v $SCRATCH/g
   ./dev just group-run PS-NNN
 ```
 
-Why each part. `--network none`: the mutant stages must have no network (SL-HOLD-PS1204 K2), and one container serves every
+Why each part. `--network none`: the mutant stages must have no network, and one container serves every
 stage, so the whole run has none; `cargo deny` cannot fetch the advisory database then, which is why host step 1 fetches it
 before (chained in the same line, so a run never reuses an old database; the folder is the group's own, `advisory-db-psNNN`, so two group runs never share a fetch) and the recipe copies it into `$CARGO_HOME/advisory-dbs`,
 copies only the `advisory-db-*` folders, prints the commit with its age and the age of the fetch stamp, and runs `just deny offline` (the
@@ -1732,44 +1561,10 @@ the card is Done.
 **The e2e host step** (user decision 2026-11-18, option B). A group run whose diff selects the Docker flows prints
 `e2e=1 (<first path>)` on its `select` line, then `select: the e2e host step is required: start it now, beside this run`, and ends
 `HOST-STEP-PENDING: e2e` with exit 1. It is not green until this step has run on that tree and exited 0. The group run has no
-docker socket, so the step runs on the host, from the root of the group worktree, started by the producer as soon as the run prints
-`tree hash at start` (it runs beside the group run: the median group run is shorter than the step, so it adds about a minute, not
-the whole step). `HASH` is the `tree hash at start` value of the run:
-
-```sh
-LOCK=$(git rev-parse --path-format=absolute --git-common-dir) && flock "$LOCK/pigeon-e2e-host-step.lock" bash -c '
-ps=$1 hash=$2 rc=0
-scratch=$(cd ../scratch && pwd) || { echo "e2e host step: refused, there is no ../scratch folder"; exit 1; }
-out=$scratch/e2e-$ps
-mkdir -p "$out" || { echo "e2e host step: refused, cannot make $out"; exit 1; }
-tree() { h=$(python3 -I tools/dev/tree-hash.py "$PWD" "$out/tree-$1.txt") || return 1; echo "e2e host step: tree hash at $1: $h"; [ "$h" = "$hash" ]; }
-tree start || { echo "e2e host step: VOID, the tree is not the one the group run tested"; exit 1; }
-keep=(PATH="$PATH" HOME="$HOME")
-for v in DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG XDG_RUNTIME_DIR DEV_MIN_FREE_GB CARGO_BUILD_JOBS DEV_SCCACHE; do [ -z "${!v+x}" ] || keep+=("$v=${!v}"); done
-source tools/dev/guards-select.sh || { echo "e2e host step: refused, cannot read tools/dev/guards-select.sh"; exit 1; }
-mapfile -t runners < <(gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh)
-names=; for run in "${runners[@]}"; do names+=" $(basename "$(dirname "$run")")"; done
-echo "e2e host step: runners ${#runners[@]}:$names"
-for run in "${runners[@]}"; do
-  name=$(basename "$(dirname "$run")")
-  # only F06 builds on the group volume, and it waits until no container uses it (the group run), cargo cannot share it;
-  # every other runner gets a throwaway volume, so a flow that calls ./dev cannot build /w on the volume of the mutant stages
-  vol=pigeon-$ps-e2e-other
-  if [ "$name" = f06_link_device ]; then
-    vol=pigeon-target-$ps
-    for c in $(docker ps -q --filter volume=pigeon-target-$ps); do docker wait "$c" >/dev/null; done
-  fi
-  env -i "${keep[@]}" \
-    E2E_IMAGE=pigeon-node:$ps-e2e E2E_CLI_IMAGE=pigeon-cli:$ps-e2e E2E_KEYRING_IMAGE=pigeon-secret-service:$ps-e2e \
-    E2E_F01_PREFIX=pigeon-$ps-f01 E2E_F04_PREFIX=pigeon-$ps-f04 E2E_F05_PREFIX=pigeon-$ps-f05 E2E_F08_PREFIX=pigeon-$ps-f08 E2E_F09_PREFIX=pigeon-$ps-f09 \
-    E2E_ARTIFACTS=$out/$name DEV_VOL_TARGET=$vol bash "$run" >"$out/$name.log" 2>&1; code=$?
-  echo "e2e host step: $name exit $code: $(tail -n 1 "$out/$name.log")"
-  grep -E "was built from this tree|: building pigeon-" "$out/$name.log" | cut -c1-200
-  [ "$code" -eq 0 ] || rc=1
-done
-tree end || { echo "e2e host step: VOID, the tree changed during the step"; rc=1; }
-echo "e2e host step: exit $rc"; exit $rc' _ psNNN "$HASH"
-```
+docker socket, so the step runs on the host, from the root of the group worktree. The gate job (`.forgejo/scripts/ci-job.sh`) starts it
+by itself, beside the group run, once the run's summary shows `PASS card-tier` (the median group run is shorter than the step, so it
+adds about a minute, not the whole step). A run that is red before that starts no step. The command is `run_e2e_host_step` in the same
+script, the one place where it is written. It takes the run name (`psNNN`) and `HASH`, the `tree hash at start` value of the run.
 
 What it does and why. `flock` on one lock file in the git common directory, the same for every checkout of the repository (a group
 worktree and the main checkout of a gate alike): one e2e on the daemon at a time (fixed project, network, subnet and DHT address); a second
@@ -1784,7 +1579,7 @@ runner, and a tree with no F06 folder is not an error and drops no runner. F06 i
 `E2E_RUN_ID`, `CANARY_ORACLE`, `PIGEON_NODE_IMAGE`, `TMPDIR`, a stray `DEV_*` other than the one kept below, and every other name stay out). Kept: `PATH` (the tools) and `HOME`
 (the Docker client configuration and the `./dev` home); `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG` and `XDG_RUNTIME_DIR` when set (the
 way to the daemon); `DEV_MIN_FREE_GB` and `CARGO_BUILD_JOBS` when set (the session's disk floor and build cap for the `./dev` call of the F06 runner,
-never lower or wider than the session's); `DEV_SCCACHE` when set (the compiler-cache switch of the same `./dev` call: the milestone gate sets 0 there, so the F06 and F07 builds compile from source; unset leaves the default of `./dev`, on). Each runner builds its images from the tree and checks the inputs digest. The values the step sets are the
+never lower or wider than the session's); `DEV_SCCACHE` when set (the compiler-cache switch of the same `./dev` call: the stage gate sets 0 there, so the F06 and F07 builds compile from source; unset leaves the default of `./dev`, on). Each runner builds its images from the tree and checks the inputs digest. The values the step sets are the
 variables of the command itself. The private tags (`pigeon-node:psNNN-e2e`, `pigeon-cli:psNNN-e2e`, the sidecar and tool images) and the container prefixes
 (`pigeon-psNNN-<flow>`) keep the images and containers of two trees apart. The image builds have no shared target cache (the
 `/build/target` BuildKit cache mounts, shared by every checkout through a fixed id, let cargo reuse crates another tree compiled and gave a
@@ -1797,9 +1592,10 @@ the sdk test), which the group run uses for its whole length: it waits for that 
 Only F06 gets the group volume (`DEV_VOL_TARGET=pigeon-target-psNNN`); every other runner gets `pigeon-psNNN-e2e-other`, a volume that no group run uses. Every runner that
 sorts before F06 now runs while the group run builds and runs its mutants, and a flow written from the F06 template (a `./dev` call that builds `/w`) would otherwise
 recreate `/target/prebuilt` or swap test binaries on the volume of a mutant scope and give a false verdict.
-A red runner is a red step: run the whole
-step again on the same tree (never one runner alone); an edit of the tree needs a new group run. Afterwards remove the images `pigeon-node:psNNN-e2e`, `pigeon-cli:psNNN-e2e`,
-`pigeon-secret-service:psNNN-e2e` and `pigeon-psNNN-f09-tool:e2e` with the volumes `pigeon-target-psNNN` and `pigeon-psNNN-e2e-other`. The gate runs the same command (`.studio/guides/gates-and-milestones.md`);
+A red runner is a red step, and the group run it belongs to is red: rerun the group run (never one runner alone); an edit of
+the tree needs a new group run. When the group run ends red, the job stops the runner loop (no further runner starts, the running one
+ends with its own teardown) and waits for that runner, bounded at 15 minutes. Afterwards remove the images `pigeon-node:psNNN-e2e`, `pigeon-cli:psNNN-e2e`,
+`pigeon-secret-service:psNNN-e2e` and `pigeon-psNNN-f09-tool:e2e` with the volumes `pigeon-target-psNNN` and `pigeon-psNNN-e2e-other`. The gate runs the same command;
 `just e2e` and each `run.sh` alone take no selector and run what they run.
 
 ### Per-card input
@@ -1812,16 +1608,16 @@ no mutant scope (the generated scopes are computed from the diff, "Group-run mut
 folder with no `card.list`, is refused at the preflight, never run as "no daemon". The producer or the security-lead writes `card.list`, and the note on the card
 carries its sha256. The reviewer matches the `scope:` lines that the run prints (one per package that owns a changed `.rs` file, with its test package: the package itself) and the
 `mutants listed:` count of each against the packages of the card's diff.
-The card's `./kw branch <card> --text nogit:<p1>,<p2>` record on the board is the only source of `paths.list`; nobody writes the file
+The card's `./kw branch <card> --text nogit:<p1>,<p2>` record on the task tracker is the only source of `paths.list`; nobody writes the file
 by hand. `bash .forgejo/scripts/ci-submit.sh <worktree> PS-AAA ...` reads each card's record (`kw show <card> --json`, read-only) and writes
 `<worktree root>/scratch/mutants/PS-AAA/paths.list` from it, replacing any file there; `STUDIO_CI_PATHS_ONLY=1` writes the files and stops before
 any push, which is the way to prepare a run by hand and the check that the record covers the tree (it replaces the producer's former
 `prod-paths-check.sh` step). An entry that ends in `/` becomes the files under it that the tree changed, a deleted file and an untracked file
-included; an exact entry stays. The script refuses, before any push and before any write, a board that does not answer or does not know the card, a card with no
+included; an exact entry stays. The script refuses, before any push and before any write, a tracker that does not answer or does not know the card, a card with no
 record, a record that is not `nogit:` and a comma list or that holds a newline or another control character, an entry the grammar below refuses, an entry that names a path outside the worktree (an absolute path, a `..`
 component, a link that leaves it) or a file or folder that is not in it, a folder entry without the trailing `/`, a record that names no file of the worktree, a card folder under `scratch/mutants` that is a link, a card named twice, and a changed
 or untracked file of the worktree outside the union of the records, naming each such file. `card.list` is not derived from anything (above). The script prints the sha256 of each
-`paths.list` it wrote to the producer's terminal; the producer posts that line in a card note, and the reviewer matches the note against the sha256 that the run prints. The container cannot reach the board, which is why the
+`paths.list` it wrote to the producer's terminal; the producer posts that line in a card note, and the reviewer matches the note against the sha256 that the run prints. The container cannot reach the tracker, which is why the
 script writes the file on the host before the run; its self-test is `tools/dev/ci-submit-selftest.sh`.
 
 | File | Content |
@@ -1846,7 +1642,7 @@ rules that keep it honest:
 
 - The tree is the base plus the cards' diffs together; a changed path that no card lists is refused (item 1 above), and a path that
   two cards list is one path in one tree: cards in a batch have non-overlapping paths. Cards that live in different worktrees are not
-  one batch: the run reads one tree, so the producer first brings the cards into one worktree (`git merge --ff-only` of a milestone
+  one batch: the run reads one tree, so the producer first brings the cards into one worktree (`git merge --ff-only` of the stage
   branch and the cards' own commits, never a copy), as before.
 - **A red stage names its card or its cards.** After the ledger the run prints one line per card, `card PS-AAA: GREEN in every stage` or
   `card PS-AAA: RED: <stages>` (the `CI-CARD` lines of `.forgejo/scripts/ci-job.sh`). A stage whose name holds a card id (`accept-PS-AAA-x`, `sweep-PS-AAA-x`) is that card's; a mutant stage is named after its package
@@ -1872,7 +1668,7 @@ and answers for a mode (the justfile holds no thread number). The table has two 
 | `default` | 8 | every stage that is not a daemon pass: the card-tier test pass (`card-test`), the acceptance rows (`_group-accept`), every default mutant pass |
 | `daemon` | 1 | every daemon pass |
 
-8 is the `test-threads` of `.config/nextest.toml` and the value at which every crate was probed (the record of the thread probe in `internal/spikes/`: the sets of
+8 is the `test-threads` of `.config/nextest.toml` and the value at which every crate was probed (the thread probe: the sets of
 caught, missed, timeout and unviable mutants were identical at 8 and at 16 for five crates, and a test that flakes only at a high thread count could log a FAIL on
 a live mutant). The per-crate rows of 16 that followed from the probe are gone: one value for every crate, so no scope waits on the
 lowest value of its crates and a change of the value is one line.
@@ -1894,14 +1690,14 @@ The crates and the extra stages come from the cards' own diff: the diff of the g
 the table below; the docker-free self-test runs the same functions, cases n1 to n10). The base is `pigeonBase` only, never
 `refs/heads/main`.
 
-**Refused, never widened** (SL-HOLD-PS1228 D1). The `select` stage is red and halts the run before the sweep, so no build stage
+**Refused, never widened.** The `select` stage is red and halts the run before the sweep, so no build stage
 runs, when: `pigeonBase` is unset, set twice, not 40 or 64 lowercase hex digits, not a commit or not an ancestor of `HEAD`; `HEAD` is
 detached; the diff cannot be read or is empty; any other reason of the guards selector to distrust the set (a `GIT_*` location
 variable, an assume-unchanged, skip-worktree or unmerged index entry, a gitlink, an ignored file under `crates`, `apps` or
 `tools/guards`, a shallow clone); a `paths.list` is missing or refused ("Per-card input"); or a changed path lies outside the card
 paths. Each foreign path is printed (`%q`) into `summary.txt`. Widening would be the old cost (a 5-point `sdk` card ran every crate
 because the producer had copied tooling files into its tree), and dropping the foreign paths would test a tree other than the one
-selected. A worktree takes `main` only by `git -C <worktree> merge --ff-only <milestone branch>` followed by a new `pigeonBase`
+selected. A worktree takes `main` only by `git -C <worktree> merge --ff-only <stage branch>` followed by a new `pigeonBase`
 (the new `HEAD`), never by copying files. A `cargo tree` that fails when everything is selected is a red `select` stage too.
 
 **The table** (first row wins; a path that no row names selects everything and asks for the host step cross-ns):
@@ -1912,13 +1708,13 @@ selected. A worktree takes `main` only by `git -C <worktree> merge --ff-only <mi
 | `tools/guards/keylint/suppression-sites.txt`, `tools/guards/fixtures/clippy-bans/planted.txt` | the package `pigeon-crypto` (its tests `source_rules` and `clippy_disallowed` read them) and the row of `tools/guards/` |
 | `tools/...` other than `tools/dev/` (`tools/guards/`, `tools/flows/`, `tools/refactor/`, `tools/studio/`, `tools/kanban/`) | `just guards` and `just ci-selftest`; with no crate at all the gates are `reuse`, `flows`, `just card-always-on` (the tests of `card_always_on`) and, unless `just guards` runs, `guards-card` |
 | `fuzz/` (its own workspace) | no crate and no document: `just fuzz-check full offline` (row below), and as for `tools/guards/` with no crate |
-| `docs/`, `internal/`, `design/`, `site/`, `planning/`, `LICENSES/`, and a `*.md` at the repository root | a build shape first (a file called `Cargo.toml`, `build.rs`, `.gitignore`, `rust-toolchain*`, `clippy.toml` or `.clippy.toml`, or any path through a `.cargo` folder; the list `gs_is_build_shape` of the guards selector): everything. Then `docs/adr/vectors/...`: the package `pigeon-crypto` (its tests read the frozen vectors at run time). Then a path that the guard-family table of the card tier sends to `self-tests` or `keylint` (today `docs/adr/0004-crate-graph.md`, which the guard tool's test `adr_graph` reads; the table is read, never copied): no document, so a group without a crate takes the no-crate gates of the `tools/` row (`reuse`, `flows`, `just card-always-on`, `guards-card`, which runs the self-tests for it). Anything else is a document: no crate. When every changed path is a document, the gates are `reuse`, `flows` (the registry, generated output, links, language, card ids, studio paths, the site) and `just card-doc-readers` (the rows R1 to R6 of "The tests that read a document"), beside `deny offline` and, when a `*.sh` changed, `just shellcheck`; no `guards-card`, no crate tier, no `ci-crate-review`, no node build, no host step |
+| `docs/`, the studio notes folder, `design/`, `site/`, the planning folder, `LICENSES/`, and a `*.md` at the repository root | a build shape first (a file called `Cargo.toml`, `build.rs`, `.gitignore`, `rust-toolchain*`, `clippy.toml` or `.clippy.toml`, or any path through a `.cargo` folder; the list `gs_is_build_shape` of the guards selector): everything. Then `docs/adr/vectors/...`: the package `pigeon-crypto` (its tests read the frozen vectors at run time). Then a path that the guard-family table of the card tier sends to `self-tests` or `keylint` (today `docs/adr/0004-crate-graph.md`, which the guard tool's test `adr_graph` reads; the table is read, never copied): no document, so a group without a crate takes the no-crate gates of the `tools/` row (`reuse`, `flows`, `just card-always-on`, `guards-card`, which runs the self-tests for it). Anything else is a document: no crate. When every changed path is a document, the gates are `reuse`, `flows` (the registry, generated output, links, language, card ids, studio paths, the site) and `just card-doc-readers` (the rows R1 to R6 of "The tests that read a document"), beside `deny offline` and, when a `*.sh` changed, `just shellcheck`; no `guards-card`, no crate tier, no `ci-crate-review`, no node build, no host step |
 | a `*.md` anywhere else (`crates/<x>/README.md` is the crate row; a guard or flows fixture under `tools/` is the `tools/` row; `e2e/README.md`) | no document: its own row, or everything |
 | `tools/dev/...` | every workspace member and every extra stage below (the scripts of `tools/dev` are read by the wasm, secret-service, product and fuzz stages), `just clippy` |
 | `*.sh`, `dev`, `justfile`, `tools/...`, `e2e/...` | `just shellcheck` |
 | `fuzz/...`, `crates/platform/...` (all of the adapter crate: `keystore.rs` and its manifest too), every manifest and every other build shape (`Cargo.toml` anywhere, `build.rs`, `rust-toolchain*`, `clippy.toml`, `.cargo/...`: the features of `zbus` unify in the product workspace and the parity check needs them equal), and every path that selects everything (`Cargo.lock`, `tools/dev/...`, an unreadable or unnamed path) | `just fuzz-check full offline`: one trigger for the three targets, because `fuzz/` is one crate that all of them link (`gs_fuzz_for_path` in `tools/dev/guards-select.sh`; the `select` line shows `fuzz-check=0` or `fuzz-check=1`). A document, a crate other than `pigeon-platform` and `tools/` outside `tools/dev/` select no fuzz run |
 | `crates/crypto/...`, the members of its dependency closure (`crates/platform/...`, `crates/proto/...`, `crates/win32/...`), `docs/adr/vectors/...`, every build shape outside `tools/` and `fuzz/` (a manifest of any member, `build.rs`, `.gitignore`, `rust-toolchain*`, `clippy.toml`, `.cargo/...`), and every path that selects everything (`Cargo.lock`, `justfile`, `.config/nextest.toml`, `tools/dev/...`, an unreadable or unnamed path) | the compile-fail run of the secret types in the stage `card-review`: the group run calls `ci-crate-review-crypto-ui`, which adds `package(pigeon-crypto) & binary(secret_types_ui)` (`card_crypto_ui` of the `justfile`) to `rdeps(<package>)`, so a manifest of a member outside that closure that switches on a feature of `pigeon-crypto` or `pigeon-platform` still compiles the cases (`gs_crypto_ui_for_path` in `tools/dev/guards-select.sh`; the `select` line shows `crypto-ui=0` or `crypto-ui=1` and the first path that set it, `%q`-quoted). The row only adds: `rdeps()` keeps selecting the binary for `pigeon-crypto` and the members it depends on, no stage subtracts it, and no argument or variable turns it off. Build shapes under `tools/` and `fuzz/` belong to workspaces of their own, which never build `pigeon-crypto` |
-| the e2e host step (`gs_e2e_for_path` in `tools/dev/guards-select.sh`; below): `crates/<x>/...` and `apps/<x>/...` of a member in the closure of `pigeon-node`, `pigeon-cli` and `pigeon-sdk` (`cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-sdk -e normal,build,dev --target all`, read on each run by `gs_e2e_parse_tree`: a workspace line is one with a local path under `crates/` or `apps/`, a registry line or `vendor/yamux` is none), every build shape outside `tools/` and `fuzz/` (a manifest of `sdk-node` or `apps/client` too), `Cargo.lock`, `Dockerfile`, `.dockerignore`, `vendor/...`, `e2e/...` (the registry `e2e/flows.yaml` among them), every path that selects everything (`tools/dev/...`, `justfile`, `.config/...`, `.github/...`, an unreadable or unnamed path), an empty set, and every crate path when `cargo tree` fails or lists no `pigeon-node` or `pigeon-cli` (closure unknown) | the host step "The e2e host step" above: the run prints `e2e=1 (<first path>) closure-members=<n>` and ends `HOST-STEP-PENDING: e2e` with exit 1. Not selected (`e2e=0`): `tools/...` other than `tools/dev/`, `fuzz/...`, documents (`docs/...`, `internal/`, `design/`, `site/`, `planning/`, `LICENSES/`, a root `*.md`) and a source file of a workspace member outside the closure (`sdk-node`, `apps/client`). One union trigger serves every flow (they all drive `pigeon-node` and `pigeon-cli`; F09 adds the sdk example, F06 the sdk test); no row, argument or variable narrows the runner set |
+| the e2e host step (`gs_e2e_for_path` in `tools/dev/guards-select.sh`; below): `crates/<x>/...` and `apps/<x>/...` of a member in the closure of `pigeon-node`, `pigeon-cli` and `pigeon-sdk` (`cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-sdk -e normal,build,dev --target all`, read on each run by `gs_e2e_parse_tree`: a workspace line is one with a local path under `crates/` or `apps/`, a registry line or `vendor/yamux` is none), every build shape outside `tools/` and `fuzz/` (a manifest of `sdk-node` or `apps/client` too), `Cargo.lock`, `Dockerfile`, `.dockerignore`, `vendor/...`, `e2e/...` (the registry `e2e/flows.yaml` among them), every path that selects everything (`tools/dev/...`, `justfile`, `.config/...`, `.github/...`, an unreadable or unnamed path), an empty set, and every crate path when `cargo tree` fails or lists no `pigeon-node` or `pigeon-cli` (closure unknown) | the host step "The e2e host step" above: the run prints `e2e=1 (<first path>) closure-members=<n>` and ends `HOST-STEP-PENDING: e2e` with exit 1. Not selected (`e2e=0`): `tools/...` other than `tools/dev/`, `fuzz/...`, documents (`docs/...`, the studio notes folder, `design/`, `site/`, the planning folder, `LICENSES/`, a root `*.md`) and a source file of a workspace member outside the closure (`sdk-node`, `apps/client`). One union trigger serves every flow (they all drive `pigeon-node` and `pigeon-cli`; F09 adds the sdk example, F06 the sdk test); no row, argument or variable narrows the runner set |
 | the paths of `gs_cross_ns_for_path` in `tools/dev/guards-select.sh` (`Cargo.lock`, `Cargo.toml`, `crates/*/Cargo.toml`, `apps/*/Cargo.toml`, `crates/platform/*/bus.rs`, `crates/platform/*/cross_namespace.rs`, the three runner scripts), `crates/platform/src/keystore/secret_service.rs`, `crates/platform/src/keystore/secret_service/...`, `tools/dev/secret-service/...` | the host step cross-ns: the run ends `HOST-STEP-PENDING` and exits non-zero until it has run. The recipe sources the signed list from `guards-select.sh`; it adds the folders on the right, never narrows it |
 | `tools/dev/Dockerfile` | the row of `tools/dev/...`, and `DOCKERFILE-CARD`: the run exits non-zero until the producer ran the full `just ci` and `just ci-selftest` on a volume created empty for that run |
 | any other path (`Cargo.lock`, `justfile`, `.config/`, a Dockerfile, `.github/`, ...) | every workspace member, `just clippy`, `just guards`, `just ci-selftest`, `just shellcheck`, `just fuzz-check full offline`, and the host steps cross-ns and e2e (every run that selects every member ends `HOST-STEP-PENDING` twice) |
@@ -1928,9 +1724,8 @@ and this text agree by review (no checker reads this page).
 
 `just deny offline` runs in every group run. When every member is selected the run adds `just clippy` (its eleven rows: the windows and
 darwin `pigeon-platform` rows (test code included) and the `pigeon-win32` row and the `pigeon-node` and `pigeon-cli` rows alone, in dev and release). The full `just ci`
-is not a group-run stage (producer ruling on SL-REV-PS1204, 2026-11-13): the release or milestone gate keeps it, and so does a group whose
-card changes `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the new image on a volume created empty for that run
-(`.studio/producer.md`, "Tiers").
+is not a group-run stage: the stage gate keeps it, and so does a group whose
+card changes `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the new image on a volume created empty for that run.
 
 ### Order, gates and the mutants
 
@@ -1942,7 +1737,7 @@ card changes `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the
    `pass daemon` line after the scope check for each scope of a `daemon` card that holds a daemon test; a failing `mutants-scopes` or a `daemon` card with no
    changed `.rs` file of a workspace crate is a red `select` too).
 2. The sweep `just ci-crate-clean-only /target`. A red sweep stops every stage after it (a test after a failed clean is a stale green).
-   Then the fast stage, the cheap checks, before any heavy stage. First `deny` (`just deny offline`): it is the stage itself, not a copy (its ledger row is the evidence, and `just ci` and the milestone gate run it too, without a stop);
+   Then the fast stage, the cheap checks, before any heavy stage. First `deny` (`just deny offline`): it is the stage itself, not a copy (its ledger row is the evidence, and `just ci` and the stage gate run it too, without a stop);
    `reuse` and `flows` stay lanes (item 3).
    Then the cheap checks of the card's packages; each step is a recipe that a
    later stage runs again, and no step is evidence (the approve cites the later stages): per generated scope `fast-diff-<package>`
@@ -1964,8 +1759,7 @@ card changes `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the
    after the other: the card tier `just ci-crate-group <packages>` (`fmt`, `clippy`, `members`, `doc`, and `product`, `wasm` when the closure selects them: the stages
    of `just ci-crate` without `test`, `guards`, `reuse`, `flows` and `secret-service`, which are stages of this run); `just clippy` when every member is selected;
    `just fuzz-check full offline`; the acceptance rows (`accept-<card>-<id>`); `node-prebuild`; `card-rows` (every row of the always-on union listed, which builds each
-   test binary of the workspace once); and `card-review`, the one test pass of the run (the nextest run of `ci-crate-review <packages>`: the dependents' tests, the lever of
-   SL-HOLD-PS1204). The **lanes** run beside the chain, each as its own stage with its own ledger line, because they read no build output of `/target` or write a
+   test binary of the workspace once); and `card-review`, the one test pass of the run (the nextest run of `ci-crate-review <packages>`: the dependents' tests). The **lanes** run beside the chain, each as its own stage with its own ledger line, because they read no build output of `/target` or write a
    target folder of their own: `shellcheck` (when selected); `groups-check` (Python over every source file; the test pass waits for it); `reuse` and `flows`;
    `guards-card-selftest` (the selector's self-test, bash and git, only when the full `guards` do not run: `ci-selftest` runs it otherwise) and `ci-selftest` (when the diff changes `tools/`: bash self-tests that build no workspace crate; any cargo call of them lands in the guards folder, never the chain's, so it needs no sweep and waits for no guards); the **guards lane**, which
    sweeps and builds in `/target/guards-lane` (`CARGO_TARGET_DIR`; the guard tool's `cargo clean -p pigeon-guards` deletes by target name in `deps/`, and in a folder of its
@@ -2119,7 +1913,7 @@ values must be equal, and the same call after a `docker kill` in the middle of a
 
 ### Generated rows: `just mutants-scopes`, `just mutants-diff` and `just mutants`
 
-The scope is computed, never chosen (user decision 2026-11-22, `internal/audits/2026-11-22-cut-cards.md`, C3). The group run lists the packages that own a changed
+The scope is computed, never chosen. The group run lists the packages that own a changed
 `.rs` file of the diff against `branch.<branch>.pigeonBase`, and tests every mutant of every one of them with the tests of the mutated package only (user decision 2026-11-28). A row that
 only a dependent's test kills is MISSED: the fix is a test in the package, never an `exclude_re` entry (its reason, "no test can tell this mutant apart", would be false). A card cannot
 shrink it: it has no path list, package list or filter, and `tools/dev/mutants.toml` is the one place of exclusions.
@@ -2465,12 +2259,12 @@ copy, and that copy behaves like this:
   git never writes) is not a tree of the family: the main tree's `./dev` runs
   there as from any outside folder, on the main tree at `/w`.
 - **Studio links resolve in the container.** The gitignored studio files of a
-  card worktree (`AGENTS.md`, `.studio`, `planning`, `kw`, `tools/kanban`,
+  card worktree (the handbook, the studio folder, the planning folder, `kw`, `tools/kanban`,
   `tools/studio`, ...) are absolute symlinks to the main tree, which would
   dangle inside the container (only the worktree is mounted at `/w`). `./dev`
   mounts the target of each such link read-only at its host path, so the links
   resolve and a command in the container cannot write through them (a
-  worktree container cannot edit `planning/tasks.yaml`, `.studio`, ...). A link
+  worktree container cannot edit the task definitions or the studio folder). A link
   that points anywhere but at the same path of the main tree, that does not
   exist, or that is not a plain absolute path (`..`, `:`, relative) is refused,
   so nothing else is ever mounted. `./dev @where` lists the mounts as
@@ -2497,7 +2291,7 @@ main tree. Git deletes ignored files together with a worktree and `git status`
 does not show them, so `remove` lists them (`git status --ignored`) and lets only these go: the linked
 studio paths while each is still the symlink `create` made (its target is the
 same file as the path in main; an editor that saves through a rename turns the
-link into a regular file that holds the edit, and that is refused), everything under the top-level `internal/` and `spikes/` (the
+link into a regular file that holds the edit, and that is refused), everything under the top-level studio notes folder and `spikes/` (the
 manifest of the copy covers it), and build output and system files named
 `target`, `node_modules`, `__pycache__` or `.DS_Store`. Those four names match
 at any depth (`.gitignore` ignores `target/` at any depth too), so a file
@@ -2509,9 +2303,9 @@ throws it away on purpose. Paths are compared whole, newlines in a name
 included. `remove` assumes that no agent is active on the card while it runs:
 a file written between the scan and `git worktree remove` is not seen, so end
 the card's agents first.
-The gitignored studio files are linked from the main tree (`AGENTS.md`,
-`.studio`, `planning`, `kw`, `tools/kanban`, `tools/studio`, ...) or copied
-(`internal`, `spikes`). An interrupted `create` is cleaned with `remove PS-NNN
+The gitignored studio files are linked from the main tree (the handbook,
+the studio folder, the planning folder, `kw`, `tools/kanban`, `tools/studio`, ...) or copied
+(the studio notes folder, `spikes`). An interrupted `create` is cleaned with `remove PS-NNN
 --abandon`.
 
 Tests: `bash tools/dev/dev-worktree-selftest.sh` (the `./dev` behaviour, with a

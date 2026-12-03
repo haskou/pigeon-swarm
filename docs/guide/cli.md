@@ -1143,8 +1143,8 @@ a copy of it made before or after the change alike. On a tier T1 profile the
 opening also needs the factor of the system key store, which the change does not
 touch. If an old key-file copy and the old password may both have leaked,
 changing the password does not close that exposure: this build has no change of
-the root key and no rekey of the database. That change is planned for milestone
-M4 (gate M4): an option of the password change, for a suspected compromise, that
+the root key and no rekey of the database. That change is planned for a later
+release: an option of the password change, for a suspected compromise, that
 replaces the root key and the database key and re-encrypts the database; after it
 an old key-file copy and the old password no longer open the database, only a
 copy of the database made before the change.
@@ -1732,12 +1732,10 @@ The generator check runs before the command line is parsed, so the abort holds f
 
 - A profile keeps one set of private prekeys, the one `create-identity`
   publishes, and it cannot take a second set yet: a second publication from the
-  same profile stops with an error, and the held set is not touched. Nothing
-  opens a session with those keys yet either (`send` and `receive` still use
-  their own mailbox keys). A device may hold at most 100 private one-time
-  prekeys. What to evict when a refill would go above that is not decided, so
-  nothing is evicted and a publication that would go above the cap stops with
-  an error before anything is sent.
+  same profile stops with an error, and the held set is not touched. A device
+  may hold at most 100 private one-time prekeys. What to evict when a refill
+  would go above that is not decided, so nothing is evicted and a publication
+  that would go above the cap stops with an error before anything is sent.
 - If the node refuses the records after the profile was created, the profile
   stays and belongs to the new account. Run `create-identity` again with a new
   profile path; there is no command yet to publish an existing profile.

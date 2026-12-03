@@ -45,7 +45,7 @@ check_cargo_config ()
     done
 }
 
-# The unstable-gate holder (spec section 2.2, docs/dev.md "Key-type lint: the unstable gates"). The keylint workspace
+# The unstable-gate holder (the unstable gates of the keylint driver). The keylint workspace
 # is nightly code that gates its own features. Every nightly compile of it (build, clippy --all-targets) goes through
 # `held_cargo <build|clippy|...> <cargo arguments>`, which allows exactly the unstable gates of `allowed_features` (lib.sh):
 # a `macro_attr` or `macro_derive` rule would otherwise receive an item with its allowed lint attribute and split the

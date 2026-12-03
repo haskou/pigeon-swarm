@@ -13,8 +13,8 @@ Read this before you rely on anything in this repository.
   and no published image. Do not use it to protect real conversations.
 - **The project's own code has not had an independent security audit.** Of the libraries it builds on,
   libsignal is audited. For OpenMLS only the protocol core was audited; its crypto provider, its storage
-  provider and the way Pigeon Swarm binds an OpenMLS credential to a libsignal identity were not (section 9 of
-  the [v1 design](docs/architecture/v1-design.md)).
+  provider and the way Pigeon Swarm binds an OpenMLS credential to a libsignal identity were not (section 3.1
+  of the [threat model](docs/security/threat-model.md#31-risks-and-points-to-verify)).
 - Two custom constructions are still **Proposed** and have open findings from the project's own security
   review: the binding of the OpenMLS credential to the libsignal identity
   ([ADR 0006](docs/adr/0006-openmls-for-communities.md), section 2.4) and the sealed rendezvous records that let
@@ -24,8 +24,9 @@ Read this before you rely on anything in this repository.
   yet, so there is nothing to test there.
 
 Reports about the design are as welcome as reports about the code. The design is in
-[`docs/architecture/v1-design.md`](docs/architecture/v1-design.md) and the decisions behind it are in
-[`docs/adr/`](docs/adr/). Section 9 of the design lists the weaknesses that are already known; a report that
+[how Pigeon Swarm works](docs/architecture/how-it-works.md) and the decisions behind it are in
+[`docs/adr/`](docs/adr/). Section 3.1 of the [threat model](docs/security/threat-model.md#31-risks-and-points-to-verify)
+lists the weaknesses that are already known; a report that
 shows one of them is worse than stated, or finds one that is not listed, is in scope.
 
 ## How to report a vulnerability
@@ -59,7 +60,7 @@ The more of this a report has, the faster it can be confirmed:
   Docker through `./dev` (see [`docs/dev.md`](docs/dev.md)), and `e2e/harness/run.sh` starts a local
   multi-node network on an isolated Docker network (see [`e2e/README.md`](e2e/README.md)).
 - **Impact and a possible fix,** as you see them.
-- **Design or implementation:** if the flaw is in the design, name the section of the v1 design or the ADR.
+- **Design or implementation:** if the flaw is in the design, name the section of the threat model, of how Pigeon Swarm works, or the ADR.
 - **Disclosure:** whether anyone else knows about it, whether you have a date by which you plan to publish, and
   how you would like to be credited.
 
@@ -106,7 +107,7 @@ In scope, on the `main` branch:
 - The command-line tool: `crates/cli`.
 - The desktop client in `apps/client`, at its current early stage.
 - The dependency setup: `Cargo.lock` and the dependency policy in `deny.toml`.
-- The design: the v1 design and the ADRs.
+- The design: the threat model, how Pigeon Swarm works and the ADRs.
 - The build tooling and checks in `tools/`, and the project website in `site/`.
 - The end-to-end harness in `e2e/`, as test code only: it is never deployed. A flaw in it is in scope when it
   can make a check pass that should fail, so that it could hide a real vulnerability, or when running it can

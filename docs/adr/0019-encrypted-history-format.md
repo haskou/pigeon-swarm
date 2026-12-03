@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0019 — Encrypted history format: cipher, subkeys under `HistoryKey`, header and chunks
 
-- Status: **Proposed** (2026-10-24). **Custom construction, flagged for security-lead review** (spec §9; a custom construction is always flagged for security-lead review): it composes standard parts (HKDF-SHA256, AES-256-GCM,
+- Status: **Proposed** (2026-10-24). **Custom construction, flagged for security-lead review** (threat model section 3.1; a custom construction is always flagged for security-lead review): it composes standard parts (HKDF-SHA256, AES-256-GCM,
   the STREAM chunking of Hoang, Reyhanitabar, Rogaway and Vizár, the hedged derivation of ADR 0013) in a layout of
   Pigeon's own. The review checklist is section 5.
 - Date: 2026-10-24
@@ -12,41 +12,41 @@
   key), §3.2 step 2 (the seed reaches a new device), §3.4 invariants 3 and 5, §3.5 (recovery from the seed),
   §4.4 (swarms: "account state and history, encrypted with a key derived from the seed"; every stored object has a
   key in the DHT key space), §4.5 (padding buckets), §4.8 (what each actor can learn)
-- Inputs: spec §3.13.2 (the `HistoryKey` root and vector 1) and §3.13.10 (the registry of `pigeon.` strings); ADR 0004
-  (only `crates/crypto` holds cryptographic libraries); spec §3.3.7, the wrap (AES-256-GCM through
-  libsignal's `signal_crypto`); spec §3.12.1 (AG1 to AG9), §3.12.2 (rows V1 and V13), §3.12.3 (Q1); ADR 0012 §2.9, PQ-6; ADR 0013 §3.2, §3.3,
+- Inputs: ADR 0001 section 2.4.1 (the `HistoryKey` root and vector 1) and §3.13.10 (the registry of `pigeon.` strings); ADR 0004
+  (only `crates/crypto` holds cryptographic libraries); ADR 0002 section 2.7.1, the wrap (AES-256-GCM through
+  libsignal's `signal_crypto`); ADR 0012 section 10.1 (AG1 to AG9), §3.12.2 (rows V1 and V13), §3.12.3 (Q1); ADR 0012 §2.9, PQ-6; ADR 0013 §3.2, §3.3,
   §3.8; the version-floor pattern of `crates/crypto/src/local_protection/database_key.rs` and `format.rs`
 - Normative vector file: `docs/adr/vectors/0019-history-v1.json` (section 3)
 - Where the values are: **the values of this page are proposals and are in this ADR, not in the spec**, except what the
-  spec already holds: the two registry rows of section 2.3 and 2.4 (spec §3.13.10), inventory row 22 (spec §3.16.3) and
-  row V13 (spec §3.12.2). Open point O4 records the status question.
+  spec already holds: the two registry rows of section 2.3 and 2.4 (ADR 0001 section 2.3.1), inventory row 22 (ADR 0013 section 3.3) and
+  row V13 (ADR 0012 section 10.2). Open point O4 records the status question.
 - Non-goals: product code (implementation is follow-up F1); the history synchronisation protocol (where objects
   live in the DHT, how a device lists them, deletion, the payload schema); a spec edit (section 8 proposes text for the maintainers of the spec).
 
 Amended 2026-10-24: revision r2 after the security-lead review: padding is a rule, section 2.11.
-Amended 2026-10-24: the registry rows, ADR 0013 row 22 and spec §3.12.2 row V13 applied to the spec; the spec §4.8 row stays pending, section 8.
+Amended 2026-10-24: the registry rows, ADR 0013 row 22 and ADR 0012 section 10.2 row V13 applied to the spec; the threat model section 2 row stays pending, section 8.
 Amended 2026-11-16: standard form; the applied text of section 8 is cited, not copied; open point O4.
 
 ## 1. Context
 
-spec §3.13.2 derives `HistoryKey = HKDF-SHA256(salt = none, IKM = the 64 ASCII seed bytes, info = "pigeon.history.v1",
+ADR 0001 section 2.4.1 derives `HistoryKey = HKDF-SHA256(salt = none, IKM = the 64 ASCII seed bytes, info = "pigeon.history.v1",
 L = 32)` and calls it a **root**: "the cipher, the object format and any sub-keys are fixed by the later history-format
 ADR (derive sub-keys from `HistoryKey` with HKDF-Expand and new infos). Until then it must not be used directly as an
-AEAD key". Spec §4.4 stores "account state and history, encrypted with a key derived from the seed" in the swarms, and
-§3.5 recovers them on a new device from the seed alone. Spec §3.12.2 row V13 and item PQ-6 (ADR 0012 section 4) require the object header to name a
+AEAD key". The design that is not built yet stores "account state and history, encrypted with a key derived from the seed" in the swarms, and
+§3.5 recovers them on a new device from the seed alone. ADR 0012 section 10.2 row V13 and item PQ-6 (ADR 0012 section 4) require the object header to name a
 key version and a cipher id inside the authenticated bytes, with floors, a frozen vector and a downgrade test.
 
 Properties the format must have:
 
-1. **Only the account decrypts.** Every device of the account holds the seed (spec §3.2 step 2), so every device can
-   read and write; no node can (spec §3.4 invariant 5).
+1. **Only the account decrypts.** Every device of the account holds the seed (ADR 0025 section 10 step 2), so every device can
+   read and write; no node can (ADR 0001 section 2.7.2 invariant 5).
 2. **Recovery from the seed alone.** No random value that is not stored in the object itself may be needed to read
    it: a new device has the seed and the objects, nothing else.
 3. **Many objects for life under one root.** An account writes history objects for years; the nonce scheme must not
    run into a birthday bound.
 4. **Large objects.** Truncation, reordering, splicing between objects and extension must be detected.
 5. **Agility.** A new cipher or a new history key (`pigeon.history.v2`) is introduced by re-encryption with the same
-   seed and without a new account (spec §3.12.4; ADR 0012 §2.9).
+   seed and without a new account (ADR 0012 section 10.4; ADR 0012 §2.9).
 6. **Canonical bytes.** One plaintext, under one object id, has exactly one encoding; anything else is refused before
    any key derivation or AEAD work (a rule of the project).
 7. **No exact length on the wire.** A swarm node sees the length of what it stores; every history object's plaintext is
@@ -59,7 +59,7 @@ Properties the format must have:
 
 ```
 HistoryKey_k   = HKDF-SHA256(salt = none, IKM = seed (64 ASCII bytes), info = root label of key version k, 32)
-                 key version 1: root label "pigeon.history.v1"  (spec §3.13.2, unchanged)
+                 key version 1: root label "pigeon.history.v1"  (ADR 0001 section 2.4.1, unchanged)
 object_id      = 32 bytes, fresh per encryption, hedged (ADR 0013 §3.2; section 2.4)
 header         = format_version (1) ‖ cipher_id (1) ‖ key_version (1) ‖ object_id (32)          35 bytes
 object_key     = HKDF-Expand(PRK = HistoryKey_k, info = "pigeon.history.object-key.v1" ‖ 0x00 ‖ header, 32)
@@ -75,10 +75,10 @@ also inside the HKDF `info` of the object key.
 
 **Cipher id 1 = AES-256-GCM** (NIST SP 800-38D; 96-bit nonce, 128-bit tag), through libsignal's own implementation
 `signal_crypto::Aes256GcmEncryption` / `Aes256GcmDecryption` at the pinned commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d`
-(tag `v0.105.4`, spec §3.13.6), the same implementation `crates/crypto/src/local_protection/seal.rs` already uses for
-the root-key and database-key wraps (spec §3.3.7). Cipher id 1 names the whole suite, not only the block
+(tag `v0.105.4`, ADR 0001 section 2.8.1), the same implementation `crates/crypto/src/local_protection/seal.rs` already uses for
+the root-key and database-key wraps (ADR 0002 section 2.7.1). Cipher id 1 names the whole suite, not only the block
 cipher: AES-256-GCM, the object key of section 2.3, the nonce of section 2.4 and the 65 536-byte chunk of section 2.6.
-A change to any of them is a new cipher id (spec §3.12.1 AG2).
+A change to any of them is a new cipher id (ADR 0012 section 10.1 AG2).
 
 Why AES-256-GCM:
 
@@ -101,7 +101,7 @@ label, and the content purpose derives one key per object from the header:
 
 | Level | Value | Derivation | Label (HKDF `info` prefix) | Bytes |
 |---|---|---|---|---|
-| Root | `HistoryKey_k` | HKDF-SHA256 over the seed, no salt (spec §3.13.2) | `pigeon.history.v1` for key version 1 | 17 |
+| Root | `HistoryKey_k` | HKDF-SHA256 over the seed, no salt (ADR 0001 section 2.4.1) | `pigeon.history.v1` for key version 1 | 17 |
 | Purpose "object content" | `object_key` (one per object) | `HKDF-Expand(PRK = HistoryKey_k, info = label ‖ 0x00 ‖ header, L = 32)` | `pigeon.history.object-key.v1` | 28 |
 
 Rules:
@@ -114,7 +114,7 @@ Rules:
    Putting the header in the `info` binds the key to the cipher id and the key version as well as to the object id:
    the same object key is never used under two ciphers or two key versions.
 3. **A new purpose under `HistoryKey_k` gets a new label** `pigeon.history.<purpose>.v<N>` with the same shape
-   (`HKDF-Expand(HistoryKey_k, label ‖ 0x00 ‖ fixed-length context)`), registered in spec §3.13.10 and in this
+   (`HKDF-Expand(HistoryKey_k, label ‖ 0x00 ‖ fixed-length context)`), registered in ADR 0001 section 2.3.1 and in this
    table by addendum. The expected next one is the locator of objects in the DHT key space, which belongs to the
    history synchronisation work (F4); this ADR does not fix it.
 4. **Key versions.** A key version is a `u8` mapped to a root label by this table, never computed from the number:
@@ -124,16 +124,16 @@ Rules:
    | 0 | — | reserved, never valid (below every floor) |
    | 1 | `pigeon.history.v1` | current |
 
-   Rotation (spec §3.12.2 V1 and V13) is a new row (`2` = `pigeon.history.v2`, the **same seed**), introduced by an ADR
+   Rotation (ADR 0012 section 10.2 V1 and V13) is a new row (`2` = `pigeon.history.v2`, the **same seed**), introduced by an ADR
    that says why. Writers then write the new version, a background rewrite re-encrypts every live object (a new
    object id each, section 2.4), readers keep both roots, and the floor rises when the window of section 2.9 closes.
    There is nothing to store: every `HistoryKey_k` is re-derived from the seed.
 5. **No per-epoch keys.** Every epoch key would be derivable from the seed by every device, by design (property 2), so
    epochs would give no forward secrecy and no exclusion of a revoked device; they would only add state. The
    per-object key already gives key separation between objects.
-6. **Revocation does not rotate the history key.** A revoked device kept the seed (spec §3.2 step 3: "the seed cannot
+6. **Revocation does not rotate the history key.** A revoked device kept the seed (ADR 0025 section 10 step 3: "the seed cannot
    be recalled") and can derive `pigeon.history.v2` as well as v1. Only a new account (a new seed) cuts it off. This
-   is a property of spec §3.5, stated in section 2.10, and it is the signed residual that the threat model records in [section 2.6, "History after a revoke"](../security/threat-model.md#26-a-revoked-device-and-a-thief-who-holds-the-seed).
+   is a property of ADR 0001 section 2.5.2, stated in section 2.10, and it is the signed residual that the threat model records in [section 2.6, "History after a revoke"](../security/threat-model.md#26-a-revoked-device-and-a-thief-who-holds-the-seed).
 
 ### 2.4 The object id and the nonces
 
@@ -143,7 +143,7 @@ a retry: always a new id) and is never the logical name of the content. The chun
 index (section 2.6), which is unique inside one object, and the object key is unique per object id, so no
 (key, nonce) pair is ever used twice as long as object ids do not repeat.
 
-**How the object id is made** (row 22 of the inventory of spec §3.16.3; ADR 0013 §3.3). It is hedged per
+**How the object id is made** (row 22 of the inventory of ADR 0013 section 3.3; ADR 0013 §3.3). It is hedged per
 ADR 0013 §3.2, bound to the plaintext as an AEAD nonce is (ADR 0013 goal G2):
 
 ```
@@ -192,7 +192,7 @@ Why each part:
 | 3 | 32 | `object_id` | any | Fresh per encryption (section 2.4) |
 
 **Every header byte is authenticated twice**: all 35 bytes are the AES-GCM additional data of every chunk, and all 35
-bytes are in the HKDF `info` of the object key (section 2.3 rule 2). This satisfies spec §3.12.1 AG1 (the version is
+bytes are in the HKDF `info` of the object key (section 2.3 rule 2). This satisfies ADR 0012 section 10.1 AG1 (the version is
 inside the bytes its own authenticator covers) and PQ-6 item 1 (key version and cipher id inside the AAD). Changing
 any header bit gives a different object key **and** a different AAD; the vector run checked all 280 single-bit flips
 of vector A's header and every one fails the tag check, both with the key re-derived from the edited header and with
@@ -282,13 +282,13 @@ bytes.
    newest, AG4).
 3. Build the header, derive `object_key`, seal the chunks of section 2.6.
 4. **Write check:** open the object just written with the same reader before it leaves the device, as the wraps do
-   (spec §3.3.5 step 5). A fault while sealing would otherwise lose history silently.
+   (ADR 0002 section 2.5.1 step 5). A fault while sealing would otherwise lose history silently.
 
 The whole padded plaintext is needed before step 2 (section 2.4), so the writer is not streaming.
 
-Secret types (spec §3.4 invariant 3, spec §3.13.5): `HistoryKey` already is one. `object_key` is a new crate-private
+Secret types (ADR 0001 section 2.7.2 invariant 3, ADR 0001 section 2.7.1): `HistoryKey` already is one. `object_key` is a new crate-private
 secret type, zeroized on drop, with no `Debug`, `Display`, `Clone`, `Serialize` or bytes getter, held in the
-locked-allocation port where `HistoryKey` is (spec §3.13.5 rule 11). Plaintext buffers inside the crate are
+locked-allocation port where `HistoryKey` is (ADR 0001 section 2.7.1 rule 11). Plaintext buffers inside the crate are
 `Zeroizing`.
 
 ### 2.9 Floors, coexistence window and downgrade (AG1 to AG9)
@@ -300,14 +300,14 @@ locked-allocation port where `HistoryKey` is (spec §3.13.5 rule 11). Plaintext 
 | AG3 every verifier has a floor | `MIN_FORMAT_VERSION = 1`, `MIN_CIPHER_ID = 1`, `MIN_KEY_VERSION = 1`, constants next to the newest values with a compile-time `MIN ≤ NEWEST` assertion, as in `database_key.rs`. Raising one is a decision-log row and a release note |
 | AG4 writers write the newest, readers read the window | Writers use `FORMAT_VERSION = 1`, `CIPHER_ID = 1`, `KEY_VERSION = 1`; readers accept `[MIN, NEWEST]` of each |
 | AG5 negotiation never unauthenticated | No negotiation: only the account writes and reads its own objects |
-| AG6 format ratchet | No per-account ratchet: during a window objects of both versions are legitimately live until the rewrite reaches them, so "refuse v1 once v2 was seen" would refuse genuine objects. Downgrade is covered instead by the floor, by references that name the object id (step 6 of 2.7: a node cannot answer a reference with an older object) and by the synchronisation work's ratchet on its root object (O3). Spec §3.12.3 classes V13 as "data at rest", which has no ratchet |
+| AG6 format ratchet | No per-account ratchet: during a window objects of both versions are legitimately live until the rewrite reaches them, so "refuse v1 once v2 was seen" would refuse genuine objects. Downgrade is covered instead by the floor, by references that name the object id (step 6 of 2.7: a node cannot answer a reference with an older object) and by the synchronisation work's ratchet on its root object (O3). ADR 0012 section 10.3 classes V13 as "data at rest", which has no ratchet |
 | AG7 hybrid before replacement | Not applicable: symmetric only |
 | AG8 cost budgeted | Overhead per object: 35 + 16 · n bytes (51 bytes for an object of up to 64 KiB). CPU: one HKDF-Expand (one HMAC-SHA256 call over 65 bytes), one HMAC pass over the plaintext for the hedged object id, then AES-256-GCM |
 | AG9 frozen vector and downgrade test | Section 3 (frozen vectors A to E) and the tests of F1 below |
 
-**Coexistence window:** spec §3.12.3 (Q1, decided by the project owner on 2026-10-23) lists history among the **local formats: readable for
+**Coexistence window:** ADR 0012 section 10.3 (Q1, decided by the project owner on 2026-10-23) lists history among the **local formats: readable for
 24 months**. History objects sit on nodes, but only the account writes and reads them and the rewrite is local to the
-account, so spec §3.12.3 classes them with data at rest; the window is 24 months from the release that starts
+account, so ADR 0012 section 10.3 classes them with data at rest; the window is 24 months from the release that starts
 writing the new version.
 
 **A version retired because it is broken is the exception.** If a cipher id, a key version or a format version is
@@ -343,10 +343,10 @@ makes no promise to recover objects that exist only under the broken value). Rai
 ### 2.10 Who can decrypt, and what a swarm node sees
 
 **Who can decrypt and write:** whoever holds the seed. That is every device of the account (each received the seed
-when it was linked, spec §3.2 step 2), **including a revoked device**, which keeps its copy; and anyone who has the
+when it was linked, ADR 0025 section 10 step 2), **including a revoked device**, which keeps its copy; and anyone who has the
 written seed. Nothing else: the object key depends on `HistoryKey_k`, which depends only on the seed. A node never
-holds a key (spec §3.4 invariant 5). Revoking a device does not cut its history access, and no key rotation can
-(section 2.3 rule 6); only a new account does (spec §3.5). Integrity holds against everyone without the seed: a node
+holds a key (ADR 0001 section 2.7.2 invariant 5). Revoking a device does not cut its history access, and no key rotation can
+(section 2.3 rule 6); only a new account does (ADR 0001 section 2.5.2). Integrity holds against everyone without the seed: a node
 cannot forge, edit, truncate or splice an object; a holder of the seed can of course write valid objects.
 
 **What a swarm node sees** (metadata), from the format itself:
@@ -365,7 +365,7 @@ headers except the version bytes everyone shares).
 ### 2.11 Padding (a rule of the format; the scheme is an open decision)
 
 **Rule.** The plaintext of **every** history object is padded **inside the plaintext** before it is sealed, so the node
-sees a padded size and not the exact one (spec §4.8). Padding is part of the plaintext, not of the container: the
+sees a padded size and not the exact one (threat model section 2). Padding is part of the plaintext, not of the container: the
 header, the chunking, the nonces, the tags and every vector in section 3 are unchanged, and the wire format does not
 change. This is a rule, not a recommendation:
 
@@ -477,14 +477,14 @@ build and is not behind a cargo feature.
 ## 3. Test vectors (normative; frozen, AG9)
 
 The full vectors, the per-chunk nonces and tags, and the negative cases are in
-`docs/adr/vectors/0019-history-v1.json`. Test values only: the seed is vector 1 of spec §3.13.2, `HK` and `R` are fixed
+`docs/adr/vectors/0019-history-v1.json`. Test values only: the seed is vector 1 of ADR 0001 section 2.4.1, `HK` and `R` are fixed
 byte sequences; none of them is an account.
 
 Common values:
 
 ```
-seed          abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01      (spec §3.13.2 vector 1)
-HistoryKey_1  aa22ce32687fc7846426caa362686885b3d85254d696a7e674522069b2b1c637      (= spec §3.13.2 vector 1 "history OKM")
+seed          abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01      (ADR 0001 section 2.4.1 vector 1)
+HistoryKey_1  aa22ce32687fc7846426caa362686885b3d85254d696a7e674522069b2b1c637      (= ADR 0001 section 2.4.1 vector 1 "history OKM")
 ```
 
 Object id of vector A, by the hedged derivation of section 2.4:
@@ -573,11 +573,11 @@ openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt mode:EXPAND_ONLY \
 ## 4. Consequences
 
 - `HistoryKey` gets its first and only direct use, as the PRK of the object-key derivation; the "vector test only" status of `HISTORY_LABEL`
-  (spec §3.13.10, row `pigeon.history.v1`) ends with F1.
-- Two new `pigeon.` strings are registered (spec §3.13.10, kind "HKDF info"):
+  (ADR 0001 section 2.3.1, row `pigeon.history.v1`) ends with F1.
+- Two new `pigeon.` strings are registered (ADR 0001 section 2.3.1, kind "HKDF info"):
   `pigeon.history.object-key.v1` (28 bytes, HKDF-Expand of `HistoryKey`) and `pigeon.random.history-object-id.v1`
   (34 bytes, hedged derivation).
-- One new random value joins ADR 0013's inventory (row 22, spec §3.16.3).
+- One new random value joins ADR 0013's inventory (row 22, ADR 0013 section 3.3).
 - The synchronisation work inherits four duties: locators, references that carry the object id, padding, and a rollback
   ratchet for unreferenced root objects (O2, O3, F4). Padding is a blocking one: no history object is sent to a node
   before the scheme is decided (section 2.11).
@@ -585,7 +585,7 @@ openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt mode:EXPAND_ONLY \
   product cap.
 - Recovery reads history with nothing but the seed: every value needed is either derived from it or stored in the
   object.
-- A revoked device keeps reading and writing history until the account is replaced (section 2.10); this is the existing limitation of spec §3.2 step 3 and §3.5, not a new one, and the threat model says it as a signed residual in [section 2.6, "History after a revoke"](../security/threat-model.md#26-a-revoked-device-and-a-thief-who-holds-the-seed).
+- A revoked device keeps reading and writing history until the account is replaced (section 2.10); this is the existing limitation of ADR 0025 section 10 step 3 and §3.5, not a new one, and the threat model says it as a signed residual in [section 2.6, "History after a revoke"](../security/threat-model.md#26-a-revoked-device-and-a-thief-who-holds-the-seed).
 
 ## 5. Review checklist of the custom construction (for the security lead)
 
@@ -630,9 +630,9 @@ Open points (not decided here):
   object may be sent to a node before that.
 - **O3. Rollback of unreferenced objects.** An object reached by a reference is pinned by its object id (step 6 of
   section 2.7). A root object found by a locator is not; a node can serve an older genuine one. The synchronisation work puts a monotonic counter inside the root's plaintext and ratchets it per device; a fresh device on recovery
-  trusts the first root it sees (a trust-on-first-use gap to write down, as spec §3.12.1 AG6 does).
+  trusts the first root it sees (a trust-on-first-use gap to write down, as ADR 0012 section 10.1 AG6 does).
 - **O4. Status of this page.** This ADR is Proposed and the values of sections 2 and 3 are not in the spec, while
-  `crates/crypto/src/history` implements them (F1) and spec §3.13.2 ("fixed by ADR 0019 §2.3") and §3.12.2 row V13
+  `crates/crypto/src/history` implements them (F1) and ADR 0001 section 2.4.1 ("fixed by ADR 0019 §2.3") and §3.12.2 row V13
   cite this ADR as the definition of the format. Whether the ADR is accepted, and whether its values then move to one
   spec section (as ADR 0017 did), is decided with the security-lead; **decided before ADR 0019 leaves Proposed**.
   Owner: project owner + security-lead.
@@ -642,16 +642,16 @@ Follow-up work (proposed):
 | # | Title | Owner | Reviewer |
 |---|---|---|---|
 | F1 | `crates/crypto` `history` module: format v1 of this ADR, seal and open, typed errors, the vector file as a test, the PQ-6 and downgrade tests of section 2.9, negative controls, `trybuild` for the object-key secret type and for the padded-plaintext-only writer entry (section 2.11); no upload | crypto-engineer | security-lead |
-| F2 | Register `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1` in spec §3.13.10 and in `DESIGNED_NOT_YET_IN_CODE` (`crates/proto/src/signing_domains.rs`) until F1 defines them; add ADR 0013 row 22 and point spec §3.12.2 row V13 at this ADR (may be folded into F1 if it touches those files) | crypto-engineer | security-lead |
+| F2 | Register `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1` in ADR 0001 section 2.3.1 and in `DESIGNED_NOT_YET_IN_CODE` (`crates/proto/src/signing_domains.rs`) until F1 defines them; add ADR 0013 row 22 and point ADR 0012 section 10.2 row V13 at this ADR (may be folded into F1 if it touches those files) | crypto-engineer | security-lead |
 | F4 | History synchronisation ADR: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, **padding scheme and buckets (O2, blocks sending)**, root rollback ratchet (O3), the product cap (O1), write authorisation at nodes, deletion | sdk-engineer with crypto-engineer | security-lead |
 
 ## 8. Proposed text for other documents (for the maintainers of the spec; not edited here)
 
-**Status:** the ADR 0001 [A4] rows (as amendment A16), ADR 0013 row 22 and spec §3.12.2 row V13 are applied.
+**Status:** the ADR 0001 [A4] rows (as amendment A16), ADR 0013 row 22 and ADR 0012 section 10.2 row V13 are applied.
 They are in the spec now: the two registry rows `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1`
-in spec §3.13.10, row 22 in spec §3.16.3 and row V13 in spec §3.12.2. The spec §4.8 row below is still pending (it waits for the synchronisation ADR, F4).
+in ADR 0001 section 2.3.1, row 22 in ADR 0013 section 3.3 and row V13 in ADR 0012 section 10.2. The threat model section 2 row below is still pending (it waits for the synchronisation ADR, F4).
 
-**Spec §4.8, a row:** Swarm node storing encrypted history | That an object exists, its padded size (the plaintext is
+**threat model section 2, a row:** Swarm node storing encrypted history | That an object exists, its padded size (the plaintext is
 padded before sealing; the scheme is an open decision, ADR 0019 §2.11), its version bytes, its storage key, and when and from where it is written and read | The content and its kind, any key, the
 account it belongs to (unless the storage protocol reveals it, ADR 0019 §2.10).
 

@@ -92,8 +92,8 @@ allow-wildcard-paths = true
 # (`just census`, justfile) holds that set equal to the rows that carry a reason, both ways, and that the
 # list equals `cargo metadata` of the manifest, both ways (cargo-deny 0.20 has no unmatched-allow lint). A
 # `reviewed:` reason says what the macros convert and where the output goes, and only a package with such a row
-# may have a macro expanded by a workspace member (keylint, docs/dev.md "Key-type lint"); a `listed-only:` reason only
-# names what the package exports, and a macro of it that a member expands is refused. Update procedure: docs/dev.md, "Key-type lint" (macro origin).
+# may have a macro expanded by a workspace member (the keylint driver); a `listed-only:` reason only
+# names what the package exports, and a macro of it that a member expands is refused. Update procedure: read the release of a new package or version for macro claims, name in the `reason` what the macros convert and where the output goes, add the row, and run `just census`.
 allow = [
     { name = "aead", version = "=0.6.1", reason = "listed-only: exports macro_rules new_fail_test, new_pass_test" },
     { name = "aes", version = "=0.9.3" },

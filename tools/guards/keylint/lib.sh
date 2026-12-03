@@ -5,7 +5,7 @@
 # justfile recipes `keylint-<stage>` (one per name of KEYLINT_ALL_STAGES); `just guards-keylint` runs them in order through
 # `keylint_sequence`, and every stage is the function `keylint_stage_<stage>` of lib-stages.sh. The lint needs the derived analysis image
 # (tools/guards/keylint/Dockerfile): the pinned nightly with rustc-dev. `./dev just guards` runs it there by itself (image first: `bash
-# tools/guards/keylint/image.sh`; docs/dev.md, "Key-type lint"). In any other image the toolchain stage FAILS: a lint that cannot run never passes.
+# tools/guards/keylint/image.sh`). In any other image the toolchain stage FAILS: a lint that cannot run never passes.
 #
 # This file holds the stage list, the sequence of a run and its finish, the state every stage starts from (`keylint_init`), the marker a
 # stage files, the clean-first rule and the listing of its own files (`keylint_files`);

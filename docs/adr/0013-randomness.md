@@ -6,17 +6,16 @@
 - Spec: `docs/architecture/v1-design.md` §1 (decision log), §3.2 (devices, linking), §3.3 (local key protection),
   §3.4 (invariants on secrets), §4.5 (mailboxes, challenges). The values and rules of this ADR are in section 3 of
   this page.
-- Inputs: spec §3.13.10 (registry of `pigeon.` strings), §3.13.4 (seed generation), §3.13.5 rule 9 (which
-  generator each crate uses); spec §3.3.3 to §3.3.7 (wrap format, salts, nonces); ADR 0006 (OpenMLS); ADR 0008
+- Inputs: ADR 0001 section 2.3.1 (registry of `pigeon.` strings), §3.13.4 (seed generation), §3.13.5 rule 9 (which
+  generator each crate uses); ADR 0002 section 2.3.1 to §3.3.7 (wrap format, salts, nonces); ADR 0006 (OpenMLS); ADR 0008
   (keystore factor); the wrapped `SQLCipher` key (`crates/crypto/src/local_protection/database_key.rs`)
-- Relation to other ADRs: **refines spec §3.3.6 and §3.3.7** (where the wrap salts and nonces come from), spec
-  §3.13.4 and §3.13.3 (`OsRng.unwrap_err()` becomes the aborting draw path of section 3.6) and ADR 0008 §2.8 row `0x10`
+- Relation to other ADRs: **refines ADR 0002 section 2.6.1 and ADR 0002 section 2.7.1** (where the wrap salts and nonces come from), ADR 0001 section 2.6.1 and ADR 0001 section 2.5.1 (`OsRng.unwrap_err()` becomes the aborting draw path of section 3.6) and ADR 0008 §2.8 row `0x10`
   (the T1 value, row 20); **layout, lengths, keys and vectors are unchanged**
 - Open follow-ups: section 7
 
 ## 1. Context
 
-Every key, salt, nonce and unguessable identifier Pigeon makes starts as output of a random generator. Spec §3.13.5
+Every key, salt, nonce and unguessable identifier Pigeon makes starts as output of a random generator. ADR 0001 section 2.7.1
 rule 9 fixed **which** generator each crate calls (`rand09::rngs::OsRng` in `pigeon-crypto`, `rand::rngs::SysRng`
 elsewhere, never `ThreadRng`), but nothing said what happens when the generator is **weak** instead of absent, which
 values could survive a weak generator, or what the process does when the generator fails. This ADR fixes the threat
@@ -31,7 +30,7 @@ Every draw site is listed in the inventory of section 3.3 (column "Made in"); se
 **Out of scope: a compromised operating system or hypervisor.** Whoever controls the kernel, the hypervisor or the
 process's memory reads the seed, the root key and every session key directly; making the generator stronger
 changes nothing for them. The same holds for malware running as the user on desktop (it can read the process or
-the keystore through the user's session; spec §3.4 and ADR 0008 deal with that, not this ADR).
+the keystore through the user's session; ADR 0001 section 2.7.2 and ADR 0008 deal with that, not this ADR).
 
 **In scope: a generator whose output is weak or repeated while the rest of the system is honest.** Known classes,
 each with a real precedent:
@@ -99,7 +98,7 @@ Why this shape:
   get the same nonce under the same key have the same plaintext and AAD (up to a 2^-96 collision of the 96-bit
   output), so their ciphertexts and tags are identical and nothing leaks (no keystream reuse, no GHASH-key
   recovery). With a uniform `R` the nonce is a uniform 96-bit value, exactly as today. This is the
-  misuse-resistance of a synthetic IV (the argument behind RFC 8452), obtained without changing the AEAD that spec §3.3
+  misuse-resistance of a synthetic IV (the argument behind RFC 8452), obtained without changing the AEAD that ADR 0002 section 2.1.1
   fixes.
 - **Values made many times carry a counter.** Values a device or node makes repeatedly (identifiers, challenge
   nonces) put a process-local counter and the wall-clock start time in `context`, so a constant `R` still yields
@@ -311,7 +310,7 @@ a predictable generator; it puts a Pigeon construction under every session key (
 **libsignal `Fingerprint` draws no randomness.** Read from source, libsignal `b2a5c30`,
 `rust/protocol/src/fingerprint.rs`: `Fingerprint::new` (l.194-209) and `get_fingerprint` (l.160-192) are SHA-512 over their
 arguments and take no generator; the file imports `rand` only inside its `#[cfg(test)]` module (l.219, l.363, l.428 and l.483). The account safety
-number of `pigeon-crypto` (`SafetyNumber::between`, spec §3.13.9) is a pure function of two public keys and
+number of `pigeon-crypto` (`SafetyNumber::between`, ADR 0001 section 2.11.1) is a pure function of two public keys and
 adds no row to section 3.3.
 
 **OpenMLS (note for the MLS build, F4).** Read from source, `openmls_rust_crypto` 0.6.0 `src/provider.rs`: the
@@ -517,7 +516,7 @@ when they are not; (e) build scripts of dependencies are not members and are not
    path, a census of the dependency graph, and a per-function allowance in the draw-site scan. The compiler-level
    `keylint` rules V and (c) that held it before are retired;
    the data of the scans is one file, `tools/guards/src/random_sites.rs` (`DRAW_SITES`, `GENERATOR_TYPES`,
-   `RNG_IMPL_SITES`). `docs/dev.md`, "The randomness rules", describes the mechanism; this rule states what it holds.
+   `RNG_IMPL_SITES`). The mechanism is the draw-site scan `tools/guards/src/drawsite.rs`, the implementation scan `tools/guards/src/rngimpl.rs`, the census of `random_sites.rs` and the `disallowed-types` rows of `crates/crypto/clippy.toml`; this rule states what it holds.
    - *Generator types by rows.* `GENERATOR_TYPES` (`rand_core::OsRng`, `getrandom::SysRng`,
      `rand::rngs::ThreadRng`, `rand::rngs::mock::StepRng`) are `disallowed-types` rows of `crates/crypto/clippy.toml`
      and `tools/guards/clippy-bans.toml`. clippy matches the defining item, so a type reached through any re-export
@@ -553,7 +552,7 @@ Each note holds, word for word, the module doc that the named file had before it
 
 **Module notes: `crates/crypto/src/device_auth.rs`.**
 
-The device authentication key (spec §3.2).
+The device authentication key (ADR 0025 section 10).
 
 Each device owns a Curve25519 key pair, separate from the account identity,
 that signs mailbox challenges with `XEdDSA`. The public half travels in the
@@ -582,8 +581,7 @@ feature.
 **Module notes: `crates/crypto/src/local_protection/device_key_wrap.rs`.**
 
 The device authentication key, sealed under the root key for the
-`SQLCipher` store (spec §3.2: the private half stays on the device; spec
-§3.3: everything local is encrypted under the root key).
+`SQLCipher` store (ADR 0025 section 10: the private half stays on the device; ADR 0002 section 2.1.1: everything local is encrypted under the root key).
 
 ```text
 wrapped form    = version (1) ‖ nonce (12) ‖ sealed key (32) ‖ GCM tag (16)   61 bytes
@@ -605,7 +603,7 @@ wrapped device key cannot be opened as a database key or the other way
 round. The seal, the open and the AAD are in `seal.rs`.
 
 **The registration id is in the AAD.** The device's `registration_id`
-(spec §3.2) is stored next to the wrapped key and is public, so nothing
+(ADR 0025 section 10) is stored next to the wrapped key and is public, so nothing
 else would notice an edit of it; with the id authenticated here, a record
 whose id was changed does not open, and the key and the id stay one pair.
 
@@ -622,7 +620,7 @@ id, and then the two records are identical and leak nothing.
 
 The mailbox key `MK` and the mailbox write key `WK`, sealed under the root
 key for the `SQLCipher` store (ADR 0021 section 2.2: "inside `SQLCipher`";
-spec §3.3: everything local is encrypted under the root key).
+ADR 0002 section 2.1.1: everything local is encrypted under the root key).
 
 ```text
 wrapped form    = version (1) ‖ nonce (12) ‖ sealed scalar (32) ‖ GCM tag (16)   61 bytes
@@ -683,7 +681,7 @@ R1). The opened scalar is decrypted straight into its zeroizing heap block.
 
 **Module notes: `crates/crypto/src/local_protection/seal.rs`.**
 
-The one AES-256-GCM under the root key (spec §3.3), and the one under a wrap
+The one AES-256-GCM under the root key (ADR 0002 section 2.1.1), and the one under a wrap
 key: one typed sealer and one typed opener per kind of record.
 
 | Kind | Sealer takes | AAD built here |
@@ -924,10 +922,10 @@ resumed twice repeats the context too) stays named in ADR 0013 section 6.
 
 A uniform whole number below a bound, drawn from the hedged generator
 (ADR 0013 section 3.3 rows 32 to 34): the delay before a write-key rotation
-(spec §4.5.7) and the interval and node of a re-check of the own device
+(ADR 0021 section 2.6.1) and the interval and node of a re-check of the own device
 list (ADR 0027 O1).
 
-Spec §4.5.7 asks for a draw "by rejection sampling, with no modulo bias".
+ADR 0021 section 2.6.1 asks for a draw "by rejection sampling, with no modulo bias".
 A try is one hedged value of 8 bytes (ADR 0013 section 3.2, `S = HK`, `X`
 empty, `context = start time ‖ counter` of the use's own domain), read as a
 big-endian `u64` `x`. With the bound `n`, the last `2^64 mod n` values of
@@ -1000,7 +998,7 @@ Asking the user to move the mouse or the phone at account creation, and mixing t
    the user (and on the web by the page's scripts), so the samples are not secret from exactly the attacker who
    might also weaken the generator.
 4. **It adds friction at account creation**, the step where the user already writes down and confirms the seed
-   (spec §3.5), for no measurable gain.
+   (ADR 0001 section 2.5.2), for no measurable gain.
 5. **On the web, motion sensors need a permission** (iOS Safari `DeviceMotionEvent.requestPermission()`, the
    `accelerometer`/`gyroscope` permission policy), which adds a prompt and fails on desktops without sensors.
 
@@ -1017,7 +1015,7 @@ change residual risk R1 measurably.
 - **Fully deterministic values (derivation without `R`).** With a good generator the hedged form is never weaker,
   and a derivation without fresh input makes every past "random" value a pure function of the secret, so one later
   secret leak reveals all of them and repeated wraps always reveal their equality.
-- **AES-GCM-SIV for the wraps.** Spec §3.3 fixes AES-256-GCM with AAD; binding the hedged nonce to the
+- **AES-GCM-SIV for the wraps.** ADR 0002 section 2.1.1 fixes AES-256-GCM with AAD; binding the hedged nonce to the
   plaintext and the AAD gives these wraps the same nonce-misuse property without a format change or a new AEAD.
 - **The password or the ADR 0008 factor as a hedge secret.** The password has low entropy; the factor exists only on
   some tiers (3.2).
@@ -1032,7 +1030,7 @@ change residual risk R1 measurably.
 - Pigeon-derived salts, nonces, keys and identifiers hedged with a hedge secret of section 3.2 (every row of section 3.3 whose rule is "Hedged", except row 25; row 3 only when a seed is in memory, section 3.4; row 12 only once the node hedge key exists) stay unpredictable to an outsider if either the generator or the device secret is good; row 25, whose secret is shared, gets G2 only; and an AES-GCM nonce can repeat under one key only together with its plaintext and
   AAD (G1, G2).
 - A failing or grossly broken generator stops the process before any value is used (G3).
-- Three new crate-private pieces in `pigeon-crypto` (C1 to C3), one registered `pigeon.random.` domain per derived row of section 3.3 (spec §3.13.10, `crates/proto/src/signing_domains.rs`), and one new secret type
+- Three new crate-private pieces in `pigeon-crypto` (C1 to C3), one registered `pigeon.random.` domain per derived row of section 3.3 (ADR 0001 section 2.3.1, `crates/proto/src/signing_domains.rs`), and one new secret type
   (`HK`).
 
 Residual risks (G4):
@@ -1042,26 +1040,26 @@ Residual risks (G4):
   that first one, so its quality bounds the account's. Mitigated only by the OS generator's own design (3.1).
   **Bound:** a stuck, all-zero or failing source is refused before the first value is drawn and the process aborts;
   what passes the check is the OS generator's output. **Pins:** `the_health_check_refuses_zero_constant_and_failing_generators`
-  and `every_refusal_aborts_the_process_with_the_fixed_line` (`crates/crypto/src/random.rs`). **Closed by** planned work (not built yet): the same health check at the start of the desktop client and the web Worker. Accepted by the security lead.
+  and `every_refusal_aborts_the_process_with_the_fixed_line` (`crates/crypto/src/random.rs`). **Closed by** the generator health check at client start work, before Gate M4 (planned work, not built yet): the same health check at the start of the desktop client and the web Worker. Accepted by the security lead.
 - **R2** Values drawn inside libsignal (row 14), OpenMLS (row 17, until the OpenMLS provider uses the crypto generator), libp2p (row 18) and `SQLCipher` (row 19)
   are not hedged; libsignal signatures are (row 15). libsignal key generation stays unhedged by a user decision
   (F5: not in v1, revisit later); its draws still go through the aborting path of 3.6. **Pins:**
   `the_aborting_generator_fills_and_varies` and `every_refusal_aborts_the_process_with_the_fixed_line`
-  (`crates/crypto/src/random.rs`). **Closed by** planned work (not built yet): the OpenMLS provider draws from the crypto
+  (`crates/crypto/src/random.rs`). **Closed by** the OpenMLS provider on the crypto generator work, before Gate M6, and the unhedged dependency draws work, before Gate M5 (planned work, not built yet): the OpenMLS provider draws from the crypto
   generator, and the seed row of the planned guard work covers the libp2p and other dependency draws without
   the hedge (`SQLCipher` row 19 among them). Accepted by the security lead.
 - **R3** Libraries that panic on generator failure (`ThreadRng`, `from_entropy`, `UnwrapErr(SysRng)` in hpke-rs) do
   not go through the abort of C3; under `panic = "unwind"` a caught panic may let the process continue. No value is
   returned from a failed draw, so this is a consistency risk, not a weak-value risk. **Bound:** our own draws abort
   the process on any refusal; a library panic returns no value. **Pins:** `every_refusal_aborts_the_process_with_the_fixed_line`
-  (`crates/crypto/src/random.rs`) and `an_all_zero_r_aborts_the_draw` (`crates/crypto/src/random/uniform/tests.rs`). **Closed by** planned work (not built yet): the
+  (`crates/crypto/src/random.rs`) and `an_all_zero_r_aborts_the_draw` (`crates/crypto/src/random/uniform/tests.rs`). **Closed by** the OpenMLS provider on the crypto generator work, before Gate M6, and the unhedged dependency draws work, before Gate M5 (planned work, not built yet): the
   OpenMLS provider, and with it hpke-rs, draws through the abort of C3, and the seed row of
   the planned guard work covers `ThreadRng` in libp2p. Accepted by the security lead.
 - **R4** Clones of a running VM (or a VM resumed twice from one snapshot) share `HK`, the process start time and the counters, and may repeat `R`, so their hedged values, the root key and the device key (rows 3 and 9) included, can be equal across clones;
   this is the state-duplication problem of any cloned device and is not solved by randomness. The same holds under
   any **constant `R`** (a stuck generator that the health check did not catch, or a clone): the wrap salts of
   row 5 depend only on `HK` and the preamble, so the **no-password HKDF salt repeats for a given preamble** and every
-  no-password wrap of that root key and factor gets the same wrap key, which is the situation spec §3.3.6
+  no-password wrap of that root key and factor gets the same wrap key, which is the situation ADR 0002 section 2.6.1
   (a finding of the security lead's review) avoids with a per-wrap salt. It stays safe: the nonce is bound to the plaintext and the
   AAD (section 3.2), so the repeated wraps are byte-identical encryptions of the same root key, with no nonce reuse
   over different inputs, and a leaked wrap key opens only wraps of the root key it was made for, so it gives nothing
@@ -1074,7 +1072,7 @@ Residual risks (G4):
   profile; on Linux since 5.18 the kernel reseeds on a VM generation change (section 3.1), and other platforms have no
   such reseed. Likewise a password wrap keeps its Argon2 salt across password changes, so an
   attacker holding an old and a new wrap of one user tests each guess against both for one Argon2 cost; the salt's
-  job, separating users, is kept by `HK`. With a working generator both salts are fresh per wrap, as spec §3.3.7
+  job, separating users, is kept by `HK`. With a working generator both salts are fresh per wrap, as ADR 0002 section 2.7.1
   requires. Under a constant `R` the database key of row 7 also repeats for a given root key (its only inputs are `HK`
   and the format version); it is made once per root key (at profile creation, and again only by the rotation above,
   after a new `HK`), so this matters only for a profile re-created from the same root key.
@@ -1094,7 +1092,7 @@ Residual risks (G4):
   build of phase 3.
 - **F5 — decided, no work item.** Whether libsignal receives a hedged generator (row 14): **no, not in v1** (a user decision);
   libsignal key generation keeps the plain OS generator through the aborting draw path of 3.6; revisit later.
-- F1 (rows 9, 23 and 24) and F6 (the guard of the draw sites) are done; F2 (row 10) is withdrawn (spec §4.5.10).
+- F1 (rows 9, 23 and 24) and F6 (the guard of the draw sites) are done; F2 (row 10) is withdrawn (ADR 0021 section 2.9.1).
 
 ## 8. References
 

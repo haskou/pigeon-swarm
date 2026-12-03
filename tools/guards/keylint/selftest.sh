@@ -240,7 +240,7 @@ check "a build run that passes counts one" 1 "$(counted judged_builds build_verd
 check "a build run that is refused counts none" 0 "$(counted judged_builds build_verdict "$(drop_nth "$build_log" 'crate-name pigeon_keylint' 1)")"
 
 # The planted tables: every row names a folder that exists and the rows cover each element of the holders
-# (docs/dev.md, "Key-type lint: the unstable gates").
+# (the unstable gates of the keylint driver).
 fixtures=$here/fixtures
 cases=$fixtures/unstable-features/cases.tsv
 check "every case of cases.tsv names a crate folder with a manifest" 0 "$(grep -v '^#' "$cases" | awk -F'\t' '{print $2}' | while read -r crate; do [ -f "$fixtures/unstable-features/$crate/Cargo.toml" ] || echo "$crate"; done | grep -c . || true)"

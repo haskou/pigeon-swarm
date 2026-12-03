@@ -25,7 +25,8 @@ Pigeon Swarm is meant to give communities channels, direct messages and shared s
 - **Desktop, mobile and web, plus bots.** One client for all, and an SDK with a Node.js binding for bots.
 
 For the architecture of what is built, see [how Pigeon Swarm works](docs/architecture/how-it-works.md).
-For the full design, see the [v1 design](docs/architecture/v1-design.md).
+Its section [What happens when you use it](docs/architecture/how-it-works.md#what-happens-when-you-use-it) is the quickest way in.
+The decisions behind the design are recorded in [`docs/adr/`](docs/adr/).
 
 ## How it compares
 
@@ -50,6 +51,15 @@ The user guide explains what works today: the [command-line client](docs/guide/c
 ## For developers
 
 Rust is not needed on the host: everything is built inside Docker with `./dev`, for example `./dev cargo test`. See [`docs/dev.md`](docs/dev.md). The crates are in [`crates/`](crates/), the client is in [`apps/client/`](apps/client/), and decisions are recorded in [`docs/adr/`](docs/adr/). Before you contribute, read [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## Previous version
+
+Pigeon Swarm is a rewrite. The first version is archived and read-only:
+
+- [`haskou/pigeon-swarm-legacy`](https://github.com/haskou/pigeon-swarm-legacy), the whole project.
+- [`haskou/pigeon-swarm-node-legacy`](https://github.com/haskou/pigeon-swarm-node-legacy), the node.
+- [`haskou/pigeon-swarm-ui-legacy`](https://github.com/haskou/pigeon-swarm-ui-legacy), the user interface.
+- [`haskou/pigeon-swarm-crypto-legacy`](https://github.com/haskou/pigeon-swarm-crypto-legacy), the cryptography library.
 
 ## License
 

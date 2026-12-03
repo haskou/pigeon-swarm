@@ -429,7 +429,7 @@ the 1.15 GiB (computed, ADR 0021 section 2.14). That is a stated residual (ADR
 0021 section 2.14, and the threat model section 2.9), and it is inside the memory
 budget below: the defaults are sized for a host of 2 GiB with QUIC off. If you turn QUIC on, its streams hold at most about 15 percent more
 than this (1.31 GiB, derived from the library source, not measured), and QUIC
-stays off by default until the distributed DoS run of milestone M5.
+stays off by default until a distributed DoS run in a later release.
 
 The directory read budget has no share per source prefix, like the mailbox one:
 eight source prefixes at the connection and stream limits can fill it, and while they

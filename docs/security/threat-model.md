@@ -5,62 +5,61 @@ This page lists who can attack Pigeon Swarm, what each attacker can and cannot d
 It restates decisions that are made elsewhere; it makes none. Every claim links the section that decides it. If this
 page and a linked section disagree, the linked section wins.
 
-Links: the [design spec](../architecture/v1-design.md) is the highest authority, then the decision records (ADRs)
-in [`docs/adr/`](../adr/).
+Links: the decision records (ADRs) in [`docs/adr/`](../adr/) are the highest authority.
 
 ## 1. What is protected
 
-- Message content is end-to-end encrypted, and no node receives anything it could decrypt ([spec §3.4, invariant 5](../architecture/v1-design.md#34-invariants-on-secrets)).
-- End-to-end encryption (E2EE) from day one. One exception, decided on 2026-10-24: public communities (a later phase) are not end-to-end encrypted, are opt-in per community and never apply to conversations ([spec §1](../architecture/v1-design.md#1-decisions)). Public communities are not built.
-- Private keys and the seed never exist in clear outside the device's memory. On disk they are only inside SQLCipher ([spec §3.4, invariant 2](../architecture/v1-design.md#34-invariants-on-secrets)).
-- The root key is wrapped under the password and, where the device has one, a hardware second factor; the root key in turn wraps the key of the SQLCipher database ([spec §3.3](../architecture/v1-design.md#33-local-key-protection); [spec §3.3.6](../architecture/v1-design.md#336-combining-password-and-factor-hkdf-labels)).
-- Without devices and without the seed, the account is unrecoverable. This is by design ([spec §3.5](../architecture/v1-design.md#35-recovery)).
-- A device lost under tier T1 recovers the identity through the seed, and the local data of that device is lost: its history copy, its drafts and the contents of its OS credential store (the ADR 0008 keystore), including the T1 factor value ([spec §3.5](../architecture/v1-design.md#35-recovery)).
+- Message content is end-to-end encrypted, and no node receives anything it could decrypt ([ADR 0001 §2.7.2, invariant 5](../adr/0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5)).
+- End-to-end encryption (E2EE) from day one. One exception, decided on 2026-10-24: public communities (a later phase) are not end-to-end encrypted, are opt-in per community and never apply to conversations. Public communities are not built.
+- Private keys and the seed never exist in clear outside the device's memory. On disk they are only inside SQLCipher ([ADR 0001 §2.7.2, invariant 2](../adr/0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5)).
+- The root key is wrapped under the password and, where the device has one, a hardware second factor; the root key in turn wraps the key of the SQLCipher database ([ADR 0002 §2.1.1](../adr/0002-password-kdf.md#211-local-key-protection-the-scheme-and-its-rules); [ADR 0002 §2.6.1](../adr/0002-password-kdf.md#261-combining-password-and-factor-hkdf-labels)).
+- Without devices and without the seed, the account is unrecoverable. This is by design ([ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery)).
+- A device lost under tier T1 recovers the identity through the seed, and the local data of that device is lost: its history copy, its drafts and the contents of its OS credential store (the ADR 0008 keystore), including the T1 factor value ([ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery)).
 
 ## 2. Attacker classes
 
 ### 2.1 Network and node attackers
 
-The claim table below is the one of [spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn): what each actor can learn and what it cannot, in the order of the spec.
+The claim table below says what each actor can learn and what it cannot.
 
 | Actor | Can learn | Cannot learn |
 |---|---|---|
-| Gateway node | Your IP, which mailboxes you request, when, padded sizes. For a mailbox whose registration it holds: its mailbox key and write key, random and in no record, so **not** the device or the account behind it (user decision 2026-10-24; ADR 0021). It can still tie a mailbox to your account by the IP and timing of your account-named requests from the same address (not protected in v1, below); the client never sends own-mailbox requests and account-named requests on one connection ([spec §4.5.12](../architecture/v1-design.md#4512-connections-the-two-connection-rule)). For every blob: the sender's account and device id, from the envelope header in clear (until M4, [spec §1](../architecture/v1-design.md#1-decisions), decision log 2026-11-08) | Content, keys, password; the device or account behind a mailbox from any key or record |
+| Gateway node | Your IP, which mailboxes you request, when, padded sizes. For a mailbox whose registration it holds: its mailbox key and write key, random and in no record, so **not** the device or the account behind it (user decision 2026-10-24; ADR 0021). It can still tie a mailbox to your account by the IP and timing of your account-named requests from the same address (not protected in v1, below); the client never sends own-mailbox requests and account-named requests on one connection ([ADR 0021 §2.13.1](../adr/0021-mailbox-write-permission.md#2131-connections-the-two-connection-rule-values-and-rules)). For every blob: the sender's account and device id, from the envelope header in clear (until M4, decision log 2026-11-08) | Content, keys, password; the device or account behind a mailbox from any key or record |
 | Node of a linking code | That an account adds a device, when, and the addresses of both devices (the provisioning names the account in its clear header like any blob, until M4); not the seed, the grants or their number | Not protected in v1 |
-| Node that holds a newly linked device's intro queue | When the account holds more grants than the provisioning carries: that the account's existing device writes into that queue, which is named by the account by design, right after it lists a new device, and from the number and size of those messages a coarse count of the grants beyond the provisioning ([spec §3.8.11](../architecture/v1-design.md#3811-the-grants-that-did-not-fit-the-overflow-batches)); not the grants, their senders or any mailbox of the new device (the grants never go through a mailbox, so no mailbox is tied to the account) | Not protected in v1 |
-| Swarm node | That a mailbox exists and its padded volume; its two random public keys, with which it verifies reads and writes ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)); for every stored blob, the sender's account and device id (envelope header; until M4, [spec §1](../architecture/v1-design.md#1-decisions), decision log 2026-11-08) | Content; the recipient device or account from any key or record (ADR 0021) |
-| Node serving or forwarding a record or bundle fetch ([spec §4.9.11](../architecture/v1-design.md#4911-what-a-node-learns-from-fetches-privacy)) | The raw `account_id` (and device id) asked for, the time and the requester's IP, so who looks up whom; a bundle fetch also says that this address is about to open a session with that device. It also sees, for a publisher, its IP and when it published | Who the requester is as an account (a fetch carries no identity, key or signature), whether the pool of one-time prekeys is empty or the limit was hit (the answer is the same), any key it can use |
+| Node that holds a newly linked device's intro queue | When the account holds more grants than the provisioning carries: that the account's existing device writes into that queue, which is named by the account by design, right after it lists a new device, and from the number and size of those messages a coarse count of the grants beyond the provisioning ([ADR 0025 §9.11](../adr/0025-device-linking-bundle.md#911-the-grants-that-did-not-fit-the-overflow-batches)); not the grants, their senders or any mailbox of the new device (the grants never go through a mailbox, so no mailbox is tied to the account) | Not protected in v1 |
+| Swarm node | That a mailbox exists and its padded volume; its two random public keys, with which it verifies reads and writes ([ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules)); for every stored blob, the sender's account and device id (envelope header; until M4, decision log 2026-11-08) | Content; the recipient device or account from any key or record (ADR 0021) |
+| Node serving or forwarding a record or bundle fetch ([ADR 0014 §2.11](../adr/0014-identity-record-transport.md#211-what-a-node-learns-from-fetches-privacy)) | The raw `account_id` (and device id) asked for, the time and the requester's IP, so who looks up whom; a bundle fetch also says that this address is about to open a session with that device. It also sees, for a publisher, its IP and when it published | Who the requester is as an account (a fetch carries no identity, key or signature), whether the pool of one-time prekeys is empty or the limit was hit (the answer is the same), any key it can use |
 | Bridge node | Your public identity records in both networks | Nothing private |
-| Node host | The accounts that claim and reclaim the node, the old one and the new one ([spec §4.6.18](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)) | — |
-| Members and administrators of two networks | The owner account that each admission records ([spec §4.2](../architecture/v1-design.md#42-networks), [spec §4.6.2](../architecture/v1-design.md#462-signed-messages)), so every owner's member nodes in both networks; for an administrator also the node named by its attestation ([spec §4.6.18](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator) AP2; ADR 0023 R7) | — |
-| Member node of a private network | Which witnesses are online and when, from their votes and head messages ([spec §4.6.11](../architecture/v1-design.md#4611-the-witness-vote-and-the-head-message); ADR 0024 R-W7) | Any key |
+| Node host | The accounts that claim and reclaim the node, the old one and the new one (not built yet) | — |
+| Members and administrators of two networks | The owner account that each admission records (not built yet), so every owner's member nodes in both networks; for an administrator also the node named by its attestation (not built yet; ADR 0023 R7) | — |
+| Member node of a private network | Which witnesses are online and when, from their votes and head messages (not built yet; ADR 0024 R-W7) | Any key |
 | Malicious node | Can refuse to serve or to store | Read or forge. Losses are detected with encrypted acknowledgements |
 | Network scanner (without key or certificate) | That the node listens and on how many ports; that it is a node of a Pigeon private network if the same port answers over TCP (24 bytes and silence) and over QUIC. In networks with QUIC turned on: the node's PeerId in each network, stable even if it changes IP, and that it is libp2p | Which network each port belongs to, its members, the content |
 | Whoever controls an announced address of a member | In networks with QUIC turned on: the PeerId in that network of the node that connects to it | The same as the scanner |
 | Global traffic observer | Timing patterns | Content |
 | Anyone who can read the swarm of a network where the user **published** the handle | The `HandleEntry`: `name`, `AccountId`, identity key, and (through `IdentityDoc`) which networks list the identity. A handle is a stable pseudonym, so it links the identity across the networks where it is published, and to the real person if the user uses a real name | The real name, email or phone number (none is ever collected) |
-| Anyone who can read the swarm of a network where the handle is **not** published (the default for a new network) | The `AccountId`, `IdentityDoc`, `DeviceList` and `Profile` as before; no username. A lookup or a search for the handle there finds nothing, but the lookup itself reaches them (see the lookup row below) | The username, even if it is public in another network (bridge nodes never copy `HandleEntry`, [spec §3.6.4](../architecture/v1-design.md#364-binding-to-the-accountid-and-publication-per-network)) |
+| Anyone who can read the swarm of a network where the handle is **not** published (the default for a new network) | The `AccountId`, `IdentityDoc`, `DeviceList` and `Profile` as before; no username. A lookup or a search for the handle there finds nothing, but the lookup itself reaches them (see the lookup row below) | The username, even if it is public in another network (bridge nodes never copy `HandleEntry`, not built yet) |
 | Anyone who can read the name key of a network | For each name, the list of accounts that chose "findable by name" for it in that network (`HandleEntry` of each: name, `AccountId`, identity key), i.e. a directory of the names in use; names can be tried one by one, there is no list-all of names | Accounts that did not publish in that network, or published for full-handle lookup only (state 2) |
-| Node serving a search by name, in any network the client queries | The name key searched, and with it the name: the key is a hash, but a guessed name is confirmed by hashing it; and when; also in a network where nobody published it. The client queries only the network the search was opened from unless the user chooses others ([spec §3.6.6](../architecture/v1-design.md#366-how-clients-show-it-anti-impersonation)) | Who asked, if the client uses the same path as other reads |
-| Node serving a handle lookup, in any network the client queries | The index key, and with it the handle looked up: the key is a hash, but anyone who can guess the name and knows the suffix confirms the guess. This happens **also in a network where the target did not publish**: the lookup there finds nothing but still sends the key. The client therefore queries only the network the search was opened from, unless the user chooses others ([spec §3.6.6](../architecture/v1-design.md#366-how-clients-show-it-anti-impersonation)) | Who asked, if the client uses the same path as other reads; the content of any conversation |
-| Attacker trying to squat or impersonate | Create an identity whose handle has the same `name`; try to match a victim's suffix, which would cost about 2^80 key generations (impractical), or only the 4-character display prefix (about 2^20, cheap, so the prefix is a convenience, not a proof); **appear as plain `alice`** where the real owner did not publish a handle, or where the client has not seen them, because the bare name is shown when the client sees no duplicate; fill the 8 slots of a full-handle key, or the 32 slots of a name key (cheap, because the name key has no suffix: the real account may then be missing from a search by name, [spec §3.6.4](../architecture/v1-design.md#364-binding-to-the-accountid-and-publication-per-network)); enumerate a name only by guessing `name#SUFFIX`, since there is no list-all. **Replay:** an old entry still inside its 90 days can be served by a node that never saw the newer entry or its withdrawal, so a client that reaches only such nodes sees a stale name until that entry expires (at most 90 days from its `published_at`) | Take over an existing `AccountId`, forge or alter an entry, produce a full-handle collision, or pass the safety-number check. Each holds only against a classical attacker; for an attacker with a quantum computer, see [threat model §2.12](#212-an-attacker-with-a-quantum-computer-open-residuals) |
+| Node serving a search by name, in any network the client queries | The name key searched, and with it the name: the key is a hash, but a guessed name is confirmed by hashing it; and when; also in a network where nobody published it. The client queries only the network the search was opened from unless the user chooses others (not built yet) | Who asked, if the client uses the same path as other reads |
+| Node serving a handle lookup, in any network the client queries | The index key, and with it the handle looked up: the key is a hash, but anyone who can guess the name and knows the suffix confirms the guess. This happens **also in a network where the target did not publish**: the lookup there finds nothing but still sends the key. The client therefore queries only the network the search was opened from, unless the user chooses others (not built yet) | Who asked, if the client uses the same path as other reads; the content of any conversation |
+| Attacker trying to squat or impersonate | Create an identity whose handle has the same `name`; try to match a victim's suffix, which would cost about 2^80 key generations (impractical), or only the 4-character display prefix (about 2^20, cheap, so the prefix is a convenience, not a proof); **appear as plain `alice`** where the real owner did not publish a handle, or where the client has not seen them, because the bare name is shown when the client sees no duplicate; fill the 8 slots of a full-handle key, or the 32 slots of a name key (cheap, because the name key has no suffix: the real account may then be missing from a search by name; not built yet); enumerate a name only by guessing `name#SUFFIX`, since there is no list-all. **Replay:** an old entry still inside its 90 days can be served by a node that never saw the newer entry or its withdrawal, so a client that reaches only such nodes sees a stale name until that entry expires (at most 90 days from its `published_at`) | Take over an existing `AccountId`, forge or alter an entry, produce a full-handle collision, or pass the safety-number check. Each holds only against a classical attacker; for an attacker with a quantum computer, see [threat model §2.12](#212-an-attacker-with-a-quantum-computer-open-residuals) |
 
 **Not built.** The rows of the swarm node, the bridge node, the node host, the members and administrators of two networks, the member node of a private network, the network scanner, whoever controls an announced address, and the six rows about handles and names state a design with no code yet. [The node guide](../guide/node.md) says that swarm storage, private networks and governance are not part of the node, and no client publishes a handle. The rows of the gateway node, the node of a linking code, the node that holds an intro queue, the node that serves a fetch and the malicious node describe built surfaces.
 
-Not protected in v1 (left for later phases): onion routing or OHTTP to hide the IP from the gateway (the client card of milestone M4 that reads mailboxes through a relay hop hides the reader's IP from the serving node only), resistance to a global observer (a relay and a node that collude are one), and **deniability of contact** (user decision 2026-10-24): the session binding of CB1 ([spec §3.11.4](../architecture/v1-design.md#3114-the-bound-reply-session-cb1)) is a signature by the sender's device, so a receiver could prove to others that the sender's device started a session with it (never any message content); the receiver discards the signature right after verifying it. Who sends to whom is hidden from every storing node by the adapted sealed sender, placed in milestone M4 before the v1 release gate ([spec §1](../architecture/v1-design.md#1-decisions), decision log, 2026-11-08).
+Not protected in v1 (left for later phases): onion routing or OHTTP to hide the IP from the gateway (the client card of milestone M4 that reads mailboxes through a relay hop hides the reader's IP from the serving node only), resistance to a global observer (a relay and a node that collude are one), and **deniability of contact** (user decision 2026-10-24): the session binding of CB1 ([ADR 0011 §2.6.3](../adr/0011-identity-signing-domains.md#263-the-bound-reply-session-cb1)) is a signature by the sender's device, so a receiver could prove to others that the sender's device started a session with it (never any message content); the receiver discards the signature right after verifying it. Who sends to whom is hidden from every storing node by the adapted sealed sender, placed in milestone M4 before the v1 release gate (decision log, 2026-11-08).
 
-**The sender's records in the first message (user decision 2026-10-24, [spec §3.11.1](../architecture/v1-design.md#3111-the-records-in-the-first-message-frame-sizes-bucket)).** They travel inside the encrypted, padded plaintext ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)). "Before" is the design in which the receiver fetched the sender's records from a node.
+**The sender's records in the first message (user decision 2026-10-24, [ADR 0011](../adr/0011-identity-signing-domains.md#the-records-in-the-first-message-frame-sizes-bucket)).** They travel inside the encrypted, padded plaintext ([ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules)). "Before" is the design in which the receiver fetched the sender's records from a node.
 
 | Actor | Before | After |
 |---|---|---|
 | Recipient device | The sender's `IdentityDoc` and `DeviceList` from a fetch, if it reached a node that holds them | The same records, from the message; it decrypts, verifies them, then binds the session to the sender's device |
 | Recipient mailbox node | The rows above: the sender's account and device id (envelope header), the mailbox id and its two random public keys (these name neither the recipient device nor its account), IPs, sizes, times | Unchanged; a record-carrying message is in the 16 KiB bucket or larger, so its size marks it |
 | Replica nodes | As the mailbox node, without the clients' IPs | Unchanged |
-| Node serving a record or bundle fetch | The sender's bundle fetch (this IP opens a session with that device), and at receive time the receiver's record fetch (this IP receives from that account) | No fetch at receive time. A reply goes out on the bound session (CB1, [spec §3.11.4](../architecture/v1-design.md#3114-the-bound-reply-session-cb1)): no bundle fetch for it, but one fetch of the sender's `DeviceList` before the first reply on each record in state `0x01` (once per new device address bound by CB1) (this IP is interested in that account) |
+| Node serving a record or bundle fetch | The sender's bundle fetch (this IP opens a session with that device), and at receive time the receiver's record fetch (this IP receives from that account) | No fetch at receive time. A reply goes out on the bound session (CB1, [ADR 0011 §2.6.3](../adr/0011-identity-signing-domains.md#263-the-bound-reply-session-cb1)): no bundle fetch for it, but one fetch of the sender's `DeviceList` before the first reply on each record in state `0x01` (once per new device address bound by CB1) (this IP is interested in that account) |
 | Swarm readers | The records, in each network where the account publishes them | Unchanged |
 | Wire observers | IPs, timing, padded sizes | Unchanged, except that a short record-carrying message is larger than a short later one |
 
-The records in clear in the envelope were rejected: every node that stores or replicates the blob would get the sender's whole records, and the sender's whole account would be tied to every blob it stores; sealed sender would have to undo it ([spec §3.11.1](../architecture/v1-design.md#3111-the-records-in-the-first-message-frame-sizes-bucket); the reasons are in [ADR 0011 §2.6.2](../adr/0011-identity-signing-domains.md#262-the-senders-records-in-the-first-message)). The mailbox key is random and names no device ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), ADR 0021), so the old map from the sender's mailbox keys to its account no longer exists. Everything on one connection to a node is still linked, whatever the client's `PeerId`: a bundle fetch and a `Put` on one connection tell the node which device the mailbox belongs to, without the key, which is why a client keeps own-mailbox requests and account-named requests on different connections ([spec §4.5.12](../architecture/v1-design.md#4512-connections-the-two-connection-rule), amending ADR 0018 §3.1 item 2).
+The records in clear in the envelope were rejected: every node that stores or replicates the blob would get the sender's whole records, and the sender's whole account would be tied to every blob it stores; sealed sender would have to undo it ([ADR 0011](../adr/0011-identity-signing-domains.md#the-records-in-the-first-message-frame-sizes-bucket); the reasons are in [ADR 0011 §2.6.2](../adr/0011-identity-signing-domains.md#262-the-senders-records-in-the-first-message)). The mailbox key is random and names no device ([ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules), ADR 0021), so the old map from the sender's mailbox keys to its account no longer exists. Everything on one connection to a node is still linked, whatever the client's `PeerId`: a bundle fetch and a `Put` on one connection tell the node which device the mailbox belongs to, without the key, which is why a client keeps own-mailbox requests and account-named requests on different connections ([ADR 0021 §2.13.1](../adr/0021-mailbox-write-permission.md#2131-connections-the-two-connection-rule-values-and-rules), amending ADR 0018 §3.1 item 2).
 
 The mailbox key is not the device authentication key (user decision 2026-10-24): each mailbox has its own random key,
 in no record, and its own write key. Only holders of the write key, which the owner gives inside an end-to-end
@@ -78,30 +77,29 @@ author of the card does not learn the result. That the address of the client rea
 
 Denial of service: each incoming QUIC handshake costs asymmetric cryptography before the node can reject it, and a
 flood with spoofed addresses is limited only by the host's global cap, until address validation (Retry) exists; that is
-why QUIC is off by default in private networks ([spec §9](../architecture/v1-design.md#9-risks-and-points-to-verify); [ADR 0003 §3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic)).
+why QUIC is off by default in private networks ([threat model §3.1](#31-risks-and-points-to-verify); [ADR 0003 §3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic)).
 The membership gate of private networks is a custom construction, reviewed on every transport
-([spec §4.2.3](../architecture/v1-design.md#423-the-membership-gate-custom-construction-security-lead-review)).
+(not built yet).
 The residuals that remain open on the node's connection gate are listed in section 2.9.
 
 ### 2.2 A thief with the disk or a copy of the database
 
 Cannot open the data without the password (or, in the T0 no-password mode, without the chip and the user's presence):
 the wrap key is derived with Argon2id (floor of 256 MiB and t=3 on desktop) and, where a chip exists, combined with the
-hardware factor, which is not on the copied disk ([spec §3.3](../architecture/v1-design.md#33-local-key-protection);
-[spec §3.3.1](../architecture/v1-design.md#331-argon2id-parameters-and-crates);
-[ADR 0008 §2.12, rule 1](../adr/0008-keystore-second-factor.md#212-ps-189-same-user-malware-and-the-chip-threat-note)).
+hardware factor, which is not on the copied disk ([ADR 0002 §2.1.1](../adr/0002-password-kdf.md#211-local-key-protection-the-scheme-and-its-rules);
+[ADR 0002 §2.1.2](../adr/0002-password-kdf.md#212-argon2id-parameters-and-crates);
+[ADR 0008 §2.12, rule 1](../adr/0008-keystore-second-factor.md#212-same-user-malware-and-the-chip-threat-note)).
 How much the disk alone is worth depends on the tier below. The attacker can roll the file back to an older valid copy
 ([ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)). The
 [CLI guide](../guide/cli.md#swap-and-hibernation) recommends OS disk encryption with encrypted swap
 ([ADR 0002 §2.10, R2](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)).
 
-**A password change does not revoke an old key-file copy.** Changing the password only re-wraps the root key ([spec
-§3.3](../architecture/v1-design.md#33-local-key-protection)): the root key and the database key stay the same, and the
+**A password change does not revoke an old key-file copy.** Changing the password only re-wraps the root key ([ADR 0002 §2.1.1](../adr/0002-password-kdf.md#211-local-key-protection-the-scheme-and-its-rules)): the root key and the database key stay the same, and the
 database key is carried over byte for byte inside the key file (`crates/sdk/src/profile/key_protection/change.rs`). That
 key is 32 random bytes made once per profile and wrapped under the root key, never derived from the password, so the
 change has nothing to re-encrypt and nothing it could re-derive
 ([ADR 0002 §2.11](../adr/0002-password-kdf.md#211-the-database-key-is-random-and-wrapped-under-the-root-key-not-derived);
-[spec §3.3](../architecture/v1-design.md#33-local-key-protection)). A
+[ADR 0002 §2.1.1](../adr/0002-password-kdf.md#211-local-key-protection-the-scheme-and-its-rules)). A
 copy of the key file made before the change (a backup, a synchronised folder, a disk image) is still wrapped under the
 old password. That copy together with the old password unwraps the root key and then the database key, and so opens the
 database file of the profile, a copy of it made before the change or after it. The new password protects only the key
@@ -130,7 +128,7 @@ opens as the key it is. This is accepted on the native `SQLCipher` store, for tw
 - An attacker **without the database key** cannot move or edit a row unnoticed, and a part of the file restored on its
   own is refused at the open or, for an overflow page, at the read of its record. A page that fails its HMAC fails the operation with
   `StoreError::ContainerAuthentication`, also on an overflow page, because the store reads `PRAGMA cipher_status` after every
-  statement (spec §3.3.10; `every_op_on_a_tampered_page_fails_and_never_returns_a_changed_value`,
+  statement (ADR 0002 §2.11.1; `every_op_on_a_tampered_page_fails_and_never_returns_a_changed_value`,
   `crates/store/tests/it/database/page_authentication.rs`). The page HMAC covers the page ciphertext, its IV and its
   page number only, so a page of an older copy put back at its own place passes it. Two attacks follow from that: a
   per-page rollback (the records of one leaf page roll back while the others stay current), and an older leaf whose
@@ -154,27 +152,27 @@ opens as the key it is. This is accepted on the native `SQLCipher` store, for tw
   cell of a current record is the exception: the open checks the tags of the local parts of the cells, and
   `quick_check` the overflow chain but not its bytes, so it passes the open and is refused at the read of that record; the record then
   cannot be read, overwritten or deleted (a put, a `replace_if` and a delete check the old row first), the other
-  records stay readable, and the recovery is the seed (spec §3.5). Forging a tag succeeds with probability 2^-256 and
+  records stay readable, and the recovery is the seed (ADR 0001 §2.5.2). Forging a tag succeeds with probability 2^-256 and
   a set collision with at most 2^-255 per try, and each try costs the victim an open (no offline oracle without the
   key). **In session** (a writer of the file while the app runs, §2.3): a read
   can return an earlier whole value of a record, or no value, never a mixed one, until the next open, which refuses
   the file; app writes in between do not repair it, because each write has a new sequence number. **Cost to the
-  user:** a refused open means that the profile does not open, and the seed recovers the account (spec §3.5); the
+  user:** a refused open means that the profile does not open, and the seed recovers the account (ADR 0001 §2.5.2); the
   same attacker could already delete the file. This attacker can therefore only roll the whole file back to an older
   valid copy, which is the accepted risk R7 above, or make one record unreadable with an older overflow page (above). The roll back is bounded by the version floor of the node: a rolled-back device holds a superseded write key
-  or grant, and the node refuses it ([spec §4.5.7](../architecture/v1-design.md#457-revocation-of-the-permission-blocking-own-device-revoke-the-rotation)).
+  or grant, and the node refuses it ([ADR 0021 §2.6.1](../adr/0021-mailbox-write-permission.md#261-revocation-of-the-permission-blocking-own-device-revoke-the-rotation-values-and-rules)).
   That bound covers the registration and the write permission only, not the persisted session ratchets in the same
   file, which a rolled-back file rolls back too, so that later sends reuse message keys, which shows an observer of the
   mailbox no more than a repeated ratchet header (a counter sent twice), because every plain ratchet and session-starting
   message has fresh bytes in its first cipher block
-  ([spec §3.11.2](../architecture/v1-design.md#3112-plain-ratchet-padding-padding-version-2)) (the peer refuses the repeated
+  ([ADR 0011](../adr/0011-identity-signing-domains.md#plain-ratchet-padding-padding-version-2)) (the peer refuses the repeated
   counters, and a blob already read opens again if a node serves it again; a residual of R7, with its cost, in
   [ADR 0002 §2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)).
   The copy also puts back an older list of every contact's devices and the session rows that a revocation had
   deleted. **Sending** to a key that the current list revokes is closed at a current node: the first send to a device
   after each profile open asks a node for the contact's list whatever the stored session says, and an answer that does
-  not come seals nothing ([spec §3.11.4](../architecture/v1-design.md#3114-the-bound-reply-session-cb1), rule R4); what stays is the residual
-  of [spec §4.9.9](../architecture/v1-design.md#499-replay-and-rollback-version-floors), residual R9 of ADR 0014 (a node
+  not come seals nothing ([ADR 0011 §2.6.3](../adr/0011-identity-signing-domains.md#263-the-bound-reply-session-cb1), rule R4); what stays is the residual
+  of [ADR 0014 §2.9](../adr/0014-identity-record-transport.md#29-replay-and-rollback-version-floors), residual R9 of ADR 0014 (a node
   that withholds the newer list). **Receiving** is bounded the same way (user decision of 2026-11-14): a thief who holds
   a revoked device of a contact, with its keys and its session, can still make the copy open a message on the rows and
   the older list it put back, but the message is returned with its text and **no sender**, because a message names its
@@ -189,16 +187,16 @@ opens as the key it is. This is accepted on the native `SQLCipher` store, for tw
 
 The argument holds only for a backend that authenticates the record name together with the value. The web store has no
 such page authentication, so it must bind the record name into the AEAD of each record. That is the work of the web
-store card named in [spec §4.5.5](../architecture/v1-design.md#455-the-write-permission-holders-grants-accepting-a-grant-the-store-rules), and
+store card named in [ADR 0021 §2.5.1](../adr/0021-mailbox-write-permission.md#251-the-write-permission-holders-grants-accepting-a-grant-the-store-rules-values-and-rules), and
 until it is done the web store does not meet this rationale. The store rules for received grants are in the same section.
 Bound, pins, closer and signature: the row "Mailbox records bind their version, network and sender by record name
 only" of [ADR 0021 §4](../adr/0021-mailbox-write-permission.md#4-consequences).
 
-**A restored profile (user decision 2026-11-03, delegated to the safest option on security-lead review).** Restoring an old copy of the profile reuses ratchet keys, loses the messages the peer refuses and can show old messages again: this stays a signed residual ([ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)), since a password-only profile has nowhere to keep a counter a restore cannot rewind. The block leak it allows is not accepted: every plain ratchet message has fresh bytes in its first block ([spec §3.11.2](../architecture/v1-design.md#3112-plain-ratchet-padding-padding-version-2); `PADDING_FRESH_BYTES`, `crates/core/src/padding.rs`). Rows 6 and 7 of [ADR 0029](../adr/0029-gate-residuals.md) are signed.
+**A restored profile (user decision 2026-11-03, delegated to the safest option on security-lead review).** Restoring an old copy of the profile reuses ratchet keys, loses the messages the peer refuses and can show old messages again: this stays a signed residual ([ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)), since a password-only profile has nowhere to keep a counter a restore cannot rewind. The block leak it allows is not accepted: every plain ratchet message has fresh bytes in its first block ([ADR 0011](../adr/0011-identity-signing-domains.md#plain-ratchet-padding-padding-version-2); `PADDING_FRESH_BYTES`, `crates/core/src/padding.rs`). Rows 6 and 7 of [ADR 0029](../adr/0029-gate-residuals.md) are signed.
 
 **Secret pages can reach swap or a hibernation image.** There is no `mlock` and no `MADV_DONTDUMP` yet, and secret
-buffers are plain zeroizing boxes ([spec §3.13.5, rule 11](../architecture/v1-design.md#3135-rules-on-secret-types-and-libsignal-types-adr-0001-27);
-[spec §3.4, invariant 4](../architecture/v1-design.md#34-invariants-on-secrets)).
+buffers are plain zeroizing boxes ([ADR 0001 §2.7.1, rule 11](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types);
+[ADR 0001 §2.7.2, invariant 4](../adr/0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5)).
 
 - *Attacker:* a thief with the disk. While the app is unlocked, the seed, the root key and the other secrets sit in
   ordinary pages that the OS may write to swap, or to a hibernation image when the machine sleeps. Neither is encrypted
@@ -211,8 +209,7 @@ buffers are plain zeroizing boxes ([spec §3.13.5, rule 11](../architecture/v1-d
   dumps where the OS has a way. Until it ships, no card narrows it further, and the page does not claim more than the
   bound.
 
-**Platforms.** Only Linux creates or opens a profile; every other native target refuses before it touches a file (rule:
-[spec §1, row "macOS and Windows move to MPLAT; native targets other than Linux refuse"](../architecture/v1-design.md#1-decisions)).
+**Platforms.** Only Linux creates or opens a profile; every other native target refuses before it touches a file.
 Off unix nothing in `pigeon-platform` can yet prove a key file owner-only or make it so, so no such build may treat a key
 file, a password file or a lock sidecar as protected.
 
@@ -254,7 +251,7 @@ file, a password file or a lock sidecar as protected.
 ### 2.3 Malware running as the same user
 
 This is the class where the tiers differ. The second factor is bound to the device, not to the application
-([spec §9](../architecture/v1-design.md#9-risks-and-points-to-verify)).
+([threat model §3.1](#31-risks-and-points-to-verify)).
 
 **T1 sentence** ([ADR 0008 §2.3 rule 7 (b)](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)),
 verbatim: "an unencrypted Secret Service collection (an empty login password, autologin, a collection stored in clear
@@ -265,7 +262,7 @@ control (the macOS Keychain asks only for items created by another signed app)".
 **T1 on Linux, residual signed by the user on 2026-11-04** ([ADR 0008 §2.3 rule 7 (b)](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)),
 verbatim: "On Linux the 32-byte T1 value crosses the local session bus unencrypted (plain Secret Service session) at set-up and at each unlock. Unwiped copies stay in the D-Bus client buffers of the Pigeon process and in the bus daemon heap until reused, and can reach swap or a hibernation image. A process of the same user or root can read the value on the bus, which it can already do by asking for the item (ADR 0008 2.3 rule 7b). Another user cannot: non-unix addresses are refused and the bus peer uid is checked before the first byte. On a disk stolen without full-disk encryption, such a copy can reduce T1 to T2, password only under Argon2id, never below. The encrypted session is not used: it stops none of these attackers, and its crate form uses a non-cryptographic generator."
 
-**T1 on Linux, another Secret Service provider** ([spec §3.15.5](../architecture/v1-design.md#3155-the-factor-port) and [ADR 0008 §3](../adr/0008-keystore-second-factor.md#3-consequences)):
+**T1 on Linux, another Secret Service provider** ([ADR 0008 §2.7](../adr/0008-keystore-second-factor.md#27-the-factor-port) and [ADR 0008 §3](../adr/0008-keystore-second-factor.md#3-consequences)):
 each store holds a mark that the name of every T1 item carries, so when the bus name is owned by a new
 provider with its own collections and the item is in the old store, unlock reports a temporary failure, not a lost key,
 and the record of the item is kept. A new provider inside one operation cannot mix the two stores: every call after
@@ -286,19 +283,19 @@ one item of another application (a removal deletes at most the item and then its
 search that listed its path), while the value of such an item is never written and Pigeon keeps its record. A real loss that also takes the mark (a deleted or rebuilt login keyring) then
 reads as temporary for good; the restore stays the secondary action. Residual R4, signed by the user on 2026-11-05,
 verbatim: "After a Secret Service provider swap, a superseded or late-landed T1 item stays in the old store, named by a kept record, and is removed when that store answers again. While the old store is unreachable, an old copy of the wrap plus the password plus the old store files opens the root key: the exposure of T1 before the re-wrap."
-A confirmed remove-anyway ([spec §3.15.7](../architecture/v1-design.md#3157-the-locator-file-and-the-attempt-list),
+A confirmed remove-anyway ([ADR 0008 §2.10](../adr/0008-keystore-second-factor.md#210-the-locator-file),
 "Remove anyway") scopes that promise: an attempt record (`0x01`) of another boot whose store cannot be reached may be
 forgotten, and its item, which never protected a durable wrap, then stays in that store with no record, with the
 exposure of any T1 item to the same user; a superseded record (`0x02`) is never forgotten this way and keeps the R4
 promise.
 
-**T1 attempt names** ([spec §3.15.7](../architecture/v1-design.md#3157-the-locator-file-and-the-attempt-list)):
+**T1 attempt names** ([ADR 0008 §2.10](../adr/0008-keystore-second-factor.md#210-the-locator-file)):
 the name of each T1 item is written to a per-profile attempt list in the profile folder before the item is created, so
 an item whose creation answered late is still found and removed. The names are not secret: they hold the boot, the
 store mark and a clock, process id and counter, never a value or profile data.
 
 What same-user malware can do with the chip, per tier
-([ADR 0008 §2.12](../adr/0008-keystore-second-factor.md#212-ps-189-same-user-malware-and-the-chip-threat-note)):
+([ADR 0008 §2.12](../adr/0008-keystore-second-factor.md#212-same-user-malware-and-the-chip-threat-note)):
 
 - **T0, no-password mode.** It can ask the chip, but the hardware key's access policy makes the OS show a Touch ID or
   Windows Hello prompt. It cannot get the factor silently. It can still try to time its request to a moment when the
@@ -313,9 +310,9 @@ What same-user malware can do with the chip, per tier
 Tier definitions: T0 is a hardware factor, T1 a random value in the OS credential store, T2 no factor
 ([ADR 0008 §2.3](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)).
 The no-password mode exists only at T0 and requires user presence at every unlock
-([spec §3.3](../architecture/v1-design.md#33-local-key-protection); [ADR 0008 §2.3 rule 2](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)).
+([ADR 0002 §2.1.1](../adr/0002-password-kdf.md#211-local-key-protection-the-scheme-and-its-rules); [ADR 0008 §2.3 rule 2](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)).
 
-What follows from it ([ADR 0008 §2.12](../adr/0008-keystore-second-factor.md#212-ps-189-same-user-malware-and-the-chip-threat-note)):
+What follows from it ([ADR 0008 §2.12](../adr/0008-keystore-second-factor.md#212-same-user-malware-and-the-chip-threat-note)):
 
 - Presence protects only the no-password mode. With a password, T0 protects against a stolen or copied disk, not
   against code running as the user on the same machine. The UI and the documents must not say "hardware-protected"
@@ -330,9 +327,9 @@ What follows from it ([ADR 0008 §2.12](../adr/0008-keystore-second-factor.md#21
 
 Out of scope. Whoever controls the kernel, the hypervisor or the process memory reads the seed, the root key and every
 session key directly ([ADR 0013 §2](../adr/0013-randomness.md#2-threat-model-decision-d1)). Process hardening (core dumps off, `mlock`
-where it exists) lowers the exposure but does not change this ([spec §3.4, invariant 4](../architecture/v1-design.md#34-invariants-on-secrets)).
+where it exists) lowers the exposure but does not change this ([ADR 0001 §2.7.2, invariant 4](../adr/0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5)).
 As built today, only the core-dump part exists: there is no `mlock` and no `MADV_DONTDUMP` yet, and secret buffers are
-plain zeroizing boxes ([spec §3.13.5, rule 11](../architecture/v1-design.md#3135-rules-on-secret-types-and-libsignal-types-adr-0001-27)).
+plain zeroizing boxes ([ADR 0001 §2.7.1, rule 11](../adr/0001-seed-and-identity-derivation.md#271-rules-on-secret-types-and-libsignal-types)).
 What that leaves open for a thief with the disk is recorded in section 2.2, "Secret pages can reach swap or a
 hibernation image".
 Residues of the password inside libraries that cannot be wiped, and a 256 MiB Argon2 matrix that cannot be locked in
@@ -351,7 +348,7 @@ The other accepted risks of the password derivation, all from
   back the persisted session ratchets, which the version floor of the node does not bound: later sends reuse message keys,
   which shows an observer of the mailbox no more than a repeated ratchet header (a counter sent twice), because every
   plain ratchet and session-starting message has fresh bytes in its first cipher block
-  ([spec §3.11.2](../architecture/v1-design.md#3112-plain-ratchet-padding-padding-version-2)), and an old blob can open
+  ([ADR 0011](../adr/0011-identity-signing-domains.md#plain-ratchet-padding-padding-version-2)), and an old blob can open
   again. The rollback also brings back an older contact list: a send to a revoked key is closed at a current node by
   the first send per device after each open (section 2.2), and a message of a revoked device whose session the copy
   holds is shown with no sender until a list served in that open confirms the device; only a node that withholds the
@@ -364,7 +361,7 @@ The other accepted risks of the password derivation, all from
 In scope, while the rest of the system is honest: library bugs, faulty `RDRAND`/`RDSEED`, cloned virtual machines
 and forks ([ADR 0013 §2](../adr/0013-randomness.md#2-threat-model-decision-d1)). Every random value starts from the
 operating system generator, and a generator error stops the process. The seed cannot be hedged, because no secret
-exists yet when it is made ([spec §1, randomness row](../architecture/v1-design.md#1-decisions); [ADR 0013 §3.4](../adr/0013-randomness.md#34-where-hedging-is-impossible-and-what-covers-it-decision-d4)).
+exists yet when it is made ([ADR 0013 §3.4](../adr/0013-randomness.md#34-where-hedging-is-impossible-and-what-covers-it-decision-d4)).
 
 ### 2.6 A revoked device, and a thief who holds the seed
 
@@ -372,44 +369,44 @@ Revocation is a defence against one situation: a device that is gone and still l
 anyone who holds the seed, and a revoked device that still holds the seed is such a person. Both halves follow.
 
 **What a seed holder can do.** The seed is sent to every device that is linked, and a device that is already linked
-keeps it ([spec §3.2, linking step 2](../architecture/v1-design.md#32-devices)). It is not a take-back: the account-number
+keeps it ([ADR 0025 §10, linking step 2](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)). It is not a take-back: the account-number
 comparison at step 3 cannot recall it, and "only a new account stops someone who has it"
-([spec §3.2, linking step 3](../architecture/v1-design.md#32-devices); [spec §3.5](../architecture/v1-design.md#35-recovery)).
+([ADR 0025 §10, linking step 3](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps); [ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery)).
 The seed gives the identity key, and the identity key is the only authority over the `DeviceList` and the other
 identity records: each record is self-certifying, so the dual signature is the authorization, and the node cannot tell
-the holder from the owner ([spec §4.9.4](../architecture/v1-design.md#494-who-may-write)). So a revoked
+the holder from the owner ([ADR 0014 §2.4](../adr/0014-identity-record-transport.md#24-who-may-write)). So a revoked
 device that still holds the seed can:
 
-- **Sign a `DeviceList` v+1** and so re-authorize itself ([spec §4.9.4, "What authorization does not give"](../architecture/v1-design.md#494-who-may-write)).
-  A revoked key never comes back, under any id ([spec §3.10.4 point 1](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)),
+- **Sign a `DeviceList` v+1** and so re-authorize itself ([ADR 0014 §2.4, "What authorization does not give"](../adr/0014-identity-record-transport.md#24-who-may-write)).
+  A revoked key never comes back, under any id ([ADR 0011 point 1](../adr/0011-identity-signing-domains.md#devicelist-keys-ids-and-the-merge)),
   so it does this with a new device authentication key, which the seed does not derive: each device makes its own
-  ([spec §3.2](../architecture/v1-design.md#32-devices)). The node accepts the list, because it is signed by the
-  identity and does not list a revoked key as active ([spec §4.9.4, table, `DeviceList` row](../architecture/v1-design.md#494-who-may-write)).
+  ([ADR 0025 §10](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)). The node accepts the list, because it is signed by the
+  identity and does not list a revoked key as active ([ADR 0014 §2.4, table, `DeviceList` row](../adr/0014-identity-record-transport.md#24-who-may-write)).
   Once a compaction dropped the tombstone of a revoked key, the holder can also list that same key again under a new
   `added_at` at or above the floor: it is a new listing, the same power as a new key, and the owner's devices raise
-  `DeviceAdded` for it ([spec §3.10.4 point 7.8](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge);
+  `DeviceAdded` for it ([ADR 0011 point 7.8](../adr/0011-identity-signing-domains.md#devicelist-keys-ids-and-the-merge);
   [ADR 0027 §2.10](../adr/0027-own-device-list-change-notice.md#210-tombstone-compaction-the-observed-set-the-anchor-and-the-notices-under-a-floor)).
 - **Publish bundles for any device id.** A node accepts a bundle or a prekey batch from the key that the list makes the
-  active holder of that `device_id`, and nothing else ([spec §4.9.4, table, bundle rows](../architecture/v1-design.md#494-who-may-write)).
+  active holder of that `device_id`, and nothing else ([ADR 0014 §2.4, table, bundle rows](../adr/0014-identity-record-transport.md#24-who-may-write)).
   Whoever signs the list chooses who holds each id from 1 to 127, and an id is reused once its holder is revoked
-  ([spec §3.10.4 point 2](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)), so a seed holder
+  ([ADR 0011 point 2](../adr/0011-identity-signing-domains.md#devicelist-keys-ids-and-the-merge)), so a seed holder
   can list its own key under any id and publish a bundle there. This is an inference from the two rules, not a
   separate rule of the ADR.
 - **Do it without any visible change of identity.** The identity key and the `AccountId` are the same, so the
-  protection that fires when the identity of a verified contact changes ([spec §3.2, "Verification"](../architecture/v1-design.md#32-devices))
-  does not fire. A contact joins every newer signed `DeviceList` into the one it holds ([spec §3.10.4 point 4](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)).
+  protection that fires when the identity of a verified contact changes ([ADR 0025 §10, "Verification"](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps))
+  does not fire. A contact joins every newer signed `DeviceList` into the one it holds ([ADR 0011 point 4](../adr/0011-identity-signing-domains.md#devicelist-keys-ids-and-the-merge)).
 
 - **Revoke the honest devices.** Revocation is also an operation of the identity key, and a revocation always wins in a
-  merge ([spec §3.10.4 point 3](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)), so a seed
+  merge ([ADR 0011 point 3](../adr/0011-identity-signing-domains.md#devicelist-keys-ids-and-the-merge)), so a seed
   holder can revoke the owner's devices and lock the owner out of the `DeviceList` (denial of service). The node accepts
-  the list for the same reason as above ([spec §4.9.4](../architecture/v1-design.md#494-who-may-write)).
+  the list for the same reason as above ([ADR 0014 §2.4](../adr/0014-identity-record-transport.md#24-who-may-write)).
 - **Read the whole history.** The history key derives only from the seed, so every device that holds the seed can
   decrypt every history object, and a revoked device that kept its copy of the seed is such a device
   ([ADR 0019 §2.10](../adr/0019-encrypted-history-format.md#210-who-can-decrypt-and-what-a-swarm-node-sees);
   [ADR 0019 §1, property 1](../adr/0019-encrypted-history-format.md#1-context)). Revocation does not cut this access,
   and no key rotation can
   ([ADR 0019 §2.3, rule 6](../adr/0019-encrypted-history-format.md#23-key-schedule-and-subkey-labels)). Only a new
-  account, with a new seed, changes it ([spec §3.5](../architecture/v1-design.md#35-recovery)).
+  account, with a new seed, changes it ([ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery)).
 
 Nothing in the design stops this. Revoking the device again does not help: the next list is signed with the same seed.
 
@@ -433,34 +430,33 @@ history writes against a revoked device. No history object is sent to a node bef
 
 - **A lost device that stays locked.** The data on the device is wrapped under the password and, where the device has
   one, a hardware factor, so the finder cannot read the seed or open a session
-  ([spec §3.3](../architecture/v1-design.md#33-local-key-protection); sections 2.2 and 2.3 above for the tiers and their
+  ([ADR 0002 §2.1.1](../adr/0002-password-kdf.md#211-local-key-protection-the-scheme-and-its-rules); sections 2.2 and 2.3 above for the tiers and their
   limits). Revoking the device then ends its place in the `DeviceList`: contacts stop accepting it
-  ([spec §3.2, "Revoking a device"](../architecture/v1-design.md#32-devices); the flow is F07, "Revoke a device; contacts stop accepting it, and the remaining devices rotate their mailbox write keys").
+  ([ADR 0025 §10, "Revoking a device"](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps); the flow is F07, "Revoke a device; contacts stop accepting it, and the remaining devices rotate their mailbox write keys").
   Revocation always wins in a merge, and no merge brings a revoked key back
-  ([spec §3.1, merging](../architecture/v1-design.md#31-identity); [spec §3.10.4 point 3](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)).
+  ([ADR 0011 point 3](../adr/0011-identity-signing-domains.md#devicelist-keys-ids-and-the-merge)).
   If the device was unlocked when it was lost, or its password is known, this protection does not apply, because the
   device holds the seed.
 - **Mailbox access on honest nodes.** A mailbox is registered and read with its own random mailbox key, which only the
   device that made it holds, never with the device authentication key
-  ([spec §4.5.1](../architecture/v1-design.md#451-keys-and-identifiers);
-  [spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)). A node therefore does not know which device a
+  ([ADR 0021 §2.1.1](../adr/0021-mailbox-write-permission.md#211-keys-and-identifiers-values-and-rules);
+  [ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules)). A node therefore does not know which device a
   mailbox belongs to and does **not** refuse a revoked device's reads of its own mailboxes, and the remaining devices
   cannot remove them either. The wording of the user decision of 2026-10-24, that a revoked device loses mailbox reads
   because the remaining devices re-register under new keys, cannot be done for that reason, and the user replaced it on
-  2026-10-30 ([spec §1, decision log](../architecture/v1-design.md#1-decisions);
-  [spec §4.5, "Mailbox key linkage"](../architecture/v1-design.md#45-mailboxes-and-quotas); flow F07). **What an
+  2026-10-30 ([ADR 0021 §2.0, "Mailbox key linkage"](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules); flow F07). **What an
   own-device revocation does now:** every remaining device of the account always replaces the write key of each of its own
   mailboxes (one registration per mailbox and one grant-only message per grantee, as when a contact is blocked), once
   the deadline of that mailbox has passed, with the registration on a class U connection and, when two nodes are reachable, on another node than the account-named
-  `DeviceList` traffic, so that the publish time of the `DeviceList` does not link the mailboxes to the account ([spec §4.5.7](../architecture/v1-design.md#457-revocation-of-the-permission-blocking-own-device-revoke-the-rotation),
-  [§4.5.12](../architecture/v1-design.md#4512-connections-the-two-connection-rule)).
+  `DeviceList` traffic, so that the publish time of the `DeviceList` does not link the mailboxes to the account ([ADR 0021 §2.6.1](../adr/0021-mailbox-write-permission.md#261-revocation-of-the-permission-blocking-own-device-revoke-the-rotation-values-and-rules),
+  [ADR 0021 §2.13.1](../adr/0021-mailbox-write-permission.md#2131-connections-the-two-connection-rule-values-and-rules)).
   **The bound in force.** A device that learns a verified `DeviceList` of its own account that revokes a key it has not
   yet rotated for, or that signs one itself, stores a pending mark with one deadline per mailbox, drawn from the hedged
   generator uniformly over 1 h to 48 h after that moment (ADR 0021 Q12). The rotation runs at the first moment the app
   is open and the deadline has passed, while the app stays open or at its next open, and never before the deadline. A
   revocation learned before the deadline joins the same round; one learned after it opens a new round with its own
   draw, so a stream of revocations cannot postpone a rotation; a clock set back is clamped so that the deadline is never
-  later than now plus 48 h ([spec §4.5.7, "When the rotation runs" and "Rules of the pending mark"](../architecture/v1-design.md#457-revocation-of-the-permission-blocking-own-device-revoke-the-rotation)).
+  later than now plus 48 h ([ADR 0021 §2.6.1, "When the rotation runs" and "Rules of the pending mark"](../adr/0021-mailbox-write-permission.md#261-revocation-of-the-permission-blocking-own-device-revoke-the-rotation-values-and-rules)).
   A round ends only when a node accepted version + 1 and the grant-only messages of the round are queued; a round that
   cannot reach a node stays pending and runs again at the next open. In the command-line client an open is a
   `receive --network <n>`: `receive` is the only command that drives the rotation, and only for the network it names,
@@ -483,7 +479,7 @@ history writes against a revoked device. No history object is sent to a node bef
     `DeviceList`. Blocking a contact has the same property. The user accepted it on 2026-10-30 until the
     adapted sealed sender removes the header, on the condition that the seam check confirms that the header can be
     replaced without a rewrite of the wire format
-    ([ADR 0021 §7, Q14](../adr/0021-mailbox-write-permission.md#7-open-values-and-questions-for-the-producer)).
+    ([ADR 0021 §7, Q14](../adr/0021-mailbox-write-permission.md#7-open-values-and-questions)).
     The adapted sealed sender is placed in milestone M4, before the v1 release gate (user decision delegated
     2026-11-08). *Closes it:* the sealed sender card of M4 (Gate M4).
   - The account's remaining devices get each new key as a grant over the own-device session, written into the sibling's
@@ -492,22 +488,22 @@ history writes against a revoked device. No history object is sent to a node bef
     gets nothing more from that round (only a run that stops before the completion tries it again), and neither does
     one whose grant was lost with its custodian node or expired unread (intro blobs are not replicated and expire after
     30 days)
-    ([spec §4.5.7, "The account's own remaining devices"](../architecture/v1-design.md#457-revocation-of-the-permission-blocking-own-device-revoke-the-rotation)).
-    The fallback of [ADR 0021 §7, Q13](../adr/0021-mailbox-write-permission.md#7-open-values-and-questions-for-the-producer),
+    ([ADR 0021 §2.6.1, "The account's own remaining devices"](../adr/0021-mailbox-write-permission.md#261-revocation-of-the-permission-blocking-own-device-revoke-the-rotation-values-and-rules)).
+    The fallback of [ADR 0021 §7, Q13](../adr/0021-mailbox-write-permission.md#7-open-values-and-questions),
     in which such a sibling asks through the owner's intro queue after a `DENIED` and gets the grant back, **is not
     built**: it comes with own-device sync, in the sibling-fallback card of milestone PV. Its effect in v1 is none,
     because in v1 no device writes into a sibling's mailbox
-    ([spec §3.8.11, "Kind"](../architecture/v1-design.md#3811-the-grants-that-did-not-fit-the-overflow-batches)), so a
+    ([ADR 0025 §9.11, "Kind"](../adr/0025-device-linking-bundle.md#911-the-grants-that-did-not-fit-the-overflow-batches)), so a
     missed grant blocks no v1 write; a later change that makes a device write into a sibling's mailbox cannot rely on a
     recovery of a missed grant before that card is done.
   - A remaining device rotates only after it has learned the list and its deadline has passed (a delay of up to 48 h), and one that stays closed
     rotates only when it opens: until then the revoked device can still write into its mailbox. In the command-line
     client a device that only sends, or receives on another network, has not opened that network: the revoked device can
     fill the device's own mailbox of that network up to the byte cap of a mailbox
-    ([spec §4.5.13](../architecture/v1-design.md#4513-caps-on-the-node-the-byte-cap-of-a-mailbox-the-commit-time)),
+    ([ADR 0021 §2.14.1](../adr/0021-mailbox-write-permission.md#2141-caps-on-the-node-the-byte-cap-of-a-mailbox-the-commit-time-values-and-rules)),
     and legitimate writes are refused at the cap until the next `receive --network` of that network.
   - A **stolen device that was unlocked, or whose password is known,** holds the seed. A revoked key never becomes active
-    again ([spec §3.1](../architecture/v1-design.md#31-identity)), so the holder signs a `DeviceList` that lists a **new**
+    again ([ADR 0011 point 3](../adr/0011-identity-signing-domains.md#devicelist-keys-ids-and-the-merge)), so the holder signs a `DeviceList` that lists a **new**
     key of its own (first bullet above). **Detection:** every own `DeviceList` that reaches a device goes through one
     observation step, and a key added, a sibling or this device removed, or this device's place taken by a change that
     the device did not make through its own gated operation raises an own-device notice that stays pending, with no
@@ -516,23 +512,22 @@ history writes against a revoked device. No history object is sent to a node bef
     unlocked the own list is also re-checked at a random interval of 15 to 45 minutes, drawn from the hedge key of the
     profile, in the SDK and in the command-line `receive`). It is detection, not prevention:
     the holder acts first, a device that is offline or eclipsed notices late (ADR 0027 R2), and nothing in the rotation
-    stops that holder. The only remedy is a new account ([spec §3.5](../architecture/v1-design.md#35-recovery)).
+    stops that holder. The only remedy is a new account ([ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery)).
 
   What revocation also does: contacts stop encrypting to the revoked device (F07), so its mailbox holds only what contacts
   sent before they learned the revocation; the revoked device receives no new write key from anyone, its own devices
   included (received write keys are account-wide and travel only to active devices, at linking and, from Phase 2, by
   own-device sync); and the node purges the revoked key's intro queue and refuses its intro reads from the moment it
   holds a list that revokes the key (the window below)
-  ([spec §4.5.7](../architecture/v1-design.md#457-revocation-of-the-permission-blocking-own-device-revoke-the-rotation)).
+  ([ADR 0021 §2.6.1](../adr/0021-mailbox-write-permission.md#261-revocation-of-the-permission-blocking-own-device-revoke-the-rotation-values-and-rules)).
 
 **The remedy is a new account.** When the seed may be in the wrong hands, the only thing that stops the holder is a
-new identity ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devices); [spec §3.5](../architecture/v1-design.md#35-recovery), "rotating the identity amounts to creating a new account").
+new identity ([ADR 0025 §10, linking step 3](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps); [ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery), "rotating the identity amounts to creating a new account").
 The new account is not a move. The new account under the same seed that ADR 0012 §2.4 describes answers an algorithm
 change, and v1 has no such flow and moves no account; when the seed may be exposed, v1 shows "a guidance screen, not a migration"
-([spec §3.12.4, "Same seed, new account"](../architecture/v1-design.md#3124-what-forces-a-new-account);
-[spec §1, row "Seed exposure"](../architecture/v1-design.md#1-decisions)). A same-seed account would **not** stop a
+([ADR 0012 §10.4, "Same seed, new account"](../adr/0012-crypto-agility-and-pq-roadmap.md#104-what-forces-a-new-account)). A same-seed account would **not** stop a
 seed thief in any case, who can derive the new identity as well
-([spec §3.13.2](../architecture/v1-design.md#3132-derivation-and-known-answers-adr-0001-23-24)): after the seed is exposed, the new
+([ADR 0001 §2.4.1](../adr/0001-seed-and-identity-derivation.md#241-derivation-and-known-answers)): after the seed is exposed, the new
 account must use a **new seed**. And there is no successor statement in v1
 ([ADR 0012 §5, question Q3](../adr/0012-crypto-agility-and-pq-roadmap.md#5-decided-values-q1-to-q9)): contacts do not follow the old account by
 themselves, they must be told and must verify the new safety number. A later successor statement anchors on a
@@ -543,22 +538,21 @@ There is also a window. A node may hold a newer `DeviceList` that still lists a 
 it reaches the node. Until then the node does not know about the revocation, and the revoked key can still write its
 bundle there. Once the node holds any signed list that revokes the key, no list of any version makes the key active
 again on that node. A list revokes a key by a tombstone or by its signed checkpoint floor (the key omitted, first listed
-below the floor; [spec §3.10.4 point 7](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)): a newer
+below the floor; [ADR 0011 point 7](../adr/0011-identity-signing-domains.md#devicelist-keys-ids-and-the-merge)): a newer
 list that lowers the floor or drops a tombstone without raising it is refused as `CONFLICT`, and an older list that
 lists a compacted key is stale and revives nothing. A contact's existing session with the revoked device lasts until the contact holds a list that
 revokes it
-([spec §4.9.4, "Revocations that arrive below the floor"](../architecture/v1-design.md#494-who-may-write)).
+([ADR 0014 §2.4, "Revocations that arrive below the floor"](../adr/0014-identity-record-transport.md#24-who-may-write)).
 The node stops serving a bundle signed by that key, and stops accepting its writes, only from the moment it holds a list
 that revokes the key. Between the newer list and the revoking one, the key is still an active writer there and a new
 session could start through that node
-([spec §4.9.4, table of both orders of arrival](../architecture/v1-design.md#494-who-may-write)).
+([ADR 0014 §2.4, table of both orders of arrival](../adr/0014-identity-record-transport.md#24-who-may-write)).
 
 **Reclaiming nodes and network administration.** A new account does not by itself take back what the old account
 controls. The seed gives whoever holds it two more authorities of the old account: ownership of the nodes it owns, so
 the holder administers them remotely exactly like the owner, and administration of the private networks where it is an
 administrator ([ADR 0023 §1](../adr/0023-node-reclaim-and-administrator-replacement.md#1-context)). The seed-exposure
-guidance screen therefore tells the user to reclaim owned nodes and network administration
-([spec §1, row "Seed exposure"](../architecture/v1-design.md#1-decisions)).
+guidance screen (not built yet) therefore tells the user to reclaim owned nodes and network administration.
 [ADR 0023](../adr/0023-node-reclaim-and-administrator-replacement.md) designs both. It is **Proposed** and nothing in it
 is implemented; its questions Q1, Q2 and Q3 are recommendations pending a user decision
 ([ADR 0023 §8](../adr/0023-node-reclaim-and-administrator-replacement.md#8-questions)), and nothing below treats them
@@ -569,14 +563,14 @@ as settled. The paragraphs below hold under that design.
 write transaction it moves the node into a *reclaim pending* state, in which the node has no remote
 owner from the commit on; it drops any earlier unredeemed reclaim code and stores the verifier of a fresh one, never the
 code. Only after the commit does it print the code, on its own standard output and never in the node's log
-([spec §4.6.18 RC1 to RC5](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)). The new
+(not built yet). The new
 account redeems the code from the app as at first start, with a proof of possession of the new identity; the node
 refuses the account that was owner when the command ran and an account whose seal it holds, then pins the new owner
-([spec §4.6.18 RD1, steps 4 and 5](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+(not built yet).
 Every administration action and every owner-only read re-reads the ownership row, and a long-lived owner-only stream
 checks ownership per delivered item or compares a generation counter that the reclaim increments, so the old owner is
 refused from the next request and the next stream item after the commit
-([spec §4.6.18 RN1 to RN6](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+(not built yet).
 
 **What a node reclaim does not do.**
 
@@ -585,76 +579,73 @@ refused from the next request and the next stream item after the commit
   cannot start the reclaim, read the code, redeem it, or lock the user out of redeeming it. It **does learn that a
   reclaim happened**, because its next action on the node is refused, and it can then only guess the code at a
   per-source-prefix rate
-  ([spec §4.6.18 RN1 to RN6](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+  (not built yet).
 - **It does not undo what a remote owner committed before it.** UI overrides and memberships persist; the command lists
   them, and `--reset-ui-values` drops the overrides
-  ([spec §4.6.18 RC1 to RC5](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+  (not built yet).
 - **It changes no membership and makes no administrator.** Membership belongs to the node's per-network `PeerId`, not
-  to its owner ([spec §4.6.18 RJ1](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+  to its owner (not built yet).
   Owning a node never makes an account an administrator, and a later reclaim of a node does not remove one
-  ([spec §4.6.18 AR4](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+  (not built yet).
 - **It does not stop the leak of a join request in flight.** The command drops the per-network identity of each network
   the node asked to join and has not entered, and lists those networks: that stops the entry, not the leak, because an
   administrator who approves the request after the reclaim hands the network's material to the seed holder
-  ([spec §4.6.18 RJ1](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+  (not built yet).
   It does not recall network keys delivered before it (R5 below).
 - **It leaves mailboxes alone.** Mailbox registrations, write grants and intro queues of either account on the node are
   untouched: the node cannot tell whose they are, so the reclaim neither reveals nor breaks them
-  ([spec §4.6.18 RN1 to RN6](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+  (not built yet).
 - **It does not protect against the host.** Whoever controls the host can reclaim the node from its owner
   ([ADR 0023 §5, R9](../adr/0023-node-reclaim-and-administrator-replacement.md#5-residual-risks); section 2.8 below).
   Restoring a data-directory backup taken before a reclaim brings the old owner back; the host then runs the command
-  again ([spec §4.6.18 RC1 to RC5](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+  again (not built yet).
 
 **What an administrator replacement does.** In a private network the exposed administrator A is replaced by one atomic
 *change administrators* operation, "replace A by A′", under the existing majority rule: more than half of the
 administrators, counted on the set before the operation, with A counted
-([spec §4.6.18 AR1](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+(not built yet).
 Each addition carries a node ownership attestation from a node that is a member at the operation's position, and the
-added account's own consent ([spec §4.6.18 AR3](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator);
-[spec §4.6.18 AP1 to AP6](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+added account's own consent (not built yet).
 As recommended pending Q1, an administrator approves an addition only when the added account is a verified contact,
 compared over a channel independent of the old account, with one exception: the user's own new local account, the one
 created on the device that holds the old account in its closing state, needs no comparison there
-([spec §4.6.18 AR5](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+(not built yet).
 The approval screen shows the whole operation
-([spec §4.6.18 AR6](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+(not built yet).
 The user's own copy of A's key, in the old account's closing state, signs the replacement where A is the only
 administrator (settled); in every other network it counts only if the user confirms Q3(a) (and gets through dummy
 approvals by the seed holder only with Q3(c) as well, below), and until then the
 two-administrator deadlock of [ADR 0022 §2.8](../adr/0022-account-seal.md#28-owned-nodes-and-network-administration)
-stands ([spec §4.6.18 AR2](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+stands (not built yet).
 A replacement is final only when the witnesses finalize it, under the witnessed finality of
 [ADR 0024](../adr/0024-witnessed-governance-finality.md), which is also **Proposed**; until then a conflicting operation
 can still win
-([spec §4.6.18 CF3 and CF4](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)),
+(not built yet),
 so the handover is done only when the client shows it final
-([spec §4.6.18 HO1](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+(not built yet).
 
 **What an administrator replacement does not do.**
 
 - **It does not let a seed holder win a majority it does not have.** A seed holder alone never reaches a majority in a
   network with two administrators, and from three administrators on it cannot make an operation that no honest
   administrator approved stand
-  ([spec §4.6.18 AR2 and AR8](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+  (not built yet).
 - **It does not save a network whose majority is lost.** The majority rule assumes that more than half of the
   administrator keys are held only by honest parties; a network where the seed holder controls half or more of them is
   lost to it. With two administrators and A's key no longer in the user's hands, the remaining administrator cannot
   replace A alone: the network is deadlocked until someone seals A, or a new network is made, and its network key cannot
   be rotated either
-  ([spec §4.6.18 AR8](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator);
-  [spec §4.6.18 RJ4](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+  (not built yet).
 - **It does not get through by itself against a seed holder that acts first.** A seal of A made first by the seed
   holder freezes a one-administrator network, unless the closing state's own replacement is exempt from the S4 check
   for A's seal (pending Q3(b)); that exemption helps only if the witnesses justify the replacement before the seal
-  reaches them ([spec §4.6.18 HO1](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator);
-  [spec §4.6.18 CF2, rows 1 and 3](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+  reaches them (not built yet).
   A seed holder that approves a dummy proposal as A at every new height makes the closing-state device refuse to vote,
   so the replacement of A never gets A's vote: in a one-administrator network unless Q3(c) holds, and in the
   two-administrator handover and the three-administrator case with C offline unless both Q3(a) and Q3(c) hold
-  ([spec §4.6.4 R4](../architecture/v1-design.md#464-fork-choice) and [§4.6.18 CF4](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+  (not built yet).
 - **It does not re-check ownership.** Ownership is checked when an administrator is added, never afterwards
-  ([spec §4.6.18 AR4](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)).
+  (not built yet).
 
 **Residuals that stay open** ([ADR 0023 §5](../adr/0023-node-reclaim-and-administrator-replacement.md#5-residual-risks),
 each with its mitigation there):
@@ -666,7 +657,7 @@ each with its mitigation there):
   made first by the seed holder freezes the network unless the exemption of pending Q3(b) applies, which helps only if
   the witnesses justify the replacement before the seal reaches them, and dummy approvals as A stop the closing-state
   device from voting unless Q3(c) holds (both above). Mitigation
-  ([spec §4.6.18 HO1](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)):
+  (not built yet):
   hand over first, prepared, before any other step that alerts the seed holder and before the seal (sealing the only
   administrator freezes the network), and count the handover done only when the client shows it final; keep at least
   two administrators on separate accounts; after a loss, a new network.
@@ -678,11 +669,11 @@ each with its mitigation there):
   network.
 - **R7, admissions and the attestation link nodes.** An admission records the owner account of the node it admits
   and a reclaim never updates it, so parties in two networks can link every owner's nodes through the admissions of
-  both logs, while spec §4.2 aims at nodes not being correlated across networks; the attestation adds the
+  both logs, while the network design, which is not built yet, aims at nodes not being correlated across networks; the attestation adds the
   administrator's node. Open: the governance log card ("Governance log with quorum", milestone M3) decides whether an
   admission carries the raw owner account or a per-network owner value. The caveat is stated in
-  [spec §4.2](../architecture/v1-design.md#42-networks) and
-  [§4.8](../architecture/v1-design.md#48-what-each-actor-can-learn).
+  the network design, which is not built yet, and
+  [threat model §2](#2-attacker-classes).
 - **R10, the reclaim code on the host.** The code can be read from the host's terminal and, by a one-off container,
   from the Docker logging driver; a seed holder that shares the user's source prefix (IPv4 /32 or IPv6 /56, as behind
   one NAT) can use that prefix's allowance up for a window. Mitigation: single use, latest code only, an expiry (Q2), a
@@ -690,8 +681,7 @@ each with its mitigation there):
   `docker exec -it` in the guide, a refusal on a non-terminal; the user redeems from another network.
 - **R11, a split vote completed by the seed holder.** In a network with an odd number (3 or more) of administrators,
   or, for any number, when an honest administrator moves its vote
-  ([spec §4.6.4 R3](../architecture/v1-design.md#464-fork-choice),
-  R3), when two honest administrators approve different operations at one height, the seed holder, holding the third
+  (not built yet), when two honest administrators approve different operations at one height, the seed holder, holding the third
   key, completes one or both and so **chooses which honest-approved operation stands first**, until an entry is final;
   that choice exists only where no witness has voted yet, or where the seed holder controls the witness plurality.
   Mitigation: it costs one re-proposal of the other operation at the next height; the seed holder cannot make a
@@ -701,17 +691,16 @@ each with its mitigation there):
 ### 2.7 The origin that serves the web client
 
 The web client is less secure: whoever serves the code could modify it. The UI says so, and the recommendation is a
-reproducible bundle served from a trusted origin ([spec §9](../architecture/v1-design.md#9-risks-and-points-to-verify)).
+reproducible bundle served from a trusted origin ([threat model §3.1](#31-risks-and-points-to-verify)).
 Process memory protection (invariant 4) cannot be achieved in a browser, and the browser cannot block screen capture
-([spec §3.4, invariants 4 and 6](../architecture/v1-design.md#34-invariants-on-secrets);
-[spec §1, web client row](../architecture/v1-design.md#1-decisions)).
+([ADR 0001 §2.7.2, invariant 4](../adr/0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5)); screen capture protection is not built yet.
 
 ### 2.8 Someone who can write to the node's own disk
 
 **Out of scope, and not detected.** The join of the `DeviceList`s that a node keeps for each account (the tombstones,
 the version floors and the checkpoint floor of tombstone compaction,
-[spec §4.9.10](../architecture/v1-design.md#4910-what-a-node-stores-and-for-how-long) and
-[§3.10.4 point 7](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)) has no integrity tag. A node
+[ADR 0014 §2.10](../adr/0014-identity-record-transport.md#210-what-a-node-stores-and-for-how-long) and
+[ADR 0011 point 7](../adr/0011-identity-signing-domains.md#devicelist-keys-ids-and-the-merge)) has no integrity tag. A node
 reads it back and rejects a join that does not parse or breaks the canonical rules of the checkpoint that bind a held
 join (all but the two version bounds, which a lesson from a `CONFLICT` list can pass), but accepts one that is
 syntactically valid. So an attacker who edits the node's database file can, for example, drop a tombstone or
@@ -720,7 +709,7 @@ verified list had revoked, until it receives a list that revokes the key again, 
 
 **Why this is accepted.** Whoever can write to the node's disk can already serve stale records, drop any record or
 refuse to store, and can replace the node's code with code that ignores every check. The node operator is trusted for
-availability and sees metadata, nothing more ([spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn),
+availability and sees metadata, nothing more ([threat model §2](#2-attacker-classes),
 "Malicious node" row, and 2.1 above). A tag or a MAC kept on the same machine would need a key that the same attacker
 can read, so it would add no protection, only the look of one. The signed records themselves are not affected: the
 identity's two signatures cover each `DeviceList`, so an edited list does not verify at a contact, and the attacker can
@@ -728,11 +717,11 @@ withhold a revocation but cannot forge a list.
 
 **What limits the damage.** The remedy is outside the node: a contact learns the tombstones of every verified list it
 receives, from any node, even one below the list it holds
-([spec §3.10.4 point 6](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)), so a node that
+([ADR 0011 point 6](../adr/0011-identity-signing-domains.md#devicelist-keys-ids-and-the-merge)), so a node that
 forgot a revocation does not make a contact accept the key again
 ([ADR 0014 §5, F5](../adr/0014-identity-record-transport.md#5-open-points-and-follow-ups)); and a node learns the
 tombstones again from any verified list it is sent, also one below its floor
-([spec §4.9.4, "Revocations that arrive below the floor"](../architecture/v1-design.md#494-who-may-write)),
+([ADR 0014 §2.4, "Revocations that arrive below the floor"](../adr/0014-identity-record-transport.md#24-who-may-write)),
 which the owner's devices and the reconciliation between nodes are meant to offer. Other nodes keep their own joins and
 are not affected by one node's disk. A user who suspects a node's disk was tampered with should stop using that node.
 Detecting the edit on the node itself is not a goal of v1.
@@ -741,7 +730,7 @@ Detecting the edit on the node itself is not a goal of v1.
 `SQLite` before 3.54.0 returns uninitialised page-cache memory when a database is opened beside a `-wal` file whose page
 size differs from the database's. Precondition: write access to the data directory, which is this section's attacker. The node refuses to start on a data
 directory that another local user could write, or that sits below a directory such a user could write, and `health` reports
-it unhealthy ([spec §4.1](../architecture/v1-design.md#41-the-node)), so a misconfigured `umask` or volume does not create this attacker.
+it unhealthy ([the node guide](../guide/node.md#the-data-directory)), so a misconfigured `umask` or volume does not create this attacker.
 Severity by path: the node's `directory.db` (a WAL database whose query results are served to peers, so stale process
 memory could leave the node) is MEDIUM; the store's SQLCipher profile database (rollback journal in `DELETE` mode, the
 header is encrypted) is LOW. `rustix` 1.1.5 (RUSTSEC-2026-0486, an unsound extended-attribute call) is LOW: no code of
@@ -804,7 +793,7 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   bring back the burst").
 - *Bound today:* prefixes are scarcer than keys, not unforgeable. The prefix limit raises the price of an attack and
   does not forbid it. The same prefix is the requester of the one-time prekey limit, so the same residual applies there
-  ([spec §4.9.7](../architecture/v1-design.md#497-one-time-prekey-rate-limit)).
+  ([ADR 0014 §2.7](../adr/0014-identity-record-transport.md#27-one-time-prekey-rate-limit)).
   For the kept buckets, at the defaults (total 65536, prefix share 16, 10 requests a second, burst 20), 4097 distinct
   source prefixes are the first that make the store drop a bucket (65536 / 16 + 1), and keeping the store at its total
   takes 32768 handshakes a second (65536 x 10 / 20), because a kept bucket is full again after at most 2 s. Once the
@@ -942,7 +931,7 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   expire), or fill the node's intro storage budget, for example through queues of devices of
   its own that never read, so that real strangers, and contacts that lost their write key and fall back to this path,
   cannot reach any device through that node. That fill lasts at most 30 days per blob, the intro expiry, and needs at
-  least 60 source prefixes at the default quota without a restart (each holds at most 1/64 of the budget over all queues and a quarter of one queue; the linking reserve is excluded and takes 4), and `ceil(60 MiB / (1 MiB + R x 256 KiB))` after `R` restarts within 30 days; a node restart empties the in-memory prefix tables: the blobs it restores count as one unknown-source share that scales every allowance down, never below 256 KiB, so a prefix gains at most 256 KiB per restart, node-wide and in one queue (spec §4.5.8 and section 4);
+  least 60 source prefixes at the default quota without a restart (each holds at most 1/64 of the budget over all queues and a quarter of one queue; the linking reserve is excluded and takes 4), and `ceil(60 MiB / (1 MiB + R x 256 KiB))` after `R` restarts within 30 days; a node restart empties the in-memory prefix tables: the blobs it restores count as one unknown-source share that scales every allowance down, never below 256 KiB, so a prefix gains at most 256 KiB per restart, node-wide and in one queue (ADR 0021 §2.7.1 and section 4);
   keeping it full needs steady writing within the limits below. The node
   cannot refuse a blocked sender on this path without learning who the sender is, which sealed sender will hide.
   A node that is killed for memory is started again, and a start is a restart for the count above; at the defaults the terms of
@@ -970,10 +959,10 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   gate, the connection limits and per-address limits all act after that cost, and spoofed source addresses bypass the
   per-address ones. So a flood of spoofed Initials is limited only by the host's global cap and the CPU, shared by every
   network of the process ([ADR 0003 §3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic);
-  [spec §9](../architecture/v1-design.md#9-risks-and-points-to-verify)).
+  [threat model §3.1](#31-risks-and-points-to-verify)).
 - *Bound today:* in a private network, none beyond the host: QUIC is off by default there, and the per-network switch
   is not offered in the UI, the CLI or the SDK until the work below exists
-  ([spec §4.6](../architecture/v1-design.md#46-administration), "QUIC on the network"). TCP with `pnet` has no such
+  (not built yet). TCP with `pnet` has no such
   path. The public network's default surface has no QUIC port now: the node listens on TCP only unless its
   owner passes a QUIC address to `--listen`; the cost an owner who turns it on takes is the one of
   [ADR 0003 §3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic). For an owner who does, the bound is the stated residual "Residual, QUIC listener turned on by its owner" at the end of this section, signed by the user 2026-11-08 and quoted there verbatim.
@@ -1006,17 +995,16 @@ Each bullet below is the text of the node rules ([ADR 0021 §2.0](../adr/0021-ma
 ### 2.10 Phishing during device linking: QR and text code
 
 **In scope:** an attacker who does not hold the seed and wants the user's existing device to send it to a device the
-attacker controls, by tricking the user inside the linking flow ([spec §3.2, linking](../architecture/v1-design.md#32-devices)).
+attacker controls, by tricking the user inside the linking flow ([ADR 0025 §10, linking](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)).
 **Out of scope here:** an attacker who already holds the seed (section 2.6), and a new device whose operating system or
 code is already hostile to its own user (sections 2.3, 2.4 and 2.7).
 
 **Why this matters.** The seed is sent at step 2, before any comparison, and "only a new account stops someone who has
-it" ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devices); [spec §3.5](../architecture/v1-design.md#35-recovery)).
+it" ([ADR 0025 §10, linking step 3](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps); [ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery)).
 So a successful phish ends in the situation of section 2.6: a full-authority seed holder that revocation does not
 stop. Everything that can prevent this happens before "Send".
 
-**What the existing device does today, in order** ([spec §3.2, linking step 2](../architecture/v1-design.md#32-devices);
-[spec §1, "Linking asks before it sends" and "Text invitation code and check code" rows](../architecture/v1-design.md#1-decisions)).
+**What the existing device does today, in order** ([ADR 0025 §10, linking step 2](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)).
 These are the mitigations that the rows below cite by name.
 
 - **M-fingerprint:** it downloads the bundle and checks it against the bundle fingerprint in the QR or text code. A
@@ -1025,7 +1013,7 @@ These are the mitigations that the rows below cite by name.
   fetched bundle. The temporary identity has no post-quantum key, so its id is a `LinkingTemporaryId` with the formula of
   the temporary identity alone and never an `AccountId`
   ([ADR 0025 §2.3, "The temporary id"](../adr/0025-device-linking-bundle.md#23-what-is-signed-and-by-which-key);
-  [spec §3.2](../architecture/v1-design.md#32-devices)). There is no continue-anyway action.
+  [ADR 0025 §10](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)). There is no continue-anyway action.
 - **M-check-code:** it computes the 16-character check code (80 bits) from that fetched key, never from the pasted text,
   and shows it. The user confirms that the new device shows the same code. The confirmation is **required on the paste
   path and only shown on the QR path**.
@@ -1044,7 +1032,7 @@ These are the mitigations that the rows below cite by name.
 What none of these can do: the existing device cannot tell whose hands the new device is in. Every check above proves
 that the code, the bundle and the key are consistent with each other, and none proves that the new device belongs to
 the user. The comparison at step 3 does not help either, because a device that received the seed shows the right
-account number ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devices)).
+account number ([ADR 0025 §10, linking step 3](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)).
 
 **Attack 1: an attacker-supplied QR or text code.**
 
@@ -1061,8 +1049,7 @@ account number ([spec §3.2, linking step 3](../architecture/v1-design.md#32-dev
   declining.
 - *Proposed follow-up (not in the spec today):* require the check-code confirmation on the QR path as well, so that
   the user must look at a second device they hold; and show on the confirmation screen the origin of the code (scanned
-  or pasted) and what the answer gives away. Needs a user decision, because it changes a decided row (spec §1,
-  "Text invitation code and check code").
+  or pasted) and what the answer gives away. Needs a user decision, because it changes a decided row ("Text invitation code and check code").
 
 **Attack 2: lookalike check codes and partial checks.**
 
@@ -1075,7 +1062,7 @@ account number ([spec §3.2, linking step 3](../architecture/v1-design.md#32-dev
 - *Mitigation today:* the code is 80 bits, computed from the fetched key (M-check-code, M-hash), so a swapped payload
   cannot carry a forged code. Matching all 16 characters costs about 2^80 trials, which no attacker can pay in 2
   minutes. The Crockford alphabet has no `I`, `L`, `O` or `U`, and the parser refuses `I`, `L` and `O` in input, so
-  those characters cannot be confused with `1` and `0` ([spec §3.2, text-code parser](../architecture/v1-design.md#32-devices)).
+  those characters cannot be confused with `1` and `0` ([ADR 0025 §10, text-code parser](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)).
 - *Residual risk (medium):* the cost falls with every group the user skips: 4 characters are 2^20 trials, 8
   characters 2^40, 12 characters 2^60. One group (2^20) is trivial for any machine. Two groups (2^40 key generations)
   cannot be finished in 2 minutes on one machine, but they are within reach of a funded attacker with many machines
@@ -1095,7 +1082,7 @@ account number ([spec §3.2, linking step 3](../architecture/v1-design.md#32-dev
   its own device that the victim's existing device shows.
 - *Mitigation today:* M-paste-warning, M-check-code (required on this path), M-gate and M-code-shape (no secret in the
   code, one use, 2 minutes). The spec recognises that the text code "is not the same protection as the QR"
-  ([spec §3.2, linking step 1](../architecture/v1-design.md#32-devices)).
+  ([ADR 0025 §10, linking step 1](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)).
 - *Residual risk (high):* the check code answers "is this the device whose code I pasted?", and the attacker's device
   is exactly that, so the comparison succeeds whenever the attacker reads out its code, which the attacker will do on
   request. The check code helps against a swap (attack 2) and against nothing else. The only mitigation that is left on
@@ -1113,7 +1100,7 @@ account number ([spec §3.2, linking step 3](../architecture/v1-design.md#32-dev
   is also the attacker's lever.
 - *Mitigation today:* the password or presence gate, which nobody can do on the victim's behalf; the order "scan,
   check, confirm, send" with no continue-anyway, and the gate in the core/SDK operation, so no front end offers a faster
-  path that skips it ([spec §3.2, linking step 2](../architecture/v1-design.md#32-devices)). The spec does not claim
+  path that skips it ([ADR 0025 §10, linking step 2](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)). The spec does not claim
   that the 2-minute expiry reduces pressure; it exists to bound replay.
 - *Residual risk (high):* nothing in the spec limits what a user does when told to act fast. The password gate proves
   that the owner is present, not that the owner understands what is sent. The spec fixes the question "Send your
@@ -1134,9 +1121,9 @@ account number ([spec §3.2, linking step 3](../architecture/v1-design.md#32-dev
 - *Mitigation today:* the screens that decide are on the existing device, which the attacker does not draw: M-ask,
   M-check-code, M-gate. The check code is computed from the key the existing device fetched, not from anything the new
   device sends. The seed is not typed in linking: the flow of
-  [spec §3.2, step 2](../architecture/v1-design.md#32-devices) sends it as a libsignal message, so this follows from
+  [ADR 0025 §10, step 2](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps) sends it as a libsignal message, so this follows from
   the flow and is not an explicit spec sentence. The user types the seed only in recovery and in "Check my paper copy"
-  (64 characters, or 80 with the check letters; [spec §3.5](../architecture/v1-design.md#35-recovery), [spec §3.13.1](../architecture/v1-design.md#3131-the-seed-canonical-form-and-typed-input-adr-0001-21-22)).
+  (64 characters, or 80 with the check letters; [ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery), [ADR 0001 §2.1.2](../adr/0001-seed-and-identity-derivation.md#212-the-seed-canonical-form-and-typed-input)).
 - *Residual risk (high for the seed-typing variant, otherwise as attack 1):* nothing the new device shows can be
   trusted, and the spec places no weight on it. The check code the attacker's screen shows is correct by
   construction, so it is not evidence of anything. A user who types the seed into a look-alike receives no protection
@@ -1157,7 +1144,7 @@ account number ([spec §3.2, linking step 3](../architecture/v1-design.md#32-dev
 
 ### 2.11 Device linking: the temporary bundle, its node and the provisioning
 
-**Status.** This section restates [ADR 0025](../adr/0025-device-linking-bundle.md) and spec §3.8, which hold its values and rules. ADR 0025 is **Accepted** (2026-10-28; a custom
+**Status.** This section restates [ADR 0025](../adr/0025-device-linking-bundle.md) and ADR 0025 §9, which hold its values and rules. ADR 0025 is **Accepted** (2026-10-28; a custom
 construction; its values LV1, LV2, LV8, LV10 and the network choice LV11 were confirmed by the user on 2026-10-25:
 linking runs only through nodes of the public network in v1). Section 2.10 covers the user being tricked; this section covers the machinery: the temporary bundle at a node,
 the code, the provisioning and the answer that carries the new device's key.
@@ -1169,11 +1156,11 @@ the code, the provisioning and the answer that carries the new device's key.
 | **Replay** of an old bundle, provisioning, read or close proof, or answer | Clock window on the bundle, the node's lifetimes, node-bound one-time nonces, the new device's one-account rule, the existing device's one-reply rule | A closed bundle can be published again for a few minutes; it opens an empty queue nobody can read |
 | **Wrong-node code:** an edited code that names another node | The node is authenticated by the peer id in the code; the bundle must match the code's fingerprint; the provisioning is encrypted to the temporary identity | Denial of service, and that node learns the existing device's address and, if it relays the provisioning, the account (below) |
 | **Fingerprint substitution** | The fingerprint pins the bundle bytes, the account id must be the hash of the fetched key, and the 80-bit check code (section 2.10) differs for any other key | As section 2.10, attack 2 |
-| **A node or code observer provisions the new device with its own account** | The provisioning must carry a nonce that is only in the code, never at the node; the seed must belong to the account that sent it; two accounts read means everything is refused | An observer of the code who races alone is accepted by N1 to N6 and caught at step 3, before activation: the new device shows the observer's account number, which differs from the account number on the user's device (spec §3.2 step 3, §3.8.9; ADR 0025 T12, R6; tests `an_observer_with_the_nonce_alone_is_accepted_and_the_new_device_shows_its_account_number`, `when_the_users_provisioning_lands_after_the_decision_the_two_account_numbers_differ`). With an honest node the user's own send fails once the invitation is closed and the user's device shows no number, while the new device shows the observer's; the user must not activate a device that shows a number the existing device does not |
+| **A node or code observer provisions the new device with its own account** | The provisioning must carry a nonce that is only in the code, never at the node; the seed must belong to the account that sent it; two accounts read means everything is refused | An observer of the code who races alone is accepted by N1 to N6 and caught at step 3, before activation: the new device shows the observer's account number, which differs from the account number on the user's device (ADR 0025 §10 step 3, §9.9; ADR 0025 T12, R6; tests `an_observer_with_the_nonce_alone_is_accepted_and_the_new_device_shows_its_account_number`, `when_the_users_provisioning_lands_after_the_decision_the_two_account_numbers_differ`). With an honest node the user's own send fails once the invitation is closed and the user's device shows no number, while the new device shows the observer's; the user must not activate a device that shows a number the existing device does not |
 | **A correspondent that holds a write grant fakes the new device's answer** to get its own key into the `DeviceList` | The answer is accepted only while a linking is pending, only as a message that decrypts on the provisioning session, once, after both users confirmed the account number | None found |
 
 **What the node of the code learns.** The provisioning travels like any blob, and its clear header and the libsignal
-session start name the sender's account (spec §4.8, "Swarm node" row; the sealed sender card is placed in M4). So that node learns
+session start name the sender's account (threat model §2, "Swarm node" row; the sealed sender card is placed in M4). So that node learns
 **that the account adds a device, when, and the addresses of both devices**. It does not learn the seed, the grants,
 or their number. It does learn the sender's account (the session start names it), so the account number of step 3 is no secret from it. Not protected in v1 (ADR 0025 R7).
 
@@ -1189,11 +1176,11 @@ inside the encrypted provisioning. The rows below hold under that design.
 | Attack | What stops it | What remains |
 |---|---|---|
 | **The node of the code learns the account's private nodes** from the provisioning | The addresses travel inside the provisioning, which is encrypted to the new device and always the same size | Nothing learned |
-| **A code observer steers the new device to nodes of its choice** by provisioning its own account with its own addresses | The nonce, seed and one-account checks do not refuse an observer who provisions alone (it passes N1 to N6, T12); step 3 shows the observer's account number, so the user's comparison refuses it before activation. After the acceptance and before the user confirmed, the only outbound request is the one refusal `Put` (kind `0x02`: two plaintext bytes, padded and sealed) to the reply node the caller names, never an address taken from the unconfirmed provisioning; the new device dials no node of its own and fetches no directory (spec §3.8.9; test `numbers_differ_after_an_observer_provisioning_sends_only_the_refusal_and_wipes`). The trailer of client-endpoint hints (ADR 0026 N9) is not built yet: the card that builds it adds the test that none of its addresses is dialled before the confirmation | A user who confirms a number that does not match links the new device into the observer's account and gives it the observer's node addresses; with an honest node the user's seed never left the user's device (the user's own send failed), with a late put it was already sent |
+| **A code observer steers the new device to nodes of its choice** by provisioning its own account with its own addresses | The nonce, seed and one-account checks do not refuse an observer who provisions alone (it passes N1 to N6, T12); step 3 shows the observer's account number, so the user's comparison refuses it before activation. After the acceptance and before the user confirmed, the only outbound request is the one refusal `Put` (kind `0x02`: two plaintext bytes, padded and sealed) to the reply node the caller names, never an address taken from the unconfirmed provisioning; the new device dials no node of its own and fetches no directory (ADR 0025 §9.9; test `numbers_differ_after_an_observer_provisioning_sends_only_the_refusal_and_wipes`). The trailer of client-endpoint hints (ADR 0026 N9) is not built yet: the card that builds it adds the test that none of its addresses is dialled before the confirmation | A user who confirms a number that does not match links the new device into the observer's account and gives it the observer's node addresses; with an honest node the user's seed never left the user's device (the user's own send failed), with a late put it was already sent |
 | **A malformed or hostile address list** (oversized, out of order, a network outside the account, the public network, a non-canonical or relayed address) | Every count and length is capped before parsing; the list is parsed strictly with the same parser as rendezvous client addresses; any failure refuses the whole provisioning | A genuine list may name LAN addresses (allowed for LAN-only networks): at most 8 authenticated dials per network |
 | **A listed node that has moved or has another key** | Each dial is authenticated by the peer id in the address; a mismatch is a failure, never a fallback | Linking fails closed and the new device wipes what it received; the seed was already sent (ADR 0025 R6). A host that now sits at a listed address with another peer id still completes the transport handshake, so it learns the new device's IP before the new device closes the connection |
 | **A listed node that was expelled from the network** and still answers | None: the peer id proves the node's key, not its current membership (an expelled node keeps its key and a client cannot verify membership) | That node can drop the reply, serve a stale but validly signed `DeviceList`, or take a mailbox registration that no member replicates; the same already holds for any client's peer cache (ADR 0026 H-R5) |
-| **One private node sees both the mailbox registrations and the account's requests** of the new device | With two reachable nodes the new device sends the mailbox registrations to one and the account's `DeviceList` fetch, the reply and the bundle to the other (spec §4.5.12, user decision of 2026-10-24); the existing device lists at least two nodes per network when it knows them | With only one reachable node that node sees both on separate connections with separate keys and can tie them by address and time. The rule of spec §4.5.12 applies per network and a node can serve several networks, so a node that serves two of the account's networks can be class N in one and class U in the other and tie the new device's mailbox registrations to the account the same way (ADR 0026 H-R6); a general cross-network class rule for every client is a follow-up to spec §4.5.12 |
+| **One private node sees both the mailbox registrations and the account's requests** of the new device | With two reachable nodes the new device sends the mailbox registrations to one and the account's `DeviceList` fetch, the reply and the bundle to the other (ADR 0021 §2.13.1, user decision of 2026-10-24); the existing device lists at least two nodes per network when it knows them | With only one reachable node that node sees both on separate connections with separate keys and can tie them by address and time. The rule of ADR 0021 §2.13.1 applies per network and a node can serve several networks, so a node that serves two of the account's networks can be class N in one and class U in the other and tie the new device's mailbox registrations to the account the same way (ADR 0026 H-R6); a general cross-network class rule for every client is a follow-up to ADR 0021 §2.13.1 |
 | **A private node ties the existing device's mailbox to the account**, together with the node of the code | — | Not protected in v1: the reply's clear header names the temporary account, which the node of the code maps to the real account (ADR 0026 H-R1; the sealed sender card is placed in M4) |
 | **A removed device keeps the addresses** | Nothing to revoke: the addresses are not credentials and a client endpoint admits anyone; the device's authority ends with the next `DeviceList` | It can do what any stranger who knows those addresses can do |
 
@@ -1226,8 +1213,8 @@ the bound.
   classical identity key, and the prekey signatures and the safety number are classical too
   ([ADR 0012 §2.6, "Open and accepted"](../adr/0012-crypto-agility-and-pq-roadmap.md#26-one-to-one-chats-stage-q0));
   the session binding is an `XEdDSA` signature by the classical device authentication key
-  ([spec §3.11.4](../architecture/v1-design.md#3114-the-bound-reply-session-cb1),
-  checked at [spec §3.11.3, step 5](../architecture/v1-design.md#3113-decrypt-then-bind)).
+  ([ADR 0011 §2.6.3](../adr/0011-identity-signing-domains.md#263-the-bound-reply-session-cb1),
+  checked at [ADR 0011, step 5](../adr/0011-identity-signing-domains.md#decrypt-then-bind)).
   So the attacker can open a session as a listed device of the account whatever the peer pinned, and the safety number
   does not show it, because it covers the same classical keys
   ([ADR 0012 §2.8, "What it does not give"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)).
@@ -1257,32 +1244,31 @@ the bound.
 - *Attacker:* the same attacker, at a contact's first sight of an account. Since the `AccountId` commits to the ML-DSA-87
   key as well as the classical one
   ([ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account);
-  [spec §3.13.7](../architecture/v1-design.md#3137-accountid-a1-and-canonical-identity-keys-a2-adr-0001-29)), the attacker
+  [ADR 0001 §2.9.1](../adr/0001-seed-and-identity-derivation.md#291-accountid-a1-and-canonical-identity-keys-a2)), the attacker
   who derived the classical private key of a victim can no longer sign a valid `IdentityDoc` for the victim's `AccountId`
   with an ML-DSA key of its own: a record with the victim's real classical key next to a foreign PQ key hashes to another
   account and is refused at the `AccountId` step, before any signature
-  ([spec §3.12.6](../architecture/v1-design.md#3126-dual-signatures-stage-q2), refusal order). That closes first sight on
+  ([ADR 0012 §10.6](../adr/0012-crypto-agility-and-pq-roadmap.md#106-dual-signatures-stage-q2), refusal order). That closes first sight on
   every path that carries the full 32-byte `AccountId`: a link, a QR code, an invitation, a contact card, the safety number,
   a governance list, and the first store of a record on a node or in a swarm after churn. Three first-sight paths do not
   carry the full `AccountId`. By **full handle** the lookup key holds only the 80-bit suffix of the `AccountId`
-  ([spec §3.6.2](../architecture/v1-design.md#362-uniqueness-name-plus-suffix)), so the attacker needs a key set whose
+  (not built yet), so the attacker needs a key set whose
   `AccountId` matches those 80 bits. By **bare-name search** and by a **first message from a stranger** the contact trusts
   the person it is shown, not a key under a known `AccountId`, so the attacker's own account is as good as any
-  ([spec §3.6.6](../architecture/v1-design.md#366-how-clients-show-it-anti-impersonation), items 2 and 8).
+  (not built yet).
 - *Bound today:* on the full-handle path the attacker must grind key sets until 80 bits of the `AccountId` match: about
   2^80 classical work, each try one classical key and one 86-byte SHA-256 of the `AccountId` (the attacker fixes one
   ML-DSA-87 key, so its `pq_key_hash` is computed once). That is impractical for a classical attacker; against a quantum
   attacker Grover needs about 2^40 calls that run that key generation and hash in the circuit, and no post-quantum
-  level is claimed for it
-  ([spec §3.6.2](../architecture/v1-design.md#362-uniqueness-name-plus-suffix)). After a pin the pin rule also holds: a
+  level is claimed for it. After a pin the pin rule also holds: a
   verifier that has pinned a PQ key for an account refuses any different PQ key for that account. The handle is an alias
   and never proof of identity; the unverified label, contacts pinned by `AccountId` and the safety number are the
-  defences ([spec §3.6.7](../architecture/v1-design.md#367-suffix-length-and-its-limit)).
+  defences (not built yet).
 - *Closes it:* the paths that carry the full `AccountId` are closed by construction. The remaining residual is the
   80-bit full-handle path; it is bounded by the work above and by the display rules, and no card widens the suffix,
-  which would change the display rule of spec §3.6.7; PQ-16 (Gate M5) re-reads the bound at each gate. The
+  which would change the display rule of the username design, which is not built yet; PQ-16 (Gate M5) re-reads the bound at each gate. The
   safety number covers the PQ key through the `AccountId`
-  ([spec §3.2, "Verification"](../architecture/v1-design.md#32-devices)), so a user who compares it is covered with no
+  ([ADR 0025 §10, "Verification"](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)), so a user who compares it is covered with no
   extra step. PQ-18 (Gate M4) is therefore not the closer of this residual: its comparable-string criteria are met by
   construction, and it keeps its test that an identity change of a pinned account is shown
   ([ADR 0012 §4](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). That earlier text of this page, which
@@ -1317,7 +1303,7 @@ the bound.
 
 - *Attacker:* the same attacker, against an account's username. A `HandleEntry` carries the account's classical
   identity key and the hash of its PQ key (`pq_key_hash`), and is signed by the classical key alone
-  ([spec §3.6.4](../architecture/v1-design.md#364-binding-to-the-accountid-and-publication-per-network)), and it stays
+  (not built yet), and it stays
   classical: its forgery column reads "Open"
   ([ADR 0012 §1.3, row "Handle entries, mailbox proofs"](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory);
   [ADR 0012 §5, question Q6](../adr/0012-crypto-agility-and-pq-roadmap.md#5-decided-values-q1-to-q9)).
@@ -1325,26 +1311,26 @@ the bound.
   network the account belongs to: withdraw its entries, so that a lookup finds the handle withdrawn and a search by
   name no longer lists it; publish names the user did not choose, also in a network where the user chose not to
   publish, which makes the account findable and its networks linkable by name there
-  ([spec §9](../architecture/v1-design.md#9-risks-and-points-to-verify)); or publish an entry with the highest `version`
+  ([threat model §3.1](#31-risks-and-points-to-verify)); or publish an entry with the highest `version`
   the counter holds, which the account's own later entries under that key cannot exceed, so nodes refuse them for as
   long as they keep that version, at least 90 days after its `published_at`
-  ([spec §3.6.5](../architecture/v1-design.md#365-rename-release-and-expiry)). The attacker needs no full-handle
-  collision for any of this. The lock-out by `version` is an inference from the verifier rules of spec §3.6.4 and the
-  retention rule of spec §3.6.5, not a separate statement of the spec or of ADR 0012.
+  (not built yet). The attacker needs no full-handle
+  collision for any of this. The lock-out by `version` is an inference from the verifier rules of the username design, which is not built yet, and the
+  retention rule of the username design, which is not built yet, not a separate statement of the spec or of ADR 0012.
 - *Bound today:* the attacker must hold a quantum computer. A forged entry still names the account's own `AccountId`,
   because the verifier checks that it is the hash of the identity key and the `pq_key_hash` in the entry
-  ([spec §3.6.4](../architecture/v1-design.md#364-binding-to-the-accountid-and-publication-per-network)), so it cannot
+  (not built yet), so it cannot
   make a lookup lead to another account: the harm is to the account's name, to whether it is found, and to the
   networks where it appears by name. Contacts are pinned by `AccountId`, and links, QR codes and invitations carry the
   full `AccountId` and never go through a lookup by handle
-  ([spec §3.6.6, items 9 and 10](../architecture/v1-design.md#366-how-clients-show-it-anti-impersonation)). What the
+  (not built yet). What the
   attacker can do with the account beyond its name is the first two residuals of this section.
 - *Closes it:* nothing in ADR 0012. `HandleEntry` stays classical by the user decision of question Q6, and no card of
   the roadmap covers it
-  ([spec §3.12.6](../architecture/v1-design.md#3126-dual-signatures-stage-q2);
+  ([ADR 0012 §10.6](../adr/0012-crypto-agility-and-pq-roadmap.md#106-dual-signatures-stage-q2);
   [ADR 0012 §4](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). An ML-DSA-87 signature (4 627 bytes) does
   not fit in the limit of a `HandleEntry`, which is the exact maximum of its encoding, 459 bytes of fields
-  ([spec §3.6.4](../architecture/v1-design.md#364-binding-to-the-accountid-and-publication-per-network);
+  (not built yet;
   [ADR 0012 §2.8, "Size check against the spec"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)),
   so closing it needs a new decision on the record and its limit.
 
@@ -1352,12 +1338,12 @@ the bound.
 
 - *Attacker:* the same attacker, against a device's mailboxes and its intro queue. Every proof of the mailbox access
   control is a classical `XEdDSA` signature
-  ([spec §4.5.1](../architecture/v1-design.md#451-keys-and-identifiers)): the mailbox key `MK` signs the registration
-  record ([spec §4.5.3](../architecture/v1-design.md#453-registration)), the read
-  ([spec §4.5.4](../architecture/v1-design.md#454-reading-the-purpose-of-every-challenge)) and the confirm that deletes
-  read blobs ([spec §4.5.9](../architecture/v1-design.md#459-replay-window-confirm-floor-and-confirmed-set)); the write
+  ([ADR 0021 §2.1.1](../adr/0021-mailbox-write-permission.md#211-keys-and-identifiers-values-and-rules)): the mailbox key `MK` signs the registration
+  record ([ADR 0021 §2.3.1](../adr/0021-mailbox-write-permission.md#231-registration-values-and-rules)), the read
+  ([ADR 0021 §2.4.1](../adr/0021-mailbox-write-permission.md#241-reading-the-purpose-of-every-challenge-values-and-rules)) and the confirm that deletes
+  read blobs ([ADR 0021 §2.8.1](../adr/0021-mailbox-write-permission.md#281-replay-window-confirm-floor-and-confirmed-set-values-and-rules)); the write
   key `WK` signs every `Put`; the device authentication key signs the intro read and the intro confirm
-  ([spec §4.5.8](../architecture/v1-design.md#458-a-strangers-first-message-the-intro-queue)). `MK_public` and
+  ([ADR 0021 §2.7.1](../adr/0021-mailbox-write-permission.md#271-a-strangers-first-message-the-intro-queue-values-and-rules)). `MK_public` and
   `WK_public` are in the registration record, which every node that holds the mailbox holds and which replication
   copies; the device authentication key is in the public `DeviceList`. The attacker who holds a record or the list
   derives the private keys and can then: with `WK`, write into the mailbox; with `MK`, sign a registration of a higher
@@ -1371,13 +1357,13 @@ the bound.
   mailbox (one per device and network): writes up to the byte cap of a mailbox,
   `max_total_bytes / max(held, max_mailboxes, 1)` and never below 1 MiB, and up to `max_blobs_per_mailbox` blobs, after
   which legitimate `Put`s are answered `QUOTA_EXCEEDED`
-  ([spec §4.5.13](../architecture/v1-design.md#4513-caps-on-the-node-the-byte-cap-of-a-mailbox-the-commit-time));
+  ([ADR 0021 §2.14.1](../adr/0021-mailbox-write-permission.md#2141-caps-on-the-node-the-byte-cap-of-a-mailbox-the-commit-time-values-and-rules));
   a replacement lock-out at every node that takes the forged version, until the owner registers a version above it,
   which a forged version at the highest `u64` value leaves no room for at that node for as long as it keeps the
   record or its tombstone; the deletion of every blob not yet read, up to 64 named in one confirm; and, through the
   intro queue, the loss of the first messages of strangers, of the fallback messages of contacts and of the sibling
   grants of a rotation, which have no recovery in v1 (section 2.6). The lock-out at the highest version is an
-  inference from the version rule and the tombstone of spec §4.5.3, not a separate statement of the spec or of
+  inference from the version rule and the tombstone of ADR 0021 §2.3.1, not a separate statement of the spec or of
   ADR 0012, as the lock-out of the handle row above is.
 - *Closes it:* the crypto-agility review of each gate (PQ-16, milestone M5; Gate M5 holds it) decides whether the
   mailbox and intro-queue proofs get a post-quantum signature and opens the adoption card in the next milestone when
@@ -1391,18 +1377,18 @@ the bound.
 
 - *Attacker:* the same attacker, against the contacts that pinned an account. Under the `AccountId` commitment a record
   of a pinned account that carries another PQ key hashes to another account and stays refused by every verifier
-  ([spec §3.12.6](../architecture/v1-design.md#3126-dual-signatures-stage-q2), refusal order). One separate,
+  ([ADR 0012 §10.6](../adr/0012-crypto-agility-and-pq-roadmap.md#106-dual-signatures-stage-q2), refusal order). One separate,
   classical-only function reads an `IdentityDoc` that names the pinned `AccountId`, carries the pinned classical key and
   a foreign PQ key, and checks its `XEdDSA` signature alone; it never checks the ML-DSA-87 signature, because its key is
   the one in question ([ADR 0012 §2.8, "Proof of an identity conflict"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2);
-  [spec §3.10.2](../architecture/v1-design.md#3102-which-keys-verify-the-identity-conflict-the-version-rule)).
+  [ADR 0011](../adr/0011-identity-signing-domains.md#which-keys-verify-the-identity-conflict-the-version-rule)).
   The attacker who derived the private key of the pinned classical key can sign such a record with an ML-DSA-87 key of
   its own, and every contact that pinned the account and reads it marks the account changed. No client reads such a
   record yet: the contact verification of milestone M1.3 is the first caller of the proof, and from then on this
   residual applies.
 - *Bound today:* the harm is availability. The record stays refused, the pinned PQ key is never replaced, and the proof
   yields no key to verify with or to pin, so nothing the attacker signs with its own ML-DSA-87 key passes a contact's
-  checks ([spec §3.12.6](../architecture/v1-design.md#3126-dual-signatures-stage-q2)). Such a record also proves that
+  checks ([ADR 0012 §10.6](../adr/0012-crypto-agility-and-pq-roadmap.md#106-dual-signatures-stage-q2)). Such a record also proves that
   the pinned classical key is broken, by a leak or by a quantum attacker, so every session that key authenticated is
   suspect: the block stays and nothing is re-pinned
   ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). Under the
@@ -1417,7 +1403,7 @@ the bound.
   **The mark and the Verified bit are per device.** Both live in the profile of the device that set them, and the
   linking provisioning does not carry them: a contact that the existing device verified or marked changed is left out
   of the accepted correspondents it sends and only counted in its receipt, so a device linked later starts with that
-  contact absent ([spec §3.8.7, "The accepted correspondents"](../architecture/v1-design.md#387-provisioning-the-message-and-the-payload);
+  contact absent ([ADR 0025 §9.7, "The accepted correspondents"](../adr/0025-device-linking-bundle.md#97-provisioning-the-message-and-the-payload);
   [ADR 0025 §2.8.2](../adr/0025-device-linking-bundle.md#282-payload-layout)). An attacker who holds the classical
   identity key of such a contact, by a leak or a quantum computer, can open a session to the new device as a listed
   device of that contact (the first residual of this section); the new device shows the contact as new and unverified,
@@ -1433,12 +1419,12 @@ the bound.
   it. The residual is signed by the user 2026-11-07 (decision U1, option A): a quantum forger of `XEdDSA` could raise a
   false conflict, which blocks a conversation and never adopts a key. The safety number covers the PQ key through the
   `AccountId`, so reconfirming it checks the pinned PQ key
-  ([spec §3.2, "Verification"](../architecture/v1-design.md#32-devices)); that bounds this residual, it does not close
+  ([ADR 0025 §10, "Verification"](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)); that bounds this residual, it does not close
   it. For the per-device scope, the design card of the device-linking screens (milestone M4) is the one that shows,
   on the linking screen, the count of contacts the provisioning did not carry (`correspondents_not_carried` of
   `ProvisioningReceipt`, `pigeon-sdk`) and asks the user to verify those contacts again on the new device; until that
   screen exists no client shows the count. Carrying the marks in the provisioning would change its format and the
-  rule of spec §3.8.7, and is not planned.
+  rule of ADR 0025 §9.7, and is not planned.
 
 **MLS community credentials and device sessions stay classical.**
 
@@ -1468,14 +1454,14 @@ the bound.
 associated data names the account the profile is bound to, and after the tag the seed must derive that account. The
 sealed record is stored inside `SQLCipher`, whose key the same root key wraps
 ([ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes);
-[spec §3.3](../architecture/v1-design.md#33-local-key-protection);
-[spec §3.4, invariant 2](../architecture/v1-design.md#34-invariants-on-secrets)). The nonce of the seal is hedged with
+[ADR 0002 §2.1.1](../adr/0002-password-kdf.md#211-local-key-protection-the-scheme-and-its-rules);
+[ADR 0001 §2.7.2, invariant 2](../adr/0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5)). The nonce of the seal is hedged with
 the client hedge key `HK`, which is derived from the root key
 ([ADR 0013 §3.2](../adr/0013-randomness.md#32-the-hedged-derivation-decision-d3) and row 29 of its §3.3). So the seed
 has two layers, and both rest on one secret: whoever holds the root key and the profile files opens both. The root key
 is per profile, so the record of another profile does not open. On disk the root key exists only wrapped under the
 password (Argon2id) and, at tiers T0 and T1, the second factor
-([spec §3.3.1](../architecture/v1-design.md#331-argon2id-parameters-and-crates);
+([ADR 0002 §2.1.2](../adr/0002-password-kdf.md#212-argon2id-parameters-and-crates);
 [ADR 0008 §2.3](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)); in memory it
 exists while the profile is unlocked.
 
@@ -1484,27 +1470,25 @@ sealed seed, so it holds:
 
 - The seed, and everything derived from it: the identity key and the ML-DSA-87 key, so the full authority over the
   account's records, with every power of a seed holder in section 2.6 (sign a `DeviceList`, publish bundles, revoke
-  the honest devices, seal the account); the history key, so the account state and history in the swarms; and every
+  the honest devices, seal the account); the history key, so the account state and history in the swarms (not built yet); and every
   key that a later version derives from the same seed, such as a new history label
-  ([spec §3.1](../architecture/v1-design.md#31-identity);
-  [spec §1, "Crypto agility" row](../architecture/v1-design.md#1-decisions);
-  [spec §4.4](../architecture/v1-design.md#44-swarms);
-  [spec §3.12.2, row V1](../architecture/v1-design.md#3122-registry-of-versioned-constructions)).
+  ([ADR 0001 §2.1.1](../adr/0001-seed-and-identity-derivation.md#211-what-is-frozen-and-the-identity-the-seed-and-the-accountid);
+  [ADR 0012 §10.2, row V1](../adr/0012-crypto-agility-and-pq-roadmap.md#102-registry-of-versioned-constructions)).
 - Everything else in the database: the libsignal sessions, the MLS state, the device authentication key, the private
   prekeys, the mailbox keys, the write keys, the grants received and the local history
-  ([spec §3.3, "Local data" row](../architecture/v1-design.md#33-local-key-protection)).
+  ([ADR 0002 §2.1.1, "Local data" row](../adr/0002-password-kdf.md#211-local-key-protection-the-scheme-and-its-rules)).
 - `HK`, so the hedged values that this profile makes later rest on the OS generator alone; values already made from
   fresh OS bytes stay unpredictable ([ADR 0013 §3.2](../adr/0013-randomness.md#32-the-hedged-derivation-decision-d3)).
 
 It gives neither the password nor the factor, and it opens no other profile, because each has its own root key. The
 exposure does not end: a password change re-wraps the same root key (section 2.2), and the seed and the identity
-cannot be rotated in v1 ([spec §3.5](../architecture/v1-design.md#35-recovery)).
+cannot be rotated in v1 ([ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery)).
 
 **Why this is accepted.**
 
 1. Keeping the seed out of the profile would not narrow the exposure. The profile would then have to hold the identity
    key, the post-quantum key and the history key under the same root key, as the closing state does after it deletes
-   the seed ([spec §3.7.8](../architecture/v1-design.md#378-the-old-account-on-the-device-closing-state)), and the
+   the seed (not built yet), and the
    identity key alone is the full authority over the account's records (section 2.6). What the seed adds is the keys
    that a later version derives from it; against an attacker that already holds the identity key the account is lost
    either way, and the answer is the same (point 4). This point is an inference from the cited rules, not a sentence
@@ -1513,23 +1497,21 @@ cannot be rotated in v1 ([spec §3.5](../architecture/v1-design.md#35-recovery))
    typing the seed again
    ([ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes)),
    and linking sends the seed from an existing device to the new one, because the identity and the history key are
-   derived from it ([spec §3.2, linking step 2](../architecture/v1-design.md#32-devices)).
+   derived from it ([ADR 0025 §10, linking step 2](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)).
 3. The seed is no weaker than any other local secret. The spec gives the local data one unlock, the root key
-   ([spec §3.3](../architecture/v1-design.md#33-local-key-protection)): on a copied disk it needs the password under
+   ([ADR 0002 §2.1.1](../adr/0002-password-kdf.md#211-local-key-protection-the-scheme-and-its-rules)): on a copied disk it needs the password under
    Argon2id and, at T0 and T1, the factor (section 2.2;
-   [ADR 0008 §2.12](../adr/0008-keystore-second-factor.md#212-ps-189-same-user-malware-and-the-chip-threat-note));
+   [ADR 0008 §2.12](../adr/0008-keystore-second-factor.md#212-same-user-malware-and-the-chip-threat-note));
    same-user malware needs what its tier leaves (section 2.3); an attacker who reads the memory of the unlocked
    process is out of scope (section 2.4).
-4. A suspected exposure has a defined answer: the seed-exposure guidance (a new account with a new seed, every contact
-   verified again, owned nodes and network administration reclaimed;
-   [spec §1, "Seed exposure" row](../architecture/v1-design.md#1-decisions)) and the seal, which ends the account for
-   every client and node that receives it ([spec §3.7](../architecture/v1-design.md#37-account-seal)).
+4. A suspected exposure has a defined answer: the seed-exposure guidance (not built yet; a new account with a new seed, every contact
+   verified again, owned nodes and network administration reclaimed) and the seal, which ends the account for
+   every client and node that receives it (not built yet).
 
 **Residual: none open.** That a root-key compromise is a compromise of the whole account, with a new account as the
-only remedy, is by design ([spec §3.5](../architecture/v1-design.md#35-recovery);
-[spec §1, "Seed exposure" row](../architecture/v1-design.md#1-decisions), user decision 2026-10-24). No card closes it
+only remedy, is by design ([ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery), user decision 2026-10-24). No card closes it
 in v1: the successor statement that would keep an identity across an exposure is kept out of v1 by user decision
-([spec §3.12.4](../architecture/v1-design.md#3124-what-forces-a-new-account)); its anchor is a commitment in the
+([ADR 0012 §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#104-what-forces-a-new-account)); its anchor is a commitment in the
 `IdentityDoc` to an off-seed successor key ([ADR 0012 §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#104-what-forces-a-new-account)). The ways to reach the root key keep
 their own entries: secret pages in swap or a hibernation image (section 2.2, closed by the locked-memory port card of
 M2, Gate M2), an old key-file copy with the old password (section 2.2, closed by the root-key and database-key
@@ -1545,8 +1527,7 @@ Whoever holds the seed controls the account (section 2.6), so this is a path to 
 stressed moment of the account's life.
 
 **What the design does about it.** Each display group of 4 characters carries one check letter, and a typed seed may include
-the letters ([spec §1, "Seed check letters"](../architecture/v1-design.md#1-decisions);
-[spec §3.13.1](../architecture/v1-design.md#3131-the-seed-canonical-form-and-typed-input-adr-0001-21-22)):
+the letters ([ADR 0001 §2.1.2](../adr/0001-seed-and-identity-derivation.md#212-the-seed-canonical-form-and-typed-input)):
 
 - With letters, every group is checked on the device, from the typed text alone, before anything is derived and before any
   network call. The user is told which groups to retype, by number, and gives the seed to nobody. The error names no character
@@ -1555,16 +1536,16 @@ the letters ([spec §1, "Seed check letters"](../architecture/v1-design.md#1-dec
   number is part of the check). A swap of two adjacent characters of a group passes about 1 time in 600, and two wrong
   characters in one group about 1 time in 35. A random wrong text passes all 16 checks with probability 2^-82.7.
 - What the letters miss, the recovery still catches: it needs the `IdentityDoc` of the derived account
-  ([spec §3.5](../architecture/v1-design.md#35-recovery)).
+  ([ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery)).
 - At creation, the confirmation accepts the asked group with or without its letter
-  ([spec §3.13.3](../architecture/v1-design.md#3133-the-seed-in-cratescrypto-api-display-confirmation-sealed-seed-adr-0001-25)),
+  ([ADR 0001 §2.5.1](../adr/0001-seed-and-identity-derivation.md#251-the-seed-in-cratescrypto-api-display-confirmation-sealed-seed)),
   so a user who copies the group as shown does not lose the paper copy just written.
 
 **What the letters do not change.**
 
 - **No oracle on the stored seed.** The check reads the typed text only. It never compares a typed group with the stored
   seed, which would let an attacker with a few tries test the 16 groups one by one. The paper-copy check still compares the
-  full `AccountId` and answers only "matches" or "does not match" ([spec §3.5](../architecture/v1-design.md#35-recovery)).
+  full `AccountId` and answers only "matches" or "does not match" ([ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery)).
 - **The letters are seed material, and they help an attacker very little.** Each letter is a function of its group, so the
   16 letters leak at most 82.7 of the 330.9 bits of the seed. The public `AccountId` is already a perfect offline verifier of
   any complete guess. An attacker with a copy that lacks k groups searches 2^(20.68 k) candidates against the `AccountId`;
@@ -1584,31 +1565,31 @@ shows the seed gets the same checked text, because the display is the one exit.
 
 ### 2.15 Tests of the claims: canaries and attacks that must fail
 
-These are the security tests of [spec §7.3](../architecture/v1-design.md#73-security-tests-inside-e2e). The spec places them in the end-to-end harness (`e2e/README.md`). Of these items, flow F07 (`e2e/flows/f07_revoke_device/run.sh`) checks the refusal with `DENIED` of a `Put` signed with a revoked device's old write key (the same `Put` is accepted before the rotation) and that the revoked device's intro read and prekey batch are refused from the commit of the revoking list; the canary scan runs in the harness. An item marked *Not built* has no code for its surface or its bound yet, so its attack has no test; an unmarked item names a built surface, and this page does not claim that its attack runs in the harness.
+These are the security tests of the claims. The spec places them in the end-to-end harness (`e2e/README.md`). Of these items, flow F07 (`e2e/flows/f07_revoke_device/run.sh`) checks the refusal with `DENIED` of a `Put` signed with a revoked device's old write key (the same `Put` is accepted before the rotation) and that the revoked device's intro read and prekey batch are refused from the commit of the revoking list; the canary scan runs in the harness. An item marked *Not built* has no code for its surface or its bound yet, so its attack has no test; an unmarked item names a built surface, and this page does not claim that its attack runs in the harness.
 
 - **Canaries (built):** known test passwords, seeds and keys are used. At the end their bytes are searched for on the nodes' disks, in their logs and in the traffic captured between containers. If they appear, the test fails.
 - **Attacks that must fail:**
   - identity record with an old version or an invalid signature;
   - *Not built.* governance operation without quorum;
-  - *Not built.* the previous owner acting after a reclaim; a change of administrators without an attestation, with an attestation from a non-member, from a stale head or for another account, or without the added account's consent; a conflicting pair of replacements in networks of one, two and three administrators ([spec §4.6.18](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator) TS1 to TS4);
-  - *Not built.* a history rewrite by a key that was once decisive, refused once the entry is final ([spec §4.6.12](../architecture/v1-design.md#4612-justification-and-finality));
-  - *Not built.* a witness that votes for both siblings, unable to make both final under the witness quorum ([spec §4.6.9](../architecture/v1-design.md#469-witnessed-finality-terms-assumption-and-properties));
-  - *Not built.* a seed holder's entry that needs a sealed key, never final once the witnesses hold the seal ([spec §4.6.14](../architecture/v1-design.md#4614-the-provisional-head-seals-and-s5));
-  - *Not built.* a stolen key's threshold-1 admissions, never witnesses in a network with two administrators or more ([spec §4.6.10](../architecture/v1-design.md#4610-the-witness-key-witness-status-and-the-counted-set));
+  - *Not built.* the previous owner acting after a reclaim; a change of administrators without an attestation, with an attestation from a non-member, from a stale head or for another account, or without the added account's consent; a conflicting pair of replacements in networks of one, two and three administrators (not built yet);
+  - *Not built.* a history rewrite by a key that was once decisive, refused once the entry is final (not built yet);
+  - *Not built.* a witness that votes for both siblings, unable to make both final under the witness quorum (not built yet);
+  - *Not built.* a seed holder's entry that needs a sealed key, never final once the witnesses hold the seal (not built yet);
+  - *Not built.* a stolen key's threshold-1 admissions, never witnesses in a network with two administrators or more (not built yet);
   - *Not built.* node without a certificate, or expelled, trying to get in, over TCP with `pnet` and over QUIC, on incoming and outgoing connections;
   - *Not built.* expelled node that keeps open connections: they are closed when the expulsion is applied, on both transports;
   - *Not built.* connection of a member over a transport that is not allowed (circuit relay without a member relay, WebRTC, WebSocket);
-  - *Not built.* flood of QUIC handshakes, with and without spoofed source IPs: the node keeps serving its members within the hardening values of [spec §4.3.2](../architecture/v1-design.md#432-data-plane-block-protocol-configuration-conditions-of-the-s7-verdict-and-the-e1-values-adr-0009) row f (S7 measured no bound on libp2p-quic 0.14.0 as released);
+  - *Not built.* flood of QUIC handshakes, with and without spoofed source IPs: the node keeps serving its members within the hardening values (not built yet) of [ADR 0009 §2.5](../adr/0009-data-plane.md#25-required-work-in-order-the-conditions-of-the-s7-verdict) row f (S7 measured no bound on libp2p-quic 0.14.0 as released);
   - starting the node with `SSLKEYLOGFILE` set;
   - reading a mailbox without its key;
-  - a `Put` signed with the mailbox write key that a revoked own device holds, once a node holds registration version + 1 of that mailbox: `DENIED` (flow F07, [spec §4.5.7](../architecture/v1-design.md#457-revocation-of-the-permission-blocking-own-device-revoke-the-rotation)), with the same `Put` accepted before the rotation as the control, and the old and the new private write keys, the mailbox keys and the seed found in no profile directory, node disk, log or captured traffic of the flow;
+  - a `Put` signed with the mailbox write key that a revoked own device holds, once a node holds registration version + 1 of that mailbox: `DENIED` (flow F07, [ADR 0021 §2.6.1](../adr/0021-mailbox-write-permission.md#261-revocation-of-the-permission-blocking-own-device-revoke-the-rotation-values-and-rules)), with the same `Put` accepted before the rotation as the control, and the old and the new private write keys, the mailbox keys and the seed found in no profile directory, node disk, log or captured traffic of the flow;
   - writing to a mailbox without a valid write proof: none, a proof by another key, by a write key replaced after a block, for another mailbox or another blob, with a timestamp outside the replay window or at or below the confirm floor, or a replayed blob; registering a mailbox id whose key does not hash to it; a client request carrying the replica flag (refused), and a replicated `Put` or registration from a peer that is not an authenticated node of the mailbox's swarm; an intro write without a valid ticket of that node: none, expired, issued to another connection or for another device, used twice, or a read challenge presented as a ticket and a ticket presented as a read challenge; tickets past any of the intro limits; intro writes past the intro storage budget or past the per-queue byte cap or past one source prefix's share of 1/64 of the budget (also through many queues, and counted across the linking reserve) while contact writes and linking writes still succeed; a stranger's intro write drawing on the linking reserve; an unread intro blob still served after 30 days; a temporary linking queue opened or bound under a key whose hash is not its temporary id; a confirmed-digest set growing past `max_blobs_per_mailbox` entries; reading an intro queue with a revoked device key (ADR 0021);
-  - draining the one-time prekeys above the limit: a requester past 10 per hour (burst 5) per target device, and all requesters past 200 per hour per target device, get the bundle without a one-time prekey, indistinguishable from an empty pool, and a requester over its limit does not use up the target's budget ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas));
+  - draining the one-time prekeys above the limit: a requester past 10 per hour (burst 5) per target device, and all requesters past 200 per hour per target device, get the bundle without a one-time prekey, indistinguishable from an empty pool, and a requester over its limit does not use up the target's budget ([ADR 0014 §2.7](../adr/0014-identity-record-transport.md#27-one-time-prekey-rate-limit));
   - handing out one one-time prekey twice, replaying a captured one-time prekey batch (to the same node after a key was consumed, or to another node), or retrying a batch that was already applied;
   - a bundle or a prekey batch written by a revoked key, a standby key, a key not in the `DeviceList`, or with the signature of another device or account;
   - a `DeviceList` of a higher version that lists a revoked key again, in either order of arrival;
-  - a revoked key still accepted after the revocation reached the node: the revocation carried by a list rejected for its version, by a higher list refused as `CONFLICT` or by an equal-version fork must refuse the key's bundle and prekey batch from the commit of that list, in either order of arrival ([spec §3.1](../architecture/v1-design.md#31-identity), [spec §4.9.4](../architecture/v1-design.md#494-who-may-write));
-  - a prekey batch with a bad key form that makes the node check a key form although the batch came from a peer without the device key, is stale, or is an identical retry ([spec §4.9.5](../architecture/v1-design.md#495-order-of-checks));
+  - a revoked key still accepted after the revocation reached the node: the revocation carried by a list rejected for its version, by a higher list refused as `CONFLICT` or by an equal-version fork must refuse the key's bundle and prekey batch from the commit of that list, in either order of arrival ([ADR 0011 point 3](../adr/0011-identity-signing-domains.md#devicelist-keys-ids-and-the-merge), [ADR 0014 §2.4](../adr/0014-identity-record-transport.md#24-who-may-write));
+  - a prekey batch with a bad key form that makes the node check a key form although the batch came from a peer without the device key, is stale, or is an identical retry ([ADR 0014 §2.5](../adr/0014-identity-record-transport.md#25-order-of-checks));
   - a record, bundle or prekey batch over its size cap (refused before decoding), or with a lower or equal version;
   - "resurrecting" a revoked device through a merge;
   - *Not built.* any record, bundle, prekey batch or intro write for a sealed account, and a message from one, in either order of arrival; a seal for another account or under other keys; a `SEALED` answer without a verifying seal taken as proof;
@@ -1627,7 +1608,7 @@ Custom constructions, although based on standard primitives, that require extern
 - the membership certificate gate of private networks, on every transport (ADR 0003) (not built);
 - the derivations of the hardware second factor (`pigeon.factor.*`, ADR 0008);
 - the sealed rendezvous record of private networks (ADR 0010) (not built);
-- the crypto-agility migration rules ([spec §3.12.1 to §3.12.4](../architecture/v1-design.md#3121-rules-ag1-to-ag9)) and the post-quantum community layer, Track B ([spec §3.12.8](../architecture/v1-design.md#3128-communities-stage-q1)) (the community layer is not built), both flagged in ADR 0012.
+- the crypto-agility migration rules ([ADR 0012 §10.1 to §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#101-rules-ag1-to-ag9)) and the post-quantum community layer, Track B (the community layer is not built), both flagged in ADR 0012.
 
 The mailbox access control (the
 self-certifying mailbox id, the registration record, the write proof, the write grants and the intro tickets) is one
@@ -1636,18 +1617,17 @@ section 3.1. The temporary bundle, code, provisioning and answer of device linki
 [ADR 0025](../adr/0025-device-linking-bundle.md) (section 2.11 above). Node reclaim and administrator replacement
 add three more, proposed in [ADR 0023](../adr/0023-node-reclaim-and-administrator-replacement.md) (section 2.6 above):
 the node ownership attestation, a new object signed by a member node's per-network key, and the administrator consent,
-a new identity-key signing domain, both in
-[spec §4.6.18 AP1 to AP6](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator);
+a new identity-key signing domain, both
+not built yet;
 and the reclaim code, a secret handled like the first-start code
-([spec §4.6.18 RC1 to RC5](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator),
-[spec §4.6.18 RD1 and RD2](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator)). Their checklist is
+(not built yet). Their checklist is
 [ADR 0023 §2.8](../adr/0023-node-reclaim-and-administrator-replacement.md#28-custom-construction-checklist-the-attestation-the-consent-and-the-reclaim-code).
 ADR 0023 is **Proposed** and nothing in it is implemented; the security lead reviewed it in two rounds, r1 and r2
 (the history is in git).
 The proof of an identity conflict is one more: a reader of a conflicting `IdentityDoc` that rests on the classical
 signature alone, the user-signed exception to the rule that a verifier requires both signatures
 ([ADR 0012 §2.8, "Proof of an identity conflict"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2);
-its checks in [spec §3.10.2](../architecture/v1-design.md#3102-which-keys-verify-the-identity-conflict-the-version-rule); its residual is
+its checks in [ADR 0011](../adr/0011-identity-signing-domains.md#which-keys-verify-the-identity-conflict-the-version-rule); its residual is
 "False identity conflict" in section 2.12).
 The record tags and the keyed record-set sum of the client store are one more: two HKDF labels of the database key,
 an HMAC-SHA256 tag per record and an additive keyed sum of those tags mod 2^256, checked at every read and at every
@@ -1664,9 +1644,9 @@ A bullet that begins *Not built* is about a surface with no code yet.
 - *Not built.* The rendezvous point depends on the IPFS DHT (Amino) and on its standard bootstrap list. It is mitigated by the peer cache, the addresses in invitations, mDNS and the Mainline plan B (ADR 0010). No piece is ours and none is a single point of failure.
 - *Not built.* The rendezvous records of the public network let anyone enumerate the reachable public nodes. This is accepted, because they are public by definition. Those of private networks cannot be enumerated by reading them, but the DHT servers that store a slot see the IPs that publish and read it (ADR 0010 O2, decided in §2.3.9: the IP stays visible; a member can overwrite or freeze a slot one epoch at a time until it is expelled).
 - *Not built.* Full replication in small networks multiplies storage by N. Quotas limit it, and the partial replica is visible in the UI.
-- Storage abuse in the public network: mitigated with quotas, request limits and a cryptographic write permission per mailbox (ADR 0021, Accepted (design)): a node stores a blob in a mailbox only with a signature by that mailbox's write key, which only the correspondents the owner accepted hold, and strangers reach a device only through its intro queue, one blob per single-use ticket under a rate limit. The scheme is a custom construction reviewed by the security lead. Intro blobs have a storage budget of their own, so they never take the mailbox quota. Residuals: a correspondent who leaks the write key or spams with it (spam until the owner rotates it; one shared key per mailbox, so the spammer cannot be singled out); an attacker with many source prefixes who uses up a device's intro limit for up to an hour, or fills a node's intro storage budget through queues it never reads (at least 60 source prefixes are needed at the default quota without a restart, and `ceil(60 MiB / (1 MiB + R x 256 KiB))` after `R` restarts within 30 days, each prefix holding at most 1/64 of the budget over all queues and a quarter of one queue; a node restart empties the in-memory prefix tables: the blobs it restores count as one unknown-source share that scales every prefix allowance down, never below 256 KiB, so a prefix gains at most 256 KiB per restart, node-wide and in one queue, [spec §4.5.8](../architecture/v1-design.md#458-a-strangers-first-message-the-intro-queue) and ADR 0021 section 4), so real strangers, and contacts that lost their write key, cannot reach any device through that node; each such blob lasts at most 30 days (the intro expiry), so the fill lasts only while the attacker keeps writing within the limits (contacts with a valid key are not affected in storage, linking keeps its reserve, and all share the node-wide connection limits); a node in two networks that copies a registration and its blobs across them (no network is bound into either; bridge nodes are not built).
-- *Not built.* The identity is the same in all its networks, so whoever shares two networks with you can correlate them (accepted). A username published in several networks makes that link human-readable; publication is per network and off by default ([spec §3.6.4](../architecture/v1-design.md#364-binding-to-the-accountid-and-publication-per-network), [spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn)).
-- *Not built.* Usernames: the 80-bit suffix of `name#SUFFIX` makes a deliberate full-handle collision impractical for a classical attacker. Against a classical attacker the remaining risk is display: clients show the bare name when they see no duplicate, so an impersonator in a network where the real owner did not publish a handle appears as plain `alice`. Mitigations: every unverified account is labelled unverified, contacts are pinned by `AccountId`, links, QR codes and invitations carry the `AccountId`, and the safety number is the verification ([spec §3.6.6-3.6.8](../architecture/v1-design.md#366-how-clients-show-it-anti-impersonation)). The collision bound and the verification hold only against a classical attacker; an attacker with a quantum computer needs no collision, because it can derive the victim's identity key from its public key and sign `HandleEntry` records as the victim, see [threat model §2.12](#212-an-attacker-with-a-quantum-computer-open-residuals). The bare name is not unique by design ([spec §3.6.2](../architecture/v1-design.md#362-uniqueness-name-plus-suffix)).
+- Storage abuse in the public network: mitigated with quotas, request limits and a cryptographic write permission per mailbox (ADR 0021, Accepted (design)): a node stores a blob in a mailbox only with a signature by that mailbox's write key, which only the correspondents the owner accepted hold, and strangers reach a device only through its intro queue, one blob per single-use ticket under a rate limit. The scheme is a custom construction reviewed by the security lead. Intro blobs have a storage budget of their own, so they never take the mailbox quota. Residuals: a correspondent who leaks the write key or spams with it (spam until the owner rotates it; one shared key per mailbox, so the spammer cannot be singled out); an attacker with many source prefixes who uses up a device's intro limit for up to an hour, or fills a node's intro storage budget through queues it never reads (at least 60 source prefixes are needed at the default quota without a restart, and `ceil(60 MiB / (1 MiB + R x 256 KiB))` after `R` restarts within 30 days, each prefix holding at most 1/64 of the budget over all queues and a quarter of one queue; a node restart empties the in-memory prefix tables: the blobs it restores count as one unknown-source share that scales every prefix allowance down, never below 256 KiB, so a prefix gains at most 256 KiB per restart, node-wide and in one queue, [ADR 0021 §2.7.1](../adr/0021-mailbox-write-permission.md#271-a-strangers-first-message-the-intro-queue-values-and-rules) and ADR 0021 section 4), so real strangers, and contacts that lost their write key, cannot reach any device through that node; each such blob lasts at most 30 days (the intro expiry), so the fill lasts only while the attacker keeps writing within the limits (contacts with a valid key are not affected in storage, linking keeps its reserve, and all share the node-wide connection limits); a node in two networks that copies a registration and its blobs across them (no network is bound into either; bridge nodes are not built).
+- *Not built.* The identity is the same in all its networks, so whoever shares two networks with you can correlate them (accepted). A username published in several networks makes that link human-readable; publication is per network and off by default (not built yet, [threat model §2](#2-attacker-classes)).
+- *Not built.* Usernames: the 80-bit suffix of `name#SUFFIX` makes a deliberate full-handle collision impractical for a classical attacker. Against a classical attacker the remaining risk is display: clients show the bare name when they see no duplicate, so an impersonator in a network where the real owner did not publish a handle appears as plain `alice`. Mitigations: every unverified account is labelled unverified, contacts are pinned by `AccountId`, links, QR codes and invitations carry the `AccountId`, and the safety number is the verification (not built yet). The collision bound and the verification hold only against a classical attacker; an attacker with a quantum computer needs no collision, because it can derive the victim's identity key from its public key and sign `HandleEntry` records as the victim, see [threat model §2.12](#212-an-attacker-with-a-quantum-computer-open-residuals). The bare name is not unique by design (not built yet).
 - *Not built.* The web is less secure: the origin that serves the code could modify it. This is marked in the UI, and the recommendation is to serve a reproducible bundle from a trusted origin.
 - *Not built.* Dioxus is less mature than React: compensated with our own components and with tests on the web version.
 - *Not built.* With QUIC turned on, a private network lets anyone who scans the node see its PeerId in that network, stable even if it changes IP, and that it is libp2p, although not which network it is; the same port on TCP and UDP gives away a Pigeon private node. A network that does not accept this leaves QUIC turned off.
@@ -1676,11 +1656,11 @@ A bullet that begins *Not built* is about a surface with no code yet.
 - *Not built.* libp2p does not prevent two networks from listening on the same TCP port: the node's port registry prevents it.
 - *Not built.* A wrong `pnet` key gives no recognizable error: the invitation carries the fingerprint of the key so that the node can say "wrong network key".
 - *Not built.* The WebRTC-direct server of rust-libp2p is alpha (`libp2p-webrtc 0.10.0-alpha`) and depends on a line of webrtc-rs that upstream no longer recommends. The web version depends on the test with a real browser.
-- "Audited crypto" ([spec §0](../architecture/v1-design.md#0-intent)) is true for libsignal. OpenMLS is not built. For OpenMLS only the protocol core was audited (SRLabs, report of March 2026, code up to the commit of 22 October 2025); the crypto provider, the storage provider and Pigeon's credential binding were not ([spec §3.14.4](../architecture/v1-design.md#3144-wording-of-the-audit-claim)). Documents and the UI say so.
-- *Not built.* Amino servers (go-libp2p-kad-dht) accept `PUT_VALUE` only under `/ipns` and `/pk` and limit an IPNS record to 10 240 bytes. The private rendezvous record is a sealed IPNS record; any member can overwrite or freeze a slot, one epoch at a time, until it is expelled; it is published from a dedicated Amino swarm per network and session with a fresh random key, and its IP is visible to the servers (ADR 0010 §2.3.9, O2 decided). Nothing is known yet about our own records' replication or read latency on the real network; the test that measures them (S8b) is approved with conditions and not run yet ([spec §1](../architecture/v1-design.md#1-decisions), row "Public Amino test run approved with conditions"; user decision 2026-10-30).
-- In private networks (*not built*) the default data plane (TCP with `pnet`) reaches only 1.1× a single TCP stream under 1% loss, below the 2× criterion, until several connections per peer or QUIC are measured and adopted (ADR 0009 §2.4). The public-network pass (2.0 to 2.1×) is marginal, and S7 measured it on QUIC, which is not the default surface until the M5 distributed DoS run ([spec §1](../architecture/v1-design.md#1-decisions), decision-log row of 2026-11-08; usability, INFO); the default public surface (libp2p TCP + Noise + Yamux, no `pnet`) measured 3.7 Mbit/s, 1.2x the baseline, in the 60 s windows, with no complete 1 GiB run, which is below the 2x criterion of spec [spec §8](../architecture/v1-design.md#8-phases) (S7 report 2.2); closed in M2.3.
-- *Not built.* The desktop e2e driver (`wdio-dioxus-embedded-driver`) is an unauthenticated JavaScript-execution endpoint. It lives only in a separate test crate that cannot compile in release builds, and a guard keeps it out of product crates ([spec §7.1.1](../architecture/v1-design.md#711-client-e2e-tooling-adr-0007), ADR 0007).
-- The hardware second factor is bound to the device, not to the application. With a password, the factor needs no user presence, so malware running as the same user can ask the chip for it and is stopped only by the password. In the no-password mode (desktop, Touch ID or Windows Hello enforced by the hardware key) the chip answers only after the user approves. An unencrypted Secret Service collection reduces T1 to T2, and any process of the same user can read the T1 item (ADR 0008 §2.3 rule 7, §2.12). On Linux the T1 value crosses the local session bus unencrypted (plain Secret Service session) at set-up and at each unlock, and unwiped copies in the buffers of the client and of the bus daemon can reach swap or a hibernation image; another user cannot read it, and on a disk stolen without full-disk encryption such a copy can reduce T1 to T2, never below (residual signed by the user 2026-11-04, ADR 0008 §2.3 rule 7 (b)). Each tier is described in section 2.3. Windows and Linux T0 are designs that were not run ([spec §8](../architecture/v1-design.md#8-phases), S6); the macOS route is an open user decision (ADR 0008 §2.5).
+- "Audited crypto" is true for libsignal. OpenMLS is not built. For OpenMLS only the protocol core was audited (SRLabs, report of March 2026, code up to the commit of 22 October 2025); the crypto provider, the storage provider and Pigeon's credential binding were not ([ADR 0006 §2.5](../adr/0006-openmls-for-communities.md#25-wording-of-the-audit-claim)). Documents and the UI say so.
+- *Not built.* Amino servers (go-libp2p-kad-dht) accept `PUT_VALUE` only under `/ipns` and `/pk` and limit an IPNS record to 10 240 bytes. The private rendezvous record is a sealed IPNS record; any member can overwrite or freeze a slot, one epoch at a time, until it is expelled; it is published from a dedicated Amino swarm per network and session with a fresh random key, and its IP is visible to the servers (ADR 0010 §2.3.9, O2 decided). Nothing is known yet about our own records' replication or read latency on the real network; the test that measures them (S8b) is approved with conditions and not run yet (row "Public Amino test run approved with conditions"; user decision 2026-10-30).
+- In private networks (*not built*) the default data plane (TCP with `pnet`) reaches only 1.1× a single TCP stream under 1% loss, below the 2× criterion, until several connections per peer or QUIC are measured and adopted (ADR 0009 §2.4). The public-network pass (2.0 to 2.1×) is marginal, and S7 measured it on QUIC, which is not the default surface until the M5 distributed DoS run (decision-log row of 2026-11-08; usability, INFO); the default public surface (libp2p TCP + Noise + Yamux, no `pnet`) measured 3.7 Mbit/s, 1.2x the baseline, in the 60 s windows, with no complete 1 GiB run, which is below the 2x criterion (S7 report 2.2); closed in M2.3.
+- *Not built.* The desktop e2e driver (`wdio-dioxus-embedded-driver`) is an unauthenticated JavaScript-execution endpoint. It lives only in a separate test crate that cannot compile in release builds, and a guard keeps it out of product crates (not built yet, ADR 0007).
+- The hardware second factor is bound to the device, not to the application. With a password, the factor needs no user presence, so malware running as the same user can ask the chip for it and is stopped only by the password. In the no-password mode (desktop, Touch ID or Windows Hello enforced by the hardware key) the chip answers only after the user approves. An unencrypted Secret Service collection reduces T1 to T2, and any process of the same user can read the T1 item (ADR 0008 §2.3 rule 7, §2.12). On Linux the T1 value crosses the local session bus unencrypted (plain Secret Service session) at set-up and at each unlock, and unwiped copies in the buffers of the client and of the bus daemon can reach swap or a hibernation image; another user cannot read it, and on a disk stolen without full-disk encryption such a copy can reduce T1 to T2, never below (residual signed by the user 2026-11-04, ADR 0008 §2.3 rule 7 (b)). Each tier is described in section 2.3. Windows and Linux T0 are designs that were not run (not built yet, S6); the macOS route is an open user decision (ADR 0008 §2.5).
 
 ## 4. Change log
 
@@ -1692,35 +1672,35 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-07 | [ADR 0023 §2.8](../adr/0023-node-reclaim-and-administrator-replacement.md#28-custom-construction-checklist-the-attestation-the-consent-and-the-reclaim-code) | Section 3: the three ADR 0023 custom constructions (node ownership attestation, administrator consent, reclaim code) listed with their ADR anchors and review state. Section 2.6: the Q1 clause names the ADR 0023 §2.5 item 5 exception for the user's own new local account; two lines rewrapped to the page width. No other text changed |
 | 2026-11-07 | [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-and-the-first-message) | Sections 2.6 and 2.8: the link text of every citation of a numbered point of ADR 0011 §2.6 names its list (merge list). No other text changed |
 | 2026-11-07 | [ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2) | Section 2.12 added: three post-quantum residuals (active impersonation of a device session, trust on first use of identity records, transport metadata), in the form of section 2.9, restating ADR 0012 (§1.3, §2.4, §2.6, §2.8, §2.10, §4, §5 and §7) and the CB1 binding of ADR 0011 §2.6, with the roadmap cards PQ-7 and PQ-18. Section 2.6: the paragraph "The remedy is a new account" no longer names a planned guided move to a new account or says its steps are not yet in the spec; it states, as [ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account) does, that v1 has no such flow and moves no account. No other text changed |
-| 2026-11-07 | [ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2) | Section 2.1: the squatter row states that what the attacker cannot do holds only against a classical attacker, and points to section 2.12 for an attacker with a quantum computer, as the row of [spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn) now does. No other text changed |
-| 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "QUIC Initial flood", "Bound today": the public network no longer exposes a QUIC port by default; the bound for an owner who turns QUIC on is the residual of spec §4.5, with its numbers, user sign-off pending. No other text changed |
-| 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "QUIC Initial flood": the user signed the residual of spec §4.5 ("Residual, QUIC listener turned on by its owner"); the marker now reads "signed by the user 2026-11-08". The signed text is unchanged |
-| 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "Stream count": the node's inbound stream cap (16 per protocol, validated 1 to 99), the codec bound that a request is read before the rate check (by constant name, not 64 KiB), that the cap bounds streams and not memory, and the log summary; the page cites the spec |
-| 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "Handshake pool and established slots": the residual in numbers, user sign-off pending, the established-slot and IPv6 /48 and 6to4 cases, one closer set (the two cards of slice M2.1) |
-| 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "Handshake pool and established slots": the user signed the residual of spec §4.5 ("Residual, half-open and established connections"); the marker now reads "signed by the user 2026-11-08". The signed text is unchanged |
+| 2026-11-07 | [ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2) | Section 2.1: the squatter row states that what the attacker cannot do holds only against a classical attacker, and points to section 2.12 for an attacker with a quantum computer, as the row of the design document now does. No other text changed |
+| 2026-11-08 | [ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules) | Section 2.9, "QUIC Initial flood", "Bound today": the public network no longer exposes a QUIC port by default; the bound for an owner who turns QUIC on is the residual of section 2.9, with its numbers, user sign-off pending. No other text changed |
+| 2026-11-08 | [ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules) | Section 2.9, "QUIC Initial flood": the user signed the residual of section 2.9 ("Residual, QUIC listener turned on by its owner"); the marker now reads "signed by the user 2026-11-08". The signed text is unchanged |
+| 2026-11-08 | [ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules) | Section 2.9, "Stream count": the node's inbound stream cap (16 per protocol, validated 1 to 99), the codec bound that a request is read before the rate check (by constant name, not 64 KiB), that the cap bounds streams and not memory, and the log summary; the page cites the spec |
+| 2026-11-08 | [ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules) | Section 2.9, "Handshake pool and established slots": the residual in numbers, user sign-off pending, the established-slot and IPv6 /48 and 6to4 cases, one closer set (the two cards of slice M2.1) |
+| 2026-11-08 | [ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules) | Section 2.9, "Handshake pool and established slots": the user signed the residual of section 2.9 ("Residual, half-open and established connections"); the marker now reads "signed by the user 2026-11-08". The signed text is unchanged |
 | 2026-11-08 | [ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory) | Section 2.12: a fourth residual, forgery or withdrawal of handle entries by an attacker who derives the classical identity key, added at the end of the section, in the form of section 2.9; the introduction says four things instead of three. No other text changed |
 | 2026-11-08 | [ADR 0021 §4](../adr/0021-mailbox-write-permission.md#4-consequences) | Section 2.9: "Handshake pool and established slots", "Stream count" and "QUIC Initial flood" name their closing cards by title and slice (this page holds no card ids); in "Handshake pool" the sentence that the page is updated when the user signs the row is removed (the row is signed); no meaning changes |
 | 2026-11-08 | [ADR 0021 §4](../adr/0021-mailbox-write-permission.md#4-consequences) | Section 2.9 and section 2.12: the "Closes it" text of every residual that had no full fix names its end by title, slice and gate: "Handshake pool and established slots", "IPv6 grouping", "Intro queue flood" and "QUIC Initial flood" (the M2.1 grouping and slot cards, the M2.3 QUIC cards, the distributed DoS run of M5), "Transport metadata" (the hybrid key exchange card of M2.3), "Active impersonation of a device session" (the crypto-agility review of each gate, Gate M5) and "Trust on first use of identity records" (the PQ verification string card, moved from M6 to M4). The signed texts are unchanged |
-| 2026-11-08 | [Spec §1](../architecture/v1-design.md#1-decisions) | Sections 2.1, 2.6 and 2.11: the adapted sealed sender is placed in milestone M4, before the v1 release gate (user decision delegated 2026-11-08), not in Phase 2; the grant-only link of section 2.6 and the closing paragraph of section 2.1 name its closer by title, slice and gate; the relay hop for mailbox reads is named for the reader's IP address. No value changes |
-| 2026-11-08 | [Spec §1](../architecture/v1-design.md#1-decisions) | Section 2.1: "Who sends to whom" is hidden from every storing node (the sealed sender does not hide it from a global observer). Section 2.12, "Transport metadata": the hybrid group is stated for QUIC, and for TCP only when TCP moves from Noise to TLS; if TCP keeps Noise, that half stays classical until its own closer is named. Section 2.9, "QUIC Initial flood": QUIC stays off by default until the distributed DoS run of M5, as the spec §1 row of 2026-11-08 now states. No value changes |
-| 2026-11-11 | [ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Sections 2.2 and 2.4: a rolled-back profile still reuses message keys, but every plain ratchet message now has fresh bytes in its first cipher block (padding version 2, [spec §3.11.2](../architecture/v1-design.md#3112-plain-ratchet-padding-padding-version-2); [ADR 0013](../adr/0013-randomness.md) row 31), and a session-starting one already had them (its signed binding), so an observer of the mailbox sees no more than a repeated ratchet header (a counter sent twice), not which leading blocks two payloads share; the refused repeated counters and the re-opened read blobs stay. |
+| 2026-11-08 | — | Sections 2.1, 2.6 and 2.11: the adapted sealed sender is placed in milestone M4, before the v1 release gate (user decision delegated 2026-11-08), not in Phase 2; the grant-only link of section 2.6 and the closing paragraph of section 2.1 name its closer by title, slice and gate; the relay hop for mailbox reads is named for the reader's IP address. No value changes |
+| 2026-11-08 | — | Section 2.1: "Who sends to whom" is hidden from every storing node (the sealed sender does not hide it from a global observer). Section 2.12, "Transport metadata": the hybrid group is stated for QUIC, and for TCP only when TCP moves from Noise to TLS; if TCP keeps Noise, that half stays classical until its own closer is named. Section 2.9, "QUIC Initial flood": QUIC stays off by default until the distributed DoS run of M5, as the decision log row of 2026-11-08 now states. No value changes |
+| 2026-11-11 | [ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Sections 2.2 and 2.4: a rolled-back profile still reuses message keys, but every plain ratchet message now has fresh bytes in its first cipher block (padding version 2, [ADR 0011](../adr/0011-identity-signing-domains.md#plain-ratchet-padding-padding-version-2); [ADR 0013](../adr/0013-randomness.md) row 31), and a session-starting one already had them (its signed binding), so an observer of the mailbox sees no more than a repeated ratchet header (a counter sent twice), not which leading blocks two payloads share; the refused repeated counters and the re-opened read blobs stay. |
 | 2026-11-11 | [ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2) | Section 2.12: a fifth residual, "False identity conflict" (a quantum forger of `XEdDSA` makes the contacts that pinned an account mark it changed; availability only; signed by the user with decision U1 of 2026-11-07; closed by the crypto-agility review of each gate, Gate M5, once a post-quantum identity root exists; bounded by the PQ verification string of M4), added at the end of the section, in the form of section 2.9; the introduction says five things instead of four. Section 3: the proof of an identity conflict listed as a custom construction. No other text changed |
-| 2026-11-12 | [Spec §3.4](../architecture/v1-design.md#34-invariants-on-secrets) | Sections 2.2 and 2.4: section 2.4 states that `mlock` and `MADV_DONTDUMP` are not built yet and that secret buffers are plain zeroizing boxes; section 2.2 adds one residual, "Secret pages can reach swap or a hibernation image" (MEDIUM, closed by the locked-memory port card of M2, Gate M2). No other text changed |
+| 2026-11-12 | [ADR 0001 §2.7.2](../adr/0001-seed-and-identity-derivation.md#272-invariants-on-secrets-items-1-to-5) | Sections 2.2 and 2.4: section 2.4 states that `mlock` and `MADV_DONTDUMP` are not built yet and that secret buffers are plain zeroizing boxes; section 2.2 adds one residual, "Secret pages can reach swap or a hibernation image" (MEDIUM, closed by the locked-memory port card of M2, Gate M2). No other text changed |
 | 2026-11-13 | [ADR 0006 §2.3](../adr/0006-openmls-for-communities.md#23-storage) | Section 2.8: the advisory RUSTSEC-2026-0459 (`SQLite` uninitialised memory through a planted `-wal` file) and RUSTSEC-2026-0486 (`rustix`), their severity per path and their closing by the upgrade to `rusqlite` 0.42.0 (`SQLite` 3.54.1 on both build shapes, `rustix` 1.1.6, two pinning tests). No other text changed |
-| 2026-11-13 | [Spec §4.6.18](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator) | Sections 2.5 and 2.6: the citations of ADR 0023 point to the rules of spec §4.6.18, which now holds the values ADR 0023 used to carry. No other text changed |
-| 2026-11-14 | [ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes) | Section 2.13 added: the seed is stored sealed under the root key inside `SQLCipher`; what a root-key compromise exposes (the seed, hence the identity and every derived key, the rest of the database and `HK`); why this is accepted, from spec §1, §3.2, §3.3, §3.5 and §3.7.8 and ADRs 0001, 0002, 0008 and 0013; no residual open. No value is new. No other text changed |
-| 2026-11-14 | [Spec §3.13.1](../architecture/v1-design.md#3131-the-seed-canonical-form-and-typed-input-adr-0001-21-22) | Section 2.14 added: a mistyped or mis-copied seed and the check letters (what they catch, what they leak, why there is no oracle on the stored seed, and that phishing stays attack 5 of section 2.10). Section 2.10, attack 5: the seed is typed as 64 characters or as 80 with the check letters. |
-| 2026-11-14 | [Spec §3.3](../architecture/v1-design.md#33-local-key-protection) | Section 2.2: the residual of an old key-file copy together with the old password names its closer, the card of M4 that rotates the root key and the database key after a suspected compromise (Gate M4, user decision 2026-10-23), and what stays open after it (a copy of the database made before the change); section 2.13 names the same closer. No value is new. No other text changed |
-| 2026-11-14 | [ADR 0002 §2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Sections 2.2 and 2.4: the R7 text no longer says that no one can forge a message after a restore. It states what a restored contact list does: the send side is closed at a current node by the first send per device after each profile open, and the receive side is bounded (user decision of 2026-11-14): a message names its sender only when a list a node served in this open confirmed the device, every other message is shown with no sender, so at a node that serves the revoking list no message of a removed device is shown as the contact's. What stays on both sides is the residual of a node that withholds the list (spec §4.9.9, row 1). No value is new |
-| 2026-11-15 | [Spec §3.13.7](../architecture/v1-design.md#3137-accountid-a1-and-canonical-identity-keys-a2-adr-0001-29) and [ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account) | Section 2.12 rewritten for the `AccountId` v2: ML-DSA-87 replaces ML-DSA-65; "Trust on first use of identity records" becomes "First sight of an account" (the paths that carry the full `AccountId` are closed by construction, the full-handle path is bounded by 2^80 classical work and about 2^40 Grover calls, and PQ-18 is no longer named as the closer: the earlier text was wrong); the handle-entry residual carries `pq_key_hash` and the exact encoding maximum; the false-conflict residual states that the pinned classical key is broken and nothing is re-pinned; one residual added (MLS community credentials and device sessions stay classical, closer PQ-16 in M5; PQ-9 only gives a root to chain to). Section 2.11 (linking): the temporary identity has a `LinkingTemporaryId`, never an `AccountId`. Section 2.13: ML-DSA-87. Section 2.2: states that the `SQLCipher` database key is random and wrapped, never derived, with the link to [ADR 0002 §2.11](../adr/0002-password-kdf.md#211-the-database-key-is-random-and-wrapped-under-the-root-key-not-derived); no value is new |
+| 2026-11-13 | — | Sections 2.5 and 2.6: the citations of ADR 0023 point to the rules of the design document, which now holds the values ADR 0023 used to carry. No other text changed |
+| 2026-11-14 | [ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes) | Section 2.13 added: the seed is stored sealed under the root key inside `SQLCipher`; what a root-key compromise exposes (the seed, hence the identity and every derived key, the rest of the database and `HK`); why this is accepted, from the design document and ADRs 0001, 0002, 0008 and 0013; no residual open. No value is new. No other text changed |
+| 2026-11-14 | [ADR 0001 §2.1.2](../adr/0001-seed-and-identity-derivation.md#212-the-seed-canonical-form-and-typed-input) | Section 2.14 added: a mistyped or mis-copied seed and the check letters (what they catch, what they leak, why there is no oracle on the stored seed, and that phishing stays attack 5 of section 2.10). Section 2.10, attack 5: the seed is typed as 64 characters or as 80 with the check letters. |
+| 2026-11-14 | [ADR 0002 §2.1.1](../adr/0002-password-kdf.md#211-local-key-protection-the-scheme-and-its-rules) | Section 2.2: the residual of an old key-file copy together with the old password names its closer, the card of M4 that rotates the root key and the database key after a suspected compromise (Gate M4, user decision 2026-10-23), and what stays open after it (a copy of the database made before the change); section 2.13 names the same closer. No value is new. No other text changed |
+| 2026-11-14 | [ADR 0002 §2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Sections 2.2 and 2.4: the R7 text no longer says that no one can forge a message after a restore. It states what a restored contact list does: the send side is closed at a current node by the first send per device after each profile open, and the receive side is bounded (user decision of 2026-11-14): a message names its sender only when a list a node served in this open confirmed the device, every other message is shown with no sender, so at a node that serves the revoking list no message of a removed device is shown as the contact's. What stays on both sides is the residual of a node that withholds the list (ADR 0014 §2.9, row 1). No value is new |
+| 2026-11-15 | [ADR 0001 §2.9.1](../adr/0001-seed-and-identity-derivation.md#291-accountid-a1-and-canonical-identity-keys-a2) and [ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account) | Section 2.12 rewritten for the `AccountId` v2: ML-DSA-87 replaces ML-DSA-65; "Trust on first use of identity records" becomes "First sight of an account" (the paths that carry the full `AccountId` are closed by construction, the full-handle path is bounded by 2^80 classical work and about 2^40 Grover calls, and PQ-18 is no longer named as the closer: the earlier text was wrong); the handle-entry residual carries `pq_key_hash` and the exact encoding maximum; the false-conflict residual states that the pinned classical key is broken and nothing is re-pinned; one residual added (MLS community credentials and device sessions stay classical, closer PQ-16 in M5; PQ-9 only gives a root to chain to). Section 2.11 (linking): the temporary identity has a `LinkingTemporaryId`, never an `AccountId`. Section 2.13: ML-DSA-87. Section 2.2: states that the `SQLCipher` database key is random and wrapped, never derived, with the link to [ADR 0002 §2.11](../adr/0002-password-kdf.md#211-the-database-key-is-random-and-wrapped-under-the-root-key-not-derived); no value is new |
 | 2026-11-16 | [ADR 0021 §4](../adr/0021-mailbox-write-permission.md#4-consequences) | Section 2.1: a paragraph on the contact card. The card names one to four node addresses, the client dials them, and the codec checks form, not destination. No other text changed |
-| 2026-11-21 | [Spec §4.5.7](../architecture/v1-design.md#457-revocation-of-the-permission-blocking-own-device-revoke-the-rotation) and [ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory) | Section 2.6: the own-device rotation is stated as built, with its bound (a deadline of 1 h to 48 h per mailbox, at the open or while open), the command-line open (`receive --network`, per network), the sibling grant with no recovery after a completed round, the fallback of ADR 0021 Q13 not built (milestone PV) and its v1 effect, the re-check draw as wired, and the exclusion of the revoked device marked as holding against a classical attacker. Section 2.12: a seventh residual, "Mailbox and intro-queue proofs" (`MK`, `WK` and the intro read and confirm by the device authentication key), with its harms in numbers and PQ-16 (Gate M5) as its closer, signed by the security lead; "Transport metadata" points at it; "False identity conflict" states that the mark and the Verified bit are per device, its bound, and the M4 linking-screen design that shows the not-carried count. Section 2.1: the write-key sentence holds against a classical attacker. A second copy of section 2.14 inside this change log is removed. No other text changed |
-| 2026-11-22 | [Spec §3.15.5](../architecture/v1-design.md#3155-the-factor-port) and [ADR 0008 §3](../adr/0008-keystore-second-factor.md#3-consequences) | Section 2.3, "T1 on Linux, another Secret Service provider": the sentence that a swap inside one operation cannot mix the two stores now holds for a new provider only; the paragraph states the mark read at both ends of a read, a removal and a creation, and the three low rows it leaves open (a copy of the same store, a switch and a switch back, a reused object path) with their bounds and the end of the first. The signed text of R4 is unchanged |
-| 2026-11-22 | [Spec §3.15.5](../architecture/v1-design.md#3155-the-factor-port) and [ADR 0008 §3](../adr/0008-keystore-second-factor.md#3-consequences) | Section 2.3, "T1 on Linux, another Secret Service provider": a copy of the same store that lacks a later item no longer reports a lost key or retires its record: a proven absence counts only beside the witness of the name, written after the item; R-A closed, R-B and R-C re-checked (R-C bound restated per replacement), new low row R-D; the signed text of R4 is unchanged |
-| 2026-11-22 | [Spec §3.15.7](../architecture/v1-design.md#3157-the-locator-file-and-the-attempt-list) and [ADR 0008 §3](../adr/0008-keystore-second-factor.md#3-consequences) | Section 2.3, "T1 on Linux, another Secret Service provider": one sentence after the signed text of R4 scopes it: a confirmed remove-anyway may forget an attempt record (`0x01`) of another boot whose store cannot be reached, whose item never protected a durable wrap, and never a superseded record (`0x02`), which keeps the R4 promise. The signed text of R4 is unchanged |
-| 2026-11-22 | [Spec §1](../architecture/v1-design.md#1-decisions), row "macOS and Windows move to MPLAT; native targets other than Linux refuse" | Section 2.2, new paragraph "Platforms": only Linux creates or opens a profile and every other native target refuses before it touches a file, as built (the predicate, its three choke points, the off-unix answers) with its test names, and the bound that the tests run on Linux and that no claim is made for Windows or macOS before Gate MPLAT. No other text changed |
-| 2026-11-23 | [ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules) | Section 2.9: the stated residuals of the node limits ("Residual, kept request buckets", "Residual, `Register` prefix table at its cap" with its open-admission sub-bullet, "Residual, half-open and established connections" with its restatement of 2026-11-22, and "Residual, QUIC listener turned on by its owner") are added at the end of the section, in the words in which they were signed or stated in spec §4.5, whose rules are now in ADR 0021 §2.0; card ids are replaced by title, slice and gate. The three earlier verbatim quotes and the paraphrased restatement point to them, so each signed text stands once; "IPv6 grouping" names the run that measures the kept-bucket store. Cites of spec §4.5 and §4.5.8 point to ADR 0021 §2.0 and §2.7.1. No signed text and no number changed |
+| 2026-11-21 | [ADR 0021 §2.6.1](../adr/0021-mailbox-write-permission.md#261-revocation-of-the-permission-blocking-own-device-revoke-the-rotation-values-and-rules) and [ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory) | Section 2.6: the own-device rotation is stated as built, with its bound (a deadline of 1 h to 48 h per mailbox, at the open or while open), the command-line open (`receive --network`, per network), the sibling grant with no recovery after a completed round, the fallback of ADR 0021 Q13 not built (milestone PV) and its v1 effect, the re-check draw as wired, and the exclusion of the revoked device marked as holding against a classical attacker. Section 2.12: a seventh residual, "Mailbox and intro-queue proofs" (`MK`, `WK` and the intro read and confirm by the device authentication key), with its harms in numbers and PQ-16 (Gate M5) as its closer, signed by the security lead; "Transport metadata" points at it; "False identity conflict" states that the mark and the Verified bit are per device, its bound, and the M4 linking-screen design that shows the not-carried count. Section 2.1: the write-key sentence holds against a classical attacker. A second copy of section 2.14 inside this change log is removed. No other text changed |
+| 2026-11-22 | [ADR 0008 §2.7](../adr/0008-keystore-second-factor.md#27-the-factor-port) and [ADR 0008 §3](../adr/0008-keystore-second-factor.md#3-consequences) | Section 2.3, "T1 on Linux, another Secret Service provider": the sentence that a swap inside one operation cannot mix the two stores now holds for a new provider only; the paragraph states the mark read at both ends of a read, a removal and a creation, and the three low rows it leaves open (a copy of the same store, a switch and a switch back, a reused object path) with their bounds and the end of the first. The signed text of R4 is unchanged |
+| 2026-11-22 | [ADR 0008 §2.7](../adr/0008-keystore-second-factor.md#27-the-factor-port) and [ADR 0008 §3](../adr/0008-keystore-second-factor.md#3-consequences) | Section 2.3, "T1 on Linux, another Secret Service provider": a copy of the same store that lacks a later item no longer reports a lost key or retires its record: a proven absence counts only beside the witness of the name, written after the item; R-A closed, R-B and R-C re-checked (R-C bound restated per replacement), new low row R-D; the signed text of R4 is unchanged |
+| 2026-11-22 | [ADR 0008 §2.10](../adr/0008-keystore-second-factor.md#210-the-locator-file) and [ADR 0008 §3](../adr/0008-keystore-second-factor.md#3-consequences) | Section 2.3, "T1 on Linux, another Secret Service provider": one sentence after the signed text of R4 scopes it: a confirmed remove-anyway may forget an attempt record (`0x01`) of another boot whose store cannot be reached, whose item never protected a durable wrap, and never a superseded record (`0x02`), which keeps the R4 promise. The signed text of R4 is unchanged |
+| 2026-11-22 | — | Section 2.2, new paragraph "Platforms": only Linux creates or opens a profile and every other native target refuses before it touches a file, as built (the predicate, its three choke points, the off-unix answers) with its test names, and the bound that the tests run on Linux and that no claim is made for Windows or macOS before Gate MPLAT. No other text changed |
+| 2026-11-23 | [ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules) | Section 2.9: the stated residuals of the node limits ("Residual, kept request buckets", "Residual, `Register` prefix table at its cap" with its open-admission sub-bullet, "Residual, half-open and established connections" with its restatement of 2026-11-22, and "Residual, QUIC listener turned on by its owner") are added at the end of the section, in the words in which they were signed or stated in the design document, whose rules are now in ADR 0021 §2.0; card ids are replaced by title, slice and gate. The three earlier verbatim quotes and the paraphrased restatement point to them, so each signed text stands once; "IPv6 grouping" names the run that measures the kept-bucket store. Cites of the design document point to ADR 0021 §2.0 and §2.7.1. No signed text and no number changed |
 | 2026-11-23 | [ADR 0002 §2.12](../adr/0002-password-kdf.md#212-record-tags-and-the-record-set-sum) | Section 2.2, the bullet on an attacker without the database key: the per-page rollback and the overflow splice that the page HMAC lets through, their refusal by the record tags, the record-set sum and the name order of the open scan, the page structure check (`PRAGMA quick_check`: freelist and page-1 header), the bound at rest with its exception for an older overflow page (refused at the read, the record then unreadable, recovery by the seed), the window inside one session and the cost to the user. Section 3: the record tags and the record-set sum listed as a custom construction. No other text changed |
-| 2026-11-25 | [Spec §0, §4.8, §7.3 and §9](../architecture/v1-design.md) | Section 1: the exception to end-to-end encryption (public communities, not built). Section 2.1: the claim table of spec §4.8 in full (all nineteen rows, the table of the sender's records and the closing paragraph; the rows of surfaces that are not built are named), and the deniability of contact added to "Not protected in v1". Section 2.2: "A restored profile". Section 2.6: "History after a revoke". Section 2.9: "A publish dropped at the job bound". Section 2.15 added: the security tests of spec §7.3, the ones of unbuilt surfaces marked. Section 3: the list of custom constructions of spec §9 and, in section 3.1, its risks, those of unbuilt surfaces marked. No claim of the spec changed |
+| 2026-11-25 | the design document | Section 1: the exception to end-to-end encryption (public communities, not built). Section 2.1: the claim table of the design document in full (all nineteen rows, the table of the sender's records and the closing paragraph; the rows of surfaces that are not built are named), and the deniability of contact added to "Not protected in v1". Section 2.2: "A restored profile". Section 2.6: "History after a revoke". Section 2.9: "A publish dropped at the job bound". Section 2.15 added: the security tests of the design document, the ones of unbuilt surfaces marked. Section 3: the list of custom constructions of the design document and, in section 3.1, its risks, those of unbuilt surfaces marked. No claim of the spec changed |
 | 2026-11-29 | [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html) | Section 2.8: the advisory RUSTSEC-2026-0620 (incorrect AVX-512 scalar multiplication in `curve25519-dalek`), its severity per version (5.0.0 closed by 5.1.0, 4.1.3 through `snow` LOW and ignored by ID in `deny.toml` and `fuzz/deny.toml`) and its closing condition. No other text changed |
 | 2026-12-01 | [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html) | Section 2.8: the advisory RUSTSEC-2026-0620 is closed (`snow` 0.10.2 on `curve25519-dalek` 5.1.0, both ignores removed). No other text changed |

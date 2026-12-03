@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0015 — Call-signal path: a live, non-stored message path in `crates/net`
 
-- Status: **Proposed**. A design note for seam 4 of spec §8. It decides nothing for the
+- Status: **Proposed**. A design note for seam 4 of the design that is not built yet. It decides nothing for the
   user: **every protocol id, field, number and name below is "proposed, needs decision"**, for the technical director
   and the security lead to confirm or change. No code follows from it until the call ADR exists.
 - Open for the security lead: the listen key and its signing domain (2.3) and open point O3
@@ -9,18 +9,17 @@
   §4.3 (control-plane cap, "the circuit relay only carries signalling"), §4.4 (swarms), §4.5 (mailboxes, request
   limits, challenges, connection classes), §4.8 (what each actor can learn), §8 (Phase 4 "Encrypted 1:1 calls"; seam 4
   "Call signalling path")
-- Inputs: ADR 0009 §2.1 and §2.2 (the transports and the gate), spec §4.9.1, §4.9.3, §4.9.7, §4.9.11 (a second protocol
-  next to the mailbox one, swarm keys, rate limits, what a serving node learns), spec §3.13.10 (registry of
+- Inputs: ADR 0009 §2.1 and §2.2 (the transports and the gate), ADR 0014 section 2.1, ADR 0014 section 2.7, ADR 0014 section 2.11 (a second protocol
+  next to the mailbox one, swarm keys, rate limits, what a serving node learns), ADR 0001 section 2.3.1 (registry of
   `pigeon.` strings), `crates/proto/proto/mailbox_v1.proto`, `crates/proto/src/limits.rs`
-- Non-goals: the WebRTC stack, SFrame, the key exchange of the call and the media relay (the calls spike of spec §8
+- Non-goals: the WebRTC stack, SFrame, the key exchange of the call and the media relay (the calls spike of the design that is not built yet
   and the call ADR); any code; any value taken as decided.
-- Where the values are: **the values of this page are proposals and are not in the spec.** Values already decided are cited, not copied: spec §4.3 (control-plane
-  cap), §4.5 (request limits, source prefix, padding buckets, challenge validity), §4.5.12 (`Listen` is class U),
+- Where the values are: **the values of this page are proposals and are not in the spec.** Values already decided are cited, not copied: ADR 0009 section 2.7 (control-plane cap), §4.5 (request limits, source prefix, padding buckets, challenge validity), §4.5.12 (`Listen` is class U),
   §4.3.3.1 (`capabilities`, `client_addresses`).
 
 ## 1. Context
 
-Seam 4 of spec §8 says the live, non-stored, short-lived message path in `crates/net` is designed so that a call
+Seam 4 of the design that is not built yet says the live, non-stored, short-lived message path in `crates/net` is designed so that a call
 signal never needs an `AccountId` outside the encrypted payload. A call signal is the small message that starts,
 answers, updates and ends a call (offer, answer, candidates, hang-up). Its content is chosen by the call ADR; this
 note fixes only how it travels.
@@ -32,15 +31,13 @@ as they are.
 
 Facts this note builds on:
 
-- The mailbox protocol stores opaque padded blobs under random 256-bit ids and **nothing is deleted by time** (spec
-  §4.5). That is wrong for a ringing call: a stored invitation would ring days later.
+- The mailbox protocol stores opaque padded blobs under random 256-bit ids and **nothing is deleted by time** (ADR 0021 section 2.0). That is wrong for a ringing call: a stored invitation would ring days later.
 - A mailbox is registered and read with a fresh random key per mailbox that is not the device authentication key and is
-  in no public record (spec §4.5, §4.5.1), so a node cannot match a mailbox id to a device or an `AccountId` by any key.
+  in no public record (ADR 0021 section 2.0, ADR 0021 section 2.1.1), so a node cannot match a mailbox id to a device or an `AccountId` by any key.
   This note does not build on the mailbox key: the listen key of 2.3 is just as unlinked, and it is kept apart so that a
   call signal never touches mailbox state.
-- A node already has a connection gate, a per-connection request bucket, a source prefix and a challenge store (spec
-  §4.5, connection and request limits). A new protocol sits behind all of them (spec §4.9.1).
-- Every message from the network is size-limited before parsing; the control plane has a cap (spec §4.3).
+- A node already has a connection gate, a per-connection request bucket, a source prefix and a challenge store (ADR 0021 section 2.0, connection and request limits). A new protocol sits behind all of them (ADR 0014 section 2.1).
+- Every message from the network is size-limited before parsing; the control plane has a cap (ADR 0009 section 2.7).
 
 ## 2. Decision
 
@@ -48,16 +45,16 @@ Facts this note builds on:
 
 A libp2p request-response protocol, **`/pigeon/signal/0`**, same codec shape as `/pigeon/mailbox/1` and
 `/pigeon/directory/0`: one request and one response per stream, protobuf package `pigeon.signal.v0`, canonical form
-required (spec §3.10.1), behind the same gate. Three requests:
+required (ADR 0011), behind the same gate. Three requests:
 
 | Request | From | Does | Answer |
 |---|---|---|---|
 | `Send { signal_id, payload }` | any client | Hands `payload` to the device that waits on `signal_id` on this node, if one does | **Always the same empty `Accepted`**: handed over, nobody waits, or a signal limit dropped it (2.6) |
-| `Challenge { signal_id }` | the recipient device | Asks for a one-time nonce from the node's existing challenge store and limits (spec §4.5) | `Nonce`, for any `signal_id`, known or not |
+| `Challenge { signal_id }` | the recipient device | Asks for a one-time nonce from the node's existing challenge store and limits (ADR 0021 section 2.0) | `Nonce`, for any `signal_id`, known or not |
 | `Listen { listen_public_key, auth_proof, challenge_nonce }` | the recipient device | A long poll: the node holds the request until a signal arrives or the poll time ends | `Signals { payload* }`; an empty list is the normal end of a poll |
 
 The answer is always `Accepted` because otherwise anyone who can send could ask "is this device online". That is a
-presence indicator, and spec §3.1 excludes presence from v1. The sender learns that the call is ringing only from an
+presence indicator, and a project decision excludes presence from v1. The sender learns that the call is ringing only from an
 encrypted acknowledgement inside the payload (2.7). **Timing is not hidden:** `Accepted` is written before, and
 independently of, the handover, but the node makes no constant-time claim, and the listener's poll ends at once after a
 `Send`. Whoever sees the listener's connection (the node, or a network observer of it) can see that a signal arrived;
@@ -65,36 +62,34 @@ whoever also sees the sender's connection can match the two by time.
 
 ### 2.2 Where it runs, and where it does not
 
-- It is a control-plane message under the cap of spec §4.3, over the same transports as the mailbox protocol (QUIC, or
+- It is a control-plane message under the cap of ADR 0009 section 2.7, over the same transports as the mailbox protocol (QUIC, or
   TCP with `pnet`, Noise and Yamux; WebRTC-direct from a browser), inside the gated swarm (ADR 0009 §2.2). The client
   opens the connection, so a client behind a NAT needs no inbound port: the held `Listen` is an outbound request.
 - **No bulk data, no media.** The media of a call goes through the media relay of the call ADR. The signal is a few KiB.
 - The node never initiates a `Send` to another node: **no node-to-node forwarding, no gossip, no replication** (there is
   no `replica` flag as in `PutRequest`). The sender's client sends to the nodes of 2.3 itself. Through a circuit relay
-  the relay carries only this small ciphertext, which spec §4.3 allows ("only signalling").
+  the relay carries only this small ciphertext, which is allowed (not built yet).
 
 ### 2.3 Addressing and the listen key: the node sees a random id, never an `AccountId`
 
 - **The listen key.** For signalling, a recipient device makes a **fresh key pair that is not any key of its identity**
   (not the identity key, not the device authentication key, nothing in a public record). `signal_id` is
-  `SHA-256("pigeon.signal-id.v1" || listen_public_key)`, 32 bytes (the same self-certifying pattern as `AccountId`, spec
-  §3.13.7). `signal_id` and the key are random to everyone who does not hold them, so **no node can link a `signal_id`
+  `SHA-256("pigeon.signal-id.v1" || listen_public_key)`, 32 bytes (the same self-certifying pattern as `AccountId`, ADR 0001 section 2.9.1). `signal_id` and the key are random to everyone who does not hold them, so **no node can link a `signal_id`
   to a mailbox id, a `DeviceList` or an `AccountId`** by looking at records.
 - **No registration.** The node stores nothing for a listen key. `Listen` carries the public key; the node checks that
   its hash is the `signal_id` of the challenge it issued and that the proof verifies.
 - **Who may listen.** `Listen` carries an `XEdDSA` proof by the listen key over the challenge nonce, the node's `PeerId`
-  and the `signal_id`, under a **new signing domain `pigeon.signal-listen.v1`** (to be added to the registry of spec
-  §3.13.10). It is a custom construction, so the security lead reviews it (O3). Without the proof a stranger who learned
+  and the `signal_id`, under a **new signing domain `pigeon.signal-listen.v1`** (to be added to the registry of ADR 0001 section 2.3.1). It is a custom construction, so the security lead reviews it (O3). Without the proof a stranger who learned
   a `signal_id` could take another device's signals.
 - **How a sender learns `signal_id`:** the recipient gives it to a contact inside the E2EE session, with the device it
   belongs to. It can be rotated, because it is only a hash of a key the device chose. The spec has no conversation
   design yet for this (O1).
 - **Which nodes.** The nodes of a `signal_id` are the `signal_nodes` nodes (default 3) closest to
-  `SHA-256("pigeon.signal-key.v1" || signal_id)` (in the style of spec §4.9.3) among the nodes that offer the service.
+  `SHA-256("pigeon.signal-key.v1" || signal_id)` (in the style of the design that is not built yet) among the nodes that offer the service.
   The recipient listens on **one** of them, chosen at random and rotated; the sender sends to **all** of them in
   parallel. The caller pays the redundancy, only during a call. Two views of the node set can differ during churn; then
   a signal is missed and 2.7 applies.
-  - *Private network:* the member list is exact (spec §4.4), so there is no lookup, but a client does not hold it and
+  - *Private network:* the member list is exact (not built yet), so there is no lookup, but a client does not hold it and
     cannot read the sealed records: the client's member gateway computes the closest serving nodes and returns their
     client endpoints (2.8.3).
   - *Public network:* the closest nodes come from a Kademlia lookup of the key, and **the nodes on the lookup path see
@@ -106,17 +101,17 @@ whoever also sees the sender's connection can match the two by time.
 
 ### 2.4 The payload
 
-- `payload` is the signal inside the E2EE session of the two accounts (libsignal for 1:1, as spec §8 Phase 4 says; the
+- `payload` is the signal inside the E2EE session of the two accounts (libsignal for 1:1, as Phase 4 of the design that is not built yet says; the
   call ADR may add inner fields). It is an opaque byte string to the node. The call identifier, the sender's account,
   the signal type and a freshness time stamp are all **inside** it.
-- It is padded to the mailbox buckets of spec §4.5 and limited to the **4 KiB or 16 KiB** bucket (the two larger
+- It is padded to the mailbox buckets of ADR 0021 section 2.0 and limited to the **4 KiB or 16 KiB** bucket (the two larger
   buckets are not allowed), so ring, candidate and hang-up are not told apart by size. `crates/proto` checks the encoded
   request size before parsing and the bucket after it, as the mailbox codec does (a new constant next to
   `MAX_BLOB_BYTES`, never a literal in the node).
 - The recipient accepts a signal only if it decrypts under an existing session with a contact that the client allows to
   call it. Anything else is dropped silently by the client: a stranger cannot ring a phone, and a replayed or old signal
   fails the ratchet or the inner time stamp (the freshness window is the call ADR's number). The path never creates a
-  session (spec §3.11).
+  session (ADR 0011 section 2.6.5).
 
 ### 2.5 What a node sees
 
@@ -129,9 +124,9 @@ know that "a call" exists: it holds one in-memory waiting poll per listener and 
 
 What it can still do by network-level means: the listener's IP and `PeerId` are the same as when that device reads its
 mailbox on the same node, so a node that serves both can match the two by connection, not by any record. That is the
-IP-level linking every gateway already has (spec §4.8, gateway row), not a new link in the records. The mailbox key is
+IP-level linking every gateway already has (threat model section 2, gateway row), not a new link in the records. The mailbox key is
 random and in no record (ADR 0021), so the match reaches the account only by IP and timing, which is also what links a
-mailbox to its owner. A client therefore keeps `Listen` (class U, spec §4.5.12) off the connections that carry named
+mailbox to its owner. A client therefore keeps `Listen` (class U, ADR 0021 section 2.13.1) off the connections that carry named
 requests.
 
 ### 2.6 TTL, no storage, limits
@@ -141,12 +136,12 @@ requests.
   retry, no write to the store, no replication. Hold time at the node: zero.
 - **What a node does keep.** At most one waiting poll per `signal_id` (a new `Listen` for the same id answers the older
   one empty and replaces it), in memory only, gone at restart. A poll ends after `signal_poll_seconds` (default 25). The
-  challenge is spent when the `Listen` starts, so the challenge validity of spec §4.5 does not bound the poll. Nothing
+  challenge is spent when the `Listen` starts, so the challenge validity of ADR 0021 section 2.0 does not bound the poll. Nothing
   is written to disk, replicated or shared with other nodes: **there is no network-wide call state, and no per-call
   state on any node.**
 - **Cost of a poll.** Each poll is two requests, `Challenge` and `Listen`: two tokens of the connection's request bucket
-  (spec §4.5) about every 25 s per device.
-- **Limits**, in the style of spec §4.5 and §4.9.7, all in the node's validated configuration (the node refuses to start
+  (ADR 0021 section 2.0) about every 25 s per device.
+- **Limits**, in the style of ADR 0021 section 2.0 and ADR 0014 section 2.7, all in the node's validated configuration (the node refuses to start
   with a zero or out-of-range value):
 
 | Setting | Proposed default | What it bounds |
@@ -154,13 +149,13 @@ requests.
 | `signal_service` | owner's choice, none proposed | Whether the node offers the service at all; a gateway-only node may leave it off |
 | `signal_nodes` | 3 | How many nodes carry a `signal_id` (2.3) |
 | `signal_poll_seconds` | 25 | Length of a `Listen` |
-| `max_signal_listeners` | to be set from a memory estimate (one entry is a 32-byte id, a 33-byte key and a stream handle) | Waiting polls on the node; at the limit a new `Listen` is refused with an explicit error (the "nothing is silently evicted" rule of spec §4.5) |
+| `max_signal_listeners` | to be set from a memory estimate (one entry is a 32-byte id, a 33-byte key and a stream handle) | Waiting polls on the node; at the limit a new `Listen` is refused with an explicit error (the "nothing is silently evicted" rule of ADR 0021 section 2.0) |
 | `signal_send_per_id_per_minute`, `signal_send_burst` | to be set | `Send`s to one `signal_id`, so a stranger cannot flood a ring; over the limit the signal is dropped and the answer stays `Accepted` |
-| `signal_send_per_prefix_per_minute` | to be set | `Send`s from one source prefix (as in the connection limits of spec §4.5) over all ids |
+| `signal_send_per_prefix_per_minute` | to be set | `Send`s from one source prefix (as in the connection limits of ADR 0021 section 2.0) over all ids |
 | `max_signal_bytes` | 16 KiB | The largest `Send` payload (2.4) |
 
   On top of these, every request spends one token of its connection's bucket and is dropped unanswered over the rate, as
-  for every other protocol (spec §4.9.1). Configured peers (`--peer`) have no exemption from the per-id and per-prefix
+  for every other protocol (ADR 0014 section 2.1). Configured peers (`--peer`) have no exemption from the per-id and per-prefix
   limits.
 
 ### 2.7 When the recipient is offline
@@ -172,11 +167,11 @@ the sender did not try (2.3), or between two polls. The client therefore works f
    which comes back the same way (a `Send` to the sender's own `signal_id`). It resends the ring while it waits; the
    resend interval and the wait are the call ADR's numbers.
 2. **If no acknowledgement arrives, the sender falls back to one stored message** of the same payload kind through the
-   ordinary mailbox protocol (`Put`, padded, E2EE, spec §4.5): a missed-call invitation with a validity time inside the
-   payload. The recipient shows it as a **missed call** (spec §8 Phase 4) and never rings from it once the validity has
+   ordinary mailbox protocol (`Put`, padded, E2EE, ADR 0021 section 2.0): a missed-call invitation with a validity time inside the
+   payload. The recipient shows it as a **missed call** (Phase 4 of the design that is not built yet) and never rings from it once the validity has
    passed. It is sent once per call attempt, not per resend. This is the one place where something about a call attempt
    is stored: an encrypted mailbox blob of the usual padded size, which the mailbox nodes cannot tell from any other
-   message, and which stays until the recipient's devices confirm it (no time-based expiry, spec §4.5).
+   message, and which stays until the recipient's devices confirm it (no time-based expiry, ADR 0021 section 2.0).
 3. The two copies share a call identifier inside the payload, so a recipient that gets both shows one call.
 
 Only the ring needs this fallback. A hang-up or a candidate that does not arrive is covered by the call's own timeouts
@@ -231,15 +226,15 @@ endpoint**, the chance that fewer than 3 serve is 9.1e-2 at f = 0.25, 2.0e-4 at 
 (what the sender wants): 4.1e-1, 5.9e-3 and 3.9e-7 (binomial, independent nodes, computed, not measured; the real
 fraction is unknown until nodes ship). The public option needs the service and a client endpoint on in **most** nodes.
 
-**2.8.3 Private network: capabilities in the rendezvous record, read by the gateway (spec §4.3.3.1, ADR 0010 §2.3.2).**
+**2.8.3 Private network: capabilities in the rendezvous record, read by the gateway (not built yet, ADR 0010 §2.3.2).**
 
 - The signed envelope `{peer_id, addresses, capabilities, issued_at, ttl}` carries `capabilities` and `client_addresses`
-  (decided, spec §4.3.3.1, with their caps). A node with the service on lists `"/pigeon/signal/0"`. The protocol id and
-  not a second token means one registry (spec §3.13.10 style) and the same string in the record and in Identify.
+  (decided, not built yet, with their caps). A node with the service on lists `"/pigeon/signal/0"`. The protocol id and
+  not a second token means one registry (ADR 0001 section 2.3.1 style) and the same string in the record and in Identify.
 - The envelope is signed by the node's key and sealed with the network key, so a non-member can neither read nor forge
   it. A member cannot forge another member's capabilities; an insider can overwrite a slot (ADR 0010 O3), which can hide
   or inject a claim for a whole record but is the same failure as a liar (2.8.5).
-- **A client cannot read the slots.** It is not a member and never holds the `pnet` key (spec §4.2.1, §4.2.8), and the
+- **A client cannot read the slots.** It is not a member and never holds the `pnet` key (not built yet), and the
   record is sealed under a key derived from it. **Proposed, needs user decision (ADR 0010 §2.3.2):** the client's
   **member gateway**, which reads the slots as a member, answers one client-protocol request: for the derived key of
   2.3, it returns at most 8 `client_addresses` entries of the nearest records whose `capabilities` list
@@ -255,7 +250,7 @@ fraction is unknown until nodes ship). The public option needs the service and a
   or colluding members (any member can be one) for a chosen `signal_id`, and those nodes see `signal_id`, IP, `PeerId` and timing (2.5); with
   both parties behind gateways of one attacker, the call pattern. Today the gateway sees only the derived key. 2.8.5
   holds against a lying gateway only as far as the gateway is honest.
-- The client re-applies the shape rule and address class of spec §4.3.3.1 to each returned entry, refuses more than 8
+- The client re-applies the shape rule and address class of the design that is not built yet to each returned entry, refuses more than 8
   and any `/p2p` id that is not Ed25519 identity form; a lying gateway can still point it at private or LAN addresses (at
   most 8 dials, ADR 0010 §2.3.2).
 - **Two gateways.** The client cannot verify the distance order, so the union of two answers is used only for the
@@ -273,7 +268,7 @@ fraction is unknown until nodes ship). The public option needs the service and a
 - *If the user refuses the exposure:* the gateway sends the `Send` and `Listen` to the nearest nodes itself and the
   client keeps one connection. That amends 2.2 ("no node-to-node forwarding"), alternative 5.3 and the per-prefix limits
   of 2.6 (all clients of a gateway share one source prefix). Not proposed here; a separate change (ADR 0010 §2.3.2, item 3).
-- *Optional policy:* a private network's governance policy (spec §4.6) could require every member to serve the signal
+- *Optional policy:* a private network's governance policy (not built yet) could require every member to serve the signal
   (then the capability is a promise of the policy, and `signal_slack` can be 0 in practice). An option only.
 
 **2.8.4 Public network: the gateway resolves, as in a private one (proposed, needs decision).** A client cannot run the
@@ -296,7 +291,7 @@ clients behind different gateways get the same nodes while their lookups agree.
 when it is not connected), and stops at 8 positives or when the 20 are used. It returns a node only if its list carries
 `/pigeon/signal/0` and its listen addresses hold a client endpoint; the **lazy "unknown stays" rule of 2.8.2 step 2
 therefore applies inside the gateway**, and the client sees only positives (it still drops a node that refuses the
-protocol at negotiation). Entries are in the product shape of spec §4.3.3.1, taken from the node's self-reported
+protocol at negotiation). Entries are in the product shape of the design that is not built yet, taken from the node's self-reported
 Identify addresses, which the gateway filters and never rewrites; it returns nothing else about the node. The answer is
 cached by derived key for `resolve_cache_seconds` (300), and a pushed Identify change drops the entry early (detail (b)
 below). A browser needs entries it can dial: the request names the transport kinds wanted (the request design defines the
@@ -328,11 +323,11 @@ collusion.
 
 *What the client checks, and what a liar can do.* The client applies the checks of 2.8.3 (shape, address class, at most
 8 entries, Ed25519 `/p2p` identity, no two entries with one `PeerId`) and treats the answer as untrusted. In the public
-network it also **accepts only globally routable addresses** in a returned entry (list below): spec §4.3.3.1 allows
+network it also **accepts only globally routable addresses** in a returned entry (list below): the design that is not built yet allows
 private ranges because a private network can be LAN-only, and a public node has no reason to list them, so the LAN-dial
 residual of 2.8.3 does not apply here. A lying gateway can **deny** or **observe** as in 2.8.3; it needs no membership
-here, only nodes with a proof-of-work `PeerId` (spec §4.4), so observing is as cheap as in a private network. Two things
-help: a second gateway is cheap (any public node is a candidate, spec §4.3.1), and an **empty or dead answer is not
+here, only nodes with a proof-of-work `PeerId` (not built yet), so observing is as cheap as in a private network. Two things
+help: a second gateway is cheap (any public node is a candidate, not built yet), and an **empty or dead answer is not
 final**: the client asks one more gateway before 2.7 step 2. The two-gateway rule of 2.8.3 applies as written. Default:
 one gateway; a second only after an empty or dead answer, or as a client setting.
 
@@ -340,7 +335,7 @@ one gateway; a second only after an empty or dead answer, or as a client setting
 addresses come from the DHT and from Identify, which nodes with proof-of-work `PeerId`s control. The gateway would then
 dial where an attacker points it. So `crates/net` applies an address filter **before every dial of the gateway**, the
 lookup's and the candidates' alike. In the public network it dials only globally routable addresses: it refuses the
-class of spec §4.3.3.1 (port 0, unspecified, loopback, multicast, IPv4 broadcast, link-local, IPv4-mapped IPv6) and, in
+class of the design that is not built yet (port 0, unspecified, loopback, multicast, IPv4 broadcast, link-local, IPv4-mapped IPv6) and, in
 addition, RFC 1918, ULA, CGNAT `100.64.0.0/10`, the documentation ranges (`192.0.2.0/24`, `198.51.100.0/24`,
 `203.0.113.0/24`, `2001:db8::/32`), 6to4 (`2002::/16`) and Teredo (`2001::/32`), and in general any range the IANA
 special-purpose registries do not mark globally reachable (a list of ranges in code, with a negative test per range and
@@ -348,7 +343,7 @@ a planted-bad control). The same filter decides which Identify addresses may be 
 target**: at most one attempt per candidate per resolve, and the two `resolve_dials_*` limits below over all resolves.
 
 *What it costs the gateway, and why there is no enumeration concern.* In the public network serving nodes are public
-already (spec §9, ADR 0010 §2.2), so the answer exposes nothing new, and the admitted-account binding and the disclosure
+already (threat model section 3.1, ADR 0010 §2.2), so the answer exposes nothing new, and the admitted-account binding and the disclosure
 budget of ADR 0010 §2.3.2 (a), (b) are not needed. What remains is **amplification**: a client chooses the key freely,
 so each request can cost a fresh lookup and up to 20 connections, and a cache does not help. Limits in the style of 2.6
 (validated configuration; the node refuses to start with a zero or out-of-range value):
@@ -356,7 +351,7 @@ so each request can cost a fresh lookup and up to 20 connections, and a cache do
 | Setting | Proposed default | What it bounds |
 |---|---|---|
 | `resolve_keys_per_connection_per_day` | to be set | Distinct derived keys one connection may ask. **Fairness only:** a fresh connection and `PeerId` cost nothing (ADR 0018 §3.2), so it does not stop an attacker |
-| `resolve_keys_per_prefix_per_day` | to be set | Distinct derived keys from one source prefix (spec §4.5). **The real bound.** Residual (ADR 0018 §3.2): an IPv6 attacker holds many /56 and an IPv4 one many addresses, so the bound is on the attacker's prefixes, not zero |
+| `resolve_keys_per_prefix_per_day` | to be set | Distinct derived keys from one source prefix (ADR 0021 section 2.0). **The real bound.** Residual (ADR 0018 §3.2): an IPv6 attacker holds many /56 and an IPv4 one many addresses, so the bound is on the attacker's prefixes, not zero |
 | `max_concurrent_resolves` | to be set from a connection and socket estimate (a resolve holds up to 20 connections) | Resolves in flight; at the limit the answer is an explicit "busy" (a client treats it as "try another gateway", never as "no nodes"). One resolve in flight per connection |
 | `resolve_dials_per_target_per_hour` | to be set | Dial attempts by resolves at one node (by `PeerId` and by address), over all resolves, so a chosen key cannot flood a victim |
 | `resolve_dials_per_prefix_per_hour` | to be set | Dial attempts by resolves at one prefix (IPv4 /24, IPv6 /48) over all resolves and targets |
@@ -398,17 +393,17 @@ that gives one chance only. With m liars among the 3, the loss per poll is m/3. 
 cannot place nodes next to a given `signal_id` ahead of time, because the key is derived from a hash of a fresh public
 key that only the contacts know (2.3), **as far as the client's gateway is honest**: in either kind of network the
 gateway chooses the nodes the client talks to and can return nodes it controls once it knows the derived key, so against
-a lying gateway this protection does not hold. The public network's `PeerId` proof of work (spec §4.4) bounds mass
+a lying gateway this protection does not hold. The public network's `PeerId` proof of work (not built yet) bounds mass
 Sybils, and in a private network the membership certificates do.
 
 **2.8.6 Claims are not secret.** Any public node tells the world it serves, and any member tells the other members,
-which is fine since nodes are public by definition in the public network (spec §9, ADR 0010 §2.2) and members see each
+which is fine since nodes are public by definition in the public network (threat model section 3.1, ADR 0010 §2.2) and members see each
 other in a private one. What the gateway learns by being asked is in 2.8.4.
 
 **2.8.7 What this needs outside this file (proposed, not done here).**
 
-1. Spec §4.3.3.1 defines `capabilities` and `client_addresses` (O7). ADR 0010 §2.3.2 holds the gateway request (O6); a
-   spec §4.8 sentence for the gateway row is proposed, and the request itself belongs to the client protocol. It is
+1. The design that is not built yet defines `capabilities` and `client_addresses` (O7). ADR 0010 §2.3.2 holds the gateway request (O6); a
+   threat model section 2 sentence for the gateway row is proposed, and the request itself belongs to the client protocol. It is
    one request for both networks and carries the wanted transport kinds; ADR 0010 §2.3.2's "Same question in the public
    network" bullet should point to 2.8.4.
 2. `signal_slack`, `signal_listen_nodes`, the lookup result size and the gateway settings of 2.8.4 go in the node
@@ -449,7 +444,7 @@ Costs, to record:
 - Missed signals while a poll is being renewed (two requests every 25 s) and when two views of the node set differ,
   covered by resends and by 2.7, not by the node.
 
-**Proposed new row for spec §4.8** (needs decision; not edited here):
+**Proposed new row for threat model section 2** (needs decision; not edited here):
 
 | Actor | Can learn | Cannot learn |
 |---|---|---|
@@ -465,7 +460,7 @@ Costs, to record:
 | O4 | The client's own `PeerId` towards nodes must not be derived from the `AccountId` or be stable across accounts, or "no `AccountId` outside the payload" fails at the transport; the spec does not say what the client's `PeerId` is | technical-director |
 | O5 | All numbers and names of this page; the freshness window, resend interval and ring timeout are the call ADR's, from the calls spike | technical-director, security-lead |
 | O6 | Service discovery: how a client knows which nodes offer the signal service. **Proposed answer in 2.8**: in both kinds of network the client's gateway resolves, because the client swarm runs no Kademlia and no Identify (ADR 0018 §1.1); in both, a filter with `signal_slack`. The gateway learns the derived key per query, not `signal_id`; a lying gateway can deny or place observers. **Remaining:** the user decision on the private exposure, and the client-protocol request | technical-director, with ADR 0010's owner; the user |
-| O7 | A client reaches only nodes with a client-facing listener (spec §4.2.1). Answered: the separate field `client_addresses` (spec §4.3.3.1, ADR 0010 §2.3.1) | technical-director, with ADR 0010's owner |
+| O7 | A client reaches only nodes with a client-facing listener (not built yet). Answered: the separate field `client_addresses` (not built yet, ADR 0010 §2.3.1) | technical-director, with ADR 0010's owner |
 
 If accepted, the implementation is a separate change after the call ADR: `pigeon-proto` message types and limits,
 `pigeon-node` handler and configuration, with the usual negative controls (a stranger's `Listen` is refused, a `Listen`
@@ -474,7 +469,7 @@ listener leaves nothing in the store).
 
 ## 5. Alternatives rejected
 
-1. **A signal as an ordinary mailbox message.** Stored, with no time expiry (spec §4.5), so a ring can arrive late, and
+1. **A signal as an ordinary mailbox message.** Stored, with no time expiry (ADR 0021 section 2.0), so a ring can arrive late, and
    it would leave a durable record of the call attempt. Kept only as the fallback of 2.7.
 2. **`signal_id` = the mailbox id, `Listen` under the mailbox key.** Needs no new id, but it would tie a ringing call to
    a stored mailbox and its registration at the node (the mailbox key is random since ADR 0021, so the link is to the
@@ -493,7 +488,7 @@ listener leaves nothing in the store).
    the path can mislead the lookup (the usual Kademlia eclipse), and the attacker must be on the path, not be the one
    gateway. It costs: every node the
    query contacts sees the derived key and the client's IP; several sequential rounds, each with a new connection, before
-   the first `Listen` (not measured); in a browser a lookup that works only through WebRTC-direct contacts (spec §4.3);
+   the first `Listen` (not measured); in a browser a lookup that works only through WebRTC-direct contacts (not built yet);
    and an amendment of ADR 0018 §3.3 (the behaviour set) and of its one-key-per-connection rule (§3.1), since a query
    dials many peers from one swarm: either every hop shares one key (they link) or the behaviour does not fit. It is the
    answer to a lying gateway only if the user later wants that, as an opt-in client setting (a separate change).
@@ -514,8 +509,7 @@ listener leaves nothing in the store).
 
 ## 6. Sources
 
-- Spec §1 (the decision rows on calls), §3.1, §3.2, §4.3, §4.4, §4.5, §4.8, §8 (seam 4).
-- Spec §3.13.10, §3.13.7; ADR 0009 §2.1, §2.2; spec §4.2.1, ADR 0003 F8; ADR 0010 §2.2, §2.3; ADR 0011 §2.6; spec
-  §4.9.1, §4.9.3, §4.9.7, §4.9.11.
+- A project decision (the decision rows on calls), §3.1, §3.2, §4.3, §4.4, §4.5, §4.8, §8 (seam 4).
+- ADR 0001 section 2.3.1, ADR 0001 section 2.9.1; ADR 0009 §2.1, §2.2; ADR 0003 F8; ADR 0010 §2.2, §2.3; ADR 0011 §2.6; ADR 0014 section 2.1, ADR 0014 section 2.7, ADR 0014 section 2.11.
 - `crates/proto/proto/mailbox_v1.proto`, `crates/proto/src/limits.rs`, `crates/proto/src/mailbox_v1.rs`
   (`PROTOCOL_NAME`).

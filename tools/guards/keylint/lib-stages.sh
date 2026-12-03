@@ -147,7 +147,7 @@ keylint_stage_toolchain ()
 { 
     keylint_same_nightly "$nightly" "$(keylint_dockerfile_nightly "$(cat "$root/tools/refactor/Dockerfile")")" || return 1;
     command -v rustup > /dev/null || keylint_die "rustup is not installed";
-    rustup toolchain list | grep "^${nightly}" > /dev/null || keylint_die "the toolchain $nightly is not installed here: run this in the derived image (./dev selects it for just guards; build it with: bash tools/guards/keylint/image.sh; see docs/dev.md)";
+    rustup toolchain list | grep "^${nightly}" > /dev/null || keylint_die "the toolchain $nightly is not installed here: run this in the derived image (./dev selects it for just guards; build it with: bash tools/guards/keylint/image.sh)";
     keylint_same_commit "$(keylint_commit_of "$(rustc "+$nightly" -vV)")" "$commit" || return 1;
     keylint_components_present "$(rustup "+$nightly" component list --installed)" || return 1;
     keylint_wasm_target_present "$(rustup "+$nightly" target list --installed)" || return 1

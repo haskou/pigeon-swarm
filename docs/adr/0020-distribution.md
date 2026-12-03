@@ -5,7 +5,7 @@
 - Date: 2026-10-24
 - Author: technical-director · Reviewer: security-lead
 - Where the values are: **the values of this page are proposals and are in this ADR, not in the spec**, except the
-  decision-log row of spec §1 (distribution order), which cites this ADR.
+  decision-log row of the project decisions (distribution order), which cites this ADR.
 - Spec: `docs/architecture/v1-design.md` §0 (one UI, AGPL), §1 (Platforms, UI, web rows; the decision-log row of this ADR), §2.1, §2.2, §3.3, §3.4.4, §7.4 (reproducibility, publishing), §8 (phase plan, "not yet placed"), §9
 - Inputs: ADR 0005 (web gates), ADR 0007 (`dx` and the desktop smoke test, T8), ADR 0008 (D1 macOS route, K4,
   Linux and Windows factors), ADR 0004 (crate graph, `platform`), ADR 0013 (OS random source on Android and iOS),
@@ -18,14 +18,14 @@ Amended 2026-11-22: section 3.1: the third-party notices file of each Linux bina
 
 ## 1. Context
 
-The product ships a Dioxus client (`apps/client`, one crate, spec §2.1), an SDK with a Node.js binding, a CLI and a
-node. The node is a Docker image (spec §0) and its delivery without Docker is separate work, not decided yet; the SDK and CLI are not
+The product ships a Dioxus client (`apps/client`, one crate, ADR 0004 section 13.1), an SDK with a Node.js binding, a CLI and a
+node. The node is a Docker image (threat model section 1) and its delivery without Docker is separate work, not decided yet; the SDK and CLI are not
 store products. This ADR covers the **client** on five native platforms (macOS, Windows, Linux, Android, iOS) and on
 the web, plus the one outcome all of them share: an artifact that a user can check against our source.
 
 Direction of the project owner of 2026-10-23: native binaries come first, and the web is lower priority.
 Read narrowly, as this ADR does (question Q1 asks to confirm it), it changes the **order of distribution work** only.
-ADR 0005 stays: the web is in v1 behind its six gates and flow F24 stays in the success criterion (spec §0).
+ADR 0005 stays: the web is in v1 behind its six gates and flow F24 stays in the success criterion (threat model section 1).
 
 What the repository has today: a Debian bookworm dev image pinned by digest (`tools/dev/Dockerfile`), Rust 1.99.1,
 the `wasm32-unknown-unknown` target, `cargo-deny`, no Android or Apple toolchain, no CI service, no git, and no
@@ -35,11 +35,11 @@ Constraints that shape every choice:
 
 - Priorities are security, then usability (the project's priorities). A signed binary that nobody can verify against source adds
   little for a messenger; the build must be checkable (section 4).
-- "No URLs of our own" for bootstrap (spec §1): the product should not need a server of ours to start. A self-update
+- "No URLs of our own" for bootstrap: the product should not need a server of ours to start. A self-update
   channel or a download host is the first thing that would break this, so section 5 treats it as a user decision.
-- Only `crates/crypto` depends on cryptographic libraries (spec §2.2). Any updater that verifies a signature is
-  therefore either inside `crypto` (a custom construction, spec §9) or outside our process (an OS or store updater).
-- `apps/client` has no platform `cfg` (spec §2.2). Per-platform packaging config lives in `apps/client` manifests and in
+- Only `crates/crypto` depends on cryptographic libraries (ADR 0004 section 13.2). Any updater that verifies a signature is
+  therefore either inside `crypto` (a custom construction, threat model section 3.1) or outside our process (an OS or store updater).
+- `apps/client` has no platform `cfg` (ADR 0004 section 13.2). Per-platform packaging config lives in `apps/client` manifests and in
   the release tooling (planned), never in Rust `cfg`.
 - Secrets never reach agents, the repository, image layers, logs or task-tracker notes (the project's security rules).
 
@@ -47,7 +47,7 @@ Constraints that shape every choice:
 
 | # | Decision |
 |---|---|
-| D1 | **Order.** Desktop (macOS, Windows, Linux) first, as spec §1 says. Android and iOS are prepared (section 6) but **not scheduled**: spec §8 still lists the mobile client as not yet placed, and it moves only if the user decides (Q2). The web release artifact is last (Q1). |
+| D1 | **Order.** Desktop (macOS, Windows, Linux) first, as a project decision says. Android and iOS are prepared (section 6) but **not scheduled**: the design that is not built yet still lists the mobile client as not yet placed, and it moves only if the user decides (Q2). The web release artifact is last (Q1). |
 | D2 | **Two stages, never mixed.** A *build* stage runs unprivileged and holds no secret. A *sign* stage takes the built artifact, checks its digest against the build record, signs, and holds the only secrets. Agents run the build stage. **Only the user runs the sign stage, in their own terminal**; agents (the coordinating agent included) may prepare the build record and read the signed result, and never invoke signing (section 3.3). |
 | D3 | **Build where the vendor lets us.** Linux and Android build inside Docker from digest-pinned images, like the rest of the repo. macOS and iOS need Apple hardware and Xcode (Apple's SDK licence); Windows release builds run on a pinned Windows host with Visual Studio Build Tools. These three are the only builds outside Docker; they run from a clean checkout with every tool version and hash recorded (section 3.2). |
 | D4 | **Packaging.** macOS: `.dmg` of a Developer ID signed, notarised, hardened-runtime `.app`. Windows: `.msix` for the Microsoft Store and a signed `.msi` or `.exe` installer for direct download. Linux: `.deb` and an AppImage as first-party artifacts, Flatpak only after the sandbox question of 4.3 is settled. Android: `.aab` for Google Play and a signed `.apk` for direct download. iOS: `.ipa` through App Store Connect only. |
@@ -170,7 +170,7 @@ Rules:
   Xcode build; if the Apple linker is not deterministic enough, the spike (F1) records what differs and the claim
   is limited to the Rust object files (`cargo` output hash).
 - **Update.** No self-updater in v1 (D6). Homebrew cask is a user-run third-party channel and out of our hands.
-- **Screen capture** (spec §3.4 item 6): window sharing type none must be verified in the packaged app, not only in
+- **Screen capture** (not built yet): window sharing type none must be verified in the packaged app, not only in
   `cargo run`.
 
 ### 4.2 Windows
@@ -214,7 +214,7 @@ Rules:
 - **Signing.** Signed checksum manifest (3.3), signed apt repository if we host one (Q6). AppImage signature through
   the same release key.
 - **Reproducibility.** Target: bit-for-bit for `.deb` and AppImage from two clean builds, the same test as the node image release.
-- **Screen capture.** Not blockable on Linux (spec §3.4 item 6); the packaged UI repeats the one-line warning.
+- **Screen capture.** Not blockable on Linux (not built yet); the packaged UI repeats the one-line warning.
 
 ### 4.4 Android
 
@@ -235,8 +235,8 @@ Rules:
   developer registration; the "avoid Google" path narrows over 2027. F-Droid-style distribution is affected the
   same way.
 - **Platform adapters not yet designed.** Android Keystore/StrongBox for the keystore (ADR 0008 has no mobile
-  adapter; the password is mandatory on mobile, §3.3), `FLAG_SECURE` for capture (spec §3.4 item 6), no background
-  node, and **push**, which spec §8 says blocks a useful mobile client. A mobile ADR is a prerequisite (F5).
+  adapter; the password is mandatory on mobile, §3.3), `FLAG_SECURE` for capture (not built yet), no background
+  node, and **push**, which the design that is not built yet says blocks a useful mobile client. A mobile ADR is a prerequisite (F5).
 - **Reproducibility.** Unsigned APK built in Docker is a realistic bit-for-bit target (the F-Droid practice).
   The Play-delivered APK is re-signed and split by Google, so users compare the **unsigned payload** hash, not the
   installed file. Stated in the verify script.
@@ -251,18 +251,18 @@ Rules:
 - **Apple Developer Program**, annual fee (US$99 at the time of reading, third-party sources; confirm on Apple's page).
   A legal name appears in the store listing; an organisation account needs a D-U-N-S number (Q3).
 - **Platform behaviour that limits the design.** No background networking for a P2P identity: the iOS client is a
-  client of nodes, never a node. Local-network discovery (mDNS, spec §1 bootstrap) needs the Local Network permission
+  client of nodes, never a node. Local-network discovery (mDNS, the bootstrap decision) needs the Local Network permission
   string and Bonjour service declarations. `WKWebView` renders the UI. Capture protection is the view cover on
-  resign-active (spec §3.4 item 6). A Secure Enclave adapter is needed (ADR 0008 has none for iOS).
+  resign-active (not built yet). A Secure Enclave adapter is needed (ADR 0008 has none for iOS).
 - **Not reproducible.** The App Store re-encrypts and re-signs; we claim only the hash of the Rust static library
   and of the unsigned archive, not of the installed app.
 - **Update.** The App Store. TestFlight for pre-release.
 
 ### 4.6 Web (lowest priority, D1)
 
-Unchanged by this ADR: the gates G1 to G6 of spec §2.2.2 (reasons: ADR 0005) own it. Release artifact: the `dx build --platform web --release`
-output as one reproducible tarball (digest published, ADR 0007 T8 and the pinned toolchain), served by the node (spec §0) or
-any host the user trusts; the spec §9 warning stays: the origin that serves the code is the trust anchor, so a
+Unchanged by this ADR: the gates G1 to G6 of ADR 0005 section 2.4 (reasons: ADR 0005) own it. Release artifact: the `dx build --platform web --release`
+output as one reproducible tarball (digest published, ADR 0007 T8 and the pinned toolchain), served by the node (threat model section 1) or
+any host the user trusts; the threat model section 3.1 warning stays: the origin that serves the code is the trust anchor, so a
 published digest and a verify script matter more here than anywhere. No store.
 
 ### 4.7 Store requirements that need product or policy work (any store)
@@ -284,7 +284,7 @@ Options for the direct-download builds (store builds are updated by the store an
 | Option | How it works | Cost and risk |
 |---|---|---|
 | U0 (recommended for v1) | No updater and no version check. The user updates through the store or the package manager, or downloads the new release. | Users on old versions stay on old versions; a security release depends on the user hearing about it. No server of ours. |
-| U1 | The client shows "version X is available" from a **signed release record fetched through the Pigeon network** (a record under a well-known key, like the rendezvous records of ADR 0010), not from an HTTP server. The user installs by hand. | Needs a signature check in `crates/crypto` (a custom construction under review, spec §9), a record format versioned under spec §3.12.1, and a release key held by the user. No new server. Reveals nothing beyond an ordinary network read. |
+| U1 | The client shows "version X is available" from a **signed release record fetched through the Pigeon network** (a record under a well-known key, like the rendezvous records of ADR 0010), not from an HTTP server. The user installs by hand. | Needs a signature check in `crates/crypto` (a custom construction under review, threat model section 3.1), a record format versioned under ADR 0012 section 10.1, and a release key held by the user. No new server. Reveals nothing beyond an ordinary network read. |
 | U2 | A self-updating installer (Sparkle, AppImageUpdate, an `.appinstaller` feed). | Third-party update code in a security product, a signing key online or on a host of ours, a download host of ours, and an IP-revealing request to it. Not recommended. |
 
 If U1 is chosen, its ADR (F8) must specify: the **canonical form** of the signed release record (exact length,
@@ -302,7 +302,7 @@ If the user keeps mobile unplaced (Q2), the following keeps the door open withou
    a mobile client links (`crypto`, `store`, `net`, `core`, `sdk`, `platform`). Today nobody knows whether libsignal,
    OpenMLS, vendored SQLCipher/OpenSSL and libp2p QUIC build there. Signal ships libsignal on both, which is
    encouraging, not evidence.
-2. ADR 0013 already lists the Android/iOS OS random source; any new `platform` code stays behind its `cfg` (spec §2.2).
+2. ADR 0013 already lists the Android/iOS OS random source; any new `platform` code stays behind its `cfg` (ADR 0004 section 13.2).
 3. Decisions that mobile will force and nobody has made: the keystore adapter (Keystore/StrongBox, Secure Enclave),
    push, background behaviour and the node/gateway the mobile client reaches. They are one ADR (F5) written when mobile
    is placed.
@@ -339,7 +339,7 @@ Negative / accepted:
 | F4 | Packaging work per platform after the client exists: macOS, Windows, Linux first | devops-engineer, client-engineer | each re-reads its vendor facts |
 | F5 | Mobile ADR: keystore adapters, push, background behaviour, gateway | security-lead with technical-director | when Q2 places mobile |
 | F6 | Store compliance pack: privacy answers, UGC and account-deletion design, permissions text | security-lead, ux-designer | before the first store submission |
-| F7 | Flatpak versus the Linux hardware tier | security-lead | before any Flatpak work. Flatpak separates the pid namespace, so the bus peer has pid 0: T1 there depends on the peer check that reads the uid only (spec §3.15.5) and on the Secret portal question of 4.3 |
+| F7 | Flatpak versus the Linux hardware tier | security-lead | before any Flatpak work. Flatpak separates the pid namespace, so the bus peer has pid 0: T1 there depends on the peer check that reads the uid only (ADR 0008 section 2.7) and on the Secret portal question of 4.3 |
 | F8 | Update ADR (U1): canonical record form, downgrade protection, credential handling (section 5) | crypto-engineer, security-lead | only if Q6 says yes |
 
 ## 9. Questions for the user (needs-decision)
@@ -348,12 +348,12 @@ Q1 to Q5 block the first release. Each has a recommendation; none is a spec valu
 
 | # | Question | Recommendation |
 |---|---|---|
-| Q1 | Does "the web is lower priority" (2026-10-23) mean only that native packaging comes first and the web artifact last, with ADR 0005 and flow F24 unchanged? Or is the web removed from v1's success criterion (spec §0, F24)? | The narrow reading; it needs no spec change beyond the decision-log row. |
-| Q2 | Does mobile (Android, iOS) get a phase, and where? Today spec §8 leaves it unplaced because push blocks it. | Keep it unplaced for v1 and Phase 2; decide when push has a design. Do F2 now (cheap). |
+| Q1 | Does "the web is lower priority" (2026-10-23) mean only that native packaging comes first and the web artifact last, with ADR 0005 and flow F24 unchanged? Or is the web removed from v1's success criterion (threat model section 1, F24)? | The narrow reading; it needs no spec change beyond the decision-log row. |
+| Q2 | Does mobile (Android, iOS) get a phase, and where? Today the design that is not built yet leaves it unplaced because push blocks it. | Keep it unplaced for v1 and Phase 2; decide when push has a design. Do F2 now (cheap). |
 | Q3 | Who publishes: an individual or an organisation, in which country? This sets which store accounts are available (Apple and Google organisation accounts need a D-U-N-S number; Microsoft individual accounts are free and limited to non-business use (a limit read in a search summary of Microsoft Learn; author knowledge, unverified); Artifact Signing availability depends on country), what name and address the stores show, and Google's 12-tester rule. | The user chooses. Engineering needs only the answer. |
 | Q4 | Budget for recurring costs read in the sources: Apple Developer Program about US$99 a year; Artifact Signing about US$9.99 a month or an OV/EV certificate and token; Google Play registration fee (a one-time fee, amount to confirm); a domain for the Flathub app id. | The user sets the ceiling; nothing is bought without it. |
 | Q5 | Which channels are in the first desktop release: direct download only, or also the Microsoft Store, Flathub, the Mac App Store? | Direct download on three desktops, plus the Microsoft Store (free, signed by Microsoft). Mac App Store and Flathub later, after the sandbox checks of 4.1 and 4.3. |
-| Q6 | Where do direct downloads live (a host of ours conflicts with "no URLs of our own", spec §1), and may the client announce new versions (U1)? | Host on a code-hosting release page the user already uses; U0 now, U1 later. |
+| Q6 | Where do direct downloads live (a host of ours conflicts with "no URLs of our own"), and may the client announce new versions (U1)? | Host on a code-hosting release page the user already uses; U0 now, U1 later. |
 | Q7 | Legal advice on (a) AGPL-3.0 and Apple's App Store terms: libsignal is AGPL-3.0 and its copyright holder is Signal, not us, so we cannot grant an App Store exception for its code (source 10, which concerns an older Signal licence and is no ruling); (b) encryption export filings. | Obtain advice before any iOS or Mac App Store work. We have identified no licence conflict for Google Play or the Microsoft Store (Signal itself is on Play); that is not legal advice, and confirming it is part of the advice asked. |
 | Q8 | Which CPU architectures: Windows Arm64, Android `armv7`/`x86_64`, Linux `aarch64`? | Windows x64, Android arm64, Linux x64 and arm64 first. |
 | Q9 | Which Mac and Windows host does the release use (the user's own machines, or hosted runners that would handle our build inputs but never keys)? ADR 0008 D1 (route A or B) is a related open question. | The user's own machines for the sign stage; hosted runners only for the build stage and only for a public repository. |

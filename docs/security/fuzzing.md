@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Fuzzing the Secret Service reply path
 
-The Linux T1 adapter of `pigeon-platform` (ADR 0008 section 2.3, spec §3.15.5 and §3.15.7) reads every reply of the
+The Linux T1 adapter of `pigeon-platform` (ADR 0008 [section 2.3](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware), [section 2.7](../adr/0008-keystore-second-factor.md#27-the-factor-port) and [section 2.10](../adr/0008-keystore-second-factor.md#210-the-locator-file)) reads every reply of the
 session bus with the `zbus` message parser, which contains `unsafe` code. Any process of the same user can
 own the bus socket the adapter connects to, so every byte of a reply is untrusted input. The harness in
 `fuzz/` fuzzes that parser and the adapter behind it, with explicit oracles for every security property of
@@ -166,8 +166,8 @@ rows are measured anew.
   an error with code 64). Exploit: a hostile directory node sent any code and the client read it as
   `UNSPECIFIED`; no signature or hash covers a response, so no integrity is lost, but the rule of one
   encoding per value was broken for the next reader that hashes or logs it. Fix (done): the decoder refuses
-  an unknown code, as the `/pigeon/mailbox/1` decoder does (spec §3.8.4: node and client ship together; spec
-  section 1, the pre-release amendment to AG2: no dual accept), and ADR 0014 section 2.2 dropped the
+  an unknown code, as the `/pigeon/mailbox/1` decoder does ([ADR 0025 section 9.4](../adr/0025-device-linking-bundle.md#94-the-wire-on-pigeonmailbox1): node and client ship together;
+  [ADR 0012 section 2.12](../adr/0012-crypto-agility-and-pq-roadmap.md#212-pre-release-amendment-to-ag2-ag4-q1-and-v8-no-legacy), the pre-release amendment to AG2: no dual accept), and ADR 0014 section 2.2 dropped the
   sentence that read it as `UNSPECIFIED`. The test
   `finding_d1_an_unknown_directory_error_code_has_a_second_encoding` (`fuzz/tests/decoders.rs`) replays the
   artifact and now asserts that the decoder refuses it.

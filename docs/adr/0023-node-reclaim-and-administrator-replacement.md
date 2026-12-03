@@ -3,30 +3,29 @@
 
 - Status: **Proposed**. Reviewer: the security lead. Nothing here is implemented. Q1, Q2 and Q3 (section 8)
   are recommendations pending the user's decision; no text treats them as settled.
-- Spec: [`v1-design.md`](../architecture/v1-design.md) §4.6.18 holds every rule and value below (also §1 row "Seed
-  exposure"; §3.7.7 and §3.7.8; §4.2; §4.6; §4.8; §7.3)
+- Spec: every rule and value below is not built yet; see also [`v1-design.md`](../architecture/v1-design.md) §1 row "Seed
+  exposure"; §3.7.7 and §3.7.8; §4.2; §4.6; §4.8; §7.3
 - Source: the user decision that an account move or migration is a non-goal (Non-goals below); Q1, Q2 and Q3 are recommendations pending the user (section 8).
-- Related: ADR 0011 §2.7 (governance log, finding G1) and ADR 0024 (witnessed finality; spec §4.6.9 to §4.6.17); ADR
-  0022 and spec §3.7 (seal, owned nodes, closing state); spec §3.13.10 and [A19] (signing domains); threat model
+- Related: ADR 0011 §2.7 (governance log, finding G1) and ADR 0024 (witnessed finality; not built yet); ADR 0022; not built yet: seal, owned nodes, closing state; ADR 0001 section 2.3.1 and [A19] (signing domains); threat model
   `docs/security/threat-model.md` §2.6 (a thief who holds the seed) and §2.8 (whoever can write the node's disk)
 - Custom construction: **yes, two elements**: the node ownership attestation (a new object signed by a member node's
   per-network key) and the administrator consent (a new identity-key domain), plus the reclaim code, a secret handled
   like the first-start code. Section 2.8 holds the checklist. Everything else reuses the first-start claim and the
-  governance operations of spec §4.6.
+  governance operations of the design that is not built yet.
 - Non-goals: an account move or migration (user decision); the account seal (ADR 0022); the fork-choice rule
   and witnessed finality (ADR 0011 §2.7, ADR 0024); the format of the first-start code; any code.
 
 ## 1. Context
 
 The user decided that v1 does not move an account when its recovery seed may be exposed: every step of a
-move is signed with the old key, which is no stronger than the stolen seed (spec §1). The guidance screen tells the user
+move is signed with the old key, which is no stronger than the stolen seed. The guidance screen tells the user
 to create a new account with a new seed and to **reclaim owned nodes and network administration**. This ADR designs that
 reclaim. The seed gives two authorities to whoever holds it:
 
-1. **Node ownership** (spec §4.6, "Of the node"). The identity that redeems the first-start code owns the node, and every
+1. **Node ownership** (not built yet, "Of the node"). The identity that redeems the first-start code owns the node, and every
    administration action is signed by that identity. A seed holder derives the owner's key and so administers the node
    remotely; nothing in the spec lets the owner take the node back.
-2. **Network administration** (spec §4.6, "Of a private network"). Administrators are accounts that own nodes of the
+2. **Network administration** (not built yet, "Of a private network"). Administrators are accounts that own nodes of the
    network; a change of administrators needs more than half of them. A seed holder signs as the exposed administrator.
 
 The node's host is already the root of trust for the node: whoever can write its disk can replace its code, and is out
@@ -37,15 +36,15 @@ account redeems from the app. A remote seed holder cannot start the reclaim, rea
 out of redeeming it; it learns that a reclaim happened, and can then only guess a code that is too long to guess. In a
 private network the exposed administrator is replaced by one atomic operation under the existing majority rule, and a
 seed holder alone never reaches a majority in a network with two administrators. The user's own copy of the old key
-counts as a vote there only if the user confirms Q3(a); until then the two-administrator deadlock stands (spec §4.6.18
-AR8). The residual is the network with one
+counts as a vote there only if the user confirms Q3(a); until then the two-administrator deadlock stands (AR8 of the design that is not
+built yet). The residual is the network with one
 administrator: the user and the seed holder hold the same single vote, and the replacement that becomes final first
-wins (spec §4.6.18 CF4). The mitigations are to hand over first, to keep at least two administrators on separate
+wins (not built yet). The mitigations are to hand over first, to keep at least two administrators on separate
 accounts, and, after a loss, to start a new network (section 3).
 
 ## 2. Decision
 
-The rules, with every value, are in spec §4.6.18. This section says why each group has its form. The numbers 2.1 to
+The rules, with every value, are not built yet. This section says why each group has its form. The numbers 2.1 to
 2.8, the residual labels R1 to R11 and the question labels Q1 to Q3 are cited elsewhere and stay stable. A label such as
 RC1 or AP2 names the rule in the spec.
 
@@ -88,7 +87,7 @@ close the remaining ways an old owner's action could slip past the commit (RN2 t
 an action that could cancel or delay a reclaim would let a remote owner pre-empt the host. A seed holder alone cannot
 reclaim; it can see that one happened, and cannot use that to lock the user out. A seed holder that shares the user's
 source prefix (behind one NAT) can use up that prefix's allowance until the window refills, and the user redeems from
-another network (R10). A sealed owner is refused already (spec §3.7.7); seal and reclaim work in either order.
+another network (R10). A sealed owner is refused already (not built yet); seal and reclaim work in either order.
 
 ### 2.4 The reclaimed node in private networks
 
@@ -131,7 +130,7 @@ consequences:
   with no position at all would leave R6 open for as long as the node keeps its owner (section 7).
 - **The node takes the account and keys from its claim pin, never from the request** (AP2).
 - **Cheapest first (AP6):** no forged operation costs a signature before it has passed the cheap checks.
-- **An admission already records the owner account of the node it admits** (spec §4.6.2), and a reclaim never updates
+- **An admission already records the owner account of the node it admits** (not built yet), and a reclaim never updates
   it. This design adds no other owner record, only the attestation of each account when it becomes an administrator
   (section 7 says why a mutable owner record was rejected). The cost is R7.
 
@@ -141,7 +140,7 @@ The exact bytes, the domain strings and the known-answer vectors belong to the g
 
 Two conflicting quorum-signed replacements exist only if some key approved both: in a one-administrator network, in an
 odd network of three or more where the honest administrators split, and, for any number of administrators, where an
-honest administrator moved its vote (CF3). The order O1 to O5 of spec §4.6.4 is no defence against a key that the user
+honest administrator moved its vote (CF3). The order O1 to O5 of the design that is not built yet is no defence against a key that the user
 and the seed holder share: in a one-administrator network the seed holder out-extends the user's branch (O1) and grinds
 the bytes of its message (O5); in a network of three it steers which honest proposal completes (O2, O4). So **every
 conflicting pair is decided by witnessed finality, and this ADR adds no rule on shared keys** (CF4). In a
@@ -151,10 +150,10 @@ one-administrator network that is R1: the replacement that becomes final first w
 beats it, and a seal that arrives after cannot undo it. So a seed holder that seals A first freezes a one-administrator
 network. The S4 exemption (the closing state's own replacement of its own account may omit that account's seal, Q3(b))
 helps only if the witnesses justify the replacement before the seal reaches them: a witness cannot tell the user's
-replacement of A from the seed holder's, so the witnesses' refusal rule has no exemption (spec §4.6.13 H4 c; ADR 0024, the S4 exemption paragraph). That is one more reason to hand
+replacement of A from the seed holder's, so the witnesses' refusal rule has no exemption (H4 c of the design that is not built yet; ADR 0024, the S4 exemption paragraph). That is one more reason to hand
 over first (section 3).
 
-**The pre-vote check and the closing state (Q3(c)).** For an exposed account the check of spec §4.6.4 R4 is a weapon: the
+**The pre-vote check and the closing state (Q3(c)).** For an exposed account the check of R4 of the design that is not built yet is a weapon: the
 seed holder approves a dummy proposal as A at every new height, the closing-state device sees an approval by A and
 refuses to vote, and A never votes for its own replacement, also in a one-administrator network. So the closing state
 counts only the votes in its own local record. The cost, a second vote at a height where the seed holder voted, is a move
@@ -171,22 +170,22 @@ Precedent: ADR 0022 §4, "Custom-construction checklist".
 | Revocation and expiry timing | The reclaim acts at the commit (RN1). An attestation is good for one head (AP2); the code expires with its lifetime (PD2) and with the next run of the command; an administrator, once added, stays until the majority removes it (AR4). The node's clock is read only for the code lifetime, a local value; no governance entry needs trusted time |
 | Bootstrap and stale-state recovery | A restored backup brings the old owner back; the guide says to rerun (RC5). A crash between commit and print loses the code: rerun. A crash between commit and cleanup: the cleanup row completes at start-up (RC2). A node behind on the log refuses to attest a head it does not hold |
 | Secrets in env, disk or logs | The code is a secret type, never in a log or error, printed only to a terminal; the store holds a verifier only (RC1, RD2). The attestation and the consent hold public data. `docker exec -it` and the non-terminal refusal keep the code out of the logging driver (RC3) |
-| Canonical form of hashed and signed inputs | Fixed or length-prefixed fields with one encoding; `account_id` is recomputed from the two identity keys of the `IdentityDoc` (`AccountId` v2, spec §3.13.7); `node_peer_id` is checked against the verifying key; the operation lists are sorted, disjoint and free of duplicates (AP2, AP3, AP5) |
+| Canonical form of hashed and signed inputs | Fixed or length-prefixed fields with one encoding; `account_id` is recomputed from the two identity keys of the `IdentityDoc` (`AccountId` v2, ADR 0001 section 2.9.1); `node_peer_id` is checked against the verifying key; the operation lists are sorted, disjoint and free of duplicates (AP2, AP3, AP5) |
 
 ## 3. The single-administrator residual and its mitigation
 
 **R1: one administrator, exposed seed.** The seed holder signs with the same single vote as the user. To replace A by an
 account of its own, T, it needs T to own a member node (an attestation, AP2): a threshold-1 admission signed as A gives
 it one, and it can prepare that long before any reclaim. In a one-administrator network A's approval is the majority, so
-that admission can also carry witness status (spec §4.6.10 WS2): a seed holder that prepares early can come to hold the
+that admission can also carry witness status (not built yet): a seed holder that prepares early can come to hold the
 witness plurality or quorum and win (ADR 0024 R-W3); an admission approved by A that no device recorded is the
-key-exposure signal (spec §4.6.10). The two conflicting replacements are then decided as in 2.7: the one that becomes
+key-exposure signal (not built yet). The two conflicting replacements are then decided as in 2.7: the one that becomes
 final first wins, while no witness is online the seed holder wins provisionally, and where no witness is ever online it
 wins once it extends its branch. The user does not win by acting second. A seal of A made first by the seed holder
 freezes the network unless Q3(b) holds, and then only if the witnesses justify the replacement first. If the user no
 longer holds A's key, the network belongs to the seed holder.
 
-Mitigation (the rules are spec §4.6.18 HO1 to HO3):
+Mitigation (the rules HO1 to HO3 are not built yet):
 
 1. **Hand over first, and prepare before the first step that alerts.** The reclaim of A's node is local and quick, and **is
    itself the alert**: the seed holder learns of it from its first refused action. The user therefore prepares everything
@@ -200,8 +199,8 @@ Severity, for the security lead to rate: inherent to one-administrator governanc
 
 ## 4. Per-actor before and after
 
-Each actor with this ADR and without the seal; the seal's own effects are in spec §3.7 and ADR 0022 (abuse cases,
-residual risks). Before this ADR, spec §4.6 had the claim by first-start code, no reclaim, and changes of administrators
+Each actor with this ADR and without the seal; the seal's own effects are not built yet; see ADR 0022 (abuse cases,
+residual risks). Before this ADR, the design that is not built yet had the claim by first-start code, no reclaim, and changes of administrators
 by majority.
 
 | Actor | After |
@@ -211,11 +210,11 @@ by majority.
 | Node host | Installs a new owner with one command; sees the old and the new account (it already sees who claims) |
 | The node | Refuses the old owner from the commit (per request and per stream item); pins the new owner; drops join requests in flight and lists them; keeps its memberships and mailboxes |
 | New account | Owner of the node after redemption; administrator only after a majority-signed addition with an attestation, its consent and (recommended, Q1) a verified contact |
-| Old account in its closing state (spec §3.7.8) | Cannot redeem the code; signs "replace A by A′" in every network where A is the only administrator (settled, user decision Q2 of ADR 0022) and in every other network where A is an administrator (recommended, pending Q3(a)) |
+| Old account in its closing state (not built yet) | Cannot redeem the code; signs "replace A by A′" in every network where A is the only administrator (settled, user decision Q2 of ADR 0022) and in every other network where A is an administrator (recommended, pending Q3(a)) |
 | Other administrators, three or more | Replace A by A′ in one operation; A's own copy counts toward the majority (pending Q3(a)); see the whole operation on one screen; approve A′ only as a verified contact (recommended, Q1); after a split vote completed by the seed holder, the one that did not stand is proposed again (R11) |
-| Remaining administrator, two-administrator network | With the user's copy of A: two of two, replace A by A′ (pending Q3(a)). Without it: deadlocked, and no key rotation either (the seal, spec §3.7, or a new network) |
+| Remaining administrator, two-administrator network | With the user's copy of A: two of two, replace A by A′ (pending Q3(a)). Without it: deadlocked, and no key rotation either (the seal, not built yet, or a new network) |
 | Single-administrator network | Hand over first, prepared, and done only when the client shows it final; screen warning while under two administrators; the replacement that becomes final first wins a conflict, and while no witness is online the seed holder wins provisionally; a new network after a loss (R1) |
-| Member nodes | Sign an attestation only for their current owner at a given head; verify the attestation and the consent inside the operation; the log keeps the owner account each admission records, and a reclaim never updates it; those with witness status vote for finality (spec §4.6.10), and member nodes never author governance entries |
+| Member nodes | Sign an attestation only for their current owner at a given head; verify the attestation and the consent inside the operation; the log keeps the owner account each admission records, and a reclaim never updates it; those with witness status vote for finality (not built yet), and member nodes never author governance entries |
 | Network secrets | Only join bundles go to an owner; later keys go to nodes (2.4); the administrators rotate after a reclaim (not possible in a deadlocked or lost network); administrators deny dropped join requests |
 | Wire observers, swarm readers | Unchanged; the reclaim is local and the redemption is a normal authenticated request |
 
@@ -224,16 +223,16 @@ by majority.
 | # | Residual | Mitigation |
 |---|---|---|
 | R1 | One administrator, exposed seed: of two conflicting replacements by the user and the seed holder, the one that becomes final first wins; while no witness is online the seed holder wins provisionally; without the key the network is lost | Section 3 |
-| R2 | Until the host runs the command, the seed holder administers the node | The seal refuses it earlier where the node learns it (spec §3.7.7); the guidance screen puts the reclaim first |
+| R2 | Until the host runs the command, the seed holder administers the node | The seal refuses it earlier where the node learns it (not built yet); the guidance screen puts the reclaim first |
 | R3 | Remote changes made before the reclaim persist (UI overrides, memberships) | The command lists them; `--reset-ui-values`; the new owner leaves unwanted networks |
-| R4 | Threshold-1 admissions signed as A before the replacement (members without witness status from two administrators on; with one administrator they can carry witness status, spec §4.6.10 WS2) | The administrators review and expel by majority; the screen explains threshold 1 |
+| R4 | Threshold-1 admissions signed as A before the replacement (members without witness status from two administrators on; with one administrator they can carry witness status, WS2 of the design that is not built yet) | The administrators review and expel by majority; the screen explains threshold 1 |
 | R5 | `pnet` keys delivered to the old owner before the reclaim, or by a join request approved after it, are known to the seed holder (`pnet` layer, sealed rendezvous records; not the membership gate). **In a deadlocked network (two administrators, A's key lost) or a lost one, the key cannot be rotated** | Majority key rotation after the reclaim; the checklist names the networks, including those with a dropped join request; their administrators deny the request or rotate; a deadlocked or lost network needs a new network |
 | R6 | A stale attestation lets the administrators add an account that no longer owns the node | The attestation is bound to the head, so the window is the approval of one operation; the majority removes the account; administrators add only verified contacts (Q1) |
-| R7 | An admission records the owner account of the node it admits (spec §4.6.2) and a reclaim never updates it, so parties in two networks can link every owner's nodes through the admissions of both logs (spec §4.2 aims at nodes not being correlated across networks); the attestation adds the administrator's node | Open for the governance log (M3, admission bytes not built yet): decide whether an admission carries the raw owner `AccountId` or a per-network owner value; spec §4.2 and §4.8 state the caveat |
+| R7 | An admission records the owner account of the node it admits (not built yet) and a reclaim never updates it, so parties in two networks can link every owner's nodes through the admissions of both logs (the design that is not built yet aims at nodes not being correlated across networks); the attestation adds the administrator's node | Open for the governance log (M3, admission bytes not built yet): decide whether an admission carries the raw owner `AccountId` or a per-network owner value; the design that is not built yet and threat model section 2 state the caveat |
 | R8 | The host and the node see that the new account replaced the old one; administrators see it in the log | Inherent to a reclaim and to a replacement; no record outside the node and the network's log names both |
 | R9 | Whoever controls the host can reclaim the node from its owner | Inherent; the host is trusted for the node (threat model §2.8) |
-| R10 | The reclaim code can be read from the host's terminal, and (by a one-off container) from the Docker logging driver; a seed holder that shares the user's source prefix (spec §4.5, as behind one NAT) can use that prefix's allowance up for a window | Single use, latest code only, expiry (Q2), a code too long to guess online, per-prefix limit with no lockout and no burn, never in the node's log, `docker exec -it` in the guide, refusal on a non-terminal; the user redeems from another network |
-| R11 | In a network with an odd number (3 or more) of administrators (or, for any number, when an honest administrator moves its vote, spec §4.6.4 R3), when two honest administrators approve different operations at one height, the seed holder (holding the third key) completes one or both and so **chooses which honest-approved operation stands first**, until an entry is final; that choice exists only where no witness has voted yet, or where the seed holder controls the witness plurality | Cost: one re-proposal of the other operation at the next height; the seed holder cannot make a non-approved operation stand and cannot manufacture the split alone; the honest majority may propose "remove A" at once |
+| R10 | The reclaim code can be read from the host's terminal, and (by a one-off container) from the Docker logging driver; a seed holder that shares the user's source prefix (ADR 0021 section 2.0, as behind one NAT) can use that prefix's allowance up for a window | Single use, latest code only, expiry (Q2), a code too long to guess online, per-prefix limit with no lockout and no burn, never in the node's log, `docker exec -it` in the guide, refusal on a non-terminal; the user redeems from another network |
+| R11 | In a network with an odd number (3 or more) of administrators (or, for any number, when an honest administrator moves its vote, R3 of the design that is not built yet), when two honest administrators approve different operations at one height, the seed holder (holding the third key) completes one or both and so **chooses which honest-approved operation stands first**, until an entry is final; that choice exists only where no witness has voted yet, or where the seed holder controls the witness plurality | Cost: one re-proposal of the other operation at the next height; the seed holder cannot make a non-approved operation stand and cannot manufacture the split alone; the honest majority may propose "remove A" at once |
 
 ## 6. Consequences
 
@@ -245,11 +244,11 @@ by majority.
   (RJ2).
 - **Remains.** R1 (one administrator), R2 (the window before the host acts), R5 (old `pnet` keys, and no rotation in a
   lost or deadlocked network), R11 (the seed holder chooses which honest-approved operation stands first, where no
-  witness has voted yet or where it controls the witness plurality), and the majority assumption of spec §4.6.
+  witness has voted yet or where it controls the witness plurality), and the majority assumption of the design that is not built yet.
 
 ## 7. Alternatives rejected
 
-- **Reclaim by the old seed or by a recovery statement.** No stronger than the stolen seed (spec §1); the same reason the
+- **Reclaim by the old seed or by a recovery statement.** No stronger than the stolen seed; the same reason the
   move was rejected.
 - **A remote ownership transfer signed by the owner.** The seed holder could transfer the node to itself first.
 - **The reclaim code in the node's log, or on the output of a one-off container.** Logs and logging drivers may be
@@ -264,7 +263,7 @@ by majority.
   third kind of entry below majority. The attestation at addition and node-addressed rotations need neither.
 - **A reclaim that removes the old owner from the administrator set, or makes the new owner an administrator.** Any
   node's host could then change the administrator set without the majority (AR4).
-- **Replacing an administrator with member nodes' votes in small networks.** It changes the trust model of spec §4.6
+- **Replacing an administrator with member nodes' votes in small networks.** It changes the trust model of the design that is not built yet
   (administrators are accounts, not nodes) for one case; not without a user decision.
 - **An attestation without a position.** Leaves R6 open for as long as the node keeps its owner; binding the head costs
   one more request when the head moves.
@@ -279,6 +278,6 @@ by majority.
 
 | # | Question | Recommendation |
 |---|---|---|
-| Q1 (user) | Does approving an administrator addition require the added account to be a verified contact (in-person safety number) of the approving administrator, or only show the unverified warning of spec §3.2? | **Recommended, pending user decision:** required for every addition (spec §4.6.18 AR5). Reason: the seed holder can ask every administrator to add its own "new account" from the old one. To be asked together with Q3 |
-| Q2 (coordinator, then user) | The first-start code has no values in the spec: length or entropy, lifetime, redemption attempt limit. Its work cannot start without them; the reclaim code reuses them | **Recommended, pending user decision:** the values of spec §4.6.18 PD2. This ADR adds no value of its own beyond them |
-| Q3 (coordinator, then user) | The closing-state operations go beyond the option the user accepted in ADR 0022 (seal, handover in one-administrator networks, re-publishing the seal): **(a)** the closing state also signs "replace A by A′" in every network where A administers; **(b)** it is exempt from S4 for its own account's seal (2.7); **(c)** it counts only its own local votes against the pre-vote check of spec §4.6.4 R4 (2.7). Does this need the user's re-approval? | **Recommended, pending user decision:** the coordinator informs the user and asks for confirmation in the same batch as Q1, naming all three widenings. No security weakening: the seed holder already holds these powers, each is still gated by the password and presence of the closing state, and from two administrators on it needs honest co-approvers; the cost is a longer retention of old signing keys. It does not block this ADR |
+| Q1 (user) | Does approving an administrator addition require the added account to be a verified contact (in-person safety number) of the approving administrator, or only show the unverified warning of ADR 0025 section 10? | **Recommended, pending user decision:** required for every addition (not built yet). Reason: the seed holder can ask every administrator to add its own "new account" from the old one. To be asked together with Q3 |
+| Q2 (project lead, then user) | The first-start code has no values in the spec: length or entropy, lifetime, redemption attempt limit. Its work cannot start without them; the reclaim code reuses them | **Recommended, pending user decision:** the values of PD2 of the design that is not built yet. This ADR adds no value of its own beyond them |
+| Q3 (project lead, then user) | The closing-state operations go beyond the option the user accepted in ADR 0022 (seal, handover in one-administrator networks, re-publishing the seal): **(a)** the closing state also signs "replace A by A′" in every network where A administers; **(b)** it is exempt from S4 for its own account's seal (2.7); **(c)** it counts only its own local votes against the pre-vote check of R4 of the design that is not built yet (2.7). Does this need the user's re-approval? | **Recommended, pending user decision:** the project lead informs the user and asks for confirmation in the same batch as Q1, naming all three widenings. No security weakening: the seed holder already holds these powers, each is still gated by the password and presence of the closing state, and from two administrators on it needs honest co-approvers; the cost is a longer retention of old signing keys. It does not block this ADR |

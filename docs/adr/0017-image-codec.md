@@ -4,7 +4,7 @@
 - Status: **Accepted** (2026-10-24, approved by the security-lead after a changes review; its fix list was applied and verified) for the decoders and
   their order (sections 2.2, 2.4 and 2.5), rules IC1 to IC11, the webview rule IC7 with the webview policy of section
   2.6, the source formats (section 2.7) and the crate location (section 2.8, the technical director's decision within
-  spec §2.2 and ADR 0004).
+  ADR 0004 section 13.2 and ADR 0004).
   **The encoder choice of section 2.3 stays Proposed:** the security-lead ruling on the `unsafe` SIMD layer below
   `zenwebp` (question Q1, keep or swap to `webpkit`) is still to come, and the encoder dependency enters
   `crates/image/Cargo.toml` only after that ruling. **Still open:** Q2, the residual of IC7 (the platform decodes a
@@ -19,7 +19,7 @@
 - Inputs: the WebP encoder spike (report not in the public tree; verdict PASS, encoder `zenwebp` 0.4.4); ADR 0004
   (crate graph, binding table in section 3); ADR 0016 section 2.5 (link previews: the requirements it hands to this
   ADR).
-- Non-goals: any code; adding a dependency to a `Cargo.toml` or the lockfile (the implementation does it, section 4); the sticker image format and its decoder policy (a separate ADR, not written yet; section 2.9 says how this ADR leaves room); the preview fetch (ADR 0016); the `Profile` record (spec §3.10.3); scheduling of the sender's work on the
+- Non-goals: any code; adding a dependency to a `Cargo.toml` or the lockfile (the implementation does it, section 4); the sticker image format and its decoder policy (a separate ADR, not written yet; section 2.9 says how this ADR leaves room); the preview fetch (ADR 0016); the `Profile` record (ADR 0011); scheduling of the sender's work on the
   web (worker or thread, client work).
 - Where the values are: **the accepted values and rules are in section 2 of this page**, each subsection 2.N before its
   reasons. **The proposed ones are marked proposed** (sections 2.3, 2.4, 2.5). A rule, decoder or step that is not built
@@ -30,13 +30,13 @@ Amended 2026-10-24: guard pattern list widened.
 Amended 2026-10-24: the transient allocation of `image-webp` noted in IC2.
 Amended 2026-10-30: display decision of the project owner, section 2.7.
 Amended 2026-11-07: status Accepted except the encoder; the decision-log row applied to the spec.
-Amended 2026-11-16: standard form; accepted values and rules moved to spec §3.17; this page keeps the reasons and the proposals.
-Amended 2026-11-23: the accepted values and rules of spec §3.17 for the received image path are back in section 2; the rules, decoders and steps of the source image path and the webview are marked not built yet.
+Amended 2026-11-16: standard form; accepted values and rules moved to the image codec design; this page keeps the reasons and the proposals.
+Amended 2026-11-23: the accepted values and rules of the image codec design for the received image path are back in section 2; the rules, decoders and steps of the source image path and the webview are marked not built yet.
 Amended 2026-11-25: wording only, no value: the edge `core -> image` is allowed and not built, because the dependency that no code used was removed; section 2.8 and the drop rule of section 2.2.
 
 ## 1. Context
 
-Spec §3.1 fixes the format of every profile picture (lossy VP8 WebP, simple form, exact sizes, byte caps) and the
+Section 2.4 fixes the format of every profile picture (lossy VP8 WebP, simple form, exact sizes, byte caps) and the
 trust rule: pictures arrive from the network inside a signed record, so they are untrusted; decoding happens **in
 Rust, never in libwebp or the webview**; the sender always re-encodes. It does not say which crate decodes, which
 crate encodes, what happens before the webview shows a picture, which source formats the sender accepts, or where
@@ -46,7 +46,7 @@ the code lives. Four things now depend on those answers:
    the accepted form, so the client encodes in Rust. The encoder spike compared nine pure-Rust encoders and recommends
    `zenwebp` 0.4.4, with `webpkit` 0.1.0 as the fallback; it left four decisions to the technical director: the
    `zenwebp` licence history, the yanked 0.4.5, the `unsafe` in its SIMD dependencies, and the receiver side (its
-   risk 4 says the receiver could leave decoding to the platform, which spec §3.1 forbids).
+   risk 4 says the receiver could leave decoding to the platform, which section 2.4 forbids).
 2. **The decoder of received pictures** (profile thumbnails and originals, and the link-preview picture of ADR 0016).
 3. **The decoders of the sender's source files.** A user picks a camera JPEG or a PNG as an avatar; a preview
    picture comes from an arbitrary web site (ADR 0016 §2.5 proposes JPEG and PNG and leaves them to this ADR). Each
@@ -120,7 +120,7 @@ Rejected:
   `unsafe`, not the maintenance state).
 - **The decoder inside `zenwebp`.** It would put the encoder's SIMD layer (`archmage`, `safe_unaligned_simd`, about
   800 lines of `unsafe` by grep) on the path of untrusted bytes. The encoder sees pixels; a decoder sees an attacker's file.
-- **`libwebp` through a wrapper, `libheif`, or the platform codecs (browser, webview, OS).** Spec §3.1 forbids
+- **`libwebp` through a wrapper, `libheif`, or the platform codecs (browser, webview, OS).** section 2.4 forbids
   `libwebp` and the webview for untrusted pictures, and the spike lists RUSTSEC-2023-0060, RUSTSEC-2023-0061 and
   RUSTSEC-2024-0443 for the wrappers. A C library is also outside ADR 0004's Rust-only toolchain.
 
@@ -226,8 +226,7 @@ added to the peak but is negligible. So the **allowed peak is at most 7 B/px** (
 is the one `output_buffer_size()` will report.)
 
 ADR 0016 §2.5 asks that the preview limits be "at least as strict as those for profile originals". A source must be
-decoded in full before it is scaled, so its decoded size cannot be as small as the 1 MP *output* caps of spec
-section 2.4; the preview default is the strictest that still lets a normal 1200 x 630 or 4000 x 2000 `og:image` through.
+decoded in full before it is scaled, so its decoded size cannot be as small as the 1 MP *output* caps of the design; the preview default is the strictest that still lets a normal 1200 x 630 or 4000 x 2000 `og:image` through.
 The picked-file default has an open risk on the web: 336 MB at the allowed peak (a 48 MP RGBA8 PNG; a 48 MP JPEG is
 144 MB) must fit the wasm memory of mobile browsers. **The implementation measures the peak on wasm and lowers
 the default if it does not fit** (the spike measured only 13 MiB for 1024 x 1024 encodes). The role of a link-preview
@@ -269,7 +268,7 @@ satisfies IC7 and the client may use it where the glue is cheap.
 
 Received: simple lossy WebP. Source: JPEG, PNG, WebP. **Not accepted: HEIC/HEIF** (iPhone's default).
 No pure-Rust HEVC decoder is mature enough for untrusted input, the alternatives are C libraries
-(`libheif`/`libde265`, the class of dependency spec §3.1 rules out for pictures) and HEVC has patent and licence
+(`libheif`/`libde265`, the class of dependency section 2.4 rules out for pictures) and HEVC has patent and licence
 encumbrances we do not want to carry; AVIF has the same C-or-young-decoder problem. Confirm with the user if the
 product ever needs HEIC (Q6). The display decision of the project owner (2026-10-24) is in the decision-log rows of section 6.
 
@@ -315,12 +314,12 @@ must be able to reject or accept its pictures; `core` cannot name `sdk`.
 same pass as the crate: the table and `ALLOWED_EDGES` of `metadata_check.py` change together (`tools/guards/tests/adr_graph.rs`), and `just
 guards` runs with `--require-all-members` (`justfile`, recipe `guards`), which reports `[membership]` of `metadata_check.py` for a listed
 crate that is not a workspace member. A new crate updates the crate-count tests
-(`Graph.test_the_table_has_the_fourteen_crates_of_spec_2_1` of `tests/support/metadata_check_units.py`, the case "every crate of spec 2.1 is a member" of `tests/metadata_check.rs`,
-`pass_fixture_keeps_every_rule`; spec §2.2.1, "The clippy ban list", item 6).
+(`Graph.test_the_table_has_the_fourteen_crates_of_spec_2_1` of `tests/support/metadata_check_units.py`, the case "every crate of ADR 0004 section 13.1 is a member" of `tests/metadata_check.rs`,
+`pass_fixture_keeps_every_rule`; ADR 0004 section 13.3, "The clippy ban list", item 6).
 
 ### 2.9 Room for stickers (a separate ADR, not written yet)
 
-Spec §1 (2026-10-24): stickers are static **and** animated from the first release of Phase 5, and "the lossy-VP8-only
+A project decision (2026-10-24): stickers are static **and** animated from the first release of Phase 5, and "the lossy-VP8-only
 rule of §3.1 stays for profile images and does not apply to them". This ADR therefore decides nothing about the sticker
 format. The doors it leaves open, and the rule that Phase 3 attachments are a role of the same kind and may not widen
 the received profile policy: Not built yet.
@@ -329,12 +328,12 @@ the received profile policy: Not built yet.
 
 | Alternative | Why not |
 |---|---|
-| Let the webview decode received WebP (spike risk 4) | Against spec §3.1 and the CVE class of section 2.6 |
+| Let the webview decode received WebP (spike risk 4) | Against section 2.4 and the CVE class of section 2.6 |
 | `libwebp` wrapper for decode and encode | C, RUSTSEC history, does not build for `wasm32-unknown-unknown` (spike), against §3.1 |
 | `webpkit` as the first choice (no dependencies, permissive licence) | Files 15-36 % larger at equal PSNR; kept as the swap-in fallback (section 2.3) |
 | Decode with `zenwebp` too (one crate for both) | SIMD `unsafe` on the untrusted path (section 2.2) |
 | `image` umbrella crate | Same decoders, more formats and code than IC5 allows |
-| Forward the original, strip metadata with a parser | A parser of metadata is attack surface too; spec §3.1 says the sender re-encodes |
+| Forward the original, strip metadata with a parser | A parser of metadata is attack surface too; section 2.5 says the sender re-encodes |
 | Codec inside `core` or `platform` or `sdk` | Section 2.8 |
 | Accept HEIC | Section 2.7 |
 | Raw RGBA to a canvas as the only display path | Section 2.6 (allowed, not required) |
@@ -347,7 +346,7 @@ the received profile policy: Not built yet.
 - **`deny.toml`.** The `miniz_oxide` skip is in section 2.8. The duplicate was reproduced in a probe.
 - **Spec.** The spec carries the crate: the `image` entry of the §2.1 tree, the rule "`core` may also depend on
   `image`" of §2.2 with the codec-library rule, and the §1 decision-log row "Internal crate graph" (a twelfth crate,
-  the leaf `image`). The decision-log row "Image codec" is in the spec too (section 6). The user's own decisions are
+  the leaf `image`). The decision "Image codec" is in section 6. The user's own decisions are
   untouched.
 - **Guard.** `[codec-dependency]` of `metadata_check.py` and its pattern list are in section 2.8.
 - **Fuzzing and corpus** (security-lead, F2 and F3): fuzz targets for the strict WebP container check, the PNG form
@@ -363,7 +362,7 @@ the received profile policy: Not built yet.
 - **Follow-ups:** F1 create `crates/image`, amend ADR 0004 section 3, the guard and the spec (done; the `deny.toml` skip goes with `png`); F2 received path: strict container checker, decode, `DisplayPng`, fuzz targets;
   F3 source path: decoders with IC2, EXIF orientation, scaling, quality search, hostile corpus, wasm memory
   measurement; F4 client: `DisplayPng`-only image component, the webview policy and its client test (CSP, desktop
-  request filter, renderer allow-list, section 2.6), the source scan, worker for the sender job; F5 security review of the SIMD layer and the fuzz results; F6 extend spec §2.2.2 G6(b) and its header test with the image directives of section 2.6, together with the web threat model work (CSP, Trusted Types, COOP/COEP).
+  request filter, renderer allow-list, section 2.6), the source scan, worker for the sender job; F5 security review of the SIMD layer and the fuzz results; F6 extend ADR 0005 section 2.4 G6(b) and its header test with the image directives of section 2.6, together with the web threat model work (CSP, Trusted Types, COOP/COEP).
 - **Not verified here:** behaviour of the encoder on non-photographic content (the spike used photographs); the wasm
   memory peak for 48 MP sources; the decode time of the largest accepted pictures; `zune-jpeg` without its SIMD
   features on a corpus (speed and strict-mode refusals). Each is an acceptance item of F2 or F3.
@@ -402,4 +401,4 @@ Every image is shown as a WebP thumbnail.
   dates; the GitHub API for the repositories' last push and the `jpeg-decoder` README warning; `image` 0.25.9
   `Cargo.toml` for the decoder versions it uses.
 - The WebP encoder spike report (not in the public tree): measurements, the candidate table, risks 1 to 6.
-- Spec §3.1, §1, §8; ADR 0004; ADR 0016 §2.5.
+- section 2.4; not built yet: the phase plan; ADR 0004; ADR 0016 §2.5.

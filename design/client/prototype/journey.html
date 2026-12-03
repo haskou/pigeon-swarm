@@ -1,0 +1,628 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-FileCopyrightText: Pigeon Swarm contributors -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pigeon Swarm: from zero to a chat</title>
+<style>
+:root {
+  --font: "Inter", "Noto Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "Liberation Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+  --bg-rail: #0e0f23; --bg-panel: #161831; --bg-chat: #1b1e3c; --bg-raised: #272b55; --bg-field: #111329;
+  --bg-hover: rgba(160, 170, 255, .07); --bg-active: rgba(110, 122, 255, .2);
+  --text: #eef0ff; --text-2: #b9bde3; --text-3: #9297c4;
+  --brand: #4f5bff; --brand-text: #a9b0ff; --on-brand: #fff;
+  --teal: #3ad6b5; --teal-bg: rgba(58, 214, 181, .14);
+  --orange: #ffa23e; --orange-bg: rgba(255, 162, 62, .14);
+  --danger: #ff8089; --danger-bg: rgba(255, 128, 137, .13);
+  --border: rgba(170, 180, 255, .1); --border-strong: rgba(170, 180, 255, .28); --border-field: rgba(170, 180, 255, .5);
+  --radius: 14px; --radius-sm: 10px;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body { font-family: var(--font); font-size: 15px; line-height: 1.45; color: var(--text); background: var(--bg-rail); display: flex; flex-direction: column; overflow: hidden; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+[hidden] { display: none !important; }
+svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+h1 { font-size: 26px; line-height: 1.2; } h2 { font-size: 19px; line-height: 1.3; }
+p.sub, .sub { color: var(--text-2); }
+.mono { font-family: var(--mono); letter-spacing: .02em; }
+.small { font-size: 13px; }
+
+/* review bar: not part of the product */
+.review { flex: none; height: 46px; display: flex; align-items: center; gap: 6px; padding: 0 14px; background: #000; color: #d6d8e6; font-size: 13px; border-bottom: 1px solid #23253a; }
+.review strong { color: #fff; margin-right: 8px; white-space: nowrap; }
+.review button { min-width: 26px; height: 26px; padding: 0 7px; border-radius: 999px; background: #1c1d2c; color: #d6d8e6; }
+.review button[aria-pressed="true"] { background: #fff; color: #000; font-weight: 700; }
+.review .what { margin-left: 10px; color: #fff; font-weight: 600; white-space: nowrap; }
+.review .why { margin-left: auto; color: #9a9db3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* buttons, fields, chips, notes */
+.btn { height: 42px; padding: 0 18px; border-radius: 999px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: var(--bg-raised); white-space: nowrap; }
+.btn:hover { filter: brightness(1.12); }
+.btn.primary { background: var(--brand); color: var(--on-brand); }
+.btn.ghost { background: none; color: var(--brand-text); }
+.btn.danger { background: none; color: var(--danger); }
+.btn.off { background: var(--bg-raised); color: var(--text-3); opacity: .7; }
+.btn.sm { height: 34px; padding: 0 14px; font-size: 13.5px; }
+.btn svg { width: 17px; height: 17px; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field label { font-size: 13.5px; font-weight: 600; color: var(--text-2); }
+.field .in { min-height: 46px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-radius: var(--radius-sm); background: var(--bg-field); border: 1px solid var(--border-field); }
+.field .in.focus { border-color: #fff; box-shadow: 0 0 0 1px #fff; }
+.field .ph { color: var(--text-3); }
+.field .help { font-size: 13px; color: var(--text-3); }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.chip svg { width: 13px; height: 13px; }
+.chip.ok { background: var(--teal-bg); color: var(--teal); }
+.chip.warn { background: var(--orange-bg); color: var(--orange); }
+.chip.info { background: var(--bg-active); color: var(--brand-text); }
+.chip.line { border: 1px solid var(--border-strong); color: var(--text-2); }
+.note { display: flex; gap: 10px; padding: 12px 14px; border-radius: var(--radius-sm); font-size: 13.5px; color: var(--text-2); background: var(--bg-hover); }
+.note svg { width: 17px; height: 17px; margin-top: 2px; color: var(--brand-text); }
+.note.warn { background: var(--orange-bg); } .note.warn svg { color: var(--orange); }
+.note b { color: var(--text); }
+
+/* avatars and banners: flat colour when there is no picture */
+.avatar { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 15px; color: #fff; overflow: hidden; background: var(--c, #3b3f77); }
+.avatar img { width: 100%; height: 100%; object-fit: cover; grid-area: 1 / 1; }
+.avatar.sm { width: 32px; height: 32px; font-size: 13px; }
+.avatar.lg { width: 84px; height: 84px; font-size: 32px; border: 5px solid var(--bg-panel); box-sizing: content-box; }
+.c1 { --c: #be4460; } .c2 { --c: #2b7699; } .c3 { --c: #9c650c; } .c4 { --c: #6b5ad0; } .c5 { --c: #28805e; }
+.banner { height: 104px; background: var(--c, #2c3170); overflow: hidden; }
+.banner img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* first-run cards */
+.gate { flex: 1; display: grid; place-items: center; background: var(--bg-rail); }
+.gate .card { width: 560px; padding: 36px 40px; border-radius: 24px; background: var(--bg-panel); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 18px; }
+.gate .card.narrow { width: 460px; }
+.gate .hero { width: 112px; height: 112px; align-self: center; }
+.gate .center { text-align: center; }
+.gate .stack { display: flex; flex-direction: column; gap: 10px; }
+.gate .facts { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.gate .step { font-size: 13px; color: var(--text-3); }
+.gate .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
+.pick { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); }
+.pick svg { color: var(--teal); }
+.seed { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.seed div { padding: 8px 12px; border-radius: var(--radius-sm); background: var(--bg-field); border: 1px solid var(--border); }
+.seed small { display: block; font-size: 11.5px; color: var(--text-3); }
+.seed span { font-family: var(--mono); font-size: 18px; }
+.handle-preview { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--bg-field); font-size: 14px; }
+.handle-preview .sfx { color: var(--text-3); }
+.radio { display: flex; gap: 12px; padding: 12px 14px; border-radius: var(--radius-sm); border: 1px solid var(--border); }
+.radio.on { border-color: var(--brand); background: var(--bg-active); }
+.radio .dot { flex: none; width: 18px; height: 18px; margin-top: 2px; border-radius: 50%; border: 2px solid var(--text-3); }
+.radio.on .dot { border-color: var(--brand-text); box-shadow: inset 0 0 0 3px var(--bg-panel); background: var(--brand-text); }
+.radio b { display: block; } .radio span { font-size: 13px; color: var(--text-3); }
+
+/* shell */
+.app { flex: 1; min-height: 0; display: grid; grid-template-columns: 304px 1fr auto; position: relative; }
+.app.with-rail { grid-template-columns: 72px 304px 1fr auto; }
+.rail { background: var(--bg-rail); display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 0; }
+.rail .slot { position: relative; width: 48px; height: 48px; border-radius: 16px; display: grid; place-items: center; background: var(--c, var(--bg-raised)); color: #fff; font-weight: 700; font-size: 14px; }
+.rail .slot.home { background: none; } .rail .slot.home img { width: 48px; height: 48px; }
+.rail .slot.active::before { content: ""; position: absolute; left: -12px; top: 8px; bottom: 8px; width: 4px; border-radius: 0 4px 4px 0; background: var(--text); }
+.rail .slot.add { background: none; border: 2px dashed var(--border-strong); color: var(--teal); }
+.rail .slot .n { position: absolute; right: -5px; bottom: -5px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: var(--orange); color: #1d1300; font-size: 11px; font-weight: 700; display: grid; place-items: center; border: 3px solid var(--bg-rail); box-sizing: content-box; }
+.rail .slot .mk { position: absolute; left: -6px; top: -6px; width: 20px; height: 20px; border-radius: 50%; background: var(--nc); border: 3px solid var(--bg-rail); box-sizing: content-box; display: grid; place-items: center; font-size: 10px; font-weight: 700; color: #fff; }
+.rail .slot .mk svg { width: 11px; height: 11px; }
+.cgrp { display: contents; }
+.rail hr { width: 32px; border: 0; border-top: 2px solid var(--border-strong); margin: 3px 0; }
+.n-pub { --nc: #2b7699; } .n-casa { --nc: #be4460; } .n-taller { --nc: #9c650c; }
+
+.side { background: var(--bg-panel); display: flex; flex-direction: column; min-height: 0; }
+.with-rail .side { border-radius: 18px 0 0 0; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 14px 16px 2px; font-weight: 700; }
+.brand img { width: 30px; height: 30px; }
+.find { margin: 12px 12px 6px; height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: var(--radius-sm); background: var(--bg-field); color: var(--text-3); font-size: 14px; }
+.find svg { width: 16px; height: 16px; }
+.side h3 { display: flex; align-items: center; justify-content: space-between; margin: 14px 18px 6px; font-size: 12.5px; font-weight: 600; letter-spacing: .02em; color: var(--text-3); }
+.side h3 svg { width: 16px; height: 16px; }
+.chats { list-style: none; padding: 0 8px; }
+.chat { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: var(--radius-sm); }
+.chat.active { background: var(--bg-active); }
+.chat .who { min-width: 0; flex: 1; }
+.chat .name { font-weight: 600; }
+.chat .last { font-size: 13.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat .end { font-size: 12px; color: var(--text-3); display: flex; flex-direction: column; align-items: flex-end; gap: 4px; white-space: nowrap; }
+.badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--orange); color: #1d1300; font-weight: 700; font-size: 11.5px; display: grid; place-items: center; }
+.side .quiet { margin: 6px 18px; font-size: 13.5px; color: var(--text-3); }
+.side .grow { flex: 1; }
+.me-bar { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin: 8px; border-radius: var(--radius); background: var(--bg-field); }
+.me-bar .who { flex: 1; min-width: 0; } .me-bar .name { font-weight: 600; font-size: 14px; }
+.me-bar .conn { font-size: 12.5px; color: var(--teal); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.me-bar .conn::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--teal); }
+.icon-btn { width: 36px; height: 36px; border-radius: var(--radius-sm); display: grid; place-items: center; color: var(--text-2); }
+.icon-btn:hover, .icon-btn.on { background: var(--bg-hover); color: var(--text); }
+
+.main { background: var(--bg-chat); display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.main header { flex: none; height: 60px; display: flex; align-items: center; gap: 12px; padding: 0 16px 0 20px; border-bottom: 1px solid var(--border); }
+.main header .title { font-weight: 700; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+.main header .handle { font-size: 13px; color: var(--text-3); }
+.main header .tools { margin-left: auto; display: flex; gap: 4px; }
+
+.empty { flex: 1; display: grid; place-items: center; }
+.empty .box { width: 440px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.empty img { width: 132px; height: 132px; }
+.empty .row { display: flex; gap: 10px; margin-top: 6px; }
+
+.stream { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: 8px; }
+.start { margin: 0 20px 14px; border-radius: 18px; overflow: hidden; background: var(--bg-panel); border: 1px solid var(--border); max-width: 560px; flex: none; }
+.start .in { padding: 0 20px 18px; display: flex; flex-direction: column; gap: 6px; }
+.start .avatar { margin-top: -46px; }
+.start .nm { font-size: 20px; font-weight: 700; }
+.start .hd { color: var(--text-3); font-size: 13.5px; }
+.start .lock { display: flex; gap: 8px; align-items: center; font-size: 13.5px; color: var(--text-2); margin-top: 6px; }
+.start .lock svg { width: 15px; height: 15px; color: var(--teal); }
+.day { flex: none; display: flex; align-items: center; gap: 12px; margin: 10px 20px 6px; font-size: 12px; font-weight: 600; color: var(--text-3); }
+.day::before, .day::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+.msg { flex: none; display: flex; gap: 14px; padding: 5px 20px; }
+.msg .body { min-width: 0; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.msg .meta { display: flex; align-items: baseline; gap: 8px; }
+.msg .meta .name { font-weight: 600; } .msg.them .meta .name { color: #ffb39a; } .msg.me .meta .name { color: var(--brand-text); }
+.msg .meta time { font-size: 12px; color: var(--text-3); }
+mark { background: rgba(255, 162, 62, .35); color: inherit; border-radius: 3px; padding: 0 2px; }
+.photo { width: 300px; height: 200px; border-radius: var(--radius); overflow: hidden; background: #2c3170; }
+.photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.note-line { flex: none; align-self: center; margin: 6px 20px; padding: 5px 14px; border-radius: 999px; background: var(--bg-hover); font-size: 12.5px; color: var(--text-2); display: flex; align-items: center; gap: 8px; }
+.note-line svg { width: 13px; height: 13px; color: var(--teal); }
+.status { font-size: 12.5px; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+.status svg { width: 13px; height: 13px; }
+.composer { flex: none; margin: 0 16px 16px; min-height: 52px; display: flex; align-items: center; gap: 4px; padding: 0 8px; border-radius: var(--radius); background: var(--bg-raised); }
+.composer .ph { flex: 1; color: var(--text-3); padding: 0 6px; }
+.composer .send { width: 36px; height: 36px; border-radius: 50%; background: var(--brand); display: grid; place-items: center; }
+.composer .send svg { width: 17px; height: 17px; }
+.hold { flex: none; margin: 0 16px 16px; padding: 14px 16px; border-radius: var(--radius); background: var(--danger-bg); border: 1px solid rgba(255, 128, 137, .4); display: flex; gap: 14px; align-items: center; }
+.hold > svg { color: var(--danger); width: 22px; height: 22px; }
+.hold .t { font-weight: 700; } .hold .s { font-size: 13.5px; color: var(--text-2); }
+.hold .btn { margin-left: auto; }
+.nudge { flex: none; margin: 4px 20px 10px; align-self: flex-start; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border-radius: 999px; background: var(--orange-bg); font-size: 13.5px; color: var(--text-2); }
+.nudge svg { width: 16px; height: 16px; color: var(--orange); }
+
+.request { flex: 1; display: grid; place-items: center; }
+.request .box { width: 480px; border-radius: 20px; background: var(--bg-panel); border: 1px solid var(--border); overflow: hidden; }
+.request .in { padding: 0 24px 24px; display: flex; flex-direction: column; gap: 12px; }
+.request .avatar { margin-top: -46px; }
+.request .quote { padding: 12px 14px; border-radius: var(--radius-sm); background: var(--bg-field); }
+.request .row { display: flex; gap: 10px; }
+
+/* right panels */
+.panel { width: 340px; background: var(--bg-panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+.panel .pad { padding: 0 18px 18px; display: flex; flex-direction: column; gap: 12px; }
+.panel .avatar { margin-top: -46px; }
+.panel .nm { font-size: 19px; font-weight: 700; } .panel .hd { font-size: 13px; color: var(--text-3); }
+.panel h4 { font-size: 12.5px; font-weight: 600; color: var(--text-3); margin-bottom: 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.rows { display: flex; flex-direction: column; border-radius: var(--radius); background: var(--bg-field); overflow: hidden; }
+.rows button { display: flex; align-items: center; gap: 12px; padding: 11px 14px; text-align: left; }
+.rows button + button { border-top: 1px solid var(--border); }
+.rows button:hover { background: var(--bg-hover); }
+.rows .t { flex: 1; } .rows .t small { display: block; font-size: 12.5px; color: var(--text-3); }
+.rows svg { width: 18px; height: 18px; color: var(--text-2); }
+.rows .dg, .rows .dg svg { color: var(--danger); }
+.panel .head { height: 60px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 18px; border-bottom: 1px solid var(--border); font-weight: 700; }
+.panel .head .icon-btn { margin-left: auto; }
+
+/* modals */
+.scrim { position: absolute; inset: 0; background: rgba(5, 6, 20, .7); display: grid; place-items: center; z-index: 5; }
+.modal { width: 560px; max-height: 94%; border-radius: 22px; background: var(--bg-panel); border: 1px solid var(--border); box-shadow: 0 24px 60px rgba(0, 0, 0, .5); overflow: hidden; display: flex; flex-direction: column; }
+.modal.wide { width: 760px; }
+.modal .mh { display: flex; align-items: center; gap: 10px; padding: 20px 16px 6px 24px; }
+.modal .mh .icon-btn { margin-left: auto; }
+.modal .mb { padding: 8px 24px 24px; display: flex; flex-direction: column; gap: 14px; }
+.modal .mf { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 24px; background: var(--bg-field); }
+.tabs { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--bg-field); align-self: flex-start; }
+.tabs button { height: 32px; padding: 0 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: var(--text-2); }
+.tabs button.on { background: var(--bg-raised); color: var(--text); }
+.person { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--radius-sm); }
+.person.on { background: var(--bg-active); }
+.person .who { flex: 1; } .person .who small { display: block; color: var(--text-3); font-size: 12.5px; }
+.two { display: grid; grid-template-columns: 1fr 200px; gap: 20px; align-items: start; }
+.col { display: flex; flex-direction: column; gap: 12px; }
+.qr { width: 200px; height: 200px; padding: 12px; border-radius: 14px; background: #fff; display: grid; }
+.qr canvas { width: 100%; height: 100%; image-rendering: pixelated; }
+.safety { display: grid; grid-template-columns: repeat(4, auto); gap: 10px 18px; justify-content: start; padding: 16px 18px; border-radius: var(--radius); background: var(--bg-field); font-family: var(--mono); font-size: 19px; }
+.kv { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--bg-field); }
+.kv .k { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.kv .k .chip { margin-left: auto; }
+.kv .v { font-family: var(--mono); font-size: 14px; word-spacing: .25em; display: flex; align-items: center; gap: 8px; }
+.kv .v button { margin-left: auto; color: var(--text-2); font-family: var(--font); font-size: 12.5px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--bg-raised); }
+.kv .d { font-size: 12.5px; color: var(--text-3); font-family: var(--font); word-spacing: 0; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* settings */
+.settings { flex: 1; min-height: 0; display: grid; grid-template-columns: 280px 1fr; background: var(--bg-chat); }
+.settings nav { background: var(--bg-panel); padding: 28px 12px; display: flex; flex-direction: column; gap: 2px; }
+.settings nav small { padding: 0 12px 8px; font-size: 12.5px; font-weight: 600; color: var(--text-3); }
+.settings nav button { text-align: left; padding: 9px 12px; border-radius: var(--radius-sm); color: var(--text-2); }
+.settings nav button.on { background: var(--bg-active); color: var(--text); font-weight: 600; }
+.settings .content { padding: 32px 40px; max-width: 860px; display: flex; flex-direction: column; gap: 16px; }
+.netcard { display: grid; grid-template-columns: 48px 1fr auto; gap: 4px 14px; align-items: center; padding: 16px 18px; border-radius: var(--radius); background: var(--bg-panel); border: 1px solid var(--border); }
+.netcard .ic { grid-row: span 2; width: 48px; height: 48px; border-radius: 14px; background: var(--c, var(--bg-raised)); display: grid; place-items: center; font-weight: 700; }
+.netcard .t { font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.netcard .d { font-size: 13.5px; color: var(--text-2); }
+.netcard .more { grid-column: 2 / -1; display: flex; gap: 18px; flex-wrap: wrap; padding-top: 10px; margin-top: 8px; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-3); }
+.netcard .more b { color: var(--text-2); font-weight: 600; }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><path d="m23 7-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></symbol>
+  <symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4 20-7zM22 2 11 13"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M17 6l3 3M14 9l2 2"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></symbol>
+  <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></symbol>
+  <symbol id="i-device" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/></symbol>
+</svg>
+
+<div class="review">
+  <strong>Pigeon Swarm · from zero to a chat</strong>
+  <button id="prev" title="Previous (left arrow)">‹</button>
+  <span id="dots" style="display:flex;gap:3px"></span>
+  <button id="next" title="Next (right arrow)">›</button>
+  <span class="what" id="what"></span>
+  <span class="why" id="why"></span>
+</div>
+
+<!-- 1 to 4: first run -->
+<div class="gate" data-on="1 2 3 4">
+  <div class="card narrow" data-on="1">
+    <img class="hero" src="../../../docs/assets/logo.png" alt="">
+    <div class="center"><h1>Welcome to Pigeon Swarm</h1></div>
+    <p class="sub center">Chat and call the people you care about. Nobody in the middle can read or listen, not even the nodes that carry your messages.</p>
+    <div class="facts"><span class="chip info">No email</span><span class="chip info">No phone number</span><span class="chip info">No company server</span></div>
+    <div class="stack"><button class="btn primary" data-next>Create an account</button><button class="btn">I already have an account</button></div>
+  </div>
+
+  <div class="card" data-on="2">
+    <span class="step">Step 1 of 4</span>
+    <div><h1>Choose a node</h1></div>
+    <p class="sub">A node stores your encrypted messages. Your account does not belong to it, and you can use other nodes later.</p>
+    <div class="field"><label>Node address</label><div class="in"><span class="ph">Paste the address you were given</span></div><div class="help">The owner of the node can give you the address or a QR code.</div></div>
+    <div class="field"><label>Found on your network</label><div class="pick"><svg class="i"><use href="#i-server"/></svg><b>Home node on 192.168.1.20</b></div></div>
+    <div class="foot"><button class="btn ghost">Back</button><button class="btn primary" data-next>Connect</button></div>
+  </div>
+
+  <div class="card" data-on="3">
+    <span class="step">Step 3 of 4</span>
+    <div><h1>Your recovery seed</h1></div>
+    <p class="sub">Write all 16 groups on paper, in order, exactly as shown. Letters are lowercase.</p>
+    <div class="seed"><div><small>1</small><span>lmsc</span></div><div><small>2</small><span>pyw7</span></div><div><small>3</small><span>y0l1</span></div><div><small>4</small><span>75mm</span></div><div><small>5</small><span>hpn4</span></div><div><small>6</small><span>bpr1</span></div><div><small>7</small><span>hgc4</span></div><div><small>8</small><span>7xnv</span></div><div><small>9</small><span>3my6</span></div><div><small>10</small><span>ozo9</span></div><div><small>11</small><span>lihv</span></div><div><small>12</small><span>x0tc</span></div><div><small>13</small><span>02d4</span></div><div><small>14</small><span>a8zv</span></div><div><small>15</small><span>sa09</span></div><div><small>16</small><span>xk9h</span></div></div>
+    <p class="sub small">0 is the number zero and o is a letter. 1 is the number one and l is a letter.</p>
+    <div class="foot"><button class="btn ghost">Cancel setup</button><button class="btn primary" data-next>Continue</button></div>
+  </div>
+
+  <div class="card" data-on="4">
+    <div><h1>How people see you</h1><p class="sub">You can change all of this later in My account.</p></div>
+    <div class="field"><label>Display name</label><div class="in">Sam Rivera</div><div class="help">Anything you like. It does not have to be unique.</div></div>
+    <div class="field"><label>Username</label><div class="in focus">sam</div><div class="help">Lowercase letters, numbers, dot and underscore.</div></div>
+    <div class="handle-preview"><svg class="i" style="width:16px;height:16px;color:var(--teal)"><use href="#i-info"/></svg><span>Your full username is <b>sam</b><span class="sfx mono">#4HTD-9P2K-XW6M-R3QA</span>. The second part comes from your account and cannot be faked.</span></div>
+    <div class="stack">
+      <div class="radio on"><i class="dot"></i><div><b>People can find me by name</b><span>Searching for “sam” in a network you are in shows you.</span></div></div>
+      <div class="radio"><i class="dot"></i><div><b>Only with my full username, link or QR code</b><span>You decide who gets it.</span></div></div>
+    </div>
+    <div class="foot"><span></span><button class="btn primary" data-next>Done</button></div>
+  </div>
+</div>
+
+<!-- 5 to 14: the app -->
+<div class="app" data-on="5 6 7 8 9 10 11 12 13 14" data-rail="5 6 7 8 9 10 11 12 13 14">
+  <nav class="rail" aria-label="Home and communities">
+    <button class="slot home active" title="Home: all your direct messages"><img src="../../../docs/assets/logo.png" alt="Home"></button>
+    <div class="cgrp" data-on="14">
+    <hr>
+    <button class="slot c2" title="Pigeon Lovers · Public network">PL<span class="mk n-pub"><svg class="i"><use href="#i-globe"/></svg></span></button>
+    <button class="slot c4" title="Bike club · Public network">Bk<span class="mk n-pub"><svg class="i"><use href="#i-globe"/></svg></span></button>
+    <hr>
+    <button class="slot c1" title="Family · Casa Rivera, private network">Fa<span class="mk n-casa">C</span><span class="n">2</span></button>
+    <button class="slot c5" title="Sunday lunch · Casa Rivera, private network">SL<span class="mk n-casa">C</span></button>
+    <hr>
+    <button class="slot c3" title="Studio crew · Taller Barro, private network">SC<span class="mk n-taller">T</span></button>
+    </div>
+    <button class="slot add" title="Join or create a community"><svg class="i"><use href="#i-plus"/></svg></button>
+  </nav>
+
+  <aside class="side">
+    <div class="find"><svg class="i"><use href="#i-search"/></svg>Find or start a chat</div>
+
+    <div data-on="9">
+      <h3>Requests <span class="badge">1</span></h3>
+      <ul class="chats"><li class="chat active"><span class="avatar c2">B</span><span class="who"><div class="name">Bruno</div><div class="last">Hi Sam, it is Bruno from the…</div></span><span class="end">now</span></li></ul>
+    </div>
+
+    <h3>Direct messages <button title="Add a contact" data-go="6"><svg class="i"><use href="#i-plus"/></svg></button></h3>
+    <p class="quiet" data-on="5 6 7">No chats yet.</p>
+    <ul class="chats" data-on="8 9 10 11 12 13 14">
+      <li class="chat" data-active="8 10 11 12 13 14"><span class="avatar c1">A<img src="assets/av-alice.jpg" alt=""></span><span class="who"><div class="name">Alice Martin</div><div class="last" data-on="8 9">Hi Alice! It is Sam, from the…</div><div class="last" data-on="10 11 12 13 14">See you at six</div></span><span class="end">18:03</span></li>
+    </ul>
+    <ul class="chats" data-on="10 11 12 13 14">
+      <li class="chat"><span class="avatar c2">B<img src="assets/av-bruno.jpg" alt=""></span><span class="who"><div class="name">Bruno</div><div class="last">Sent the photos</div></span><span class="end">Yesterday</span></li>
+      <li class="chat"><span class="avatar c3">C<img src="assets/av-chen.jpg" alt=""></span><span class="who"><div class="name">Chen Wei</div><div class="last">Thanks, got it</div></span><span class="end">Mon</span></li>
+      <li class="chat"><span class="avatar c4">D</span><span class="who"><div class="name">Dana</div><div class="last">Call me later</div></span><span class="end">28 Nov</span></li>
+      <li class="chat"><span class="avatar c5">E</span><span class="who"><div class="name">Eli</div><div class="last">Happy birthday!!</div></span><span class="end">3 Oct</span></li>
+    </ul>
+    <span class="grow"></span>
+    <div class="me-bar">
+      <span class="avatar sm"><img src="../../../docs/assets/logo.png" alt=""></span>
+      <span class="who"><div class="name">Sam Rivera</div><div class="conn" data-on="5 6 7 8 9 10 11 12 13">Connected · Home node</div><div class="conn" data-on="14">Connected · 3 networks</div></span>
+      <button class="icon-btn" title="Settings" data-go="15"><svg class="i"><use href="#i-sliders"/></svg></button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="empty" data-on="5 6 7">
+      <div class="box">
+        <img src="../../../docs/assets/logo.png" alt="">
+        <h1>It is quiet in here</h1>
+        <p class="sub">Add someone to start talking. Send them your invite, or look them up by username.</p>
+        <div class="row"><button class="btn primary" data-go="6"><svg class="i"><use href="#i-plus"/></svg>Add a contact</button><button class="btn"><svg class="i"><use href="#i-link"/></svg>Share my invite</button></div>
+      </div>
+    </div>
+
+    <div class="request" data-on="9">
+      <div class="box">
+        <div class="banner c2"></div>
+        <div class="in">
+          <span class="avatar lg c2">B</span>
+          <div><h2>Bruno wants to talk to you</h2><span class="sub mono small">bruno#T8VN-2C5J-QH7E-M4XB</span></div>
+          <div class="quote">Hi Sam, it is Bruno from the climbing gym. Alice gave me your username.</div>
+          <div class="note"><svg class="i"><use href="#i-info"/></svg><span>You have not talked before, so the picture and banner stay hidden. If you accept, Bruno can write and call you.</span></div>
+          <div class="row"><button class="btn primary" data-next>Accept</button><button class="btn">Ignore</button><span style="flex:1"></span><button class="btn danger">Block</button></div>
+        </div>
+      </div>
+    </div>
+
+    <header data-on="8 10 11 12 13 14">
+      <span class="avatar c1">A<img src="assets/av-alice.jpg" alt=""></span>
+      <div>
+        <div class="title">Alice Martin <span class="chip ok" data-on="12 14"><svg class="i"><use href="#i-shield"/></svg>Verified</span><span class="chip warn" data-on="13"><svg class="i"><use href="#i-alert"/></svg>Keys changed</span></div>
+        <div class="handle">alice</div>
+      </div>
+      <div class="tools">
+        <button class="icon-btn" title="Voice call"><svg class="i"><use href="#i-phone"/></svg></button>
+        <button class="icon-btn" title="Video call"><svg class="i"><use href="#i-video"/></svg></button>
+        <button class="icon-btn" data-on-class="10 11 12" data-go="10" title="Chat details"><svg class="i"><use href="#i-panel"/></svg></button>
+      </div>
+    </header>
+
+    <div class="stream" data-on="8">
+      <div class="start">
+        <div class="banner"><img src="assets/banner-alice.jpg" alt=""></div>
+        <div class="in">
+          <span class="avatar lg c1">A<img src="assets/av-alice.jpg" alt=""></span>
+          <div class="nm">Alice Martin</div>
+          <div class="hd mono">alice#K7Q2-M9XD-3F6T-HW48</div>
+          <div class="lock"><svg class="i"><use href="#i-lock"/></svg>Only you and Alice can read or hear what happens here.</div>
+        </div>
+      </div>
+      <div class="day">Tuesday, 3 November</div>
+      <div class="msg me"><span class="avatar"><img src="../../../docs/assets/logo.png" alt=""></span><div class="body"><div class="meta"><span class="name">Sam Rivera</span><time>17:20</time></div><div>Hi Alice! It is Sam, from the Tuesday pottery class.</div><div class="status"><svg class="i"><use href="#i-clock"/></svg>Sent as a request. Alice sees it when she opens the app and can accept or ignore it.</div></div></div>
+    </div>
+    <div class="composer" data-on="8"><button class="icon-btn"><svg class="i"><use href="#i-plus"/></svg></button><span class="ph">You can write again once Alice accepts</span></div>
+
+    <div class="stream" data-on="10 11 12 13 14">
+      <div class="day">Thursday, 12 November</div>
+      <div class="msg them"><span class="avatar c1">A<img src="assets/av-alice.jpg" alt=""></span><div class="body"><div class="meta"><span class="name">Alice Martin</span><time>20:41</time></div><div>Best pasta I had all year. Look at that sky on the way home</div><div class="photo"><img src="assets/photo-sunset.jpg" alt="Photo: sunset from a terrace"></div></div></div>
+      <div class="note-line"><svg class="i"><use href="#i-device"/></svg>Alice added a new device · 28 November</div>
+      <div class="day">Yesterday</div>
+      <div class="msg me"><span class="avatar"><img src="../../../docs/assets/logo.png" alt=""></span><div class="body"><div class="meta"><span class="name">Sam Rivera</span><time>09:12</time></div><div>Dinner tomorrow? I owe you one</div></div></div>
+      <div class="msg them"><span class="avatar c1">A<img src="assets/av-alice.jpg" alt=""></span><div class="body"><div class="meta"><span class="name">Alice Martin</span><time>09:30</time></div><div>Yes please</div></div></div>
+      <div class="day">Today</div>
+      <div class="msg them"><span class="avatar c1">A<img src="assets/av-alice.jpg" alt=""></span><div class="body"><div class="meta"><span class="name">Alice Martin</span><time>17:52</time></div><div>Are we still on for six?</div><div>I booked the table by the window.</div></div></div>
+      <div class="msg me"><span class="avatar"><img src="../../../docs/assets/logo.png" alt=""></span><div class="body"><div class="meta"><span class="name">Sam Rivera</span><time>17:55</time></div><div>Yes! I am bringing the lemon pasta recipe</div></div></div>
+      <div class="msg them"><span class="avatar c1">A<img src="assets/av-alice.jpg" alt=""></span><div class="body"><div class="meta"><span class="name">Alice Martin</span><time>18:03</time></div><div>See you at six</div></div></div>
+      <div class="nudge" data-on="10 11"><svg class="i"><use href="#i-shield"/></svg>You have not checked that this is really Alice.<button class="btn sm" data-go="11">Verify</button></div>
+    </div>
+    <div class="composer" data-on="10 11 12 14"><button class="icon-btn"><svg class="i"><use href="#i-plus"/></svg></button><span class="ph">Message Alice</span><button class="icon-btn"><svg class="i"><use href="#i-smile"/></svg></button><button class="send"><svg class="i"><use href="#i-send"/></svg></button></div>
+    <div class="hold" data-on="13">
+      <svg class="i"><use href="#i-alert"/></svg>
+      <div><div class="t">Alice’s security keys changed</div><div class="s">This happens when someone restores an account, and also if someone is pretending to be Alice. Sending is paused until you compare the number with her again.</div></div>
+      <button class="btn primary sm" data-go="11">Compare number</button>
+    </div>
+  </main>
+
+  <!-- details panel -->
+  <aside class="panel" data-on="10 11 12">
+    <div class="banner"><img src="assets/banner-alice.jpg" alt=""></div>
+    <div class="pad">
+      <span class="avatar lg c1">A<img src="assets/av-alice.jpg" alt=""></span>
+      <div><div class="nm">Alice Martin</div><div class="hd mono">alice#K7Q2-M9XD-3F6T-HW48</div></div>
+      <div data-on="10 11"><span class="chip warn"><svg class="i"><use href="#i-alert"/></svg>Not verified yet</span></div>
+      <div data-on="12"><span class="chip ok"><svg class="i"><use href="#i-shield"/></svg>Verified by you on 3 Dec</span></div>
+      <p class="sub small">Designer in Lisbon. Ask me about kerning, bikes or the best custard tart in town.</p>
+      <div data-on="12"><h4>In common</h4><div class="chips"><span class="chip line"><svg class="i"><use href="#i-globe"/></svg>Public network</span><span class="chip line"><svg class="i"><use href="#i-lock"/></svg>Casa Rivera</span></div><p class="sub" style="font-size:12px;margin-top:6px">Worked out on this device from what you already see as a member. Nothing is asked to any node.</p></div>
+      <div class="rows">
+        <button data-go="11"><svg class="i"><use href="#i-shield"/></svg><span class="t">Verify Alice<small>Compare a number, once</small></span><svg class="i"><use href="#i-chev"/></svg></button>
+        <button data-go="12"><svg class="i"><use href="#i-key"/></svg><span class="t">Keys and devices<small>2 devices</small></span><svg class="i"><use href="#i-chev"/></svg></button>
+      </div>
+      <div class="rows">
+        <button><svg class="i"><use href="#i-image"/></svg><span class="t">Photos, files and links</span></button>
+        <button><svg class="i"><use href="#i-bell"/></svg><span class="t">Notifications</span></button>
+        <button class="dg"><svg class="i"><use href="#i-ban"/></svg><span class="t">Block Alice</span></button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- add a contact -->
+  <div class="scrim" data-on="6">
+    <div class="modal wide">
+      <div class="mh"><h2>Add a contact</h2><button class="icon-btn" data-go="5"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="mb">
+        <div class="two">
+          <div class="col">
+            <div class="field"><label>Username, invite link or code</label><div class="in focus"><svg class="i" style="width:16px;height:16px;color:var(--text-3)"><use href="#i-search"/></svg>alice</div></div>
+            <div class="sub small">2 people named “alice” in the Public network</div>
+            <div class="person on" data-next><span class="avatar c1">A</span><span class="who"><b>Alice Martin</b><small class="mono">alice#K7Q2-M9XD-3F6T-HW48</small></span><svg class="i"><use href="#i-chev"/></svg></div>
+            <div class="person"><span class="avatar c4">A</span><span class="who"><b>alice ✨</b><small class="mono">alice#9ZP4-E6WT-B2NH-J5RC</small></span><svg class="i"><use href="#i-chev"/></svg></div>
+            <div class="note warn"><svg class="i"><use href="#i-alert"/></svg><span><b>Names are not unique.</b> Anyone can call themselves alice. The letters after the # tell two people apart: ask your friend for theirs, or use their link or QR code. A search by name may also miss people.</span></div>
+          </div>
+          <div class="col" style="align-items:center">
+            <div class="qr"><canvas id="qr1" width="29" height="29"></canvas></div>
+            <b>Your invite</b>
+            <span class="sub mono" style="font-size:12px;text-align:center">sam#4HTD-9P2K-XW6M-R3QA</span>
+            <div style="display:flex;gap:8px"><button class="btn sm"><svg class="i"><use href="#i-link"/></svg>Copy link</button><button class="btn sm">Scan</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- who is this -->
+  <div class="scrim" data-on="7">
+    <div class="modal" style="width:440px">
+      <div class="banner"><img src="assets/banner-alice.jpg" alt=""></div>
+      <div class="mb" style="padding-top:0">
+        <span class="avatar lg c1" style="margin-top:-46px">A<img src="assets/av-alice.jpg" alt=""></span>
+        <div><h2>Alice Martin</h2><span class="sub mono" style="font-size:13.5px">alice#K7Q2-M9XD-3F6T-HW48</span></div>
+        <div><span class="chip warn"><svg class="i"><use href="#i-alert"/></svg>Not verified</span></div>
+        <p class="sub">Designer in Lisbon. Ask me about kerning, bikes or the best custard tart in town.</p>
+        <div class="note"><svg class="i"><use href="#i-info"/></svg><span>Your first message arrives as a request. Alice chooses whether to accept it.</span></div>
+      </div>
+      <div class="mf"><button class="btn ghost" data-go="6">Back</button><button class="btn primary" data-next>Send a message</button></div>
+    </div>
+  </div>
+
+  <!-- verify -->
+  <div class="scrim" data-on="11">
+    <div class="modal wide">
+      <div class="mh"><h2>Check that this is really Alice</h2><button class="icon-btn" data-go="10"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="mb">
+        <p class="sub">Alice sees the same number on her screen. Compare it in person or on a call you trust, not in this chat. You only do this once.</p>
+        <div class="two">
+          <div class="col">
+            <div class="safety"><span>30517</span><span>88204</span><span>61973</span><span>02458</span><span>77410</span><span>39562</span><span>14086</span><span>95723</span><span>60139</span><span>48275</span><span>21794</span><span>05368</span></div>
+            <div class="note"><svg class="i"><use href="#i-info"/></svg><span>Where does Alice find it? <b>Chat details → Verify Sam.</b> Together you can also scan each other’s code.</span></div>
+          </div>
+          <div class="col" style="align-items:center"><div class="qr"><canvas id="qr2" width="29" height="29"></canvas></div><button class="btn sm">Scan Alice’s code</button></div>
+        </div>
+      </div>
+      <div class="mf"><button class="btn danger">They do not match</button><span style="flex:1"></span><button class="btn ghost" data-go="10">Not now</button><button class="btn primary" data-go="12">They match</button></div>
+    </div>
+  </div>
+
+  <!-- keys and devices -->
+  <div class="scrim" data-on="12">
+    <div class="modal wide">
+      <div class="mh"><h2>Keys and devices</h2><button class="icon-btn" data-go="10"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="mb">
+        <div class="tabs"><button class="on">Alice</button><button>You</button></div>
+        <p class="sub">You never need these to chat. They are here so you, or someone you trust, can check them against what Alice’s own device shows.</p>
+        <div class="kv"><div class="k">Account number<span class="chip ok"><svg class="i"><use href="#i-shield"/></svg>Verified</span></div><div class="v">K7Q2 M9XD 3F6T HW48 2B9N C5VJ 7RGA P0ES D4MZ 8KTY 6HQW 1XF3 N<button>Copy</button></div><div class="d">Never changes. The username ends with its first 16 characters.</div></div>
+        <div class="grid2">
+          <div class="kv"><div class="k">Identity key</div><div class="v">05A1 7C3E 9B24 F6D0 …<button>Show</button></div><div class="d">Classical</div></div>
+          <div class="kv"><div class="k">Post-quantum identity key</div><div class="v">E82F 40B7 1D95 6AC3 …<button>Show</button></div><div class="d">ML-DSA-87</div></div>
+        </div>
+        <div class="kv"><div class="k"><svg class="i" style="width:15px;height:15px"><use href="#i-device"/></svg>Devices that can read this chat</div>
+          <div class="v">3F6T-HW48-K7Q2-M9XD<span class="d">since 2 Nov</span></div>
+          <div class="v">W5JR-8N2C-QT4E-B7XA<span class="d">since 28 Nov</span><span class="chip info" style="margin-left:auto">New</span></div>
+          <div class="d">Alice signed for both. You are told in the chat whenever she adds or removes one.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 15: settings, My networks -->
+<div class="settings" data-on="15">
+  <nav>
+    <small>User settings</small>
+    <button>My account</button><button>Devices</button><button>Security and recovery</button><button class="on">My networks</button>
+    <span style="flex:1"></span>
+    <button data-go="14">‹ Back to chats</button>
+  </nav>
+  <div class="content">
+    <div style="display:flex;align-items:center;gap:12px"><h1>My networks</h1><span style="flex:1"></span><button class="btn primary"><svg class="i"><use href="#i-plus"/></svg>Join a network</button></div>
+    <p class="sub">You are the same person in every network. Your chats stay in one list; a network decides which nodes carry them and which communities you can join.</p>
+    <div class="note warn"><svg class="i"><use href="#i-clock"/></svg><span><b>Profile updated in 2 of 3 networks.</b> Taller Barro gets your new picture when one of your devices reaches it.</span></div>
+    <div class="netcard"><span class="ic c2"><svg class="i"><use href="#i-globe"/></svg></span><div class="t">Public network<span class="chip ok">Connected</span></div><button class="btn sm">Manage</button><div class="d" style="grid-column:2/-1">Open to everyone.</div>
+      <div class="more"><span>Username <b>sam · findable by name</b></span><span>Node <b>Home node</b></span><span>Communities <b>1</b></span></div></div>
+    <div class="netcard"><span class="ic c1">CR</span><div class="t">Casa Rivera<span class="chip line"><svg class="i"><use href="#i-lock"/></svg>Private</span><span class="chip ok">Connected</span></div><button class="btn sm">Manage</button><div class="d" style="grid-column:2/-1">Members only. Joined 14 October.</div>
+      <div class="more"><span>Username <b>sam · full username only</b></span><span>Node <b>Home node</b></span><span>Communities <b>2</b></span></div></div>
+    <div class="netcard"><span class="ic c3">TB</span><div class="t">Taller Barro<span class="chip line"><svg class="i"><use href="#i-lock"/></svg>Private</span><span class="chip warn">Not reachable from this node</span></div><button class="btn sm">Manage</button><div class="d" style="grid-column:2/-1">Your Home node is not part of this network. Connect through one of its nodes to catch up.</div>
+      <div class="more"><span>Username <b>not published</b></span><span>Node <b>none</b></span><span>Communities <b>1</b></span></div></div>
+  </div>
+</div>
+
+<script>
+const steps = [
+  ["Welcome", "First launch. Approved flow, new look."],
+  ["Choose a node", "Approved flow (step 1 of 4), same words, new look."],
+  ["Recovery seed", "Approved flow (step 3 of 4), new look. Password and seed check are not redrawn."],
+  ["How people see you", "New: display name, username with its # part, and who can find you."],
+  ["Empty home", "No communities yet: the left bar holds only home and the + to join one."],
+  ["Add a contact", "By username, link, code or QR. Names are not unique and search may miss people."],
+  ["Who is this", "Profile before you write. No networks shown for strangers (security-lead condition)."],
+  ["First message", "Banner at the start of the chat. The request state is said in words."],
+  ["Incoming request", "The other side: accept, ignore or block. Pictures hidden until you accept."],
+  ["Chat and details", "Days and older messages; side panel with profile, verify and keys."],
+  ["Verify", "The 60-digit safety number, compared outside the chat. Once."],
+  ["Keys and devices", "Public keys for those who want them. Verified contacts also show what you have in common."],
+  ["Keys changed", "The one time security interrupts: sending pauses until you compare again."],
+  ["Three networks", "One chat list for everything. The left bar lists every community, ordered by network, each with its network mark."],
+  ["My networks", "Settings: where networks are managed. Per network: username, node, status."],
+];
+const dots = document.getElementById("dots");
+steps.forEach((s, i) => { const b = document.createElement("button"); b.textContent = i + 1; b.title = s[0]; b.onclick = () => go(i + 1); dots.append(b); });
+function has(el, attr, n) { return (el.getAttribute(attr) || "").split(" ").includes(String(n)); }
+let cur = 1;
+function go(n) {
+  n = Math.min(steps.length, Math.max(1, n || 1));
+  document.querySelectorAll("[data-on]").forEach(el => { el.hidden = !has(el, "data-on", n); });
+  document.querySelectorAll("[data-active]").forEach(el => el.classList.toggle("active", has(el, "data-active", n)));
+  document.querySelectorAll("[data-on-class]").forEach(el => el.classList.toggle("on", has(el, "data-on-class", n)));
+  document.querySelectorAll("[data-rail]").forEach(el => el.classList.toggle("with-rail", has(el, "data-rail", n)));
+  [...dots.children].forEach((b, i) => b.setAttribute("aria-pressed", i + 1 === n));
+  document.getElementById("what").textContent = n + ". " + steps[n - 1][0];
+  document.getElementById("why").textContent = steps[n - 1][1];
+  if (location.hash !== "#" + n) history.replaceState(null, "", "#" + n);
+  cur = n;
+}
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-go],[data-next]");
+  if (t) go(t.hasAttribute("data-next") ? cur + 1 : +t.dataset.go);
+});
+document.getElementById("prev").onclick = () => go(cur - 1);
+document.getElementById("next").onclick = () => go(cur + 1);
+addEventListener("keydown", e => { if (e.key === "ArrowRight") go(cur + 1); if (e.key === "ArrowLeft") go(cur - 1); });
+addEventListener("hashchange", () => go(+location.hash.slice(1)));
+// a missing sample picture falls back to the flat colour and initial
+document.querySelectorAll(".avatar img, .banner img, .photo img").forEach(im => im.addEventListener("error", () => im.remove()));
+
+// placeholder QR: looks like one, encodes nothing
+function fakeQr(id, seed) {
+  const c = document.getElementById(id), g = c.getContext("2d"), n = 29;
+  let x = seed; const rnd = () => (x = (x * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  g.fillStyle = "#fff"; g.fillRect(0, 0, n, n); g.fillStyle = "#111214";
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (rnd() > .52) g.fillRect(i, j, 1, 1);
+  for (const [a, b] of [[0, 0], [n - 7, 0], [0, n - 7]]) {
+    g.fillStyle = "#fff"; g.fillRect(a - 1, b - 1, 9, 9); g.fillStyle = "#111214"; g.fillRect(a, b, 7, 7);
+    g.fillStyle = "#fff"; g.fillRect(a + 1, b + 1, 5, 5); g.fillStyle = "#111214"; g.fillRect(a + 2, b + 2, 3, 3);
+  }
+}
+fakeQr("qr1", 7); fakeQr("qr2", 99);
+go(+location.hash.slice(1));
+</script>
+</body>
+</html>

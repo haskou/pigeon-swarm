@@ -86,6 +86,16 @@ Build prerequisites for the client designs (`python3 design/client/_build/build_
   (`figkit.LOGO_PATH` is `../docs/assets/logo.png`, relative to `design/`, where
   the CLI runs). Without it the welcome and unlock screens fail to build.
 
+## Where to start
+
+The client is designed in `client/nest/nest.figcraft`. Its README lists the
+pages and the rules the screens follow; `python3 -B design/client/_nest/build.py`
+rebuilds the file and its renders.
+
+<p align="center">
+  <img src="./client/nest/preview/chat.png" alt="The desktop client: chats on the left, a one-to-one conversation on the right" width="860">
+</p>
+
 ## Folder layout
 
 One subfolder per surface; one subfolder per screen for the client:
@@ -100,9 +110,16 @@ design/
     docs-site.figcraft
     renders/
   client/
-    <screen>/               one folder per screen or flow, e.g. unlock/, seed-backup/
-      <screen>.figcraft
+    nest/                   the current client design: one file with tokens,
+      nest.figcraft         components and every screen (see nest/README.md)
+      preview/              the one render kept in git, shown in the project README
       renders/
+    _nest/                  the scripts that build nest.figcraft
+    prototype/              the clickable HTML prototype the look was chosen in
+    flows/<flow>/           the first, low-fidelity account flows; nest/ redraws
+      <flow>.figcraft       them with the same words
+      renders/
+    _build/                 the scripts that build flows/ and foundations/
   _sample/                  pipeline example (see below)
 ```
 

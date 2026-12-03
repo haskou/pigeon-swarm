@@ -15,6 +15,12 @@ Pigeon Swarm is meant to give communities channels, direct messages and shared s
 
 **Status: pre-alpha rewrite in Rust. Not ready for use.** Everything below describes what Pigeon Swarm is designed to be.
 
+<p align="center">
+  <img src="./design/client/nest/preview/chat.png" alt="Design of the Pigeon Swarm desktop client: a list of chats on the left and a one-to-one conversation with a photo, a link preview and a sticker" width="860">
+</p>
+
+<p align="center"><em>The client as designed. This is a design, not a screenshot: the app does not look like this yet.</em></p>
+
 ## Why Pigeon Swarm
 
 - **Run by its users.** Anyone can host a node from a single Docker image and decide who can use it.
@@ -50,7 +56,7 @@ The user guide explains what works today: the [command-line client](docs/guide/c
 
 ## For developers
 
-Rust is not needed on the host: everything is built inside Docker with `./dev`, for example `./dev cargo test`. See [`docs/dev.md`](docs/dev.md). The crates are in [`crates/`](crates/), the client is in [`apps/client/`](apps/client/), and decisions are recorded in [`docs/adr/`](docs/adr/). Before you contribute, read [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Rust is not needed on the host: everything is built inside Docker with `./dev`, for example `./dev cargo test`. See [`docs/dev.md`](docs/dev.md). The crates are in [`crates/`](crates/), the client is in [`apps/client/`](apps/client/), and decisions are recorded in [`docs/adr/`](docs/adr/). Every screen is designed before it is built: the designs, with their tokens, components and every state, are in [`design/`](design/), and the current client design is described in [`design/client/nest/README.md`](design/client/nest/README.md). Before you contribute, read [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Previous version
 

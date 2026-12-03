@@ -1,0 +1,469 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-FileCopyrightText: Pigeon Swarm contributors -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pigeon Swarm: foundations</title>
+<style>
+:root {
+  --font: "Inter", "Noto Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "Liberation Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+  --bg-rail: #0e0f23; --bg-panel: #161831; --bg-chat: #1b1e3c; --bg-raised: #272b55; --bg-field: #111329;
+  --bg-hover: rgba(160, 170, 255, .07); --bg-active: rgba(110, 122, 255, .2);
+  --text: #eef0ff; --text-2: #b9bde3; --text-3: #9297c4;
+  --brand: #4f5bff; --brand-text: #a9b0ff; --on-brand: #fff;
+  --teal: #3ad6b5; --teal-bg: rgba(58, 214, 181, .14);
+  --orange: #ffa23e; --orange-bg: rgba(255, 162, 62, .14);
+  --danger: #ff8089; --danger-bg: rgba(255, 128, 137, .13);
+  --border: rgba(170, 180, 255, .1); --border-strong: rgba(170, 180, 255, .28); --border-field: rgba(170, 180, 255, .5);
+  --radius: 14px; --radius-sm: 10px;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body { font-family: var(--font); font-size: 15px; line-height: 1.45; color: var(--text); background: var(--bg-rail); display: flex; flex-direction: column; overflow: hidden; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+[hidden] { display: none !important; }
+svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+h1 { font-size: 26px; line-height: 1.2; } h2 { font-size: 19px; line-height: 1.3; }
+p.sub, .sub { color: var(--text-2); }
+.mono { font-family: var(--mono); letter-spacing: .02em; }
+.small { font-size: 13px; }
+
+/* review bar: not part of the product */
+.review { flex: none; height: 46px; display: flex; align-items: center; gap: 6px; padding: 0 14px; background: #000; color: #d6d8e6; font-size: 13px; border-bottom: 1px solid #23253a; }
+.review strong { color: #fff; margin-right: 8px; white-space: nowrap; }
+.review button { min-width: 26px; height: 26px; padding: 0 7px; border-radius: 999px; background: #1c1d2c; color: #d6d8e6; }
+.review button[aria-pressed="true"] { background: #fff; color: #000; font-weight: 700; }
+.review .what { margin-left: 10px; color: #fff; font-weight: 600; white-space: nowrap; }
+.review .why { margin-left: auto; color: #9a9db3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* buttons, fields, chips, notes */
+.btn { height: 42px; padding: 0 18px; border-radius: 999px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: var(--bg-raised); white-space: nowrap; }
+.btn:hover { filter: brightness(1.12); }
+.btn.primary { background: var(--brand); color: var(--on-brand); }
+.btn.ghost { background: none; color: var(--brand-text); }
+.btn.danger { background: none; color: var(--danger); }
+.btn.off { background: var(--bg-raised); color: var(--text-3); opacity: .7; }
+.btn.sm { height: 34px; padding: 0 14px; font-size: 13.5px; }
+.btn svg { width: 17px; height: 17px; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field label { font-size: 13.5px; font-weight: 600; color: var(--text-2); }
+.field .in { min-height: 46px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-radius: var(--radius-sm); background: var(--bg-field); border: 1px solid var(--border-field); }
+.field .in.focus { border-color: #fff; box-shadow: 0 0 0 1px #fff; }
+.field .ph { color: var(--text-3); }
+.field .help { font-size: 13px; color: var(--text-3); }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.chip svg { width: 13px; height: 13px; }
+.chip.ok { background: var(--teal-bg); color: var(--teal); }
+.chip.warn { background: var(--orange-bg); color: var(--orange); }
+.chip.info { background: var(--bg-active); color: var(--brand-text); }
+.chip.line { border: 1px solid var(--border-strong); color: var(--text-2); }
+.note { display: flex; gap: 10px; padding: 12px 14px; border-radius: var(--radius-sm); font-size: 13.5px; color: var(--text-2); background: var(--bg-hover); }
+.note svg { width: 17px; height: 17px; margin-top: 2px; color: var(--brand-text); }
+.note.warn { background: var(--orange-bg); } .note.warn svg { color: var(--orange); }
+.note b { color: var(--text); }
+
+/* avatars and banners: flat colour when there is no picture */
+.avatar { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 15px; color: #fff; overflow: hidden; background: var(--c, #3b3f77); }
+.avatar img { width: 100%; height: 100%; object-fit: cover; grid-area: 1 / 1; }
+.avatar.sm { width: 32px; height: 32px; font-size: 13px; }
+.avatar.lg { width: 84px; height: 84px; font-size: 32px; border: 5px solid var(--bg-panel); box-sizing: content-box; }
+.c1 { --c: #be4460; } .c2 { --c: #2b7699; } .c3 { --c: #9c650c; } .c4 { --c: #6b5ad0; } .c5 { --c: #28805e; }
+.banner { height: 104px; background: var(--c, #2c3170); overflow: hidden; }
+.banner img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* first-run cards */
+.gate { flex: 1; display: grid; place-items: center; background: var(--bg-rail); }
+.gate .card { width: 560px; padding: 36px 40px; border-radius: 24px; background: var(--bg-panel); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 18px; }
+.gate .card.narrow { width: 460px; }
+.gate .hero { width: 112px; height: 112px; align-self: center; }
+.gate .center { text-align: center; }
+.gate .stack { display: flex; flex-direction: column; gap: 10px; }
+.gate .facts { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.gate .step { font-size: 13px; color: var(--text-3); }
+.gate .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
+.pick { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); }
+.pick svg { color: var(--teal); }
+.seed { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.seed div { padding: 8px 12px; border-radius: var(--radius-sm); background: var(--bg-field); border: 1px solid var(--border); }
+.seed small { display: block; font-size: 11.5px; color: var(--text-3); }
+.seed span { font-family: var(--mono); font-size: 18px; }
+.handle-preview { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--bg-field); font-size: 14px; }
+.handle-preview .sfx { color: var(--text-3); }
+.radio { display: flex; gap: 12px; padding: 12px 14px; border-radius: var(--radius-sm); border: 1px solid var(--border); }
+.radio.on { border-color: var(--brand); background: var(--bg-active); }
+.radio .dot { flex: none; width: 18px; height: 18px; margin-top: 2px; border-radius: 50%; border: 2px solid var(--text-3); }
+.radio.on .dot { border-color: var(--brand-text); box-shadow: inset 0 0 0 3px var(--bg-panel); background: var(--brand-text); }
+.radio b { display: block; } .radio span { font-size: 13px; color: var(--text-3); }
+
+/* shell */
+.app { flex: 1; min-height: 0; display: grid; grid-template-columns: 304px 1fr auto; position: relative; }
+.app.with-rail { grid-template-columns: 72px 304px 1fr auto; }
+.rail { background: var(--bg-rail); display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 0; }
+.rail .slot { position: relative; width: 48px; height: 48px; border-radius: 16px; display: grid; place-items: center; background: var(--c, var(--bg-raised)); color: #fff; font-weight: 700; font-size: 14px; }
+.rail .slot.home { background: none; } .rail .slot.home img { width: 48px; height: 48px; }
+.rail .slot.active::before { content: ""; position: absolute; left: -12px; top: 8px; bottom: 8px; width: 4px; border-radius: 0 4px 4px 0; background: var(--text); }
+.rail .slot.add { background: none; border: 2px dashed var(--border-strong); color: var(--teal); }
+.rail .slot .n { position: absolute; right: -5px; bottom: -5px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: var(--orange); color: #1d1300; font-size: 11px; font-weight: 700; display: grid; place-items: center; border: 3px solid var(--bg-rail); box-sizing: content-box; }
+.rail .slot .mk { position: absolute; left: -6px; top: -6px; width: 20px; height: 20px; border-radius: 50%; background: var(--nc); border: 3px solid var(--bg-rail); box-sizing: content-box; display: grid; place-items: center; font-size: 10px; font-weight: 700; color: #fff; }
+.rail .slot .mk svg { width: 11px; height: 11px; }
+.cgrp { display: contents; }
+.rail hr { width: 32px; border: 0; border-top: 2px solid var(--border-strong); margin: 3px 0; }
+.n-pub { --nc: #2b7699; } .n-casa { --nc: #be4460; } .n-taller { --nc: #9c650c; }
+
+.side { background: var(--bg-panel); display: flex; flex-direction: column; min-height: 0; }
+.with-rail .side { border-radius: 18px 0 0 0; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 14px 16px 2px; font-weight: 700; }
+.brand img { width: 30px; height: 30px; }
+.find { margin: 12px 12px 6px; height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: var(--radius-sm); background: var(--bg-field); color: var(--text-3); font-size: 14px; }
+.find svg { width: 16px; height: 16px; }
+.side h3 { display: flex; align-items: center; justify-content: space-between; margin: 14px 18px 6px; font-size: 12.5px; font-weight: 600; letter-spacing: .02em; color: var(--text-3); }
+.side h3 svg { width: 16px; height: 16px; }
+.chats { list-style: none; padding: 0 8px; }
+.chat { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: var(--radius-sm); }
+.chat.active { background: var(--bg-active); }
+.chat .who { min-width: 0; flex: 1; }
+.chat .name { font-weight: 600; }
+.chat .last { font-size: 13.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat .end { font-size: 12px; color: var(--text-3); display: flex; flex-direction: column; align-items: flex-end; gap: 4px; white-space: nowrap; }
+.badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--orange); color: #1d1300; font-weight: 700; font-size: 11.5px; display: grid; place-items: center; }
+.side .quiet { margin: 6px 18px; font-size: 13.5px; color: var(--text-3); }
+.side .grow { flex: 1; }
+.me-bar { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin: 8px; border-radius: var(--radius); background: var(--bg-field); }
+.me-bar .who { flex: 1; min-width: 0; } .me-bar .name { font-weight: 600; font-size: 14px; }
+.me-bar .conn { font-size: 12.5px; color: var(--teal); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.me-bar .conn::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--teal); }
+.icon-btn { width: 36px; height: 36px; border-radius: var(--radius-sm); display: grid; place-items: center; color: var(--text-2); }
+.icon-btn:hover, .icon-btn.on { background: var(--bg-hover); color: var(--text); }
+
+.main { background: var(--bg-chat); display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.main header { flex: none; height: 60px; display: flex; align-items: center; gap: 12px; padding: 0 16px 0 20px; border-bottom: 1px solid var(--border); }
+.main header .title { font-weight: 700; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+.main header .handle { font-size: 13px; color: var(--text-3); }
+.main header .tools { margin-left: auto; display: flex; gap: 4px; }
+
+.empty { flex: 1; display: grid; place-items: center; }
+.empty .box { width: 440px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.empty img { width: 132px; height: 132px; }
+.empty .row { display: flex; gap: 10px; margin-top: 6px; }
+
+.stream { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: 8px; }
+.start { margin: 0 20px 14px; border-radius: 18px; overflow: hidden; background: var(--bg-panel); border: 1px solid var(--border); max-width: 560px; flex: none; }
+.start .in { padding: 0 20px 18px; display: flex; flex-direction: column; gap: 6px; }
+.start .avatar { margin-top: -46px; }
+.start .nm { font-size: 20px; font-weight: 700; }
+.start .hd { color: var(--text-3); font-size: 13.5px; }
+.start .lock { display: flex; gap: 8px; align-items: center; font-size: 13.5px; color: var(--text-2); margin-top: 6px; }
+.start .lock svg { width: 15px; height: 15px; color: var(--teal); }
+.day { flex: none; display: flex; align-items: center; gap: 12px; margin: 10px 20px 6px; font-size: 12px; font-weight: 600; color: var(--text-3); }
+.day::before, .day::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+.msg { flex: none; display: flex; gap: 14px; padding: 5px 20px; }
+.msg .body { min-width: 0; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.msg .meta { display: flex; align-items: baseline; gap: 8px; }
+.msg .meta .name { font-weight: 600; } .msg.them .meta .name { color: #ffb39a; } .msg.me .meta .name { color: var(--brand-text); }
+.msg .meta time { font-size: 12px; color: var(--text-3); }
+mark { background: rgba(255, 162, 62, .35); color: inherit; border-radius: 3px; padding: 0 2px; }
+.photo { width: 300px; height: 200px; border-radius: var(--radius); overflow: hidden; background: #2c3170; }
+.photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.note-line { flex: none; align-self: center; margin: 6px 20px; padding: 5px 14px; border-radius: 999px; background: var(--bg-hover); font-size: 12.5px; color: var(--text-2); display: flex; align-items: center; gap: 8px; }
+.note-line svg { width: 13px; height: 13px; color: var(--teal); }
+.status { font-size: 12.5px; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+.status svg { width: 13px; height: 13px; }
+.composer { flex: none; margin: 0 16px 16px; min-height: 52px; display: flex; align-items: center; gap: 4px; padding: 0 8px; border-radius: var(--radius); background: var(--bg-raised); }
+.composer .ph { flex: 1; color: var(--text-3); padding: 0 6px; }
+.composer .send { width: 36px; height: 36px; border-radius: 50%; background: var(--brand); display: grid; place-items: center; }
+.composer .send svg { width: 17px; height: 17px; }
+.hold { flex: none; margin: 0 16px 16px; padding: 14px 16px; border-radius: var(--radius); background: var(--danger-bg); border: 1px solid rgba(255, 128, 137, .4); display: flex; gap: 14px; align-items: center; }
+.hold > svg { color: var(--danger); width: 22px; height: 22px; }
+.hold .t { font-weight: 700; } .hold .s { font-size: 13.5px; color: var(--text-2); }
+.hold .btn { margin-left: auto; }
+.nudge { flex: none; margin: 4px 20px 10px; align-self: flex-start; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border-radius: 999px; background: var(--orange-bg); font-size: 13.5px; color: var(--text-2); }
+.nudge svg { width: 16px; height: 16px; color: var(--orange); }
+
+.request { flex: 1; display: grid; place-items: center; }
+.request .box { width: 480px; border-radius: 20px; background: var(--bg-panel); border: 1px solid var(--border); overflow: hidden; }
+.request .in { padding: 0 24px 24px; display: flex; flex-direction: column; gap: 12px; }
+.request .avatar { margin-top: -46px; }
+.request .quote { padding: 12px 14px; border-radius: var(--radius-sm); background: var(--bg-field); }
+.request .row { display: flex; gap: 10px; }
+
+/* right panels */
+.panel { width: 340px; background: var(--bg-panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+.panel .pad { padding: 0 18px 18px; display: flex; flex-direction: column; gap: 12px; }
+.panel .avatar { margin-top: -46px; }
+.panel .nm { font-size: 19px; font-weight: 700; } .panel .hd { font-size: 13px; color: var(--text-3); }
+.panel h4 { font-size: 12.5px; font-weight: 600; color: var(--text-3); margin-bottom: 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.rows { display: flex; flex-direction: column; border-radius: var(--radius); background: var(--bg-field); overflow: hidden; }
+.rows button { display: flex; align-items: center; gap: 12px; padding: 11px 14px; text-align: left; }
+.rows button + button { border-top: 1px solid var(--border); }
+.rows button:hover { background: var(--bg-hover); }
+.rows .t { flex: 1; } .rows .t small { display: block; font-size: 12.5px; color: var(--text-3); }
+.rows svg { width: 18px; height: 18px; color: var(--text-2); }
+.rows .dg, .rows .dg svg { color: var(--danger); }
+.panel .head { height: 60px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 18px; border-bottom: 1px solid var(--border); font-weight: 700; }
+.panel .head .icon-btn { margin-left: auto; }
+
+/* modals */
+.scrim { position: absolute; inset: 0; background: rgba(5, 6, 20, .7); display: grid; place-items: center; z-index: 5; }
+.modal { width: 560px; max-height: 94%; border-radius: 22px; background: var(--bg-panel); border: 1px solid var(--border); box-shadow: 0 24px 60px rgba(0, 0, 0, .5); overflow: hidden; display: flex; flex-direction: column; }
+.modal.wide { width: 760px; }
+.modal .mh { display: flex; align-items: center; gap: 10px; padding: 20px 16px 6px 24px; }
+.modal .mh .icon-btn { margin-left: auto; }
+.modal .mb { padding: 8px 24px 24px; display: flex; flex-direction: column; gap: 14px; }
+.modal .mf { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 24px; background: var(--bg-field); }
+.tabs { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--bg-field); align-self: flex-start; }
+.tabs button { height: 32px; padding: 0 14px; border-radius: 999px; font-size: 13.5px; font-weight: 600; color: var(--text-2); }
+.tabs button.on { background: var(--bg-raised); color: var(--text); }
+.person { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--radius-sm); }
+.person.on { background: var(--bg-active); }
+.person .who { flex: 1; } .person .who small { display: block; color: var(--text-3); font-size: 12.5px; }
+.two { display: grid; grid-template-columns: 1fr 200px; gap: 20px; align-items: start; }
+.col { display: flex; flex-direction: column; gap: 12px; }
+.qr { width: 200px; height: 200px; padding: 12px; border-radius: 14px; background: #fff; display: grid; }
+.qr canvas { width: 100%; height: 100%; image-rendering: pixelated; }
+.safety { display: grid; grid-template-columns: repeat(4, auto); gap: 10px 18px; justify-content: start; padding: 16px 18px; border-radius: var(--radius); background: var(--bg-field); font-family: var(--mono); font-size: 19px; }
+.kv { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--bg-field); }
+.kv .k { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.kv .k .chip { margin-left: auto; }
+.kv .v { font-family: var(--mono); font-size: 14px; word-spacing: .25em; display: flex; align-items: center; gap: 8px; }
+.kv .v button { margin-left: auto; color: var(--text-2); font-family: var(--font); font-size: 12.5px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--bg-raised); }
+.kv .d { font-size: 12.5px; color: var(--text-3); font-family: var(--font); word-spacing: 0; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* settings */
+.settings { flex: 1; min-height: 0; display: grid; grid-template-columns: 280px 1fr; background: var(--bg-chat); }
+.settings nav { background: var(--bg-panel); padding: 28px 12px; display: flex; flex-direction: column; gap: 2px; }
+.settings nav small { padding: 0 12px 8px; font-size: 12.5px; font-weight: 600; color: var(--text-3); }
+.settings nav button { text-align: left; padding: 9px 12px; border-radius: var(--radius-sm); color: var(--text-2); }
+.settings nav button.on { background: var(--bg-active); color: var(--text); font-weight: 600; }
+.settings .content { padding: 32px 40px; max-width: 860px; display: flex; flex-direction: column; gap: 16px; }
+.netcard { display: grid; grid-template-columns: 48px 1fr auto; gap: 4px 14px; align-items: center; padding: 16px 18px; border-radius: var(--radius); background: var(--bg-panel); border: 1px solid var(--border); }
+.netcard .ic { grid-row: span 2; width: 48px; height: 48px; border-radius: 14px; background: var(--c, var(--bg-raised)); display: grid; place-items: center; font-weight: 700; }
+.netcard .t { font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.netcard .d { font-size: 13.5px; color: var(--text-2); }
+.netcard .more { grid-column: 2 / -1; display: flex; gap: 18px; flex-wrap: wrap; padding-top: 10px; margin-top: 8px; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-3); }
+.netcard .more b { color: var(--text-2); font-weight: 600; }
+
+.app { grid-template-columns: 72px 304px 1fr; }
+.side { border-radius: 18px 0 0 0; }
+.main { position: relative; }
+.photo { width: 280px; height: 186px; cursor: zoom-in; }
+.reacts { display: flex; gap: 6px; }
+.react { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border-radius: 999px; background: var(--bg-raised); font-size: 13px; color: var(--text-2); border: 1px solid transparent; }
+.react.mine { background: var(--bg-active); border-color: var(--brand); color: var(--text); }
+.msg { position: relative; }
+.msg.hovered { background: var(--bg-hover); }
+.msg a { color: var(--brand-text); }
+.actions { position: absolute; right: 24px; top: -16px; display: flex; padding: 3px; gap: 2px; border-radius: var(--radius-sm); background: var(--bg-panel); border: 1px solid var(--border); box-shadow: 0 6px 16px rgba(0, 0, 0, .3); }
+.actions button { width: 32px; height: 30px; border-radius: 7px; display: grid; place-items: center; color: var(--text-2); font-size: 16px; }
+.actions svg { width: 17px; height: 17px; }
+.quote { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-3); padding-left: 10px; border-left: 3px solid var(--border-strong); }
+.quote b { color: var(--text-2); font-weight: 600; } .quote svg { width: 14px; height: 14px; }
+.link { width: 420px; max-width: 100%; display: flex; gap: 12px; padding: 12px; border-radius: var(--radius); background: var(--bg-panel); border: 1px solid var(--border); position: relative; }
+.link .thumb { flex: none; width: 76px; height: 76px; border-radius: var(--radius-sm); background: #3a2f1c; overflow: hidden; }
+.link .thumb img { width: 100%; height: 100%; object-fit: cover; }
+.link .site { font-size: 12px; color: var(--text-3); } .link .ttl { font-weight: 600; color: var(--brand-text); } .link .desc { font-size: 13.5px; color: var(--text-2); }
+.sticker { width: 128px; height: 128px; } .sticker img { width: 100%; height: 100%; object-fit: contain; }
+.callrow { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: var(--radius); background: var(--bg-panel); border: 1px solid var(--border); min-width: 300px; }
+.callrow .ic { width: 36px; height: 36px; border-radius: 50%; background: var(--teal-bg); color: var(--teal); display: grid; place-items: center; }
+.callrow.missed .ic { background: var(--danger-bg); color: var(--danger); }
+.callrow .ic svg { width: 18px; height: 18px; } .callrow .t { font-weight: 600; } .callrow .s { font-size: 13px; color: var(--text-3); }
+.callrow .btn { margin-left: auto; }
+.typing { flex: none; height: 22px; padding: 0 22px; font-size: 13px; color: var(--text-3); display: flex; align-items: center; gap: 8px; }
+.dots { display: inline-flex; gap: 3px; } .dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--text-3); }
+.composer.tall { flex-direction: column; align-items: stretch; padding: 10px 8px 0; gap: 8px; }
+.composer .row { display: flex; align-items: center; gap: 4px; min-height: 52px; }
+.composer .txt { flex: 1; padding: 0 6px; }
+.tray { display: flex; gap: 10px; padding: 0 6px; }
+.tray .th { position: relative; width: 96px; height: 96px; border-radius: 12px; overflow: hidden; background: var(--bg-field); }
+.tray .th img { width: 100%; height: 100%; object-fit: cover; }
+.tray .th button, .link .rm { position: absolute; right: 5px; top: 5px; width: 22px; height: 22px; border-radius: 50%; background: rgba(5, 6, 20, .8); display: grid; place-items: center; color: #fff; }
+.tray .th button svg, .link .rm svg { width: 12px; height: 12px; }
+.tray .add { width: 96px; height: 96px; border-radius: 12px; border: 2px dashed var(--border-strong); display: grid; place-items: center; color: var(--text-3); }
+.hint { display: flex; align-items: center; gap: 8px; padding: 0 8px; font-size: 12.5px; color: var(--text-3); }
+.hint svg { width: 13px; height: 13px; color: var(--teal); } .hint button { color: var(--brand-text); font-weight: 600; margin-left: auto; }
+.pick { position: absolute; right: 16px; bottom: 78px; width: 392px; border-radius: 18px; background: var(--bg-panel); border: 1px solid var(--border-strong); box-shadow: 0 18px 44px rgba(0, 0, 0, .5); display: flex; flex-direction: column; align-items: stretch; padding: 0; gap: 0; overflow: hidden; z-index: 4; }
+.pick .top { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.pick .tab { height: 30px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.pick .tab.on { background: var(--bg-raised); color: var(--text); }
+.pick h5 { font-size: 12.5px; color: var(--text-3); font-weight: 600; padding: 12px 16px 4px; }
+.pick .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 4px 10px 12px; }
+.pick .grid span { aspect-ratio: 1; border-radius: 12px; display: grid; place-items: center; }
+.pick .grid span.on { background: var(--bg-hover); }
+.pick .grid img { width: 84%; height: 84%; object-fit: contain; }
+.pick .packs { display: flex; align-items: center; gap: 6px; padding: 8px 12px; background: var(--bg-field); }
+.pick .packs span { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; } .pick .packs span.on { background: var(--bg-raised); }
+.pick .packs img { width: 26px; height: 26px; object-fit: contain; }
+.pick .packs button { margin-left: auto; color: var(--text-2); font-size: 13px; font-weight: 600; }
+.viewer { position: absolute; inset: 0; z-index: 6; background: rgba(5, 6, 20, .94); display: flex; flex-direction: column; }
+.viewer .bar { height: 64px; display: flex; align-items: center; gap: 12px; padding: 0 20px; }
+.viewer .bar .sp { flex: 1; } .viewer .bar small { display: block; color: var(--text-3); font-size: 12.5px; }
+.viewer .stage-img { flex: 1; min-height: 0; display: grid; place-items: center; padding: 0 80px 40px; position: relative; }
+.viewer .stage-img img { max-width: 100%; max-height: 100%; border-radius: 10px; }
+.viewer .nav { position: absolute; top: 45%; width: 44px; height: 44px; border-radius: 50%; background: var(--bg-raised); display: grid; place-items: center; }
+/* calls */
+.stage { flex: none; height: 330px; background: #0a0b1c; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; position: relative; }
+.stage.full { flex: 1; height: auto; }
+.tiles { display: flex; gap: 16px; }
+.tile { position: relative; width: 250px; height: 160px; border-radius: 18px; background: var(--bg-panel); display: grid; place-items: center; overflow: hidden; }
+.tile.talk { box-shadow: 0 0 0 3px var(--teal); }
+.tile .avatar { width: 72px; height: 72px; font-size: 26px; }
+.tile .lbl { position: absolute; left: 10px; bottom: 8px; padding: 2px 9px; border-radius: 999px; background: rgba(5, 6, 20, .7); font-size: 12.5px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.tile .lbl svg { width: 12px; height: 12px; color: var(--danger); }
+.tile > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.stage .state { font-size: 14px; color: var(--text-2); display: flex; align-items: center; gap: 10px; }
+.stage .cue { position: absolute; left: 16px; top: 14px; z-index: 2; }
+.stage.full .cue { background: rgba(5, 6, 20, .78); }
+.stage.full .timer { z-index: 2; padding: 2px 4px 2px 12px; border-radius: 999px; background: rgba(5, 6, 20, .78); color: #fff; }
+.stage .timer { position: absolute; right: 16px; top: 14px; font-size: 13px; color: var(--text-2); display: flex; gap: 6px; align-items: center; }
+.ctl { display: flex; gap: 12px; }
+.cbtn { width: 50px; height: 50px; border-radius: 50%; background: var(--bg-raised); display: grid; place-items: center; color: var(--text); }
+.cbtn.on { background: #fff; color: #0a0b1c; } .cbtn.off { background: #4a1c26; color: #ffb3b9; }
+.state.deaf { color: #ffb3b9; display: flex; align-items: center; gap: 8px; } .state.deaf svg { width: 16px; height: 16px; } .cbtn.end { background: #d1343b; width: 68px; border-radius: 25px; } .cbtn.go { background: #197f56; width: 68px; border-radius: 25px; }
+.big { position: absolute; inset: 0; } .big img { width: 100%; height: 100%; object-fit: cover; }
+.stage.full .ctl { position: absolute; bottom: 22px; left: 50%; transform: translateX(-50%); padding: 10px 14px; border-radius: 999px; background: rgba(5, 6, 20, .72); }
+.self { position: absolute; right: 18px; bottom: 22px; width: 210px; height: 132px; border-radius: 14px; background: var(--bg-panel); border: 2px solid rgba(255,255,255,.25); display: grid; place-items: center; overflow: hidden; }
+.self.left { right: auto; left: 18px; }
+.who-tag { position: absolute; left: 18px; bottom: 26px; padding: 4px 12px; border-radius: 999px; background: rgba(5, 6, 20, .7); font-weight: 600; font-size: 13.5px; }
+.sharebar { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 14px; border-radius: 999px; background: #d1343b; color: #fff; font-size: 13.5px; font-weight: 600; z-index: 2; }
+.sharebar button { height: 30px; padding: 0 12px; border-radius: 999px; background: rgba(0,0,0,.28); font-weight: 600; font-size: 13px; }
+.fakewin { position: absolute; inset: 60px 60px 96px; border-radius: 12px; background: #f3f1ea; color: #23221f; overflow: hidden; display: flex; flex-direction: column; }
+.fakewin .tb { height: 34px; background: #dedbd1; display: flex; align-items: center; gap: 6px; padding: 0 12px; font-size: 12.5px; }
+.fakewin .tb i { width: 10px; height: 10px; border-radius: 50%; background: #b9b5a8; }
+.fakewin .doc { padding: 26px 40px; display: flex; flex-direction: column; gap: 10px; } .fakewin h6 { font-size: 22px; } .fakewin p { font-size: 14px; max-width: 520px; }
+.fakewin .ln { height: 10px; border-radius: 5px; background: #d9d5c8; }
+.toast { position: absolute; right: 18px; top: 64px; z-index: 7; width: 350px; padding: 16px; border-radius: 18px; background: var(--bg-panel); border: 1px solid var(--border-strong); box-shadow: 0 18px 44px rgba(0, 0, 0, .55); display: flex; flex-direction: column; gap: 14px; }
+.toast .r { display: flex; align-items: center; gap: 12px; } .toast .avatar { width: 52px; height: 52px; }
+.toast b { display: block; font-size: 16px; } .toast small { color: var(--text-2); font-size: 13px; display: flex; align-items: center; gap: 6px; } .toast small svg { width: 13px; height: 13px; }
+.toast .btn { flex: 1; } .toast .btn.yes { background: #197f56; color: #fff; } .toast .btn.no { background: #d1343b; color: #fff; }
+.mini { margin: 0 8px; padding: 10px 12px; border-radius: var(--radius); background: #123a31; border: 1px solid rgba(58, 214, 181, .35); display: flex; align-items: center; gap: 10px; }
+.mini .who { flex: 1; min-width: 0; } .mini b { display: block; font-size: 14px; } .mini small { font-size: 12.5px; color: var(--teal); }
+.mini { gap: 7px; } .mini b, .mini small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini .cbtn { width: 32px; height: 32px; flex: none; } .mini .cbtn svg { width: 16px; height: 16px; } .mini .cbtn.end { width: 40px; }
+.chat .incall { color: var(--teal); display: flex; align-items: center; gap: 5px; } .chat .incall svg { width: 13px; height: 13px; }
+
+html, body { height: auto; } body { display: block; overflow: auto; background: var(--bg-rail); }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 40px 32px 80px; }
+.wrap > header { display: flex; align-items: center; gap: 16px; margin-bottom: 8px; } .wrap > header img { width: 56px; height: 56px; }
+.wrap > p { color: var(--text-2); max-width: 720px; }
+section { margin-top: 44px; } section > h2 { font-size: 22px; padding-bottom: 10px; border-bottom: 1px solid var(--border-strong); margin-bottom: 6px; }
+section > p { color: var(--text-2); max-width: 760px; margin: 8px 0 4px; font-size: 14px; }
+section h3 { font-size: 12.5px; font-weight: 600; color: var(--text-3); margin: 22px 0 10px; }
+code { font-family: var(--mono); font-size: 12px; color: var(--text-3); }
+.sws { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
+.sw { display: flex; flex-direction: column; gap: 2px; padding: 10px; border-radius: var(--radius); background: var(--bg-panel); } .sw i { height: 56px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); margin-bottom: 6px; }
+.sw small { font-size: 12px; color: var(--text-2); margin-top: 2px; }
+table { border-collapse: collapse; width: 100%; } td, th { text-align: left; padding: 7px 12px; border-bottom: 1px solid var(--border); font-size: 13.5px; } th { color: var(--text-3); font-size: 12.5px; }
+.pair { display: inline-block; padding: 3px 10px; border-radius: 6px; font-weight: 600; white-space: nowrap; } .pass { color: var(--teal); font-weight: 600; } .exempt { color: var(--text-3); }
+.tt td:first-child { color: var(--text-2); width: 130px; } .tt td:nth-child(2) { width: 160px; color: var(--text-3); font-size: 12px; }
+.sp { display: flex; gap: 22px; align-items: flex-end; flex-wrap: wrap; } .sp div { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.sp i { background: var(--brand); border-radius: 3px; } .sp i.r { width: 96px; height: 60px; background: var(--bg-raised); border: 1px solid var(--border-strong); }
+.ics { display: grid; grid-template-columns: repeat(10, 1fr); gap: 8px; } .ics span { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 4px; border-radius: var(--radius-sm); background: var(--bg-panel); }
+.sts { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; } .sts.wide { grid-template-columns: repeat(3, 1fr); } .sts.rl { grid-template-columns: repeat(6, 1fr); }
+.st { display: flex; flex-direction: column; gap: 10px; padding: 16px 14px 10px; border-radius: var(--radius); background: var(--bg-chat); min-width: 0; } .st .demo { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 52px; min-width: 0; }
+.sts.wide .st .demo { justify-content: flex-start; } .sts.wide .demo > * { min-width: 0; max-width: 100%; } .sts.wide .field, .sts.wide .note, .sts.wide .hold { width: 100%; }
+.sts.rl .st { background: var(--bg-rail); } .sts.rl .slot { position: relative; width: 48px; height: 48px; border-radius: 16px; display: grid; place-items: center; background: var(--c, var(--bg-raised)); color: #fff; font-weight: 700; font-size: 14px; }
+.sts.rl .slot img { width: 48px; height: 48px; border-radius: 16px; object-fit: cover; } .sts.rl .slot.home { background: none; } .sts.rl .slot.add { background: none; border: 2px dashed var(--border-strong); color: var(--teal); }
+.sts.rl .slot.active::before { content: ""; position: absolute; left: -14px; top: 8px; bottom: 8px; width: 4px; border-radius: 0 4px 4px 0; background: var(--text); }
+.sts.rl .slot .n { position: absolute; right: -5px; bottom: -5px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: var(--orange); color: #1d1300; font-size: 11px; font-weight: 700; display: grid; place-items: center; border: 3px solid var(--bg-rail); box-sizing: content-box; }
+.sts.rl .slot .mk { position: absolute; left: -6px; top: -6px; width: 20px; height: 20px; border-radius: 50%; background: var(--nc); border: 3px solid var(--bg-rail); box-sizing: content-box; display: grid; place-items: center; font-size: 10px; font-weight: 700; color: #fff; } .sts.rl .mk svg { width: 11px; height: 11px; }
+.focus { outline: 2px solid #fff; outline-offset: 2px; }
+.spin { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(255,255,255,.3); border-top-color: #fff; display: inline-block; }
+.caret { width: 2px; height: 20px; background: var(--text); margin-left: 1px; }
+.field .in.err { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); } .field .help.err { color: var(--danger); display: flex; gap: 6px; align-items: center; } .field .help.err svg { width: 14px; height: 14px; }
+.field .in.dis { border-style: dashed; color: var(--text-2); background: none; } .clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat.hov { background: var(--bg-hover); } .chat .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sk { background: var(--bg-raised); } .skl { height: 11px; border-radius: 6px; background: var(--bg-raised); }
+.msgs .msg { padding: 0; width: 100%; } .msgs .msg .body { overflow-wrap: anywhere; } .msgs .st .demo { align-items: flex-start; flex-direction: column; justify-content: center; }
+.status.err { color: var(--danger); } .status button { color: var(--brand-text); font-weight: 600; }
+.photo.ld { width: 220px; height: 146px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; font-size: 13px; color: var(--text-2); background: var(--bg-raised); cursor: default; }
+.es { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; padding: 8px; } .es img { width: 84px; height: 84px; object-fit: contain; } .es span { font-size: 13.5px; color: var(--text-2); } .es .spin { width: 28px; height: 28px; margin: 28px; }
+.rules { list-style: none; display: flex; flex-direction: column; gap: 10px; max-width: 820px; } .rules li { padding: 12px 16px; border-radius: var(--radius-sm); background: var(--bg-panel); color: var(--text-2); font-size: 14px; } .rules b { color: var(--text); }
+.cbtn.go svg { color: #fff; }
+.st:has(.hold) { grid-column: 1 / -1; } .st:has(.chats) { background: var(--bg-panel); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><path d="m23 7-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></symbol>
+  <symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4 20-7zM22 2 11 13"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M17 6l3 3M14 9l2 2"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></symbol>
+  <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></symbol>
+  <symbol id="i-device" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/></symbol>
+  <symbol id="i-reply" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></symbol>
+  <symbol id="i-sticker" viewBox="0 0 24 24"><path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3z"/><path d="M15 3v6h6M8 13h.01M14 13h.01M8.5 16.5s1 1 2.5 1 2.5-1 2.5-1"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></symbol>
+  <symbol id="i-micoff" viewBox="0 0 24 24"><path d="m1 1 22 22M9 9v3a3 3 0 0 0 5.1 2.1M15 9.3V4a3 3 0 0 0-5.9-.6M17 16.9A7 7 0 0 1 5 12v-2M19 10v2c0 .4 0 .8-.1 1.2M12 19v4"/></symbol>
+  <symbol id="i-head" viewBox="0 0 24 24"><path d="M3 18v-6a9 9 0 0 1 18 0v6M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></symbol>
+  <symbol id="i-headoff" viewBox="0 0 24 24"><path d="M3 18v-6a9 9 0 0 1 18 0v6M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3zM2 2l20 20"/></symbol>
+  <symbol id="i-screen" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4M12 13V8M9.5 10.5 12 8l2.5 2.5"/></symbol>
+  <symbol id="i-hang" viewBox="0 0 24 24"><path d="M10.7 13.3a16 16 0 0 0 2.6 0c1 0 1.9.3 2.6.9l1.5 1.2a2 2 0 0 0 2.6-.2l1.4-1.5a2 2 0 0 0 0-2.7C19 8.300 15.600 7 12 7s-7 1.300-9.400 4a2 2 0 0 0 0 2.700L4 15.200a2 2 0 0 0 2.600.2l1.500-1.200c.7-.6 1.600-.9 2.600-.9z"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
+  <symbol id="i-forward" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></symbol>
+  <symbol id="i-min" viewBox="0 0 24 24"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
+<symbol id="i-retry" viewBox="0 0 24 24"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.600 4.400A9 9 0 0 0 20.500 15"/></symbol>
+<symbol id="i-chatb" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+<symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.500 5.100 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.500-6.900A2 2 0 0 0 16.800 4H7.200a2 2 0 0 0-1.700 1.100z"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+<symbol id="i-flip" viewBox="0 0 24 24"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></symbol>
+<symbol id="i-speaker" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4zM15.500 8.500a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></symbol>
+</svg>
+<div class="wrap">
+<header><img src="../../../docs/assets/logo.png" alt=""><div><h1>Pigeon Swarm · foundations</h1><span class="sub">Direction A, “Nest”. The pieces every screen is built from, with every state.</span></div></header>
+<p>Dark theme only. Flat colours, no gradients. One brand colour for the main action; teal means private or fine, orange means look, red means stop.</p>
+<section><h2>Colour</h2><h3>Surfaces</h3><div class="sws"><div class="sw"><i style="background:#0e0f23"></i><b>Rail</b><code>--bg-rail</code><code>#0e0f23</code><small>Left bar, first-run background</small></div><div class="sw"><i style="background:#161831"></i><b>Panel</b><code>--bg-panel</code><code>#161831</code><small>Side column, cards, modals</small></div><div class="sw"><i style="background:#1b1e3c"></i><b>Chat</b><code>--bg-chat</code><code>#1b1e3c</code><small>Conversation</small></div><div class="sw"><i style="background:#272b55"></i><b>Raised</b><code>--bg-raised</code><code>#272b55</code><small>Composer, neutral buttons</small></div><div class="sw"><i style="background:#111329"></i><b>Field</b><code>--bg-field</code><code>#111329</code><small>Inputs, wells, user panel</small></div></div><h3>Text</h3><div class="sws"><div class="sw"><i style="background:#eef0ff"></i><b>Text</b><code>--text</code><code>#eef0ff</code><small>Names, messages, titles</small></div><div class="sw"><i style="background:#b9bde3"></i><b>Text 2</b><code>--text-2</code><code>#b9bde3</code><small>Supporting sentences</small></div><div class="sw"><i style="background:#9297c4"></i><b>Text 3</b><code>--text-3</code><code>#9297c4</code><small>Times, hints, placeholders</small></div><div class="sw"><i style="background:#a9b0ff"></i><b>Brand text</b><code>--brand-text</code><code>#a9b0ff</code><small>Links, your own name</small></div></div><h3>Meaning</h3><div class="sws"><div class="sw"><i style="background:#4f5bff"></i><b>Brand</b><code>--brand</code><code>#4f5bff</code><small>The one main action of a screen</small></div><div class="sw"><i style="background:#3ad6b5"></i><b>Teal</b><code>--teal</code><code>#3ad6b5</code><small>Private, verified, connected, who is talking</small></div><div class="sw"><i style="background:#ffa23e"></i><b>Orange</b><code>--orange</code><code>#ffa23e</code><small>Needs a look: unread, not verified</small></div><div class="sw"><i style="background:#ff8089"></i><b>Danger</b><code>--danger</code><code>#ff8089</code><small>Stops you: keys changed, failed, destructive</small></div><div class="sw"><i style="background:#d1343b"></i><b>Call end</b><code></code><code>#d1343b</code><small>Hang up, decline, sharing bar</small></div><div class="sw"><i style="background:#197f56"></i><b>Call go</b><code></code><code>#197f56</code><small>Answer</small></div></div><h3>Avatar and network colours (flat, when there is no picture)</h3><div class="sws"><div class="sw"><i style="background:#be4460"></i><b>c1</b><code>.c1</code><code>#be4460</code><small>also network mark, Casa</small></div><div class="sw"><i style="background:#2b7699"></i><b>c2</b><code>.c2</code><code>#2b7699</code><small>also the public network mark</small></div><div class="sw"><i style="background:#9c650c"></i><b>c3</b><code>.c3</code><code>#9c650c</code><small>also network mark, Taller</small></div><div class="sw"><i style="background:#6b5ad0"></i><b>c4</b><code>.c4</code><code>#6b5ad0</code><small></small></div><div class="sw"><i style="background:#28805e"></i><b>c5</b><code>.c5</code><code>#28805e</code><small></small></div></div></section>
+<section><h2>Contrast</h2><p>WCAG 2.1 AA: 4.5 for text, 3 for shapes that carry meaning. Computed by <code>contrast.py</code> from the colours as drawn (see-through colours are flattened on their backdrop). 43 pairs, none below its minimum.</p><table class="ct"><tr><th></th><th>Pair</th><th>Colours as drawn</th><th>Ratio</th><th>Needs</th><th></th></tr><tr><td><span class="pair" style="background:#0e0f23;color:#eef0ff">Aa 12:45</span></td><td>text on rail</td><td class="mono">#eef0ff on #0e0f23</td><td class="mono">16.69</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#0e0f23;color:#b9bde3">Aa 12:45</span></td><td>text2 on rail</td><td class="mono">#b9bde3 on #0e0f23</td><td class="mono">10.30</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#0e0f23;color:#9297c4">Aa 12:45</span></td><td>text3 on rail</td><td class="mono">#9297c4 on #0e0f23</td><td class="mono">6.70</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#161831;color:#eef0ff">Aa 12:45</span></td><td>text on panel</td><td class="mono">#eef0ff on #161831</td><td class="mono">15.34</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#161831;color:#b9bde3">Aa 12:45</span></td><td>text2 on panel</td><td class="mono">#b9bde3 on #161831</td><td class="mono">9.47</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#161831;color:#9297c4">Aa 12:45</span></td><td>text3 on panel</td><td class="mono">#9297c4 on #161831</td><td class="mono">6.16</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#1b1e3c;color:#eef0ff">Aa 12:45</span></td><td>text on chat</td><td class="mono">#eef0ff on #1b1e3c</td><td class="mono">14.29</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#1b1e3c;color:#b9bde3">Aa 12:45</span></td><td>text2 on chat</td><td class="mono">#b9bde3 on #1b1e3c</td><td class="mono">8.83</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#1b1e3c;color:#9297c4">Aa 12:45</span></td><td>text3 on chat</td><td class="mono">#9297c4 on #1b1e3c</td><td class="mono">5.74</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#272b55;color:#eef0ff">Aa 12:45</span></td><td>text on raised</td><td class="mono">#eef0ff on #272b55</td><td class="mono">11.86</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#272b55;color:#b9bde3">Aa 12:45</span></td><td>text2 on raised</td><td class="mono">#b9bde3 on #272b55</td><td class="mono">7.33</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#272b55;color:#9297c4">Aa 12:45</span></td><td>text3 on raised</td><td class="mono">#9297c4 on #272b55</td><td class="mono">4.76</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#111329;color:#eef0ff">Aa 12:45</span></td><td>text on field</td><td class="mono">#eef0ff on #111329</td><td class="mono">16.14</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#111329;color:#b9bde3">Aa 12:45</span></td><td>text2 on field</td><td class="mono">#b9bde3 on #111329</td><td class="mono">9.97</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#111329;color:#9297c4">Aa 12:45</span></td><td>text3 on field</td><td class="mono">#9297c4 on #111329</td><td class="mono">6.48</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#1b1e3c;color:#a9b0ff">Aa 12:45</span></td><td>link and own name on chat</td><td class="mono">#a9b0ff on #1b1e3c</td><td class="mono">7.97</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#161831;color:#a9b0ff">Aa 12:45</span></td><td>link on panel</td><td class="mono">#a9b0ff on #161831</td><td class="mono">8.55</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#1b1e3c;color:#ffb39a">Aa 12:45</span></td><td>contact name on chat</td><td class="mono">#ffb39a on #1b1e3c</td><td class="mono">9.38</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#4f5bff;color:#ffffff">Aa 12:45</span></td><td>primary button label</td><td class="mono">#ffffff on #4f5bff</td><td class="mono">4.91</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#282c5a;color:#eef0ff">Aa 12:45</span></td><td>selected row text</td><td class="mono">#eef0ff on #282c5a</td><td class="mono">11.65</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#282c5a;color:#9297c4">Aa 12:45</span></td><td>selected row preview</td><td class="mono">#9297c4 on #282c5a</td><td class="mono">4.68</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#24284a;color:#eef0ff">Aa 12:45</span></td><td>hovered message text</td><td class="mono">#eef0ff on #24284a</td><td class="mono">12.57</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#1f384d;color:#3ad6b5">Aa 12:45</span></td><td>verified chip</td><td class="mono">#3ad6b5 on #1f384d</td><td class="mono">6.64</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#372b33;color:#ffa23e">Aa 12:45</span></td><td>warning chip</td><td class="mono">#ffa23e on #372b33</td><td class="mono">6.73</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#282c5a;color:#a9b0ff">Aa 12:45</span></td><td>info chip</td><td class="mono">#a9b0ff on #282c5a</td><td class="mono">6.50</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#1b1e3c;color:#ff8089">Aa 12:45</span></td><td>danger text on chat</td><td class="mono">#ff8089 on #1b1e3c</td><td class="mono">6.71</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#161831;color:#ff8089">Aa 12:45</span></td><td>danger text on panel</td><td class="mono">#ff8089 on #161831</td><td class="mono">7.20</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#392b46;color:#b9bde3">Aa 12:45</span></td><td>keys-changed bar text</td><td class="mono">#b9bde3 on #392b46</td><td class="mono">7.15</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#ffa23e;color:#1d1300">Aa 12:45</span></td><td>unread badge</td><td class="mono">#1d1300 on #ffa23e</td><td class="mono">9.16</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#272b55;color:#9297c4">Aa 12:45</span></td><td>disabled button label (exempt)</td><td class="mono">#9297c4 on #272b55</td><td class="mono">4.76</td><td></td><td class="exempt">exempt</td></tr><tr><td><span class="pair" style="background:#197f56;color:#ffffff">Aa 12:45</span></td><td>answer button label</td><td class="mono">#ffffff on #197f56</td><td class="mono">4.99</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#d1343b;color:#ffffff">Aa 12:45</span></td><td>decline button label</td><td class="mono">#ffffff on #d1343b</td><td class="mono">4.92</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#d1343b;color:#ffffff">Aa 12:45</span></td><td>share bar text</td><td class="mono">#ffffff on #d1343b</td><td class="mono">4.92</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#4a1c26;color:#ffb3b9">Aa 12:45</span></td><td>muted call button icon</td><td class="mono">#ffb3b9 on #4a1c26</td><td class="mono">8.35</td><td>≥ 3</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#0a0b1c;color:#ffb3b9">Aa 12:45</span></td><td>deafened line on call stage</td><td class="mono">#ffb3b9 on #0a0b1c</td><td class="mono">11.51</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#161831;color:#606698">Aa 12:45</span></td><td>field border on panel (non-text)</td><td class="mono">#606698 on #161831</td><td class="mono">3.19</td><td>≥ 3</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#1b1e3c;color:#ffffff">Aa 12:45</span></td><td>focus ring on chat (non-text)</td><td class="mono">#ffffff on #1b1e3c</td><td class="mono">16.18</td><td>≥ 3</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#0a0b1c;color:#3ad6b5">Aa 12:45</span></td><td>teal ring on call stage (non-text)</td><td class="mono">#3ad6b5 on #0a0b1c</td><td class="mono">10.64</td><td>≥ 3</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#be4460;color:#ffffff">Aa 12:45</span></td><td>avatar initial on c1</td><td class="mono">#ffffff on #be4460</td><td class="mono">5.02</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#2b7699;color:#ffffff">Aa 12:45</span></td><td>avatar initial on c2</td><td class="mono">#ffffff on #2b7699</td><td class="mono">5.06</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#9c650c;color:#ffffff">Aa 12:45</span></td><td>avatar initial on c3</td><td class="mono">#ffffff on #9c650c</td><td class="mono">4.91</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#6b5ad0;color:#ffffff">Aa 12:45</span></td><td>avatar initial on c4</td><td class="mono">#ffffff on #6b5ad0</td><td class="mono">5.25</td><td>≥ 4.5</td><td class="pass">pass</td></tr><tr><td><span class="pair" style="background:#28805e;color:#ffffff">Aa 12:45</span></td><td>avatar initial on c5</td><td class="mono">#ffffff on #28805e</td><td class="mono">4.84</td><td>≥ 4.5</td><td class="pass">pass</td></tr></table></section>
+<section><h2>Type</h2><p>Inter, then Noto Sans, then the system font. Size / line height / weight. Nothing below 12.</p><table class="tt"><tr><td>Title</td><td class="mono">26 / 1.2 / 700</td><td style="font-size:26px;line-height:1.2;font-weight:700">Who is this?</td></tr><tr><td>Heading</td><td class="mono">19 / 1.3 / 700</td><td style="font-size:19px;line-height:1.3;font-weight:700">Add a contact</td></tr><tr><td>Name</td><td class="mono">16 / 700</td><td style="font-size:16px;font-weight:700">Alice Martin</td></tr><tr><td>Body</td><td class="mono">15 / 1.45 / 400</td><td style="font-size:15px">Save me a seat, I am bringing dinner</td></tr><tr><td>Body strong</td><td class="mono">15 / 600</td><td style="font-size:15px;font-weight:600">Missed voice call</td></tr><tr><td>Support</td><td class="mono">13.5 / 400</td><td style="font-size:13.5px;color:var(--text-2)">Names are not unique. Check the number after the #.</td></tr><tr><td>Label</td><td class="mono">12.5 / 600</td><td style="font-size:12.5px;font-weight:600;color:var(--text-3)">Direct messages</td></tr><tr><td>Time</td><td class="mono">12 / 400</td><td style="font-size:12px;color:var(--text-3)">17:55</td></tr><tr><td>Code</td><td class="mono">18 mono</td><td style="font-family:var(--mono);font-size:18px;letter-spacing:.02em">04821 55310 77264</td></tr></table></section>
+<section><h2>Spacing and corners</h2><p>Spacing steps in pixels; a gap is always one of these.</p><div class="sp"><div><i style="width:4px;height:4px"></i><code>4</code></div><div><i style="width:8px;height:8px"></i><code>8</code></div><div><i style="width:12px;height:12px"></i><code>12</code></div><div><i style="width:16px;height:16px"></i><code>16</code></div><div><i style="width:20px;height:20px"></i><code>20</code></div><div><i style="width:24px;height:24px"></i><code>24</code></div><div><i style="width:36px;height:36px"></i><code>36</code></div></div><h3>Corners</h3><div class="sp"><div><i class="r" style="border-radius:10px"></i><code>10 small: fields, rows</code></div><div><i class="r" style="border-radius:14px"></i><code>14 default: cards, composer</code></div><div><i class="r" style="border-radius:18px"></i><code>18 large: sheets, pickers</code></div><div><i class="r" style="border-radius:24px"></i><code>24 first-run card</code></div><div><i class="r" style="border-radius:999px"></i><code>pill: buttons, chips</code></div><div><i class="r" style="border-radius:16px"></i><code>16 community slot</code></div></div></section>
+<section><h2>Icons</h2><p>One line weight (2), round ends, 20 px in a 36 px button on desktop and a 44 px button on a phone. An icon that acts alone always has a tooltip and an accessible name.</p><div class="ics"><span title="alert"><svg class="i"><use href="#i-alert"/></svg><code>alert</code></span><span title="back"><svg class="i"><use href="#i-back"/></svg><code>back</code></span><span title="ban"><svg class="i"><use href="#i-ban"/></svg><code>ban</code></span><span title="bell"><svg class="i"><use href="#i-bell"/></svg><code>bell</code></span><span title="chatb"><svg class="i"><use href="#i-chatb"/></svg><code>chatb</code></span><span title="chev"><svg class="i"><use href="#i-chev"/></svg><code>chev</code></span><span title="clock"><svg class="i"><use href="#i-clock"/></svg><code>clock</code></span><span title="device"><svg class="i"><use href="#i-device"/></svg><code>device</code></span><span title="down"><svg class="i"><use href="#i-down"/></svg><code>down</code></span><span title="flip"><svg class="i"><use href="#i-flip"/></svg><code>flip</code></span><span title="forward"><svg class="i"><use href="#i-forward"/></svg><code>forward</code></span><span title="globe"><svg class="i"><use href="#i-globe"/></svg><code>globe</code></span><span title="hang"><svg class="i"><use href="#i-hang"/></svg><code>hang</code></span><span title="head"><svg class="i"><use href="#i-head"/></svg><code>head</code></span><span title="headoff"><svg class="i"><use href="#i-headoff"/></svg><code>headoff</code></span><span title="image"><svg class="i"><use href="#i-image"/></svg><code>image</code></span><span title="inbox"><svg class="i"><use href="#i-inbox"/></svg><code>inbox</code></span><span title="info"><svg class="i"><use href="#i-info"/></svg><code>info</code></span><span title="key"><svg class="i"><use href="#i-key"/></svg><code>key</code></span><span title="left"><svg class="i"><use href="#i-left"/></svg><code>left</code></span><span title="link"><svg class="i"><use href="#i-link"/></svg><code>link</code></span><span title="lock"><svg class="i"><use href="#i-lock"/></svg><code>lock</code></span><span title="mic"><svg class="i"><use href="#i-mic"/></svg><code>mic</code></span><span title="micoff"><svg class="i"><use href="#i-micoff"/></svg><code>micoff</code></span><span title="min"><svg class="i"><use href="#i-min"/></svg><code>min</code></span><span title="more"><svg class="i"><use href="#i-more"/></svg><code>more</code></span><span title="panel"><svg class="i"><use href="#i-panel"/></svg><code>panel</code></span><span title="phone"><svg class="i"><use href="#i-phone"/></svg><code>phone</code></span><span title="plus"><svg class="i"><use href="#i-plus"/></svg><code>plus</code></span><span title="reply"><svg class="i"><use href="#i-reply"/></svg><code>reply</code></span><span title="retry"><svg class="i"><use href="#i-retry"/></svg><code>retry</code></span><span title="save"><svg class="i"><use href="#i-save"/></svg><code>save</code></span><span title="screen"><svg class="i"><use href="#i-screen"/></svg><code>screen</code></span><span title="search"><svg class="i"><use href="#i-search"/></svg><code>search</code></span><span title="send"><svg class="i"><use href="#i-send"/></svg><code>send</code></span><span title="server"><svg class="i"><use href="#i-server"/></svg><code>server</code></span><span title="shield"><svg class="i"><use href="#i-shield"/></svg><code>shield</code></span><span title="sliders"><svg class="i"><use href="#i-sliders"/></svg><code>sliders</code></span><span title="smile"><svg class="i"><use href="#i-smile"/></svg><code>smile</code></span><span title="speaker"><svg class="i"><use href="#i-speaker"/></svg><code>speaker</code></span><span title="sticker"><svg class="i"><use href="#i-sticker"/></svg><code>sticker</code></span><span title="user"><svg class="i"><use href="#i-user"/></svg><code>user</code></span><span title="video"><svg class="i"><use href="#i-video"/></svg><code>video</code></span><span title="x"><svg class="i"><use href="#i-x"/></svg><code>x</code></span></div></section>
+<section><h2>Buttons</h2><p>One primary button per screen. Keyboard focus is a white ring, never colour alone.</p><div class="sts"><div class="st"><div class="demo"><button class="btn primary">Send request</button></div><code>primary</code></div><div class="st"><div class="demo"><button class="btn primary" style="filter:brightness(1.12)">Send request</button></div><code>primary · hover</code></div><div class="st"><div class="demo"><button class="btn primary focus">Send request</button></div><code>primary · keyboard focus</code></div><div class="st"><div class="demo"><button class="btn primary"><span class="spin"></span>Sending</button></div><code>primary · working</code></div><div class="st"><div class="demo"><button class="btn off">Send request</button></div><code>primary · disabled</code></div><div class="st"><div class="demo"><button class="btn">Not now</button></div><code>neutral</code></div><div class="st"><div class="demo"><button class="btn ghost">Compare number</button></div><code>ghost</code></div><div class="st"><div class="demo"><button class="btn danger">Block</button></div><code>danger</code></div><div class="st"><div class="demo"><button class="btn sm"><svg class="i"><use href="#i-phone"/></svg>Call back</button></div><code>small</code></div><div class="st"><div class="demo"><button class="icon-btn"><svg class="i"><use href="#i-phone"/></svg></button></div><code>icon</code></div><div class="st"><div class="demo"><button class="icon-btn on"><svg class="i"><use href="#i-panel"/></svg></button></div><code>icon · hover or open</code></div><div class="st"><div class="demo"><button class="icon-btn focus"><svg class="i"><use href="#i-video"/></svg></button></div><code>icon · focus</code></div></div></section>
+<section><h2>Fields</h2><p>The label sits above and stays; an error says what to do; a value that cannot change looks different from one that can.</p><div class="sts wide"><div class="st"><div class="demo"><div class="field"><label>Display name</label><div class="in "><span class="ph">How friends see you</span></div></div></div><code>empty</code></div><div class="st"><div class="demo"><div class="field"><label>Display name</label><div class="in focus">Sam<span class="caret"></span></div></div></div><code>focus</code></div><div class="st"><div class="demo"><div class="field"><label>Display name</label><div class="in ">Sam Rivera</div><div class="help ">You can change it any time.</div></div></div><code>filled</code></div><div class="st"><div class="demo"><div class="field"><label>Username</label><div class="in err">sam rivera</div><div class="help err"><svg class="i"><use href="#i-alert"/></svg>Use letters, numbers and dots. No spaces.</div></div></div><code>error</code></div><div class="st"><div class="demo"><div class="field"><label>Account number</label><div class="in dis"><span class="mono">K7Q2-M9XD-3F6T-HW48</span></div><div class="help ">Made from your keys. It cannot be changed.</div></div></div><code>disabled</code></div><div class="st"><div class="demo"><div class="field"><label>About you</label><div class="in "><span class="clip">I climb on Saturdays, cook on Sundays and answer slowly the rest of the week, sorry in advance</span></div><div class="help ">118 of 190</div></div></div><code>long text</code></div></div></section>
+<section><h2>Chips, badges and notes</h2><div class="sts"><div class="st"><div class="demo"><span class="chip ok"><svg class="i"><use href="#i-shield"/></svg>Verified</span></div><code>ok</code></div><div class="st"><div class="demo"><span class="chip warn"><svg class="i"><use href="#i-alert"/></svg>Not verified</span></div><code>warn</code></div><div class="st"><div class="demo"><span class="chip info">Request</span></div><code>info</code></div><div class="st"><div class="demo"><span class="chip line">Public network</span></div><code>line</code></div><div class="st"><div class="demo"><span class="chip ok"><svg class="i"><use href="#i-lock"/></svg>Private · relayed</span></div><code>call cue</code></div><div class="st"><div class="demo"><span class="badge">3</span></div><code>unread</code></div><div class="st"><div class="demo"><span class="badge">99+</span></div><code>unread · many</code></div></div><h3>Notes</h3><div class="sts wide"><div class="st"><div class="demo"><div class="note"><svg class="i"><use href="#i-lock"/></svg><span><b>Only you and Alice can read this chat.</b> Not the node, not us.</span></div></div><code>note</code></div><div class="st"><div class="demo"><div class="note warn"><svg class="i"><use href="#i-alert"/></svg><span><b>Names are not unique.</b> Check the number after the # with your friend.</span></div></div><code>note · warn</code></div><div class="st"><div class="demo"><div class="hold" style="margin:0"><svg class="i"><use href="#i-alert"/></svg><div><div class="t">Alice’s keys changed</div><div class="s">Sending is paused until you compare the number again.</div></div><button class="btn sm">Compare number</button></div></div><code>hold: sending paused</code></div></div></section>
+<section><h2>Left bar</h2><p>Home, then every community, ordered by network; the small mark says which network it lives in.</p><div class="sts rl"><div class="st"><div class="demo"><button class="slot c4">Bk<span class="mk n-pub"><svg class="i"><use href="#i-globe"/></svg></span></button></div><code>community</code></div><div class="st"><div class="demo"><button class="slot c4 active">Bk<span class="mk n-pub"><svg class="i"><use href="#i-globe"/></svg></span></button></div><code>selected</code></div><div class="st"><div class="demo"><button class="slot c1">Fa<span class="mk n-casa">C</span><span class="n">2</span></button></div><code>unread</code></div><div class="st"><div class="demo"><button class="slot c2"><img src="assets/av-chen.jpg" alt=""><span class="mk n-taller">T</span></button></div><code>with picture</code></div><div class="st"><div class="demo"><button class="slot add"><svg class="i"><use href="#i-plus"/></svg></button></div><code>add</code></div><div class="st"><div class="demo"><button class="slot home active"><img src="../../../docs/assets/logo.png" alt=""></button></div><code>home</code></div></div></section>
+<section><h2>Chat rows</h2><div class="sts wide"><div class="st"><div class="demo"><ul class="chats" style="width:288px;padding:0"><li class="chat "><span class="avatar c1">A<img src="assets/av-alice.jpg" alt=""></span><span class="who"><div class="name">Alice Martin</div><div class="last">See you at six</div></span><span class="end">18:03</span></li></ul></div><code>default</code></div><div class="st"><div class="demo"><ul class="chats" style="width:288px;padding:0"><li class="chat hov"><span class="avatar c1">A<img src="assets/av-alice.jpg" alt=""></span><span class="who"><div class="name">Alice Martin</div><div class="last">See you at six</div></span><span class="end">18:03</span></li></ul></div><code>hover</code></div><div class="st"><div class="demo"><ul class="chats" style="width:288px;padding:0"><li class="chat active"><span class="avatar c1">A<img src="assets/av-alice.jpg" alt=""></span><span class="who"><div class="name">Alice Martin</div><div class="last">See you at six</div></span><span class="end">18:03</span></li></ul></div><code>open</code></div><div class="st"><div class="demo"><ul class="chats" style="width:288px;padding:0"><li class="chat "><span class="avatar c2">B<img src="assets/av-bruno.jpg" alt=""></span><span class="who"><div class="name"><b>Bruno</b></div><div class="last"><span style="color:var(--text)">Are you coming on Saturday?</span></div></span><span class="end">19:12<span class="badge">3</span></span></li></ul></div><code>unread</code></div><div class="st"><div class="demo"><ul class="chats" style="width:288px;padding:0"><li class="chat "><span class="avatar c4">M</span><span class="who"><div class="name">María de los Ángeles Fernández-Villaverde</div><div class="last">Voy un poco tarde, empezad sin mí si queréis</div></span><span class="end">3 Oct</span></li></ul></div><code>no picture, long name</code></div><div class="st"><div class="demo"><ul class="chats" style="width:288px;padding:0"><li class="chat "><span class="avatar c5">D</span><span class="who"><div class="name">Dana</div><div class="last"><span style="color:var(--danger)">Missed call</span></div></span><span class="end">28 Nov</span></li></ul></div><code>missed call</code></div><div class="st"><div class="demo"><ul class="chats" style="width:288px;padding:0"><li class="chat "><span class="avatar c1">A<img src="assets/av-alice.jpg" alt=""></span><span class="who"><div class="name">Alice Martin</div><div class="last"><span class="incall"><svg class="i"><use href="#i-phone"/></svg>In call · 04:12</span></div></span><span class="end"></span></li></ul></div><code>in a call</code></div><div class="st"><div class="demo"><ul class="chats" style="width:288px;padding:0"><li class="chat "><span class="avatar c3">N</span><span class="who"><div class="name">Noor</div><div class="last">Wants to talk to you</div></span><span class="end"><span class="chip info">Request</span></span></li></ul></div><code>request</code></div><div class="st"><div class="demo"><ul class="chats" style="width:288px;padding:0"><li class="chat"><span class="avatar sk"></span><span class="who"><div class="skl" style="width:120px"></div><div class="skl" style="width:180px;margin-top:8px"></div></span></li></ul></div><code>loading</code></div></div></section>
+<section><h2>Messages</h2><div class="sts wide msgs"><div class="st"><div class="demo"><div class="msg them "><span class="avatar c1">A<img src="assets/av-alice.jpg" alt=""></span><div class="body"><div class="meta"><span class="name">Alice Martin</span><time>17:58</time></div><div>Yes!! That one</div></div></div></div><code>message</code></div><div class="st"><div class="demo"><div class="msg me "><span class="avatar"><img src="../../../docs/assets/logo.png" alt=""></span><div class="body"><div class="meta"><span class="name">Sam Rivera</span><time>17:55</time></div><div>Wow. Save me a seat</div><div>I am bringing dinner</div></div></div></div><code>several in a row: one header</code></div><div class="st"><div class="demo"><div class="msg me "><span class="avatar"><img src="../../../docs/assets/logo.png" alt=""></span><div class="body"><div class="meta"><span class="name">Sam Rivera</span><time>18:04</time></div><div style="opacity:.6">On my way</div><div class="status"><span class="spin"></span>Sending</div></div></div></div><code>sending</code></div><div class="st"><div class="demo"><div class="msg me "><span class="avatar"><img src="../../../docs/assets/logo.png" alt=""></span><div class="body"><div class="meta"><span class="name">Sam Rivera</span><time>18:04</time></div><div>On my way</div><div class="status err"><svg class="i"><use href="#i-alert"/></svg>Not sent. <button>Try again</button></div></div></div></div><code>not sent</code></div><div class="st"><div class="demo"><div class="msg them "><span class="avatar c1">A<img src="assets/av-alice.jpg" alt=""></span><div class="body"><div class="meta"><span class="name">Alice Martin</span><time>18:10</time></div><div>The address is Calle de la Hermandad de Donantes de Sangre 14, third floor, the door with the plant, and the link is cocina.example/recetas/pasta-al-limon-en-veinte-minutos-con-cinco-ingredientes</div></div></div></div><code>long text and a long word</code></div><div class="st"><div class="demo"><div class="msg them "><span class="avatar c1">A<img src="assets/av-alice.jpg" alt=""></span><div class="body"><div class="meta"><span class="name">Alice Martin</span><time>20:41</time></div><div class="photo ld"><span class="spin"></span></div></div></div></div><code>photo loading</code></div><div class="st"><div class="demo"><div class="msg them "><span class="avatar c1">A<img src="assets/av-alice.jpg" alt=""></span><div class="body"><div class="meta"><span class="name">Alice Martin</span><time>20:41</time></div><div class="photo ld"><svg class="i"><use href="#i-alert"/></svg><span>Could not load this photo</span><button class="btn sm"><svg class="i"><use href="#i-retry"/></svg>Try again</button></div></div></div></div><code>photo failed</code></div><div class="st"><div class="demo"><div class="msg me "><span class="avatar"><img src="../../../docs/assets/logo.png" alt=""></span><div class="body"><div class="meta"><span class="name">Sam Rivera</span><time>17:55</time></div><div>This one? <a href="#">cocina.example/lemon-pasta</a></div></div></div></div><code>link without a preview</code></div><div class="st"><div class="demo"><div class="day" style="margin:0 0 8px">Thursday, 12 November</div><div class="note-line" style="margin:0 auto;width:max-content"><svg class="i"><use href="#i-shield"/></svg>Alice added a new device</div></div><code>day line and system line</code></div></div></section>
+<section><h2>Calls</h2><p>White means on and shared with the other side (camera, screen). Dark red means off (microphone, hearing). Deafen turns both off with one button.</p><div class="sts"><div class="st"><div class="demo"><button class="cbtn"><svg class="i"><use href="#i-mic"/></svg></button></div><code>mic on</code></div><div class="st"><div class="demo"><button class="cbtn off"><svg class="i"><use href="#i-micoff"/></svg></button></div><code>mic off</code></div><div class="st"><div class="demo"><button class="cbtn"><svg class="i"><use href="#i-head"/></svg></button></div><code>hearing</code></div><div class="st"><div class="demo"><button class="cbtn off"><svg class="i"><use href="#i-headoff"/></svg></button></div><code>deafened</code></div><div class="st"><div class="demo"><button class="cbtn on"><svg class="i"><use href="#i-video"/></svg></button></div><code>camera on</code></div><div class="st"><div class="demo"><button class="cbtn on"><svg class="i"><use href="#i-screen"/></svg></button></div><code>sharing</code></div><div class="st"><div class="demo"><button class="cbtn end"><svg class="i"><use href="#i-hang"/></svg></button></div><code>hang up</code></div><div class="st"><div class="demo"><button class="cbtn go"><svg class="i"><use href="#i-phone"/></svg></button></div><code>answer</code></div><div class="st"><div class="demo"><div class="tile talk" style="width:150px;height:96px"><span class="avatar c1 sm">A<img src="assets/av-alice.jpg" alt=""></span><span class="lbl">Alice Martin</span></div></div><code>who is talking</code></div><div class="st"><div class="demo"><div class="tile" style="width:150px;height:96px"><span class="avatar sm"><img src="../../../docs/assets/logo.png" alt=""></span><span class="lbl">You<svg class="i"><use href="#i-micoff"/></svg><svg class="i"><use href="#i-headoff"/></svg></span></div></div><code>muted and deafened</code></div></div></section>
+<section><h2>Whole-screen states</h2><p>Every screen has these four besides its normal look.</p><div class="sts wide"><div class="st"><div class="demo"><div class="es"><img src="../../../docs/assets/logo.png" alt=""><b>Nobody here yet</b><span>Add a friend with their username, a link or a code.</span><button class="btn primary sm">Add a contact</button></div></div><code>empty</code></div><div class="st"><div class="demo"><div class="es"><span class="spin"></span><b>Opening your chats</b><span>Unlocking what is stored on this device.</span></div></div><code>loading</code></div><div class="st"><div class="demo"><div class="es"><img src="assets/stk-sleepy.png" alt=""><b>No connection to your node</b><span>You can read. Messages you write now are sent when it is back.</span><button class="btn sm"><svg class="i"><use href="#i-retry"/></svg>Try again</button></div></div><code>offline</code></div><div class="st"><div class="demo"><div class="es"><img src="assets/stk-sad.png" alt=""><b>That did not work</b><span>Say what happened, in plain words, and what to do next. Never a code alone.</span><button class="btn sm"><svg class="i"><use href="#i-retry"/></svg>Try again</button></div></div><code>error</code></div></div></section>
+<section><h2>Words</h2><ul class="rules">
+<li><b>Plain English, sentence case.</b> “Add a contact”, never “Add Contact” or “Initiate key exchange”.</li>
+<li><b>Say what it means for the person, then the detail.</b> “Only you and Alice can read this chat.” The key names live in Keys and devices.</li>
+<li><b>Security speaks up only when the person must act.</b> Not verified, a new device, keys changed. Everything else is one calm teal cue.</li>
+<li><b>A warning names the action.</b> “Sending is paused until you compare the number again”, with the button beside it.</li>
+<li><b>Never promise what the design does not give.</b> “Private · relayed” for calls; a name search is “people we found”, never “everyone”.</li>
+<li><b>The pigeon talks only in empty, loading and error states.</b> Never inside a security message.</li>
+<li><b>Times follow the Discord pattern.</b> Today 17:55, “Yesterday”, weekday within a week, then “3 Oct”; a day line between days.</li>
+</ul></section>
+</div>
+<script>
+// pictures that fail to load fall back to the flat colour behind them
+document.querySelectorAll("img").forEach(i => i.addEventListener("error", () => i.remove()));
+</script>
+</body>
+</html>

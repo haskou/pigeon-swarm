@@ -7,7 +7,7 @@
   (2.10), the known-answer vectors (2.11) and what same-user malware can do with the chip (2.12). **Two decisions
   are open and are not taken here** (2.5): the macOS route (Swift shim or signed app) and whether the host may run
   Rust on macOS hardware. The third, whether the T0 no-password mode needs user presence (2.5 D3), was decided by the project owner: it does. The factor derivations are own constructions and need the security-lead's
-  review (threat model section 3.1).
+  review (threat model section 3).
 - Spec: `docs/architecture/v1-design.md` §2.1 (`platform`), §3.3, §3.4, §3.5, §8 (S6), §9. The values and rules of
   the second factor are in section 2 of this page.
 - Inputs: spike S6 report (not in the public tree), ADR 0002 section 2.5.1, ADR 0002 section 2.6.1 (the factor port and the unlock labels), ADR 0001 section 2.4.1

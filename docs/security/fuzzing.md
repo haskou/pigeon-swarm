@@ -106,7 +106,7 @@ types, never a seam of the adapter. A reply that does not decode proves nothing.
 | --- | --- |
 | O1 | Every header string (path, interface, member, error name, destination, sender) passes its checked constructor and is UTF-8; every path of a directly typed reply passes `ObjectPath::try_from`; every string carried in a `Variant` is UTF-8. |
 | O2 | Every client frame is a call of the closed list of its operation, in its order: the sent sequence is a prefix of one of the sequences of the operation, with the argument rules (the one unlocked match, the `ReadAlias` collection, the `OpenSession` path, `replace = false`, the listed collections and marks). `Hello` first, `Prompt` never. The mark window (spec section 3.15.5, The bus): a read and a removal send the exact search of the mark of the name first, a create sends it after the empty name search and right before `CreateItem`; nothing follows a mark search that does not decode or lists the mark only locked; the same mark search closes the operation; nothing follows the closing mark search. The witness of a name (spec section 3.15.5): a create sends the `CreateItem` of the witness (same collection and session, exactly the witness attributes of the name, an empty secret, no replace) only after the item `CreateItem` decoded an item other than `/` and the prompt `/`, and the closing mark search only after the witness `CreateItem` decoded the same way. After a proven absence a read sends the witness search only when the opening mark search found the mark unlocked, and the closing mark search only when the witness search lists one unlocked witness; with no mark nothing follows the proof. A removal after a proven absence sends the witness search when the opening mark search found the mark, then the closing mark search when it lists nothing or one unlocked witness; with no mark the closing mark search follows the proof. A removal of a present item sends, after the `Delete` of the item answered `/` (or `UnknownMethod`, then the name search again listing nothing), the witness search; one unlocked witness allows its `Delete` on that path and, once it answered `/`, the closing mark search; an empty listing allows the closing mark search; anything else stops. After the search of every mark, `prepare` follows the counts of the product (`check_mark_counts`): only an empty listing allows `OpenSession`, `ReadAlias` and the `CreateItem` of a mark with a canonical store tag; 1 to 3 listed marks with at least one unlocked allow the `Get` of each unlocked mark in order, each after the previous one decoded with a canonical tag; an undecodable listing, more than 3 marks or locked marks only allow nothing. |
-| O3 | The first Secret Service call goes to `org.freedesktop.secrets`; only its reply, when it is a method return, pins the owner, and every later call goes byte for byte to that sender, never to `org.freedesktop.secrets` again. A pinnable sender is a unique name, or the bus daemon name `org.freedesktop.DBus` that `zbus` 6.2.1 parses as unique (no connection can own it; holder SL-HOLD-PS958-r3). After a first reply without a sender, or an error, no call follows, and a reply without a sender ends the operation as `Temporary(Unclassified)`. |
+| O3 | The first Secret Service call goes to `org.freedesktop.secrets`; only its reply, when it is a method return, pins the owner, and every later call goes byte for byte to that sender, never to `org.freedesktop.secrets` again. A pinnable sender is a unique name, or the bus daemon name `org.freedesktop.DBus` that `zbus` 6.2.1 parses as unique (no connection can own it). After a first reply without a sender, or an error, no call follows, and a reply without a sender ends the operation as `Temporary(Unclassified)`. |
 | O4 | `Absent` only from `ServiceUnknown` or `NameHasNoOwner` at step 1 or 2; the same names at step 3 or later (an owner that left) are `Temporary(ServiceInterrupted)` in every operation. |
 | O5 | Key loss only on a read, only as `KeyMissing`, only with a name search that found nothing, a default collection, at least one collection, every collection unlocked, the unlocked mark of the name here, a witness search after the proof that lists one unlocked witness and nothing locked, and no error reply. |
 | O6 | A removal retires the record only on `Deleted` (one unlocked match, `Delete` answered `/`, or answered `UnknownMethod` with a name search after it that lists nothing; then a decoded witness search that lists nothing, or one unlocked witness whose `Delete` answered `/`) or `AbsentFinal` (a name of another boot, the facts of O5, the witness included); a name of this boot never gets `AbsentFinal`, and any other result that `retires_the_record` lets retire is itself a breach (an exhaustive match). |
@@ -224,7 +224,7 @@ harness is fixed, the input is kept as a seed, and the run is repeated.
   --debug-assertions`, fuzzer stderr that does not reach the caller, an output folder the run user cannot
   write (refused with its fix) and an output folder that cannot be made (the fuzzer does not start).
 - The harness tests (`fuzz/tests/parser.rs`, `fuzz/tests/reply.rs`) run each oracle on planned inputs.
-- The three targets of the T1 adapter fuzz the D-Bus and Secret Service reply parser of the adapter, which is local hostile IPC input and not network input, so all of `fuzz/**` is kept (R1 h of the line-count audit). The group run runs `just fuzz-check` for a change of `fuzz/`, of any file of `crates/platform/`, of a manifest or another build shape, or of a path that selects everything (`docs/dev.md`, "What the diff selects"): one trigger for every target of `fuzz/`, the decoder targets included, since `fuzz/` is one crate.
+- The three targets of the T1 adapter fuzz the D-Bus and Secret Service reply parser of the adapter, which is local hostile IPC input and not network input, so all of `fuzz/**` is kept. The group run runs `just fuzz-check` for a change of `fuzz/`, of any file of `crates/platform/`, of a manifest or another build shape, or of a path that selects everything (`docs/dev.md`, "What the diff selects"): one trigger for every target of `fuzz/`, the decoder targets included, since `fuzz/` is one crate.
 
 ## Decoder targets
 
@@ -302,7 +302,7 @@ panic text names the oracle, the decoder, lengths and offsets, never input bytes
 stop class of the run; the finding is then ranked by its impact: a second encoding of a value that is
 signed or hashed, a read past a cap, a budget not handed back and an open of a forged message are HIGH, a
 second encoding of a value nothing signs or hashes is LOW. Every crash becomes a finding here, a test of
-`fuzz/tests/decoders.rs` that replays its bytes, and a card.
+`fuzz/tests/decoders.rs` that replays its bytes, and a task.
 
 The short run is `fuzz/tests/decoders.rs`, inside `just fuzz-check`: every family's `run` over its seeds
 and a fixed set of mutations of them, with every oracle armed; it shows that every decoder accepts some
@@ -421,13 +421,13 @@ Per operation of `secret_service_reply` (from the last `pigeon-fuzz: operations`
 | `remove` | 983 567 | 80 770 | 12 177 |
 
 Run of Gate M1, 2026-11-22: one hour per target, all 13 targets, in four parallel calls as in "Running",
-fresh output folders on the card's volume. Eight targets passed in the first call set (commit base
+fresh output folders. Eight targets passed in the first call set (commit base
 `4da5695c`); a host restart cut `message_layers`, `contact_card` and `opened_payload`, `key_files` had not
 started, and `secret_service_reply` stopped on harness fault H1 ("Harness faults"). Those five ran again on
 the tree with the fix of H1 (commit base `114f798b`). From each run base to the Gate tree no product source
 a fuzzed decoder reads changed, and `url` 2.5.9 reaches no fuzzed decoder, so the results carry over to the
 Gate tree. `just fuzz-run 30 canary` exited 1 with its artifact before each call set. The logs are kept
-beside the repository (`new-pigeon-swarm-wt/scratch/`). The status lines of libFuzzer carry no clock, so the
+outside the repository. The status lines of libFuzzer carry no clock, so the
 50 and 60 minute columns use the last status line whose executions over its average rate stay under 3000 s
 and 3600 s; the corpus is the `corp:` count of the last status line; the largest input is the `max_len`
 libFuzzer reports at start (`-max_len` is not set; it is the largest seed, each family's over-cap seed, or

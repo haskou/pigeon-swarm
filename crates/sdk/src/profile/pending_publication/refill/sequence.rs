@@ -4,9 +4,12 @@
 //! so a stop never lets a number be used twice. It is one above the larger of
 //! the highest sequence sent to this node (`pigeon_store::batch_sequence`) and
 //! the highest signed anywhere (`publication.signed.v1`, the floor of a first
-//! batch, re-sign or move).
+//! batch, re-sign or move). A malformed record of the node is replaced by a
+//! number above the signed counter; a `STALE` floor only applies its window
+//! above that counter (ADR 0014 section 2.6.2, "Recovery of a malformed
+//! record").
 
-use pigeon_core::registration::resign::{FIRST_SIGNED, after_stale, successor};
+use pigeon_core::registration::resign::{FIRST_SIGNED, SignedFloor, after_stale, successor};
 use pigeon_store::{
     batch_sequence,
     error::{BatchSequenceError, StoreError},
@@ -21,7 +24,8 @@ use crate::profile::{
 pub(super) struct Reserved {
     /// The highest sequence this device had signed when the number was taken
     /// (`own_sequence`): the list of a node is offered only while it is the
-    /// sequence of that list.
+    /// sequence of that list. After a recovery it is the recovered number, which
+    /// no list has, so the keys held back for the node are retired.
     pub(super) own: u64,
     /// The number to sign the batch at.
     pub(super) sequence: u64,
@@ -53,43 +57,97 @@ pub(super) enum Start {
     AfterStale(Option<u64>),
 }
 
-/// Takes the sequence for `node_peer_id` from `start` and records it with
-/// `record_sent`, reading again when another handle recorded one first. Errors:
-/// `NoBatchSequence`, `NodeFault` for an unanswered `STALE` floor,
-/// `SequenceContended` after [`SWAP_ROUNDS`] lost races, and the counter-read
-/// errors.
+/// Takes the sequence for `node_peer_id` from `start` and records it, reading
+/// again when another handle recorded one first. Errors: `NoBatchSequence`,
+/// `NodeFault` for an unanswered `STALE` floor, `SequenceContended` after
+/// [`SWAP_ROUNDS`] lost races, the counter-read errors, and
+/// `BatchSequenceMalformed` for a malformed record with no counter.
 pub(super) fn reserve(
     profile: &Profile,
     node_peer_id: &[u8],
     start: Start,
 ) -> Result<Reserved, RefillError> {
     for _ in 0..SWAP_ROUNDS {
-        let highest_sent = batch_sequence::highest_sent(&profile.database, node_peer_id)?;
-        let floor = StoredFloor::read(profile, FIRST_SIGNED)?;
-        let own = own_sequence(highest_sent, floor.floor.batch_sequence);
-        let sequence = match start {
-            Start::Next => successor(own).ok_or(RefillError::NoBatchSequence)?,
-            Start::AfterStale(current) => after_stale(own, current)
-                .map_err(|refusal| RefillError::NodeFault(refusal.into()))?,
-        };
-        between_read_and_record();
-        match batch_sequence::record_sent(&profile.database, node_peer_id, sequence) {
-            Ok(()) => {
-                return Ok(Reserved {
-                    own,
-                    sequence,
-                    floor,
-                });
+        let reserved = match batch_sequence::highest_sent(&profile.database, node_peer_id) {
+            Ok(highest_sent) => reserve_above(profile, node_peer_id, start, highest_sent)?,
+            Err(StoreError::BatchSequence(BatchSequenceError::BatchSequenceMalformed)) => {
+                recover(profile, node_peer_id, start)?
             }
-            // Another handle recorded a number meanwhile: read again.
-            Err(StoreError::BatchSequence(
-                BatchSequenceError::BatchSequenceChanged
-                | BatchSequenceError::BatchSequenceNotHigher,
-            )) => {}
             Err(error) => return Err(error.into()),
+        };
+        if let Some(reserved) = reserved {
+            return Ok(reserved);
         }
     }
     Err(RefillError::SequenceContended)
+}
+
+/// Records the number above `highest_sent` and the signed counter; `None` when
+/// another handle recorded one meanwhile.
+fn reserve_above(
+    profile: &Profile,
+    node_peer_id: &[u8],
+    start: Start,
+    highest_sent: Option<u64>,
+) -> Result<Option<Reserved>, RefillError> {
+    let floor = StoredFloor::read(profile, FIRST_SIGNED)?;
+    let own = own_sequence(highest_sent, floor.floor.batch_sequence);
+    let sequence = number_from(start, own)?;
+    between_read_and_record();
+    match batch_sequence::record_sent(&profile.database, node_peer_id, sequence) {
+        Ok(()) => Ok(Some(Reserved {
+            own,
+            sequence,
+            floor,
+        })),
+        Err(StoreError::BatchSequence(
+            BatchSequenceError::BatchSequenceChanged | BatchSequenceError::BatchSequenceNotHigher,
+        )) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Replaces the malformed record of `node_peer_id` by the number `start` gives
+/// above the signed counter, which is at or above every sequence this device
+/// signed; `None` when another handle wrote the record meanwhile. A device with
+/// no counter cannot know what it signed, so nothing is guessed or written.
+fn recover(
+    profile: &Profile,
+    node_peer_id: &[u8],
+    start: Start,
+) -> Result<Option<Reserved>, RefillError> {
+    let Some(malformed) = batch_sequence::malformed_record(&profile.database, node_peer_id)? else {
+        return Ok(None);
+    };
+    let floor = StoredFloor::read(profile, SignedFloor::NOTHING)?;
+    // A stored counter is at least 1, so nothing signed means no record.
+    if floor.floor.batch_sequence == SignedFloor::NOTHING.batch_sequence {
+        return Err(StoreError::BatchSequence(BatchSequenceError::BatchSequenceMalformed).into());
+    }
+    let sequence = number_from(start, floor.floor.batch_sequence)?;
+    between_read_and_record();
+    match batch_sequence::replace_malformed(&profile.database, &malformed, sequence) {
+        Ok(()) => {
+            tracing::warn!("a malformed batch sequence record was replaced");
+            Ok(Some(Reserved {
+                own: sequence,
+                sequence,
+                floor,
+            }))
+        }
+        Err(StoreError::BatchSequence(BatchSequenceError::BatchSequenceChanged)) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// The number to sign from `start` when `own` is the highest one signed.
+fn number_from(start: Start, own: u64) -> Result<u64, RefillError> {
+    match start {
+        Start::Next => successor(own).ok_or(RefillError::NoBatchSequence),
+        Start::AfterStale(current) => {
+            after_stale(own, current).map_err(|refusal| RefillError::NodeFault(refusal.into()))
+        }
+    }
 }
 
 /// Runs between reading the highest sequence and recording the next, so a test

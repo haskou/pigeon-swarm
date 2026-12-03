@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What one read hands the checks (ADR 0025 section 2.8.3, N6): the fresh
 //! blobs, the names to confirm and whether the answer was full. The rule that
-//! says full is in `read_answer/tests.rs`.
+//! says full is in `read_answer/tests.rs`. It also tests when the check code is
+//! shown and which bundle it is made from, and the polling floor.
 
+use pigeon_crypto::identity_records::linking_bundle::{
+    bundle::LinkingBundle, verified::VerifiedLinkingBundle,
+};
 use pigeon_platform::clock::ManualClock;
 
 use super::*;
@@ -83,14 +87,29 @@ async fn published_invitation_on_a_clock() -> (
 }
 
 #[tokio::test]
-async fn the_check_code_is_the_one_of_the_invitations_own_temporary_id() {
-    let (invitation, _node, _clock) = published_invitation_on_a_clock().await;
-    let temporary_id = invitation.identity().expect("live").temporary_id();
+async fn after_a_corrected_time_the_check_code_is_the_one_of_the_accepted_bundle() {
+    let clock = manual_clock();
+    let own_time_ms = millis_now(clock.as_ref());
+    let node_time_ms = own_time_ms + 400_000;
+    let placeholder = NewDevice::new(clock.as_ref(), own_time_ms);
+    let (address, peer) = node_address();
+    let connector = ScriptedConnector::serving(&peer, &placeholder.bundle);
+    connector.refuse_publishes_with(vec![TransportError::TimestampRefused { node_time_ms }]);
+    let mut node = connector.connect_linking(&address).await.expect("node");
 
-    assert_eq!(
-        invitation.check_code(),
-        Ok(CheckCode::of_temporary_id(&temporary_id))
-    );
+    let invitation = Invitation::publish(connector, &[address], clock as _)
+        .await
+        .expect("the corrected bundle is accepted");
+
+    let temporary_id = invitation.identity().expect("live").temporary_id();
+    let bytes = node
+        .fetch_linking_bundle(temporary_id.as_bytes())
+        .await
+        .expect("the bundle the node accepted");
+    let bundle = LinkingBundle::parse(bytes.as_bytes()).expect("parses");
+    let accepted = VerifiedLinkingBundle::verify(bundle).expect("verifies");
+    assert_eq!(accepted.created_at_ms(), node_time_ms, "the corrected one");
+    assert_eq!(invitation.check_code(), Ok(CheckCode::of_bundle(&accepted)));
 }
 
 #[tokio::test]

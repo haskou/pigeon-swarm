@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The check code the new device shows beside its code (spec section 3.2,
-//! step 1: computed from its own key): the same 80 bits the existing device
+//! step 1: computed from its own bundle): the same 80 bits the existing device
 //! computes from the bundle it fetched for that code (ADR 0025 section 2.7,
 //! E8), shown exactly while the code is, and the new value after a restart.
 

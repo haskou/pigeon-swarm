@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The account number of the new device at step 3 (ADR 0025 section 10 step 3
 //! and sections 2.8.3, 2.8.4 and 2.7): the check code of the account the
-//! accepted provisioning carries, never the step-2 check code of the temporary
-//! id. The test whose linking is `Waiting` needs a real node and is in
+//! accepted provisioning carries, never the step-2 check code of the linking
+//! bundle. The test whose linking is `Waiting` needs a real node and is in
 //! `tests/it/linking_new_device/observer.rs`.
 
 use pigeon_core::account::seed_account_keys;
@@ -47,7 +47,7 @@ async fn the_new_device_account_number_is_not_the_step_two_check_code() {
     assert_ne!(
         shown.to_display_text(),
         step_two,
-        "step 3 does not repeat the check code of the temporary id"
+        "step 3 does not repeat the check code of the linking bundle"
     );
     assert!(
         !shown.matches(&step_two),

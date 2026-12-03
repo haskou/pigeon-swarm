@@ -15,11 +15,17 @@ Read this before you rely on anything in this repository.
   libsignal is audited. For OpenMLS only the protocol core was audited; its crypto provider, its storage
   provider and the way Pigeon Swarm binds an OpenMLS credential to a libsignal identity were not (section 3.1
   of the [threat model](docs/security/threat-model.md#31-risks-and-points-to-verify)).
-- Two custom constructions are still **Proposed** and have open findings from the project's own security
-  review: the binding of the OpenMLS credential to the libsignal identity
-  ([ADR 0006](docs/adr/0006-openmls-for-communities.md), section 2.4) and the sealed rendezvous records that let
-  the members of a private network find each other ([ADR 0010](docs/adr/0010-rendezvous-on-amino.md),
-  section 2.3). Do not rely on either. Reports about them are welcome.
+- The binding of the OpenMLS credential to the libsignal identity
+  ([ADR 0006](docs/adr/0006-openmls-for-communities.md), section 2.4) is still **Proposed**, is not built and has
+  open findings from the project's own security review. The sealed rendezvous records that let the members of a
+  private network find each other ([ADR 0010](docs/adr/0010-rendezvous-on-amino.md), section 2.3) are an accepted
+  design, except section 2.3.2, which is **Proposed**; they are not built. The node ownership attestation, the
+  administrator consent and the reclaim code
+  ([ADR 0023](docs/adr/0023-node-reclaim-and-administrator-replacement.md)) are **Proposed** and not built. Do not
+  rely on any of these designs. Section 3 of the
+  [threat model](docs/security/threat-model.md#3-custom-constructions-that-need-external-review) lists the custom
+  constructions that need external review, built and not built. None of them has had an external review. Reports
+  about them are welcome.
 - The web client is designed ([ADR 0005](docs/adr/0005-web-client.md)) but **not built**. No web build exists
   yet, so there is nothing to test there.
 

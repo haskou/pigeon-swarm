@@ -91,6 +91,7 @@ struct Live<N> {
     /// the check E2) by the next read.
     node: Option<N>,
     code: LinkingCode,
+    check_code: CheckCode,
     published_at: SystemTime,
     /// The names of the blobs already handed out, by `SHA-256` of the bytes.
     /// Never shrinks during one invitation, and a restart makes it new.
@@ -103,6 +104,7 @@ impl<N> From<Published<N>> for Live<N> {
             identity: published.identity,
             node: Some(published.node),
             code: published.code,
+            check_code: published.check_code,
             published_at: published.at,
             handed_out: HashSet::new(),
         }
@@ -163,18 +165,16 @@ impl<C: LinkingConnector> Invitation<C> {
         self.live_showing().map(|live| &live.code)
     }
 
-    /// The check code to show beside the code (spec section 3.2, step 1): the
-    /// check code of the temporary id of this invitation's own temporary
-    /// identity, the same 80 bits the existing device computes from the bundle
-    /// it fetched and verified. It is shown exactly while [`Invitation::code`]
-    /// is.
+    /// The check code to show beside the code (ADR 0025 section 9.3): of the
+    /// bundle the node accepted, the same 80 bits the existing device computes
+    /// from the bundle it fetched and verified. It is shown exactly while
+    /// [`Invitation::code`] is.
     ///
     /// # Errors
     ///
     /// As [`Invitation::code`].
     pub fn check_code(&self) -> Result<CheckCode, LinkingError> {
-        self.live_showing()
-            .map(|live| CheckCode::of_temporary_id(&live.identity.temporary_id()))
+        self.live_showing().map(|live| live.check_code.clone())
     }
 
     /// The live state while the code may be shown: the one phase gate of

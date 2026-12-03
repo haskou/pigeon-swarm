@@ -21,7 +21,7 @@ use super::{
 };
 use crate::{directory::PrekeyReceipt, error::SdkError, test_signing};
 
-const OTHER_NODE: &[u8] = b"another node";
+pub(super) const OTHER_NODE: &[u8] = b"another node";
 
 fn refuses() -> PoolNode {
     PoolNode::answering(60, Answer::Refuse(ErrorCode::QuotaExceeded))
@@ -32,7 +32,7 @@ fn receipt(stored: u32, rejected: u32) -> PrekeyReceipt {
 }
 
 /// A device of 60 keys whose first refill of 40 was refused: the 40 are listed.
-async fn with_forty_listed() -> (Device, Vec<u32>) {
+pub(super) async fn with_forty_listed() -> (Device, Vec<u32>) {
     let device = Device::published(60);
     let (outcome, node) = refill(&device.profile, refuses()).await;
     assert!(outcome.is_err());
@@ -43,7 +43,7 @@ async fn with_forty_listed() -> (Device, Vec<u32>) {
 
 /// The device removed by a list its account signed without it (the first list
 /// of the account is kept first, as the creation does).
-fn remove_this_device(device: &Device) {
+pub(super) fn remove_this_device(device: &Device) {
     let profile = &device.profile;
     let seed = seed_bytes();
     let account = profile.account(seed).unwrap();

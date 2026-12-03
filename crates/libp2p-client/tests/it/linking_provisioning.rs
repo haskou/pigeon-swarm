@@ -98,9 +98,9 @@ fn device_timed_by(clock: &Arc<ManualClock>, monotonic: &Arc<ManualMonotonic>) -
     )
 }
 
-/// The check code the new device shows for its temporary id.
+/// The check code the new device shows for its bundle.
 fn shown_by(new: &NewDevice) -> String {
-    CheckCode::of_temporary_id(&new.identity.temporary_id()).to_display_text()
+    CheckCode::of_bundle(&new.bundle).to_display_text()
 }
 
 #[tokio::test]

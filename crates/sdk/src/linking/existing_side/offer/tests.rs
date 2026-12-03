@@ -8,7 +8,9 @@ use std::sync::Arc;
 use libp2p_identity::PeerId;
 use pigeon_crypto::{
     clock::Clock,
-    identity_records::linking_bundle::{bundle::LinkingBundle, error::LinkingBundleError},
+    identity_records::linking_bundle::{
+        bundle::LinkingBundle, error::LinkingBundleError, temporary::sign_linking_bundle,
+    },
 };
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::mailbox_v1::{ErrorCode, LinkingBundleBytes};
@@ -68,16 +70,13 @@ fn error_of<N>(result: Result<LinkingOffer<N>, LinkingError>) -> LinkingError {
 }
 
 #[tokio::test]
-async fn a_good_code_gives_an_offer_with_the_check_code_of_the_derived_temporary_id() {
+async fn a_good_code_gives_an_offer_with_the_check_code_of_the_fetched_bundle() {
     let scene = scene();
     let offer = offer_of(&scene, &scene.code, &mut SentAccounts::default())
         .await
         .expect("offer");
     assert_eq!(offer.temporary_id(), scene.new.bundle.temporary_id());
-    assert_eq!(
-        offer.check_code(),
-        &CheckCode::of_temporary_id(scene.new.bundle.temporary_id())
-    );
+    assert_eq!(offer.check_code(), &CheckCode::of_bundle(&scene.new.bundle));
 }
 
 #[tokio::test]
@@ -256,9 +255,38 @@ async fn e8_the_typed_check_code_must_be_the_one_of_the_fetched_bundle() {
         .await
         .expect("offer");
     let other = NewDevice::new(scene.clock.as_ref(), millis_now(scene.clock.as_ref()));
-    let another = CheckCode::of_temporary_id(other.bundle.temporary_id()).to_display_text();
+    let another = CheckCode::of_bundle(&other.bundle).to_display_text();
     assert!(matches!(
         offer.confirm_typed(&another),
+        Err(LinkingError::CheckCodeMismatch)
+    ));
+}
+
+/// The attacker holds the private key of the temporary identity: it signs a
+/// second bundle and writes the code for it (ADR 0025 section 9.3). Every check
+/// up to E7 passes, and only the check code tells the bundles apart.
+#[tokio::test]
+async fn a_second_bundle_of_the_same_temporary_identity_shows_another_check_code() {
+    let scene = scene();
+    let genuine = offer_from(&scene).await.check_code().clone();
+    let created = scene.new.bundle.created_at_ms() + 1;
+    let second = sign_linking_bundle(&scene.new.identity, created).expect("second bundle");
+    let (address, peer) = node_address();
+    let connector = ScriptedConnector::serving(&peer, &second);
+
+    let offer = fetch_offer(
+        &connector,
+        &code_text(&address, &second, NONCE),
+        scene.clock.as_ref(),
+        &mut SentAccounts::default(),
+    )
+    .await
+    .expect("the second bundle passes E1 to E7");
+
+    assert_eq!(offer.temporary_id(), scene.new.bundle.temporary_id());
+    assert_ne!(offer.check_code(), &genuine);
+    assert!(matches!(
+        offer.confirm_typed(&genuine.to_display_text()),
         Err(LinkingError::CheckCodeMismatch)
     ));
 }
@@ -284,7 +312,7 @@ async fn e8_a_pasted_code_is_confirmed_by_the_users_yes_to_the_shown_check_code(
     let offer = offer_from(&scene).await;
     assert_eq!(
         offer.check_code(),
-        &CheckCode::of_temporary_id(scene.new.bundle.temporary_id()),
+        &CheckCode::of_bundle(&scene.new.bundle),
         "the code the question shows is the fetched bundle's"
     );
 

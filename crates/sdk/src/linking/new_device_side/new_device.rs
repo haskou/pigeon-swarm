@@ -137,11 +137,10 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
         self.machine.code().map_err(sdk_error)
     }
 
-    /// The check code to show beside the code (spec section 3.2, step 1: the
-    /// new device computes it from its own key): the check code of the
-    /// temporary id of this invitation's own temporary identity, the same 80
-    /// bits the existing device computes from the bundle it fetched and
-    /// verified ([`LinkingOffer::check_code`](crate::linking::LinkingOffer::check_code)).
+    /// The check code to show beside the code (ADR 0025 section 10 step 1: the
+    /// new device computes it from its own bundle): the check code of the bundle
+    /// the node accepted, the same 80 bits the existing device computes from the
+    /// bundle it fetched and verified ([`LinkingOffer::check_code`](crate::linking::LinkingOffer::check_code)).
     /// Shown exactly while [`Self::code`] is; after [`Watch::Restarted`] it is
     /// the check code of the new code.
     ///

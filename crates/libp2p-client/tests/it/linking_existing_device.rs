@@ -34,7 +34,7 @@ use pigeon_crypto::{
         identity_doc::VerifiedIdentityDoc,
         linking_bundle::{
             temporary::{TemporaryIdentity, sign_linking_bundle},
-            verified::LINKING_DEVICE_ID,
+            verified::{LINKING_DEVICE_ID, VerifiedLinkingBundle},
         },
     },
     mailbox_write_key::MailboxWriteKey,
@@ -161,6 +161,7 @@ async fn directory_of(
 /// The new device: its temporary identity, published at `address`.
 struct NewDevice {
     identity: TemporaryIdentity,
+    bundle: VerifiedLinkingBundle,
     code: zeroize::Zeroizing<String>,
 }
 
@@ -179,7 +180,11 @@ async fn new_device_publishing(address: &str) -> NewDevice {
         .unwrap()
         .to_text()
     });
-    NewDevice { identity, code }
+    NewDevice {
+        identity,
+        bundle,
+        code,
+    }
 }
 
 fn write_grant(network: &[u8]) -> WriteGrant {
@@ -205,7 +210,7 @@ async fn provisioned(
         .offer(&Libp2pConnector, &new.code)
         .await
         .unwrap();
-    let shown = CheckCode::of_temporary_id(&new.identity.temporary_id()).to_display_text();
+    let shown = CheckCode::of_bundle(&new.bundle).to_display_text();
     let confirmed = offer.confirm_typed(&shown).unwrap();
     linking
         .lock()

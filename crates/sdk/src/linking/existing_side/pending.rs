@@ -165,7 +165,7 @@ impl PendingLinking {
     /// code of this device's own account (the account the provisioning was sent
     /// for, [`PendingLinking::authorized_for`]), which the user compares with
     /// what the new device shows. It is not the step-2 check code of the
-    /// temporary account and not the safety number of a contact.
+    /// linking bundle and not the safety number of a contact.
     ///
     /// It exists only while this linking is pending: the linking state hands
     /// out a `PendingLinking` only until the timeout of

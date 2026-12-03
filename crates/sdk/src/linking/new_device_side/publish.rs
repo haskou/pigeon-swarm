@@ -18,16 +18,18 @@ use pigeon_crypto::{
 use crate::{
     error::TransportError,
     linking::{LinkingError, connect_to_node, wire::now_ms},
-    linking_code::{LinkingCode, check_node_address},
+    linking_code::{CheckCode, LinkingCode, check_node_address},
     port::{LinkingConnector, LinkingNode},
 };
 
 /// An invitation that a node holds: the values, the connection that published
-/// them, and the code that names the node.
+/// them, the code that names the node and its check code.
 pub(super) struct Published<N> {
     pub(super) identity: TemporaryIdentity,
     pub(super) node: N,
     pub(super) code: LinkingCode,
+    /// Of the bundle the node accepted: the corrected one after a time refusal.
+    pub(super) check_code: CheckCode,
     /// When the node accepted the bundle, on the local clock. The node's
     /// windows start at its own receipt, a round trip earlier, so the node
     /// forgets the invitation no later than this device does.
@@ -54,11 +56,12 @@ pub(super) async fn publish_first<C: LinkingConnector>(
     let mut last_error = LinkingError::NoNodeAddress;
     for address in candidates {
         match publish_at(connector, &identity, address, clock).await {
-            Ok((node, code)) => {
+            Ok((node, code, check_code)) => {
                 return Ok(Published {
                     identity,
                     node,
                     code,
+                    check_code,
                     at: clock.now(),
                 });
             }
@@ -78,13 +81,14 @@ const fn refusal_of_one_node(error: &LinkingError) -> bool {
     )
 }
 
-/// Publishes at one node and returns the connection and the code.
+/// Publishes at one node and returns the connection, the code and the check
+/// code of the accepted bundle.
 async fn publish_at<C: LinkingConnector>(
     connector: &C,
     identity: &TemporaryIdentity,
     address: &str,
     clock: &dyn Clock,
-) -> Result<(C::Node, LinkingCode), LinkingError> {
+) -> Result<(C::Node, LinkingCode, CheckCode), LinkingError> {
     // Checked before anything is sent: no bundle is published for an address
     // that cannot go into its code.
     check_node_address(address)?;
@@ -101,7 +105,7 @@ async fn publish_at<C: LinkingConnector>(
             *nonce,
         )
     })?;
-    Ok((node, code))
+    Ok((node, code, CheckCode::of_bundle(&bundle)))
 }
 
 /// Signs and publishes; when the node refuses the time, signs again with the

@@ -9,8 +9,8 @@
 //! the derived temporary id equals the code's; E6 the bundle is dated within `W` of this clock; E7
 //! this device did not provision that temporary id lately.
 //!
-//! The check code comes from the temporary id derived in E5, never an `AccountId` (spec section
-//! 3.13.7). The user says it equals the one the new device shows
+//! The check code comes from the bundle verified in E4 and E5, never from the code text (ADR 0025
+//! section 9.3). The user says it equals the one the new device shows
 //! ([`LinkingOffer::confirm_displayed_match`]) or types it ([`LinkingOffer::confirm_typed`]); only
 //! a [`ConfirmedOffer`] can be sent, whichever way the text reached the device (spec section 3.2,
 //! step 2; section 3.8.6, E8).
@@ -80,8 +80,8 @@ pub struct ConfirmedOffer<N> {
 }
 
 impl<N> LinkingOffer<N> {
-    /// The check code, from the temporary id derived from the verified bundle. The
-    /// device shows it and asks whether the new device shows the same.
+    /// The check code, from the verified bundle. The device shows it and asks
+    /// whether the new device shows the same.
     #[must_use]
     pub const fn check_code(&self) -> &CheckCode {
         &self.check_code
@@ -163,7 +163,7 @@ pub(super) async fn fetch_offer<C: LinkingConnector>(
     Ok(LinkingOffer {
         node,
         target: VerifiedLinkingTarget::from_verified_bundle(&verified)?,
-        check_code: CheckCode::of_temporary_id(verified.temporary_id()),
+        check_code: CheckCode::of_bundle(&verified),
         nonce: Zeroizing::new(*code.nonce()),
         bundle: verified,
     })

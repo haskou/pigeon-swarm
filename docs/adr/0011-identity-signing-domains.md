@@ -5,12 +5,12 @@
   - 2.1 to 2.6: Accepted. The domain strings of `IdentityDoc`, `DeviceList`, `Profile` and the governance-log
     operation are decisions of this ADR, taken because neither the spec nor any other ADR fixed them;
     `pigeon.mls-binding.v1` comes from the design that is not built yet. The CB1 block of 2.6 (the bound reply session): **Accepted**
-    (independent security review and a spike).
+    (a security review inside the project and a spike; no external review yet).
   - 2.7, the governance log's spine, epochs and fork choice with finality: **Accepted as a design**. The
     **external review** that the design that is not built yet asks for the governance log is **still pending**, and the witnessed finality
     of the design that is not built yet (ADR 0024, Proposed) extends 2.7. Its finding G1 is resolved by design (option B;
     ADR 0024).
-  - Custom constructions: CB1 (2.6, independently reviewed), the governance log (2.7, external review pending) and
+  - Custom constructions: CB1 (2.6, reviewed inside the project; external review pending), the governance log (2.7, external review pending) and
     the tombstone compaction of the `DeviceList` (2.6.1, a signed checkpoint floor; designed by the security lead,
     reviewed with its code).
 - Spec: the values and rules of the governance log and of `HandleEntry` are not built yet, and those of the mailbox
@@ -447,8 +447,8 @@ impossible.
 
 #### 2.6.3 The bound reply session CB1
 
-Status: **Accepted (independent security review and a spike). Custom construction (CW1): the
-review was by a reviewer who is not its author; no CRITICAL, HIGH or MEDIUM finding is open, and its LOW findings are
+Status: **Accepted (a security review inside the project and a spike; no external review yet). Custom construction (CW1): the
+review was by a project reviewer who is not its author; no CRITICAL, HIGH or MEDIUM finding is open, and its LOW findings are
 applied.** Primitives: libsignal `XEdDSA` through `DeviceAuthKey::sign` and `DeviceAuthPublicKey::verify`. No new
 primitive, no new key, no new randomness: the signature randomness is row 15 of ADR 0013 (hedged by libsignal), so ADR
 0013 does not change.
@@ -483,7 +483,7 @@ exists without a device key.
   under "Not protected in v1". To limit the proof to the responder's own device, the responder **discards the binding
   signature right after verifying it**: it is never stored, forwarded, synced to its other devices, logged or exported
   (the initiator does not store it either, I1). A deniable binding was considered and not taken (alternatives below); the
-  independent review weighed it again.
+  project's security review weighed it again.
 - Post-quantum authentication: the device authentication key has no post-quantum signature (ADR 0012 §2.8, "What it
   does not give"). An adversary able to forge it could also break PQXDH's own classical authentication, so CB1 is not
   the weaker link.
@@ -576,7 +576,7 @@ The spike measures the signing, verification and second-open times; no rule here
 - **A signature by the identity key:** every device shares it, so it proves nothing about the device.
 - **A deniable MAC binding** (a key derived from `X25519` of the two device keys, over the same fields): it keeps
   deniability, but it is a new key-derivation construction, uses the device key for both signing and key agreement,
-  and gives key-compromise impersonation to whoever holds the responder's device key. The user accepted the signature; the independent review weighed this alternative; a swap is a new domain and a new frame version, nothing else in CB1
+  and gives key-compromise impersonation to whoever holds the responder's device key. The user accepted the signature; the project's security review weighed this alternative; a swap is a new domain and a new frame version, nothing else in CB1
   changes.
 - **A bundle fetch as the only binding** (the provenance rule): every session stays one-way.
 - **A signature over a hash of the transcript or of the whole `PreKeySignalMessage`:** the base key alone names the
@@ -822,7 +822,7 @@ This is the "otherwise right after" case of point 6.5: the decryption runs befor
 
 ##### The bound reply session CB1
 
-CB1 is a custom construction, Accepted after an independent security review and a spike. Primitives: libsignal `XEdDSA` through `DeviceAuthKey::sign` and `DeviceAuthPublicKey::verify` (`crates/crypto/src/device_auth.rs`). No new primitive, no new key, no new randomness: the signature randomness is row 15 of ADR 0013 (hedged by libsignal). The **initiator** is the sender of the first message, the **responder** its receiver. The initiator proves, inside the encryption, that the holder of the claimed device's authentication key started that very session state, so the responder can reply on it and the session becomes two-way.
+CB1 is a custom construction, Accepted after a security review inside the project and a spike; no external review yet. Primitives: libsignal `XEdDSA` through `DeviceAuthKey::sign` and `DeviceAuthPublicKey::verify` (`crates/crypto/src/device_auth.rs`). No new primitive, no new key, no new randomness: the signature randomness is row 15 of ADR 0013 (hedged by libsignal). The **initiator** is the sender of the first message, the **responder** its receiver. The initiator proves, inside the encryption, that the holder of the claimed device's authentication key started that very session state, so the responder can reply on it and the session becomes two-way.
 
 **The provenance rule.** A session state is used to **send** to a device only if (a) this client started it from that device's verified `RemoteDevice` bundle (`Session::initiate_to_device_with_registration_id`), or (b) an inbound first message created it **and** that message's CB1 binding verified under that device's key, and the record is **send-ready** (R1 to R4 below: after (b), a `DeviceList` fetched from a node was processed first). A check of a session's key label cannot tell a state started by a stale device from one started by the current holder (the label is supplied by the caller and always equals the active holder), so the rule is about how a session state was made, not what it is labelled.
 - An inbound session state without a valid binding is **never stored**: the unbound first message is dropped (decrypt-then-bind, step 5). So no stored state is receive-only.
@@ -919,7 +919,7 @@ are in 2.6.4 and 2.6.5.
 | Topic | Decision |
 |---|---|
 | `IdentityDoc` carries no pointer (§3.10.3) | The `DeviceList` and the device bundles are located from the `AccountId` (and the device id), not from a field of the `IdentityDoc` (§3.1) |
-| Sender records in the first message (§3.11) | A first message carries the sender's signed `IdentityDoc` and `DeviceList`, so the receiver verifies them with no node lookup (what the receiver shows as the sender is the receive side of §3.11.4 R4, decision row "Receive side of the first send after a profile open"), and it uses the 16 KiB bucket (user decision). **Placement (decided by the security lead):** inside the end-to-end encrypted, padded plaintext, never in clear in the envelope, so no node and no observer learns more than before (§4.8); the receiver decrypts, verifies the records, then binds the session to the sender's device (decrypt-then-bind, §4.5). The records travel in every message a session sends while it is session-starting. **Overflow (a user decision):** a first-message frame that passes 16 KiB goes in the smallest padding bucket that holds it (the 4, 16, 64, 256 KiB ladder above), never below 16 KiB. **Reply session (a user decision):** the bound reply session CB1 ships in v1, so 1:1 sessions are two-way once bound and keep the Triple Ratchet's post-compromise security and SPQR steps: the sender's device signs, with its device authentication key under `pigeon.session-binding.v1`, a binding of its device and the receiver's device to the session's PQXDH base key, carried inside the encrypted frame; the receiver verifies it under the current holder of the claimed device id and refuses the message without it; it replies on that session after one `DeviceList` fetch from a node, unless its record for that device key is already send-ready (§3.11.4, R2). **Deniability (a user decision):** the signature binding is accepted, with the loss of deniability of contact listed in §4.8; the receiver discards the signature after verifying it; the independent review weighs a deniable MAC binding, which would cost a new domain and frame version. CB1 is a custom construction, Accepted (independent security review and a spike; §3.11.4). |
+| Sender records in the first message (§3.11) | A first message carries the sender's signed `IdentityDoc` and `DeviceList`, so the receiver verifies them with no node lookup (what the receiver shows as the sender is the receive side of §3.11.4 R4, decision row "Receive side of the first send after a profile open"), and it uses the 16 KiB bucket (user decision). **Placement (decided by the security lead):** inside the end-to-end encrypted, padded plaintext, never in clear in the envelope, so no node and no observer learns more than before (§4.8); the receiver decrypts, verifies the records, then binds the session to the sender's device (decrypt-then-bind, §4.5). The records travel in every message a session sends while it is session-starting. **Overflow (a user decision):** a first-message frame that passes 16 KiB goes in the smallest padding bucket that holds it (the 4, 16, 64, 256 KiB ladder above), never below 16 KiB. **Reply session (a user decision):** the bound reply session CB1 ships in v1, so 1:1 sessions are two-way once bound and keep the Triple Ratchet's post-compromise security and SPQR steps: the sender's device signs, with its device authentication key under `pigeon.session-binding.v1`, a binding of its device and the receiver's device to the session's PQXDH base key, carried inside the encrypted frame; the receiver verifies it under the current holder of the claimed device id and refuses the message without it; it replies on that session after one `DeviceList` fetch from a node, unless its record for that device key is already send-ready (§3.11.4, R2). **Deniability (a user decision):** the signature binding is accepted, with the loss of deniability of contact listed in §4.8; the receiver discards the signature after verifying it; the project's security review weighs a deniable MAC binding, which would cost a new domain and frame version. CB1 is a custom construction, Accepted (a security review inside the project and a spike; no external review yet; §3.11.4). |
 | An older `DeviceList` still teaches its revocations (§4.9.4, ADR 0011 point 6) | A verified `DeviceList` rejected for its version is not used as the current list, but its revocations are learned, by nodes and by contacts (§3.1). A revoked key is refused from the moment the revocation reaches the node (§3.1, §4.5, §7.3) |
 
 #### 2.6.7 Module notes: the stored forms and rules of the identity records, sessions and first messages (`crates/store`, `crates/core`)

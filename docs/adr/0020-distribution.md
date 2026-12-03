@@ -38,7 +38,7 @@ Constraints that shape every choice:
 - "No URLs of our own" for bootstrap: the product should not need a server of ours to start. A self-update
   channel or a download host is the first thing that would break this, so section 5 treats it as a user decision.
 - Only `crates/crypto` depends on cryptographic libraries (ADR 0004 section 13.2). Any updater that verifies a signature is
-  therefore either inside `crypto` (a custom construction, threat model section 3.1) or outside our process (an OS or store updater).
+  therefore either inside `crypto` (a custom construction, threat model section 3) or outside our process (an OS or store updater).
 - `apps/client` has no platform `cfg` (ADR 0004 section 13.2). Per-platform packaging config lives in `apps/client` manifests and in
   the release tooling (planned), never in Rust `cfg`.
 - Secrets never reach agents, the repository, image layers, logs or task-tracker notes (the project's security rules).
@@ -284,7 +284,7 @@ Options for the direct-download builds (store builds are updated by the store an
 | Option | How it works | Cost and risk |
 |---|---|---|
 | U0 (recommended for v1) | No updater and no version check. The user updates through the store or the package manager, or downloads the new release. | Users on old versions stay on old versions; a security release depends on the user hearing about it. No server of ours. |
-| U1 | The client shows "version X is available" from a **signed release record fetched through the Pigeon network** (a record under a well-known key, like the rendezvous records of ADR 0010), not from an HTTP server. The user installs by hand. | Needs a signature check in `crates/crypto` (a custom construction under review, threat model section 3.1), a record format versioned under ADR 0012 section 10.1, and a release key held by the user. No new server. Reveals nothing beyond an ordinary network read. |
+| U1 | The client shows "version X is available" from a **signed release record fetched through the Pigeon network** (a record under a well-known key, like the rendezvous records of ADR 0010), not from an HTTP server. The user installs by hand. | Needs a signature check in `crates/crypto` (a custom construction under review, threat model section 3), a record format versioned under ADR 0012 section 10.1, and a release key held by the user. No new server. Reveals nothing beyond an ordinary network read. |
 | U2 | A self-updating installer (Sparkle, AppImageUpdate, an `.appinstaller` feed). | Third-party update code in a security product, a signing key online or on a host of ours, a download host of ours, and an IP-revealing request to it. Not recommended. |
 
 If U1 is chosen, its ADR (F8) must specify: the **canonical form** of the signed release record (exact length,

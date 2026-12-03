@@ -5,7 +5,7 @@
   2.3.9 to 2.3.12, 2.5 and 2.6, and for the rules of the design that is not built yet that carry them. **2.3.2 stays Proposed:** O6 needs the
   project owner's decision. The mechanism (2.1, 2.2) is forced by
   the S8 evidence and keeps the properties the spec already states. The sealed-record construction for private networks
-  (2.3) is a custom construction (threat model section 3.1); the blockers R1 to R7 that the first security review found in it are
+  (2.3) is a custom construction (threat model section 3); the blockers R1 to R7 that the first security review found in it are
   resolved in the design that is not built yet, and O1 to O5 are decided or escalated in 2.4. The values that 2.4 lists as
   open (epoch length, slot count, republish interval and the other O1 parameters) are parameters that the implementation fixes
   inside the bounds of the design that is not built yet; the security argument does not depend on their exact value, and none
@@ -86,7 +86,7 @@ The values and rules are not built yet.
   only after every check of the design that is not built yet. Only holders of the network key can derive the names.
 - **Plaintext provider records are not used for private networks.** They need the project owner's *written* acceptance of S8-7;
   none exists.
-- This is an own construction (threat model section 3.1: name derivation, slot and epoch scheme, seal, envelope, publish and
+- This is an own construction (threat model section 3: name derivation, slot and epoch scheme, seal, envelope, publish and
   sequence-number rules, read order, rotation). The security-lead reviewed it. Product code goes through
   `crates/crypto` (derivations, seal and open, envelope signature) and `pigeon-proto` (encodings and the envelope
   domain); the spike's encoders are hand-rolled and spike-only and are not reused.
@@ -243,7 +243,7 @@ What each actor sees with the rules (not built yet). The client's view (2.3.2) d
 
 ### 2.3.12 Security checklist of the construction
 
-Custom constructions touched (threat model section 3.1): the name derivation (not built yet), the seal (§4.3.3.4), the envelope (§4.3.3.5), the
+Custom constructions touched (threat model section 3): the name derivation (not built yet), the seal (§4.3.3.4), the envelope (§4.3.3.5), the
 publish and sequence rules (§4.3.3.6), the read order (§4.3.3.7) and the rotation (§4.3.3.8). Against the spec: item 4 of the design that is not built yet
 asks for names derived from the network secret and rotating with it, a value encrypted with a key derived from
 the same secret, within the size bound stated there, readable and findable only by members, and not enumerable by reading the

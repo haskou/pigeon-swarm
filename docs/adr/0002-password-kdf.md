@@ -3,7 +3,7 @@
 
 - Status: **Accepted**
 - Spec: `docs/architecture/v1-design.md` §3.3.8 (web), §3.4 (items 6 and 7), §9. The values and rules of §3.3 (without the web) are in 2.1.1 to 2.11.1 and the decision row of the seed and password KDF values in 2.13
-- Marked for security-lead review as **own constructions** (threat model section 3.1): the header-as-AAD rule (2.3), the combination `HKDF(pw_key ‖ factor)` with its labels, the desktop-only no-password mode and its per-wrap salt (2.6), the raise-on-unlock policy with advisory RAM checks and the floor re-wrap (2.4, 2.5).
+- Marked for security-lead review as **own constructions** (threat model section 3): the header-as-AAD rule (2.3), the combination `HKDF(pw_key ‖ factor)` with its labels, the desktop-only no-password mode and its per-wrap salt (2.6), the raise-on-unlock policy with advisory RAM checks and the floor re-wrap (2.4, 2.5).
 - Evidence: spike S2 code (throwaway, not in the public tree: tests, a clippy proof and two vector oracles; commands in 2.9).
 
 ## 1. Context

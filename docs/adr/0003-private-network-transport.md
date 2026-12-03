@@ -13,7 +13,7 @@
 - Evidence: spike S3 code (throwaway, not in the repository) and the libp2p, quinn and rustls sources listed in
   section 7, read in the cargo registry on 2026-10-22.
 - **Custom construction:** the membership gate (section 3.3, not built yet) is a construction of ours on top of
-  libp2p and governance (not built yet). It is marked for **security-lead review** (threat model section 3.1). It applies
+  libp2p and governance (not built yet). It is marked for **security-lead review** (threat model section 3). It applies
   to every connection of a private-network swarm, not only to QUIC; the open implementation work is listed in section 4.
 
 ## 1. Context
@@ -26,7 +26,7 @@ The spec promises three things that cannot all hold with rust-libp2p 0.57.1:
 3. §4.3: the data plane goes "always over a direct QUIC connection"; the client reaches its gateway node
    over QUIC, or over WebTransport in the browser.
 
-Facts established by S3 (re-checked by independent review; source lines re-read for this ADR, section 7):
+Facts established by S3 (re-checked by a review inside the project; source lines re-read for this ADR, section 7):
 
 | # | Fact | Evidence |
 |---|---|---|
@@ -281,7 +281,7 @@ Negative / accepted:
   handshakes; only host limits bound it until the upstream PR lands (3.3.1).
 - With QUIC off, a node that misses a PSK rotation needs an out-of-band path or re-admission (3.4).
 - Two ports (TCP + UDP) per private network with QUIC on; N networks → N port forwards on NAT routers.
-- One more custom construction in the threat model section 3.1 list (the gate).
+- One more custom construction in the threat model section 3 list (the gate).
 - Admission depends on governance replication; lag shows up as false denies on both transports.
 - The web client depends on an alpha crate tied to webrtc-rs 0.17, a line upstream no longer recommends.
 

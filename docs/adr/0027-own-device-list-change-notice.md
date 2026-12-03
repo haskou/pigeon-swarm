@@ -686,7 +686,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   `at_the_cap_every_arrival_order_raises_each_revocation_of_a_held_key_and_observation_full`,
   `at_the_cap_a_replayed_list_with_an_unheld_key_verifies_no_signature_and_raises_nothing`,
   `at_the_cap_a_higher_version_with_an_unheld_key_re_raises_the_one_observation_full_record`,
-  `the_intended_changes_of_one_operation_combine_and_nothing_else_is_exempt`, the store holding the bound of notices and no
+  `the_intended_changes_of_one_operation_raise_nothing_and_nothing_else_is_exempt`, the store holding the bound of notices and no
   more, and a strict-decode refusal per field (the own key's id set and the stored L and T included: L outside 1 to
   127, a T key not larger than the own key, not ascending, not canonical, or not held as revoked).
 - **C2. SDK wiring and events** (reviewed by the security lead; depends on C1). Every own-account

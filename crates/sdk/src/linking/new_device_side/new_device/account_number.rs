@@ -5,7 +5,7 @@
 //!
 //! It is the check code of the account that the accepted provisioning carries: the `AccountId` of
 //! the identity key of its sender, which N5 bound to the seed (`read_payload` refuses a seed that
-//! is not the sender's). It is not the step-2 check code of the temporary account, which says
+//! is not the sender's). It is not the step-2 check code of the linking bundle, which says
 //! nothing about what was provisioned. The existing device shows the check code of its own account
 //! ([`crate::linking::PendingLinking::account_number`]). The two agree when the provisioning is the
 //! user's own and differ when someone else's account was accepted, which the user's comparison
@@ -22,7 +22,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     /// The account number of spec section 3.2 step 3: the check code of the
     /// account whose provisioning was accepted, the same 80 bits the existing
     /// device shows for its own account. It is not the step-2 check code of the
-    /// temporary account and not the safety number of a contact.
+    /// linking bundle and not the safety number of a contact.
     ///
     /// `Some` while a provisioning is accepted and not yet answered, `None`
     /// before the acceptance and once the reply is sent or the linking is over:

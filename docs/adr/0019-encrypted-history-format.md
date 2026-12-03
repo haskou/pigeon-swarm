@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0019 — Encrypted history format: cipher, subkeys under `HistoryKey`, header and chunks
 
-- Status: **Proposed** (2026-10-24). **Custom construction, flagged for security-lead review** (threat model section 3.1; a custom construction is always flagged for security-lead review): it composes standard parts (HKDF-SHA256, AES-256-GCM,
+- Status: **Proposed** (2026-10-24). **Custom construction, flagged for security-lead review** (threat model section 3; a custom construction is always flagged for security-lead review): it composes standard parts (HKDF-SHA256, AES-256-GCM,
   the STREAM chunking of Hoang, Reyhanitabar, Rogaway and Vizár, the hedged derivation of ADR 0013) in a layout of
   Pigeon's own. The review checklist is section 5.
 - Date: 2026-10-24

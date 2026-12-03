@@ -9,7 +9,8 @@
 //! above the stored one ([`BatchSequenceError::BatchSequenceNotHigher`]), by a compare-and-swap
 //! against the value the caller read ([`raise_if`], [`BatchSequenceError::BatchSequenceChanged`]),
 //! so a writer with an older read cannot lower what a newer one wrote. [`highest_sent`] refuses
-//! anything the writer would not have produced, and a node peer id of zero bytes or above
+//! anything the writer would not have produced: no read or raise rewrites it; only
+//! [`replace_malformed`] does. A node peer id of zero bytes or above
 //! [`MAX_NODE_PEER_ID_BYTES`](pigeon_proto::challenge::MAX_NODE_PEER_ID_BYTES)
 //! is refused before a name is built. Notes: ADR 0014 section 2.6.2,
 //! `batch_sequence.rs`.
@@ -18,6 +19,7 @@ use std::fmt::Write as _;
 
 use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
 use pigeon_proto::challenge::node_peer_id_length_prefix;
+use zeroize::Zeroizing;
 
 use crate::database::Database;
 use crate::error::{BatchSequenceError, StoreError};
@@ -75,8 +77,8 @@ const fn layout(_: LayoutError) -> StoreError {
 /// # Errors
 ///
 /// [`BatchSequenceError::NodePeerIdInvalid`], [`BatchSequenceError::BatchSequenceMalformed`]
-/// for a record that is not exactly what this module writes (nothing is
-/// rewritten over it), [`StoreError::BackendFault`].
+/// for a record that is not exactly what this module writes (no read or raise
+/// rewrites it; only [`replace_malformed`] does), [`StoreError::BackendFault`].
 pub fn highest_sent(database: &Database, node_peer_id: &[u8]) -> Result<Option<u64>, StoreError> {
     database
         .get(&record_name(node_peer_id)?)?
@@ -132,6 +134,55 @@ pub fn raise_if(
             database.replace_if(&name, &encode(expected), &new)?
         }
     };
+    swapped(written)
+}
+
+/// A record that was read and that this module never writes: the proof that
+/// [`replace_malformed`] asks for. It keeps the name it was read under, so it
+/// cannot be used for another node. Only [`malformed_record`] makes one.
+pub struct MalformedRecord {
+    name: String,
+    bytes: Zeroizing<Vec<u8>>,
+}
+
+/// The record of `node_peer_id`, only when it is there and is not exactly what
+/// this module writes; `None` for a valid record and for none. A record whose
+/// tag fails is the store's error, never a malformed record.
+///
+/// # Errors
+///
+/// [`BatchSequenceError::NodePeerIdInvalid`], [`StoreError::BackendFault`].
+pub fn malformed_record(
+    database: &Database,
+    node_peer_id: &[u8],
+) -> Result<Option<MalformedRecord>, StoreError> {
+    let name = record_name(node_peer_id)?;
+    let Some(bytes) = database.get(&name)? else {
+        return Ok(None);
+    };
+    Ok(decode(&bytes)
+        .is_err()
+        .then_some(MalformedRecord { name, bytes }))
+}
+
+/// Writes `sequence` over `malformed`, if the stored bytes are still exactly
+/// those: they failed the strict read, so a valid record is never replaced.
+/// The caller chooses a number above every one this device signed.
+///
+/// # Errors
+///
+/// [`BatchSequenceError::BatchSequenceChanged`] when the stored record is no
+/// longer `malformed` (nothing was written), [`StoreError::BackendFault`].
+pub fn replace_malformed(
+    database: &Database,
+    malformed: &MalformedRecord,
+    sequence: u64,
+) -> Result<(), StoreError> {
+    swapped(database.replace_if(&malformed.name, &malformed.bytes, &encode(sequence))?)
+}
+
+/// The result of a compare-and-swap that `written` says happened or not.
+const fn swapped(written: bool) -> Result<(), StoreError> {
     if written {
         Ok(())
     } else {

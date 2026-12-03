@@ -252,6 +252,32 @@ fn another_bundle_of_the_same_identity_does_not_match_the_fingerprint_of_the_cod
     assert_eq!(error, LinkingBundleError::FingerprintMismatch);
 }
 
+/// What a holder of the temporary identity key can sign: the same identity key
+/// over a device key and prekeys of its own.
+#[test]
+fn a_bundle_with_foreign_prekeys_signed_by_the_same_identity_keeps_the_temporary_id_and_changes_the_fingerprint()
+ {
+    let identity = identity();
+    let genuine = signed(&identity);
+    let mut fields = fields_of(&super::tests::identity());
+    fields.identity_public_key = identity.identity_public_key().serialize();
+    fields.signed_prekey_signature = sign_bytes(identity.test_signer(), &fields.signed_prekey);
+    fields.kyber_prekey_signature = sign_bytes(identity.test_signer(), &*fields.kyber_prekey);
+    let bytes = forge(&fields, identity.temporary_id().as_bytes(), &identity);
+
+    let second = VerifiedLinkingBundle::verify(parse(&bytes)).expect("verifies");
+
+    assert_eq!(second.temporary_id(), genuine.temporary_id());
+    assert_ne!(
+        second.device_auth_public_key(),
+        genuine.device_auth_public_key()
+    );
+    let own = fields_of(&identity);
+    assert_ne!(fields.signed_prekey, own.signed_prekey);
+    assert_ne!(fields.kyber_prekey, own.kyber_prekey);
+    assert_ne!(second.fingerprint(), genuine.fingerprint());
+}
+
 #[test]
 fn the_code_check_reports_the_fingerprint_before_any_key_work() {
     let mut bytes = bundle_bytes(&identity());

@@ -5,6 +5,10 @@ This page lists who can attack Pigeon Swarm, what each attacker can and cannot d
 It restates decisions that are made elsewhere; it makes none. Every claim links the section that decides it. If this
 page and a linked section disagree, the linked section wins.
 
+A milestone, written M1, M2 and so on, is a stage of the build plan, and its Gate is the review that ends it: "before
+Gate M5" means that Gate M5 is not passed until that work is done. Some stages have a short name in place of a number
+(PV, MPLAT).
+
 Links: the decision records (ADRs) in [`docs/adr/`](../adr/) are the highest authority.
 
 ## 1. What is protected
@@ -46,7 +50,7 @@ The claim table below says what each actor can learn and what it cannot.
 
 **Not built.** The rows of the swarm node, the bridge node, the node host, the members and administrators of two networks, the member node of a private network, the network scanner, whoever controls an announced address, and the six rows about handles and names state a design with no code yet. [The node guide](../guide/node.md) says that swarm storage, private networks and governance are not part of the node, and no client publishes a handle. The rows of the gateway node, the node of a linking code, the node that holds an intro queue, the node that serves a fetch and the malicious node describe built surfaces.
 
-Not protected in v1 (left for later phases): onion routing or OHTTP to hide the IP from the gateway (the client card of milestone M4 that reads mailboxes through a relay hop hides the reader's IP from the serving node only), resistance to a global observer (a relay and a node that collude are one), and **deniability of contact** (user decision 2026-10-24): the session binding of CB1 ([ADR 0011 §2.6.3](../adr/0011-identity-signing-domains.md#263-the-bound-reply-session-cb1)) is a signature by the sender's device, so a receiver could prove to others that the sender's device started a session with it (never any message content); the receiver discards the signature right after verifying it. Who sends to whom is hidden from every storing node by the adapted sealed sender, placed in milestone M4 before the v1 release gate (decision log, 2026-11-08).
+Not protected in v1 (left for later phases): onion routing or OHTTP to hide the IP from the gateway (the client work of milestone M4 that reads mailboxes through a relay hop hides the reader's IP from the serving node only), resistance to a global observer (a relay and a node that collude are one), and **deniability of contact** (user decision 2026-10-24): the session binding of CB1 ([ADR 0011 §2.6.3](../adr/0011-identity-signing-domains.md#263-the-bound-reply-session-cb1)) is a signature by the sender's device, so a receiver could prove to others that the sender's device started a session with it (never any message content); the receiver discards the signature right after verifying it. Who sends to whom is hidden from every storing node by the adapted sealed sender, placed in milestone M4 before the v1 release gate (decision log, 2026-11-08).
 
 **The sender's records in the first message (user decision 2026-10-24, [ADR 0011](../adr/0011-identity-signing-domains.md#the-records-in-the-first-message-frame-sizes-bucket)).** They travel inside the encrypted, padded plaintext ([ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules)). "Before" is the design in which the receiver fetched the sender's records from a node.
 
@@ -67,7 +71,7 @@ encrypted session to the correspondents it accepts, can store a blob in the mail
 to the device's intro queue, one blob per single-use ticket that the node issues under a rate limit. That holds only
 against a classical attacker; for an attacker with a quantum computer, see section 2.12, "Mailbox and intro-queue
 proofs". The per-actor before and after view, the stable-key linkage and the residuals are in
-[ADR 0021](../adr/0021-mailbox-write-permission.md) (Accepted (design); a custom construction that the security lead reviewed in the rework rounds of 2026-10-24).
+[ADR 0021](../adr/0021-mailbox-write-permission.md) (Accepted (design); a custom construction that the security lead reviewed, 2026-10-24).
 
 A contact card names one to four node addresses, and the client dials them. The card codec checks the form of an address,
 not its destination (`crates/sdk/src/contact_card.rs`, `MAX_CARD_NODES`), so the author of a card chooses where the client
@@ -110,7 +114,7 @@ is by design (user decision 2026-10-23, row U6 of `design/client/NOTES.md` secti
 compromise there is an option that rotates the root key and rekeys the database; it is decided but not in this build.
 Until it ships, an old key-file copy together with the old password stays an open residual. The user text says the same
 (`docs/guide/cli.md`, `change-password`).
-*Closes it:* the card of M4 that rotates the root key and the database key after a suspected compromise (Gate M4).
+*Closes it:* the root-key and database-key rotation work, before Gate M4: it rotates both keys after a suspected compromise.
 After that change a key file copied before it, together with the old password, no longer opens the database; it still
 opens a copy of the database made before the change. Bound, pins and signature: residual R9 of
 [ADR 0002 §2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks).
@@ -181,13 +185,13 @@ opens as the key it is. This is accepted on the native `SQLCipher` store, for tw
   serves the revoking list, no message of a removed device is shown as the contact's, whatever the number of messages or
   opens; unconfirmed messages are unbounded in number and shown with no sender name (availability, not integrity). What
   stays is the same residual on the receive side: a node that withholds the revoking list, or an honest node that has not
-  stored it, confirms the revoked device at the first fetch of the open (closed by the second-source list fetch of
-  slice M2.6, before Gate M2; the closer of R7 in milestone M3 adds a fetch of every contact list after a detected
+  stored it, confirms the revoked device at the first fetch of the open (closed by the second-source list fetch work,
+  before Gate M2; the restored-profile detection work, before Gate M3, adds a fetch of every contact list after a detected
   restore; R7 row of ADR 0002 §2.10).
 
 The argument holds only for a backend that authenticates the record name together with the value. The web store has no
-such page authentication, so it must bind the record name into the AEAD of each record. That is the work of the web
-store card named in [ADR 0021 §2.5.1](../adr/0021-mailbox-write-permission.md#251-the-write-permission-holders-grants-accepting-a-grant-the-store-rules-values-and-rules), and
+such page authentication, so it must bind the record name into the AEAD of each record. That is the web
+store work named in [ADR 0021 §2.5.1](../adr/0021-mailbox-write-permission.md#251-the-write-permission-holders-grants-accepting-a-grant-the-store-rules-values-and-rules), and
 until it is done the web store does not meet this rationale. The store rules for received grants are in the same section.
 Bound, pins, closer and signature: the row "Mailbox records bind their version, network and sender by record name
 only" of [ADR 0021 §4](../adr/0021-mailbox-write-permission.md#4-consequences).
@@ -205,8 +209,8 @@ buffers are plain zeroizing boxes ([ADR 0001 §2.7.1, rule 11](../adr/0001-seed-
 - *Bound today:* only a machine whose swap or hibernation image is unencrypted, and only secrets that were in memory
   while the app was unlocked. The [CLI guide](../guide/cli.md#swap-and-hibernation) recommends OS disk encryption with encrypted swap (above).
   Core dumps are off, and secret buffers are wiped on drop, which shortens the time a secret sits in a page.
-- *Closes it:* the locked-memory port card of M2 (Gate M2) locks the pages of secret buffers and keeps them out of
-  dumps where the OS has a way. Until it ships, no card narrows it further, and the page does not claim more than the
+- *Closes it:* the locked-memory port work, before Gate M2, locks the pages of secret buffers and keeps them out of
+  dumps where the OS has a way. Until it ships, no other work narrows it further, and the page does not claim more than the
   bound.
 
 **Platforms.** Only Linux creates or opens a profile; every other native target refuses before it touches a file.
@@ -244,7 +248,7 @@ file, a password file or a lock sidecar as protected.
   for Windows or macOS opens a profile before Gate MPLAT, so what this page says about those platforms (section 2.3:
   Credential Manager, the Keychain, Touch ID, Windows Hello) is design, not a build: the platform keychain, the
   owner-only access list, the power-loss barrier and crash dumps there are claimed only at Gate MPLAT.
-- *Closes it:* admitting a target is a change of the admitted list in code, made by the lift card of that platform
+- *Closes it:* admitting a target is a change of the admitted list in code, made by the lift work of that platform
   (Windows, macOS; MPLAT) after its own implementation is Done. `wasm32` (the web client) keeps its own storage port and
   its own gate in M4.
 
@@ -481,7 +485,7 @@ history writes against a revoked device. No history object is sent to a node bef
     replaced without a rewrite of the wire format
     ([ADR 0021 §7, Q14](../adr/0021-mailbox-write-permission.md#7-open-values-and-questions)).
     The adapted sealed sender is placed in milestone M4, before the v1 release gate (user decision delegated
-    2026-11-08). *Closes it:* the sealed sender card of M4 (Gate M4).
+    2026-11-08). *Closes it:* the sealed sender work, before Gate M4.
   - The account's remaining devices get each new key as a grant over the own-device session, written into the sibling's
     intro queue, at most one blob per sibling and network in each run. The completion of the round does not wait for
     the siblings: the round completes right after the sibling step, whatever it reached, so a sibling the step missed
@@ -491,11 +495,11 @@ history writes against a revoked device. No history object is sent to a node bef
     ([ADR 0021 §2.6.1, "The account's own remaining devices"](../adr/0021-mailbox-write-permission.md#261-revocation-of-the-permission-blocking-own-device-revoke-the-rotation-values-and-rules)).
     The fallback of [ADR 0021 §7, Q13](../adr/0021-mailbox-write-permission.md#7-open-values-and-questions),
     in which such a sibling asks through the owner's intro queue after a `DENIED` and gets the grant back, **is not
-    built**: it comes with own-device sync, in the sibling-fallback card of milestone PV. Its effect in v1 is none,
+    built**: it comes with own-device sync, in the sibling-fallback work of milestone PV. Its effect in v1 is none,
     because in v1 no device writes into a sibling's mailbox
     ([ADR 0025 §9.11, "Kind"](../adr/0025-device-linking-bundle.md#911-the-grants-that-did-not-fit-the-overflow-batches)), so a
     missed grant blocks no v1 write; a later change that makes a device write into a sibling's mailbox cannot rely on a
-    recovery of a missed grant before that card is done.
+    recovery of a missed grant before that work is done.
   - A remaining device rotates only after it has learned the list and its deadline has passed (a delay of up to 48 h), and one that stays closed
     rotates only when it opens: until then the revoked device can still write into its mailbox. In the command-line
     client a device that only sends, or receives on another network, has not opened that network: the revoked device can
@@ -670,7 +674,7 @@ each with its mitigation there):
 - **R7, admissions and the attestation link nodes.** An admission records the owner account of the node it admits
   and a reclaim never updates it, so parties in two networks can link every owner's nodes through the admissions of
   both logs, while the network design, which is not built yet, aims at nodes not being correlated across networks; the attestation adds the
-  administrator's node. Open: the governance log card ("Governance log with quorum", milestone M3) decides whether an
+  administrator's node. Open: the governance log work (milestone M3) decides whether an
   admission carries the raw owner account or a per-network owner value. The caveat is stated in
   the network design, which is not built yet, and
   [threat model §2](#2-attacker-classes).
@@ -774,12 +778,12 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
 - *Bound today* (signed by the user 2026-11-08), verbatim in the stated residual "Residual, half-open and established connections" at the end of this section. The numbers are pinned by the tests in
   `crates/node/tests/integration/half_open.rs`.
 - *Restated 2026-11-22:* the stated residual "Restatement of the half-open residual, 2026-11-22" at the end of this section restates the numbers of the signed text for the defaults of that day; the 8 addresses are computed from the defaults (128 / 16 = 8), not measured.
-- *Closes it:* the handshake-timeout and slot-reserve card and the IPv6 grouping card of slice M2.1 (Gate M2) narrow it;
-  the many-address remainder is measured and given an operator host rule by the distributed DoS run of M5 (Gate M5). The
-  first card puts the handshake timeout in the validated configuration, with a reserve of established slots for `--peer`
+- *Closes it:* the handshake-timeout and slot-reserve work and the per-IPv6-prefix connection cap work, before Gate M2, narrow it;
+  the many-address remainder is measured and given an operator host rule by the distributed denial-of-service run work, before Gate M5. The
+  first puts the handshake timeout in the validated configuration, with a reserve of established slots for `--peer`
   nodes and a pending share; the second caps connections above the IPv6 `/56` (`/48`, `/32` and 6to4). A smaller share per
   prefix only changes how many addresses it takes, and addresses are cheap, so the class is narrowed, not closed. The
-  data-plane benchmark card only measures the handshake pool
+  data-plane benchmark work only measures the handshake pool
   ([ADR 0009 §2.5, row d](../adr/0009-data-plane.md#25-required-work-in-order-the-conditions-of-the-s7-verdict)).
 
 **IPv6 grouping.**
@@ -802,8 +806,8 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   worst case (one bucket per prefix; computed from the standard library layouts, not measured): about 35 MiB at the
   default 65536 and about 140 MiB at the ceiling 262144. These numbers are computed from the defaults, not measured on
   a node. A restart clears the kept buckets.
-- *Closes it:* the IPv6 grouping card of slice M2.1 (/48, /32, 6to4; Gate M2); the remainder of many allocations is
-  measured by the distributed DoS run of M5 (Gate M5), which also measures the handshake rate that holding the kept-bucket store takes (the signed text of "Residual, kept request buckets" at the end of this section leaves it unmeasured). A prefix stays cheap for whoever owns a large IPv6 allocation, so
+- *Closes it:* the per-IPv6-prefix connection cap work (/48, /32, 6to4), before Gate M2; the remainder of many allocations is
+  measured by the distributed denial-of-service run work, before Gate M5, which also measures the handshake rate that holding the kept-bucket store takes (the signed text of "Residual, kept request buckets" at the end of this section leaves it unmeasured). A prefix stays cheap for whoever owns a large IPv6 allocation, so
   the class is narrowed, not closed. The fresh
   burst after a dropped bucket is closed: the kept buckets have their own validated total (default 65536, not below
   `--max-incoming-connections`, at most 262144), the store is indexed so closing a connection never scans it, and
@@ -844,7 +848,8 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   dropped requests, refusals over a budget and responses to requesters that went away are written as one `WARN` summary line
   per protocol every 60 s, with counts and no peer or address.
 - *Residual, read budget held by eight source prefixes (signed 2026-11-14 by the security lead under the delegation of the user of
-  2026-11-12 as "two source prefixes"; narrowed 2026-11-22 by the new defaults, whose security-lead reviewer re-signs the numbers):* the
+  2026-11-12 as "two source prefixes"; narrowed 2026-11-22 by the new defaults; the numbers below signed 2026-12-03 by a
+  security-lead run that wrote none of that change, under the same delegation):* the
   read budget has no per-prefix share (the codec has no peer and no address); one source prefix reaches
   `16 connections x 4 streams x 262 312 B` = 16 787 968 B, which is less than the read budget (134 217 728 B), seven reach
   117 515 776 B, which is less, and eight reach 134 303 744 B, which is not (computed; at the former 16 streams two prefixes
@@ -865,11 +870,12 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   "Handshake pool and established slots" and "IPv6 grouping" residuals above say. Pins:
   `a_put_over_budget_is_refused_without_reading_a_body_byte` and
   `the_budget_is_whole_after_an_answer_a_refusal_a_reset_and_a_timeout` (`crates/net/src/mailbox_v1/budget_tests.rs`),
-  `one_prefix_cannot_hold_more_than_its_share` (`crates/node/src/node/mailbox_jobs/tests/budget_tests.rs`).
-- *Residual, read budget of the directory protocol held by eight source prefixes (narrowed 2026-11-22 by the new defaults, whose
-  security-lead reviewer re-signs the numbers; stated residual; to be signed at the diff review
-  of the card "Node: bound the transport receive windows and the directory bytes in flight" by a security-lead run that wrote none of
-  it, under the delegation of the user of 2026-11-12):* the directory read budget (`RBd`, 32 MiB) has no per-prefix share either
+  `one_prefix_cannot_hold_more_than_its_share` (`crates/node/src/node/mailbox_jobs/tests/budget_tests.rs`),
+  `defaults_are_the_spec_row_values` (`crates/node/src/config/mailbox_budgets_tests.rs`) and
+  `the_established_slots_take_as_many_source_prefixes_as_the_handshake_slots` (`crates/node/src/config/connection_defaults_tests.rs`).
+- *Residual, read budget of the directory protocol held by eight source prefixes (stated residual; signed 2026-11-22 as "two
+  source prefixes", and signed again that day with the numbers below, narrowed by the new defaults, each time by a security-lead
+  run that wrote none of the change it signed, under the delegation of the user of 2026-11-12):* the directory read budget (`RBd`, 32 MiB) has no per-prefix share either
   (the codec has no peer and no address). One source prefix reaches `16 connections x 4 streams x 65 536 B` = 4 194 304 B
   (4 MiB), an eighth of it; eight prefixes reach `8 x 16 x 4 x 65 536 B` = 33 554 432 B, which is `RBd` exactly (computed; 128
   connections, all the established slots, and 512 streams; at the former 16 streams two prefixes and 32 connections did). The
@@ -881,15 +887,14 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   stays inside the bound of ADR 0021 §2.14, and the SDK returns a typed transport error to its caller and never sends the request
   again on its own. The cost of the attacker is eight prefixes and 128 connections. Pinned by
   `a_directory_request_over_the_read_budget_is_dropped_at_the_first_byte` (`crates/net/src/directory/tests/read_budget.rs`). Closer: the
-  distributed denial of service run (Gate M5, milestone M5), which measures it; a per-prefix share of `RBd` would narrow it and is
+  distributed denial-of-service run work, before Gate M5, which measures it; a per-prefix share of `RBd` would narrow it and is
   decided with that run.
-- *Residual, transport receive windows (stated residual; to be signed at the diff review of the card "Node: bound the transport
-  receive windows and the directory bytes in flight" by a security-lead run that wrote none of it, under the delegation of the user
-  of 2026-11-12):* a peer that opens up to `V` streams on a connection (12 at the default) and sends on each, while the node
+- *Residual, transport receive windows (stated residual; signed 2026-11-22 with the numbers of the new defaults by a
+  security-lead run that wrote none of that change, under the delegation of the user of 2026-11-12):* a peer that opens up to `V` streams on a connection (12 at the default) and sends on each, while the node
   cannot read them because its own write on the stream is blocked (the peer does not read), makes the node hold up to
   `H = 3 x 256 KiB + 14 880 B` = 801 312 B per stream (`f` about 3.06 of the 256 KiB credit; without the vendored `yamux` 1-byte
-  frames held about 64 times the credit). **Computed** at the defaults (restated 2026-11-22 with the new defaults; the security-lead
-  reviewer of that change re-signs the numbers): 9.17 MiB per connection, 147 MiB per source prefix at 16 connections, and
+  frames held about 64 times the credit). **Computed** at the defaults (restated 2026-11-22 with the new defaults, the numbers signed
+  that day): 9.17 MiB per connection, 147 MiB per source prefix at 16 connections, and
   **1.15 GiB at the 128 connections** the node admits (128 x 12 x 801 312 B = 1 230 815 232 B; 384 MiB if a stream held only its
   credit), where the former defaults of 512 connections and 16 streams gave 13.8 GiB and 4.5 GiB, which fitted no real host; the
   figures grow linearly with `--max-streams-per-connection` and `--max-incoming-connections`. Three writes can block, and each holds for a different time
@@ -911,14 +916,14 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   13.8 GiB. A host with less memory, or with QUIC on at 2 GiB, lowers `--max-incoming-connections` (guide, "Memory a node needs"). The memory is held beyond the
   two protocol budgets, so on such a host it is an availability effect (the node is killed for memory, or evicts its cache) and no
   data is exposed, stored or acknowledged. The cost of the attacker is the connections (the prefix and slot limits above) and the
-  bandwidth. QUIC (off by default, until the distributed denial of service run of Gate M5) has the same stream limit and windows,
+  bandwidth. QUIC (off by default, until the distributed denial-of-service run work, before Gate M5) has the same stream limit and windows,
   and its bound is derived from `quinn-proto` 0.11.19 and `libp2p-quic` 0.14.0: at most `2.5 x 256 KiB` plus chunk metadata per
   stream (`H_q` = 917 632 B, 1.15 times `H`), `V x 256 KiB` of buffered bytes per connection and `V x H_q` of memory (1.31 GiB at
   128 connections), ADR 0021 §2.14, "QUIC bound".
-- *Closes it:* the distributed denial of service run of Gate M5 measures the eight-prefix case against its row bound (the mailbox read
+- *Closes it:* the distributed denial-of-service run work, before Gate M5, measures the eight-prefix case against its row bound (the mailbox read
   budget and the directory read budget alike); raising the default read budget, a per-prefix share of it or a reservation that
   grows with the bytes read would narrow it and are decided with that run. The transport-window residual is
-  measured and its connection count lowered by the same run (Gate M5; a deployment of a host under 2 GiB lowers
+  measured and its connection count lowered by the same run (the distributed denial-of-service run work, before Gate M5; a deployment of a host under 2 GiB lowers
   `--max-incoming-connections` and the stream cap in the meantime); the directory bytes are bounded by the two directory budgets. Replica `Put`s between configured nodes are not exempt from the stream cap or
   a budget: one that is refused is refused visibly and never acknowledged, and the sender repeats it.
 
@@ -936,8 +941,8 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   cannot refuse a blocked sender on this path without learning who the sender is, which sealed sender will hide.
   A node that is killed for memory is started again, and a start is a restart for the count above; at the defaults the terms of
   ADR 0021 §2.14 sum to under 2 GiB (ADR 0021 §2.14, "The terms above fit a 2 GiB host with QUIC off"), so a peer cannot cause that
-  restart on a host whose memory covers that sum and what it leaves out (2 GiB with QUIC off; not measured until the distributed DoS
-  run of M5), and on a smaller host, or with QUIC on at 2 GiB, an operator lowers `--max-incoming-connections` (guide, "Memory a
+  restart on a host whose memory covers that sum and what it leaves out (2 GiB with QUIC off; not measured until the distributed denial-of-service
+  run work, before Gate M5), and on a smaller host, or with QUIC on at 2 GiB, an operator lowers `--max-incoming-connections` (guide, "Memory a
   node needs")
   ([ADR 0021 §2.7.1](../adr/0021-mailbox-write-permission.md#271-a-strangers-first-message-the-intro-queue-values-and-rules), section 4).
 - *Bound today:* one blob per single-use ticket, and only `ReserveIntro` makes tickets; tickets only within 10 per hour
@@ -950,8 +955,8 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   does not block linking a device; at most 2 live temporary linking bundles per source prefix per node. Contacts that hold a valid write key are not
   affected in storage: their writes draw on the mailbox quota, which intro writes never touch. They still share the
   node-wide connection limits with everyone (the handshake pool and the connection totals above).
-- *Closes it:* the limiter-grouping card of slice M2.1 (Gate M2) raises the cost to whole allocations; the remainder is
-  measured by the distributed DoS run of M5 (Gate M5). The user's client drops what it does not want.
+- *Closes it:* the source-group limits work, before Gate M2, raises the cost to whole allocations; the remainder is
+  measured by the distributed denial-of-service run work, before Gate M5. The user's client drops what it does not want.
 
 **QUIC Initial flood.**
 
@@ -966,12 +971,12 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   path. The public network's default surface has no QUIC port now: the node listens on TCP only unless its
   owner passes a QUIC address to `--listen`; the cost an owner who turns it on takes is the one of
   [ADR 0003 §3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic). For an owner who does, the bound is the stated residual "Residual, QUIC listener turned on by its owner" at the end of this section, signed by the user 2026-11-08 and quoted there verbatim.
-- *Closes it:* the QUIC patch and Retry hardening cards of slice M2.3 (Gate M2); a distributed flood is measured and
-  given a host rule by the distributed DoS run of M5 (Gate M5); QUIC stays off by default until then. The two cards work
-  together, neither is enough alone. The first, the QUIC patch card, is a vendored and pinned patch of the QUIC library
+- *Closes it:* the QUIC patch work and the Retry hardening work, before Gate M2; a distributed flood is measured and
+  given a host rule by the distributed denial-of-service run work, before Gate M5; QUIC stays off by default until then. The two
+  work together, neither is enough alone. The first, the QUIC patch work, is a vendored and pinned patch of the QUIC library
   with a cap on incoming and pending handshakes and a hook that can answer an unvalidated Initial with a Retry. The
-  second, the Retry hardening card, is a host rule that rate-limits per source address only the QUIC Initial packets,
-  with a positive and a negative control, and a sweep of the two caps. Neither stops a distributed flood; the run of M5
+  second, the Retry hardening work, is a host rule that rate-limits per source address only the QUIC Initial packets,
+  with a positive and a negative control, and a sweep of the two caps. Neither stops a distributed flood; the run before Gate M5
   measures it. Retry itself is not relied on until its connect failures
   under load are understood ([ADR 0009 §2.5, rows b, c and f](../adr/0009-data-plane.md#25-required-work-in-order-the-conditions-of-the-s7-verdict);
   [ADR 0009 §2.4](../adr/0009-data-plane.md#24-adr-0003s-fail-path-applied-to-private-networks)).
@@ -983,14 +988,14 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
 
 **Stated residuals of the node limits, as signed or stated.**
 
-Each bullet below is the text of the node rules ([ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules)) in the words in which it was signed or stated; the sections above restate the same residuals by attacker. Cards are named here by their slice and gate, as in the rest of this page; ADR 0021 section 2.0 names them by id.
+Each bullet below is the text of the node rules ([ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules)) in the words in which it was signed or stated; the sections above restate the same residuals by attacker. The bullets name planned work by older short names. On the rest of this page the same work is named: the handshake-timeout and slot-reserve work, the per-IPv6-prefix connection cap work ("the IPv6 grouping card"), the source-group limits work ("the IPv6 grouping card of the intro and `Register` limiters"), the QUIC patch work and the Retry hardening work, each before Gate M2; the distributed denial-of-service run work ("the distributed DoS run"), before Gate M5; and the data-plane benchmark work, which only measures.
 
-- **Residual, kept request buckets (user decision 2026-11-04, SL-HOLD-PS222):** an attacker who holds the kept-bucket store at its total makes every source prefix that has no kept bucket start with an empty bucket, with no burst. Signed residual, verbatim: "first request within 100 ms dropped unanswered, then full rate; prefixes with a parked bucket, open connections and --peer unaffected; once withheld, parking costs handshakes only, no requests; handshake rate a node takes is unmeasured in the repo". The empty bucket earns requests at the request rate like any other (`a_connection_started_empty_earns_at_the_configured_rate`) until it would have been full, which is 2 s at the defaults. At the defaults (total 65536, prefix share 16, burst 20), 4097 distinct source prefixes are the first that make the store drop a bucket (65536 / 16 + 1), and keeping the store at its total takes 32768 handshakes a second (65536 x 10 / 20), because a kept bucket is full again after at most burst / rate = 2 s. These numbers are computed from the defaults, not measured on a node. Once the store is full, a connection that opens empty keeps an empty bucket for 2 s without sending a request, so holding the store costs handshakes and prefixes, not requests. Each kept bucket costs about 0.55 KiB of memory in the worst case (one bucket per prefix; computed from the standard library layouts, not measured): about 35 MiB at the default 65536 and about 140 MiB at the ceiling 262144. A restart clears them. A large IPv6 allocation gives the prefixes in plenty; that is the existing prefix-scarcity class (this section, "IPv6 grouping"), which this setting does not close.
+- **Residual, kept request buckets (user decision 2026-11-04, security-lead holder):** an attacker who holds the kept-bucket store at its total makes every source prefix that has no kept bucket start with an empty bucket, with no burst. Signed residual, verbatim: "first request within 100 ms dropped unanswered, then full rate; prefixes with a parked bucket, open connections and --peer unaffected; once withheld, parking costs handshakes only, no requests; handshake rate a node takes is unmeasured in the repo". The empty bucket earns requests at the request rate like any other (`a_connection_started_empty_earns_at_the_configured_rate`) until it would have been full, which is 2 s at the defaults. At the defaults (total 65536, prefix share 16, burst 20), 4097 distinct source prefixes are the first that make the store drop a bucket (65536 / 16 + 1), and keeping the store at its total takes 32768 handshakes a second (65536 x 10 / 20), because a kept bucket is full again after at most burst / rate = 2 s. These numbers are computed from the defaults, not measured on a node. Once the store is full, a connection that opens empty keeps an empty bucket for 2 s without sending a request, so holding the store costs handshakes and prefixes, not requests. Each kept bucket costs about 0.55 KiB of memory in the worst case (one bucket per prefix; computed from the standard library layouts, not measured): about 35 MiB at the default 65536 and about 140 MiB at the ceiling 262144. A restart clears them. A large IPv6 allocation gives the prefixes in plenty; that is the existing prefix-scarcity class (this section, "IPv6 grouping"), which this setting does not close.
 - **Residual, `Register` prefix table at its cap (stated residual, signed by the user 2026-11-11; security-lead pick (a) under the user rule of 2026-11-08):** the `Register` rate of a source prefix (burst 64, 60 an hour; decision row "Mailbox request jobs and the `Register` rate" of ADR 0021 section 10) is kept in a table of at most `--max-parked-request-buckets` entries (default **65536**); a bucket that is full again is dropped, and dropping is no reset (the rule of the kept request buckets above). Two phases at the defaults, computed and not measured on a node. *Reaching the cap:* 65536 distinct source prefixes each send one admitted, verified `Register` (about 65536 signature checks in all). *Holding it:* once an entry was dropped, a refused `Register` from a prefix without an entry makes an empty entry that is full again only after burst / rate = 64 minutes, so the attacker keeps the table full with about 65536 / 3840 = 17 unverified `Register` requests and 17 handshakes a second from 65536 distinct prefixes: 65536 IPv4 addresses on a node that does not listen on IPv6 (the M1 default), or a `/40` of `/56` prefixes on a node whose owner adds an IPv6 listen. *Effect:* every prefix without an entry, the legitimate ones whose entries were evicted included, opens empty, so its first `Register` waits up to 60 s and a linking device in `N` networks needs `N` minutes; prefixes that keep an entry are unaffected, and a restart clears the table. Memory is about 0.25 KiB an entry, about 16 MiB at the default (computed from the layouts of the standard library, not measured). **Operator lever:** a larger `--max-parked-request-buckets` (at most 262144, about 64 MiB) raises the cost of holding the table; it does not remove it. **Closers:** the IPv6 grouping card of the intro and `Register` limiters (slice M2.1, Gate M2: IPv6 grouping above the `/56` narrows the prefixes an attacker gets on IPv6) and the distributed DoS run card (milestone M5, Gate M5: the distributed DoS run measures the handshake rate a node takes and opens a fix card if the bound is worse). It is a second instance of the prefix-scarcity class (this section, "IPv6 grouping") that the residual above names; no card ends that class. **Pins:** `the_table_never_passes_its_cap_and_drops_the_entry_that_is_full_again_first`, `a_prefix_without_an_entry_opens_empty_while_a_dropped_entry_is_withheld`, `a_dropped_entry_is_not_a_reset`, `a_prefix_that_keeps_its_entry_is_not_affected_by_the_table_being_held_full` and `a_restart_clears_the_table` (`crates/node/src/registration/rate/tests.rs`).
-  - **Open admission, the commits of one mailbox (stated residual, signed 2026-11-12 by the security lead under the user's delegation of that day (SL-DELEG-ASKS); security-lead SL-DEC-PS597-r2):** Another instance in the same row (open admission only): with t_c the accepted Register commit time of ADR 0021 section 2.14.1 (1.77 ms on the named machine), the Register class serves at most C = 1 / t_c commits a second (about 565). N attacker-held mailboxes behind P source prefixes force at most min(N x MAILBOX_COMMITS_PER_HOUR, P x registers-per-hour-per-prefix) commits an hour sustained and at most min(N x MAILBOX_COMMIT_BURST, P x register-burst-per-prefix) in one burst window. Sustained saturation needs N >= C x 3600 / 60 and P >= C x 3600 / 60 (each about 33 900 at the conservative t_c of ADR 0021 section 2.14.1), so max_total_bytes >= N x MIN_MAILBOX_BYTES (about 33 GiB). At the defaults (1 GiB, so N <= 1 024) the sustained share is at most 1 024 x 60 / 3 600 = 17 commits a second (about 3 percent of C) and the burst window at most 1 024 x 16 x t_c (about 29 s), refilled in 16 min. A slower disk raises t_c and lowers every threshold in proportion. Same closers as the bullet above. **Pins:** `the_sqlite_registry_bounds_the_commits_of_one_mailbox_with_no_write_transaction` and `a_refusal_found_inside_the_write_transaction_charges_no_commit` (`crates/node/src/store/sqlite/registry/tests.rs`), `a_commit_rate_refusal_answers_quota_exceeded` (`crates/node/src/registration/tests.rs`).
-- **Residual, half-open and established connections (signed by the user 2026-11-08, security-lead holder SL-HOLD-PS217):** the 128 handshake slots and the 512 established slots are shared by all sources, and a smaller share per prefix only changes how many addresses it takes, and addresses are cheap, so no proportional fix exists on TCP. Signed residual, verbatim: "128 handshake slots, 16 per source prefix (IPv4 /32, IPv6 /56), a TCP slot held at most 10 s and a QUIC slot at most 5 s: 8 IPv4 addresses opening about 13 TCP connections a second, or about 26 spoofed QUIC Initials a second while a QUIC listener is on, refuse every new incoming connection on every transport; 32 IPv4 addresses with completed handshakes and one stream per connection per 60 s, no request needed, hold all 512 established slots, configured peers dialing in included; with an IPv6 listener, off by default, one /48, or one IPv4 address through 6to4, does either; open connections keep working, a client idle 60 s is refused at its next connect; limit numbers are the defaults, the time and request numbers are computed, not measured". The QUIC clause is the one of the next bullet, which is off on the default surface (the default `--listen` is TCP only) and has its own numbers there: a change to the numbers of one changes the other. A client that is idle for 60 s is closed (ADR 0018 section 3.1 item 4; ADR 0021 section 2.13.1: up to 2 connections per node) and is refused at its next connect while the slots are full. Closers, one set in every home of this row: the handshake-timeout and slot-reserve card (the handshake timeout in the node's validated configuration, a reserve of established slots for `--peer` nodes, and a pending share; slice M2.1, Gate M2 depends: yes) and the IPv6 grouping card (connections above the IPv6 `/56`, slice M2.1, Gate M2 depends: yes); the data-plane benchmark card only measures the handshake pool (ADR 0009 section 2.5, row d). Pinned by `eight_addresses_of_sixteen_silent_tcp_connections_fill_the_handshake_pool_for_ten_seconds`, `eight_addresses_of_sixteen_connections_hold_every_established_slot`, `a_connection_with_no_stream_closes_at_the_idle_timeout_and_one_with_a_stream_does_not` and `one_ipv6_slash_48_is_256_source_prefixes_and_6to4_is_not_folded` (`crates/node/tests/integration/half_open.rs`).
-- **Restatement of the half-open residual, 2026-11-22 (security-lead pick under the safest-option delegation, by the card that sized the node defaults for a 2 GiB host (milestone M1.5); the verbatim text of the row above stays as the user signed it; the security-lead reviewer of that card signs this restatement):** the signed text says "limit numbers are the defaults", and the defaults changed: 128 established incoming connections (was 512), 4 request streams per protocol (was 16), `V` = 12 (was 36), `--request-timeout-secs` 1 to 120. In the numbers of the signed text, 8 IPv4 addresses with completed handshakes and one stream per connection per 60 s, no request needed, hold all 128 established slots, configured peers dialing in included (it says 32 addresses and 512 slots); that is the same 8 addresses that fill the 128 handshake slots, so holding the established slots is no cheaper than the refusal the signed row accepts. Nothing else of the signed text changes. Pinned by `the_established_slots_take_as_many_source_prefixes_as_the_handshake_slots` (`crates/node/src/config/connection_defaults_tests.rs`) and `eight_addresses_of_sixteen_connections_hold_every_established_slot` (`crates/node/tests/integration/half_open.rs`).
-- **Residual, QUIC listener turned on by its owner (signed by the user 2026-11-08; security-lead holder SL-HOLD-PS950):** the node has no QUIC listener by default: the default `--listen` is TCP only, and a QUIC address is listened on only when its owner passes it to `--listen` (the node then warns once at start). An owner who does accepts this residual, verbatim: "QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, every Initial costs the node one ECDHE and one signature before any limit, from any spoofed source, and the node caps neither their rate nor that cost: 10 000 spoofed Initials a second (about 12 MB/s) cut a running transfer from 947 to between 267 and 815 Mbit/s and timed out 13 of 36 member connects (ADR 0009 section 1.2, a Docker VM with 4 vCPUs); each Initial also takes one of the 128 shared handshake slots for up to 5 s, so about 26 spoofed Initials a second (about 31 KB/s) from 8 or more spoofed IPv4 addresses refuse every new incoming connection on TCP and QUIC while they last and up to 5 s after; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood, and a client idle 60 s is refused at its next connect; limit numbers are the defaults, the 26 a second and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured". The QUIC clause that the half-open row above ("Residual, half-open and established connections") receives carries the same numbers (128 slots, 5 s, about 26 a second); a change to one changes both. Closers: the QUIC patch card (a vendored `libp2p-quic` patch: Retry and `max_incoming`, slice M2.3, Gate M2 depends: yes) and the Retry hardening card (a per-source Initial limit and a sweep, which ships QUIC behind the operator setting, default off, slice M2.3, Gate M2 depends: yes); the default listener comes back only after the M5 distributed DoS run (Gate M5) passes its row bound, and then only if QUIC handshakes have their own pending pool or take a slot only after address validation. Pinned by `a_node_started_without_listen_prints_only_tcp_listen_lines`, `an_owner_quic_address_is_listened_on_served_and_warned_once`, `the_quic_handshake_slot_time_is_five_seconds` and `silent_quic_initials_hold_shared_handshake_slots_for_five_seconds_and_refuse_tcp`.
+  - **Open admission, the commits of one mailbox (stated residual, signed 2026-11-12 by the security lead under the user's delegation of that day):** Another instance in the same row (open admission only): with t_c the accepted Register commit time of ADR 0021 section 2.14.1 (1.77 ms on the named machine), the Register class serves at most C = 1 / t_c commits a second (about 565). N attacker-held mailboxes behind P source prefixes force at most min(N x MAILBOX_COMMITS_PER_HOUR, P x registers-per-hour-per-prefix) commits an hour sustained and at most min(N x MAILBOX_COMMIT_BURST, P x register-burst-per-prefix) in one burst window. Sustained saturation needs N >= C x 3600 / 60 and P >= C x 3600 / 60 (each about 33 900 at the conservative t_c of ADR 0021 section 2.14.1), so max_total_bytes >= N x MIN_MAILBOX_BYTES (about 33 GiB). At the defaults (1 GiB, so N <= 1 024) the sustained share is at most 1 024 x 60 / 3 600 = 17 commits a second (about 3 percent of C) and the burst window at most 1 024 x 16 x t_c (about 29 s), refilled in 16 min. A slower disk raises t_c and lowers every threshold in proportion. Same closers as the bullet above. **Pins:** `the_sqlite_registry_bounds_the_commits_of_one_mailbox_with_no_write_transaction` and `a_refusal_found_inside_the_write_transaction_charges_no_commit` (`crates/node/src/store/sqlite/registry/tests.rs`), `a_commit_rate_refusal_answers_quota_exceeded` (`crates/node/src/registration/tests.rs`).
+- **Residual, half-open and established connections (signed by the user 2026-11-08, security-lead holder):** the 128 handshake slots and the 512 established slots are shared by all sources, and a smaller share per prefix only changes how many addresses it takes, and addresses are cheap, so no proportional fix exists on TCP. Signed residual, verbatim: "128 handshake slots, 16 per source prefix (IPv4 /32, IPv6 /56), a TCP slot held at most 10 s and a QUIC slot at most 5 s: 8 IPv4 addresses opening about 13 TCP connections a second, or about 26 spoofed QUIC Initials a second while a QUIC listener is on, refuse every new incoming connection on every transport; 32 IPv4 addresses with completed handshakes and one stream per connection per 60 s, no request needed, hold all 512 established slots, configured peers dialing in included; with an IPv6 listener, off by default, one /48, or one IPv4 address through 6to4, does either; open connections keep working, a client idle 60 s is refused at its next connect; limit numbers are the defaults, the time and request numbers are computed, not measured". The QUIC clause is the one of the next bullet, which is off on the default surface (the default `--listen` is TCP only) and has its own numbers there: a change to the numbers of one changes the other. A client that is idle for 60 s is closed (ADR 0018 section 3.1 item 4; ADR 0021 section 2.13.1: up to 2 connections per node) and is refused at its next connect while the slots are full. Closers, one set in every home of this row: the handshake-timeout and slot-reserve card (the handshake timeout in the node's validated configuration, a reserve of established slots for `--peer` nodes, and a pending share; slice M2.1, Gate M2 depends: yes) and the IPv6 grouping card (connections above the IPv6 `/56`, slice M2.1, Gate M2 depends: yes); the data-plane benchmark card only measures the handshake pool (ADR 0009 section 2.5, row d). Pinned by `eight_addresses_of_sixteen_silent_tcp_connections_fill_the_handshake_pool_for_ten_seconds`, `eight_addresses_of_sixteen_connections_hold_every_established_slot`, `a_connection_with_no_stream_closes_at_the_idle_timeout_and_one_with_a_stream_does_not` and `one_ipv6_slash_48_is_256_source_prefixes_and_6to4_is_not_folded` (`crates/node/tests/integration/half_open.rs`).
+- **Restatement of the half-open residual, 2026-11-22 (security-lead pick under the safest-option delegation, by the card that sized the node defaults for a 2 GiB host (milestone M1.5); the verbatim text of the row above stays as the user signed it; signed 2026-12-03 by a security-lead run independent of that card and of its reviews, under the user's delegation of 2026-11-12):** the signed text says "limit numbers are the defaults", and the defaults changed: 128 established incoming connections (was 512), 4 request streams per protocol (was 16), `V` = 12 (was 36), `--request-timeout-secs` 1 to 120. In the numbers of the signed text, 8 IPv4 addresses with completed handshakes and one stream per connection per 60 s, no request needed, hold all 128 established slots, configured peers dialing in included (it says 32 addresses and 512 slots); that is the same 8 addresses that fill the 128 handshake slots, so holding the established slots takes no fewer addresses than the refusal the signed row accepts. It takes less traffic: about 2 streams a second (128 in 60 s, computed) against about 13 new TCP connections a second. The effect is availability only. The node still dials its own configured peers while the slots are full. Nothing else of the signed text changes. Closers: the handshake-timeout and slot-reserve card and the IPv6 grouping card (slice M2.1, Gate M2 depends: yes), which keep slots for configured peers and cap connections above the IPv6 `/56`; they do not stop many addresses from taking the slots left for other users, which the distributed DoS run (milestone M5, Gate M5 depends: yes) measures and gives an operator host rule. Pinned by `the_established_slots_take_as_many_source_prefixes_as_the_handshake_slots` (`crates/node/src/config/connection_defaults_tests.rs`), `eight_addresses_of_sixteen_connections_hold_every_established_slot` and `a_connection_with_no_stream_closes_at_the_idle_timeout_and_one_with_a_stream_does_not` (`crates/node/tests/integration/half_open.rs`).
+- **Residual, QUIC listener turned on by its owner (signed by the user 2026-11-08; security-lead holder):** the node has no QUIC listener by default: the default `--listen` is TCP only, and a QUIC address is listened on only when its owner passes it to `--listen` (the node then warns once at start). An owner who does accepts this residual, verbatim: "QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, every Initial costs the node one ECDHE and one signature before any limit, from any spoofed source, and the node caps neither their rate nor that cost: 10 000 spoofed Initials a second (about 12 MB/s) cut a running transfer from 947 to between 267 and 815 Mbit/s and timed out 13 of 36 member connects (ADR 0009 section 1.2, a Docker VM with 4 vCPUs); each Initial also takes one of the 128 shared handshake slots for up to 5 s, so about 26 spoofed Initials a second (about 31 KB/s) from 8 or more spoofed IPv4 addresses refuse every new incoming connection on TCP and QUIC while they last and up to 5 s after; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood, and a client idle 60 s is refused at its next connect; limit numbers are the defaults, the 26 a second and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured". The QUIC clause that the half-open row above ("Residual, half-open and established connections") receives carries the same numbers (128 slots, 5 s, about 26 a second); a change to one changes both. Closers: the QUIC patch card (a vendored `libp2p-quic` patch: Retry and `max_incoming`, slice M2.3, Gate M2 depends: yes) and the Retry hardening card (a per-source Initial limit and a sweep, which ships QUIC behind the operator setting, default off, slice M2.3, Gate M2 depends: yes); the default listener comes back only after the M5 distributed DoS run (Gate M5) passes its row bound, and then only if QUIC handshakes have their own pending pool or take a slot only after address validation. Pinned by `a_node_started_without_listen_prints_only_tcp_listen_lines`, `an_owner_quic_address_is_listened_on_served_and_warned_once`, `the_quic_handshake_slot_time_is_five_seconds` and `silent_quic_initials_hold_shared_handshake_slots_for_five_seconds_and_refuse_tcp`.
 
 ### 2.10 Phishing during device linking: QR and text code
 
@@ -1014,7 +1019,7 @@ These are the mitigations that the rows below cite by name.
   the temporary identity alone and never an `AccountId`
   ([ADR 0025 §2.3, "The temporary id"](../adr/0025-device-linking-bundle.md#23-what-is-signed-and-by-which-key);
   [ADR 0025 §10](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)). There is no continue-anyway action.
-- **M-check-code:** it computes the 16-character check code (80 bits) from that fetched key, never from the pasted text,
+- **M-check-code:** it computes the 16-character check code (80 bits) from that fetched bundle, never from the pasted text,
   and shows it. The user confirms that the new device shows the same code. The confirmation is **required on the paste
   path and only shown on the QR path**.
 - **M-ask:** it asks "Send your account to this device?".
@@ -1023,7 +1028,7 @@ These are the mitigations that the rows below cite by name.
   the CLI and the bindings cannot skip it.
 - **M-code-shape:** a QR or text code holds no secret, works once and for 2 minutes, and is withdrawn together with the
   QR. One parser handles both forms: fixed maximum size first, one canonical encoding, the Crockford look-alikes `I`,
-  `L` and `O` refused, and a refusal never echoes the input. "Works once" means, in the proposed
+  `L` and `O` refused, and a refusal never echoes the input. "Works once" means, in
   [ADR 0025](../adr/0025-device-linking-bundle.md) (section 2.9): the new device accepts one account's provisioning and
   then withdraws the code at the node, and the existing device provisions a code at most once; fetching the bundle
   from the node is not limited, so a racing observer cannot lock the user out.
@@ -1039,7 +1044,7 @@ account number ([ADR 0025 §10, linking step 3](../adr/0025-device-linking-bundl
 - *Attacker:* the attacker runs the new-device side on a device of its own and gets the user to scan its QR or paste its
   text code on the user's existing device: a QR shown over a video call, a screenshot or a photo sent in a chat, or a
   printed or on-screen "log in here" QR. Because the new device is the attacker's, every consistency check passes:
-  the fingerprint, the hash and the check code are all computed from the attacker's genuine key.
+  the fingerprint, the hash and the check code are all computed from the attacker's genuine bundle.
 - *Mitigation today:* M-code-shape (a code that is not fresh or was used is refused; the 2-minute window means the
   attacker must be live), M-ask and M-gate. The user must unlock their own device, and the attacker never sees the
   password. On the paste path M-check-code is required, but see attack 3 for why it does not protect here.
@@ -1056,22 +1061,22 @@ account number ([ADR 0025 §10, linking step 3](../adr/0025-device-linking-bundl
 - *Attacker:* between a user's genuine new device and the user's existing device, the attacker swaps the QR or text
   code for its own (a chat or mail relay, a shoulder-surfed or retaken photo, a swapped clipboard). The existing device
   then shows the attacker's check code, and the user is meant to notice that it differs from the one on the genuine new
-  device. The attacker's only way through is to make the two codes look equal: grind temporary keys until the first
-  bytes of the temporary id match the target, or rely on a user who compares only part of the code. The attacker has the
+  device. The attacker's only way through is to make the two codes look equal: grind signed bundles until the first
+  bytes of the fingerprint match the target, or rely on a user who compares only part of the code. The attacker has the
   target as soon as it sees the genuine code, and has 2 minutes.
-- *Mitigation today:* the code is 80 bits, computed from the fetched key (M-check-code, M-hash), so a swapped payload
+- *Mitigation today:* the code is 80 bits, computed from the fetched bundle (M-check-code, M-hash), so a swapped payload
   cannot carry a forged code. Matching all 16 characters costs about 2^80 trials, which no attacker can pay in 2
   minutes. The Crockford alphabet has no `I`, `L`, `O` or `U`, and the parser refuses `I`, `L` and `O` in input, so
   those characters cannot be confused with `1` and `0` ([ADR 0025 §10, text-code parser](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)).
 - *Residual risk (medium):* the cost falls with every group the user skips: 4 characters are 2^20 trials, 8
-  characters 2^40, 12 characters 2^60. One group (2^20) is trivial for any machine. Two groups (2^40 key generations)
+  characters 2^40, 12 characters 2^60. One group (2^20) is trivial for any machine. Two groups (2^40 signed bundles)
   cannot be finished in 2 minutes on one machine, but they are within reach of a funded attacker with many machines
   (security-lead estimate, not a spec value). The spec says nothing about how much of the code the user must compare.
   Pairs of similar glyphs that Crockford keeps (`5` and `S`, `8` and `B`, `2` and `Z`) can still be misread. The prompt,
   as the spec words it, is a yes-or-no question ("does the new device show the same code?"), which invites a quick
   "yes".
 - *Proposed follow-up (not in the spec today):* make the user type or pick the code instead of answering yes or no, so
-  that all 16 characters are compared by construction; and fix the grouping and the glyph set in the UI copy card.
+  that all 16 characters are compared by construction; and fix the grouping and the glyph set in the UI copy item.
   Neither is a spec requirement now.
 
 **Attack 3: a code pasted from a chat or an email (no proximity).**
@@ -1091,7 +1096,7 @@ account number ([ADR 0025 §10, linking step 3](../adr/0025-device-linking-bundl
 - *Proposed follow-up (not in the spec today):* show the paste warning on the confirmation screen itself, next to the
   check code, in plain words ("Someone sent you this code. Never continue.") whenever the code came from the paste path;
   consider an extra explicit step that is not a yes/no; consider that the paste path is offered only where the camera
-  path is unavailable, as the spec intends. The copy belongs to the UX card.
+  path is unavailable, as the spec intends. The copy belongs to the UX item.
 
 **Attack 4: social engineering under time pressure.**
 
@@ -1110,7 +1115,7 @@ account number ([ADR 0025 §10, linking step 3](../adr/0025-device-linking-bundl
   stop that holder.
 - *Proposed follow-up (not in the spec today):* the confirmation text states the consequence and that it cannot be
   undone; the UI never shows a countdown on the existing device; a notice on every other linked device when a link
-  completes. Each needs a spec decision and a UX card.
+  completes. Each needs a spec decision and a UX item.
 
 **Attack 5: the new device spoofs the UI.**
 
@@ -1119,7 +1124,7 @@ account number ([ADR 0025 §10, linking step 3](../adr/0025-device-linking-bundl
   been sent, the right account number at step 3. A variant is a fake screen that asks the user to type the seed
   ("recover your account") instead of linking.
 - *Mitigation today:* the screens that decide are on the existing device, which the attacker does not draw: M-ask,
-  M-check-code, M-gate. The check code is computed from the key the existing device fetched, not from anything the new
+  M-check-code, M-gate. The check code is computed from the bundle the existing device fetched, not from anything the new
   device sends. The seed is not typed in linking: the flow of
   [ADR 0025 §10, step 2](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps) sends it as a libsignal message, so this follows from
   the flow and is not an explicit spec sentence. The user types the seed only in recovery and in "Check my paper copy"
@@ -1134,7 +1139,7 @@ account number ([ADR 0025 §10, linking step 3](../adr/0025-device-linking-bundl
   the reproducible bundle and trusted origin already recommended in section 2.7. No attestation of the new device
   exists, and none is proposed: it would need a trusted hardware root the spec does not have.
 
-**Summary of proposals.** None of these is a rule today; each needs a user decision on the spec and a card.
+**Summary of proposals.** None of these is a rule today; each needs a user decision on the spec and a work item.
 
 1. Require the check-code confirmation on the QR path (attack 1).
 2. Make the user type or pick the whole code instead of a yes/no (attack 2).
@@ -1155,12 +1160,12 @@ the code, the provisioning and the answer that carries the new device's key.
 | **Exhausting a node:** filling the live-invitation cap or the linking reserve | 2 live invitations per source prefix, a publish rate per prefix, a cap derived from the reserve | Many prefixes can deny linking at one node; the cap counts invitations but does not reserve space, so a provisioning can fail at the upload after the password (ADR 0025 R8); the new device uses another node |
 | **Replay** of an old bundle, provisioning, read or close proof, or answer | Clock window on the bundle, the node's lifetimes, node-bound one-time nonces, the new device's one-account rule, the existing device's one-reply rule | A closed bundle can be published again for a few minutes; it opens an empty queue nobody can read |
 | **Wrong-node code:** an edited code that names another node | The node is authenticated by the peer id in the code; the bundle must match the code's fingerprint; the provisioning is encrypted to the temporary identity | Denial of service, and that node learns the existing device's address and, if it relays the provisioning, the account (below) |
-| **Fingerprint substitution** | The fingerprint pins the bundle bytes, the account id must be the hash of the fetched key, and the 80-bit check code (section 2.10) differs for any other key | As section 2.10, attack 2 |
+| **Fingerprint substitution** | The fingerprint pins the bundle bytes, the account id must be the hash of the fetched key, and the 80-bit check code (section 2.10) differs for any other bundle | As section 2.10, attack 2 |
 | **A node or code observer provisions the new device with its own account** | The provisioning must carry a nonce that is only in the code, never at the node; the seed must belong to the account that sent it; two accounts read means everything is refused | An observer of the code who races alone is accepted by N1 to N6 and caught at step 3, before activation: the new device shows the observer's account number, which differs from the account number on the user's device (ADR 0025 §10 step 3, §9.9; ADR 0025 T12, R6; tests `an_observer_with_the_nonce_alone_is_accepted_and_the_new_device_shows_its_account_number`, `when_the_users_provisioning_lands_after_the_decision_the_two_account_numbers_differ`). With an honest node the user's own send fails once the invitation is closed and the user's device shows no number, while the new device shows the observer's; the user must not activate a device that shows a number the existing device does not |
 | **A correspondent that holds a write grant fakes the new device's answer** to get its own key into the `DeviceList` | The answer is accepted only while a linking is pending, only as a message that decrypts on the provisioning session, once, after both users confirmed the account number | None found |
 
 **What the node of the code learns.** The provisioning travels like any blob, and its clear header and the libsignal
-session start name the sender's account (threat model §2, "Swarm node" row; the sealed sender card is placed in M4). So that node learns
+session start name the sender's account (threat model §2, "Swarm node" row; the sealed sender work is placed in M4). So that node learns
 **that the account adds a device, when, and the addresses of both devices**. It does not learn the seed, the grants,
 or their number. It does learn the sender's account (the session start names it), so the account number of step 3 is no secret from it. Not protected in v1 (ADR 0025 R7).
 
@@ -1176,12 +1181,12 @@ inside the encrypted provisioning. The rows below hold under that design.
 | Attack | What stops it | What remains |
 |---|---|---|
 | **The node of the code learns the account's private nodes** from the provisioning | The addresses travel inside the provisioning, which is encrypted to the new device and always the same size | Nothing learned |
-| **A code observer steers the new device to nodes of its choice** by provisioning its own account with its own addresses | The nonce, seed and one-account checks do not refuse an observer who provisions alone (it passes N1 to N6, T12); step 3 shows the observer's account number, so the user's comparison refuses it before activation. After the acceptance and before the user confirmed, the only outbound request is the one refusal `Put` (kind `0x02`: two plaintext bytes, padded and sealed) to the reply node the caller names, never an address taken from the unconfirmed provisioning; the new device dials no node of its own and fetches no directory (ADR 0025 §9.9; test `numbers_differ_after_an_observer_provisioning_sends_only_the_refusal_and_wipes`). The trailer of client-endpoint hints (ADR 0026 N9) is not built yet: the card that builds it adds the test that none of its addresses is dialled before the confirmation | A user who confirms a number that does not match links the new device into the observer's account and gives it the observer's node addresses; with an honest node the user's seed never left the user's device (the user's own send failed), with a late put it was already sent |
+| **A code observer steers the new device to nodes of its choice** by provisioning its own account with its own addresses | The nonce, seed and one-account checks do not refuse an observer who provisions alone (it passes N1 to N6, T12); step 3 shows the observer's account number, so the user's comparison refuses it before activation. After the acceptance and before the user confirmed, the only outbound request is the one refusal `Put` (kind `0x02`: two plaintext bytes, padded and sealed) to the reply node the caller names, never an address taken from the unconfirmed provisioning; the new device dials no node of its own and fetches no directory (ADR 0025 §9.9; test `numbers_differ_after_an_observer_provisioning_sends_only_the_refusal_and_wipes`). The trailer of client-endpoint hints (ADR 0026 N9) is not built yet: the work that builds it adds the test that none of its addresses is dialled before the confirmation | A user who confirms a number that does not match links the new device into the observer's account and gives it the observer's node addresses; with an honest node the user's seed never left the user's device (the user's own send failed), with a late put it was already sent |
 | **A malformed or hostile address list** (oversized, out of order, a network outside the account, the public network, a non-canonical or relayed address) | Every count and length is capped before parsing; the list is parsed strictly with the same parser as rendezvous client addresses; any failure refuses the whole provisioning | A genuine list may name LAN addresses (allowed for LAN-only networks): at most 8 authenticated dials per network |
 | **A listed node that has moved or has another key** | Each dial is authenticated by the peer id in the address; a mismatch is a failure, never a fallback | Linking fails closed and the new device wipes what it received; the seed was already sent (ADR 0025 R6). A host that now sits at a listed address with another peer id still completes the transport handshake, so it learns the new device's IP before the new device closes the connection |
 | **A listed node that was expelled from the network** and still answers | None: the peer id proves the node's key, not its current membership (an expelled node keeps its key and a client cannot verify membership) | That node can drop the reply, serve a stale but validly signed `DeviceList`, or take a mailbox registration that no member replicates; the same already holds for any client's peer cache (ADR 0026 H-R5) |
 | **One private node sees both the mailbox registrations and the account's requests** of the new device | With two reachable nodes the new device sends the mailbox registrations to one and the account's `DeviceList` fetch, the reply and the bundle to the other (ADR 0021 §2.13.1, user decision of 2026-10-24); the existing device lists at least two nodes per network when it knows them | With only one reachable node that node sees both on separate connections with separate keys and can tie them by address and time. The rule of ADR 0021 §2.13.1 applies per network and a node can serve several networks, so a node that serves two of the account's networks can be class N in one and class U in the other and tie the new device's mailbox registrations to the account the same way (ADR 0026 H-R6); a general cross-network class rule for every client is a follow-up to ADR 0021 §2.13.1 |
-| **A private node ties the existing device's mailbox to the account**, together with the node of the code | — | Not protected in v1: the reply's clear header names the temporary account, which the node of the code maps to the real account (ADR 0026 H-R1; the sealed sender card is placed in M4) |
+| **A private node ties the existing device's mailbox to the account**, together with the node of the code | — | Not protected in v1: the reply's clear header names the temporary account, which the node of the code maps to the real account (ADR 0026 H-R1; the sealed sender work is placed in M4) |
 | **A removed device keeps the addresses** | Nothing to revoke: the addresses are not credentials and a client endpoint admits anyone; the device's authority ends with the next `DeviceList` | It can do what any stranger who knows those addresses can do |
 
 **What a private node learns** when a new device first connects to it: the new device's address and, if it is the node
@@ -1201,8 +1206,8 @@ The `IdentityDoc`, the `DeviceList` and the `Profile` carry an `XEdDSA` and an M
 requires both ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). The `AccountId`
 commits to the ML-DSA-87 key as well as to the classical one
 ([ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account)), so a contact that holds an
-`AccountId` holds the post-quantum key with it. Seven things this does not close are recorded here, in the form of
-section 2.9: what the attacker can do, the bound today, and what closes it. The cards PQ-7, PQ-16 and PQ-18 are those of
+`AccountId` holds the post-quantum key with it. Eight things this does not close are recorded here, in the form of
+section 2.9: what the attacker can do, the bound today, and what closes it. The items PQ-7, PQ-16 and PQ-18 are those of
 [ADR 0012 §4](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work). The page does not claim more than
 the bound.
 
@@ -1227,16 +1232,18 @@ the bound.
   At first sight of an account the next residual applies. CB1 is not the weaker link: an adversary that can forge the device
   authentication key could also break the classical authentication of PQXDH itself
   ([ADR 0011 §2.6.3, "What it does not give"](../adr/0011-identity-signing-domains.md#263-the-bound-reply-session-cb1)).
-- *Closes it:* the crypto-agility review of each gate (Gate M5 holds it) checks libsignal upstream for PQ-authenticated
-  sessions and opens the adoption card in the next milestone when it exists (PQ-16, Gate M5). Until then nothing in
-  ADR 0012 closes it. The post-quantum key inside `AccountId` and the PQ verification string of PQ-18 do not make
+- *Closes it:* the CB1 second-signature work, before Gate M2, and the crypto-agility review work (PQ-16), before Gate M5
+  (planned work, not built yet; [ADR 0012 §8, R3](../adr/0012-crypto-agility-and-pq-roadmap.md#8-residuals-and-abuse-cases)). The first makes the CB1 session binding carry a second
+  signature by the account's ML-DSA-87 identity key. The second checks libsignal upstream for PQ-authenticated sessions
+  at each gate and opens the adoption work in the next milestone when they exist. Until they are built, sessions stay
+  classical. The post-quantum key inside `AccountId` and the PQ verification string of PQ-18 do not make
   sessions post-quantum authenticated
   ([ADR 0012 §2.8, "What it does not give"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2);
   [ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account)): libsignal sessions
   authenticate by the classical identity key whatever the `AccountId` commits to. PQ-7 makes the README,
   the security documentation and the About screen say that authentication is classical
   ([ADR 0012 §2.10](../adr/0012-crypto-agility-and-pq-roadmap.md#210-what-the-project-says);
-  [ADR 0012 §4, card PQ-7, criterion 1 on the board](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)); that is
+  [ADR 0012 §4, PQ-7](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)); that is
   wording, not a fix.
 
 **First sight of an account.**
@@ -1265,8 +1272,8 @@ the bound.
   and never proof of identity; the unverified label, contacts pinned by `AccountId` and the safety number are the
   defences (not built yet).
 - *Closes it:* the paths that carry the full `AccountId` are closed by construction. The remaining residual is the
-  80-bit full-handle path; it is bounded by the work above and by the display rules, and no card widens the suffix,
-  which would change the display rule of the username design, which is not built yet; PQ-16 (Gate M5) re-reads the bound at each gate. The
+  80-bit full-handle path; it is bounded by the work above and by the display rules, and no work widens the suffix,
+  which would change the display rule of the username design, which is not built yet; the crypto-agility review work (PQ-16), before Gate M5, re-reads the bound at each gate. The
   safety number covers the PQ key through the `AccountId`
   ([ADR 0025 §10, "Verification"](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)), so a user who compares it is covered with no
   extra step. PQ-18 (Gate M4) is therefore not the closer of this residual: its comparable-string criteria are met by
@@ -1284,19 +1291,21 @@ the bound.
 - *Bound today:* the row is "Open for metadata only: content is end-to-end encrypted"
   ([ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory)); the content keeps
   the protection of its own layer.
-- *Closes it:* the hybrid key exchange card of slice M2.3 (Gate M2). It puts the hybrid X25519MLKEM768 group on the
+- *Closes it:* the QUIC post-quantum key-exchange work, before Gate M2, for the key exchange, and the crypto-agility
+  review work (PQ-16), before Gate M5, for the authentication (planned work, not built yet;
+  [ADR 0012 §8, R5](../adr/0012-crypto-agility-and-pq-roadmap.md#8-residuals-and-abuse-cases)). The planned transport change puts the hybrid X25519MLKEM768 group on the
   libp2p TLS handshake for QUIC, and for TCP when TCP moves from Noise to TLS, and a classical-only peer is refused
   between nodes and clients
-  ([ADR 0012 §7, item 9](../adr/0012-crypto-agility-and-pq-roadmap.md#7-alternatives-rejected)). The card's holder step
+  ([ADR 0012 §7, item 9](../adr/0012-crypto-agility-and-pq-roadmap.md#7-alternatives-rejected)). That change
   settles whether TCP moves to TLS or keeps Noise; if it keeps Noise, the TCP half of this row stays classical until the
-  same card names its own closer, with card and milestone. The transport's
+  same change names its own closer, with its name and Gate. The transport's
   authentication stays classical, which is the first residual of this section.
-  The mailbox and intro-queue proofs stay `XEdDSA` and that card does not change them
+  The mailbox and intro-queue proofs stay `XEdDSA` and that change does not change them
   ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)); their residual is
   "Mailbox and intro-queue proofs" below. PQ-7 makes the README, the
   security documentation and the About screen say that the transport protecting metadata uses X25519
   ([ADR 0012 §2.10](../adr/0012-crypto-agility-and-pq-roadmap.md#210-what-the-project-says);
-  [ADR 0012 §4, card PQ-7, criterion 1 on the board](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)); that is
+  [ADR 0012 §4, PQ-7](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)); that is
   wording, not a fix.
 
 **Forgery or withdrawal of handle entries.**
@@ -1325,7 +1334,7 @@ the bound.
   full `AccountId` and never go through a lookup by handle
   (not built yet). What the
   attacker can do with the account beyond its name is the first two residuals of this section.
-- *Closes it:* nothing in ADR 0012. `HandleEntry` stays classical by the user decision of question Q6, and no card of
+- *Closes it:* nothing in ADR 0012. `HandleEntry` stays classical by the user decision of question Q6, and no item of
   the roadmap covers it
   ([ADR 0012 §10.6](../adr/0012-crypto-agility-and-pq-roadmap.md#106-dual-signatures-stage-q2);
   [ADR 0012 §4](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). An ML-DSA-87 signature (4 627 bytes) does
@@ -1365,13 +1374,14 @@ the bound.
   grants of a rotation, which have no recovery in v1 (section 2.6). The lock-out at the highest version is an
   inference from the version rule and the tombstone of ADR 0021 §2.3.1, not a separate statement of the spec or of
   ADR 0012, as the lock-out of the handle row above is.
-- *Closes it:* the crypto-agility review of each gate (PQ-16, milestone M5; Gate M5 holds it) decides whether the
-  mailbox and intro-queue proofs get a post-quantum signature and opens the adoption card in the next milestone when
-  they do ([ADR 0012 §4, card PQ-16 on the board](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). Until
-  then nothing in ADR 0012 closes it: ADR 0012 §2.8 keeps the device authentication keys `XEdDSA`, and the hybrid key
-  exchange card of slice M2.3 changes the transport, not these signatures
+- *Closes it:* the intro-queue second-signature work, before Gate M2, and the crypto-agility review work (PQ-16), before
+  Gate M5 (planned work, not built yet; [ADR 0012 §8, R17](../adr/0012-crypto-agility-and-pq-roadmap.md#8-residuals-and-abuse-cases)). The first makes the intro read and the intro confirm
+  carry a second signature by the account's ML-DSA-87 identity key. The second is the closer of the mailbox proofs
+  ([ADR 0012 §4, PQ-16](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). Until they are built the proofs stay `XEdDSA`: ADR 0012 §2.8 keeps the device
+  authentication keys `XEdDSA`, and the QUIC post-quantum key-exchange work changes the transport, not these signatures
   ([ADR 0012 §1.3, row "Handle entries, mailbox proofs"](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory)).
-  The residual is signed by the security lead on 2026-11-21 under the user's delegation of 2026-11-12.
+  The residual is signed by the security lead on 2026-11-21 under the user's delegation of 2026-11-12, and its closers on
+  2026-12-03.
 
 **False identity conflict.**
 
@@ -1412,15 +1422,15 @@ the bound.
   shows the contact unverified; the other devices keep their mark and their block.
 - *Closes it:* the false conflict needs no post-quantum root: the `AccountId` already commits to the PQ key, and what
   stays open is the classical signature that proves the conflict. Replacing that signature needs post-quantum
-  authentication of the pinned classical key, which libsignal does not offer, so the crypto-agility review of each gate
-  (PQ-16, milestone M5; Gate M5 holds it) records here whether libsignal upstream offers it
-  ([ADR 0012 §4, card PQ-16 on the board](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). Until then a
+  authentication of the pinned classical key, which libsignal does not offer, so the crypto-agility review work (PQ-16),
+  before Gate M5, records here at each gate whether libsignal upstream offers it
+  ([ADR 0012 §4, PQ-16](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). Until then a
   proof that also checked the ML-DSA-87 signature would check it under the key in question, so nothing in ADR 0012 closes
   it. The residual is signed by the user 2026-11-07 (decision U1, option A): a quantum forger of `XEdDSA` could raise a
   false conflict, which blocks a conversation and never adopts a key. The safety number covers the PQ key through the
   `AccountId`, so reconfirming it checks the pinned PQ key
   ([ADR 0025 §10, "Verification"](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)); that bounds this residual, it does not close
-  it. For the per-device scope, the design card of the device-linking screens (milestone M4) is the one that shows,
+  it. For the per-device scope, the design work of the device-linking screens, before Gate M4, is the one that shows,
   on the linking screen, the count of contacts the provisioning did not carry (`correspondents_not_carried` of
   `ProvisioningReceipt`, `pigeon-sdk`) and asks the user to verify those contacts again on the new device; until that
   screen exists no client shows the count. Carrying the marks in the provisioning would change its format and the
@@ -1437,16 +1447,50 @@ the bound.
   certificate alone. A session opened as a listed device is the first residual of this section.
 - *Bound today:* the attacker must hold a quantum computer, and no community code exists before M3. A community member
   is admitted by the group's own rules (an invitation, then a Welcome), so the attacker also needs an admission path.
-- *Closes it:* PQ-16 (milestone M5; Gate M5 holds it): the crypto-agility review of each gate checks whether OpenMLS
-  offers a post-quantum signature ciphersuite, and opens the adoption card in the next milestone when it does
-  ([ADR 0012 §4, card PQ-16 on the board](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). PQ-9 (the MLS
+- *Closes it:* the crypto-agility review work (PQ-16), before Gate M5, checks at each gate whether OpenMLS
+  offers a post-quantum signature ciphersuite, and opens the adoption work in the next milestone when it does
+  ([ADR 0012 §4, PQ-16](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). PQ-9 (the MLS
   binding certificate v2, milestone M6) gives a post-quantum root to chain to, the 32-byte `pq_key_hash`, and does not
   close the residual on its own: the certificate stays signed by the classical identity key, so a quantum attacker who
   forges that key can still sign a certificate that carries the victim's `AccountId` and `pq_key_hash` next to a leaf of
   its own. A per-certificate ML-DSA signature is rejected on size
   ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2), R3). The security review of the
-  credential binding (milestone M6) checks the certificate against this text. Until PQ-16 names an adoption card that
-  is Done, the community and the session rows stay classical.
+  credential binding (milestone M6) checks the certificate against this text. Until PQ-16 names adoption work that
+  is built, the community and the session rows stay classical.
+
+**Linking temporary identity.**
+
+- *Attacker:* the same attacker, against a device linking. The new device makes a temporary identity that is classical
+  only: its identifier is the v1 hash of a classical identity key, and the bundle it publishes carries no ML-DSA-87
+  signature ([ADR 0025 §2.3](../adr/0025-device-linking-bundle.md#23-what-is-signed-and-by-which-key);
+  [ADR 0025 §5, alternative 9](../adr/0025-device-linking-bundle.md#5-rejected-alternatives)). The read, close and
+  confirm proofs of the linking mailbox are `XEdDSA` signatures
+  ([ADR 0021 §2.7.1](../adr/0021-mailbox-write-permission.md#271-a-strangers-first-message-the-intro-queue-values-and-rules)).
+  The bundle is public at the node for as long as the invitation lives. The attacker derives from it the private keys of
+  the temporary identity and of the temporary device. Inside the invitation and its grace period
+  ([ADR 0025 §9.1](../adr/0025-device-linking-bundle.md#91-the-values-of-one-linking)) it can close the invitation, read
+  and delete the stored provisioning, or sign a second bundle under the same temporary identity with prekeys of its own.
+- *Bound today:* the attacker must be active, hold a quantum computer and act inside that period. **Code not changed on
+  its way:** the harm is availability. The fingerprint in the code covers every byte of the bundle, so the existing
+  device refuses the second bundle
+  ([ADR 0025 §9.6](../adr/0025-device-linking-bundle.md#96-the-existing-device-fetch-authentication-refusals), E4), and
+  the seed stays confidential, because the provisioning is encrypted with PQXDH and the ML-KEM-1024 prekey of the genuine
+  bundle ([ADR 0025 §3, T15](../adr/0025-device-linking-bundle.md#3-threat-table)). **Code changed on its way**
+  (section 2.10): the changed code can name the second bundle, and it passes E4 and E5. The check code stops it, when the
+  user compares all of it before sending: it is the first 80 bits of the fingerprint of the bundle
+  ([ADR 0025 §9.3](../adr/0025-device-linking-bundle.md#93-fingerprint-invitation-code-check-code-account-number)), so
+  the two devices show different codes (test
+  `a_second_bundle_of_the_same_temporary_identity_shows_another_check_code`). The comparison of account numbers does not
+  stop it: it comes after the seed was sent. To make a second bundle show the same check code takes a match on 80 bits
+  while the new device shows its code (120 seconds): about 2^80 classical work, or about 2^40 calls of Grover's
+  algorithm one after the other, each with a SHA-256 of the fingerprint
+  ([ADR 0025 §3, T9](../adr/0025-device-linking-bundle.md#3-threat-table)). No post-quantum level is claimed for that
+  comparison, nor for the account number. A user who does not compare the check code is the case of section 2.10, which
+  needs no quantum computer.
+- *Closes it:* the crypto-agility review work (PQ-16), before Gate M5, re-reads this row at each gate
+  ([ADR 0012 §4, PQ-16](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). Until then nothing in ADR 0012
+  closes it: the temporary identity stays classical, because it lives for minutes and has no post-quantum key, and no
+  planned work widens the check code or the account number.
 
 ### 2.13 The seed on the device, and a root-key compromise
 
@@ -1509,13 +1553,13 @@ cannot be rotated in v1 ([ADR 0001 §2.5.2](../adr/0001-seed-and-identity-deriva
    every client and node that receives it (not built yet).
 
 **Residual: none open.** That a root-key compromise is a compromise of the whole account, with a new account as the
-only remedy, is by design ([ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery), user decision 2026-10-24). No card closes it
+only remedy, is by design ([ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery), user decision 2026-10-24). No work closes it
 in v1: the successor statement that would keep an identity across an exposure is kept out of v1 by user decision
 ([ADR 0012 §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#104-what-forces-a-new-account)); its anchor is a commitment in the
 `IdentityDoc` to an off-seed successor key ([ADR 0012 §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#104-what-forces-a-new-account)). The ways to reach the root key keep
-their own entries: secret pages in swap or a hibernation image (section 2.2, closed by the locked-memory port card of
-M2, Gate M2), an old key-file copy with the old password (section 2.2, closed by the root-key and database-key
-rotation card of M4, Gate M4), and the limits of each tier (section 2.3).
+their own entries: secret pages in swap or a hibernation image (section 2.2, closed by the locked-memory port work,
+before Gate M2), an old key-file copy with the old password (section 2.2, closed by the root-key and database-key
+rotation work, before Gate M4), and the limits of each tier (section 2.3).
 
 ### 2.14 A mistyped or mis-copied seed, and the check letters
 
@@ -1591,7 +1635,11 @@ These are the security tests of the claims. The spec places them in the end-to-e
   - a revoked key still accepted after the revocation reached the node: the revocation carried by a list rejected for its version, by a higher list refused as `CONFLICT` or by an equal-version fork must refuse the key's bundle and prekey batch from the commit of that list, in either order of arrival ([ADR 0011 point 3](../adr/0011-identity-signing-domains.md#devicelist-keys-ids-and-the-merge), [ADR 0014 §2.4](../adr/0014-identity-record-transport.md#24-who-may-write));
   - a prekey batch with a bad key form that makes the node check a key form although the batch came from a peer without the device key, is stale, or is an identical retry ([ADR 0014 §2.5](../adr/0014-identity-record-transport.md#25-order-of-checks));
   - a record, bundle or prekey batch over its size cap (refused before decoding), or with a lower or equal version;
-  - "resurrecting" a revoked device through a merge;
+  - "resurrecting" a revoked device through a merge, or across a tombstone compaction
+    ([ADR 0011 point 7.5](../adr/0011-identity-signing-domains.md#devicelist-keys-ids-and-the-merge)): a newer list that
+    drops a tombstone without raising the floor, that lowers the floor or the `compacted_count`, or that lists a
+    compacted key again under its old `added_at`, and a rollback to a list from before the checkpoint, at a node, a
+    contact and an owner device;
   - *Not built.* any record, bundle, prekey batch or intro write for a sealed account, and a message from one, in either order of arrival; a seal for another account or under other keys; a `SEALED` answer without a verifying seal taken as proof;
   - *Not built.* a governance operation by a sealed administrator after the checkpoint that lists its seal; a seal used to displace or invalidate a quorum-signed spine entry; an entry that needs the sealed key and omits the seal made final after the seal reached the witnesses;
   - *Not built.* a seal notice from a revoked sealing device that does not arrive, also when the revocation exists only inside first-message records; a seal delivered only to the owner's devices that stays unpublished; a network shown frozen or delivered on the word of one gateway.
@@ -1600,40 +1648,58 @@ These are the security tests of the claims. The spec places them in the end-to-e
 
 Custom constructions, although based on standard primitives, that require external review:
 
-- derivation of the identity from the seed;
+- derivation of the identity from the seed, with the `AccountId` hash over both identity keys (ADR 0001 §2.9);
 - combination of password and factor;
 - governance log (not built);
 - binding between the MLS credential and the libsignal identity (not built);
-- `DeviceList` merging;
+- `DeviceList` merging, with tombstone compaction: a signed checkpoint floor (ADR 0011 §2.6.1);
 - the membership certificate gate of private networks, on every transport (ADR 0003) (not built);
 - the derivations of the hardware second factor (`pigeon.factor.*`, ADR 0008);
 - the sealed rendezvous record of private networks (ADR 0010) (not built);
-- the crypto-agility migration rules ([ADR 0012 §10.1 to §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#101-rules-ag1-to-ag9)) and the post-quantum community layer, Track B (the community layer is not built), both flagged in ADR 0012.
+- the crypto-agility migration rules ([ADR 0012 §10.1 to §10.4](../adr/0012-crypto-agility-and-pq-roadmap.md#101-rules-ag1-to-ag9)) and the post-quantum community layer, Track B (the community layer is not built), both flagged in ADR 0012;
+- the mailbox access control: the self-certifying mailbox id, the registration record, the write proof, the write grants
+  and the intro tickets, designed in [ADR 0021](../adr/0021-mailbox-write-permission.md) (Accepted (design)) and named in
+  the storage-abuse risk of section 3.1;
+- the temporary bundle, code, provisioning and answer of device linking, specified in
+  [ADR 0025](../adr/0025-device-linking-bundle.md) (Accepted; section 2.11 above), and its section for private networks
+  (ADR 0026, Accepted) (not built);
+- the node ownership attestation of node reclaim and administrator replacement: a new object signed by a member node's
+  per-network key, proposed in [ADR 0023](../adr/0023-node-reclaim-and-administrator-replacement.md) (section 2.6 above)
+  (not built yet);
+- the administrator consent of node reclaim and administrator replacement: a new identity-key signing domain, proposed in
+  [ADR 0023](../adr/0023-node-reclaim-and-administrator-replacement.md) (section 2.6 above) (not built yet);
+- the reclaim code of node reclaim and administrator replacement: a secret handled like the first-start code, proposed in
+  [ADR 0023](../adr/0023-node-reclaim-and-administrator-replacement.md) (section 2.6 above) (not built yet);
+- the proof of an identity conflict: a reader of a conflicting `IdentityDoc` that rests on the classical signature alone,
+  the user-signed exception to the rule that a verifier requires both signatures
+  ([ADR 0012 §2.8, "Proof of an identity conflict"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2);
+  its checks in [ADR 0011](../adr/0011-identity-signing-domains.md#which-keys-verify-the-identity-conflict-the-version-rule); its residual is
+  "False identity conflict" in section 2.12);
+- the record tags and the keyed record-set sum of the client store: two HKDF labels of the database key, an HMAC-SHA256
+  tag per record and an additive keyed sum of those tags mod 2^256, checked at every read and at every open
+  ([ADR 0002 §2.12](../adr/0002-password-kdf.md#212-record-tags-and-the-record-set-sum), with its checklist);
+- the dual signature of the identity records: an `XEdDSA` and an ML-DSA-87 signature over the same domain-separated
+  bytes, both required ([ADR 0012 §2.8 and §10.6](../adr/0012-crypto-agility-and-pq-roadmap.md));
+- the short device fingerprint: a labelled SHA-256 of the device key cut to 80 bits, for display only (ADR 0001 §2.10);
+- the safety number: libsignal's `Fingerprint` with the `AccountId` as identifier, so that it covers the ML-DSA-87 key
+  (ADR 0001 §2.11);
+- the bound reply session CB1: a device signature inside the first message over the session base key and both devices
+  (ADR 0011 §2.6.3);
+- the hedged derivation of random values: HKDF over operating-system random bytes and a secret (ADR 0013 §3.2);
+- the encrypted history format: HKDF subkeys of the history key, AES-256-GCM in a STREAM chunk layout and its header
+  (ADR 0019, Proposed);
+- the account seal: an identity-signed retirement of an account (ADR 0022, Proposed) (not built);
+- the witnessed finality of the governance log: witness votes and head messages signed by node keys (ADR 0024, Proposed)
+  (not built);
+- the listen key of the call-signal path: a proof over a challenge under its own signing domain (ADR 0015, Proposed)
+  (not built).
 
-The mailbox access control (the
-self-certifying mailbox id, the registration record, the write proof, the write grants and the intro tickets) is one
-more, designed in [ADR 0021](../adr/0021-mailbox-write-permission.md) (Accepted (design)) and named in the storage-abuse risk of
-section 3.1. The temporary bundle, code, provisioning and answer of device linking are another, proposed in
-[ADR 0025](../adr/0025-device-linking-bundle.md) (section 2.11 above). Node reclaim and administrator replacement
-add three more, proposed in [ADR 0023](../adr/0023-node-reclaim-and-administrator-replacement.md) (section 2.6 above):
-the node ownership attestation, a new object signed by a member node's per-network key, and the administrator consent,
-a new identity-key signing domain, both
-not built yet;
-and the reclaim code, a secret handled like the first-start code
-(not built yet). Their checklist is
+The checklist of the node ownership attestation, the administrator consent and the reclaim code is
 [ADR 0023 §2.8](../adr/0023-node-reclaim-and-administrator-replacement.md#28-custom-construction-checklist-the-attestation-the-consent-and-the-reclaim-code).
-ADR 0023 is **Proposed** and nothing in it is implemented; the security lead reviewed it in two rounds, r1 and r2
-(the history is in git).
-The proof of an identity conflict is one more: a reader of a conflicting `IdentityDoc` that rests on the classical
-signature alone, the user-signed exception to the rule that a verifier requires both signatures
-([ADR 0012 §2.8, "Proof of an identity conflict"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2);
-its checks in [ADR 0011](../adr/0011-identity-signing-domains.md#which-keys-verify-the-identity-conflict-the-version-rule); its residual is
-"False identity conflict" in section 2.12).
-The record tags and the keyed record-set sum of the client store are one more: two HKDF labels of the database key,
-an HMAC-SHA256 tag per record and an additive keyed sum of those tags mod 2^256, checked at every read and at every
-open ([ADR 0002 §2.12](../adr/0002-password-kdf.md#212-record-tags-and-the-record-set-sum), with its checklist).
-Section 2.2 states their bound; inside one session, an older whole value of a record put back while the app runs can
-be read until the next open, which refuses the file.
+ADR 0023 is **Proposed** and nothing in it is implemented; the security lead reviewed it.
+
+Section 2.2 states the bound of the record tags and the record-set sum; inside one session, an older whole value of a
+record put back while the app runs can be read until the next open, which refuses the file.
 
 ### 3.1 Risks and points to verify
 

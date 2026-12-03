@@ -3,7 +3,7 @@
 
 - Status: **Proposed.** OpenMLS as the engine for communities is decided. Its
   provider, its storage route, the ciphersuite, the binding certificate and the conditions of section 2.6 stay
-  recommendations until a security review of the binding resolves blockers B1 to B10 (not built yet; so is the review). The credential binding (2.4) is a custom construction (threat model section 3.1); the ADR moves to **Accepted**
+  recommendations until a security review of the binding resolves blockers B1 to B10 (not built yet; so is the review). The credential binding (2.4) is a custom construction (threat model section 3); the ADR moves to **Accepted**
   only when that review has resolved them. Versions are fixed at the start of phase 3, and that change amends this
   ADR.
 - Spec: the values of this ADR are not built yet (this page keeps the reasons, the spike

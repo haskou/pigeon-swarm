@@ -1619,7 +1619,7 @@ Status of what other work builds; the rules themselves are in the spec.
   sdk: `crates/sdk/src/profile/devices/own_observation/tests/rotation.rs` and `crates/sdk/src/profile/devices/rotation_schedule/tests.rs`; core: `crates/core/src/rotation/tests.rs` and `crates/core/src/rotation/rounds/tests.rs`):
   a lost mark after a restart, `a_joined_revocation_is_stored_with_a_deadline_per_mailbox_and_survives_a_restart` and
   `the_rounds_that_are_due_come_back_until_they_complete_and_survive_a_restart`; a device whose own key is revoked drawing a
-  mark, `a_device_whose_own_key_is_revoked_draws_no_mark_for_keys_revoked_with_it` and `a_revocation_of_the_own_key_draws_no_mark`;
+  mark, `a_revocation_of_the_own_key_draws_no_mark`;
   the signing device of a revoking list drawing no mark,
   `a_revocation_this_device_keeps_starts_the_rotation_in_the_keep_transaction`; a replayed stale list drawing a mark again (set
   compare, not version), `a_replayed_list_draws_no_mark`, `a_list_older_than_the_kept_one_still_marks_a_new_revocation` and
@@ -1631,8 +1631,7 @@ Status of what other work builds; the rules themselves are in the spec.
   maximum, `a_clock_set_back_cannot_hold_the_rotation_off` and
   `the_clamp_uses_the_maximum_of_the_setting`, a join after a clock set back below a sealed round
   (`a_join_after_a_clock_set_back_below_a_sealed_round_clamps_it_and_stays_lawful`,
-  `a_join_after_a_clock_set_back_clamps_an_open_round_and_joins_it`,
-  `a_clock_set_back_below_a_sealed_round_and_a_new_revocation_leave_a_record_that_completes`) and the property
+  `a_join_after_a_clock_set_back_clamps_an_open_round_and_joins_it`) and the property
   `every_sequence_of_joins_dues_and_completions_leaves_a_record_that_decodes`; one draw per mailbox,
   `one_draw_per_mailbox_over_the_range_of_the_setting_so_the_networks_are_not_simultaneous`; a failing generator,
   `a_failing_draw_leaves_neither_the_observed_set_nor_the_mark`; the setting of Q12, `a_minimum_below_one_hour_is_refused`,
@@ -1640,7 +1639,11 @@ Status of what other work builds; the rules themselves are in the spec.
   `a_minimum_equal_to_the_maximum_or_above_it_is_refused` and
   `a_changed_setting_applies_to_new_draws_only_and_never_moves_a_stored_deadline`; the post-quantum signature,
   `a_list_that_revokes_a_key_and_fails_the_post_quantum_signature_writes_no_mark`; more own mailboxes than networks,
-  `a_device_with_more_own_mailboxes_than_networks_an_identity_lists_rolls_the_observation_back`; the caps of the stored record,
+  `more_mailboxes_than_networks_an_identity_lists_are_refused` and
+  `a_record_that_would_hold_more_schedules_than_networks_an_identity_lists_is_refused` (core), the store's error for it,
+  `every_refusal_of_the_rules_is_the_error_the_record_names`, and the sdk rollback of the observation on a refusal, shown
+  for a clock before 1970,
+  `a_clock_before_1970_rolls_back_a_revoking_observation_and_never_reads_as_zero`; the caps of the stored record,
   each at the cap and one over it with every payload complete (store `tests/decode.rs`:
   `a_record_of_the_most_mailboxes_decodes_and_is_encoded_to_the_same_bytes`,
   `a_record_of_one_mailbox_over_the_cap_is_refused_with_every_mailbox_complete`,
@@ -2548,7 +2551,7 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   record name into the AEAD of each record, since it has no page authentication), before Gate M4. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **Mailbox slots (a stated residual; signed 2026-11-12 by the security lead under the user's delegation of that day;
   project-owner decision 2026-11-03 for the byte cap, follow-up of the
-  independent review of the M1 network surface).** The byte cap of 2.14 stops one writer from filling the node, and it
+  project's security review of the M1 network surface).** The byte cap of 2.14 stops one writer from filling the node, and it
   does so by dividing `max_total_bytes` into a fixed number of shares: at the floor of 1 MiB a 1 GiB node holds at
   most 1 024 mailboxes (revisited in M2, section 10, row "Mailbox byte share"), and a node that holds or admits more than `max_total_bytes / 1 MiB`
   mailboxes does not start.

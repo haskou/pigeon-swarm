@@ -73,6 +73,8 @@ struct Script {
     confirms: Mutex<Vec<Vec<IntroBlobName>>>,
     /// How many of the next confirms fail on the stream.
     confirm_failures: Mutex<usize>,
+    /// The errors the next publishes are refused with, in order.
+    publish_refusals: Mutex<Vec<TransportError>>,
     /// The errors the next puts are refused with, in order.
     put_refusals: Mutex<Vec<TransportError>>,
     /// Every blob a put carried, refused or stored, in order.
@@ -167,6 +169,12 @@ impl ScriptedConnector {
         *self.script.confirm_failures.lock().expect("failures") = count;
     }
 
+    /// The next publishes are refused with `errors`, one each, in order, and
+    /// store nothing.
+    pub(crate) fn refuse_publishes_with(&self, errors: Vec<TransportError>) {
+        *self.script.publish_refusals.lock().expect("refusals") = errors;
+    }
+
     /// The next `count` puts are refused `QUOTA_EXCEEDED` and store nothing.
     pub(crate) fn refuse_puts(&self, count: usize) {
         let full = TransportError::Rejected(ErrorCode::QuotaExceeded);
@@ -250,6 +258,10 @@ impl LinkingNode for ScriptedNode {
         &mut self,
         bundle: &VerifiedLinkingBundle,
     ) -> Result<(), TransportError> {
+        let mut refusals = self.script.publish_refusals.lock().expect("refusals");
+        if !refusals.is_empty() {
+            return Err(refusals.remove(0));
+        }
         *self.published.lock().expect("published") = Some(bundle.to_wire());
         Ok(())
     }

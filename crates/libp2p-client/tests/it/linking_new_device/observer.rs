@@ -3,7 +3,7 @@
 //! spec section 3.2 step 3): someone who saw the code has the nonce, provisions
 //! an account of its own alone, and N1 to N6 accept it. The number the new
 //! device shows at step 3 is then the account number of the observer's account,
-//! never the step-2 check code of the temporary id, so it does not match
+//! never the step-2 check code of the linking bundle, so it does not match
 //! the number the user's own device shows. Real nodes, real signed records,
 //! real libsignal sessions; the observer and the user are two real
 //! `ExistingDevice`s of two accounts.
@@ -325,7 +325,7 @@ impl Observation {
     /// The late race: the user offered and confirmed, the observer provisions
     /// its own account, the new device decides on it, and the user's provisioning
     /// lands behind the decision. Returns the step-2 check code, the same on
-    /// both devices (it is the temporary id's).
+    /// both devices (it is the bundle's).
     async fn the_late_race() -> (Self, String) {
         let mut scene = Self::new().await;
         let (confirmed, step_two) = scene.user.offer(&scene.code).await;

@@ -10,11 +10,21 @@
 
 use crate::shared::Profile;
 use pigeon_proto::challenge::MAX_NODE_PEER_ID_BYTES;
-use pigeon_store::batch_sequence::{highest_sent, raise_if, record_sent};
+use pigeon_store::batch_sequence::{
+    highest_sent, malformed_record, raise_if, record_sent, replace_malformed,
+};
 use pigeon_store::error::{BatchSequenceError, StoreError};
 
 const NODE_A: &[u8] = b"a node peer id";
 const NODE_B: &[u8] = b"another node peer id";
+/// The four shapes the store never writes: another format byte, one byte short,
+/// one byte long, empty.
+const MALFORMED: [&[u8]; 4] = [
+    &[2, 0, 0, 0, 0, 0, 0, 0, 1],
+    &[1, 0, 0, 0, 0, 0, 0, 1],
+    &[1, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+    &[],
+];
 
 fn record_name_of(node_peer_id: &[u8]) -> String {
     let mut name = String::from("batch.sequence.v1.");
@@ -224,14 +234,8 @@ fn the_stored_record_is_a_format_byte_and_a_big_endian_sequence() {
 fn a_record_that_is_not_exactly_what_the_store_writes_is_refused_and_not_rewritten() {
     let profile = Profile::new();
     let name = record_name_of(NODE_A);
-    let malformed: [&[u8]; 4] = [
-        &[2, 0, 0, 0, 0, 0, 0, 0, 1],
-        &[1, 0, 0, 0, 0, 0, 0, 1],
-        &[1, 0, 0, 0, 0, 0, 0, 0, 0, 1],
-        &[],
-    ];
 
-    for record in malformed {
+    for record in MALFORMED {
         profile.database.put(&name, record).unwrap();
 
         assert_eq!(
@@ -308,4 +312,149 @@ fn a_raise_to_a_sequence_not_above_the_expected_one_writes_nothing() {
     assert_eq!(highest_sent(&profile.database, NODE_A), Ok(Some(6)));
     raise_if(&profile.database, NODE_A, Some(6), 7).unwrap();
     assert_eq!(highest_sent(&profile.database, NODE_A), Ok(Some(7)));
+}
+
+// ---- the recovery of a malformed record ------------------------------------
+
+/// The stored bytes of the record of `node_peer_id`.
+fn stored(profile: &Profile, node_peer_id: &[u8]) -> Vec<u8> {
+    profile
+        .database
+        .get(&record_name_of(node_peer_id))
+        .unwrap()
+        .unwrap()
+        .to_vec()
+}
+
+fn damage(profile: &Profile, node_peer_id: &[u8], record: &[u8]) {
+    profile
+        .database
+        .put(&record_name_of(node_peer_id), record)
+        .unwrap();
+}
+
+#[test]
+fn a_malformed_record_is_replaced_once_and_the_sequence_only_goes_up_after_it() {
+    for record in MALFORMED {
+        let mut profile = Profile::new();
+        damage(&profile, NODE_A, record);
+        let malformed = malformed_record(&profile.database, NODE_A)
+            .unwrap()
+            .expect("the record is malformed");
+
+        replace_malformed(&profile.database, &malformed, 9).unwrap();
+
+        assert_eq!(highest_sent(&profile.database, NODE_A), Ok(Some(9)));
+        assert_eq!(
+            replace_malformed(&profile.database, &malformed, 20),
+            Err(StoreError::BatchSequence(
+                BatchSequenceError::BatchSequenceChanged
+            )),
+            "it is replaced once"
+        );
+        assert!(
+            malformed_record(&profile.database, NODE_A)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            record_sent(&profile.database, NODE_A, 9),
+            Err(StoreError::BatchSequence(
+                BatchSequenceError::BatchSequenceNotHigher
+            ))
+        );
+        record_sent(&profile.database, NODE_A, 10).unwrap();
+        profile.restart();
+        assert_eq!(highest_sent(&profile.database, NODE_A), Ok(Some(10)));
+    }
+}
+
+#[test]
+fn a_valid_record_gives_no_malformed_record_and_stays_byte_for_byte() {
+    let profile = Profile::new();
+    for sequence in [0, 1, 6, u64::MAX] {
+        let record = [&[1], &sequence.to_be_bytes()[..]].concat();
+        damage(&profile, NODE_A, &record);
+
+        assert!(
+            malformed_record(&profile.database, NODE_A)
+                .unwrap()
+                .is_none(),
+            "{sequence}"
+        );
+
+        assert_eq!(stored(&profile, NODE_A), record, "{sequence}");
+    }
+}
+
+#[test]
+fn a_node_without_a_record_gives_no_malformed_record() {
+    let profile = Profile::new();
+
+    assert!(
+        malformed_record(&profile.database, NODE_A)
+            .unwrap()
+            .is_none()
+    );
+
+    assert_eq!(highest_sent(&profile.database, NODE_A), Ok(None));
+}
+
+#[test]
+fn a_recovery_from_a_stale_read_cannot_lower_what_another_handle_wrote() {
+    let profile = Profile::new();
+    let other = profile.second_handle();
+    damage(&profile, NODE_A, MALFORMED[0]);
+    let stale = malformed_record(&profile.database, NODE_A)
+        .unwrap()
+        .unwrap();
+    let first = malformed_record(&other, NODE_A).unwrap().unwrap();
+    replace_malformed(&other, &first, 9).unwrap();
+
+    let late = replace_malformed(&profile.database, &stale, 3);
+
+    assert_eq!(
+        late,
+        Err(StoreError::BatchSequence(
+            BatchSequenceError::BatchSequenceChanged
+        ))
+    );
+    assert_eq!(highest_sent(&profile.database, NODE_A), Ok(Some(9)));
+}
+
+#[test]
+fn the_recovery_of_one_node_leaves_the_malformed_record_of_another() {
+    let profile = Profile::new();
+    damage(&profile, NODE_A, MALFORMED[0]);
+    damage(&profile, NODE_B, MALFORMED[0]);
+    let malformed = malformed_record(&profile.database, NODE_A)
+        .unwrap()
+        .unwrap();
+
+    replace_malformed(&profile.database, &malformed, 9).unwrap();
+
+    assert_eq!(highest_sent(&profile.database, NODE_A), Ok(Some(9)));
+    assert_eq!(stored(&profile, NODE_B), MALFORMED[0]);
+}
+
+#[test]
+fn a_peer_id_of_no_bytes_or_above_the_cap_gives_no_malformed_record() {
+    let profile = Profile::new();
+    let too_long = vec![1; MAX_NODE_PEER_ID_BYTES + 1];
+
+    for peer_id in [&[][..], &too_long[..]] {
+        assert_eq!(
+            malformed_record(&profile.database, peer_id).err(),
+            Some(StoreError::BatchSequence(
+                BatchSequenceError::NodePeerIdInvalid
+            ))
+        );
+    }
+    let at_cap = vec![1; MAX_NODE_PEER_ID_BYTES];
+    damage(&profile, &at_cap, MALFORMED[0]);
+    assert!(
+        malformed_record(&profile.database, &at_cap)
+            .unwrap()
+            .is_some()
+    );
 }

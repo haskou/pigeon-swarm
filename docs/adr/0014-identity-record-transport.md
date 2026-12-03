@@ -771,6 +771,8 @@ wrote: the loser gets `BatchSequenceError::BatchSequenceChanged` and reads again
 have produced (format byte, exact length) and a node peer id of zero bytes
 or above `MAX_NODE_PEER_ID_BYTES` is refused before a name is built.
 
+**Recovery of a malformed record.** A record that the database returns and that is not exactly what the writer produces is replaced by the next refill to that node, and by nothing else. The new number is above the signed counter (`publication.signed.v1`), which is at or above every batch sequence this device ever signed for any node, because it is raised in the transaction that keeps a batch before the batch leaves. No number a node reports chooses it: a `STALE` floor only applies its window (rule (b)) above the counter. The replacement is a compare-and-swap of the malformed bytes, so a valid record is never replaced. When the counter record is missing or malformed too, or has no successor, nothing is written or signed. The keys held back for that node are retired and not offered.
+
 **Module notes: `crates/store/src/prekey_ids.rs`.**
 
 The one-time prekey ids this device has used (section 2.6.1 rule 4):

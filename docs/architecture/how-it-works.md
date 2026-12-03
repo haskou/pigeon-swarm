@@ -1406,7 +1406,7 @@ approve-link` on an existing one (`e2e/flows/f06_link_device`).
 2. **The existing device checks.** It reads the code, connects to the node (which must prove
    the peer id in the code), fetches the bundle, compares its fingerprint, derives the
    temporary id from the bundle's key and checks all three signatures. It then shows a **check
-   code**, the first 10 bytes of that temporary id in Crockford base32, for the user
+   code**, the first 10 bytes of the bundle's fingerprint in Crockford base32, for the user
    to compare with the new device's screen.
 3. **The existing device sends.** Sending needs the result of a password (or presence) check,
    passed into the SDK call. It starts a libsignal session to the verified temporary bundle and

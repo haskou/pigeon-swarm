@@ -14,7 +14,8 @@ pub enum BatchSequenceError {
     #[error("the node peer id has an invalid length")]
     NodePeerIdInvalid,
     /// A stored batch sequence record is not exactly what the store writes
-    /// (format byte, length). Nothing is rewritten over it.
+    /// (format byte, length). No read or raise rewrites it; only
+    /// [`replace_malformed`](crate::batch_sequence::replace_malformed) does.
     #[error("the batch sequence record is malformed")]
     BatchSequenceMalformed,
     /// A batch sequence at or below the highest one already sent to the node

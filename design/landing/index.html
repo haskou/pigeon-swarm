@@ -328,7 +328,7 @@ footer span:first-child { margin-right: auto; color: var(--t1); font-weight: 800
 
   // Sections rise into view.
   const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: .15 });
-  document.querySelectorAll('.rv').forEach((el, i) => { el.style.transitionDelay = (i % 5) * 70 + 'ms'; io.observe(el); });
+  document.querySelectorAll('.rv').forEach((node, i) => { node.style.transitionDelay = (i % 5) * 70 + 'ms'; io.observe(node); });
 
   // The tape.
   const words = ['No scanning', 'No back doors', 'No phone number', 'No company server', 'No ads', 'No tracking', 'No kidding'];
@@ -400,11 +400,11 @@ footer span:first-child { margin-right: auto; color: var(--t1); font-weight: 800
 
   // The swarm: eight nodes, six pieces, three copies each. Nodes drop and return; copies move.
   const svg = $('flock'), NS = 'http://www.w3.org/2000/svg';
-  const mk = (tag, at, parent) => { const el = document.createElementNS(NS, tag); for (const k in at) el.setAttribute(k, at[k]); (parent || svg).appendChild(el); return el; };
+  const mk = (tag, at, parent) => { const made = document.createElementNS(NS, tag); for (const k in at) made.setAttribute(k, at[k]); (parent || svg).appendChild(made); return made; };
   const N = 8, P = 6, COPIES = 3, pcol = ['#3ad6b5', '#ffa23e', '#ff8089', '#a9b0ff', '#4f5bff', '#eef0ff'];
   const pos = Array.from({ length: N }, (_, i) => { const a = i / N * Math.PI * 2 - Math.PI / 2; return { x: 300 + Math.cos(a) * 225, y: 280 + Math.sin(a) * 215 }; });
   const links = [];
-  for (let i = 0; i < N; i++) for (const j of [i + 1, i + 3]) links.push({ i, j: j % N, el: mk('line', { x1: pos[i].x, y1: pos[i].y, x2: pos[j % N].x, y2: pos[j % N].y }) });
+  for (let i = 0; i < N; i++) for (const j of [i + 1, i + 3]) links.push({ i, j: j % N, line: mk('line', { x1: pos[i].x, y1: pos[i].y, x2: pos[j % N].x, y2: pos[j % N].y }) });
   const nodes = pos.map((p, i) => {
     const g = mk('g', { class: 'node', transform: `translate(${p.x - 52},${p.y - 40})` });
     mk('rect', { class: 'box', width: 104, height: 80, rx: 18 }, g);
@@ -425,7 +425,7 @@ footer span:first-child { margin-right: auto; color: var(--t1); font-weight: 800
     for (const e of nodes.filter((n) => n.on && n.has.size === 0)) { const big = nodes.filter((n) => n.on).sort((a, b) => b.has.size - a.has.size)[0]; if (big.has.size > 1) { const k = [...big.has][0]; drop(big, k); put(e, k); } }
     const up = nodes.filter((n) => n.on).length;
     $('m-on').textContent = up + '/' + N;
-    links.forEach((l) => { l.el.style.opacity = nodes[l.i].on && nodes[l.j].on ? 1 : .12; });
+    links.forEach((l) => { l.line.style.opacity = nodes[l.i].on && nodes[l.j].on ? 1 : .12; });
   }
   function turn() {
     const down = nodes.filter((n) => !n.on);

@@ -36,10 +36,10 @@ const NEXT_MESSAGE: &[u8] = b"F07 next message, contact to the account";
 
 /// The grant `holder` keeps for `mailbox`, read from its grant store.
 pub fn grant_view(holder: &Member, mailbox: &MailboxId) -> Option<GrantView> {
-    let grants = holder.profile.received_grants().unwrap();
+    let grants = holder.profile.received_grants_for_test().unwrap();
     grants
         .iter()
-        .filter_map(|entry| entry.received_grant())
+        .map(|(_, grant)| grant)
         .find(|grant| grant.mailbox_id() == mailbox)
         .map(|grant| GrantView {
             registration_version: grant.registration_version(),
@@ -127,10 +127,10 @@ impl World {
             .cloned()
             .expect("the second device sealed this late message");
         let mailbox = World::mailbox_of(&self.contact);
-        let granted = self.second.profile.received_grants().unwrap();
+        let granted = self.second.profile.received_grants_for_test().unwrap();
         let grant = granted
             .iter()
-            .filter_map(|entry| entry.received_grant())
+            .map(|(_, grant)| grant)
             .find(|grant| *grant.mailbox_id() == held.mailbox)
             .expect("the second device holds the grant of the mailbox of B");
         let mut outbound = Libp2pNode::<ClassN>::connect(self.node(CONTACT_NODE))

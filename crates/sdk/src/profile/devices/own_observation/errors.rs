@@ -8,7 +8,7 @@ use pigeon_crypto::{
 };
 use pigeon_store::error::{OwnDeviceError, StoreError};
 
-use crate::error::SdkError;
+use crate::error::{RecordCause, SdkError, StoreCause};
 
 /// The SDK error for a failure of the store of the notice records: a record
 /// that does not decode is an own record that does not verify (ADR 0027
@@ -23,8 +23,8 @@ pub(in crate::profile) fn own_store_error(error: StoreError) -> SdkError {
             OwnDeviceError::ObservedSetMalformed
             | OwnDeviceError::OwnDeviceNoticesMalformed
             | OwnDeviceError::RotationMarkMalformed,
-        ) => SdkError::OwnRecordInvalid(RecordError::InvalidJoinState),
-        other => SdkError::Store(other),
+        ) => SdkError::OwnRecordInvalid(RecordCause(RecordError::InvalidJoinState)),
+        other => SdkError::Store(StoreCause(other)),
     }
 }
 
@@ -32,16 +32,20 @@ pub(in crate::profile) fn own_store_error(error: StoreError) -> SdkError {
 /// a stored anchor: local state, never a peer.
 pub(super) fn own_record_error(error: ObservationError) -> SdkError {
     match error {
-        ObservationError::Record(record) => SdkError::OwnRecordInvalid(record),
-        ObservationError::OwnKeyNotListed => SdkError::OwnRecordInvalid(RecordError::UnknownDevice),
-        ObservationError::WrongAccount => SdkError::OwnRecordInvalid(RecordError::WrongAccount),
+        ObservationError::Record(record) => SdkError::OwnRecordInvalid(RecordCause(record)),
+        ObservationError::OwnKeyNotListed => {
+            SdkError::OwnRecordInvalid(RecordCause(RecordError::UnknownDevice))
+        }
+        ObservationError::WrongAccount => {
+            SdkError::OwnRecordInvalid(RecordCause(RecordError::WrongAccount))
+        }
         ObservationError::InvalidObservedSet
         | ObservationError::InvalidAnchor
         | ObservationError::UnknownNoticeKind
         | ObservationError::UnknownAnswerState
         | ObservationError::NoticeKeyMismatch
         | ObservationError::EmptyBaseline => {
-            SdkError::OwnRecordInvalid(RecordError::InvalidJoinState)
+            SdkError::OwnRecordInvalid(RecordCause(RecordError::InvalidJoinState))
         }
     }
 }

@@ -7,7 +7,11 @@
 use pigeon_store::error::{OwnRecordError, StoreError};
 
 use super::{Bench, MULTI_ROUND, OPS, Op};
-use crate::{error::SdkError, linking::Publish, own_list::OwnListError};
+use crate::{
+    error::{SdkError, StoreCause},
+    linking::Publish,
+    own_list::OwnListError,
+};
 
 const RECORDS: &str = "own.records.v1";
 
@@ -41,8 +45,8 @@ async fn a_damaged_kept_record_signs_nothing_and_sends_nothing() {
         assert!(
             matches!(
                 result,
-                Err(OwnListError::Sdk(SdkError::Store(StoreError::OwnRecord(
-                    OwnRecordError::OwnRecordsMalformed
+                Err(OwnListError::Sdk(SdkError::Store(StoreCause(
+                    StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed)
                 ))))
             ),
             "{op:?}: {:?}",

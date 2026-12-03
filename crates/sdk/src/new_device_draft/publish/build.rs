@@ -26,13 +26,15 @@ pub(in crate::new_device_draft) struct Built {
 
 /// Signs the bundle at `version` and a batch of the keys `room` allows for the
 /// node with `node_peer_id`, reached at `node_address` (kept in the record so a
-/// retry that picks another node learns where to go), at the same sequence. The ids of the batch are
-/// drawn among those the profile has neither held nor published, and recorded
-/// before the batch is sent (ADR 0014 section 2.6 rule 4).
+/// retry that picks another node learns where to go), at the same sequence.
+/// The ids of the batch are drawn among those the profile has neither held nor
+/// published, and recorded before the batch is sent (ADR 0014 section 2.6 rule
+/// 4).
 pub(in crate::new_device_draft) fn build(
     facts: &KeyFacts<'_>,
     profile: &Profile,
-    (node_peer_id, node_address): (&[u8], &str),
+    node_peer_id: &[u8],
+    node_address: &str,
     room: PublicationRoom,
     version: u64,
     clock: &dyn Clock,
@@ -44,7 +46,8 @@ pub(in crate::new_device_draft) fn build(
         room,
         profile.permitted_signer()?,
         &mut bundle.private_prekeys,
-        (node_peer_id, version),
+        node_peer_id,
+        version,
     )?;
     Ok(Built {
         pending: PendingPublication::new(

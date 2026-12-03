@@ -1,0 +1,10 @@
+error[E0624]: associated function `new` is private
+ --> tests/ui/fail/draft_mailboxes_new_is_crate_private.rs:6:29
+  |
+6 |     let _ = DraftMailboxes::new;
+  |                             ^^^ private associated function
+  |
+ ::: src/linking/new_device_side/new_device/draft.rs
+  |
+  |     pub(crate) const fn new(vault: SharedVault) -> Self {
+  |     --------------------------------------------------- private associated function defined here

@@ -151,10 +151,10 @@ impl World {
             Secret::NewWriteKey,
             owned(&canary_bytes::mailbox_write_key(mailbox.write_key())),
         );
-        let granted = self.second.profile.received_grants().unwrap();
+        let granted = self.second.profile.received_grants_for_test().unwrap();
         let held = granted
             .iter()
-            .filter_map(|entry| entry.received_grant())
+            .map(|(_, grant)| grant)
             .find(|grant| *grant.mailbox_id() == mailbox.mailbox_id())
             .expect("the second device holds the grant it got at linking");
         assert!(

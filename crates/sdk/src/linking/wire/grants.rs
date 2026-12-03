@@ -11,9 +11,11 @@
 //! correspondent that does not arrive heals only when the user accepts it again, so the
 //! correspondents come before the received grants.
 //!
-//! The entries of that list live here too: a grant on its way out and one a reader got
-//! ([`CarriedGrant`], [`ReceivedCarriedGrant`]).
+//! The entry of that list lives here too: a grant on its way out ([`CarriedGrant`]).
 
+use pigeon_core::linking::payload::{
+    EMPTY_PAYLOAD_BYTES, GRANT_SENDER_BYTES, MAX_CARRIED_CORRESPONDENTS,
+};
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
     session::linking::{error::ProvisioningError, plaintext::ProvisioningPlaintext},
@@ -21,11 +23,10 @@ use pigeon_crypto::{
 };
 use pigeon_proto::identity_records::{MAX_NETWORKS, NetworkId as ProtoNetworkId};
 
-use super::payload::{
-    CORRESPONDENT_COUNT_BYTES, GRANT_SENDER_BYTES, GrantSender, MAX_CARRIED_CORRESPONDENTS,
-    PAYLOAD_HEADER_BYTES,
-};
-use crate::{identifiers::NetworkId, profile::devices::grants::gate::network_listed};
+use super::payload::GrantSender;
+#[cfg(test)]
+use crate::identifiers::NetworkId;
+use crate::profile::devices::grants::gate::network_listed;
 
 /// The record of an entry on its way out: a key this device made or one the
 /// account received. The store of the existing device holds the second kind,
@@ -38,7 +39,7 @@ pub(super) enum OutgoingGrant {
 /// One write grant with the device that sent it, as the writer of the payload
 /// holds it. It holds a private write key and wipes it on drop. It has no
 /// `Debug`, `Clone` or `Display`.
-pub struct CarriedGrant {
+pub(crate) struct CarriedGrant {
     pub(super) sender: GrantSender,
     pub(super) grant: OutgoingGrant,
 }
@@ -46,7 +47,7 @@ pub struct CarriedGrant {
 impl CarriedGrant {
     /// A grant of a key this device made, for `sender`, this device.
     #[must_use]
-    pub const fn new(sender: GrantSender, grant: WriteGrant) -> Self {
+    pub(crate) const fn new(sender: GrantSender, grant: WriteGrant) -> Self {
         Self {
             sender,
             grant: OutgoingGrant::Own(grant),
@@ -55,7 +56,7 @@ impl CarriedGrant {
 
     /// A grant `sender` gave to this account, carried on to a new device.
     #[must_use]
-    pub const fn received(sender: GrantSender, grant: ReceivedWriteGrant) -> Self {
+    pub(crate) const fn received(sender: GrantSender, grant: ReceivedWriteGrant) -> Self {
         Self {
             sender,
             grant: OutgoingGrant::Received(grant),
@@ -64,13 +65,14 @@ impl CarriedGrant {
 
     /// The device that sent the grant.
     #[must_use]
-    pub const fn sender(&self) -> &GrantSender {
+    pub(crate) const fn sender(&self) -> &GrantSender {
         &self.sender
     }
 
     /// The network of the grant.
+    #[cfg(test)]
     #[must_use]
-    pub fn network_id(&self) -> NetworkId {
+    pub(crate) fn network_id(&self) -> NetworkId {
         NetworkId::from_proto(self.proto_network_id().clone())
     }
 
@@ -84,8 +86,9 @@ impl CarriedGrant {
 
     /// The grant when it is one this account received, for a read of what the
     /// store listed; `None` for a grant of a key this device made.
+    #[cfg(test)]
     #[must_use]
-    pub const fn received_grant(&self) -> Option<&ReceivedWriteGrant> {
+    pub(crate) const fn received_grant(&self) -> Option<&ReceivedWriteGrant> {
         match &self.grant {
             OutgoingGrant::Own(_) => None,
             OutgoingGrant::Received(grant) => Some(grant),
@@ -94,7 +97,7 @@ impl CarriedGrant {
 
     /// The bytes the entry takes in the payload.
     #[must_use]
-    pub fn entry_len(&self) -> usize {
+    pub(crate) fn entry_len(&self) -> usize {
         GRANT_SENDER_BYTES
             + match &self.grant {
                 OutgoingGrant::Own(grant) => grant.encoded_len(),
@@ -116,40 +119,6 @@ impl CarriedGrant {
             OutgoingGrant::Own(grant) => plaintext.append_grant(grant),
             OutgoingGrant::Received(grant) => plaintext.append_received_grant(grant),
         }
-    }
-}
-
-/// One write grant with the device that sent it, as the reader of a payload
-/// gets it: whatever the sender's store held, the key is a received key. It holds
-/// a private write key and wipes it on drop. It has no `Debug`, `Clone` or
-/// `Display`.
-pub struct ReceivedCarriedGrant {
-    pub(super) sender: GrantSender,
-    pub(super) grant: ReceivedWriteGrant,
-}
-
-impl ReceivedCarriedGrant {
-    /// A grant `sender` gave to this account.
-    #[must_use]
-    pub const fn new(sender: GrantSender, grant: ReceivedWriteGrant) -> Self {
-        Self { sender, grant }
-    }
-
-    /// The device that sent the grant.
-    #[must_use]
-    pub const fn sender(&self) -> &GrantSender {
-        &self.sender
-    }
-
-    /// The grant.
-    #[must_use]
-    pub const fn grant(&self) -> &ReceivedWriteGrant {
-        &self.grant
-    }
-
-    /// The order of the payload: sender, then network id.
-    pub(super) fn order_key(&self) -> (&GrantSender, &[u8]) {
-        (&self.sender, self.grant.network_id().as_bytes())
     }
 }
 
@@ -176,22 +145,21 @@ pub enum GrantError {
 
 /// The grants and the accepted correspondents split by what fits. It holds
 /// the user's contact graph, so it has no `Debug`, `Clone` or `Display`.
-#[non_exhaustive]
-pub struct GrantPlan {
+pub(crate) struct GrantPlan {
     /// In the provisioning, ascending.
-    pub in_message: Vec<CarriedGrant>,
+    pub(crate) in_message: Vec<CarriedGrant>,
     /// Not in the provisioning, ascending, for the overflow batches after
     /// step 4 (ADR 0025 section 2.8.6).
-    pub overflow: Vec<CarriedGrant>,
+    pub(crate) overflow: Vec<CarriedGrant>,
     /// Every grant, the two lists together.
-    pub total: u32,
+    pub(crate) total: u32,
     /// The accepted correspondents in the provisioning: the longest prefix of
     /// the candidates, in their strictly ascending order, that fits after the
     /// own grants, without the account of the sender.
-    pub correspondents: Vec<[u8; ACCOUNT_ID_LEN]>,
+    pub(crate) correspondents: Vec<[u8; ACCOUNT_ID_LEN]>,
     /// The candidates the provisioning does not carry: the ones that did not
     /// fit, and the account of the sender if it was among them.
-    pub correspondents_not_carried: usize,
+    pub(crate) correspondents_not_carried: usize,
 }
 
 /// Splits `grants` into the part that fits in `room` bytes of payload (after
@@ -229,7 +197,8 @@ pub struct GrantPlan {
 /// [`GrantError::TooManyOwnGrants`] for more own grants than an `IdentityDoc`
 /// lists networks; [`GrantError::OwnGrantsDoNotFit`] when the own grants alone
 /// pass `room`. An own grant is never dropped to make a plan.
-pub fn plan_grants(
+#[cfg(test)]
+pub(crate) fn plan_grants(
     grants: Vec<CarriedGrant>,
     correspondents: Vec<[u8; ACCOUNT_ID_LEN]>,
     own: &GrantSender,
@@ -334,10 +303,10 @@ fn split_longest_prefix(
 /// takes `fixed_frame_bytes`: what is left after the payload header and the
 /// correspondent count.
 #[must_use]
-pub const fn entry_room(frame_capacity: usize, fixed_frame_bytes: usize) -> usize {
+pub(crate) const fn entry_room(frame_capacity: usize, fixed_frame_bytes: usize) -> usize {
     frame_capacity
         .saturating_sub(fixed_frame_bytes)
-        .saturating_sub(PAYLOAD_HEADER_BYTES + CORRESPONDENT_COUNT_BYTES)
+        .saturating_sub(EMPTY_PAYLOAD_BYTES)
 }
 
 #[cfg(test)]
@@ -622,10 +591,7 @@ mod tests {
 
     #[test]
     fn the_room_is_the_frame_less_its_fixed_part_the_payload_header_and_the_count() {
-        assert_eq!(
-            entry_room(1000, 100),
-            1000 - 100 - PAYLOAD_HEADER_BYTES - CORRESPONDENT_COUNT_BYTES
-        );
+        assert_eq!(entry_room(1000, 100), 1000 - 100 - EMPTY_PAYLOAD_BYTES);
         assert_eq!(entry_room(100, 1000), 0);
     }
 }

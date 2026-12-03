@@ -21,18 +21,51 @@ impl Profile {
     /// # Errors
     /// `ProfileError::Store` for a malformed record or a sealed key that does
     /// not open.
-    pub fn received_grants(&self) -> Result<Vec<CarriedGrant>, ProfileError> {
+    pub(crate) fn received_grants(&self) -> Result<Vec<CarriedGrant>, ProfileError> {
+        let opened = self.opened_grants()?;
+        Ok(opened
+            .into_iter()
+            .map(|(sender, grant)| carried(&sender, grant))
+            .collect())
+    }
+
+    /// The same records as the store holds them.
+    fn opened_grants(&self) -> Result<Vec<(SenderDeviceAddress, ReceivedGrant)>, ProfileError> {
         let held = received_grants::held(&self.database)?;
-        let mut listed = Vec::with_capacity(held.len());
-        for (sender, network) in &held {
+        let mut opened = Vec::with_capacity(held.len());
+        for (sender, network) in held {
             // A record read as held and gone at load can only have been
             // removed on purpose (own-device sync): it is no grant any more.
-            let Some(grant) = self.vault.received_grant(&self.database, sender, network)? else {
-                continue;
-            };
-            listed.push(carried(sender, grant));
+            if let Some(grant) = self
+                .vault
+                .received_grant(&self.database, &sender, &network)?
+            {
+                opened.push((sender, grant));
+            }
         }
-        Ok(listed)
+        Ok(opened)
+    }
+
+    /// Every received grant with the stored address of its sender, for the
+    /// integration tests (ADR 0004 section 9).
+    ///
+    /// # Errors
+    /// As [`Profile::received_grants`].
+    #[cfg(feature = "test-support")]
+    pub fn received_grants_for_test(
+        &self,
+    ) -> Result<
+        Vec<(
+            SenderDeviceAddress,
+            pigeon_crypto::write_grant::ReceivedWriteGrant,
+        )>,
+        ProfileError,
+    > {
+        let opened = self.opened_grants()?;
+        Ok(opened
+            .into_iter()
+            .map(|(sender, grant)| (sender, grant.into_write_grant()))
+            .collect())
     }
 }
 

@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What an open of a profile may do (`Profile::open_in_as`).
 
+/// What an open asks for: the device id (`None`: the one the profile has, or
+/// the first for a new profile) and what it may do at the path.
+#[derive(Clone, Copy)]
+pub(crate) struct OpenRequest {
+    /// The device id the open asks for.
+    pub(crate) device_id: Option<pigeon_crypto::device::DeviceId>,
+    /// What the open may do at the path.
+    pub(crate) mode: OpenMode,
+}
+
 /// What an open of a profile may do when a profile is, or is not, already at
 /// the path (`Profile::open_in_as`).
 #[derive(Clone, Copy, PartialEq, Eq)]

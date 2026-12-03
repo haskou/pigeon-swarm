@@ -96,4 +96,64 @@ fn _t20(v: pigeon_sdk::error::GrantRefusal) -> pigeon_core::grants::gate::GrantR
     v
 }
 
+fn _t21(v: pigeon_sdk::error::AlreadyDisplayedCause) -> pigeon_crypto::error::AlreadyDisplayed {
+    v
+}
+
+fn _t22(v: pigeon_sdk::error::ConfirmCause) -> pigeon_crypto::error::ConfirmError {
+    v
+}
+
+fn _t23(v: pigeon_sdk::error::CoreCause) -> pigeon_core::error::CoreError {
+    v
+}
+
+fn _t24(v: pigeon_sdk::error::CryptoCause) -> pigeon_crypto::error::CryptoError {
+    v
+}
+
+fn _t25(
+    v: pigeon_sdk::error::LinkingBundleCause,
+) -> pigeon_crypto::identity_records::linking_bundle::error::LinkingBundleError {
+    v
+}
+
+fn _t26(v: pigeon_sdk::error::PasswordCause) -> pigeon_crypto::error::PasswordError {
+    v
+}
+
+fn _t27(v: pigeon_sdk::error::PeerBundleCause) -> pigeon_crypto::error::DirectoryError {
+    v
+}
+
+fn _t28(v: pigeon_sdk::error::PeerRecordKind) -> pigeon_proto::directory::RecordKind {
+    v
+}
+
+fn _t29(v: pigeon_sdk::error::ProtectionCause) -> pigeon_crypto::error::LocalProtectionError {
+    v
+}
+
+fn _t30(
+    v: pigeon_sdk::error::ProvisioningCause,
+) -> pigeon_crypto::session::linking::error::ProvisioningError {
+    v
+}
+
+fn _t31(v: pigeon_sdk::error::RecordCause) -> pigeon_crypto::error::RecordError {
+    v
+}
+
+fn _t32(v: pigeon_sdk::error::RegistrationCause) -> pigeon_crypto::error::MailboxRegistrationError {
+    v
+}
+
+fn _t33(v: pigeon_sdk::error::SeedCause) -> pigeon_crypto::error::SeedError {
+    v
+}
+
+fn _t34(v: pigeon_sdk::error::StoreCause) -> pigeon_store::error::StoreError {
+    v
+}
+
 fn main() {}

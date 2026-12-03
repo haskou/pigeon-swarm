@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Compile-fail tests of the one linking state per profile and of the sealing
-//! of the reply (ADR 0025 sections
-//! 2.8.4 and 2.8.5, rules A1 and R3).
+//! Compile-fail tests of the one linking state per profile (ADR 0025 section 2.8.4, rule A1)
+//! and of what the SDK keeps inside the crate.
 //!
 //! `tests/ui/fail/*.rs` each try one forbidden shape and must **not compile**:
 //!
@@ -14,9 +13,10 @@
 //!   `DeviceAccount` or from a core account does not compile, so no messenger can send
 //!   without the sessions table, the provenance byte and the linking state of the profile
 //!   (`messenger_without_a_profile_cannot_send`);
-//! - the reply of kind "confirmed" sealed without the `FreshDeviceList` token
-//!   that only the R3 fetch makes, on a plain `VerifiedDeviceList`, with a
-//!   token made by hand, and the reply of kind "refused" given a list;
+//! - the vault, the parts of a provisioning and of a reply, the received grants and every
+//!   function that takes or hands out a key, a seed or a write grant: private to the crate, one
+//!   case per path (E0603 for a module or an item, E0624 for a method, `*_is_crate_private`);
+//!   the `FreshDeviceList` token of rule R3 is not made by hand;
 //! - an impl of `MonotonicClock` outside `pigeon-platform` (E0277), the marker
 //!   of its seal named from outside (E0603) and a generic wrapper over a real
 //!   clock (E0277), so a clock that stops while the device is suspended has no
@@ -46,9 +46,9 @@
 //! - the yes to the check code of a linking offer is held by a type (spec
 //!   section 3.2, step 2; section 3.8.6, E8): a
 //!   `ConfirmedOffer` made by hand (`confirmed_offer_made_by_hand`, private
-//!   fields) and an unconfirmed `LinkingOffer` given to `send_linking` or to
-//!   `ExistingDevice::send` (`unconfirmed_offer_cannot_be_sent`) do not
-//!   compile; the in-crate half is rustc privacy, checked in review
+//!   fields) and an unconfirmed `LinkingOffer` given to `send_linking`
+//!   (`unconfirmed_offer_cannot_be_sent`) do not compile; the in-crate
+//!   half is rustc privacy, checked in review
 //!   (`rg -n "ConfirmedOffer \{" crates/sdk/src` shows the literal of
 //!   `into_confirmed` and the destructure of `send` only).
 //! - the sealed signer of the intro proofs (ADR 0028 section 2.4):
@@ -65,6 +65,8 @@
 //!   returns the SDK value as the lower one (E0308 each, `sdk_types_are_not_the_lower_types`), so a
 //!   re-export, a rename, a glob or an alias of the lower type turns its function into a compiling
 //!   one; the device state of `pigeon-store` is held by `device_state_is_not_exported_by_the_sdk`.
+//!   The lower error inside a cause of an SDK error is private (E0616,
+//!   `cause_lends_no_lower_error`).
 //!
 //! The expected compiler output sits in the `.stderr` next to each file, so a
 //! file that stops compiling for another reason (a typo, a missing import) is

@@ -53,7 +53,27 @@ fn notice_fixture_environment() -> pigeon_sdk::new_device_draft::ProfileEnvironm
     pigeon_sdk::new_device_draft::ProfileEnvironment::for_open()
 }
 
-const MISSING_CARD: &str = "/nonexistent/ps805.card";
+/// The account of somebody else, for whom a served list of the account under
+/// test is the list of a contact: the way a test reads what a node serves. Its
+/// profile is password-only when the OS key store cannot answer, so a test that
+/// stopped the store still gets the account.
+fn another_account() -> pigeon_sdk::directory::OwnAccount {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = pigeon_sdk::Profile::open_or_create_in(
+        &directory.path().join("another.db"),
+        b"notices test password of another account",
+        pigeon_crypto::mothers::provisioning_b(),
+        &notice_fixture_environment()
+            .with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy())
+            .with_first_run_choice(
+                pigeon_sdk::profile::FirstRunChoice::PasswordOnlyIfStoreCannotAnswer,
+            ),
+    )
+    .unwrap();
+    pigeon_sdk::directory::OwnAccount::of_profile(&profile)
+}
+
+const MISSING_CARD: &str = "/nonexistent/missing.card";
 const NETWORK_HEX: &str = "7075626c6963";
 /// The sentence every notice carries (ADR 0027 section 2.4).
 const SEED_SENTENCE: &str = "someone else holds the recovery seed";
@@ -141,7 +161,7 @@ fn assert_no_secret_in(fixture: &Fixture, output: &Output) {
     log_forms::assert_no_leaks(
         &all,
         &[
-            Watched::text("the password marker", "PS805-PASSWORD-MARKER"),
+            Watched::text("the password marker", "PASSWORD-MARKER"),
             Watched::text("the seed", &fixture.seed),
         ],
     );

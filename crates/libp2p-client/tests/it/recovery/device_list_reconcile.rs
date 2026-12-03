@@ -97,17 +97,15 @@ impl Owner {
         sign_with(&self.account, version, devices)
     }
 
-    /// The `DeviceList` the node serves, verified, as a holder of the seed
-    /// reads it with no profile (the exit of a recovery).
+    /// The `DeviceList` the node serves, verified, as an account with no
+    /// device in it reads it.
     async fn served(&self, address: &str) -> VerifiedDeviceList {
         let bytes = directory_of(address)
             .await
             .fetch_device_list(*self.account.account_id().unwrap().as_bytes())
             .await
             .unwrap()
-            .for_recovery(
-                &crate::support::test_seed::from_provisioning(self.seed.as_bytes()).unwrap(),
-            )
+            .of_contact(crate::support::another_account())
             .unwrap();
         VerifiedDeviceList::verify(&bytes, self.doc.keys(), None).unwrap()
     }

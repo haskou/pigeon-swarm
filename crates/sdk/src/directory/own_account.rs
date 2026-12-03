@@ -6,20 +6,24 @@
 //! an [`OwnAccount`], not as an `&AccountId`, which any caller could fill with any account and so
 //! turn the refusal off. An [`OwnAccount`] has a private field and no constructor from an
 //! `AccountId`, from bytes or from nothing (no `Default`, `Clone` or `Deserialize`): it is made
-//! only from the `Profile` that keeps the account, from the `Account` of a device, or from the
-//! `Seed` the account derives from.
+//! only from the `Profile` that keeps the account (and, in the tests of this crate, from an
+//! `Account` or a `Seed`).
 //!
 //! The id inside is the `AccountId` of both identity keys, the classical and the post-quantum one
 //! (spec section 3.13.7); no path builds it from the classical key alone.
 
+#[cfg(test)]
 use pigeon_core::account::{Account, seed_account_keys};
-use pigeon_crypto::{account::AccountId, seed::Seed};
+use pigeon_crypto::account::AccountId;
+#[cfg(test)]
+use pigeon_crypto::seed::Seed;
 
-use crate::{error::SdkError, profile::Profile};
+#[cfg(test)]
+use crate::error::SdkError;
+use crate::profile::Profile;
 
-/// The account this device, or this code, acts for. Made only by
-/// [`Self::of_profile`], [`Self::of_account`] and [`Self::of_seed`]; read only
-/// by the exits of a [`ServedDeviceList`](super::ServedDeviceList).
+/// The account this device acts for. Made only by [`Self::of_profile`]; read
+/// only by the exits of a [`ServedDeviceList`](super::ServedDeviceList).
 pub struct OwnAccount {
     /// Private: no code outside this module sets it, so no `AccountId` of a
     /// contact stands as the own account.
@@ -39,7 +43,8 @@ impl OwnAccount {
     ///
     /// # Errors
     /// [`SdkError::Crypto`] if the keys of the account cannot be derived.
-    pub fn of_account(account: &Account) -> Result<Self, SdkError> {
+    #[cfg(test)]
+    pub(crate) fn of_account(account: &Account) -> Result<Self, SdkError> {
         Ok(Self {
             account_id: account.account_id()?,
         })
@@ -49,7 +54,8 @@ impl OwnAccount {
     ///
     /// # Errors
     /// [`SdkError::Core`] if the keys of the seed cannot be derived.
-    pub fn of_seed(seed: &Seed) -> Result<Self, SdkError> {
+    #[cfg(test)]
+    pub(crate) fn of_seed(seed: &Seed) -> Result<Self, SdkError> {
         let keys = seed_account_keys(seed)?;
         Ok(Self {
             account_id: *keys.account_id(),

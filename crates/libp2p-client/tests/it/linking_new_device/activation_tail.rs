@@ -6,12 +6,12 @@
 //! answers (`Identical` for the same signed bytes).
 
 use crate::support::faulty::{FaultPlan, Faulty, Op, Rule};
-use crate::support::ids::sdk_device;
 use pigeon_crypto::device_bundle::VerifiedDeviceBundle;
 use pigeon_sdk::{
     error::SdkError,
-    new_device_draft::{PublishKeysError, publish_new_device_keys, resume_new_device_keys},
+    new_device_draft::{PublishKeysError, publish_new_device_keys},
     profile::GrantsPending,
+    recovery::{GateResult, StuckExit, begin_recovery_in},
 };
 
 use super::{memory_draft::Capturing, *};
@@ -81,14 +81,7 @@ async fn activated_after(revoked_before_activation: bool) -> Activated {
 
 impl Activated {
     fn account_id(&self) -> [u8; 32] {
-        *self
-            .scene
-            .world
-            .existing
-            .account
-            .account_id()
-            .unwrap()
-            .as_bytes()
+        *self.scene.world.existing.account_id().as_bytes()
     }
 
     fn node(&self) -> &str {
@@ -224,37 +217,34 @@ async fn after_a_restart_the_seed_finishes_a_publication_whose_answer_was_lost()
     drop(linked);
     drop(profile);
 
-    let reopened = tokio::task::block_in_place(|| {
-        Profile::open_or_create_as_device_in(
-            &database,
-            memory_draft::PASSWORD.as_bytes(),
-            SEED_TEXT,
-            sdk_device(id(2)),
-            &support::test_cost_environment(),
-        )
-    })
-    .expect("the profile opens again with the seed");
-    let seed = crate::support::test_seed::from_provisioning(SEED_TEXT).unwrap();
-    let resumed = resume_new_device_keys(
-        &seed,
-        &reopened,
+    let existing = &scene.world.existing;
+    let candidate = begin_recovery_in(
         &Libp2pConnector,
         &scene.world.addresses[0],
-        3,
-        &SystemClock,
+        &existing.seed_text,
+        support::test_cost_environment(),
     )
     .await
     .unwrap();
+    let password = memory_draft::PASSWORD.as_bytes();
+    let preview = candidate
+        .preview_stuck_publication(&database, password)
+        .unwrap();
+    // The exit sends the kept publication again before it removes anything.
+    let exit = candidate
+        .give_up_stuck_publication(
+            &Libp2pConnector,
+            &database,
+            password,
+            GateResult::PasswordVerified,
+            preview,
+            &SystemClock,
+        )
+        .await
+        .unwrap();
 
-    assert!(resumed.resumed);
-    assert_eq!(resumed.one_time_prekeys_stored, 3);
-    let account_id = *scene
-        .world
-        .existing
-        .account
-        .account_id()
-        .unwrap()
-        .as_bytes();
+    assert_eq!(exit, StuckExit::Resumed);
+    let account_id = *existing.account_id().as_bytes();
     let fetched = DirectoryClient::new(
         Libp2pConnector
             .connect_directory(&scene.world.addresses[0])
@@ -272,59 +262,33 @@ async fn after_a_restart_the_seed_finishes_a_publication_whose_answer_was_lost()
 async fn the_activation_stores_the_grants_the_provisioning_carried() {
     let device = activated().await;
 
-    let stored = device.profile.received_grants().unwrap();
+    let stored = device.profile.received_grants_for_test().unwrap();
     assert_eq!(
         device.profile.grants_pending().unwrap(),
         GrantsPending::Complete,
         "the provisioning carried every grant it announced"
     );
 
-    // `Scene` provisions two grants: a decoy of another device hash and the
-    // real one of the device that provisioned (see `Scene::accepted`).
-    assert_eq!(stored.len(), 2);
-    let carried = device.linked.provisioning().grants();
-    assert_eq!(carried.len(), 2);
-    for grant in carried {
-        let held = stored
-            .iter()
-            .find(|held| held.sender() == grant.sender())
-            .expect("every carried grant is stored under its sender");
-        let held = held
-            .received_grant()
-            .expect("the store lists received keys");
-        assert_eq!(held.network_id(), grant.grant().network_id());
-        assert_eq!(held.mailbox_id(), grant.grant().mailbox_id());
-        assert_eq!(
-            held.write_key().public_key().unwrap(),
-            grant.grant().write_key().public_key().unwrap()
-        );
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_seed_of_another_account_is_refused_by_the_profile_before_the_real_node_is_asked() {
-    let device = activated().await;
-    let other =
-        crate::support::test_seed::from_provisioning(pigeon_crypto::mothers::provisioning_b())
-            .unwrap();
-
-    let outcome = resume_new_device_keys(
-        &other,
-        &device.profile,
-        &Libp2pConnector,
-        device.node(),
-        3,
-        &SystemClock,
-    )
-    .await;
-
-    assert!(matches!(
-        outcome,
-        Err(PublishKeysError::SeedNotTheProfileAccount)
-    ));
-    assert!(
-        device.fetch_bundle().await.is_err(),
-        "nothing was published"
+    // `Scene` provisions one grant, for the mailbox of the device that
+    // provisioned (see `Scene::accepted`).
+    let [(sender, held)] = stored.as_slice() else {
+        panic!("every carried grant is stored");
+    };
+    let existing = &device.scene.world.existing;
+    assert_eq!(
+        (sender.account_part().0, sender.key_hash_part().0),
+        (
+            *existing.account_id().as_bytes(),
+            existing.public_key().device_address_hash()
+        ),
+        "the grant is stored under its sender"
+    );
+    let mailbox = &device.scene.world.mailbox;
+    assert_eq!(held.network_id(), &lower_network());
+    assert_eq!(*held.mailbox_id(), mailbox.mailbox_id());
+    assert_eq!(
+        held.write_key().public_key().unwrap(),
+        mailbox.write_key().public_key().unwrap()
     );
 }
 

@@ -17,7 +17,7 @@ use pigeon_crypto::{
 use super::{TypedSeedProof, error::RecoveryError};
 use crate::{
     directory::DirectoryClient,
-    error::SdkError,
+    error::{RecordCause, SdkError},
     own_list::{
         OwnListError, OwnListOperation, OwnListOutcome, OwnListSubject, publish_own_device_list,
     },
@@ -100,9 +100,9 @@ pub(super) async fn publish_listing<N: DirectoryNode>(
         } => Ok(version),
         // The listing settles at the finishing: the key was revoked.
         OwnListOutcome::KeyRevoked => Err(RecoveryError::DeviceIdTaken),
-        OwnListOutcome::Settled { .. } => Err(SdkError::OwnRecordInvalid(
+        OwnListOutcome::Settled { .. } => Err(SdkError::OwnRecordInvalid(RecordCause(
             pigeon_crypto::error::RecordError::InvalidJoinState,
-        )
+        ))
         .into()),
     }
 }
@@ -119,7 +119,7 @@ impl From<OwnListError> for RecoveryError {
             OwnListError::StaleNotConfirmed => Self::StaleNotConfirmed,
             OwnListError::VersionFloorNotReached => Self::VersionFloorNotReached,
             OwnListError::DeviceListMissing(_) => Self::DeviceListMissing,
-            OwnListError::ServedInvalid(record) => Self::DeviceList(record),
+            OwnListError::ServedInvalid(record) => Self::DeviceList(RecordCause(record)),
             OwnListError::WrongWitness => Self::GateRefused,
             OwnListError::Sdk(error) => Self::Sdk(error),
             OwnListError::Signing(error) => Self::Sdk(error.into()),

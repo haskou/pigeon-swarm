@@ -22,7 +22,10 @@ use self::{
     scene::{Scene, sealed_for},
 };
 use crate::new_device_draft::publish::PublishKeysError;
-use crate::{error::SdkError, profile::pending_publication::PublicationState};
+use crate::{
+    error::{SdkError, StoreCause},
+    profile::pending_publication::PublicationState,
+};
 
 #[tokio::test]
 async fn the_listing_is_fetched_before_the_bundle_and_the_prekeys_are_sent() {
@@ -71,8 +74,8 @@ async fn the_largest_batch_is_published_and_one_above_it_is_refused_before_anyth
     let refused = scene.publish(MAX_ONE_TIME_PREKEYS_PER_PUBLISH + 1).await;
     assert!(matches!(
         refused,
-        Err(PublishKeysError::Sdk(SdkError::Store(StoreError::Prekey(
-            PrekeyError::HeldPrekeysOverCap
+        Err(PublishKeysError::Sdk(SdkError::Store(StoreCause(
+            StoreError::Prekey(PrekeyError::HeldPrekeysOverCap)
         ))))
     ));
     assert!(matches!(
@@ -267,7 +270,8 @@ fn linked_device_publication_signs_nothing_for_a_removed_device() {
         build(
             &facts,
             &scene.profile,
-            (b"a node", "/node"),
+            b"a node",
+            "/node",
             scene.profile.check_room_for_publication(1).unwrap(),
             1,
             &SystemClock,

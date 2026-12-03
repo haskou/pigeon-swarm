@@ -6,7 +6,9 @@
 
 use std::sync::Arc;
 
-use pigeon_core::{envelope::Envelope, registration::network_ids};
+use pigeon_core::{
+    envelope::Envelope, linking::payload::ReceivedCarriedGrant, registration::network_ids,
+};
 use pigeon_crypto::{
     account::claim::ClaimedPqKeyHash,
     clock::Clock,
@@ -22,7 +24,7 @@ use pigeon_platform::clock::ManualClock;
 use super::*;
 use crate::linking::{
     LinkingError,
-    payload::{PayloadError, ReceivedCarriedGrant},
+    payload::PayloadError,
     test_support::{
         Existing, NewDevice, SEED, bare_payload, grant, manual_clock, millis_now,
         provision_unchecked, seal_only, seal_payload_as, seal_payload_bytes,
@@ -67,7 +69,8 @@ impl Scene {
             &self.existing,
             &self.new,
             &self.nonce,
-            (vec![], Vec::new()),
+            vec![],
+            Vec::new(),
             &self.clock,
         )
         .blob
@@ -93,7 +96,8 @@ fn a_provisioning_that_passes_n1_to_n5_is_accepted_with_its_seed_records_and_gra
         &scene.existing,
         &scene.new,
         &scene.nonce,
-        (grants, Vec::new()),
+        grants,
+        Vec::new(),
         &scene.clock,
     );
     let accepted = scene.judge(&sealed.blob).expect("accepted");
@@ -125,7 +129,8 @@ fn n1_a_blob_for_another_invitation_does_not_decrypt() {
         &scene.existing,
         &other,
         &scene.nonce,
-        (vec![], Vec::new()),
+        vec![],
+        Vec::new(),
         &scene.clock,
     );
     assert!(matches!(scene.refusal(&sealed.blob), BlobRefusal::Open(_)));
@@ -251,7 +256,8 @@ fn an_accepted_provisioning_carries_the_accepted_correspondents_of_its_payload()
         &scene.existing,
         &scene.new,
         &scene.nonce,
-        (vec![grant(1, b"public")], set),
+        vec![grant(1, b"public")],
+        set,
         &scene.clock,
     );
     let accepted = scene.judge(&sealed.blob).expect("accepted");
@@ -315,7 +321,8 @@ fn n4_a_provisioning_with_another_nonce_than_the_invitation_is_refused() {
         &scene.existing,
         &scene.new,
         &nonce,
-        (vec![], Vec::new()),
+        vec![],
+        Vec::new(),
         &scene.clock,
     );
     assert_eq!(scene.refusal(&sealed.blob), BlobRefusal::Nonce);
@@ -423,7 +430,8 @@ impl Scene {
             existing,
             &self.new,
             &self.nonce,
-            (vec![], Vec::new()),
+            vec![],
+            Vec::new(),
             &self.clock,
         )
         .blob
@@ -513,7 +521,8 @@ fn n6_blobs_that_fail_n1_to_n5_do_not_count_and_do_not_block_a_valid_one() {
         &other,
         &scene.new,
         &wrong_nonce,
-        (vec![], Vec::new()),
+        vec![],
+        Vec::new(),
         &scene.clock,
     )
     .blob;

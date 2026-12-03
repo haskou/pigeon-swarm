@@ -36,7 +36,7 @@ use pigeon_store::{
 
 use super::PublishedRecords;
 use crate::{
-    error::SdkError,
+    error::{CoreCause, RecordCause, SdkError},
     linking::OfferedListing,
     own_list::RevocationWitness,
     profile::{
@@ -144,12 +144,12 @@ impl Profile {
             .chain(lists.iter().copied())
             .collect();
         let join = VerifiedJoin::of(account_id, &known).map_err(|error| match error {
-            CoreError::Record(record) => SdkError::PeerRecord(record),
-            other => SdkError::Core(other),
+            CoreError::Record(record) => SdkError::PeerRecord(RecordCause(record)),
+            other => SdkError::Core(CoreCause(other)),
         })?;
         let offered: Vec<DeviceAuthPublicKey> = self.offered_keys()?.keys().copied().collect();
-        let base =
-            offered::next_base(&join, &offered, listing).map_err(SdkError::OwnRecordInvalid)?;
+        let base = offered::next_base(&join, &offered, listing)
+            .map_err(|error| SdkError::OwnRecordInvalid(RecordCause(error)))?;
         Ok(ListBase {
             join,
             devices: base.devices().clone(),
@@ -274,7 +274,8 @@ impl Profile {
                 transaction,
                 account_id,
                 new.device_list.as_core().list(),
-                (keep, before.as_ref()),
+                keep,
+                before.as_ref(),
             )?;
             if kept.transition.is_none() {
                 own_revoked_rows::delete_keep_revocations(transaction, pin.as_ref(), &new)?;
@@ -310,10 +311,10 @@ fn settled(
         .collect();
     let change = offered::keep(&earlier, offered, devices).map_err(|refusal| match refusal {
         OfferedRefusal::UnrevokedEarlierKey => {
-            SdkError::OwnRecordInvalid(RecordError::InvalidJoinState)
+            SdkError::OwnRecordInvalid(RecordCause(RecordError::InvalidJoinState))
         }
         OfferedRefusal::OfferedKeyUnlisted => {
-            SdkError::OwnRecordInvalid(RecordError::UnknownDevice)
+            SdkError::OwnRecordInvalid(RecordCause(RecordError::UnknownDevice))
         }
     })?;
     let record = before.cloned().unwrap_or_default();

@@ -300,13 +300,12 @@ pub(super) async fn relay_account(from: &str, to: &str, seed: &str) {
         .fetch_record(FetchKind::IdentityDoc, account_id)
         .await
         .unwrap();
-    // The relay holds the seed and no profile: the list leaves by the exit of
-    // a recovery.
+    // The relay is no device of the account: it reads the list as a contact.
     let device_list = source
         .fetch_device_list(account_id)
         .await
         .unwrap()
-        .for_recovery(&crate::support::test_seed::from_provisioning(seed.as_bytes()).unwrap())
+        .of_contact(crate::support::another_account())
         .unwrap();
     let sender = crate::support::TestSender::new();
     for (kind, record) in [
@@ -407,9 +406,8 @@ async fn a_resume_after_a_complete_activation_is_refused_before_any_request() {
 
     assert!(matches!(
         error,
-        RecoveryError::Sdk(SdkError::Store(StoreError::Prekey(
-            PrekeyError::PrivatePrekeysAlreadyHeld
-        )))
+        RecoveryError::Sdk(error)
+            if error == SdkError::from(StoreError::Prekey(PrekeyError::PrivatePrekeysAlreadyHeld))
     ));
     assert_eq!(connector.requests_sent(), 0);
 
@@ -426,9 +424,8 @@ async fn a_resume_after_a_complete_activation_is_refused_before_any_request() {
     .unwrap();
     assert!(matches!(
         again,
-        RecoveryError::Sdk(SdkError::Store(StoreError::Prekey(
-            PrekeyError::PrivatePrekeysAlreadyHeld
-        )))
+        RecoveryError::Sdk(error)
+            if error == SdkError::from(StoreError::Prekey(PrekeyError::PrivatePrekeysAlreadyHeld))
     ));
     assert_eq!(connector.requests_sent(), 0);
 }

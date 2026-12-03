@@ -12,7 +12,7 @@ use super::{
     super::{Disk, PUBLIC, Person, alice, damage_stored_record, fixture::device, held, not_newer},
     Story, stored_set,
 };
-use crate::error::SdkError;
+use crate::error::{SdkError, StoreCause};
 
 // The stored set is trusted on load, and only the profile writes it.
 
@@ -70,9 +70,9 @@ fn a_stored_set_with_a_key_that_is_not_canonical_does_not_load() {
 
     assert_eq!(
         loaded.err(),
-        Some(SdkError::Store(StoreError::Contact(
+        Some(SdkError::Store(StoreCause(StoreError::Contact(
             ContactError::ContactMalformed
-        )))
+        ))))
     );
 }
 

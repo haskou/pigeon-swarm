@@ -15,6 +15,7 @@
 //! neither. The sender's `IdentityDoc` check waits for the first write with a
 //! grant (section 2.8.3, row 4).
 
+use pigeon_core::linking::payload::ReceivedCarriedGrant;
 use pigeon_crypto::{account::ACCOUNT_ID_LEN, local_protection::RootKey};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
@@ -22,12 +23,10 @@ use pigeon_store::{
 };
 
 use super::activate::ActivationError;
-use crate::{
-    linking::ReceivedCarriedGrant,
-    profile::{
-        activation_records::ActivationRecords, devices::grants::gate::network_listed,
-        directory::address::carried_sender_address,
-    },
+use crate::profile::{
+    activation_records::ActivationRecords,
+    devices::grants::gate::network_listed,
+    directory::address::{GrantSender, carried_sender_address},
 };
 
 /// Every grant names a network of `account_networks`.
@@ -58,7 +57,7 @@ pub(super) fn store(
     database.transaction(|transaction| {
         records.write(transaction)?;
         for carried in grants {
-            let sender = carried_sender_address(carried.sender());
+            let sender = carried_sender_address(&GrantSender::from_carried(carried.sender()));
             received_grants::store_in(transaction, root_key, &sender, carried.grant())?;
         }
         for account in correspondents {

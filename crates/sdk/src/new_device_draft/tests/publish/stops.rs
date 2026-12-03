@@ -169,7 +169,8 @@ async fn a_record_without_the_private_keys_was_never_sent_and_is_replaced() {
     let stale = build(
         &scene.facts(),
         &scene.profile,
-        (b"the node of the tail", NODE_ADDRESS),
+        b"the node of the tail",
+        NODE_ADDRESS,
         scene.profile.check_room_for_publication(2).unwrap(),
         1,
         &pigeon_platform::clock::SystemClock,

@@ -48,8 +48,7 @@ use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_sdk::{
-    ContactCard, InboxOutcome, MailboxVault as _, Messenger, NodeRoles, Profile, PublishRequest,
-    Receiver,
+    ContactCard, InboxOutcome, Messenger, NodeRoles, Profile, PublishRequest, Receiver,
     error::{IntroSendError, TransportError},
     messenger::{Delivery, MIN_RECEIVE_POLL_INTERVAL, SendReport},
     port::{
@@ -269,7 +268,9 @@ impl Party {
         let handle = profile.device_account().unwrap();
         let account_id = handle.account_id().unwrap();
         let device = profile.device_id();
-        profile.create(&network(), &SystemClock).unwrap();
+        profile
+            .create_mailbox_for_test(&network(), &SystemClock)
+            .unwrap();
         Self {
             path,
             profile: Some(profile),
@@ -296,16 +297,16 @@ impl Party {
 
     /// How many write grants this account holds.
     fn grants_held(&self) -> usize {
-        self.profile().received_grants().unwrap().len()
+        self.profile().received_grants_for_test().unwrap().len()
     }
 
     /// The registration version of the one grant this account holds.
     fn grant_version(&self) -> u64 {
-        let grants = self.profile().received_grants().unwrap();
-        let [grant] = grants.as_slice() else {
+        let grants = self.profile().received_grants_for_test().unwrap();
+        let [(_, grant)] = grants.as_slice() else {
             panic!("exactly one grant is held, {} are", grants.len());
         };
-        grant.received_grant().unwrap().registration_version()
+        grant.registration_version()
     }
 }
 
@@ -477,8 +478,10 @@ impl<'profile> Device<'profile> {
     /// mailbox key, which reads, did not change).
     async fn rotates_its_mailbox(&self) {
         let profile = self.party.profile();
-        let mailbox = profile.load(&network()).unwrap().unwrap();
-        profile.rotate(&mailbox, &SystemClock).unwrap();
+        let mailbox = profile.mailbox_for_test(&network()).unwrap().unwrap();
+        profile
+            .rotate_mailbox_for_test(&mailbox, &SystemClock)
+            .unwrap();
         drop(
             self.messenger
                 .publish_inbox(&network(), &self.roles)
@@ -1059,7 +1062,7 @@ async fn an_answer_both_nodes_refuse_is_not_an_error_keeps_the_confirm_class_and
     let mailbox_of = |party: &Party| {
         party
             .profile()
-            .load(&network())
+            .mailbox_for_test(&network())
             .unwrap()
             .unwrap()
             .mailbox_id()

@@ -15,14 +15,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support;
-use crate::support::ids::{sdk_device, sdk_key, sdk_network_of, sdk_registration};
+use crate::support::ids::{sdk_device, sdk_registration};
 
 use std::{sync::Arc, time::SystemTime};
 
 use pigeon_core::{
     account::Account,
     envelope::{Envelope, TEMPORARY_SENDER_CLAIM},
-    frame,
+    frame, padding,
 };
 use pigeon_crypto::{
     account::AccountId,
@@ -39,11 +39,12 @@ use pigeon_crypto::{
     },
     mailbox_write_key::MailboxWriteKey,
     registration_id::RegistrationId,
+    secret_payload::SecretPayload,
     session::{
         linking::responder::{BoundProvisioning, UnboundProvisioning},
         peer::SessionPeer,
     },
-    write_grant::WriteGrant,
+    write_grant::{ReceivedWriteGrant, WriteGrant},
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{ManualClock, SystemClock};
@@ -52,11 +53,12 @@ use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_sdk::{
     DeviceAccount, InboxOutcome, LinkingCode, Profile, PublishRequest,
     directory::DirectoryClient,
-    error::TransportError,
-    linking::{GrantSender, OwnDevice, OwnLinking, ReplyBody, ReplyEvent, StepFour, write_reply},
+    error::{SdkError, TransportError},
+    linking::{OwnLinking, OwnProfilePart, ProvisioningReceipt, ReplyEvent, SendError, StepFour},
     linking_code::CheckCode,
     port::{DirectoryConnector, DirectoryNode, LinkingConnector, LinkingNode},
 };
+use pigeon_store::received_grants::SenderDeviceAddress;
 use support::displayed_seed::confirm_new_identity;
 use support::faulty::{FaultPlan, Faulty, Op, Rule};
 use support::node_process::NodeProcess;
@@ -138,17 +140,13 @@ impl Existing {
         }
     }
 
-    fn device_key(&self) -> &DeviceAuthKey {
-        self.profile.device_key_for_test()
+    /// The write grants this device keeps, each with its sender.
+    fn held_grants(&self) -> Vec<(SenderDeviceAddress, ReceivedWriteGrant)> {
+        self.profile.received_grants_for_test().unwrap()
     }
 
-    fn own(&self) -> OwnDevice<'_> {
-        OwnDevice {
-            account: &self.handle,
-            identity_doc: &self.identity_doc,
-            device_list: &self.device_list,
-            verified_device_list: &self.verified_list,
-        }
+    fn device_key(&self) -> &DeviceAuthKey {
+        self.profile.device_key_for_test()
     }
 }
 
@@ -197,13 +195,13 @@ fn write_grant(network: &[u8]) -> WriteGrant {
     )
 }
 
-/// The existing device sends the provisioning and the new device opens it.
-async fn provisioned(
-    address: &str,
+/// Offers to the new device, confirms the code it shows and sends the
+/// provisioning.
+async fn send_provisioning(
     existing: &Existing,
     linking: &OwnLinking,
     new: &NewDevice,
-) -> BoundProvisioning {
+) -> Result<ProvisioningReceipt, SendError> {
     let offer = linking
         .lock()
         .await
@@ -212,18 +210,21 @@ async fn provisioned(
         .unwrap();
     let shown = CheckCode::of_bundle(&new.bundle).to_display_text();
     let confirmed = offer.confirm_typed(&shown).unwrap();
-    linking
-        .lock()
+    let authorization = existing.profile.authorize(PASSWORD.as_bytes()).unwrap();
+    existing
+        .profile
+        .send_linking(confirmed, authorization)
         .await
-        .send(
-            confirmed,
-            existing.profile.authorize(PASSWORD.as_bytes()).unwrap(),
-            &existing.profile,
-            &existing.own(),
-            Vec::new(),
-        )
-        .await
-        .unwrap();
+}
+
+/// The existing device sends the provisioning and the new device opens it.
+async fn provisioned(
+    address: &str,
+    existing: &Existing,
+    linking: &OwnLinking,
+    new: &NewDevice,
+) -> BoundProvisioning {
+    send_provisioning(existing, linking, new).await.unwrap();
     let mut node = Libp2pConnector.connect_linking(address).await.unwrap();
     let blobs = node.read_linking_intro(&new.identity).await.unwrap();
     let [blob] = blobs.as_slice() else {
@@ -248,6 +249,28 @@ async fn provisioned(
     unbound.bind(&peer, &binding).unwrap()
 }
 
+/// The padded plaintext of a reply of kind "confirmed" (ADR 0025 section 2.8.4,
+/// "The reply"), composed here field by field.
+fn confirmed_reply(key: &DeviceAuthPublicKey, grants: &[WriteGrant]) -> SecretPayload {
+    const REPLY_VERSION: u8 = 1;
+    const KIND_CONFIRMED: u8 = 1;
+    let mut reply = vec![REPLY_VERSION, KIND_CONFIRMED];
+    reply.extend_from_slice(&key.serialize());
+    reply.push(u8::try_from(grants.len()).unwrap());
+    let length = reply.len() + grants.iter().map(WriteGrant::encoded_len).sum::<usize>();
+    let size = padding::ratchet_padded_size(length).unwrap();
+    let mut payload = SecretPayload::with_capacity(size).unwrap();
+    payload
+        .extend_from_slice(&padding::ratchet_header(length).unwrap())
+        .unwrap();
+    payload.extend_from_slice(&reply).unwrap();
+    for grant in grants {
+        grant.append_to(&mut payload).unwrap();
+    }
+    payload.pad_with_zeros_to(size).unwrap();
+    payload
+}
+
 /// The blob of a reply of kind "confirmed" that the new device would put in the
 /// mailbox of the existing device.
 fn reply_blob(
@@ -257,11 +280,7 @@ fn reply_blob(
     key: &DeviceAuthPublicKey,
     grants: &[WriteGrant],
 ) -> Vec<u8> {
-    let payload = write_reply(&ReplyBody::Confirmed {
-        device_key: &sdk_key(key),
-        grants,
-    })
-    .unwrap();
+    let payload = confirmed_reply(key, grants);
     let ciphertext = bound.seal_reply(&existing.verified_list, &payload).unwrap();
     Envelope {
         sender_identity: *new.identity.identity_public_key(),
@@ -303,7 +322,7 @@ async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_befor
         .confirm_account_number();
 
     // A9: the list is signed and published first; the grants are stored after.
-    assert!(existing.profile.received_grants().unwrap().is_empty());
+    assert!(existing.held_grants().is_empty());
     let mut directory = directory_of(&address).await;
     let linked = linking
         .lock()
@@ -348,15 +367,18 @@ async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_befor
         "the bundle of device 2 is published after the list"
     );
 
-    let held = existing.profile.received_grants().unwrap();
-    let [stored] = held.as_slice() else {
+    let held = existing.held_grants();
+    let [(sender, stored)] = held.as_slice() else {
         panic!("the one grant of the reply is stored after the publication");
     };
     assert_eq!(
-        stored.sender(),
-        &GrantSender::of_device(&existing.account_id, &sdk_key(&permanent_key))
+        (sender.account_part().0, sender.key_hash_part().0),
+        (
+            *existing.account_id.as_bytes(),
+            permanent_key.device_address_hash()
+        )
     );
-    assert_eq!(stored.network_id(), sdk_network_of(granted.network_id()));
+    assert_eq!(stored.network_id(), granted.network_id());
     assert!(
         linking.lock().await.pending().is_none(),
         "the pending state is wiped"
@@ -418,7 +440,7 @@ async fn served_list(
 }
 
 #[tokio::test]
-async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linking_revoking_the_offered_key()
+async fn a_lost_answer_where_the_node_stored_the_list_bars_the_next_linking_until_a_list_revokes_the_offered_key()
  {
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let existing = Existing::published_at(&address).await;
@@ -467,7 +489,7 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
         ended,
         Err(pigeon_sdk::linking::StepFourError::OutcomeUnknown)
     ));
-    assert!(existing.profile.received_grants().unwrap().is_empty());
+    assert!(existing.held_grants().is_empty());
     let mut directory = directory_of(&address).await;
     let at_node = served_list(&mut directory, &existing).await;
     assert_eq!(at_node.version(), 2, "the node took the list");
@@ -477,42 +499,28 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
         "and it lists the key of a linking that failed"
     );
 
-    // Second linking, with the network back.
+    // With the network back, the records of the profile are not handed out
+    // while the offered key is unsettled.
     let new = new_device_publishing(&address).await;
-    let linking = existing.profile.linking().clone();
-    let mut bound = provisioned(&address, &existing, &linking, &new).await;
-    let second_key = fresh_device_public_key();
-    let blob = reply_blob(
-        &existing,
-        &new,
-        &mut bound,
-        &second_key,
-        &[write_grant(NETWORK)],
-    );
-    let mut inbox = existing.profile.inbox(Arc::clone(&clock) as Arc<dyn Clock>);
-    inbox.open_or_link(&existing.handle, &blob).await.unwrap();
-    linking
-        .lock()
-        .await
-        .pending()
-        .unwrap()
-        .confirm_account_number();
-    let linked = linking
-        .lock()
-        .await
-        .apply_reply(StepFour {
-            directory: &mut directory,
-            profile: &existing.profile,
-            account: &existing.handle,
-            identity_doc: &existing.doc,
-            identity_doc_bytes: &existing.identity_doc,
-            held_device_list: &held_list(&existing),
-        })
-        .await
-        .unwrap()
-        .expect("linked");
+    let refused = send_provisioning(&existing, &linking, &new).await;
+    let Err(SendError::OwnProfileUnreadable {
+        part: OwnProfilePart::Device,
+        source: Some(source),
+    }) = refused
+    else {
+        panic!("a second provisioning left the device: {:?}", refused.err());
+    };
+    assert!(matches!(*source, SdkError::OwnRecordInvalid(_)));
 
-    assert_eq!(linked.list_version(), 3, "above the list the node holds");
+    // The gated reconcile signs the next list, above the list the node holds.
+    let authorization = existing.profile.authorize(PASSWORD.as_bytes()).unwrap();
+    let reconciled = existing
+        .profile
+        .reconcile_device_list(authorization, &mut directory, &[])
+        .await
+        .unwrap();
+    assert!(reconciled.published);
+    assert_eq!(reconciled.version, 3);
     let at_node = served_list(&mut directory, &existing).await;
     assert_eq!(at_node.version(), 3);
     assert_eq!(
@@ -520,11 +528,57 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
         Some(DeviceStatus::Revoked(id(2))),
         "the key of the failed linking is revoked at the node"
     );
+
+    link(&address, &existing, &new, &clock, &mut directory).await;
+    let at_node = served_list(&mut directory, &existing).await;
+    assert_eq!(at_node.version(), 4);
     assert_eq!(
-        at_node.devices().status(&second_key),
+        at_node.devices().status(&first_key),
+        Some(DeviceStatus::Revoked(id(2))),
+        "the next linking keeps the revocation"
+    );
+    assert_eq!(existing.held_grants().len(), 1);
+}
+
+/// Links `new` and checks that the node serves its key as active.
+async fn link(
+    address: &str,
+    existing: &Existing,
+    new: &NewDevice,
+    clock: &Arc<ManualClock>,
+    directory: &mut DirectoryClient<impl DirectoryNode>,
+) {
+    let linking = existing.profile.linking().clone();
+    let mut bound = provisioned(address, existing, &linking, new).await;
+    let key = fresh_device_public_key();
+    let blob = reply_blob(existing, new, &mut bound, &key, &[write_grant(NETWORK)]);
+    let mut inbox = existing.profile.inbox(Arc::clone(clock) as Arc<dyn Clock>);
+    inbox.open_or_link(&existing.handle, &blob).await.unwrap();
+    linking
+        .lock()
+        .await
+        .pending()
+        .unwrap()
+        .confirm_account_number();
+    linking
+        .lock()
+        .await
+        .apply_reply(StepFour {
+            directory,
+            profile: &existing.profile,
+            account: &existing.handle,
+            identity_doc: &existing.doc,
+            identity_doc_bytes: &existing.identity_doc,
+            held_device_list: &held_list(existing),
+        })
+        .await
+        .unwrap()
+        .expect("linked");
+    let at_node = served_list(directory, existing).await;
+    assert_eq!(
+        at_node.devices().status(&key),
         Some(DeviceStatus::Active(id(2)))
     );
-    assert_eq!(existing.profile.received_grants().unwrap().len(), 1);
 }
 
 /// The public half of a fresh device key no profile holds, drawn through the

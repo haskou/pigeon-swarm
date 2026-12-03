@@ -35,8 +35,9 @@ use super::{
 use crate::{
     linking::{DeviceDrafter, ProvisionedSeed},
     new_device_draft::{
-        ActivationError, LeftoverClass, LeftoverFiles, LeftoverReport, activate::Ports,
-        leftover_file_names, leftovers::report_entry,
+        ActivationError, LeftoverClass, LeftoverFiles, LeftoverReport,
+        activate::Ports,
+        leftovers::{leftover_file_names, report_entry},
     },
     profile::{
         Profile,

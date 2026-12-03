@@ -19,5 +19,4 @@
 #[path = "../support/mod.rs"]
 mod support;
 
-mod mailbox_vault;
 mod messenger;

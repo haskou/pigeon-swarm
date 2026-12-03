@@ -15,7 +15,7 @@
 //! step), one clock read (a notice time before 1970 reads 0, the schedule
 //! refuses it), one compare-and-swap write.
 
-use pigeon_core::rotation::rounds::{self, RoundRefusal};
+use pigeon_core::rotation::rounds::{self, RoundRefusal, RoundTime};
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     identity_records::device_list::observation::transition::ObservedTransition,
@@ -92,7 +92,7 @@ pub(crate) fn commit_transition(
 }
 
 /// Deletes the rows of the revoked keys and writes the schedule for
-/// `transition` (module documentation, steps 1 to 5).
+/// `transition`.
 fn join_in(
     transaction: &Transaction<'_>,
     transition: &ObservedTransition,
@@ -118,8 +118,12 @@ fn join_in(
     let read = rotation_mark::read_in(transaction).map_err(own_store_error)?;
     let verdict = rounds::join(
         &read,
-        (&revoked, &mailboxes),
-        (now, schedule.delay.maximum_seconds()),
+        &revoked,
+        &mailboxes,
+        RoundTime {
+            now,
+            maximum: schedule.delay.maximum_seconds(),
+        },
         |_network| {
             Ok::<_, StepFailure>(schedule.delay.deadline(now, draw).map_err(SdkError::from)?)
         },
@@ -132,8 +136,7 @@ fn join_in(
 }
 
 /// Deletes the session rows and the grants of every key `transition` newly
-/// revoked, inside `transaction` (module documentation, "The rows of a revoked
-/// own key").
+/// revoked, inside `transaction`.
 fn delete_revoked_rows(
     transaction: &Transaction<'_>,
     transition: &ObservedTransition,

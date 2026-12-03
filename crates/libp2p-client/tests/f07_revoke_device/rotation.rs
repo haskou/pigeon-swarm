@@ -21,7 +21,7 @@ use pigeon_sdk::{
     Messenger, NodeRoles, Profile,
     error::SdkError,
     messenger::{RotationGrantDelivery, RoundOutcome, RoundReport},
-    own_recheck::{UniformDraw, check_own_device_list},
+    own_recheck::check_own_device_list,
 };
 
 use super::{
@@ -31,6 +31,7 @@ use super::{
         copy_profile, directory_of, environment_of, network, replicate_records, unix_secs,
     },
 };
+use crate::support::only_node::OnlyNode;
 
 /// The longest a deadline can be (spec section 4.5.7: 48 h), with a margin for
 /// the probe to tell a missing round from a late one.
@@ -38,15 +39,6 @@ const PROBE_LIMIT: Duration = Duration::from_hours(60);
 /// The reads of one inbox that make a drain: far more than the messages of the
 /// flow.
 const DRAIN_LIMIT: usize = 20;
-
-/// The draw of the node a check reads from: there is one node to read from.
-struct OnlyNode;
-
-impl UniformDraw for OnlyNode {
-    fn below(&self, _bound: u64) -> u64 {
-        0
-    }
-}
 
 impl World {
     /// The existing device revokes the second behind the password gate; the list
@@ -86,7 +78,8 @@ impl World {
             &self.wire.tap(member.actor),
             &OnlyNode,
             &[self.node(ACCOUNT_NODE).to_owned()],
-            (&member.account_id, records.identity_doc().keys()),
+            &member.account_id,
+            records.identity_doc().keys(),
         )
         .await
         .expect("the own list check");

@@ -40,6 +40,7 @@ use pigeon_sdk::{ReconcileError, Reconciled, RevocationError, Revoked};
 
 mod counterexamples;
 mod kept;
+mod scene;
 
 const NETWORK: &[u8] = b"public";
 const PASSWORD: &[u8] = b"revocation signatures test password";
@@ -154,7 +155,7 @@ async fn a_revocation_signed_by_the_classical_key_alone_is_refused_by_a_contact_
     assert!(served.is(&first_list), "the node still serves version 1");
     assert_eq!(
         at_the_contact.err(),
-        Some(SdkError::PeerRecord(RecordError::InvalidSignature)),
+        Some(SdkError::from(RecordError::InvalidSignature)),
         "the contact refused the forged list for its signature"
     );
     let held = contact.contact(&account_id).unwrap().unwrap();

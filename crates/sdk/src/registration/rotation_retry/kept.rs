@@ -37,6 +37,7 @@ fn mailbox_of(seed: &[u8; 64], network: &NetworkId) -> OwnMailbox {
     let clock = ManualClock::at_unix_secs(1_800_000_000);
     draft
         .mailboxes()
+        .vault()
         .create(&SdkNetworkId::from_proto(network.clone()), &clock)
         .expect("a mailbox is made")
 }

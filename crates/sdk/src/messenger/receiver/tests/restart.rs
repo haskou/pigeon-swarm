@@ -8,6 +8,7 @@ use pigeon_core::{error::CoreError, payload::BlobSource};
 use pigeon_crypto::error::CryptoError;
 
 use super::doubles::{Fixture, Node, ScriptedOpens, Step, digest_of, text_of};
+use crate::error::CoreCause;
 use crate::profile::ReceiveError;
 
 /// A receiver delivers `blob`, the process ends before the confirm, and the
@@ -46,7 +47,7 @@ async fn a_delivered_blob_read_again_after_a_restart_is_confirmed_and_shows_noth
         // An established session: libsignal refuses a message it already
         // opened. A first message: the one-time prekey or the seen base key.
         restart_over_a_delivered_blob(source, || {
-            ReceiveError::Core(CoreError::Crypto(CryptoError::DuplicateMessage))
+            ReceiveError::Core(CoreCause(CoreError::Crypto(CryptoError::DuplicateMessage)))
         })
         .await;
         restart_over_a_delivered_blob(source, || ReceiveError::PrekeyAlreadySpent).await;

@@ -26,7 +26,7 @@ fn a_joined_revocation_is_stored_with_a_deadline_per_mailbox_and_survives_a_rest
         device_auth_public_key(),
         [network(b"private"), network(b"public")],
     );
-    let (outcome, draws) = profile.join(&[revoked], &mailboxes, (1_000, 9_000));
+    let (outcome, draws) = profile.join(&[revoked], &mailboxes, 1_000, 9_000);
     assert_eq!((outcome, draws), (Ok(true), 2), "one draw per mailbox");
     profile.restart();
     let mark = load(&profile.database).unwrap().unwrap();
@@ -47,7 +47,7 @@ fn the_completion_is_stored_with_the_transaction_that_carries_it_or_not_at_all()
     let profile = Profile::new();
     let (revoked, mailboxes) = (device_auth_public_key(), [network(b"public")]);
     profile
-        .join(&[revoked], &mailboxes, (1_000, 9_000))
+        .join(&[revoked], &mailboxes, 1_000, 9_000)
         .0
         .unwrap();
     let mut due = profile.due(&mailboxes, 9_000);
@@ -73,7 +73,7 @@ fn profile_with_a_due_round() -> (Profile, [NetworkId; 1], DueRound) {
     let profile = Profile::new();
     let mailboxes = [network(b"public")];
     profile
-        .join(&[device_auth_public_key()], &mailboxes, (1_000, 9_000))
+        .join(&[device_auth_public_key()], &mailboxes, 1_000, 9_000)
         .0
         .unwrap();
     let due = profile.due(&mailboxes, 9_000).remove(0);
@@ -113,7 +113,8 @@ fn a_stored_record_that_does_not_decode_is_refused_and_left_as_it_is() {
         let (joined, _) = profile.join(
             &[device_auth_public_key()],
             &[network(b"public")],
-            (1_000, 9_000),
+            1_000,
+            9_000,
         );
         assert_eq!(joined, Err(malformed), "join {stored:?}");
         assert_eq!(
@@ -147,7 +148,8 @@ fn a_pending_round_is_not_finished_in_its_network_and_only_there() {
         .join(
             &[device_auth_public_key()],
             std::slice::from_ref(&public),
-            (1_000, 9_000),
+            1_000,
+            9_000,
         )
         .0
         .unwrap();
@@ -166,7 +168,7 @@ fn the_networks_and_the_rotated_for_keys_are_listed_in_byte_order() {
     let keys = sorted_keys(2);
     let mailboxes = [network(b"c"), network(b"a"), network(b"b")];
     let ascending = vec![network(b"a"), network(b"b"), network(b"c")];
-    profile.join(&keys, &mailboxes, (1_000, 9_000)).0.unwrap();
+    profile.join(&keys, &mailboxes, 1_000, 9_000).0.unwrap();
 
     assert_eq!(
         unfinished(&profile.database, &mailboxes),
@@ -188,7 +190,7 @@ fn a_sealed_round_is_not_finished_until_it_completes() {
     let profile = Profile::new();
     let mailboxes = [network(b"public")];
     profile
-        .join(&[device_auth_public_key()], &mailboxes, (1_000, 9_000))
+        .join(&[device_auth_public_key()], &mailboxes, 1_000, 9_000)
         .0
         .unwrap();
     let mut due = profile.due(&mailboxes, 9_000);
@@ -214,7 +216,8 @@ fn a_network_that_holds_no_own_mailbox_any_more_is_not_listed() {
         .join(
             &[device_auth_public_key()],
             &[kept.clone(), removed],
-            (1_000, 9_000),
+            1_000,
+            9_000,
         )
         .0
         .unwrap();
@@ -234,7 +237,8 @@ fn the_read_writes_nothing_where_the_due_call_would_clamp_and_seal() {
         .join(
             &[device_auth_public_key()],
             &mailboxes,
-            (1_000_000, 1_009_000),
+            1_000_000,
+            1_009_000,
         )
         .0
         .unwrap();

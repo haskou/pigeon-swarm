@@ -146,7 +146,7 @@ impl ServedDeviceList {
     /// [`SdkError::ServedListOfAnotherAccount`] when the fetch asked for
     /// another account; [`SdkError::Core`] when the seed cannot derive its
     /// keys.
-    pub fn for_recovery(self, seed: &Seed) -> Result<Vec<u8>, SdkError> {
+    pub(crate) fn for_recovery(self, seed: &Seed) -> Result<Vec<u8>, SdkError> {
         self.refuse_unless_of(seed_account_keys(seed)?.account_id())?;
         Ok(self.bytes)
     }

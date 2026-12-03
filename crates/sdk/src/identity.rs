@@ -31,7 +31,7 @@ use pigeon_proto::directory::RecordKind;
 
 use crate::{
     directory::{DirectoryClient, FetchKind},
-    error::SdkError,
+    error::{SdkError, StoreCause},
     port::{DirectoryConnector, DirectoryNode},
     profile::{
         KeyProtection, Profile, ProfileError, environment::ProfileEnvironment,
@@ -343,7 +343,8 @@ impl DeviceIdentity {
             room,
             self.profile.permitted_signer()?,
             &mut private_prekeys,
-            (&directory.node_peer_id(), FIRST_VERSION),
+            &directory.node_peer_id(),
+            FIRST_VERSION,
         )?;
         let account = self.account.account_id()?;
         let account_id = *account.as_bytes();
@@ -411,13 +412,15 @@ impl DeviceIdentity {
 )]
 fn custody_failure(error: crate::profile::ProfileError) -> SdkError {
     match error {
-        crate::profile::ProfileError::Store(store) => SdkError::Store(store),
+        crate::profile::ProfileError::Store(StoreCause(store)) => {
+            SdkError::Store(StoreCause(store))
+        }
         crate::profile::ProfileError::StoredRecordMalformed(
             crate::profile::StoredRecord::CustodyLedger,
         ) => SdkError::CustodyLedgerMalformed,
-        _ => SdkError::Store(pigeon_store::error::StoreError::Prekey(
+        _ => SdkError::Store(StoreCause(pigeon_store::error::StoreError::Prekey(
             pigeon_store::error::PrekeyError::PrivatePrekeysChanged,
-        )),
+        ))),
     }
 }
 

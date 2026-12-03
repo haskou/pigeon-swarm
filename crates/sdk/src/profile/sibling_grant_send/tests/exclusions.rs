@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Row W9, "to each sibling the verified own list lists as active": who gets
-//! no blob. Each test has an active sibling that still gets its blob, so a step
-//! that sends nothing is red, and the sibling that must not get one is checked
-//! by its bundle: the step fetches no bundle (spends no one-time prekey) for a
-//! device it does not send to.
+//! The step "to each sibling the verified own list lists as active" (spec
+//! section 3.2.1): who gets no blob. Each test has an active sibling that still
+//! gets its blob, so a step that sends nothing is red, and the sibling that
+//! must not get one is checked by its bundle: the step fetches no bundle
+//! (spends no one-time prekey) for a device it does not send to.
 
 use std::{cell::Cell, rc::Rc};
 
 use pigeon_core::payload::SizeClass;
 use pigeon_crypto::{device::DeviceId, identity_records::device_list::DeviceSet};
 
-use super::scene::stored_devices;
-use super::scene::{Household, NODE, clock, key_below};
+use super::scene::{Household, NODE, clock, key_below, stored_devices};
 use crate::{
-    directory::DirectoryClient, error::SdkError, port::DirectoryConnector as _, profile::test_hook,
+    directory::DirectoryClient,
+    error::SdkError,
+    port::DirectoryConnector as _,
+    profile::{
+        sessions::device_send::{ServedHolder, SiblingMessage},
+        test_hook,
+    },
 };
 
 /// A revocation of sibling 2 that the step knows from the served list, from
@@ -179,9 +184,16 @@ async fn seal_to_sibling(removed: bool) -> (Option<SdkError>, usize) {
         .seal_grant_to_holder(
             &rotating.account,
             &mut directory,
-            (&list, sibling),
-            (&Household::new_grant(), SizeClass::IntroQueue),
-            (&records, &clock()),
+            ServedHolder {
+                holder: sibling,
+                list: &list,
+            },
+            SiblingMessage {
+                grant: &Household::new_grant(),
+                class: SizeClass::IntroQueue,
+            },
+            &records,
+            &clock(),
         )
         .await
         .err();

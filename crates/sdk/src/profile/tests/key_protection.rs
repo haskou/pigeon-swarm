@@ -25,6 +25,8 @@ use pigeon_platform::{
     },
 };
 
+use crate::error::ProtectionCause;
+
 use super::super::{
     key_protection::{KeyProtection, KeyStoreClass, SetUpRefusal, clean_up_under_lock},
     test_environment::{
@@ -75,9 +77,9 @@ fn a_hardware_wrap_is_wrong_adapter_and_never_read_through_the_t1_store() {
 
     assert!(matches!(
         refused,
-        ProfileError::Protection(LocalProtectionError::Factor(
+        ProfileError::Protection(ProtectionCause(LocalProtectionError::Factor(
             pigeon_crypto::factor::FactorError::Temporary(TemporaryReason::WrongAdapter)
-        ))
+        )))
     ));
     assert_eq!(store.calls(), Vec::<StoreCall>::new());
 }

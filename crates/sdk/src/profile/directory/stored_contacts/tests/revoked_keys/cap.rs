@@ -22,7 +22,11 @@ use pigeon_store::{
 };
 
 use super::super::{Disk, PUBLIC, Person, alice, damage_stored_record, fixture::device, held};
-use crate::{contacts::StoredContact, error::SdkError, profile::Profile};
+use crate::{
+    contacts::StoredContact,
+    error::{SdkError, StoreCause},
+    profile::Profile,
+};
 
 fn new_key() -> DeviceAuthPublicKey {
     pigeon_crypto::mothers::device_auth_public_key()
@@ -358,9 +362,9 @@ fn does_not_load(
 
     assert_eq!(
         loaded.err(),
-        Some(SdkError::Store(StoreError::Contact(
+        Some(SdkError::Store(StoreCause(StoreError::Contact(
             ContactError::ContactMalformed
-        )))
+        ))))
     );
 }
 
@@ -464,9 +468,9 @@ fn a_guarded_record_with_a_trailing_byte_or_a_key_that_is_not_canonical_does_not
 
         assert_eq!(
             loaded.err(),
-            Some(SdkError::Store(StoreError::Contact(
+            Some(SdkError::Store(StoreCause(StoreError::Contact(
                 ContactError::ContactMalformed
-            )))
+            ))))
         );
     }
 }

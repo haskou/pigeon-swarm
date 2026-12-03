@@ -340,10 +340,9 @@ fn a_wrong_password_signs_nothing_for_finish_or_give_up() {
 
         assert!(
             matches!(
-                error,
-                CommandError::Recovery(RecoveryError::Profile(ProfileError::Protection(
-                    LocalProtectionError::WrongPasswordOrFactor
-                )))
+                &error,
+                CommandError::Recovery(RecoveryError::Profile(ProfileError::Protection(cause)))
+                    if cause.to_string() == LocalProtectionError::WrongPasswordOrFactor.to_string()
             ),
             "{error}"
         );
@@ -384,7 +383,7 @@ mod receive_rotation {
     use pigeon_libp2p_client::Libp2pConnector;
     use pigeon_platform::clock::{ManualClock, SystemClock};
     use pigeon_sdk::{
-        MailboxVault as _, Messenger, NetworkId, NodeRoles, Profile, directory::DirectoryClient,
+        Messenger, NetworkId, NodeRoles, Profile, directory::DirectoryClient,
         port::DirectoryConnector,
     };
 
@@ -454,7 +453,10 @@ mod receive_rotation {
                 .unwrap();
         });
         observe_served_list(&first, &fixture.seed, &fixture.address);
-        let mailbox = first.load(&network()).unwrap().expect("a mailbox");
+        let mailbox = first
+            .mailbox_for_test(&network())
+            .unwrap()
+            .expect("a mailbox");
         assert_eq!(mailbox.registration_version(), 1);
         fixture
     }
@@ -527,7 +529,10 @@ mod receive_rotation {
     /// Whether the mailbox of `profile` is at version 2 and no round is due:
     /// the state that `assert_rotated` asserts.
     fn is_rotated(profile: &Profile) -> bool {
-        let mailbox = profile.load(&network()).unwrap().expect("a mailbox");
+        let mailbox = profile
+            .mailbox_for_test(&network())
+            .unwrap()
+            .expect("a mailbox");
         mailbox.registration_version() == 2 && profile.due_rotation_rounds().unwrap().is_empty()
     }
 
@@ -548,7 +553,10 @@ mod receive_rotation {
     /// version 2 (a round completes only then, spec section 4.5.7).
     fn assert_rotated(fixture: &Fixture, clock: &ManualClock) {
         let profile = open_on(fixture, clock);
-        let mailbox = profile.load(&network()).unwrap().expect("a mailbox");
+        let mailbox = profile
+            .mailbox_for_test(&network())
+            .unwrap()
+            .expect("a mailbox");
         assert_eq!(mailbox.registration_version(), 2, "version 2 registered");
         assert!(
             profile.due_rotation_rounds().unwrap().is_empty(),

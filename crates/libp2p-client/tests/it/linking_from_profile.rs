@@ -26,14 +26,14 @@ use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::{
-    DeviceAccount, MailboxVault as _, OwnDeviceState, Profile, PublishRequest, SendError,
+    DeviceAccount, OwnDeviceState, Profile, PublishRequest, SendError,
     directory::DirectoryClient,
     linking::{NewDeviceLinking, ProvisioningReceipt, Watch},
     linking_code::CheckCode,
     port::DirectoryConnector,
 };
 
-use crate::linking_support::{self, Carried, ExistingDevice};
+use crate::linking_support::{self, ExistingDevice};
 use crate::support::{self, displayed_seed::confirm_new_identity, node_process::NodeProcess};
 
 const NETWORK: &[u8] = b"public";
@@ -85,7 +85,7 @@ impl Existing {
         let handle = profile.device_account().unwrap();
         let account_id = handle.account_id().unwrap();
         profile
-            .create(&support::networks::network(), &SystemClock)
+            .create_mailbox_for_test(&support::networks::network(), &SystemClock)
             .unwrap();
         Self {
             profile,
@@ -181,10 +181,10 @@ async fn the_send_from_a_profile_carries_the_grants_the_account_received() {
         ),
         (&address, folder.path()),
         NEW_DEVICE_PASSWORD,
-        Carried::none(),
+        0,
     ))
     .await;
-    let received = existing.profile.received_grants().unwrap().len();
+    let received = existing.profile.received_grants_for_test().unwrap().len();
     assert!(received > 0, "precondition: the account received grants");
     let mut linking = new_device_at(&address).await;
 

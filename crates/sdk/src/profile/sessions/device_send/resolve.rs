@@ -16,8 +16,7 @@
 //! list that teaches nothing is no error: the send goes on from the held list.
 
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, error::DirectoryError,
-    identity_records::device_list::RemoteDevice,
+    account::AccountId, error::DirectoryError, identity_records::device_list::RemoteDevice,
 };
 
 use super::commit::pin_holder;
@@ -27,7 +26,9 @@ use crate::{
     error::SdkError,
     peer::{FetchedBundle, fetch_verified_bundle},
     port::DirectoryNode,
-    profile::{Profile, directory::stored_contacts::ReadContact},
+    profile::{
+        Profile, devices::grants::send::PeerDevice, directory::stored_contacts::ReadContact,
+    },
 };
 
 /// The records a node served for the peer of a send, unverified.
@@ -72,17 +73,19 @@ async fn fetch_peer_records<N: DirectoryNode>(
 }
 
 impl Profile {
-    /// Runs the four steps of the module documentation for device `device_id`
-    /// of `peer`. `chosen` is the device the first round chose: a round whose
-    /// holder of the id is another key is refused (`pin_holder`). Errors:
-    /// `Transport`, `PeerRecord`, `PeerEquivocation` (what the answer taught is
-    /// stored first), `DeviceNotActive`, `ContactChanged`.
+    /// Runs the four steps of the module documentation for the device
+    /// `target.device_id` of `target.peer`. `chosen` is the device the first
+    /// round chose: a round whose holder of the id is another key is refused
+    /// (`pin_holder`). Errors: `Transport`, `PeerRecord`, `PeerEquivocation`
+    /// (what the answer taught is stored first), `DeviceNotActive`,
+    /// `ContactChanged`.
     pub(super) async fn resolve_for_send<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
-        (peer, device_id): (&AccountId, DeviceId),
+        target: PeerDevice<'_>,
         chosen: &mut Option<RemoteDevice>,
     ) -> Result<Resolved, SdkError> {
+        let PeerDevice { peer, device_id } = target;
         let records = fetch_peer_records(directory, peer, &OwnAccount::of_profile(self)).await?;
         let stored = self.accept_answers_into_basis(
             Source::Resolved,

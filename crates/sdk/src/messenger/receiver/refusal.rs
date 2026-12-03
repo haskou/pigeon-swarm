@@ -19,7 +19,7 @@ use pigeon_core::error::CoreError;
 use pigeon_crypto::{error::CryptoError, session::record::SessionRecordError};
 
 use crate::{
-    error::SdkError,
+    error::{CoreCause, CryptoCause, SdkError, StoreCause},
     profile::{InboxError, ReceiveError},
 };
 
@@ -64,8 +64,8 @@ pub(crate) fn of_receive_error(error: &ReceiveError) -> Refusal {
         // The envelope bytes alone name another account under the own key.
         | ReceiveError::OwnKeyForeignClaim => Refusal::Permanent,
         ReceiveError::Records(error) => of_sdk_error(error),
-        ReceiveError::Store(error) => of_store_error(*error),
-        ReceiveError::Core(error) => of_core_error(*error),
+        ReceiveError::Store(StoreCause(error)) => of_store_error(*error),
+        ReceiveError::Core(CoreCause(error)) => of_core_error(*error),
     }
 }
 
@@ -74,9 +74,9 @@ pub(crate) fn of_receive_error(error: &ReceiveError) -> Refusal {
 /// served as permanent, and what cannot come from any blob as retryable.
 fn of_sdk_error(error: &SdkError) -> Refusal {
     match error {
-        SdkError::Core(error) => of_core_error(*error),
-        SdkError::Crypto(error) => of_crypto_error(*error),
-        SdkError::Store(error) => of_store_error(*error),
+        SdkError::Core(CoreCause(error)) => of_core_error(*error),
+        SdkError::Crypto(CryptoCause(error)) => of_crypto_error(*error),
+        SdkError::Store(StoreCause(error)) => of_store_error(*error),
         SdkError::Linking(error) => of_linking_error(error),
         // Decided by the records a peer attached or a node served for it.
         SdkError::Contact(_)

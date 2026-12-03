@@ -16,6 +16,8 @@ use pigeon_store::sessions::row_name;
 use super::{attached_records::signed_by, *};
 use pigeon_store::error::ContactError;
 
+use crate::error::{CoreCause, StoreCause};
+
 /// The device list of `first` and `second` at `version`, the second device
 /// revoked when `second_revoked`.
 fn pair_list(first: &Sender, second: &Sender, version: u64, second_revoked: bool) -> Vec<u8> {
@@ -197,7 +199,10 @@ fn the_inbox_is_rebuilt_after_a_refused_commit_that_learned_a_revocation() {
     // The rebuilt inbox does not hold the prekey, so libsignal refuses before
     // any record is read; a kept stale inbox would reach the commit again.
     assert!(
-        matches!(result, Err(ReceiveError::Core(CoreError::Crypto(_)))),
+        matches!(
+            result,
+            Err(ReceiveError::Core(CoreCause(CoreError::Crypto(_))))
+        ),
         "{:?}",
         result.map(|_| ())
     );
@@ -461,8 +466,8 @@ fn another_handle_damages_the_contact_once(bob: &Receiver) -> impl FnMut() + 'st
 fn is_the_error_of_the_keep<T>(refused: &Result<T, ReceiveError>) -> bool {
     matches!(
         refused,
-        Err(ReceiveError::Records(SdkError::Store(StoreError::Contact(
-            ContactError::ContactMalformed
+        Err(ReceiveError::Records(SdkError::Store(StoreCause(
+            StoreError::Contact(ContactError::ContactMalformed)
         ))))
     )
 }
@@ -492,7 +497,10 @@ fn a_keep_that_fails_for_another_reason_than_a_lost_swap_replaces_the_error_of_a
     let from_carol = bob.first_message_from(&carol, 0, b"names the spent prekey");
     let next = inbox.open(&bob.device.account, &from_carol);
     assert!(
-        matches!(next, Err(ReceiveError::Core(CoreError::Crypto(_)))),
+        matches!(
+            next,
+            Err(ReceiveError::Core(CoreCause(CoreError::Crypto(_))))
+        ),
         "{next:?}"
     );
 }

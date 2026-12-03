@@ -5,7 +5,7 @@
 
 use std::{cell::Cell, path::PathBuf};
 
-use pigeon_core::rotation::rounds::{self, DueRound, MailboxSchedule, Round};
+use pigeon_core::rotation::rounds::{self, DueRound, MailboxSchedule, Round, RoundTime};
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     local_protection::{
@@ -29,12 +29,22 @@ pub(super) const MAXIMUM: u64 = 172_800;
 /// draw. Whether a verdict was applied.
 pub(super) fn join_in(
     transaction: &Transaction<'_>,
-    (revoked, mailboxes): (&[DeviceAuthPublicKey], &[NetworkId]),
+    revoked: &[DeviceAuthPublicKey],
+    mailboxes: &[NetworkId],
     now: u64,
     deadline_of: impl FnMut(&NetworkId) -> Result<u64, StoreError>,
 ) -> Result<bool, StoreError> {
     let read = read_in(transaction)?;
-    let Some(verdict) = rounds::join(&read, (revoked, mailboxes), (now, MAXIMUM), deadline_of)?
+    let Some(verdict) = rounds::join(
+        &read,
+        revoked,
+        mailboxes,
+        RoundTime {
+            now,
+            maximum: MAXIMUM,
+        },
+        deadline_of,
+    )?
     else {
         return Ok(false);
     };
@@ -49,7 +59,14 @@ pub(super) fn due_in(
     now: u64,
 ) -> Result<Vec<DueRound>, StoreError> {
     let read = read_in(transaction)?;
-    let (verdict, handles) = rounds::due(&read, mailboxes, (now, MAXIMUM))?;
+    let (verdict, handles) = rounds::due(
+        &read,
+        mailboxes,
+        RoundTime {
+            now,
+            maximum: MAXIMUM,
+        },
+    )?;
     if let Some(verdict) = verdict {
         apply_in(transaction, verdict)?;
     }
@@ -110,11 +127,12 @@ impl Profile {
         &self,
         revoked: &[DeviceAuthPublicKey],
         mailboxes: &[NetworkId],
-        (now, deadline): (u64, u64),
+        now: u64,
+        deadline: u64,
     ) -> (Result<bool, StoreError>, usize) {
         let draws = Cell::new(0);
         let outcome = self.database.transaction(|transaction| {
-            join_in(transaction, (revoked, mailboxes), now, |_| {
+            join_in(transaction, revoked, mailboxes, now, |_| {
                 draws.set(draws.get() + 1);
                 Ok(deadline)
             })

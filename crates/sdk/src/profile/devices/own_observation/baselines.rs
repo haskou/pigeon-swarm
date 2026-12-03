@@ -55,6 +55,15 @@ impl Profile {
     }
 }
 
+/// The two lists of a linking that its activation baseline is made from.
+#[derive(Clone, Copy)]
+pub(crate) struct ActivationLists<'a> {
+    /// The list the existing device provisioned: the first observed set.
+    pub(crate) provisioning: &'a VerifiedDeviceList,
+    /// The list that adds the new device's key: the exempt listing.
+    pub(crate) activation: &'a VerifiedDeviceList,
+}
+
 /// The baseline of a newly linked device, written into the staging database of
 /// its activation (ADR 0027 section 2.6; ADR 0025 section 2.8.5): the
 /// provisioning list as the first observed set, the activation list with the
@@ -63,27 +72,29 @@ impl Profile {
 /// `OwnRecordInvalid` (no baseline), `Store`, `Crypto`.
 pub(crate) fn write_activation_baseline(
     database: &Database,
-    lists: (&VerifiedDeviceList, &VerifiedDeviceList),
+    lists: &ActivationLists<'_>,
     own_key: &DeviceAuthPublicKey,
-    (draw, clock): (&dyn DelayDraw, &dyn Clock),
+    draw: &dyn DelayDraw,
+    clock: &dyn Clock,
 ) -> Result<(), SdkError> {
     let schedule = ScheduleInputs {
         database,
         clock,
         delay: CoreRotationDelay::default(),
     };
-    write_activation_baseline_with(database, lists, own_key, (&schedule, draw))
+    write_activation_baseline_with(database, lists, own_key, &schedule, draw)
 }
 
 /// As [`write_activation_baseline`], with the schedule inputs and the draw
 /// given: the form the tests drive with a scripted draw.
 pub(super) fn write_activation_baseline_with(
     database: &Database,
-    (provisioning, activation): (&VerifiedDeviceList, &VerifiedDeviceList),
+    lists: &ActivationLists<'_>,
     own_key: &DeviceAuthPublicKey,
-    (schedule, draw): (&ScheduleInputs<'_>, &dyn DelayDraw),
+    schedule: &ScheduleInputs<'_>,
+    draw: &dyn DelayDraw,
 ) -> Result<(), SdkError> {
-    let transition = ObservedTransition::activation(provisioning, activation, own_key)
+    let transition = ObservedTransition::activation(lists.provisioning, lists.activation, own_key)
         .map_err(own_record_error)?;
     // The rotation schedule is written in the transaction of the baseline, as
     // for every commit of a transition (ADR 0027 section 2.8 point 1): a

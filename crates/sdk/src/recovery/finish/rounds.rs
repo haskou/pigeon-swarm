@@ -20,7 +20,7 @@ use super::super::{
 };
 use crate::{
     directory::DirectoryClient,
-    error::SdkError,
+    error::{RecordCause, SdkError},
     own_list::{
         OwnListError, OwnListOperation, OwnListOutcome, fetch_served, publish_own_device_list,
     },
@@ -146,7 +146,7 @@ pub(in crate::recovery) async fn settle<N: DirectoryNode>(
         OwnListOutcome::KeyRevoked => Ok(Settled::KeyRevoked),
         // The rounds end on a served list that settles the key.
         OwnListOutcome::Published { .. } | OwnListOutcome::Settled { .. } => {
-            Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState).into())
+            Err(SdkError::OwnRecordInvalid(RecordCause(RecordError::InvalidJoinState)).into())
         }
     }
 }

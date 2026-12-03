@@ -126,11 +126,9 @@ pub(super) fn with_a_bad_classical_signature(list: &[u8]) -> Vec<u8> {
     flipped_device_list(list, SignatureHalf::Classical)
 }
 
-/// `list` with the last byte changed: the ML-DSA-87 check fails.
+/// `list` with one bit of its ML-DSA-87 signature flipped: that check fails.
 pub(super) fn with_a_bad_post_quantum_signature(list: &[u8]) -> Vec<u8> {
-    let mut changed = list.to_vec();
-    *changed.last_mut().unwrap() ^= 1;
-    changed
+    flipped_device_list(list, SignatureHalf::PostQuantum)
 }
 
 /// A connector whose directory serves `list` as the `DeviceList` of any account.
@@ -164,8 +162,6 @@ impl UniformDraw for First {
     }
 }
 
-// L1
-
 #[tokio::test]
 async fn a_newer_served_superset_is_adopted_and_a_sibling_linked_after_the_last_keep_is_accepted() {
     let mut trio = trio().await;
@@ -185,7 +181,8 @@ async fn a_newer_served_superset_is_adopted_and_a_sibling_linked_after_the_last_
         &ServesList(v3.clone()),
         &First,
         &["node".to_owned()],
-        (&id, keys),
+        &id,
+        keys,
     )
     .await
     .unwrap();
@@ -211,8 +208,6 @@ async fn a_newer_served_superset_is_adopted_and_a_sibling_linked_after_the_last_
     ));
 }
 
-// L2
-
 #[tokio::test]
 async fn an_attached_newer_list_is_never_adopted() {
     let mut trio = trio().await;
@@ -236,8 +231,6 @@ async fn an_attached_newer_list_is_never_adopted() {
     assert_eq!(notice_count(&trio.one), notices + 1, "its notice is raised");
     assert!(!trio.one.profile.lists_fetched.served(), "no served answer");
 }
-
-// L3
 
 #[tokio::test]
 async fn an_equal_or_lower_served_list_is_not_adopted() {
@@ -271,8 +264,6 @@ async fn an_equal_or_lower_served_list_is_not_adopted() {
         "the tombstone denies the sibling"
     );
 }
-
-// L4
 
 #[tokio::test]
 async fn a_newer_served_list_that_is_not_a_superset_is_not_adopted() {
@@ -313,8 +304,6 @@ async fn a_newer_served_list_that_is_not_a_superset_is_not_adopted() {
     assert_eq!(held_list(&trio.one), kept, "a kept tombstone is undone");
 }
 
-// L5
-
 #[tokio::test]
 async fn no_adoption_while_an_offered_key_is_held() {
     let mut trio = trio().await;
@@ -334,8 +323,6 @@ async fn no_adoption_while_an_offered_key_is_held() {
     let adopted = trio.one.profile.published_records(&trio.one.account_id());
     assert_eq!(adopted.unwrap().unwrap().device_list().version(), 3);
 }
-
-// L6
 
 #[tokio::test]
 async fn no_adoption_while_the_listing_is_unconfirmed() {

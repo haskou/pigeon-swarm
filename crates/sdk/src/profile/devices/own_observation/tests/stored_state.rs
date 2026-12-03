@@ -8,7 +8,10 @@ use pigeon_crypto::{
 };
 
 use super::{Scene, device, new_key};
-use crate::{error::SdkError, identity::AccountCreation};
+use crate::{
+    error::{RecordCause, SdkError},
+    identity::AccountCreation,
+};
 
 /// A scene whose stored baseline names another key as the own key: the
 /// first list lists `other` as this account's first device.
@@ -43,7 +46,9 @@ fn an_anchor_for_another_key_is_an_own_record_that_does_not_verify_on_a_received
 
     assert_eq!(
         result,
-        Err(SdkError::OwnRecordInvalid(RecordError::InvalidKey))
+        Err(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::InvalidKey
+        )))
     );
     assert_eq!(scene.pending(), []);
 }
@@ -56,7 +61,9 @@ fn an_anchor_for_another_key_is_an_own_record_that_does_not_verify_at_the_keep()
 
     assert_eq!(
         result,
-        Err(SdkError::OwnRecordInvalid(RecordError::InvalidKey))
+        Err(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::InvalidKey
+        )))
     );
 }
 
@@ -76,7 +83,9 @@ fn an_observed_set_that_does_not_decode_is_an_own_record_that_does_not_verify() 
 
     assert_eq!(
         result,
-        Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState))
+        Err(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::InvalidJoinState
+        )))
     );
 }
 
@@ -92,7 +101,9 @@ fn a_notices_record_that_does_not_decode_is_an_own_record_that_does_not_verify()
 
     assert_eq!(
         scene.profile.pending_own_device_notices(),
-        Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState))
+        Err(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::InvalidJoinState
+        )))
     );
 }
 
@@ -112,7 +123,9 @@ fn creation_with_a_first_list_that_does_not_list_this_device_is_refused() {
 
     assert_eq!(
         result,
-        Err(SdkError::OwnRecordInvalid(RecordError::UnknownDevice))
+        Err(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::UnknownDevice
+        )))
     );
     assert!(
         scene

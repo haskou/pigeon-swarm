@@ -23,9 +23,9 @@ mod set_up;
 mod staged;
 mod unlock;
 
-pub(super) use change::change_password;
 #[cfg(test)]
 pub(super) use change::rewrap_root_key;
+pub(super) use change::{PasswordChange, change_password};
 pub use class::{KeyStoreClass, SetUpRefusal};
 pub(super) use clean_up::clean_up_key_store;
 #[cfg(test)]

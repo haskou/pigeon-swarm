@@ -29,6 +29,7 @@ use super::{
     key_protection::{activate_on, drafted_on},
 };
 use crate::{
+    error::StoreCause,
     new_device_draft::{ActivationError, secrets::locked},
     profile::{
         KeyProtection, Profile,
@@ -141,8 +142,8 @@ fn a_t1_promotion_whose_sync_fails_after_the_rename_is_written_unsynced_and_keep
     assert!(
         matches!(
             activated,
-            Err(ActivationError::WrittenUnsynced(StoreError::Io(
-                io::ErrorKind::InvalidInput
+            Err(ActivationError::WrittenUnsynced(StoreCause(
+                StoreError::Io(io::ErrorKind::InvalidInput)
             )))
         ),
         "{:?}",
@@ -238,9 +239,9 @@ fn a_lost_key_file_race_whose_staging_database_cannot_be_removed_is_a_leftover()
     assert!(
         matches!(
             activated,
-            Err(ActivationError::Leftover(StoreError::Io(
+            Err(ActivationError::Leftover(StoreCause(StoreError::Io(
                 io::ErrorKind::ResourceBusy
-            )))
+            ))))
         ),
         "{:?}",
         activated.err()
@@ -259,9 +260,9 @@ fn a_failed_promotion_whose_staging_database_cannot_be_removed_is_a_leftover_wit
     assert!(
         matches!(
             activated,
-            Err(ActivationError::Leftover(StoreError::Io(
+            Err(ActivationError::Leftover(StoreCause(StoreError::Io(
                 io::ErrorKind::PermissionDenied
-            )))
+            ))))
         ),
         "{:?}",
         activated.err()

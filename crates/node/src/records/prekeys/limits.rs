@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The validated limits of the one-time prekeys (ADR 0014 section 2.7). The
-//! defaults are; the ranges are the safety rails of the technical director.
-//! They live in the node configuration (`crate::config`), never as constants
-//! in the code that uses them.
+//! The validated limits of the one-time prekeys (ADR 0014 section 2.7): the
+//! defaults live in the node configuration (`crate::config`) and the valid
+//! range of each flag is a constant here; the code that uses a limit never
+//! holds its own number.
 
-use std::num::NonZeroU32;
+use std::{num::NonZeroU32, ops::RangeInclusive};
 
 use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 
+use crate::flag_range::{OutOfRange, nonzero_u32};
+
 /// Valid `--prekey-requester-per-hour` (ADR 0014 section 2.7).
-pub const REQUESTER_PER_HOUR_RANGE: (u32, u32) = (1, 60);
+pub const REQUESTER_PER_HOUR_RANGE: RangeInclusive<u32> = 1..=60;
 /// Valid `--prekey-requester-burst`.
-pub const REQUESTER_BURST_RANGE: (u32, u32) = (1, 20);
+pub const REQUESTER_BURST_RANGE: RangeInclusive<u32> = 1..=20;
 /// Valid `--prekey-target-per-hour`.
-pub const TARGET_PER_HOUR_RANGE: (u32, u32) = (1, 1_000);
+pub const TARGET_PER_HOUR_RANGE: RangeInclusive<u32> = 1..=1_000;
 /// Valid `--max-one-time-prekeys-per-device`: up to the wire maximum of one
 /// batch (ADR 0014 section 2.8).
-pub const POOL_SIZE_RANGE: (u32, u32) = (1, 100);
+pub const POOL_SIZE_RANGE: RangeInclusive<u32> = 1..=100;
 // The range stops at the wire maximum; a change of one must change the other.
-const _: () = assert!(POOL_SIZE_RANGE.1 as usize == MAX_ONE_TIME_PREKEYS_PER_PUBLISH);
+const _: () = assert!(*POOL_SIZE_RANGE.end() as usize == MAX_ONE_TIME_PREKEYS_PER_PUBLISH);
 
 /// Why a set of prekey limits is refused at start-up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -40,6 +42,16 @@ pub enum PrekeyLimitsError {
     /// so one requester could not use its own allowance.
     #[error("--prekey-target-per-hour must be at least --prekey-requester-per-hour")]
     TargetBelowRequester,
+}
+
+impl From<OutOfRange> for PrekeyLimitsError {
+    fn from(refused: OutOfRange) -> Self {
+        Self::OutOfRange {
+            flag: refused.flag,
+            min: refused.min,
+            max: refused.max,
+        }
+    }
 }
 
 /// The limits of the one-time prekeys, validated as a set. Every number is at
@@ -65,25 +77,25 @@ impl PrekeyLimits {
         target_per_hour: u32,
         pool_size: u32,
     ) -> Result<Self, PrekeyLimitsError> {
-        let requester_per_hour = checked(
+        let requester_per_hour = nonzero_u32(
             "--prekey-requester-per-hour",
             requester_per_hour,
-            REQUESTER_PER_HOUR_RANGE,
+            &REQUESTER_PER_HOUR_RANGE,
         )?;
-        let requester_burst = checked(
+        let requester_burst = nonzero_u32(
             "--prekey-requester-burst",
             requester_burst,
-            REQUESTER_BURST_RANGE,
+            &REQUESTER_BURST_RANGE,
         )?;
-        let target_per_hour = checked(
+        let target_per_hour = nonzero_u32(
             "--prekey-target-per-hour",
             target_per_hour,
-            TARGET_PER_HOUR_RANGE,
+            &TARGET_PER_HOUR_RANGE,
         )?;
-        let pool_size = checked(
+        let pool_size = nonzero_u32(
             "--max-one-time-prekeys-per-device",
             pool_size,
-            POOL_SIZE_RANGE,
+            &POOL_SIZE_RANGE,
         )?;
         if requester_burst > requester_per_hour {
             return Err(PrekeyLimitsError::BurstAboveRate);
@@ -122,14 +134,4 @@ impl PrekeyLimits {
     pub const fn pool_size(&self) -> NonZeroU32 {
         self.pool_size
     }
-}
-
-fn checked(
-    flag: &'static str,
-    value: u32,
-    (min, max): (u32, u32),
-) -> Result<NonZeroU32, PrekeyLimitsError> {
-    NonZeroU32::new(value)
-        .filter(|value| (min..=max).contains(&value.get()))
-        .ok_or(PrekeyLimitsError::OutOfRange { flag, min, max })
 }

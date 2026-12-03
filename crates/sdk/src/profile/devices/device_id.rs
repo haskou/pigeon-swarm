@@ -69,7 +69,7 @@ impl Profile {
 
 /// The id of the first device of an account.
 fn first() -> Result<DeviceId, ProfileError> {
-    DeviceId::new(FIRST_DEVICE_ID).map_err(ProfileError::Crypto)
+    DeviceId::new(FIRST_DEVICE_ID).map_err(ProfileError::from)
 }
 
 /// The id a new profile takes: `requested`, or the first id when it names none.

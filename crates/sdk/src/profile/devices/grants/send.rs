@@ -23,8 +23,8 @@ use pigeon_core::{
     payload::{OutgoingPayload, SizeClass},
 };
 use pigeon_crypto::{
-    account::AccountId, clock::Clock, identity_records::device_list::RemoteDevice,
-    write_grant::WriteGrant,
+    account::AccountId, clock::Clock, device::DeviceId,
+    identity_records::device_list::RemoteDevice, write_grant::WriteGrant,
 };
 use pigeon_proto::identity_records::NetworkId;
 
@@ -75,6 +75,26 @@ impl<'a> SendContent<'a> {
     }
 }
 
+/// One device of a peer: the account and the device id a send is for.
+#[derive(Clone, Copy)]
+pub(in crate::profile) struct PeerDevice<'a> {
+    /// The account of the peer.
+    pub(in crate::profile) peer: &'a AccountId,
+    /// The id of the device among the peer's devices.
+    pub(in crate::profile) device_id: DeviceId,
+}
+
+/// A device a send is for, and the contact `basis` it was read from. Nothing
+/// is checked yet: `seal_and_commit` asks the holder rule of the device
+/// against `basis` before it seals.
+#[derive(Clone, Copy)]
+pub(in crate::profile) struct DeviceAndBasis<'a> {
+    /// The contact as read before the send.
+    pub(in crate::profile) basis: &'a ReadContact,
+    /// The device the send is for.
+    pub(in crate::profile) device: &'a RemoteDevice,
+}
+
 impl Profile {
     /// Seals a grant-only control message for device `device_id` of `peer` (ADR
     /// 0021 section 2.5, way 2) through the one send path, so rule R4 and the
@@ -86,7 +106,7 @@ impl Profile {
         clippy::too_many_arguments,
         reason = "the send path's arguments and the grant's network and class"
     )]
-    pub async fn seal_grant_only_for_device<N: DirectoryNode>(
+    pub(crate) async fn seal_grant_only_for_device<N: DirectoryNode>(
         &self,
         account: &DeviceAccount,
         directory: &mut DirectoryClient<N>,
@@ -104,62 +124,25 @@ impl Profile {
         self.seal_content_for_device(
             account,
             directory,
-            (peer, device_id),
+            PeerDevice { peer, device_id },
             &SendContent::grant_only(network, class),
             clock,
         )
         .await
     }
 
-    /// The user accepted the request of `peer` (ADR 0021 section 2.5): makes it
-    /// an accepted correspondent, then seals a grant-only message of this
-    /// device's mailbox in `network` for each **active** device of the held
-    /// list; none is delivered here.
-    ///
-    /// # Errors
-    /// `Store`, `PeerRecord`; one failed device does not stop the others.
-    pub async fn accept_correspondent<N: DirectoryNode>(
-        &self,
-        account: &DeviceAccount,
-        directory: &mut DirectoryClient<N>,
-        peer: &AccountId,
-        network: &SdkNetworkId,
-        class: SdkSizeClass,
-        clock: Arc<dyn Clock>,
-    ) -> Result<Vec<(SdkDeviceId, Result<Vec<u8>, SdkError>)>, SdkError> {
-        self.add_correspondent(peer)?;
-        let Some(read) = self.read_contact(peer)? else {
-            return Ok(Vec::new());
-        };
-        let mut sealed = Vec::new();
-        for (device_id, _key) in read.contact.device_list().devices().active() {
-            let blob = self
-                .seal_grant_only_for_device(
-                    account,
-                    directory,
-                    peer,
-                    SdkDeviceId::from_crypto(device_id),
-                    network,
-                    class,
-                    Arc::clone(&clock),
-                )
-                .await;
-            sealed.push((SdkDeviceId::from_crypto(device_id), blob));
-        }
-        Ok(sealed)
-    }
-
-    /// Seals `content` on `conversation` for `device`, whose holder of the id
-    /// in `basis` was checked: the payload carries a grant of the own mailbox
-    /// when the send gate lets one go. Errors: `GrantNotSent` (nothing sealed),
-    /// `Store`, `Core`.
+    /// Seals `content` on `conversation` for the device of `target`; its
+    /// holder rule was asked first by `seal_and_commit`, the only caller. The
+    /// payload carries a grant of the own mailbox when the send gate lets one
+    /// go. Errors: `GrantNotSent` (nothing sealed), `Store`, `Core`.
     pub(in crate::profile) fn seal_content(
         &self,
         conversation: &mut OutboundConversation,
         content: &SendContent<'_>,
         own_records: &PublishedRecords,
-        (basis, device): (&ReadContact, &RemoteDevice),
+        target: DeviceAndBasis<'_>,
     ) -> Result<Vec<u8>, SdkError> {
+        let DeviceAndBasis { basis, device } = target;
         let offer = self.grant_offer(device.account_id(), basis, content.network)?;
         let payload = match (content.text, &offer) {
             (Some(text), Ok(grant)) => OutgoingPayload::text(text).with_grant(grant),

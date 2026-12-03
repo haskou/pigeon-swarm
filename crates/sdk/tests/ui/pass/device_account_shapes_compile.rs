@@ -6,18 +6,12 @@
 //! profile, from seed bytes), reads which account and device it is, and gives
 //! it to the operations that need the keys; a drafter of its own forwards the
 //! provisioned seed to the drafter of the SDK and never reads it.
-use std::sync::Arc;
-
-use pigeon_crypto::{
-    account::AccountId, clock::Clock,
-    identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
-};
+use pigeon_crypto::{account::AccountId, identity_records::identity_doc::VerifiedIdentityDoc};
 use pigeon_sdk::{
-    DeviceAccount, DeviceId, NetworkId, Profile, RegistrationId, SizeClass, VerifiedOwnList,
+    DeviceAccount, DeviceId, Profile, RegistrationId, VerifiedOwnList,
     directory::DirectoryClient,
     linking::{
-        AcceptedProvisioning, DeviceDraft, DeviceDrafter, DraftError, OwnDevice, ProvisionedSeed,
-        StepFour,
+        AcceptedProvisioning, DeviceDraft, DeviceDrafter, DraftError, ProvisionedSeed, StepFour,
     },
     new_device_draft::MemoryDrafter,
     port::DirectoryNode,
@@ -41,32 +35,6 @@ fn from_seed_bytes(seed_bytes: &[u8]) -> Option<DeviceAccount> {
 
 async fn opens(inbox: &mut ProfileInbox<'_>, handle: &DeviceAccount, blob: &[u8]) {
     let _ = inbox.open_or_link(handle, blob).await;
-}
-
-async fn seals<N: DirectoryNode>(
-    profile: &Profile,
-    handle: &DeviceAccount,
-    directory: &mut DirectoryClient<N>,
-    (peer, device_id, network): (&AccountId, DeviceId, &NetworkId),
-    clock: Arc<dyn Clock>,
-) {
-    let class = SizeClass::MailboxPut;
-    let _ = profile
-        .seal_for_device(handle, directory, peer, device_id, b"hello", network, class, clock)
-        .await;
-}
-
-fn own_device<'a>(
-    handle: &'a DeviceAccount,
-    records: (&'a [u8], &'a [u8]),
-    verified_device_list: &'a VerifiedDeviceList,
-) -> OwnDevice<'a> {
-    OwnDevice {
-        account: handle,
-        identity_doc: records.0,
-        device_list: records.1,
-        verified_device_list,
-    }
 }
 
 fn step_four<'step, N: DirectoryNode>(

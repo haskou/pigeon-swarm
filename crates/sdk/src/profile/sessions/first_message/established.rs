@@ -8,32 +8,29 @@
 
 use pigeon_core::payload::BlobSource;
 use pigeon_core::{
-    account::Account, error::CoreError, inbox::Inbox, inbox::OpenOutcome,
-    send::fetched_lists::ConfirmedSender,
+    account::Account, inbox::Inbox, inbox::OpenOutcome, send::fetched_lists::ConfirmedSender,
 };
-use pigeon_crypto::{
-    identity_records::{AccountKeys, device_list::RemoteDevice},
-    session::peer::SessionPeer,
-};
+use pigeon_crypto::session::peer::SessionPeer;
 use pigeon_store::sessions::SessionRows;
 
 use super::{Failure, ProfileInbox, ReceiveError, contention};
 use crate::profile::VerifiedListFetch;
 
 impl ProfileInbox<'_> {
-    /// Opens the established-session `blob` from `holder` (identity in
-    /// `peer_keys`) on its stored record; returns the outcome with the holder's
-    /// confirmation if a list served in this open gave one: the sender is named
-    /// only then, never from the envelope. `in_transaction` runs in the
+    /// Opens the established-session `blob` from `sender` on its stored
+    /// record; returns the outcome with the holder's confirmation if a list
+    /// served in this open gave one: the sender is named only then, never from
+    /// the envelope. `in_transaction` runs in the
     /// ratchet-step transaction; its error rolls it back.
     pub(super) fn open_established_with(
         &self,
         inbox: &Inbox,
-        (account, blob, source): (&Account, &[u8], BlobSource),
-        (holder, peer_keys): (&RemoteDevice, &AccountKeys),
+        account: &Account,
+        blob: &[u8],
+        source: BlobSource,
+        sender: &SessionPeer,
         in_transaction: impl FnOnce() -> Result<(), ReceiveError>,
     ) -> Result<(OpenOutcome, Option<ConfirmedSender<VerifiedListFetch>>), Failure> {
-        let sender = SessionPeer::new(peer_keys, holder).map_err(CoreError::from)?;
         let opened = self
             .profile
             .transact_with::<_, ReceiveError>(|transaction| {
@@ -41,13 +38,13 @@ impl ProfileInbox<'_> {
                 Ok(inbox.open_established(
                     account,
                     blob,
-                    &sender,
+                    sender,
                     &mut SessionRows::new(transaction),
                     source,
                 )?)
             })
             .map_err(|error| Failure::InboxIntact(contention(error)))?;
-        let standing = self.profile.lists_fetched.confirm(holder);
+        let standing = self.profile.lists_fetched.confirm(sender.device());
         Ok((opened, standing))
     }
 }

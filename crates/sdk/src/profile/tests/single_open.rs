@@ -10,6 +10,8 @@ use crate::profile::environment::ProfileEnvironment;
 use pigeon_platform::profile_lock::lock_path;
 use pigeon_store::error::KeyFileError;
 
+use crate::error::StoreCause;
+
 #[test]
 fn a_second_profile_on_the_same_file_is_refused_while_the_first_is_open() {
     let directory = tempfile::tempdir().unwrap();
@@ -154,9 +156,9 @@ fn an_open_handed_the_lock_of_another_database_is_refused_before_any_file_is_rea
 
     assert!(matches!(
         refused,
-        Err(ProfileError::Store(StoreError::KeyFile(
+        Err(ProfileError::Store(StoreCause(StoreError::KeyFile(
             KeyFileError::LockOfAnotherDatabase
-        )))
+        ))))
     ));
     let names: Vec<_> = std::fs::read_dir(directory.path())
         .unwrap()

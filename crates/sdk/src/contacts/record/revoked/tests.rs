@@ -18,8 +18,9 @@ use pigeon_crypto::{
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 
 use super::*;
-use crate::error::SdkError;
 use pigeon_store::error::ContactError;
+
+use crate::error::{RecordCause, SdkError, StoreCause};
 
 fn alice() -> Account {
     Account::of(mothers::provisioning_a())
@@ -64,7 +65,9 @@ fn checkpoint_of(
 }
 
 fn malformed() -> SdkError {
-    SdkError::Store(StoreError::Contact(ContactError::ContactMalformed))
+    SdkError::Store(StoreCause(StoreError::Contact(
+        ContactError::ContactMalformed,
+    )))
 }
 
 /// The joined list of the standby case: version 10 lists K1 and the larger key
@@ -184,7 +187,9 @@ fn a_plain_rebuild_over_the_cap_needs_a_guard() {
     );
     assert_eq!(
         plain.err(),
-        Some(SdkError::PeerRecord(RecordError::DeviceListFull))
+        Some(SdkError::PeerRecord(RecordCause(
+            RecordError::DeviceListFull
+        )))
     );
 
     let needed = guard_pairs(&joined, &newest, &stored).unwrap().unwrap();

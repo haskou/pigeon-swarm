@@ -183,9 +183,8 @@ async fn a_resume_after_a_resume_that_finished_is_refused_before_any_request() {
 
     assert!(matches!(
         error,
-        RecoveryError::Sdk(SdkError::Store(StoreError::Prekey(
-            PrekeyError::PrivatePrekeysAlreadyHeld
-        )))
+        RecoveryError::Sdk(error)
+            if error == SdkError::from(StoreError::Prekey(PrekeyError::PrivatePrekeysAlreadyHeld))
     ));
     assert_eq!(connector.requests_sent(), 0);
 }
@@ -222,9 +221,8 @@ async fn a_recovery_that_failed_before_any_request_leaves_the_path_free_and_a_re
 
     assert!(matches!(
         error,
-        RecoveryError::Profile(ProfileError::Store(StoreError::KeyFile(
-            KeyFileError::NoProfile
-        )))
+        RecoveryError::Profile(ProfileError::Store(cause))
+            if cause.to_string() == StoreError::KeyFile(KeyFileError::NoProfile).to_string()
     ));
     // The resume made nothing, and the recovery starts clean on the path.
     assert_path_is_free_for_a_retry(&scene.address, &scene.first.seed, &scene.directory, id(2))

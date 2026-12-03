@@ -50,14 +50,14 @@ use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
 use pigeon_proto::{mailbox_id::MailboxId, mailbox_v1::ErrorCode};
 use pigeon_sdk::{
-    MailboxVault as _, Messenger, NodeRoles, Profile, PublishRequest,
+    Messenger, NodeRoles, Profile, PublishRequest,
     directory::DirectoryClient,
     error::TransportError,
     port::{DirectoryConnector, IntroNode as _, NodeConnector, OutboundNode as _, OwnIntroQueue},
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 
-use crate::grants::Contact;
+use crate::support::contact::Contact;
 use crate::support::{
     self,
     displayed_seed::confirm_new_identity,
@@ -123,7 +123,7 @@ async fn put_with(address: &str, mailbox: &MailboxId, key: &MailboxWriteKey) -> 
 }
 
 fn mailbox_of(profile: &Profile) -> OwnMailbox {
-    profile.load(&network()).unwrap().unwrap()
+    profile.mailbox_for_test(&network()).unwrap().unwrap()
 }
 
 fn fresh_key() -> DeviceAuthPublicKey {
@@ -321,7 +321,10 @@ async fn once_the_node_holds_a_later_version_every_superseded_write_key_is_denie
     let mut versions = vec![first];
     for _ in 0..2 {
         let held = mailbox_of(&owner.profile);
-        owner.profile.rotate(&held, &SystemClock).unwrap();
+        owner
+            .profile
+            .rotate_mailbox_for_test(&held, &SystemClock)
+            .unwrap();
         drop(messenger.publish_inbox(&network(), &roles).await.unwrap());
         versions.push(mailbox_of(&owner.profile));
     }

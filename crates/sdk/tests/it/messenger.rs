@@ -23,7 +23,7 @@ use std::{
 use pigeon_crypto::clock::Clock;
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_sdk::{
-    MailboxVault as _, Messenger, NodeRoles, Profile,
+    Messenger, NodeRoles, Profile,
     error::{SdkError, TransportError},
     messenger::MIN_RECEIVE_POLL_INTERVAL,
 };
@@ -73,7 +73,7 @@ impl Device {
 
     fn mailbox(&self, network: &pigeon_sdk::NetworkId) -> OwnMailbox {
         self.profile
-            .load(network)
+            .mailbox_for_test(network)
             .unwrap()
             .expect("a stored mailbox")
     }
@@ -181,7 +181,10 @@ async fn a_tombstone_at_the_registered_version_makes_the_owner_rotate_to_the_nex
     let fake = FakeNetwork::default();
     let alice = Device::new(ALICE_SEED);
     let public = network(b"public");
-    let stored = alice.profile.create(&public, &TestClock).unwrap();
+    let stored = alice
+        .profile
+        .create_mailbox_for_test(&public, &TestClock)
+        .unwrap();
     let old_write_key = stored.write_key().public_key().unwrap().serialize();
     fake.plant_tombstone(NODE_A, &stored.mailbox_id(), 1);
 
@@ -211,7 +214,10 @@ async fn the_rotated_registration_travels_on_a_class_u_connection_only() {
     let fake = FakeNetwork::default();
     let alice = Device::new(ALICE_SEED);
     let public = network(b"public");
-    let stored = alice.profile.create(&public, &TestClock).unwrap();
+    let stored = alice
+        .profile
+        .create_mailbox_for_test(&public, &TestClock)
+        .unwrap();
     fake.plant_tombstone(NODE_A, &stored.mailbox_id(), 1);
 
     let _inbox = alice
@@ -238,7 +244,10 @@ async fn a_node_that_refuses_the_next_version_too_ends_in_a_typed_error() {
     let fake = FakeNetwork::default();
     let alice = Device::new(ALICE_SEED);
     let public = network(b"public");
-    let stored = alice.profile.create(&public, &TestClock).unwrap();
+    let stored = alice
+        .profile
+        .create_mailbox_for_test(&public, &TestClock)
+        .unwrap();
     fake.plant_tombstone(NODE_A, &stored.mailbox_id(), 5);
 
     let result = alice

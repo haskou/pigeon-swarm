@@ -22,6 +22,8 @@ use std::{
 
 use pigeon_store::key_files::{FileSystem, PlatformFiles};
 
+use crate::error::{ProtectionCause, StoreCause};
+
 use super::*;
 use crate::test_files::sibling;
 
@@ -249,9 +251,9 @@ fn kill_a_creation_at(step: KillStep, database: &Path) {
 fn is_wrong_password(opened: &Result<Profile, ProfileError>) -> bool {
     matches!(
         opened,
-        Err(ProfileError::Protection(
+        Err(ProfileError::Protection(ProtectionCause(
             LocalProtectionError::WrongPasswordOrFactor
-        ))
+        )))
     )
 }
 
@@ -291,9 +293,9 @@ fn a_creation_killed_before_its_key_file_is_taken_by_the_next_creation() {
     assert!(
         matches!(
             opened,
-            Err(ProfileError::Store(StoreError::KeyFile(
+            Err(ProfileError::Store(StoreCause(StoreError::KeyFile(
                 pigeon_store::error::KeyFileError::NoProfile
-            )))
+            ))))
         ),
         "{:?}",
         opened.err()

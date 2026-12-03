@@ -58,13 +58,13 @@ pub fn publish_device_list<S: Read + SecretLines>(
     let mut notes = std::io::stderr();
     writeln!(notes, "{NOTICE}").and_then(|()| notes.flush())?;
     let authorization = confirm_with_password(profile, stdin, &mut notes, PASSWORD_PROMPT)?;
-    let (version, published) = runtime.block_on(async {
+    let standing = runtime.block_on(async {
         // Before the authorization is spent: a node that cannot be reached
         // signs nothing.
         let mut directory = connect(&args.node).await?;
         publish(profile, authorization, &mut directory).await
     })?;
-    report(version, published, &mut std::io::stdout().lock())
+    report(standing, &mut std::io::stdout().lock())
 }
 
 /// Refuses a removed or a standby device from the rows of the SDK, before any
@@ -79,6 +79,24 @@ pub(in crate::commands) fn refuse_unless_active(rows: &[OwnDeviceRow]) -> Result
     Ok(refuse_signing_unless_allowed(rows, None)?)
 }
 
+/// Whether a run published the list or the node already served it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::commands) enum Publication {
+    /// This run signed and published it.
+    Published,
+    /// The node already served it: nothing was signed.
+    AlreadyInPlace,
+}
+
+/// The list the node serves after a call, and what the call did about it.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::commands) struct ListStanding {
+    /// The list version the node serves.
+    pub(in crate::commands) version: u64,
+    /// Whether this call published it.
+    pub(in crate::commands) publication: Publication,
+}
+
 /// Has the SDK reconcile the kept list through `directory`: the version the
 /// node serves after the call and whether this call published it. The caller
 /// keeps the connect (the seam of the tests that put a fault in front of the
@@ -91,12 +109,19 @@ pub(in crate::commands) async fn publish<N: DirectoryNode>(
     profile: &Profile,
     authorization: UserAuthorization,
     directory: &mut DirectoryClient<N>,
-) -> Result<(u64, bool), CommandError> {
+) -> Result<ListStanding, CommandError> {
     match profile
         .reconcile_device_list(authorization, directory, &[])
         .await
     {
-        Ok(reconciled) => Ok((reconciled.version, reconciled.published)),
+        Ok(reconciled) => Ok(ListStanding {
+            version: reconciled.version,
+            publication: if reconciled.published {
+                Publication::Published
+            } else {
+                Publication::AlreadyInPlace
+            },
+        }),
         Err(error) => {
             tracing::warn!(
                 reason = %chain_text(&error),
@@ -107,20 +132,21 @@ pub(in crate::commands) async fn publish<N: DirectoryNode>(
     }
 }
 
-/// Writes the result line: `published` is whether this run published a list.
+/// Writes the result line: what this run did about the list the node serves.
 pub(in crate::commands) fn report(
-    version: u64,
-    published: bool,
+    standing: ListStanding,
     out: &mut impl Write,
 ) -> Result<(), CommandError> {
-    if published {
-        writeln!(out, "device list published: list version {version}")
-    } else {
-        writeln!(
+    let version = standing.version;
+    match standing.publication {
+        Publication::Published => {
+            writeln!(out, "device list published: list version {version}")
+        }
+        Publication::AlreadyInPlace => writeln!(
             out,
             "the node already serves the device list kept here: list version {version}; \
              nothing was signed"
-        )
+        ),
     }
     .map_err(CommandError::Output)
 }

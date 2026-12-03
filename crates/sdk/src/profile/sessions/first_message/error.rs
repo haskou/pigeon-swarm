@@ -10,7 +10,7 @@ use pigeon_core::error::CoreError;
 use pigeon_crypto::session::record::SessionRecordError;
 use pigeon_store::error::{ContactError, PrekeyError, SessionError, StoreError};
 
-use crate::error::SdkError;
+use crate::error::{CoreCause, SdkError, StoreCause, from_lower};
 
 /// Why a blob could not be opened with the profile's held prekeys. No variant
 /// carries a key, a plaintext or a blob. Unless a variant says otherwise, no
@@ -50,10 +50,10 @@ pub enum ReceiveError {
     /// The held record could not be read or replaced; a revocation the stale
     /// step learned is stored unless this error came from storing it.
     #[error(transparent)]
-    Store(#[from] StoreError),
+    Store(StoreCause),
     /// The blob did not open.
     #[error(transparent)]
-    Core(#[from] CoreError),
+    Core(CoreCause),
     /// The envelope carries the own classical identity key and a `pq_key_hash`
     /// claim that is not the own one, so it names another account (spec section
     /// 3.11.3 step 1). Refused before any decrypt: no prekey read or spent,
@@ -63,28 +63,33 @@ pub enum ReceiveError {
     OwnKeyForeignClaim,
 }
 
+from_lower!(ReceiveError {
+    StoreError => Store(StoreCause),
+    CoreError => Core(CoreCause),
+});
+
 /// A compare-and-swap lost to another handle is contention, to be retried from
 /// the records that won (a base key stored since the open too: the retry's open
 /// refuses it as a replay); every other error is returned as it is.
 pub(super) fn contention(error: impl Into<ReceiveError>) -> ReceiveError {
     match error.into() {
-        ReceiveError::Records(SdkError::Store(
+        ReceiveError::Records(SdkError::Store(StoreCause(
+            StoreError::Contact(ContactError::ContactChanged | ContactError::TrustChanged)
+            | StoreError::Prekey(PrekeyError::PrivatePrekeysChanged)
+            | StoreError::Session(
+                SessionError::SessionRecordChanged | SessionError::SeenBaseKeyStored,
+            ),
+        )))
+        | ReceiveError::Store(StoreCause(
             StoreError::Contact(ContactError::ContactChanged | ContactError::TrustChanged)
             | StoreError::Prekey(PrekeyError::PrivatePrekeysChanged)
             | StoreError::Session(
                 SessionError::SessionRecordChanged | SessionError::SeenBaseKeyStored,
             ),
         ))
-        | ReceiveError::Store(
-            StoreError::Contact(ContactError::ContactChanged | ContactError::TrustChanged)
-            | StoreError::Prekey(PrekeyError::PrivatePrekeysChanged)
-            | StoreError::Session(
-                SessionError::SessionRecordChanged | SessionError::SeenBaseKeyStored,
-            ),
-        )
-        | ReceiveError::Core(CoreError::SessionRecord(SessionRecordError::CommitConflict)) => {
-            ReceiveError::Contended
-        }
+        | ReceiveError::Core(CoreCause(CoreError::SessionRecord(
+            SessionRecordError::CommitConflict,
+        ))) => ReceiveError::Contended,
         other => other,
     }
 }

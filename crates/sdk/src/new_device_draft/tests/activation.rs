@@ -36,6 +36,8 @@ use pigeon_platform::{
 use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles};
 
 use super::{Drafted, drafted, seed};
+use crate::new_device_draft::stage::ProfileContent;
+use crate::profile::devices::own_observation::ActivationLists;
 use crate::test_file_system::FileOverrides;
 use crate::test_network::network;
 use crate::{
@@ -165,13 +167,21 @@ pub(super) fn listed<'a>(
     seed: &'a Seed,
     device_id: DeviceId,
 ) -> LinkedFacts<'a> {
-    let key = drafted.draft.device_key();
-    let records = baseline_lists(seed, key.as_crypto(), device_id);
+    listed_key(seed, drafted.draft.device_key().to_crypto(), device_id)
+}
+
+/// The facts of a linking that offered and listed `key` at `device_id`.
+pub(super) fn listed_key(
+    seed: &Seed,
+    key: DeviceAuthPublicKey,
+    device_id: DeviceId,
+) -> LinkedFacts<'_> {
+    let records = baseline_lists(seed, &key, device_id);
     LinkedFacts {
         seed,
         device_id,
-        offered_key: key.to_crypto(),
-        listed_key: Some(key.to_crypto()),
+        offered_key: key,
+        listed_key: Some(key),
         grants: &[],
         correspondents: &[],
         networks: &[],
@@ -257,7 +267,7 @@ pub(super) fn holds_nothing(drafted: &Drafted) -> bool {
 /// A draft with two mailboxes, one of them registered at a node.
 pub(super) fn with_mailboxes() -> Drafted {
     let drafted = drafted();
-    let vault = drafted.draft.mailboxes();
+    let vault = drafted.draft.mailboxes().vault();
     let public = vault
         .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
         .unwrap();
@@ -310,7 +320,7 @@ impl FileOverrides for Failing {
 fn nothing_is_on_disk_before_activation() {
     let directory = tempfile::tempdir().unwrap();
     let drafted = with_mailboxes();
-    let vault = drafted.draft.mailboxes();
+    let vault = drafted.draft.mailboxes().vault();
     let mailbox = vault
         .load(&SdkNetworkId::from_proto(network(b"public")))
         .unwrap()
@@ -330,6 +340,7 @@ fn activation_opens_the_profile_of_the_draft() {
     let public_id = drafted
         .draft
         .mailboxes()
+        .vault()
         .load(&SdkNetworkId::from_proto(network(b"public")))
         .unwrap()
         .unwrap()
@@ -376,17 +387,20 @@ fn a_crash_after_the_rename_leaves_a_profile_that_opens_with_the_password_alone(
         let key_files =
             KeyFiles::with_kdf_cost(&database, &PlatformFiles, kdf_cost_of_this_build()).unwrap();
         let mut lock = ProfileLock::acquire(&database).unwrap();
-        crate::new_device_draft::stage::build(
-            &secrets,
-            (facts.device_id, facts.seed),
-            (facts.grants, facts.correspondents, &records),
-            (
-                (facts.provisioning_list, facts.activation_list),
-                &own_records,
-            ),
-            (&key_files, &mut lock),
-        )
-        .unwrap();
+        let content = ProfileContent {
+            secrets: &secrets,
+            device_id: facts.device_id,
+            seed: facts.seed,
+            grants: facts.grants,
+            correspondents: facts.correspondents,
+            records: &records,
+            lists: ActivationLists {
+                provisioning: facts.provisioning_list,
+                activation: facts.activation_list,
+            },
+            own_records: &own_records,
+        };
+        crate::new_device_draft::stage::build(&content, &key_files, &mut lock).unwrap();
     }
 
     let profile = {
@@ -459,8 +473,9 @@ fn activation_keeps_the_registration_of_a_mailbox() {
     );
 }
 
-/// Activation writes the record under `profile::device_id::RECORD_NAME` (one
-/// constant, no copy); this reopen is what proves `Profile` reads it back.
+/// Activation writes the record under
+/// `profile::devices::device_id::RECORD_NAME` (one constant, no copy); this
+/// reopen is what proves `Profile` reads it back.
 #[test]
 fn the_device_id_is_stored_where_the_profile_reads_it() {
     let directory = tempfile::tempdir().unwrap();
@@ -549,23 +564,7 @@ fn a_drafter_with_no_draft_has_nothing_to_activate() {
     let drafter = super::drafter();
     let seed = seed();
     let key = pigeon_crypto::mothers::device_auth_public_key();
-    let records = baseline_lists(&seed, &key, device(DEVICE));
-    let facts = LinkedFacts {
-        seed: &seed,
-        device_id: device(DEVICE),
-        offered_key: key,
-        listed_key: Some(key),
-        grants: &[],
-        correspondents: &[],
-        networks: &[],
-        listed_version: LISTED_VERSION,
-        provisioning_list: records.provisioning_list,
-        activation_list: records.activation_list,
-        identity_doc_bytes: records.identity_doc_bytes,
-        activation_list_bytes: records.activation_list_bytes,
-        initiator: INITIATOR,
-        total_grants: 0,
-    };
+    let facts = listed_key(&seed, key, device(DEVICE));
 
     let result = drafter.activate_in(
         &facts,

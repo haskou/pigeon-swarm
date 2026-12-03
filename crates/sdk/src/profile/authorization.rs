@@ -24,6 +24,7 @@ use pigeon_store::key_files::{KeyFiles, PlatformFiles};
 use super::{
     Environment, Profile, ProfileError, key_protection::unlock_root_key, stored_seed::open_stored,
 };
+use crate::error::{CryptoCause, from_lower};
 
 /// How the user proved to be present. Only the password exists in this build;
 /// the enum leaves the place of the user presence result (see the module).
@@ -74,8 +75,12 @@ pub enum AuthorizationError {
     ForAnotherDevice,
     /// The account of the operation cannot give its identifier.
     #[error(transparent)]
-    Crypto(#[from] CryptoError),
+    Crypto(CryptoCause),
 }
+
+from_lower!(AuthorizationError {
+    CryptoError => Crypto(CryptoCause),
+});
 
 impl UserAuthorization {
     fn new(account_id: AccountId, device_id: DeviceId, method: AuthorizationMethod) -> Self {

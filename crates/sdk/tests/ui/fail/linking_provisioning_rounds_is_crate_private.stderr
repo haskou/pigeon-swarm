@@ -1,0 +1,11 @@
+error[E0603]: struct `ProvisioningRounds` is private
+ --> tests/ui/fail/linking_provisioning_rounds_is_crate_private.rs:4:26
+  |
+4 | use pigeon_sdk::linking::ProvisioningRounds;
+  |                          ^^^^^^^^^^^^^^^^^^ private struct
+  |
+note: the struct `ProvisioningRounds` is defined here
+ --> src/linking.rs
+  |
+  | pub(crate) use new_device_side::{ProvisioningRounds, RoundOutcome};
+  |                                  ^^^^^^^^^^^^^^^^^^

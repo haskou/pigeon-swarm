@@ -14,6 +14,7 @@ use super::{
     *,
 };
 use crate::contacts::{KnownTrust, Source, accept_from};
+use crate::error::StoreCause;
 
 #[tokio::test]
 async fn learning_a_revocation_deletes_the_bound_session_of_the_revoked_device() {
@@ -194,9 +195,9 @@ async fn a_lost_swap_of_the_contact_keeps_the_row_of_the_key() {
 
     assert!(matches!(
         refused,
-        Err(SdkError::Store(StoreError::Contact(
+        Err(SdkError::Store(StoreCause(StoreError::Contact(
             ContactError::ContactChanged
-        )))
+        ))))
     ));
     assert!(bob.row_for(&alice) == row_before, "nothing was deleted");
 }

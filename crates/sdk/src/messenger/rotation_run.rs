@@ -25,7 +25,7 @@ use pigeon_store::{
 
 use super::Messenger;
 use crate::{
-    error::SdkError,
+    error::{SdkError, StoreCause},
     identifiers::NetworkId,
     mailbox_vault::{MailboxVault as _, OwnMailboxGrant as _},
     node_roles::NodeRoles,
@@ -270,7 +270,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             Err(
                 SdkError::Transport(_)
                 | SdkError::RegistrationRefused
-                | SdkError::Store(StoreError::Mailbox(MailboxError::OwnMailboxChanged)),
+                | SdkError::Store(StoreCause(StoreError::Mailbox(MailboxError::OwnMailboxChanged))),
             ) => {
                 self.rotation.park(round, PendingStep::Registration);
                 Ok(None)

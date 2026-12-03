@@ -9,6 +9,8 @@ use pigeon_crypto::log_forms;
 use super::*;
 use pigeon_store::error::IdentityError;
 
+use crate::error::{ProtectionCause, StoreCause};
+
 const SEALED_SEED_RECORD: &str = "seed.sealed.v1";
 const ACCOUNT_BINDING_RECORD: &str = "account.id.v1";
 
@@ -84,7 +86,7 @@ fn a_wrong_password_opens_nothing_and_changes_no_file() {
 
     assert!(matches!(
         error,
-        ProfileError::Protection(LocalProtectionError::WrongPasswordOrFactor)
+        ProfileError::Protection(ProtectionCause(LocalProtectionError::WrongPasswordOrFactor))
     ));
     assert_eq!(
         std::fs::read(directory.path().join("profile.db.rootkey")).unwrap(),
@@ -125,7 +127,9 @@ fn a_tampered_sealed_seed_is_refused_by_every_open() {
         assert!(
             matches!(
                 error,
-                ProfileError::Protection(LocalProtectionError::WrongPasswordOrFactor)
+                ProfileError::Protection(ProtectionCause(
+                    LocalProtectionError::WrongPasswordOrFactor
+                ))
             ),
             "{error:?}"
         );
@@ -151,7 +155,7 @@ fn a_sealed_seed_swapped_in_from_another_profile_is_refused() {
 
     assert!(matches!(
         error,
-        ProfileError::Protection(LocalProtectionError::WrongPasswordOrFactor)
+        ProfileError::Protection(ProtectionCause(LocalProtectionError::WrongPasswordOrFactor))
     ));
 }
 
@@ -231,7 +235,9 @@ fn the_account_of_a_caller_seed_must_be_the_bound_one() {
 
     assert!(matches!(
         error,
-        crate::error::SdkError::Store(StoreError::Identity(IdentityError::AccountMismatch))
+        crate::error::SdkError::Store(StoreCause(StoreError::Identity(
+            IdentityError::AccountMismatch
+        )))
     ));
     assert!(profile.account(SEED).is_ok());
 }

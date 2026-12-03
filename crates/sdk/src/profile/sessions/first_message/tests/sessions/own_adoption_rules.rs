@@ -19,6 +19,7 @@ use super::{
     revoked_support::key_of,
     *,
 };
+use crate::error::StoreCause;
 use crate::{
     own_list::OwnListSubject, profile::devices::own_observation::set_before_adoption_swap,
 };
@@ -177,9 +178,9 @@ async fn a_keep_below_the_adopted_version_is_refused() {
 
     assert!(matches!(
         refused,
-        Err(SdkError::Store(StoreError::OwnRecord(
+        Err(SdkError::Store(StoreCause(StoreError::OwnRecord(
             OwnRecordError::OwnRecordsNotNewer
-        )))
+        ))))
     ));
     assert_eq!(held_list(&trio.one), v3);
 }

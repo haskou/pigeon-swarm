@@ -39,7 +39,9 @@ use pigeon_platform::timer::TokioTimer;
 pub(super) use self::ports::sdk_error;
 use self::ports::{PORT, PortInvitation, SdkProvisioning, SdkRounds};
 pub use self::{
-    draft::{DeviceDraft, DeviceDrafter, DraftError, NodeAddresses, ProvisionedSeed},
+    draft::{
+        DeviceDraft, DeviceDrafter, DraftError, DraftMailboxes, NodeAddresses, ProvisionedSeed,
+    },
     listing::FreshDeviceList,
     refusal::{NotSent, RefusalOutcome},
     wait::{Linked, WaitEnd, WaitStep},

@@ -16,7 +16,7 @@ fn a_read_and_a_verdict_show_lengths_and_counts_and_no_byte_of_the_record() {
         Ok::<_, Infallible>(record.schedules.clone())
     })
     .unwrap();
-    let verdict = join_at(&record, (&[second], &[public]), (4_999, 9_000))
+    let verdict = join_at(&record, &[second], &[public], 4_999, 9_000)
         .0
         .unwrap();
     assert_eq!(

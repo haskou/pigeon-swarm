@@ -38,8 +38,8 @@ use pigeon_crypto::{
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    DeviceFingerprint, MailboxVault as _, Messenger, NetworkId, NodeRoles, Profile,
-    directory::DirectoryClient, port::DirectoryConnector,
+    DeviceFingerprint, Messenger, NetworkId, NodeRoles, Profile, directory::DirectoryClient,
+    port::DirectoryConnector,
 };
 
 use crate::{
@@ -264,7 +264,7 @@ fn has_run(text: &str, length: usize, accepts: impl Fn(char) -> bool) -> bool {
 /// The mailbox id of the first device, as it must never be printed.
 fn mailbox_id_of(profile: &Profile) -> Vec<u8> {
     profile
-        .load(&network())
+        .mailbox_for_test(&network())
         .unwrap()
         .expect("a mailbox")
         .mailbox_id()

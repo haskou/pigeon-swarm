@@ -22,6 +22,8 @@ use super::{
 use crate::profile::{Profile, ProfileError, StoredRecord, environment::Environment};
 use pigeon_core::registration::resign::SignedFloor;
 
+use crate::error::StoreCause;
+
 const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 const PASSWORD: &[u8] = b"pending publication test password";
 const NODE: &[u8] = b"a node peer id";
@@ -480,9 +482,9 @@ fn a_set_that_cannot_be_kept_leaves_the_record_written_first() {
 
     assert!(matches!(
         kept,
-        Err(ProfileError::Store(StoreError::Prekey(
+        Err(ProfileError::Store(StoreCause(StoreError::Prekey(
             PrekeyError::PrivatePrekeysAlreadyHeld
-        )))
+        ))))
     ));
     assert_eq!(
         disk.profile.stored_publication_record().unwrap(),
@@ -635,6 +637,19 @@ pub(super) fn ids_of(publication: &PendingPublication) -> Vec<u32> {
         .collect();
     ids.sort_unstable();
     ids
+}
+
+/// The sealed set of private prekeys that `profile` holds.
+pub(super) fn held_now(profile: &Profile) -> pigeon_store::private_prekeys::HeldPrekeys {
+    profile
+        .vault
+        .sealed_prekeys(
+            &profile.database,
+            profile.signer().registration_id(),
+            profile.device_id().to_crypto(),
+        )
+        .unwrap()
+        .unwrap()
 }
 
 pub(super) const fn floor(bundle_version: u64, batch_sequence: u64) -> SignedFloor {

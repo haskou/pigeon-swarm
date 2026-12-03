@@ -21,6 +21,7 @@ use pigeon_core::{
     account::seed_account_keys,
     envelope::{Envelope, EnvelopeError},
     frame::{self, FrameError, FrameLayout},
+    linking::payload::{CarriedAccounts, ReceivedCarriedGrant, parse_payload},
 };
 use pigeon_crypto::{
     account::{ACCOUNT_ID_LEN, AccountId},
@@ -41,16 +42,16 @@ use pigeon_crypto::{
     },
 };
 
-pub use self::seal::SealReplyError;
+#[cfg(test)]
+pub(in crate::linking) use self::seal::SealReplyError;
 use crate::linking::LinkingError;
-use crate::linking::payload::{CarriedAccounts, PayloadError, ReceivedCarriedGrant, parse_payload};
+use crate::linking::payload::{PayloadError, payload_error, provisioned_seed};
 use crate::profile::devices::grants::gate::network_listed;
 
 /// The rule of N1 to N5 that refused a blob. No variant carries a key, a seed
 /// byte or a blob.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum BlobRefusal {
+pub(crate) enum BlobRefusal {
     /// N1: the bytes are no envelope.
     #[error(transparent)]
     Envelope(#[from] EnvelopeError),
@@ -72,7 +73,7 @@ pub enum BlobRefusal {
     SenderNotActive,
     /// N3: the payload breaks the strict reader.
     #[error(transparent)]
-    Payload(#[from] PayloadError),
+    Payload(PayloadError),
     /// N2: a grant names a network the frame's `IdentityDoc` does not list
     /// (ADR 0025 section 2.8.3, table row 3).
     #[error("a grant of the provisioning names a network outside its identity document")]
@@ -94,7 +95,7 @@ pub enum BlobRefusal {
 /// A key derivation failed while a blob was checked (no input is named).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("a key could not be derived while checking the provisioning")]
-pub struct DerivationFailed;
+pub(crate) struct DerivationFailed;
 
 impl From<CryptoError> for DerivationFailed {
     fn from(_: CryptoError) -> Self {
@@ -171,7 +172,7 @@ impl AcceptedProvisioning {
 
     /// The grants this message carries, in the payload's order.
     #[must_use]
-    pub fn grants(&self) -> &[ReceivedCarriedGrant] {
+    pub(crate) fn grants(&self) -> &[ReceivedCarriedGrant] {
         &self.grants
     }
 
@@ -234,7 +235,7 @@ impl AcceptedProvisioning {
 /// # Errors
 ///
 /// The [`BlobRefusal`] of the first rule the blob breaks.
-pub fn judge_blob(
+pub(crate) fn judge_blob(
     identity: &TemporaryIdentity,
     clock: &Arc<dyn Clock>,
     blob: &[u8],
@@ -306,7 +307,8 @@ fn read_payload(
     account_id: &AccountId,
     identity_doc: &VerifiedIdentityDoc,
 ) -> Result<PayloadRead, BlobRefusal> {
-    let mut payload = parse_payload(layout.payload(bound.frame()), account_id)?;
+    let mut payload = parse_payload(layout.payload(bound.frame()), account_id)
+        .map_err(|error| BlobRefusal::Payload(payload_error(error)))?;
     if payload
         .grants()
         .iter()
@@ -317,7 +319,7 @@ fn read_payload(
     if !identity.nonce_matches(payload.nonce()) {
         return Err(BlobRefusal::Nonce);
     }
-    let seed = payload.seed().map_err(|_| BlobRefusal::Seed)?;
+    let seed = provisioned_seed(&payload).map_err(|_| BlobRefusal::Seed)?;
     let derived = seed_account_keys(&seed).map_err(|_| DerivationFailed)?;
     // Two halves: the seed's identity key is the one libsignal authenticated,
     // and its two keys name the claimed account the `IdentityDoc` verified for.
@@ -336,11 +338,7 @@ fn read_payload(
 }
 
 /// What one read round decided for the invitation (N6).
-#[expect(
-    clippy::exhaustive_enums,
-    reason = "the N6 verdict of a read round: a verdict added later must break every caller, not be read as waiting"
-)]
-pub enum RoundOutcome {
+pub(crate) enum RoundOutcome {
     /// No provisioning can be accepted yet: no blob passed, or the answer was
     /// full and more blobs follow.
     Waiting,
@@ -359,7 +357,7 @@ pub enum RoundOutcome {
 /// still seen. Once it decided `Accepted` or `AnotherDeviceAnswered` it is
 /// over and refuses further rounds.
 #[derive(Default)]
-pub struct ProvisioningRounds {
+pub(crate) struct ProvisioningRounds {
     first: Option<AcceptedProvisioning>,
     over: bool,
 }
@@ -372,7 +370,7 @@ impl ProvisioningRounds {
     /// # Errors
     ///
     /// [`LinkingError::Ended`] when an earlier round already decided.
-    pub fn add_round(
+    pub(crate) fn add_round(
         &mut self,
         identity: &TemporaryIdentity,
         clock: &Arc<dyn Clock>,

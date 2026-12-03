@@ -60,7 +60,7 @@ fn an_error_that_wraps_another_names_itself_and_leaves_the_cause_to_the_source()
         ),
         case(
             "a refused seed",
-            CommandError::SeedRefused(RecoveryError::Seed(SeedError::WrongLength)),
+            CommandError::SeedRefused(RecoveryError::from(SeedError::WrongLength)),
             "the recovery seed was refused before any node was asked and nothing was created; a \
              seed is 64 characters, or 80 with the check letters that `create-identity` shows, so \
              compare it with the paper copy and type it again",

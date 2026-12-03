@@ -1,0 +1,10 @@
+error[E0624]: method `complete_rotation_round` is private
+ --> tests/ui/fail/profile_complete_rotation_round_is_crate_private.rs:6:22
+  |
+6 |     let _ = Profile::complete_rotation_round;
+  |                      ^^^^^^^^^^^^^^^^^^^^^^^ private method
+  |
+ ::: src/profile/devices/rotation_schedule.rs
+  |
+  |     pub(crate) fn complete_rotation_round(&self, round: DueRound) -> Result<(), SdkError> {
+  |     ------------------------------------------------------------------------------------- private method defined here

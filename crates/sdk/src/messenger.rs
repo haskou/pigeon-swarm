@@ -6,7 +6,7 @@
 //! [`Profile`] of the device and nothing else, so no messenger can send or read without the
 //! profile's sessions table, the provenance byte of its records and its one linking state. It keeps
 //! no key or session and writes nothing to disk itself. The mailbox keys come from the profile
-//! through the [`MailboxVault`](crate::MailboxVault) (ADR 0021 section 2.1); the device
+//! through the `MailboxVault` (ADR 0021 section 2.1); the device
 //! authentication key plays no part in them (section 2.12). Registering and reading use class U
 //! connections, writing into a contact's mailbox and the intro calls a class N connection, never
 //! the same one (section 2.13). `Messenger` and [`Receiver`] borrow the profile, so the profile and
@@ -115,10 +115,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     ) -> OwnListRecheck<'_, C> {
         let monotonic = self.profile.linking().lock().await.monotonic_clock();
         OwnListRecheck::of_profile(
-            (self.profile, &self.connector),
+            self.profile,
+            &self.connector,
             &self.clock,
             monotonic,
-            (networks, settings),
+            networks,
+            settings,
         )
     }
 

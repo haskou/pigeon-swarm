@@ -8,6 +8,7 @@ use std::io;
 use pigeon_crypto::error::RecordError;
 use pigeon_platform::target_gate::TargetRefused;
 
+use crate::error::{RecordCause, StoreCause};
 use crate::{new_device_draft::ActivationError, profile::ProfileError};
 
 fn failed_step() -> pigeon_store::error::StoreError {
@@ -21,20 +22,23 @@ fn only_a_profile_that_is_written_is_reported_as_written() {
             ActivationError::NotOpened(ProfileError::DeviceIdMismatch),
             true,
         ),
-        (ActivationError::WrittenUnsynced(failed_step()), true),
+        (
+            ActivationError::WrittenUnsynced(StoreCause(failed_step())),
+            true,
+        ),
         (ActivationError::Erased, false),
         (ActivationError::NotTheLinkedDraft, false),
         (ActivationError::NotListed, false),
         (ActivationError::SeedMismatch, false),
         (ActivationError::GrantNetworkNotListed, false),
         (
-            ActivationError::OwnRecordsInvalid(RecordError::InvalidKey),
+            ActivationError::OwnRecordsInvalid(RecordCause(RecordError::InvalidKey)),
             false,
         ),
         (ActivationError::AlreadyExists, false),
         (ActivationError::TargetRefused(TargetRefused), false),
-        (ActivationError::Step(failed_step()), false),
-        (ActivationError::Leftover(failed_step()), false),
+        (ActivationError::Step(StoreCause(failed_step())), false),
+        (ActivationError::Leftover(StoreCause(failed_step())), false),
         (
             ActivationError::KeyProtection(ProfileError::DeviceIdMismatch),
             false,

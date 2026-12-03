@@ -2,6 +2,7 @@
 //! The tier a first run chooses, and the refusals that keep it from falling to T2.
 
 use super::*;
+use crate::error::StoreCause;
 use crate::profile::environment::ProfileEnvironment;
 
 #[test]
@@ -95,7 +96,9 @@ fn a_refused_password_or_database_file_asks_the_store_nothing() {
     assert!(empty_check.is_err());
     assert!(matches!(
         database_file,
-        Err(ProfileError::Store(StoreError::StorageMissingOrPresent))
+        Err(ProfileError::Store(StoreCause(
+            StoreError::StorageMissingOrPresent
+        )))
     ));
     assert_eq!(store.calls(), Vec::<StoreCall>::new());
 }
@@ -319,9 +322,9 @@ fn a_record_that_fails_on_the_disk_gives_no_t2_under_the_choice() {
 
     assert!(matches!(
         failed,
-        Err(ProfileError::Store(StoreError::Io(
+        Err(ProfileError::Store(StoreCause(StoreError::Io(
             io::ErrorKind::StorageFull
-        )))
+        ))))
     ));
     assert!(!sibling(&path, KEY_FILE).exists(), "no T2 key file");
     assert_eq!(store.count(is_create), 0);
@@ -377,7 +380,7 @@ fn once_the_t1_key_file_write_began_the_choice_gives_no_fallback() {
 
     assert!(matches!(
         failed,
-        Err(ProfileError::Store(StoreError::Io(_)))
+        Err(ProfileError::Store(StoreCause(StoreError::Io(_))))
     ));
     assert!(!sibling(&path, KEY_FILE).exists(), "no T2 key file");
     assert_eq!(store.count(is_remove), 0, "the sdk removes nothing");
@@ -406,7 +409,7 @@ fn a_failed_t1_key_file_write_gives_no_t2_key_file_under_the_choice() {
 
     assert!(matches!(
         failed,
-        Err(ProfileError::Store(StoreError::Io(_)))
+        Err(ProfileError::Store(StoreCause(StoreError::Io(_))))
     ));
     assert!(!sibling(&path, KEY_FILE).exists(), "no T2 key file");
     assert_eq!(store.count(is_remove), 0, "the sdk removes nothing");

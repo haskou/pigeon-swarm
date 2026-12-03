@@ -20,7 +20,6 @@ use pigeon_core::{account::Account, error::CoreError, outbound::OutboundConversa
 use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
-    device::DeviceId,
     error::CryptoError,
     identity_records::device_list::RemoteDevice,
     session::{
@@ -33,7 +32,10 @@ use pigeon_crypto::{
 use pigeon_store::sessions::SessionTable;
 
 use crate::profile::Profile;
-use crate::profile::devices::{grants::send::SendContent, own_records::PublishedRecords};
+use crate::profile::devices::{
+    grants::send::{DeviceAndBasis, PeerDevice, SendContent},
+    own_records::PublishedRecords,
+};
 use crate::{
     device_account::DeviceAccount,
     directory::DirectoryClient,
@@ -52,7 +54,16 @@ mod resolve;
 mod rounds;
 pub use confirmation::FetchedDeviceList;
 pub use first_send::VerifiedListFetch;
+pub(in crate::profile) use own_account::{ServedHolder, SiblingMessage};
 pub(in crate::profile) use rounds::Sealed;
+
+/// What a round of a send seals and stamps with: the content, the own records
+/// that go with it and the clock of the session.
+struct Sealing<'a> {
+    content: &'a SendContent<'a>,
+    own_records: &'a PublishedRecords,
+    clock: &'a Arc<dyn Clock>,
+}
 
 /// Runs in the two gaps of a send where another handle can write the profile
 /// file: before the transaction that stores a confirmation (the contact and the
@@ -100,7 +111,7 @@ impl Profile {
         clippy::too_many_arguments,
         reason = "the send path's arguments and the grant's network and class"
     )]
-    pub async fn seal_for_device<N: DirectoryNode>(
+    pub(crate) async fn seal_for_device<N: DirectoryNode>(
         &self,
         account: &DeviceAccount,
         directory: &mut DirectoryClient<N>,
@@ -114,7 +125,10 @@ impl Profile {
         self.seal_content_for_device(
             account,
             directory,
-            (peer, device_id.to_crypto()),
+            PeerDevice {
+                peer,
+                device_id: device_id.to_crypto(),
+            },
             &SendContent::text(plaintext, network.as_proto(), class.to_core()),
             clock,
         )
@@ -130,14 +144,12 @@ impl Profile {
         &self,
         account: &Account,
         directory: &mut DirectoryClient<N>,
-        (peer, device_id): (&AccountId, DeviceId),
+        device: PeerDevice<'_>,
         stale: Option<OutboundConversation>,
-        (content, own_records, clock): (&SendContent<'_>, &PublishedRecords, &Arc<dyn Clock>),
+        sealing: &Sealing<'_>,
         chosen: &mut Option<RemoteDevice>,
     ) -> Result<Vec<u8>, SdkError> {
-        let resolved = self
-            .resolve_for_send(directory, (peer, device_id), chosen)
-            .await?;
+        let resolved = self.resolve_for_send(directory, device, chosen).await?;
         // The resolution fetched and verified the list: it was this open's
         // first-send fetch for the device (`first_send.rs`).
         self.record_resolved_list(&resolved);
@@ -156,14 +168,17 @@ impl Profile {
                 &resolved.device,
                 &resolved.bundle.bundle,
                 resolved.bundle.one_time_prekey.as_ref(),
-                Arc::clone(clock),
+                Arc::clone(sealing.clock),
             )?,
         };
         self.seal_and_commit(
             &mut conversation,
-            content,
-            own_records,
-            (&resolved.stored, &resolved.device),
+            sealing.content,
+            sealing.own_records,
+            DeviceAndBasis {
+                basis: &resolved.stored,
+                device: &resolved.device,
+            },
         )
     }
 

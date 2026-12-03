@@ -10,7 +10,7 @@ use pigeon_store::key_files::PlatformFiles;
 
 use crate::{
     identifiers::DeviceId,
-    profile::{OpenMode, Profile, ProfileError, environment::ProfileEnvironment},
+    profile::{OpenMode, OpenRequest, Profile, ProfileError, environment::ProfileEnvironment},
 };
 
 impl Profile {
@@ -37,7 +37,10 @@ impl Profile {
             database_path,
             password,
             &seed,
-            (Some(device_id.to_crypto()), OpenMode::OpenOrCreate),
+            OpenRequest {
+                device_id: Some(device_id.to_crypto()),
+                mode: OpenMode::OpenOrCreate,
+            },
             &PlatformFiles,
             environment.environment(),
         )
@@ -59,7 +62,10 @@ impl Profile {
             database_path,
             password,
             seed,
-            (Some(device_id), OpenMode::CreateNew),
+            OpenRequest {
+                device_id: Some(device_id),
+                mode: OpenMode::CreateNew,
+            },
             &PlatformFiles,
             environment.environment(),
         )
@@ -80,7 +86,10 @@ impl Profile {
             database_path,
             password,
             seed,
-            (None, OpenMode::OpenUnconfirmed),
+            OpenRequest {
+                device_id: None,
+                mode: OpenMode::OpenUnconfirmed,
+            },
             &PlatformFiles,
             environment.environment(),
         )

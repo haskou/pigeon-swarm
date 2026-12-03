@@ -14,7 +14,7 @@ use pigeon_store::error::{PrekeyError, StoreError};
 use super::request;
 use crate::{
     directory::DirectoryClient,
-    error::SdkError,
+    error::{SdkError, StoreCause},
     profile::{Profile, own_observation::tests::Scene, pending_publication::PublicationState},
     recovery::{
         RecoveryError,
@@ -107,8 +107,8 @@ async fn a_batch_over_the_held_cap_is_refused_with_the_cap_error_before_anything
     assert!(
         matches!(
             outcome,
-            Err(RecoveryError::Sdk(SdkError::Store(StoreError::Prekey(
-                PrekeyError::HeldPrekeysOverCap
+            Err(RecoveryError::Sdk(SdkError::Store(StoreCause(
+                StoreError::Prekey(PrekeyError::HeldPrekeysOverCap)
             ))))
         ),
         "the cap error, not `PrivatePrekeysAlreadyHeld`"
@@ -138,8 +138,8 @@ async fn a_batch_that_fits_under_the_cap_is_refused_as_a_second_set() {
 
     assert!(matches!(
         outcome,
-        Err(RecoveryError::Sdk(SdkError::Store(StoreError::Prekey(
-            PrekeyError::PrivatePrekeysAlreadyHeld
+        Err(RecoveryError::Sdk(SdkError::Store(StoreCause(
+            StoreError::Prekey(PrekeyError::PrivatePrekeysAlreadyHeld)
         ))))
     ));
     assert_eq!(requests, 0, "nothing was sent");

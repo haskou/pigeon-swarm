@@ -8,6 +8,7 @@ use pigeon_core::registration::custody::{CustodyBatch, Ledger, ListedKeys, NodeC
 use pigeon_store::error::{PrekeyError, StoreError};
 
 use super::{LEDGER_RECORD_NAME, StoredLedger, damaged, is_damaged};
+use crate::error::StoreCause;
 use crate::profile::{
     ProfileError, StoredRecord,
     pending_publication::{
@@ -156,9 +157,9 @@ fn keeping_a_publication_beside_a_held_set_refuses_and_leaves_the_ledger_byte_eq
 
     assert!(matches!(
         outcome,
-        Err(ProfileError::Store(StoreError::Prekey(
+        Err(ProfileError::Store(StoreCause(StoreError::Prekey(
             PrekeyError::PrivatePrekeysAlreadyHeld
-        )))
+        ))))
     ));
     assert_eq!(
         disk.profile.database.get(LEDGER_RECORD_NAME).unwrap(),

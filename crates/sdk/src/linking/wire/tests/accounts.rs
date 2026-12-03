@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The accounts of the linking fixtures: the existing device with the records
 //! it signed, the new device with its temporary identity, and the grants and
-//! the clocks both play with. Part of the one `test_support` source that the
-//! unit tests of the library and the integration tests `tests/it` both compile;
-//! the host names what differs between them in `super::seam` and `super::sdk`.
+//! the clocks both play with. Part of `test_support`.
 
 use std::{
     sync::{
@@ -42,13 +40,11 @@ use pigeon_crypto::{
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 
-use super::{
-    sdk::{
-        DeviceAccount, RegistrationId as SdkRegistrationId,
-        linking::{CarriedGrant, GrantSender, OwnDevice},
-        profile::Profile,
-    },
-    seam,
+use super::{first_records, open_profile, signed_device_list};
+use crate::{
+    DeviceAccount, RegistrationId as SdkRegistrationId,
+    linking::{CarriedGrant, GrantSender, OwnDevice},
+    profile::Profile,
 };
 
 /// The seed of the existing device's account.
@@ -104,13 +100,13 @@ impl Existing {
             SdkRegistrationId::new(registration_id.get()).expect("a registration id"),
         )
         .expect("handle");
-        let (folder, profile) = seam::open_profile(seed_bytes);
+        let (folder, profile) = open_profile(seed_bytes);
         let device_public_key = profile
             .device_key_for_test()
             .public_key()
             .expect("public key");
         let networks = network_ids(listed).expect("networks");
-        let records = seam::first_records(&account, profile.device_key_for_test(), networks, clock);
+        let records = first_records(&account, profile.device_key_for_test(), networks, clock);
         let doc = VerifiedIdentityDoc::verify(
             &records.identity_doc,
             &account.account_id().expect("account id"),
@@ -139,8 +135,8 @@ impl Existing {
             .expect("the first list verifies")
     }
 
-    /// The profile of this device (the account's device id 1), made through the
-    /// host's `seam::open_profile`: the profile `send` runs its removed-state
+    /// The profile of this device (the account's device id 1), made through
+    /// [`open_profile`]: the profile `send` runs its removed-state
     /// refusal on (ADR 0027 section 2.4), and the one whose key signed the
     /// records.
     pub(crate) fn profile(&self) -> &Profile {
@@ -213,7 +209,7 @@ impl Existing {
 
     /// A `DeviceList` of this account, signed by its keys, at `version`.
     pub(crate) fn signed_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        seam::signed_device_list(&self.account, version, devices)
+        signed_device_list(&self.account, version, devices)
     }
 
     pub(crate) fn own(&self) -> OwnDevice<'_> {

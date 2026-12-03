@@ -7,8 +7,9 @@ use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use pigeon_core::{
     envelope::{ENVELOPE_HEADER_BYTES, Envelope},
     frame::FrameLayout,
+    linking::payload::MAX_CARRIED_CORRESPONDENTS,
 };
-use pigeon_crypto::session::linking::responder::BoundProvisioning;
+use pigeon_crypto::session::linking::{error::ProvisioningError, responder::BoundProvisioning};
 use pigeon_crypto::{
     mailbox_write_key::MailboxWriteKey,
     session::linking::plaintext::{MAX_PROVISIONING_FRAME_BYTES, PROVISIONING_PLAINTEXT_BYTES},
@@ -19,12 +20,11 @@ use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use super::*;
 use crate::linking::{
     GrantSender, SendError,
-    payload::MAX_CARRIED_CORRESPONDENTS,
-    wire::grants::GrantError,
     wire::test_support::{
         Existing, NewDevice, SEED, early_grants, full_account_networks, grant, long_network,
         manual_clock, parse_bound, provision, provision_with_correspondents,
     },
+    wire::{grants::GrantError, payload::provisioned_seed},
 };
 
 mod removed;
@@ -88,7 +88,7 @@ fn the_seed_and_the_nonce_arrive_and_the_seed_is_the_senders_account() {
     let (_sealed, bound) = provision(&existing, &new, &NONCE, Vec::new(), &clock);
     let parsed = parse_bound(&bound).expect("strict reader");
     assert_eq!(parsed.nonce(), &NONCE);
-    let seed = parsed.seed().expect("canonical seed");
+    let seed = provisioned_seed(&parsed).expect("canonical seed");
     // N5: the public key of the seed is the identity key libsignal authenticated.
     assert_eq!(
         &seed
@@ -112,7 +112,7 @@ fn the_seed_sent_is_the_seed_of_the_account_the_own_device_borrows() {
         let new = NewDevice::new(clock.as_ref(), 0);
         let (_sealed, bound) = provision(existing, &new, &NONCE, Vec::new(), &clock);
         let parsed = parse_bound(&bound).expect("strict reader");
-        let seed = parsed.seed().expect("canonical seed");
+        let seed = provisioned_seed(&parsed).expect("canonical seed");
         let received = seed
             .identity()
             .expect("identity")
@@ -184,22 +184,13 @@ fn the_own_grant_sender_names_this_device_by_its_listed_key() {
 fn an_own_grant_arrives_under_the_derived_own_sender() {
     let (clock, existing, new) = devices();
     let own_sender = existing.profile().own_grant_sender().expect("derived");
-    let write_key = MailboxWriteKey::generate_for_tests().expect("write key");
-    let own_grant = CarriedGrant::new(
-        own_sender,
-        WriteGrant::new(
-            NetworkId::new(b"public".to_vec()).expect("network id"),
-            MailboxId::new([7; 32]),
-            &write_key,
-            1,
-        ),
-    );
+    let own_grant = own_grant(&existing, b"public".to_vec());
     let (_sealed, bound) = provision(&existing, &new, &NONCE, vec![own_grant], &clock);
     let parsed = parse_bound(&bound).expect("strict reader");
     let senders: Vec<GrantSender> = parsed
         .grants()
         .iter()
-        .map(|carried| *carried.sender())
+        .map(|carried| GrantSender::from_carried(carried.sender()))
         .collect();
     assert_eq!(senders, vec![own_sender]);
 }
@@ -329,7 +320,9 @@ fn grants_that_do_not_fit_go_to_the_overflow_and_the_total_counts_them_all() {
     // point of the own-grants tests below.)
     let last_sent = parsed.grants().last().expect("grants sent");
     let first_left = sealed.overflow.first().expect("overflow");
-    assert!(last_sent.order_key() < first_left.order_key());
+    let last_sender = GrantSender::from_carried(last_sent.sender());
+    let last_network = last_sent.grant().network_id().as_bytes();
+    assert!((&last_sender, last_network) < first_left.order_key());
 }
 
 /// A grant of the existing device itself for `network`.
@@ -388,7 +381,7 @@ fn the_provisioning_always_carries_the_existing_device_own_grants() {
         parsed
             .grants()
             .iter()
-            .any(|carried| *carried.sender() == initiator_address),
+            .any(|carried| GrantSender::from_carried(carried.sender()) == initiator_address),
         "the new device finds no grant of the initiator to reply with"
     );
     assert_eq!(initiator_address, own_sender);
@@ -412,7 +405,7 @@ fn sixty_four_own_grants_all_arrive_beside_a_full_account() {
     let own_in_message = parsed
         .grants()
         .iter()
-        .filter(|carried| *carried.sender() == own_sender)
+        .filter(|carried| GrantSender::from_carried(carried.sender()) == own_sender)
         .count();
     assert_eq!(own_in_message, 64);
     assert_eq!(sealed.total, 764);
@@ -431,7 +424,10 @@ fn more_than_sixty_four_own_grants_of_listed_networks_are_refused_not_truncated(
         .map(|index| own_grant(&existing, long_network(index)))
         .collect();
     let refused = super::seal_for_networks_unchecked(
-        (&existing.own(), existing.profile()),
+        &SealingDevice {
+            own: &existing.own(),
+            profile: existing.profile(),
+        },
         &new.target(),
         &NONCE,
         grants,
@@ -515,7 +511,10 @@ fn the_provisioning_session_accepts_no_second_seal() {
         .session
         .bind(existing.device_key(), &existing.verified_list)
         .err();
-    assert!(again.is_some(), "a sealed session binds nothing more");
+    assert!(
+        matches!(again, Some(ProvisioningError::AlreadySealed)),
+        "a sealed session binds nothing more: {again:?}"
+    );
 }
 
 /// The network names of the grants a provisioning carries, in payload order.
@@ -629,7 +628,8 @@ fn the_carried_set_is_planned_after_the_own_grants_and_before_the_received_grant
         &existing,
         &new,
         &NONCE,
-        (grants_of(&existing), set.clone()),
+        grants_of(&existing),
+        set.clone(),
         &clock,
     );
 
@@ -645,7 +645,7 @@ fn the_carried_set_is_planned_after_the_own_grants_and_before_the_received_grant
     let own_in_message = parsed
         .grants()
         .iter()
-        .filter(|carried| carried.sender() == &own_sender)
+        .filter(|carried| GrantSender::from_carried(carried.sender()) == own_sender)
         .count();
     assert_eq!(own_in_message, 2);
     assert_eq!(parsed.total_grant_count(), 702);
@@ -658,7 +658,7 @@ fn a_set_larger_than_the_room_carries_its_longest_ascending_prefix_and_reports_t
     let set = ascending_accounts(candidates);
 
     let (sealed, bound) =
-        provision_with_correspondents(&existing, &new, &NONCE, (Vec::new(), set.clone()), &clock);
+        provision_with_correspondents(&existing, &new, &NONCE, Vec::new(), set.clone(), &clock);
 
     let carried = sealed.correspondents_in_message;
     assert!(
@@ -684,7 +684,7 @@ fn the_account_of_the_existing_device_is_not_sealed_into_its_own_set() {
         .account_id();
 
     let (sealed, bound) =
-        provision_with_correspondents(&existing, &new, &NONCE, (Vec::new(), vec![own]), &clock);
+        provision_with_correspondents(&existing, &new, &NONCE, Vec::new(), vec![own], &clock);
 
     assert_eq!(sealed.correspondents_in_message, 0);
     assert_eq!(sealed.correspondents_left_out, 1);

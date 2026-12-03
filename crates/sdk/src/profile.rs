@@ -2,7 +2,7 @@
 //! The profile of a device on disk: a `SQLCipher` database and the key file
 //! next to it, opened with the local password (spec §3.3, ADR 0002, ADR 0008).
 //! It also keeps the mailbox keys of its device, sealed under the root key: it
-//! is the [`MailboxVault`](crate::mailbox_vault::MailboxVault) of the
+//! is the `MailboxVault` of the
 //! [`Messenger`](crate::Messenger) (ADR 0021 section 2.1).
 //!
 //! [`Profile::open_or_create`] runs the open chain in a fixed order: root key
@@ -50,7 +50,7 @@ pub use self::key_protection::{
     SetUpRefusal, forget_key_store_attempts,
 };
 pub use self::linking_route::InboxError;
-pub(crate) use self::open_mode::OpenMode;
+pub(crate) use self::open_mode::{OpenMode, OpenRequest};
 #[cfg(test)]
 pub(crate) use self::sessions::device_send::test_hook;
 pub use self::sessions::device_send::{FetchedDeviceList, VerifiedListFetch};

@@ -5,16 +5,14 @@
 
 use std::sync::Arc;
 
+use pigeon_core::linking::payload::MAX_CARRIED_CORRESPONDENTS;
 use pigeon_crypto::{
     clock::Clock, identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES,
     local_protection::MonotonicClock,
 };
 
 use super::*;
-use crate::linking::{
-    payload::MAX_CARRIED_CORRESPONDENTS,
-    test_support::{Existing, ManualMonotonic, NewDevice, manual_clock, seal_only},
-};
+use crate::linking::test_support::{Existing, ManualMonotonic, NewDevice, manual_clock, seal_only};
 
 const NONCE: [u8; LINKING_NONCE_BYTES] = [6; LINKING_NONCE_BYTES];
 
@@ -39,7 +37,8 @@ fn the_receipt_adds_the_contacts_the_read_skipped_to_the_ones_the_seal_left_out(
         &existing,
         &new,
         &NONCE,
-        (Vec::new(), ascending_accounts(candidates)),
+        Vec::new(),
+        ascending_accounts(candidates),
         &clock,
     );
     let in_message = sealed.correspondents_in_message;

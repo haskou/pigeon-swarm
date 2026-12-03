@@ -42,7 +42,8 @@ pub(crate) struct Sent {
 pub(crate) async fn send_publication<N, E>(
     directory: &mut DirectoryClient<N>,
     profile: &Profile,
-    (keys, clock): (&AccountKeys, &dyn Clock),
+    keys: &AccountKeys,
+    clock: &dyn Clock,
     pending: PendingPublication,
 ) -> Result<Sent, E>
 where
@@ -115,7 +116,7 @@ impl Profile {
         let stamped = if retired.list.is_empty() {
             retired.list.clone()
         } else {
-            retired.list.stamped(now, &self.held_one_time_ids()?)
+            retired.list.stamped(now, &self.held_one_time_prekey_ids()?)
         };
         let record = StoredRetired::encoded(&stamped)?;
         self.database
@@ -127,8 +128,9 @@ impl Profile {
             .map_err(exits::publication_changed)
     }
 
-    /// The ids of the one-time prekeys the sealed set holds (none without a set).
-    fn held_one_time_ids(&self) -> Result<Vec<u32>, ProfileError> {
+    /// The ids of the one-time prekeys whose private halves the sealed set
+    /// holds (none without a set).
+    pub(crate) fn held_one_time_prekey_ids(&self) -> Result<Vec<u32>, ProfileError> {
         Ok(self
             .vault
             .private_prekeys(

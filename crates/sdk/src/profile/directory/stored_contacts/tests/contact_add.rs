@@ -18,7 +18,11 @@ use super::{
     Disk, PUBLIC, alice, fixture::Person, held, not_newer, set_before_fold_store, signed_records,
 };
 use crate::test_broken_records::{BOTH_PARTS, broken};
-use crate::{contacts::StoredContact, error::SdkError, profile::Profile};
+use crate::{
+    contacts::StoredContact,
+    error::{SdkError, StoreCause},
+    profile::Profile,
+};
 
 const MALFORMED_CORRESPONDENT: [u8; 2] = [1, 0];
 
@@ -167,9 +171,9 @@ fn a_failed_correspondent_write_rolls_back_the_new_contact() {
 
     assert_eq!(
         added.err(),
-        Some(SdkError::Store(StoreError::Contact(
+        Some(SdkError::Store(StoreCause(StoreError::Contact(
             ContactError::CorrespondentMalformed
-        )))
+        ))))
     );
     assert!(profile.contact(&alice.account_id()).unwrap().is_none());
     assert_eq!(

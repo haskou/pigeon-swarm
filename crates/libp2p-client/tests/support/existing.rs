@@ -1,47 +1,58 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The existing device of a linking, as the tests play it: the account of a
-//! seed, its first device (a real profile on a file of its own, whose device key
-//! signed the records) and the records that device signed. One copy for the
-//! tests of both sides of the linking. A provisioning sealed from it binds with
-//! the key of that profile and no other, so the profile the send runs on is
-//! [`Existing::profile`], opened on that file for the one send and dropped
-//! after it: the device holds no profile, and no file, between two steps.
+//! The existing device of a linking, as the tests play it: the first device of a
+//! new account, created and published the way F01 does, then opened again from
+//! its file with the clocks of the test. One copy for the tests of both sides of
+//! the linking. The profile stays open for as long as the device is used, so one
+//! profile offers, sends, reads the reply and lists the new device, as in the
+//! product.
 
-use crate::support::ids::sdk_registration;
-use pigeon_core::{account::Account, registration::network_ids};
+use std::sync::Arc;
+
+use pigeon_core::account::Account;
 use pigeon_crypto::{
+    account::AccountId,
+    clock::Clock,
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
     identity_records::{
         device_list::{DeviceSet, VerifiedDeviceList},
         identity_doc::VerifiedIdentityDoc,
     },
+    local_protection::MonotonicClock,
     registration_id::RegistrationId,
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    DeviceAccount, Profile, UserAuthorization,
+    DeviceAccount, Profile, PublishRequest, SendError, VerifiedOwnList,
     directory::{DirectoryClient, ServedDeviceList},
-    linking::OwnDevice,
-    port::DirectoryConnector as _,
+    linking::{ConfirmedOffer, LinkingGuard, OwnLinking, ProvisioningReceipt},
+    port::{DirectoryConnector as _, LinkingNode},
+};
+use pigeon_store::own_mailboxes::OwnMailbox;
+
+use super::{
+    CONFIRMATION_PASSWORD, another_account,
+    displayed_seed::confirm_new_identity,
+    ids::{lower_key, sdk_registration},
+    mailboxes::register_at,
+    networks::{PUBLIC_NETWORK, network},
+    test_cost_environment,
 };
 
-use super::{CONFIRMATION_PASSWORD, networks::PUBLIC_NETWORK, test_cost_environment};
-
-/// The seed of the account the linking tests link.
-pub const SEED_TEXT: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
-
-/// The existing device: the account's seed, its first device (a real profile)
-/// and the records its key signed.
+/// The existing device: the account, its first device (a real profile) and the
+/// records that device published.
 pub struct Existing {
-    /// The folder of the profile file, kept for as long as the device is used.
-    folder: tempfile::TempDir,
+    /// The linking state of the profile.
+    linking: OwnLinking,
+    /// The profile and its folder. A profile is `Send` and not `Sync`; the mutex
+    /// makes the device both.
+    profile: tokio::sync::Mutex<Profile>,
+    _folder: tempfile::TempDir,
     /// The public half of the device key the profile holds.
     public_key: DeviceAuthPublicKey,
-    /// The seed the account is derived from: the test reads the served lists
-    /// of the account as a holder of the seed with no profile does.
-    pub seed_text: [u8; 64],
+    /// The seed the account is derived from.
+    pub seed_text: String,
     pub account: Account,
     /// The same account as the handle the SDK operations take.
     pub handle: DeviceAccount,
@@ -52,92 +63,121 @@ pub struct Existing {
 }
 
 impl Existing {
-    pub fn new() -> Self {
-        Self::with_seed(SEED_TEXT)
-    }
-
-    /// The first device of the account of `seed_text`, with the records it
-    /// signed.
-    pub fn with_seed(seed_text: &[u8; 64]) -> Self {
-        let registration_id = RegistrationId::generate();
-        let account = Account::from_seed_bytes(seed_text, registration_id).unwrap();
-        let handle =
-            DeviceAccount::from_seed_bytes(seed_text, sdk_registration(registration_id)).unwrap();
+    /// The first device of a new account in the network `public`, published at
+    /// the node at `address`. Its linking state reads `clock` and times the wait
+    /// on `monotonic`.
+    pub async fn published_at(
+        address: &str,
+        clock: Arc<dyn Clock>,
+        monotonic: Arc<dyn MonotonicClock>,
+    ) -> Self {
+        let (confirmed, seed) = confirm_new_identity();
+        let seed_text = seed.canonical;
         let folder = tempfile::tempdir().unwrap();
-        let profile = open_profile(&folder, seed_text);
-        let public_key = profile.device_key_for_test().public_key().unwrap();
-        let networks = network_ids(&[PUBLIC_NETWORK.to_vec()]).unwrap();
-        let records = super::first_records(
-            &account,
-            profile.device_key_for_test(),
-            networks,
-            &SystemClock,
-        );
-        let verified_doc = VerifiedIdentityDoc::verify(
-            &records.identity_doc,
-            &account.account_id().unwrap(),
-            None,
-            None,
+        let path = folder.path().join("existing.db");
+        let identity = confirmed
+            .open_profile_in(&path, CONFIRMATION_PASSWORD, &test_cost_environment())
+            .unwrap();
+        identity
+            .publish(
+                &Libp2pConnector,
+                &PublishRequest {
+                    node_address: address.to_owned(),
+                    networks: vec![PUBLIC_NETWORK.to_vec()],
+                    one_time_prekeys: 2,
+                },
+                &SystemClock,
+            )
+            .await
+            .unwrap();
+        drop(identity);
+        let profile = Profile::open_or_create_in(
+            &path,
+            CONFIRMATION_PASSWORD,
+            seed_text.as_bytes(),
+            &test_cost_environment().with_linking_clocks(clock, monotonic),
         )
         .unwrap();
-        let verified_list =
-            VerifiedDeviceList::verify(&records.device_list, verified_doc.keys(), None).unwrap();
-        drop(profile);
+        let registration_id = RegistrationId::generate();
+        let account = Account::from_seed_bytes(seed_text.as_bytes(), registration_id).unwrap();
+        let handle =
+            DeviceAccount::from_seed_bytes(seed_text.as_bytes(), sdk_registration(registration_id))
+                .unwrap();
+        let records = profile
+            .published_records(&account.account_id().unwrap())
+            .unwrap()
+            .unwrap();
+        let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
+        let (identity_doc, device_list) = (identity_doc.to_vec(), device_list.to_vec());
         Self {
-            folder,
-            public_key,
-            seed_text: *seed_text,
+            linking: profile.linking().clone(),
+            public_key: lower_key(&profile.device_public_key().unwrap()),
+            profile: tokio::sync::Mutex::new(profile),
+            _folder: folder,
+            seed_text,
             account,
             handle,
-            identity_doc: records.identity_doc,
-            device_list: records.device_list,
-            verified_doc,
-            verified_list,
+            identity_doc,
+            device_list,
+            verified_doc: records.identity_doc().clone(),
+            verified_list: records.device_list().clone(),
         }
     }
 
-    pub fn own(&self) -> OwnDevice<'_> {
-        OwnDevice {
-            account: &self.handle,
-            identity_doc: &self.identity_doc,
-            device_list: &self.device_list,
-            verified_device_list: &self.verified_list,
-        }
+    /// The linking state of this device, for the duration of the guard.
+    pub async fn lock(&self) -> LinkingGuard<'_> {
+        self.linking.lock().await
     }
 
-    /// The profile of this device, the one whose key signed the records,
-    /// opened on its file. Drop it before the next call: a profile holds its
-    /// file.
-    pub fn profile(&self) -> Profile {
-        open_profile(&self.folder, &self.seed_text)
+    /// The profile of this device, the one whose key signed the records.
+    pub async fn profile(&self) -> tokio::sync::MutexGuard<'_, Profile> {
+        self.profile.lock().await
     }
 
-    /// The password confirmation of this device's profile, for one send.
-    pub fn authorization(&self) -> UserAuthorization {
-        self.profile().authorize(CONFIRMATION_PASSWORD).unwrap()
+    /// E9: sends the provisioning of `offer`, with the password typed for it.
+    /// The payload carries the grants the profile holds.
+    pub async fn send<N: LinkingNode>(
+        &self,
+        offer: ConfirmedOffer<N>,
+    ) -> Result<ProvisioningReceipt, SendError> {
+        let profile = self.profile().await;
+        let authorization = profile.authorize(CONFIRMATION_PASSWORD).unwrap();
+        profile.send_linking(offer, authorization).await
     }
 
-    pub fn public_key(&self) -> DeviceAuthPublicKey {
+    /// A mailbox of this device in the network `public`, made now and registered
+    /// at the node at `address`. The profile holds its grant, so every later
+    /// provisioning carries it.
+    pub async fn registered_mailbox(&self, address: &str) -> OwnMailbox {
+        let profile = self.profile().await;
+        let mailbox = profile
+            .create_mailbox_for_test(&network(), &SystemClock)
+            .unwrap();
+        register_at(&profile, &mailbox, address).await;
+        mailbox
+    }
+
+    pub fn account_id(&self) -> AccountId {
+        self.account.account_id().unwrap()
+    }
+
+    pub const fn public_key(&self) -> DeviceAuthPublicKey {
         self.public_key
     }
 
-    /// The bytes of the account's `DeviceList` that `served` carries, read as
-    /// a holder of the seed with no profile reads them (the exit of a
-    /// recovery): this party has no observed set.
-    pub fn list_bytes(&self, served: ServedDeviceList) -> Vec<u8> {
-        served
-            .for_recovery(&crate::support::test_seed::from_provisioning(&self.seed_text).unwrap())
-            .unwrap()
+    /// The first list of the account as the form step four holds it.
+    pub fn held_list(&self) -> VerifiedOwnList {
+        VerifiedOwnList::verify(self.device_list.clone(), self.verified_doc.keys()).unwrap()
     }
 
     /// The `DeviceList` the node at `address` serves for the account, as bytes.
     pub async fn served_list_at(&self, address: &str) -> Vec<u8> {
         let served =
             DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
-                .fetch_device_list(*self.account.account_id().unwrap().as_bytes())
+                .fetch_device_list(*self.account_id().as_bytes())
                 .await
                 .unwrap();
-        self.list_bytes(served)
+        list_bytes(served)
     }
 
     /// A `DeviceList` at `version`, signed with the account's keys, which any
@@ -163,12 +203,8 @@ impl Existing {
     }
 }
 
-fn open_profile(folder: &tempfile::TempDir, seed_text: &[u8]) -> Profile {
-    Profile::open_or_create_in(
-        &folder.path().join("existing.db"),
-        CONFIRMATION_PASSWORD,
-        seed_text,
-        &test_cost_environment(),
-    )
-    .unwrap()
+/// The bytes of the `DeviceList` that `served` carries, read for an account that
+/// has no device in the list: the reader has no observed set to keep.
+pub fn list_bytes(served: ServedDeviceList) -> Vec<u8> {
+    served.of_contact(another_account()).unwrap()
 }

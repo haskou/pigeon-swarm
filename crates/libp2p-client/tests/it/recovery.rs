@@ -43,7 +43,7 @@ use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_sdk::{
     Profile, ProfileError, RecoveryError, begin_recovery,
-    directory::{DirectoryClient, FetchKind, OwnAccount},
+    directory::{DirectoryClient, FetchKind},
     error::{SdkError, TransportError},
     port::{DirectoryConnector, DirectoryNode, ViaClient},
     recovery::{MAX_LISTING_ATTEMPTS, begin_recovery_in},
@@ -72,16 +72,6 @@ fn account_of(seed: &str) -> Account {
     Account::from_seed_bytes(seed.as_bytes(), RegistrationId::generate()).unwrap()
 }
 
-/// The seed of an account that reads the records of these tests as a
-/// stranger: its own list is never read as a contact's, so it is none of the
-/// accounts asked.
-const READER_SEED: &str = "readerreaderreaderreaderreaderreaderreaderreaderreaderreader0123";
-
-/// The account that resolves the devices of these tests as a peer.
-fn reader() -> OwnAccount {
-    OwnAccount::of_account(&account_of(READER_SEED)).unwrap()
-}
-
 /// Device `device` of `account_id` as a stranger resolves it from the node at
 /// `address`, through the public verifiers and in their order (ADR 0014
 /// sections 2.5 to 2.7): the `IdentityDoc` of the account, the `DeviceList`
@@ -103,7 +93,7 @@ async fn resolved_device(
         .fetch_device_list(account)
         .await
         .unwrap()
-        .of_contact(&reader())
+        .of_contact(support::another_account())
         .unwrap();
     let list = VerifiedDeviceList::verify(&list_bytes, doc.keys(), None).unwrap();
     let holder = list.active_device(device).unwrap();
@@ -143,7 +133,7 @@ async fn served_list(address: &str, seed: &str) -> VerifiedDeviceList {
         .fetch_device_list(*account_id.as_bytes())
         .await
         .unwrap()
-        .for_recovery(&crate::support::test_seed::from_provisioning(seed.as_bytes()).unwrap())
+        .of_contact(crate::support::another_account())
         .unwrap();
     VerifiedDeviceList::verify(&list_bytes, doc.keys(), None).unwrap()
 }

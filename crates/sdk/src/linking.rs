@@ -24,7 +24,7 @@ pub(crate) use existing_side::Deadline;
 pub(crate) use existing_side::{ListNode, Publish};
 pub(crate) use new_device_side::answer_is_full;
 #[cfg(test)]
-pub(crate) use wire::test_support;
+pub(crate) use wire::{plan_grants, test_support};
 
 use std::time::Duration;
 
@@ -35,17 +35,19 @@ pub use existing_side::{
     check_bundle_age,
 };
 pub use new_device_side::{
-    AcceptedProvisioning, BlobRefusal, CancelHandle, DeviceDraft, DeviceDrafter, DraftError,
+    AcceptedProvisioning, CancelHandle, DeviceDraft, DeviceDrafter, DraftError, DraftMailboxes,
     FreshDeviceList, Invitation, LISTING_FETCH_INTERVAL, Linked, LinkingState, NEW_DEVICE_WAIT,
     NewDeviceLinking, NodeAddresses, NotSent, Phase, PollOutcome, PreActivationPermit,
-    ProvisionedSeed, ProvisioningRounds, REPLY_DEADLINE, RefusalOutcome, ReplyOutcome,
-    RoundOutcome, SealReplyError, WaitEnd, WaitStep, Watch, WipeReason, Withdrawal, judge_blob,
+    ProvisionedSeed, REPLY_DEADLINE, RefusalOutcome, ReplyOutcome, WaitEnd, WaitStep, Watch,
+    WipeReason, Withdrawal,
+};
+pub(crate) use new_device_side::{ProvisioningRounds, RoundOutcome};
+pub(crate) use wire::{
+    CarriedGrant, GrantSender, OwnDevice, ReplyBody, payload, reply_error, write_reply,
 };
 pub use wire::{
-    CarriedGrant, ConfirmedReply, GrantError, GrantPlan, GrantSender, LinkingError, OwnDevice,
-    OwnProfilePart, ParsedReply, PayloadError, ProvisioningPayload, REPLY_VERSION,
-    ReceivedCarriedGrant, ReplyBody, ReplyError, SendError, connect_to_node, parse_payload,
-    parse_reply, payload, plan_grants, read_padded_reply, write_reply,
+    GrantError, LinkingError, OwnProfilePart, PayloadWriteError, ReplyError, SendError,
+    connect_to_node,
 };
 
 /// How long the code is shown and the node serves the bundle: 2 minutes (spec

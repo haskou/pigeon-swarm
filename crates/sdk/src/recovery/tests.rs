@@ -25,6 +25,7 @@ use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 
 mod key_protection;
 mod leftover;
+mod listing;
 mod over_cap;
 mod removed;
 mod resend;
@@ -33,7 +34,7 @@ mod stale_node;
 
 use super::*;
 use crate::{
-    error::{SdkError, TransportError},
+    error::{RecordCause, SdkError, SeedCause, TransportError},
     scripted::OneNode,
 };
 
@@ -113,7 +114,9 @@ async fn a_seed_that_is_not_canonical_is_refused_before_any_connection() {
     let error = begin(&node, "too short").await.err().unwrap();
     assert!(matches!(
         error,
-        RecoveryError::Seed(SeedError::InvalidCharacter { .. } | SeedError::TooShort)
+        RecoveryError::Seed(SeedCause(
+            SeedError::InvalidCharacter { .. } | SeedError::TooShort
+        ))
     ));
     assert_eq!(node.connections(), 0);
 }
@@ -193,7 +196,7 @@ async fn a_list_of_another_account_is_refused() {
     let error = begin(&node, SEED).await.err().unwrap();
     assert!(matches!(
         error,
-        RecoveryError::DeviceList(RecordError::WrongAccount)
+        RecoveryError::DeviceList(RecordCause(RecordError::WrongAccount))
     ));
 }
 
@@ -252,11 +255,11 @@ fn a_served_record_that_does_not_verify_names_itself_and_leaves_its_cause_to_the
     let cause = RecordError::InvalidKey;
     let cases = [
         (
-            RecoveryError::IdentityDoc(cause),
+            RecoveryError::IdentityDoc(RecordCause(cause)),
             "the identity record the node served does not verify",
         ),
         (
-            RecoveryError::DeviceList(cause),
+            RecoveryError::DeviceList(RecordCause(cause)),
             "the device list the node served does not verify",
         ),
     ];

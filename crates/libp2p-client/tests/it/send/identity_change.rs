@@ -31,8 +31,8 @@ use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::{DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_sdk::{
-    ContactCard, DeviceAccount, InboxOutcome, MailboxVault as _, Messenger, NodeRoles, Profile,
-    PublishRequest, Receiver, SizeClass,
+    ContactCard, DeviceAccount, InboxOutcome, Messenger, NodeRoles, Profile, PublishRequest,
+    Receiver,
     directory::{DirectoryClient, FetchKind, OwnAccount},
     error::{SdkError, TransportError},
     messenger::{Delivery, MIN_RECEIVE_POLL_INTERVAL},
@@ -102,7 +102,9 @@ impl Person {
             &support::test_cost_environment(),
         )
         .unwrap();
-        profile.create(&network(), &SystemClock).unwrap();
+        profile
+            .create_mailbox_for_test(&network(), &SystemClock)
+            .unwrap();
         let handle = profile.device_account().unwrap();
         let account =
             Account::from_seed_bytes(seed.canonical.as_bytes(), RegistrationId::generate())
@@ -196,28 +198,6 @@ impl Person {
             Libp2pConnector.connect_directory(address).await.unwrap(),
             FaultPlan::new(rules),
         ))
-    }
-
-    /// A send of this profile to the device of `peer` through `directory`, on
-    /// the send path of the profile: with no session yet, it fetches the
-    /// records of `peer` there and hands them to the contact rules first.
-    async fn seal_through(
-        &self,
-        directory: &mut DirectoryClient<Hostile>,
-        peer: &Self,
-    ) -> Result<Vec<u8>, SdkError> {
-        self.profile
-            .seal_for_device(
-                &self.handle,
-                directory,
-                &peer.account_id,
-                peer.profile.device_id(),
-                b"never sent",
-                &network(),
-                SizeClass::MailboxPut,
-                Arc::new(SystemClock),
-            )
-            .await
     }
 
     /// Hands the two records `directory` serves for `peer` to the contact
@@ -362,7 +342,7 @@ async fn a_real_node_refuses_to_publish_a_conflict_doc() {
             .publish_record(
                 RecordKind::IdentityDoc,
                 doc.clone(),
-                bob.profile.refuse_when_removed().unwrap(),
+                bob.profile.send_permit_for_test().unwrap(),
             )
             .await;
         assert!(
@@ -411,7 +391,7 @@ async fn a_conflict_served_by_a_hostile_node_marks_and_blocks_after_reopen() {
     let roles = roles_of(&address);
     let mut bob_device = Device::start(&bob, &roles).await;
     {
-        let alice_device = Device::start(&alice, &roles).await;
+        let mut alice_device = Device::start(&alice, &roles).await;
         alice_device
             .messenger
             .add_contact(&bob_device.card)
@@ -420,8 +400,8 @@ async fn a_conflict_served_by_a_hostile_node_marks_and_blocks_after_reopen() {
         alice.verifies(&bob);
         let mut hostile = bob.changed_at(&address).await;
 
-        let marking = alice.seal_through(&mut hostile, &bob).await;
-        let next = alice.seal_through(&mut hostile, &bob).await;
+        let marking = alice.accepts_what_is_served(&mut hostile, &bob).await;
+        let next = alice_device.send(&bob_device.card, b"never sent").await;
 
         assert!(
             matches!(marking, Err(SdkError::PeerRecord(_))),
@@ -476,8 +456,10 @@ async fn every_outbound_path_refuses_a_verified_changed_contact() {
     // Bob's mailbox moves to a new write key: a `Put` with the grant Alice
     // holds would be `DENIED` and recovered through her own mailbox and the
     // intro queue.
-    let mailbox = bob.profile.load(&network()).unwrap().unwrap();
-    bob.profile.rotate(&mailbox, &SystemClock).unwrap();
+    let mailbox = bob.profile.mailbox_for_test(&network()).unwrap().unwrap();
+    bob.profile
+        .rotate_mailbox_for_test(&mailbox, &SystemClock)
+        .unwrap();
     drop(
         bob_device
             .messenger
@@ -492,43 +474,10 @@ async fn every_outbound_path_refuses_a_verified_changed_contact() {
         .messenger
         .accept(&mut alice_device.inbox, &bob_device.card, &network())
         .await;
-    let mut directory =
-        DirectoryClient::new(Libp2pConnector.connect_directory(&address).await.unwrap());
-    let by_intro_seal = alice
-        .profile
-        .seal_for_device(
-            &alice.handle,
-            &mut directory,
-            &bob.account_id,
-            bob.profile.device_id(),
-            b"by the intro path",
-            &network(),
-            SizeClass::IntroQueue,
-            Arc::new(SystemClock),
-        )
-        .await;
-    let grants = alice
-        .profile
-        .accept_correspondent(
-            &alice.handle,
-            &mut directory,
-            &bob.account_id,
-            &network(),
-            SizeClass::MailboxPut,
-            Arc::new(SystemClock),
-        )
-        .await
-        .unwrap();
-
     let block = Some(SdkError::VerifiedIdentityChanged);
     assert_eq!(by_put.err(), block);
     assert_eq!(after_denied.err(), block);
     assert_eq!(accept.err(), block);
-    assert_eq!(by_intro_seal.err(), block);
-    assert_eq!(grants.len(), 1, "one grant-only seal per active device");
-    for (_, sealed) in grants {
-        assert_eq!(sealed.err(), block);
-    }
     bob_device.receives_nothing().await;
 }
 
@@ -546,7 +495,7 @@ async fn an_unverified_changed_contact_is_sent_to_with_the_warning() {
         .await
         .unwrap();
     let mut hostile = bob.changed_at(&address).await;
-    let marking = alice.seal_through(&mut hostile, &bob).await;
+    let marking = alice.accepts_what_is_served(&mut hostile, &bob).await;
     assert!(
         matches!(marking, Err(SdkError::PeerRecord(_))),
         "an unverified contact keeps the refusal of the records: {marking:?}"

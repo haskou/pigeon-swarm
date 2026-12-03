@@ -14,15 +14,11 @@
 //! the late race of R6. The wrapper forwards every request unchanged; nothing is
 //! faked.
 
-use crate::support::ids::sdk_key;
 use pigeon_sdk::linking::{ConfirmedOffer, RefusalOutcome, SendError};
 use pigeon_sdk::linking_code::CheckCode;
 
 use super::*;
 use crate::support::blobs_of;
-
-/// The seed of the observer's account, which is not the user's.
-const OBSERVER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 
 /// The confirmed offer of an existing device over the real wire.
 type Confirmed = ConfirmedOffer<<Libp2pConnector as LinkingConnector>::Node>;
@@ -126,48 +122,20 @@ impl LinkingNode for HookedNode {
 /// account the linking is for) or the observer (who has only the code).
 struct Party {
     existing: Arc<Existing>,
-    holder: Arc<LinkingHolder>,
-}
-
-/// An existing device of the account `existing`, with a linking state of its
-/// own.
-fn party(existing: Arc<Existing>) -> Party {
-    Party {
-        existing,
-        holder: Arc::new(LinkingHolder::new(
-            Arc::new(SystemClock),
-            Arc::new(ManualMonotonic::stopped()) as Arc<dyn MonotonicClock>,
-        )),
-    }
 }
 
 impl Party {
-    /// The grant for `mailbox` that this party's provisioning carries.
-    fn grant(&self, mailbox: &OwnMailbox) -> CarriedGrant {
-        let sender = GrantSender::of_device(
-            &self.existing.account.account_id().unwrap(),
-            &sdk_key(&self.existing.public_key()),
-        );
-        let grant = WriteGrant::new(
-            lower_network(),
-            mailbox.mailbox_id(),
-            mailbox.write_key(),
-            mailbox.registration_version(),
-        );
-        CarriedGrant::new(sender, grant)
-    }
-
     /// The account number of this party's account: what its device shows at
     /// step 3, computed here from the account id.
     fn account_number(&self) -> CheckCode {
-        CheckCode::of(&self.existing.account.account_id().unwrap())
+        CheckCode::of(&self.existing.account_id())
     }
 
     /// E1 to E8: reads the code, checks the bundle at the node and confirms the
     /// number it shows. Returns the offer and the step-2 check code it showed.
     async fn offer(&self, code: &str) -> (Confirmed, String) {
         let offer = self
-            .holder
+            .existing
             .lock()
             .await
             .offer(&Libp2pConnector, code)
@@ -177,31 +145,20 @@ impl Party {
         (offer.confirm_displayed_match(), step_two)
     }
 
-    /// E9: provisions the account with a grant for `mailbox`.
-    async fn send(&self, confirmed: Confirmed, mailbox: &OwnMailbox) {
-        self.try_send(confirmed, mailbox).await.expect("E9");
+    /// E9: provisions the account with the grant of this party's mailbox.
+    async fn send(&self, confirmed: Confirmed) {
+        self.try_send(confirmed).await.expect("E9");
     }
 
     /// E9, with the error it ends in.
-    async fn try_send(&self, confirmed: Confirmed, mailbox: &OwnMailbox) -> Result<(), SendError> {
-        self.holder
-            .lock()
-            .await
-            .send(
-                confirmed,
-                self.existing.authorization(),
-                &self.existing.profile(),
-                &self.existing.own(),
-                vec![self.grant(mailbox)],
-            )
-            .await
-            .map(|_receipt| ())
+    async fn try_send(&self, confirmed: Confirmed) -> Result<(), SendError> {
+        self.existing.send(confirmed).await.map(|_receipt| ())
     }
 
     /// The number the pending linking of this party shows at step 3, or `None`
     /// when no linking is pending.
     async fn pending_account_number(&self) -> Option<CheckCode> {
-        self.holder
+        self.existing
             .lock()
             .await
             .pending()
@@ -226,7 +183,6 @@ struct Observation {
     user: Party,
     observer: Party,
     observer_mailbox: OwnMailbox,
-    _observer_profile: TestProfile,
     linking: NewDeviceLinking<HookedConnector>,
     hook: SharedHook,
     code: zeroize::Zeroizing<String>,
@@ -253,28 +209,20 @@ impl Observation {
         .await
         .expect("N0 against the real node");
         let code = linking.code().unwrap().to_text();
-        let observer_existing = Arc::new(Existing::with_seed(OBSERVER_SEED));
-        for address in &world.addresses {
-            publish(
-                address,
-                RecordKind::IdentityDoc,
-                observer_existing.identity_doc.clone(),
+        let observer = Arc::new(
+            published_everywhere(
+                &world.addresses,
+                Arc::new(ManualMonotonic::stopped()) as Arc<dyn MonotonicClock>,
             )
-            .await;
-            publish(
-                address,
-                RecordKind::DeviceList,
-                observer_existing.device_list.clone(),
-            )
-            .await;
-        }
-        let observer_profile = TestProfile::new();
-        let observer_mailbox = registered_mailbox(&observer_profile, &world.addresses[1]).await;
+            .await,
+        );
+        let observer_mailbox = observer.registered_mailbox(&world.addresses[1]).await;
         Self {
-            user: party(Arc::clone(&world.existing)),
-            observer: party(observer_existing),
+            user: Party {
+                existing: Arc::clone(&world.existing),
+            },
+            observer: Party { existing: observer },
             observer_mailbox,
-            _observer_profile: observer_profile,
             world,
             linking,
             hook,
@@ -286,7 +234,7 @@ impl Observation {
     /// check code its device showed.
     async fn observer_provisions(&self) -> String {
         let (confirmed, step_two) = self.observer.offer(&self.code).await;
-        self.observer.send(confirmed, &self.observer_mailbox).await;
+        self.observer.send(confirmed).await;
         step_two
     }
 
@@ -299,22 +247,12 @@ impl Observation {
     /// when the new device asks the node to withdraw the invitation (N7), that
     /// is after it judged the queue and decided.
     fn arm_the_users_send_at_the_withdrawal(&self, confirmed: Confirmed) {
-        let grant = self.user.grant(&self.world.mailbox);
-        let holder = Arc::clone(&self.user.holder);
         let existing = Arc::clone(&self.user.existing);
         let runtime = tokio::runtime::Handle::current();
         let send: Hook = Box::new(move || {
             runtime.block_on(async {
-                holder
-                    .lock()
-                    .await
-                    .send(
-                        confirmed,
-                        existing.authorization(),
-                        &existing.profile(),
-                        &existing.own(),
-                        vec![grant],
-                    )
+                existing
+                    .send(confirmed)
                     .await
                     .expect("the user's E9 lands before the node withdraws the invitation");
             });
@@ -378,7 +316,7 @@ async fn after_an_observer_was_accepted_the_users_send_is_refused_and_leaves_no_
     let (confirmed, _) = scene.user.offer(&scene.code).await;
     scene.observer_provisions().await;
     assert_eq!(scene.linking.poll().await, Ok(Watch::Accepted));
-    let sent = scene.user.try_send(confirmed, &scene.world.mailbox).await;
+    let sent = scene.user.try_send(confirmed).await;
     assert!(
         matches!(sent, Err(SendError::Linking(LinkingError::Transport(_)))),
         "the invitation is withdrawn at the node (N7): the user's send ends in a transport error \
@@ -463,7 +401,7 @@ async fn numbers_differ_after_an_observer_provisioning_sends_only_the_refusal_an
     };
     let event = scene
         .observer
-        .holder
+        .existing
         .lock()
         .await
         .handle_reply_blob(blob)
@@ -487,7 +425,7 @@ async fn after_the_numbers_differ_neither_account_lists_a_new_device() {
     assert_eq!(scene.linking.state(), LinkingState::Over);
     assert!(!scene.linking.holds_secrets());
     {
-        let mut user = scene.user.holder.lock().await;
+        let mut user = scene.user.existing.lock().await;
         assert!(user.pending().is_some(), "the user's device still waits");
         user.cancel_pending();
         assert!(user.pending().is_none());
@@ -508,7 +446,7 @@ async fn after_the_numbers_differ_neither_account_lists_a_new_device() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_new_device_shows_no_account_number_once_the_reply_is_sent() {
     let mut scene = Scene::confirmed().await;
-    let existing_account = scene.world.existing.account.account_id().unwrap();
+    let existing_account = scene.world.existing.account_id();
     assert_eq!(
         scene.linking.account_number(),
         Some(CheckCode::of(&existing_account)),

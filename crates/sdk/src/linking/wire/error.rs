@@ -14,7 +14,10 @@ use pigeon_crypto::clock::Clock;
 use pigeon_new_device::LinkingError as PortError;
 
 use super::reply::ReplyError;
-use crate::{error::TransportError, linking_code::LinkingCodeError};
+use crate::{
+    error::{CryptoCause, LinkingBundleCause, ProvisioningCause, TransportError, from_lower},
+    linking_code::LinkingCodeError,
+};
 
 /// Everything device linking can fail with that both sides share: the new
 /// device's invitation and machine, and the existing device's offer (checks E1
@@ -40,7 +43,7 @@ pub enum LinkingError {
     ClockUnusable,
     /// The temporary bundle could not be made.
     #[error(transparent)]
-    Bundle(#[from] LinkingBundleError),
+    Bundle(LinkingBundleCause),
     /// A node refused a request or could not be reached.
     #[error(transparent)]
     Transport(#[from] TransportError),
@@ -90,10 +93,10 @@ pub enum LinkingError {
     AnotherDeviceAnswered,
     /// The provisioning session refused (CB1 rules I1 to I4, a second seal).
     #[error(transparent)]
-    Provisioning(#[from] ProvisioningError),
+    Provisioning(ProvisioningCause),
     /// A key could not be derived or a session failed.
     #[error(transparent)]
-    Crypto(#[from] CryptoError),
+    Crypto(CryptoCause),
     /// The reply decrypted on the pending session and then broke the strict
     /// reader (ADR 0025 section 2.8.4, A3), so only the temporary identity's
     /// holder can have sent it: the linking ends.
@@ -146,6 +149,12 @@ pub enum LinkingError {
     NoGrantForTheInitiator,
 }
 
+from_lower!(LinkingError {
+    LinkingBundleError => Bundle(LinkingBundleCause),
+    ProvisioningError => Provisioning(ProvisioningCause),
+    CryptoError => Crypto(CryptoCause),
+});
+
 /// The SDK error of a port error: total, every variant has the one of the same
 /// name and message.
 pub(in crate::linking) fn sdk_error(error: PortError) -> LinkingError {
@@ -154,7 +163,7 @@ pub(in crate::linking) fn sdk_error(error: PortError) -> LinkingError {
         PortError::Code(code) => LinkingError::Code(code),
         PortError::PeerIdMismatch => LinkingError::PeerIdMismatch,
         PortError::ClockUnusable => LinkingError::ClockUnusable,
-        PortError::Bundle(bundle) => LinkingError::Bundle(bundle),
+        PortError::Bundle(bundle) => LinkingError::Bundle(LinkingBundleCause(bundle)),
         PortError::Transport(transport) => LinkingError::Transport(transport),
         PortError::PollIntervalBelowFloor { minimum } => {
             LinkingError::PollIntervalBelowFloor { minimum }
@@ -171,7 +180,7 @@ pub(in crate::linking) fn sdk_error(error: PortError) -> LinkingError {
         PortError::MailboxRegistrationRefused => LinkingError::MailboxRegistrationRefused,
         PortError::DeviceListUnavailable => LinkingError::DeviceListUnavailable,
         PortError::NoGrantForTheInitiator => LinkingError::NoGrantForTheInitiator,
-        PortError::Provisioning(session) => LinkingError::Provisioning(session),
+        PortError::Provisioning(session) => LinkingError::Provisioning(ProvisioningCause(session)),
         PortError::ReplyNotWritable(reply) => LinkingError::ReplyNotWritable(reply),
     }
 }

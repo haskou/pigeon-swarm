@@ -33,11 +33,13 @@ use pigeon_core::{
 };
 use pigeon_crypto::{identity_records::device_list::RemoteDevice, session::peer::SessionPeer};
 
+use crate::error::CoreCause;
+
 impl From<RouteError> for ReceiveError {
     fn from(error: RouteError) -> Self {
         match error {
             RouteError::OwnKeyForeignClaim => Self::OwnKeyForeignClaim,
-            RouteError::OwnKeys(error) => Self::Core(error),
+            RouteError::OwnKeys(error) => Self::Core(CoreCause(error)),
         }
     }
 }
@@ -59,7 +61,8 @@ impl ProfileInbox<'_> {
         inbox: &Inbox,
         account: &Account,
         blob: &[u8],
-        (claimed, source): (&ClaimedSender, BlobSource),
+        claimed: &ClaimedSender,
+        source: BlobSource,
     ) -> Result<(Received, Option<Held>), Failure> {
         let holder = self
             .profile
@@ -67,12 +70,11 @@ impl ProfileInbox<'_> {
             .ok_or_else(|| self.unkept_refusal())?;
         // A test hook: another handle may commit a revocation in this gap.
         before_commit(None);
-        let (opened, standing) = self.open_established_with(
-            inbox,
-            (account, blob, source),
-            (&holder, account.keys()?),
-            || self.ensure_own_holder(&holder),
-        )?;
+        let sender = SessionPeer::new(account.keys()?, &holder).map_err(CoreError::from)?;
+        let (opened, standing) =
+            self.open_established_with(inbox, account, blob, source, &sender, || {
+                self.ensure_own_holder(&holder)
+            })?;
         Ok(self.received_with_grant(opened, &holder, standing))
     }
 

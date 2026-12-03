@@ -24,17 +24,15 @@ use pigeon_crypto::{
         verified::VerifiedLinkingBundle,
     },
     local_protection::MonotonicClock,
-    mailbox_write_key::MailboxWriteKey,
-    write_grant::WriteGrant,
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_platform::monotonic::ManualMonotonicClock as ManualMonotonic;
-use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId, mailbox_v1::ErrorCode};
+use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_sdk::{
     LinkingCode, LinkingError, SendError,
     error::TransportError,
-    linking::{CarriedGrant, GrantSender, PENDING_LINKING_TIMEOUT, judge_blob},
+    linking::{NewDeviceLinking, PENDING_LINKING_TIMEOUT, Watch},
     linking_code::CheckCode,
     port::{LinkingConnector, LinkingNode},
 };
@@ -70,17 +68,33 @@ async fn new_device_publishing(address: &str) -> NewDevice {
     }
 }
 
-fn grant(sender_byte: u8, network: &[u8]) -> CarriedGrant {
-    let key = MailboxWriteKey::generate_for_tests().unwrap();
-    CarriedGrant::new(
-        GrantSender::from_parts([sender_byte; 32], [sender_byte ^ 0xFF; 32]),
-        WriteGrant::new(
-            NetworkId::new(network.to_vec()).unwrap(),
-            MailboxId::new([sender_byte; 32]),
-            &key,
-            1,
-        ),
+/// The same, as the SDK publishes it on the new device.
+async fn linking_published_at(address: &str) -> NewDeviceLinking<Libp2pConnector> {
+    NewDeviceLinking::publish(
+        Libp2pConnector,
+        &[address.to_owned()],
+        Arc::new(SystemClock),
+        Arc::new(ManualMonotonic::stopped()) as Arc<dyn MonotonicClock>,
     )
+    .await
+    .expect("the invitation is published")
+}
+
+/// An existing device with one mailbox, published at `address`, whose linking
+/// state is on the clocks of the test.
+async fn existing_at(
+    address: &str,
+    clock: &Arc<ManualClock>,
+    monotonic: &Arc<ManualMonotonic>,
+) -> Existing {
+    let existing = Existing::published_at(
+        address,
+        Arc::clone(clock) as Arc<dyn Clock>,
+        Arc::clone(monotonic) as Arc<dyn MonotonicClock>,
+    )
+    .await;
+    existing.registered_mailbox(address).await;
+    existing
 }
 
 fn manual_clock() -> Arc<ManualClock> {
@@ -88,13 +102,9 @@ fn manual_clock() -> Arc<ManualClock> {
 }
 
 fn device(clock: &Arc<ManualClock>) -> LinkingHolder {
-    device_timed_by(clock, &Arc::new(ManualMonotonic::stopped()))
-}
-
-fn device_timed_by(clock: &Arc<ManualClock>, monotonic: &Arc<ManualMonotonic>) -> LinkingHolder {
     LinkingHolder::new(
         Arc::clone(clock) as Arc<dyn Clock>,
-        Arc::clone(monotonic) as Arc<dyn MonotonicClock>,
+        Arc::new(ManualMonotonic::stopped()) as Arc<dyn MonotonicClock>,
     )
 }
 
@@ -105,50 +115,42 @@ fn shown_by(new: &NewDevice) -> String {
 
 #[tokio::test]
 async fn the_new_device_reads_and_opens_the_provisioning_the_existing_device_put() {
-    let (_node, address) = NodeProcess::mailboxes();
-    let new = new_device_publishing(&address).await;
-    let existing = Existing::new();
-    let clock = manual_clock();
-    let holder = device(&clock);
-    let mut linking = holder.lock().await;
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let mut new = linking_published_at(&address).await;
+    let existing = existing_at(
+        &address,
+        &manual_clock(),
+        &Arc::new(ManualMonotonic::stopped()),
+    )
+    .await;
 
-    let offer = linking
-        .offer(&Libp2pConnector, &new.code)
+    let offer = existing
+        .lock()
+        .await
+        .offer(&Libp2pConnector, &new.code().unwrap().to_text())
         .await
         .expect("E1 to E7 against the real node");
-    assert_eq!(offer.temporary_id(), &new.identity.temporary_id());
-    let confirmed = offer.confirm_typed(&shown_by(&new)).expect("E8");
-    let grants = vec![grant(1, b"public"), grant(2, b"public")];
-    let receipt = linking
-        .send(
-            confirmed,
-            existing.authorization(),
-            &existing.profile(),
-            &existing.own(),
-            grants,
-        )
+    let temporary_id = *offer.temporary_id();
+    let shown = new.check_code().unwrap();
+    assert_eq!(offer.check_code(), &shown);
+    let confirmed = offer.confirm_typed(&shown.to_display_text()).expect("E8");
+    let receipt = existing
+        .send(confirmed)
         .await
         .expect("E9 against the real node");
-    assert_eq!((receipt.grants_sent, receipt.grants_pending), (2, 0));
+    assert_eq!((receipt.grants_sent, receipt.grants_pending), (1, 0));
 
-    // The new device reads its temporary queue: one blob, the full bucket.
-    let mut node = Libp2pConnector.connect_linking(&address).await.unwrap();
-    let blobs = node.read_linking_intro(&new.identity).await.unwrap();
-    let [blob] = blobs.as_slice() else {
-        panic!("one blob expected, got {}", blobs.len());
-    };
-    let existing_account = existing.account.account_id().unwrap();
     // N1 to N5 in one call: libsignal opens the blob at the temporary
     // identity, CB1 binds it to the active device of the verified list, the
     // grants name networks of the `IdentityDoc`, the nonce is the one of the
     // invitation, and the seed it carries is the seed of the sender (N5): a
     // front end cannot read the seed, so the proof is that the SDK accepts it
     // only when the identity derived from it is the sender's.
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let accepted = judge_blob(&new.identity, &clock, blob).expect("N1 to N5 accept the blob");
+    assert_eq!(new.poll().await, Ok(Watch::Accepted));
+    let accepted = new.accepted().expect("N1 to N5 accept the blob");
     assert_eq!(
         accepted.account_id(),
-        &existing_account,
+        &existing.account_id(),
         "N5: the seed is the sender's"
     );
     assert_eq!(accepted.identity_doc_bytes(), existing.identity_doc);
@@ -157,11 +159,12 @@ async fn the_new_device_reads_and_opens_the_provisioning_the_existing_device_put
         accepted.initiator().device_id(),
         existing.account.device_id()
     );
-    assert_eq!(accepted.grants().len(), 2);
-    assert_eq!(accepted.total_grants(), 2);
+    assert_eq!(new.carried_grant_count(), 1);
+    assert_eq!(accepted.total_grants(), 1);
 
+    let mut linking = existing.lock().await;
     let pending = linking.pending().expect("pending linking");
-    assert_eq!(pending.temporary_id(), &new.identity.temporary_id());
+    assert_eq!(pending.temporary_id(), &temporary_id);
 }
 
 #[tokio::test]
@@ -234,37 +237,32 @@ async fn a_code_with_the_fingerprint_of_another_bundle_is_refused_at_e4() {
 /// put.
 #[tokio::test]
 async fn a_pasted_code_confirmed_by_the_users_yes_is_sent_and_the_new_device_accepts_it() {
-    let (_node, address) = NodeProcess::mailboxes();
-    let new = new_device_publishing(&address).await;
-    let existing = Existing::new();
-    let holder = device(&manual_clock());
-    let mut linking = holder.lock().await;
-    let pasted = linking.offer(&Libp2pConnector, &new.code).await.unwrap();
-    assert_eq!(pasted.check_code().to_display_text(), shown_by(&new));
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let mut new = linking_published_at(&address).await;
+    let existing = existing_at(
+        &address,
+        &manual_clock(),
+        &Arc::new(ManualMonotonic::stopped()),
+    )
+    .await;
+    let pasted = existing
+        .lock()
+        .await
+        .offer(&Libp2pConnector, &new.code().unwrap().to_text())
+        .await
+        .unwrap();
+    assert_eq!(pasted.check_code(), &new.check_code().unwrap());
 
-    let confirmed = pasted.confirm_displayed_match();
-    let receipt = linking
-        .send(
-            confirmed,
-            existing.authorization(),
-            &existing.profile(),
-            &existing.own(),
-            vec![grant(1, b"public")],
-        )
+    let receipt = existing
+        .send(pasted.confirm_displayed_match())
         .await
         .expect("E9 after the yes");
 
     assert_eq!(receipt.grants_sent, 1);
-    let mut node = Libp2pConnector.connect_linking(&address).await.unwrap();
-    let blobs = node.read_linking_intro(&new.identity).await.unwrap();
-    let [blob] = blobs.as_slice() else {
-        panic!("one blob expected, got {}", blobs.len());
-    };
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let accepted = judge_blob(&new.identity, &clock, blob).expect("N1 to N5 accept the blob");
+    assert_eq!(new.poll().await, Ok(Watch::Accepted));
     assert_eq!(
-        accepted.account_id(),
-        &existing.account.account_id().unwrap()
+        new.accepted().expect("accepted").account_id(),
+        &existing.account_id()
     );
 }
 
@@ -290,24 +288,23 @@ async fn a_typed_check_code_of_another_device_is_refused_and_nothing_is_put() {
 
 #[tokio::test]
 async fn the_same_code_cannot_be_provisioned_twice() {
-    let (_node, address) = NodeProcess::mailboxes();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let new = new_device_publishing(&address).await;
-    let existing = Existing::new();
-    let clock = manual_clock();
-    let holder = device(&clock);
-    let mut linking = holder.lock().await;
-    let offer = linking.offer(&Libp2pConnector, &new.code).await.unwrap();
-    let confirmed = offer.confirm_typed(&shown_by(&new)).unwrap();
-    linking
-        .send(
-            confirmed,
-            existing.authorization(),
-            &existing.profile(),
-            &existing.own(),
-            Vec::new(),
-        )
+    let existing = existing_at(
+        &address,
+        &manual_clock(),
+        &Arc::new(ManualMonotonic::stopped()),
+    )
+    .await;
+    let offer = existing
+        .lock()
+        .await
+        .offer(&Libp2pConnector, &new.code)
         .await
         .unwrap();
+    let confirmed = offer.confirm_typed(&shown_by(&new)).unwrap();
+    existing.send(confirmed).await.unwrap();
+    let mut linking = existing.lock().await;
     linking.cancel_pending();
     let refused = linking.offer(&Libp2pConnector, &new.code).await;
     assert_eq!(refused.err(), Some(LinkingError::AlreadyProvisioned));
@@ -321,26 +318,21 @@ async fn the_same_code_cannot_be_provisioned_twice() {
 
 #[tokio::test]
 async fn a_second_linking_is_refused_while_one_is_pending_and_allowed_after_the_timeout() {
-    let (_node, address) = NodeProcess::mailboxes();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let first = new_device_publishing(&address).await;
     let second = new_device_publishing(&address).await;
-    let existing = Existing::new();
     let clock = manual_clock();
     let monotonic = Arc::new(ManualMonotonic::stopped());
-    let holder = device_timed_by(&clock, &monotonic);
-    let mut linking = holder.lock().await;
-    let offer = linking.offer(&Libp2pConnector, &first.code).await.unwrap();
-    let confirmed = offer.confirm_typed(&shown_by(&first)).unwrap();
-    linking
-        .send(
-            confirmed,
-            existing.authorization(),
-            &existing.profile(),
-            &existing.own(),
-            Vec::new(),
-        )
+    let existing = existing_at(&address, &clock, &monotonic).await;
+    let offer = existing
+        .lock()
+        .await
+        .offer(&Libp2pConnector, &first.code)
         .await
         .unwrap();
+    let confirmed = offer.confirm_typed(&shown_by(&first)).unwrap();
+    existing.send(confirmed).await.unwrap();
+    let mut linking = existing.lock().await;
 
     let refused = linking.offer(&Libp2pConnector, &second.code).await;
     assert_eq!(refused.err(), Some(LinkingError::LinkingInProgress));
@@ -357,30 +349,30 @@ async fn a_second_linking_is_refused_while_one_is_pending_and_allowed_after_the_
 
 #[tokio::test]
 async fn a_node_that_refuses_the_ticket_leaves_no_state_and_the_code_usable() {
-    let (_node, address) = NodeProcess::mailboxes();
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
     let new = new_device_publishing(&address).await;
-    let holder = device(&manual_clock());
-    let mut linking = holder.lock().await;
-    let offer = linking.offer(&Libp2pConnector, &new.code).await.unwrap();
+    let existing = existing_at(
+        &address,
+        &manual_clock(),
+        &Arc::new(ManualMonotonic::stopped()),
+    )
+    .await;
+    let offer = existing
+        .lock()
+        .await
+        .offer(&Libp2pConnector, &new.code)
+        .await
+        .unwrap();
     // The invitation is withdrawn between the offer and the send.
     let mut owner = Libp2pConnector.connect_linking(&address).await.unwrap();
     owner.close_linking(&new.identity).await.unwrap();
     let confirmed = offer.confirm_typed(&shown_by(&new)).unwrap();
-    let existing = Existing::new();
-    let refused = linking
-        .send(
-            confirmed,
-            existing.authorization(),
-            &existing.profile(),
-            &existing.own(),
-            Vec::new(),
-        )
-        .await;
+    let refused = existing.send(confirmed).await;
     assert_eq!(
         refused.err(),
         Some(SendError::Linking(LinkingError::Transport(
             TransportError::Rejected(ErrorCode::Denied)
         )))
     );
-    assert!(linking.pending().is_none());
+    assert!(existing.lock().await.pending().is_none());
 }

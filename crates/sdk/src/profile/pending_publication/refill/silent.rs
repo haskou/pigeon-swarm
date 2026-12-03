@@ -11,7 +11,7 @@ use pigeon_proto::identity_records::NetworkId;
 
 use super::{RefillError, state::State};
 use crate::profile::Profile;
-use crate::profile::pending_publication::wipe_retired_prekeys;
+use crate::profile::pending_publication::retired::{WipedDevice, wipe_due};
 
 impl Profile {
     /// The step after the open's reads and the refill of the intro node: stamps
@@ -29,13 +29,13 @@ impl Profile {
         } else {
             Ok(())
         };
-        let wiped = wipe_retired_prekeys(
+        let wiped = wipe_due(
             &self.database,
-            (
-                &self.vault,
-                self.signer().registration_id(),
-                self.crypto_device_id(),
-            ),
+            &WipedDevice {
+                vault: &self.vault,
+                registration_id: self.signer().registration_id(),
+                device_id: self.crypto_device_id(),
+            },
             &*self.wall_clock,
         )
         .map_err(RefillError::from);

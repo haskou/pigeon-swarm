@@ -22,7 +22,7 @@ use pigeon_sdk::{
     port::{DirectoryConnector, NodeConnector},
 };
 
-use super::grants::Contact;
+use crate::support::contact::Contact;
 use crate::support::{
     message, networks::network, node_process::NodeProcess, recording_connector::Recording,
 };
@@ -109,7 +109,11 @@ where
 
     /// How many write grants this device holds.
     fn grants_held(&self) -> usize {
-        self.contact.profile.received_grants().unwrap().len()
+        self.contact
+            .profile
+            .received_grants_for_test()
+            .unwrap()
+            .len()
     }
 }
 

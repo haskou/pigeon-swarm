@@ -4,7 +4,7 @@
 //! the rules leave always decodes to the same mark (`decode(encode(mark)) == mark`), and after a
 //! set-back no round is due later than `now` plus the maximum of the setting.
 
-use pigeon_core::rotation::rounds::{self, DueRound, RoundRead, RoundVerdict};
+use pigeon_core::rotation::rounds::{self, DueRound, RoundRead, RoundTime, RoundVerdict};
 use pigeon_crypto::mothers::device_auth_public_key;
 use proptest::prelude::*;
 
@@ -81,8 +81,12 @@ proptest! {
                 Step::Join { now, delay } => {
                     let joined = rounds::join(
                         &read_of(&mark),
-                        (&[device_auth_public_key()], std::slice::from_ref(&public)),
-                        (now, MAXIMUM),
+                        &[device_auth_public_key()],
+                        std::slice::from_ref(&public),
+                        RoundTime {
+                            now,
+                            maximum: MAXIMUM,
+                        },
                         |_| Ok::<_, StoreError>(now + delay),
                     )
                     .unwrap();
@@ -94,9 +98,15 @@ proptest! {
                     }
                 }
                 Step::Due { now } => {
-                    let (verdict, rounds) =
-                        rounds::due(&read_of(&mark), std::slice::from_ref(&public), (now, MAXIMUM))
-                            .unwrap();
+                    let (verdict, rounds) = rounds::due(
+                        &read_of(&mark),
+                        std::slice::from_ref(&public),
+                        RoundTime {
+                            now,
+                            maximum: MAXIMUM,
+                        },
+                    )
+                    .unwrap();
                     if let Some(verdict) = verdict {
                         apply(&mut mark, &verdict);
                     }

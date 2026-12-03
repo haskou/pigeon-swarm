@@ -24,11 +24,12 @@ use pigeon_store::key_files::{FileSystem, PlatformFiles};
 
 use super::super::write_new_key_files;
 use super::*;
+use crate::error::StoreCause;
 use crate::profile::{
     Profile, ProfileError,
     environment::{ProfileEnvironment, kdf_cost_of_this_build},
     key_protection::NewKeys,
-    open::staging,
+    open::staging::{self, CreatedBy, StagedDevice},
     test_environment::{CountingKeyStore, Script, with_key_store},
 };
 use crate::test_file_system::{FileOverrides, Forwarding};
@@ -225,8 +226,12 @@ fn run(tier: Tier, files: &dyn FileSystem, start: Start) -> Run {
         }
         staging::write_records(
             database,
-            (DeviceId::new(1).unwrap(), false),
-            (root_key, &seed),
+            StagedDevice {
+                device_id: DeviceId::new(1).unwrap(),
+                created_by: CreatedBy::Open,
+            },
+            root_key,
+            &seed,
         )
     };
     #[expect(
@@ -241,7 +246,8 @@ fn run(tier: Tier, files: &dyn FileSystem, start: Start) -> Run {
         write_new_key_files(
             &key_files,
             &mut lock,
-            (&password, &seed),
+            &password,
+            &seed,
             &records,
             &environment,
         )
@@ -265,7 +271,10 @@ fn assert_nothing_of_the_creation_is_left(run: &Run, tier: Tier) {
 }
 
 fn is_io(result: &Result<NewKeys, ProfileError>) -> bool {
-    matches!(result, Err(ProfileError::Store(StoreError::Io(_))))
+    matches!(
+        result,
+        Err(ProfileError::Store(StoreCause(StoreError::Io(_))))
+    )
 }
 
 #[test]
@@ -281,7 +290,9 @@ fn a_staging_database_that_cannot_be_created_removes_what_is_in_its_way_and_writ
         assert!(
             matches!(
                 run.result,
-                Err(ProfileError::Store(StoreError::StorageMissingOrPresent))
+                Err(ProfileError::Store(StoreCause(
+                    StoreError::StorageMissingOrPresent
+                )))
             ),
             "{tier:?}: {:?}",
             run.result.as_ref().err()

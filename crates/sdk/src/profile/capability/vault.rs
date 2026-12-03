@@ -247,10 +247,11 @@ impl Vault {
     pub(in crate::profile) fn rotate_mailbox_for_round(
         &self,
         database: &Database,
-        (mailbox, round): (&OwnMailbox, &DueRound),
+        mailbox: &OwnMailbox,
+        round: &DueRound,
         clock: &dyn Clock,
     ) -> Result<OwnMailbox, StoreError> {
-        mailbox_vault::rotate_mailbox_for_round(database, &self.root_key, (mailbox, round), clock)
+        mailbox_vault::rotate_mailbox_for_round(database, &self.root_key, mailbox, round, clock)
     }
 
     /// The seed the profile keeps, opened with its root key and checked against
@@ -313,7 +314,8 @@ impl Vault {
         &self,
         database: &Database,
         network: &NetworkId,
-        (mailbox_key, write_key): (&MailboxKey, &MailboxWriteKey),
+        mailbox_key: &MailboxKey,
+        write_key: &MailboxWriteKey,
         registration_version: u64,
     ) -> Result<MailboxId, StoreError> {
         own_mailboxes::create(

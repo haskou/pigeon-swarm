@@ -7,14 +7,20 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use pigeon_core::registration::custody::Ledger;
+use pigeon_crypto::error::LocalProtectionError;
 use pigeon_platform::clock::{Clock, ManualClock};
 use pigeon_proto::directory::DirectoryResponse;
+use pigeon_store::error::StoreError;
 
-use super::super::{PendingPublication, RECORD_NAME, custody::StoredLedger, tests::publication};
+use super::super::{
+    PendingPublication, RECORD_NAME,
+    custody::{LEDGER_RECORD_NAME, StoredLedger},
+    tests::publication,
+};
 use super::send_publication;
 use crate::{
     directory::{DirectoryClient, PrekeyReceipt},
-    error::SdkError,
+    error::{SdkError, StoreCause},
     new_device_draft::PublishKeysError,
     profile::{ProfileError, StoredRecord, devices::own_observation::tests::Scene},
     scripted::ScriptedNode,
@@ -55,7 +61,8 @@ async fn send_on(
     send_publication::<_, PublishKeysError>(
         &mut taking_both(),
         &scene.profile,
-        (&scene.keys(), clock),
+        &scene.keys(),
+        clock,
         pending,
     )
     .await
@@ -164,7 +171,7 @@ fn a_damaged_ledger_fails_the_confirmation_typed() {
     scene
         .profile
         .database
-        .put("prekeys.custody.v1", &[1, 0, 1])
+        .put(LEDGER_RECORD_NAME, &[1, 0, 1])
         .unwrap();
 
     let outcome = scene.profile.confirm_published_batch(
@@ -208,7 +215,12 @@ fn a_sealed_set_that_does_not_open_fails_the_confirmation_with_the_store_error()
     );
 
     assert!(
-        matches!(outcome, Err(ProfileError::Store(_))),
+        matches!(
+            outcome,
+            Err(ProfileError::Store(StoreCause(StoreError::Protection(
+                LocalProtectionError::FormatVersionUnknown
+            ))))
+        ),
         "{outcome:?}"
     );
 }

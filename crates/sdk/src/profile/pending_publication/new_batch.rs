@@ -10,7 +10,7 @@ use pigeon_crypto::{error::DirectoryError, prekeys::PrivateOneTimePrekeys};
 use pigeon_proto::directory::{OneTimePrekey, PrekeyBatch};
 
 use crate::{
-    error::SdkError,
+    error::{CoreCause, SdkError},
     profile::{Profile, capability::BatchOrder},
 };
 
@@ -80,5 +80,5 @@ pub(crate) fn with_claimed_ids<T>(
 
 /// A directory-record failure of the crypto layer as the SDK's error.
 pub(in crate::profile) fn directory_error(error: DirectoryError) -> SdkError {
-    SdkError::Core(CoreError::Directory(error))
+    SdkError::Core(CoreCause(CoreError::Directory(error)))
 }

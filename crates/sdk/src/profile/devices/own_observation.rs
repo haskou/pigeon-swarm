@@ -40,7 +40,7 @@ use pigeon_store::{
 
 #[cfg(test)]
 pub(in crate::profile) use self::adopt::set_before_adoption_swap;
-pub(crate) use self::baselines::write_activation_baseline;
+pub(crate) use self::baselines::{ActivationLists, write_activation_baseline};
 use self::errors::own_record_error;
 pub(in crate::profile) use self::errors::own_store_error;
 pub(in crate::profile) use self::events::EventHub;
@@ -52,7 +52,11 @@ pub use self::notices::{
 };
 pub use self::queries::AnswerError;
 use crate::profile::Profile;
-use crate::{error::SdkError, linking::OfferedListing, own_list::RevocationWitness};
+use crate::{
+    error::{RecordCause, SdkError},
+    linking::OfferedListing,
+    own_list::RevocationWitness,
+};
 
 mod adopt;
 mod baselines;
@@ -154,7 +158,7 @@ impl Profile {
         keys: &AccountKeys,
         bytes: &[u8],
     ) -> Result<(), SdkError> {
-        self.observe_attempts(account_id, keys, (bytes, None))
+        self.observe_attempts(account_id, keys, bytes, None)
     }
 
     /// As [`Profile::observe_received_own_list`], inside `transaction`, for a
@@ -202,7 +206,8 @@ impl Profile {
         transaction: &Transaction<'_>,
         account_id: &AccountId,
         list: &VerifiedDeviceList,
-        (keep, offered_before): (&Keep<'_>, Option<&OfferedKeys>),
+        keep: &Keep<'_>,
+        offered_before: Option<&OfferedKeys>,
     ) -> Result<Kept, SdkError> {
         let own_key = self.signer.public_key()?;
         let observed = own_device_notices::load_observed_set_in(transaction, account_id)
@@ -221,7 +226,7 @@ impl Profile {
                 }
                 match keep.intended() {
                     Some(signed) => {
-                        check_intended_change(keep, (offered_before, &own_key), signed)?;
+                        check_intended_change(keep, offered_before, &own_key, signed)?;
                         #[expect(
                             clippy::disallowed_methods,
                             reason = "reviewed site (ADR 0027 section 2.3): the one observation of a gated keep's carrier, after its intended change is checked and the removed-device refusal"
@@ -276,7 +281,9 @@ fn check_anchor_key(
     if anchor.own_key() == device_key {
         Ok(())
     } else {
-        Err(SdkError::OwnRecordInvalid(RecordError::InvalidKey))
+        Err(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::InvalidKey,
+        )))
     }
 }
 

@@ -5,16 +5,16 @@
 use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_libp2p_client::libp2p_node::{ClassU, Libp2pNode};
 use pigeon_platform::clock::SystemClock;
-use pigeon_sdk::{MailboxVault, Profile, port::OwnMailboxNode as _};
+use pigeon_sdk::{Profile, port::OwnMailboxNode as _};
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 use super::networks::network;
 
 /// Registers `mailbox` at the node `address` with a record signed by its own
-/// keys, the permit coming from `vault` (the removed-state refusal of ADR 0027
-/// section 2.4: a vault that is no profile never refuses). The mailbox is not
-/// marked as registered in the vault: a test that needs the mark makes it.
-pub async fn register_at(vault: &impl MailboxVault, mailbox: &OwnMailbox, address: &str) {
+/// keys, the permit coming from `profile` (the removed-state refusal of ADR 0027
+/// section 2.4). The mailbox is not marked as registered in the profile: a test
+/// that needs the mark makes it.
+pub async fn register_at(profile: &Profile, mailbox: &OwnMailbox, address: &str) {
     let record = MailboxRegistration::sign(
         mailbox.mailbox_key(),
         mailbox.registration_version(),
@@ -24,7 +24,7 @@ pub async fn register_at(vault: &impl MailboxVault, mailbox: &OwnMailbox, addres
     Libp2pNode::<ClassU>::connect(address)
         .await
         .unwrap()
-        .register(&record, vault.refuse_when_removed().unwrap())
+        .register(&record, profile.send_permit_for_test().unwrap())
         .await
         .unwrap();
 }
@@ -32,8 +32,10 @@ pub async fn register_at(vault: &impl MailboxVault, mailbox: &OwnMailbox, addres
 /// A mailbox of `profile` in the network `public`, made now, registered at the
 /// node `address` and recorded as registered there.
 pub async fn registered_mailbox(profile: &Profile, address: &str) -> OwnMailbox {
-    let mailbox = profile.create(&network(), &SystemClock).unwrap();
+    let mailbox = profile
+        .create_mailbox_for_test(&network(), &SystemClock)
+        .unwrap();
     register_at(profile, &mailbox, address).await;
-    profile.mark_registered(&mailbox, address).unwrap();
+    profile.mark_registered_for_test(&mailbox, address).unwrap();
     mailbox
 }

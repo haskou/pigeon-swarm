@@ -9,12 +9,12 @@
 //! profile is removed; from it on every failure keeps the profile, marked
 //! unconfirmed, to be finished or given up.
 
-use pigeon_crypto::error::{RecordError, SeedError};
+use pigeon_crypto::error::SeedError;
 
 use pigeon_store::error::{OwnRecordError, StoreError};
 
 use crate::{
-    error::{SdkError, TransportError},
+    error::{RecordCause, SdkError, SeedCause, StoreCause, TransportError, from_lower},
     identity::ReconcileError,
     new_device_draft::PublishKeysError,
     profile::{
@@ -31,7 +31,7 @@ pub enum RecoveryError {
     /// section 2.2). The error names the position of the first refused
     /// character, never the character.
     #[error(transparent)]
-    Seed(#[from] SeedError),
+    Seed(SeedCause),
     /// The node holds no `IdentityDoc` for the account this seed derives: the
     /// seed has a typo, or the account lives on other nodes. Nothing was
     /// created on disk (spec section 3.5).
@@ -46,11 +46,11 @@ pub enum RecoveryError {
     /// The `IdentityDoc` the node served does not verify for the account of the
     /// seed, or carries a post-quantum key other than the one the seed derives.
     #[error("the identity record the node served does not verify")]
-    IdentityDoc(#[source] RecordError),
+    IdentityDoc(#[source] RecordCause),
     /// The `DeviceList` the node served does not verify under the keys of the
     /// `IdentityDoc`.
     #[error("the device list the node served does not verify")]
-    DeviceList(#[source] RecordError),
+    DeviceList(#[source] RecordCause),
     /// Another device took the device id this one had chosen while the
     /// recovery ran (ADR 0025 A9), or the key was revoked: the list the node
     /// served after `STALE` holds the id, or the merge after `CONFLICT` found
@@ -216,6 +216,10 @@ pub enum RecoveryError {
     Sdk(#[from] SdkError),
 }
 
+from_lower!(RecoveryError {
+    SeedError => Seed(SeedCause),
+});
+
 impl From<ReconcileError> for RecoveryError {
     /// The rule that believes a refusal only as far as a newer verified served
     /// list shows (`Refusal::confirmed_by`), used by the rounds of the
@@ -229,17 +233,17 @@ impl From<ReconcileError> for RecoveryError {
             ReconcileError::VersionFloorNotReached => Self::VersionFloorNotReached,
             // The recovery keeps its list before any request, so a profile
             // with none to merge is a damaged record.
-            ReconcileError::NoPublishedRecords => Self::Sdk(SdkError::Store(
+            ReconcileError::NoPublishedRecords => Self::Sdk(SdkError::Store(StoreCause(
                 StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed),
-            )),
+            ))),
             ReconcileError::Sdk(error) | ReconcileError::Kept(error) => Self::Sdk(error),
             ReconcileError::Profile(error) => Self::Profile(error),
             // The recovery never calls the gated reconcile, so no authorization
             // is spent here; a wrong witness is the same invalid state that
             // `OwnListError::WrongWitness` maps to.
-            ReconcileError::Authorization(_) => Self::Sdk(SdkError::OwnRecordInvalid(
+            ReconcileError::Authorization(_) => Self::Sdk(SdkError::OwnRecordInvalid(RecordCause(
                 pigeon_crypto::error::RecordError::InvalidJoinState,
-            )),
+            ))),
         }
     }
 }

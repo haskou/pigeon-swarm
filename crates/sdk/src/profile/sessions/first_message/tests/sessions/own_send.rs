@@ -13,6 +13,7 @@ use super::{
     revoked_support::*,
     *,
 };
+use crate::error::PeerBundleCause;
 use crate::profile::sessions::device_send::test_hook as send_hook;
 
 /// What a send refused for the holder left behind: no bundle was asked for (so
@@ -21,7 +22,9 @@ fn assert_refused_for_the_holder(refused: &Result<Vec<u8>, SdkError>, from: &Par
     assert!(
         matches!(
             refused,
-            Err(SdkError::PeerBundle(DirectoryError::DeviceNotActive))
+            Err(SdkError::PeerBundle(PeerBundleCause(
+                DirectoryError::DeviceNotActive
+            )))
         ),
         "{refused:?}"
     );
@@ -204,7 +207,9 @@ async fn a_revocation_committed_between_the_bundle_and_the_commit_drops_the_blob
     assert!(
         matches!(
             refused,
-            Err(SdkError::PeerBundle(DirectoryError::DeviceNotActive))
+            Err(SdkError::PeerBundle(PeerBundleCause(
+                DirectoryError::DeviceNotActive
+            )))
         ),
         "{refused:?}"
     );

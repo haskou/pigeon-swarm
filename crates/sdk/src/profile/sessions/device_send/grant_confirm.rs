@@ -59,7 +59,8 @@ impl<N: DirectoryNode> GrantKeeper for DirectoryClient<N> {
         parts: (&'call Account, &'call Arc<dyn Clock>),
         held: HeldGrant,
     ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
-        Box::pin(profile.confirm_held_grant(self, parts, held))
+        let (account, clock) = parts;
+        Box::pin(profile.confirm_held_grant(self, account, clock, held))
     }
 }
 
@@ -67,11 +68,13 @@ impl<N: DirectoryNode> IntroAnswerer for DirectoryClient<N> {
     fn answer_intro<'call>(
         &'call mut self,
         profile: &'call Profile,
-        parts: (&'call DeviceAccount, &'call Arc<dyn Clock>),
-        answer: (IntroAnswer, &'call NetworkId),
+        account: &'call DeviceAccount,
+        clock: &'call Arc<dyn Clock>,
+        answer: IntroAnswer,
+        network: &'call NetworkId,
         node: &'call mut dyn AnswerNode,
     ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
-        Box::pin(profile.answer_intro(self, parts, answer, node))
+        Box::pin(profile.answer_intro(self, account, clock, answer, network, node))
     }
 }
 
@@ -91,7 +94,8 @@ impl Profile {
     async fn confirm_held_grant<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
-        (account, clock): (&Account, &Arc<dyn Clock>),
+        account: &Account,
+        clock: &Arc<dyn Clock>,
         held: HeldGrant,
     ) {
         let sender = *held.sender();

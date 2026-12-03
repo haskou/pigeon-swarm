@@ -27,11 +27,12 @@ mod secrets;
 mod stage;
 mod vault;
 
+pub(crate) use self::publish::resume_new_device_keys;
 pub use self::{
     activate::ActivationError,
     drafter::{MemoryDraft, MemoryDrafter},
-    leftovers::{LeftoverClass, LeftoverFiles, LeftoverReport, leftover_file_names},
-    publish::{PublishKeysError, PublishedKeys, publish_new_device_keys, resume_new_device_keys},
+    leftovers::{LeftoverClass, LeftoverFiles, LeftoverReport},
+    publish::{PublishKeysError, PublishedKeys, publish_new_device_keys},
 };
 pub use crate::profile::environment::ProfileEnvironment;
 

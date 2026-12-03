@@ -4,7 +4,7 @@
 //! transaction and applied in another here, which a caller never does: it is how these tests make
 //! another writer move the record in between.
 
-use pigeon_core::rotation::rounds::{self, DueRound, RoundVerdict};
+use pigeon_core::rotation::rounds::{self, DueRound, RoundTime, RoundVerdict};
 use pigeon_crypto::mothers::device_auth_public_key;
 
 use super::network;
@@ -37,7 +37,7 @@ fn two_equal_mailboxes() -> (Profile, [DueRound; 2]) {
     let profile = Profile::new();
     let mailboxes = [network(b"a"), network(b"b")];
     profile
-        .join(&[device_auth_public_key()], &mailboxes, (1_000, 9_000))
+        .join(&[device_auth_public_key()], &mailboxes, 1_000, 9_000)
         .0
         .unwrap();
     let [first, second]: [DueRound; 2] = profile.due(&mailboxes, 9_000).try_into().unwrap();
@@ -99,19 +99,19 @@ fn a_verdict_decided_from_no_record_is_refused_once_a_record_exists() {
         .transaction(|transaction| {
             rounds::join(
                 &read_in(transaction)?,
-                (&[device_auth_public_key()], &[network(b"a")]),
-                (1_000, MAXIMUM),
+                &[device_auth_public_key()],
+                &[network(b"a")],
+                RoundTime {
+                    now: 1_000,
+                    maximum: MAXIMUM,
+                },
                 |_| Ok::<_, StoreError>(9_000),
             )
         })
         .unwrap()
         .unwrap();
     profile
-        .join(
-            &[device_auth_public_key()],
-            &[network(b"b")],
-            (1_000, 9_000),
-        )
+        .join(&[device_auth_public_key()], &[network(b"b")], 1_000, 9_000)
         .0
         .unwrap();
     let moved = profile.record_bytes();
@@ -129,7 +129,8 @@ fn a_verdict_replaces_the_schedules_of_its_subjects_and_keeps_every_other_stored
         .join(
             &[device_auth_public_key()],
             &[a.clone(), b.clone(), c.clone()],
-            (1_000, 9_000),
+            1_000,
+            9_000,
         )
         .0
         .unwrap();
@@ -138,7 +139,7 @@ fn a_verdict_replaces_the_schedules_of_its_subjects_and_keeps_every_other_stored
 
     // A join for `a` alone: the key is new to `a`'s open round and joins it.
     profile
-        .join(&[other], std::slice::from_ref(&a), (2_000, 9_500))
+        .join(&[other], std::slice::from_ref(&a), 2_000, 9_500)
         .0
         .unwrap();
 

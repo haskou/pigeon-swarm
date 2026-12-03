@@ -10,11 +10,11 @@
 //! with the account's keys, which any device that holds the seed can do.
 //!
 //! The monotonic clock of the new device is moved by hand, so the 12 minutes of
-//! the wait and the 10 minutes of the reply do not run in real time. The tests
-//! that need no real node are in `scripted`: they run on a scripted node, with
-//! the devices of the library's unit tests. Every profile and drafter derives at
-//! the test cost of ADR 0002 section 2.3, so the module runs outside the
-//! `argon2-heavy` group; the one test whose race window is the Argon2id run
+//! the wait and the 10 minutes of the reply do not run in real time. The waits
+//! that need no real node are unit tests of the library
+//! (`new_device::tests::clock`). Every profile and drafter derives at the test
+//! cost of ADR 0002 section 2.3, so the module runs outside the `argon2-heavy`
+//! group; the one test whose race window is the Argon2id run
 //! (`memory_draft::race`) keeps the product cost and the group.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
@@ -28,10 +28,10 @@
 mod activation_tail;
 mod memory_draft;
 mod observer;
+#[path = "../../../sdk/src/test_open_files.rs"]
 mod open_files;
 mod refused;
 mod restored_beyond_window;
-mod scripted;
 mod wipe_off_the_worker;
 
 mod cancel;
@@ -66,30 +66,31 @@ use pigeon_crypto::{
     local_protection::MonotonicClock,
     mailbox_registration::MailboxRegistration,
     mailbox_write_key::MailboxWriteKey,
-    seed::Seed,
-    write_grant::WriteGrant,
+    write_grant::ReceivedWriteGrant,
 };
 use pigeon_libp2p_client::{
     Libp2pConnector,
-    libp2p_node::{ClassU, Libp2pNode},
+    libp2p_node::{ClassN, ClassU, Libp2pNode},
 };
 use pigeon_platform::clock::SystemClock;
 use pigeon_platform::monotonic::ManualMonotonicClock as ManualMonotonic;
 use pigeon_proto::directory::RecordKind;
 use pigeon_proto::mailbox_v1::{IntroBlobNames, IntroTicket, LinkingBundleBytes};
 use pigeon_sdk::{
-    LinkingError, MailboxVault, Profile, SharedVault,
+    LinkingError, Profile,
     directory::DirectoryClient,
     error::TransportError,
     linking::{
-        CancelHandle, CarriedGrant, DeviceDraft, DeviceDrafter, DraftError, GrantSender,
-        LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking, NodeAddresses, ProvisionedSeed,
-        REPLY_DEADLINE, ReplyEvent, ReplyOutcome, StepFour, WaitEnd, Watch, WipeReason,
+        CancelHandle, DeviceDraft, DeviceDrafter, DraftError, LinkingState, NEW_DEVICE_WAIT,
+        NewDeviceLinking, NodeAddresses, ProvisionedSeed, REPLY_DEADLINE, ReplyEvent, ReplyOutcome,
+        StepFour, WaitEnd, Watch, WipeReason,
     },
-    port::{DirectoryConnector, LinkingConnector, LinkingNode, OwnMailboxNode as _},
+    port::{
+        DirectoryConnector, LinkingConnector, LinkingNode, OutboundNode as _, OwnMailboxNode as _,
+    },
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
-use support::{LinkingHolder, TestProfile};
+use support::{LinkingHolder, existing::list_bytes};
 
 use crate::support;
 

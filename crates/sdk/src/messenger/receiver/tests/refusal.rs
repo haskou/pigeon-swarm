@@ -27,7 +27,10 @@ use pigeon_store::error::{
 use super::super::refusal::{Refusal, of_inbox_error, of_receive_error};
 use crate::{
     contact_card::ContactCardError,
-    error::{GrantRefusal, SdkError, TransportError},
+    error::{
+        AlreadyDisplayedCause, ConfirmCause, CoreCause, CryptoCause, GrantRefusal, PeerBundleCause,
+        PeerRecordKind, RecordCause, RegistrationCause, SdkError, StoreCause, TransportError,
+    },
     linking::{LinkingError, ReplyError},
     profile::{InboxError, ReceiveError},
 };
@@ -51,41 +54,59 @@ fn every_receive_refusal_has_the_class_of_the_holder_table() {
 #[test]
 fn every_records_refusal_is_classed_by_the_error_it_carries() {
     let rows: Vec<(SdkError, Refusal)> = vec![
-        (SdkError::Core(CoreError::NoSession), PERMANENT),
+        (SdkError::Core(CoreCause(CoreError::NoSession)), PERMANENT),
         (
-            SdkError::Core(CoreError::SessionRecord(SessionRecordError::StoreFailed)),
+            SdkError::Core(CoreCause(CoreError::SessionRecord(
+                SessionRecordError::StoreFailed,
+            ))),
             RETRYABLE,
         ),
-        (SdkError::Crypto(CryptoError::DecryptionFailed), PERMANENT),
-        (SdkError::Crypto(CryptoError::SessionStoreFailed), RETRYABLE),
         (
-            SdkError::Store(StoreError::Contact(ContactError::ContactPinChanged)),
+            SdkError::Crypto(CryptoCause(CryptoError::DecryptionFailed)),
             PERMANENT,
         ),
         (
-            SdkError::Store(StoreError::BackendFault(Some(1))),
+            SdkError::Crypto(CryptoCause(CryptoError::SessionStoreFailed)),
             RETRYABLE,
         ),
         (
-            SdkError::Store(StoreError::ContainerAuthentication),
+            SdkError::Store(StoreCause(StoreError::Contact(
+                ContactError::ContactPinChanged,
+            ))),
+            PERMANENT,
+        ),
+        (
+            SdkError::Store(StoreCause(StoreError::BackendFault(Some(1)))),
+            RETRYABLE,
+        ),
+        (
+            SdkError::Store(StoreCause(StoreError::ContainerAuthentication)),
             RETRYABLE,
         ),
         (SdkError::Contact(ContactCardError::TooLarge), PERMANENT),
-        (SdkError::PeerRecord(RecordError::InvalidKey), PERMANENT),
+        (
+            SdkError::PeerRecord(RecordCause(RecordError::InvalidKey)),
+            PERMANENT,
+        ),
         (
             SdkError::PeerEquivocation {
-                kind: RecordKind::DeviceList,
+                kind: PeerRecordKind(RecordKind::DeviceList),
             },
             PERMANENT,
         ),
-        (SdkError::PeerBundle(DirectoryError::InvalidKey), PERMANENT),
+        (
+            SdkError::PeerBundle(PeerBundleCause(DirectoryError::InvalidKey)),
+            PERMANENT,
+        ),
         (SdkError::ServedListOfAnotherAccount, PERMANENT),
         (SdkError::OwnListAsContactList, PERMANENT),
         (SdkError::ObservationOfAnotherAccount, PERMANENT),
         (SdkError::NotServedBack, PERMANENT),
         (SdkError::SessionNotConfirmed, PERMANENT),
         (
-            SdkError::Registration(MailboxRegistrationError::InvalidSignature),
+            SdkError::Registration(RegistrationCause(
+                MailboxRegistrationError::InvalidSignature,
+            )),
             RETRYABLE,
         ),
         (SdkError::RegistrationRefused, RETRYABLE),
@@ -95,14 +116,17 @@ fn every_records_refusal_is_classed_by_the_error_it_carries() {
         (SdkError::ReceiverOfAnotherProfile, RETRYABLE),
         (SdkError::ClockUnusable, RETRYABLE),
         (
-            SdkError::OwnRecordInvalid(RecordError::InvalidKey),
+            SdkError::OwnRecordInvalid(RecordCause(RecordError::InvalidKey)),
             RETRYABLE,
         ),
         (SdkError::OwnRecordsNotPublished, RETRYABLE),
         (SdkError::Transport(TransportError::TimedOut), RETRYABLE),
-        (SdkError::SeedAlreadyDisplayed(AlreadyDisplayed), RETRYABLE),
         (
-            SdkError::SeedConfirmation(ConfirmError::Mismatch),
+            SdkError::SeedAlreadyDisplayed(AlreadyDisplayedCause(AlreadyDisplayed)),
+            RETRYABLE,
+        ),
+        (
+            SdkError::SeedConfirmation(ConfirmCause(ConfirmError::Mismatch)),
             RETRYABLE,
         ),
         (SdkError::OwnKeyStandby, RETRYABLE),
@@ -152,7 +176,7 @@ fn every_core_refusal_is_classed_as_the_holder_table_says() {
         CoreError::SessionRecord(SessionRecordError::NoSessionState),
     ];
     for error in permanent {
-        receive_row(&ReceiveError::Core(error), PERMANENT);
+        receive_row(&ReceiveError::Core(CoreCause(error)), PERMANENT);
     }
     let retryable = [
         // A lost commit is `Contended` already; classed the same by itself.
@@ -161,11 +185,11 @@ fn every_core_refusal_is_classed_as_the_holder_table_says() {
         CoreError::SessionRecord(SessionRecordError::Crypto(CryptoError::SessionStoreFailed)),
     ];
     for error in retryable {
-        receive_row(&ReceiveError::Core(error), RETRYABLE);
+        receive_row(&ReceiveError::Core(CoreCause(error)), RETRYABLE);
     }
     receive_row(
-        &ReceiveError::Core(CoreError::SessionRecord(SessionRecordError::Crypto(
-            CryptoError::Internal,
+        &ReceiveError::Core(CoreCause(CoreError::SessionRecord(
+            SessionRecordError::Crypto(CryptoError::Internal),
         ))),
         PERMANENT,
     );
@@ -196,7 +220,10 @@ fn every_crypto_refusal_is_classed_as_the_holder_table_says() {
         CryptoError::Internal,
     ];
     for error in permanent {
-        receive_row(&ReceiveError::Core(CoreError::Crypto(error)), PERMANENT);
+        receive_row(
+            &ReceiveError::Core(CoreCause(CoreError::Crypto(error))),
+            PERMANENT,
+        );
     }
     let retryable = [
         CryptoError::SessionStoreFailed,
@@ -204,7 +231,10 @@ fn every_crypto_refusal_is_classed_as_the_holder_table_says() {
         CryptoError::UnpairedIdentityKeys,
     ];
     for error in retryable {
-        receive_row(&ReceiveError::Core(CoreError::Crypto(error)), RETRYABLE);
+        receive_row(
+            &ReceiveError::Core(CoreCause(CoreError::Crypto(error))),
+            RETRYABLE,
+        );
     }
 }
 
@@ -313,10 +343,10 @@ fn every_store_refusal_is_classed_as_the_holder_table_says() {
         StoreError::Session(SessionError::SessionRecordNotWritten),
     ];
     for error in permanent {
-        receive_row(&ReceiveError::Store(error), PERMANENT);
+        receive_row(&ReceiveError::Store(StoreCause(error)), PERMANENT);
     }
     for error in RETRYABLE_STORE_REFUSALS {
-        receive_row(&ReceiveError::Store(*error), RETRYABLE);
+        receive_row(&ReceiveError::Store(StoreCause(*error)), RETRYABLE);
     }
 }
 
@@ -337,14 +367,14 @@ fn the_linking_handler_refusals_are_classed_by_what_decides_them() {
         LinkingError::Transport(TransportError::TimedOut),
         LinkingError::ClockUnusable,
         LinkingError::ReplyNotWritable(ReplyError::Truncated),
-        LinkingError::Crypto(CryptoError::SessionStoreFailed),
+        LinkingError::Crypto(CryptoCause(CryptoError::SessionStoreFailed)),
     ] {
         assert_eq!(of_inbox_error(&InboxError::Linking(error)), RETRYABLE);
     }
     assert_eq!(
-        of_inbox_error(&InboxError::Linking(LinkingError::Crypto(
+        of_inbox_error(&InboxError::Linking(LinkingError::Crypto(CryptoCause(
             CryptoError::Internal
-        ))),
+        )))),
         PERMANENT
     );
     assert_eq!(

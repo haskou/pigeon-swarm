@@ -8,7 +8,11 @@ use pigeon_store::{
     error::{SessionError, StoreError},
 };
 
-use crate::{error::SdkError, profile::Profile, profile::devices::own_observation::tests::Scene};
+use crate::{
+    error::{SdkError, StoreCause},
+    profile::Profile,
+    profile::devices::own_observation::tests::Scene,
+};
 
 /// An error type of its own, as `ReceiveError` is: a failure of the
 /// transaction itself reaches it through `From<StoreError>` only.
@@ -93,9 +97,9 @@ fn the_sdk_form_keeps_a_store_error_and_any_other_error_as_they_are() {
 
     let store = scene.profile.transact::<()>(|transaction| {
         write(transaction);
-        Err(SdkError::Store(StoreError::Session(
+        Err(SdkError::Store(StoreCause(StoreError::Session(
             SessionError::SessionRecordChanged,
-        )))
+        ))))
     });
     let other = scene.profile.transact::<()>(|transaction| {
         write(transaction);
@@ -104,9 +108,9 @@ fn the_sdk_form_keeps_a_store_error_and_any_other_error_as_they_are() {
 
     assert!(matches!(
         store,
-        Err(SdkError::Store(StoreError::Session(
+        Err(SdkError::Store(StoreCause(StoreError::Session(
             SessionError::SessionRecordChanged
-        )))
+        ))))
     ));
     assert!(matches!(other, Err(SdkError::OwnDeviceRemoved)));
     assert_eq!(stored(&scene.profile), None);

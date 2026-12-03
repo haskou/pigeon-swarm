@@ -13,6 +13,7 @@
 //! payload carries it and imports it from here, the lowest domain that needs it
 //! (ADR 0028 section 2.5.8).
 
+use pigeon_core::linking::payload::CarriedSender;
 use pigeon_crypto::{
     account::{ACCOUNT_ID_LEN, AccountId},
     device_auth::{DEVICE_ADDRESS_HASH_LEN, DeviceAuthPublicKey},
@@ -63,6 +64,12 @@ impl GrantSender {
             account_id,
             device_key_hash,
         }
+    }
+
+    /// The sender of a carried grant, as the reader of a payload named it.
+    #[must_use]
+    pub(crate) const fn from_carried(sender: &CarriedSender) -> Self {
+        Self::from_parts(*sender.account_id(), *sender.device_key_hash())
     }
 
     /// The account part of the address.

@@ -50,8 +50,10 @@ impl Profile {
     pub(in crate::profile) async fn answer_intro<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
-        (account, clock): (&DeviceAccount, &Arc<dyn Clock>),
-        (answer, network): (IntroAnswer, &NetworkId),
+        account: &DeviceAccount,
+        clock: &Arc<dyn Clock>,
+        answer: IntroAnswer,
+        network: &NetworkId,
         node: &mut dyn AnswerNode,
     ) {
         let sender = answer.into_sender();
@@ -64,17 +66,16 @@ impl Profile {
         let Ok(grant) = self.held_grant(&sender, network) else {
             return;
         };
-        let seal = |class| {
-            (
-                account,
-                &sender,
-                SendContent::grant_only(network, class),
-                clock,
-            )
-        };
+        let content = |class| SendContent::grant_only(network, class);
         if let Some(grant) = grant {
             let Some(blob) = self
-                .seal_answer(directory, seal(SizeClass::MailboxPut))
+                .seal_answer(
+                    directory,
+                    account,
+                    &sender,
+                    content(SizeClass::MailboxPut),
+                    clock,
+                )
                 .await
             else {
                 return;
@@ -92,7 +93,13 @@ impl Profile {
             }
         }
         let Some(blob) = self
-            .seal_answer(directory, seal(SizeClass::IntroQueue))
+            .seal_answer(
+                directory,
+                account,
+                &sender,
+                content(SizeClass::IntroQueue),
+                clock,
+            )
             .await
         else {
             return;
@@ -130,12 +137,10 @@ impl Profile {
     async fn seal_answer<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
-        (account, holder, content, clock): (
-            &DeviceAccount,
-            &RemoteDevice,
-            SendContent<'_>,
-            &Arc<dyn Clock>,
-        ),
+        account: &DeviceAccount,
+        holder: &RemoteDevice,
+        content: SendContent<'_>,
+        clock: &Arc<dyn Clock>,
     ) -> Option<Vec<u8>> {
         let sealed = self
             .seal_on_stored_session(account, directory, holder, &content, Arc::clone(clock))

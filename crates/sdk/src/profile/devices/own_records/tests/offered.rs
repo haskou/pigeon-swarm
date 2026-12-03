@@ -25,7 +25,7 @@ use pigeon_store::{
 };
 
 use super::{Disk, Person, alice, held, keep};
-use crate::error::SdkError;
+use crate::error::{RecordCause, SdkError, StoreCause};
 
 const RECORD_NAME: &str = "own.offered_keys.v1";
 
@@ -201,9 +201,9 @@ fn the_key_is_recorded_with_the_list_in_one_step_or_neither_is() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::Store(StoreError::OwnRecord(
+        Some(SdkError::Store(StoreCause(StoreError::OwnRecord(
             OwnRecordError::OwnRecordsNotNewer
-        )))
+        ))))
     );
     assert!(offered(&profile).is_empty());
     assert_eq!(held(&profile, &alice).device_list_bytes(), first);
@@ -223,7 +223,9 @@ fn a_key_the_list_does_not_name_is_refused_and_nothing_is_written() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::OwnRecordInvalid(RecordError::UnknownDevice))
+        Some(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::UnknownDevice
+        )))
     );
     assert!(offered(&profile).is_empty());
     assert_eq!(held(&profile, &alice).device_list_bytes(), first);
@@ -257,7 +259,9 @@ fn a_kept_list_that_revokes_every_offered_key_clears_them_and_one_that_revokes_o
     );
     assert_eq!(
         only_one.err(),
-        Some(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState))
+        Some(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::InvalidJoinState
+        )))
     );
     assert_eq!(offered(&profile).len(), 2, "nothing changed");
 
@@ -448,7 +452,9 @@ fn an_offered_key_that_no_list_names_stops_the_base() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::OwnRecordInvalid(RecordError::UnknownDevice))
+        Some(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::UnknownDevice
+        )))
     );
 }
 
@@ -483,9 +489,9 @@ fn a_damaged_record_of_offered_keys_stops_the_base_and_the_keep_and_is_not_rewri
     ];
     for (name, bytes) in shapes {
         profile.database.put(RECORD_NAME, &bytes).unwrap();
-        let malformed = Some(SdkError::Store(StoreError::OwnRecord(
+        let malformed = Some(SdkError::Store(StoreCause(StoreError::OwnRecord(
             OwnRecordError::OfferedKeysMalformed,
-        )));
+        ))));
 
         assert_eq!(profile.offered_keys().err(), malformed, "{name}: load");
         assert_eq!(
@@ -576,7 +582,9 @@ fn a_kept_list_that_offers_an_unsettled_key_is_flagged_and_a_settled_one_is_not(
     );
     assert!(matches!(
         unsettled.records_to_hand_out(),
-        Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState))
+        Err(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::InvalidJoinState
+        )))
     ));
 
     // A kept list that revokes the key settles it.
@@ -603,7 +611,9 @@ fn a_new_list_that_leaves_an_earlier_offered_key_active_is_refused_and_the_kept_
     let (first, second) = (device_key(), device_key());
     let kept = offering_of(&alice, 2, &[(2, &first, false)], &first, &[]);
     keep_offering(&profile, &alice, &doc, &kept, &first).unwrap();
-    let invalid = Some(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState));
+    let invalid = Some(SdkError::OwnRecordInvalid(RecordCause(
+        RecordError::InvalidJoinState,
+    )));
 
     // A signer that skipped `next_list_base`: the first key stays active, or is
     // not in the list at all (the old holders keep it as active).

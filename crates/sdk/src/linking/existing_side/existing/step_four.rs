@@ -9,7 +9,7 @@
 //! `ExistingDevice::accept_reply` (A7 against what is published now). The publication, its deadline
 //! and the unknown outcome are in [`listing`]. The overflow grants that did not fit the
 //! provisioning are returned in [`LinkedDevice`]; their `Put` into the new device's mailbox is not
-//! here (see [`LinkedDevice::take_overflow`]).
+//! built.
 
 mod error;
 mod listing;
@@ -119,10 +119,16 @@ impl LinkedDevice {
     }
 
     /// The grants that did not fit the provisioning, in the payload's order,
-    /// for the `Put` into the new device's mailbox after step four (ADR 0021
-    /// section 2.5, "Received grants are account-wide"). Taking them leaves
-    /// none behind.
-    pub fn take_overflow(&mut self) -> Vec<CarriedGrant> {
+    /// for the overflow batches after step four (ADR 0025 section 2.8.6, not
+    /// built). Taking them leaves none behind.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the sender of the overflow batches calls it (ADR 0025 section 2.8.6, not built)"
+        )
+    )]
+    pub(crate) fn take_overflow(&mut self) -> Vec<CarriedGrant> {
         std::mem::take(&mut self.overflow)
     }
 }

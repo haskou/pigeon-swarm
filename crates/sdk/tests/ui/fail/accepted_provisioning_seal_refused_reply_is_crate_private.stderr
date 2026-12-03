@@ -1,0 +1,10 @@
+error[E0624]: method `seal_refused_reply` is private
+ --> tests/ui/fail/accepted_provisioning_seal_refused_reply_is_crate_private.rs:7:35
+  |
+7 |     let _ = AcceptedProvisioning::seal_refused_reply;
+  |                                   ^^^^^^^^^^^^^^^^^^ private method
+  |
+ ::: src/linking/new_device_side/receive/seal.rs
+  |
+  |     pub(crate) fn seal_refused_reply(&mut self) -> Result<Vec<u8>, SealReplyError> {
+  |     ------------------------------------------------------------------------------ private method defined here

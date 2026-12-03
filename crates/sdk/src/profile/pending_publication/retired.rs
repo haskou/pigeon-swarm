@@ -111,9 +111,13 @@ pub(super) struct WipedDevice<'a> {
 
 /// Wipes every retired one-time prekey whose 30 days have passed at `clock`:
 /// its private half leaves the sealed set and its id the list, in one
-/// transaction. Called by `Profile::settle_prekey_custody` after every held id
-/// was made a used id, so a wiped id is never drawn again; a clock with no time
-/// wipes nothing.
+/// transaction. Called by `Profile::settle_prekey_custody` after the open's
+/// reads and refills, when every held id was made a used id, so a wiped id is
+/// never drawn again; a clock with no time wipes nothing.
+///
+/// # Errors
+/// A damaged list, `PublicationChanged`, or the sealed-set errors; nothing is
+/// wiped.
 pub(super) fn wipe_due(
     database: &Database,
     device: &WipedDevice<'_>,

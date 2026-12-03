@@ -12,7 +12,11 @@ use pigeon_crypto::{
 };
 
 use super::DeviceAccount;
-use crate::{error::SdkError, profile::Profile, test_type_probes::assert_wiped_on_drop};
+use crate::{
+    error::{CoreCause, SdkError},
+    profile::Profile,
+    test_type_probes::assert_wiped_on_drop,
+};
 
 const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 const PASSWORD: &[u8] = b"device account test password";
@@ -51,9 +55,9 @@ fn a_device_account_from_seed_bytes_names_a_bad_character_by_index_without_echoi
 
     assert!(matches!(
         error,
-        SdkError::Core(CoreError::InvalidSeed(SeedError::InvalidCharacter {
-            index: 0
-        }))
+        SdkError::Core(CoreCause(CoreError::InvalidSeed(
+            SeedError::InvalidCharacter { index: 0 }
+        )))
     ));
     assert_no_leaks(
         &every_print_of(&error),

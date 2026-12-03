@@ -17,12 +17,11 @@
 
 use std::{fs, io, num::NonZeroU64, path::Path};
 
-use pigeon_core::rotation::DelayDraw;
+use pigeon_core::{linking::payload::ReceivedCarriedGrant, rotation::DelayDraw};
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
     device::DeviceId,
     error::CryptoError,
-    identity_records::device_list::VerifiedDeviceList,
     local_protection::{RootKey, WrappedRootKey, database_key::WrappedDatabaseKey},
     password::Password,
     random::uniform::uniform_below,
@@ -51,12 +50,14 @@ use super::{
     secrets::{SealedMailbox, Secrets},
 };
 use crate::{
-    error::SdkError,
-    linking::ReceivedCarriedGrant,
+    error::{PasswordCause, SdkError, StoreCause},
     profile::{
         ProfileError, ROTATION_DELAY_USE,
         activation_records::ActivationRecords,
-        devices::{device_id::RECORD_NAME, own_observation::write_activation_baseline},
+        devices::{
+            device_id::RECORD_NAME,
+            own_observation::{ActivationLists, write_activation_baseline},
+        },
         environment::Environment,
         key_protection::{
             Clearing, DraftKeys, Failed, KeyFileTier, Left, StagedFailure, begin_linked_t1,
@@ -81,7 +82,7 @@ pub(super) struct ProfileContent<'a> {
     /// The records of the linking.
     pub(super) records: &'a ActivationRecords,
     /// The `DeviceList` of the provisioning and the one that lists the device.
-    pub(super) lists: (&'a VerifiedDeviceList, &'a VerifiedDeviceList),
+    pub(super) lists: ActivationLists<'a>,
     /// The device's own records, verified (`kept_records::verify`).
     pub(super) own_records: &'a OwnRecords,
 }
@@ -127,14 +128,9 @@ pub(super) fn write_profile(
     let mut lock = ProfileLock::acquire(database_path).map_err(lock_failure)?;
     refuse_anything_at(database_path, ports.stat)?;
     let key_files = KeyFiles::with_kdf_cost(database_path, ports.files, environment.kdf_cost())
-        .map_err(ActivationError::Step)?;
-    clear_an_earlier_attempt(
-        &key_files,
-        &mut lock,
-        environment,
-        (leftovers, database_path),
-    )?;
-    match build_on_its_tier(content, (&key_files, &mut lock), environment) {
+        .map_err(|error| ActivationError::Step(StoreCause(error)))?;
+    clear_an_earlier_attempt(&key_files, &mut lock, environment, leftovers, database_path)?;
+    match build_on_its_tier(content, &key_files, &mut lock, environment) {
         Ok(()) => Ok(lock),
         Err(failure) => {
             let error = activation_error_of(failure);
@@ -156,15 +152,17 @@ pub(super) fn write_profile(
 fn activation_error_of(failure: BuildFailure) -> ActivationError {
     match failure {
         BuildFailure::KeyProtection(error) => ActivationError::KeyProtection(error),
-        BuildFailure::Draft(error) => ActivationError::Step(error),
+        BuildFailure::Draft(error) => ActivationError::Step(StoreCause(error)),
         BuildFailure::Staged(Failed { error, left, .. }) => {
             let lost_the_race = matches!(error, StoreError::KeyFile(KeyFileError::AlreadyExists));
             match left {
                 Left::Nothing if lost_the_race => ActivationError::AlreadyExists,
-                Left::Nothing => ActivationError::Step(error),
-                Left::Stuck(leftover) if lost_the_race => ActivationError::Leftover(leftover),
-                Left::Stuck(_) => ActivationError::Leftover(error),
-                Left::ProfileThere => ActivationError::WrittenUnsynced(error),
+                Left::Nothing => ActivationError::Step(StoreCause(error)),
+                Left::Stuck(leftover) if lost_the_race => {
+                    ActivationError::Leftover(StoreCause(leftover))
+                }
+                Left::Stuck(_) => ActivationError::Leftover(StoreCause(error)),
+                Left::ProfileThere => ActivationError::WrittenUnsynced(StoreCause(error)),
             }
         }
     }
@@ -181,7 +179,8 @@ fn clear_an_earlier_attempt(
     key_files: &KeyFiles<'_>,
     lock: &mut ProfileLock,
     environment: &Environment,
-    (record, database_path): (&LeftoverRecord, &Path),
+    record: &LeftoverRecord,
+    database_path: &Path,
 ) -> Result<(), ActivationError> {
     match clear_incomplete_creation(key_files, lock, environment) {
         Ok(Clearing::Cleared) => {
@@ -194,18 +193,20 @@ fn clear_an_earlier_attempt(
         }
         Err(error) => {
             record.insert(database_path);
-            Err(ActivationError::Leftover(error.into()))
+            Err(ActivationError::Leftover(StoreCause(error.into())))
         }
     }
 }
 
 /// Steps 2 to 4 at the tier of the selection and the first-run choice of
-/// `environment`: the staging database, the key file, the rename. The key file is created exclusively (on T1 from the re-wrap only, never the
+/// `environment`: the staging database, the key file, the rename. The key
+/// file is created exclusively (on T1 from the re-wrap only, never the
 /// draft's password-only wrap); losing the race to another creator is
-/// [`ActivationError::AlreadyExists`] and leaves that creator's key file alone. The rename is the
-/// store's durable promotion, after the key file, never onto a database file and synced before it
-/// counts: a failure before it leaves the key file and the staging file, and a power loss or a
-/// failed sync once it returned leaves the database and its key file.
+/// [`ActivationError::AlreadyExists`] and leaves that creator's key file
+/// alone. The rename is the store's durable promotion, after the key file,
+/// never onto a database file and synced before it counts: a failure before
+/// it leaves the key file and the staging file, and a power loss or a failed
+/// sync once it returned leaves the database and its key file.
 ///
 /// `lock` is the profile lock of the database `key_files` names: the staging
 /// database is created, the key file is created and the staging database renamed
@@ -213,7 +214,8 @@ fn clear_an_earlier_attempt(
 /// record to the key file.
 fn build_on_its_tier(
     content: &ProfileContent<'_>,
-    (key_files, lock): (&KeyFiles<'_>, &mut ProfileLock),
+    key_files: &KeyFiles<'_>,
+    lock: &mut ProfileLock,
     environment: &Environment,
 ) -> Result<(), BuildFailure> {
     let secrets = content.secrets;
@@ -222,58 +224,39 @@ fn build_on_its_tier(
         .password
         .as_ref()
         .ok_or(StoreError::KeyFile(KeyFileError::NoProfile))?;
-    let password = Password::for_set(typed)
-        .map_err(|error| BuildFailure::KeyProtection(ProfileError::Password(error)))?;
+    let password = Password::for_set(typed).map_err(|error| {
+        BuildFailure::KeyProtection(ProfileError::Password(PasswordCause(error)))
+    })?;
     let draft = DraftKeys {
         root_key: &root_key,
         database_key: &database_key,
         password: &password,
     };
-    stage_profile(content, (key_files, lock), environment, |lock| {
+    stage_profile(content, key_files, lock, environment, |lock| {
         begin_linked_t1(key_files, lock, &draft, environment)
     })
 }
 
-/// Steps 2 to 4 on T2: the draft's own wraps. `seed` is
-/// the seed of the linked account (checked against the draft's account before),
-/// sealed in step 2 with the account binding. The scene of the tests that build
-/// a profile the activation would write; it goes through the same staged creation
-/// as the activation itself (`build_on_its_tier`).
+/// Steps 2 to 4 on T2: the draft's own wraps. `content.seed` is the seed of
+/// the linked account (checked against the draft's account before), sealed in
+/// step 2 with the account binding. The scene of the tests that build a
+/// profile the activation would write; it goes through the same staged
+/// creation as the activation itself (`build_on_its_tier`).
 #[cfg(test)]
 pub(super) fn build(
-    secrets: &Secrets,
-    (device_id, seed): (DeviceId, &Seed),
-    (grants, correspondents, records): (
-        &[ReceivedCarriedGrant],
-        &[[u8; ACCOUNT_ID_LEN]],
-        &ActivationRecords,
-    ),
-    (lists, own_records): ((&VerifiedDeviceList, &VerifiedDeviceList), &OwnRecords),
-    (key_files, lock): (&KeyFiles<'_>, &mut ProfileLock),
+    content: &ProfileContent<'_>,
+    key_files: &KeyFiles<'_>,
+    lock: &mut ProfileLock,
 ) -> Result<(), ActivationError> {
-    let content = ProfileContent {
-        secrets,
-        device_id,
-        seed,
-        grants,
-        correspondents,
-        records,
-        lists,
-        own_records,
-    };
-    let (root_key, database_key) = draft_wraps(secrets).map_err(ActivationError::Step)?;
+    let (root_key, database_key) =
+        draft_wraps(content.secrets).map_err(|error| ActivationError::Step(StoreCause(error)))?;
     let environment = crate::profile::environment::ProfileEnvironment::for_open();
-    stage_profile(
-        &content,
-        (key_files, lock),
-        environment.environment(),
-        |_| {
-            Ok(KeyFileTier::PasswordOnly(KeyFile {
-                root_key,
-                database_key,
-            }))
-        },
-    )
+    stage_profile(content, key_files, lock, environment.environment(), |_| {
+        Ok(KeyFileTier::PasswordOnly(KeyFile {
+            root_key,
+            database_key,
+        }))
+    })
     .map_err(activation_error_of)
 }
 
@@ -282,7 +265,8 @@ pub(super) fn build(
 /// the rename.
 fn stage_profile(
     content: &ProfileContent<'_>,
-    (key_files, lock): (&KeyFiles<'_>, &mut ProfileLock),
+    key_files: &KeyFiles<'_>,
+    lock: &mut ProfileLock,
     environment: &Environment,
     begin: impl FnOnce(&mut ProfileLock) -> Result<KeyFileTier<'_>, ProfileError>,
 ) -> Result<(), BuildFailure> {
@@ -370,18 +354,15 @@ fn fill_staging(
     let own_key = device_key
         .public_key()
         .map_err(|_| StoreError::KeyFile(KeyFileError::NoProfile))?;
-    let (provisioning, activation) = content.lists;
     write_activation_baseline(
         database,
-        (provisioning, activation),
+        &content.lists,
         &own_key,
-        (
-            &DraftDelayDraw {
-                root_key,
-                clock: wall_clock,
-            },
-            wall_clock,
-        ),
+        &DraftDelayDraw {
+            root_key,
+            clock: wall_clock,
+        },
+        wall_clock,
     )
     .map_err(|error| baseline_failure(&error))?;
     // The device's own records, after the baseline: the store takes the
@@ -403,7 +384,7 @@ fn refuse_anything_at(
     match stat(database_path) {
         Ok(_) => Err(ActivationError::AlreadyExists),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(ActivationError::Step(StoreError::from(error))),
+        Err(error) => Err(ActivationError::Step(StoreCause(StoreError::from(error)))),
     }
 }
 
@@ -414,7 +395,7 @@ fn lock_failure(error: LockError) -> ActivationError {
     match error {
         LockError::AlreadyHeld => ActivationError::AlreadyExists,
         LockError::TargetRefused(refused) => ActivationError::TargetRefused(refused),
-        LockError::Io(error) => ActivationError::Step(StoreError::from(error)),
+        LockError::Io(error) => ActivationError::Step(StoreCause(StoreError::from(error))),
     }
 }
 
@@ -427,7 +408,7 @@ fn lock_failure(error: LockError) -> ActivationError {
 )]
 fn baseline_failure(error: &SdkError) -> StoreError {
     match *error {
-        SdkError::Store(store) => store,
+        SdkError::Store(StoreCause(store)) => store,
         _ => StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed),
     }
 }
@@ -471,6 +452,8 @@ fn record_registrations(
     Ok(())
 }
 
+#[cfg(test)]
+mod baseline_failure_tests;
 #[cfg(test)]
 mod delay_draw_tests;
 #[cfg(test)]

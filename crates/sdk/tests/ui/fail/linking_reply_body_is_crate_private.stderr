@@ -1,0 +1,11 @@
+error[E0603]: enum `ReplyBody` is private
+ --> tests/ui/fail/linking_reply_body_is_crate_private.rs:4:26
+  |
+4 | use pigeon_sdk::linking::ReplyBody;
+  |                          ^^^^^^^^^ private enum
+  |
+note: the enum `ReplyBody` is defined here
+ --> src/linking.rs
+  |
+  |     CarriedGrant, GrantSender, OwnDevice, ReplyBody, payload, reply_error, write_reply,
+  |                                           ^^^^^^^^^

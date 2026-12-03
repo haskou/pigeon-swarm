@@ -11,8 +11,8 @@ use pigeon_store::{
 };
 
 use crate::profile::{
-    OpenMode, Profile, ProfileError, environment::Environment, environment::ProfileEnvironment,
-    held_lock::HeldLock, stored_seed::SeedSource,
+    OpenMode, OpenRequest, Profile, ProfileError, environment::Environment,
+    environment::ProfileEnvironment, held_lock::HeldLock, stored_seed::SeedSource,
 };
 
 impl Profile {
@@ -32,9 +32,13 @@ impl Profile {
     ) -> Result<Self, ProfileError> {
         Self::open_from(
             crate::profile::error::take_the_lock(database_path)?,
-            (database_path, password),
+            database_path,
+            password,
             SeedSource::Stored,
-            (None, OpenMode::OpenExisting),
+            OpenRequest {
+                device_id: None,
+                mode: OpenMode::OpenExisting,
+            },
             &PlatformFiles,
             environment.environment(),
         )
@@ -69,9 +73,13 @@ impl Profile {
         }
         Self::open_from(
             HeldLock::Held(lock),
-            (database_path, password),
+            database_path,
+            password,
             SeedSource::Stored,
-            (None, OpenMode::OpenExisting),
+            OpenRequest {
+                device_id: None,
+                mode: OpenMode::OpenExisting,
+            },
             &PlatformFiles,
             environment,
         )

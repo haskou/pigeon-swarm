@@ -28,24 +28,36 @@ use super::{
     unlock::t1_locator,
 };
 
-/// Re-wraps the root key of the key file of `files` under `new_password`, after
-/// proving `current_password` (and, on T1, the factor), and stores the new
+/// The password a key file is under and the password it moves to. It borrows
+/// both and derives nothing: a password is a secret.
+pub(in crate::profile) struct PasswordChange<'a, P: ?Sized> {
+    /// The password that unlocks the key file now.
+    pub current: &'a P,
+    /// The password the key file is wrapped under afterwards.
+    pub new: &'a P,
+}
+
+/// Re-wraps the root key of the key file of `files` under the new password,
+/// after proving the current one (and, on T1, the factor), and stores the new
 /// wrap. The cheap checks run before the key file is read: the new password
 /// against the set-time rules (ADR 0002 section 2.2), the old against the
 /// unlock rules. Errors: `Password`, `Protection`, `Store`, `AlreadyOpen`.
 pub(in crate::profile) fn change_password(
     files: &KeyFiles<'_>,
     lock: &mut HeldLock,
-    (current, new): (&str, &str),
+    typed: &PasswordChange<'_, str>,
     environment: &Environment,
 ) -> Result<(), ProfileError> {
-    let new_password = Password::for_set(new)?;
-    let current_password = Password::for_unlock(current)?;
+    let new_password = Password::for_set(typed.new)?;
+    let current_password = Password::for_unlock(typed.current)?;
     let (key_file, locator) = files.read_for_unlock()?;
     let rewrapped = rewrap_root_key(
         &key_file,
         locator.as_ref(),
-        (&current_password, &new_password),
+        &PasswordChange {
+            current: &current_password,
+            new: &new_password,
+        },
         environment,
     )?;
     match lock {
@@ -56,15 +68,14 @@ pub(in crate::profile) fn change_password(
     Ok(())
 }
 
-/// The wrap of the root key of `key_file` under `new_password`, by the kind of
-/// the key file. Nothing is written.
+/// The wrap of the root key of `key_file` under `passwords.new`, by the kind
+/// of the key file. Nothing is written.
 pub(in crate::profile) fn rewrap_root_key(
     key_file: &KeyFile,
     locator: Option<&Locator>,
-    (current_password, new_password): (&Password, &Password),
+    passwords: &PasswordChange<'_, Password>,
     environment: &Environment,
 ) -> Result<WrappedRootKey, ProfileError> {
-    let passwords = (current_password, new_password);
     match FactorKind::from_id(key_file.factor_kind()) {
         Some(FactorKind::None) => rewrap_password_only(key_file, passwords, environment),
         Some(FactorKind::OsKeychain) => {
@@ -77,7 +88,7 @@ pub(in crate::profile) fn rewrap_root_key(
 /// The T2 re-wrap: the password alone, no store is asked.
 fn rewrap_password_only(
     key_file: &KeyFile,
-    (current_password, new_password): (&Password, &Password),
+    passwords: &PasswordChange<'_, Password>,
     environment: &Environment,
 ) -> Result<WrappedRootKey, ProfileError> {
     #[expect(
@@ -87,8 +98,8 @@ fn rewrap_password_only(
     let rewrapped = environment.with(|unlock_environment| {
         pigeon_crypto::local_protection::change_password(
             &key_file.root_key,
-            current_password,
-            new_password,
+            passwords.current,
+            passwords.new,
             unlock_environment,
         )
     })?;
@@ -100,7 +111,7 @@ fn rewrap_password_only(
 fn rewrap_with_os_keychain(
     key_file: &KeyFile,
     locator: Option<&Locator>,
-    (current_password, new_password): (&Password, &Password),
+    passwords: &PasswordChange<'_, Password>,
     environment: &Environment,
 ) -> Result<WrappedRootKey, ProfileError> {
     let locator = t1_locator(locator)?;
@@ -112,8 +123,8 @@ fn rewrap_with_os_keychain(
     let rewrapped = environment.with(|unlock_environment| {
         pigeon_crypto::local_protection::factor_modes::change_password_with_factor(
             &key_file.root_key,
-            current_password,
-            new_password,
+            passwords.current,
+            passwords.new,
             access,
             unlock_environment,
         )

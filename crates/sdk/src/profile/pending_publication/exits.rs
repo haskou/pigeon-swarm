@@ -200,7 +200,7 @@ where
     let bundle = match numbers.bundle_version {
         Some(version) => {
             let own = profile.stored_account()?;
-            resign_bundle(profile, (keys, &own), &device, &kept.bundle, version)?
+            resign_bundle(profile, keys, &own, &device, &kept.bundle, version)?
         }
         None => kept.bundle.clone(),
     };
@@ -221,7 +221,9 @@ where
         profile,
         kept,
         &signed,
-        (&stored, &retired, &held),
+        &stored,
+        &retired,
+        &held,
         Exit::Resign,
     )?;
     Ok(signed)
@@ -270,7 +272,8 @@ pub(super) fn require_unchanged(
 /// profile keeps (ADR 0001 section 2.11), never for the served document's.
 fn resign_bundle(
     profile: &Profile,
-    (keys, own): (&AccountKeys, &Account),
+    keys: &AccountKeys,
+    own: &Account,
     device: &RemoteDevice,
     kept: &DeviceBundle,
     version: u64,

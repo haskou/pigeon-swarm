@@ -34,7 +34,7 @@ use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::key_files::write_user_file;
 use pigeon_proto::{directory::RecordKind, identity_records::NetworkId};
 use pigeon_sdk::{
-    ContactCard, MailboxVault as _, Profile,
+    ContactCard, Profile,
     directory::{DirectoryClient, FetchKind, OwnAccount},
     error::{SdkError, TransportError},
     port::DirectoryConnector,
@@ -189,18 +189,17 @@ fn conflict_doc(holder: &Holder) -> Result<Vec<u8>, ToolError> {
     .map_err(|_| ToolError::Step("cannot sign the conflict document".into()))
 }
 
-/// A scratch profile of the account in a directory that goes away with the
-/// tool (keep the directory alive as long as the profile): the one thing that
-/// makes the permit a publication needs.
-fn scratch_profile(secrets: &Secrets) -> Result<(tempfile::TempDir, Profile), ToolError> {
+/// A scratch profile of the account of `seed`, under `password`, in a directory
+/// that goes away with the tool (keep the directory alive as long as the
+/// profile): the one thing that makes the permit a publication needs.
+fn scratch_profile(
+    seed: &[u8],
+    password: &[u8],
+) -> Result<(tempfile::TempDir, Profile), ToolError> {
     let failure = || ToolError::Step("cannot open the scratch profile".into());
     let directory = tempfile::tempdir().map_err(|_| failure())?;
-    let profile = Profile::open_or_create(
-        &directory.path().join("scratch.db"),
-        secrets.password.as_bytes(),
-        secrets.seed.as_bytes(),
-    )
-    .map_err(|_| failure())?;
+    let profile = Profile::open_or_create(&directory.path().join("scratch.db"), password, seed)
+        .map_err(|_| failure())?;
     Ok((directory, profile))
 }
 
@@ -217,7 +216,8 @@ async fn publish_conflict(args: &[String], secrets: &Secrets) -> Result<(), Tool
     let usage = "publish-conflict --node <address> [--expect-absent]";
     let node = flag_value(args, "--node", usage)?;
     let holder = Holder::of(secrets.seed.as_bytes())?;
-    let (_scratch, profile) = scratch_profile(secrets)?;
+    let (_scratch, profile) =
+        scratch_profile(secrets.seed.as_bytes(), secrets.password.as_bytes())?;
     let mut directory = directory_at(node).await?;
     let refused = publish(
         &mut directory,
@@ -266,8 +266,9 @@ async fn share_classical(args: &[String], secrets: &Secrets) -> Result<(), ToolE
     let shared = shared_account(&holder)?;
     let foreign = foreign_pq()?;
     // Test account D of the shared mothers: no seed of the flow is this one.
-    let reader = OwnAccount::of_seed(&mothers::seed_d().map_err(|_| ToolError::Seed)?)
-        .map_err(|_| ToolError::Seed)?;
+    let (_reader_directory, reader_profile) =
+        scratch_profile(mothers::provisioning_d(), secrets.password.as_bytes())?;
+    let reader = OwnAccount::of_profile(&reader_profile);
 
     // The devices of the account's own list at `list_from`: the same devices
     // the contact trusts under the real account.
@@ -299,7 +300,8 @@ async fn share_classical(args: &[String], secrets: &Secrets) -> Result<(), ToolE
     )
     .map_err(|_| ToolError::Step("cannot sign the list".into()))?;
 
-    let (_scratch, profile) = scratch_profile(secrets)?;
+    let (_scratch, profile) =
+        scratch_profile(secrets.seed.as_bytes(), secrets.password.as_bytes())?;
     let mut directory = directory_at(node).await?;
     for (kind, record) in [
         (RecordKind::IdentityDoc, doc),
@@ -331,7 +333,7 @@ async fn publish(
     record: Vec<u8>,
 ) -> Result<Result<u64, TransportError>, ToolError> {
     let permit = profile
-        .refuse_when_removed()
+        .send_permit_for_test()
         .map_err(|_| ToolError::Step("the scratch profile cannot publish".into()))?;
     Ok(directory.publish_record(kind, record, permit).await)
 }
@@ -363,7 +365,7 @@ async fn serve_conflict(args: &[String], secrets: &Secrets) -> Result<(), ToolEr
         .map_err(|_| ToolError::Step("the served list is not of a contact".into()))?;
 
     let served = profile.accept_contact(&account, &conflict_doc(&holder)?, &honest_list);
-    if !matches!(served, Err(SdkError::PeerRecord(RecordError::WrongAccount))) {
+    if served.err() != Some(SdkError::from(RecordError::WrongAccount)) {
         return Err(ToolError::Step(
             "the contact rules did not refuse the document as another account".into(),
         ));

@@ -10,7 +10,7 @@ use pigeon_crypto::{
 use pigeon_store::offered_keys::OfferedKeys;
 
 use super::Keep;
-use crate::error::SdkError;
+use crate::error::{RecordCause, SdkError};
 
 /// Checks that `signed` records only a change this keep's operation may intend
 /// (ADR 0027 section 2.3): the listing of the key it offers (A9 only), the
@@ -19,11 +19,14 @@ use crate::error::SdkError;
 /// record its own key's revocation. Anything else is a local signing error.
 pub(super) fn check_intended_change(
     keep: &Keep<'_>,
-    (offered_before, own_key): (Option<&OfferedKeys>, &DeviceAuthPublicKey),
+    offered_before: Option<&OfferedKeys>,
+    own_key: &DeviceAuthPublicKey,
     signed: &IntendedDeviceList,
 ) -> Result<(), SdkError> {
     if signed.intended_listing().as_ref() != keep.offered() {
-        return Err(SdkError::OwnRecordInvalid(RecordError::UnknownDevice));
+        return Err(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::UnknownDevice,
+        )));
     }
     let revoked_by_the_user = match keep {
         Keep::Revoking(witness, _) => Some(witness.key(own_key)),
@@ -44,6 +47,8 @@ pub(super) fn check_intended_change(
     if only_known_keys && records_the_users {
         Ok(())
     } else {
-        Err(SdkError::OwnRecordInvalid(RecordError::UnknownDevice))
+        Err(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::UnknownDevice,
+        )))
     }
 }

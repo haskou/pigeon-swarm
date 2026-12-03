@@ -2,7 +2,7 @@
 //! The permitted shape: the SDK reads the record, a rule decides the verdict and the store applies
 //! it in one transaction. The control of the `round_verdict_made_by_hand` and
 //! `due_round_made_by_hand` failures.
-use pigeon_core::rotation::rounds::{due, link};
+use pigeon_core::rotation::rounds::{RoundTime, due, link};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     database::Database,
@@ -12,7 +12,14 @@ use pigeon_store::{
 
 fn probe(database: &Database, mailboxes: &[NetworkId]) {
     let _: Result<(), StoreError> = database.transaction(|transaction| {
-        let (verdict, handles) = due(&read_in(transaction)?, mailboxes, (1_000, 172_800))?;
+        let (verdict, handles) = due(
+            &read_in(transaction)?,
+            mailboxes,
+            RoundTime {
+                now: 1_000,
+                maximum: 172_800,
+            },
+        )?;
         if let Some(verdict) = verdict {
             apply_in(transaction, verdict)?;
         }

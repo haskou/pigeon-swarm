@@ -73,7 +73,6 @@ use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
     identity_records::device_list::{DeviceStatus, VerifiedDeviceList},
-    write_grant::WriteGrant,
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::timer::TokioTimer;
@@ -83,12 +82,12 @@ use pigeon_platform::{
 };
 use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::{
-    ContactCard, DeviceAccount, InboxOutcome, LinkingCode, MailboxVault as _, Messenger, NodeRoles,
-    Profile, PublishRequest,
+    ContactCard, DeviceAccount, InboxOutcome, LinkingCode, Messenger, NodeRoles, Profile,
+    PublishRequest,
     directory::{DirectoryClient, FetchKind, OwnAccount},
     linking::{
-        CarriedGrant, GrantSender, LinkingState, NewDeviceLinking, NodeAddresses, OwnDevice,
-        ReplyEvent, ReplyOutcome, StepFour, WaitEnd, Watch,
+        LinkingState, NewDeviceLinking, NodeAddresses, ReplyEvent, ReplyOutcome, StepFour, WaitEnd,
+        Watch,
     },
     linking_code::CheckCode,
     messenger::Delivery,
@@ -98,7 +97,7 @@ use pigeon_sdk::{
 use pigeon_store::own_mailboxes::OwnMailbox;
 use support::displayed_seed::confirm_new_identity;
 use support::mailboxes::registered_mailbox;
-use support::networks::{lower_network, network};
+use support::networks::network;
 use support::node_process::NodeProcess;
 
 const NETWORK: &[u8] = b"public";
@@ -211,7 +210,7 @@ async fn replicate_records(profile: &Profile, account_id: &AccountId, from: &str
         for address in to {
             directory_of(address)
                 .await
-                .publish_record(kind, bytes.clone(), profile.refuse_when_removed().unwrap())
+                .publish_record(kind, bytes.clone(), profile.send_permit_for_test().unwrap())
                 .await
                 .unwrap();
         }
@@ -365,16 +364,6 @@ impl Flow {
     ) -> OwnMailbox {
         let existing = &self.existing;
         let mailbox = registered_mailbox(&existing.profile, self.node(EXISTING_DEVICE_NODE)).await;
-        let existing_key = existing.profile.device_public_key().unwrap();
-        let carried = CarriedGrant::new(
-            GrantSender::of_device(&existing.account_id, &existing_key),
-            WriteGrant::new(
-                lower_network(),
-                mailbox.mailbox_id(),
-                mailbox.write_key(),
-                mailbox.registration_version(),
-            ),
-        );
         let existing_linking = existing.profile.linking().clone();
         let offer = existing_linking
             .lock()
@@ -389,30 +378,13 @@ impl Flow {
             "the step-2 check code is shown in four groups"
         );
         let confirmed = offer.confirm_displayed_match();
-        let records = existing
+        let authorization = existing
             .profile
-            .published_records(&existing.account_id)
-            .unwrap()
+            .authorize(EXISTING_PASSWORD.as_bytes())
             .unwrap();
-        let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
-        let receipt = existing_linking
-            .lock()
-            .await
-            .send(
-                confirmed,
-                existing
-                    .profile
-                    .authorize(EXISTING_PASSWORD.as_bytes())
-                    .unwrap(),
-                &existing.profile,
-                &OwnDevice {
-                    account: &existing.handle,
-                    identity_doc,
-                    device_list,
-                    verified_device_list: records.device_list(),
-                },
-                vec![carried],
-            )
+        let receipt = existing
+            .profile
+            .send_linking(confirmed, authorization)
             .await
             .expect("E9");
         assert_eq!(
@@ -694,7 +666,7 @@ impl Flow {
             "the device holds the grant the contact's first message carried, so it writes by Put"
         );
         control_of(&mut contact_inbox).await;
-        assert_eq!(contact.profile.received_grants().unwrap().len(), 1);
+        assert_eq!(contact.profile.received_grants_for_test().unwrap().len(), 1);
 
         // 3. The second message: `Put` where a grant is held, the intro queue
         // elsewhere.
@@ -841,7 +813,7 @@ async fn a_second_device_is_linked_by_qr_and_exchanges_first_messages_with_a_con
 /// The next message `inbox` yields, its sender confirmed or not, skipping
 /// control messages.
 fn grant_count(device: &Device) -> usize {
-    device.profile.received_grants().unwrap().len()
+    device.profile.received_grants_for_test().unwrap().len()
 }
 
 /// The contact card that `pigeon-cli receive` writes once its inbox is ready;

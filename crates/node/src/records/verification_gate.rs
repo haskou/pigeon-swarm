@@ -15,9 +15,9 @@
 //! class. Defaults and ranges are recorded in spec 4.5; the derivation of the job
 //! bound is on [`DIRECTORY_JOBS_RANGE`].
 
-use std::num::NonZeroUsize;
 #[cfg(test)]
 use std::sync::Arc;
+use std::{num::NonZeroUsize, ops::RangeInclusive};
 
 use pigeon_crypto::signature_gate::Gated;
 #[cfg(test)]
@@ -26,13 +26,14 @@ use pigeon_crypto::signature_gate::VerificationGate;
 use super::RecordStoreError;
 #[cfg(test)]
 use super::device_list::AccountKeyLookup;
+use crate::flag_range::{OutOfRange, nonzero_usize};
 #[cfg(test)]
 use pigeon_crypto::identity_records::AccountKeys;
 #[cfg(test)]
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
 /// Valid `--max-concurrent-record-verifications`.
-pub const LIMIT_RANGE: (u32, u32) = (1, 256);
+pub const LIMIT_RANGE: RangeInclusive<u32> = 1..=256;
 /// The most the default limit reaches, whatever the machine: half of the
 /// available parallelism, rounded up, but at most this (spec 4.5).
 pub const DEFAULT_LIMIT_CAP: u32 = 64;
@@ -43,17 +44,18 @@ pub const FALLBACK_LIMIT: u32 = 1;
 pub const DEFAULT_QUEUE: u32 = 64;
 /// Valid `--max-queued-record-verifications`; zero is refused, because a queue of
 /// zero would erase the wait queue (spec 4.5).
-pub const QUEUE_RANGE: (u32, u32) = (1, 1_024);
+pub const QUEUE_RANGE: RangeInclusive<u32> = 1..=1_024;
 /// The default `--max-directory-jobs`, per class (spec 4.5): 32 MiB of requests
 /// at most over both classes, at 64 KiB each.
 pub const DEFAULT_DIRECTORY_JOBS: u32 = 256;
-/// Valid `--max-directory-jobs`: from one up to this (spec 4.5). The top must exceed the top of the limit plus the top of the
-/// queue, 256 + 1024 = 1280, or valid limit and queue pairs could never start;
-/// 2048 does. At the top the node spawns up to 4097 blocking threads on demand
-/// (`2 x 2048 + 1`) and holds up to 256 MiB of requests over both classes
-/// (4096 requests of 64 KiB). The floor of one is harmless: the pair check
-/// refuses a bound that does not exceed the limit plus the queue.
-pub const DIRECTORY_JOBS_RANGE: (u32, u32) = (1, 2_048);
+/// Valid `--max-directory-jobs`: from one up to this (spec 4.5). The top must
+/// exceed the top of the limit plus the top of the queue, 256 + 1024 = 1280, or
+/// valid limit and queue pairs could never start; 2048 does. At the top the
+/// node spawns up to 4097 blocking threads on demand (`2 x 2048 + 1`) and holds
+/// up to 256 MiB of requests over both classes (4096 requests of 64 KiB). The
+/// floor of one is harmless: the pair check refuses a bound that does not
+/// exceed the limit plus the queue.
+pub const DIRECTORY_JOBS_RANGE: RangeInclusive<u32> = 1..=2_048;
 
 /// Blocking threads the directory share of the node needs beside its jobs: the
 /// intro expiry sweep. The mailbox job classes add their own threads in
@@ -82,6 +84,16 @@ pub enum VerificationLimitsError {
     JobsNotAboveLimitPlusQueue,
 }
 
+impl From<OutOfRange> for VerificationLimitsError {
+    fn from(refused: OutOfRange) -> Self {
+        Self::OutOfRange {
+            flag: refused.flag,
+            min: refused.min,
+            max: refused.max,
+        }
+    }
+}
+
 /// The limit on concurrent record verifications, the size of its wait queue and
 /// the bound of directory jobs per class, validated as a set. Every number is at
 /// least one.
@@ -108,10 +120,13 @@ impl VerificationLimits {
         available_parallelism: Option<NonZeroUsize>,
     ) -> Result<Self, VerificationLimitsError> {
         let limit = limit.unwrap_or_else(|| Self::default_limit(available_parallelism));
-        let limit = in_range("--max-concurrent-record-verifications", limit, LIMIT_RANGE)?;
-        let queue = in_range("--max-queued-record-verifications", queue, QUEUE_RANGE)?;
-        let directory_jobs =
-            in_range("--max-directory-jobs", directory_jobs, DIRECTORY_JOBS_RANGE)?;
+        let limit = nonzero_usize("--max-concurrent-record-verifications", limit, &LIMIT_RANGE)?;
+        let queue = nonzero_usize("--max-queued-record-verifications", queue, &QUEUE_RANGE)?;
+        let directory_jobs = nonzero_usize(
+            "--max-directory-jobs",
+            directory_jobs,
+            &DIRECTORY_JOBS_RANGE,
+        )?;
         // `usize` sums of values of at most 2048: no overflow.
         if directory_jobs.get() <= limit.get() + queue.get() {
             return Err(VerificationLimitsError::JobsNotAboveLimitPlusQueue);
@@ -187,23 +202,6 @@ pub(super) fn refused_or_busy<E>(gated: Gated<E>) -> Result<E, RecordStoreError>
         Gated::Refused(refusal) => Ok(refusal),
         Gated::Busy => Err(RecordStoreError::VerificationsBusy),
     }
-}
-
-/// `value` as a nonzero count if it is inside `range`.
-fn in_range(
-    flag: &'static str,
-    value: u32,
-    range: (u32, u32),
-) -> Result<NonZeroUsize, VerificationLimitsError> {
-    let (min, max) = range;
-    let out_of_range = VerificationLimitsError::OutOfRange { flag, min, max };
-    if !(min..=max).contains(&value) {
-        return Err(out_of_range);
-    }
-    usize::try_from(value)
-        .ok()
-        .and_then(NonZeroUsize::new)
-        .ok_or(out_of_range)
 }
 
 /// A gate with room for every test that does not test the gate: 64 permits and

@@ -1,0 +1,11 @@
+error[E0603]: function `resume_new_device_keys` is private
+ --> tests/ui/fail/resume_new_device_keys_is_crate_private.rs:4:35
+  |
+4 | use pigeon_sdk::new_device_draft::resume_new_device_keys;
+  |                                   ^^^^^^^^^^^^^^^^^^^^^^ private function
+  |
+note: the function `resume_new_device_keys` is defined here
+ --> src/new_device_draft.rs
+  |
+  | pub(crate) use self::publish::resume_new_device_keys;
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -15,10 +15,8 @@ use crate::support::faulty::{FaultPlan, Faulty, Op, Rule};
 use crate::support::ids::sdk_device;
 use pigeon_proto::directory::{DeviceBundle, DirectoryRequest};
 use pigeon_sdk::{
-    ProfileError,
     directory::FetchKind,
-    new_device_draft::{publish_new_device_keys, resume_new_device_keys},
-    profile::NodeFaultCause,
+    new_device_draft::publish_new_device_keys,
     recovery::{GateResult, Removal, StuckExit, begin_recovery_in},
 };
 
@@ -59,7 +57,7 @@ async fn served_list(address: &str, account: &Account) -> VerifiedDeviceList {
         .fetch_device_list(*account_id.as_bytes())
         .await
         .unwrap()
-        .for_recovery(&crate::support::test_seed::from_provisioning(SEED_TEXT).unwrap())
+        .of_contact(support::another_account())
         .unwrap();
     VerifiedDeviceList::verify(&list, doc.keys(), None).unwrap()
 }
@@ -81,11 +79,14 @@ async fn the_key_goes_on_beyond_the_window(profile: &Profile, plan: &FaultPlan, 
 }
 
 /// The candidate of the account of the seed, found at `address`.
-async fn found_candidate(address: &str) -> pigeon_sdk::recovery::RecoveryCandidate {
+async fn found_candidate(
+    address: &str,
+    seed_text: &str,
+) -> pigeon_sdk::recovery::RecoveryCandidate {
     begin_recovery_in(
         &Libp2pConnector,
         address,
-        std::str::from_utf8(SEED_TEXT).unwrap(),
+        seed_text,
         support::test_cost_environment(),
     )
     .await
@@ -109,6 +110,7 @@ async fn linked_new_device_restored_beyond_the_window_exits_and_recovers() {
         .expect("activation");
     let address = scene.world.addresses[0].clone();
     let account = &scene.world.existing.account;
+    let seed_text = scene.world.existing.seed_text.as_str();
     let (connector, plan) = losing_the_batch_answer();
 
     // The publication reaches the node and its batch answer is lost: the
@@ -117,32 +119,10 @@ async fn linked_new_device_restored_beyond_the_window_exits_and_recovers() {
         publish_new_device_keys(&linked, &profile, &connector, &address, 2, &SystemClock).await;
     assert!(published.is_err());
     the_key_goes_on_beyond_the_window(&profile, &plan, &address).await;
-    // The resend now meets the real floor and refuses with the cause.
-    let resumed = resume_new_device_keys(
-        &crate::support::test_seed::from_provisioning(SEED_TEXT).unwrap(),
-        &profile,
-        &Libp2pConnector,
-        &address,
-        2,
-        &SystemClock,
-    )
-    .await;
-    assert!(
-        matches!(
-            resumed,
-            Err(pigeon_sdk::new_device_draft::PublishKeysError::Profile(
-                ProfileError::PublicationNodeFault {
-                    cause: NodeFaultCause::BeyondWindow,
-                    ..
-                }
-            ))
-        ),
-        "a floor beyond the window is a node fault"
-    );
     drop(linked);
     drop(profile);
 
-    let candidate = found_candidate(&address).await;
+    let candidate = found_candidate(&address, seed_text).await;
     let preview = candidate
         .preview_stuck_publication(&database, super::memory_draft::PASSWORD.as_bytes())
         .unwrap();
@@ -175,7 +155,7 @@ async fn linked_new_device_restored_beyond_the_window_exits_and_recovers() {
     );
 
     // The user recovers on the same path: a fresh key.
-    let recovered = found_candidate(&address)
+    let recovered = found_candidate(&address, seed_text)
         .await
         .activate(
             &Libp2pConnector,

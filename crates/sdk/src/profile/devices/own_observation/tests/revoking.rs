@@ -17,7 +17,11 @@ use pigeon_crypto::{
 };
 
 use super::{Scene, device, new_key};
-use crate::{error::SdkError, linking::OfferedListing, own_list::RevocationWitness};
+use crate::{
+    error::{RecordCause, SdkError},
+    linking::OfferedListing,
+    own_list::RevocationWitness,
+};
 
 /// A profile that kept version 2 of its account: this device and a sibling. The
 /// sibling was learned from a received list, which raised its own notice.
@@ -66,7 +70,9 @@ fn refused_as_a_signing_error(result: &Result<(), SdkError>) {
     assert!(
         matches!(
             result,
-            Err(SdkError::OwnRecordInvalid(RecordError::UnknownDevice))
+            Err(SdkError::OwnRecordInvalid(RecordCause(
+                RecordError::UnknownDevice
+            )))
         ),
         "got {result:?}"
     );

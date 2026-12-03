@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The reviewer's counterexamples to the own-device revoke rotation, at its
-//! crash points and races (spec section 4.5.7; rows W5, W8 and W9 of section
-//! 3.2.1; ADR 0021 sections 2.3 and 2.6): the shapes that the tests of the
-//! parent module, of the executor's unit scene and of flow F07 do not try.
-//! Each test names its shape and the wrong result it catches:
+//! Counterexamples to the own-device revoke rotation, at its crash points and
+//! races (spec section 4.5.7; rows W5, W8 and W9 of section 3.2.1; ADR 0021
+//! sections 2.3 and 2.6): the shapes that the tests of the parent module, of
+//! the executor's unit scene and of flow F07 do not try. Each test names its
+//! shape and the wrong result it catches:
 //!
 //! - the app stops after the new key is stored and before a class U node took
 //!   it, at two opens in a row: a restart rotates again (a version and a key
@@ -34,7 +34,7 @@ use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::{mailbox_id::MailboxId, mailbox_v1::ErrorCode};
 use pigeon_sdk::{
-    InboxOutcome, MailboxVault as _, Messenger, NodeRoles,
+    InboxOutcome, Messenger, NodeRoles,
     error::{SdkError, TransportError},
     messenger::{
         GrantQueue, MIN_RECEIVE_POLL_INTERVAL, PendingStep, RotationGrantDelivery,
@@ -44,9 +44,10 @@ use pigeon_sdk::{
 };
 
 use super::{
-    MESSAGE_WAIT, PAST_EVERY_DEADLINE, Rotating, add_each_others_card, kept_versions, run_outcomes,
+    MESSAGE_WAIT, PASSWORD, PAST_EVERY_DEADLINE, Rotating, add_each_others_card, kept_versions,
+    run_outcomes,
 };
-use crate::grants::Contact;
+use crate::support::contact::Contact;
 use crate::support::faulty::{Connection, FaultPlan, Faulty, Op, Rule};
 use crate::support::{self, networks::network, node_process::NodeProcess};
 
@@ -119,7 +120,7 @@ impl Due {
     async fn new() -> Self {
         let (node, address) = NodeProcess::identities_and_mailboxes();
         let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
-        let rotating = Rotating::published_at(&address).await;
+        let rotating = Rotating::published_at(&address, PASSWORD).await;
         let correspondent = Contact::published_at(&address).await;
         Self {
             _node: node,
@@ -130,27 +131,21 @@ impl Due {
         }
     }
 
-    /// The mailbox as this device stores it now: its version and write key.
-    fn stored(&self) -> pigeon_store::own_mailboxes::OwnMailbox {
-        self.rotating.profile.load(&network()).unwrap().unwrap()
-    }
-
     /// The version this device recorded as taken by the node.
     fn registered(&self) -> Option<u64> {
         self.rotating
             .profile
-            .registered_version(&self.stored(), &self.address)
+            .registered_version_for_test(&self.rotating.mailbox(), &self.address)
             .unwrap()
     }
 }
 
-/// Crash point S1 (after the one transaction that stores
-/// version 2 and its key, before any class U node took it), met at two opens
-/// in a row: each restart resumes on the stored version and key and makes no
-/// further one, and the node keeps version 1 meanwhile. Once a class U node is
-/// reachable the same key is registered, the round completes and the grant
-/// carries version 2; the node then takes that key and refuses the one the
-/// revoked device holds.
+/// The crash point after the one transaction that stores version 2 and its key,
+/// before any class U node took it, met at two opens in a row: each restart
+/// resumes on the stored version and key and makes no further one, and the node
+/// keeps version 1 meanwhile. Once a class U node is reachable the same key is
+/// registered, the round completes and the grant carries version 2; the node
+/// then takes that key and refuses the one the revoked device holds.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_crash_after_the_new_key_and_before_its_registration_resumes_on_that_key_across_restarts()
 {
@@ -175,9 +170,9 @@ async fn a_crash_after_the_new_key_and_before_its_registration_resumes_on_that_k
         .unwrap();
         let _own_inbox = own.publish_inbox(&network(), &due.roles).await.unwrap();
         add_each_others_card(&own, &other, &due.roles).await;
-        due.stored()
+        due.rotating.mailbox()
     };
-    due.rotating.revoke_a_sibling(&due.address).await;
+    due.rotating.revoke_a_listed_device(&due.address, 2).await;
     due.rotating.clock.advance(PAST_EVERY_DEADLINE);
     let mut stored_key = None;
     for open in 0..2 {
@@ -193,7 +188,7 @@ async fn a_crash_after_the_new_key_and_before_its_registration_resumes_on_that_k
             "open {open}: no class U node, the round waits"
         );
         drop(own);
-        let stored = due.stored();
+        let stored = due.rotating.mailbox();
         assert_eq!(stored.registration_version(), 2, "open {open}: version 2");
         let key = MailboxWriteKey::public_key(stored.write_key()).unwrap();
         assert_eq!(
@@ -221,7 +216,7 @@ async fn a_crash_after_the_new_key_and_before_its_registration_resumes_on_that_k
         vec![RoundOutcome::Completed]
     );
 
-    let stored = due.stored();
+    let stored = due.rotating.mailbox();
     assert_eq!(stored.registration_version(), 2, "no further version");
     assert_eq!(
         Some(MailboxWriteKey::public_key(stored.write_key()).unwrap()),
@@ -278,7 +273,7 @@ async fn a_crash_after_the_messages_were_queued_and_before_the_round_completed_s
         .unwrap();
         let _own_inbox = own.publish_inbox(&network(), &due.roles).await.unwrap();
         add_each_others_card(&own, &other, &due.roles).await;
-        due.rotating.revoke_a_sibling(&due.address).await;
+        due.rotating.revoke_a_listed_device(&due.address, 2).await;
         due.rotating.clock.advance(PAST_EVERY_DEADLINE);
         let delivery = RotationGrantDelivery::new(&own, &due.roles);
         let report = own
@@ -297,7 +292,7 @@ async fn a_crash_after_the_messages_were_queued_and_before_the_round_completed_s
             "the round was not marked complete"
         );
     }
-    let crashed = due.stored();
+    let crashed = due.rotating.mailbox();
     assert_eq!(crashed.registration_version(), 2);
     assert_eq!(due.registered(), Some(2), "the node took version 2");
     let read = other_inbox
@@ -320,7 +315,7 @@ async fn a_crash_after_the_messages_were_queued_and_before_the_round_completed_s
         vec![RoundOutcome::Completed]
     );
 
-    let stored = due.stored();
+    let stored = due.rotating.mailbox();
     assert_eq!(stored.registration_version(), 2, "no second version");
     assert_eq!(
         MailboxWriteKey::public_key(stored.write_key()).unwrap(),
@@ -381,7 +376,7 @@ async fn assert_one_key(due: &Due, first: &pigeon_store::own_mailboxes::OwnMailb
             .is_empty(),
         "no round is due once the race settled"
     );
-    let stored = due.stored();
+    let stored = due.rotating.mailbox();
     assert!(stored.registration_version() >= 2, "the mailbox rotated");
     assert_eq!(
         due.registered(),
@@ -416,9 +411,9 @@ async fn an_inbox_opened_while_the_rotation_runs_leaves_the_device_and_the_node_
         )
         .unwrap();
         drop(own.publish_inbox(&network, &due.roles).await.unwrap());
-        due.stored()
+        due.rotating.mailbox()
     };
-    due.rotating.revoke_a_sibling(&due.address).await;
+    due.rotating.revoke_a_listed_device(&due.address, 2).await;
     due.rotating.clock.advance(PAST_EVERY_DEADLINE);
     {
         let own = Messenger::new(
@@ -454,9 +449,9 @@ async fn two_rotation_runs_at_once_leave_the_device_and_the_node_on_one_key() {
         )
         .unwrap();
         drop(own.publish_inbox(&network, &due.roles).await.unwrap());
-        due.stored()
+        due.rotating.mailbox()
     };
-    due.rotating.revoke_a_sibling(&due.address).await;
+    due.rotating.revoke_a_listed_device(&due.address, 2).await;
     due.rotating.clock.advance(PAST_EVERY_DEADLINE);
     {
         let at_open = Messenger::new(

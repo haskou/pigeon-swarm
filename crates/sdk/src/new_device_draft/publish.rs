@@ -18,7 +18,7 @@
 pub(super) mod build;
 mod resume;
 
-pub use self::resume::resume_new_device_keys;
+pub(crate) use self::resume::resume_new_device_keys;
 
 use pigeon_core::registration::{FIRST_VERSION, PublicationRoom};
 use pigeon_crypto::{
@@ -70,13 +70,13 @@ pub struct PublishedKeys {
 #[non_exhaustive]
 pub enum PublishKeysError {
     /// The profile is not the device the linking listed (another device id or
-    /// another device key), or, for [`resume_new_device_keys`], it holds no
+    /// another device key), or, for `resume_new_device_keys`, it holds no
     /// record of the listing that listed it, so it was not activated by a
     /// linking. Nothing was sent.
     #[error("the profile is not the device the linking listed")]
     NotTheLinkedProfile,
     /// The node holds no `IdentityDoc` of the account of the seed
-    /// ([`resume_new_device_keys`]). Nothing was sent.
+    /// (`resume_new_device_keys`). Nothing was sent.
     #[error("the node serves no identity document of the account")]
     IdentityNotServed,
     /// The node holds no `DeviceList` of the account. Nothing was sent; try
@@ -117,7 +117,7 @@ pub enum PublishKeysError {
         may_move_after: u64,
     },
     /// The seed is not the account the profile is bound to
-    /// ([`resume_new_device_keys`]). Nothing was sent.
+    /// (`resume_new_device_keys`). Nothing was sent.
     #[error("the seed is not the account of the profile")]
     SeedNotTheProfileAccount,
     /// The profile could not give or keep the publication.
@@ -264,7 +264,7 @@ pub(crate) async fn publish_through<N: DirectoryNode>(
         ),
     };
     let sent =
-        send_publication::<_, PublishKeysError>(directory, profile, (facts.keys, clock), pending)
+        send_publication::<_, PublishKeysError>(directory, profile, facts.keys, clock, pending)
             .await?;
     Ok(PublishedKeys {
         account_id: *facts.account_id.as_bytes(),
@@ -333,7 +333,8 @@ fn start<N: DirectoryNode>(
     let built = build::build(
         facts,
         profile,
-        (&directory.node_peer_id(), node_address),
+        &directory.node_peer_id(),
+        node_address,
         room,
         FIRST_VERSION,
         clock,

@@ -19,6 +19,7 @@ use super::*;
 use pigeon_core::error::CoreError;
 use pigeon_crypto::error::CryptoError;
 
+use crate::error::CoreCause;
 use crate::{linking::InboxOutcome, profile::InboxError};
 
 /// Alice sent a first message to Carol and to Mallory, and each opened it: this
@@ -103,8 +104,8 @@ async fn a_header_naming_a_verified_contact_on_an_attacker_session_is_refused_wi
     assert!(
         matches!(
             refusal,
-            Some(InboxError::Receive(ReceiveError::Core(CoreError::Crypto(
-                CryptoError::DecryptionFailed
+            Some(InboxError::Receive(ReceiveError::Core(CoreCause(
+                CoreError::Crypto(CryptoError::DecryptionFailed)
             ))))
         ),
         "the blob opens on no session of Carol: nothing is returned: {refusal:?}"
@@ -130,8 +131,8 @@ async fn a_first_message_whose_header_names_a_verified_contact_is_refused_with_n
     assert!(
         matches!(
             refusal,
-            Some(InboxError::Receive(ReceiveError::Core(CoreError::Crypto(
-                CryptoError::UntrustedIdentity
+            Some(InboxError::Receive(ReceiveError::Core(CoreCause(
+                CoreError::Crypto(CryptoError::UntrustedIdentity)
             ))))
         ),
         "the identity inside the message is not Carol's: nothing is returned: {refusal:?}"

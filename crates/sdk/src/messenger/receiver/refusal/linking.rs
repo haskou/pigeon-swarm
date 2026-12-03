@@ -13,6 +13,7 @@
 //! or unreachable from a blob, so it is retryable and the blob is kept.
 
 use super::{Refusal, of_crypto_error};
+use crate::error::CryptoCause;
 use crate::linking::LinkingError;
 
 /// The class of `error`.
@@ -24,7 +25,7 @@ pub(super) fn of_linking_error(error: &LinkingError) -> Refusal {
         | LinkingError::ReplyKeyKnown
         | LinkingError::ReplyGrantForUnknownNetwork
         | LinkingError::AnotherDeviceAnswered => Refusal::Permanent,
-        LinkingError::Crypto(error) => of_crypto_error(*error),
+        LinkingError::Crypto(CryptoCause(error)) => of_crypto_error(*error),
         LinkingError::NoNodeAddress
         | LinkingError::Code(_)
         | LinkingError::PeerIdMismatch

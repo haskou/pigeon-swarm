@@ -32,7 +32,7 @@ use pigeon_store::{
 };
 
 use crate::{
-    error::SdkError,
+    error::{SdkError, StoreCause},
     profile::{Profile, devices::own_records::PublishedRecords, transaction::SWAP_ROUNDS},
 };
 
@@ -41,10 +41,10 @@ use crate::{
 const fn lost_swap(error: &SdkError) -> bool {
     matches!(
         error,
-        SdkError::Store(
+        SdkError::Store(StoreCause(
             StoreError::OwnDevice(OwnDeviceError::ObservedSetChanged)
                 | StoreError::OwnRecord(OwnRecordError::OwnRecordsChanged)
-        )
+        ))
     )
 }
 
@@ -61,7 +61,7 @@ impl Profile {
         bytes: &[u8],
     ) -> Result<(), SdkError> {
         let served = VerifiedOwnList::verify(bytes.to_vec(), keys).ok();
-        self.observe_attempts(account_id, keys, (bytes, served.as_ref()))?;
+        self.observe_attempts(account_id, keys, bytes, served.as_ref())?;
         if served.is_some() {
             self.lists_fetched.mark_served();
         }
@@ -75,11 +75,12 @@ impl Profile {
         &self,
         account_id: &AccountId,
         keys: &AccountKeys,
-        (bytes, served): (&[u8], Option<&VerifiedOwnList>),
+        bytes: &[u8],
+        served: Option<&VerifiedOwnList>,
     ) -> Result<(), SdkError> {
         for _ in 0..SWAP_ROUNDS {
             match self.transact(|transaction| {
-                self.observe_and_adopt_in(transaction, account_id, keys, (bytes, served))
+                self.observe_and_adopt_in(transaction, account_id, keys, bytes, served)
             }) {
                 Ok(change) => {
                     self.report(change);
@@ -89,7 +90,9 @@ impl Profile {
                 Err(other) => return Err(other),
             }
         }
-        Err(SdkError::Store(OwnDeviceError::ObservedSetChanged.into()))
+        Err(SdkError::Store(StoreCause(
+            OwnDeviceError::ObservedSetChanged.into(),
+        )))
     }
 
     /// One transaction: the observation, then the adoption on its transition.
@@ -98,7 +101,8 @@ impl Profile {
         transaction: &Transaction<'_>,
         account_id: &AccountId,
         keys: &AccountKeys,
-        (bytes, served): (&[u8], Option<&VerifiedOwnList>),
+        bytes: &[u8],
+        served: Option<&VerifiedOwnList>,
     ) -> Result<Option<ChangeId>, SdkError> {
         let observed = self.observe_received_own_list_in(transaction, account_id, keys, bytes)?;
         if let (Some(served), Some(transition)) = (served, observed.transition.as_ref()) {

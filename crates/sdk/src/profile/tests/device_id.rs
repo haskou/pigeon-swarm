@@ -2,34 +2,31 @@
 //! The device id a profile keeps: a real `SQLCipher` profile with the
 //! production Argon2id, a real seed and real accounts.
 
+use crate::error::StoreCause;
 use crate::identifiers::DeviceId as SdkDeviceId;
 use crate::profile::environment::ProfileEnvironment;
 use crate::profile::environment::kdf_cost_of_this_build;
-use crate::test_files;
+use crate::test_files::{self, sibling};
 use crate::test_seed::device_id as id;
 use std::path::PathBuf;
 
 use super::*;
-use crate::profile::{StoredRecord, create::create, devices::device_id::RECORD_NAME};
+use crate::profile::{
+    StoredRecord,
+    create::{NewDevice, create},
+    devices::device_id::RECORD_NAME,
+    open::staging::CreatedBy,
+};
 use pigeon_store::{
     contacts::SignedRecord,
     error::KeyFileError,
     own_records::{self, Observed, OwnRecords},
 };
 
-const SEED: &[u8] = pigeon_crypto::mothers::provisioning_a();
 const PASSWORD: &[u8] = b"device id test password";
 
 fn path(directory: &tempfile::TempDir) -> PathBuf {
     directory.path().join("profile.db")
-}
-
-/// `<db>.creating`, the staging database of a creation: the file the platform's
-/// `SiblingFile::Staging` names.
-fn staging_of(database: &std::path::Path) -> PathBuf {
-    let mut name = database.as_os_str().to_owned();
-    name.push(".creating");
-    name.into()
 }
 
 /// How many entries `directory` holds besides the lock sidecar `<db>.lock`
@@ -199,14 +196,15 @@ fn create_database(
         return Err(ProfileError::AlreadyOpen);
     };
     let files = KeyFiles::with_kdf_cost(path, &PlatformFiles, kdf_cost_of_this_build())?;
-    create_database_as(path, requested, (&files, &mut lock))
+    create_database_as(path, requested, &files, &mut lock)
 }
 
 /// As [`create_database`] over the given key files and lock.
 fn create_database_as(
     path: &std::path::Path,
     requested: Option<DeviceId>,
-    (files, lock): (&KeyFiles<'_>, &mut ProfileLock),
+    files: &KeyFiles<'_>,
+    lock: &mut ProfileLock,
 ) -> Result<Database, ProfileError> {
     let password = std::str::from_utf8(PASSWORD).unwrap();
     #[expect(
@@ -218,7 +216,10 @@ fn create_database_as(
         lock,
         password,
         &seed(),
-        (requested, false),
+        NewDevice {
+            requested,
+            created_by: CreatedBy::Open,
+        },
         path,
         &Environment::for_open(),
     )?;
@@ -254,19 +255,19 @@ fn creation_leaves_no_staging_file_behind() {
     create_database(&new_path, Some(id(2))).unwrap();
 
     assert!(new_path.is_file());
-    assert!(!staging_of(&new_path).exists());
+    assert!(!sibling(&new_path, ".creating").exists());
 }
 
 #[test]
 fn a_staging_file_left_by_a_crashed_creation_is_replaced() {
     let directory = tempfile::tempdir().unwrap();
     let new_path = directory.path().join("second.db");
-    test_files::write(staging_of(&new_path), b"left by a crash").unwrap();
+    test_files::write(sibling(&new_path, ".creating"), b"left by a crash").unwrap();
 
     let database = create_database(&new_path, Some(id(3))).unwrap();
 
     assert_eq!(&*database.get(RECORD_NAME).unwrap().unwrap(), &[3]);
-    assert!(!staging_of(&new_path).exists());
+    assert!(!sibling(&new_path, ".creating").exists());
 }
 
 /// A directory at the database path is no database file the creation could
@@ -283,21 +284,19 @@ fn a_creation_over_a_directory_at_the_database_path_is_refused_before_it_writes_
     assert!(
         matches!(
             refused,
-            Err(ProfileError::Store(StoreError::StorageMissingOrPresent))
+            Err(ProfileError::Store(StoreCause(
+                StoreError::StorageMissingOrPresent
+            )))
         ),
         "{:?}",
         refused.err()
     );
     assert!(new_path.is_dir());
-    assert!(!staging_of(&new_path).exists());
+    assert!(!sibling(&new_path, ".creating").exists());
     assert!(
-        !std::path::PathBuf::from(format!("{}.rootkey", new_path.display())).exists(),
+        !sibling(&new_path, ".rootkey").exists(),
         "no key file is stranded beside a directory"
     );
-}
-
-fn seed() -> Seed {
-    crate::test_seed::from_provisioning(SEED).unwrap()
 }
 
 #[test]
@@ -306,17 +305,15 @@ fn creating_a_profile_where_one_exists_is_refused_and_leaves_it_whole() {
     let made = open_as(&path(&directory), id(2)).unwrap();
     drop(made);
 
-    let refused = {
-        Profile::create_with_seed_as_device(
-            &path(&directory),
-            PASSWORD,
-            &seed(),
-            id(2),
-            &crate::profile::environment::ProfileEnvironment::for_open(),
-        )
-        .err()
-        .unwrap()
-    };
+    let refused = Profile::create_with_seed_as_device(
+        &path(&directory),
+        PASSWORD,
+        &seed(),
+        id(2),
+        &crate::profile::environment::ProfileEnvironment::for_open(),
+    )
+    .err()
+    .unwrap();
 
     assert!(matches!(refused, ProfileError::AlreadyExists));
     assert_eq!(
@@ -329,16 +326,14 @@ fn creating_a_profile_where_one_exists_is_refused_and_leaves_it_whole() {
 fn creating_a_profile_where_none_exists_makes_one_with_the_given_id() {
     let directory = tempfile::tempdir().unwrap();
 
-    let made = {
-        Profile::create_with_seed_as_device(
-            &path(&directory),
-            PASSWORD,
-            &seed(),
-            id(3),
-            &crate::profile::environment::ProfileEnvironment::for_open(),
-        )
-        .unwrap()
-    };
+    let made = Profile::create_with_seed_as_device(
+        &path(&directory),
+        PASSWORD,
+        &seed(),
+        id(3),
+        &crate::profile::environment::ProfileEnvironment::for_open(),
+    )
+    .unwrap();
 
     assert_eq!(made.device_id(), SdkDeviceId::from_crypto(id(3)));
 }
@@ -348,10 +343,9 @@ fn opening_the_existing_profile_keeps_its_id_and_creates_nothing_new() {
     let directory = tempfile::tempdir().unwrap();
     drop(open_as(&path(&directory), id(2)).unwrap());
 
-    let reopened = {
+    let reopened =
         Profile::open_existing_in(&path(&directory), PASSWORD, &ProfileEnvironment::for_open())
-            .unwrap()
-    };
+            .unwrap();
 
     assert_eq!(reopened.device_id(), SdkDeviceId::from_crypto(id(2)));
 }
@@ -360,15 +354,14 @@ fn opening_the_existing_profile_keeps_its_id_and_creates_nothing_new() {
 fn opening_an_existing_profile_where_there_is_none_creates_no_file() {
     let directory = tempfile::tempdir().unwrap();
 
-    let refused = {
+    let refused =
         Profile::open_existing_in(&path(&directory), PASSWORD, &ProfileEnvironment::for_open())
             .err()
-            .unwrap()
-    };
+            .unwrap();
 
     assert!(matches!(
         refused,
-        ProfileError::Store(StoreError::KeyFile(KeyFileError::NoProfile))
+        ProfileError::Store(StoreCause(StoreError::KeyFile(KeyFileError::NoProfile)))
     ));
     assert_eq!(files_without_the_lock(&directory), 0);
 }
@@ -389,68 +382,57 @@ fn a_creator_that_loses_the_race_for_the_key_file_is_told_the_profile_exists_and
 {
     let directory = tempfile::tempdir().unwrap();
 
-    let refused = {
-        Profile::open_in_as(
-            &path(&directory),
-            PASSWORD,
-            &seed(),
-            (Some(id(2)), OpenMode::CreateNew),
-            &Forwarding(LosesTheCreateRace),
-            &Environment::for_open(),
-        )
-        .err()
-        .unwrap()
-    };
+    let refused = Profile::open_in_as(
+        &path(&directory),
+        PASSWORD,
+        &seed(),
+        OpenRequest {
+            device_id: Some(id(2)),
+            mode: OpenMode::CreateNew,
+        },
+        &Forwarding(LosesTheCreateRace),
+        &Environment::for_open(),
+    )
+    .err()
+    .unwrap();
 
     assert!(matches!(refused, ProfileError::AlreadyExists));
     assert_eq!(files_without_the_lock(&directory), 0);
 }
 
-/// The creation of a profile removes and renames
-/// its staging database only through the store, under the lock of that very
-/// database; handed the lock of another database it touches no file, and a
-/// staging file left by a crash stays for the holder of the right lock.
+/// The creation of a profile removes and renames its staging database only
+/// through the store, under the lock of that very database; handed the lock of
+/// another database it touches no file, and a staging file left by a crash
+/// stays for the holder of the right lock.
 #[test]
 fn a_creation_handed_the_lock_of_another_database_touches_no_staging_file() {
     let directory = tempfile::tempdir().unwrap();
     let new_path = directory.path().join("second.db");
-    test_files::write(staging_of(&new_path), b"left by a crash").unwrap();
+    test_files::write(sibling(&new_path, ".creating"), b"left by a crash").unwrap();
     let files =
         KeyFiles::with_kdf_cost(&new_path, &PlatformFiles, kdf_cost_of_this_build()).unwrap();
     let mut lock_of_another = ProfileLock::acquire(&directory.path().join("third.db")).unwrap();
 
-    let refused = create_database_as(&new_path, Some(id(2)), (&files, &mut lock_of_another));
+    let refused = create_database_as(&new_path, Some(id(2)), &files, &mut lock_of_another);
 
     assert!(
         matches!(
             refused,
-            Err(ProfileError::Store(StoreError::KeyFile(
+            Err(ProfileError::Store(StoreCause(StoreError::KeyFile(
                 KeyFileError::LockOfAnotherDatabase
-            )))
+            ))))
         ),
         "{:?}",
         refused.err()
     );
     assert_eq!(
-        std::fs::read(staging_of(&new_path)).unwrap(),
+        std::fs::read(sibling(&new_path, ".creating")).unwrap(),
         b"left by a crash"
     );
     assert!(!new_path.exists());
 }
 
 // ---- The creation promotes through the port ----
-
-/// What the promotion of the staging database does on [`RecordedCreation`].
-#[derive(Clone, Copy)]
-enum Promotion {
-    /// The real promotion.
-    Real,
-    /// Fails with `PermissionDenied` before anything is renamed.
-    FailsBefore,
-    /// Renames through the real port, then fails as a failed sync of the
-    /// directory would.
-    FailsAfterTheRename,
-}
 
 /// A step of the creation that [`RecordedCreation`] records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -461,20 +443,14 @@ enum Recorded {
     Promoted,
 }
 
-/// The real file system, except the promotion (as `promote` says); the
-/// create of the key file and every promotion are recorded in order.
+/// The real file system; the create of the key file and every promotion are
+/// recorded in order. The promotion fails with `PermissionDenied` when asked;
+/// what the creation clears after a failure is the tests of
+/// `key_protection::staged`.
+#[derive(Default)]
 struct RecordedCreation {
-    promote: Promotion,
+    promotion_is_denied: bool,
     recorded: std::cell::RefCell<Vec<Recorded>>,
-}
-
-impl RecordedCreation {
-    fn promoting(promote: Promotion) -> Self {
-        Self {
-            promote,
-            recorded: std::cell::RefCell::new(Vec::new()),
-        }
-    }
 }
 
 impl FileOverrides for RecordedCreation {
@@ -491,14 +467,10 @@ impl FileOverrides for RecordedCreation {
 
     fn promote_staging(&self, promotion: StagingPromotion<'_>) -> std::io::Result<()> {
         self.recorded.borrow_mut().push(Recorded::Promoted);
-        match self.promote {
-            Promotion::Real => PlatformFiles.promote_staging(promotion),
-            Promotion::FailsBefore => Err(std::io::ErrorKind::PermissionDenied.into()),
-            Promotion::FailsAfterTheRename => {
-                PlatformFiles.promote_staging(promotion)?;
-                Err(std::io::ErrorKind::InvalidInput.into())
-            }
+        if self.promotion_is_denied {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
         }
+        PlatformFiles.promote_staging(promotion)
     }
 }
 
@@ -511,80 +483,50 @@ fn create_over(
         &path(directory),
         PASSWORD,
         &seed(),
-        (Some(id(2)), OpenMode::CreateNew),
+        OpenRequest {
+            device_id: Some(id(2)),
+            mode: OpenMode::CreateNew,
+        },
         files,
         &Environment::for_open(),
     )
 }
 
-/// Case 20: the error of a promotion that fails before the rename is the
-/// error of the creation, and the staging file goes with the key file written
-/// beside it (the clearing of the creation's error arm).
-#[test]
-fn a_creation_whose_promotion_fails_is_the_error_of_the_promotion_and_removes_its_staging_file() {
-    let directory = tempfile::tempdir().unwrap();
-    let files = Forwarding(RecordedCreation::promoting(Promotion::FailsBefore));
-
-    let refused = create_over(&directory, &files);
-
-    assert!(
-        matches!(
-            refused,
-            Err(ProfileError::Store(StoreError::Io(
-                std::io::ErrorKind::PermissionDenied
-            )))
-        ),
-        "{:?}",
-        refused.err()
-    );
-    assert!(!staging_of(&path(&directory)).exists());
-    assert!(!path(&directory).exists());
-    let key_file = std::path::PathBuf::from(format!("{}.rootkey", path(&directory).display()));
-    assert!(
-        !key_file.exists(),
-        "the key file of the failed creation is cleared"
-    );
-}
-
-/// Case 21 (mutant M12: the result of the promotion dropped): a sync that
-/// fails after the rename fails the creation, and the profile it wrote opens
-/// with the password.
-#[test]
-fn a_creation_whose_directory_sync_fails_is_an_error_and_the_profile_opens_with_the_password() {
-    let directory = tempfile::tempdir().unwrap();
-    let files = Forwarding(RecordedCreation::promoting(Promotion::FailsAfterTheRename));
-
-    let refused = create_over(&directory, &files);
-
-    assert!(
-        matches!(
-            refused,
-            Err(ProfileError::Store(StoreError::Io(
-                std::io::ErrorKind::InvalidInput
-            )))
-        ),
-        "{:?}",
-        refused.err()
-    );
-    let reopened = {
-        Profile::open_existing_in(&path(&directory), PASSWORD, &ProfileEnvironment::for_open())
-            .unwrap()
-    };
-    assert_eq!(reopened.device_id(), SdkDeviceId::from_crypto(id(2)));
-}
-
-/// Case 22: the key file is created before the staging database is promoted,
+/// The key file is created before the staging database is promoted,
 /// so a power loss between the two leaves no database without a key file.
 #[test]
 fn a_creation_creates_the_key_file_before_it_promotes_the_staging_database() {
     let directory = tempfile::tempdir().unwrap();
-    let files = Forwarding(RecordedCreation::promoting(Promotion::Real));
+    let files = Forwarding(RecordedCreation::default());
 
     create_over(&directory, &files).unwrap();
 
     assert_eq!(
         *files.recorded.borrow(),
         [Recorded::KeyFileCreated, Recorded::Promoted]
+    );
+}
+
+/// The error of a refused promotion is the error of the creation.
+#[test]
+fn a_creation_whose_promotion_is_refused_is_the_error_of_the_promotion() {
+    let directory = tempfile::tempdir().unwrap();
+    let files = Forwarding(RecordedCreation {
+        promotion_is_denied: true,
+        ..RecordedCreation::default()
+    });
+
+    let refused = create_over(&directory, &files);
+
+    assert!(
+        matches!(
+            refused,
+            Err(ProfileError::Store(StoreCause(StoreError::Io(
+                std::io::ErrorKind::PermissionDenied
+            ))))
+        ),
+        "{:?}",
+        refused.err()
     );
 }
 
@@ -624,9 +566,9 @@ fn an_unconfirmed_open_with_a_seed_where_there_is_no_profile_creates_nothing() {
 
     assert!(matches!(
         refused,
-        Some(ProfileError::Store(StoreError::KeyFile(
+        Some(ProfileError::Store(StoreCause(StoreError::KeyFile(
             KeyFileError::NoProfile
-        )))
+        ))))
     ));
     assert_eq!(files_without_the_lock(&directory), 0);
 }

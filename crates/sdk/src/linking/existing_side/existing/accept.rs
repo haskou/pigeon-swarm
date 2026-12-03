@@ -15,7 +15,10 @@
 //! Every failure after the reply decrypted ends the linking and wipes the pending state with the
 //! held reply in it.
 
-use pigeon_core::envelope::{Envelope, TEMPORARY_SENDER_CLAIM};
+use pigeon_core::{
+    envelope::{Envelope, TEMPORARY_SENDER_CLAIM},
+    linking::reply::{ConfirmedReply, ParsedReply, read_padded_reply},
+};
 use pigeon_crypto::{
     identity_records::{
         device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc,
@@ -26,7 +29,7 @@ use pigeon_crypto::{
 
 use super::ExistingDevice;
 use crate::identifiers::DeviceAuthPublicKey;
-use crate::linking::{ConfirmedReply, LinkingError, ParsedReply, read_padded_reply};
+use crate::linking::{LinkingError, reply_error};
 use crate::profile::devices::grants::gate::network_listed;
 
 /// What one blob did to the pending linking.
@@ -64,15 +67,16 @@ impl AcceptedReply {
 
     /// The write grants of the new device's own mailboxes, ascending by
     /// network id, each for a network of the account.
+    #[cfg(test)]
     #[must_use]
-    pub fn grants(&self) -> &[ReceivedWriteGrant] {
+    pub(crate) fn grants(&self) -> &[ReceivedWriteGrant] {
         &self.grants
     }
 
     /// Consumes the reply and returns the device key and the grants, which the
     /// caller then owns (and wipes on drop).
     #[must_use]
-    pub fn into_parts(self) -> (DeviceAuthPublicKey, Vec<ReceivedWriteGrant>) {
+    pub(crate) fn into_parts(self) -> (DeviceAuthPublicKey, Vec<ReceivedWriteGrant>) {
         (self.device_key, self.grants)
     }
 }
@@ -120,7 +124,7 @@ impl ExistingDevice {
             }
             Err(error) => {
                 self.pending = None;
-                Err(LinkingError::ReplyUnreadable(error))
+                Err(LinkingError::ReplyUnreadable(reply_error(error)))
             }
         }
     }
@@ -202,6 +206,7 @@ fn check_reply(
     identity_doc: &VerifiedIdentityDoc,
 ) -> Result<AcceptedReply, LinkingError> {
     let (device_key, grants) = reply.into_parts();
+    let device_key = DeviceAuthPublicKey::from_crypto(device_key);
     if &device_key == temporary_key {
         return Err(LinkingError::ReplyKeyIsTemporary);
     }

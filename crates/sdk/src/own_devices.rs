@@ -100,6 +100,17 @@ impl OwnDeviceRow {
     pub fn fingerprint(&self) -> DeviceFingerprint {
         DeviceFingerprint::of(&self.key)
     }
+
+    /// [`rows_from`] for the tests of a front end, which show every state.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn rows_for_test(
+        held: &DeviceSet,
+        observed: &ObservedSet,
+        own_key: &DeviceAuthPublicKey,
+    ) -> Vec<Self> {
+        rows_from(held, observed, own_key)
+    }
 }
 
 /// The rows of the keys `held` (the held own list, the join of the lists this
@@ -107,7 +118,7 @@ impl OwnDeviceRow {
 /// each: a pure function of the three values, with no read and no network.
 /// `own_key` is the key of this device.
 #[must_use]
-pub fn rows_from(
+pub(crate) fn rows_from(
     held: &DeviceSet,
     observed: &ObservedSet,
     own_key: &DeviceAuthPublicKey,

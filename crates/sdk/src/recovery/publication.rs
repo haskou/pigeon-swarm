@@ -25,7 +25,7 @@ use pigeon_store::error::{PrekeyError, StoreError};
 use super::error::RecoveryError;
 use crate::{
     directory::DirectoryClient,
-    error::SdkError,
+    error::{SdkError, StoreCause},
     identity::Published,
     port::DirectoryNode,
     profile::{
@@ -78,9 +78,10 @@ pub(super) fn to_publish(
     match profile.publication_state()? {
         PublicationState::Fresh => ToPublish::fresh(profile, one_time_prekeys),
         PublicationState::Interrupted(pending) => Ok(ToPublish::Again(pending)),
-        PublicationState::Published => {
-            Err(SdkError::Store(StoreError::Prekey(PrekeyError::PrivatePrekeysAlreadyHeld)).into())
-        }
+        PublicationState::Published => Err(SdkError::Store(StoreCause(StoreError::Prekey(
+            PrekeyError::PrivatePrekeysAlreadyHeld,
+        )))
+        .into()),
     }
 }
 
@@ -139,7 +140,8 @@ pub(super) async fn publish_device_keys<N: DirectoryNode>(
     let sent = send_publication::<_, RecoveryError>(
         directory,
         profile,
-        (request.keys, request.clock),
+        request.keys,
+        request.clock,
         pending,
     )
     .await?;
@@ -204,7 +206,8 @@ pub(super) fn sign_publication<N: DirectoryNode>(
         room,
         profile.permitted_signer()?,
         &mut bundle.private_prekeys,
-        (&node_peer_id, FIRST_VERSION),
+        &node_peer_id,
+        FIRST_VERSION,
     )?;
     let pending = PendingPublication::new(
         node_peer_id,

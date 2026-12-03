@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     directory::{DirectoryClient, FetchKind},
-    error::SdkError,
+    error::{RecordCause, SdkError},
     identifiers::NetworkId,
     peer::verify_identity_doc,
     port::DirectoryConnector,
@@ -153,8 +153,8 @@ pub async fn begin_recovery_in<C: DirectoryConnector>(
         .await?
         .ok_or(RecoveryError::DeviceListMissing)?
         .for_recovery(&seed)?;
-    let list =
-        VerifiedOwnList::verify(served, identity_doc.keys()).map_err(RecoveryError::DeviceList)?;
+    let list = VerifiedOwnList::verify(served, identity_doc.keys())
+        .map_err(|error| RecoveryError::DeviceList(RecordCause(error)))?;
     Ok(RecoveryCandidate {
         seed,
         account_id,
@@ -173,7 +173,9 @@ pub async fn begin_recovery_in<C: DirectoryConnector>(
 )]
 fn identity_doc_error(error: SdkError) -> RecoveryError {
     match error {
-        SdkError::PeerRecord(record) => RecoveryError::IdentityDoc(record),
+        SdkError::PeerRecord(RecordCause(record)) => {
+            RecoveryError::IdentityDoc(RecordCause(record))
+        }
         other => RecoveryError::Sdk(other),
     }
 }

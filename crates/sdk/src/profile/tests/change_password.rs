@@ -17,10 +17,13 @@ use pigeon_crypto::{
     password::Password,
 };
 use pigeon_platform::keystore::{Availability, FactorSourceError, KeyLossReason, TemporaryReason};
+use pigeon_store::error::StoreError;
 use pigeon_store::key_files::{KeyFile, KeyFiles, PlatformFiles};
 
+use crate::error::{PasswordCause, ProtectionCause, StoreCause};
+
 use super::super::{
-    key_protection::{KeyStoreClass, rewrap_root_key},
+    key_protection::{KeyStoreClass, PasswordChange, rewrap_root_key},
     test_environment::{CountingKeyStore, Script, StoreCall, with_key_store},
 };
 use super::helpers::kind_on_disk;
@@ -95,9 +98,9 @@ fn is_remove(call: &StoreCall) -> bool {
 fn is_wrong_password_or_factor(result: &Result<Profile, ProfileError>) -> bool {
     matches!(
         result,
-        Err(ProfileError::Protection(
+        Err(ProfileError::Protection(ProtectionCause(
             LocalProtectionError::WrongPasswordOrFactor
-        ))
+        )))
     )
 }
 
@@ -167,7 +170,9 @@ fn a_refused_change_changes_nothing() {
             is_expected: |error| {
                 matches!(
                     error,
-                    ProfileError::Protection(LocalProtectionError::WrongPasswordOrFactor)
+                    ProfileError::Protection(ProtectionCause(
+                        LocalProtectionError::WrongPasswordOrFactor
+                    ))
                 )
             },
             still_opens: true,
@@ -176,7 +181,12 @@ fn a_refused_change_changes_nothing() {
             name: "a_new_password_that_cannot_be_set_changes_nothing",
             current: PASSWORD.as_bytes(),
             new: b"",
-            is_expected: |error| matches!(error, ProfileError::Password(PasswordError::Empty)),
+            is_expected: |error| {
+                matches!(
+                    error,
+                    ProfileError::Password(PasswordCause(PasswordError::Empty))
+                )
+            },
             still_opens: false,
         },
         Case {
@@ -245,7 +255,15 @@ fn a_failed_key_file_write_keeps_the_old_password_valid() {
         &Environment::without_raise(),
     );
 
-    assert!(matches!(failed, Err(ProfileError::Store(_))));
+    assert!(
+        matches!(
+            failed,
+            Err(ProfileError::Store(StoreCause(StoreError::Io(
+                std::io::ErrorKind::Other
+            ))))
+        ),
+        "{failed:?}"
+    );
     assert_eq!(files_of(directory.path()), before);
     drop(profile);
     assert!(
@@ -323,9 +341,9 @@ fn a_t1_change_with_a_wrong_password_changes_nothing() {
 
     assert!(matches!(
         refused,
-        Err(ProfileError::Protection(
+        Err(ProfileError::Protection(ProtectionCause(
             LocalProtectionError::WrongPasswordOrFactor
-        ))
+        )))
     ));
     assert_eq!(files_of(directory.path()), before);
     assert_eq!(store.count(is_remove), 0);
@@ -344,9 +362,9 @@ fn a_t1_change_with_a_wrong_factor_changes_nothing_and_is_one_error_with_a_wrong
 
     assert!(matches!(
         refused,
-        Err(ProfileError::Protection(
+        Err(ProfileError::Protection(ProtectionCause(
             LocalProtectionError::WrongPasswordOrFactor
-        ))
+        )))
     ));
     assert_eq!(files_of(directory.path()), before);
     assert_eq!(store.count(is_remove), 0);
@@ -397,7 +415,7 @@ fn a_new_password_that_cannot_be_set_asks_the_store_nothing() {
 
     assert!(matches!(
         refused,
-        Err(ProfileError::Password(PasswordError::Empty))
+        Err(ProfileError::Password(PasswordCause(PasswordError::Empty)))
     ));
     assert_eq!(store.calls(), calls_before);
 }
@@ -451,7 +469,10 @@ fn a_t1_key_file_without_its_locator_is_key_loss_and_asks_the_store_nothing() {
         rewrap_root_key(
             &key_file,
             None,
-            (&current, &new),
+            &PasswordChange {
+                current: &current,
+                new: &new,
+            },
             &Environment::without_raise(),
         )
     })
@@ -477,7 +498,10 @@ fn a_wrap_of_another_kind_is_wrong_adapter_and_the_store_is_asked_nothing() {
         rewrap_root_key(
             &key_file,
             None,
-            (&current, &new),
+            &PasswordChange {
+                current: &current,
+                new: &new,
+            },
             &Environment::without_raise(),
         )
     })
@@ -486,9 +510,9 @@ fn a_wrap_of_another_kind_is_wrong_adapter_and_the_store_is_asked_nothing() {
 
     assert!(matches!(
         refused,
-        ProfileError::Protection(LocalProtectionError::Factor(
+        ProfileError::Protection(ProtectionCause(LocalProtectionError::Factor(
             pigeon_crypto::factor::FactorError::Temporary(TemporaryReason::WrongAdapter)
-        ))
+        )))
     ));
     assert_eq!(store.calls(), Vec::<StoreCall>::new());
 }

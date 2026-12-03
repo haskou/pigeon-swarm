@@ -19,7 +19,7 @@ use super::{
     doc::{AcceptedDoc, route_doc},
     route::{AcceptedList, Routed, route_list},
 };
-use crate::error::SdkError;
+use crate::error::{PeerRecordKind, RecordCause, SdkError};
 
 /// Where the records an acceptance decides on come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,7 +227,7 @@ fn decide(source: Source, routed: Routed) -> Result<Outcome, SdkError> {
             accepted,
             learned: true,
             refusal: fork.then_some(SdkError::PeerEquivocation {
-                kind: RecordKind::DeviceList,
+                kind: PeerRecordKind(RecordKind::DeviceList),
             }),
         }),
         Routed::NothingNew { kept, stale: None } => Ok(Outcome::Keep(kept)),
@@ -237,10 +237,12 @@ fn decide(source: Source, routed: Routed) -> Result<Outcome, SdkError> {
         } => match source {
             Source::Resolved => Ok(Outcome::Keep(kept)),
             Source::Attached if received < known => Ok(Outcome::Keep(kept)),
-            Source::Served | Source::Attached => Err(SdkError::PeerRecord(RecordError::NotNewer {
-                received,
-                known,
-            })),
+            Source::Served | Source::Attached => {
+                Err(SdkError::PeerRecord(RecordCause(RecordError::NotNewer {
+                    received,
+                    known,
+                })))
+            }
         },
     }
 }

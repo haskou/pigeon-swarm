@@ -150,9 +150,8 @@ fn stored_tuple(database: &Path) -> StoredTuple {
 fn is_wrong_password(result: &Result<Profile, ProfileError>) -> bool {
     matches!(
         result,
-        Err(ProfileError::Protection(
-            LocalProtectionError::WrongPasswordOrFactor
-        ))
+        Err(ProfileError::Protection(cause))
+            if cause.to_string() == LocalProtectionError::WrongPasswordOrFactor.to_string()
     )
 }
 
@@ -194,9 +193,8 @@ fn contract(environment: fn() -> ProfileEnvironment) {
     assert!(!key_file_of(&database).exists(), "the key file is removed");
     assert!(matches!(
         Profile::open_existing_in(&database, NEW_PASSWORD, &environment()),
-        Err(ProfileError::Store(StoreError::KeyFile(
-            KeyFileError::NoProfile
-        )))
+        Err(ProfileError::Store(cause))
+            if cause.to_string() == StoreError::KeyFile(KeyFileError::NoProfile).to_string()
     ));
 }
 
@@ -251,12 +249,15 @@ fn creating_default_entries() -> [(&'static str, DefaultEntry); 5] {
     ]
 }
 
+/// The text of the cause of a key file the store cannot read.
+fn malformed_key_file() -> String {
+    StoreError::KeyFile(KeyFileError::KeyFileMalformed).to_string()
+}
+
 fn is_malformed_key_file<T>(result: &Result<T, ProfileError>) -> bool {
     matches!(
         result,
-        Err(ProfileError::Store(StoreError::KeyFile(
-            KeyFileError::KeyFileMalformed
-        )))
+        Err(ProfileError::Store(cause)) if cause.to_string() == malformed_key_file()
     )
 }
 
@@ -337,9 +338,8 @@ fn activate_at(
 fn is_malformed_key_file_of_a_recovery<T>(result: &Result<T, RecoveryError>) -> bool {
     matches!(
         result,
-        Err(RecoveryError::Profile(ProfileError::Store(
-            StoreError::KeyFile(KeyFileError::KeyFileMalformed)
-        )))
+        Err(RecoveryError::Profile(ProfileError::Store(cause)))
+            if cause.to_string() == malformed_key_file()
     )
 }
 
@@ -644,9 +644,8 @@ mod test_cost {
         assert!(
             matches!(
                 resumed,
-                Err(RecoveryError::Sdk(pigeon_sdk::error::SdkError::Store(
-                    StoreError::Prekey(PrekeyError::PrivatePrekeysAlreadyHeld)
-                )))
+                Err(RecoveryError::Sdk(error))
+                    if error == StoreError::Prekey(PrekeyError::PrivatePrekeysAlreadyHeld).into()
             ),
             "the resume opened the test-cost profile and refused a second publication"
         );

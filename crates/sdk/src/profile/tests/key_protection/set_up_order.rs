@@ -2,6 +2,7 @@
 //! The order of the T1 set-up and the state each crash point c1 to c5 leaves behind.
 
 use super::*;
+use crate::error::StoreCause;
 
 #[test]
 fn a_crash_after_the_record_before_create_item_leaves_a_listed_name_and_no_item() {
@@ -134,7 +135,7 @@ fn a_failed_locator_or_key_file_write_keeps_the_entry_and_the_sdk_removes_nothin
 
         assert!(matches!(
             failed,
-            Err(ProfileError::Store(StoreError::Io(_)))
+            Err(ProfileError::Store(StoreCause(StoreError::Io(_))))
         ));
         assert_eq!(store.count(is_remove), 0, "the sdk removes nothing");
         assert_eq!(listed(&path), Some(vec![name.clone()]));
@@ -165,7 +166,7 @@ fn a_key_file_linked_whose_write_reports_failure_is_cleared_and_its_item_removed
 
     assert!(matches!(
         failed,
-        Err(ProfileError::Store(StoreError::Io(_)))
+        Err(ProfileError::Store(StoreCause(StoreError::Io(_))))
     ));
     for suffix in [KEY_FILE, T1_LOCATOR, ".creating"] {
         assert!(!sibling(&path, suffix).exists(), "{suffix} is gone");

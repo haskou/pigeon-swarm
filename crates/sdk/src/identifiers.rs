@@ -13,7 +13,6 @@ mod network;
 mod safety_number;
 
 pub use device::{DeviceId, RegistrationId};
-pub(crate) use device_key::DEVICE_KEY_BYTES;
 pub use device_key::{DeviceAuthPublicKey, DeviceFingerprint};
 pub use network::NetworkId;
 pub use safety_number::SafetyNumber;

@@ -16,15 +16,10 @@
 //! imports this module; this module never imports `prekeys`.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
-use pigeon_crypto::{
-    clock::Clock, device::DeviceId, prekeys::PrivatePrekeys, registration_id::RegistrationId,
-};
-use pigeon_store::{
-    database::Database,
-    error::{PrekeyError, StoreError},
-};
+use pigeon_crypto::{clock::Clock, prekeys::PrivatePrekeys};
+use pigeon_store::error::{PrekeyError, StoreError};
 
-use super::{Profile, ProfileError, capability::Vault, wall_clock::unix_seconds};
+use super::{Profile, ProfileError, wall_clock::unix_seconds};
 use crate::error::SdkError;
 
 mod custody;
@@ -177,26 +172,6 @@ pub(in crate::profile) fn stamp_seconds(clock: &dyn Clock) -> Result<u64, SdkErr
         .ok()
         .filter(|seconds| *seconds != 0)
         .ok_or(SdkError::ClockUnusable)
-}
-
-/// Wipes the retired one-time prekeys whose 30 days have passed at `clock`
-/// (`retired`); called by `Profile::settle_prekey_custody` after the open's
-/// reads and refills, when every held id is a used id. Errors: a damaged list,
-/// `PublicationChanged`, or the sealed-set errors; nothing is wiped.
-pub(super) fn wipe_retired_prekeys(
-    database: &Database,
-    (vault, registration_id, device_id): (&Vault, RegistrationId, DeviceId),
-    clock: &dyn Clock,
-) -> Result<(), ProfileError> {
-    retired::wipe_due(
-        database,
-        &retired::WipedDevice {
-            vault,
-            registration_id,
-            device_id,
-        },
-        clock,
-    )
 }
 
 #[cfg(test)]

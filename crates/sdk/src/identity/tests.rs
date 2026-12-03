@@ -30,6 +30,7 @@ use pigeon_store::error::{OwnRecordError, PrekeyError, StoreError};
 use super::*;
 use pigeon_proto::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode};
 
+use crate::error::{ConfirmCause, CoreCause, StoreCause};
 use crate::profile::test_environment::a_locked_store;
 use crate::test_seed::publish_request;
 use crate::{
@@ -153,7 +154,9 @@ fn a_seed_that_was_never_shown_cannot_be_confirmed() {
     let result = pending.confirm("abcd");
     assert!(matches!(
         result,
-        Err(SdkError::SeedConfirmation(ConfirmError::NotDisplayed))
+        Err(SdkError::SeedConfirmation(ConfirmCause(
+            ConfirmError::NotDisplayed
+        )))
     ));
 }
 
@@ -337,9 +340,9 @@ async fn more_prekeys_than_one_batch_holds_publish_nothing() {
         .await;
     assert!(matches!(
         result,
-        Err(SdkError::Store(StoreError::Prekey(
+        Err(SdkError::Store(StoreCause(StoreError::Prekey(
             PrekeyError::HeldPrekeysOverCap
-        )))
+        ))))
     ));
     assert_eq!(
         directory.into_node().requests,
@@ -361,11 +364,11 @@ async fn an_empty_network_id_publishes_nothing() {
         .await;
     assert!(matches!(
         result,
-        Err(SdkError::Core(CoreError::Record(RecordError::Encoding(
-            RecordEncodingError::FieldLength {
+        Err(SdkError::Core(CoreCause(CoreError::Record(
+            RecordError::Encoding(RecordEncodingError::FieldLength {
                 field: RecordField::NetworkId,
                 len: 0
-            }
+            })
         ))))
     ));
     assert_eq!(
@@ -600,9 +603,9 @@ async fn a_held_set_that_does_not_open_stops_the_publication_before_anything_is_
 
     assert!(matches!(
         result,
-        Err(SdkError::Store(StoreError::Prekey(
+        Err(SdkError::Store(StoreCause(StoreError::Prekey(
             PrekeyError::PrivatePrekeysDoNotOpen
-        )))
+        ))))
     ));
     assert_eq!(
         directory.into_node().requests,
@@ -623,9 +626,9 @@ async fn a_second_publication_is_refused_and_the_first_set_stays_intact() {
 
     assert!(matches!(
         result,
-        Err(SdkError::Store(StoreError::Prekey(
+        Err(SdkError::Store(StoreCause(StoreError::Prekey(
             PrekeyError::PrivatePrekeysAlreadyHeld
-        )))
+        ))))
     ));
     assert_eq!(second.into_node().requests, Vec::<DirectoryRequest>::new());
     let mut held = created.identity.profile.held_one_time_prekey_ids().unwrap();
@@ -651,9 +654,9 @@ async fn a_publication_above_the_cap_of_held_prekeys_is_refused_with_the_cap_err
 
     assert!(matches!(
         result,
-        Err(SdkError::Store(StoreError::Prekey(
+        Err(SdkError::Store(StoreCause(StoreError::Prekey(
             PrekeyError::HeldPrekeysOverCap
-        )))
+        ))))
     ));
     assert_eq!(
         directory.into_node().requests,
@@ -725,7 +728,9 @@ fn a_set_sealed_for_another_registration_id_is_a_store_error_not_a_wrong_passwor
     assert!(
         matches!(
             error,
-            ProfileError::Store(StoreError::Prekey(PrekeyError::PrivatePrekeysDoNotOpen))
+            ProfileError::Store(StoreCause(StoreError::Prekey(
+                PrekeyError::PrivatePrekeysDoNotOpen
+            )))
         ),
         "got {error:?}"
     );
@@ -747,7 +752,9 @@ fn a_set_sealed_for_another_device_id_is_a_store_error_not_a_wrong_password() {
     assert!(
         matches!(
             error,
-            ProfileError::Store(StoreError::Prekey(PrekeyError::PrivatePrekeysDoNotOpen))
+            ProfileError::Store(StoreCause(StoreError::Prekey(
+                PrekeyError::PrivatePrekeysDoNotOpen
+            )))
         ),
         "got {error:?}"
     );
@@ -852,9 +859,9 @@ async fn records_signed_again_at_the_stored_version_stop_the_publication_before_
 
     assert!(matches!(
         result,
-        Err(SdkError::Store(StoreError::OwnRecord(
+        Err(SdkError::Store(StoreCause(StoreError::OwnRecord(
             OwnRecordError::OwnRecordsNotNewer
-        )))
+        ))))
     ));
     assert_eq!(
         directory.into_node().requests,
@@ -872,8 +879,10 @@ fn a_failed_write_of_the_custody_ledger_keeps_its_own_cause() {
     // A store error stays the store's error, whatever it is.
     let store = StoreError::Prekey(PrekeyError::PrekeyIdsMalformed);
     assert!(matches!(
-        custody_failure(ProfileError::Store(store)),
-        SdkError::Store(StoreError::Prekey(PrekeyError::PrekeyIdsMalformed))
+        custody_failure(ProfileError::Store(StoreCause(store))),
+        SdkError::Store(StoreCause(StoreError::Prekey(
+            PrekeyError::PrekeyIdsMalformed
+        )))
     ));
     // A damaged ledger is itself.
     assert!(matches!(
@@ -885,7 +894,9 @@ fn a_failed_write_of_the_custody_ledger_keeps_its_own_cause() {
     // Any other cause means the records changed under the call.
     assert!(matches!(
         custody_failure(ProfileError::PublicationChanged),
-        SdkError::Store(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
+        SdkError::Store(StoreCause(StoreError::Prekey(
+            PrekeyError::PrivatePrekeysChanged
+        )))
     ));
 }
 

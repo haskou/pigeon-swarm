@@ -21,7 +21,11 @@ use pigeon_store::{
 };
 
 use super::{Disk, PUBLIC, Person, alice, fixture::device, held, not_newer};
-use crate::{contacts::StoredContact, error::SdkError, profile::Profile};
+use crate::{
+    contacts::StoredContact,
+    error::{RecordCause, SdkError, StoreCause},
+    profile::Profile,
+};
 
 /// Alice, the key of her second device, and her records: version 1 of the
 /// `IdentityDoc` and the lists of the story.
@@ -227,7 +231,9 @@ fn an_older_list_with_a_broken_signature_teaches_nothing() {
 
     assert_eq!(
         outcome.err(),
-        Some(SdkError::PeerRecord(RecordError::InvalidSignature))
+        Some(SdkError::PeerRecord(RecordCause(
+            RecordError::InvalidSignature
+        )))
     );
     let contact = story.contact(&profile);
     assert!(!story.is_revoked_in(&contact));
@@ -292,8 +298,8 @@ fn a_stored_record_of_the_retired_format_two_does_not_load() {
 
     assert_eq!(
         loaded.err(),
-        Some(SdkError::Store(StoreError::Contact(
+        Some(SdkError::Store(StoreCause(StoreError::Contact(
             ContactError::ContactMalformed
-        )))
+        ))))
     );
 }

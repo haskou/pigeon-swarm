@@ -1692,8 +1692,8 @@ Status of what other work builds; the rules themselves are in the spec.
   **Built: the grants to siblings.** The step is `crates/sdk/src/profile/sibling_grant_send.rs` (one own-list fetch,
   then per sibling the seal of `crates/sdk/src/profile/sessions/device_send/own_account.rs` and the intro write); the run calls it
   once per round after the queueing. Its tests, by name (sdk: `crates/sdk/src/profile/sibling_grant_send/tests/` and
-  `crates/sdk/src/messenger/rotation_run/tests/siblings.rs`; real node: `crates/libp2p-client/tests/it/sibling_grant.rs` and
-  `sibling_rotation.rs`): a grant to a sibling that the verified `DeviceList` does not list active,
+  `crates/sdk/src/messenger/rotation_run/tests/siblings.rs`; real node:
+  `crates/libp2p-client/tests/it/sibling_rotation.rs`): a grant to a sibling that the verified `DeviceList` does not list active,
   `a_sibling_the_served_list_revokes_gets_no_blob_and_the_active_one_does`,
   `a_sibling_the_observed_set_revokes_gets_no_blob_when_a_stale_node_lists_it_active`,
   `a_sibling_the_kept_list_revokes_gets_no_blob_when_a_stale_node_lists_it_active` and
@@ -2483,11 +2483,11 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   storage abuse, bounded by the target network's quota (pinned for the quota by `sqlite_store_quota`,
   `crates/node/src/store/sqlite/blobs.rs`; the cross-network copy needs replication, which is not built). A client
   reads no record of another network for this one (`a_record_of_another_network_is_not_read_for_this_one`,
-  `crates/sdk/tests/it/mailbox_vault.rs`). **Closer:** card PS-936 (slice M2.5: replicated intake only from swarm members of the network, bounded), before Gate M2, which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
+  `crates/sdk/src/profile/vault/tests.rs`). **Closer:** card PS-936 (slice M2.5: replicated intake only from swarm members of the network, bounded), before Gate M2, which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **A write key is shared by all grantees of a mailbox**, so removing one grantee means rotating for all (2.6).
   **Bound:** after a rotation the node refuses the old key and the client drops it from its store. **Pins:**
   `a_write_key_replaced_by_a_rotation_is_denied_and_the_new_key_is_stored` (`crates/node/tests/integration/mailbox_v1_put.rs`),
-  `a_rotation_drops_the_superseded_write_key_from_the_store` (`crates/sdk/tests/it/mailbox_vault.rs`). **Closer:** card PS-504 (slice M2.7: blocking rotates and re-grants every other grantee), before Gate M2, which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
+  `a_rotation_drops_the_superseded_write_key_from_the_store` (`crates/sdk/src/profile/vault/tests.rs`). **Closer:** card PS-504 (slice M2.7: blocking rotates and re-grants every other grantee), before Gate M2, which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **Two connections per node per device** (2.13, Q5). **Bound:** a device holds at most one class U and one class N
   connection to a node, each with its own client peer id, inside the per-prefix connection limits of section 2.0. **Pins:**
   `registering_and_reading_use_class_u_and_the_intro_queue_class_n_never_the_same_connection` (`crates/sdk/tests/it/messenger.rs`),

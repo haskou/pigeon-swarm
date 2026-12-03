@@ -1,0 +1,15 @@
+error[E0603]: function `rows_from` is private
+ --> tests/ui/fail/own_device_rows_from_is_crate_private.rs:4:30
+  |
+4 | use pigeon_sdk::own_devices::rows_from;
+  |                              ^^^^^^^^^ private function
+  |
+note: the function `rows_from` is defined here
+ --> src/own_devices.rs
+  |
+  | / pub(crate) fn rows_from(
+  | |     held: &DeviceSet,
+  | |     observed: &ObservedSet,
+  | |     own_key: &DeviceAuthPublicKey,
+  | | ) -> Vec<OwnDeviceRow> {
+  | |______________________^

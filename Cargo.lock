@@ -3149,7 +3149,6 @@ name = "pigeon-libp2p-client"
 version = "0.0.0"
 dependencies = [
  "libp2p",
- "libp2p-identity",
  "pigeon-core",
  "pigeon-crypto",
  "pigeon-net",

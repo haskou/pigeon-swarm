@@ -2,6 +2,7 @@
 //! The clean-up of the attempt list at an open and at a creation.
 
 use super::*;
+use crate::error::ProtectionCause;
 use crate::profile::environment::ProfileEnvironment;
 
 #[test]
@@ -157,9 +158,9 @@ fn a_refused_t1_open_runs_no_clean_up() {
 
     assert!(matches!(
         wrong_factor,
-        Err(ProfileError::Protection(
+        Err(ProfileError::Protection(ProtectionCause(
             LocalProtectionError::WrongPasswordOrFactor
-        ))
+        )))
     ));
     assert_eq!(store.count(is_remove), removals_before);
     assert_eq!(

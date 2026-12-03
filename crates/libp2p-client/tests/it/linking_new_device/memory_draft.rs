@@ -20,7 +20,6 @@ use pigeon_platform::{
     monotonic::ManualMonotonicClock,
 };
 use pigeon_sdk::new_device_draft::{MemoryDrafter, ProfileEnvironment};
-use pigeon_store::error::{KeyFileError, StoreError};
 
 use super::*;
 
@@ -48,29 +47,28 @@ fn drafter_environment() -> ProfileEnvironment {
     )
 }
 
+/// The real drafter at the test cost of ADR 0002 section 2.3.
+pub(super) fn test_drafter() -> MemoryDrafter {
+    let environment =
+        drafter_environment().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy());
+    MemoryDrafter::new(PASSWORD, environment).unwrap()
+}
+
 /// The real drafter at the test cost of ADR 0002 section 2.3 (the subject of
 /// its users is the linking, not the Argon2id cost), which also keeps what the
-/// test needs to look at after the linking took the draft: a clone of its vault
-/// (it outlives the erase) and the public device key.
+/// test needs to look at after the linking took the draft: the public
+/// device key.
 pub(super) struct Capturing {
     pub(super) inner: MemoryDrafter,
-    vault: Mutex<Option<SharedVault>>,
     device_key: Mutex<Option<DeviceAuthPublicKey>>,
 }
 
 impl Capturing {
     pub(super) fn new() -> Arc<Self> {
-        let environment =
-            drafter_environment().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy());
         Arc::new(Self {
-            inner: MemoryDrafter::new(PASSWORD, environment).unwrap(),
-            vault: Mutex::new(None),
+            inner: test_drafter(),
             device_key: Mutex::new(None),
         })
-    }
-
-    pub(super) fn vault(&self) -> SharedVault {
-        self.vault.lock().unwrap().clone().expect("a draft")
     }
 
     pub(super) fn device_key(&self) -> DeviceAuthPublicKey {
@@ -81,14 +79,9 @@ impl Capturing {
 impl DeviceDrafter for Capturing {
     fn draft(&self, seed: &ProvisionedSeed<'_>) -> Result<Box<dyn DeviceDraft>, DraftError> {
         let draft = self.inner.draft(seed)?;
-        *self.vault.lock().unwrap() = Some(draft.mailboxes().clone());
         *self.device_key.lock().unwrap() = Some(lower_key(&draft.device_key()));
         Ok(draft)
     }
-}
-
-fn seed() -> Seed {
-    crate::support::test_seed::from_provisioning(SEED_TEXT).unwrap()
 }
 
 /// The reply sent from a spawned task: the scene goes into the task and comes
@@ -121,58 +114,37 @@ pub(super) async fn the_existing_device_lists_the_new_key(
     expected: &DeviceAuthPublicKey,
 ) -> Vec<u8> {
     existing_holds_the_reply(scene).await;
-    scene
-        .existing_device
+    let existing = &scene.world.existing;
+    existing
         .lock()
         .await
         .pending()
         .expect("pending")
         .confirm_account_number();
-    let directory_directory = tempfile::tempdir().unwrap();
-    let profile = Profile::open_or_create_in(
-        &directory_directory.path().join("existing.db"),
-        b"linking new device test password",
-        SEED_TEXT,
-        &support::test_cost_environment(),
-    )
-    .unwrap();
     let mut directory = DirectoryClient::new(
         Libp2pConnector
             .connect_directory(&scene.world.addresses[0])
             .await
             .unwrap(),
     );
-    let listed = scene
-        .existing_device
+    let listed = existing
         .lock()
         .await
         .apply_reply(StepFour {
             directory: &mut directory,
-            profile: &profile,
-            account: &scene.world.existing.handle,
-            identity_doc: &scene.world.existing.verified_doc,
-            identity_doc_bytes: &scene.world.existing.identity_doc,
-            held_device_list: &pigeon_sdk::VerifiedOwnList::verify(
-                scene.world.existing.device_list.clone(),
-                scene.world.existing.verified_doc.keys(),
-            )
-            .unwrap(),
+            profile: &*existing.profile().await,
+            account: &existing.handle,
+            identity_doc: &existing.verified_doc,
+            identity_doc_bytes: &existing.identity_doc,
+            held_device_list: &existing.held_list(),
         })
         .await
         .expect("A6 to A9")
         .expect("a held, confirmed reply");
     assert_eq!(listed.device_key(), &sdk_key(expected));
-    let served = scene.world.existing.list_bytes(
+    let served = list_bytes(
         directory
-            .fetch_device_list(
-                *scene
-                    .world
-                    .existing
-                    .account
-                    .account_id()
-                    .unwrap()
-                    .as_bytes(),
-            )
+            .fetch_device_list(*existing.account_id().as_bytes())
             .await
             .unwrap(),
     );
@@ -182,12 +154,34 @@ pub(super) async fn the_existing_device_lists_the_new_key(
     served
 }
 
-/// Whether the node at `address` still holds the registration of `mailbox`.
-async fn is_registered(address: &str, mailbox: &OwnMailbox) -> bool {
-    Libp2pNode::<ClassU>::connect(address)
+/// The grant of the new device's mailbox, as the existing device got it in the
+/// reply.
+async fn granted_by_the_new_device(scene: &Scene) -> ReceivedWriteGrant {
+    let profile = scene.world.existing.profile().await;
+    let received = profile.received_grants_for_test().unwrap();
+    let [(_, grant)] = <[_; 1]>::try_from(received)
+        .ok()
+        .expect("one mailbox grant per network");
+    grant
+}
+
+/// The length of the blob that asks whether a mailbox is registered.
+const PROBE_BLOB_BYTES: usize = 4096;
+
+/// Whether the node at `address` still holds the registration of the mailbox of
+/// `grant`: it takes a blob put with the key of the grant.
+pub(super) async fn is_registered(address: &str, grant: &ReceivedWriteGrant) -> bool {
+    let sender = support::TestSender::new();
+    Libp2pNode::<ClassN>::connect(address)
         .await
         .unwrap()
-        .fetch(mailbox.mailbox_key())
+        .put(
+            grant.mailbox_id(),
+            vec![0; PROBE_BLOB_BYTES],
+            grant.write_key(),
+            support::now_ms(),
+            sender.permit().into(),
+        )
         .await
         .is_ok()
 }
@@ -198,11 +192,7 @@ async fn the_linked_device_is_activated_into_a_profile_with_the_keys_it_register
     let mut scene = replied_in_a_task(Scene::confirmed().await, &drafter).await;
     let device_key = drafter.device_key();
     the_existing_device_lists_the_new_key(&mut scene, &device_key).await;
-    let registered = drafter
-        .vault()
-        .load(&network())
-        .unwrap()
-        .expect("the mailbox the reply registered");
+    let granted = granted_by_the_new_device(&scene).await;
 
     // The wait runs in a spawned task too.
     let (scene, step) = tokio::spawn(async move {
@@ -223,35 +213,29 @@ async fn the_linked_device_is_activated_into_a_profile_with_the_keys_it_register
 
     assert_eq!(profile.device_id(), sdk_device(id(2)));
     assert_eq!(profile.device_public_key().unwrap(), sdk_key(&device_key));
-    let stored = profile.load(&network()).unwrap().expect("the mailbox");
-    assert_eq!(stored.mailbox_id(), registered.mailbox_id());
+    let stored = profile
+        .mailbox_for_test(&network())
+        .unwrap()
+        .expect("the mailbox");
+    assert_eq!(stored.mailbox_id(), *granted.mailbox_id());
     assert_eq!(
         profile
-            .registered_version(&stored, &scene.world.addresses[0])
+            .registered_version_for_test(&stored, &scene.world.addresses[0])
             .unwrap(),
         Some(stored.registration_version()),
         "the node that accepted the keys is recorded in the profile"
     );
     assert!(
-        is_registered(&scene.world.addresses[0], &stored).await,
+        is_registered(&scene.world.addresses[0], &granted).await,
         "the keys that were on disk are the ones the node registered"
     );
-    drop(linked);
-    assert!(matches!(
-        drafter.vault().load(&network()),
-        Err(StoreError::KeyFile(KeyFileError::NoProfile))
-    ));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cancel_in_the_wait_wipes_every_item_and_the_node_keeps_the_registration() {
     let drafter = Capturing::new();
     let mut scene = replied_in_a_task(Scene::confirmed().await, &drafter).await;
-    let mailbox = drafter
-        .vault()
-        .load(&network())
-        .unwrap()
-        .expect("registered");
+    let device_key = drafter.device_key();
     scene.linking.cancel_handle().cancel();
 
     let end = scene.linking.wait(&Libp2pConnector).await.unwrap();
@@ -259,16 +243,12 @@ async fn a_cancel_in_the_wait_wipes_every_item_and_the_node_keeps_the_registrati
     assert_eq!(wiped_for(&end), WipeReason::Cancelled);
     assert_eq!(scene.linking.state(), LinkingState::Over);
     assert!(!scene.linking.holds_secrets());
-    assert!(matches!(
-        drafter.vault().load(&network()),
-        Err(StoreError::KeyFile(KeyFileError::NoProfile))
-    ));
-    // No `Linked` exists after a wipe, so there is nothing to activate; and
-    // the drafter no longer holds the password it would make another draft
-    // from.
-    assert!(drafter.inner.draft(&ProvisionedSeed::new(&seed())).is_err());
     // R10: the registration at the node is an orphan; the keys are gone.
-    assert!(is_registered(&scene.world.addresses[0], &mailbox).await);
+    // The existing device, which nothing told of the wipe, still lists the key
+    // and so keeps the grant the reply carried.
+    the_existing_device_lists_the_new_key(&mut scene, &device_key).await;
+    let granted = granted_by_the_new_device(&scene).await;
+    assert!(is_registered(&scene.world.addresses[0], &granted).await);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -282,10 +262,6 @@ async fn a_cancel_after_the_listing_leaves_the_key_listed_without_a_holder() {
     let end = scene.linking.wait_step(&Libp2pConnector).await.unwrap();
 
     assert_eq!(wiped_for(&ended(end)), WipeReason::Cancelled);
-    assert!(matches!(
-        drafter.vault().load(&network()),
-        Err(StoreError::KeyFile(KeyFileError::NoProfile))
-    ));
     // R11: the list that names the key is still served, and nobody holds it.
     let mut directory = DirectoryClient::new(
         Libp2pConnector

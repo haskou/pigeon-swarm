@@ -48,7 +48,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 Some(inbox),
                 PutBlob::Seal(directory),
                 nodes,
-                (target, &device),
+                target,
+                &device,
             )
             .await?
         {
@@ -70,7 +71,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     pub(in crate::messenger) async fn deliver_sealed_grant(
         &self,
         nodes: &CardNodes<'_>,
-        (peer, device_id): (&AccountId, DeviceId),
+        peer: &AccountId,
+        device_id: DeviceId,
         network: &NetworkId,
         blob: Vec<u8>,
     ) -> Result<Delivery, SdkError> {
@@ -83,7 +85,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let device = self.active_holder(&target)?;
         let sealed = PutBlob::<<C as DirectoryConnector>::Node>::Sealed(blob);
         if let Some(delivery) = self
-            .put_route(None, sealed, nodes, (&target, &device))
+            .put_route(None, sealed, nodes, &target, &device)
             .await?
         {
             return Ok(delivery);
@@ -114,7 +116,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         inbox: Option<&mut Receiver<'profile, C::Own, C::Outbound>>,
         blob: PutBlob<'_, N>,
         nodes: &CardNodes<'_>,
-        (target, device): (&Target<'_>, &RemoteDevice),
+        target: &Target<'_>,
+        device: &RemoteDevice,
     ) -> Result<Option<Delivery>, SdkError> {
         let Some(grant) = self.profile.held_grant(device, target.network)? else {
             return Ok(None);

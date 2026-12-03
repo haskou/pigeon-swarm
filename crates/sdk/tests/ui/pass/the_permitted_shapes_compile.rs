@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Negative control for the fail tests of the linking state, of the password
-//! confirmation and of the reply seal: the same imports compile, and the
+//! confirmation: the same imports compile, and the
 //! permitted shapes (a reader that asks the one state, the state taken from its
-//! owner, the confirmed reply sealed with the token and the refused one with no
-//! list, the send and the revocation given the confirmation of
+//! owner, the send and the revocation given the confirmation of
 //! `Profile::authorize`, and the join of verified lists the one signer of the
 //! own `DeviceList` takes) are accepted, so the failures cannot be the harness. The clocks of
 //! a deadline compile as trait objects from the platform clock and from the test double. A
@@ -18,16 +17,13 @@ use pigeon_core::{
     account::Account,
     own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
 };
-use pigeon_crypto::{account::AccountId, clock::Clock, write_grant::WriteGrant};
+use pigeon_crypto::{account::AccountId, clock::Clock};
 use pigeon_platform::monotonic::{ManualMonotonicClock, MonotonicClock, SuspendCountingClock};
 use pigeon_sdk::{
     ContactCard, DeviceAccount, DeviceAuthPublicKey, DeviceIdentity, Messenger, NetworkId,
     NodeRoles, Profile, Receiver, UserAuthorization,
     directory::DirectoryClient,
-    linking::{
-        AcceptedProvisioning, ExistingDevice, FreshDeviceList, InboxOutcome, LinkingGuard,
-        OwnLinking,
-    },
+    linking::{ExistingDevice, InboxOutcome, LinkingGuard, OwnLinking},
     port::{DirectoryConnector, DirectoryNode, IntroNode, NodeConnector, OwnMailboxNode},
     profile::{FetchedDeviceList, ProfileInbox},
 };
@@ -59,20 +55,6 @@ async fn state<C: NodeConnector + DirectoryConnector>(
     let _ = (from_messenger, device);
 }
 
-/// The gated operations take the confirmation that `Profile::authorize` makes.
-async fn gated<N: pigeon_sdk::port::LinkingNode>(
-    profile: &Profile,
-    device: &mut ExistingDevice,
-    offer: pigeon_sdk::linking::ConfirmedOffer<N>,
-    own: &pigeon_sdk::linking::OwnDevice<'_>,
-) {
-    if let Ok(authorization) = profile.authorize(b"password") {
-        let _ = device
-            .send(offer, authorization, profile, own, Vec::new())
-            .await;
-    }
-}
-
 /// An offer is confirmed by the user's yes to the check code, and only then does
 /// the profile send it (spec section 3.2, step 2; section 3.8.6, E8): the
 /// negative control of `unconfirmed_offer_cannot_be_sent` and
@@ -80,8 +62,8 @@ async fn gated<N: pigeon_sdk::port::LinkingNode>(
 async fn confirmed_then_sent<N: pigeon_sdk::port::LinkingNode>(
     profile: &Profile,
     offer: pigeon_sdk::linking::LinkingOffer<N>,
-    authorization: UserAuthorization,
 ) {
+    let authorization: UserAuthorization = profile.authorize(b"password").unwrap();
     let confirmed = offer.confirm_displayed_match();
     let _ = profile.send_linking(confirmed, authorization).await;
 }
@@ -120,16 +102,6 @@ fn joins(account: &Account, account_id: &AccountId, list: &VerifiedOwnList) {
 }
 
 fn _device_type_is_still_nameable(_device: &ExistingDevice) {}
-
-fn seals(
-    provisioning: &mut AcceptedProvisioning,
-    fresh: &FreshDeviceList,
-    device_key: &DeviceAuthPublicKey,
-    grants: &[WriteGrant],
-) {
-    let _ = provisioning.seal_confirmed_reply(fresh, device_key, grants);
-    let _ = provisioning.seal_refused_reply();
-}
 
 /// A messenger is made over the profile of the device; a send takes the receiver of the same
 /// device, the card of the contact, the network and the text.

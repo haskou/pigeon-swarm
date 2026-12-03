@@ -176,13 +176,13 @@ impl ProfileInbox<'_> {
                 .open_own_first_message(&mut inbox, account, blob, &claimed)
                 .map(unanswered),
             (Route::Own, false) => self
-                .open_own_established(&inbox, account, blob, (&claimed, source))
+                .open_own_established(&inbox, account, blob, &claimed, source)
                 .map(unanswered),
             (Route::Contact, true) => {
-                self.open_first_message(&mut inbox, account, blob, (&claimed, source))
+                self.open_first_message(&mut inbox, account, blob, &claimed, source)
             }
             (Route::Contact, false) => {
-                self.open_established(&inbox, account, blob, (&claimed, source))
+                self.open_established(&inbox, account, blob, &claimed, source)
             }
         };
         match opened {

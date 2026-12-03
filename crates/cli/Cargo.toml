@@ -39,4 +39,8 @@ pigeon-crypto = { workspace = true, features = ["test-support"] }
 # exists only with `test-support`; enabled here, never under `[dependencies]` (`tools/guards`
 # rule `platform-test-support`).
 pigeon-platform = { workspace = true, features = ["test-support"] }
+# The `_for_test` accessors of the SDK (the mailboxes of a profile, the rows of a device list):
+# a dev-only edge (ADR 0004 section 9), never under `[dependencies]` (`tools/guards` rule
+# `sdk-test-support`).
+pigeon-sdk = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }

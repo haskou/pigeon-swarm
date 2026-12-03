@@ -28,7 +28,7 @@ use pigeon_store::{error::StoreError, own_mailboxes::OwnMailbox};
 use crate::{
     error::{SdkError, TransportError},
     linking::{DeviceDraft, DeviceDrafter, ProvisionedSeed},
-    mailbox_vault::{MailboxVault, SendPermit, SharedVault, sealed},
+    mailbox_vault::{MailboxVault, SendPermit, SharedVault},
     new_device_draft::{MemoryDrafter, ProfileEnvironment},
     port::OwnMailboxNode,
     registration::{
@@ -202,8 +202,6 @@ impl RemovedAfterSends {
     }
 }
 
-impl sealed::Sealed for RemovedAfterSends {}
-
 impl MailboxVault for RemovedAfterSends {
     fn refuse_when_removed(&self) -> Result<SendPermit<'_>, SdkError> {
         if self.asked.fetch_add(1, Ordering::SeqCst) >= self.allowed {
@@ -261,7 +259,7 @@ impl Scene {
     /// The vault of the device: it holds the newest local version of every
     /// mailbox.
     pub(super) fn vault(&self) -> &SharedVault {
-        self.keys.mailboxes()
+        self.keys.mailboxes().vault()
     }
 
     pub(super) fn network(name: &str) -> NetworkId {

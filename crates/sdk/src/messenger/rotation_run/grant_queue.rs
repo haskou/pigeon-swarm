@@ -115,7 +115,8 @@ impl<'messenger, 'profile, C: NodeConnector + DirectoryConnector>
                 .messenger
                 .deliver_sealed_grant(
                     &nodes,
-                    (message.peer(), message.device_id().to_crypto()),
+                    message.peer(),
+                    message.device_id().to_crypto(),
                     message.network().as_proto(),
                     message.blob().to_vec(),
                 )

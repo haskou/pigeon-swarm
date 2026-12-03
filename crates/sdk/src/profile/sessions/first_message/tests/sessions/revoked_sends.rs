@@ -28,6 +28,7 @@ use super::{
 };
 use crate::profile::sessions::first_message::tests::sessions::is_device_not_active;
 use crate::{
+    error::{PeerRecordKind, RecordCause},
     faulty::{FaultPlan, Faulty, Op, Rule},
     profile::sessions::device_send::test_hook,
     scripted::MemoryDirectory,
@@ -564,9 +565,9 @@ async fn a_newer_list_with_a_broken_signature_is_refused_with_no_bundle_and_noth
     assert!(
         matches!(
             refused,
-            Err(SdkError::PeerRecord(
+            Err(SdkError::PeerRecord(RecordCause(
                 pigeon_crypto::error::RecordError::InvalidSignature
-            ))
+            )))
         ),
         "{refused:?}"
     );
@@ -596,7 +597,7 @@ async fn a_fork_that_teaches_is_stored_and_the_send_fails_closed_with_no_bundle(
         matches!(
             refused,
             Err(SdkError::PeerEquivocation {
-                kind: RecordKind::DeviceList
+                kind: PeerRecordKind(RecordKind::DeviceList)
             })
         ),
         "{refused:?}"
@@ -641,12 +642,12 @@ async fn a_refused_identity_doc_does_not_stop_its_list_on_a_send() {
     assert!(
         matches!(
             refused,
-            Err(SdkError::PeerRecord(
+            Err(SdkError::PeerRecord(RecordCause(
                 pigeon_crypto::error::RecordError::NotNewer {
                     received: 1,
                     known: 2
                 }
-            ))
+            )))
         ),
         "{refused:?}"
     );

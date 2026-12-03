@@ -15,8 +15,6 @@
 //! - what the first send records as fetched (`mint_paths.rs`) and who a received
 //!   message is from after an open (`receive_standing.rs`).
 
-use crate::identifiers::NetworkId as SdkNetworkId;
-use crate::size_class::SizeClass as SdkSizeClass;
 use std::{fs, path::PathBuf};
 
 use pigeon_crypto::identity_records::device_list::DeviceStatus;
@@ -24,7 +22,7 @@ use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 
 use super::{
     confirmation::{alices_devices, alices_list, held_list_bytes, send_through, serve_list},
-    grants::{grant_only, may_grant},
+    grants::{accept_and_seal, grant_only, may_grant},
     revoked_support::{key_of, learn, revoking_list, rows_of_key},
     *,
 };
@@ -189,21 +187,8 @@ async fn a_restored_profile_fetches_the_list_before_accepting_a_correspondent_an
  {
     let (alice, mut bob) = restored_before_a_revocation().await;
     let before = Counts::of(&bob.served);
-    let handle = alice.profile.device_account().unwrap();
-    let peer = bob.account_id();
 
-    let sealed = alice
-        .profile
-        .accept_correspondent(
-            &handle,
-            &mut bob.served,
-            &peer,
-            &SdkNetworkId::from_proto(public()),
-            SdkSizeClass::MailboxPut,
-            clock(),
-        )
-        .await
-        .unwrap();
+    let sealed = accept_and_seal(&alice, &mut bob).await;
 
     assert_eq!(sealed.len(), 1, "the held list shows one active device");
     assert!(is_device_not_active(&sealed[0].1), "{:?}", sealed[0].1);

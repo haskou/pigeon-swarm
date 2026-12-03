@@ -1,0 +1,10 @@
+error[E0624]: associated function `new` is private
+ --> tests/ui/fail/provisioned_seed_new_is_crate_private.rs:6:30
+  |
+6 |     let _ = ProvisionedSeed::new;
+  |                              ^^^ private associated function
+  |
+ ::: src/linking/new_device_side/new_device/draft.rs
+  |
+  |     pub(crate) const fn new(seed: &'a Seed) -> Self {
+  |     ----------------------------------------------- private associated function defined here

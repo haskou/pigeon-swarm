@@ -1,0 +1,13 @@
+error[E0624]: method `observed_device_set` is private
+ --> tests/ui/fail/profile_observed_device_set_is_crate_private.rs:6:22
+  |
+6 |       let _ = Profile::observed_device_set;
+  |                        ^^^^^^^^^^^^^^^^^^^ private method
+  |
+ ::: src/profile/devices/own_observation/queries.rs
+  |
+  | /     pub(crate) fn observed_device_set(
+  | |         &self,
+  | |         account_id: &AccountId,
+  | |     ) -> Result<ObservedSet, SdkError> {
+  | |______________________________________- private method defined here

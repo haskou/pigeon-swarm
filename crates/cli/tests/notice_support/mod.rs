@@ -11,8 +11,7 @@
 //! profile here is made and opened in the environment the including crate root
 //! names (`notice_fixture_environment`): the unit tests, which run the commands
 //! in process, give the test cost of the commands; `tests/notices.rs`, which
-//! spawns the product binary, gives the product cost (ADR 0002 section 2.3,
-//! amendment 2026-11-10).
+//! spawns the product binary, gives the product cost (ADR 0002 section 2.3).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions.
@@ -63,7 +62,7 @@ const PREKEYS: usize = 3;
 
 /// The password of every profile of the fixture. The marker lets a test prove
 /// that no output carries it.
-pub const PASSWORD: &str = "PS805-PASSWORD-MARKER notice fixture";
+pub const PASSWORD: &str = "PASSWORD-MARKER notice fixture";
 
 /// A node with an account of two devices, and the first device's profile on
 /// disk, closed. The first device has not observed the second one yet.
@@ -336,7 +335,8 @@ pub fn observe_served_list(profile: &Profile, seed_text: &str, address: &str) {
             &Libp2pConnector,
             &FirstNode,
             &[address.to_owned()],
-            (&account_id, &keys),
+            &account_id,
+            &keys,
         ))
         .unwrap();
 }

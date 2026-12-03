@@ -16,12 +16,13 @@
 //! a derive (which bounds the connector) cannot hold, and an implementation
 //! with no bound on the connector shows here.
 
+use pigeon_core::linking::payload::ReceivedCarriedGrant;
+
 use super::super::draft::{HeldSeed, SdkDraft};
 use crate::{
     linking::{
         AcceptedProvisioning, CarriedGrant, Invitation, Linked, NewDeviceLinking,
-        ProvisioningRounds, ReceivedCarriedGrant, WaitEnd, WaitStep,
-        test_support::ScriptedConnector,
+        ProvisioningRounds, WaitEnd, WaitStep, test_support::ScriptedConnector,
     },
     test_type_probes::assert_no_copy_or_print,
 };

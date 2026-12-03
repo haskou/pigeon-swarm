@@ -25,7 +25,7 @@ use pigeon_proto::directory::PrekeyBatch;
 use super::RefillError;
 use crate::{
     directory::{DirectoryClient, PrekeyReceipt},
-    error::{SdkError, TransportError, is_refusal},
+    error::{SdkError, StoreCause, TransportError, is_refusal},
     port::DirectoryNode,
     profile::{Profile, ProfileError, pending_publication::exits::stale_floor},
 };
@@ -160,7 +160,7 @@ impl Profile {
 fn profile_error(error: RefillError) -> ProfileError {
     match error {
         RefillError::Profile(error) => error,
-        RefillError::Store(error) => ProfileError::Store(error),
+        RefillError::Store(error) => ProfileError::Store(StoreCause(error)),
         RefillError::Sdk(_)
         | RefillError::PublicationInProgress
         | RefillError::NoHeldPrekeys

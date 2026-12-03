@@ -14,6 +14,7 @@ use pigeon_crypto::{
 use pigeon_store::error::StoreError;
 
 use super::doubles::{Class, Confirm, Fixture, Node, ScriptedOpens, Step, digest_of, text_of};
+use crate::error::{CoreCause, StoreCause};
 use crate::profile::ReceiveError;
 
 const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
@@ -123,16 +124,22 @@ fn retryable_refusals() -> Vec<NamedRefusal> {
         ("Contended", || ReceiveError::Contended),
         ("NoHeldPrekeys", || ReceiveError::NoHeldPrekeys),
         ("Store(BackendFault)", || {
-            ReceiveError::Store(StoreError::BackendFault(Some(5)))
+            ReceiveError::Store(StoreCause(StoreError::BackendFault(Some(5))))
         }),
         ("Store(Io)", || {
-            ReceiveError::Store(StoreError::Io(std::io::ErrorKind::PermissionDenied))
+            ReceiveError::Store(StoreCause(StoreError::Io(
+                std::io::ErrorKind::PermissionDenied,
+            )))
         }),
         ("Core(SessionStoreFailed)", || {
-            ReceiveError::Core(CoreError::Crypto(CryptoError::SessionStoreFailed))
+            ReceiveError::Core(CoreCause(CoreError::Crypto(
+                CryptoError::SessionStoreFailed,
+            )))
         }),
         ("Core(SessionRecord(StoreFailed))", || {
-            ReceiveError::Core(CoreError::SessionRecord(SessionRecordError::StoreFailed))
+            ReceiveError::Core(CoreCause(CoreError::SessionRecord(
+                SessionRecordError::StoreFailed,
+            )))
         }),
     ]
 }
@@ -215,7 +222,7 @@ async fn a_store_fault_keeps_the_blob_and_a_later_read_opens_it() {
     opens.script(
         &blob,
         &[Step::Refuses(|| {
-            ReceiveError::Store(StoreError::BackendFault(None))
+            ReceiveError::Store(StoreCause(StoreError::BackendFault(None)))
         })],
     );
     let mut receiver = fixture.receiver_opening(&node, Box::new(opens));

@@ -17,7 +17,7 @@ use pigeon_store::{
 use zeroize::Zeroizing;
 
 use crate::{
-    error::SdkError,
+    error::{SdkError, StoreCause},
     linking::{
         ConfirmedOffer, OwnProfilePart, ProvisioningReceipt, SendError,
         test_support::{
@@ -235,9 +235,9 @@ async fn an_own_mailbox_whose_write_key_is_gone_refuses_the_send_and_puts_nothin
         refused,
         Err(unreadable(
             OwnProfilePart::Device,
-            Some(SdkError::Store(StoreError::Mailbox(
+            Some(SdkError::Store(StoreCause(StoreError::Mailbox(
                 MailboxError::OwnMailboxMalformed
-            )))
+            ))))
         ))
     );
     scene.assert_nothing_was_sent().await;

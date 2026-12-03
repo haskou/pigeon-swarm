@@ -11,19 +11,18 @@
 //! 4.5 (row "Mailbox byte budgets"); the ranges are the least that hold one largest message and
 //! the most that keeps the bound under a few GiB.
 
-use std::sync::LazyLock;
+use std::{ops::RangeInclusive, sync::LazyLock};
 
 use clap::{Arg, ArgMatches, value_parser};
 use pigeon_proto::mailbox_v1::limits::{MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES};
+
+use crate::flag_range::{MIB, OutOfRange, mebibytes};
 
 use super::{
     Config,
     builder::{ExtractError, option, required},
     id,
 };
-
-/// Bytes in a MiB, the unit of both flags.
-const MIB: u64 = 1024 * 1024;
 
 /// The default `--mailbox-read-budget-mib`: about one largest request for each of the 512
 /// mailbox streams the default limits admit (128 incoming connections x 4 streams; 512 x
@@ -34,7 +33,7 @@ const MIB: u64 = 1024 * 1024;
 pub const DEFAULT_READ_BUDGET_MIB: u32 = 128;
 /// Valid `--mailbox-read-budget-mib`. The least is 1 MiB, which holds one
 /// largest request (checked below); the most is 1 GiB.
-pub const READ_BUDGET_MIB_RANGE: (u32, u32) = (1, 1024);
+pub const READ_BUDGET_MIB_RANGE: RangeInclusive<u32> = 1..=1024;
 /// The default `--mailbox-response-budget-mib`: 128 answers of the largest size
 /// (a `Get` of 1 MiB of blobs), as many as the read class and the write class
 /// can hold at once at their defaults (32 jobs each, 64 of them with an answer
@@ -43,7 +42,7 @@ pub const DEFAULT_RESPONSE_BUDGET_MIB: u32 = 128;
 /// Valid `--mailbox-response-budget-mib`. The least is 2 MiB, which holds one
 /// largest answer (`MAX_RESPONSE_BYTES` is a little over 1 MiB, checked
 /// below); the most is 1 GiB.
-pub const RESPONSE_BUDGET_MIB_RANGE: (u32, u32) = (2, 1024);
+pub const RESPONSE_BUDGET_MIB_RANGE: RangeInclusive<u32> = 2..=1024;
 /// What the response budget is divided by to give one source prefix its share:
 /// a prefix holds at most an eighth of it, and never less than one largest
 /// answer, so one prefix cannot take the budget and another can always be
@@ -52,8 +51,8 @@ pub const PREFIX_SHARE_DIVISOR: u64 = 8;
 
 // The least of each range holds one largest message, and the response range
 // starts above 1 MiB because the largest answer is a little over it.
-const _: () = assert!(READ_BUDGET_MIB_RANGE.0 as u64 * MIB >= MAX_REQUEST_BYTES as u64);
-const _: () = assert!(RESPONSE_BUDGET_MIB_RANGE.0 as u64 * MIB >= MAX_RESPONSE_BYTES as u64);
+const _: () = assert!(*READ_BUDGET_MIB_RANGE.start() as u64 * MIB >= MAX_REQUEST_BYTES as u64);
+const _: () = assert!(*RESPONSE_BUDGET_MIB_RANGE.start() as u64 * MIB >= MAX_RESPONSE_BYTES as u64);
 const _: () = assert!(MIB < MAX_RESPONSE_BYTES as u64);
 
 /// The default of a flag as `clap` takes it: text that lives for the whole
@@ -79,6 +78,16 @@ pub enum MailboxBudgetsError {
     },
 }
 
+impl From<OutOfRange> for MailboxBudgetsError {
+    fn from(refused: OutOfRange) -> Self {
+        Self::OutOfRange {
+            flag: refused.flag,
+            min: refused.min,
+            max: refused.max,
+        }
+    }
+}
+
 /// The validated byte budgets of `/pigeon/mailbox/1`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MailboxBudgets {
@@ -93,11 +102,15 @@ impl MailboxBudgets {
     /// [`MailboxBudgetsError`] naming the flag that is out of range.
     pub fn new(read_mib: u32, response_mib: u32) -> Result<Self, MailboxBudgetsError> {
         Ok(Self {
-            read_bytes: in_range("--mailbox-read-budget-mib", read_mib, READ_BUDGET_MIB_RANGE)?,
-            response_bytes: in_range(
+            read_bytes: mebibytes(
+                "--mailbox-read-budget-mib",
+                read_mib,
+                &READ_BUDGET_MIB_RANGE,
+            )?,
+            response_bytes: mebibytes(
                 "--mailbox-response-budget-mib",
                 response_mib,
-                RESPONSE_BUDGET_MIB_RANGE,
+                &RESPONSE_BUDGET_MIB_RANGE,
             )?,
         })
     }
@@ -125,16 +138,6 @@ impl MailboxBudgets {
         (self.response_bytes / PREFIX_SHARE_DIVISOR)
             .max(largest)
             .min(self.response_bytes)
-    }
-}
-
-/// `value` MiB as bytes, if it is inside `range`.
-fn in_range(flag: &'static str, value: u32, range: (u32, u32)) -> Result<u64, MailboxBudgetsError> {
-    let (min, max) = range;
-    if (min..=max).contains(&value) {
-        Ok(u64::from(value) * MIB)
-    } else {
-        Err(MailboxBudgetsError::OutOfRange { flag, min, max })
     }
 }
 

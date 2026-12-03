@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! HS5: the product queue of the rotation, `RotationGrantDelivery`, behind a
+//! The product queue of the rotation, `RotationGrantDelivery`, behind a
 //! whole run (spec section 4.5.7, "The mark is cleared when the node accepted
 //! version + 1 and the grant-only messages are queued"; rows W8 and W10; ADR
 //! 0021 sections 2.5 and 2.7). A device this account holds a grant of gets a
@@ -207,7 +207,8 @@ async fn an_intro_route_with_one_refusing_and_one_silent_node_makes_the_device_u
     let delivery = messenger
         .deliver_sealed_grant(
             &CardNodes::of(&addresses).unwrap(),
-            (&correspondent.id(), device),
+            &correspondent.id(),
+            device,
             &network(PUBLIC),
             b"no grant is held: the intro queue seals its own blob".to_vec(),
         )

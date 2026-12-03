@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The question and the result lines of `revoke-device` (T10, SR1 and SR2 of the
-//! holders): what is shown for a sibling and for this device, and the words a
-//! revocation must not use because it cannot promise them.
+//! The question and the result lines of `revoke-device`: what is shown for a
+//! sibling and for this device, and the words a revocation must not use because
+//! it cannot promise them.
 
 use super::{id, keys, listed, rows_of};
 use crate::{
-    commands::revoke_device::{question::question, report, resolve::resolve},
+    commands::{
+        publish_device_list::Publication,
+        revoke_device::{question::question, report, resolve::resolve},
+    },
     notices::REMOVED_NOTE,
 };
 
@@ -24,7 +27,7 @@ fn assert_no_banned_word(text: &str) {
     }
 }
 
-/// SR1. The question of this device's own key says it is the device in use, shows
+/// The question of this device's own key says it is the device in use, shows
 /// the removed-device sentence of the notice and the seed sentence, and the
 /// last-device line exactly when no other row is active. Kills: a missing line,
 /// a last-device line that is always or never shown, a banned word.
@@ -86,7 +89,7 @@ fn the_sibling_question_shows_the_standby_key_and_none_of_the_own_lines() {
     assert_no_banned_word(&text);
 }
 
-/// SR2. After this device revoked its own key the result goes to standard output
+/// After this device revoked its own key the result goes to standard output
 /// and the line that says what the device does now goes to the notes; a sibling
 /// revocation prints no such line, and an already-revoked key says so. Kills: a
 /// missing removed line, one printed for a sibling, the two result words swapped.
@@ -99,7 +102,8 @@ fn the_own_success_says_the_device_is_removed_and_a_sibling_success_does_not() {
     let mut notes = Vec::new();
     report(
         &resolve(&rows, id(1)).unwrap(),
-        (3, true),
+        3,
+        Publication::Published,
         &mut out,
         &mut notes,
     )
@@ -116,7 +120,8 @@ fn the_own_success_says_the_device_is_removed_and_a_sibling_success_does_not() {
     let (mut out, mut notes) = (Vec::new(), Vec::new());
     report(
         &resolve(&rows, id(2)).unwrap(),
-        (4, false),
+        4,
+        Publication::AlreadyInPlace,
         &mut out,
         &mut notes,
     )

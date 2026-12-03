@@ -22,6 +22,7 @@ use pigeon_store::error::{KeyFileError, StoreError};
 
 use super::StuckExit;
 use crate::{
+    error::StoreCause,
     mailbox_vault::MailboxVault,
     profile::{Profile, ProfileError, RemovalPreview},
     recovery::{GateResult, RecoveryCandidate, RecoveryError, begin_recovery},
@@ -133,9 +134,9 @@ async fn a_passed_gate_goes_on_to_the_open_of_the_profile() {
     assert!(
         matches!(
             error,
-            RecoveryError::Profile(ProfileError::Store(StoreError::KeyFile(
+            RecoveryError::Profile(ProfileError::Store(StoreCause(StoreError::KeyFile(
                 KeyFileError::NoProfile
-            )))
+            ))))
         ),
         "{error}"
     );

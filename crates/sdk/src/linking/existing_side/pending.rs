@@ -17,6 +17,7 @@
 
 use std::time::Duration;
 
+use pigeon_core::linking::reply::ConfirmedReply;
 use pigeon_crypto::{
     account::AccountId, identity::IdentityPublicKey,
     identity_records::linking_bundle::temporary_id::LinkingTemporaryId,
@@ -25,7 +26,7 @@ use pigeon_crypto::{
 
 use crate::{
     identifiers::{DeviceAuthPublicKey, DeviceId},
-    linking::{CarriedGrant, ConfirmedReply},
+    linking::CarriedGrant,
     linking_code::CheckCode,
 };
 
@@ -136,7 +137,7 @@ impl PendingLinking {
     /// device, so one confirmation cannot be used for another account that the
     /// same front end has open.
     #[must_use]
-    pub const fn authorized_for(&self) -> (&AccountId, DeviceId) {
+    pub(crate) const fn authorized_for(&self) -> (&AccountId, DeviceId) {
         (&self.own_account, self.own_device)
     }
 
@@ -150,7 +151,7 @@ impl PendingLinking {
     /// The temporary identity key: the pending linking is the only handler of a
     /// blob whose header names it with device 1 (A1).
     #[must_use]
-    pub const fn temporary_identity_key(&self) -> &IdentityPublicKey {
+    pub(crate) const fn temporary_identity_key(&self) -> &IdentityPublicKey {
         &self.temporary_identity_key
     }
 
@@ -163,7 +164,7 @@ impl PendingLinking {
 
     /// The account number of spec section 3.2 step 3 on this device: the check
     /// code of this device's own account (the account the provisioning was sent
-    /// for, [`PendingLinking::authorized_for`]), which the user compares with
+    /// for), which the user compares with
     /// what the new device shows. It is not the step-2 check code of the
     /// linking bundle and not the safety number of a contact.
     ///
@@ -207,7 +208,7 @@ impl PendingLinking {
 
     /// The temporary session, to open the one reply on (A2, A4). The session
     /// sends nothing more and accepts exactly one `SignalMessage`.
-    pub const fn session_mut(&mut self) -> &mut ProvisioningSession {
+    pub(crate) const fn session_mut(&mut self) -> &mut ProvisioningSession {
         &mut self.session
     }
 
@@ -224,14 +225,15 @@ impl PendingLinking {
     /// mailbox, and that sender is not built. The grants stay here until
     /// [`PendingLinking::take_overflow_grants`] takes them, and the new device
     /// gets each missing grant by a first message (spec section 3.8.11).
+    #[cfg(test)]
     #[must_use]
-    pub fn overflow_grants(&self) -> &[CarriedGrant] {
+    pub(crate) fn overflow_grants(&self) -> &[CarriedGrant] {
         &self.overflow
     }
 
     /// Takes the overflow out for the sender of the batches, leaving none
     /// behind.
-    pub fn take_overflow_grants(&mut self) -> Vec<CarriedGrant> {
+    pub(crate) fn take_overflow_grants(&mut self) -> Vec<CarriedGrant> {
         std::mem::take(&mut self.overflow)
     }
 }

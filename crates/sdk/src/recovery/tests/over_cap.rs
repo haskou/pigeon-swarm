@@ -14,6 +14,7 @@ use super::{
     leftover::{PASSWORD, list_with, other_key, own_key, recovery_profile},
     *,
 };
+use crate::error::StoreCause;
 use crate::{
     profile::{Profile, environment::ProfileEnvironment},
     recovery::{
@@ -42,8 +43,8 @@ async fn an_over_cap_batch_through_activate_is_refused_before_any_connection_and
 
     assert!(matches!(
         activated,
-        Err(RecoveryError::Sdk(SdkError::Store(StoreError::Prekey(
-            PrekeyError::HeldPrekeysOverCap
+        Err(RecoveryError::Sdk(SdkError::Store(StoreCause(
+            StoreError::Prekey(PrekeyError::HeldPrekeysOverCap)
         ))))
     ));
     assert_eq!(node.connections(), 0);
@@ -136,8 +137,8 @@ async fn an_over_cap_batch_through_finish_is_refused_before_any_list_leaves_and_
 
     assert!(matches!(
         finished,
-        Err(RecoveryError::Sdk(SdkError::Store(StoreError::Prekey(
-            PrekeyError::HeldPrekeysOverCap
+        Err(RecoveryError::Sdk(SdkError::Store(StoreCause(
+            StoreError::Prekey(PrekeyError::HeldPrekeysOverCap)
         ))))
     ));
     assert!(still_marked(&path), "the profile and its mark are kept");
@@ -172,8 +173,8 @@ fn a_fresh_profile_refuses_a_batch_over_the_cap_and_takes_one_at_the_cap() {
 
     assert!(matches!(
         over,
-        Err(RecoveryError::Sdk(SdkError::Store(StoreError::Prekey(
-            PrekeyError::HeldPrekeysOverCap
+        Err(RecoveryError::Sdk(SdkError::Store(StoreCause(
+            StoreError::Prekey(PrekeyError::HeldPrekeysOverCap)
         ))))
     ));
     assert!(matches!(at_cap, Ok(ToPublish::Fresh(_))));

@@ -25,7 +25,7 @@ use pigeon_store::{
 };
 
 use crate::{
-    error::SdkError,
+    error::{CryptoCause, RecordCause, SdkError, StoreCause},
     mailbox_vault::tests::{handed_out_round, mailbox, write_key_of},
     profile::{
         devices::own_observation::tests::{NOW_SECONDS, Scene, device, new_key},
@@ -41,13 +41,13 @@ const TWO_DAYS: u64 = 48 * HOUR;
 fn a_failed_draw_is_the_crypto_error_and_an_overflowing_deadline_the_refused_deadline() {
     assert_eq!(
         SdkError::from(DeadlineError::Draw(CryptoError::Internal)),
-        SdkError::Crypto(CryptoError::Internal)
+        SdkError::Crypto(CryptoCause(CryptoError::Internal))
     );
     assert_eq!(
         SdkError::from(DeadlineError::Overflow),
-        SdkError::Store(StoreError::OwnDevice(
+        SdkError::Store(StoreCause(StoreError::OwnDevice(
             OwnDeviceError::RotationDeadlineInvalid
-        ))
+        )))
     );
 }
 
@@ -59,10 +59,10 @@ fn a_round_linked_above_the_stored_version_is_refused_and_rotates_nothing() {
     scene
         .profile
         .transact(|transaction| {
-            let read = rotation_mark::read_in(transaction).map_err(SdkError::Store)?;
+            let read = rotation_mark::read_in(transaction).map_err(SdkError::from)?;
             let verdict = rounds::link(&read, &round, above)
-                .map_err(|refusal| SdkError::Store(StoreError::from(refusal)))?;
-            rotation_mark::apply_in(transaction, verdict).map_err(SdkError::Store)
+                .map_err(|refusal| SdkError::Store(StoreCause(StoreError::from(refusal))))?;
+            rotation_mark::apply_in(transaction, verdict).map_err(SdkError::from)
         })
         .unwrap();
     let linked = scene.profile.due_rotation_rounds().unwrap().remove(0);
@@ -72,7 +72,9 @@ fn a_round_linked_above_the_stored_version_is_refused_and_rotates_nothing() {
 
     assert_eq!(
         refused.map(|mailbox| mailbox.map(|held| held.registration_version())),
-        Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState)),
+        Err(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::InvalidJoinState
+        ))),
         "the two records disagree: the stored mailbox is not handed out"
     );
     let after = mailbox(&scene);
@@ -243,7 +245,9 @@ fn a_stored_schedule_that_does_not_decode_is_an_error_and_is_left_as_it_is() {
 
     assert_eq!(
         scene.profile.rotations_not_finished(),
-        Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState))
+        Err(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::InvalidJoinState
+        )))
     );
     assert_eq!(mark_bytes(&scene), b"not a mark");
 }

@@ -22,6 +22,25 @@ use crate::{
     identifiers::DeviceAuthPublicKey, linking::AcceptedProvisioning, mailbox_vault::SharedVault,
 };
 
+/// The mailboxes of a [`DeviceDraft`], as a handle that gives out nothing.
+///
+/// A draft of a front end passes on the handle of the draft it wraps; only this
+/// crate makes one and only this crate reads the keys behind it (ADR 0021
+/// section 2.2). No `Debug`, `Clone`, `Display` or `Serialize`.
+pub struct DraftMailboxes(SharedVault);
+
+impl DraftMailboxes {
+    /// The handle on `vault`, the mailboxes of a draft of this crate.
+    pub(crate) const fn new(vault: SharedVault) -> Self {
+        Self(vault)
+    }
+
+    /// The vault behind the handle, for the registrar of the reply.
+    pub(crate) const fn vault(&self) -> &SharedVault {
+        &self.0
+    }
+}
+
 /// The keys and the profile of a new device that is not active yet. It is a
 /// secret holder: no `Debug`, `Clone`, `Display` or `Serialize`.
 ///
@@ -35,9 +54,10 @@ pub trait DeviceDraft: Send + Sync {
     /// temporary one).
     fn device_key(&self) -> DeviceAuthPublicKey;
 
-    /// The vault that holds, creates and registers the new device's own
-    /// mailboxes. Nothing in it may reach the disk before activation.
-    fn mailboxes(&self) -> &SharedVault;
+    /// The handle on the vault that holds, creates and registers the new
+    /// device's own mailboxes. Nothing in it may reach the disk before
+    /// activation.
+    fn mailboxes(&self) -> &DraftMailboxes;
 
     /// Erases the profile, the root key, the device key and the mailbox keys
     /// now. After this call the draft holds nothing of the account.
@@ -66,7 +86,7 @@ impl<'a> ProvisionedSeed<'a> {
     /// Lends `seed` as the seed of a provisioning. The handle only takes a
     /// seed in; no method of it gives one out.
     #[must_use]
-    pub const fn new(seed: &'a Seed) -> Self {
+    pub(crate) const fn new(seed: &'a Seed) -> Self {
         Self { seed }
     }
 
@@ -149,7 +169,7 @@ impl SdkDraft {
     /// The vault of the draft's own mailboxes, for the registrar of the
     /// reply.
     pub(super) fn mailboxes(&self) -> &SharedVault {
-        self.draft.mailboxes()
+        self.draft.mailboxes().vault()
     }
 }
 

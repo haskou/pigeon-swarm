@@ -20,7 +20,7 @@ use std::{num::NonZeroU64, sync::PoisonError};
 
 use pigeon_core::rotation::{
     DeadlineError,
-    rounds::{self, DueRound, RoundRefusal},
+    rounds::{self, DueRound, RoundRefusal, RoundTime},
 };
 pub(in crate::profile) use pigeon_core::rotation::{DelayDraw, RotationDelay as CoreRotationDelay};
 use pigeon_crypto::{error::CryptoError, random::uniform::UniformUse};
@@ -34,7 +34,7 @@ use pigeon_store::{
 };
 
 pub use self::delay::{RotationDelay, RotationDelayError};
-use crate::error::SdkError;
+use crate::error::{CryptoCause, SdkError, StoreCause};
 use crate::profile::{
     Profile, capability::Vault, devices::own_observation::own_store_error, wall_clock::unix_seconds,
 };
@@ -47,10 +47,10 @@ mod delay;
 impl From<DeadlineError> for SdkError {
     fn from(error: DeadlineError) -> Self {
         match error {
-            DeadlineError::Draw(crypto) => Self::Crypto(crypto),
-            DeadlineError::Overflow => Self::Store(StoreError::OwnDevice(
+            DeadlineError::Draw(crypto) => Self::Crypto(CryptoCause(crypto)),
+            DeadlineError::Overflow => Self::Store(StoreCause(StoreError::OwnDevice(
                 OwnDeviceError::RotationDeadlineInvalid,
-            )),
+            ))),
         }
     }
 }
@@ -138,8 +138,8 @@ impl Profile {
             let mailboxes: Vec<NetworkId> =
                 own_mailboxes::networks(&self.database).map_err(own_store_error)?;
             let read = rotation_mark::read_in(transaction).map_err(own_store_error)?;
-            let (verdict, due) =
-                rounds::due(&read, &mailboxes, (now, maximum)).map_err(round_refusal)?;
+            let (verdict, due) = rounds::due(&read, &mailboxes, RoundTime { now, maximum })
+                .map_err(round_refusal)?;
             if let Some(verdict) = verdict {
                 rotation_mark::apply_in(transaction, verdict).map_err(own_store_error)?;
             }
@@ -173,7 +173,7 @@ impl Profile {
     ///
     /// # Errors
     /// `Store` with `RotationRoundUnknown` for a round not sealed in the store.
-    pub fn complete_rotation_round(&self, round: DueRound) -> Result<(), SdkError> {
+    pub(crate) fn complete_rotation_round(&self, round: DueRound) -> Result<(), SdkError> {
         self.transact(|transaction| {
             let read = rotation_mark::read_in(transaction).map_err(own_store_error)?;
             let verdict = rounds::complete(&read, round).map_err(round_refusal)?;
@@ -209,7 +209,7 @@ impl Profile {
         }
         match self
             .vault
-            .rotate_mailbox_for_round(&self.database, (&stored, round), clock)
+            .rotate_mailbox_for_round(&self.database, &stored, round, clock)
         {
             Ok(rotated) => Ok(Some(rotated)),
             Err(StoreError::Mailbox(MailboxError::OwnMailboxChanged)) => Ok(None),

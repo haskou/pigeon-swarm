@@ -15,7 +15,9 @@ use std::sync::{
 
 use pigeon_crypto::clock::Timer;
 use pigeon_platform::timer::TokioTimer;
-use pigeon_sdk::linking::{DeviceDraft, DeviceDrafter, DraftError, ProvisionedSeed};
+use pigeon_sdk::linking::{
+    DeviceDraft, DeviceDrafter, DraftError, DraftMailboxes, ProvisionedSeed,
+};
 
 use super::memory_draft::{Capturing, race::MIN_TICKS_DURING_DRAFT, replied_in_a_task};
 use super::*;
@@ -68,7 +70,7 @@ impl DeviceDraft for BlockingDraft {
         self.inner.device_key()
     }
 
-    fn mailboxes(&self) -> &SharedVault {
+    fn mailboxes(&self) -> &DraftMailboxes {
         self.inner.mailboxes()
     }
 

@@ -101,7 +101,7 @@ impl ExistingDevice {
     /// offer) and the age errors of E6; then the errors of reading the
     /// correspondents, of building the payload and of the node. The
     /// authorization is spent on every path.
-    pub async fn send<N: LinkingNode>(
+    pub(crate) async fn send<N: LinkingNode>(
         &mut self,
         offer: ConfirmedOffer<N>,
         authorization: UserAuthorization,

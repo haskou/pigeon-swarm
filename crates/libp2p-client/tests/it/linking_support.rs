@@ -2,7 +2,7 @@
 //! The linking of a new device to an existing one against a real node, for the
 //! tests that need a linked sibling: the part up to the reply, step four on the
 //! existing device, the activation of the new device and the publication of its
-//! keys. One copy for `linked_correspondents.rs`, `sibling_grant.rs` and
+//! keys. One copy for `linked_correspondents.rs`, `linking_from_profile.rs` and
 //! `sibling_rotation.rs`; each test keeps its own existing-device type and lends
 //! the borrowed parts as an [`ExistingDevice`].
 
@@ -20,18 +20,15 @@ use std::{
     time::Duration,
 };
 
+use pigeon_crypto::account::AccountId;
 use pigeon_crypto::clock::timeout;
-use pigeon_crypto::{account::AccountId, write_grant::WriteGrant};
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::timer::TokioTimer;
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_sdk::{
-    DeviceAccount, MailboxVault as _, Profile,
+    DeviceAccount, Profile,
     directory::DirectoryClient,
-    linking::{
-        CarriedGrant, GrantSender, NewDeviceLinking, NodeAddresses, OwnDevice, ReplyOutcome,
-        StepFour, WaitEnd, Watch,
-    },
+    linking::{NewDeviceLinking, NodeAddresses, ReplyOutcome, StepFour, WaitEnd, Watch},
     new_device_draft::{MemoryDrafter, ProfileEnvironment, publish_new_device_keys},
     port::DirectoryConnector,
 };
@@ -39,7 +36,7 @@ use pigeon_store::own_mailboxes::OwnMailbox;
 
 pub(crate) use crate::support::blobs_of;
 use crate::support::mailboxes::register_at;
-use crate::support::networks::{lower_network, network};
+use crate::support::networks::network;
 
 /// The one-time prekeys the linked device publishes: one per first message it
 /// is sent in these tests.
@@ -75,59 +72,37 @@ impl<'a> ExistingDevice<'a> {
     }
 }
 
-/// What the provisioning of the new device carries besides the own grant of the
-/// existing device.
-pub(crate) struct Carried {
-    /// The correspondents the receipt must count.
-    pub(crate) expected_correspondents: usize,
-    /// The grants of correspondents' mailboxes that the existing device holds
-    /// and carries as well.
-    pub(crate) more_grants: Vec<CarriedGrant>,
-}
-
-impl Carried {
-    /// A provisioning of an existing device that holds no correspondent.
-    pub(crate) const fn none() -> Self {
-        Self {
-            expected_correspondents: 0,
-            more_grants: Vec::new(),
-        }
-    }
-}
-
 /// The mailbox of `profile` in `public`, registered at the node `address` and
 /// recorded as registered there.
 pub(crate) async fn registered_mailbox(profile: &Profile, address: &str) -> OwnMailbox {
-    let mailbox = profile.load(&network()).unwrap().expect("a mailbox");
-    register_at(profile, &mailbox, address).await;
-    profile.mark_registered(&mailbox, address).unwrap();
+    let mailbox = profile
+        .mailbox_for_test(&network())
+        .unwrap()
+        .expect("a mailbox");
+    let recorded = profile
+        .registered_version_for_test(&mailbox, address)
+        .unwrap();
+    if recorded.is_none() {
+        register_at(profile, &mailbox, address).await;
+        profile.mark_registered_for_test(&mailbox, address).unwrap();
+    }
     mailbox
 }
 
 /// The part of the linking up to the reply, from the invitation to the new
 /// device's reply in the mailbox of `existing`: the provisioning carries the
-/// own grant of `existing` and the grants of `carried`; the receipt must count
-/// `carried.expected_correspondents` correspondents. Returns the mailbox of
+/// grants that `existing` holds; the receipt must count
+/// `expected_correspondents` correspondents. Returns the mailbox of
 /// `existing`, where the reply waits.
 async fn provision_and_reply(
     existing: &ExistingDevice<'_>,
     linking: &mut NewDeviceLinking<Libp2pConnector>,
     drafter: &MemoryDrafter,
     address: &str,
-    carried: Carried,
+    expected_correspondents: usize,
 ) -> OwnMailbox {
     let code_text = linking.code().unwrap().to_text();
     let mailbox = registered_mailbox(existing.profile, address).await;
-    let existing_key = existing.profile.device_public_key().unwrap();
-    let own_grant = CarriedGrant::new(
-        GrantSender::of_device(existing.account_id, &existing_key),
-        WriteGrant::new(
-            lower_network(),
-            mailbox.mailbox_id(),
-            mailbox.write_key(),
-            mailbox.registration_version(),
-        ),
-    );
     let existing_linking = existing.profile.linking().clone();
     let offer = existing_linking
         .lock()
@@ -136,35 +111,16 @@ async fn provision_and_reply(
         .await
         .expect("E1 to E7");
     let confirmed = offer.confirm_displayed_match();
-    let records = existing
+    let authorization = existing
         .profile
-        .published_records(existing.account_id)
-        .unwrap()
+        .authorize(existing.password.as_bytes())
         .unwrap();
-    let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
-    let receipt = existing_linking
-        .lock()
-        .await
-        .send(
-            confirmed,
-            existing
-                .profile
-                .authorize(existing.password.as_bytes())
-                .unwrap(),
-            existing.profile,
-            &OwnDevice {
-                account: existing.handle,
-                identity_doc,
-                device_list,
-                verified_device_list: records.device_list(),
-            },
-            std::iter::once(own_grant)
-                .chain(carried.more_grants)
-                .collect(),
-        )
+    let receipt = existing
+        .profile
+        .send_linking(confirmed, authorization)
         .await
         .expect("E9");
-    assert_eq!(receipt.correspondents_sent, carried.expected_correspondents);
+    assert_eq!(receipt.correspondents_sent, expected_correspondents);
     assert_eq!(receipt.correspondents_not_carried, 0);
 
     assert_eq!(linking.poll().await, Ok(Watch::Accepted));
@@ -237,7 +193,7 @@ pub(crate) async fn link_new_device(
     existing: &ExistingDevice<'_>,
     (address, folder): (&str, &Path),
     new_device_password: &str,
-    carried: Carried,
+    expected_correspondents: usize,
 ) -> PathBuf {
     let drafter = MemoryDrafter::new(
         new_device_password,
@@ -252,7 +208,14 @@ pub(crate) async fn link_new_device(
     )
     .await
     .expect("the invitation is published");
-    let mailbox = provision_and_reply(existing, &mut linking, &drafter, address, carried).await;
+    let mailbox = provision_and_reply(
+        existing,
+        &mut linking,
+        &drafter,
+        address,
+        expected_correspondents,
+    )
+    .await;
     list_the_new_device(existing, &mailbox, address).await;
     let WaitEnd::Linked(linked) = timeout(
         &TokioTimer,

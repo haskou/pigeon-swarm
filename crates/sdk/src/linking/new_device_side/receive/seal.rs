@@ -15,6 +15,7 @@ use pigeon_crypto::{
 };
 
 use super::AcceptedProvisioning;
+use crate::error::ProvisioningCause;
 use crate::identifiers::DeviceAuthPublicKey;
 use crate::linking::{
     LinkingError, ReplyBody, ReplyError, new_device_side::new_device::FreshDeviceList, write_reply,
@@ -23,8 +24,7 @@ use crate::linking::{
 /// Why the one reply of the linking could not be sealed. No variant carries a
 /// key, a grant or a payload byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum SealReplyError {
+pub(crate) enum SealReplyError {
     /// The reply does not fit the format (too many grants, a field too long).
     #[error(transparent)]
     NotWritable(ReplyError),
@@ -38,7 +38,7 @@ impl From<SealReplyError> for LinkingError {
     fn from(error: SealReplyError) -> Self {
         match error {
             SealReplyError::NotWritable(error) => Self::ReplyNotWritable(error),
-            SealReplyError::Session(error) => Self::Provisioning(error),
+            SealReplyError::Session(error) => Self::Provisioning(ProvisioningCause(error)),
         }
     }
 }
@@ -65,7 +65,7 @@ impl AcceptedProvisioning {
     /// `BoundProvisioning::seal_reply` otherwise (R3 failed:
     /// [`ProvisioningError::InitiatorNotActive`]);
     /// [`SealReplyError::NotWritable`] when the reply does not fit.
-    pub fn seal_confirmed_reply(
+    pub(crate) fn seal_confirmed_reply(
         &mut self,
         fresh: &FreshDeviceList,
         device_key: &DeviceAuthPublicKey,
@@ -90,7 +90,7 @@ impl AcceptedProvisioning {
     /// [`SealReplyError::Session`] when the session was already used or ended
     /// or the carried list does not show the initiator active;
     /// [`SealReplyError::NotWritable`] when the reply does not fit.
-    pub fn seal_refused_reply(&mut self) -> Result<Vec<u8>, SealReplyError> {
+    pub(crate) fn seal_refused_reply(&mut self) -> Result<Vec<u8>, SealReplyError> {
         let payload = write_reply(&ReplyBody::Refused).map_err(SealReplyError::NotWritable)?;
         let Self {
             bound, device_list, ..

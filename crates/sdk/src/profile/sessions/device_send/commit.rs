@@ -23,7 +23,10 @@ use super::{Profile, before_send_commit};
 use crate::{
     error::SdkError,
     profile::{
-        devices::{grants::send::SendContent, own_records::PublishedRecords},
+        devices::{
+            grants::send::{DeviceAndBasis, SendContent},
+            own_records::PublishedRecords,
+        },
         directory::{holder::same_holder, stored_contacts::ReadContact, trust::send_gate_in},
         sessions::session_commit_error,
     },
@@ -63,19 +66,21 @@ fn ensure_holder(basis: &ReadContact, device: &RemoteDevice) -> Result<(), SdkEr
 
 impl Profile {
     /// Seals on `conversation`, then writes its record in one transaction that
-    /// also checks the stored contact is still `basis`; the blob is returned
-    /// only after the write succeeded, else the caller reads again. `device`
-    /// must still be the active holder of its id in `basis`, and only then may
-    /// a write grant go with `content` (`devices/grants/send.rs`).
+    /// also checks the stored contact is still `target.basis`; the blob is
+    /// returned only after the write succeeded, else the caller reads again.
+    /// `target.device` must still be the active holder of its id in
+    /// `target.basis`, and only then may a write grant go with `content`
+    /// (`devices/grants/send.rs`).
     pub(super) fn seal_and_commit(
         &self,
         conversation: &mut OutboundConversation,
         content: &SendContent<'_>,
         own_records: &PublishedRecords,
-        (basis, device): (&ReadContact, &RemoteDevice),
+        target: DeviceAndBasis<'_>,
     ) -> Result<Vec<u8>, SdkError> {
+        let DeviceAndBasis { basis, device } = target;
         ensure_holder(basis, device)?;
-        let blob = self.seal_content(conversation, content, own_records, (basis, device))?;
+        let blob = self.seal_content(conversation, content, own_records, target)?;
         before_send_commit();
         let mut blocked = None;
         self.commit_on_unchanged_contact(basis, |transaction| {

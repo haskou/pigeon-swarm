@@ -2,6 +2,7 @@
 //! The dispatch of an unlock by the kind of the key file.
 
 use super::*;
+use crate::error::ProtectionCause;
 use crate::profile::environment::ProfileEnvironment;
 
 #[test]
@@ -41,9 +42,9 @@ fn a_wrong_password_and_a_wrong_factor_are_one_error() {
     for refused in [wrong_password, wrong_factor] {
         assert!(matches!(
             refused,
-            Err(ProfileError::Protection(
+            Err(ProfileError::Protection(ProtectionCause(
                 LocalProtectionError::WrongPasswordOrFactor
-            ))
+            )))
         ));
     }
     assert_eq!(files_of(directory.path()), before);
@@ -127,9 +128,9 @@ fn authorize_on_a_t1_profile_asks_the_factor() {
     assert!(after_right > before, "the factor of {name:?} was asked");
     assert!(matches!(
         wrong,
-        Err(ProfileError::Protection(
+        Err(ProfileError::Protection(ProtectionCause(
             LocalProtectionError::WrongPasswordOrFactor
-        ))
+        )))
     ));
     assert_eq!(
         temporary.err().unwrap().key_store_class(),

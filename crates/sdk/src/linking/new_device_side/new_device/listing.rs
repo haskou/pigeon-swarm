@@ -24,15 +24,13 @@ use crate::{
 ///
 /// The reply of kind "confirmed" hands over a device key and write grants, so
 /// it may be sealed only after the sending device was seen as the active holder
-/// in a list fetched for this reply. [`AcceptedProvisioning::seal_confirmed_reply`]
+/// in a list fetched for this reply. `AcceptedProvisioning::seal_confirmed_reply`
 /// takes this token and nothing else for the list, so a list the provisioning
 /// carried, a cached one, or any other [`VerifiedDeviceList`] cannot stand in:
 /// the only way to make a token is the fresh fetch of this module, and the field and the
 /// constructor are private to this module.
 ///
 /// No `Clone`: one token per fetch.
-///
-/// [`AcceptedProvisioning::seal_confirmed_reply`]: crate::linking::AcceptedProvisioning::seal_confirmed_reply
 pub struct FreshDeviceList(VerifiedDeviceList);
 
 impl FreshDeviceList {

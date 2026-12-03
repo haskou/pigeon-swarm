@@ -15,9 +15,11 @@
 
 use pigeon_core::{
     account::Account,
+    error::CoreError,
     inbox::{ClaimedSender, Inbox},
     payload::BlobSource,
 };
+use pigeon_crypto::session::peer::SessionPeer;
 
 use super::{Failure, Opened, ProfileInbox, ReceiveError, commit::BoundAttached};
 use crate::profile::devices::grants::gate::{GrantSource, Held};
@@ -32,7 +34,8 @@ impl ProfileInbox<'_> {
         inbox: &Inbox,
         account: &Account,
         blob: &[u8],
-        (claimed, source): (&ClaimedSender, BlobSource),
+        claimed: &ClaimedSender,
+        source: BlobSource,
     ) -> Result<Opened, Failure> {
         let read = self
             .profile
@@ -42,17 +45,15 @@ impl ProfileInbox<'_> {
             .contact
             .holder_of(claimed.device_id)
             .ok_or(ReceiveError::NoActiveHolder)?;
+        let sender = SessionPeer::new(read.contact.identity_doc().keys(), &holder)
+            .map_err(CoreError::from)?;
         // A contact's message has no guard of its own inside the transaction.
-        let (opened, standing) = self.open_established_with(
-            inbox,
-            (account, blob, source),
-            (&holder, read.contact.identity_doc().keys()),
-            || Ok(()),
-        )?;
+        let (opened, standing) =
+            self.open_established_with(inbox, account, blob, source, &sender, || Ok(()))?;
         let bound = GrantSource::of(Some(&holder), &holder, &read.contact);
-        let (message, held, answer) =
-            self.profile
-                .received_holding(opened, (&bound, source), standing);
+        let (message, held, answer) = self
+            .profile
+            .received_holding(opened, &bound, source, standing);
         Ok((message, held.map(Held::Correspondent), answer))
     }
 
@@ -63,7 +64,8 @@ impl ProfileInbox<'_> {
         inbox: &mut Inbox,
         account: &Account,
         blob: &[u8],
-        (claimed, source): (&ClaimedSender, BlobSource),
+        claimed: &ClaimedSender,
+        source: BlobSource,
     ) -> Result<Opened, Failure> {
         let read = self.profile.read_contact(&claimed.account_id)?;
         let provisional = read
@@ -97,9 +99,9 @@ impl ProfileInbox<'_> {
             &sender,
             &acceptance.acceptance.contact,
         );
-        let (message, held, answer) =
-            self.profile
-                .received_holding(outcome, (&bound, source), standing);
+        let (message, held, answer) = self
+            .profile
+            .received_holding(outcome, &bound, source, standing);
         Ok((message, held.map(Held::Correspondent), answer))
     }
 }

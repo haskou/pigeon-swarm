@@ -6,7 +6,7 @@
 //! commands print map to their line through exhaustive matches in
 //! `commands/linking/refusal.rs`.
 
-use std::{error::Error, ffi::OsString, io, path::Path};
+use std::{error::Error, ffi::OsString, path::Path};
 
 use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
 use pigeon_platform::{
@@ -163,33 +163,29 @@ fn the_ends_after_the_listing_name_the_device_the_account_lists() {
     }
 }
 
-/// ADR 0025 R19: a profile the activation wrote (it did not open, or its
-/// directory sync failed after the rename) is the profile of a listed device,
-/// so its line says to open it again and never to revoke the device; a refusal
+/// ADR 0025 R19: a profile the activation wrote (here one that did not open;
+/// the SDK answers which failures leave a written profile) is the profile of a
+/// listed device, so its line says to open it again and never to revoke the device; a refusal
 /// before the write keeps the revoke line.
 #[test]
 fn a_written_profile_is_never_told_to_revoke_the_device() {
     let device = DeviceId::new(3).unwrap();
-    for reason in [
-        ActivationError::NotOpened(ProfileError::DeviceIdMismatch),
-        ActivationError::WrittenUnsynced(io::Error::other("directory sync failed").into()),
-    ] {
-        let cause = reason.source().map(ToString::to_string).unwrap();
-        let printed = line(LinkingFailure::activation_failed(device, reason));
-        assert!(!printed.to_lowercase().contains("revoke"), "{printed}");
-        assert!(
-            printed.starts_with(
-                "this device is linked as device 3 and its profile is written, but it was not \
-                 opened"
-            ),
-            "{printed}"
-        );
-        assert!(
-            printed.contains("open it again with the same --profile path and password"),
-            "{printed}"
-        );
-        assert_eq!(printed.matches(&cause).count(), 1, "{printed}");
-    }
+    let reason = ActivationError::NotOpened(ProfileError::DeviceIdMismatch);
+    let cause = reason.source().map(ToString::to_string).unwrap();
+    let printed = line(LinkingFailure::activation_failed(device, reason));
+    assert!(!printed.to_lowercase().contains("revoke"), "{printed}");
+    assert!(
+        printed.starts_with(
+            "this device is linked as device 3 and its profile is written, but it was not \
+             opened"
+        ),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("open it again with the same --profile path and password"),
+        "{printed}"
+    );
+    assert_eq!(printed.matches(&cause).count(), 1, "{printed}");
     let not_written = line(LinkingFailure::activation_failed(
         device,
         ActivationError::NotListed,
@@ -554,9 +550,7 @@ fn a_key_store_that_cannot_answer_at_the_gate_is_never_a_wrong_password() {
         FactorError::Temporary(TemporaryReason::StoreLocked),
         FactorError::KeyLost(KeyLossReason::KeyMissing),
     ] {
-        let refused = gate_refused(ProfileError::Protection(LocalProtectionError::Factor(
-            error,
-        )));
+        let refused = gate_refused(ProfileError::from(LocalProtectionError::Factor(error)));
         assert!(
             matches!(refused, LinkingFailure::GateUnavailable(_)),
             "{refused:?}"
@@ -565,7 +559,7 @@ fn a_key_store_that_cannot_answer_at_the_gate_is_never_a_wrong_password() {
         assert!(crate::profile::key_store_text(&error).is_some(), "{error}");
     }
     assert!(matches!(
-        gate_refused(ProfileError::Protection(LocalProtectionError::Malformed)),
+        gate_refused(ProfileError::from(LocalProtectionError::Malformed)),
         LinkingFailure::WrongPassword
     ));
     assert!(matches!(
@@ -604,7 +598,7 @@ fn an_error_of_this_device_after_the_send_still_says_the_seed_was_sent() {
         "a failure of the linking is not wrapped"
     );
 
-    let store = told_after_the_send(ProfileError::Protection(LocalProtectionError::Factor(
+    let store = told_after_the_send(ProfileError::from(LocalProtectionError::Factor(
         FactorError::Temporary(TemporaryReason::StoreLocked),
     )));
     assert!(store.to_string().starts_with(SENT_NOTE), "{store}");
@@ -661,7 +655,7 @@ fn a_failure_after_the_send_prints_its_cause_once_after_the_note() {
 
 #[test]
 fn a_wrong_password_of_the_gate_prints_no_refusal_of_the_key_wraps() {
-    let refused = gate_refused(ProfileError::Protection(LocalProtectionError::Malformed));
+    let refused = gate_refused(ProfileError::from(LocalProtectionError::Malformed));
     assert_eq!(
         crate::failure::lines(&CommandError::from(refused)),
         ["the password is wrong; nothing was sent"]

@@ -5,6 +5,7 @@
 use pigeon_store::error::{KeyFileError, StoreError};
 
 use super::*;
+use crate::error::StoreCause;
 use crate::profile::environment::ProfileEnvironment;
 
 fn exists(path: &Path) -> Result<bool, ProfileError> {
@@ -63,7 +64,9 @@ fn a_key_file_that_is_not_one_is_refused_and_not_called_missing() {
     assert!(
         matches!(
             error,
-            ProfileError::Store(StoreError::KeyFile(KeyFileError::KeyFileVersionUnknown))
+            ProfileError::Store(StoreCause(StoreError::KeyFile(
+                KeyFileError::KeyFileVersionUnknown
+            )))
         ),
         "{error:?}"
     );
@@ -76,7 +79,7 @@ fn a_path_without_a_file_name_is_refused() {
     assert!(
         matches!(
             error,
-            ProfileError::Store(StoreError::KeyFile(KeyFileError::InvalidPath))
+            ProfileError::Store(StoreCause(StoreError::KeyFile(KeyFileError::InvalidPath)))
         ),
         "{error:?}"
     );

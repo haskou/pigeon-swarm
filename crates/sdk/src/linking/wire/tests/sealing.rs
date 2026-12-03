@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The sealed provisionings of the linking fixtures with a payload of the
-//! test's own, and the reply blob of a new device. Part of the one
-//! `test_support` source (see `super::accounts`).
+//! test's own, and the reply blob of a new device. Part of `test_support`
+//! (see `super::accounts`).
 
 use std::sync::Arc;
 

@@ -1087,20 +1087,20 @@ The job (`.forgejo/scripts/ci-job.sh` of the base, which is a file of the tested
    `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER`, `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS` and `CARGO_TARGET_<triple>_RUSTFLAGS` is set,
    and that the volume carries the label of this run (a volume that already existed is refused), and prints the stage list of `just ci` and the steps of `just ci-selftest`, so the gate report can compare
    the stages with the previous gate.
-3. Runs four steps, all of them, with no early stop and no condition: `./dev just ci`, `./dev just ci-selftest`, the cross-namespace step
-   and the e2e step ("The e2e host step", on the gate volume for F06, the other runners on `pigeon-<name>-gate-e2e-other`, prefixes
+3. Runs six steps, all of them, with no early stop and no condition: `./dev just ci`, `./dev just ci-selftest`, the cross-namespace step,
+   the key-recipes step, the census step and the e2e step ("The e2e host step", on the gate volume for F06, the other runners on `pigeon-<name>-gate-e2e-other`, prefixes
    `pigeon-<name>-gate-...`). Every `./dev` and host-step call runs under `env -i` with a literal list of names (`PATH`, `HOME`, the Docker
    client variables, `DEV_MIN_FREE_GB`, `CARGO_BUILD_JOBS` when set, `DEV_VOL_TARGET`, `DEV_SCCACHE=0`), so `DEV_DOCKER_ARGS`, a `RUSTFLAGS` or
    a compiler cache of the runner never reaches a step, and `DEV_SCCACHE=0` has no override. The tree hash of `tools/dev/tree-hash.py` is
    taken at checkout and compared before and after every step; a step whose check fails is red whatever its exit status.
 4. Prints one line per step, `milestone step <name>: exit <n>`, and ends `CI-VERDICT GREEN: milestone <milestone>, head <head sha>, tree <tree id>, tree hash <hash>` only when
-   the four exits are 0 and every hash was equal; otherwise `CI-VERDICT RED`. It never ends `GATE-CHANGE`: the tested tree is the judge's own tree.
+   the six exits are 0 and every hash was equal; otherwise `CI-VERDICT RED`. It never ends `GATE-CHANGE`: the tested tree is the judge's own tree.
    Its worktree, its branch `ci/<name>-gate` and its `refs/ci/<name>-gate/` are removed on every path out. The two volumes are kept: the producer removes
    them when the gate closes, and a rerun for the same stage is refused until then.
 
-What this mode holds: each refusal and each red above was proved by a planted edit on a probe pull request when the mode was built (an unclean
+What this mode holds: each refusal and each red above was proved by a planted edit on a probe pull request when the mode was built, and again before each stage gate (an unclean
 tree, a changed tree, a wrong parent, a wrong title, an existing volume, a deleted tracked file, the compiler cache, a `RUSTFLAGS` through
-`DEV_DOCKER_ARGS`, a write after the tree hash, and planted failures in each of the four steps). A later edit of the milestone mode (the stage-gate mode) is a change of `.forgejo/`, so it
+`DEV_DOCKER_ARGS`, a write after the tree hash, and planted failures in each of the first four steps; the planted failures of the key-recipes and census steps are first run at the Gate M1 probes). The first set of probes is run on the Gate M1 tree; none is recorded yet. A later edit of the milestone mode (the stage-gate mode) is a change of `.forgejo/`, so it
 needs the approve of the security-lead or the technical-director and reruns the probes of the hunks it touches.
 
 The task tracker refuses `./kw done` unless the most recently updated `group-run` pull request that names the card has a green status on its head and the

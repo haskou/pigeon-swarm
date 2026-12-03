@@ -13,6 +13,7 @@ use super::super::{
     class::SetUpRefusal,
     staged::{Failed, FailedAt, Left, StagedFailure},
 };
+use crate::error::ProtectionCause;
 
 /// How a tier's creation failed: refused before anything but the attempt entry
 /// (and, at the key-file write, the staging database) was written, so the
@@ -66,11 +67,13 @@ fn refusal_of_the_key_file_write(error: StoreError) -> ProfileError {
 /// The class of a failure of the store's prepare: only a temporary one is a
 /// refusal the choice falls back from.
 pub(super) fn failure_of_the_store(error: FactorSourceError) -> T1Failure {
-    let error = ProfileError::Protection(LocalProtectionError::Factor(FactorError::from(error)));
+    let error = ProfileError::Protection(ProtectionCause(LocalProtectionError::Factor(
+        FactorError::from(error),
+    )));
     match error {
-        ProfileError::Protection(LocalProtectionError::Factor(FactorError::Temporary(_))) => {
-            T1Failure::Refused(error)
-        }
+        ProfileError::Protection(ProtectionCause(LocalProtectionError::Factor(
+            FactorError::Temporary(_),
+        ))) => T1Failure::Refused(error),
         _ => T1Failure::Failed(error),
     }
 }
@@ -90,8 +93,8 @@ pub(super) fn failure_of_the_record(error: StoreError) -> T1Failure {
 pub(super) fn failure_of_the_crypto_call(error: LocalProtectionError) -> T1Failure {
     match error {
         LocalProtectionError::Factor(FactorError::Temporary(_)) => {
-            T1Failure::Refused(ProfileError::Protection(error))
+            T1Failure::Refused(ProfileError::Protection(ProtectionCause(error)))
         }
-        other => T1Failure::Failed(ProfileError::Protection(other)),
+        other => T1Failure::Failed(ProfileError::Protection(ProtectionCause(other))),
     }
 }

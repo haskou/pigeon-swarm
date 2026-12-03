@@ -24,7 +24,7 @@ use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_platform::timer::TokioTimer;
 use tokio::sync::Notify;
 
-use super::{NetworkNodes, OwnListRecheck};
+use super::{NetworkNodes, OwnListRecheck, RecheckDraws};
 use crate::test_network::sdk_network as network;
 use crate::{
     error::{SdkError, TransportError},
@@ -148,14 +148,15 @@ fn recheck_of<'a>(
     directory: &'a Directory,
     clock: &ManualMonotonicClock,
     networks: Vec<NetworkNodes>,
-    (interval, node): (&'a Script, &'a Script),
+    draws: RecheckDraws<&'a Script>,
 ) -> OwnListRecheck<'a, Directory, &'a Script> {
     OwnListRecheck::new(
-        (&scene.profile, directory),
+        &scene.profile,
+        directory,
         Arc::new(clock.clone()),
         networks,
         RecheckSettings::default(),
-        (interval, node),
+        draws,
     )
     .with_tick(TEST_TICK)
 }
@@ -190,7 +191,10 @@ async fn a_due_network_gives_one_check_that_observes_the_served_list() {
             network(b"public"),
             addresses(&["a", "b"]),
         )],
-        (&interval, &node),
+        RecheckDraws {
+            interval: &interval,
+            node: &node,
+        },
     );
     unlock(&recheck, &clock);
 
@@ -227,7 +231,10 @@ async fn a_locked_profile_gives_no_check() {
         &directory,
         &clock,
         vec![NetworkNodes::new(network(b"public"), addresses(&["a"]))],
-        (&interval, &node),
+        RecheckDraws {
+            interval: &interval,
+            node: &node,
+        },
     );
 
     clock.advance(minutes(100));
@@ -254,7 +261,10 @@ async fn another_fetch_of_the_own_list_resets_the_timer_of_its_network_only() {
             NetworkNodes::new(network(b"public"), addresses(&["public-node"])),
             NetworkNodes::new(network(b"private"), addresses(&["private-node"])),
         ],
-        (&interval, &node),
+        RecheckDraws {
+            interval: &interval,
+            node: &node,
+        },
     );
     unlock(&recheck, &clock);
 
@@ -295,7 +305,10 @@ async fn the_node_draw_and_the_interval_draw_are_separate_sources() {
             network(b"public"),
             addresses(&["a", "b", "c"]),
         )],
-        (&interval, &node),
+        RecheckDraws {
+            interval: &interval,
+            node: &node,
+        },
     );
     unlock(&recheck, &clock);
     clock.advance(minutes(15));
@@ -329,7 +342,10 @@ async fn a_failed_check_is_reported_for_its_network_and_does_not_stop_the_others
             NetworkNodes::new(network(b"empty"), Vec::new()),
             NetworkNodes::new(network(b"public"), addresses(&["a"])),
         ],
-        (&interval, &node),
+        RecheckDraws {
+            interval: &interval,
+            node: &node,
+        },
     );
     unlock(&recheck, &clock);
     clock.advance(minutes(15));
@@ -354,7 +370,10 @@ async fn a_failed_check_logs_the_whole_chain_of_its_cause_once() {
         &directory,
         &clock,
         vec![NetworkNodes::new(network(b"public"), addresses(&["a"]))],
-        (&interval, &node),
+        RecheckDraws {
+            interval: &interval,
+            node: &node,
+        },
     );
     unlock(&recheck, &clock);
     clock.advance(minutes(15));
@@ -386,7 +405,10 @@ async fn a_profile_that_published_no_records_opens_no_connection() {
         &directory,
         &clock,
         vec![NetworkNodes::new(network(b"public"), addresses(&["a"]))],
-        (&interval, &node),
+        RecheckDraws {
+            interval: &interval,
+            node: &node,
+        },
     );
     unlock(&recheck, &clock);
     clock.advance(minutes(15));
@@ -420,7 +442,10 @@ async fn run_checks_a_due_network_and_stops_at_the_stop_signal() {
         &directory,
         &clock,
         vec![NetworkNodes::new(network(b"public"), addresses(&["a"]))],
-        (&interval, &node),
+        RecheckDraws {
+            interval: &interval,
+            node: &node,
+        },
     );
     let stop = Notify::new();
 
@@ -467,7 +492,10 @@ async fn the_run_after_a_lock_draws_again() {
         &directory,
         &clock,
         vec![NetworkNodes::new(network(b"public"), addresses(&["a"]))],
-        (&interval, &node),
+        RecheckDraws {
+            interval: &interval,
+            node: &node,
+        },
     );
 
     for (round, due) in [
@@ -503,10 +531,12 @@ fn production_recheck<'a>(
     let wall_clock: Arc<dyn pigeon_crypto::clock::Clock> =
         Arc::new(pigeon_platform::clock::SystemClock);
     OwnListRecheck::of_profile(
-        (&scene.profile, directory),
+        &scene.profile,
+        directory,
         &wall_clock,
         Arc::new(clock.clone()),
-        (networks, RecheckSettings::default()),
+        networks,
+        RecheckSettings::default(),
     )
     .with_tick(TEST_TICK)
 }

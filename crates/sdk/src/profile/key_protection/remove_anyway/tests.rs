@@ -22,6 +22,7 @@ use pigeon_platform::{
 use pigeon_store::{error::KeyFileError, error::StoreError, key_files::PlatformFiles};
 
 use super::{ForgetError, ForgetOutcome, ForgetReport, forget_through};
+use crate::error::StoreCause;
 use crate::profile::{
     ProfileError,
     test_environment::{CountingKeyStore, Script, StoreCall},
@@ -352,9 +353,9 @@ fn a_malformed_list_is_refused_before_the_question_and_stays_as_it_is() {
     assert!(
         matches!(
             outcome,
-            Err(ForgetError::Attempts(ProfileError::Store(
+            Err(ForgetError::Attempts(ProfileError::Store(StoreCause(
                 StoreError::KeyFile(KeyFileError::AttemptListMalformed)
-            )))
+            ))))
         ),
         "{outcome:?}"
     );

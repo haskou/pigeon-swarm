@@ -3,7 +3,7 @@
 
 use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles};
 
-use super::{Environment, Profile, ProfileError, key_protection};
+use super::{Environment, Profile, ProfileError, key_protection, key_protection::PasswordChange};
 
 impl Profile {
     /// Changes the local password from `current_password` to `new_password`,
@@ -45,6 +45,6 @@ impl Profile {
             ..
         } = self;
         let files = KeyFiles::with_kdf_cost(database_path, file_system, environment.kdf_cost())?;
-        key_protection::change_password(&files, lock, (current, new), environment)
+        key_protection::change_password(&files, lock, &PasswordChange { current, new }, environment)
     }
 }

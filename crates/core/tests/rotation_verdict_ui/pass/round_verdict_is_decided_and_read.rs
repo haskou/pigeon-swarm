@@ -2,11 +2,18 @@
 //! The permitted shapes: `due` makes the handles and the verdict of a read, `link` reads a handle,
 //! `complete` consumes it, and the accessors read a verdict. The control of the `round_verdict_*`
 //! and `due_round_*` failures.
-use pigeon_core::rotation::rounds::{RoundRead, complete, due, link};
+use pigeon_core::rotation::rounds::{RoundRead, RoundTime, complete, due, link};
 use pigeon_proto::identity_records::NetworkId;
 
 fn probe(read: &RoundRead, mailboxes: &[NetworkId]) {
-    let Ok((verdict, handles)) = due(read, mailboxes, (1_000, 172_800)) else {
+    let Ok((verdict, handles)) = due(
+        read,
+        mailboxes,
+        RoundTime {
+            now: 1_000,
+            maximum: 172_800,
+        },
+    ) else {
         return;
     };
     if let Some(verdict) = verdict {

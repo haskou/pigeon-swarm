@@ -7,6 +7,7 @@
 use pigeon_crypto::error::RecordError;
 
 use super::*;
+use crate::error::{CoreCause, PeerRecordKind, RecordCause};
 use crate::profile::devices::grants::receive::Received;
 use crate::test_broken_records::{BOTH_PARTS, device_list_with_broken, identity_doc_with_broken};
 
@@ -65,9 +66,9 @@ fn assert_refused_as_a_bad_signature(result: Result<Received, ReceiveError>) {
     assert!(
         matches!(
             result,
-            Err(ReceiveError::Records(SdkError::PeerRecord(
+            Err(ReceiveError::Records(SdkError::PeerRecord(RecordCause(
                 RecordError::InvalidSignature
-            )))
+            ))))
         ),
         "{:?}",
         result.map(|_| ())
@@ -245,7 +246,7 @@ fn an_attached_fork_that_teaches_is_stored_then_refused_and_spends_no_prekey() {
         matches!(
             refused,
             Err(ReceiveError::Records(SdkError::PeerEquivocation {
-                kind: pigeon_proto::directory::RecordKind::DeviceList
+                kind: PeerRecordKind(pigeon_proto::directory::RecordKind::DeviceList)
             }))
         ),
         "{:?}",
@@ -341,9 +342,9 @@ fn what_an_attached_older_list_taught_is_stored_when_the_binding_is_refused() {
 
     assert!(matches!(
         refused,
-        Err(ReceiveError::Core(CoreError::Binding(
+        Err(ReceiveError::Core(CoreCause(CoreError::Binding(
             BindingError::Invalid
-        )))
+        ))))
     ));
     assert!(
         second_is_revoked_in(&bob.contact_of(&alice).unwrap(), &second),
@@ -482,9 +483,9 @@ fn a_conflicting_attached_doc_beside_the_held_list_marks_the_contact() {
     assert!(
         matches!(
             refused,
-            Err(ReceiveError::Records(SdkError::PeerRecord(
+            Err(ReceiveError::Records(SdkError::PeerRecord(RecordCause(
                 RecordError::WrongAccount
-            )))
+            ))))
         ),
         "{:?}",
         refused.map(|_| ())

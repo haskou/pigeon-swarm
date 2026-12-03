@@ -15,23 +15,24 @@ use std::sync::Arc;
 
 use pigeon_core::{account::Account, error::CoreError};
 use pigeon_crypto::{
-    account::AccountId,
     clock::Clock,
-    device::DeviceId,
     error::DirectoryError,
     identity_records::device_list::RemoteDevice,
     session::{binding::BindingError, record::SessionRecordError},
 };
 use pigeon_store::error::{ContactError, SessionError, StoreError};
 
-use super::FetchedDeviceList;
+use super::{Sealing, first_send::LearnedInSend};
 use crate::profile::transaction::SWAP_ROUNDS;
 use crate::profile::{
     Profile,
-    devices::{grants::send::SendContent, own_records::PublishedRecords},
+    devices::grants::send::{DeviceAndBasis, PeerDevice, SendContent},
 };
 use crate::{
-    device_account::DeviceAccount, directory::DirectoryClient, error::SdkError, port::DirectoryNode,
+    device_account::DeviceAccount,
+    directory::DirectoryClient,
+    error::{CoreCause, SdkError, StoreCause},
+    port::DirectoryNode,
 };
 
 /// What a round does when the device has no stored session it can use.
@@ -41,6 +42,12 @@ enum NewState {
     Start,
     /// It seals nothing: no bundle is fetched, no one-time prekey is spent.
     Refuse,
+}
+
+/// What a send seals and whether its rounds may start a new state.
+struct SendPlan<'a> {
+    content: &'a SendContent<'a>,
+    new_state: NewState,
 }
 
 /// How a send that must not start a new state ended without an error.
@@ -59,18 +66,16 @@ impl Profile {
         &self,
         account: &DeviceAccount,
         directory: &mut DirectoryClient<N>,
-        (peer, device_id): (&AccountId, DeviceId),
+        device: PeerDevice<'_>,
         content: &SendContent<'_>,
         clock: Arc<dyn Clock>,
     ) -> Result<Vec<u8>, SdkError> {
+        let plan = SendPlan {
+            content,
+            new_state: NewState::Start,
+        };
         let sealed = self
-            .seal_in_rounds(
-                account,
-                directory,
-                (peer, device_id, None),
-                (content, NewState::Start),
-                clock,
-            )
+            .seal_in_rounds(account, directory, device, None, &plan, clock)
             .await?;
         match sealed {
             Sealed::Blob(blob) => Ok(blob),
@@ -93,14 +98,16 @@ impl Profile {
         content: &SendContent<'_>,
         clock: Arc<dyn Clock>,
     ) -> Result<Sealed, SdkError> {
-        self.seal_in_rounds(
-            account,
-            directory,
-            (holder.account_id(), holder.device_id(), Some(*holder)),
-            (content, NewState::Refuse),
-            clock,
-        )
-        .await
+        let device = PeerDevice {
+            peer: holder.account_id(),
+            device_id: holder.device_id(),
+        };
+        let plan = SendPlan {
+            content,
+            new_state: NewState::Refuse,
+        };
+        self.seal_in_rounds(account, directory, device, Some(*holder), &plan, clock)
+            .await
     }
 
     /// The loop of a send: up to [`SWAP_ROUNDS`] rounds while another task
@@ -111,14 +118,16 @@ impl Profile {
         &self,
         account: &DeviceAccount,
         directory: &mut DirectoryClient<N>,
-        (peer, device_id, pinned): (&AccountId, DeviceId, Option<RemoteDevice>),
-        (content, new_state): (&SendContent<'_>, NewState),
+        device: PeerDevice<'_>,
+        pinned: Option<RemoteDevice>,
+        plan: &SendPlan<'_>,
         clock: Arc<dyn Clock>,
     ) -> Result<Sealed, SdkError> {
+        let peer = device.peer;
         // No message of this path goes to the own account (spec section 3.8.11,
         // "Kind"): before any request, bundle or one-time prekey, on every
         // caller of the rounds (text, grant-only, intro answer). A grant for a
-        // sibling goes by `seal_grant_for_sibling`.
+        // sibling goes by `send_sibling_grants`.
         if crate::directory::OwnAccount::of_profile(self).is(peer) {
             return Err(SdkError::OwnListAsContactList);
         }
@@ -136,49 +145,55 @@ impl Profile {
         // so is the choice of the device the send is for (`commit.rs`).
         let mut fetched = None;
         let mut chosen = pinned;
+        let sealing = Sealing {
+            content: plan.content,
+            own_records: &own_records,
+            clock: &clock,
+        };
         let mut last_conflict = StoreError::Session(SessionError::SessionRecordChanged);
         for _ in 0..SWAP_ROUNDS {
+            let mut learned = LearnedInSend {
+                fetched: &mut fetched,
+                chosen: &mut chosen,
+            };
             let attempt = self
                 .seal_once(
                     account,
                     directory,
-                    (peer, device_id),
-                    (content, new_state),
-                    &own_records,
-                    &clock,
-                    (&mut fetched, &mut chosen),
+                    device,
+                    plan.new_state,
+                    &sealing,
+                    &mut learned,
                 )
                 .await;
             match attempt {
-                Err(SdkError::Core(CoreError::SessionRecord(
+                Err(SdkError::Core(CoreCause(CoreError::SessionRecord(
                     SessionRecordError::CommitConflict,
-                ))) => last_conflict = StoreError::Session(SessionError::SessionRecordChanged),
+                )))) => last_conflict = StoreError::Session(SessionError::SessionRecordChanged),
                 // The confirmation stores the byte and the list together: a
                 // lost compare-and-swap in either reads both again.
-                Err(SdkError::Store(
+                Err(SdkError::Store(StoreCause(
                     moved @ (StoreError::Session(SessionError::SessionRecordChanged)
                     | StoreError::Contact(ContactError::ContactChanged)),
-                )) => last_conflict = moved,
+                ))) => last_conflict = moved,
                 done => return done,
             }
         }
         Err(last_conflict.into())
     }
 
-    /// One round of [`Profile::seal_for_device`]. `memory` is what the rounds of
-    /// one send keep: the R3 fetch and the device the first round chose.
-    #[expect(clippy::too_many_arguments, reason = "one round of the one send path")]
+    /// One round of [`Profile::seal_for_device`]. `learned` is what the rounds
+    /// of one send keep: the R3 fetch and the device the first round chose.
     async fn seal_once<N: DirectoryNode>(
         &self,
         account: &Account,
         directory: &mut DirectoryClient<N>,
-        (peer, device_id): (&AccountId, DeviceId),
-        (content, new_state): (&SendContent<'_>, NewState),
-        own_records: &PublishedRecords,
-        clock: &Arc<dyn Clock>,
-        (fetched, chosen): (&mut Option<FetchedDeviceList>, &mut Option<RemoteDevice>),
+        device: PeerDevice<'_>,
+        new_state: NewState,
+        sealing: &Sealing<'_>,
+        learned: &mut LearnedInSend<'_>,
     ) -> Result<Sealed, SdkError> {
-        let stale = match self.read_contact(peer)? {
+        let stale = match self.read_contact(device.peer)? {
             None => None,
             Some(read) => {
                 // R4, R1 to R3 and the first send after an open
@@ -188,21 +203,29 @@ impl Profile {
                     .session_of_holder(
                         account,
                         directory,
-                        device_id,
+                        device.device_id,
                         read,
-                        (clock, fetched, chosen),
+                        sealing.clock,
+                        learned,
                     )
                     .await?;
-                if let (Some(conversation), Some(remote)) = (stored_session.as_mut(), *chosen) {
+                if let (Some(conversation), Some(remote)) =
+                    (stored_session.as_mut(), *learned.chosen)
+                {
                     match self.seal_and_commit(
                         conversation,
-                        content,
-                        own_records,
-                        (&basis, &remote),
+                        sealing.content,
+                        sealing.own_records,
+                        DeviceAndBasis {
+                            basis: &basis,
+                            device: &remote,
+                        },
                     ) {
                         // The current state went stale: a new state starts
                         // from a bundle, in this record (R4).
-                        Err(SdkError::Core(CoreError::Binding(BindingError::StaleStart))) => {}
+                        Err(SdkError::Core(CoreCause(CoreError::Binding(
+                            BindingError::StaleStart,
+                        )))) => {}
                         done => return done.map(Sealed::Blob),
                     }
                 }
@@ -217,10 +240,10 @@ impl Profile {
         Box::pin(self.seal_from_new_state(
             account,
             directory,
-            (peer, device_id),
+            device,
             stale,
-            (content, own_records, clock),
-            chosen,
+            sealing,
+            learned.chosen,
         ))
         .await
         .map(Sealed::Blob)

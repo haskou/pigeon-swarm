@@ -24,8 +24,7 @@ use pigeon_crypto::account::AccountId;
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{Clock, ManualClock, SystemClock};
 use pigeon_sdk::{
-    ContactCard, InboxOutcome, MailboxVault as _, Messenger, NodeRoles, Profile, PublishRequest,
-    Receiver,
+    ContactCard, InboxOutcome, Messenger, NodeRoles, Profile, PublishRequest, Receiver,
     directory::DirectoryClient,
     messenger::MIN_RECEIVE_POLL_INTERVAL,
     port::{DirectoryConnector, IntroNode, NodeConnector},
@@ -123,7 +122,9 @@ impl Party {
         let profile = open(&path, wall_clock);
         let account_id = profile.device_account().unwrap().account_id().unwrap();
         let device = profile.device_id();
-        profile.create(&network(), &SystemClock).unwrap();
+        profile
+            .create_mailbox_for_test(&network(), &SystemClock)
+            .unwrap();
         Self {
             profile,
             account_id,

@@ -20,7 +20,7 @@ use pigeon_store::{
 use crate::profile::{KeyStoreClass, Profile, ProfileError, UserAuthorization};
 use crate::{
     directory::DirectoryClient,
-    error::SdkError,
+    error::{SdkError, StoreCause},
     identity::publish_revocation,
     port::DirectoryNode,
     profile::AuthorizationError,
@@ -171,10 +171,10 @@ impl Profile {
             Ok(ProfileRemoved::T1ItemKept) => Err(OwnExitError::KeyStoreItemKept),
             Ok(ProfileRemoved::UnusableT1LocatorKept) => Err(OwnExitError::UnusableLocatorKept),
             Ok(ProfileRemoved::LocatorKept) => Err(OwnExitError::LocatorKept),
-            Err(ProfileError::Store(StoreError::KeyFile(KeyFileError::KeyStoreNotReady))) => {
-                Err(OwnExitError::KeyStoreNotReady)
-            }
-            Err(ProfileError::Store(StoreError::Io(kind))) => {
+            Err(ProfileError::Store(StoreCause(StoreError::KeyFile(
+                KeyFileError::KeyStoreNotReady,
+            )))) => Err(OwnExitError::KeyStoreNotReady),
+            Err(ProfileError::Store(StoreCause(StoreError::Io(kind)))) => {
                 Err(OwnExitError::FilesNotRemoved(kind))
             }
             Err(other) => Err(OwnExitError::Profile(other)),

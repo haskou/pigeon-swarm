@@ -20,7 +20,7 @@
 #
 # The caller chooses the cards and the tree; the verdict is written only by the Forgejo job. Configuration:
 # git config in the main checkout, studio.ciBaseBranch (default feat/linux-gate-m1); the API token file
-# STUDIO_CI_TOKEN_FILE (default /home/hasko/Projects/pigeon-forgejo/api.token); STUDIO_CI_KW (default the kw of
+# STUDIO_CI_TOKEN_FILE, else git config studio.ciTokenFile, no default; STUDIO_CI_KW (default the kw of
 # this checkout); STUDIO_CI_SCRATCH (default <worktree root>/scratch); STUDIO_CI_PATHS_ONLY=1 stops after step 2
 # (no token, no push), the way to write and read the paths.list files of a group by hand.
 set -euo pipefail
@@ -102,7 +102,7 @@ main() {
 
     local server=${STUDIO_CI_SERVER:-http://127.0.0.1:3300}
     local repo=${STUDIO_CI_REPO:-studio-admin/pigeon-swarm}
-    local token_file=${STUDIO_CI_TOKEN_FILE:-/home/hasko/Projects/pigeon-forgejo/api.token}
+    local token_file=${STUDIO_CI_TOKEN_FILE:-$(git -C "$wt" config --get studio.ciTokenFile || true)}
     local token='' auth=()
     if [[ -z ${STUDIO_CI_PATHS_ONLY:-} ]]; then
         [[ -r $token_file ]] || die "cannot read the token file $token_file"

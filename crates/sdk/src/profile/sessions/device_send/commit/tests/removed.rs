@@ -65,7 +65,10 @@ fn seal_to_contact(own: &Own) -> (Option<SdkError>, usize) {
             &mut conversation,
             &SendContent::text(b"text", &network(b"public"), SizeClass::MailboxPut),
             &records,
-            (&basis, &holder),
+            DeviceAndBasis {
+                basis: &basis,
+                device: &holder,
+            },
         )
         .err();
 

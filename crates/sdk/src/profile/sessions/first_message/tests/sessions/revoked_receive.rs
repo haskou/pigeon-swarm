@@ -10,6 +10,7 @@ use super::{
     revoked_support::*,
     *,
 };
+use crate::error::CoreCause;
 
 /// Bob holds a confirmed session with Alice and Alice sent him a message on it
 /// (a ratchet message, not a session-starting one).
@@ -53,7 +54,10 @@ async fn a_message_from_a_standby_device_is_refused_and_not_shown() {
     let refused = open(&bob, &established);
 
     assert!(
-        matches!(refused, Err(ReceiveError::Core(CoreError::NoSession))),
+        matches!(
+            refused,
+            Err(ReceiveError::Core(CoreCause(CoreError::NoSession)))
+        ),
         "a standby key has no session of its own: {refused:?}"
     );
     assert!(snapshot(&bob) == before, "nothing was stored");
@@ -95,9 +99,9 @@ async fn a_prekey_message_that_names_a_standby_device_opens_no_session() {
     assert!(
         matches!(
             refused,
-            Err(ReceiveError::Core(CoreError::Binding(
+            Err(ReceiveError::Core(CoreCause(CoreError::Binding(
                 BindingError::Invalid
-            )))
+            ))))
         ),
         "{refused:?}"
     );

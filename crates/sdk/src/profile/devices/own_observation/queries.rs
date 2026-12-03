@@ -107,7 +107,10 @@ impl Profile {
     ///
     /// # Errors
     /// `OwnRecordInvalid` for a set or anchor that does not decode, `Store`.
-    pub fn observed_device_set(&self, account_id: &AccountId) -> Result<ObservedSet, SdkError> {
+    pub(crate) fn observed_device_set(
+        &self,
+        account_id: &AccountId,
+    ) -> Result<ObservedSet, SdkError> {
         own_device_notices::load_observed_set(&self.database, account_id).map_err(own_store_error)
     }
 

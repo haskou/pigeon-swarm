@@ -12,7 +12,7 @@
 //! of blocking threads the runtime needs is the one sum of
 //! [`Config::blocking_threads`], which `main` uses.
 
-use std::{num::NonZeroUsize, sync::LazyLock};
+use std::{num::NonZeroUsize, ops::RangeInclusive, sync::LazyLock};
 
 use clap::{Arg, ArgMatches, value_parser};
 use pigeon_proto::mailbox_v1::limits::{
@@ -29,6 +29,7 @@ use super::{
     builder::{ExtractError, option, required},
     id,
 };
+use crate::flag_range::{OutOfRange, nonzero_usize};
 use crate::registration::rate::{DEFAULT_BURST, DEFAULT_PER_HOUR, RegisterRate, RegisterRateError};
 
 /// The default `--max-mailbox-register-jobs` (spec 4.5).
@@ -38,11 +39,11 @@ pub const DEFAULT_WRITE_JOBS: u32 = 32;
 /// The default `--max-mailbox-read-jobs` (spec 4.5).
 pub const DEFAULT_READ_JOBS: u32 = 32;
 /// Valid `--max-mailbox-register-jobs`.
-pub const REGISTER_JOBS_RANGE: (u32, u32) = (1, 256);
+pub const REGISTER_JOBS_RANGE: RangeInclusive<u32> = 1..=256;
 /// Valid `--max-mailbox-write-jobs`.
-pub const WRITE_JOBS_RANGE: (u32, u32) = (1, 512);
+pub const WRITE_JOBS_RANGE: RangeInclusive<u32> = 1..=512;
 /// Valid `--max-mailbox-read-jobs`.
-pub const READ_JOBS_RANGE: (u32, u32) = (1, 512);
+pub const READ_JOBS_RANGE: RangeInclusive<u32> = 1..=512;
 
 /// Bytes one `Register` slot holds at most: the largest request and the largest
 /// answer of its one kind (a slot is taken before the request is handled).
@@ -110,6 +111,16 @@ pub enum MailboxJobLimitsError {
     },
 }
 
+impl From<OutOfRange> for MailboxJobLimitsError {
+    fn from(refused: OutOfRange) -> Self {
+        Self::OutOfRange {
+            flag: refused.flag,
+            min: refused.min,
+            max: refused.max,
+        }
+    }
+}
+
 /// The validated bounds of the three classes of `/pigeon/mailbox/1` job: how
 /// many requests of a class are in flight on the blocking pool at once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,9 +137,13 @@ impl MailboxJobLimits {
     /// [`MailboxJobLimitsError`] naming the flag that is out of range.
     pub fn new(register: u32, write: u32, read: u32) -> Result<Self, MailboxJobLimitsError> {
         Ok(Self {
-            register: in_range("--max-mailbox-register-jobs", register, REGISTER_JOBS_RANGE)?,
-            write: in_range("--max-mailbox-write-jobs", write, WRITE_JOBS_RANGE)?,
-            read: in_range("--max-mailbox-read-jobs", read, READ_JOBS_RANGE)?,
+            register: nonzero_usize(
+                "--max-mailbox-register-jobs",
+                register,
+                &REGISTER_JOBS_RANGE,
+            )?,
+            write: nonzero_usize("--max-mailbox-write-jobs", write, &WRITE_JOBS_RANGE)?,
+            read: nonzero_usize("--max-mailbox-read-jobs", read, &READ_JOBS_RANGE)?,
         })
     }
 
@@ -174,23 +189,6 @@ impl MailboxJobLimits {
             .saturating_add(class(self.write, WRITE_SLOT_BYTES))
             .saturating_add(class(self.read, READ_SLOT_BYTES))
     }
-}
-
-/// `value` as a nonzero count if it is inside `range`.
-fn in_range(
-    flag: &'static str,
-    value: u32,
-    range: (u32, u32),
-) -> Result<NonZeroUsize, MailboxJobLimitsError> {
-    let (min, max) = range;
-    let out_of_range = MailboxJobLimitsError::OutOfRange { flag, min, max };
-    if !(min..=max).contains(&value) {
-        return Err(out_of_range);
-    }
-    usize::try_from(value)
-        .ok()
-        .and_then(NonZeroUsize::new)
-        .ok_or(out_of_range)
 }
 
 /// The raw flags; [`Config::mailbox_job_limits`] and [`Config::register_rate`]

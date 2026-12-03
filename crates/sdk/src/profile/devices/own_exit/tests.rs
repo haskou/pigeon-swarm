@@ -40,7 +40,7 @@ use super::OwnExitError;
 use crate::{
     ContactCard,
     directory::DirectoryClient,
-    error::{SdkError, TransportError},
+    error::{ProtectionCause, SdkError, TransportError},
     linking::ListNode,
     mailbox_vault::MailboxVault,
     messenger::{Messenger, ProfileOpens, Receiver},
@@ -733,8 +733,8 @@ async fn a_removed_device_stops_the_poll_at_once() {
 /// takes one.
 #[test]
 fn the_key_store_class_of_an_own_exit() {
-    let lost = ProfileError::Protection(LocalProtectionError::Factor(FactorError::KeyLost(
-        KeyLossReason::KeyRejected,
+    let lost = ProfileError::Protection(ProtectionCause(LocalProtectionError::Factor(
+        FactorError::KeyLost(KeyLossReason::KeyRejected),
     )));
     let rows = [
         (

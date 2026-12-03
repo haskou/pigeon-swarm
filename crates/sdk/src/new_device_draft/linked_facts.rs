@@ -3,6 +3,7 @@
 //! 2.8.5): the facts [`MemoryDrafter::activate`](super::MemoryDrafter::activate)
 //! checks the draft against and writes the profile from.
 
+use pigeon_core::linking::payload::ReceivedCarriedGrant;
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
     device::DeviceId,
@@ -12,10 +13,7 @@ use pigeon_crypto::{
 };
 use pigeon_proto::identity_records::NetworkId;
 
-use crate::{
-    linking::{Linked, ReceivedCarriedGrant},
-    profile::activation_records::ActivationRecords,
-};
+use crate::{linking::Linked, profile::activation_records::ActivationRecords};
 
 /// What the verified linking states about the activation. Built from a
 /// [`Linked`] only (outside the tests of this module).

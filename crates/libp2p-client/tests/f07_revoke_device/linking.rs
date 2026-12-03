@@ -18,7 +18,6 @@
 use std::{path::Path, sync::Arc, time::Duration};
 
 use pigeon_crypto::clock::timeout;
-use pigeon_crypto::write_grant::WriteGrant;
 use pigeon_libp2p_client::{
     Libp2pConnector,
     libp2p_node::{ClassU, Libp2pNode},
@@ -29,10 +28,9 @@ use pigeon_platform::{
     monotonic::ManualMonotonicClock,
 };
 use pigeon_sdk::{
-    InboxOutcome, MailboxVault as _,
+    InboxOutcome,
     linking::{
-        CarriedGrant, GrantSender, NewDeviceLinking, NodeAddresses, OwnDevice, ReplyEvent,
-        ReplyOutcome, StepFour, WaitEnd, Watch,
+        NewDeviceLinking, NodeAddresses, ReplyEvent, ReplyOutcome, StepFour, WaitEnd, Watch,
     },
     new_device_draft::{MemoryDrafter, ProfileEnvironment, publish_new_device_keys},
     port::OwnMailboxNode as _,
@@ -40,8 +38,7 @@ use pigeon_sdk::{
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 use super::world::{
-    ACCOUNT_NODE, BUNDLE_NODE, Member, PREKEYS, directory_of, lower_network, network,
-    replicate_records,
+    ACCOUNT_NODE, BUNDLE_NODE, Member, PREKEYS, directory_of, network, replicate_records,
 };
 
 /// How long the new device waits for the listing.
@@ -102,23 +99,9 @@ async fn scan_and_provision(
 ) -> OwnMailbox {
     let mailbox = existing
         .profile
-        .load(&network())
+        .mailbox_for_test(&network())
         .unwrap()
         .expect("a mailbox");
-    let existing_key = existing.profile.device_public_key().unwrap();
-    let carried = CarriedGrant::new(
-        GrantSender::of_device(&existing.account_id, &existing_key),
-        WriteGrant::new(
-            lower_network(),
-            mailbox.mailbox_id(),
-            mailbox.write_key(),
-            mailbox.registration_version(),
-        ),
-    );
-    // The grant of the own mailbox, and the grants the existing device holds of
-    // its siblings (the earlier linked devices of the account).
-    let mut carried_grants = vec![carried];
-    carried_grants.extend(existing.profile.received_grants().unwrap());
     let existing_linking = existing.profile.linking().clone();
     let offer = existing_linking
         .lock()
@@ -127,30 +110,16 @@ async fn scan_and_provision(
         .await
         .expect("E1 to E7");
     let confirmed = offer.confirm_displayed_match();
-    let records = existing
+    let authorization = existing
         .profile
-        .published_records(&existing.account_id)
-        .unwrap()
+        .authorize(existing.password.as_bytes())
         .unwrap();
-    let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
-    existing_linking
-        .lock()
-        .await
-        .send(
-            confirmed,
-            existing
-                .profile
-                .authorize(existing.password.as_bytes())
-                .unwrap(),
-            &existing.profile,
-            &OwnDevice {
-                account: &existing.handle,
-                identity_doc,
-                device_list,
-                verified_device_list: records.device_list(),
-            },
-            carried_grants,
-        )
+    // The provisioning carries the grant of the own mailbox, and the grants the
+    // existing device holds of its siblings (the earlier linked devices of the
+    // account).
+    existing
+        .profile
+        .send_linking(confirmed, authorization)
         .await
         .expect("E9");
     assert_eq!(linking.poll().await, Ok(Watch::Accepted));

@@ -150,6 +150,7 @@ mod tests {
     use pigeon_platform::error_chain::chain_text;
 
     use super::*;
+    use crate::error::CryptoCause;
 
     #[test]
     fn a_removed_refusal_of_the_profile_is_the_removed_error_of_the_send() {
@@ -229,11 +230,11 @@ mod tests {
         let crypto = SendError::from(CryptoError::Internal);
         assert_eq!(
             crypto,
-            SendError::Linking(LinkingError::Crypto(CryptoError::Internal))
+            SendError::Linking(LinkingError::Crypto(CryptoCause(CryptoError::Internal)))
         );
         assert_eq!(
             crypto.to_string(),
-            LinkingError::Crypto(CryptoError::Internal).to_string()
+            LinkingError::Crypto(CryptoCause(CryptoError::Internal)).to_string()
         );
         let transport = SendError::from(TransportError::TimedOut);
         assert_eq!(

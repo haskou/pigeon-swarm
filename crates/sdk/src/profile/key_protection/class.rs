@@ -10,6 +10,7 @@ use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
 use pigeon_store::error::{KeyFileError, StoreError};
 
 use super::super::ProfileError;
+use crate::error::{ProtectionCause, StoreCause};
 
 /// Whether a failure asks the user to retry or to restore from the seed (ADR
 /// 0008 section 2.3 rule 1).
@@ -82,14 +83,14 @@ impl ProfileError {
     pub const fn key_store_class(&self) -> Option<KeyStoreClass> {
         match self {
             Self::KeyStoreSetUp(_)
-            | Self::Store(StoreError::KeyFile(KeyFileError::KeyStoreNotReady))
-            | Self::Protection(LocalProtectionError::Factor(FactorError::Temporary(_))) => {
-                Some(KeyStoreClass::Temporary)
-            }
-            Self::Store(StoreError::KeyFile(KeyFileError::LocatorUnusable))
-            | Self::Protection(LocalProtectionError::Factor(FactorError::KeyLost(_))) => {
-                Some(KeyStoreClass::KeyLost)
-            }
+            | Self::Store(StoreCause(StoreError::KeyFile(KeyFileError::KeyStoreNotReady)))
+            | Self::Protection(ProtectionCause(LocalProtectionError::Factor(
+                FactorError::Temporary(_),
+            ))) => Some(KeyStoreClass::Temporary),
+            Self::Store(StoreCause(StoreError::KeyFile(KeyFileError::LocatorUnusable)))
+            | Self::Protection(ProtectionCause(LocalProtectionError::Factor(
+                FactorError::KeyLost(_),
+            ))) => Some(KeyStoreClass::KeyLost),
             _ => None,
         }
     }
@@ -106,6 +107,7 @@ mod tests {
 
     use super::super::unlock::t1_locator;
     use super::{KeyStoreClass, ProfileError, SetUpRefusal};
+    use crate::error::{ProtectionCause, StoreCause};
 
     const REFUSALS: [SetUpRefusal; 5] = [
         SetUpRefusal::AttemptListFull,
@@ -116,7 +118,7 @@ mod tests {
     ];
 
     fn factor(error: FactorError) -> ProfileError {
-        ProfileError::Protection(LocalProtectionError::Factor(error))
+        ProfileError::Protection(ProtectionCause(LocalProtectionError::Factor(error)))
     }
 
     #[test]
@@ -167,8 +169,10 @@ mod tests {
             SetUpRefusal::of_store_error(&StoreError::KeyFile(KeyFileError::LocatorUnusable))
                 .map(ProfileError::KeyStoreSetUp)
                 .and_then(|error| error.key_store_class());
-        let at_an_unlock = ProfileError::Store(StoreError::KeyFile(KeyFileError::LocatorUnusable))
-            .key_store_class();
+        let at_an_unlock = ProfileError::Store(StoreCause(StoreError::KeyFile(
+            KeyFileError::LocatorUnusable,
+        )))
+        .key_store_class();
 
         assert_eq!(at_a_creation, Some(KeyStoreClass::Temporary));
         assert_eq!(at_an_unlock, Some(KeyStoreClass::KeyLost));
@@ -209,15 +213,21 @@ mod tests {
                 Some(KeyStoreClass::KeyLost),
             ),
             (
-                ProfileError::Store(StoreError::KeyFile(KeyFileError::KeyStoreNotReady)),
+                ProfileError::Store(StoreCause(StoreError::KeyFile(
+                    KeyFileError::KeyStoreNotReady,
+                ))),
                 Some(KeyStoreClass::Temporary),
             ),
             (
-                ProfileError::Protection(LocalProtectionError::WrongPasswordOrFactor),
+                ProfileError::Protection(ProtectionCause(
+                    LocalProtectionError::WrongPasswordOrFactor,
+                )),
                 None,
             ),
             (
-                ProfileError::Store(StoreError::KeyFile(KeyFileError::AttemptListFull)),
+                ProfileError::Store(StoreCause(StoreError::KeyFile(
+                    KeyFileError::AttemptListFull,
+                ))),
                 None,
             ),
             (ProfileError::AlreadyExists, None),

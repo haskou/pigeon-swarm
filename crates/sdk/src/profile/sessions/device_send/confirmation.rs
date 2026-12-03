@@ -28,7 +28,7 @@ use super::before_send_commit;
 use crate::{
     contacts::{Acceptance, accept_served_list},
     directory::{DirectoryClient, OwnAccount},
-    error::SdkError,
+    error::{RecordCause, SdkError},
     port::DirectoryNode,
     profile::{Profile, directory::stored_contacts::ReadContact, sessions::session_commit_error},
 };
@@ -100,7 +100,7 @@ impl Profile {
         let peer = read.contact.account_id();
         let acceptance = match accept_served_list(&read.contact, fetched.bytes()) {
             Ok(acceptance) => acceptance,
-            Err(SdkError::PeerRecord(RecordError::NotNewer { .. })) => {
+            Err(SdkError::PeerRecord(RecordCause(RecordError::NotNewer { .. }))) => {
                 return Err(SdkError::SessionNotConfirmed);
             }
             Err(other) => return Err(other),

@@ -15,6 +15,7 @@ use pigeon_store::{
 
 use crate::test_network::network;
 use crate::{
+    error::StoreCause,
     linking::{
         CarriedGrant, GrantSender, plan_grants,
         test_support::{
@@ -135,6 +136,21 @@ fn every_grant_the_profile_holds_is_listed_with_its_sender_network_mailbox_versi
 }
 
 #[test]
+fn the_test_accessor_gives_the_held_grant_with_the_address_of_its_sender() {
+    let (_disk, profile) = Disk::new();
+    let held = hold(&profile, 3, b"public", 4);
+
+    let read = profile.received_grants_for_test().unwrap();
+
+    let [(sender, grant)] = read.as_slice() else {
+        panic!("one grant is held, {} are read", read.len());
+    };
+    assert_eq!(sender, &sender_address(3));
+    assert_eq!(grant.mailbox_id(), &held.mailbox);
+    assert_eq!(grant.registration_version(), 4);
+}
+
+#[test]
 fn the_listed_grants_are_the_same_after_a_restart() {
     let (disk, profile) = Disk::new();
     let held = [
@@ -185,7 +201,9 @@ fn a_record_that_is_not_a_grant_fails_the_listing_and_is_not_skipped() {
 
     assert!(matches!(
         error,
-        ProfileError::Store(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))
+        ProfileError::Store(StoreCause(StoreError::Mailbox(
+            MailboxError::ReceivedGrantMalformed
+        )))
     ));
 }
 
@@ -217,7 +235,9 @@ fn a_well_named_record_with_a_body_that_is_not_a_grant_fails_the_listing() {
 
     assert!(matches!(
         error,
-        ProfileError::Store(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))
+        ProfileError::Store(StoreCause(StoreError::Mailbox(
+            MailboxError::ReceivedGrantMalformed
+        )))
     ));
 }
 
@@ -242,7 +262,9 @@ fn a_grant_whose_sealed_key_was_edited_fails_the_listing_as_a_key_that_does_not_
 
     assert!(matches!(
         error,
-        ProfileError::Store(StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen))
+        ProfileError::Store(StoreCause(StoreError::Mailbox(
+            MailboxError::MailboxKeyDoesNotOpen
+        )))
     ));
 }
 

@@ -2,6 +2,7 @@
 //! Creating and reopening a profile, and what it refuses before it writes a file.
 
 use super::*;
+use crate::error::{PasswordCause, ProtectionCause, StoreCause};
 use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use crate::profile::environment::ProfileEnvironment;
 
@@ -83,7 +84,7 @@ fn a_wrong_password_is_refused_and_changes_no_file() {
 
     assert!(matches!(
         error,
-        ProfileError::Protection(LocalProtectionError::WrongPasswordOrFactor)
+        ProfileError::Protection(ProtectionCause(LocalProtectionError::WrongPasswordOrFactor))
     ));
     assert_eq!(
         std::fs::read(directory.path().join("profile.db.rootkey")).unwrap(),
@@ -101,7 +102,12 @@ fn a_password_that_cannot_be_used_is_refused_before_any_file_is_written() {
         (
             "an_empty_password_is_refused_before_any_file_is_written",
             b"",
-            |error| matches!(error, ProfileError::Password(PasswordError::Empty)),
+            |error| {
+                matches!(
+                    error,
+                    ProfileError::Password(PasswordCause(PasswordError::Empty))
+                )
+            },
         ),
         (
             "a_password_that_is_not_text_is_refused_before_any_file_is_written",
@@ -146,7 +152,7 @@ fn a_database_file_without_a_key_file_is_refused_and_no_key_file_is_written() {
 
     assert!(matches!(
         error,
-        ProfileError::Store(StoreError::StorageMissingOrPresent)
+        ProfileError::Store(StoreCause(StoreError::StorageMissingOrPresent))
     ));
     assert_eq!(file_names(directory.path()), ["profile.db"]);
 }
@@ -177,7 +183,7 @@ fn a_missing_database_file_is_refused_and_not_silently_recreated() {
 
     assert!(matches!(
         error,
-        ProfileError::Store(StoreError::StorageMissingOrPresent)
+        ProfileError::Store(StoreCause(StoreError::StorageMissingOrPresent))
     ));
 }
 
@@ -252,7 +258,7 @@ fn a_password_that_cannot_be_set_stops_the_check_of_a_new_profile() {
         Profile::check_new_in(&path, b"", &ProfileEnvironment::for_open())
             .err()
             .unwrap(),
-        ProfileError::Password(PasswordError::Empty)
+        ProfileError::Password(PasswordCause(PasswordError::Empty))
     ));
     assert!(matches!(
         Profile::check_new_in(&path, &[0xff, 0xfe], &ProfileEnvironment::for_open())

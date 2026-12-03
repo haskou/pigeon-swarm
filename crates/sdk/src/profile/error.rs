@@ -14,6 +14,9 @@ use pigeon_platform::target_gate::TargetRefused;
 use pigeon_store::error::StoreError;
 
 use super::{held_lock::HeldLock, key_protection::SetUpRefusal};
+use crate::error::{
+    CoreCause, CryptoCause, PasswordCause, ProtectionCause, SeedCause, StoreCause, from_lower,
+};
 
 /// Why a profile could not be opened or created. No variant carries the
 /// password, the seed or a key.
@@ -26,13 +29,13 @@ pub enum ProfileError {
     /// The password cannot be used (empty, too long, or, for a new profile, a
     /// code point that is not assigned).
     #[error(transparent)]
-    Password(#[from] PasswordError),
+    Password(PasswordCause),
     /// The seed is not canonical.
     #[error(transparent)]
-    Seed(#[from] SeedError),
+    Seed(SeedCause),
     /// The key wraps refused: a wrong password, or an edited key file.
     #[error(transparent)]
-    Protection(#[from] LocalProtectionError),
+    Protection(ProtectionCause),
     /// The profile belongs to another account than the seed derives.
     /// Neither the seed nor either account id is in the error.
     #[error("the profile belongs to another account than this seed")]
@@ -90,13 +93,13 @@ pub enum ProfileError {
     TargetRefused(TargetRefused),
     /// The account of the seed could not be derived.
     #[error(transparent)]
-    Crypto(#[from] CryptoError),
+    Crypto(CryptoCause),
     /// The account could not be opened on the device.
     #[error(transparent)]
-    Core(#[from] CoreError),
+    Core(CoreCause),
     /// The key file or the database could not be used.
     #[error(transparent)]
-    Store(#[from] StoreError),
+    Store(StoreCause),
     /// The T1 set-up of a new profile was refused before it wrote anything but
     /// the record of its attempt (ADR 0008 section 2.10): temporary,
     /// so the user retries, or takes the password-only choice
@@ -116,6 +119,15 @@ pub enum ProfileError {
     #[error("the profile is damaged: a record every profile holds is missing")]
     RecordMissing,
 }
+
+from_lower!(ProfileError {
+    PasswordError => Password(PasswordCause),
+    SeedError => Seed(SeedCause),
+    LocalProtectionError => Protection(ProtectionCause),
+    CryptoError => Crypto(CryptoCause),
+    CoreError => Core(CoreCause),
+    StoreError => Store(StoreCause),
+});
 
 /// The stored records of a profile whose bytes have a fixed layout and a strict
 /// reader: each is refused as [`ProfileError::StoredRecordMalformed`] when it

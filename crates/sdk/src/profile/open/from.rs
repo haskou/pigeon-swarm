@@ -9,7 +9,6 @@ use std::{path::Path, sync::Mutex};
 
 use pigeon_crypto::{
     account::AccountId,
-    device::DeviceId,
     local_protection::{RootKey, UnlockedKind},
     seed::Seed,
 };
@@ -21,9 +20,9 @@ use pigeon_store::{
 };
 
 use crate::profile::{
-    IntroAnswers, ListsFetched, OpenMode, Profile, ProfileError,
+    IntroAnswers, ListsFetched, OpenMode, OpenRequest, Profile, ProfileError,
     capability::{DeviceSigner, Vault},
-    create::create,
+    create::{NewDevice, create},
     devices::{
         device_id, own_observation::EventHub, own_records, own_revoked_rows,
         rotation_schedule::CoreRotationDelay,
@@ -33,13 +32,10 @@ use crate::profile::{
     held_lock::HeldLock,
     key_protection,
     key_unlock::{remove_other_locators, unlock},
+    open::staging::CreatedBy,
     prekeys::mark_held_ids_used,
     stored_seed::{self, SeedSource},
 };
-
-/// The device id an open asks for (`None`: the one the profile has, or the first
-/// for a new profile) and what it may do at the path.
-type Request = (Option<DeviceId>, OpenMode);
 
 /// What the unlock or the creation hands to the rest of the open: the root key,
 /// the open database and the token of the unlock that opened (`None` for a
@@ -58,9 +54,10 @@ impl Profile {
     /// any file is read; the profile keeps it.
     pub(in crate::profile) fn open_from(
         mut lock: HeldLock,
-        (database_path, password): (&Path, &[u8]),
+        database_path: &Path,
+        password: &[u8],
         source: SeedSource<'_>,
-        request: Request,
+        request: OpenRequest,
         file_system: &dyn FileSystem,
         environment: &Environment,
     ) -> Result<Self, ProfileError> {
@@ -69,15 +66,19 @@ impl Profile {
         let unlocked = unlock_or_create(
             &files,
             &mut lock,
-            (database_path, typed),
-            (source, request),
+            database_path,
+            typed,
+            source,
+            request,
             environment,
         )?;
         Self::finish_open(
             lock,
             &files,
             unlocked,
-            (database_path, source, request),
+            database_path,
+            source,
+            request,
             environment,
         )
     }
@@ -90,9 +91,15 @@ impl Profile {
         mut lock: HeldLock,
         files: &KeyFiles<'_>,
         unlocked: Unlocked,
-        (database_path, source, (requested, mode)): (&Path, SeedSource<'_>, Request),
+        database_path: &Path,
+        source: SeedSource<'_>,
+        request: OpenRequest,
         environment: &Environment,
     ) -> Result<Self, ProfileError> {
+        let OpenRequest {
+            device_id: requested,
+            mode,
+        } = request;
         let Unlocked {
             root_key,
             database,
@@ -192,10 +199,13 @@ fn clean_up_key_files(
 fn unlock_or_create(
     files: &KeyFiles<'_>,
     lock: &mut HeldLock,
-    (database_path, typed): (&Path, &str),
-    (source, (requested, mode)): (SeedSource<'_>, Request),
+    database_path: &Path,
+    typed: &str,
+    source: SeedSource<'_>,
+    request: OpenRequest,
     environment: &Environment,
 ) -> Result<Unlocked, ProfileError> {
+    let OpenRequest { mode, .. } = request;
     match mode {
         OpenMode::OpenOrCreate | OpenMode::CreateNew => {
             clear_before_a_creation(files, lock, environment)?;
@@ -212,7 +222,8 @@ fn unlock_or_create(
             let (root_key, database, token) = unlock(
                 files,
                 lock,
-                (&key_file, locator.as_ref()),
+                &key_file,
+                locator.as_ref(),
                 typed,
                 database_path,
                 environment,
@@ -232,12 +243,17 @@ fn unlock_or_create(
             let seed = source
                 .caller()
                 .ok_or(StoreError::KeyFile(KeyFileError::NoProfile))?;
-            let by_recovery = mode == OpenMode::CreateNew;
+            let new_device = NewDevice {
+                requested: request.device_id,
+                created_by: created_by(mode),
+            };
             create_new(
                 files,
                 lock,
-                (database_path, typed),
-                (seed, (requested, by_recovery)),
+                database_path,
+                typed,
+                seed,
+                new_device,
                 environment,
             )
         }
@@ -251,8 +267,10 @@ fn unlock_or_create(
 fn create_new(
     files: &KeyFiles<'_>,
     lock: &mut HeldLock,
-    (database_path, typed): (&Path, &str),
-    (seed, request): (&Seed, (Option<DeviceId>, bool)),
+    database_path: &Path,
+    typed: &str,
+    seed: &Seed,
+    new_device: NewDevice,
     environment: &Environment,
 ) -> Result<Unlocked, ProfileError> {
     // The key files of a new profile are written under its lock (spec section
@@ -273,7 +291,7 @@ fn create_new(
         creation_lock,
         typed,
         seed,
-        request,
+        new_device,
         database_path,
         environment,
     )?;
@@ -282,6 +300,17 @@ fn create_new(
         database,
         token: None,
     })
+}
+
+/// What makes the profile an open creates: only `OpenMode::CreateNew` is the
+/// recovery.
+const fn created_by(mode: OpenMode) -> CreatedBy {
+    match mode {
+        OpenMode::CreateNew => CreatedBy::Recovery,
+        OpenMode::OpenOrCreate | OpenMode::OpenExisting | OpenMode::OpenUnconfirmed => {
+            CreatedBy::Open
+        }
+    }
 }
 
 /// Refuses an incomplete creation for an open that never creates (spec section

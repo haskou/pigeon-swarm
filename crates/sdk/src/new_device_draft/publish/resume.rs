@@ -43,7 +43,7 @@ use crate::{
     clippy::wildcard_enum_match_arm,
     reason = "`ProfileError` is an error enum, not a state: the named variants map and every other one is passed on as it is"
 )]
-pub async fn resume_new_device_keys<C: DirectoryConnector>(
+pub(crate) async fn resume_new_device_keys<C: DirectoryConnector>(
     seed: &Seed,
     profile: &Profile,
     connector: &C,

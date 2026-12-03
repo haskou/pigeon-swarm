@@ -10,19 +10,18 @@
 //! budgets"); the ranges are the least that hold one largest message and the most that keeps
 //! the bound under a few GiB.
 
-use std::sync::LazyLock;
+use std::{ops::RangeInclusive, sync::LazyLock};
 
 use clap::{Arg, ArgMatches, value_parser};
 use pigeon_proto::directory::limits::MAX_DIRECTORY_MESSAGE_BYTES;
+
+use crate::flag_range::{MIB, OutOfRange, mebibytes};
 
 use super::{
     Config,
     builder::{ExtractError, option, required},
     id,
 };
-
-/// Bytes in a MiB, the unit of both flags.
-const MIB: u64 = 1024 * 1024;
 
 /// The default `--directory-read-budget-mib`: 512 largest directory requests
 /// (`MAX_DIRECTORY_MESSAGE_BYTES`, 64 KiB), one for each of the 512 directory
@@ -34,7 +33,7 @@ const MIB: u64 = 1024 * 1024;
 pub const DEFAULT_READ_BUDGET_MIB: u32 = 32;
 /// Valid `--directory-read-budget-mib`. The least is 1 MiB, which holds one
 /// largest request (checked below); the most is 1 GiB.
-pub const READ_BUDGET_MIB_RANGE: (u32, u32) = (1, 1024);
+pub const READ_BUDGET_MIB_RANGE: RangeInclusive<u32> = 1..=1024;
 /// The default `--directory-response-budget-mib`: 512 largest directory answers
 /// (a `FetchRecord` of 64 KiB), the same figure as the read budget. The job
 /// classes of the directory (`--max-directory-jobs`) hold far fewer answers at
@@ -42,7 +41,7 @@ pub const READ_BUDGET_MIB_RANGE: (u32, u32) = (1, 1024);
 pub const DEFAULT_RESPONSE_BUDGET_MIB: u32 = 32;
 /// Valid `--directory-response-budget-mib`. The least is 1 MiB, which holds one
 /// largest answer (checked below); the most is 1 GiB.
-pub const RESPONSE_BUDGET_MIB_RANGE: (u32, u32) = (1, 1024);
+pub const RESPONSE_BUDGET_MIB_RANGE: RangeInclusive<u32> = 1..=1024;
 /// What the response budget is divided by to give one source prefix its share:
 /// a prefix holds at most an eighth of it, and never less than one largest
 /// answer, so one prefix cannot take the budget and another can always be
@@ -50,9 +49,10 @@ pub const RESPONSE_BUDGET_MIB_RANGE: (u32, u32) = (1, 1024);
 pub const PREFIX_SHARE_DIVISOR: u64 = 8;
 
 // The least of each range holds one largest message.
-const _: () = assert!(READ_BUDGET_MIB_RANGE.0 as u64 * MIB >= MAX_DIRECTORY_MESSAGE_BYTES as u64);
 const _: () =
-    assert!(RESPONSE_BUDGET_MIB_RANGE.0 as u64 * MIB >= MAX_DIRECTORY_MESSAGE_BYTES as u64);
+    assert!(*READ_BUDGET_MIB_RANGE.start() as u64 * MIB >= MAX_DIRECTORY_MESSAGE_BYTES as u64);
+const _: () =
+    assert!(*RESPONSE_BUDGET_MIB_RANGE.start() as u64 * MIB >= MAX_DIRECTORY_MESSAGE_BYTES as u64);
 
 /// The default of a flag as `clap` takes it: text that lives for the whole
 /// program. One source of truth: the constants above.
@@ -77,6 +77,16 @@ pub enum DirectoryBudgetsError {
     },
 }
 
+impl From<OutOfRange> for DirectoryBudgetsError {
+    fn from(refused: OutOfRange) -> Self {
+        Self::OutOfRange {
+            flag: refused.flag,
+            min: refused.min,
+            max: refused.max,
+        }
+    }
+}
+
 /// The validated byte budgets of `/pigeon/directory/0`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DirectoryBudgets {
@@ -91,15 +101,15 @@ impl DirectoryBudgets {
     /// [`DirectoryBudgetsError`] naming the flag that is out of range.
     pub fn new(read_mib: u32, response_mib: u32) -> Result<Self, DirectoryBudgetsError> {
         Ok(Self {
-            read_bytes: in_range(
+            read_bytes: mebibytes(
                 "--directory-read-budget-mib",
                 read_mib,
-                READ_BUDGET_MIB_RANGE,
+                &READ_BUDGET_MIB_RANGE,
             )?,
-            response_bytes: in_range(
+            response_bytes: mebibytes(
                 "--directory-response-budget-mib",
                 response_mib,
-                RESPONSE_BUDGET_MIB_RANGE,
+                &RESPONSE_BUDGET_MIB_RANGE,
             )?,
         })
     }
@@ -135,20 +145,6 @@ pub(super) fn prefix_share_of(response_bytes: u64) -> u64 {
     (response_bytes / PREFIX_SHARE_DIVISOR)
         .max(largest)
         .min(response_bytes)
-}
-
-/// `value` MiB as bytes, if it is inside `range`.
-fn in_range(
-    flag: &'static str,
-    value: u32,
-    range: (u32, u32),
-) -> Result<u64, DirectoryBudgetsError> {
-    let (min, max) = range;
-    if (min..=max).contains(&value) {
-        Ok(u64::from(value) * MIB)
-    } else {
-        Err(DirectoryBudgetsError::OutOfRange { flag, min, max })
-    }
 }
 
 /// The raw flags; [`Config::directory_budgets`] validates them.

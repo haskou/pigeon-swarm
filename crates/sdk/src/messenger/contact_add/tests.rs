@@ -24,7 +24,7 @@ use pigeon_proto::directory::RecordKind;
 
 use super::*;
 use crate::{
-    error::TransportError,
+    error::{RecordCause, TransportError},
     profile::{
         ContactTrust,
         own_observation::tests::{Scene, device},
@@ -257,7 +257,7 @@ async fn a_card_claiming_an_account_its_served_identity_doc_does_not_hash_to_sto
 
     assert_eq!(
         added.err().map(|error| error.to_string()),
-        Some(SdkError::PeerRecord(RecordError::WrongAccount).to_string())
+        Some(SdkError::PeerRecord(RecordCause(RecordError::WrongAccount)).to_string())
     );
     nothing_stored(&scene, &[&carol_claimed, &bob]);
     assert!(
@@ -296,7 +296,7 @@ async fn a_served_doc_whose_keys_do_not_hash_to_the_card_claim_is_refused() {
             assert!(
                 matches!(
                     refused,
-                    Some(SdkError::PeerRecord(RecordError::WrongAccount))
+                    Some(SdkError::PeerRecord(RecordCause(RecordError::WrongAccount)))
                 ),
                 "{name}: {refused:?}"
             );

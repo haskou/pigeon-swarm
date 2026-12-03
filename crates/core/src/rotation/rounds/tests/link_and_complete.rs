@@ -79,7 +79,15 @@ fn a_handle_whose_seal_was_not_stored_is_refused_by_link_and_by_complete() {
         public.clone(),
         schedule(&[], vec![parts(1_000, 5_000, false, &[key_a])]),
     )]);
-    let (sealing, mut handles) = due(&record.read(), &[public], (5_000, MAXIMUM)).unwrap();
+    let (sealing, mut handles) = due(
+        &record.read(),
+        &[public],
+        RoundTime {
+            now: 5_000,
+            maximum: MAXIMUM,
+        },
+    )
+    .unwrap();
     drop(sealing);
     let handle = handles.remove(0);
     assert_eq!(

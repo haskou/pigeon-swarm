@@ -23,7 +23,7 @@ use pigeon_crypto::{clock::Clock, error::RecordError};
 use super::{Intent, Removal, Settled, Settling, settle};
 use crate::{
     directory::DirectoryClient,
-    error::SdkError,
+    error::{RecordCause, SdkError},
     new_device_draft::resume_new_device_keys,
     own_list::fetch_served,
     port::{DirectoryConnector, DirectoryNode},
@@ -164,7 +164,9 @@ impl RecoveryCandidate {
             .await?
         else {
             // The stuck mode never removes a profile as one that sent nothing.
-            return Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState).into());
+            return Err(
+                SdkError::OwnRecordInvalid(RecordCause(RecordError::InvalidJoinState)).into(),
+            );
         };
         let settled = if revocation_kept {
             served_shows_revoked(&mut directory, &unfinished.context(&profile)?).await?
@@ -185,7 +187,7 @@ impl RecoveryCandidate {
             // `decide` never confirms when giving up; if it did, the profile
             // stays, as in `give_up`.
             Settled::Confirmed { .. } => {
-                Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState).into())
+                Err(SdkError::OwnRecordInvalid(RecordCause(RecordError::InvalidJoinState)).into())
             }
         }
     }

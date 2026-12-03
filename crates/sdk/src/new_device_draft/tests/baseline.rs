@@ -9,7 +9,6 @@
 use crate::identifiers::{DeviceAuthPublicKey as SdkDeviceAuthPublicKey, DeviceId as SdkDeviceId};
 use crate::profile::{environment::ProfileEnvironment, own_observation::OwnDeviceNoticeKind};
 use pigeon_crypto::{
-    account::AccountId,
     device_auth::DeviceAuthPublicKey,
     identity_records::{
         RecordSigner,
@@ -19,7 +18,7 @@ use pigeon_crypto::{
 };
 
 use super::{
-    activation::{LISTED_VERSION, activate_facts, database_path, device, listed},
+    activation::{LISTED_VERSION, account_of, activate_facts, database_path, device, listed},
     drafted, network, seed,
 };
 use crate::{
@@ -46,12 +45,6 @@ fn signed(seed: &Seed, version: u64, devices: &DeviceSet) -> (VerifiedDeviceList
     let bytes = crate::test_signing::device_list(&signer, version, devices).unwrap();
     let list = VerifiedDeviceList::verify(&bytes, signer.keys(), None).unwrap();
     (list, bytes)
-}
-
-fn account_of(seed: &Seed) -> AccountId {
-    *pigeon_core::account::seed_account_keys(seed)
-        .unwrap()
-        .account_id()
 }
 
 /// A relink: the old device key `old` (larger than the new key) was revoked
@@ -158,14 +151,12 @@ fn the_listing_id_and_baseline_tombstones_survive_a_restart_unchanged() {
     let set_before = profile.observed_device_set(&account_id).unwrap();
     drop(profile);
 
-    let reopened = {
-        Profile::open_existing_in(
-            &database_path(&directory),
-            PASSWORD.as_bytes(),
-            &ProfileEnvironment::for_open(),
-        )
-        .unwrap()
-    };
+    let reopened = Profile::open_existing_in(
+        &database_path(&directory),
+        PASSWORD.as_bytes(),
+        &ProfileEnvironment::for_open(),
+    )
+    .unwrap();
 
     let after = reopened.observation_anchor(&account_id).unwrap().unwrap();
     assert_eq!(after, before);

@@ -19,6 +19,8 @@ use std::{
 
 use pigeon_store::error::{SessionError, StoreError};
 
+use crate::error::StoreCause;
+
 use super::*;
 use crate::profile::sessions::device_send::test_hook;
 
@@ -162,9 +164,9 @@ async fn a_send_whose_record_moves_before_every_attempt_fails_with_no_blob() {
     assert!(
         matches!(
             refused,
-            Err(SdkError::Store(StoreError::Session(
+            Err(SdkError::Store(StoreCause(StoreError::Session(
                 SessionError::SessionRecordChanged
-            )))
+            ))))
         ),
         "{refused:?}"
     );

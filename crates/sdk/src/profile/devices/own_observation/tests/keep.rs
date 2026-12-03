@@ -10,8 +10,9 @@ use crate::linking::OfferedListing;
 use pigeon_crypto::identity_records::device_list::observation::notice::OwnDeviceNoticeKind;
 
 use super::{Scene, device, new_key};
-use crate::error::SdkError;
 use pigeon_crypto::error::RecordError;
+
+use crate::error::{RecordCause, SdkError};
 
 #[test]
 fn account_creation_writes_the_baseline_and_raises_nothing() {
@@ -175,7 +176,9 @@ fn a_join_whose_signer_recorded_a_listing_is_refused_and_nothing_is_kept() {
 
     assert_eq!(
         result,
-        Err(SdkError::OwnRecordInvalid(RecordError::UnknownDevice))
+        Err(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::UnknownDevice
+        )))
     );
     assert_eq!(observed_state(&scene), before);
 }
@@ -195,7 +198,9 @@ fn a_join_whose_signer_recorded_the_revocation_of_a_key_never_offered_is_refused
 
     assert_eq!(
         result,
-        Err(SdkError::OwnRecordInvalid(RecordError::UnknownDevice))
+        Err(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::UnknownDevice
+        )))
     );
     assert_eq!(observed_state(&scene), before);
 }
@@ -219,7 +224,9 @@ fn an_offering_whose_signer_recorded_another_key_than_the_witness_is_refused() {
 
     assert_eq!(
         result,
-        Err(SdkError::OwnRecordInvalid(RecordError::UnknownDevice))
+        Err(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::UnknownDevice
+        )))
     );
     assert_eq!(observed_state(&scene), before);
 }

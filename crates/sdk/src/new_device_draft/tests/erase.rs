@@ -89,7 +89,7 @@ fn held(secrets: &Secrets) -> Held {
 /// A draft with two mailboxes, one of them registered at a node.
 fn full() -> Drafted {
     let drafted = drafted();
-    let vault = drafted.draft.mailboxes();
+    let vault = drafted.draft.mailboxes().vault();
     let first = vault
         .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
         .unwrap();
@@ -229,7 +229,7 @@ fn a_second_draft_erases_the_first() {
 #[test]
 fn a_vault_handle_that_outlives_the_erase_refuses_every_call() {
     let mut drafted = full();
-    let survivor = drafted.draft.mailboxes().clone();
+    let survivor = drafted.draft.mailboxes().vault().clone();
     let mailbox = survivor
         .load(&SdkNetworkId::from_proto(network(b"public")))
         .unwrap()

@@ -23,6 +23,7 @@ use super::{
     },
     drafted,
 };
+use crate::error::StoreCause;
 use crate::{
     new_device_draft::ActivationError,
     test_file_system::{FileOverrides, Forwarding},
@@ -172,9 +173,9 @@ fn a_file_failure_in_the_first_clear_is_still_leftover() {
     assert!(
         matches!(
             result,
-            Err(ActivationError::Leftover(StoreError::Io(
+            Err(ActivationError::Leftover(StoreCause(StoreError::Io(
                 io::ErrorKind::PermissionDenied
-            )))
+            ))))
         ),
         "{:?}",
         result.err()

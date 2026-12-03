@@ -40,7 +40,7 @@ use pigeon_platform::clock::{Clock as _, ManualClock, SystemClock};
 use pigeon_proto::directory::RecordKind;
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_sdk::{
-    DeviceAccount, MailboxVault as _, NodeRoles, Profile, PublishRequest,
+    DeviceAccount, NodeRoles, Profile, PublishRequest,
     directory::{DirectoryClient, FetchKind},
     new_device_draft::ProfileEnvironment,
     port::{DirectoryConnector, OwnMailboxNode as _},
@@ -288,7 +288,7 @@ pub async fn replicate_records(member: &Member, from: &str, to: &[String]) {
                 .publish_record(
                     kind,
                     bytes.clone(),
-                    member.profile.refuse_when_removed().unwrap(),
+                    member.profile.send_permit_for_test().unwrap(),
                 )
                 .await
                 .unwrap();
@@ -319,7 +319,9 @@ fn accept_as_correspondent(existing: &Member, contact: &Member) {
 /// Makes the mailbox of `profile` in the network of the flow and registers it at
 /// `address`.
 async fn registered_mailbox(profile: &Profile, address: &str) -> OwnMailbox {
-    let mailbox = profile.create(&network(), &SystemClock).unwrap();
+    let mailbox = profile
+        .create_mailbox_for_test(&network(), &SystemClock)
+        .unwrap();
     let record = MailboxRegistration::sign(
         mailbox.mailbox_key(),
         mailbox.registration_version(),
@@ -329,10 +331,10 @@ async fn registered_mailbox(profile: &Profile, address: &str) -> OwnMailbox {
     Libp2pNode::<ClassU>::connect(address)
         .await
         .unwrap()
-        .register(&record, profile.refuse_when_removed().unwrap())
+        .register(&record, profile.send_permit_for_test().unwrap())
         .await
         .unwrap();
-    profile.mark_registered(&mailbox, address).unwrap();
+    profile.mark_registered_for_test(&mailbox, address).unwrap();
     mailbox
 }
 
@@ -500,7 +502,7 @@ impl World {
     pub fn mailbox_of(member: &Member) -> OwnMailbox {
         member
             .profile
-            .load(&network())
+            .mailbox_for_test(&network())
             .unwrap()
             .expect("the device has a mailbox")
     }

@@ -9,12 +9,20 @@ use pigeon_crypto::error::{
     AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, MailboxRegistrationError,
     RecordError,
 };
-use pigeon_proto::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
+use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_store::error::StoreError;
 
 use crate::{contact_card::ContactCardError, linking::LinkingError};
 
+mod cause;
+
+pub(crate) use cause::from_lower;
+pub use cause::{
+    AlreadyDisplayedCause, ConfirmCause, CoreCause, CryptoCause, LinkingBundleCause, PasswordCause,
+    PeerBundleCause, PeerRecordKind, ProtectionCause, ProvisioningCause, RecordCause,
+    RegistrationCause, SeedCause, StoreCause,
+};
 pub use pigeon_new_device::{TransportCause, TransportError};
 
 /// Why no write grant goes to a device (spec section 4.5.5). A text message then goes without a
@@ -113,16 +121,16 @@ pub enum IntroSendError {
 pub enum SdkError {
     /// The domain layer refused (bad card, bad seed, crypto failure).
     #[error(transparent)]
-    Core(#[from] CoreError),
+    Core(CoreCause),
     /// The contact card is not valid.
     #[error(transparent)]
     Contact(#[from] ContactCardError),
     /// A cryptographic operation of the mailbox key failed.
     #[error(transparent)]
-    Crypto(#[from] CryptoError),
+    Crypto(CryptoCause),
     /// The registration record of a mailbox could not be built.
     #[error(transparent)]
-    Registration(#[from] MailboxRegistrationError),
+    Registration(RegistrationCause),
     /// The node refused the registration record of a mailbox twice: the
     /// current version and, after the owner rotated to the next one, that too
     /// (ADR 0021 section 2.3). The node does not say why.
@@ -158,7 +166,7 @@ pub enum SdkError {
     /// A signed record of a peer (`IdentityDoc`, `DeviceList`) was refused by
     /// its verifier.
     #[error(transparent)]
-    PeerRecord(#[from] RecordError),
+    PeerRecord(RecordCause),
     /// A record of this account's own, stored by the profile or just signed
     /// for it, was refused by the verifier receivers apply. It has its own
     /// variant, apart from [`SdkError::PeerRecord`], because the failure is
@@ -169,22 +177,22 @@ pub enum SdkError {
     /// retry against another node). It carries only the verifier's reason,
     /// never record bytes or keys.
     #[error("a record of this account's own does not verify")]
-    OwnRecordInvalid(#[source] RecordError),
+    OwnRecordInvalid(#[source] RecordCause),
     /// The node served, for the version a contact already holds, a record
     /// other than the held one, and its signatures verify: two records signed
     /// for one version (ADR 0014 section 2.9).
     #[error("the node served another {kind:?} signed for the version already held")]
     PeerEquivocation {
         /// The kind of the record.
-        kind: RecordKind,
+        kind: PeerRecordKind,
     },
     /// The device bundle of a peer, or its one-time prekey, was refused by its
     /// verifier, or the `DeviceList` does not list the device as active.
     #[error(transparent)]
-    PeerBundle(#[from] DirectoryError),
+    PeerBundle(PeerBundleCause),
     /// The profile could not give or take its records.
     #[error(transparent)]
-    Store(#[from] StoreError),
+    Store(StoreCause),
     /// The stored session with the device is `0x01`: bound here by a first
     /// message and **not confirmed** by a `DeviceList` fetch (ADR 0011 section
     /// 2.6, rules R2 to R4), and the fetch of rule R3 gave nothing that may
@@ -204,10 +212,10 @@ pub enum SdkError {
     Transport(#[from] TransportError),
     /// The seed was already shown once (spec section 3.5).
     #[error(transparent)]
-    SeedAlreadyDisplayed(#[from] AlreadyDisplayed),
+    SeedAlreadyDisplayed(AlreadyDisplayedCause),
     /// The seed cannot be confirmed before it was displayed.
     #[error(transparent)]
-    SeedConfirmation(#[from] ConfirmError),
+    SeedConfirmation(ConfirmCause),
     /// This device's own key is on standby (a larger key holds its device id,
     /// ADR 0011 section 2.6, merge list, point 4): it links no device and revokes no other
     /// device; it may revoke its own key and link again.
@@ -286,6 +294,17 @@ pub enum SdkError {
     CustodyLedgerMalformed,
 }
 
+from_lower!(SdkError {
+    CoreError => Core(CoreCause),
+    CryptoError => Crypto(CryptoCause),
+    MailboxRegistrationError => Registration(RegistrationCause),
+    RecordError => PeerRecord(RecordCause),
+    DirectoryError => PeerBundle(PeerBundleCause),
+    StoreError => Store(StoreCause),
+    AlreadyDisplayed => SeedAlreadyDisplayed(AlreadyDisplayedCause),
+    ConfirmError => SeedConfirmation(ConfirmCause),
+});
+
 /// Why a verify or a reconfirm of a contact did not change its trust state
 /// (spec section 3.2, "Verification"; flow F09). No variant carries a digit of
 /// the typed number, a key or an account.
@@ -325,8 +344,8 @@ impl SdkError {
     /// signs nothing.
     pub(crate) fn from_join_signing(error: CoreError) -> Self {
         match error {
-            CoreError::Record(record) => Self::OwnRecordInvalid(record),
-            other => Self::Core(other),
+            CoreError::Record(record) => Self::OwnRecordInvalid(RecordCause(record)),
+            other => Self::Core(CoreCause(other)),
         }
     }
 }
@@ -378,6 +397,17 @@ mod tests {
         assert!(!failures.iter().any(is_refusal));
     }
 
+    #[test]
+    fn a_served_second_record_is_named_by_its_kind() {
+        let error = SdkError::PeerEquivocation {
+            kind: PeerRecordKind(pigeon_proto::directory::RecordKind::DeviceList),
+        };
+        assert_eq!(
+            error.to_string(),
+            "the node served another DeviceList signed for the version already held"
+        );
+    }
+
     /// An error that wraps a cause names only its own level in its `Display`
     /// and keeps the cause as its `source`, so a chain printer shows it once.
     #[test]
@@ -387,7 +417,7 @@ mod tests {
         let table = [
             (
                 "an own record that does not verify",
-                SdkError::OwnRecordInvalid(RecordError::WrongAccount),
+                SdkError::OwnRecordInvalid(RecordCause(RecordError::WrongAccount)),
                 "a record of this account's own does not verify",
                 RecordError::WrongAccount.to_string(),
             ),

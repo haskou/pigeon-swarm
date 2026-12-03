@@ -1,29 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Activation: the draft is stored and becomes a [`Profile`] (ADR 0025 section 2.8.5).
+//! Activation: the draft is stored and becomes a [`Profile`] (ADR 0025 section
+//! 2.8.5).
 //!
 //! [`MemoryDrafter::activate`] is the one entry: it takes the [`Linked`] of
-//! `NewDeviceLinking::wait` and nothing else about the account (seed and device id come from it,
-//! never the caller, so no activation precedes the verified listing or picks the id) and refuses,
-//! draft intact, unless the live draft is the one `Linked` holds, the verified `DeviceList` lists
-//! its key as active at that id, every carried grant names a network of the account, and the own
+//! `NewDeviceLinking::wait` and nothing else about the account (seed and device
+//! id come from it, never the caller, so no activation precedes the verified
+//! listing or picks the id) and refuses, draft intact, unless the live draft is
+//! the one `Linked` holds, the verified `DeviceList` lists its key as active at
+//! that id, every carried grant names a network of the account, and the own
 //! records verify and are the listing that listed the device.
 //!
-//! Order: 1 lock the path, clear leftovers; 2 staging database; 3 key file, exclusively; 4 one synced
-//! rename (steps 1 to 4: `stage`); 5 erase the draft, open with the password alone. A failure of steps
-//! 2 to 4 removes what the call made; if a removal fails too the error is [`ActivationError::Leftover`]
-//! and the next activation at the path removes the same leftovers. After a failed sync of step 4 the
-//! database is there, so its key file is kept: `Leftover`, and the profile opens with the password.
-//! What a failed activation leaves at rest after a wipe: ADR 0025 R19.
+//! Order: 1 lock the path, clear leftovers; 2 staging database; 3 key file,
+//! exclusively; 4 one synced rename (steps 1 to 4: `stage`); 5 erase the draft,
+//! open with the password alone. A failure of steps 2 to 4 removes what the
+//! call made; if a removal fails too the error is [`ActivationError::Leftover`]
+//! and the next activation at the path removes the same leftovers. After a
+//! failed sync of step 4 the database is there, so its key file is kept:
+//! `Leftover`, and the profile opens with the password. What a failed
+//! activation leaves at rest after a wipe: ADR 0025 R19.
 
 use std::{fs, io, path::Path};
 
 use pigeon_core::account::seed_account_keys;
-use pigeon_crypto::{account::AccountId, error::RecordError, seed::Seed};
+use pigeon_crypto::{account::AccountId, seed::Seed};
 use pigeon_platform::{profile_lock::ProfileLock, target_gate::TargetRefused};
-use pigeon_store::{
-    error::StoreError,
-    key_files::{FileSystem, PlatformFiles},
-};
+use pigeon_store::key_files::{FileSystem, PlatformFiles};
 
 // The facts live in their own module; the tests of the draft reach them here.
 pub(crate) use super::linked_facts::LinkedFacts;
@@ -34,9 +35,12 @@ use super::{
     secrets::{Secrets, locked},
     stage::{ProfileContent, write_profile},
 };
+use crate::error::{RecordCause, StoreCause};
 use crate::{
     linking::Linked,
-    profile::{Profile, ProfileError, environment::Environment},
+    profile::{
+        Profile, ProfileError, devices::own_observation::ActivationLists, environment::Environment,
+    },
 };
 
 /// Why a draft was not activated. No variant carries a key, the password or
@@ -74,7 +78,7 @@ pub enum ActivationError {
     /// device keeps these bytes as its own records, so it keeps none that do
     /// not verify. Nothing was written and the draft is intact.
     #[error("the records of the linking do not verify as the account's own records")]
-    OwnRecordsInvalid(#[source] RecordError),
+    OwnRecordsInvalid(#[source] RecordCause),
     /// Something is already at this path (or another creator took it first).
     /// Nothing of it was changed.
     #[error("a profile already exists at this path")]
@@ -88,12 +92,12 @@ pub enum ActivationError {
     /// A step failed. The files this call made are removed and the draft is
     /// intact.
     #[error("the profile could not be written")]
-    Step(#[source] StoreError),
+    Step(#[source] StoreCause),
     /// A step failed and the files it made could not all be removed. The
     /// draft is intact; the next activation at this path removes the
     /// leftovers first.
     #[error("the profile could not be written and a leftover could not be removed")]
-    Leftover(#[source] StoreError),
+    Leftover(#[source] StoreCause),
     /// The key protection of the new profile could not be set up (ADR 0008
     /// section 2.3 rule 3): the OS credential store cannot answer
     /// now or refused the set-up before anything was written but the record of
@@ -112,7 +116,7 @@ pub enum ActivationError {
     /// profile of a listed device, and the draft is erased. Open it with
     /// `Profile::open_or_create_as_device_in`.
     #[error("the profile is written but its directory could not be synced")]
-    WrittenUnsynced(#[source] StoreError),
+    WrittenUnsynced(#[source] StoreCause),
 }
 
 impl ActivationError {
@@ -203,7 +207,10 @@ impl MemoryDrafter {
                 grants: facts.grants,
                 correspondents: facts.correspondents,
                 records: &facts.records(),
-                lists: (facts.provisioning_list, facts.activation_list),
+                lists: ActivationLists {
+                    provisioning: facts.provisioning_list,
+                    activation: facts.activation_list,
+                },
                 own_records: &own_records,
             };
             let written = write_profile(

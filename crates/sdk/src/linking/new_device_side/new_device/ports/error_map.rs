@@ -10,6 +10,7 @@
 
 use pigeon_new_device::LinkingError as PortError;
 
+use crate::error::{LinkingBundleCause, ProvisioningCause};
 use crate::linking::LinkingError;
 pub(in crate::linking) use crate::linking::wire::sdk_error;
 
@@ -27,7 +28,7 @@ pub(super) fn port_error(error: LinkingError) -> PortError {
         LinkingError::Code(code) => PortError::Code(code),
         LinkingError::PeerIdMismatch => PortError::PeerIdMismatch,
         LinkingError::ClockUnusable => PortError::ClockUnusable,
-        LinkingError::Bundle(bundle) => PortError::Bundle(bundle),
+        LinkingError::Bundle(LinkingBundleCause(bundle)) => PortError::Bundle(bundle),
         LinkingError::Transport(transport) => PortError::Transport(transport),
         LinkingError::PollIntervalBelowFloor { minimum } => {
             PortError::PollIntervalBelowFloor { minimum }
@@ -43,7 +44,7 @@ pub(super) fn port_error(error: LinkingError) -> PortError {
         LinkingError::MailboxRegistrationRefused => PortError::MailboxRegistrationRefused,
         LinkingError::DeviceListUnavailable => PortError::DeviceListUnavailable,
         LinkingError::NoGrantForTheInitiator => PortError::NoGrantForTheInitiator,
-        LinkingError::Provisioning(session) => PortError::Provisioning(session),
+        LinkingError::Provisioning(ProvisioningCause(session)) => PortError::Provisioning(session),
         LinkingError::ReplyNotWritable(reply) => PortError::ReplyNotWritable(reply),
         // `Ended` is in the subset. The others are unreachable on the port
         // paths: the existing device's checks E1 to E8 and the reply readers

@@ -35,7 +35,8 @@ pub(super) type OpenedKeyFile = (RootKey, Database, UnlockedKind);
 pub(super) fn unlock(
     files: &KeyFiles<'_>,
     lock: &mut HeldLock,
-    (key_file, locator): (&KeyFile, Option<&Locator>),
+    key_file: &KeyFile,
+    locator: Option<&Locator>,
     typed: &str,
     database_path: &Path,
     environment: &Environment,

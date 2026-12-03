@@ -29,7 +29,7 @@ use pigeon_sdk::{
 use tokio::runtime::Handle;
 use zeroize::Zeroizing;
 
-use super::CommandError;
+use super::{CommandError, publish_device_list::Publication};
 use crate::{args::RevokeDeviceArgs, input::read_password_line};
 
 pub(in crate::commands) mod answer;
@@ -85,9 +85,15 @@ pub fn revoke_device<S: Read + SecretLines>(
         let mut directory = connect(&args.node).await?;
         publish(profile, authorization, &mut directory, &target).await
     })?;
+    let publication = if revoked.published {
+        Publication::Published
+    } else {
+        Publication::AlreadyInPlace
+    };
     report(
         &target,
-        (revoked.version, revoked.published),
+        revoked.version,
+        publication,
         &mut std::io::stdout().lock(),
         &mut notes,
     )
@@ -218,19 +224,18 @@ pub(in crate::commands) fn not_confirmed(
 
 /// Writes the result: one line on `out` (standard output), and for this
 /// device's own key the line on `notes` (standard error) that says what the
-/// device does now. `(version, published)` is the version the node serves and whether this
-/// run published it.
+/// device does now. `version` is the list version the node serves.
 pub(in crate::commands) fn report(
     target: &Target<'_>,
-    (version, published): (u64, bool),
+    version: u64,
+    publication: Publication,
     out: &mut impl Write,
     notes: &mut impl Write,
 ) -> Result<(), CommandError> {
     let device = target.row.device_id().get();
-    let what = if published {
-        "revoked"
-    } else {
-        "was already revoked"
+    let what = match publication {
+        Publication::Published => "revoked",
+        Publication::AlreadyInPlace => "was already revoked",
     };
     writeln!(out, "device {device} {what}: list version {version}")
         .map_err(CommandError::Output)?;

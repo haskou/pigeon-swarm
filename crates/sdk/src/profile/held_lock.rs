@@ -59,7 +59,8 @@ const _: fn(HeldLock) -> ProfileLock = |lock| {
 type UnlockSignature = fn(
     &KeyFiles<'_>,
     &mut HeldLock,
-    (&KeyFile, Option<&Locator>),
+    &KeyFile,
+    Option<&Locator>,
     &str,
     &Path,
     &Environment,

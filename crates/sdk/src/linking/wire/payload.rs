@@ -1,48 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The provisioning payload, version 1 (ADR 0025 section 2.8.2): the writer of the existing device
-//! and the strict reader the new device runs at N3.
-//!
-//! The layout is the table of ADR 0025 section 2.8.2, every integer big-endian. There is one
-//! encoding: the length is exact and the entries are in strictly ascending byte order of
-//! `sender_account_id || sender_device_key_hash || network_id`, which also forbids two grants for
-//! one (sender, network). The correspondents section is in `correspondents`.
+//! The provisioning payload, version 1 (ADR 0025 section 2.8.2): the writer of the existing device,
+//! and the parse of the seed a new device received. The strict reader and the layout are in
+//! `pigeon_core::linking::payload`; the correspondents section is written in `correspondents`.
 //!
 //! The writer puts the seed and the private write keys straight into the [`ProvisioningPlaintext`]
 //! (one `SecretPayload`) through the `pigeon-crypto` exits. It holds a key this device made or
-//! received ([`CarriedGrant`]); a reader always gets a received key ([`ReceivedCarriedGrant`]). The
-//! reader works on a borrowed slice of the decrypted, `Zeroizing` plaintext and hands the seed back
-//! as a sub-slice for `Seed::from_provisioning`: no copy of the seed is made.
+//! received ([`CarriedGrant`]); the reader always gets a received key.
 
+use pigeon_core::linking::payload::{
+    PROVISIONING_VERSION, PayloadError as PayloadReadError, ProvisioningPayload,
+};
 use pigeon_crypto::{
-    account::{ACCOUNT_ID_LEN, AccountId},
-    device_auth::DEVICE_ADDRESS_HASH_LEN,
+    account::ACCOUNT_ID_LEN,
     error::SeedError,
     identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES,
     seed::Seed,
     session::linking::{error::ProvisioningError, plaintext::ProvisioningPlaintext},
-    write_grant::{WriteGrant, WriteGrantError},
+    write_grant::WriteGrantError,
 };
 
-pub use self::correspondents::{
-    CORRESPONDENT_COUNT_BYTES, CarriedAccounts, MAX_CARRIED_CORRESPONDENTS,
-};
-pub use super::grants::{CarriedGrant, ReceivedCarriedGrant};
-pub use crate::profile::directory::address::GrantSender;
+use crate::error::{ProvisioningCause, from_lower};
+
+pub(crate) use super::grants::CarriedGrant;
+pub(crate) use crate::profile::directory::address::GrantSender;
 
 mod correspondents;
-
-/// The version byte of the payload (ADR 0025 section 2.8.2).
-pub const PROVISIONING_VERSION: u8 = 1;
-
-/// The canonical seed: 64 ASCII bytes (ADR 0001 section 2.1). A test ties it to
-/// `Seed::from_provisioning`, which refuses any other length.
-pub const SEED_LEN: usize = 64;
-
-/// The bytes before the first entry: version, seed, nonce, the two counts.
-pub const PAYLOAD_HEADER_BYTES: usize = 1 + SEED_LEN + LINKING_NONCE_BYTES + 4 + 2;
-
-/// The bytes that name the sender of a grant: account id and device-key hash.
-pub const GRANT_SENDER_BYTES: usize = ACCOUNT_ID_LEN + DEVICE_ADDRESS_HASH_LEN;
 
 /// Writes the payload into `plaintext`, which the caller made for exactly the
 /// frame this payload ends.
@@ -51,13 +33,13 @@ pub const GRANT_SENDER_BYTES: usize = ACCOUNT_ID_LEN + DEVICE_ADDRESS_HASH_LEN;
 /// this message, already in the strictly ascending order of the payload.
 /// `correspondents` are the accepted correspondents the message carries, in
 /// strictly ascending order, without the account of this device and at most
-/// [`MAX_CARRIED_CORRESPONDENTS`] of them (`plan_grants` makes that list).
+/// `MAX_CARRIED_CORRESPONDENTS` of them (`plan_grants` makes that list).
 ///
 /// # Errors
 ///
 /// [`ProvisioningError::FrameLengthMismatch`] when the payload passes the room
 /// the plaintext was made with (nothing of the entry is written then).
-pub fn write_payload(
+pub(crate) fn write_payload(
     plaintext: &mut ProvisioningPlaintext,
     seed: &Seed,
     nonce: &[u8; LINKING_NONCE_BYTES],
@@ -92,14 +74,17 @@ pub enum PayloadWriteError {
     TooManyCorrespondents,
     /// The plaintext refused a write.
     #[error(transparent)]
-    Plaintext(#[from] ProvisioningError),
+    Plaintext(ProvisioningCause),
 }
+
+from_lower!(PayloadWriteError {
+    ProvisioningError => Plaintext(ProvisioningCause),
+});
 
 /// Why a received payload was refused (N3). No variant carries payload bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum PayloadError {
-    /// The version byte is not [`PROVISIONING_VERSION`].
+pub(crate) enum PayloadError {
+    /// The version byte is not `PROVISIONING_VERSION`.
     #[error("the provisioning payload has an unknown version")]
     UnknownVersion,
     /// The payload ends before a field or an entry does.
@@ -115,7 +100,7 @@ pub enum PayloadError {
     #[error("the provisioning grants are not in strictly ascending order")]
     NotAscending,
     /// The correspondent count is above what the 256 KiB bucket can hold
-    /// ([`MAX_CARRIED_CORRESPONDENTS`]); no entry was read.
+    /// (`MAX_CARRIED_CORRESPONDENTS`); no entry was read.
     #[error("the provisioning payload counts more correspondents than it can hold")]
     TooManyCorrespondents,
     /// Two correspondents are in the wrong order or repeat.
@@ -126,141 +111,38 @@ pub enum PayloadError {
     CorrespondentIsSender,
     /// A grant record is not canonical.
     #[error(transparent)]
-    Grant(#[from] WriteGrantError),
+    Grant(WriteGrantError),
 }
 
-/// A payload that passed the strict reader. It borrows the decrypted
-/// plaintext, so the seed stays where it was decrypted.
-pub struct ProvisioningPayload<'plaintext> {
-    seed: &'plaintext [u8],
-    nonce: [u8; LINKING_NONCE_BYTES],
-    total_grant_count: u32,
-    grants: Vec<ReceivedCarriedGrant>,
-    correspondents: CarriedAccounts,
-}
-
-impl ProvisioningPayload<'_> {
-    /// The seed, read straight from the plaintext (check N5 belongs to the
-    /// caller, who compares the seed's identity with the message's). Inside
-    /// this crate only: a front end never holds the seed (spec section 3.2).
-    ///
-    /// # Errors
-    ///
-    /// [`SeedError`] unless the 64 bytes are the canonical seed.
-    pub(crate) fn seed(&self) -> Result<Seed, SeedError> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site (ADR 0025 section 2.8.2): the one parse of the seed of a received provisioning payload, whose 64 bytes the caller of `seed` compares with the message"
-        )]
-        let parsed = Seed::from_provisioning(self.seed);
-        parsed
-    }
-
-    /// The nonce the existing device wrote, for the comparison of N4.
-    #[must_use]
-    pub const fn nonce(&self) -> &[u8; LINKING_NONCE_BYTES] {
-        &self.nonce
-    }
-
-    /// Every grant the existing device holds, this message's included.
-    #[must_use]
-    pub const fn total_grant_count(&self) -> u32 {
-        self.total_grant_count
-    }
-
-    /// The grants of this message, in the payload's order.
-    #[must_use]
-    pub fn grants(&self) -> &[ReceivedCarriedGrant] {
-        &self.grants
-    }
-
-    /// Takes the grants out, leaving none behind.
-    #[must_use]
-    pub fn into_grants(self) -> Vec<ReceivedCarriedGrant> {
-        self.grants
-    }
-
-    /// The accounts the existing device accepted as correspondents, in the
-    /// payload's strictly ascending order, none of them the sender's own.
-    #[must_use]
-    pub fn correspondents(&self) -> &[[u8; ACCOUNT_ID_LEN]] {
-        &self.correspondents
-    }
-
-    /// Takes the correspondents out, leaving none behind. The copy is wiped on
-    /// drop: the plaintext it was read from is wiped when the session ends,
-    /// which is earlier than the activation that stores it.
-    #[must_use]
-    pub fn take_correspondents(&mut self) -> CarriedAccounts {
-        std::mem::take(&mut self.correspondents)
+/// The refusal of the reader as an error of this crate.
+pub(crate) const fn payload_error(error: PayloadReadError) -> PayloadError {
+    match error {
+        PayloadReadError::UnknownVersion => PayloadError::UnknownVersion,
+        PayloadReadError::Truncated => PayloadError::Truncated,
+        PayloadReadError::TrailingBytes => PayloadError::TrailingBytes,
+        PayloadReadError::CountAboveTotal => PayloadError::CountAboveTotal,
+        PayloadReadError::NotAscending => PayloadError::NotAscending,
+        PayloadReadError::TooManyCorrespondents => PayloadError::TooManyCorrespondents,
+        PayloadReadError::CorrespondentsNotAscending => PayloadError::CorrespondentsNotAscending,
+        PayloadReadError::CorrespondentIsSender => PayloadError::CorrespondentIsSender,
+        PayloadReadError::Grant(error) => PayloadError::Grant(error),
     }
 }
 
-/// Reads `payload` strictly (ADR 0025 section 2.8.3, N3): version, exact
-/// length, counts, entry order, every grant record and the accepted
-/// correspondents section. `sender` is the account that sent the frame (the
-/// hash of the message's identity key): it is never one of its own
-/// correspondents.
+/// The seed of `payload`, read straight from the plaintext (check N5 belongs to
+/// the caller, who compares the seed's identity with the message's). Inside
+/// this crate only: a front end never holds the seed (spec section 3.2).
 ///
 /// # Errors
 ///
-/// A [`PayloadError`] naming the first rule the payload breaks.
-pub fn parse_payload<'plaintext>(
-    payload: &'plaintext [u8],
-    sender: &AccountId,
-) -> Result<ProvisioningPayload<'plaintext>, PayloadError> {
-    let (&version, rest) = payload.split_first().ok_or(PayloadError::Truncated)?;
-    if version != PROVISIONING_VERSION {
-        return Err(PayloadError::UnknownVersion);
-    }
-    let (seed, rest) = rest
-        .split_at_checked(SEED_LEN)
-        .ok_or(PayloadError::Truncated)?;
-    let (nonce, rest) = take_array::<LINKING_NONCE_BYTES>(rest)?;
-    let (total, rest) = take_array::<4>(rest)?;
-    let (count, mut rest) = take_array::<2>(rest)?;
-    let total_grant_count = u32::from_be_bytes(total);
-    let grant_count = u16::from_be_bytes(count);
-    if u32::from(grant_count) > total_grant_count {
-        return Err(PayloadError::CountAboveTotal);
-    }
-    let mut grants: Vec<ReceivedCarriedGrant> =
-        Vec::with_capacity(usize::from(grant_count).min(4096));
-    for _ in 0..grant_count {
-        let (sender, after_sender) = take_sender(rest)?;
-        let (grant, used) = WriteGrant::parse_prefix(after_sender)?;
-        rest = after_sender.get(used..).ok_or(PayloadError::Truncated)?;
-        let entry = ReceivedCarriedGrant::new(sender, grant);
-        if grants
-            .last()
-            .is_some_and(|previous| previous.order_key() >= entry.order_key())
-        {
-            return Err(PayloadError::NotAscending);
-        }
-        grants.push(entry);
-    }
-    let correspondents = correspondents::read(rest, sender)?;
-    Ok(ProvisioningPayload {
-        seed,
-        nonce,
-        total_grant_count,
-        grants,
-        correspondents,
-    })
-}
-
-/// The first `N` bytes of `bytes` and the rest.
-fn take_array<const N: usize>(bytes: &[u8]) -> Result<([u8; N], &[u8]), PayloadError> {
-    let (head, rest) = bytes.split_at_checked(N).ok_or(PayloadError::Truncated)?;
-    let array = <[u8; N]>::try_from(head).map_err(|_| PayloadError::Truncated)?;
-    Ok((array, rest))
-}
-
-/// The sender of an entry and the bytes after it.
-fn take_sender(bytes: &[u8]) -> Result<(GrantSender, &[u8]), PayloadError> {
-    let (account_id, rest) = take_array::<ACCOUNT_ID_LEN>(bytes)?;
-    let (device_key_hash, rest) = take_array::<DEVICE_ADDRESS_HASH_LEN>(rest)?;
-    Ok((GrantSender::from_parts(account_id, device_key_hash), rest))
+/// [`SeedError`] unless the 64 bytes are the canonical seed.
+pub(crate) fn provisioned_seed(payload: &ProvisioningPayload<'_>) -> Result<Seed, SeedError> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (ADR 0025 section 2.8.2): the one parse of the seed of a received provisioning payload, whose 64 bytes the caller of `provisioned_seed` compares with the message"
+    )]
+    let parsed = Seed::from_provisioning(payload.seed_bytes());
+    parsed
 }
 
 #[cfg(test)]

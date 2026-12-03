@@ -20,7 +20,7 @@ use pigeon_store::{
 use super::secrets::{Registration, SealedMailbox, Secrets, Shared, locked};
 use crate::{
     identifiers::NetworkId as SdkNetworkId,
-    mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault, sealed},
+    mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault},
 };
 
 /// The mailbox keys of one draft.
@@ -52,8 +52,6 @@ fn current<'a>(
         .filter(|sealed| sealed.is(mailbox))
         .ok_or(StoreError::Mailbox(MailboxError::OwnMailboxChanged))
 }
-
-impl sealed::Sealed for MemoryVault {}
 
 impl MailboxVault for MemoryVault {
     fn load(&self, network: &SdkNetworkId) -> Result<Option<OwnMailbox>, StoreError> {

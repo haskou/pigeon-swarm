@@ -15,10 +15,8 @@
 //! revoking list (ADR 0014 section 2.9, row 1).
 
 use super::{super::grants::may_grant, *};
-use crate::identifiers::NetworkId as SdkNetworkId;
 use crate::linking::InboxOutcome;
 use crate::profile::sessions::first_message::tests::sessions::open_or_link;
-use crate::size_class::SizeClass as SdkSizeClass;
 
 /// What a restored copy faces: Alice and Bob exchanged a first message and a
 /// reply, Alice copied her profile, learned Bob's key is revoked, and put the
@@ -191,19 +189,7 @@ async fn a_first_message_is_confirmed_only_by_a_served_list_never_by_its_attache
     assert!(starts_session(&first));
 
     let attached_only = open(&alice, &first).unwrap();
-    let (handle, peer) = (alice.profile.device_account().unwrap(), bob.account_id());
-    let sealed = alice
-        .profile
-        .accept_correspondent(
-            &handle,
-            &mut bob.served,
-            &peer,
-            &SdkNetworkId::from_proto(public()),
-            SdkSizeClass::MailboxPut,
-            clock(),
-        )
-        .await
-        .unwrap();
+    let sealed = accept_and_seal(&alice, &mut bob).await;
     let grant_only = sealed[0].1.as_ref().unwrap();
     open(&bob, grant_only).unwrap();
     let after_the_fetch = send(&bob, &mut alice, b"after the fetch").await.unwrap();

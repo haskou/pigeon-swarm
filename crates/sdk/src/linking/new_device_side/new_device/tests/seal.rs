@@ -2,10 +2,9 @@
 //! The seal of the one reply: the reply of kind
 //! "confirmed" is sealed on the `DeviceList` that R3 fetched, carried by the
 //! `FreshDeviceList` token, and on nothing else; the reply of kind "refused"
-//! takes no list. That a confirmed seal without the token does not compile is
-//! proven by the compile-fail tests in `tests/linking_state_ui.rs`; here the
-//! token is made the only way there is, by the R3 fetch, against a scripted
-//! directory that serves the list the test chooses.
+//! takes no list. The seal is private to the crate and takes the token by type;
+//! here the token is made the only way there is, by the R3 fetch, against a
+//! scripted directory that serves the list the test chooses.
 
 use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use crate::scripted::{ServesRecord, ServesRecordNodes};
@@ -30,7 +29,8 @@ use super::{
     scripted::ScriptedOwnNodes,
 };
 use crate::linking::{
-    AcceptedProvisioning, CarriedGrant, GrantSender, SealReplyError,
+    AcceptedProvisioning, CarriedGrant, GrantSender,
+    new_device_side::SealReplyError,
     test_support::{
         Existing, ManualMonotonic, NewDevice, accepted_provisioning, manual_clock, millis_now,
         write_grant,

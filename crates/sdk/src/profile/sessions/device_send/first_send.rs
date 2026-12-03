@@ -42,6 +42,15 @@ use crate::{
 
 mod contact_fetch;
 
+/// What the rounds of one send have learned about the device it sends to: the
+/// list the node served (the send's token, so R3 asks no second time) and the
+/// key that held the device id in the first round (R4: the same key in every
+/// round). Both are filled by the first round that needs them.
+pub(super) struct LearnedInSend<'send> {
+    pub(super) fetched: &'send mut Option<FetchedDeviceList>,
+    pub(super) chosen: &'send mut Option<RemoteDevice>,
+}
+
 /// The proof that a verified answer fetched the `DeviceList` of the device at
 /// `address` in this open: what `ListsFetched::record` takes. Public only for
 /// the compile-fail test; no `Default`, `Clone`, `Copy`, `Debug`, `Display` or
@@ -81,11 +90,8 @@ impl Profile {
         directory: &mut DirectoryClient<N>,
         device_id: DeviceId,
         read: ReadContact,
-        (clock, fetched, chosen): (
-            &Arc<dyn Clock>,
-            &mut Option<FetchedDeviceList>,
-            &mut Option<RemoteDevice>,
-        ),
+        clock: &Arc<dyn Clock>,
+        learned: &mut LearnedInSend<'_>,
     ) -> Result<(ReadContact, Option<OutboundConversation>), SdkError> {
         // R4: a send goes only to the active holder of the id, the same key in
         // every round.
@@ -93,26 +99,26 @@ impl Profile {
             .contact
             .holder_of(device_id)
             .ok_or(DirectoryError::DeviceNotActive)?;
-        pin_holder(chosen, remote)?;
+        pin_holder(learned.chosen, remote)?;
         let peer = SessionPeer::new(read.contact.identity_doc().keys(), &remote)?;
         match self.stored_session(account, &peer, clock)? {
             // No row: the resolution that follows fetches the records itself.
             Stored::Absent => Ok((read, None)),
             Stored::Ready(conversation) => {
                 let read = self
-                    .list_of_the_first_send(directory, read, device_id, (fetched, chosen))
+                    .list_of_the_first_send(directory, read, device_id, learned)
                     .await?;
                 Ok((read, Some(*conversation)))
             }
             Stored::NotConfirmed(mut conversation) => {
                 let read = self
-                    .list_of_the_first_send(directory, read, device_id, (fetched, chosen))
+                    .list_of_the_first_send(directory, read, device_id, learned)
                     .await?;
                 // R3: the list the node served confirms, and the contact it made
                 // is the one the rest of the round reads.
                 let peer = read.contact.account_id();
-                let list =
-                    fetched_once(fetched, directory, peer, &OwnAccount::of_profile(self)).await?;
+                let own = OwnAccount::of_profile(self);
+                let list = fetched_once(learned.fetched, directory, peer, &own).await?;
                 let confirmed =
                     self.confirm_bound_session(&read, &remote, &mut conversation, list)?;
                 Ok((confirmed, Some(*conversation)))
@@ -122,15 +128,15 @@ impl Profile {
 
     /// The first send to the device `device_id` of the contact `read` after
     /// this open: fetches its `DeviceList` once and returns the contact as
-    /// stored after it; a device already fetched costs nothing. `fetched` is
-    /// the send's token, filled here so R3 asks no second time; a list that
-    /// gives the id of `chosen` to another key is refused (`DeviceNotActive`).
+    /// stored after it; a device already fetched costs nothing. The list is
+    /// kept in `learned` so no second fetch is asked; a list that gives the id
+    /// of the chosen key to another key is refused (`DeviceNotActive`).
     async fn list_of_the_first_send<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
         read: ReadContact,
         device_id: DeviceId,
-        (fetched, chosen): (&mut Option<FetchedDeviceList>, &mut Option<RemoteDevice>),
+        learned: &mut LearnedInSend<'_>,
     ) -> Result<ReadContact, SdkError> {
         let held = read
             .contact
@@ -140,7 +146,8 @@ impl Profile {
             return Ok(read);
         }
         let peer = read.contact.account_id();
-        let list = fetched_once(fetched, directory, peer, &OwnAccount::of_profile(self)).await?;
+        let own = OwnAccount::of_profile(self);
+        let list = fetched_once(learned.fetched, directory, peer, &own).await?;
         let stored = self.accept_answers_into_basis(
             Source::Resolved,
             peer,
@@ -150,7 +157,7 @@ impl Profile {
             .contact
             .holder_of(device_id)
             .ok_or(DirectoryError::DeviceNotActive)?;
-        pin_holder(chosen, holder)?;
+        pin_holder(learned.chosen, holder)?;
         self.lists_fetched.record(VerifiedListFetch::of(&holder)?);
         Ok(stored)
     }

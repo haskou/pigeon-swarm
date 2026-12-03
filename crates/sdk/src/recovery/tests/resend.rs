@@ -17,7 +17,7 @@ use crate::scripted::bundle_in;
 use crate::scripted::counter_record;
 use crate::{
     directory::DirectoryClient,
-    error::SdkError,
+    error::{SdkError, StoreCause},
     profile::{
         NodeFaultCause, Profile, ProfileError, StoredRecord, own_observation::tests::Scene,
         pending_publication::RECORD_NAME,
@@ -114,8 +114,8 @@ async fn a_publication_whose_keys_do_not_load_sends_nothing() {
 
     assert!(matches!(
         outcome,
-        Err(RecoveryError::Sdk(SdkError::Store(StoreError::Prekey(
-            PrekeyError::PrivatePrekeysChanged
+        Err(RecoveryError::Sdk(SdkError::Store(StoreCause(
+            StoreError::Prekey(PrekeyError::PrivatePrekeysChanged)
         ))))
     ));
     assert_eq!(directory.into_node().requests.len(), 0);

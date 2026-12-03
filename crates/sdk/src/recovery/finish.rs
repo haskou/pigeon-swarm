@@ -29,8 +29,11 @@ use super::{
     publication::{KeysRequest, publish_device_keys, to_publish},
 };
 use crate::{
-    directory::DirectoryClient, error::SdkError, identity::DeviceIdentity,
-    port::DirectoryConnector, profile::Profile,
+    directory::DirectoryClient,
+    error::{RecordCause, SdkError},
+    identity::DeviceIdentity,
+    port::DirectoryConnector,
+    profile::Profile,
 };
 
 mod rounds;
@@ -215,7 +218,7 @@ impl RecoveryCandidate {
             // `decide` never confirms when giving up; if it did, the profile
             // stays and the caller is told the state is not one it can act on.
             Settled::Confirmed { .. } => {
-                Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState).into())
+                Err(SdkError::OwnRecordInvalid(RecordCause(RecordError::InvalidJoinState)).into())
             }
         }
     }

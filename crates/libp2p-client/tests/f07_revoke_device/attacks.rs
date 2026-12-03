@@ -83,10 +83,10 @@ impl World {
     /// key the second device holds for it; a fresh blob each time.
     pub async fn put_with_held_key(&self) -> Answer {
         let target = World::mailbox_of(&self.first).mailbox_id();
-        let granted = self.second.profile.received_grants().unwrap();
+        let granted = self.second.profile.received_grants_for_test().unwrap();
         let grant = granted
             .iter()
-            .filter_map(|entry| entry.received_grant())
+            .map(|(_, grant)| grant)
             .find(|grant| *grant.mailbox_id() == target)
             .expect("the second device holds a grant of the mailbox of the first");
         let mut blob = vec![0_u8; BLOB_BYTES];

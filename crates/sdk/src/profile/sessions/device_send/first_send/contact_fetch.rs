@@ -19,7 +19,7 @@ use super::VerifiedListFetch;
 use crate::{
     contacts::StoredContact,
     directory::{DirectoryClient, OwnAccount},
-    error::{SdkError, is_refusal},
+    error::{SdkError, StoreCause, is_refusal},
     port::DirectoryNode,
     profile::Profile,
 };
@@ -89,7 +89,7 @@ impl Profile {
                 self.record_fetched_devices(&contact);
                 Ok(Some(contact))
             }
-            Err(SdkError::Store(error)) => Err(error.into()),
+            Err(SdkError::Store(StoreCause(error))) => Err(error.into()),
             Err(_refused) => self.contact(peer),
         }
     }

@@ -10,7 +10,7 @@
 //! at the node with a new write key, and B reads, from its intro queue, the
 //! grant of that version. A lost answer of the node to that registration is
 //! sent again as the same bytes after 60 s (the retry of rows W6 and W7), and
-//! resumes at one further version only at the next open (HS1).
+//! resumes at one further version only at the next open.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions.
@@ -22,128 +22,28 @@
 
 use std::{sync::Arc, time::Duration};
 
-use pigeon_core::account::Account;
-use pigeon_crypto::{
-    account::AccountId, device::DeviceId, identity_records::device_list::DeviceSet,
-    mailbox_write_key::MailboxWriteKey, registration_id::RegistrationId,
-    write_grant::ReceivedWriteGrant,
-};
+use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_sdk::{
-    InboxOutcome, MailboxVault as _, Messenger, NodeRoles, Profile, PublishRequest,
-    RotationRetryCause,
+    InboxOutcome, Messenger, NodeRoles, RotationRetryCause,
     messenger::{
         MIN_RECEIVE_POLL_INTERVAL, PendingStep, RotationGrantDelivery, RoundOutcome, RoundReport,
     },
     port::{DirectoryConnector, NodeConnector},
 };
 
-use crate::grants::Contact;
+use crate::support::contact::Contact;
 use crate::support::faulty::{FaultPlan, Faulty, Op, Rule};
 use crate::support::kept_versions;
-use crate::support::{
-    self, displayed_seed::confirm_new_identity, networks::network, node_process::NodeProcess,
-};
+use crate::support::rotating::{PAST_EVERY_DEADLINE, Rotating};
+use crate::support::{networks::network, node_process::NodeProcess};
 
 mod crash_points;
 
 const PASSWORD: &str = "rotation run test password";
 /// How long B waits for the grant-only message in its intro queue.
 const MESSAGE_WAIT: Duration = Duration::from_secs(20);
-/// Past every deadline the delay setting can draw (spec section 4.5.7: 48 h
-/// at most).
-const PAST_EVERY_DEADLINE: Duration = Duration::from_hours(49);
-
-/// Device A: a new account published at `address` the way F01 does, reopened
-/// with its password on a wall clock the test moves, with its account keys
-/// (from the seed it was shown) to sign the own lists of the test.
-struct Rotating {
-    profile: Profile,
-    account: Account,
-    account_id: AccountId,
-    clock: ManualClock,
-    _directory: tempfile::TempDir,
-}
-
-impl Rotating {
-    async fn published_at(address: &str) -> Self {
-        let (confirmed, texts) = confirm_new_identity();
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("profile.db");
-        let identity = confirmed
-            .open_profile_in(
-                &path,
-                PASSWORD.as_bytes(),
-                &support::test_cost_environment(),
-            )
-            .unwrap();
-        identity
-            .publish(
-                &Libp2pConnector,
-                &PublishRequest {
-                    node_address: address.to_owned(),
-                    networks: vec![network().as_bytes().to_vec()],
-                    one_time_prekeys: 3,
-                },
-                &SystemClock,
-            )
-            .await
-            .unwrap();
-        drop(identity);
-        let clock = ManualClock::at_unix_secs(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs(),
-        );
-        let environment = support::test_cost_environment().with_wall_clock(clock.wall_clock());
-        let profile = Profile::open_existing_in(&path, PASSWORD.as_bytes(), &environment).unwrap();
-        profile.create(&network(), &SystemClock).unwrap();
-        let account =
-            Account::from_seed_bytes(texts.canonical.as_bytes(), RegistrationId::generate())
-                .unwrap();
-        let account_id = account.account_id().unwrap();
-        Self {
-            profile,
-            account,
-            account_id,
-            clock,
-            _directory: directory,
-        }
-    }
-
-    /// Publishes the own list at `version` listing `devices` and lets A observe
-    /// it as a node serves it.
-    async fn publish_and_observe(&self, address: &str, version: u64, devices: &DeviceSet) {
-        support::publish_and_observe(
-            (&self.profile, &self.account, &self.account_id),
-            address,
-            version,
-            devices,
-        )
-        .await;
-    }
-
-    /// A sibling is listed and then revoked, both seen by A: the observation
-    /// draws the pending mark of the rotation.
-    async fn revoke_a_sibling(&self, address: &str) {
-        let published = self
-            .profile
-            .published_records(&self.account_id)
-            .unwrap()
-            .expect("published records");
-        let version = published.device_list().version();
-        let mut devices = published.device_list().devices().clone();
-        let sibling = pigeon_crypto::mothers::device_auth_public_key();
-        devices.add(DeviceId::new(2).unwrap(), sibling).unwrap();
-        self.publish_and_observe(address, version + 1, &devices)
-            .await;
-        devices.revoke(&sibling).unwrap();
-        self.publish_and_observe(address, version + 2, &devices)
-            .await;
-    }
-}
 
 /// Spec section 4.5.7: once the deadline has passed, one run registers version
 /// + 1 with a new write key at the class U node and hands each active device of
@@ -153,7 +53,7 @@ async fn a_due_rotation_registers_the_next_version_at_a_real_node_and_the_corres
  {
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
-    let rotating = Rotating::published_at(&address).await;
+    let rotating = Rotating::published_at(&address, PASSWORD).await;
     let correspondent = Contact::published_at(&address).await;
     let own = Messenger::new(Libp2pConnector, &rotating.profile, Arc::new(SystemClock)).unwrap();
     let other = Messenger::new(
@@ -167,8 +67,8 @@ async fn a_due_rotation_registers_the_next_version_at_a_real_node_and_the_corres
     let _own_inbox = own.publish_inbox(&network(), &roles).await.unwrap();
     let mut other_inbox = other.publish_inbox(&network(), &roles).await.unwrap();
     add_each_others_card(&own, &other, &roles).await;
-    rotating.revoke_a_sibling(&address).await;
-    let before = rotating.profile.load(&network()).unwrap().unwrap();
+    rotating.revoke_a_listed_device(&address, 2).await;
+    let before = rotating.mailbox();
     assert_eq!(before.registration_version(), 1);
     let first_key = MailboxWriteKey::public_key(before.write_key()).unwrap();
     rotating.clock.advance(PAST_EVERY_DEADLINE);
@@ -184,7 +84,7 @@ async fn a_due_rotation_registers_the_next_version_at_a_real_node_and_the_corres
 
     let outcomes: Vec<RoundOutcome> = report.rounds().iter().map(RoundReport::outcome).collect();
     assert_eq!(outcomes, vec![RoundOutcome::Completed]);
-    let after = rotating.profile.load(&network()).unwrap().unwrap();
+    let after = rotating.mailbox();
     assert_eq!(after.registration_version(), 2);
     assert_ne!(
         MailboxWriteKey::public_key(after.write_key()).unwrap(),
@@ -194,7 +94,7 @@ async fn a_due_rotation_registers_the_next_version_at_a_real_node_and_the_corres
     assert_eq!(
         rotating
             .profile
-            .registered_version(&after, &address)
+            .registered_version_for_test(&after, &address)
             .unwrap(),
         Some(2),
         "the node accepted version 2"
@@ -210,17 +110,14 @@ async fn a_due_rotation_registers_the_next_version_at_a_real_node_and_the_corres
         outcome.is_ok_and(|outcome| matches!(outcome, InboxOutcome::Control)),
         "the correspondent reads a grant-only message"
     );
-    let held = correspondent.profile.received_grants().unwrap();
-    let kept: Vec<u64> = held
-        .iter()
-        .filter_map(|entry| entry.received_grant())
-        .filter(|grant| *grant.mailbox_id() == after.mailbox_id())
-        .map(ReceivedWriteGrant::registration_version)
-        .collect();
-    assert_eq!(kept, vec![2], "the grant of the new version is kept");
+    assert_eq!(
+        kept_versions(&correspondent.profile, &after),
+        vec![2],
+        "the grant of the new version is kept"
+    );
 }
 
-/// HS1: the node takes the next registration of the plan and its answer is
+/// The node takes the next registration of the plan and its answer is
 /// lost on the way back, as a connection that drops after the request. The
 /// rule names the registration by its number, counted from the calls the plan
 /// has seen, so it hits the one the test runs next.
@@ -228,35 +125,6 @@ fn lose_the_next_registration_answer(plan: &FaultPlan) {
     plan.set_rules([Rule::on(Op::Register)
         .call(plan.calls(Op::Register) + 1)
         .lose()]);
-}
-
-impl Rotating {
-    /// The next start of the application: the profile is closed and opened
-    /// again from its file; nothing else survives.
-    fn restart(self) -> Self {
-        let Self {
-            profile,
-            account,
-            account_id,
-            clock,
-            _directory: directory,
-        } = self;
-        drop(profile);
-        let environment = support::test_cost_environment().with_wall_clock(clock.wall_clock());
-        let profile = Profile::open_existing_in(
-            &directory.path().join("profile.db"),
-            PASSWORD.as_bytes(),
-            &environment,
-        )
-        .unwrap();
-        Self {
-            profile,
-            account,
-            account_id,
-            clock,
-            _directory: directory,
-        }
-    }
 }
 
 /// `one` and `two` add the other's card, as the user does: each is then an
@@ -294,7 +162,7 @@ async fn run_outcomes<C: NodeConnector + DirectoryConnector>(
     report.rounds().iter().map(RoundReport::outcome).collect()
 }
 
-/// HS1 (spec section 4.5.3; ADR 0021 section 2.3; row W5): the node took
+/// Spec section 4.5.3; ADR 0021 section 2.3; row W5: the node took
 /// version 2 and its answer was lost, so the device did not record it. The
 /// next open (a new messenger: the retry of the open that lost the answer, with
 /// the bytes it signed, is gone) sends version 2 again with a fresh signature,
@@ -305,7 +173,7 @@ async fn run_outcomes<C: NodeConnector + DirectoryConnector>(
 async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart_signs_no_other() {
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
-    let rotating = Rotating::published_at(&address).await;
+    let rotating = Rotating::published_at(&address, PASSWORD).await;
     let correspondent = Contact::published_at(&address).await;
     let plan = FaultPlan::new([]);
     let connector = Faulty::new(Libp2pConnector, plan.clone());
@@ -319,7 +187,7 @@ async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart
     let own_inbox = own.publish_inbox(&network(), &roles).await.unwrap();
     let mut other_inbox = other.publish_inbox(&network(), &roles).await.unwrap();
     add_each_others_card(&own, &other, &roles).await;
-    rotating.revoke_a_sibling(&address).await;
+    rotating.revoke_a_listed_device(&address, 2).await;
     rotating.clock.advance(PAST_EVERY_DEADLINE);
     let delivery = RotationGrantDelivery::new(&own, &roles);
 
@@ -334,12 +202,12 @@ async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart
         outcomes,
         vec![RoundOutcome::Pending(PendingStep::Registration)]
     );
-    let unrecorded = rotating.profile.load(&network()).unwrap().unwrap();
+    let unrecorded = rotating.mailbox();
     assert_eq!(unrecorded.registration_version(), 2);
     assert_eq!(
         rotating
             .profile
-            .registered_version(&unrecorded, &address)
+            .registered_version_for_test(&unrecorded, &address)
             .unwrap(),
         None,
         "the device did not record what the node took"
@@ -352,7 +220,7 @@ async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart
         run_outcomes(&next_open, &roles).await,
         vec![RoundOutcome::Completed]
     );
-    let after = rotating.profile.load(&network()).unwrap().unwrap();
+    let after = rotating.mailbox();
     assert_eq!(
         after.registration_version(),
         3,
@@ -366,7 +234,7 @@ async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart
     assert_eq!(
         rotating
             .profile
-            .registered_version(&after, &address)
+            .registered_version_for_test(&after, &address)
             .unwrap(),
         Some(3)
     );
@@ -394,12 +262,12 @@ async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart
         restarted.rounds().is_empty(),
         "no round is due after a restart"
     );
-    let stored = rotating.profile.load(&network()).unwrap().unwrap();
+    let stored = rotating.mailbox();
     assert_eq!(stored.registration_version(), 3, "no fourth version");
     assert_eq!(
         rotating
             .profile
-            .registered_version(&stored, &address)
+            .registered_version_for_test(&stored, &address)
             .unwrap(),
         Some(3)
     );
@@ -415,7 +283,7 @@ async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart
 async fn a_lost_registration_answer_is_sent_again_as_the_same_bytes_and_makes_no_further_version() {
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
-    let rotating = Rotating::published_at(&address).await;
+    let rotating = Rotating::published_at(&address, PASSWORD).await;
     let correspondent = Contact::published_at(&address).await;
     let plan = FaultPlan::new([]);
     let connector = Faulty::new(Libp2pConnector, plan.clone());
@@ -435,7 +303,7 @@ async fn a_lost_registration_answer_is_sent_again_as_the_same_bytes_and_makes_no
     let own_inbox = own.publish_inbox(&network(), &roles).await.unwrap();
     let mut other_inbox = other.publish_inbox(&network(), &roles).await.unwrap();
     add_each_others_card(&own, &other, &roles).await;
-    rotating.revoke_a_sibling(&address).await;
+    rotating.revoke_a_listed_device(&address, 2).await;
     rotating.clock.advance(PAST_EVERY_DEADLINE);
     let delivery = RotationGrantDelivery::new(&own, &roles);
 
@@ -453,7 +321,7 @@ async fn a_lost_registration_answer_is_sent_again_as_the_same_bytes_and_makes_no
     let status = own.rotation_status();
     assert_eq!(status.len(), 1, "the pending rotation is shown");
     assert_eq!(status[0].cause(), RotationRetryCause::NoAnswer);
-    let unrecorded = rotating.profile.load(&network()).unwrap().unwrap();
+    let unrecorded = rotating.mailbox();
     assert_eq!(unrecorded.registration_version(), 2);
 
     retry_clock.advance(Duration::from_secs(60));
@@ -463,7 +331,7 @@ async fn a_lost_registration_answer_is_sent_again_as_the_same_bytes_and_makes_no
         vec![RoundOutcome::Completed]
     );
     assert!(own.rotation_status().is_empty(), "the node accepted it");
-    let after = rotating.profile.load(&network()).unwrap().unwrap();
+    let after = rotating.mailbox();
     assert_eq!(
         after.registration_version(),
         2,
@@ -472,7 +340,7 @@ async fn a_lost_registration_answer_is_sent_again_as_the_same_bytes_and_makes_no
     assert_eq!(
         rotating
             .profile
-            .registered_version(&after, &address)
+            .registered_version_for_test(&after, &address)
             .unwrap(),
         Some(2)
     );
@@ -497,12 +365,12 @@ async fn a_lost_registration_answer_is_sent_again_as_the_same_bytes_and_makes_no
 async fn the_inbox_of_an_open_whose_registration_answer_was_lost_sends_the_same_bytes() {
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
-    let rotating = Rotating::published_at(&address).await;
+    let rotating = Rotating::published_at(&address, PASSWORD).await;
     let plan = FaultPlan::new([]);
     let connector = Faulty::new(Libp2pConnector, plan.clone());
     let own = Messenger::new(connector, &rotating.profile, Arc::new(SystemClock)).unwrap();
     let first_inbox = own.publish_inbox(&network(), &roles).await.unwrap();
-    rotating.revoke_a_sibling(&address).await;
+    rotating.revoke_a_listed_device(&address, 2).await;
     rotating.clock.advance(PAST_EVERY_DEADLINE);
 
     lose_the_next_registration_answer(&plan);
@@ -513,12 +381,12 @@ async fn the_inbox_of_an_open_whose_registration_answer_was_lost_sends_the_same_
     let inbox = own.publish_inbox(&network(), &roles).await;
 
     assert!(inbox.is_ok(), "the node answered the repeat Ok");
-    let after = rotating.profile.load(&network()).unwrap().unwrap();
+    let after = rotating.mailbox();
     assert_eq!(after.registration_version(), 2, "no rotation for nothing");
     assert_eq!(
         rotating
             .profile
-            .registered_version(&after, &address)
+            .registered_version_for_test(&after, &address)
             .unwrap(),
         Some(2)
     );

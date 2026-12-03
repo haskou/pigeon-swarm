@@ -9,9 +9,7 @@ use pigeon_crypto::{
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::device_list::{DeviceSet, observation::observed_set::ObservedSet},
 };
-use pigeon_sdk::{
-    DeviceAccount, DeviceFingerprint, OwnDeviceState, RegistrationId, own_devices::rows_from,
-};
+use pigeon_sdk::{DeviceAccount, DeviceFingerprint, OwnDeviceRow, OwnDeviceState, RegistrationId};
 
 use super::{
     Fixture, Input, Known, PASSWORD, assert_served, devices, kept_version, linked_account,
@@ -233,7 +231,7 @@ fn a_key_only_the_observed_set_shows_revoked_is_listed_revoked_and_cannot_be_rev
 /// attached to a message is observed: into the observed set, which only denies,
 /// and never into the held list.
 fn observe_without_adopting(fixture: &Fixture) {
-    let (_, keys) = super::holder(fixture);
+    let keys = super::holder(fixture);
     let _slot = super::exclusive_memory_lock();
     let profile = super::reopen(&fixture.first_profile, PASSWORD.as_bytes());
     super::runtime().block_on(async {
@@ -300,7 +298,7 @@ fn the_rows_of_the_sdk_say_active_standby_revoked_and_removed_and_mark_only_the_
         "premise: own, large and spare are active"
     );
 
-    let rows = rows_from(&held, &observed, &sdk_key(&own));
+    let rows = OwnDeviceRow::rows_for_test(&held, &observed, &sdk_key(&own));
 
     let state_of = |key: &DeviceAuthPublicKey| {
         let found: Vec<_> = rows
@@ -340,7 +338,7 @@ fn the_rows_of_the_sdk_say_active_standby_revoked_and_removed_and_mark_only_the_
     // The own key revoked is `Removed`, and no other row changes its name.
     let mut removing = held.clone();
     removing.revoke(&own).unwrap();
-    let removed_rows = rows_from(&removing, &observed, &sdk_key(&own));
+    let removed_rows = OwnDeviceRow::rows_for_test(&removing, &observed, &sdk_key(&own));
     let removed = removed_rows
         .iter()
         .find(|row| row.key() == &sdk_key(&own))

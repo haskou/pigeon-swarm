@@ -2,6 +2,7 @@
 //! The clearing of an incomplete creation at a creation (spec section 3.15.7).
 
 use super::*;
+use crate::error::StoreCause;
 
 /// Leaves at `path` a creation under `store` that stopped before its rename: the
 /// profile is made and closed, and its database moved back to the staging name
@@ -106,7 +107,9 @@ fn a_clearing_refused_before_any_removal_runs_no_clean_up() {
     assert!(
         matches!(
             refused,
-            Err(ProfileError::Store(StoreError::StorageMissingOrPresent))
+            Err(ProfileError::Store(StoreCause(
+                StoreError::StorageMissingOrPresent
+            )))
         ),
         "{:?}",
         refused.err()
@@ -143,7 +146,10 @@ fn a_creation_runs_the_clean_up_once_after_its_clearing_also_a_failed_one() {
         assert_eq!(pending.count(is_remove) - asked, 1, "failing {failing}");
         if failing {
             assert!(
-                matches!(created, Err(ProfileError::Store(StoreError::Io(_)))),
+                matches!(
+                    created,
+                    Err(ProfileError::Store(StoreCause(StoreError::Io(_))))
+                ),
                 "{:?}",
                 created.err()
             );

@@ -13,6 +13,7 @@ use super::{
     revoked_support::key_of,
     *,
 };
+use crate::error::CoreCause;
 use crate::own_recheck::OwnListLearner;
 
 #[tokio::test]
@@ -101,9 +102,9 @@ async fn a_device_whose_own_key_is_revoked_keeps_the_binding_refusal() {
     assert!(
         matches!(
             refused,
-            Err(ReceiveError::Core(CoreError::Binding(
+            Err(ReceiveError::Core(CoreCause(CoreError::Binding(
                 BindingError::Invalid
-            )))
+            ))))
         ),
         "{refused:?}"
     );

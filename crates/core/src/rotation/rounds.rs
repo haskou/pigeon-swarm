@@ -236,7 +236,8 @@ impl RoundVerdict {
     fn of_one(
         read: &RoundRead,
         transition: Transition,
-        (network, next): (&NetworkId, MailboxSchedule),
+        network: &NetworkId,
+        next: MailboxSchedule,
     ) -> Self {
         Self {
             read: read.stored.as_ref().map(|stored| stored.bytes.clone()),
@@ -286,9 +287,9 @@ impl fmt::Debug for RoundVerdict {
 }
 
 /// Joins the keys of a revocation into the schedule of every mailbox in
-/// `mailboxes`, learned at `now` (whole seconds; `maximum` is the maximum of
-/// the delay setting), decided inside the transaction that commits the observed
-/// transition they come from (ADR 0027 section 2.8).
+/// `mailboxes`, learned at `time.now` (see [`RoundTime`]), decided inside the
+/// transaction that commits the observed transition they come from (ADR 0027
+/// section 2.8).
 ///
 /// `revoked` holds the keys the transition newly revoked, without the own key.
 /// A mailbox that already holds a key (as rotated for or in a round) takes
@@ -303,14 +304,15 @@ impl fmt::Debug for RoundVerdict {
 /// # Errors
 ///
 /// The error of `deadline_of`; [`RoundRefusal::DeadlineInvalid`] for a deadline
-/// that is not later than `now`; [`RoundRefusal::Full`] for more than
+/// that is not later than `time.now`; [`RoundRefusal::Full`] for more than
 /// `MAX_NETWORKS` mailboxes or more than `MAX_DEVICE_ENTRIES` keys in one;
 /// [`RoundRefusal::Malformed`] for a clamp that would leave a round with no
-/// time before its deadline (a `maximum` of 0).
+/// time before its deadline (a `time.maximum` of 0).
 pub fn join<E: From<RoundRefusal>>(
     read: &RoundRead,
-    (revoked, mailboxes): (&[DeviceAuthPublicKey], &[NetworkId]),
-    (now, maximum): (u64, u64),
+    revoked: &[DeviceAuthPublicKey],
+    mailboxes: &[NetworkId],
+    time: RoundTime,
     mut deadline_of: impl FnMut(&NetworkId) -> Result<u64, E>,
 ) -> Result<Option<RoundVerdict>, E> {
     if revoked.is_empty() {
@@ -331,7 +333,7 @@ pub fn join<E: From<RoundRefusal>>(
         if fresh.is_empty() {
             continue;
         }
-        let schedule = joined(before, fresh, (now, maximum), || deadline_of(network))?;
+        let schedule = joined(before, fresh, time, || deadline_of(network))?;
         next.insert(network.clone(), schedule);
     }
     let held: BTreeSet<&NetworkId> = read.networks().chain(next.keys()).collect();
@@ -342,14 +344,15 @@ pub fn join<E: From<RoundRefusal>>(
 }
 
 /// The schedule of `before` (none: a mailbox with no schedule) that takes the
-/// new keys `fresh` at `now` after the clamp. `deadline` draws the deadline of
-/// a new round and runs only when a new round is needed.
+/// new keys `fresh` at `time.now` after the clamp. `deadline` draws the
+/// deadline of a new round and runs only when a new round is needed.
 fn joined<E: From<RoundRefusal>>(
     before: Option<&MailboxSchedule>,
     fresh: Vec<DeviceAuthPublicKey>,
-    (now, maximum): (u64, u64),
+    time: RoundTime,
     deadline: impl FnOnce() -> Result<u64, E>,
 ) -> Result<MailboxSchedule, E> {
+    let RoundTime { now, maximum } = time;
     let mut schedule = before.cloned().unwrap_or_else(MailboxSchedule::blank);
     schedule.clamp(now, maximum);
     // The one round a key can still join: the last, if unsealed and not yet
@@ -375,30 +378,42 @@ fn joined<E: From<RoundRefusal>>(
         .map_err(|error| RoundRefusal::from(error).into())
 }
 
-/// The rounds due at `now` (whole seconds) for the mailboxes in `mailboxes`
-/// (the networks that still hold an own mailbox): every round of those
-/// mailboxes that is sealed, as a [`DueRound`], and the verdict that stores
-/// what this call decided.
+/// The time [`join`] and [`due`] decide at: `now` (whole seconds) and the
+/// `maximum` delay of a rotation (whole seconds) that clamps every deadline.
+/// Two numbers of one type, so a call names which is which.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoundTime {
+    /// The time of the call.
+    pub now: u64,
+    /// The longest delay a rotation may take from `now`.
+    pub maximum: u64,
+}
+
+/// The rounds due at `time.now` (see [`RoundTime`]) for the mailboxes in
+/// `mailboxes` (the networks that still hold an own mailbox): every round of
+/// those mailboxes that is sealed, as a [`DueRound`], and the verdict that
+/// stores what this call decided.
 ///
-/// First the clamp: every round written after `now` (a clock set back), in
+/// First the clamp: every round written after `time.now` (a clock set back), in
 /// every mailbox of the record, also one that no longer holds an own mailbox,
-/// gets `now` as its time of writing and a deadline of at most `now + maximum`.
-/// Then the rounds whose deadline is not later than `now` are sealed, which is
-/// the start of their rotation: a sealed round never takes another key. A round
-/// sealed by an earlier call and not completed is returned again. The handles
-/// are for the caller to use only after the verdict was applied: the rounds are
-/// sealed in the store from then on, and [`link`] and [`complete`] refuse a
-/// handle whose seal was not stored.
+/// gets `time.now` as its time of writing and a deadline of at most
+/// `time.now + time.maximum`. Then the rounds whose deadline is not later than
+/// `time.now` are sealed, which is the start of their rotation: a sealed round
+/// never takes another key. A round sealed by an earlier call and not completed
+/// is returned again. The handles are for the caller to use only after the
+/// verdict was applied: the rounds are sealed in the store from then on, and
+/// [`link`] and [`complete`] refuse a handle whose seal was not stored.
 ///
 /// # Errors
 ///
 /// [`RoundRefusal::Malformed`] for a clamp that would leave a round with no
-/// time before its deadline (a `maximum` of 0).
+/// time before its deadline (a `time.maximum` of 0).
 pub fn due(
     read: &RoundRead,
     mailboxes: &[NetworkId],
-    (now, maximum): (u64, u64),
+    time: RoundTime,
 ) -> Result<(Option<RoundVerdict>, Vec<DueRound>), RoundRefusal> {
+    let RoundTime { now, maximum } = time;
     let mut next = BTreeMap::new();
     let mut handles = Vec::new();
     let mut sealed_any = false;
@@ -458,7 +473,8 @@ pub fn link(
     Ok(RoundVerdict::of_one(
         read,
         Transition::Link,
-        (&round.network, schedule),
+        &round.network,
+        schedule,
     ))
 }
 
@@ -488,7 +504,8 @@ pub fn complete(read: &RoundRead, round: DueRound) -> Result<RoundVerdict, Round
     Ok(RoundVerdict::of_one(
         read,
         Transition::Complete,
-        (&round.network, schedule),
+        &round.network,
+        schedule,
     ))
 }
 

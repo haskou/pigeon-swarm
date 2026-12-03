@@ -1003,7 +1003,7 @@ the seed line
         let temporary = CommandError::Profile(ProfileError::KeyStoreSetUp(
             pigeon_sdk::profile::SetUpRefusal::AttemptListFull,
         ));
-        let key_loss = CommandError::Profile(ProfileError::Protection(
+        let key_loss = CommandError::Profile(ProfileError::from(
             pigeon_crypto::error::LocalProtectionError::Factor(
                 pigeon_crypto::factor::FactorError::KeyLost(
                     pigeon_platform::keystore::KeyLossReason::KeyMissing,
@@ -1025,7 +1025,7 @@ the seed line
             ProfileError::KeyStoreSetUp(pigeon_sdk::profile::SetUpRefusal::AttemptListMalformed),
         ));
         let key_loss = CommandError::Recovery(pigeon_sdk::RecoveryError::Profile(
-            ProfileError::Protection(pigeon_crypto::error::LocalProtectionError::Factor(
+            ProfileError::from(pigeon_crypto::error::LocalProtectionError::Factor(
                 pigeon_crypto::factor::FactorError::KeyLost(
                     pigeon_platform::keystore::KeyLossReason::KeyMissing,
                 ),

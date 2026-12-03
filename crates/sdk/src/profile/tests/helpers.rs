@@ -9,6 +9,11 @@ use crate::profile::environment::kdf_cost_of_this_build;
 pub(super) const SEED: &[u8] = pigeon_crypto::mothers::provisioning_a();
 pub(super) use crate::test_seed::PASSWORD;
 
+/// The seed of [`SEED`].
+pub(super) fn seed() -> Seed {
+    crate::test_seed::from_provisioning(SEED).unwrap()
+}
+
 pub(super) fn database_path(directory: &tempfile::TempDir) -> PathBuf {
     directory.path().join("profile.db")
 }

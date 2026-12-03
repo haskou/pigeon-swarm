@@ -12,7 +12,8 @@ use pigeon_proto::identity_records::{MAX_DEVICE_ENTRIES, MAX_NETWORKS, NetworkId
 
 use super::{
     DueRound, KEY_LEN, KeySet, MIN_LINKED_VERSION, MailboxSchedule, Round, RoundParts, RoundRead,
-    RoundRefusal, RoundVerdict, ScheduleMalformed, Transition, complete, due, join, link,
+    RoundRefusal, RoundTime, RoundVerdict, ScheduleMalformed, Transition, complete, due, join,
+    link,
 };
 
 mod debug_text;
@@ -161,14 +162,20 @@ impl Draw {
 /// `join` at `now` with a draw that answers `deadline`: the verdict and the draw.
 fn join_at(
     record: &Record,
-    (keys, mailboxes): (&[DeviceAuthPublicKey], &[NetworkId]),
-    (now, deadline): (u64, u64),
+    keys: &[DeviceAuthPublicKey],
+    mailboxes: &[NetworkId],
+    now: u64,
+    deadline: u64,
 ) -> (Option<RoundVerdict>, Draw) {
     let draw = Draw::answering(deadline);
     let verdict = join(
         &record.read(),
-        (keys, mailboxes),
-        (now, MAXIMUM),
+        keys,
+        mailboxes,
+        RoundTime {
+            now,
+            maximum: MAXIMUM,
+        },
         |network| Ok::<_, RoundRefusal>(draw.ask(network)),
     )
     .unwrap();
@@ -177,7 +184,15 @@ fn join_at(
 
 /// `due` at `now`: the verdict is applied and the handles are returned.
 fn due_at(record: &mut Record, mailboxes: &[NetworkId], now: u64) -> Vec<DueRound> {
-    let (verdict, handles) = due(&record.read(), mailboxes, (now, MAXIMUM)).unwrap();
+    let (verdict, handles) = due(
+        &record.read(),
+        mailboxes,
+        RoundTime {
+            now,
+            maximum: MAXIMUM,
+        },
+    )
+    .unwrap();
     if let Some(verdict) = verdict {
         record.apply(verdict);
     }

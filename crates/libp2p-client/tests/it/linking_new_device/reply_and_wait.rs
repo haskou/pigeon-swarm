@@ -3,6 +3,7 @@
 
 use crate::support::ids::sdk_device;
 use pigeon_crypto::clock::{Timer, timeout};
+use pigeon_crypto::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
 use pigeon_platform::timer::TokioTimer;
 
 use super::*;
@@ -29,35 +30,23 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
     // A6 to A9 through the one public entry: the reply is checked against the
     // list fetched now, `DeviceList` v2 is signed and published, and the grants
     // are stored after it (the cached list of `Scene` is not given to it).
-    let profile_directory = tempfile::tempdir().unwrap();
-    let profile = Profile::open_or_create_in(
-        &profile_directory.path().join("existing.db"),
-        b"linking new device test password",
-        SEED_TEXT,
-        &support::test_cost_environment(),
-    )
-    .unwrap();
+    let existing = Arc::clone(&scene.world.existing);
     let mut directory = DirectoryClient::new(
         Libp2pConnector
             .connect_directory(&scene.world.addresses[0])
             .await
             .unwrap(),
     );
-    let listed = scene
-        .existing_device
+    let listed = existing
         .lock()
         .await
         .apply_reply(StepFour {
             directory: &mut directory,
-            profile: &profile,
-            account: &scene.world.existing.handle,
-            identity_doc: &scene.world.existing.verified_doc,
-            identity_doc_bytes: &scene.world.existing.identity_doc,
-            held_device_list: &pigeon_sdk::VerifiedOwnList::verify(
-                scene.world.existing.device_list.clone(),
-                scene.world.existing.verified_doc.keys(),
-            )
-            .unwrap(),
+            profile: &*existing.profile().await,
+            account: &existing.handle,
+            identity_doc: &existing.verified_doc,
+            identity_doc_bytes: &existing.identity_doc,
+            held_device_list: &existing.held_list(),
         })
         .await
         .expect("A6 to A9")
@@ -65,21 +54,15 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
     assert_eq!(listed.device_key(), &sdk_key(&scene.new_key()));
     assert_eq!(listed.device_id(), sdk_device(id(2)));
     assert_eq!(listed.list_version(), 2);
-    let stored = profile.received_grants().unwrap();
-    assert_eq!(stored.len(), 1, "one mailbox grant per network");
+    let stored = existing.profile().await.received_grants_for_test().unwrap();
+    let [(_, granted)] = stored.as_slice() else {
+        panic!("one mailbox grant per network");
+    };
     assert!(scene.existing_device.lock().await.pending().is_none());
 
-    let served = scene.world.existing.list_bytes(
+    let served = list_bytes(
         directory
-            .fetch_device_list(
-                *scene
-                    .world
-                    .existing
-                    .account
-                    .account_id()
-                    .unwrap()
-                    .as_bytes(),
-            )
+            .fetch_device_list(*existing.account_id().as_bytes())
             .await
             .unwrap(),
     );
@@ -97,20 +80,10 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
         0,
         "nothing is wiped"
     );
-    // The new device's mailbox is registered at its own node.
-    let mailbox = linked
-        .draft()
-        .mailboxes()
-        .load(&network())
-        .unwrap()
-        .unwrap();
-    let blobs = Libp2pNode::<ClassU>::connect(&scene.world.addresses[0])
-        .await
-        .unwrap()
-        .fetch(mailbox.mailbox_key())
-        .await
-        .expect("registered at the own node");
-    assert_eq!(blobs.len(), 0);
+    assert!(
+        super::memory_draft::is_registered(&scene.world.addresses[0], granted).await,
+        "the new device's mailbox is registered at its own node"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -127,7 +100,10 @@ async fn the_reply_of_a_temporary_identity_carries_the_zero_claim() {
     assert_eq!(envelope.sender_claim.as_bytes(), &[0; 32]);
     let mut device = scene.existing_device.lock().await;
     let pending = device.pending().expect("pending");
-    assert_eq!(&envelope.sender_identity, pending.temporary_identity_key());
+    assert_eq!(
+        &LinkingTemporaryId::of(&envelope.sender_identity),
+        pending.temporary_id()
+    );
     assert_eq!(envelope.sender_device, DeviceId::new(1).unwrap());
 }
 

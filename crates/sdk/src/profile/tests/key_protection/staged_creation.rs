@@ -6,6 +6,7 @@
 //! are tested once, in `key_protection::staged::tests`.
 
 use super::*;
+use crate::error::StoreCause;
 
 /// The tier a run creates at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,9 +109,9 @@ fn a_refused_begin_writes_no_staging_database_and_no_key_file() {
     assert!(
         matches!(
             refused,
-            Err(ProfileError::Store(StoreError::Io(
+            Err(ProfileError::Store(StoreCause(StoreError::Io(
                 io::ErrorKind::StorageFull
-            )))
+            ))))
         ),
         "{:?}",
         refused.err()
@@ -200,7 +201,10 @@ fn a_refused_t1_key_file_write_whose_staging_database_stays_gives_no_t2_under_th
     );
 
     assert!(
-        matches!(refused, Err(ProfileError::Store(StoreError::Io(_)))),
+        matches!(
+            refused,
+            Err(ProfileError::Store(StoreCause(StoreError::Io(_))))
+        ),
         "{:?}",
         refused.err()
     );

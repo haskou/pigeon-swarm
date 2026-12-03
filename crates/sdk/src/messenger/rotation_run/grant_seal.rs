@@ -21,7 +21,7 @@ use super::RotationGrantMessage;
 use crate::{
     contacts::StoredContact,
     directory::DirectoryClient,
-    error::{SdkError, is_refusal},
+    error::{SdkError, StoreCause, is_refusal},
     identifiers::{DeviceId, NetworkId as SdkNetworkId},
     messenger::Messenger,
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
@@ -134,6 +134,32 @@ const fn is_unreadable_contact(error: &SdkError) -> bool {
     matches!(
         error,
         SdkError::PeerRecord(_)
-            | SdkError::Store(StoreError::Contact(ContactError::ContactMalformed))
+            | SdkError::Store(StoreCause(StoreError::Contact(
+                ContactError::ContactMalformed
+            )))
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use pigeon_crypto::error::RecordError;
+
+    use super::*;
+    use crate::error::RecordCause;
+
+    #[test]
+    fn only_a_contact_that_cannot_be_read_is_passed_over() {
+        let unreadable = [
+            SdkError::PeerRecord(RecordCause(RecordError::WrongAccount)),
+            SdkError::Store(StoreCause(StoreError::Contact(
+                ContactError::ContactMalformed,
+            ))),
+        ];
+        let others = [
+            SdkError::OwnKeyStandby,
+            SdkError::OwnRecordInvalid(RecordCause(RecordError::WrongAccount)),
+        ];
+        assert!(unreadable.iter().all(is_unreadable_contact));
+        assert!(!others.iter().any(is_unreadable_contact));
+    }
 }

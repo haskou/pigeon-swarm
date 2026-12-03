@@ -19,7 +19,7 @@ use super::{ALICE_SEED, Owner};
 use crate::test_network::network;
 use crate::{
     contacts::StoredContact,
-    error::SdkError,
+    error::{SdkError, StoreCause},
     profile::{directory::address::GrantSender, test_mailboxes::add_own_mailbox},
 };
 
@@ -301,9 +301,9 @@ fn a_record_that_is_not_what_the_store_writes_is_an_error_not_no_grant() {
     scene.owner.profile.database.put(&name, &[1, 2, 3]).unwrap();
     assert!(matches!(
         scene.outstanding(),
-        Err(SdkError::Store(StoreError::Mailbox(
+        Err(SdkError::Store(StoreCause(StoreError::Mailbox(
             MailboxError::ReceivedGrantMalformed
-        )))
+        ))))
     ));
 }
 

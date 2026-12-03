@@ -36,7 +36,8 @@ async fn denied_then(intro: Answer) -> Result<Delivery, SdkError> {
         .messenger()
         .deliver_sealed_grant(
             &CardNodes::of(&addresses).unwrap(),
-            (&correspondent.id(), DeviceId::new(1).unwrap()),
+            &correspondent.id(),
+            DeviceId::new(1).unwrap(),
             &scene.network,
             b"a blob sealed for the mailbox".to_vec(),
         )

@@ -21,7 +21,7 @@ use pigeon_store::{
 
 use self::fixture::{ALICE_SEED, BOB_SEED, OTHER, PUBLIC, Person, device};
 use crate::{
-    error::SdkError,
+    error::{PeerRecordKind, RecordCause, SdkError, StoreCause},
     hook_slot::{self, Armed, Hook, HookSlot},
     peer::PeerPins,
     profile::Profile,
@@ -93,11 +93,13 @@ fn revoked(person: &Person, second: &DeviceAuthKey) -> DeviceSet {
 }
 
 fn not_newer(received: u64, known: u64) -> SdkError {
-    SdkError::PeerRecord(RecordError::NotNewer { received, known })
+    SdkError::PeerRecord(RecordCause(RecordError::NotNewer { received, known }))
 }
 
 fn equivocation(kind: RecordKind) -> SdkError {
-    SdkError::PeerEquivocation { kind }
+    SdkError::PeerEquivocation {
+        kind: PeerRecordKind(kind),
+    }
 }
 
 /// Accepts version `doc_version` and `list_version` of Alice's records.
@@ -519,7 +521,7 @@ fn an_identity_doc_with_another_pq_key_is_refused_after_a_restart() {
     // section 3.13.7): refused at the `AccountId` step, before the pin.
     assert_eq!(
         outcome.err(),
-        Some(SdkError::PeerRecord(RecordError::WrongAccount))
+        Some(SdkError::PeerRecord(RecordCause(RecordError::WrongAccount)))
     );
     assert_eq!(held(&reopened, &alice).identity_doc().version(), 1);
 }
@@ -537,7 +539,7 @@ fn records_of_another_account_are_not_stored() {
 
     assert_eq!(
         outcome.err(),
-        Some(SdkError::PeerRecord(RecordError::WrongAccount))
+        Some(SdkError::PeerRecord(RecordCause(RecordError::WrongAccount)))
     );
     assert!(profile.contact(&bob.account_id()).unwrap().is_none());
 }
@@ -606,9 +608,9 @@ fn a_stored_version_that_is_not_the_version_of_its_record_does_not_load() {
 
     assert_eq!(
         loaded.err(),
-        Some(SdkError::Store(StoreError::Contact(
+        Some(SdkError::Store(StoreCause(StoreError::Contact(
             ContactError::ContactMalformed
-        )))
+        ))))
     );
 }
 

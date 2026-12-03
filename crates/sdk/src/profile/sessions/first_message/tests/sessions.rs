@@ -22,8 +22,11 @@ use super::*;
 use crate::linking::InboxOutcome;
 use crate::test_network::network;
 use crate::{
-    directory::DirectoryClient, error::SdkError, profile::devices::grants::receive::Received,
-    scripted::MemoryDirectory, test_signing,
+    directory::DirectoryClient,
+    error::{PeerBundleCause, SdkError},
+    profile::devices::grants::receive::Received,
+    scripted::MemoryDirectory,
+    test_signing,
 };
 use pigeon_crypto::error::DirectoryError;
 
@@ -671,6 +674,8 @@ async fn open_or_link(party: &Party, blob: &[u8]) -> InboxOutcome {
 fn is_device_not_active<T>(result: &Result<T, SdkError>) -> bool {
     matches!(
         result,
-        Err(SdkError::PeerBundle(DirectoryError::DeviceNotActive))
+        Err(SdkError::PeerBundle(PeerBundleCause(
+            DirectoryError::DeviceNotActive
+        )))
     )
 }

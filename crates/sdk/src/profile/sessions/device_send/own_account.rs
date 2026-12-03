@@ -39,74 +39,35 @@ use super::{Stored, before_send_commit};
 use crate::directory::DirectoryClient;
 use crate::profile::transaction::SWAP_ROUNDS;
 use crate::{
-    device_account::DeviceAccount,
-    error::SdkError,
-    identifiers::DeviceId as SdkDeviceId,
+    error::{CoreCause, SdkError, StoreCause},
     peer::fetch_verified_bundle,
     port::DirectoryNode,
     profile::{Profile, devices::own_records::PublishedRecords, sessions::session_commit_error},
-    size_class::SizeClass as SdkSizeClass,
 };
 use pigeon_core::error::CoreError;
 
 /// What a send to a sibling carries: the grant of this device and the size
 /// class of the blob.
-type SiblingMessage<'a> = (&'a WriteGrant, SizeClass);
+#[derive(Clone, Copy)]
+pub(in crate::profile) struct SiblingMessage<'a> {
+    /// The grant of this device's own mailbox.
+    pub(in crate::profile) grant: &'a WriteGrant,
+    /// The size class of the blob.
+    pub(in crate::profile) class: SizeClass,
+}
 
 /// The holder of a device id that a served list named, and that list: the
 /// recheck inside the transaction of the send asks the holder rule again on
 /// the same list.
 #[derive(Clone, Copy)]
-struct ServedHolder<'a> {
-    holder: RemoteDevice,
-    list: &'a VerifiedOwnList,
+pub(in crate::profile) struct ServedHolder<'a> {
+    /// The holder of the device id.
+    pub(in crate::profile) holder: RemoteDevice,
+    /// The served list that named it.
+    pub(in crate::profile) list: &'a VerifiedOwnList,
 }
 
 impl Profile {
-    /// Seals the one-entry grant batch of `grant` (a grant of this device's own
-    /// mailbox) for device `device_id` of the own account and stores the
-    /// session's new state (module documentation); returns the blob, of size
-    /// class `class`. The entry names this device: the sealer builds it from the
-    /// own account and the own device key, and no text goes with it.
-    ///
-    /// # Errors
-    /// [`SdkError::OwnDeviceRemoved`] for a removed device, also when the list
-    /// this call fetches shows it removed, and when a removal is committed
-    /// before the session record; [`SdkError::PeerBundle`] with
-    /// `DeviceNotActive` when the served list names no active holder of the id,
-    /// or its holder is a key the own lists hold as revoked;
-    /// [`SdkError::PeerRecord`] for a served list that does not verify;
-    /// [`SdkError::OwnRecordsNotPublished`]; [`SdkError::OwnRecordInvalid`]
-    /// with `InvalidJoinState` while the own list is not settled (before any
-    /// request); the errors of the fetches and of the observation step; [`SdkError::Core`] when the message does not seal;
-    /// [`SdkError::Store`] with `SessionRecordChanged` when the record kept
-    /// moving under every attempt.
-    pub async fn seal_grant_for_sibling<N: DirectoryNode>(
-        &self,
-        account: &DeviceAccount,
-        directory: &mut DirectoryClient<N>,
-        device_id: SdkDeviceId,
-        message: (&WriteGrant, SdkSizeClass),
-        clock: Arc<dyn Clock>,
-    ) -> Result<Vec<u8>, SdkError> {
-        let (device_id, message) = (device_id.to_crypto(), (message.0, message.1.to_core()));
-        let account = account.account();
-        let _ = self.refuse_sending_when_removed()?;
-        let own_records = self.sibling_records()?;
-        let list = self.served_own_list(account, directory).await?;
-        let holder = self
-            .own_holder_in(list.list(), device_id)?
-            .ok_or(DirectoryError::DeviceNotActive)?;
-        self.seal_grant_to_holder(
-            account,
-            directory,
-            (&list, holder),
-            message,
-            (&own_records, &clock),
-        )
-        .await
-    }
-
     /// The own records a send to a sibling attaches, read before any request.
     /// The seal hands the records out, so a set that is not settled is refused
     /// here, before any request, bundle or one-time prekey.
@@ -141,36 +102,36 @@ impl Profile {
         let observed = served.observe_to_learn(self, &self.account_id, keys)?;
         // The observation may have committed the revocation of the own key.
         let _ = self.refuse_sending_when_removed()?;
-        VerifiedOwnList::verify(observed.into_bytes(), keys).map_err(SdkError::PeerRecord)
+        VerifiedOwnList::verify(observed.into_bytes(), keys).map_err(SdkError::from)
     }
 
-    /// Steps 4 and 5 of the module documentation for `holder`, the holder of
-    /// its id that [`Profile::own_holder_in`] answered for `list`: seals the
-    /// grant batch of `message` on the stored session or a new state from the
-    /// bundle, and commits the record; a record that moved is read again, up to
-    /// [`SWAP_ROUNDS`] times.
+    /// Steps 4 and 5 of the module documentation for `served`, the holder of
+    /// its id that [`Profile::own_holder_in`] answered for the list it names:
+    /// seals the grant batch of `message` on the stored session or a new state
+    /// from the bundle, and commits the record; a record that moved is read
+    /// again, up to [`SWAP_ROUNDS`] times.
     pub(in crate::profile) async fn seal_grant_to_holder<N: DirectoryNode>(
         &self,
         account: &Account,
         directory: &mut DirectoryClient<N>,
-        (list, holder): (&VerifiedOwnList, RemoteDevice),
+        served: ServedHolder<'_>,
         message: SiblingMessage<'_>,
-        (own_records, clock): (&PublishedRecords, &Arc<dyn Clock>),
+        own_records: &PublishedRecords,
+        clock: &Arc<dyn Clock>,
     ) -> Result<Vec<u8>, SdkError> {
-        let served = ServedHolder { holder, list };
         let mut last_conflict = StoreError::Session(SessionError::SessionRecordChanged);
         for _ in 0..SWAP_ROUNDS {
             let attempt = self
-                .seal_sibling_once(account, directory, served, message, (own_records, clock))
+                .seal_sibling_once(account, directory, served, message, own_records, clock)
                 .await;
             match attempt {
-                Err(SdkError::Core(CoreError::SessionRecord(
+                Err(SdkError::Core(CoreCause(CoreError::SessionRecord(
                     SessionRecordError::CommitConflict,
-                ))) => last_conflict = StoreError::Session(SessionError::SessionRecordChanged),
-                Err(SdkError::Store(
+                )))) => last_conflict = StoreError::Session(SessionError::SessionRecordChanged),
+                Err(SdkError::Store(StoreCause(
                     moved @ (StoreError::Session(SessionError::SessionRecordChanged)
                     | StoreError::Contact(ContactError::ContactChanged)),
-                )) => last_conflict = moved,
+                ))) => last_conflict = moved,
                 done => return done,
             }
         }
@@ -186,7 +147,8 @@ impl Profile {
         directory: &mut DirectoryClient<N>,
         served: ServedHolder<'_>,
         message: SiblingMessage<'_>,
-        (own_records, clock): (&PublishedRecords, &Arc<dyn Clock>),
+        own_records: &PublishedRecords,
+        clock: &Arc<dyn Clock>,
     ) -> Result<Vec<u8>, SdkError> {
         let keys = account.keys()?;
         let holder = &served.holder;
@@ -195,9 +157,9 @@ impl Profile {
             Stored::Ready(mut conversation) => {
                 match self.seal_and_commit_sibling(&mut conversation, &served, message, own_records)
                 {
-                    Err(SdkError::Core(CoreError::Binding(BindingError::StaleStart))) => {
-                        Some(*conversation)
-                    }
+                    Err(SdkError::Core(CoreCause(CoreError::Binding(
+                        BindingError::StaleStart,
+                    )))) => Some(*conversation),
                     done => return done,
                 }
             }
@@ -233,9 +195,10 @@ impl Profile {
         &self,
         conversation: &mut OutboundConversation,
         served: &ServedHolder<'_>,
-        (grant, class): SiblingMessage<'_>,
+        message: SiblingMessage<'_>,
         own_records: &PublishedRecords,
     ) -> Result<Vec<u8>, SdkError> {
+        let SiblingMessage { grant, class } = message;
         // The one entry names this device: its account and its own key, never
         // a name a caller passed.
         let own_key = self.signer.public_key().map_err(CoreError::from)?;
@@ -261,3 +224,6 @@ impl Profile {
         Ok(blob)
     }
 }
+
+#[cfg(test)]
+mod test_support;

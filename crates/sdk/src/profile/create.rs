@@ -16,7 +16,20 @@ use super::{
     Environment, ProfileError,
     key_protection::{NewKeys, write_new_key_files},
 };
-use crate::profile::{devices::device_id, open::staging};
+use crate::profile::{
+    devices::device_id,
+    open::staging::{self, CreatedBy, StagedDevice},
+};
+
+/// The device a new profile is created for: the id its caller asks for
+/// (`None`: the first) and what makes the profile.
+#[derive(Clone, Copy)]
+pub(in crate::profile) struct NewDevice {
+    /// The device id the caller asks for.
+    pub(in crate::profile) requested: Option<DeviceId>,
+    /// What makes the profile.
+    pub(in crate::profile) created_by: CreatedBy,
+}
 
 /// Creates a new profile: its staging database (which holds the device id from
 /// its first moment), then the key file beside it, then the rename that makes
@@ -28,7 +41,7 @@ pub(super) fn create(
     lock: &mut ProfileLock,
     typed: &str,
     seed: &Seed,
-    (requested, by_recovery): (Option<DeviceId>, bool),
+    new_device: NewDevice,
     database_path: &Path,
     environment: &Environment,
 ) -> Result<(RootKey, Database), ProfileError> {
@@ -38,11 +51,15 @@ pub(super) fn create(
         return Err(StoreError::StorageMissingOrPresent.into());
     }
     let password = Password::for_set(typed)?;
-    let device_id = device_id::of_a_new_profile(requested)?;
+    let device_id = device_id::of_a_new_profile(new_device.requested)?;
+    let staged = StagedDevice {
+        device_id,
+        created_by: new_device.created_by,
+    };
     // A stale staging file from a crash was never a profile: it goes first.
     files.remove_staging(lock)?;
     let records = |database: &Database, root_key: &RootKey| {
-        staging::write_records(database, (device_id, by_recovery), (root_key, seed))
+        staging::write_records(database, staged, root_key, seed)
     };
     // The first bus call comes only now, after the refusals that need no
     // store (ADR 0008 section 2.10); the loser of a race writes nothing.
@@ -53,7 +70,7 @@ pub(super) fn create(
     let NewKeys {
         root_key,
         database_key,
-    } = write_new_key_files(files, lock, (&password, seed), &records, environment)?;
+    } = write_new_key_files(files, lock, &password, seed, &records, environment)?;
     let database = Database::open(database_path, &database_key)?;
     Ok((root_key, database))
 }

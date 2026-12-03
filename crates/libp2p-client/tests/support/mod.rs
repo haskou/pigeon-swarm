@@ -7,6 +7,7 @@
 // `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 
+pub mod contact;
 pub mod displayed_seed;
 pub mod existing;
 #[path = "../../../sdk/src/faulty.rs"]
@@ -16,14 +17,15 @@ pub mod mailboxes;
 #[path = "../../../sdk/tests/support/networks.rs"]
 pub mod networks;
 pub mod node_process;
+pub mod only_node;
 pub mod raw_mailbox_responder;
 pub mod recording_connector;
+pub mod rotating;
 #[path = "../../../sdk/tests/support/test_profile.rs"]
 pub mod test_profile;
 pub mod test_seed;
 
 use std::{
-    path::Path,
     sync::{Arc, OnceLock},
     time::Duration,
 };
@@ -35,9 +37,7 @@ use pigeon_crypto::account::AccountId;
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::identity_records::{RecordSigner, device_list::DeviceSet};
-use pigeon_crypto::local_protection::{
-    MonotonicClock, RootKey, create_password_only, database_key::DatabaseKey,
-};
+use pigeon_crypto::local_protection::MonotonicClock;
 use pigeon_crypto::write_grant::ReceivedWriteGrant;
 use pigeon_libp2p_client::{
     Libp2pConnector,
@@ -45,66 +45,44 @@ use pigeon_libp2p_client::{
 };
 use pigeon_proto::{directory::RecordKind, identity_records::NetworkId};
 use pigeon_sdk::{
-    InboxOutcome, MailboxVault as _, Profile, Receiver,
-    directory::DirectoryClient,
+    InboxOutcome, Profile, Receiver,
+    directory::{DirectoryClient, OwnAccount},
     linking::LinkingGuard,
     messenger::MIN_RECEIVE_POLL_INTERVAL,
     port::{DirectoryConnector, IntroNode, OwnMailboxNode, SendPermit},
 };
-use pigeon_store::{database::Database, own_mailboxes::OwnMailbox};
+use pigeon_store::own_mailboxes::OwnMailbox;
 
 pub use test_profile::*;
 
-/// The profile root key, derived once per test process: every test device
-/// has its own database, but they share one unlock.
-pub fn root_key() -> &'static RootKey {
-    static ROOT_KEY: OnceLock<RootKey> = OnceLock::new();
-    ROOT_KEY.get_or_init(|| {
-        root_key_by(|password, environment| {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "a fixture root key for the integration tests, never a profile"
-            )]
-            let made = create_password_only(password, environment).unwrap();
-            made.0
-        })
-    })
-}
-
-/// The empty database of a [`TestProfile`] at `path`.
-pub fn create_database(path: &Path, database_key: &DatabaseKey) -> Database {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: a test profile is a bare database in a temporary directory"
-    )]
-    let created = Database::create(path, database_key);
-    created.unwrap()
+/// The account of a [`TestProfile`]: an account other than the one under test,
+/// for whom a served list of the account under test is the list of a contact.
+/// A test that plays no device of that account reads a served list this way.
+pub fn another_account() -> &'static OwnAccount {
+    static ACCOUNT: OnceLock<OwnAccount> = OnceLock::new();
+    ACCOUNT.get_or_init(|| OwnAccount::of_profile(&TestProfile::new()))
 }
 
 /// The sender of a test that plays a party with no profile under test: a
 /// device that holds a seed and publishes a list, the node a test writes a
 /// record to by hand, a mailbox registered or written to on the wire. Its
-/// permits come from a vault that is no profile, through
-/// `MailboxVault::refuse_when_removed`: such a vault has no observed set
-/// and never refuses.
+/// permits come from a profile that has observed no list of its own, so it
+/// never refuses.
 pub struct TestSender {
-    vault: TestVault,
-    _profile: TestProfile,
+    profile: TestProfile,
 }
 
 impl TestSender {
-    /// A sender over a fresh test database.
+    /// A sender over a fresh test profile.
     pub fn new() -> Self {
-        let profile = TestProfile::new();
         Self {
-            vault: profile.vault(),
-            _profile: profile,
+            profile: TestProfile::new(),
         }
     }
 
     /// The permit of one send.
     pub fn permit(&self) -> SendPermit<'_> {
-        self.vault.refuse_when_removed().unwrap()
+        self.profile.send_permit_for_test().unwrap()
     }
 }
 
@@ -204,7 +182,9 @@ pub fn first_records(
 /// Publishes the own list of `account` at `version` listing `devices` at the node at `address`
 /// and lets `profile` observe it as the node serves it.
 pub async fn publish_and_observe(
-    (profile, account, account_id): (&Profile, &Account, &AccountId),
+    profile: &Profile,
+    account: &Account,
+    account_id: &AccountId,
     address: &str,
     version: u64,
     devices: &DeviceSet,
@@ -287,10 +267,10 @@ pub fn kept_versions(
     mailbox: &pigeon_store::own_mailboxes::OwnMailbox,
 ) -> Vec<u64> {
     profile
-        .received_grants()
+        .received_grants_for_test()
         .unwrap()
         .iter()
-        .filter_map(|entry| entry.received_grant())
+        .map(|(_, grant)| grant)
         .filter(|grant| *grant.mailbox_id() == mailbox.mailbox_id())
         .map(ReceivedWriteGrant::registration_version)
         .collect()

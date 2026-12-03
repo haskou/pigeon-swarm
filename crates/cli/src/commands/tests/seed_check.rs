@@ -57,13 +57,17 @@ fn refusal_of(typed: &str) -> (CommandError, usize) {
     (error, files)
 }
 
-/// The 1-based numbers of the groups that `error` names.
-fn named_groups(error: &CommandError) -> Vec<usize> {
-    let CommandError::SeedRefused(RecoveryError::Seed(SeedError::CheckMismatch { groups })) = error
-    else {
-        panic!("not a check mismatch: {error}");
+/// The text of the cause for which the seed of `error` was refused.
+fn seed_cause(error: &CommandError) -> String {
+    let CommandError::SeedRefused(RecoveryError::Seed(cause)) = error else {
+        panic!("not a refused seed: {error}");
     };
-    groups.indexes().map(|index| index + 1).collect()
+    cause.to_string()
+}
+
+/// That text when the check letters of `groups`, counted from 1, do not match.
+fn mismatch_in(groups: &str) -> String {
+    format!("the check letter does not match in the seed groups {groups} (counted from 1)")
 }
 
 /// `typed` with the character at `index` replaced by the next one of the seed
@@ -94,7 +98,7 @@ fn a_single_substituted_character_names_its_group_and_nothing_is_made() {
 
     let (error, files) = refusal_of(&typed);
 
-    assert_eq!(named_groups(&error), [6]);
+    assert_eq!(seed_cause(&error), mismatch_in("6"));
     assert!(chain_text(&error).contains("groups 6 (counted from 1)"));
     assert_eq!(files, 0, "no profile was made");
 }
@@ -105,7 +109,7 @@ fn a_substituted_check_letter_names_its_group() {
 
     let (error, _) = refusal_of(&typed);
 
-    assert_eq!(named_groups(&error), [16]);
+    assert_eq!(seed_cause(&error), mismatch_in("16"));
 }
 
 #[test]
@@ -120,7 +124,7 @@ fn two_groups_swapped_with_their_letters_are_both_named() {
 
     let (error, files) = refusal_of(&typed);
 
-    assert_eq!(named_groups(&error), [1, 10]);
+    assert_eq!(seed_cause(&error), mismatch_in("1, 10"));
     assert!(chain_text(&error).contains("groups 1, 10 (counted from 1)"));
     assert_eq!(files, 0, "no profile was made");
 }
@@ -131,13 +135,7 @@ fn a_seed_with_some_letters_but_not_all_is_refused_as_between_the_forms() {
 
     let (error, files) = refusal_of(typed);
 
-    assert!(
-        matches!(
-            error,
-            CommandError::SeedRefused(RecoveryError::Seed(SeedError::BetweenForms))
-        ),
-        "{error}"
-    );
+    assert_eq!(seed_cause(&error), SeedError::BetweenForms.to_string());
     assert!(error.to_string().contains("64 characters, or 80"));
     assert_eq!(files, 0);
 }

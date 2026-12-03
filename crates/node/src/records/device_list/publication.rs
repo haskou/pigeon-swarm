@@ -114,7 +114,8 @@ impl Publication for DeviceListPublication<'_> {
             transaction,
             self.keys.account_id(),
             &pending.change,
-            (&pending.no_longer_active, &pending.dropped),
+            &pending.no_longer_active,
+            &pending.dropped,
         )?;
         Ok(pending.outcome)
     }

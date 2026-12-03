@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The poll of the invitation: a cancel during it and a register the node drops.
 
-use crate::support::ids::sdk_key;
 use pigeon_crypto::clock::Timer;
 use pigeon_platform::timer::TokioTimer;
 use pigeon_sdk::linking::Withdrawal;
@@ -124,7 +123,6 @@ async fn a_cancel_before_the_poll_reads_nothing() {
 async fn a_cancel_that_arrives_while_the_queue_is_read_accepts_nothing() {
     let world = World::new().await;
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let existing_monotonic = Arc::new(ManualMonotonic::stopped());
     let handle: Arc<Mutex<Option<CancelHandle>>> = Arc::default();
     let hook_handle = Arc::clone(&handle);
     let connector = ReadingLinks {
@@ -145,10 +143,7 @@ async fn a_cancel_that_arrives_while_the_queue_is_read_accepts_nothing() {
     .unwrap();
     *handle.lock().unwrap() = Some(linking.cancel_handle());
     let code = linking.code().unwrap().to_text();
-    let existing_device = LinkingHolder::new(
-        Arc::clone(&clock),
-        existing_monotonic as Arc<dyn MonotonicClock>,
-    );
+    let existing_device = &world.existing;
     let offer = existing_device
         .lock()
         .await
@@ -156,28 +151,7 @@ async fn a_cancel_that_arrives_while_the_queue_is_read_accepts_nothing() {
         .await
         .expect("E1 to E7");
     let confirmed = offer.confirm_displayed_match();
-    let sender = GrantSender::of_device(
-        &world.existing.account.account_id().unwrap(),
-        &sdk_key(&world.existing.public_key()),
-    );
-    let grant = WriteGrant::new(
-        lower_network(),
-        world.mailbox.mailbox_id(),
-        world.mailbox.write_key(),
-        world.mailbox.registration_version(),
-    );
-    existing_device
-        .lock()
-        .await
-        .send(
-            confirmed,
-            world.existing.authorization(),
-            &world.existing.profile(),
-            &world.existing.own(),
-            vec![CarriedGrant::new(sender, grant)],
-        )
-        .await
-        .expect("E9");
+    existing_device.send(confirmed).await.expect("E9");
     assert_eq!(
         linking.poll().await,
         Ok(Watch::Cancelled(Withdrawal::Confirmed))

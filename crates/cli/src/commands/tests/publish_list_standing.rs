@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The rules of `publish-device-list` that need no node (spec section 3.2,
 //! "A revocation that no node confirmed"): the standing of this device is read
-//! from the rows of the SDK before any password is read, so a removed or a standby device is refused with no key
-//! derivation (the runs through the real binary are
-//! `tests/notices/device_commands/kept.rs`, KC4), and the result lines say
-//! whether this run published a list. The keys are real device keys.
+//! from the rows of the SDK before any password is read, so a removed or a
+//! standby device is refused with no key derivation (the runs through the real
+//! binary are `tests/notices/device_commands/kept.rs`), and the result lines
+//! say whether this run published a list. The keys are real device keys.
 
 use clap::Parser as _;
 use pigeon_sdk::error::SdkError;
@@ -13,7 +13,7 @@ use super::device_commands::{keys, listed, rows_of};
 use crate::args::{Cli, Command};
 use crate::commands::{
     CommandError,
-    publish_device_list::{refuse_unless_active, report},
+    publish_device_list::{ListStanding, Publication, refuse_unless_active, report},
 };
 use crate::notice_support::lower_key;
 
@@ -81,8 +81,22 @@ fn the_result_line_says_published_or_that_the_node_already_serves_the_list() {
     let mut published = Vec::new();
     let mut settled = Vec::new();
 
-    report(4, true, &mut published).unwrap();
-    report(3, false, &mut settled).unwrap();
+    report(
+        ListStanding {
+            version: 4,
+            publication: Publication::Published,
+        },
+        &mut published,
+    )
+    .unwrap();
+    report(
+        ListStanding {
+            version: 3,
+            publication: Publication::AlreadyInPlace,
+        },
+        &mut settled,
+    )
+    .unwrap();
 
     assert_eq!(
         String::from_utf8(published).unwrap(),

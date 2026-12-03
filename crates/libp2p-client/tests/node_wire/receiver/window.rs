@@ -14,7 +14,6 @@ use pigeon_libp2p_client::{
     libp2p_node::{ClassN, Libp2pNode},
 };
 use pigeon_proto::mailbox_v1::limits::MAX_GET_BLOBS;
-use pigeon_sdk::MailboxVault as _;
 
 use super::support::{Contact, Device, bob_has_granted_alice, mailbox_blobs, roles_of, write_on};
 use crate::support::{networks::network, node_process::NodeProcess};
@@ -38,7 +37,12 @@ async fn a_first_page_of_64_never_opening_blobs_is_confirmed_and_the_65th_is_rea
     let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
     bob_has_granted_alice(&mut alice_device, &mut bob_device).await;
     // One grantee, one connection, 64 blobs of garbage of a bucket each.
-    let mailbox_id = bob.profile.load(&network()).unwrap().unwrap().mailbox_id();
+    let mailbox_id = bob
+        .profile
+        .mailbox_for_test(&network())
+        .unwrap()
+        .unwrap()
+        .mailbox_id();
     let mut grantee = Libp2pNode::<ClassN>::connect(&address).await.unwrap();
     for index in 0..MAX_GET_BLOBS {
         let garbage = vec![u8::try_from(index).unwrap(); 4_096];

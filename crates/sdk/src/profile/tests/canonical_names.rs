@@ -11,6 +11,7 @@
 //! have nothing to check and return.
 
 use super::*;
+use crate::error::StoreCause;
 use crate::profile::environment::ProfileEnvironment;
 
 /// Whether the open refused the database name the way the store does for a name it
@@ -18,9 +19,9 @@ use crate::profile::environment::ProfileEnvironment;
 fn is_name_refusal(opened: &Result<Profile, ProfileError>) -> bool {
     matches!(
         opened,
-        Err(ProfileError::Store(StoreError::Io(
+        Err(ProfileError::Store(StoreCause(StoreError::Io(
             io::ErrorKind::InvalidInput
-        )))
+        ))))
     )
 }
 

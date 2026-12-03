@@ -15,7 +15,7 @@ use crate::profile::pending_publication::tests::publication;
 use crate::test_seed::publish_request;
 use crate::{
     directory::DirectoryClient,
-    error::SdkError,
+    error::{SdkError, StoreCause},
     identity::{Confirmation, DeviceIdentity, begin_identity},
     profile::Profile,
     scripted::{MemoryDirectory, ScriptedNode},
@@ -202,9 +202,9 @@ async fn a_creation_beside_a_held_set_fails_with_the_store_error_and_writes_no_l
     assert!(
         matches!(
             error,
-            Some(SdkError::Store(StoreError::Prekey(
+            Some(SdkError::Store(StoreCause(StoreError::Prekey(
                 PrekeyError::PrivatePrekeysAlreadyHeld
-            )))
+            ))))
         ),
         "{error:?}"
     );

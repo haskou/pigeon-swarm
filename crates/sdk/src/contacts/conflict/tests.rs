@@ -23,6 +23,7 @@ use pigeon_store::correspondents::trust::{PqKeyBytes, decode_state, encode_state
 
 use super::*;
 use crate::contacts::{Acceptance, Folded, Source, accept_from, fold_answers};
+use crate::error::RecordCause;
 
 const ALICE_SEED: &[u8; 64] = mothers::provisioning_a();
 const BOB_SEED: &[u8; 64] = mothers::provisioning_b();
@@ -167,7 +168,7 @@ fn conflict_doc_of(owner: &Account, foreign_pq: &IdentityPqKey, version: u64) ->
 
 /// The result of every conflicting record: refused at the account step (see the
 /// module doc), whatever the mark that is decided apart from it.
-const ACCOUNT_REFUSED: SdkError = SdkError::PeerRecord(RecordError::WrongAccount);
+const ACCOUNT_REFUSED: SdkError = SdkError::PeerRecord(RecordCause(RecordError::WrongAccount));
 
 /// The read of the record "verified, conflict, acknowledged" of test account B, as the store
 /// makes it from the canonical bytes.
@@ -195,7 +196,7 @@ fn a_real_conflicting_doc_proves_and_marks() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::PeerRecord(RecordError::WrongAccount)),
+        Some(SdkError::PeerRecord(RecordCause(RecordError::WrongAccount))),
         "the record stays refused, at the account step"
     );
     assert_eq!(
@@ -346,7 +347,7 @@ fn an_older_conflicting_doc_marks_the_contact() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::PeerRecord(RecordError::WrongAccount)),
+        Some(SdkError::PeerRecord(RecordCause(RecordError::WrongAccount))),
         "the account step refuses it before the version check"
     );
     assert_eq!(
@@ -412,7 +413,7 @@ fn one_fold_of_four_conflicting_answers_proves_once() {
 
     assert!(matches!(
         folded.result,
-        Err(SdkError::PeerRecord(RecordError::WrongAccount))
+        Err(SdkError::PeerRecord(RecordCause(RecordError::WrongAccount)))
     ));
     assert!(folded.change.is_some());
     assert_eq!(counts.classical_signature_checks, 1, "one proof per fold");
@@ -483,7 +484,7 @@ fn a_first_sight_fold_of_an_honest_and_a_conflicting_answer_marks_the_change() {
 
 #[test]
 fn a_refused_send_to_a_verified_changed_contact_returns_the_block() {
-    let refused = || SdkError::PeerRecord(RecordError::WrongAccount);
+    let refused = || SdkError::PeerRecord(RecordCause(RecordError::WrongAccount));
 
     assert_eq!(
         block_or(&Err(SdkError::VerifiedIdentityChanged), refused()),

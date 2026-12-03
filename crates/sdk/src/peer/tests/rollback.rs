@@ -37,7 +37,7 @@ use super::fixture::{
 };
 use crate::{
     contacts::{Acceptance, KnownTrust, Source, StoredContact, accept_from},
-    error::SdkError,
+    error::{PeerRecordKind, RecordCause, SdkError},
     peer::{HeldDeviceList, HeldIdentityDoc, verify_device_list, verify_identity_doc},
 };
 
@@ -45,15 +45,17 @@ const PUBLIC: &[u8] = b"public";
 const OTHER: &[u8] = b"other";
 
 fn not_newer(received: u64, known: u64) -> SdkError {
-    SdkError::PeerRecord(RecordError::NotNewer { received, known })
+    SdkError::PeerRecord(RecordCause(RecordError::NotNewer { received, known }))
 }
 
 fn equivocation(kind: RecordKind) -> SdkError {
-    SdkError::PeerEquivocation { kind }
+    SdkError::PeerEquivocation {
+        kind: PeerRecordKind(kind),
+    }
 }
 
 fn bad_signature() -> SdkError {
-    SdkError::PeerRecord(RecordError::InvalidSignature)
+    SdkError::PeerRecord(RecordCause(RecordError::InvalidSignature))
 }
 
 fn keys_of(person: &Person) -> AccountKeys {
@@ -153,7 +155,9 @@ fn the_same_identity_doc_again_is_still_checked_against_the_pinned_pq_key() {
     );
     assert_eq!(
         outcome.err(),
-        Some(SdkError::PeerRecord(RecordError::PinnedKeyChanged))
+        Some(SdkError::PeerRecord(RecordCause(
+            RecordError::PinnedKeyChanged
+        )))
     );
 }
 
@@ -304,7 +308,7 @@ fn a_held_device_list_of_another_account_is_refused() {
     );
     assert_eq!(
         outcome.err(),
-        Some(SdkError::PeerRecord(RecordError::WrongAccount))
+        Some(SdkError::PeerRecord(RecordCause(RecordError::WrongAccount)))
     );
 }
 
@@ -608,7 +612,7 @@ fn refused_docs(scene: &Scene) -> Vec<(&'static str, Vec<u8>, SdkError)> {
         (
             "of another pq key",
             rogue_identity_doc(&scene.alice, &mallory, 3),
-            SdkError::PeerRecord(RecordError::WrongAccount),
+            SdkError::PeerRecord(RecordCause(RecordError::WrongAccount)),
         ),
     ]
 }

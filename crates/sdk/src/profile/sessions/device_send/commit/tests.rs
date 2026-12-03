@@ -20,6 +20,7 @@ use pigeon_crypto::{
 };
 
 use super::*;
+use crate::error::PeerBundleCause;
 use crate::{contacts::Source, test_signing};
 
 mod removed;
@@ -123,7 +124,9 @@ impl Scene {
 fn is_device_not_active(outcome: &Result<(), SdkError>) -> bool {
     matches!(
         outcome,
-        Err(SdkError::PeerBundle(DirectoryError::DeviceNotActive))
+        Err(SdkError::PeerBundle(PeerBundleCause(
+            DirectoryError::DeviceNotActive
+        )))
     )
 }
 

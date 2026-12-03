@@ -10,9 +10,9 @@
 //! wrote to E first but whom E never accepted.
 //!
 //! The linked device N is the account's second device. Its grant gate (ADR 0021
-//! section 2.5) answers for C and refuses D, which shows the set N received is
-//! the set of E and not the set of E's contacts; and the grant it seals for C
-//! is a blob that C opens and stores, which needs the records N keeps as its own
+//! section 2.5) answers for C and not for D, which shows the set N received is
+//! the set of E and not the set of E's contacts; and the grant it sends to C
+//! is one that C opens and stores, which needs the records N keeps as its own
 //! from its activation (spec section 3.8.10: the `IdentityDoc` of the
 //! provisioning and the `DeviceList` that listed it).
 //!
@@ -36,24 +36,19 @@ use std::{
     time::Duration,
 };
 
-use pigeon_crypto::{account::AccountId, device::DeviceId, write_grant::WriteGrant};
+use pigeon_crypto::{account::AccountId, device::DeviceId};
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    ContactCard, DeviceAccount, InboxOutcome, MailboxVault as _, Messenger, NodeRoles, Profile,
-    PublishRequest, SizeClass,
-    directory::DirectoryClient,
-    error::{GrantRefusal, SdkError},
-    linking::{CarriedGrant, GrantSender},
+    ContactCard, DeviceAccount, InboxOutcome, Messenger, NodeRoles, Profile, PublishRequest,
     messenger::{Delivery, DeviceUnreachable, MIN_RECEIVE_POLL_INTERVAL},
-    port::DirectoryConnector,
 };
 
-use crate::linking_support::{self, Carried, ExistingDevice, registered_mailbox};
+use crate::linking_support::{self, ExistingDevice};
 use crate::support::networks::{lower_network, network};
 use crate::support::{
-    self, displayed_seed::confirm_new_identity, message, node_process::NodeProcess,
-    recording_connector::Recording,
+    self, control_of, displayed_seed::confirm_new_identity, message, node_process::NodeProcess,
+    recording_connector::Recording, text_of,
 };
 
 const NETWORK: &[u8] = b"public";
@@ -61,12 +56,6 @@ const PASSWORD: &str = "linked correspondents test password";
 const NEW_DEVICE_PASSWORD: &str = "linked correspondents new device password";
 /// How long a device waits for a message in its mailbox or intro queue.
 const MESSAGE_WAIT: Duration = Duration::from_secs(30);
-
-async fn directory_of(
-    address: &str,
-) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
-    DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
-}
 
 /// One account's first device: its profile and the handle the SDK takes.
 struct Party {
@@ -113,7 +102,9 @@ impl Party {
         let handle = profile.device_account().unwrap();
         let account_id = handle.account_id().unwrap();
         let device = profile.device_id();
-        profile.create(&network(), &SystemClock).unwrap();
+        profile
+            .create_mailbox_for_test(&network(), &SystemClock)
+            .unwrap();
         Self {
             profile,
             handle,
@@ -123,40 +114,6 @@ impl Party {
         }
     }
 
-    /// Seals `text` for the device of `to` from what the node serves.
-    async fn seal_text(
-        &self,
-        directory: &mut DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node>,
-        to: &Self,
-        text: &[u8],
-    ) -> Vec<u8> {
-        self.seal_text_for(directory, (&to.account_id, lower_device(to.device)), text)
-            .await
-    }
-
-    /// Seals `text` for device `device` of the account `peer`, from what the
-    /// node serves.
-    async fn seal_text_for(
-        &self,
-        directory: &mut DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node>,
-        (peer, device): (&AccountId, DeviceId),
-        text: &[u8],
-    ) -> Vec<u8> {
-        self.profile
-            .seal_for_device(
-                &self.handle,
-                directory,
-                peer,
-                sdk_device(device),
-                text,
-                &network(),
-                SizeClass::MailboxPut,
-                Arc::new(SystemClock),
-            )
-            .await
-            .unwrap()
-    }
-
     /// What this device reads from `blob` through its profile inbox.
     async fn open(&self, blob: &[u8]) -> InboxOutcome {
         self.profile
@@ -164,15 +121,6 @@ impl Party {
             .open_or_link(&self.handle, blob)
             .await
             .unwrap()
-    }
-
-    /// Reads `blob` through the profile inbox; it must be a message, its sender
-    /// confirmed or not.
-    async fn read(&self, blob: &[u8]) {
-        assert!(matches!(
-            self.open(blob).await,
-            InboxOutcome::Message(..) | InboxOutcome::UnconfirmedMessage(_)
-        ));
     }
 }
 
@@ -184,23 +132,6 @@ async fn link_new_device(
     folder: &Path,
     expected_correspondents: usize,
 ) -> PathBuf {
-    link_new_device_carrying(
-        existing,
-        address,
-        folder,
-        (expected_correspondents, Vec::new()),
-    )
-    .await
-}
-
-/// [`link_new_device`] with the grants of correspondents' mailboxes that the
-/// existing device carries besides its own.
-async fn link_new_device_carrying(
-    existing: &Party,
-    address: &str,
-    folder: &Path,
-    (expected_correspondents, more_grants): (usize, Vec<CarriedGrant>),
-) -> PathBuf {
     linking_support::link_new_device(
         &ExistingDevice::of(
             &existing.profile,
@@ -210,23 +141,41 @@ async fn link_new_device_carrying(
         ),
         (address, folder),
         NEW_DEVICE_PASSWORD,
-        Carried {
-            expected_correspondents,
-            more_grants,
-        },
+        expected_correspondents,
     )
     .await
 }
 
+fn messenger_of(party: &Party) -> Messenger<'_, Libp2pConnector> {
+    Messenger::new(Libp2pConnector, &party.profile, Arc::new(SystemClock)).unwrap()
+}
+
+fn roles_of(address: &String) -> NodeRoles {
+    NodeRoles::choose(std::slice::from_ref(address)).unwrap()
+}
+
+fn card_of(party: &Party, address: &String) -> ContactCard {
+    ContactCard::new(&party.account_id, std::slice::from_ref(address)).unwrap()
+}
+
 /// C and D both write to E first, so both are contacts of E; E accepts only C.
-async fn accept_only(
-    existing: &Party,
-    (friend, stranger): (&Party, &Party),
-    directory: &mut DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node>,
-) {
+async fn accept_only(existing: &Party, (friend, stranger): (&Party, &Party), address: &String) {
+    let roles = roles_of(address);
+    let messenger = messenger_of(existing);
+    let mut inbox = messenger.publish_inbox(&network(), &roles).await.unwrap();
     for sender in [friend, stranger] {
-        let first = sender.seal_text(directory, existing, b"a request").await;
-        existing.read(&first).await;
+        let sending = messenger_of(sender);
+        let mut outbox = sending.publish_inbox(&network(), &roles).await.unwrap();
+        sending
+            .send(
+                &mut outbox,
+                &card_of(existing, address),
+                &network(),
+                b"a request",
+            )
+            .await
+            .unwrap();
+        assert_eq!(text_of(&mut inbox).await, b"a request");
         assert!(
             existing
                 .profile
@@ -235,24 +184,66 @@ async fn accept_only(
                 .is_some()
         );
     }
-    existing
-        .profile
-        .accept_correspondent(
-            &existing.handle,
-            directory,
-            &friend.account_id,
-            &network(),
-            SizeClass::MailboxPut,
-            Arc::new(SystemClock),
-        )
+    let accepted = messenger
+        .accept(&mut inbox, &card_of(friend, address), &network())
         .await
         .unwrap();
+    assert!(accepted.delivered_to_all());
     assert!(
         !existing
             .profile
             .is_correspondent(&stranger.account_id)
             .unwrap()
     );
+}
+
+/// C writes to E first and E accepts C; C answers the accept with the grant of
+/// its mailbox, so E holds a grant of C, which a provisioning carries. Every
+/// blob is read and confirmed, so the mailboxes are empty after it.
+async fn befriend(existing: &Party, friend: &Party, address: &String) {
+    let roles = roles_of(address);
+    let (accepting, asking) = (messenger_of(existing), messenger_of(friend));
+    let mut existing_inbox = accepting.publish_inbox(&network(), &roles).await.unwrap();
+    let mut friend_inbox = asking.publish_inbox(&network(), &roles).await.unwrap();
+    asking
+        .send(
+            &mut friend_inbox,
+            &card_of(existing, address),
+            &network(),
+            b"a request",
+        )
+        .await
+        .unwrap();
+    assert_eq!(text_of(&mut existing_inbox).await, b"a request");
+    accepting
+        .accept(&mut existing_inbox, &card_of(friend, address), &network())
+        .await
+        .unwrap();
+    control_of(&mut friend_inbox).await;
+    control_of(&mut existing_inbox).await;
+    existing_inbox.confirm_delivered().await.unwrap();
+    friend_inbox.confirm_delivered().await.unwrap();
+    assert_eq!(
+        existing.profile.received_grants_for_test().unwrap().len(),
+        1,
+        "E holds the grant of C's mailbox"
+    );
+}
+
+/// Whether `party` holds a write grant that the device `key` of the account of
+/// `granting` gave.
+fn holds_grant_of(
+    party: &Party,
+    granting: &AccountId,
+    key: &pigeon_sdk::DeviceAuthPublicKey,
+) -> bool {
+    let device = lower_key(key).device_address_hash();
+    let held = party.profile.received_grants_for_test().unwrap();
+    held.iter().any(|(sender, grant)| {
+        sender.account_part().0 == *granting.as_bytes()
+            && sender.key_hash_part().0 == device
+            && *grant.network_id() == lower_network()
+    })
 }
 
 /// ADR 0021 section 2.5 and ADR 0025 section 2.8.2: the device linked to an
@@ -264,9 +255,8 @@ async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
     let existing = Party::published_at(&address).await;
     let friend = Party::published_at(&address).await;
     let stranger = Party::published_at(&address).await;
-    let mut directory = directory_of(&address).await;
 
-    accept_only(&existing, (&friend, &stranger), &mut directory).await;
+    accept_only(&existing, (&friend, &stranger), &address).await;
 
     let folder = tempfile::tempdir().unwrap();
     let path = link_new_device(&existing, &address, folder.path(), 1).await;
@@ -277,79 +267,52 @@ async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
         &support::test_cost_environment(),
     )
     .unwrap();
-    let handle = linked.device_account().unwrap();
     assert_eq!(linked.device_id(), sdk_device(DeviceId::new(2).unwrap()));
+    // The grant gate of the linked device reads this set.
     assert!(linked.is_correspondent(&friend.account_id).unwrap());
     assert!(!linked.is_correspondent(&stranger.account_id).unwrap());
 
-    // The grant gate of the linked device: the stranger is refused before
-    // anything is sealed.
-    let refused = linked
-        .seal_grant_only_for_device(
-            &handle,
-            &mut directory,
-            &stranger.account_id,
-            stranger.device,
-            &network(),
-            SizeClass::MailboxPut,
-            Arc::new(SystemClock),
-        )
-        .await;
-    assert!(matches!(
-        refused,
-        Err(SdkError::GrantNotSent(GrantRefusal::NotACorrespondent))
-    ));
-
-    // The correspondent passes it, and the blob the linked device seals with
-    // the records it kept at activation is one that the correspondent opens and
-    // stores: C wrote to N first, so N holds C's records and a session with C.
-    // C learns of the new device from the records the account serves now (a
-    // send through `Messenger` fetches them; this test seals below it).
-    let records = existing
-        .profile
-        .published_records(&existing.account_id)
-        .unwrap()
-        .unwrap();
-    let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
-    friend
-        .profile
-        .accept_contact(&existing.account_id, identity_doc, device_list)
-        .unwrap();
-    let first = friend
-        .seal_text_for(
-            &mut directory,
-            (&existing.account_id, lower_device(linked.device_id())),
-            b"a first message to the linked device",
-        )
-        .await;
-    let outcome = linked
-        .inbox(Arc::new(SystemClock))
-        .open_or_link(&handle, &first)
+    // C writes to the account, so the linked device reads it, and the grant the
+    // linked device sends back, with the records it kept at activation, is one
+    // that C opens and stores.
+    let roles = roles_of(&address);
+    let linked_messenger = Messenger::new(Libp2pConnector, &linked, Arc::new(SystemClock)).unwrap();
+    let mut linked_inbox = linked_messenger
+        .publish_inbox(&network(), &roles)
         .await
         .unwrap();
-    // No list fetched in this open confirmed C's device yet, so the message
-    // may come without a confirmed sender; it opens either way.
-    assert!(matches!(
-        outcome,
-        InboxOutcome::Message(..) | InboxOutcome::UnconfirmedMessage(_)
-    ));
-    assert!(friend.profile.received_grants().unwrap().is_empty());
-    let grant = linked
-        .seal_grant_only_for_device(
-            &handle,
-            &mut directory,
-            &friend.account_id,
-            friend.device,
+    let friend_messenger = messenger_of(&friend);
+    let mut friend_inbox = friend_messenger
+        .publish_inbox(&network(), &roles)
+        .await
+        .unwrap();
+    friend_messenger
+        .send(
+            &mut friend_inbox,
+            &card_of(&existing, &address),
             &network(),
-            SizeClass::MailboxPut,
-            Arc::new(SystemClock),
+            b"to every device of the account",
         )
         .await
-        .expect("the linked device seals a grant-only message with the records it kept");
-    assert!(matches!(friend.open(&grant).await, InboxOutcome::Control));
-    let held = friend.profile.received_grants().unwrap();
-    assert_eq!(held.len(), 1, "C stored the grant of the linked device");
-    assert_eq!(held[0].network_id(), network());
+        .unwrap();
+    assert_eq!(
+        text_of(&mut linked_inbox).await,
+        b"to every device of the account"
+    );
+    let linked_key = linked.device_public_key().unwrap();
+    assert!(!holds_grant_of(&friend, &existing.account_id, &linked_key));
+    let granted = linked_messenger
+        .accept(&mut linked_inbox, &card_of(&friend, &address), &network())
+        .await
+        .unwrap();
+    assert!(granted.delivered_to_all());
+    // E's grant of the accept, and the linked device's.
+    control_of(&mut friend_inbox).await;
+    control_of(&mut friend_inbox).await;
+    assert!(
+        holds_grant_of(&friend, &existing.account_id, &linked_key),
+        "C stored the grant of the linked device"
+    );
 }
 
 /// Spec section 3.8.10, "Success is activation": the activation keeps the
@@ -545,32 +508,14 @@ async fn a_linked_device_sends_its_grant_to_a_carried_correspondent_once_across_
     let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let existing = Party::published_at(&address).await;
     let friend = Party::published_at(&address).await;
-    let mut directory = directory_of(&address).await;
-
-    // C wrote to E first and E made it a correspondent; E holds the grant of
-    // C's mailbox, which the provisioning carries.
-    let request = friend
-        .seal_text(&mut directory, &existing, b"a request")
-        .await;
-    existing.read(&request).await;
-    existing
+    befriend(&existing, &friend, &address).await;
+    let friend_mailbox = friend
         .profile
-        .add_correspondent(&friend.account_id)
-        .unwrap();
-    let friend_mailbox = registered_mailbox(&friend.profile, &address).await;
-    let friend_key = friend.profile.device_public_key().unwrap();
-    let carried = CarriedGrant::new(
-        GrantSender::of_device(&friend.account_id, &friend_key),
-        WriteGrant::new(
-            lower_network(),
-            friend_mailbox.mailbox_id(),
-            friend_mailbox.write_key(),
-            friend_mailbox.registration_version(),
-        ),
-    );
+        .mailbox_for_test(&network())
+        .unwrap()
+        .expect("a mailbox");
     let folder = tempfile::tempdir().unwrap();
-    let path =
-        link_new_device_carrying(&existing, &address, folder.path(), (1, vec![carried])).await;
+    let path = link_new_device(&existing, &address, folder.path(), 1).await;
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
 
     // The first open of the linked device: one grant-only message, by `Put`
@@ -642,36 +587,9 @@ async fn a_correspondent_keeps_the_grant_of_the_linked_device_and_its_put_reache
     let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let existing = Party::published_at(&address).await;
     let friend = Party::published_at(&address).await;
-    let mut directory = directory_of(&address).await;
-
-    // C wrote to E first, so C accepted E's account; E made C a correspondent
-    // and holds the grant of C's mailbox, which the provisioning carries.
-    let request = friend
-        .seal_text(&mut directory, &existing, b"a request")
-        .await;
-    existing.read(&request).await;
-    existing
-        .profile
-        .add_correspondent(&friend.account_id)
-        .unwrap();
-    friend
-        .profile
-        .add_correspondent(&existing.account_id)
-        .unwrap();
-    let friend_mailbox = registered_mailbox(&friend.profile, &address).await;
-    let friend_key = friend.profile.device_public_key().unwrap();
-    let carried = CarriedGrant::new(
-        GrantSender::of_device(&friend.account_id, &friend_key),
-        WriteGrant::new(
-            lower_network(),
-            friend_mailbox.mailbox_id(),
-            friend_mailbox.write_key(),
-            friend_mailbox.registration_version(),
-        ),
-    );
+    befriend(&existing, &friend, &address).await;
     let folder = tempfile::tempdir().unwrap();
-    let path =
-        link_new_device_carrying(&existing, &address, folder.path(), (1, vec![carried])).await;
+    let path = link_new_device(&existing, &address, folder.path(), 1).await;
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
     let linked = Profile::open_existing_in(
         &path,
@@ -695,9 +613,14 @@ async fn a_correspondent_keeps_the_grant_of_the_linked_device_and_its_put_reache
         .await
         .unwrap();
     assert!(matches!(outcome, InboxOutcome::Control));
-    let held = friend.profile.received_grants().unwrap();
-    assert_eq!(held.len(), 1, "C kept the grant of the linked device");
-    assert_eq!(held[0].network_id(), network());
+    assert!(
+        holds_grant_of(
+            &friend,
+            &existing.account_id,
+            &linked.device_public_key().unwrap()
+        ),
+        "C kept the grant of the linked device"
+    );
     let fetches = recording
         .events()
         .into_iter()
@@ -705,8 +628,7 @@ async fn a_correspondent_keeps_the_grant_of_the_linked_device_and_its_put_reache
         .count();
     assert_eq!(fetches, 1, "one fetch of the account's list");
 
-    // C writes to the account: the linked device by `Put` with the grant it
-    // kept, E (which granted C nothing) by its intro queue.
+    // C writes to the account: every device by `Put` with the grant it kept.
     let card = ContactCard::new(&existing.account_id, std::slice::from_ref(&address)).unwrap();
     recording.clear();
     let sent = receiving
@@ -721,7 +643,7 @@ async fn a_correspondent_keeps_the_grant_of_the_linked_device_and_its_put_reache
     assert_eq!(
         sent.devices(),
         &[
-            (existing.device, Delivery::Intro),
+            (existing.device, Delivery::Put),
             (linked.device_id(), Delivery::Put)
         ]
     );
@@ -730,7 +652,7 @@ async fn a_correspondent_keeps_the_grant_of_the_linked_device_and_its_put_reache
         .into_iter()
         .filter(|event| event.what == "send_intro")
         .count();
-    assert_eq!(intros, 1, "one ticket, for E only, none for the new device");
+    assert_eq!(intros, 0, "no ticket is spent");
     assert_eq!(
         message(
             new_device_inbox

@@ -1,0 +1,10 @@
+error[E0624]: method `session_mut` is private
+ --> tests/ui/fail/pending_linking_session_mut_is_crate_private.rs:6:29
+  |
+6 |     let _ = PendingLinking::session_mut;
+  |                             ^^^^^^^^^^^ private method
+  |
+ ::: src/linking/existing_side/pending.rs
+  |
+  |     pub(crate) const fn session_mut(&mut self) -> &mut ProvisioningSession {
+  |     ---------------------------------------------------------------------- private method defined here

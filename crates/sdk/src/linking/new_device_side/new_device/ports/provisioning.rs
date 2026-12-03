@@ -13,7 +13,10 @@
 
 use std::sync::Arc;
 
-use pigeon_core::envelope::{Envelope, TEMPORARY_SENDER_CLAIM};
+use pigeon_core::{
+    envelope::{Envelope, TEMPORARY_SENDER_CLAIM},
+    linking::payload::ReceivedCarriedGrant,
+};
 use pigeon_crypto::{
     clock::Clock,
     device::DeviceId,
@@ -31,8 +34,7 @@ use pigeon_new_device::{AcceptRounds, LinkingError as PortError, ProvisioningPor
 use super::error_map::port_error;
 use crate::identifiers::DeviceAuthPublicKey;
 use crate::linking::{
-    AcceptedProvisioning, FreshDeviceList, GrantSender, ProvisioningRounds, ReceivedCarriedGrant,
-    RoundOutcome,
+    AcceptedProvisioning, FreshDeviceList, GrantSender, ProvisioningRounds, RoundOutcome,
     new_device_side::new_device::{
         draft::{DeviceDrafter, HeldSeed, SdkDraft},
         listing::fresh_list,
@@ -138,7 +140,7 @@ pub(super) fn initiator_grant(
     provisioning
         .grants()
         .iter()
-        .find(|carried| carried.sender() == &sender)
+        .find(|carried| GrantSender::from_carried(carried.sender()) == sender)
 }
 
 /// The blob of the reply: the clear header names the temporary identity key,

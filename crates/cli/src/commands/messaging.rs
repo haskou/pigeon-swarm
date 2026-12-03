@@ -18,7 +18,8 @@ use pigeon_sdk::{
 use zeroize::Zeroizing;
 
 use super::{
-    CommandError, POLL_INTERVAL, messenger, network, read_card, recheck::while_unlocked, write_card,
+    CommandError, POLL_INTERVAL, messenger, network, read_card, recheck::while_unlocked,
+    sinks::Sinks, write_card,
 };
 use crate::{
     args::{ReceiveArgs, SendArgs},
@@ -296,7 +297,10 @@ async fn receive_one(
             &expected,
             &shown,
             notices,
-            (&mut std::io::stderr().lock(), &mut output),
+            Sinks {
+                notes: &mut std::io::stderr().lock(),
+                output: &mut output,
+            },
         )?;
         // The message is shown only once it has left this process: the node may
         // delete it after this, and not before (ADR 0021 section 2.8). The lock
@@ -340,17 +344,17 @@ struct Expected<'a> {
 }
 
 /// Hands `shown` to the user. A notice raised while the command waited is
-/// printed to `notes` first, before any output (ADR 0027 section 2.5); then
-/// [`hand_over_shown`].
+/// printed to `sinks.notes` first, before any output (ADR 0027 section 2.5);
+/// then [`hand_over_shown`].
 fn show(
     args: &ReceiveArgs,
     expected: &Expected<'_>,
     shown: &Shown,
     notices: &mut NoticeReporter,
-    (notes, output): (&mut impl std::io::Write, &mut impl std::io::Write),
+    sinks: Sinks<'_, impl std::io::Write, impl std::io::Write>,
 ) -> Result<(), CommandError> {
-    notices.report_best_effort(notes);
-    hand_over_shown(args, expected, shown, (notes, output))
+    notices.report_best_effort(&mut *sinks.notes);
+    hand_over_shown(args, expected, shown, sinks)
 }
 
 /// [`show`] for a message whose sender was confirmed, with no expected
@@ -361,7 +365,7 @@ pub(super) fn deliver(
     expected: &[u8],
     plaintext: &[u8],
     notices: &mut NoticeReporter,
-    sinks: (&mut impl std::io::Write, &mut impl std::io::Write),
+    sinks: Sinks<'_, impl std::io::Write, impl std::io::Write>,
 ) -> Result<(), CommandError> {
     let sender = ShownSender {
         account: "00".repeat(32),
@@ -376,9 +380,9 @@ pub(super) fn deliver(
 }
 
 /// The message part of [`show`]: the sender check of `--expect-sender`, which
-/// refuses before anything is written; then the sender on `notes` (the line
-/// `sender: ...`, or [`UNCONFIRMED_SENDER`]), and the payload on `output`
-/// ([`hand_over`]).
+/// refuses before anything is written; then the sender on `sinks.notes` (the
+/// line `sender: ...`, or [`UNCONFIRMED_SENDER`]), and the payload on
+/// `sinks.output` ([`hand_over`]).
 ///
 /// The check fails closed: a run given `--expect-sender` that holds no account
 /// proven for it shows nothing, whatever the message, so a run that lost the
@@ -392,8 +396,9 @@ fn hand_over_shown(
     args: &ReceiveArgs,
     expected: &Expected<'_>,
     shown: &Shown,
-    (notes, output): (&mut impl std::io::Write, &mut impl std::io::Write),
+    sinks: Sinks<'_, impl std::io::Write, impl std::io::Write>,
 ) -> Result<(), CommandError> {
+    let Sinks { notes, output } = sinks;
     if args.expect_sender.is_some() && expected.sender.is_none() {
         return Err(CommandError::SenderNotConfirmed);
     }
@@ -459,13 +464,13 @@ mod tests {
     use zeroize::Zeroizing;
 
     use super::{
-        Expected, IDENTITY_CHANGED_WARNING, Shown, ShownSender, Standing, TRUST_UNREADABLE_WARNING,
-        UNCONFIRMED_SENDER, deliver, hand_over_shown, receive, route_of, shown_of,
-        warning_after_a_failed_send,
+        Expected, IDENTITY_CHANGED_WARNING, Shown, ShownSender, Sinks, Standing,
+        TRUST_UNREADABLE_WARNING, UNCONFIRMED_SENDER, deliver, hand_over_shown, receive, route_of,
+        shown_of, warning_after_a_failed_send,
     };
     use crate::{
-        args::{NetworkIdBytes, ProfileArgs, ReceiveArgs},
-        commands::CommandError,
+        args::ReceiveArgs,
+        commands::{CommandError, tests::receive_args},
         input::read_input,
         notices::NoticeReporter,
     };
@@ -474,21 +479,6 @@ mod tests {
     const ALICE: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
     /// Another account.
     const MALLORY: &str = "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d";
-
-    fn receive_args(expect_stdin: bool) -> ReceiveArgs {
-        ReceiveArgs {
-            profile: ProfileArgs {
-                profile: "/nonexistent/profile.db".into(),
-                password_file: None,
-            },
-            node: vec![],
-            network: NetworkIdBytes(b"public".to_vec()),
-            card_out: "/nonexistent/card".into(),
-            timeout_secs: 1,
-            expect_stdin,
-            expect_sender: None,
-        }
-    }
 
     fn confirmed(text: &[u8], account: &str, device: u8) -> Shown {
         Shown::Confirmed(
@@ -511,7 +501,10 @@ mod tests {
             &receive_args(expect_stdin),
             expected,
             shown,
-            (&mut notes, &mut output),
+            Sinks {
+                notes: &mut notes,
+                output: &mut output,
+            },
         );
         (result, String::from_utf8(notes).unwrap(), output)
     }
@@ -629,7 +622,15 @@ mod tests {
 
         for shown in &shown {
             let (mut notes, mut output) = (Vec::new(), Vec::new());
-            let result = hand_over_shown(&args, &expected, shown, (&mut notes, &mut output));
+            let result = hand_over_shown(
+                &args,
+                &expected,
+                shown,
+                Sinks {
+                    notes: &mut notes,
+                    output: &mut output,
+                },
+            );
 
             assert!(
                 matches!(result, Err(CommandError::SenderNotConfirmed)),
@@ -703,7 +704,10 @@ mod tests {
             b"",
             b"the decrypted payload",
             &mut notices,
-            (&mut notes, &mut output),
+            Sinks {
+                notes: &mut notes,
+                output: &mut output,
+            },
         )
         .unwrap();
 

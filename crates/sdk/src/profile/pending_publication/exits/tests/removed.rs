@@ -51,7 +51,7 @@ fn resign_bundle_signs_nothing_for_a_removed_device() {
     };
     let (keys, own) = (scene.keys(), scene.profile.stored_account().unwrap());
     let device = listed_device(&scene).active_device(scene.own_id()).unwrap();
-    let resign = || resign_bundle(&scene.profile, (&keys, &own), &device, &pending.bundle, 2);
+    let resign = || resign_bundle(&scene.profile, &keys, &own, &device, &pending.bundle, 2);
     assert_eq!(resign().unwrap().version, 2, "a listed device signs");
 
     scene.remove_this_device();

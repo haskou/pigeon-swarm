@@ -7,6 +7,7 @@
 //! file, the production Argon2id.
 
 use crate::identifiers::NetworkId as SdkNetworkId;
+use pigeon_core::linking::payload::{CarriedSender, ReceivedCarriedGrant};
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_store::{
     database::Database,
@@ -21,8 +22,9 @@ use super::{
     drafted, network, seed,
 };
 use crate::{
+    error::StoreCause,
     linking::{
-        GrantSender, ReceivedCarriedGrant,
+        GrantSender,
         test_support::{fresh_scalar, public_half_of, received_write_grant_of},
     },
     new_device_draft::{ActivationError, carried, secrets::locked},
@@ -50,7 +52,7 @@ pub(super) fn carried(
     key: &[u8; 32],
 ) -> ReceivedCarriedGrant {
     ReceivedCarriedGrant::new(
-        sender(sender_byte),
+        CarriedSender::from_parts([sender_byte; 32], [sender_byte ^ 0xFF; 32]),
         received_write_grant_of(
             network_name,
             &MailboxId::new([mailbox_byte; 32]),
@@ -194,9 +196,9 @@ fn a_grant_for_a_pair_that_the_store_refuses_rolls_the_whole_activation_back() {
 
     assert!(matches!(
         outcome,
-        Err(ActivationError::Step(StoreError::Mailbox(
+        Err(ActivationError::Step(StoreCause(StoreError::Mailbox(
             MailboxError::ReceivedGrantMailboxChanged
-        )))
+        ))))
     ));
     assert!(!database.exists());
     assert!(!key_file_path(&database).exists());
@@ -250,9 +252,9 @@ fn the_same_version_with_another_write_key_is_refused() {
 
     assert!(matches!(
         outcome,
-        Err(ActivationError::Step(StoreError::Mailbox(
+        Err(ActivationError::Step(StoreCause(StoreError::Mailbox(
             MailboxError::ReceivedGrantConflict
-        )))
+        ))))
     ));
     assert_eq!(names(&directory), Vec::<String>::new());
 }

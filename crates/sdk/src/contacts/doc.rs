@@ -14,7 +14,7 @@ use pigeon_crypto::{
 
 use super::{StoredContact, accept::Source};
 use crate::{
-    error::SdkError,
+    error::{RecordCause, SdkError},
     peer::{HeldIdentityDoc, verify_identity_doc},
 };
 
@@ -72,7 +72,7 @@ pub(super) fn route_doc(
             bytes: bytes.to_vec(),
             replaces_held: true,
         }),
-        Err(SdkError::PeerRecord(RecordError::NotNewer { received, known }))
+        Err(SdkError::PeerRecord(RecordCause(RecordError::NotNewer { received, known })))
             if source == Source::Attached && received < known =>
         {
             // The version check runs before the signatures, so the attached

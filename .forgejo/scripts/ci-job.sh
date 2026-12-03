@@ -22,9 +22,9 @@
 # Milestone mode, title `milestone-gate <milestone>` and head branch gate/<milestone> (docs/dev.md, "Done evidence and
 # the Forgejo gate executor"): the head is an empty commit on the milestone tip, so the tree under test is the tip tree
 # and the judge is a file of it. The job checks that binding, checks the tree out into a worktree of its own, refuses
-# when the target volume pigeon-target-<milestone>-gate exists, creates it, and runs four steps unconditionally, each
-# under `env -i` with a literal list of names: `just ci`, `just ci-selftest`, the cross-namespace step and the e2e step.
-# The tree hash is compared at every step boundary. GREEN only when all four exit 0. This mode never ends GATE-CHANGE.
+# when the target volume pigeon-target-<milestone>-gate exists, creates it, and runs six steps unconditionally, each
+# under `env -i` with a literal list of names: `just ci`, `just ci-selftest`, the cross-namespace step, the key-recipes step,
+# the census step and the e2e step. The tree hash is compared at every step boundary. GREEN only when all six exit 0. This mode never ends GATE-CHANGE.
 #
 # Verdicts (the last line of the job log): CI-VERDICT GREEN | RED | GATE-CHANGE | REFUSED.
 # A group run of several cards also prints one CI-CARD line per card (GREEN, or RED with the stages that name or implicate it) before the verdict.
@@ -33,8 +33,8 @@ set -uo pipefail
 say() { printf 'ci-job: %s\n' "$*"; }
 verdict() { say "CI-VERDICT $1${2:+: $2}"; case $1 in GREEN) exit 0 ;; GATE-CHANGE) exit 0 ;; REFUSED) exit 2 ;; *) exit 1 ;; esac; }
 
-for v in CI_TOKEN CI_SERVER CI_REPO CI_BASE_SHA CI_HEAD_SHA CI_TITLE CI_BASE_REF CI_HEAD_REF CI_HEAD_REPO; do
-    [[ -n ${!v:-} ]] || verdict REFUSED "the workflow did not set $v"
+for v in CI_TOKEN CI_SERVER CI_REPO CI_BASE_SHA CI_HEAD_SHA CI_TITLE CI_BASE_REF CI_HEAD_REF CI_HEAD_REPO CI_WT_ROOT CI_MAIN_REPO; do
+    [[ -n ${!v:-} ]] || verdict REFUSED "the workflow or the runner did not set $v"
 done
 [[ $CI_BASE_SHA =~ ^[0-9a-f]{40}$ && $CI_HEAD_SHA =~ ^[0-9a-f]{40}$ ]] || verdict REFUSED "base and head must be full commit ids"
 
@@ -42,9 +42,9 @@ group_title_re='^group-run( PS-[0-9]+)+$'
 milestone_title_re='^milestone-gate (M[0-9A-Z]+(\.[0-9]+)?)$'
 
 # The worktree root holds the group worktrees and the shared ../scratch (AGENTS.md "Git and paths").
-wt_root=${CI_WT_ROOT:-/home/hasko/Projects/new-pigeon-swarm-wt}
+wt_root=$CI_WT_ROOT
 scratch=$wt_root/scratch
-main=${CI_MAIN_REPO:-/home/hasko/Projects/new-pigeon-swarm}
+main=$CI_MAIN_REPO
 export DEV_MIN_FREE_GB=${DEV_MIN_FREE_GB:-60}
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-5}
 

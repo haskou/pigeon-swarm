@@ -21,6 +21,8 @@ use std::{fs, path::PathBuf};
 use pigeon_core::{error::CoreError, padding::PADDED_PLAINTEXT_BYTES};
 use pigeon_crypto::error::CryptoError;
 
+use crate::error::CoreCause;
+
 use super::*;
 
 /// The length of every plaintext in the test: one length for every send, so the
@@ -211,9 +213,9 @@ async fn a_restored_profile_copy_shares_no_cipher_block_beyond_the_header_and_th
     assert!(
         matches!(
             open(&bob, &after_the_restore),
-            Err(ReceiveError::Core(CoreError::Crypto(
+            Err(ReceiveError::Core(CoreCause(CoreError::Crypto(
                 CryptoError::DuplicateMessage
-            )))
+            ))))
         ),
         "the repeat of a received counter is refused as a duplicate"
     );
@@ -275,9 +277,9 @@ async fn a_restored_session_starting_copy_shares_nothing_beyond_the_header() {
     assert!(
         matches!(
             open(&bob, &after_the_restore),
-            Err(ReceiveError::Core(CoreError::Crypto(
+            Err(ReceiveError::Core(CoreCause(CoreError::Crypto(
                 CryptoError::DuplicateMessage
-            )))
+            ))))
         ),
         "the repeat of a received counter is refused as a duplicate"
     );
@@ -292,9 +294,9 @@ async fn a_restored_copy_opens_a_blob_it_had_already_read() {
     assert!(
         matches!(
             open(&bob, &read_twice),
-            Err(ReceiveError::Core(CoreError::Crypto(
+            Err(ReceiveError::Core(CoreCause(CoreError::Crypto(
                 CryptoError::DuplicateMessage
-            )))
+            ))))
         ),
         "without a restore the second read of the blob is refused"
     );

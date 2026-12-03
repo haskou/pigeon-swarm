@@ -18,7 +18,7 @@ use pigeon_store::{
 
 use super::MailboxVault as _;
 use crate::{
-    error::SdkError,
+    error::{SdkError, StoreCause},
     profile::devices::own_observation::tests::{Scene, device, new_key},
 };
 
@@ -71,9 +71,9 @@ fn a_second_link_of_a_round_rolls_its_new_version_and_its_new_key_back() {
 
     assert_eq!(
         refused.map(|mailbox| mailbox.map(|held| held.registration_version())),
-        Err(SdkError::Store(StoreError::OwnDevice(
+        Err(SdkError::Store(StoreCause(StoreError::OwnDevice(
             OwnDeviceError::RotationLinkRefused
-        )))
+        ))))
     );
     let after = mailbox(&scene);
     assert_eq!(after.registration_version(), 2, "no third version");
@@ -97,9 +97,9 @@ fn a_link_to_a_round_the_store_no_longer_holds_rolls_the_new_key_back() {
 
     assert_eq!(
         refused.map(|mailbox| mailbox.map(|held| held.registration_version())),
-        Err(SdkError::Store(StoreError::OwnDevice(
+        Err(SdkError::Store(StoreCause(StoreError::OwnDevice(
             OwnDeviceError::RotationRoundUnknown
-        )))
+        ))))
     );
     let after = mailbox(&scene);
     assert_eq!(

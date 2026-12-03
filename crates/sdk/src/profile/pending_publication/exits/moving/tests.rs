@@ -12,16 +12,17 @@ use pigeon_core::registration::{
     retired::{KEEP_SECONDS, NOT_YET_PUBLISHED, RetiredList},
 };
 use pigeon_crypto::{
-    identity_records::device_list::VerifiedDeviceList, prekey_batch::VerifiedPrekeyBatch,
+    error::DirectoryError, identity_records::device_list::VerifiedDeviceList,
+    prekey_batch::VerifiedPrekeyBatch,
 };
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::directory::DirectoryResponse;
-use pigeon_store::private_prekeys;
 use zeroize::Zeroizing;
 
-use super::super::replacement::HeldSet;
-use super::super::{Exit, PendingPublication, Reached, StoredFloor, kept_for_this_node, write};
-use crate::profile::pending_publication::tests::ids_of;
+use super::super::{
+    Exit, PendingPublication, Reached, StoredFloor, kept_for_this_node, replacement::HeldSet, write,
+};
+use crate::profile::pending_publication::tests::{held_now, ids_of};
 use crate::{
     directory::DirectoryClient,
     error::SdkError,
@@ -34,10 +35,9 @@ use crate::{
             RECORD_NAME,
             custody::StoredLedger,
             first_refusal::{FIRST_REFUSAL_RECORD_NAME, record_first_refusal},
-            retired::{RETIRED_RECORD_NAME, StoredRetired},
+            retired::{RETIRED_RECORD_NAME, StoredRetired, WipedDevice, wipe_due},
             signed_floor::SIGNED_FLOOR_RECORD_NAME,
             tests::{publication, publication_at},
-            wipe_retired_prekeys,
         },
     },
     scripted::ScriptedNode,
@@ -125,7 +125,7 @@ impl Kept {
     }
 
     fn sealed(&self) -> Vec<u8> {
-        held_now(&self.scene).sealed.to_vec()
+        held_now(&self.scene.profile).sealed.to_vec()
     }
 
     /// Every record the move writes, and the sealed set, as stored now.
@@ -148,19 +148,6 @@ impl Kept {
     fn kept_ids(&self) -> Vec<u32> {
         ids_of(&self.kept)
     }
-}
-
-fn held_now(scene: &Scene) -> private_prekeys::HeldPrekeys {
-    scene
-        .profile
-        .vault
-        .sealed_prekeys(
-            &scene.profile.database,
-            scene.profile.signer().registration_id(),
-            scene.profile.device_id().to_crypto(),
-        )
-        .unwrap()
-        .unwrap()
 }
 
 fn sorted(mut ids: Vec<u32>) -> Vec<u32> {
@@ -340,8 +327,11 @@ async fn the_move_raises_the_counter_retires_the_kept_ids_at_stamp_0_and_clears_
         VerifiedPrekeyBatch::verify_signature(&moved.batch, b"the other node", &device).is_ok()
     );
     assert!(
-        VerifiedPrekeyBatch::verify_signature(&moved.batch, kept.kept.node_peer_id(), &device)
-            .is_err()
+        matches!(
+            VerifiedPrekeyBatch::verify_signature(&moved.batch, kept.kept.node_peer_id(), &device),
+            Err(DirectoryError::InvalidSignature)
+        ),
+        "a batch signed for the new node does not verify for the old one"
     );
     let new_ids = ids_of(&moved);
     assert!(new_ids.iter().all(|id| !kept.kept_ids().contains(id)));
@@ -418,7 +408,7 @@ async fn a_kept_id_no_longer_held_is_not_put_on_the_retired_list() {
     record_first_refusal(&kept.scene.profile, REFUSED_AT).unwrap();
     // A sender spent one kept key: its private half left the set.
     let spent = kept.kept_ids()[0];
-    let held = held_now(&kept.scene);
+    let held = held_now(&kept.scene.profile);
     let mut prekeys = held.prekeys;
     assert!(prekeys.remove_one_time_prekey(spent));
     kept.scene
@@ -456,7 +446,10 @@ async fn a_chain_a_b_b2_stamps_every_id_at_the_last_finish() {
     let mut b = node_serving(b"node b", listing(&kept.scene));
     let mut b2 = node_serving(b"node b2", listing(&kept.scene));
     assert!(
-        kept.call(&mut b, REFUSED_AT).await.is_err(),
+        matches!(
+            kept.call(&mut b, REFUSED_AT).await,
+            Err(PublishKeysError::PendingForAnotherNode { .. })
+        ),
         "first refusal at b"
     );
     let at_b = kept.call(&mut b, REFUSED_AT + DAY).await.unwrap();
@@ -468,7 +461,10 @@ async fn a_chain_a_b_b2_stamps_every_id_at_the_last_finish() {
         kept: at_b,
     };
     assert!(
-        kept.call(&mut b2, REFUSED_AT + DAY).await.is_err(),
+        matches!(
+            kept.call(&mut b2, REFUSED_AT + DAY).await,
+            Err(PublishKeysError::PendingForAnotherNode { .. })
+        ),
         "first refusal at b2"
     );
     let at_b2 = kept.call(&mut b2, REFUSED_AT + 2 * DAY).await.unwrap();
@@ -503,13 +499,13 @@ async fn a_chain_a_b_b2_stamps_every_id_at_the_last_finish() {
         "every id is stamped at the last finish: {stamped:?}"
     );
     let profile = &kept.scene.profile;
-    wipe_retired_prekeys(
+    wipe_due(
         &profile.database,
-        (
-            &profile.vault,
-            profile.signer().registration_id(),
-            profile.device_id().to_crypto(),
-        ),
+        &WipedDevice {
+            vault: &profile.vault,
+            registration_id: profile.signer().registration_id(),
+            device_id: profile.device_id().to_crypto(),
+        },
         &ManualClock::at_unix_secs(finished_at + KEEP_SECONDS),
     )
     .unwrap();
@@ -541,7 +537,9 @@ fn a_lost_cas_in_the_move_leaves_pending_counter_retired_first_refusal_and_seale
         profile,
         &kept.kept,
         &moved,
-        (&stored, &retired, &held),
+        &stored,
+        &retired,
+        &held,
         Exit::Move,
     );
 
@@ -564,7 +562,7 @@ fn a_lost_cas_in_the_move_leaves_pending_counter_retired_first_refusal_and_seale
         )
         .unwrap();
     let before = kept.snapshot();
-    let held = held_now(&kept.scene);
+    let held = held_now(&kept.scene.profile);
     let held = HeldSet {
         prekeys: held.prekeys,
         sealed: held.sealed,
@@ -574,7 +572,9 @@ fn a_lost_cas_in_the_move_leaves_pending_counter_retired_first_refusal_and_seale
         profile,
         &kept.kept,
         &moved,
-        (&stored, &read_before, &held),
+        &stored,
+        &read_before,
+        &held,
         Exit::Move,
     );
 

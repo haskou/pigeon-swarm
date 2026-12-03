@@ -42,7 +42,8 @@ async fn sibling_two_bound_by_its_first_message(home: &Household) {
             &handle,
             &mut directory,
             SdkDeviceId::from_crypto(DeviceId::new(1).unwrap()),
-            (&Household::new_grant(), SizeClass::MailboxPut),
+            &Household::new_grant(),
+            SizeClass::MailboxPut,
             clock(),
         )
         .await

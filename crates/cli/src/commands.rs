@@ -38,6 +38,7 @@ pub use identity::{answer_change, publish_identity, recover};
 pub use messaging::{receive, send};
 mod resume;
 mod settle;
+mod sinks;
 pub use resume::resume;
 pub use settle::{finish, give_up};
 
@@ -107,6 +108,7 @@ fn read_at_most_a_card(reader: impl io::Read) -> io::Result<Vec<u8>> {
 mod tests {
     use super::identity::{found_account_note, settled_or_failed, write_answer};
     use super::messaging::deliver;
+    use super::sinks::Sinks;
     use super::*;
     use crate::args::{ProfileArgs, ReceiveArgs, RecoverArgs, RecoverMode};
     use crate::notices::NoticeReporter;
@@ -153,8 +155,7 @@ mod tests {
         (directory, profile)
     }
 
-    /// `--card-out` at a key file of a profile must not truncate it (case
-    /// 26).
+    /// `--card-out` at a key file of a profile must not truncate it.
     #[test]
     fn a_card_out_at_a_key_file_is_refused_and_the_key_file_stays() {
         let directory = tempfile::tempdir().unwrap();
@@ -400,7 +401,8 @@ mod tests {
         }
     }
 
-    fn receive_args(expect_stdin: bool) -> ReceiveArgs {
+    /// The arguments of a `receive` that never reaches a profile or a node.
+    pub(super) fn receive_args(expect_stdin: bool) -> ReceiveArgs {
         ReceiveArgs {
             profile: ProfileArgs {
                 profile: "/nonexistent/profile.db".into(),
@@ -428,7 +430,10 @@ mod tests {
             b"",
             b"the decrypted payload",
             &mut notices,
-            (&mut sink.clone(), &mut sink.clone()),
+            Sinks {
+                notes: &mut sink.clone(),
+                output: &mut sink.clone(),
+            },
         )
         .unwrap();
 
@@ -450,7 +455,10 @@ mod tests {
             b"expected",
             b"another",
             &mut notices,
-            (&mut Shared::default(), &mut output.clone()),
+            Sinks {
+                notes: &mut Shared::default(),
+                output: &mut output.clone(),
+            },
         )
         .unwrap_err();
 
@@ -470,7 +478,10 @@ mod tests {
             b"same",
             b"same",
             &mut notices,
-            (&mut Shared::default(), &mut output.clone()),
+            Sinks {
+                notes: &mut Shared::default(),
+                output: &mut output.clone(),
+            },
         )
         .unwrap();
 
@@ -521,11 +532,7 @@ mod tests {
             crate::notice_support::PASSWORD.as_bytes(),
         );
         let mut output = Vec::new();
-        let outcome = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(add_contact(&args, profile, &mut output));
+        let outcome = block_on(add_contact(&args, profile, &mut output));
         (outcome, String::from_utf8(output).unwrap())
     }
 
@@ -627,6 +634,11 @@ mod tests {
             .unwrap()
     }
 
+    /// The account of the third test seed, one that no test account knows.
+    fn a_stranger() -> pigeon_crypto::account::AccountId {
+        account_id_of_seed(mothers::provisioning_c())
+    }
+
     fn account_id_of(
         account: &crate::notice_support::OneDevice,
     ) -> pigeon_crypto::account::AccountId {
@@ -703,14 +715,12 @@ mod tests {
 
         let refused = viewer.accept_contact(&contact_id, &doc, list);
 
-        assert!(
-            matches!(
-                refused,
-                Err(pigeon_sdk::error::SdkError::PeerRecord(
-                    pigeon_crypto::error::RecordError::WrongAccount
-                ))
-            ),
-            "the changed identity is refused at the account step: {refused:?}"
+        assert_eq!(
+            refused.err(),
+            Some(pigeon_sdk::error::SdkError::from(
+                pigeon_crypto::error::RecordError::WrongAccount
+            )),
+            "the changed identity is refused at the account step"
         );
         assert!(viewer.contact_trust(&contact_id).unwrap().changed());
     }
@@ -727,7 +737,7 @@ mod tests {
     #[test]
     fn verify_of_a_card_the_profile_does_not_hold_is_refused_and_reads_no_number() {
         let viewer = crate::notice_support::account_with_one_device();
-        let stranger = account_id_of_seed(mothers::provisioning_c());
+        let stranger = a_stranger();
         let directory = tempfile::tempdir().unwrap();
         let card = ContactCard::new(&stranger, std::slice::from_ref(&viewer.address)).unwrap();
         let args = trust_args(&viewer, card_file(&directory, &card));
@@ -933,7 +943,7 @@ mod tests {
     fn a_failed_send_to_a_card_of_no_held_contact_prints_no_warning() {
         let sender = crate::notice_support::account_with_one_device();
         // An account the node of the card does not hold: the send fails.
-        let stranger = account_id_of_seed(mothers::provisioning_c());
+        let stranger = a_stranger();
         let card = ContactCard::new(&stranger, std::slice::from_ref(&sender.address)).unwrap();
 
         let (outcome, notes) = sent(&sender, open(&sender), &card);
@@ -947,7 +957,7 @@ mod tests {
     #[test]
     fn the_send_command_to_a_card_of_no_held_contact_fails() {
         let sender = crate::notice_support::account_with_one_device();
-        let stranger = account_id_of_seed(mothers::provisioning_c());
+        let stranger = a_stranger();
         let card = ContactCard::new(&stranger, std::slice::from_ref(&sender.address)).unwrap();
         let directory = tempfile::tempdir().unwrap();
         let args = send_args(&sender, &directory, &card);

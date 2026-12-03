@@ -27,6 +27,7 @@ use super::{
     drafted, network, seed,
 };
 use crate::{
+    error::StoreCause,
     linking::{DeviceDrafter, ProvisionedSeed},
     mailbox_vault::MailboxVault,
     new_device_draft::{
@@ -172,9 +173,9 @@ fn a_database_path_that_cannot_be_inspected_is_refused_and_the_key_file_stays() 
 
     assert!(matches!(
         result,
-        Err(ActivationError::Step(StoreError::Io(
+        Err(ActivationError::Step(StoreCause(StoreError::Io(
             io::ErrorKind::PermissionDenied
-        )))
+        ))))
     ));
     assert_eq!(fs::read(&key_file).unwrap(), b"the only key file");
     assert!(still_holds_everything(&drafted));
@@ -199,9 +200,9 @@ fn a_profile_that_is_gone_before_the_open_is_not_created_again() {
 
     assert!(matches!(
         result,
-        Err(ActivationError::NotOpened(ProfileError::Store(
+        Err(ActivationError::NotOpened(ProfileError::Store(StoreCause(
             StoreError::KeyFile(KeyFileError::NoProfile)
-        )))
+        ))))
     ));
     assert_eq!(names(&directory), Vec::<String>::new());
 }
@@ -253,6 +254,7 @@ fn a_refused_activation_keeps_the_password_for_a_retry() {
     drafted
         .draft
         .mailboxes()
+        .vault()
         .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
         .unwrap();
 

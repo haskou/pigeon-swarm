@@ -397,3 +397,115 @@ note: `pigeon_core::grants::gate::GrantRefusal` is defined in crate `pigeon_core
    |
    | pub enum GrantRefusal {
    | ^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:100:5
+    |
+ 99 | fn _t21(v: pigeon_sdk::error::AlreadyDisplayedCause) -> pigeon_crypto::error::AlreadyDisplayed {
+    |                                                         -------------------------------------- expected `AlreadyDisplayed` because of return type
+100 |     v
+    |     ^ expected `AlreadyDisplayed`, found `AlreadyDisplayedCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:104:5
+    |
+103 | fn _t22(v: pigeon_sdk::error::ConfirmCause) -> pigeon_crypto::error::ConfirmError {
+    |                                                ---------------------------------- expected `ConfirmError` because of return type
+104 |     v
+    |     ^ expected `ConfirmError`, found `ConfirmCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:108:5
+    |
+107 | fn _t23(v: pigeon_sdk::error::CoreCause) -> pigeon_core::error::CoreError {
+    |                                             ----------------------------- expected `CoreError` because of return type
+108 |     v
+    |     ^ expected `CoreError`, found `CoreCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:112:5
+    |
+111 | fn _t24(v: pigeon_sdk::error::CryptoCause) -> pigeon_crypto::error::CryptoError {
+    |                                               --------------------------------- expected `CryptoError` because of return type
+112 |     v
+    |     ^ expected `CryptoError`, found `CryptoCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:118:5
+    |
+117 | ) -> pigeon_crypto::identity_records::linking_bundle::error::LinkingBundleError {
+    |      -------------------------------------------------------------------------- expected `LinkingBundleError` because of return type
+118 |     v
+    |     ^ expected `LinkingBundleError`, found `LinkingBundleCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:122:5
+    |
+121 | fn _t26(v: pigeon_sdk::error::PasswordCause) -> pigeon_crypto::error::PasswordError {
+    |                                                 ----------------------------------- expected `PasswordError` because of return type
+122 |     v
+    |     ^ expected `PasswordError`, found `PasswordCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:126:5
+    |
+125 | fn _t27(v: pigeon_sdk::error::PeerBundleCause) -> pigeon_crypto::error::DirectoryError {
+    |                                                   ------------------------------------ expected `DirectoryError` because of return type
+126 |     v
+    |     ^ expected `DirectoryError`, found `PeerBundleCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:130:5
+    |
+129 | fn _t28(v: pigeon_sdk::error::PeerRecordKind) -> pigeon_proto::directory::RecordKind {
+    |                                                  ----------------------------------- expected `pigeon_proto::directory::RecordKind` because of return type
+130 |     v
+    |     ^ expected `RecordKind`, found `PeerRecordKind`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:134:5
+    |
+133 | fn _t29(v: pigeon_sdk::error::ProtectionCause) -> pigeon_crypto::error::LocalProtectionError {
+    |                                                   ------------------------------------------ expected `LocalProtectionError` because of return type
+134 |     v
+    |     ^ expected `LocalProtectionError`, found `ProtectionCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:140:5
+    |
+139 | ) -> pigeon_crypto::session::linking::error::ProvisioningError {
+    |      --------------------------------------------------------- expected `ProvisioningError` because of return type
+140 |     v
+    |     ^ expected `ProvisioningError`, found `ProvisioningCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:144:5
+    |
+143 | fn _t31(v: pigeon_sdk::error::RecordCause) -> pigeon_crypto::error::RecordError {
+    |                                               --------------------------------- expected `RecordError` because of return type
+144 |     v
+    |     ^ expected `RecordError`, found `RecordCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:148:5
+    |
+147 | fn _t32(v: pigeon_sdk::error::RegistrationCause) -> pigeon_crypto::error::MailboxRegistrationError {
+    |                                                     ---------------------------------------------- expected `MailboxRegistrationError` because of return type
+148 |     v
+    |     ^ expected `MailboxRegistrationError`, found `RegistrationCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:152:5
+    |
+151 | fn _t33(v: pigeon_sdk::error::SeedCause) -> pigeon_crypto::error::SeedError {
+    |                                             ------------------------------- expected `SeedError` because of return type
+152 |     v
+    |     ^ expected `SeedError`, found `SeedCause`
+
+error[E0308]: mismatched types
+   --> tests/ui/fail/sdk_types_are_not_the_lower_types.rs:156:5
+    |
+155 | fn _t34(v: pigeon_sdk::error::StoreCause) -> pigeon_store::error::StoreError {
+    |                                              ------------------------------- expected `StoreError` because of return type
+156 |     v
+    |     ^ expected `StoreError`, found `StoreCause`

@@ -18,6 +18,7 @@ use std::sync::Arc;
 use pigeon_core::{
     envelope::Envelope,
     frame::{FRAME_OVERHEAD_BYTES, FRAME_VERSION},
+    linking::payload::{CORRESPONDENT_COUNT_BYTES, PAYLOAD_HEADER_BYTES},
 };
 use pigeon_crypto::{
     account::{ACCOUNT_ID_LEN, claim::ClaimedPqKeyHash},
@@ -40,16 +41,12 @@ use crate::{device_account::DeviceAccount, profile::Profile};
 use super::{
     SendError,
     grants::{GrantPlan, entry_room, plan_grants_listed},
-    payload::{CORRESPONDENT_COUNT_BYTES, CarriedGrant, PAYLOAD_HEADER_BYTES, write_payload},
+    payload::{CarriedGrant, write_payload},
 };
 
 /// What the existing device sends from: its account and the records it
 /// signed. Borrowed, so the caller keeps the owner of every secret.
-#[expect(
-    clippy::exhaustive_structs,
-    reason = "the borrowed inputs of the provisioning of a device, built by the caller field by field"
-)]
-pub struct OwnDevice<'a> {
+pub(crate) struct OwnDevice<'a> {
     /// The account of this device. The provisioning reads the seed, the
     /// device id and the registration id from it: the seed is borrowed from
     /// the account and written straight into the sealed
@@ -57,13 +54,13 @@ pub struct OwnDevice<'a> {
     /// 2.5, exit A1; ADR 0025 section 2.8.2). Taking all three from one
     /// account also rules out a device id or registration id of another
     /// account next to this seed.
-    pub account: &'a DeviceAccount,
+    pub(crate) account: &'a DeviceAccount,
     /// The signed `IdentityDoc` bytes, as published.
-    pub identity_doc: &'a [u8],
+    pub(crate) identity_doc: &'a [u8],
     /// The signed `DeviceList` bytes, as published.
-    pub device_list: &'a [u8],
+    pub(crate) device_list: &'a [u8],
     /// The same `DeviceList` verified: CB1 rule I2 checks this device is active.
-    pub verified_device_list: &'a VerifiedDeviceList,
+    pub(crate) verified_device_list: &'a VerifiedDeviceList,
 }
 
 /// A sealed provisioning and what stays on the device.
@@ -113,7 +110,7 @@ pub(in crate::linking) fn seal_provisioning(
     )
     .map_err(|_| SendError::OwnRecordUnusable)?;
     seal_for_networks(
-        (own, profile),
+        &SealingDevice { own, profile },
         target,
         nonce,
         grants,
@@ -134,10 +131,19 @@ fn check_own_record_sizes(own: &OwnDevice<'_>) -> Result<(), SendError> {
     Ok(())
 }
 
+/// The existing device that seals a provisioning: its own records and the
+/// profile that signs and reads the grants.
+pub(super) struct SealingDevice<'a> {
+    /// The own records and account of the device.
+    pub(super) own: &'a OwnDevice<'a>,
+    /// The profile of the device.
+    pub(super) profile: &'a Profile,
+}
+
 /// Seals for the networks `listed`, which the caller took from the own
 /// `IdentityDoc`.
 fn seal_for_networks(
-    (own, profile): (&OwnDevice<'_>, &Profile),
+    device: &SealingDevice<'_>,
     target: &VerifiedLinkingTarget,
     nonce: &[u8; LINKING_NONCE_BYTES],
     grants: Vec<CarriedGrant>,
@@ -145,6 +151,7 @@ fn seal_for_networks(
     clock: Arc<dyn Clock>,
     listed: &[NetworkId],
 ) -> Result<Sealed, SendError> {
+    let SealingDevice { own, profile } = *device;
     check_own_record_sizes(own)?;
     let identity = own.account.identity()?;
     // The account's own keys, from its seed: the session's own
@@ -223,7 +230,7 @@ fn seal_for_networks(
 /// send, to show the new device refuses it (N2); the product never calls it.
 #[cfg(test)]
 pub(super) fn seal_for_networks_unchecked(
-    (own, profile): (&OwnDevice<'_>, &Profile),
+    device: &SealingDevice<'_>,
     target: &VerifiedLinkingTarget,
     nonce: &[u8; LINKING_NONCE_BYTES],
     grants: Vec<CarriedGrant>,
@@ -231,15 +238,7 @@ pub(super) fn seal_for_networks_unchecked(
     clock: Arc<dyn Clock>,
     listed: &[NetworkId],
 ) -> Result<Sealed, SendError> {
-    seal_for_networks(
-        (own, profile),
-        target,
-        nonce,
-        grants,
-        correspondents,
-        clock,
-        listed,
-    )
+    seal_for_networks(device, target, nonce, grants, correspondents, clock, listed)
 }
 
 /// The bytes of the payload of `plan`: the header, the grant entries, the

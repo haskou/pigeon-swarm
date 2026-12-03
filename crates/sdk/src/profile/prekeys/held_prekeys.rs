@@ -63,7 +63,8 @@ impl Profile {
         room: PublicationRoom,
         signer: PermittedSigner<'_>,
         private: &mut PrivatePrekeys,
-        (node_peer_id, sequence): (&[u8], u64),
+        node_peer_id: &[u8],
+        sequence: u64,
     ) -> Result<PrekeyBatch, SdkError> {
         let order = BatchOrder {
             node_peer_id,
@@ -100,19 +101,6 @@ impl Profile {
     /// [`StoreError::BackendFault`].
     pub(crate) fn keep_private_prekeys(&self, prekeys: &PrivatePrekeys) -> Result<(), StoreError> {
         self.vault.keep_prekeys(&self.database, prekeys)
-    }
-
-    /// The ids of the one-time prekeys whose private halves the profile holds.
-    pub(crate) fn held_one_time_prekey_ids(&self) -> Result<Vec<u32>, StoreError> {
-        Ok(self
-            .vault
-            .private_prekeys(
-                &self.database,
-                self.signer.registration_id(),
-                self.device_id,
-            )?
-            .map(|held| held.one_time_prekey_ids())
-            .unwrap_or_default())
     }
 }
 

@@ -4,6 +4,7 @@
 //! [`UserAuthorization`] is the password typed again.
 
 use super::*;
+use crate::error::ProtectionCause;
 use crate::test_files;
 
 fn created(directory: &tempfile::TempDir, seed: &[u8]) -> Profile {
@@ -35,7 +36,7 @@ fn a_wrong_password_gives_no_authorization_while_the_profile_is_open() {
 
     assert!(matches!(
         refused,
-        ProfileError::Protection(LocalProtectionError::WrongPasswordOrFactor)
+        ProfileError::Protection(ProtectionCause(LocalProtectionError::WrongPasswordOrFactor))
     ));
 }
 
@@ -106,6 +107,6 @@ fn a_key_file_of_another_profile_gives_no_authorization_for_this_one() {
 
     assert!(matches!(
         refused,
-        ProfileError::Protection(LocalProtectionError::WrongPasswordOrFactor)
+        ProfileError::Protection(ProtectionCause(LocalProtectionError::WrongPasswordOrFactor))
     ));
 }

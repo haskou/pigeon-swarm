@@ -18,6 +18,8 @@ use pigeon_crypto::{
     work_count,
 };
 
+use crate::error::RecordCause;
+
 use super::grants::{grant_only, may_grant};
 use super::send_conflict::OtherHandle;
 use super::*;
@@ -57,7 +59,7 @@ fn marks_a_change_of(viewer: &Profile, peer: &Party) {
     assert!(
         matches!(
             refused,
-            Err(SdkError::PeerRecord(RecordError::WrongAccount))
+            Err(SdkError::PeerRecord(RecordCause(RecordError::WrongAccount)))
         ),
         "{refused:?}"
     );
@@ -190,27 +192,29 @@ async fn the_gate_hashes_no_byte() {
     let (peer, device_id) = (bob.account_id(), bob.account.device_id());
     let handle = alice.profile.device_account().unwrap();
 
-    work_count::reset();
-    let blocked = alice
-        .profile
-        .seal_for_device(
-            &handle,
-            &mut bob.served,
-            &peer,
-            SdkDeviceId::from_crypto(device_id),
-            b"never sealed",
-            &SdkNetworkId::from_proto(public()),
-            SdkSizeClass::MailboxPut,
-            clock(),
-        )
-        .await;
-    let counts = work_count::take();
+    for class in [SdkSizeClass::MailboxPut, SdkSizeClass::IntroQueue] {
+        work_count::reset();
+        let blocked = alice
+            .profile
+            .seal_for_device(
+                &handle,
+                &mut bob.served,
+                &peer,
+                SdkDeviceId::from_crypto(device_id),
+                b"never sealed",
+                &SdkNetworkId::from_proto(public()),
+                class,
+                clock(),
+            )
+            .await;
+        let counts = work_count::take();
 
-    assert_eq!(blocked, Err(SdkError::VerifiedIdentityChanged));
-    // The one canonical-key check is the removal check that precedes the gate.
-    assert_eq!(counts.hashed_bytes, 0, "{counts:?}");
-    assert_eq!(counts.classical_signature_checks, 0);
-    assert_eq!(counts.post_quantum_signature_checks, 0);
+        assert_eq!(blocked, Err(SdkError::VerifiedIdentityChanged));
+        // The one canonical-key check is the removal check that precedes the gate.
+        assert_eq!(counts.hashed_bytes, 0, "{counts:?}");
+        assert_eq!(counts.classical_signature_checks, 0);
+        assert_eq!(counts.post_quantum_signature_checks, 0);
+    }
 }
 
 #[tokio::test]

@@ -19,7 +19,7 @@ use crate::profile::{
 };
 use crate::{
     contacts::{FoldOutcome, Folded, KnownTrust, Source, StoredContact, fold_answers},
-    error::SdkError,
+    error::{SdkError, StoreCause},
 };
 
 /// The writes of a caller that go in the transaction of the contact they belong to.
@@ -185,7 +185,7 @@ impl Profile {
     /// # Errors
     /// The first refusal when none was accepted; `Transport` for no answer at
     /// all (rule R3).
-    pub fn accept_contact_answers(
+    pub(crate) fn accept_contact_answers(
         &self,
         account_id: &AccountId,
         answers: &[(&[u8], &[u8])],
@@ -270,9 +270,9 @@ impl Profile {
                     };
                     match self.commit_on_unchanged_contact(&basis, writes) {
                         Ok(()) => return Ok(basis),
-                        Err(SdkError::Store(StoreError::Contact(
+                        Err(SdkError::Store(StoreCause(StoreError::Contact(
                             ContactError::ContactChanged | ContactError::TrustChanged,
-                        ))) => {
+                        )))) => {
                             continue;
                         }
                         Err(other) => return Err(other),
@@ -290,9 +290,9 @@ impl Profile {
             });
             return match stored {
                 Ok(stored) => refusal.map_or(Ok(stored), Err),
-                Err(SdkError::Store(StoreError::Contact(
+                Err(SdkError::Store(StoreCause(StoreError::Contact(
                     ContactError::ContactChanged | ContactError::TrustChanged,
-                ))) => {
+                )))) => {
                     continue;
                 }
                 Err(other) => return Err(other),

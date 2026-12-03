@@ -73,7 +73,7 @@ impl LeftoverFiles {
     }
 
     /// The names, in [`LeftoverFiles::profile_directory`], of the files the wipe clears at
-    /// this path: the one list the clearing removes by ([`leftover_file_names`]). Empty unless
+    /// this path: the one list the clearing removes by. Empty unless
     /// the class is [`LeftoverClass::NotRemoved`]: a path that could not be checked may hold a
     /// live profile, and no file of it may be named for removal.
     #[must_use]
@@ -85,8 +85,9 @@ impl LeftoverFiles {
 /// The names of the files that the wipe clears at `database_path` (the key file, the staging
 /// database and its journal), as the clearing of an incomplete creation names them; `None`
 /// when the path cannot be resolved. Reads no file of the profile.
+#[cfg(test)]
 #[must_use]
-pub fn leftover_file_names(database_path: &Path) -> Option<Vec<OsString>> {
+pub(crate) fn leftover_file_names(database_path: &Path) -> Option<Vec<OsString>> {
     named_files(database_path).map(|(_, file_names)| file_names)
 }
 

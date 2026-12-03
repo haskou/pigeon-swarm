@@ -20,7 +20,7 @@ use super::secrets::{Secrets, Shared, locked};
 use super::vault::MemoryVault;
 use crate::{
     identifiers::DeviceAuthPublicKey,
-    linking::{DeviceDraft, DeviceDrafter, DraftError, ProvisionedSeed},
+    linking::{DeviceDraft, DeviceDrafter, DraftError, DraftMailboxes, ProvisionedSeed},
     mailbox_vault::SharedVault,
     profile::{
         environment::{Environment, ProfileEnvironment},
@@ -219,12 +219,13 @@ impl DeviceDrafter for MemoryDrafter {
             locked(&previous).erase();
             self.slots.clear_after_a_wipe();
         }
-        let vault = SharedVault::new(MemoryVault::new(Arc::clone(&shared)));
+        let mailboxes =
+            DraftMailboxes::new(SharedVault::new(MemoryVault::new(Arc::clone(&shared))));
         Ok(Box::new(MemoryDraft {
             shared,
             slots: Arc::clone(&self.slots),
             device_key,
-            vault,
+            mailboxes,
             erased: false,
         }))
     }
@@ -236,7 +237,7 @@ pub struct MemoryDraft {
     shared: Shared,
     slots: Arc<Slots>,
     device_key: DeviceAuthPublicKey,
-    vault: SharedVault,
+    mailboxes: DraftMailboxes,
     /// Whether `erase` ran: the drop then clears nothing again, so no second clearing runs on
     /// the thread that drops the draft after the wipe handed the erase off the runtime worker.
     erased: bool,
@@ -247,8 +248,8 @@ impl DeviceDraft for MemoryDraft {
         self.device_key
     }
 
-    fn mailboxes(&self) -> &SharedVault {
-        &self.vault
+    fn mailboxes(&self) -> &DraftMailboxes {
+        &self.mailboxes
     }
 
     /// Erases the memory of the draft, then clears the recorded leftovers: it may remove files

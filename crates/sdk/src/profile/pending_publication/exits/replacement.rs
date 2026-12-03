@@ -101,7 +101,9 @@ pub(in crate::profile::pending_publication::exits) fn write(
     profile: &Profile,
     kept: &PendingPublication,
     signed: &PendingPublication,
-    (stored, retired, held): (&StoredFloor, &StoredRetired, &HeldSet),
+    stored: &StoredFloor,
+    retired: &StoredRetired,
+    held: &HeldSet,
     exit: Exit,
 ) -> Result<(), ProfileError> {
     let old_record = kept.encode()?;

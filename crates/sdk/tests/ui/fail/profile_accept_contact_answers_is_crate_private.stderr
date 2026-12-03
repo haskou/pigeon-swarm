@@ -1,0 +1,14 @@
+error[E0624]: method `accept_contact_answers` is private
+ --> tests/ui/fail/profile_accept_contact_answers_is_crate_private.rs:6:22
+  |
+6 |       let _ = Profile::accept_contact_answers;
+  |                        ^^^^^^^^^^^^^^^^^^^^^^ private method
+  |
+ ::: src/profile/directory/stored_contacts.rs
+  |
+  | /     pub(crate) fn accept_contact_answers(
+  | |         &self,
+  | |         account_id: &AccountId,
+  | |         answers: &[(&[u8], &[u8])],
+  | |     ) -> Result<StoredContact, SdkError> {
+  | |________________________________________- private method defined here

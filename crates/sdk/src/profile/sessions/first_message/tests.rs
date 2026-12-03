@@ -39,7 +39,7 @@ use pigeon_proto::directory::RecordKind;
 use super::*;
 use crate::{
     contacts::StoredContact,
-    error::SdkError,
+    error::{CoreCause, PeerRecordKind, SdkError},
     hook_slot::{self, Armed, Hook, HookSlot},
 };
 use pigeon_store::error::StoreError;
@@ -523,7 +523,7 @@ fn a_spent_prekey_cannot_be_spent_again_after_a_restart() {
 
     assert!(matches!(
         replay,
-        Err(ReceiveError::Core(CoreError::Crypto(_)))
+        Err(ReceiveError::Core(CoreCause(CoreError::Crypto(_))))
     ));
     assert_eq!(bob.held_ids().len(), 2);
 }
@@ -545,11 +545,11 @@ fn a_second_sender_naming_the_spent_prekey_is_refused_in_the_run_and_after_a_res
 
     assert!(matches!(
         same_run,
-        Err(ReceiveError::Core(CoreError::Crypto(_)))
+        Err(ReceiveError::Core(CoreCause(CoreError::Crypto(_))))
     ));
     assert!(matches!(
         after_restart,
-        Err(ReceiveError::Core(CoreError::Crypto(_)))
+        Err(ReceiveError::Core(CoreCause(CoreError::Crypto(_))))
     ));
     assert_eq!(bob.held_ids().len(), 2);
     assert!(
@@ -624,7 +624,7 @@ fn a_fresh_first_message_with_a_rewritten_id_is_refused_and_burns_nothing() {
 
     assert!(matches!(
         refused,
-        Err(ReceiveError::Core(CoreError::Crypto(_)))
+        Err(ReceiveError::Core(CoreCause(CoreError::Crypto(_))))
     ));
     assert_eq!(sorted(bob.held_ids()), sorted(published));
     assert!(bob.contact_of(&alice).is_none());
@@ -893,7 +893,7 @@ fn a_prekey_message_from_a_held_contact_with_a_binding_of_another_key_is_refused
     assert!(matches!(
         refused,
         Err(ReceiveError::Records(SdkError::PeerEquivocation {
-            kind: RecordKind::IdentityDoc
+            kind: PeerRecordKind(RecordKind::IdentityDoc)
         }))
     ));
     assert_eq!(sorted(bob.held_ids()), sorted(held_ids));
@@ -947,9 +947,9 @@ fn a_first_message_from_the_revoked_holder_of_a_reused_id_is_refused_and_stores_
 
     assert!(matches!(
         refused,
-        Err(ReceiveError::Core(CoreError::Binding(
+        Err(ReceiveError::Core(CoreCause(CoreError::Binding(
             BindingError::Invalid
-        )))
+        ))))
     ));
     assert_eq!(sorted(bob.held_ids()), sorted(published));
     let after = bob.contact_of(&old_alice).unwrap();

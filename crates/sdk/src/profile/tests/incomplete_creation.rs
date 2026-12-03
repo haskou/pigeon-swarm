@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The creation of a profile and an incomplete creation at its path (R6 and
-//! R7): a key file goes only beside the staging database of its own creation,
+//! The creation of a profile and an incomplete creation at its path: a key
+//! file goes only beside the staging database of its own creation,
 //! so a creation that stopped after its key file leaves a path the next
 //! creation takes, and a key file whose database the user moved away is never
 //! removed, by any entry.
@@ -20,6 +20,7 @@ use super::super::{
     test_environment::{CountingKeyStore, Script, StoreCall, with_key_store},
 };
 use super::*;
+use crate::error::StoreCause;
 use crate::test_files::sibling;
 
 /// The tier of the profile a test plants (ADR 0008 section 2.3).
@@ -43,10 +44,6 @@ fn store_for(tier: Tier) -> CountingKeyStore {
 
 fn is_remove(call: &StoreCall) -> bool {
     matches!(call, StoreCall::Remove(_))
-}
-
-fn seed() -> Seed {
-    crate::test_seed::from_provisioning(SEED).unwrap()
 }
 
 /// Creates a profile at `database` under `store`, closes it, and moves its
@@ -81,10 +78,11 @@ fn plant_an_incomplete_creation(database: &Path) {
 
 // ---- a database the user moved away ----
 
-/// H6: every creation entry and the check before it answer as today beside a
-/// key file whose database moved away, and remove nothing: not the key file,
-/// not a locator, not the attempt list, not the T1 item. The moved database
-/// opens again once it is back.
+/// Beside a key file whose database moved away, the open refuses with
+/// `StorageMissingOrPresent`, the recovery and the check before a creation with
+/// `AlreadyExists`, and none removes anything: not the key file, not a locator,
+/// not the attempt list, not the T1 item. The moved database opens again once
+/// it is back.
 #[test]
 fn a_creation_beside_a_key_file_whose_database_moved_away_keeps_every_file() {
     for tier in TIERS {
@@ -118,7 +116,9 @@ fn a_creation_beside_a_key_file_whose_database_moved_away_keeps_every_file() {
         assert!(
             matches!(
                 identity,
-                Err(ProfileError::Store(StoreError::StorageMissingOrPresent))
+                Err(ProfileError::Store(StoreCause(
+                    StoreError::StorageMissingOrPresent
+                )))
             ),
             "{tier:?}: {:?}",
             identity.err()
@@ -210,7 +210,7 @@ fn the_refusal_comes_before_the_key_file_is_read() {
     assert_eq!(files_of(directory.path()), before);
 }
 
-/// H9: the check before a creation takes no lock, so it only reads: at an
+/// The check before a creation takes no lock, so it only reads: at an
 /// incomplete creation it answers as for a free path and removes nothing. The
 /// creation decides again under its own lock.
 #[test]
@@ -230,9 +230,10 @@ fn checking_a_new_profile_at_an_incomplete_creation_removes_nothing() {
     assert_eq!(files_of(directory.path()), before);
 }
 
-/// The negative control of the refusal of an incomplete creation by the modes that never
-/// create: beside a key file whose database moved away the open answers as before and every
-/// file stays byte for byte.
+/// The negative control of the refusal of an incomplete creation by the modes
+/// that never create: beside a key file whose database moved away the open of
+/// an existing profile and the unconfirmed open both refuse with
+/// `StorageMissingOrPresent`, and every file stays byte for byte.
 #[test]
 fn an_existing_open_beside_a_database_moved_away_reports_as_before() {
     let (directory, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -256,7 +257,9 @@ fn an_existing_open_beside_a_database_moved_away_reports_as_before() {
     assert!(
         matches!(
             existing,
-            Err(ProfileError::Store(StoreError::StorageMissingOrPresent))
+            Err(ProfileError::Store(StoreCause(
+                StoreError::StorageMissingOrPresent
+            )))
         ),
         "{:?}",
         existing.err()
@@ -264,7 +267,9 @@ fn an_existing_open_beside_a_database_moved_away_reports_as_before() {
     assert!(
         matches!(
             unconfirmed,
-            Err(ProfileError::Store(StoreError::StorageMissingOrPresent))
+            Err(ProfileError::Store(StoreCause(
+                StoreError::StorageMissingOrPresent
+            )))
         ),
         "{:?}",
         unconfirmed.err()
@@ -315,7 +320,7 @@ impl FileOverrides for WatchesTheStaging {
     }
 }
 
-/// H10: on both tiers the key file (and on T1 its locator before it) is
+/// On both tiers the key file (and on T1 its locator before it) is
 /// written only once the staging database of the creation is a regular file,
 /// so a creation stopped at any point never leaves a key file without its
 /// marker.
@@ -426,7 +431,7 @@ fn assert_the_next_creation_takes(path: &Path, failure: OneFailure) {
     assert!(reopened.is_ok(), "{failure:?}: {:?}", reopened.err());
 }
 
-/// H11: a creation whose promotion fails before the rename clears its own key
+/// A creation whose promotion fails before the rename clears its own key
 /// file with its staging database (the one clearing, under the lock it holds),
 /// so the next creation at the path succeeds; removing the staging database
 /// alone would strand the key file.
@@ -439,7 +444,10 @@ fn a_creation_whose_promotion_fails_leaves_a_path_the_next_creation_takes() {
     let failed = create_over(&path, &Forwarding(FailsOnce::new(failure)));
 
     assert!(
-        matches!(failed, Err(ProfileError::Store(StoreError::Io(_)))),
+        matches!(
+            failed,
+            Err(ProfileError::Store(StoreCause(StoreError::Io(_))))
+        ),
         "{:?}",
         failed.err()
     );
@@ -447,8 +455,9 @@ fn a_creation_whose_promotion_fails_leaves_a_path_the_next_creation_takes() {
     assert_the_next_creation_takes(&path, failure);
 }
 
-/// H11, the key-file half of R6: a failure after the key file was linked and
-/// before the promotion returned takes the same error arm.
+/// A failure after the key file was linked and before the promotion returned
+/// takes the same error arm as a failure before the promotion: the key file and
+/// the staging database are cleared together.
 #[test]
 fn a_creation_whose_key_file_write_fails_after_its_link_leaves_a_path_the_next_creation_takes() {
     let directory = tempfile::tempdir().unwrap();
@@ -458,7 +467,10 @@ fn a_creation_whose_key_file_write_fails_after_its_link_leaves_a_path_the_next_c
     let failed = create_over(&path, &Forwarding(FailsOnce::new(failure)));
 
     assert!(
-        matches!(failed, Err(ProfileError::Store(StoreError::Io(_)))),
+        matches!(
+            failed,
+            Err(ProfileError::Store(StoreCause(StoreError::Io(_))))
+        ),
         "{:?}",
         failed.err()
     );
@@ -466,9 +478,9 @@ fn a_creation_whose_key_file_write_fails_after_its_link_leaves_a_path_the_next_c
     assert_the_next_creation_takes(&path, failure);
 }
 
-/// H11, the bound of R6: once the rename moved the staging database onto the
-/// path, the database is there, so the error arm's clearing refuses and the key
-/// file beside it still opens it.
+/// Once the rename moved the staging database onto the path, the database is
+/// there, so the error arm's clearing refuses and the key file beside it still
+/// opens it.
 #[test]
 fn a_creation_whose_promotion_fails_after_the_rename_keeps_a_profile_that_opens() {
     let directory = tempfile::tempdir().unwrap();
@@ -480,7 +492,10 @@ fn a_creation_whose_promotion_fails_after_the_rename_keeps_a_profile_that_opens(
     );
 
     assert!(
-        matches!(failed, Err(ProfileError::Store(StoreError::Io(_)))),
+        matches!(
+            failed,
+            Err(ProfileError::Store(StoreCause(StoreError::Io(_))))
+        ),
         "{:?}",
         failed.err()
     );

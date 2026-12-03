@@ -22,7 +22,7 @@ impl DeviceDraft for CountsErases {
         self.inner.device_key()
     }
 
-    fn mailboxes(&self) -> &SharedVault {
+    fn mailboxes(&self) -> &DraftMailboxes {
         self.inner.mailboxes()
     }
 

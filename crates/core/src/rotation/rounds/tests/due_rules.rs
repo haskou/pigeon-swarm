@@ -16,9 +16,25 @@ fn a_round_is_sealed_when_its_deadline_is_reached_and_not_before() {
     let key_a = key();
     let public = [network(b"public")];
     let mut record = one_round(false, 1_000, 5_000, key_a);
-    let (verdict, handles) = due(&record.read(), &public, (4_999, MAXIMUM)).unwrap();
+    let (verdict, handles) = due(
+        &record.read(),
+        &public,
+        RoundTime {
+            now: 4_999,
+            maximum: MAXIMUM,
+        },
+    )
+    .unwrap();
     assert!(verdict.is_none() && handles.is_empty(), "one second early");
-    let (verdict, handles) = due(&record.read(), &public, (5_000, MAXIMUM)).unwrap();
+    let (verdict, handles) = due(
+        &record.read(),
+        &public,
+        RoundTime {
+            now: 5_000,
+            maximum: MAXIMUM,
+        },
+    )
+    .unwrap();
     let verdict = verdict.unwrap();
     assert_eq!(verdict.transition(), Transition::Seal);
     assert_eq!(handles.len(), 1);
@@ -36,12 +52,28 @@ fn a_sealed_round_comes_back_until_it_completes_and_a_repeat_call_changes_nothin
     let public = [network(b"public")];
     let mut record = one_round(true, 1_000, 5_000, key_a);
     for now in [1_000, 2_000, 6_000] {
-        let (verdict, handles) = due(&record.read(), &public, (now, MAXIMUM)).unwrap();
+        let (verdict, handles) = due(
+            &record.read(),
+            &public,
+            RoundTime {
+                now,
+                maximum: MAXIMUM,
+            },
+        )
+        .unwrap();
         assert!(verdict.is_none(), "now {now}: sealed already, not clamped");
         assert_eq!(handles.len(), 1, "now {now}");
     }
     // Even with the clock set back below the deadline: the rotation has started.
-    let (verdict, handles) = due(&record.read(), &public, (10, MAXIMUM)).unwrap();
+    let (verdict, handles) = due(
+        &record.read(),
+        &public,
+        RoundTime {
+            now: 10,
+            maximum: MAXIMUM,
+        },
+    )
+    .unwrap();
     assert_eq!(handles.len(), 1);
     assert_eq!(verdict.unwrap().transition(), Transition::Clamp);
     let handle = due_at(&mut record, &public, 6_000).remove(0);
@@ -57,11 +89,27 @@ fn the_handle_carries_the_link_the_round_holds() {
         public[0].clone(),
         schedule(&[], vec![linked(1_000, 5_000, 7, &[key_a])]),
     )]);
-    let (_, handles) = due(&record.read(), &public, (6_000, MAXIMUM)).unwrap();
+    let (_, handles) = due(
+        &record.read(),
+        &public,
+        RoundTime {
+            now: 6_000,
+            maximum: MAXIMUM,
+        },
+    )
+    .unwrap();
     assert_eq!(handles[0].rotated_version(), Some(7));
     assert_eq!(handles[0].network(), &public[0]);
     let unlinked = one_round(true, 1_000, 5_000, key_a);
-    let (_, handles) = due(&unlinked.read(), &public, (6_000, MAXIMUM)).unwrap();
+    let (_, handles) = due(
+        &unlinked.read(),
+        &public,
+        RoundTime {
+            now: 6_000,
+            maximum: MAXIMUM,
+        },
+    )
+    .unwrap();
     assert_eq!(handles[0].rotated_version(), None);
 }
 
@@ -70,7 +118,15 @@ fn a_clock_set_back_cannot_hold_the_rotation_off() {
     let key_a = key();
     let public = [network(b"public")];
     let mut record = one_round(false, 1_000_000, 1_150_000, key_a);
-    let (verdict, handles) = due(&record.read(), &public, (100, MAXIMUM)).unwrap();
+    let (verdict, handles) = due(
+        &record.read(),
+        &public,
+        RoundTime {
+            now: 100,
+            maximum: MAXIMUM,
+        },
+    )
+    .unwrap();
     let verdict = verdict.unwrap();
     assert_eq!(verdict.transition(), Transition::Clamp);
     assert!(handles.is_empty(), "not due yet at 100");
@@ -91,7 +147,15 @@ fn a_clock_set_back_cannot_hold_the_rotation_off() {
 fn a_clamp_never_moves_a_deadline_later() {
     let key_a = key();
     let record = one_round(false, 1_000, 4_000, key_a);
-    let (verdict, _) = due(&record.read(), &[network(b"public")], (500, MAXIMUM)).unwrap();
+    let (verdict, _) = due(
+        &record.read(),
+        &[network(b"public")],
+        RoundTime {
+            now: 500,
+            maximum: MAXIMUM,
+        },
+    )
+    .unwrap();
     let verdict = verdict.unwrap();
     let (_, clamped) = verdict.next_schedules().next().unwrap();
     assert_eq!(
@@ -106,8 +170,15 @@ fn a_round_written_at_or_before_now_is_not_clamped() {
     let key_a = key();
     let record = one_round(false, 1_000, 900_000, key_a);
     for now in [1_000, 1_001] {
-        let (verdict, handles) =
-            due(&record.read(), &[network(b"public")], (now, MAXIMUM)).unwrap();
+        let (verdict, handles) = due(
+            &record.read(),
+            &[network(b"public")],
+            RoundTime {
+                now,
+                maximum: MAXIMUM,
+            },
+        )
+        .unwrap();
         assert!(verdict.is_none() && handles.is_empty(), "now {now}");
     }
 }
@@ -126,8 +197,15 @@ fn the_clamp_of_a_mailbox_that_is_no_longer_held_is_a_subject_and_its_round_is_n
             schedule(&[], vec![parts(50, 60, false, &[held_key])]),
         ),
     ]);
-    let (verdict, handles) =
-        due(&record.read(), std::slice::from_ref(&held), (100, MAXIMUM)).unwrap();
+    let (verdict, handles) = due(
+        &record.read(),
+        std::slice::from_ref(&held),
+        RoundTime {
+            now: 100,
+            maximum: MAXIMUM,
+        },
+    )
+    .unwrap();
     let verdict = verdict.unwrap();
     assert_eq!(
         verdict.subjects().collect::<Vec<_>>(),
@@ -155,7 +233,15 @@ fn the_clamp_of_a_mailbox_that_is_no_longer_held_is_a_subject_and_its_round_is_n
 fn a_mailbox_that_is_not_held_is_not_sealed_even_when_its_deadline_came() {
     let key_a = key();
     let record = one_round(false, 1_000, 5_000, key_a);
-    let (verdict, handles) = due(&record.read(), &[network(b"other")], (6_000, MAXIMUM)).unwrap();
+    let (verdict, handles) = due(
+        &record.read(),
+        &[network(b"other")],
+        RoundTime {
+            now: 6_000,
+            maximum: MAXIMUM,
+        },
+    )
+    .unwrap();
     assert!(verdict.is_none() && handles.is_empty());
 }
 
@@ -173,7 +259,15 @@ fn the_subjects_are_the_mailboxes_the_call_changes() {
             schedule(&[], vec![parts(1, 90_000, false, &[key_b])]),
         ),
     ]);
-    let (verdict, _) = due(&record.read(), &[changed.clone(), untouched], (10, MAXIMUM)).unwrap();
+    let (verdict, _) = due(
+        &record.read(),
+        &[changed.clone(), untouched],
+        RoundTime {
+            now: 10,
+            maximum: MAXIMUM,
+        },
+    )
+    .unwrap();
     assert_eq!(
         verdict.unwrap().subjects().collect::<Vec<_>>(),
         vec![&changed]
@@ -185,7 +279,10 @@ fn no_record_has_nothing_due() {
     let (verdict, handles) = due(
         &Record::absent().read(),
         &[network(b"public")],
-        (10, MAXIMUM),
+        RoundTime {
+            now: 10,
+            maximum: MAXIMUM,
+        },
     )
     .unwrap();
     assert!(verdict.is_none() && handles.is_empty());
@@ -195,7 +292,15 @@ fn no_record_has_nothing_due() {
 fn the_verdict_is_decided_from_the_bytes_of_the_whole_record() {
     let key_a = key();
     let record = one_round(false, 1_000, 5_000, key_a);
-    let (verdict, _) = due(&record.read(), &[network(b"public")], (5_000, MAXIMUM)).unwrap();
+    let (verdict, _) = due(
+        &record.read(),
+        &[network(b"public")],
+        RoundTime {
+            now: 5_000,
+            maximum: MAXIMUM,
+        },
+    )
+    .unwrap();
     assert_eq!(verdict.unwrap().read_bytes(), record.bytes().as_deref());
 }
 
@@ -204,7 +309,15 @@ fn a_clamp_that_would_leave_no_time_before_a_deadline_is_refused() {
     let key_a = key();
     let record = one_round(false, 1_000, 5_000, key_a);
     assert_eq!(
-        due(&record.read(), &[network(b"public")], (500, 0)).err(),
+        due(
+            &record.read(),
+            &[network(b"public")],
+            RoundTime {
+                now: 500,
+                maximum: 0
+            }
+        )
+        .err(),
         Some(RoundRefusal::Malformed(
             ScheduleMalformed::RoundNotBeforeDeadline
         ))

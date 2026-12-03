@@ -371,19 +371,18 @@ impl TwoNodes {
         nodes
     }
 
-    fn keys(&self) -> (Seed, AccountKeys) {
+    fn keys(&self) -> AccountKeys {
         let seed = Seed::from_provisioning(self.seed.as_bytes()).unwrap();
-        let keys = RecordSigner::new(&seed.identity().unwrap(), &seed.identity_pq().unwrap())
+        RecordSigner::new(&seed.identity().unwrap(), &seed.identity_pq().unwrap())
             .unwrap()
             .keys()
-            .clone();
-        (seed, keys)
+            .clone()
     }
 
     /// The `DeviceList` the node at `address` serves, verified under the
     /// account's keys.
     fn served(&self, address: &str) -> VerifiedOwnList {
-        let (seed, keys) = self.keys();
+        let keys = self.keys();
         runtime().block_on(async {
             let mut directory =
                 DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap());
@@ -391,7 +390,7 @@ impl TwoNodes {
                 .fetch_device_list(*keys.account_id().as_bytes())
                 .await
                 .unwrap()
-                .for_recovery(&seed)
+                .of_contact(&crate::another_account())
                 .unwrap();
             VerifiedOwnList::verify(bytes, &keys).unwrap()
         })
@@ -399,7 +398,7 @@ impl TwoNodes {
 
     /// The version of the `DeviceList` that the first device kept.
     fn kept_version(&self) -> u64 {
-        let (_, keys) = self.keys();
+        let keys = self.keys();
         open(&self.first_profile)
             .published_records(keys.account_id())
             .unwrap()

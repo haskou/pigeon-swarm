@@ -1,0 +1,10 @@
+error[E0624]: method `vault` is private
+ --> tests/ui/fail/draft_mailboxes_vault_is_crate_private.rs:6:29
+  |
+6 |     let _ = DraftMailboxes::vault;
+  |                             ^^^^^ private method
+  |
+ ::: src/linking/new_device_side/new_device/draft.rs
+  |
+  |     pub(crate) const fn vault(&self) -> &SharedVault {
+  |     ------------------------------------------------ private method defined here

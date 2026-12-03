@@ -63,6 +63,15 @@ impl NetworkNodes {
     }
 }
 
+/// The two draws of a re-check: the interval between checks and the node a
+/// check asks. They are two uses of the draw and never one value.
+pub(crate) struct RecheckDraws<D> {
+    /// The draw of the interval before a check.
+    pub(crate) interval: D,
+    /// The draw of the node a check asks.
+    pub(crate) node: D,
+}
+
 /// The re-check of the own `DeviceList` of one profile, over the networks it
 /// is in. Made by [`Messenger::own_list_recheck`](crate::Messenger::own_list_recheck),
 /// whose draws are the only ones a product build uses ([`RecheckDraw`]).
@@ -85,16 +94,18 @@ impl<'borrow, C: DirectoryConnector> OwnListRecheck<'borrow, C> {
     /// per use). `wall_clock` is read once per process for the start time of the
     /// hedge context (ADR 0013 section 3.2).
     pub(crate) fn of_profile(
-        (profile, connector): (&'borrow Profile, &'borrow C),
+        profile: &'borrow Profile,
+        connector: &'borrow C,
         wall_clock: &Arc<dyn Clock>,
         monotonic: Arc<dyn MonotonicClock>,
-        (networks, settings): (Vec<NetworkNodes>, RecheckSettings),
+        networks: Vec<NetworkNodes>,
+        settings: RecheckSettings,
     ) -> Self {
-        let draws = (
-            RecheckDraw::interval(profile, Arc::clone(wall_clock)),
-            RecheckDraw::node(profile, Arc::clone(wall_clock)),
-        );
-        Self::new((profile, connector), monotonic, networks, settings, draws)
+        let draws = RecheckDraws {
+            interval: RecheckDraw::interval(profile, Arc::clone(wall_clock)),
+            node: RecheckDraw::node(profile, Arc::clone(wall_clock)),
+        };
+        Self::new(profile, connector, monotonic, networks, settings, draws)
     }
 }
 
@@ -102,19 +113,20 @@ impl<'borrow, C: DirectoryConnector, D: UniformDraw> OwnListRecheck<'borrow, C, 
     /// A locked re-check of `networks`. `draws` are the draws of the interval
     /// and of the node: the product passes its two [`RecheckDraw`]s.
     pub(crate) fn new(
-        (profile, connector): (&'borrow Profile, &'borrow C),
+        profile: &'borrow Profile,
+        connector: &'borrow C,
         monotonic: Arc<dyn MonotonicClock>,
         networks: Vec<NetworkNodes>,
         settings: RecheckSettings,
-        (interval_draw, node_draw): (D, D),
+        draws: RecheckDraws<D>,
     ) -> Self {
         Self {
             profile,
             connector,
             monotonic,
             networks,
-            schedule: Mutex::new(RecheckSchedule::new(settings, interval_draw)),
-            node_draw,
+            schedule: Mutex::new(RecheckSchedule::new(settings, draws.interval)),
+            node_draw: draws.node,
             tick: RECHECK_TICK,
         }
     }
@@ -200,7 +212,8 @@ impl<'borrow, C: DirectoryConnector, D: UniformDraw> OwnListRecheck<'borrow, C, 
             self.connector,
             &self.node_draw,
             self.nodes_of(network),
-            (account_id, records.identity_doc().keys()),
+            account_id,
+            records.identity_doc().keys(),
         )
         .await
     }

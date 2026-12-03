@@ -1,0 +1,13 @@
+error[E0603]: module `mailbox_vault` is private
+ --> tests/ui/fail/mailbox_vault_is_crate_private.rs:5:17
+  |
+5 | use pigeon_sdk::mailbox_vault::MailboxVault as _;
+  |                 ^^^^^^^^^^^^^  ------------ trait `MailboxVault` is not publicly re-exported
+  |                 |
+  |                 private module
+  |
+note: the module `mailbox_vault` is defined here
+ --> src/lib.rs
+  |
+  | pub(crate) mod mailbox_vault;
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

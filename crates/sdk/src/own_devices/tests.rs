@@ -19,7 +19,7 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
 };
 
-use super::{OwnDeviceRow, OwnDeviceState, refuse_signing_unless_allowed, rows_from};
+use super::{OwnDeviceRow, OwnDeviceState, refuse_signing_unless_allowed};
 use crate::{device_account::DeviceAccount, error::SdkError, profile::Profile, test_signing};
 
 const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
@@ -112,7 +112,7 @@ fn rows_of(held: &DeviceSet, own: &DeviceAuthPublicKey) -> Vec<OwnDeviceRow> {
     .unwrap()
     .account_id()
     .unwrap();
-    rows_from(
+    OwnDeviceRow::rows_for_test(
         held,
         &ObservedSet::empty(account_id),
         &SdkDeviceAuthPublicKey::from_crypto(*own),

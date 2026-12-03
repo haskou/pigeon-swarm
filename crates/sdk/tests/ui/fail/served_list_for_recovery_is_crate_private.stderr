@@ -1,0 +1,10 @@
+error[E0624]: method `for_recovery` is private
+ --> tests/ui/fail/served_list_for_recovery_is_crate_private.rs:6:31
+  |
+6 |     let _ = ServedDeviceList::for_recovery;
+  |                               ^^^^^^^^^^^^ private method
+  |
+ ::: src/directory/served_list.rs
+  |
+  |     pub(crate) fn for_recovery(self, seed: &Seed) -> Result<Vec<u8>, SdkError> {
+  |     -------------------------------------------------------------------------- private method defined here

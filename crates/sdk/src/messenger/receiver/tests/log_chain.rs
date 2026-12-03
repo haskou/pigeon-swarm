@@ -9,7 +9,7 @@ use pigeon_crypto::error::RecordError;
 
 use super::doubles::{Fixture, Node, ScriptedOpens, Step};
 use crate::{
-    error::{SdkError, TransportError},
+    error::{RecordCause, SdkError, TransportError},
     profile::{ReceiveError, tests::log_capture::Capture},
 };
 
@@ -24,7 +24,9 @@ async fn a_blob_refused_for_a_record_logs_the_record_cause_under_the_refusal() {
     opens.script(
         &blob,
         &[Step::Refuses(|| {
-            ReceiveError::Records(SdkError::OwnRecordInvalid(RecordError::WrongAccount))
+            ReceiveError::Records(SdkError::OwnRecordInvalid(RecordCause(
+                RecordError::WrongAccount,
+            )))
         })],
     );
     let mut receiver = fixture.receiver_opening(&node, Box::new(opens));
@@ -38,7 +40,7 @@ async fn a_blob_refused_for_a_record_logs_the_record_cause_under_the_refusal() {
     );
     let chain = format!(
         "{}: {}",
-        SdkError::OwnRecordInvalid(RecordError::WrongAccount),
+        SdkError::OwnRecordInvalid(RecordCause(RecordError::WrongAccount)),
         RecordError::WrongAccount
     );
     assert_eq!(logged.matches(&chain).count(), 1, "{logged}");

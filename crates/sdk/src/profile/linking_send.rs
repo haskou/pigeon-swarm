@@ -21,7 +21,7 @@ use pigeon_store::own_mailboxes;
 
 use super::{Profile, UserAuthorization};
 use crate::{
-    error::SdkError,
+    error::{SdkError, StoreCause},
     linking::{
         CarriedGrant, ConfirmedOffer, GrantSender, OwnDevice, OwnProfilePart, ProvisioningReceipt,
         SendError,
@@ -90,13 +90,13 @@ impl Profile {
     /// device's own grants are entries whose sender is itself).
     fn own_write_grants(&self, sender: GrantSender) -> Result<Vec<CarriedGrant>, SendError> {
         let networks = own_mailboxes::networks(&self.database)
-            .map_err(|error| device_unreadable(SdkError::Store(error)))?;
+            .map_err(|error| device_unreadable(SdkError::Store(StoreCause(error))))?;
         let mut grants = Vec::with_capacity(networks.len());
         for network in networks {
             // The store named this network a moment ago, so a record that is
             // gone at load is a local fault, never a mailbox to leave out.
             let mailbox = load_own_mailbox_or_fault(self, &network)
-                .map_err(|error| device_unreadable(SdkError::Store(error)))?;
+                .map_err(|error| device_unreadable(SdkError::Store(StoreCause(error))))?;
             grants.push(CarriedGrant::new(sender, mailbox.write_grant()));
         }
         Ok(grants)

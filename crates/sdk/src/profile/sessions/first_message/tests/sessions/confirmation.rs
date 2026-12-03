@@ -23,7 +23,10 @@ use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 use super::{grants, send_conflict::OtherHandle, *};
 use crate::scripted::device_list_fetches;
 use crate::{
-    port::DirectoryNode, profile::sessions::device_send::test_hook, scripted::ScriptedNode,
+    error::{PeerBundleCause, PeerRecordKind},
+    port::DirectoryNode,
+    profile::sessions::device_send::test_hook,
+    scripted::ScriptedNode,
 };
 
 /// Alice's own device, the only entry of the list she published.
@@ -273,13 +276,17 @@ async fn no_reply_goes_to_a_device_the_fetched_list_revokes() {
     assert!(
         matches!(
             refused,
-            Err(SdkError::PeerBundle(DirectoryError::DeviceNotActive))
+            Err(SdkError::PeerBundle(PeerBundleCause(
+                DirectoryError::DeviceNotActive
+            )))
         ),
         "{refused:?}"
     );
     assert!(matches!(
         grant,
-        Err(SdkError::PeerBundle(DirectoryError::DeviceNotActive))
+        Err(SdkError::PeerBundle(PeerBundleCause(
+            DirectoryError::DeviceNotActive
+        )))
     ));
     assert_eq!(bundle_fetches(&alice.served), 0, "no new session either");
     assert_eq!(
@@ -311,7 +318,9 @@ async fn a_reply_never_uses_a_session_created_by_a_stale_first_message_for_the_c
     assert!(
         matches!(
             refused,
-            Err(SdkError::PeerBundle(DirectoryError::DeviceNotActive))
+            Err(SdkError::PeerBundle(PeerBundleCause(
+                DirectoryError::DeviceNotActive
+            )))
         ),
         "{refused:?}"
     );
@@ -360,7 +369,9 @@ async fn an_older_answer_that_revokes_the_key_drops_the_message_and_is_kept() {
     assert!(
         matches!(
             refused,
-            Err(SdkError::PeerBundle(DirectoryError::DeviceNotActive))
+            Err(SdkError::PeerBundle(PeerBundleCause(
+                DirectoryError::DeviceNotActive
+            )))
         ),
         "{refused:?}"
     );
@@ -401,7 +412,9 @@ async fn a_fork_of_the_held_list_never_confirms() {
     assert!(
         !matches!(
             refused,
-            Err(SdkError::PeerBundle(DirectoryError::DeviceNotActive))
+            Err(SdkError::PeerBundle(PeerBundleCause(
+                DirectoryError::DeviceNotActive
+            )))
         ),
         "a fork is not a revocation: {refused:?}"
     );
@@ -504,7 +517,7 @@ async fn a_fork_that_teaches_a_revocation_is_stored_and_never_confirms() {
         matches!(
             refused,
             Err(SdkError::PeerEquivocation {
-                kind: RecordKind::DeviceList
+                kind: PeerRecordKind(RecordKind::DeviceList)
             })
         ),
         "{refused:?}"
@@ -630,7 +643,9 @@ async fn a_revocation_stored_in_the_gap_before_the_confirmation_deletes_the_reco
     assert!(
         matches!(
             refused,
-            Err(SdkError::PeerBundle(DirectoryError::DeviceNotActive))
+            Err(SdkError::PeerBundle(PeerBundleCause(
+                DirectoryError::DeviceNotActive
+            )))
         ),
         "{refused:?}"
     );

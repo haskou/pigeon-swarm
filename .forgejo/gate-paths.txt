@@ -15,5 +15,6 @@ rustfmt.toml
 REUSE.toml
 .config/
 .forgejo/
+.github/
 tools/
 e2e/

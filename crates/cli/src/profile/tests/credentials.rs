@@ -55,9 +55,8 @@ fn opens_with(directory: &tempfile::TempDir, password: &str) -> bool {
 fn is_wrong_password_or_factor(result: &Result<impl Sized, CommandError>) -> bool {
     matches!(
         result,
-        Err(CommandError::Profile(ProfileError::Protection(
-            LocalProtectionError::WrongPasswordOrFactor
-        )))
+        Err(CommandError::Profile(ProfileError::Protection(cause)))
+            if cause.to_string() == LocalProtectionError::WrongPasswordOrFactor.to_string()
     )
 }
 

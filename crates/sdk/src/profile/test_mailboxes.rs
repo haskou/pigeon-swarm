@@ -17,10 +17,8 @@ pub(crate) fn add_own_mailbox(profile: &Profile, network: &[u8]) {
         .create_mailbox_with_keys(
             &profile.database,
             &NetworkId::new(network.to_vec()).unwrap(),
-            (
-                &MailboxKey::generate_for_tests().unwrap(),
-                &MailboxWriteKey::generate_for_tests().unwrap(),
-            ),
+            &MailboxKey::generate_for_tests().unwrap(),
+            &MailboxWriteKey::generate_for_tests().unwrap(),
             1,
         )
         .unwrap();

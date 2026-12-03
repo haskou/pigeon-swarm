@@ -14,8 +14,8 @@ use pigeon_store::{
 
 use super::{
     activation::{
-        DEVICE, INITIATOR, LISTED_VERSION, activate_facts, database_path, device, listed, names,
-        still_holds_everything,
+        DEVICE, INITIATOR, LISTED_VERSION, account_of as activation_account_of, activate_facts,
+        database_path, device, listed, names, still_holds_everything,
     },
     carried_grants::{carried, grant_records, networks, staging_database, write_key},
     drafted, network, seed,
@@ -28,9 +28,7 @@ use crate::{
 /// The account of a seed other than the one the tests link.
 fn account_of(seed_text: &[u8; 64]) -> AccountId {
     let seed = crate::test_seed::from_provisioning(seed_text).expect("a canonical seed");
-    *pigeon_core::account::seed_account_keys(&seed)
-        .unwrap()
-        .account_id()
+    activation_account_of(&seed)
 }
 
 const FRIEND: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();

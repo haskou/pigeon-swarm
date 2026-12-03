@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The scripted node of the linking fixtures: it serves what a test chose, the
 //! way a wrong or hostile node would, and records what the devices put. Part of
-//! the one `test_support` source (see `super::accounts`).
+//! `test_support` (see `super::accounts`).
 
 #![allow(
     clippy::unused_async_trait_impl,
@@ -29,7 +29,7 @@ use pigeon_proto::mailbox_v1::{
 };
 use zeroize::Zeroizing;
 
-use super::sdk::{
+use crate::{
     error::TransportError,
     linking_code::LinkingCode,
     port::{LinkingConnector, LinkingNode, SendPermit},

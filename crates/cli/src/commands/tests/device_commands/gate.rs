@@ -17,7 +17,7 @@ use crate::{
 };
 
 fn key_store(error: FactorError) -> ProfileError {
-    ProfileError::Protection(LocalProtectionError::Factor(error))
+    ProfileError::from(LocalProtectionError::Factor(error))
 }
 
 #[test]
@@ -51,7 +51,7 @@ fn a_key_store_that_cannot_answer_at_the_gate_is_never_a_wrong_password() {
 
 #[test]
 fn a_refused_key_wrap_at_the_gate_is_the_wrong_password() {
-    let refused = wrong_password(ProfileError::Protection(LocalProtectionError::Malformed));
+    let refused = wrong_password(ProfileError::from(LocalProtectionError::Malformed));
     assert!(
         matches!(refused, CommandError::WrongPassword),
         "{refused:?}"

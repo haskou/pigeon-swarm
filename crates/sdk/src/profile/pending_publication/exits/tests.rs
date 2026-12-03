@@ -7,12 +7,14 @@
 //! `tests/it/recovery/publication_exits.rs`. A real profile and real signed
 //! messages.
 
+use pigeon_core::error::CoreError;
 use pigeon_core::registration::{
     resign::{RESIGN_WINDOW, Reported, SignedFloor, Stale},
     retired::{KEEP_SECONDS, NOT_YET_PUBLISHED},
 };
 use pigeon_crypto::{
-    identity_records::device_list::DeviceSet, prekey_batch::generate_one_time_prekeys,
+    error::DirectoryError, identity_records::device_list::DeviceSet,
+    prekey_batch::generate_one_time_prekeys,
 };
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
 use zeroize::Zeroizing;
@@ -21,13 +23,14 @@ use super::super::{
     not_formatted::{NotDebug, NotDisplay},
     tests::{disk, publication, publication_at},
 };
-use super::replacement::HeldSet;
-use super::{Exit, after_resign, numbers_for, require_unchanged, resign, stale_floor, write};
-use crate::profile::pending_publication::tests::floor;
-use crate::profile::pending_publication::tests::ids_of;
+use super::{
+    Exit, after_resign, numbers_for, replacement::HeldSet, require_unchanged, resign, stale_floor,
+    write,
+};
+use crate::profile::pending_publication::tests::{floor, held_now, ids_of};
 use crate::{
     directory::DirectoryClient,
-    error::{SdkError, TransportError},
+    error::{CoreCause, SdkError, TransportError},
     new_device_draft::PublishKeysError,
     profile::{
         NodeFaultCause, ProfileError,
@@ -35,9 +38,8 @@ use crate::{
         pending_publication::{
             PendingPublication, PublicationState, RECORD_NAME,
             first_refusal::{self, record_first_refusal},
-            retired::StoredRetired,
+            retired::{StoredRetired, WipedDevice, wipe_due},
             signed_floor::{SIGNED_FLOOR_RECORD_NAME, StoredFloor},
-            wipe_retired_prekeys,
         },
     },
     scripted::ScriptedNode,
@@ -164,15 +166,7 @@ fn retired_list(profile: &crate::profile::Profile) -> StoredRetired {
 }
 
 fn held_set(profile: &crate::profile::Profile) -> HeldSet {
-    let held = profile
-        .vault
-        .sealed_prekeys(
-            &profile.database,
-            profile.signer().registration_id(),
-            profile.device_id().to_crypto(),
-        )
-        .unwrap()
-        .unwrap();
+    let held = held_now(profile);
     HeldSet {
         prekeys: held.prekeys,
         sealed: held.sealed,
@@ -194,7 +188,9 @@ fn a_write_replaces_the_record_raises_the_counter_and_replaces_the_held_set_toge
         profile,
         &kept,
         &resigned,
-        (&stored, &retired_list(profile), &held),
+        &stored,
+        &retired_list(profile),
+        &held,
         Exit::Resign,
     )
     .unwrap();
@@ -234,7 +230,9 @@ fn a_lost_compare_and_swap_of_the_held_set_rolls_back_the_record_and_the_counter
         profile,
         &kept,
         &resigned,
-        (&stored, &retired_list(profile), &held),
+        &stored,
+        &retired_list(profile),
+        &held,
         Exit::Resign,
     );
 
@@ -270,7 +268,9 @@ fn a_write_over_a_record_that_is_no_longer_the_one_sent_changes_nothing() {
         profile,
         &resigned,
         &resigned,
-        (&stored, &retired_list(profile), &held),
+        &stored,
+        &retired_list(profile),
+        &held,
         Exit::Resign,
     );
 
@@ -528,7 +528,15 @@ async fn a_kept_bundle_that_does_not_verify_is_not_signed_again() {
     )
     .await;
 
-    assert!(matches!(outcome, Err(PublishKeysError::Sdk(_))));
+    assert!(
+        matches!(
+            outcome,
+            Err(PublishKeysError::Sdk(SdkError::Core(CoreCause(
+                CoreError::Directory(DirectoryError::InvalidSignature)
+            ))))
+        ),
+        "the kept bundle fails its signature: {outcome:?}"
+    );
     assert_eq!(
         *scene
             .profile
@@ -564,22 +572,11 @@ async fn a_bundle_that_is_signed_again_keeps_every_public_field_but_the_version_
 #[tokio::test]
 async fn a_batch_that_is_signed_again_has_new_ids_and_the_private_halves_of_both_stay_held() {
     let mut resending = Resending::serving(listing_the_device);
-    let kept_ids: Vec<u32> = resending
-        .kept
-        .batch
-        .one_time_prekeys
-        .iter()
-        .map(|key| key.id)
-        .collect();
+    let kept_ids = ids_of(&resending.kept);
 
     let signed = resending.resign().await.unwrap();
 
-    let new_ids: Vec<u32> = signed
-        .batch
-        .one_time_prekeys
-        .iter()
-        .map(|key| key.id)
-        .collect();
+    let new_ids = ids_of(&signed);
     assert_eq!(new_ids.len(), kept_ids.len(), "the kept count");
     assert!(
         new_ids.iter().all(|id| !kept_ids.contains(id)),
@@ -589,7 +586,7 @@ async fn a_batch_that_is_signed_again_has_new_ids_and_the_private_halves_of_both
     for id in kept_ids.iter().chain(&new_ids) {
         assert!(held.contains(id), "the private half of {id} is held");
     }
-    // 2.6 rule 4: a later batch must never draw an id this one published.
+    // A later batch must never draw an id this one published.
     let used = resending.scene.profile.used_prekey_ids().unwrap();
     for id in &new_ids {
         assert!(used.contains(*id), "the id {id} is claimed in the profile");
@@ -769,13 +766,13 @@ async fn an_o2_resign_retires_the_replaced_batch_at_stamp_0_and_the_finish_stamp
             .all(|entry| entry.stamp == FINISHED_AT),
         "stamped at the finish: {stamped:?}"
     );
-    wipe_retired_prekeys(
+    wipe_due(
         &profile.database,
-        (
-            &profile.vault,
-            profile.signer().registration_id(),
-            profile.device_id().to_crypto(),
-        ),
+        &WipedDevice {
+            vault: &profile.vault,
+            registration_id: profile.signer().registration_id(),
+            device_id: profile.device_id().to_crypto(),
+        },
         &pigeon_platform::clock::ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS),
     )
     .unwrap();

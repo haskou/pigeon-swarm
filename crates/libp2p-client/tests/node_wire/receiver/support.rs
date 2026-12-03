@@ -15,8 +15,7 @@ use pigeon_libp2p_client::{
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_sdk::{
-    ContactCard, InboxOutcome, MailboxVault as _, Messenger, NodeRoles, Profile, PublishRequest,
-    Receiver,
+    ContactCard, InboxOutcome, Messenger, NodeRoles, Profile, PublishRequest, Receiver,
     error::TransportError,
     messenger::{Delivery, MIN_RECEIVE_POLL_INTERVAL, SendReport},
     port::{DirectoryConnector, NodeConnector, OwnIntroQueue},
@@ -221,8 +220,22 @@ where
     let accepted = bob.accept(&alice.card).await;
     assert!(accepted.delivered_to_all());
     alice.next_control().await;
-    assert_eq!(alice.contact.profile.received_grants().unwrap().len(), 1);
-    let bob_grants = || bob.contact.profile.received_grants().unwrap().len();
+    assert_eq!(
+        alice
+            .contact
+            .profile
+            .received_grants_for_test()
+            .unwrap()
+            .len(),
+        1
+    );
+    let bob_grants = || {
+        bob.contact
+            .profile
+            .received_grants_for_test()
+            .unwrap()
+            .len()
+    };
     assert_eq!(
         bob_grants(),
         0,
@@ -253,7 +266,11 @@ where
 /// The blobs of the mailbox of `contact` at `address`, read with its mailbox key
 /// on a connection of its own.
 pub async fn mailbox_blobs(address: &str, contact: &Contact) -> Vec<Vec<u8>> {
-    let mailbox = contact.profile.load(&network()).unwrap().unwrap();
+    let mailbox = contact
+        .profile
+        .mailbox_for_test(&network())
+        .unwrap()
+        .unwrap();
     let mut node = Libp2pNode::<ClassU>::connect(address).await.unwrap();
     pigeon_sdk::port::OwnMailboxNode::fetch(&mut node, mailbox.mailbox_key())
         .await
@@ -280,7 +297,7 @@ pub async fn write_as_grantee(
     owner: &Contact,
     blob: Vec<u8>,
 ) -> Result<(), TransportError> {
-    let mailbox = owner.profile.load(&network()).unwrap().unwrap();
+    let mailbox = owner.profile.mailbox_for_test(&network()).unwrap().unwrap();
     let mut node = Libp2pNode::<ClassN>::connect(address).await.unwrap();
     write_on(&mut node, mailbox.mailbox_id(), &blob, owner).await
 }
@@ -292,7 +309,7 @@ pub async fn write_on(
     blob: &[u8],
     owner: &Contact,
 ) -> Result<(), TransportError> {
-    let mailbox = owner.profile.load(&network()).unwrap().unwrap();
+    let mailbox = owner.profile.mailbox_for_test(&network()).unwrap().unwrap();
     let sender = TestSender::new();
     pigeon_sdk::port::OutboundNode::put(
         node,

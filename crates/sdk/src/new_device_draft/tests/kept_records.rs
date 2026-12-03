@@ -23,6 +23,7 @@ use super::{
     drafted, network, seed,
 };
 use crate::{
+    error::RecordCause,
     new_device_draft::{ActivationError, activate::LinkedFacts},
     profile::Profile,
 };
@@ -191,7 +192,7 @@ fn an_identity_doc_with_the_classical_key_and_a_foreign_ml_dsa_87_key_is_refused
         assert!(
             matches!(
                 refused,
-                ActivationError::OwnRecordsInvalid(RecordError::WrongAccount)
+                ActivationError::OwnRecordsInvalid(RecordCause(RecordError::WrongAccount))
             ),
             "{name}: {refused:?}"
         );

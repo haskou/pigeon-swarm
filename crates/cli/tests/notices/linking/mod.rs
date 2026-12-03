@@ -402,7 +402,7 @@ impl Scene {
                 .fetch_device_list(*keys.account_id().as_bytes())
                 .await
                 .unwrap()
-                .for_recovery(&seed)
+                .of_contact(&crate::another_account())
                 .unwrap();
             VerifiedOwnList::verify(bytes, &keys).unwrap()
         })

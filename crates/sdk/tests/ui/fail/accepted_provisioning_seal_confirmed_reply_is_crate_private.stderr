@@ -1,0 +1,15 @@
+error[E0624]: method `seal_confirmed_reply` is private
+ --> tests/ui/fail/accepted_provisioning_seal_confirmed_reply_is_crate_private.rs:7:35
+  |
+7 |       let _ = AcceptedProvisioning::seal_confirmed_reply;
+  |                                     ^^^^^^^^^^^^^^^^^^^^ private method
+  |
+ ::: src/linking/new_device_side/receive/seal.rs
+  |
+  | /     pub(crate) fn seal_confirmed_reply(
+  | |         &mut self,
+  | |         fresh: &FreshDeviceList,
+  | |         device_key: &DeviceAuthPublicKey,
+  | |         grants: &[WriteGrant],
+  | |     ) -> Result<Vec<u8>, SealReplyError> {
+  | |________________________________________- private method defined here

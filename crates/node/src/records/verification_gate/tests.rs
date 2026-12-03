@@ -58,12 +58,12 @@ fn the_defaults_start() {
 
 #[test]
 fn limit_and_queue_at_each_range_end_start() {
-    let top_jobs = DIRECTORY_JOBS_RANGE.1;
+    let top_jobs = *DIRECTORY_JOBS_RANGE.end();
     for (limit, queue) in [
-        (LIMIT_RANGE.0, QUEUE_RANGE.0),
-        (LIMIT_RANGE.1, QUEUE_RANGE.1),
-        (LIMIT_RANGE.0, QUEUE_RANGE.1),
-        (LIMIT_RANGE.1, QUEUE_RANGE.0),
+        (*LIMIT_RANGE.start(), *QUEUE_RANGE.start()),
+        (*LIMIT_RANGE.end(), *QUEUE_RANGE.end()),
+        (*LIMIT_RANGE.start(), *QUEUE_RANGE.end()),
+        (*LIMIT_RANGE.end(), *QUEUE_RANGE.start()),
     ] {
         let limits = VerificationLimits::new(Some(limit), queue, top_jobs, None);
         assert!(limits.is_ok(), "limit {limit}, queue {queue}");
@@ -74,9 +74,9 @@ fn limit_and_queue_at_each_range_end_start() {
 fn one_above_each_range_end_stops_the_start() {
     assert_eq!(
         flag_refused(VerificationLimits::new(
-            Some(LIMIT_RANGE.1 + 1),
+            Some(*LIMIT_RANGE.end() + 1),
             DEFAULT_QUEUE,
-            DIRECTORY_JOBS_RANGE.1,
+            *DIRECTORY_JOBS_RANGE.end(),
             None
         )),
         "--max-concurrent-record-verifications"
@@ -84,8 +84,8 @@ fn one_above_each_range_end_stops_the_start() {
     assert_eq!(
         flag_refused(VerificationLimits::new(
             Some(1),
-            QUEUE_RANGE.1 + 1,
-            DIRECTORY_JOBS_RANGE.1,
+            *QUEUE_RANGE.end() + 1,
+            *DIRECTORY_JOBS_RANGE.end(),
             None
         )),
         "--max-queued-record-verifications"
@@ -94,7 +94,7 @@ fn one_above_each_range_end_stops_the_start() {
         flag_refused(VerificationLimits::new(
             Some(1),
             DEFAULT_QUEUE,
-            DIRECTORY_JOBS_RANGE.1 + 1,
+            *DIRECTORY_JOBS_RANGE.end() + 1,
             None
         )),
         "--max-directory-jobs"
@@ -140,7 +140,7 @@ fn the_blocking_thread_cap_covers_both_job_bounds_and_the_sweep() {
     // The pair check wants the job bound above the limit plus the queue, so the
     // smallest bound this pair accepts is one more than their sum.
     let smallest_jobs = limit + queue + 1;
-    for jobs in [smallest_jobs, 256, DIRECTORY_JOBS_RANGE.1] {
+    for jobs in [smallest_jobs, 256, *DIRECTORY_JOBS_RANGE.end()] {
         let limits = VerificationLimits::new(Some(limit), queue, jobs, None).unwrap();
         // One thread for each job of both classes, plus the intro expiry sweep.
         assert_eq!(

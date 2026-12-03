@@ -23,6 +23,8 @@ use pigeon_platform::{
 };
 use pigeon_store::key_files::ProfileRemoved;
 
+use crate::error::StoreCause;
+
 use super::*;
 use crate::recovery::discard::discard_through;
 use crate::test_files::sibling;
@@ -217,7 +219,9 @@ fn a_database_file_that_cannot_be_removed_keeps_the_key_file_and_the_locators() 
 
     assert!(matches!(
         result,
-        Err(ProfileError::Store(StoreError::Io(io::ErrorKind::Other)))
+        Err(ProfileError::Store(StoreCause(StoreError::Io(
+            io::ErrorKind::Other
+        ))))
     ));
     assert!(sibling(&path, ".rootkey").exists());
     assert!(sibling(&path, ".locator-01").exists());

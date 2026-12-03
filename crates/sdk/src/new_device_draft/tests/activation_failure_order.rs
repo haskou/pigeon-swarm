@@ -26,6 +26,7 @@ use super::{
     drafted,
 };
 use crate::{
+    error::StoreCause,
     mailbox_vault::MailboxVault as _,
     new_device_draft::{ActivationError, activate::Ports, secrets::locked},
     profile::{Profile, environment::ProfileEnvironment},
@@ -58,7 +59,7 @@ fn failing_at(drafted: &Drafted, expected: fn(&StoreError) -> bool) {
     let result = activate(drafted, &database);
 
     match result {
-        Err(ActivationError::Step(error)) => assert!(expected(&error), "{error:?}"),
+        Err(ActivationError::Step(StoreCause(error))) => assert!(expected(&error), "{error:?}"),
         Err(other) => panic!("another error: {other:?}"),
         Ok(_) => panic!("activated"),
     }
@@ -97,6 +98,7 @@ fn a_mailbox_that_does_not_open_fails_the_mailbox_step_and_cleans_up() {
     theirs
         .draft
         .mailboxes()
+        .vault()
         .create(&SdkNetworkId::from_proto(public.clone()), &SystemClock)
         .unwrap();
     let foreign = locked(&theirs.items).mailboxes.remove(&public).unwrap();
@@ -183,9 +185,9 @@ fn an_activation_whose_promotion_fails_returns_no_profile_and_leaves_no_file() {
     assert!(
         matches!(
             failed,
-            Err(ActivationError::Step(StoreError::Io(
+            Err(ActivationError::Step(StoreCause(StoreError::Io(
                 io::ErrorKind::PermissionDenied
-            )))
+            ))))
         ),
         "{:?}",
         failed.err()
@@ -217,8 +219,8 @@ fn an_activation_whose_directory_sync_fails_is_written_unsynced_and_erases_the_d
     assert!(
         matches!(
             failed,
-            Err(ActivationError::WrittenUnsynced(StoreError::Io(
-                io::ErrorKind::InvalidInput
+            Err(ActivationError::WrittenUnsynced(StoreCause(
+                StoreError::Io(io::ErrorKind::InvalidInput)
             )))
         ),
         "{:?}",

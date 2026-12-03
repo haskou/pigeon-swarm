@@ -24,6 +24,7 @@ use crate::{
         CommandError,
         linking::{Interrupt, Lines, LinkingFailure, gate, offer, send_and_list},
         receive, send,
+        sinks::Sinks,
     },
     input::read_input,
     notice_support::reopen,
@@ -93,6 +94,18 @@ impl SharedNotes {
     }
 }
 
+/// The `approve-link` arguments of `approver`, on its own node.
+fn approve_args(approver: &OneDevice) -> ApproveLinkArgs {
+    ApproveLinkArgs {
+        profile: ProfileArgs {
+            profile: approver.first_profile.clone(),
+            password_file: None,
+        },
+        node: approver.address.clone(),
+        network: NetworkIdBytes(b"public".to_vec()),
+    }
+}
+
 #[test]
 fn an_ordinary_message_that_arrives_while_approve_link_waits_is_shown_by_the_next_receive() {
     let approver = account_with_one_device();
@@ -111,14 +124,7 @@ fn an_ordinary_message_that_arrives_while_approve_link_waits_is_shown_by_the_nex
         to: card_file,
         card_out: None,
     };
-    let approving = ApproveLinkArgs {
-        profile: ProfileArgs {
-            profile: approver.first_profile.clone(),
-            password_file: None,
-        },
-        node: approver.address.clone(),
-        network: NetworkIdBytes(b"public".to_vec()),
-    };
+    let approving = approve_args(&approver);
 
     let (waited, sent) = run_bounded(async {
         let invitation = NewDeviceLinking::publish(
@@ -149,9 +155,14 @@ fn an_ordinary_message_that_arrives_while_approve_link_waits_is_shown_by_the_nex
         let wait = Box::pin(send_and_list(
             &approving,
             &profile,
-            (offered.confirm_displayed_match(), authorization),
-            (&mut lines, &mut interrupt),
-            (&mut out, &mut notes),
+            offered.confirm_displayed_match(),
+            authorization,
+            &mut lines,
+            &mut interrupt,
+            Sinks {
+                notes: &mut notes,
+                output: &mut out,
+            },
         ));
         let send_meanwhile = async {
             watched.until_they_hold(SENT_LINE).await;

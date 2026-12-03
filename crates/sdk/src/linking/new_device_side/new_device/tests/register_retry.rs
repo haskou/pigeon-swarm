@@ -33,8 +33,8 @@ use pigeon_store::own_mailboxes::OwnMailbox;
 
 use super::{
     super::{
-        DeviceDraft, DeviceDrafter, NEW_DEVICE_WAIT, ProvisionedSeed, REPLY_DEADLINE, ReplyOutcome,
-        WipeReason,
+        DeviceDraft, DeviceDrafter, DraftMailboxes, NEW_DEVICE_WAIT, ProvisionedSeed,
+        REPLY_DEADLINE, ReplyOutcome, WipeReason,
         draft::SdkDraft,
         ports::{RegisteredGrants, SdkReply, sdk_error},
     },
@@ -47,7 +47,7 @@ use crate::{
         LinkingError,
         test_support::{Existing, ManualMonotonic, manual_clock},
     },
-    mailbox_vault::{MailboxVault, SendPermit, SharedVault, sealed},
+    mailbox_vault::{MailboxVault, SendPermit, SharedVault},
     new_device_draft::{MemoryDrafter, ProfileEnvironment},
     registration::retry::RetrySchedule,
 };
@@ -453,8 +453,6 @@ struct RefusesTheSecondSend {
     asked: AtomicUsize,
 }
 
-impl sealed::Sealed for RefusesTheSecondSend {}
-
 impl MailboxVault for RefusesTheSecondSend {
     fn refuse_when_removed(&self) -> Result<SendPermit<'_>, SdkError> {
         if self.asked.fetch_add(1, Ordering::SeqCst) == 1 {
@@ -505,7 +503,7 @@ impl MailboxVault for RefusesTheSecondSend {
 
 /// The draft of a device whose vault is [`RefusesTheSecondSend`].
 struct RemovedMeanwhile {
-    vault: SharedVault,
+    mailboxes: DraftMailboxes,
     device_key: SdkDeviceAuthPublicKey,
     _keys: Box<dyn DeviceDraft>,
 }
@@ -515,8 +513,8 @@ impl DeviceDraft for RemovedMeanwhile {
         self.device_key
     }
 
-    fn mailboxes(&self) -> &SharedVault {
-        &self.vault
+    fn mailboxes(&self) -> &DraftMailboxes {
+        &self.mailboxes
     }
 
     fn erase(&mut self) {}
@@ -526,12 +524,12 @@ impl DeviceDraft for RemovedMeanwhile {
 async fn a_device_removed_while_the_retry_waits_sends_no_more() {
     let keys = draft();
     let vault = SharedVault::new(RefusesTheSecondSend {
-        inner: keys.mailboxes().clone(),
+        inner: keys.mailboxes().vault().clone(),
         asked: AtomicUsize::new(0),
     });
     let device_key = keys.device_key();
     let scene = Registering::over(Box::new(RemovedMeanwhile {
-        vault,
+        mailboxes: DraftMailboxes::new(vault),
         device_key,
         _keys: keys,
     }));

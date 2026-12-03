@@ -17,6 +17,7 @@ use pigeon_proto::mailbox_v1::{ErrorCode, LinkingBundleBytes};
 use zeroize::Zeroizing;
 
 use super::*;
+use crate::error::LinkingBundleCause;
 use crate::linking::test_support::{
     NewDevice, ScriptedConnector, code_text, manual_clock, millis_now, node_address,
 };
@@ -112,7 +113,7 @@ async fn e4_a_node_that_serves_other_bytes_than_the_fingerprint_names_is_refused
     let refused = error_of(offer_of(&scene, &scene.code, &mut SentAccounts::default()).await);
     assert_eq!(
         refused,
-        LinkingError::Bundle(LinkingBundleError::FingerprintMismatch)
+        LinkingError::Bundle(LinkingBundleCause(LinkingBundleError::FingerprintMismatch))
     );
 }
 
@@ -153,7 +154,7 @@ async fn e5_a_code_whose_temporary_id_is_not_the_hash_of_the_bundle_key_is_refus
     );
     assert_eq!(
         refused,
-        LinkingError::Bundle(LinkingBundleError::AccountMismatch)
+        LinkingError::Bundle(LinkingBundleCause(LinkingBundleError::AccountMismatch))
     );
 }
 
@@ -188,7 +189,7 @@ async fn e5_a_bundle_with_a_broken_signature_is_refused_even_when_the_fingerprin
     );
     assert_eq!(
         refused,
-        LinkingError::Bundle(LinkingBundleError::InvalidSignature)
+        LinkingError::Bundle(LinkingBundleCause(LinkingBundleError::InvalidSignature))
     );
 }
 

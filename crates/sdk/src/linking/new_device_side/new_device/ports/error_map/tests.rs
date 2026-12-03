@@ -13,6 +13,7 @@ use pigeon_new_device::{LinkingCodeError, LinkingError as PortError, TransportEr
 use pigeon_proto::mailbox_v1::ErrorCode;
 
 use super::{port_error, sdk_error};
+use crate::error::CryptoCause;
 use crate::linking::{LinkingError, ReplyError};
 
 /// One value of every variant of the port error.
@@ -53,7 +54,7 @@ fn every_out_of_subset_error() -> Vec<LinkingError> {
         LinkingError::AlreadyProvisioned,
         LinkingError::LinkingInProgress,
         LinkingError::CheckCodeMismatch,
-        LinkingError::Crypto(CryptoError::InvalidDeviceId),
+        LinkingError::Crypto(CryptoCause(CryptoError::InvalidDeviceId)),
         LinkingError::ReplyUnreadable(ReplyError::UnknownVersion),
         LinkingError::ReplyClaimNotTemporary,
         LinkingError::ReplyKeyIsTemporary,

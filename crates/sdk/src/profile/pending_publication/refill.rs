@@ -123,6 +123,15 @@ pub(crate) struct Refilled {
     pub(crate) receipt: PrekeyReceipt,
 }
 
+/// The node a refill sends to and the network its ledger entry is attributed
+/// to.
+struct NodeInNetwork<'a> {
+    /// The bytes of the network the node belongs to.
+    network: &'a [u8],
+    /// The peer id of the node.
+    node_peer_id: &'a [u8],
+}
+
 /// A refill and whether it reached a node: `reached` is true once a batch was
 /// handed to the node's connection, whatever the node answered, and false for a
 /// refill that stopped before (a removed device, a publication in progress, a
@@ -203,8 +212,11 @@ impl Profile {
         {
             start = Start::AfterStale(current);
         }
-        self.send_new((network, &node_peer_id), directory, start, reached)
-            .await
+        let node = NodeInNetwork {
+            network,
+            node_peer_id: &node_peer_id,
+        };
+        self.send_new(&node, directory, start, reached).await
     }
 
     /// Marks the batch kept for `node_peer_id`, if any, as sent again and
@@ -221,14 +233,15 @@ impl Profile {
     /// request that was answered `STALE` is signed again with the same keys.
     async fn send_new<N: DirectoryNode>(
         &self,
-        (network, node_peer_id): (&[u8], &[u8]),
+        node: &NodeInNetwork<'_>,
         directory: &mut DirectoryClient<N>,
         mut start: Start,
         reached: &mut bool,
     ) -> Result<Refilled, RefillError> {
+        let node_peer_id = node.node_peer_id;
         let mut offer = Offer::Room;
         loop {
-            let kept = self.keep_new_batch((network, node_peer_id), start, offer)?;
+            let kept = self.keep_new_batch(node, start, offer)?;
             let keys = kept.batch.one_time_prekeys.len();
             let origin = Origin::First { taken: &kept.taken };
             match transmit(self, directory, node_peer_id, kept.batch, origin, reached).await? {
@@ -256,10 +269,14 @@ impl Profile {
     /// anything is sent.
     fn keep_new_batch(
         &self,
-        (network, node_peer_id): (&[u8], &[u8]),
+        node: &NodeInNetwork<'_>,
         start: Start,
         offer: Offer,
     ) -> Result<KeptBatch, RefillError> {
+        let NodeInNetwork {
+            network,
+            node_peer_id,
+        } = *node;
         let mut state = State::read(self)?;
         let held = state.prekeys().one_time_prekey_ids().len();
         let reserved = sequence::reserve(self, node_peer_id, start)?;

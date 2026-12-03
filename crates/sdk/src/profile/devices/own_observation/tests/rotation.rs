@@ -23,10 +23,11 @@ use pigeon_store::{
     rotation_mark::{self, RotationMark},
 };
 
+use super::super::ActivationLists;
 use super::{NOW_SECONDS, Scene, device, new_key};
 use crate::test_network::network;
 use crate::{
-    error::SdkError,
+    error::{CryptoCause, RecordCause, SdkError},
     linking::OfferedListing,
     profile::{
         devices::{
@@ -34,7 +35,7 @@ use crate::{
                 own_store_error,
                 rotation_join::{ScheduleInputs, commit_transition},
             },
-            rotation_schedule::{DelayDraw, HedgedDelayDraw, RotationDelay},
+            rotation_schedule::{DelayDraw, HedgedDelayDraw, RotationDelay, RotationDelayError},
         },
         test_mailboxes::add_own_mailbox,
     },
@@ -229,7 +230,9 @@ fn the_observed_set_and_the_mark_are_stored_together_or_not_at_all() {
 
     assert_eq!(
         result,
-        Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState))
+        Err(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::InvalidJoinState
+        )))
     );
     assert_eq!(
         observed_of(&scene),
@@ -249,7 +252,10 @@ fn a_failing_draw_leaves_neither_the_observed_set_nor_the_mark() {
 
     let result = receive_with_draw(&scene, &scene.list(3, &devices), &draw);
 
-    assert_eq!(result, Err(SdkError::Crypto(CryptoError::Internal)));
+    assert_eq!(
+        result,
+        Err(SdkError::Crypto(CryptoCause(CryptoError::Internal)))
+    );
     assert_eq!(draw.calls(), 1);
     assert_eq!(
         observed_of(&scene),
@@ -269,7 +275,10 @@ fn a_clock_before_1970_rolls_back_a_revoking_observation_and_never_reads_as_zero
 
     let result = scene.receive(&scene.list(3, &devices));
 
-    assert_eq!(result, Err(SdkError::Crypto(CryptoError::ClockBeforeEpoch)));
+    assert_eq!(
+        result,
+        Err(SdkError::Crypto(CryptoCause(CryptoError::ClockBeforeEpoch)))
+    );
     assert_eq!(observed_of(&scene), observed_before);
     assert_eq!(mark(&scene), None);
     // A commit that revokes nothing needs no time and is not refused.
@@ -386,9 +395,13 @@ fn a_list_older_than_the_kept_one_still_marks_a_new_revocation() {
 fn a_revocation_of_a_key_already_marked_joins_the_one_mark_without_a_second_write() {
     let (scene, mut devices, keys) = scene_with_siblings(2);
     receive_revoking(&scene, &mut devices, 3, &keys[0]);
-    receive_revoking(&scene, &mut devices, 4, &keys[1]);
+    let before = stored(&scene);
 
-    assert_eq!(mark(&scene).unwrap().len(), 2);
+    // The next list still carries the tombstone of the same key.
+    scene.receive(&scene.list(4, &devices)).unwrap();
+
+    assert_eq!(stored(&scene), before, "the stored mark is unchanged");
+    assert_eq!(mark(&scene).unwrap().len(), 1);
     assert_eq!(round_count(&scene, b"public"), 1);
 }
 
@@ -493,7 +506,10 @@ fn a_profile_opens_with_the_default_setting_and_a_refused_pair_leaves_it() {
     assert_eq!(scene.profile.rotation_delay(), narrow);
     // A pair the validation refuses never reaches the profile: there is no
     // value to hand over, so the setting stays.
-    assert!(RotationDelay::new(minimum() - 1, maximum()).is_err());
+    assert_eq!(
+        RotationDelay::new(minimum() - 1, maximum()),
+        Err(RotationDelayError::BelowFloor)
+    );
     assert_eq!(scene.profile.rotation_delay(), narrow);
     let scene = scene.restart();
     assert_eq!(
@@ -659,12 +675,13 @@ fn a_revocation_the_activation_list_carries_starts_the_rotation_in_the_baseline_
 
     crate::profile::devices::own_observation::write_activation_baseline(
         &scene.profile.database,
-        (&verified(2, &provisioned), &verified(3, &activated)),
+        &ActivationLists {
+            provisioning: &verified(2, &provisioned),
+            activation: &verified(3, &activated),
+        },
         &scene.own_key(),
-        (
-            &HedgedDelayDraw::new(&scene.profile.vault, scene.profile.wall_clock.as_ref()),
-            scene.profile.wall_clock.as_ref(),
-        ),
+        &HedgedDelayDraw::new(&scene.profile.vault, scene.profile.wall_clock.as_ref()),
+        scene.profile.wall_clock.as_ref(),
     )
     .unwrap();
 
@@ -797,12 +814,13 @@ fn a_notice_of_the_activation_baseline_carries_the_clock_it_was_given() {
 
     crate::profile::devices::own_observation::write_activation_baseline(
         &scene.profile.database,
-        (&verified(2, &provisioned), &verified(3, &activated)),
+        &ActivationLists {
+            provisioning: &verified(2, &provisioned),
+            activation: &verified(3, &activated),
+        },
         &scene.own_key(),
-        (
-            &HedgedDelayDraw::new(&scene.profile.vault, scene.profile.wall_clock.as_ref()),
-            scene.profile.wall_clock.as_ref(),
-        ),
+        &HedgedDelayDraw::new(&scene.profile.vault, scene.profile.wall_clock.as_ref()),
+        scene.profile.wall_clock.as_ref(),
     )
     .unwrap();
 

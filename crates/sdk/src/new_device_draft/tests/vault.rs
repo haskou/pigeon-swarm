@@ -19,6 +19,7 @@ fn a_draft_has_no_mailbox_until_one_is_created() {
     let loaded = drafted
         .draft
         .mailboxes()
+        .vault()
         .load(&SdkNetworkId::from_proto(network(b"public")))
         .unwrap();
 
@@ -32,6 +33,7 @@ fn a_created_mailbox_starts_at_the_first_registration_version() {
     let mailbox = drafted
         .draft
         .mailboxes()
+        .vault()
         .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
         .unwrap();
 
@@ -42,7 +44,7 @@ fn a_created_mailbox_starts_at_the_first_registration_version() {
 #[test]
 fn a_created_mailbox_is_loaded_again_with_the_same_keys() {
     let drafted = drafted();
-    let vault = drafted.draft.mailboxes();
+    let vault = drafted.draft.mailboxes().vault();
     let created = vault
         .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
         .unwrap();
@@ -62,7 +64,7 @@ fn a_created_mailbox_is_loaded_again_with_the_same_keys() {
 #[test]
 fn creating_twice_returns_the_mailbox_of_the_first_time() {
     let drafted = drafted();
-    let vault = drafted.draft.mailboxes();
+    let vault = drafted.draft.mailboxes().vault();
     let first = vault
         .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
         .unwrap();
@@ -78,7 +80,7 @@ fn creating_twice_returns_the_mailbox_of_the_first_time() {
 #[test]
 fn each_network_has_its_own_mailbox() {
     let drafted = drafted();
-    let vault = drafted.draft.mailboxes();
+    let vault = drafted.draft.mailboxes().vault();
 
     let public = vault
         .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
@@ -93,7 +95,7 @@ fn each_network_has_its_own_mailbox() {
 #[test]
 fn rotating_changes_the_write_key_and_advances_the_version() {
     let drafted = drafted();
-    let vault = drafted.draft.mailboxes();
+    let vault = drafted.draft.mailboxes().vault();
     let first = vault
         .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
         .unwrap();
@@ -122,7 +124,7 @@ fn rotating_changes_the_write_key_and_advances_the_version() {
 #[test]
 fn rotating_a_mailbox_that_was_already_rotated_is_refused() {
     let drafted = drafted();
-    let vault = drafted.draft.mailboxes();
+    let vault = drafted.draft.mailboxes().vault();
     let first = vault
         .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
         .unwrap();
@@ -139,7 +141,7 @@ fn rotating_a_mailbox_that_was_already_rotated_is_refused() {
 #[test]
 fn a_node_has_no_registered_version_until_it_is_marked() {
     let drafted = drafted();
-    let vault = drafted.draft.mailboxes();
+    let vault = drafted.draft.mailboxes().vault();
     let mailbox = vault
         .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
         .unwrap();
@@ -150,7 +152,7 @@ fn a_node_has_no_registered_version_until_it_is_marked() {
 #[test]
 fn a_marked_node_reports_the_version_it_accepted() {
     let drafted = drafted();
-    let vault = drafted.draft.mailboxes();
+    let vault = drafted.draft.mailboxes().vault();
     let mailbox = vault
         .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
         .unwrap();
@@ -167,7 +169,7 @@ fn a_marked_node_reports_the_version_it_accepted() {
 #[test]
 fn rotating_drops_the_registrations_of_the_version_it_leaves() {
     let drafted = drafted();
-    let vault = drafted.draft.mailboxes();
+    let vault = drafted.draft.mailboxes().vault();
     let first = vault
         .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
         .unwrap();
@@ -181,7 +183,7 @@ fn rotating_drops_the_registrations_of_the_version_it_leaves() {
 #[test]
 fn marking_a_stale_mailbox_is_refused() {
     let drafted = drafted();
-    let vault = drafted.draft.mailboxes();
+    let vault = drafted.draft.mailboxes().vault();
     let first = vault
         .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
         .unwrap();
@@ -202,15 +204,25 @@ fn a_mailbox_of_another_draft_is_refused() {
     let foreign = theirs
         .draft
         .mailboxes()
+        .vault()
         .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
         .unwrap();
     ours.draft
         .mailboxes()
+        .vault()
         .create(&SdkNetworkId::from_proto(network(b"public")), &SystemClock)
         .unwrap();
 
-    let marked = ours.draft.mailboxes().mark_registered(&foreign, NODE);
-    let read = ours.draft.mailboxes().registered_version(&foreign, NODE);
+    let marked = ours
+        .draft
+        .mailboxes()
+        .vault()
+        .mark_registered(&foreign, NODE);
+    let read = ours
+        .draft
+        .mailboxes()
+        .vault()
+        .registered_version(&foreign, NODE);
 
     assert!(matches!(
         marked,

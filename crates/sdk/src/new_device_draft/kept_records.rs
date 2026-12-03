@@ -32,6 +32,8 @@ use pigeon_store::{
 };
 
 use super::activate::{ActivationError, LinkedFacts};
+use crate::error::{RecordCause, StoreCause};
+use crate::profile::devices::own_observation::ActivationLists;
 
 /// Verifies the records of `facts` as the own records of the account
 /// `account_id` and returns them in the form the store keeps.
@@ -50,10 +52,10 @@ pub(super) fn verify(
 ) -> Result<OwnRecords, ActivationError> {
     let identity_doc =
         VerifiedIdentityDoc::verify(facts.identity_doc_bytes, account_id, None, None)
-            .map_err(ActivationError::OwnRecordsInvalid)?;
+            .map_err(|error| ActivationError::OwnRecordsInvalid(RecordCause(error)))?;
     let device_list =
         VerifiedOwnList::verify(facts.activation_list_bytes.to_vec(), identity_doc.keys())
-            .map_err(ActivationError::OwnRecordsInvalid)?;
+            .map_err(|error| ActivationError::OwnRecordsInvalid(RecordCause(error)))?;
     if !is_the_listing_of(device_list.list(), facts) {
         return Err(ActivationError::NotListed);
     }
@@ -77,7 +79,9 @@ fn is_the_listing_of(list: &VerifiedDeviceList, facts: &LinkedFacts<'_>) -> bool
 /// A record of the store, with the version that was verified in its bytes.
 fn signed(version: u64, bytes: &[u8]) -> Result<SignedRecord, ActivationError> {
     SignedRecord::new(version, bytes.to_vec()).map_err(|_| {
-        ActivationError::Step(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))
+        ActivationError::Step(StoreCause(StoreError::OwnRecord(
+            OwnRecordError::OwnRecordsMalformed,
+        )))
     })
 }
 
@@ -94,11 +98,10 @@ fn signed(version: u64, bytes: &[u8]) -> Result<SignedRecord, ActivationError> {
 pub(super) fn store(
     database: &Database,
     records: &OwnRecords,
-    lists: (&VerifiedDeviceList, &VerifiedDeviceList),
+    lists: ActivationLists<'_>,
     own_key: &DeviceAuthPublicKey,
 ) -> Result<(), StoreError> {
-    let (provisioning, activation) = lists;
-    let observation = ObservedTransition::activation(provisioning, activation, own_key)
+    let observation = ObservedTransition::activation(lists.provisioning, lists.activation, own_key)
         .map_err(|_| StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))?;
     own_records::replace(database, None, records, Observed::List(&observation))
 }

@@ -62,13 +62,7 @@ where
         bundle: kept.bundle.clone(),
         batch,
     };
-    write(
-        profile,
-        kept,
-        &moved,
-        (&stored, &retired, &held),
-        Exit::Move,
-    )?;
+    write(profile, kept, &moved, &stored, &retired, &held, Exit::Move)?;
     Ok(moved)
 }
 

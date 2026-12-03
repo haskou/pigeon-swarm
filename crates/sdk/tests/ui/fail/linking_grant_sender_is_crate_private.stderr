@@ -1,0 +1,16 @@
+error[E0603]: struct `GrantSender` is private
+ --> tests/ui/fail/linking_grant_sender_is_crate_private.rs:4:26
+  |
+4 | use pigeon_sdk::linking::GrantSender;
+  |                          ^^^^^^^^^^^ private struct
+  |
+note: the struct `GrantSender` is defined here
+ --> src/linking.rs
+  |
+  |     CarriedGrant, GrantSender, OwnDevice, ReplyBody, payload, reply_error, write_reply,
+  |                   ^^^^^^^^^^^
+help: import `GrantSender` directly
+  |
+4 - use pigeon_sdk::linking::GrantSender;
+4 + use pigeon_sdk::profile::directory::address::GrantSender;
+  |

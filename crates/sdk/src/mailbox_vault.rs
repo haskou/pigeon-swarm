@@ -9,9 +9,9 @@
 //! 2.12).
 //!
 //! [`MailboxVault`] is the port the messenger uses; [`Profile`](crate::Profile) implements it over
-//! its database and root key, and [`DatabaseVault`] is the vault of a caller with a database and
-//! root key of its own. The trait is sealed, so no other type can implement it (rule A1 of ADR 0025
-//! section 2.8.4).
+//! its database and root key, and the draft of a new device over memory. This module is
+//! crate-private: no caller outside the crate reaches a mailbox key, implements the vault or makes
+//! one, so no vault can hide the profile it wraps (rule A1 of ADR 0025 section 2.8.4).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -28,51 +28,27 @@ use pigeon_store::{
     rotation_mark,
 };
 
-use crate::{error::SdkError, identifiers::NetworkId, linking::OwnLinking};
+use crate::{error::SdkError, identifiers::NetworkId};
 
-mod database_vault;
 mod own_grant;
 mod send_permit;
 
-pub use database_vault::DatabaseVault;
 pub(crate) use own_grant::{OwnMailboxGrant, load_own_mailbox_or_fault};
 pub use send_permit::SendPermit;
-
-/// The seal of [`MailboxVault`]: a trait of a module no other crate can name,
-/// so no other crate can implement the vault (rule A1 of ADR 0025 section 2.8.4).
-pub(crate) mod sealed {
-    /// Implemented by the vaults of this crate only.
-    pub trait Sealed {}
-}
 
 /// The registration version of a new mailbox. The node accepts any version for
 /// an id it holds no floor for (ADR 0021 section 2.3), so the first one is the
 /// smallest that is not zero; a rotation adds one.
-pub const FIRST_REGISTRATION_VERSION: u64 = 1;
+pub(crate) const FIRST_REGISTRATION_VERSION: u64 = 1;
 
 /// The mailbox keys of this device, in the sealed store.
 ///
 /// A secret holder: what it returns carries `MK` and `WK`, which zeroize on
 /// drop and have no `Debug`, `Clone` or `Serialize`.
 ///
-/// Sealed: only [`Profile`](crate::Profile), [`SharedVault`], [`DatabaseVault`]
-/// and the draft of a new device implement it. A vault a caller wrote that
-/// delegated to a profile would not hand out the profile's linking state, and a
-/// [`Messenger`](crate::Messenger) over it would make a second one, which
-/// reopens the bypass of rule A1 of ADR 0025 section 2.8.4. A
-/// caller with its own database and root key uses [`DatabaseVault`].
-pub trait MailboxVault: sealed::Sealed {
-    /// The linking state of the profile this vault is, if it is one.
-    ///
-    /// A [`Messenger`](crate::Messenger) over a vault that returns `Some` reads
-    /// the mailbox with that state, so a device has exactly one state however
-    /// many messengers it builds (rule A1 of ADR 0025 section 2.8.4). Only [`Profile`](crate::Profile) can return it:
-    /// [`OwnLinking`] has no public constructor. A vault that is not a profile
-    /// keeps the default, `None`, and the messenger then owns the state itself.
-    fn linking(&self) -> Option<OwnLinking> {
-        None
-    }
-
+/// Crate-private: only [`Profile`](crate::Profile), [`SharedVault`] and the
+/// draft of a new device implement it, and a caller reads no key through it.
+pub(crate) trait MailboxVault {
     /// Refuses with [`SdkError::OwnDeviceRemoved`] when this device was removed
     /// from its account (ADR 0027 section 2.4): a removed device sends nothing
     /// for the account. Otherwise returns the [`SendPermit`] that one send for
@@ -151,11 +127,11 @@ pub trait MailboxVault: sealed::Sealed {
 /// left it (a step is written whole or not at all), so a poisoned lock is
 /// taken over, not turned into a second panic.
 #[derive(Clone)]
-pub struct SharedVault(Arc<Mutex<Box<dyn MailboxVault + Send>>>);
+pub(crate) struct SharedVault(Arc<Mutex<Box<dyn MailboxVault + Send>>>);
 
 impl SharedVault {
     /// Shares `vault`.
-    pub fn new(vault: impl MailboxVault + Send + 'static) -> Self {
+    pub(crate) fn new(vault: impl MailboxVault + Send + 'static) -> Self {
         Self(Arc::new(Mutex::new(Box::new(vault))))
     }
 
@@ -164,13 +140,7 @@ impl SharedVault {
     }
 }
 
-impl sealed::Sealed for SharedVault {}
-
 impl MailboxVault for SharedVault {
-    fn linking(&self) -> Option<OwnLinking> {
-        self.locked().linking()
-    }
-
     fn refuse_when_removed(&self) -> Result<SendPermit<'_>, SdkError> {
         // The inner vault decides; its permit borrows the lock guard, so it is
         // spent here and a permit for this handle is made in its place.
@@ -271,7 +241,7 @@ pub(crate) fn create_mailbox(
 ///
 /// # Errors
 /// As [`MailboxVault::rotate`].
-pub fn rotate_mailbox(
+pub(crate) fn rotate_mailbox(
     database: &Database,
     root_key: &RootKey,
     mailbox: &OwnMailbox,
@@ -295,7 +265,8 @@ pub fn rotate_mailbox(
 pub(crate) fn rotate_mailbox_for_round(
     database: &Database,
     root_key: &RootKey,
-    (mailbox, round): (&OwnMailbox, &DueRound),
+    mailbox: &OwnMailbox,
+    round: &DueRound,
     clock: &dyn Clock,
 ) -> Result<OwnMailbox, StoreError> {
     rotate_with(database, root_key, mailbox, clock, |transaction, step| {
@@ -326,7 +297,7 @@ fn rotate_with(
 ///
 /// # Errors
 /// As [`MailboxVault::registered_version`].
-pub fn registered_version(
+pub(crate) fn registered_version(
     database: &Database,
     mailbox: &OwnMailbox,
     node_address: &str,
@@ -339,7 +310,7 @@ pub fn registered_version(
 ///
 /// # Errors
 /// As [`MailboxVault::mark_registered`].
-pub fn mark_registered(
+pub(crate) fn mark_registered(
     database: &Database,
     mailbox: &OwnMailbox,
     node_address: &str,

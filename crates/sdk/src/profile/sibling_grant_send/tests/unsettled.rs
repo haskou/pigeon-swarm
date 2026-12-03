@@ -8,12 +8,15 @@ use pigeon_crypto::{device::DeviceId, error::RecordError};
 
 use super::scene::{Household, clock};
 use crate::{
-    directory::DirectoryClient, error::SdkError, identifiers::DeviceId as SdkDeviceId,
-    port::DirectoryConnector as _, size_class::SizeClass as SdkSizeClass,
+    directory::DirectoryClient,
+    error::{RecordCause, SdkError},
+    identifiers::DeviceId as SdkDeviceId,
+    port::DirectoryConnector as _,
+    size_class::SizeClass as SdkSizeClass,
 };
 
 fn not_settled() -> SdkError {
-    SdkError::OwnRecordInvalid(RecordError::InvalidJoinState)
+    SdkError::OwnRecordInvalid(RecordCause(RecordError::InvalidJoinState))
 }
 
 #[tokio::test]
@@ -31,7 +34,8 @@ async fn a_grant_for_a_sibling_is_refused_before_any_request_while_the_own_list_
             &handle,
             &mut directory,
             SdkDeviceId::from_crypto(DeviceId::new(2).unwrap()),
-            (&Household::new_grant(), SdkSizeClass::IntroQueue),
+            &Household::new_grant(),
+            SdkSizeClass::IntroQueue,
             clock(),
         )
         .await;

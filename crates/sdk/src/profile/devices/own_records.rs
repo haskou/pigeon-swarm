@@ -32,8 +32,10 @@ use pigeon_store::{
 
 use crate::profile::{Profile, devices::own_observation::Keep};
 use crate::{
-    error::SdkError, identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey,
-    identity::AccountCreation, verified_own_list::VerifiedOwnList,
+    error::{RecordCause, SdkError},
+    identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey,
+    identity::AccountCreation,
+    verified_own_list::VerifiedOwnList,
 };
 
 pub(in crate::profile) mod holder;
@@ -109,7 +111,9 @@ impl PublishedRecords {
     /// `next_list_base`.
     pub fn records_to_hand_out(&self) -> Result<(&[u8], &[u8]), SdkError> {
         if !self.is_settled() {
-            return Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState));
+            return Err(SdkError::OwnRecordInvalid(RecordCause(
+                RecordError::InvalidJoinState,
+            )));
         }
         Ok((&self.identity_doc_bytes, self.device_list.bytes()))
     }
@@ -145,9 +149,9 @@ impl PublishedRecords {
     ) -> Result<Self, SdkError> {
         let identity_doc =
             VerifiedIdentityDoc::verify(identity_doc_bytes, account_id, pinned_pq, None)
-                .map_err(SdkError::OwnRecordInvalid)?;
+                .map_err(|error| SdkError::OwnRecordInvalid(RecordCause(error)))?;
         let device_list = VerifiedOwnList::verify(device_list_bytes.to_vec(), identity_doc.keys())
-            .map_err(SdkError::OwnRecordInvalid)?;
+            .map_err(|error| SdkError::OwnRecordInvalid(RecordCause(error)))?;
         Ok(Self {
             identity_doc,
             identity_doc_bytes: identity_doc_bytes.to_vec(),

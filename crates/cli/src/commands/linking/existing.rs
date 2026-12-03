@@ -34,6 +34,7 @@ use crate::{
     commands::{
         CommandError, messenger, network,
         revoke_device::{GateRefusal, answer, gate_refusal},
+        sinks::Sinks,
     },
     input::{
         InputError,
@@ -73,9 +74,14 @@ pub fn approve_link(
         Box::pin(send_and_list(
             args,
             profile,
-            (confirmed, authorization),
-            (&mut lines, &mut interrupt),
-            (&mut io::stdout(), &mut notes),
+            confirmed,
+            authorization,
+            &mut lines,
+            &mut interrupt,
+            Sinks {
+                notes: &mut notes,
+                output: &mut io::stdout(),
+            },
         ))
         .await
     })
@@ -227,13 +233,16 @@ pub(in crate::commands) fn gate_refused(error: ProfileError) -> LinkingFailure {
 pub(in crate::commands) async fn send_and_list<S>(
     args: &ApproveLinkArgs,
     profile: &Profile,
-    (confirmed, authorization): (Confirmed, UserAuthorization),
-    (lines, interrupt): (&mut Lines<S>, &mut Interrupt),
-    (out, notes): (&mut impl Write, &mut impl Write),
+    confirmed: Confirmed,
+    authorization: UserAuthorization,
+    lines: &mut Lines<S>,
+    interrupt: &mut Interrupt,
+    sinks: Sinks<'_, impl Write, impl Write>,
 ) -> Result<(), CommandError>
 where
     S: Read + Send + 'static,
 {
+    let Sinks { notes, output: out } = sinks;
     // The new device replies into this device's own mailbox at `--node`: the
     // send carries its grant, so the mailbox is registered first. A removed
     // device is refused here, before anything is sent (ADR 0027 section 2.4).

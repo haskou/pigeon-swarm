@@ -26,7 +26,10 @@ use super::PublishedRecords;
 mod holder;
 mod listing;
 mod offered;
-use crate::{error::SdkError, profile::Profile};
+use crate::{
+    error::{PeerRecordKind, RecordCause, SdkError, StoreCause},
+    profile::Profile,
+};
 
 const ALICE_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 const BOB_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
@@ -250,9 +253,9 @@ fn records_signed_again_at_the_published_version_are_a_fork_and_are_refused() {
     ] {
         assert_eq!(
             keep(&profile, &alice, new_doc, new_list).err(),
-            Some(SdkError::Store(StoreError::OwnRecord(
+            Some(SdkError::Store(StoreCause(StoreError::OwnRecord(
                 OwnRecordError::OwnRecordsNotNewer
-            )))
+            ))))
         );
     }
     let restarted = disk.open();
@@ -267,17 +270,17 @@ fn records_signed_again_at_the_published_version_are_a_fork_and_are_refused() {
     assert!(matches!(
         receiver.accept_contact(&alice.account_id(), &resigned_doc, &list),
         Err(SdkError::PeerEquivocation {
-            kind: RecordKind::IdentityDoc
+            kind: PeerRecordKind(RecordKind::IdentityDoc)
         })
     ));
     // Another list for the held version teaches nothing: a plain refusal, not
     // an equivocation (ADR 0011 section 2.6, merge list, point 6.1).
     assert!(matches!(
         receiver.accept_contact(&alice.account_id(), &doc, &resigned_list),
-        Err(SdkError::PeerRecord(RecordError::NotNewer {
+        Err(SdkError::PeerRecord(RecordCause(RecordError::NotNewer {
             received: 1,
             known: 1
-        }))
+        })))
     ));
     // The bytes the profile hands out are accepted without a complaint.
     let handed_out = held(&restarted, &alice);
@@ -331,9 +334,9 @@ fn a_lower_version_is_refused() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::Store(StoreError::OwnRecord(
+        Some(SdkError::Store(StoreCause(StoreError::OwnRecord(
             OwnRecordError::OwnRecordsNotNewer
-        )))
+        ))))
     );
     assert_eq!(held(&profile, &alice).identity_doc_bytes(), doc);
 }
@@ -348,15 +351,17 @@ fn records_of_another_account_are_refused_and_nothing_is_stored() {
     let wrong_account = keep(&profile, &alice, &bob.identity_doc(1), &bob.device_list(1));
     assert_eq!(
         wrong_account.err(),
-        Some(SdkError::OwnRecordInvalid(RecordError::WrongAccount))
+        Some(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::WrongAccount
+        )))
     );
     // Bob's account named on Alice's profile.
     let wrong_profile = keep(&profile, &bob, &bob.identity_doc(1), &bob.device_list(1));
     assert_eq!(
         wrong_profile.err(),
-        Some(SdkError::Store(StoreError::Identity(
+        Some(SdkError::Store(StoreCause(StoreError::Identity(
             IdentityError::AccountMismatch
-        )))
+        ))))
     );
     assert!(
         profile
@@ -366,9 +371,9 @@ fn records_of_another_account_are_refused_and_nothing_is_stored() {
     );
     assert_eq!(
         profile.published_records(&bob.account_id()).err(),
-        Some(SdkError::Store(StoreError::Identity(
+        Some(SdkError::Store(StoreCause(StoreError::Identity(
             IdentityError::AccountMismatch
-        )))
+        ))))
     );
 }
 
@@ -386,7 +391,9 @@ fn a_device_list_that_does_not_verify_under_the_identity_doc_is_refused() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::OwnRecordInvalid(RecordError::WrongAccount))
+        Some(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::WrongAccount
+        )))
     );
     assert!(
         profile
@@ -417,7 +424,9 @@ fn a_newer_identity_doc_with_another_post_quantum_key_is_refused() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::OwnRecordInvalid(RecordError::WrongAccount))
+        Some(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::WrongAccount
+        )))
     );
     assert_eq!(held(&profile, &alice).identity_doc().version(), 1);
 }
@@ -451,7 +460,9 @@ fn a_stored_record_whose_signature_was_edited_no_longer_verifies() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::OwnRecordInvalid(RecordError::InvalidSignature))
+        Some(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::InvalidSignature
+        )))
     );
 }
 
@@ -479,7 +490,9 @@ fn a_stored_record_that_no_longer_verifies_is_refused_when_new_records_are_kept(
 
     assert_eq!(
         result.err(),
-        Some(SdkError::OwnRecordInvalid(RecordError::InvalidSignature))
+        Some(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::InvalidSignature
+        )))
     );
 }
 
@@ -497,8 +510,8 @@ fn a_stored_version_that_is_not_the_version_of_its_record_is_malformed() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::Store(StoreError::OwnRecord(
+        Some(SdkError::Store(StoreCause(StoreError::OwnRecord(
             OwnRecordError::OwnRecordsMalformed
-        )))
+        ))))
     );
 }

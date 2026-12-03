@@ -21,17 +21,19 @@ mod publish;
 mod read_answer;
 mod receive;
 
-pub(crate) use self::read_answer::answer_is_full;
+#[cfg(test)]
+pub(in crate::linking) use self::receive::{SealReplyError, judge_blob};
 pub use self::{
     invitation::{Invitation, Phase, PollOutcome},
     new_device::{
-        CancelHandle, DeviceDraft, DeviceDrafter, DraftError, FreshDeviceList,
+        CancelHandle, DeviceDraft, DeviceDrafter, DraftError, DraftMailboxes, FreshDeviceList,
         LISTING_FETCH_INTERVAL, Linked, LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking,
         NodeAddresses, NotSent, ProvisionedSeed, REPLY_DEADLINE, RefusalOutcome, ReplyOutcome,
         WaitEnd, WaitStep, Watch, WipeReason, Withdrawal,
     },
-    receive::{
-        AcceptedProvisioning, BlobRefusal, PreActivationPermit, ProvisioningRounds, RoundOutcome,
-        SealReplyError, judge_blob,
-    },
+    receive::{AcceptedProvisioning, PreActivationPermit},
+};
+pub(crate) use self::{
+    read_answer::answer_is_full,
+    receive::{ProvisioningRounds, RoundOutcome},
 };

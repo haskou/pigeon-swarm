@@ -4,9 +4,11 @@
 //! and the rates of the intro limiter. They live in the node configuration
 //! (`crate::config`), never as constants in the code that uses them.
 
-use std::{num::NonZeroU32, time::Duration};
+use std::{num::NonZeroU32, ops::RangeInclusive, time::Duration};
 
 use pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES;
+
+use crate::flag_range::{OutOfRange, nonzero_u32};
 
 /// The largest bucket of a first message, 256 KiB (spec section 4.5).
 pub(super) const LARGEST_BUCKET_BYTES: u64 = MAX_BLOB_BYTES as u64;
@@ -61,15 +63,15 @@ pub const MIN_PREFIX_QUEUE_DIVISOR: u32 = 2;
 pub const MAX_EXPIRY_DAYS: u32 = 30;
 
 /// Valid `--intro-requester-per-hour`.
-pub const REQUESTER_PER_HOUR_RANGE: (u32, u32) = (1, 60);
+pub const REQUESTER_PER_HOUR_RANGE: RangeInclusive<u32> = 1..=60;
 /// Valid `--intro-requester-burst`.
-pub const REQUESTER_BURST_RANGE: (u32, u32) = (1, 20);
+pub const REQUESTER_BURST_RANGE: RangeInclusive<u32> = 1..=20;
 /// Valid `--intro-target-per-hour`.
-pub const TARGET_PER_HOUR_RANGE: (u32, u32) = (1, 1_000);
+pub const TARGET_PER_HOUR_RANGE: RangeInclusive<u32> = 1..=1_000;
 /// Valid `--intro-prefix-per-hour`.
-pub const PREFIX_PER_HOUR_RANGE: (u32, u32) = (1, 1_000);
+pub const PREFIX_PER_HOUR_RANGE: RangeInclusive<u32> = 1..=1_000;
 /// Valid `--intro-prefix-burst`.
-pub const PREFIX_BURST_RANGE: (u32, u32) = (1, 100);
+pub const PREFIX_BURST_RANGE: RangeInclusive<u32> = 1..=100;
 
 /// Until the outer pad makes every blob exactly one bucket,
 /// an intro blob must be longer than the 4 KiB bucket, that is, at least one
@@ -136,6 +138,16 @@ pub enum IntroLimitsError {
     /// be zero.
     #[error("--max-blobs-per-mailbox must be at least --intro-prefix-queue-divisor")]
     TooFewBlobsForPrefixQueueDivisor,
+}
+
+impl From<OutOfRange> for IntroLimitsError {
+    fn from(refused: OutOfRange) -> Self {
+        Self::RateOutOfRange {
+            flag: refused.flag,
+            min: refused.min,
+            max: refused.max,
+        }
+    }
 }
 
 /// The raw numbers, before validation. See [`IntroLimits::new`].
@@ -327,30 +339,30 @@ impl IntroLimits {
 
 impl IntroRates {
     fn new(settings: &IntroSettings) -> Result<Self, IntroLimitsError> {
-        let requester_per_hour = checked(
+        let requester_per_hour = nonzero_u32(
             "--intro-requester-per-hour",
             settings.requester_per_hour,
-            REQUESTER_PER_HOUR_RANGE,
+            &REQUESTER_PER_HOUR_RANGE,
         )?;
-        let requester_burst = checked(
+        let requester_burst = nonzero_u32(
             "--intro-requester-burst",
             settings.requester_burst,
-            REQUESTER_BURST_RANGE,
+            &REQUESTER_BURST_RANGE,
         )?;
-        let target_per_hour = checked(
+        let target_per_hour = nonzero_u32(
             "--intro-target-per-hour",
             settings.target_per_hour,
-            TARGET_PER_HOUR_RANGE,
+            &TARGET_PER_HOUR_RANGE,
         )?;
-        let prefix_per_hour = checked(
+        let prefix_per_hour = nonzero_u32(
             "--intro-prefix-per-hour",
             settings.prefix_per_hour,
-            PREFIX_PER_HOUR_RANGE,
+            &PREFIX_PER_HOUR_RANGE,
         )?;
-        let prefix_burst = checked(
+        let prefix_burst = nonzero_u32(
             "--intro-prefix-burst",
             settings.prefix_burst,
-            PREFIX_BURST_RANGE,
+            &PREFIX_BURST_RANGE,
         )?;
         if requester_burst > requester_per_hour {
             return Err(IntroLimitsError::BurstAboveRate {
@@ -383,14 +395,4 @@ const fn queue_cap_of(budget_bytes: u64) -> u64 {
     } else {
         MIN_QUEUE_CAP_BYTES
     }
-}
-
-fn checked(
-    flag: &'static str,
-    value: u32,
-    (min, max): (u32, u32),
-) -> Result<NonZeroU32, IntroLimitsError> {
-    NonZeroU32::new(value)
-        .filter(|value| (min..=max).contains(&value.get()))
-        .ok_or(IntroLimitsError::RateOutOfRange { flag, min, max })
 }

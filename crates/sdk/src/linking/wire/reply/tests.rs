@@ -1,23 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The layout of the reply (ADR 0025 section 2.8.4) with real keys and grants:
 //! what the writer produces, read back through a real libsignal session and
-//! the plain ratchet unpad (padding version 2), and every rule the strict
-//! reader enforces.
+//! the plain ratchet unpad (padding version 2) and the strict reader of
+//! `pigeon-core`.
 
 use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
-use pigeon_core::padding::{
-    self, PADDED_PLAINTEXT_BYTES, PaddingError, RATCHET_HEADER_BYTES, SESSION_START_HEADER_BYTES,
+use pigeon_core::{
+    linking::reply::{ParsedReply, parse_reply},
+    padding::{
+        PADDED_PLAINTEXT_BYTES, PaddingError, RATCHET_HEADER_BYTES, SESSION_START_HEADER_BYTES,
+    },
 };
-use pigeon_crypto::{
-    mailbox_write_key::MailboxWriteKey,
-    write_grant::{ReceivedWriteGrant, WriteGrant},
-};
+use pigeon_crypto::{mailbox_write_key::MailboxWriteKey, write_grant::WriteGrantError};
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 
 use super::*;
 use crate::linking::wire::test_support::manual_clock;
 use crate::test_seed::permanent_key;
-use crate::test_type_probes::assert_zeroize_on_drop;
 
 /// The key of a device as the reply carries it: the SDK type of the shared test key.
 fn device_key() -> DeviceAuthPublicKey {
@@ -101,130 +100,16 @@ fn the_padded_plaintext_is_the_smallest_size_and_unpads_canonically() {
 }
 
 #[test]
-fn the_reader_refuses_an_unknown_version_and_an_unknown_kind() {
-    assert_eq!(parse_reply(&[2, 2]).err(), Some(ReplyError::UnknownVersion));
-    assert_eq!(parse_reply(&[0, 2]).err(), Some(ReplyError::UnknownVersion));
-    for kind in [0_u8, 3, 255] {
-        assert_eq!(parse_reply(&[1, kind]).err(), Some(ReplyError::UnknownKind));
-    }
-    assert_eq!(parse_reply(&[]).err(), Some(ReplyError::Truncated));
-    assert_eq!(parse_reply(&[1]).err(), Some(ReplyError::Truncated));
-}
-
-#[test]
-fn a_refused_reply_with_a_byte_after_its_kind_is_refused() {
-    assert_eq!(
-        parse_reply(&[1, 2, 0]).err(),
-        Some(ReplyError::TrailingBytes)
-    );
-}
-
-#[test]
-fn a_truncated_key_is_refused() {
-    let mut bytes = vec![1, 1];
-    bytes.extend_from_slice(&device_key().serialize()[..32]);
-    assert_eq!(parse_reply(&bytes).err(), Some(ReplyError::Truncated));
-}
-
-#[test]
-fn a_key_that_is_not_canonical_is_refused() {
-    let mut key = device_key().serialize();
-    key[0] = 0x04;
-    let mut bytes = vec![1, 1];
-    bytes.extend_from_slice(&key);
-    bytes.push(0);
-    assert_eq!(parse_reply(&bytes).err(), Some(ReplyError::KeyNotCanonical));
-}
-
-#[test]
-fn a_grant_count_above_the_grants_present_is_refused() {
-    let mut bytes = vec![1, 1];
-    bytes.extend_from_slice(&device_key().serialize());
-    bytes.push(1);
-    assert!(parse_reply(&bytes).is_err());
-}
-
-#[test]
-fn a_byte_after_the_last_grant_is_refused() {
+fn grants_out_of_order_or_repeating_a_network_are_refused_by_the_writer() {
     let key = device_key();
-    let mut bytes = confirmed_bytes(&key, &[]);
-    bytes.push(0);
-    assert_eq!(parse_reply(&bytes).err(), Some(ReplyError::TrailingBytes));
-}
-
-#[test]
-fn grants_out_of_order_or_repeating_a_network_are_refused_by_the_reader_and_the_writer() {
-    let key = device_key();
-    let (alpha, beta) = (grant_for(b"alpha"), grant_for(b"beta"));
-    let again = grant_for(b"alpha");
-    let encoded = |grants: &[&WriteGrant]| {
-        let mut bytes = vec![1, 1];
-        bytes.extend_from_slice(&key.serialize());
-        bytes.push(u8::try_from(grants.len()).expect("few"));
-        for grant in grants {
-            bytes.extend_from_slice(&grant_bytes(grant));
-        }
-        bytes
-    };
-    assert_eq!(
-        parse_reply(&encoded(&[&beta, &alpha])).err(),
-        Some(ReplyError::GrantsNotAscending)
-    );
-    assert_eq!(
-        parse_reply(&encoded(&[&alpha, &again])).err(),
-        Some(ReplyError::GrantsNotAscending)
-    );
-    let alpha_two = grant_for(b"alpha");
-    for grants in [[beta, alpha_two], [alpha, again]] {
+    for networks in [[b"beta".as_slice(), b"alpha"], [b"alpha", b"alpha"]] {
+        let grants = networks.map(grant_for);
         let refused = write_reply(&ReplyBody::Confirmed {
             device_key: &key,
             grants: &grants,
         });
         assert_eq!(refused.err(), Some(ReplyError::GrantsNotAscending));
     }
-}
-
-/// The wire record of a grant, read back through a real session.
-fn grant_bytes(grant: &WriteGrant) -> Vec<u8> {
-    let key = device_key();
-    let bytes = confirmed_bytes(&key, std::slice::from_ref(grant));
-    bytes[CONFIRMED_REPLY_HEADER_BYTES..].to_vec()
-}
-
-#[test]
-fn a_grant_record_that_is_not_canonical_is_refused() {
-    let key = device_key();
-    let mut bytes = vec![1, 1];
-    bytes.extend_from_slice(&key.serialize());
-    bytes.push(1);
-    bytes.extend_from_slice(&[9, 5, b'a', b'l', b'p', b'h', b'a']);
-    assert!(matches!(parse_reply(&bytes), Err(ReplyError::Grant(_))));
-}
-
-#[test]
-fn a_plaintext_that_is_not_canonically_padded_is_refused() {
-    let reply = [REPLY_VERSION, 2];
-    let mut padded = padding::pad_ratchet(&reply).expect("padded");
-    assert!(read_padded_reply(&padded).is_ok());
-    let last = padded.len() - 1;
-    padded[last] = 1;
-    assert_eq!(
-        read_padded_reply(&padded).err(),
-        Some(ReplyError::Padding(PaddingError::NonZeroPadding))
-    );
-    let mut large = vec![0_u8; PADDED_PLAINTEXT_BYTES[1]];
-    large[0] = 2;
-    large[4] = 2;
-    large[RATCHET_HEADER_BYTES] = REPLY_VERSION;
-    large[RATCHET_HEADER_BYTES + 1] = 2;
-    assert_eq!(
-        read_padded_reply(&large).err(),
-        Some(ReplyError::Padding(PaddingError::NonMinimalSize))
-    );
-    assert_eq!(
-        read_padded_reply(&reply).err(),
-        Some(ReplyError::Padding(PaddingError::NotAPaddedSize))
-    );
 }
 
 /// The grants of a reply of exactly `reply_bytes` bytes: five networks in
@@ -287,14 +172,29 @@ fn the_written_plaintext_equals_the_normal_padding_of_the_reply_at_the_bucket_ed
     }
 }
 
-/// The marker on `ConfirmedReply` is its grants' wipe (a `ReceivedWriteGrant`); the
-/// destructuring names every field, so a field added later is classified here.
 #[test]
-fn the_secret_fields_of_a_confirmed_reply_are_wiped_holders() {
-    const _: fn(ConfirmedReply) -> Vec<ReceivedWriteGrant> =
-        |ConfirmedReply {
-             device_key: _,
-             grants,
-         }| grants;
-    assert_zeroize_on_drop::<ReceivedWriteGrant>();
+fn every_refusal_of_the_reader_becomes_the_refusal_of_the_same_name_and_text() {
+    let cases = [
+        (ReplyReadError::UnknownVersion, ReplyError::UnknownVersion),
+        (ReplyReadError::UnknownKind, ReplyError::UnknownKind),
+        (ReplyReadError::Truncated, ReplyError::Truncated),
+        (ReplyReadError::TrailingBytes, ReplyError::TrailingBytes),
+        (ReplyReadError::KeyNotCanonical, ReplyError::KeyNotCanonical),
+        (
+            ReplyReadError::GrantsNotAscending,
+            ReplyError::GrantsNotAscending,
+        ),
+        (
+            ReplyReadError::Grant(WriteGrantError::Truncated),
+            ReplyError::Grant(WriteGrantError::Truncated),
+        ),
+        (
+            ReplyReadError::Padding(PaddingError::NonZeroPadding),
+            ReplyError::Padding(PaddingError::NonZeroPadding),
+        ),
+    ];
+    for (lower, expected) in cases {
+        assert_eq!(lower.to_string(), expected.to_string());
+        assert_eq!(reply_error(lower), expected);
+    }
 }

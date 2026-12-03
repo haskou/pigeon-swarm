@@ -58,22 +58,25 @@ pub(in crate::profile) type StagingRecords<'a> =
 pub(in crate::profile) fn write_new_key_files(
     files: &KeyFiles<'_>,
     lock: &mut ProfileLock,
-    keys: (&Password, &Seed),
+    password: &Password,
+    seed: &Seed,
     records: StagingRecords<'_>,
     environment: &Environment,
 ) -> Result<NewKeys, ProfileError> {
     let choice = environment.first_run_choice();
     match first_run_tier(environment, choice)? {
-        FirstRunTier::PasswordOnly => create_on_t2(files, lock, keys, records, environment),
+        FirstRunTier::PasswordOnly => {
+            create_on_t2(files, lock, password, seed, records, environment)
+        }
         FirstRunTier::OsKeychain => {
-            match create_on_t1(files, lock, keys, records, environment) {
+            match create_on_t1(files, lock, password, seed, records, environment) {
                 Ok(made) => Ok(made),
                 // Nothing but the attempt entry was written, and the staged
                 // creation removed the staging database of the T1 keys.
                 Err(T1Failure::Refused(_))
                     if choice == FirstRunChoice::PasswordOnlyIfStoreCannotAnswer =>
                 {
-                    create_on_t2(files, lock, keys, records, environment)
+                    create_on_t2(files, lock, password, seed, records, environment)
                 }
                 Err(T1Failure::Refused(error) | T1Failure::Failed(error)) => Err(error),
             }
@@ -86,7 +89,8 @@ pub(in crate::profile) fn write_new_key_files(
 fn create_on_t1(
     files: &KeyFiles<'_>,
     lock: &mut ProfileLock,
-    keys: (&Password, &Seed),
+    password: &Password,
+    seed: &Seed,
     records: StagingRecords<'_>,
     environment: &Environment,
 ) -> Result<NewKeys, T1Failure> {
@@ -94,7 +98,7 @@ fn create_on_t1(
         files,
         lock,
         environment,
-        |lock| write_t1(files, lock, keys, environment),
+        |lock| write_t1(files, lock, password, seed, environment),
         |database, made| records(database, &made.root_key),
     )
     .map_err(tier_failure)
@@ -105,7 +109,8 @@ fn create_on_t1(
 fn create_on_t2(
     files: &KeyFiles<'_>,
     lock: &mut ProfileLock,
-    keys: (&Password, &Seed),
+    password: &Password,
+    seed: &Seed,
     records: StagingRecords<'_>,
     environment: &Environment,
 ) -> Result<NewKeys, ProfileError> {
@@ -113,7 +118,7 @@ fn create_on_t2(
         files,
         lock,
         environment,
-        |_| write_t2(keys, environment),
+        |_| write_t2(password, seed, environment),
         |database, made| records(database, &made.root_key),
     )
     .map_err(|failure| match tier_failure(failure) {
@@ -143,7 +148,8 @@ pub(crate) fn draft_root_key(
 /// database key, for the key file the staged creation creates exclusively beside
 /// the staging database.
 fn write_t2(
-    (password, seed): (&Password, &Seed),
+    password: &Password,
+    seed: &Seed,
     environment: &Environment,
 ) -> Result<(KeyFileTier<'static>, NewKeys), T1Failure> {
     let before = |error: ProfileError| T1Failure::Failed(error);
@@ -175,7 +181,8 @@ fn write_t2(
 fn write_t1<'lock>(
     files: &KeyFiles<'_>,
     lock: &'lock mut ProfileLock,
-    (password, seed): (&Password, &Seed),
+    password: &Password,
+    seed: &Seed,
     environment: &Environment,
 ) -> Result<(KeyFileTier<'lock>, NewKeys), T1Failure> {
     // P2: the entries an earlier attempt at this path left, before the record

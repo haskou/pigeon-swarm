@@ -16,7 +16,7 @@ use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::{
-    ContactCard, MailboxVault as _, Messenger, NodeRoles,
+    ContactCard, Messenger, NodeRoles,
     directory::DirectoryClient,
     error::SdkError,
     messenger::Delivery,
@@ -24,9 +24,8 @@ use pigeon_sdk::{
 };
 
 use super::{Device, bob_has_granted_alice, roles_of};
-use crate::{
-    grants::Contact,
-    support::{networks::network, node_process::NodeProcess, recording_connector::Recording},
+use crate::support::{
+    contact::Contact, networks::network, node_process::NodeProcess, recording_connector::Recording,
 };
 
 /// An address no node listens on: the connection is refused at once.
@@ -54,7 +53,7 @@ async fn publish_records_at(contact: &Contact, address: &str) {
             .publish_record(
                 kind,
                 bytes.to_vec(),
-                contact.profile.refuse_when_removed().unwrap(),
+                contact.profile.send_permit_for_test().unwrap(),
             )
             .await
             .unwrap();
@@ -67,8 +66,16 @@ async fn bob_rotates_his_mailbox<C>(bob: &Device<'_, C>, roles: &NodeRoles)
 where
     C: NodeConnector + DirectoryConnector,
 {
-    let mailbox = bob.contact.profile.load(&network()).unwrap().unwrap();
-    bob.contact.profile.rotate(&mailbox, &SystemClock).unwrap();
+    let mailbox = bob
+        .contact
+        .profile
+        .mailbox_for_test(&network())
+        .unwrap()
+        .unwrap();
+    bob.contact
+        .profile
+        .rotate_mailbox_for_test(&mailbox, &SystemClock)
+        .unwrap();
     // Registers the rotated version; the one receiver of Bob stays `bob.inbox`
     // (the mailbox key, which reads, did not change).
     drop(

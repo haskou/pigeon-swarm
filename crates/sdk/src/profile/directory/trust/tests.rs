@@ -23,6 +23,8 @@ use super::*;
 use crate::test_seed::pq_key_of;
 use pigeon_store::error::ContactError;
 
+use crate::error::StoreCause;
+
 const OWNER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_d();
 const ALICE_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 const BOB_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
@@ -284,7 +286,9 @@ fn a_malformed_trust_record_is_a_typed_error_and_never_unverified() {
         .database
         .put(&trust_name(&alice.id), &damaged)
         .unwrap();
-    let malformed = SdkError::Store(StoreError::Contact(ContactError::TrustMalformed));
+    let malformed = SdkError::Store(StoreCause(StoreError::Contact(
+        ContactError::TrustMalformed,
+    )));
 
     assert_eq!(
         scene.profile.contact_trust(&alice.id),

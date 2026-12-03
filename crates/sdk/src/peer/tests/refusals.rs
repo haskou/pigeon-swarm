@@ -17,15 +17,26 @@ use super::fixture::{
     ALICE_SEED, BOB_SEED, MALLORY_SEED, Part, Person, device, device_list_with_broken,
     identity_doc_with_broken, re_signed,
 };
-use crate::{error::SdkError, peer::PeerPins};
+use crate::{
+    error::{PeerBundleCause, RecordCause, SdkError},
+    peer::PeerPins,
+};
 
-const INVALID_SIGNATURE: Option<&SdkError> =
-    Some(&SdkError::PeerRecord(RecordError::InvalidSignature));
-const WRONG_ACCOUNT: Option<&SdkError> = Some(&SdkError::PeerRecord(RecordError::WrongAccount));
-const BUNDLE_SIGNATURE: Option<&SdkError> =
-    Some(&SdkError::PeerBundle(DirectoryError::InvalidSignature));
-const BUNDLE_ACCOUNT: Option<&SdkError> = Some(&SdkError::PeerBundle(DirectoryError::WrongAccount));
-const NOT_ACTIVE: Option<&SdkError> = Some(&SdkError::PeerBundle(DirectoryError::DeviceNotActive));
+const INVALID_SIGNATURE: Option<&SdkError> = Some(&SdkError::PeerRecord(RecordCause(
+    RecordError::InvalidSignature,
+)));
+const WRONG_ACCOUNT: Option<&SdkError> = Some(&SdkError::PeerRecord(RecordCause(
+    RecordError::WrongAccount,
+)));
+const BUNDLE_SIGNATURE: Option<&SdkError> = Some(&SdkError::PeerBundle(PeerBundleCause(
+    DirectoryError::InvalidSignature,
+)));
+const BUNDLE_ACCOUNT: Option<&SdkError> = Some(&SdkError::PeerBundle(PeerBundleCause(
+    DirectoryError::WrongAccount,
+)));
+const NOT_ACTIVE: Option<&SdkError> = Some(&SdkError::PeerBundle(PeerBundleCause(
+    DirectoryError::DeviceNotActive,
+)));
 
 // IdentityDoc
 
@@ -83,7 +94,9 @@ async fn an_identity_doc_with_another_pq_key_than_the_pinned_one_is_refused() {
         .await;
     assert_eq!(
         outcome.error(),
-        Some(&SdkError::PeerRecord(RecordError::PinnedKeyChanged))
+        Some(&SdkError::PeerRecord(RecordCause(
+            RecordError::PinnedKeyChanged
+        )))
     );
     assert!(!outcome.asked_for_the_bundle());
 }
@@ -96,7 +109,7 @@ async fn an_identity_doc_with_a_trailing_byte_is_not_canonical() {
     let outcome = served.resolve(&alice.account_id(), 1).await;
     assert!(matches!(
         outcome.error(),
-        Some(SdkError::PeerRecord(RecordError::Encoding(_)))
+        Some(SdkError::PeerRecord(RecordCause(RecordError::Encoding(_))))
     ));
 }
 
@@ -108,7 +121,7 @@ async fn an_identity_doc_over_the_size_cap_is_refused_before_it_is_read() {
     let outcome = served.resolve(&alice.account_id(), 1).await;
     assert!(matches!(
         outcome.error(),
-        Some(SdkError::PeerRecord(RecordError::Encoding(_)))
+        Some(SdkError::PeerRecord(RecordCause(RecordError::Encoding(_))))
     ));
 }
 
@@ -175,7 +188,7 @@ async fn a_device_list_with_a_trailing_byte_is_not_canonical() {
     let outcome = served.resolve(&alice.account_id(), 1).await;
     assert!(matches!(
         outcome.error(),
-        Some(SdkError::PeerRecord(RecordError::Encoding(_)))
+        Some(SdkError::PeerRecord(RecordCause(RecordError::Encoding(_))))
     ));
 }
 
@@ -325,7 +338,9 @@ async fn a_bundle_that_breaks_a_structural_rule_is_refused() {
     let outcome = served.resolve(&alice.account_id(), 1).await;
     assert!(matches!(
         outcome.error(),
-        Some(SdkError::PeerBundle(DirectoryError::Encoding(_)))
+        Some(SdkError::PeerBundle(PeerBundleCause(
+            DirectoryError::Encoding(_)
+        )))
     ));
 }
 
@@ -338,7 +353,9 @@ async fn a_signed_prekey_that_is_not_a_canonical_key_is_refused() {
     let outcome = served.resolve(&alice.account_id(), 1).await;
     assert_eq!(
         outcome.error(),
-        Some(&SdkError::PeerBundle(DirectoryError::InvalidKey))
+        Some(&SdkError::PeerBundle(PeerBundleCause(
+            DirectoryError::InvalidKey
+        )))
     );
 }
 
@@ -355,7 +372,9 @@ async fn a_one_time_prekey_that_is_not_a_canonical_key_is_refused() {
     let outcome = served.resolve(&alice.account_id(), 1).await;
     assert_eq!(
         outcome.error(),
-        Some(&SdkError::PeerBundle(DirectoryError::InvalidKey))
+        Some(&SdkError::PeerBundle(PeerBundleCause(
+            DirectoryError::InvalidKey
+        )))
     );
 }
 
@@ -384,7 +403,9 @@ async fn a_one_time_prekey_id_outside_the_24_bit_range_is_refused() {
         let outcome = served.resolve(&alice.account_id(), 1).await;
         assert_eq!(
             outcome.error(),
-            Some(&SdkError::PeerBundle(DirectoryError::InvalidKey)),
+            Some(&SdkError::PeerBundle(PeerBundleCause(
+                DirectoryError::InvalidKey
+            ))),
             "{case}"
         );
     }

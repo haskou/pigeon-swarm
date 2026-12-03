@@ -35,7 +35,7 @@ use super::{
 use crate::{
     ContactDeviceEvent, ContactDeviceEvents, ContactDeviceNotice,
     contacts::StoredContact,
-    error::SdkError,
+    error::{SdkError, StoreCause},
     profile::{Profile, directory::revoked_rows::newly_revoked},
 };
 
@@ -432,9 +432,9 @@ fn a_rolled_back_revocation_raises_no_notice_and_no_event() {
 
     assert_eq!(
         failed.err(),
-        Some(SdkError::Store(StoreError::Contact(
+        Some(SdkError::Store(StoreCause(StoreError::Contact(
             ContactError::ContactChanged
-        )))
+        ))))
     );
     assert_eq!(pending_count(&profile), 0);
     assert!(events.try_next().is_none());
@@ -697,9 +697,9 @@ fn a_malformed_notices_record_is_refused_when_read_and_when_a_revocation_would_r
     let read = profile.pending_contact_device_notices();
     let raised = profile.accept_contact(&alice.account_id(), &doc, &second);
 
-    let refused = SdkError::Store(StoreError::Contact(
+    let refused = SdkError::Store(StoreCause(StoreError::Contact(
         ContactError::ContactDeviceNoticesMalformed,
-    ));
+    )));
     assert_eq!(read.err(), Some(refused.clone()));
     assert_eq!(raised.err(), Some(refused));
     // Nothing was written over it, and the revocation was not stored without it.
@@ -730,9 +730,9 @@ fn a_notices_record_of_a_contact_that_is_not_stored_is_refused() {
 
     assert_eq!(
         read.err(),
-        Some(SdkError::Store(StoreError::Contact(
+        Some(SdkError::Store(StoreCause(StoreError::Contact(
             ContactError::ContactDeviceNoticesMalformed
-        )))
+        ))))
     );
 }
 

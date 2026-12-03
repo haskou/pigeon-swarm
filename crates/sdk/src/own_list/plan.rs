@@ -15,7 +15,10 @@ use pigeon_crypto::{
 };
 
 use super::{OwnListError, operation::Work};
-use crate::{error::SdkError, profile::Profile};
+use crate::{
+    error::{RecordCause, SdkError},
+    profile::Profile,
+};
 
 /// How the signed list is kept before it leaves.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -182,7 +185,9 @@ fn decide(
     let publish = |change| Ok(Plan::Sign(change, KeepKind::Joined));
     match standing_of(join, device_id, &own_key) {
         // The kept list always lists the key: a join without it is corruption.
-        Standing::Absent => Err(SdkError::OwnRecordInvalid(RecordError::UnknownDevice).into()),
+        Standing::Absent => {
+            Err(SdkError::OwnRecordInvalid(RecordCause(RecordError::UnknownDevice)).into())
+        }
         Standing::Shared => publish(OwnListChange::RevokeOwn(own_key)),
         Standing::Alone if give_up => publish(OwnListChange::RevokeOwn(own_key)),
         Standing::Alone if served_standing == Standing::Alone => Ok(Plan::Confirm),

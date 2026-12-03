@@ -20,7 +20,7 @@ fn a_cause_that_is_the_source_of_the_error_follows_its_text_once() {
 
 #[test]
 fn a_key_store_failure_prints_its_chain_once_and_then_its_own_line() {
-    let refused = ProfileError::Protection(LocalProtectionError::Factor(FactorError::KeyLost(
+    let refused = ProfileError::from(LocalProtectionError::Factor(FactorError::KeyLost(
         KeyLossReason::KeyMissing,
     )));
     let cause = refused.to_string();

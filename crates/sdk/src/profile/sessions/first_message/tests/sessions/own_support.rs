@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Scenes of the own account (point 6 for an owner device, ADR 0011 section 2.6;
-//! the cases F1 to F10 of the holder of the card): two real profiles that are
-//! two devices of one account, a baseline and a kept list on each, and real
-//! signed lists. Both parties sign with the one account's keys; each keeps its
-//! own `IdentityDoc`, as two devices do.
+//! Scenes of the own account (point 6 for an owner device, ADR 0011 section
+//! 2.6): two real profiles that are two devices of one account, a baseline and
+//! a kept list on each, and real signed lists. Both parties sign with the one
+//! account's keys; each keeps its own `IdentityDoc`, as two devices do.
 
 use crate::identifiers::DeviceId as SdkDeviceId;
 use crate::size_class::SizeClass as SdkSizeClass;
@@ -188,7 +187,7 @@ pub(super) fn plant_own_contact(owner: &Party, list: &[u8]) {
 }
 
 /// Nothing is stored for the own account as a correspondent: no contact row and
-/// no trust record (case F4).
+/// no trust record.
 pub(super) fn assert_no_own_contact_or_trust(owner: &Party) {
     let own = owner.account_id();
     assert!(
@@ -224,7 +223,8 @@ pub(super) async fn sibling_send(from: &Party, to: &mut Party) -> Result<Vec<u8>
             &handle,
             &mut to.served,
             SdkDeviceId::from_crypto(to.account.device_id()),
-            (&own_mailbox_grant(), SdkSizeClass::MailboxPut),
+            &own_mailbox_grant(),
+            SdkSizeClass::MailboxPut,
             clock(),
         )
         .await

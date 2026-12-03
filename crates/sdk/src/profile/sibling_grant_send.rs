@@ -22,7 +22,10 @@ use pigeon_crypto::{
     clock::Clock, identity_records::device_list::RemoteDevice, write_grant::WriteGrant,
 };
 
-use super::Profile;
+use super::{
+    Profile,
+    sessions::device_send::{ServedHolder, SiblingMessage},
+};
 use crate::{
     device_account::DeviceAccount,
     directory::DirectoryClient,
@@ -65,7 +68,7 @@ impl Profile {
     /// own-list fetch's: no sibling is known, nothing is sent;
     /// `OwnRecordInvalid` with `InvalidJoinState` while the own list is not
     /// settled (before any request). Per-sibling results are in the report.
-    pub async fn send_sibling_grants<C: NodeConnector + DirectoryConnector>(
+    pub(crate) async fn send_sibling_grants<C: NodeConnector + DirectoryConnector>(
         &self,
         account: &DeviceAccount,
         connector: &C,
@@ -95,9 +98,16 @@ impl Profile {
                 .seal_grant_to_holder(
                     account.account(),
                     &mut directory,
-                    (&list, sibling),
-                    (grant, SizeClass::IntroQueue),
-                    (&own_records, &clock),
+                    ServedHolder {
+                        holder: sibling,
+                        list: &list,
+                    },
+                    SiblingMessage {
+                        grant,
+                        class: SizeClass::IntroQueue,
+                    },
+                    &own_records,
+                    &clock,
                 )
                 .await;
             let stored = match sealed {

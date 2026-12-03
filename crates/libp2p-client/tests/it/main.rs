@@ -21,7 +21,6 @@
 #[path = "../support/mod.rs"]
 mod support;
 
-mod grants;
 mod intro_answer;
 mod kdf_cost_contract;
 mod linked_correspondents;
@@ -37,5 +36,4 @@ mod revocation;
 mod revoked_device_at_the_node;
 mod rotation_run;
 mod send;
-mod sibling_grant;
 mod sibling_rotation;

@@ -19,7 +19,7 @@ use pigeon_proto::mailbox_v1::{
 };
 
 use pigeon_sdk::{
-    MailboxVault as _, NetworkId,
+    NetworkId,
     error::TransportError,
     port::{IntroNode as _, OwnIntroQueue, OwnMailboxNode as _},
 };
@@ -33,7 +33,9 @@ async fn a_mailbox_confirm_the_node_denies_comes_back_as_the_rejection() {
     let scene = Scene::new();
     let profile = &scene.profile;
     let network = NetworkId::new(b"public".to_vec()).unwrap();
-    let mailbox = profile.create(&network, &SystemClock).unwrap();
+    let mailbox = profile
+        .create_mailbox_for_test(&network, &SystemClock)
+        .unwrap();
     let digests =
         MailboxBlobDigests::new(vec![MailboxBlobDigest::new([1; MAILBOX_BLOB_DIGEST_BYTES])])
             .unwrap();

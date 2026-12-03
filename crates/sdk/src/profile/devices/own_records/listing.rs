@@ -30,7 +30,7 @@ use pigeon_store::own_records::{self, Observed};
 
 use super::PublishedRecords;
 use crate::{
-    error::SdkError,
+    error::{RecordCause, SdkError},
     profile::{Profile, devices::own_observation::Keep},
 };
 
@@ -101,7 +101,9 @@ impl Profile {
         served: &VerifiedOwnList,
     ) -> Result<(), SdkError> {
         if !self.listing_confirmable(account_id, served.list())? {
-            return Err(SdkError::OwnRecordInvalid(RecordError::UnknownDevice));
+            return Err(SdkError::OwnRecordInvalid(RecordCause(
+                RecordError::UnknownDevice,
+            )));
         }
         crate::profile::stored_seed::check_bound(&self.database, account_id)?;
         let held = own_records::load(&self.database)?;

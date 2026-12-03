@@ -119,7 +119,8 @@ impl SqliteDeviceListStore {
         transaction: &Transaction<'_>,
         account_id: &AccountId,
         change: &Change,
-        (no_longer_active, dropped): (&[(DeviceId, DeviceAuthPublicKey)], &[DeviceAuthPublicKey]),
+        no_longer_active: &[(DeviceId, DeviceAuthPublicKey)],
+        dropped: &[DeviceAuthPublicKey],
     ) -> Result<(), RecordStoreError> {
         write_row(transaction, account_id, change)?;
         let scope = PurgeScope::new(transaction);

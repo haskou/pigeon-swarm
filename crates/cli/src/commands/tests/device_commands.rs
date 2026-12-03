@@ -12,7 +12,6 @@ use pigeon_crypto::{
 };
 use pigeon_sdk::{
     DeviceAccount, DeviceAuthPublicKey, DeviceFingerprint, DeviceId, OwnDeviceRow, RegistrationId,
-    own_devices::rows_from,
 };
 
 use crate::notice_support::{lower_key, sdk_key};
@@ -60,7 +59,7 @@ pub(super) fn empty_observed() -> ObservedSet {
 
 /// The rows of `held` as the device with key `own` sees them, nothing observed.
 pub(super) fn rows_of(held: &DeviceSet, own: &DeviceAuthPublicKey) -> Vec<OwnDeviceRow> {
-    rows_from(held, &empty_observed(), own)
+    OwnDeviceRow::rows_for_test(held, &empty_observed(), own)
 }
 
 /// A list of `entries` (id, key), in order, none revoked.

@@ -296,15 +296,14 @@ fn linked_account() -> Fixture {
     fixture
 }
 
-/// The seed and the account keys of the fixture's account, as a holder of the
-/// seed has them (the sdk gives no key out).
-fn holder(fixture: &Fixture) -> (Seed, AccountKeys) {
+/// The account keys of the fixture's account, as a holder of its seed derives
+/// them (the sdk gives no key out).
+fn holder(fixture: &Fixture) -> AccountKeys {
     let seed = Seed::from_provisioning(fixture.seed.as_bytes()).unwrap();
-    let keys = RecordSigner::new(&seed.identity().unwrap(), &seed.identity_pq().unwrap())
+    RecordSigner::new(&seed.identity().unwrap(), &seed.identity_pq().unwrap())
         .unwrap()
         .keys()
-        .clone();
-    (seed, keys)
+        .clone()
 }
 
 async fn directory_of(
@@ -315,14 +314,14 @@ async fn directory_of(
 
 /// The `DeviceList` the node serves now, verified under the account's keys.
 fn served_list(fixture: &Fixture) -> VerifiedOwnList {
-    let (seed, keys) = holder(fixture);
+    let keys = holder(fixture);
     runtime().block_on(async {
         let bytes = directory_of(&fixture.address)
             .await
             .fetch_device_list(*keys.account_id().as_bytes())
             .await
             .unwrap()
-            .for_recovery(&seed)
+            .of_contact(&crate::another_account())
             .unwrap();
         VerifiedOwnList::verify(bytes, &keys).unwrap()
     })
@@ -330,7 +329,7 @@ fn served_list(fixture: &Fixture) -> VerifiedOwnList {
 
 /// The version of the `DeviceList` that the profile at `profile` kept.
 fn kept_version(profile: &Path, fixture: &Fixture) -> u64 {
-    let (_, keys) = holder(fixture);
+    let keys = holder(fixture);
     open(profile)
         .published_records(keys.account_id())
         .unwrap()

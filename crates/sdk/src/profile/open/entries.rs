@@ -5,11 +5,11 @@
 
 use std::path::Path;
 
-use pigeon_crypto::{device::DeviceId, seed::Seed};
+use pigeon_crypto::seed::Seed;
 use pigeon_store::key_files::{FileSystem, PlatformFiles};
 
 use crate::profile::{
-    OpenMode, Profile, ProfileError,
+    OpenMode, OpenRequest, Profile, ProfileError,
     environment::{Environment, ProfileEnvironment},
     error,
     stored_seed::SeedSource,
@@ -97,22 +97,23 @@ impl Profile {
             database_path,
             password,
             seed,
-            (None, OpenMode::OpenOrCreate),
+            OpenRequest {
+                device_id: None,
+                mode: OpenMode::OpenOrCreate,
+            },
             file_system,
             environment,
         )
     }
 
-    /// As [`Profile::open_in`], asking for the device id `requested` (`None`
+    /// As [`Profile::open_in`], asking for the device id of `request` (`None`
     /// keeps the id an existing profile has and gives a new one the first id)
-    /// and applying `mode` to a path that holds a profile or does not.
-    ///
-    /// `request` is the pair (device id, mode) so the signature stays short.
+    /// and applying its mode to a path that holds a profile or does not.
     pub(crate) fn open_in_as(
         database_path: &Path,
         password: &[u8],
         seed: &Seed,
-        request: (Option<DeviceId>, OpenMode),
+        request: OpenRequest,
         file_system: &dyn FileSystem,
         environment: &Environment,
     ) -> Result<Self, ProfileError> {
@@ -121,7 +122,8 @@ impl Profile {
         // section 2.8.4, rule A1).
         Self::open_from(
             error::take_the_lock(database_path)?,
-            (database_path, password),
+            database_path,
+            password,
             SeedSource::Caller(seed),
             request,
             file_system,

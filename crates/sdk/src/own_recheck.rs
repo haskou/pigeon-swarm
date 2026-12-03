@@ -214,7 +214,8 @@ pub async fn check_own_device_list<C: DirectoryConnector>(
     connector: &C,
     draw: &impl UniformDraw,
     nodes: &[String],
-    (account_id, keys): (&AccountId, &AccountKeys),
+    account_id: &AccountId,
+    keys: &AccountKeys,
 ) -> Result<(), SdkError> {
     let count = u64::try_from(nodes.len()).map_err(|_| SdkError::NoNodeAddress)?;
     if count == 0 {

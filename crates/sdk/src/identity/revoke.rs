@@ -10,7 +10,7 @@ use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use super::DeviceIdentity;
 use crate::{
     directory::DirectoryClient,
-    error::SdkError,
+    error::{RecordCause, SdkError},
     identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey,
     own_list::{
         OwnListError, OwnListOperation, OwnListOutcome, OwnListSubject, PublishFailure,
@@ -134,9 +134,9 @@ pub(crate) async fn publish_revocation<N: DirectoryNode>(
     let account_id = account.account_id().map_err(SdkError::from)?;
     let kept = profile
         .published_records(&account_id)?
-        .ok_or(SdkError::OwnRecordInvalid(
+        .ok_or(SdkError::OwnRecordInvalid(RecordCause(
             pigeon_crypto::error::RecordError::InvalidJoinState,
-        ))?;
+        )))?;
     let own_key = profile.signer().public_key().map_err(SdkError::from)?;
     // The standing of this device is checked before anything is read from the
     // network or signed: a standby device revokes only its own key.

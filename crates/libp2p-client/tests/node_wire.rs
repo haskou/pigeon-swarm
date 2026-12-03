@@ -22,7 +22,7 @@ use pigeon_libp2p_client::{
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_sdk::{
-    MailboxVault as _, Messenger, NodeRoles, Profile,
+    Messenger, NodeRoles, Profile,
     error::{SdkError, TransportError},
     port::{OutboundNode as _, OwnMailboxNode as _},
 };
@@ -73,7 +73,9 @@ async fn a_mailbox_is_registered_written_and_read_with_its_own_keys_on_a_real_no
     let node = NodeProcess::spawn();
     let address = node.address();
     let profile = TestProfile::new();
-    let mailbox = profile.vault().create(&public(), &SystemClock).unwrap();
+    let mailbox = profile
+        .create_mailbox_for_test(&public(), &SystemClock)
+        .unwrap();
     let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
     let mut outbound = Libp2pNode::<ClassN>::connect(&address).await.unwrap();
 
@@ -125,10 +127,11 @@ async fn a_read_with_the_key_of_another_mailbox_is_denied() {
     let node = NodeProcess::spawn();
     let address = node.address();
     let (profile, other_profile) = (TestProfile::new(), TestProfile::new());
-    let registered = profile.vault().create(&public(), &SystemClock).unwrap();
+    let registered = profile
+        .create_mailbox_for_test(&public(), &SystemClock)
+        .unwrap();
     let other = other_profile
-        .vault()
-        .create(&public(), &SystemClock)
+        .create_mailbox_for_test(&public(), &SystemClock)
         .unwrap();
     let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
     own.register(&record_of(&registered), support::TestSender::new().permit())
@@ -148,10 +151,11 @@ async fn a_write_with_a_write_key_the_mailbox_does_not_have_is_denied_and_stores
     let node = NodeProcess::spawn();
     let address = node.address();
     let (profile, stranger_profile) = (TestProfile::new(), TestProfile::new());
-    let mailbox = profile.vault().create(&public(), &SystemClock).unwrap();
+    let mailbox = profile
+        .create_mailbox_for_test(&public(), &SystemClock)
+        .unwrap();
     let stranger = stranger_profile
-        .vault()
-        .create(&public(), &SystemClock)
+        .create_mailbox_for_test(&public(), &SystemClock)
         .unwrap();
     let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
     own.register(&record_of(&mailbox), support::TestSender::new().permit())
@@ -184,7 +188,9 @@ async fn a_write_with_a_timestamp_outside_the_replay_window_reports_the_node_tim
     let node = NodeProcess::spawn();
     let address = node.address();
     let profile = TestProfile::new();
-    let mailbox = profile.vault().create(&public(), &SystemClock).unwrap();
+    let mailbox = profile
+        .create_mailbox_for_test(&public(), &SystemClock)
+        .unwrap();
     let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
     own.register(&record_of(&mailbox), support::TestSender::new().permit())
         .await
@@ -225,7 +231,7 @@ async fn a_node_closed_to_new_mailboxes_is_reported_as_closed_and_the_owner_does
             ErrorCode::RegistrationClosed
         )))
     );
-    let stored = bob.load(&public()).unwrap().expect("a mailbox");
+    let stored = bob.mailbox_for_test(&public()).unwrap().expect("a mailbox");
     assert_eq!(stored.registration_version(), 1);
 }
 
@@ -240,7 +246,7 @@ async fn a_restart_finds_the_mailbox_registered_and_the_node_still_serves_it_wit
             .publish_inbox(&public(), &roles(&[&address]))
             .await
             .unwrap();
-        bob.load(&public())
+        bob.mailbox_for_test(&public())
             .unwrap()
             .expect("a mailbox")
             .mailbox_id()
@@ -260,7 +266,7 @@ async fn a_restart_finds_the_mailbox_registered_and_the_node_still_serves_it_wit
         .await
         .unwrap();
 
-    let stored = bob.load(&public()).unwrap().expect("a mailbox");
+    let stored = bob.mailbox_for_test(&public()).unwrap().expect("a mailbox");
     assert_eq!(stored.mailbox_id(), first_id);
     assert_eq!(stored.registration_version(), 1);
     // The node serves the mailbox to its own key: the read of the mailbox is

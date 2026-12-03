@@ -38,7 +38,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pigeon_crypto::clock::timeout;
-use pigeon_crypto::{account::AccountId, device::DeviceId, write_grant::WriteGrant};
+use pigeon_crypto::{account::AccountId, device::DeviceId};
 use pigeon_libp2p_client::{
     Libp2pConnector,
     libp2p_node::{ClassU, Libp2pNode},
@@ -48,11 +48,10 @@ use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::profile::{KeyProtection, KeyStoreClass};
 use pigeon_sdk::{
-    DeviceAccount, InboxOutcome, MailboxVault as _, PublishRequest,
+    DeviceAccount, InboxOutcome, PublishRequest,
     directory::{DirectoryClient, FetchKind},
     linking::{
-        CarriedGrant, GrantSender, NewDeviceLinking, NodeAddresses, OwnDevice, ReplyEvent,
-        ReplyOutcome, StepFour, WaitEnd, Watch,
+        NewDeviceLinking, NodeAddresses, ReplyEvent, ReplyOutcome, StepFour, WaitEnd, Watch,
     },
     new_device_draft::{MemoryDrafter, ProfileEnvironment},
     port::{DirectoryConnector, OwnMailboxNode as _},
@@ -62,7 +61,6 @@ use pigeon_store::key_files::{KeyFiles, PlatformFiles};
 use pigeon_store::own_mailboxes::OwnMailbox;
 use support::displayed_seed::confirm_new_identity;
 use support::mailboxes::registered_mailbox;
-use support::networks::lower_network;
 use support::node_process::NodeProcess;
 
 const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
@@ -415,7 +413,7 @@ async fn replicate_records(profile: &Profile, account_id: &AccountId, from: &str
         for address in to {
             directory_of(address)
                 .await
-                .publish_record(kind, bytes.clone(), profile.refuse_when_removed().unwrap())
+                .publish_record(kind, bytes.clone(), profile.send_permit_for_test().unwrap())
                 .await
                 .unwrap();
         }
@@ -457,22 +455,12 @@ async fn first_device(path: &Path, node_address: &str) -> (Profile, DeviceAccoun
 /// code as scanned, confirms it and provisions the seed, the records and the
 /// grant of that mailbox. Returns the mailbox, where the reply goes.
 async fn provision(
-    (existing, account, account_id): (&Profile, &DeviceAccount, &AccountId),
+    existing: &Profile,
     mailbox_node: &str,
     linking: &mut NewDeviceLinking<Libp2pConnector>,
     code_text: &str,
 ) -> OwnMailbox {
     let mailbox = registered_mailbox(existing, mailbox_node).await;
-    let existing_key = existing.device_public_key().unwrap();
-    let carried = CarriedGrant::new(
-        GrantSender::of_device(account_id, &existing_key),
-        WriteGrant::new(
-            lower_network(),
-            mailbox.mailbox_id(),
-            mailbox.write_key(),
-            mailbox.registration_version(),
-        ),
-    );
     let existing_linking = existing.linking().clone();
     let offer = existing_linking
         .lock()
@@ -481,23 +469,9 @@ async fn provision(
         .await
         .unwrap();
     let confirmed = offer.confirm_displayed_match();
-    let records = existing.published_records(account_id).unwrap().unwrap();
-    let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
-    existing_linking
-        .lock()
-        .await
-        .send(
-            confirmed,
-            existing.authorize(EXISTING_PASSWORD.as_bytes()).unwrap(),
-            existing,
-            &OwnDevice {
-                account,
-                identity_doc,
-                device_list,
-                verified_device_list: records.device_list(),
-            },
-            vec![carried],
-        )
+    let authorization = existing.authorize(EXISTING_PASSWORD.as_bytes()).unwrap();
+    existing
+        .send_linking(confirmed, authorization)
         .await
         .unwrap();
     assert_eq!(linking.poll().await, Ok(Watch::Accepted));
@@ -528,7 +502,7 @@ async fn link_a_new_device(directory: &Path, addresses: &[String]) -> PathBuf {
     .unwrap();
     let code_text = linking.code().unwrap().to_text();
     let mailbox = provision(
-        (&existing, &account, &account_id),
+        &existing,
         &addresses[EXISTING_DEVICE_NODE],
         &mut linking,
         &code_text,

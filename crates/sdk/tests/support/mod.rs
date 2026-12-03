@@ -11,35 +11,4 @@ pub mod fake_network;
 pub mod networks;
 pub mod test_profile;
 
-use std::{path::Path, sync::OnceLock};
-
-use pigeon_crypto::local_protection::{RootKey, create_password_only, database_key::DatabaseKey};
-use pigeon_store::database::Database;
-
 pub use test_profile::*;
-
-/// The profile root key, derived once per test process: every test device
-/// has its own database, but they share one unlock.
-pub fn root_key() -> &'static RootKey {
-    static ROOT_KEY: OnceLock<RootKey> = OnceLock::new();
-    ROOT_KEY.get_or_init(|| {
-        root_key_by(|password, environment| {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "a fixture root key for the integration tests, never a profile"
-            )]
-            let made = create_password_only(password, environment).unwrap();
-            made.0
-        })
-    })
-}
-
-/// The empty database of a [`TestProfile`] at `path`.
-pub fn create_database(path: &Path, database_key: &DatabaseKey) -> Database {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site: a test profile is a bare database in a temporary directory"
-    )]
-    let created = Database::create(path, database_key);
-    created.unwrap()
-}

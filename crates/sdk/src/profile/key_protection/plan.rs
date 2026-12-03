@@ -22,6 +22,7 @@ use pigeon_store::{
 };
 
 use super::super::{Environment, Profile, ProfileError};
+use crate::error::ProtectionCause;
 
 /// What a first run does when the OS credential store cannot answer now (ADR
 /// 0008 section 2.3 rules 1 and 3). An explicit input of the caller, never
@@ -156,7 +157,9 @@ fn check_first_run_after(
 /// The temporary factor error of `reason`: the user retries (section 2.3 rule
 /// 1), nothing is sent to the seed.
 pub(super) const fn temporary(reason: TemporaryReason) -> ProfileError {
-    ProfileError::Protection(LocalProtectionError::Factor(FactorError::Temporary(reason)))
+    ProfileError::Protection(ProtectionCause(LocalProtectionError::Factor(
+        FactorError::Temporary(reason),
+    )))
 }
 
 impl Profile {
@@ -190,6 +193,7 @@ mod tests {
     use pigeon_platform::keystore::{self, TemporaryReason};
 
     use super::{FirstRunChoice, FirstRunTier, ProfileError, tier_of};
+    use crate::error::ProtectionCause;
 
     const CHOICES: [FirstRunChoice; 2] = [
         FirstRunChoice::FollowSelection,
@@ -199,9 +203,9 @@ mod tests {
     fn is_temporary(result: &Result<FirstRunTier, ProfileError>, reason: TemporaryReason) -> bool {
         matches!(
             result,
-            Err(ProfileError::Protection(LocalProtectionError::Factor(
+            Err(ProfileError::Protection(ProtectionCause(LocalProtectionError::Factor(
                 FactorError::Temporary(answered)
-            ))) if *answered == reason
+            )))) if *answered == reason
         )
     }
 

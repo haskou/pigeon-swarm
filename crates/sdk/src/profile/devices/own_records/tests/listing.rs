@@ -22,7 +22,7 @@ use pigeon_store::{
 
 use super::{Disk, Person, RECORD_NAME, alice, held, keep, signed};
 use crate::{
-    error::SdkError,
+    error::{RecordCause, SdkError, StoreCause},
     identity::DeviceIdentity,
     profile::{Profile, ProfileError},
 };
@@ -142,9 +142,9 @@ fn the_first_unconfirmed_keep_is_refused_when_records_are_held_already() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::Store(StoreError::OwnRecord(
+        Some(SdkError::Store(StoreCause(StoreError::OwnRecord(
             OwnRecordError::OwnRecordsChanged
-        )))
+        ))))
     );
     assert!(!profile.listing_unconfirmed().unwrap());
 }
@@ -246,7 +246,9 @@ fn a_served_list_that_does_not_list_the_key_alone_does_not_confirm() {
 
         assert_eq!(
             result.err(),
-            Some(SdkError::OwnRecordInvalid(RecordError::UnknownDevice)),
+            Some(SdkError::OwnRecordInvalid(RecordCause(
+                RecordError::UnknownDevice
+            ))),
             "{name}"
         );
         assert!(profile.listing_unconfirmed().unwrap(), "{name}");
@@ -275,7 +277,9 @@ fn a_kept_list_that_revokes_the_key_stops_a_served_list_that_still_lists_it_from
 
     assert_eq!(
         result.err(),
-        Some(SdkError::OwnRecordInvalid(RecordError::UnknownDevice))
+        Some(SdkError::OwnRecordInvalid(RecordCause(
+            RecordError::UnknownDevice
+        )))
     );
     assert!(profile.listing_unconfirmed().unwrap());
 }
@@ -357,9 +361,9 @@ fn a_damaged_mark_record_is_refused_at_open_and_not_rewritten() {
         assert!(
             matches!(
                 opened,
-                Err(ProfileError::Store(StoreError::OwnRecord(
+                Err(ProfileError::Store(StoreCause(StoreError::OwnRecord(
                     OwnRecordError::OwnRecordsMalformed
-                )))
+                ))))
             ),
             "format {damaged_format}"
         );
@@ -371,9 +375,9 @@ fn a_damaged_mark_record_is_refused_at_open_and_not_rewritten() {
         );
         assert_eq!(
             profile.listing_unconfirmed().err(),
-            Some(SdkError::Store(StoreError::OwnRecord(
+            Some(SdkError::Store(StoreCause(StoreError::OwnRecord(
                 OwnRecordError::OwnRecordsMalformed
-            )))
+            ))))
         );
         profile.database.put(RECORD_NAME, &stored).unwrap();
     }

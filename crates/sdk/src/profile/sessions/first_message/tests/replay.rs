@@ -13,6 +13,7 @@ use pigeon_crypto::{error::CryptoError, session::record::SessionRecordAddress};
 use pigeon_store::sessions;
 
 use super::*;
+use crate::error::CoreCause;
 
 /// The prefix of the seen-base-key rows (`pigeon_store::seen_base_keys`).
 const SEEN_PREFIX: &str = "seen-base-key.v1.";
@@ -49,9 +50,9 @@ fn seen_rows(profile: &Profile) -> usize {
 fn is_refused_as_a_replay(opened: &Result<Received, ReceiveError>) -> bool {
     matches!(
         opened,
-        Err(ReceiveError::Core(CoreError::Crypto(
+        Err(ReceiveError::Core(CoreCause(CoreError::Crypto(
             CryptoError::DuplicateMessage
-        )))
+        ))))
     )
 }
 
@@ -190,9 +191,9 @@ fn a_damaged_seen_row_fails_the_open_instead_of_reading_as_not_seen() {
     assert!(
         matches!(
             replayed,
-            Err(ReceiveError::Core(CoreError::Crypto(
+            Err(ReceiveError::Core(CoreCause(CoreError::Crypto(
                 CryptoError::SessionStoreFailed
-            )))
+            ))))
         ),
         "{replayed:?}"
     );

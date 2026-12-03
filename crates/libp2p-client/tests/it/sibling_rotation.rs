@@ -11,7 +11,7 @@
 //! N reads it there and keeps it. The node holds no `Put` in N's mailbox.
 //!
 //! The linking helpers are the ones of `linking_support.rs`, shared with
-//! `linked_correspondents.rs` and `sibling_grant.rs`.
+//! `linked_correspondents.rs`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions.
@@ -27,124 +27,23 @@ use std::{
     time::Duration,
 };
 
-use pigeon_core::account::Account;
-use pigeon_crypto::{
-    account::AccountId, device::DeviceId, identity_records::device_list::DeviceSet,
-    registration_id::RegistrationId,
-};
 use pigeon_libp2p_client::Libp2pConnector;
-use pigeon_platform::clock::{ManualClock, SystemClock};
+use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    DeviceAccount, InboxOutcome, MailboxVault as _, Messenger, NodeRoles, Profile, PublishRequest,
+    InboxOutcome, Messenger, NodeRoles, Profile,
     messenger::{MIN_RECEIVE_POLL_INTERVAL, RotationGrantDelivery, RoundOutcome, RoundReport},
 };
 
-use crate::linking_support::{self, Carried, ExistingDevice, blobs_of};
+use crate::linking_support::{self, ExistingDevice, blobs_of};
 use crate::support::kept_versions;
 use crate::support::networks::network;
-use crate::support::{self, displayed_seed::confirm_new_identity, node_process::NodeProcess};
+use crate::support::rotating::{PAST_EVERY_DEADLINE, Rotating};
+use crate::support::{self, node_process::NodeProcess};
 
 const PASSWORD: &str = "sibling rotation test password";
 const NEW_DEVICE_PASSWORD: &str = "sibling rotation new device password";
 /// How long the linked device waits for the blob in its intro queue.
 const MESSAGE_WAIT: Duration = Duration::from_secs(20);
-/// Past every deadline the delay setting can draw (spec section 4.5.7: 48 h
-/// at most).
-const PAST_EVERY_DEADLINE: Duration = Duration::from_hours(49);
-
-/// Device E: a new account published at `address` the way F01 does, reopened
-/// with its password on a wall clock the test moves, with a mailbox in
-/// `public` and its account keys (from the seed it was shown) to sign the own
-/// lists of the test.
-struct Rotating {
-    profile: Profile,
-    handle: DeviceAccount,
-    account: Account,
-    account_id: AccountId,
-    clock: ManualClock,
-    _directory: tempfile::TempDir,
-}
-
-impl Rotating {
-    async fn published_at(address: &str) -> Self {
-        let (confirmed, texts) = confirm_new_identity();
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("profile.db");
-        let identity = confirmed
-            .open_profile_in(
-                &path,
-                PASSWORD.as_bytes(),
-                &support::test_cost_environment(),
-            )
-            .unwrap();
-        identity
-            .publish(
-                &Libp2pConnector,
-                &PublishRequest {
-                    node_address: address.to_owned(),
-                    networks: vec![network().as_bytes().to_vec()],
-                    one_time_prekeys: 3,
-                },
-                &SystemClock,
-            )
-            .await
-            .unwrap();
-        drop(identity);
-        let clock = ManualClock::at_unix_secs(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs(),
-        );
-        let environment = support::test_cost_environment().with_wall_clock(clock.wall_clock());
-        let profile = Profile::open_existing_in(&path, PASSWORD.as_bytes(), &environment).unwrap();
-        profile.create(&network(), &SystemClock).unwrap();
-        let handle = profile.device_account().unwrap();
-        let account =
-            Account::from_seed_bytes(texts.canonical.as_bytes(), RegistrationId::generate())
-                .unwrap();
-        let account_id = account.account_id().unwrap();
-        Self {
-            profile,
-            handle,
-            account,
-            account_id,
-            clock,
-            _directory: directory,
-        }
-    }
-
-    /// Publishes the own list at `version` listing `devices` and lets E observe
-    /// it as a node serves it.
-    async fn publish_and_observe(&self, address: &str, version: u64, devices: &DeviceSet) {
-        support::publish_and_observe(
-            (&self.profile, &self.account, &self.account_id),
-            address,
-            version,
-            devices,
-        )
-        .await;
-    }
-
-    /// A third device is listed and then revoked, both seen by E: the
-    /// observation draws the pending mark of the rotation. N stays active.
-    async fn revoke_a_third_device(&self, address: &str) {
-        let published = self
-            .profile
-            .published_records(&self.account_id)
-            .unwrap()
-            .expect("published records");
-        let version = published.device_list().version();
-        let mut devices = published.device_list().devices().clone();
-        let third = pigeon_crypto::mothers::device_auth_public_key();
-        devices.add(DeviceId::new(3).unwrap(), third).unwrap();
-        self.publish_and_observe(address, version + 1, &devices)
-            .await;
-        devices.revoke(&third).unwrap();
-        self.publish_and_observe(address, version + 2, &devices)
-            .await;
-    }
-}
 
 /// Links a new device to `existing` through the node at `address` (the helper
 /// of `linking_support.rs`), which holds no correspondent to carry.
@@ -158,7 +57,7 @@ async fn link_new_device(existing: &Rotating, address: &str, folder: &Path) -> P
         ),
         (address, folder),
         NEW_DEVICE_PASSWORD,
-        Carried::none(),
+        0,
     )
     .await
 }
@@ -172,7 +71,7 @@ async fn a_due_rotation_leaves_the_grant_of_the_next_version_in_the_intro_queue_
  {
     let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
-    let rotating = Rotating::published_at(&address).await;
+    let rotating = Rotating::published_at(&address, PASSWORD).await;
     let folder = tempfile::tempdir().unwrap();
     let path = link_new_device(&rotating, &address, folder.path()).await;
     let linked = Profile::open_existing_in(
@@ -184,8 +83,11 @@ async fn a_due_rotation_leaves_the_grant_of_the_next_version_in_the_intro_queue_
     // N opens its inbox: its mailbox in `public` is registered at the node.
     let sibling = Messenger::new(Libp2pConnector, &linked, Arc::new(SystemClock)).unwrap();
     let mut sibling_inbox = sibling.publish_inbox(&network(), &roles).await.unwrap();
-    let sibling_mailbox = linked.load(&network()).unwrap().expect("a mailbox");
-    rotating.revoke_a_third_device(&address).await;
+    let sibling_mailbox = linked
+        .mailbox_for_test(&network())
+        .unwrap()
+        .expect("a mailbox");
+    rotating.revoke_a_listed_device(&address, 3).await;
     rotating.clock.advance(PAST_EVERY_DEADLINE);
     let own = Messenger::new(Libp2pConnector, &rotating.profile, Arc::new(SystemClock)).unwrap();
 
@@ -200,7 +102,7 @@ async fn a_due_rotation_leaves_the_grant_of_the_next_version_in_the_intro_queue_
 
     let outcomes: Vec<RoundOutcome> = report.rounds().iter().map(RoundReport::outcome).collect();
     assert_eq!(outcomes, vec![RoundOutcome::Completed]);
-    let after = rotating.profile.load(&network()).unwrap().unwrap();
+    let after = rotating.mailbox();
     assert_eq!(after.registration_version(), 2, "version 2 registered");
     assert!(
         rotating.profile.due_rotation_rounds().unwrap().is_empty(),

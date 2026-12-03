@@ -7,16 +7,14 @@
 //! exit from its crate by design, so the re-encode takes those bytes from the input and rebuilds
 //! every other byte from what the reader returned (as in [`super::grants_and_proofs`]).
 
+use pigeon_core::linking::payload::{PROVISIONING_VERSION, SEED_LEN, parse_payload};
+use pigeon_core::linking::reply::{ParsedReply, REPLY_VERSION, parse_reply, read_padded_reply};
 use pigeon_core::padding::unpad_ratchet;
 use pigeon_crypto::identity::IdentityPublicKey;
 use pigeon_crypto::identity_records::linking_bundle::bundle::LinkingBundle;
 use pigeon_crypto::identity_records::linking_bundle::fingerprint::LinkingFingerprint;
 use pigeon_crypto::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
 use pigeon_crypto::session::MAX_PLAINTEXT_BYTES;
-use pigeon_sdk::linking::payload::{PROVISIONING_VERSION, SEED_LEN};
-use pigeon_sdk::linking::{
-    ParsedReply, REPLY_VERSION, parse_payload, parse_reply, read_padded_reply,
-};
 use pigeon_sdk::linking_code::LinkingCode;
 
 use super::grants_and_proofs::grant_record_of;

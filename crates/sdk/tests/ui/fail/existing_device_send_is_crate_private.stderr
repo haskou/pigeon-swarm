@@ -1,0 +1,16 @@
+error[E0624]: method `send` is private
+ --> tests/ui/fail/existing_device_send_is_crate_private.rs:7:29
+  |
+7 |       let _ = ExistingDevice::send::<N>;
+  |                               ^^^^ private method
+  |
+ ::: src/linking/existing_side/existing/send.rs
+  |
+  | /     pub(crate) async fn send<N: LinkingNode>(
+  | |         &mut self,
+  | |         offer: ConfirmedOffer<N>,
+  | |         authorization: UserAuthorization,
+... |
+  | |         grants: Vec<CarriedGrant>,
+  | |     ) -> Result<ProvisioningReceipt, SendError> {
+  | |_______________________________________________- private method defined here

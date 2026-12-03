@@ -6,7 +6,7 @@
 //! [`new_device_draft`], [`revocation`], [`own_devices`], `own_list`, [`own_recheck`],
 //! `device_account`; messages and contacts: [`messenger`], [`contacts`], [`contact_card`],
 //! `registration` (ADR 0021 section 2.3), `peer`; storage: [`profile`] (spec section 3.3),
-//! [`mailbox_vault`] (ADR 0021 section 2.1); network: [`port`], [`error`], [`directory`],
+//! `mailbox_vault` (ADR 0021 section 2.1); network: [`port`], [`error`], [`directory`],
 //! [`node_roles`] (ADR 0021 section 2.13). The adapters of the node ports are a crate of their own
 //! (ADR 0028 section 2.4).
 //!
@@ -43,7 +43,7 @@ mod identifiers;
 pub mod identity;
 pub mod linking;
 pub mod linking_code;
-pub mod mailbox_vault;
+pub(crate) mod mailbox_vault;
 pub mod messenger;
 pub mod new_device_draft;
 pub mod node_roles;
@@ -69,6 +69,8 @@ mod test_files;
 mod test_mesh;
 #[cfg(test)]
 mod test_network;
+#[cfg(test)]
+mod test_open_files;
 #[cfg(test)]
 mod test_seed;
 #[cfg(test)]
@@ -102,7 +104,6 @@ pub use linking::{
     Invitation, LinkingError, OwnProfilePart, PollOutcome, SendError, connect_to_node,
 };
 pub use linking_code::{LinkingCode, LinkingCodeError};
-pub use mailbox_vault::{DatabaseVault, MailboxVault, SharedVault};
 pub use messenger::{Messenger, Receiver};
 pub use node_roles::NodeRoles;
 pub use own_devices::{OwnDeviceRow, OwnDeviceState, refuse_signing_unless_allowed};

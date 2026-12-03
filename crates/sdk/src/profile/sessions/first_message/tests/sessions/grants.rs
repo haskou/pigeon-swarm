@@ -45,6 +45,36 @@ pub(super) fn with_mailbox(party: &Party, name: &[u8]) {
         .unwrap();
 }
 
+/// `from` accepts `peer` and seals a grant-only message for each active device of the list it holds
+/// of it.
+pub(super) async fn accept_and_seal(
+    from: &Party,
+    peer: &mut Party,
+) -> Vec<(SdkDeviceId, Result<Vec<u8>, SdkError>)> {
+    let handle = from.profile.device_account().unwrap();
+    let peer_id = peer.account_id();
+    from.profile.add_correspondent(&peer_id).unwrap();
+    let held = from.profile.read_contact(&peer_id).unwrap().unwrap();
+    let mut sealed = Vec::new();
+    for (device, _key) in held.contact.device_list().devices().active() {
+        let device = SdkDeviceId::from_crypto(device);
+        let blob = from
+            .profile
+            .seal_grant_only_for_device(
+                &handle,
+                &mut peer.served,
+                &peer_id,
+                device,
+                &SdkNetworkId::from_proto(public()),
+                SdkSizeClass::MailboxPut,
+                clock(),
+            )
+            .await;
+        sealed.push((device, blob));
+    }
+    sealed
+}
+
 /// The registration version of the grant `owner` holds from `sender`'s device
 /// in `name`, or `None`.
 pub(super) fn held_grant(owner: &Party, sender: &RemoteDevice, name: &[u8]) -> Option<u64> {
@@ -421,20 +451,7 @@ async fn bob_accepts_alice_with_a_mixed_list()
     learn(&bob, &alice, &list).unwrap();
     serve_list(&mut alice, list).await;
 
-    let handle = bob.profile.device_account().unwrap();
-    let peer = alice.account_id();
-    let sealed = bob
-        .profile
-        .accept_correspondent(
-            &handle,
-            &mut alice.served,
-            &peer,
-            &SdkNetworkId::from_proto(public()),
-            SdkSizeClass::MailboxPut,
-            clock(),
-        )
-        .await
-        .unwrap();
+    let sealed = accept_and_seal(&bob, &mut alice).await;
     let sealed = sealed
         .into_iter()
         .map(|(id, sealed)| (id.to_crypto(), sealed))

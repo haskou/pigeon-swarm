@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The numbers a re-sign signs after a node answered `STALE` (ADR 0014 sections
-//! 2.6 rule (b) and 2.9; spec section 1, decision row "Re-sign window and
-//! publication exits"), and the counter of what the device signed
+//! 2.6 rule (b) and 2.9; section 8, decision row "Re-sign window and
+//! publication exits: values"), and the counter of what the device signed
 //! ([`SignedFloor`], in `signed_floor`).
 //!
 //! The floor a node reports is a hint, not a value to adopt: the device signs
@@ -16,8 +16,8 @@ mod signed_floor;
 pub use signed_floor::{FIRST_SIGNED, SignedFloor, SignedFloorError};
 
 /// How far above the highest number the device signed a node may report and
-/// still be believed (spec section 1, decision row "Re-sign window and
-/// publication exits": 1 024 above own).
+/// still be believed (ADR 0014 section 8, decision row "Re-sign window
+/// and publication exits: values": 1 024 above own).
 pub const RESIGN_WINDOW: u64 = 1_024;
 
 /// Why a `STALE` answer cannot be answered by a signature of this device.

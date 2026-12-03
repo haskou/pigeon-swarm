@@ -226,8 +226,7 @@ mod tests {
     };
     use crate::registration_id::RegistrationId;
     use crate::seed::Seed;
-
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+    use crate::test_support::assert_zeroize_on_drop;
 
     /// The `ZeroizeOnDrop` marker on `OneTimePrekeySecret` is hand-written, so
     /// this binds every holder of a one-time private key, from generation to

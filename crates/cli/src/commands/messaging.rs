@@ -7,10 +7,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::error_chain::chain_text;
 use pigeon_sdk::{
-    ContactCard, ContactTrust, DeviceId, InboxOutcome, Libp2pConnector, MessageSender, Messenger,
-    NodeRoles, Profile,
+    ContactCard, ContactTrust, DeviceId, InboxOutcome, MessageSender, Messenger, NodeRoles,
+    Profile,
     error::SdkError,
     messenger::{Delivery, SendReport},
 };

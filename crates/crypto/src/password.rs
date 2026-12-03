@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The local password (spec section 3.4.1, ADR 0002 section 2.2).
+//! The local password (ADR 0001 section 2.7.2 item 1, ADR 0002 section 2.2).
 //!
 //! Unicode NFKC of the typed text (`unicode-normalization` 0.1.25, Unicode
 //! 17.0.0), streamed into the fixed 1024-byte block; never trimmed, case-folded
@@ -194,8 +194,7 @@ impl Password {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+    use crate::test_support::assert_zeroize_on_drop;
 
     /// The `ZeroizeOnDrop` marker is hand-written, so this binds the storage:
     /// the destructuring pattern lists every field (a new field does not

@@ -3,8 +3,9 @@
 
 use super::support::{NODE, OTHER_NODE, fixture};
 use crate::mailbox_common::{
-    error_of, flipped, hex, mailbox_key, network, new_database, real_keys, reopen, write_key,
+    error_of, hex, mailbox_key, network, new_database, real_keys, reopen, write_key,
 };
+use pigeon_crypto::mothers::flipped_byte;
 use pigeon_store::error::{MailboxError, StoreError};
 use pigeon_store::own_mailboxes::{
     advance, advance_in, create, discard_stale_registrations_in, discard_superseded_write_key_in,
@@ -124,7 +125,7 @@ fn a_registered_record_that_is_not_canonical_is_refused_whole() {
         ("empty", Vec::new()),
         ("short", valid[..40].to_vec()),
         ("long", long),
-        ("unknown format byte", flipped(&valid, 0)),
+        ("unknown format byte", flipped_byte(&valid, 0)),
         ("another mailbox", other_mailbox),
         ("old layout without a format byte", valid[1..].to_vec()),
     ];

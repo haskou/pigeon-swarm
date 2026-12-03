@@ -10,10 +10,7 @@ use std::fmt;
 use pigeon_store::device_state::DeviceState;
 
 use super::DeviceSigner;
-use crate::{
-    profile::{Profile, capability::tests::assert_not_impl},
-    test_seed::PASSWORD,
-};
+use crate::{profile::Profile, test_seed::PASSWORD, test_type_probes::assert_not_impl};
 
 mod other_account;
 mod permitted;

@@ -137,7 +137,8 @@ pub struct Signed<F> {
     pub signature: RecordSignature,
 }
 
-/// The id of a network, 1 to 255 bytes (the length rule of spec §3.6.4).
+/// The id of a network, 1 to 255 bytes (the length rule of ADR 0011 section
+/// 2.6.4).
 /// Ordered byte-wise, which is the order of `IdentityDoc::network_ids`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NetworkId(Vec<u8>);

@@ -8,7 +8,7 @@
 //! outside the `argon2-heavy` group): a messenger exists only over a profile
 //! (ADR 0011 section 2.6). The sending of a message is in `tests/it/send.rs`,
 //! against the real node; the real node's mailbox protocol is in
-//! `tests/node_wire.rs`.
+//! `tests/node_wire.rs` of `pigeon-libp2p-client`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions: a failed setup is a
@@ -30,7 +30,7 @@ use pigeon_sdk::{
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 use crate::support;
-use crate::support::mailboxes::named_network as network;
+use crate::support::networks::named_network as network;
 use support::fake_network::{Class, FakeNetwork};
 
 const ALICE_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();

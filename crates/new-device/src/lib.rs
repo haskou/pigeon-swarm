@@ -15,6 +15,35 @@
 //! [`provisioning`] (an opaque value that gives out no secret), [`reply`],
 //! [`error`]. The state machine is [`Machine`] in [`machine`].
 
+/// Fails to build when `$type` implements `$trait`: the blanket implementation
+/// and the one for `$trait` both apply to such a type, so the path is
+/// ambiguous (the technique of `static_assertions::assert_not_impl_any`, as in
+/// `pigeon_crypto::creation`). Defined before every module, so each test module
+/// names it.
+#[cfg(test)]
+macro_rules! assert_not_impl {
+    ($type:ty, $trait:path) => {
+        const _: fn() = || {
+            trait AmbiguousIfImplemented<Marker> {
+                fn probe() {}
+            }
+            impl<T: ?Sized> AmbiguousIfImplemented<()> for T {}
+            impl<T: ?Sized + $trait> AmbiguousIfImplemented<u8> for T {}
+            let _ = <$type as AmbiguousIfImplemented<_>>::probe;
+        };
+    };
+}
+
+/// `assert_not_impl!` of `Clone`, `Debug` and `Display` for each type.
+#[cfg(test)]
+macro_rules! assert_no_copy_or_print {
+    ($($type:ty),+ $(,)?) => {$(
+        assert_not_impl!($type, Clone);
+        assert_not_impl!($type, std::fmt::Debug);
+        assert_not_impl!($type, std::fmt::Display);
+    )+};
+}
+
 pub mod cancel;
 pub mod draft;
 pub mod error;

@@ -3,16 +3,13 @@
 //! the second lock of the secret exits. The integration tests of the record are
 //! in `tests/it/session_record.rs`. Real libsignal sessions, no doubles.
 
-use zeroize::ZeroizeOnDrop;
-
 use super::*;
 use crate::mothers;
 use crate::secret_payload::SecretPayload;
 use crate::session::binding::BindingError;
 use crate::session::fixture::{Party, SEED_A, SEED_B, SEED_C, clock, receive_first};
 use crate::session::provenance::{Provenance, SessionProvenance};
-
-fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+use crate::test_support::assert_zeroize_on_drop;
 
 /// The `ZeroizeOnDrop` marker on the record is hand-written, so this binds the
 /// field type: if the field stops being a `Zeroizing` buffer this does not

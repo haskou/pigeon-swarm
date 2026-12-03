@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The send gate of an identity change (spec section 3.2, "Verification", and
-//! section 3.6.6 item 3): a verified
+//! The send gate of an identity change (ADR 0025 section 10,
+//! "Verification"): a verified
 //! contact marked changed gets no send, an unverified one gets the send and a
 //! warning. Real profiles, real sessions, real records; the mark is written by
 //! the contact rules from a conflict `IdentityDoc` (mode (a): the contact's

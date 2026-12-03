@@ -118,13 +118,13 @@ fn expand(salt: Option<&[u8]>, ikm: &[u8], label: &[u8]) -> Result<WrapKey, KdfE
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::assert_zeroize_on_drop;
 
     /// The hand-written `ZeroizeOnDrop` marker is bound to the field type: if
     /// the field stops being a zeroizing block this does
     /// not compile.
     #[test]
     fn a_wrap_key_is_held_in_zeroize_on_drop_storage() {
-        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
         const _: fn(WrapKey) -> Zeroizing<[u8; WRAP_KEY_LEN]> = |WrapKey(zeroizing)| zeroizing;
         assert_zeroize_on_drop::<Zeroizing<[u8; WRAP_KEY_LEN]>>();
         assert_zeroize_on_drop::<WrapKey>();

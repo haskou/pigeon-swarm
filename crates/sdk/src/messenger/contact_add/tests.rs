@@ -144,7 +144,7 @@ impl Peer {
 fn address(index: u8) -> String {
     format!(
         "/ip4/10.0.0.{index}/tcp/4001/p2p/{}",
-        libp2p::PeerId::random()
+        crate::test_network::fixed_peer_id(index)
     )
 }
 

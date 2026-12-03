@@ -16,12 +16,13 @@
 
 use std::io::{Read, Write};
 
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{
     error_chain::chain_text,
     terminal::{Echo, SecretLines},
 };
 use pigeon_sdk::{
-    Libp2pConnector, Profile, Revoked, UserAuthorization,
+    Profile, Revoked, UserAuthorization,
     directory::DirectoryClient,
     port::{DirectoryConnector, DirectoryNode},
 };

@@ -6,11 +6,11 @@
 
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox_id::MailboxId;
-use zeroize::ZeroizeOnDrop;
 
 use super::*;
 use crate::mailbox_write_key::MailboxWriteKey;
 use crate::seed::Seed;
+use crate::test_support::assert_zeroize_on_drop;
 
 /// The four padded sizes of `pigeon-core`'s padding (`PADDED_PLAINTEXT_BYTES`):
 /// the 4, 16, 64 and 256 KiB buckets minus the 4 KiB ciphertext reserve.
@@ -253,7 +253,6 @@ fn a_non_zero_byte_in_the_padding_is_refused() {
 /// Binds the field types: a field that stops being wiped does not compile.
 #[test]
 fn the_provisioning_plaintext_is_held_in_wiped_memory() {
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
     fn fields(plaintext: ProvisioningPlaintext) -> (SecretPayload, usize) {
         let ProvisioningPlaintext { payload, frame_end } = plaintext;
         (payload, frame_end)

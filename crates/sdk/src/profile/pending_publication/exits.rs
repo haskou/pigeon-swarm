@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The two exits of a kept publication that cannot be sent as it is (ADR 0014
-//! sections 2.6.1 and 2.9.1; spec section 1): O2 signs again above the floor a
+//! sections 2.6.1, 2.9.1 and 8): O2 signs again above the floor a
 //! node reports after `STALE` ([`resign`]); O1 moves a publication signed for a
 //! node that never returns to another node 24 hours after the first refusal
 //! ([`kept_for_this_node`]).

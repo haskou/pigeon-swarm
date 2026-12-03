@@ -17,8 +17,9 @@ use super::{
     Fixture, Input, Known, PASSWORD, assert_served, devices, kept_version, linked_account,
     remove_at_the_node, revoke, row, rows_of, run_light, served_list,
 };
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_sdk::directory::DirectoryClient;
-use pigeon_sdk::{Libp2pConnector, port::DirectoryConnector};
+use pigeon_sdk::port::DirectoryConnector;
 
 /// A node address that parses and is never dialled: the parser tests stop
 /// before any network.

@@ -28,26 +28,8 @@ use crate::{
     error::TransportError,
     port::NodeConnector,
     scripted::{NoOutbound, NoOwn},
+    test_type_probes::implements,
 };
-
-/// `true` when `$ty` implements `$bound`. An inherent associated constant that
-/// exists only when the bound holds is chosen over the trait constant that is
-/// `false` for every type, so the answer is known without a value of the type.
-macro_rules! implements {
-    ($ty:ty: $bound:path) => {{
-        #[allow(dead_code)]
-        trait Otherwise {
-            const IMPLEMENTED: bool = false;
-        }
-        impl<T: ?Sized> Otherwise for T {}
-        struct Probe<T: ?Sized>(std::marker::PhantomData<T>);
-        #[allow(dead_code)]
-        impl<T: ?Sized + $bound> Probe<T> {
-            const IMPLEMENTED: bool = true;
-        }
-        <Probe<$ty>>::IMPLEMENTED
-    }};
-}
 
 /// A connector that opens nothing.
 #[derive(Debug, Clone)]

@@ -4,8 +4,9 @@
 
 use pigeon_sdk::{DeviceAuthPublicKey, DeviceId, OwnDeviceRow};
 
-use super::{fingerprint, id, keys, listed, lower, rows_of};
+use super::{fingerprint, id, keys, listed, rows_of};
 use crate::commands::revoke_device::hand_off_lines_for;
+use crate::notice_support::lower_key;
 
 fn named(device: u8, key: DeviceAuthPublicKey) -> (DeviceId, DeviceAuthPublicKey) {
     (id(device), key)
@@ -57,7 +58,7 @@ fn an_active_sibling_gets_the_command_and_a_key_that_lost_its_id_does_not() {
 fn revoked_keys_a_device_that_cannot_revoke_and_keyless_notices_get_their_lines() {
     let [own, gone, sibling, stranger] = keys();
     let mut held = listed(&[(1, own), (2, gone), (3, sibling)]);
-    held.revoke(&lower(&gone)).unwrap();
+    held.revoke(&lower_key(&gone)).unwrap();
     let rows = rows_of(&held, &own);
 
     let revoked = hand_off_lines_for(&[Some(named(2, gone))], &rows);
@@ -79,7 +80,7 @@ fn revoked_keys_a_device_that_cannot_revoke_and_keyless_notices_get_their_lines(
 
     // This device is removed: no command line, the cannot-revoke line instead.
     let mut removed = held.clone();
-    removed.revoke(&lower(&own)).unwrap();
+    removed.revoke(&lower_key(&own)).unwrap();
     let rows = rows_of(&removed, &own);
     assert_eq!(
         hand_off_lines_for(&[Some(named(3, sibling))], &rows),

@@ -13,8 +13,9 @@ use std::{
     time::Duration,
 };
 
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{clock::SystemClock, monotonic::SuspendCountingClock};
-use pigeon_sdk::{Libp2pConnector, linking::NewDeviceLinking};
+use pigeon_sdk::linking::NewDeviceLinking;
 
 use super::{send_to_a_card::card_of, *};
 use crate::{

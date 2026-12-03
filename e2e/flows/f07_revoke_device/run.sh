@@ -12,8 +12,8 @@
 # profiles is the test cost. The revocation is the product's
 # `Profile::publish_device_revocation` and the rotation is the product's
 # `run_due_rotations`; no write key is handed between devices.
-# The test is crates/sdk/tests/f07_revoke_device.rs (the flow is
-# crates/sdk/tests/f07_revoke_device/); in order it checks:
+# The test is crates/libp2p-client/tests/f07_revoke_device.rs (the flow is
+# crates/libp2p-client/tests/f07_revoke_device/); in order it checks:
 #
 #   - the rotation runs only when the clock passes the deadline the product
 #     drew (1 h to 48 h), probed one second either side;
@@ -52,7 +52,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd -P)
 cd "$ROOT"
 sdk_rc=0
 # shellcheck disable=SC2016 # the script is the text of `sh -c`: its variables expand in the container
-sdk_command='just node-prebuild && PIGEON_NODE_BIN="$CARGO_TARGET_DIR/prebuilt/pigeon-node" cargo nextest run --no-fail-fast --locked -p pigeon-sdk -E "binary(f07_revoke_device)"'
+sdk_command='just node-prebuild && PIGEON_NODE_BIN="$CARGO_TARGET_DIR/prebuilt/pigeon-node" cargo nextest run --no-fail-fast --locked -p pigeon-libp2p-client -E "binary(f07_revoke_device)"'
 ./dev sh -c "$sdk_command" || sdk_rc=$?
 # The CLI step runs after the SDK test, whatever the test did, so one run shows both.
 cli_rc=0

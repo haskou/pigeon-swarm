@@ -12,8 +12,8 @@
 //! the seed derives), like the other two; `recover` stays the only command that
 //! reads a seed.
 
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
-use pigeon_sdk::Libp2pConnector;
 use zeroize::Zeroizing;
 
 use super::{CommandError, find_account, settle::write_finished};

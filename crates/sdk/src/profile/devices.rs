@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The devices and grants domain of the profile (spec section 3.2.1, the tables
-//! of device and grant states; section 3.2.2 names the function of each row).
+//! The devices and grants domain of the profile (ADR 0025 Appendix A, the
+//! tables of device and grant states).
 //!
 //! What the profile does for the devices of its own account and the write
 //! grants that travel between devices: [`own_records`], [`own_observation`],

@@ -4,11 +4,11 @@
 
 use super::support::{fresh_mailbox_id, record_name, sender};
 use crate::mailbox_common::{
-    error_of, flipped, hex, mailbox_key, network, new_database, real_keys, received_grant,
-    write_key,
+    error_of, hex, mailbox_key, network, new_database, real_keys, received_grant, write_key,
 };
 use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::local_protection::RootKey;
+use pigeon_crypto::mothers::flipped_byte;
 use pigeon_crypto::write_grant::ReceivedWriteGrant;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::database::Database;
@@ -44,7 +44,7 @@ fn a_flipped_byte_in_the_sealed_key_or_the_bound_fields_is_refused() {
     // 75..: the sealed key (nonce, ciphertext, tag); 5: the mailbox id the key
     // is bound to; 45: the public half it is bound to.
     for index in [75, 90, 134, 5, 45] {
-        database.put(&name, &flipped(&record, index)).unwrap();
+        database.put(&name, &flipped_byte(&record, index)).unwrap();
         let error = error_of(load(&database, &root_key, &from, &public));
         assert!(
             matches!(

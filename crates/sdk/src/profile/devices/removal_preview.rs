@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the exit of a stuck publication would remove, counted from the profile
-//! and shown before the exit runs (ADR 0014 section 2.9; spec section 1, row
-//! "Re-sign window and publication exits").
+//! and shown before the exit runs (ADR 0014 section 2.9 and section 8, row
+//! "Exit of a publication stuck beyond the re-sign window").
 //!
 //! The exit gives up a key and removes its profile
 //! ([`RecoveryCandidate::give_up_stuck_publication`](crate::recovery::RecoveryCandidate::give_up_stuck_publication)).

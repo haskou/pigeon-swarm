@@ -5,37 +5,21 @@
 //! held correspondent grant takes the value the gate made.
 
 use pigeon_crypto::{identity_records::device_list::RemoteDevice, write_grant::ReceivedWriteGrant};
-use zeroize::ZeroizeOnDrop;
 
 use super::{HeldGrant, HeldOwnGrant};
-use crate::profile::Profile;
-
-/// `true` when `$ty` implements `$bound` (the probe of `messenger/tests.rs`).
-macro_rules! implements {
-    ($ty:ty: $bound:path) => {{
-        #[allow(dead_code)]
-        trait Otherwise {
-            const IMPLEMENTED: bool = false;
-        }
-        impl<T: ?Sized> Otherwise for T {}
-        struct Probe<T: ?Sized>(std::marker::PhantomData<T>);
-        #[allow(dead_code)]
-        impl<T: ?Sized + $bound> Probe<T> {
-            const IMPLEMENTED: bool = true;
-        }
-        <Probe<$ty>>::IMPLEMENTED
-    }};
-}
+use crate::{
+    profile::Profile,
+    test_type_probes::{assert_zeroize_on_drop, implements},
+};
 
 #[test]
 fn the_held_own_grant_is_zeroized_through_its_field_and_cannot_be_copied_shown_or_written() {
-    fn zeroizes_on_drop<T: ZeroizeOnDrop>() {}
     // The grant in the field wipes itself on drop, so the held grant does; the
     // function binds the claim to the types of the two fields.
     fn field_types(held: HeldOwnGrant) -> (ReceivedWriteGrant, RemoteDevice) {
         (held.grant, held.sender)
     }
-    zeroizes_on_drop::<ReceivedWriteGrant>();
+    assert_zeroize_on_drop::<ReceivedWriteGrant>();
     let _ = field_types;
     assert!(!implements!(HeldOwnGrant: std::fmt::Debug));
     assert!(!implements!(HeldOwnGrant: std::fmt::Display));
@@ -46,13 +30,12 @@ fn the_held_own_grant_is_zeroized_through_its_field_and_cannot_be_copied_shown_o
 
 #[test]
 fn the_held_grant_is_zeroized_through_its_field_types() {
-    fn zeroizes_on_drop<T: ZeroizeOnDrop>() {}
     // The grant in the field wipes itself on drop, so the held grant does; the
     // function binds the claim to the types of the two fields.
     fn field_types(held: HeldGrant) -> (ReceivedWriteGrant, RemoteDevice) {
         (held.grant, held.sender)
     }
-    zeroizes_on_drop::<ReceivedWriteGrant>();
+    assert_zeroize_on_drop::<ReceivedWriteGrant>();
     let _ = field_types;
 }
 

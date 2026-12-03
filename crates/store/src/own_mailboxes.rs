@@ -352,4 +352,14 @@ mod tests {
         zeroizes_on_drop(write_key);
         zeroizes_on_drop(stored);
     }
+
+    #[test]
+    fn an_in_memory_mailbox_cannot_be_copied_or_printed() {
+        assert!(!implements!(OwnMailbox: Clone));
+        assert!(!implements!(OwnMailbox: std::fmt::Debug));
+        assert!(!implements!(OwnMailbox: std::fmt::Display));
+        // The negative control of the probe: a type that has the traits reads true.
+        assert!(implements!(Advance: Clone));
+        assert!(implements!(Advance: std::fmt::Debug));
+    }
 }

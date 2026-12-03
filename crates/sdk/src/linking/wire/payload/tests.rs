@@ -15,6 +15,7 @@ use crate::linking::wire::test_support::{
     Existing, NewDevice, grant, manual_clock, parse_bound, payload_of, provision,
     provision_with_correspondents,
 };
+use crate::test_type_probes::assert_zeroize_on_drop;
 
 /// The three grants of the sample payload: same network-id length, so every
 /// entry has the same size, in three senders.
@@ -239,7 +240,6 @@ fn the_seed_length_is_the_one_the_seed_reader_requires() {
 /// field added later fail to compile until it is classified.
 #[test]
 fn a_carried_grant_holds_its_secret_in_a_wiped_grant() {
-    fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
     const _: fn(CarriedGrant) -> OutgoingGrant = |CarriedGrant { sender: _, grant }| grant;
     // The two kinds of a writer entry, each exhaustively classified.
     const _: fn(OutgoingGrant) = |grant| {

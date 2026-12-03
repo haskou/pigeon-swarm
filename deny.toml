@@ -618,6 +618,7 @@ allow = [
     { name = "pigeon-core" },
     { name = "pigeon-crypto" },
     { name = "pigeon-image" },
+    { name = "pigeon-libp2p-client" },
     { name = "pigeon-net" },
     { name = "pigeon-new-device" },
     { name = "pigeon-node" },
@@ -903,7 +904,7 @@ exact = true
 # feature of an entry in `tools/guards/crypto-exceptions.txt` without an entry of its own.
 [[bans.deny]]
 crate = "libp2p"
-wrappers = ["pigeon-net", "pigeon-node", "pigeon-sdk"]
+wrappers = ["pigeon-libp2p-client", "pigeon-net", "pigeon-node"]
 
 [[bans.deny]]
 crate = "rusqlite"

@@ -34,7 +34,7 @@ pub const DEVICE_FINGERPRINT_LEN: usize = 10;
 pub const DEVICE_FINGERPRINT_SYMBOLS: usize = 16;
 
 /// Crockford's base32 alphabet in value order: no `I`, `L`, `O`, `U` (the
-/// alphabet of the handle suffix, spec section 3.6.4).
+/// alphabet of the handle suffix; ADR 0001 section 2.10.1 rule 4).
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// Bits carried by one symbol.
@@ -46,8 +46,8 @@ const SYMBOL_MASK: u8 = 0x1f;
 /// Bits in one byte.
 const BITS_PER_BYTE: usize = 8;
 
-/// Symbols in one written group, as the handle suffix is written (spec
-/// section 3.6.4).
+/// Symbols in one written group, as the handle suffix is written (ADR 0001
+/// section 2.10.1 rule 4).
 const SYMBOLS_PER_GROUP: usize = 4;
 
 /// Separator between two groups of the text.

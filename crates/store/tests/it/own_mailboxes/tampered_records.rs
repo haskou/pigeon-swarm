@@ -3,10 +3,11 @@
 
 use super::support::{mailbox_record_name, write_key_record_name};
 use crate::mailbox_common::{
-    error_of, flipped, mailbox_key, network, new_database, other_root_key, real_keys, write_key,
+    error_of, mailbox_key, network, new_database, other_root_key, real_keys, write_key,
 };
 use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::local_protection::mailbox_key_wrap::WrappedMailboxKey;
+use pigeon_crypto::mothers::flipped_byte;
 use pigeon_store::error::{MailboxError, StoreError};
 use pigeon_store::own_mailboxes::{create, load, load_write_key, networks};
 
@@ -56,7 +57,7 @@ fn a_flipped_byte_in_a_sealed_key_is_refused_in_both_records() {
 
     for index in [43, 60, 102] {
         database
-            .put(&mailbox_name, &flipped(&mailbox, index))
+            .put(&mailbox_name, &flipped_byte(&mailbox, index))
             .unwrap();
         assert_eq!(
             error_of(load(&database, &root_key, &public)),
@@ -66,7 +67,9 @@ fn a_flipped_byte_in_a_sealed_key_is_refused_in_both_records() {
     }
     database.put(&mailbox_name, &mailbox).unwrap();
     for index in [35, 60, 94] {
-        database.put(&write_name, &flipped(&write, index)).unwrap();
+        database
+            .put(&write_name, &flipped_byte(&write, index))
+            .unwrap();
         assert_eq!(
             error_of(load(&database, &root_key, &public)),
             StoreError::Mailbox(MailboxError::MailboxKeyDoesNotOpen),
@@ -95,7 +98,7 @@ fn a_flipped_public_half_is_refused() {
 
     // A bit of the u coordinate: still a canonical key most of the time, but
     // not the key the seal was made for.
-    database.put(&name, &flipped(&stored, 5)).unwrap();
+    database.put(&name, &flipped_byte(&stored, 5)).unwrap();
     let error = error_of(load(&database, &root_key, &public));
 
     assert!(
@@ -271,7 +274,7 @@ fn a_version_edited_in_the_mailbox_record_finds_no_write_key_and_is_malformed() 
     .unwrap();
     let name = mailbox_record_name(b"public");
     let stored = database.get(&name).unwrap().unwrap().to_vec();
-    database.put(&name, &flipped(&stored, 41)).unwrap();
+    database.put(&name, &flipped_byte(&stored, 41)).unwrap();
 
     assert_eq!(
         error_of(load(&database, &root_key, &public)),

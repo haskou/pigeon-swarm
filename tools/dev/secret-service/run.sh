@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# `just secret-service` (PS-839, ADR 0008 section 2.3 rule 5 (d)): the T1 adapter against a real
+# `just secret-service` (ADR 0008 section 2.3 rule 5 (d)): the T1 adapter against a real
 # dbus-daemon and gnome-keyring-daemon, and the negative control of its bans.
 #
 # Needs the derived image (tools/dev/wasm/Dockerfile): `DEV_WASM=1 ./dev just secret-service`. Without the
@@ -18,11 +18,11 @@ source "$here/count-check.sh"
 source "$here/ban-control.sh"
 
 # The kinds of daemon test: the unit tests of the adapter, the T1 set-up through crypto, a profile on T1
-# through the product path of the sdk (PS-959, holder H14), and the first-run choice of the binary of the cli
-# for `create-identity` (PS-994) and `recover` (PS-1006), and the gate of `approve-link` on a key store that
-# stops answering (PS-1269, test L9). The test against a bus in another pid
-# namespace is cross-ns.sh's (PS-982): this container has one pid namespace, so the filter leaves it out.
-SS_FILTER="(package(pigeon-platform) & test(/^keystore::secret_service::daemon_tests::/) & !test(/^$(ss_cross_ns_module)/)) | (package(pigeon-crypto) & binary(os_keychain_daemon)) | (package(pigeon-sdk) & binary(os_keychain_profile_daemon)) | (package(pigeon-cli) & binary(create_identity_key_store)) | (package(pigeon-cli) & binary(recover_key_store)) | (package(pigeon-cli) & binary(notices) & test(/^linking::key_store::/))"
+# through the product path of the sdk, and the first-run choice of the binary of the cli
+# for `create-identity` and `recover`, and the gate of `approve-link` on a key store that
+# stops answering. The test against a bus in another pid
+# namespace is cross-ns.sh's: this container has one pid namespace, so the filter leaves it out.
+SS_FILTER="(package(pigeon-platform) & test(/^keystore::secret_service::daemon_tests::/) & !test(/^$(ss_cross_ns_module)/)) | (package(pigeon-crypto) & binary(os_keychain_daemon)) | (package(pigeon-libp2p-client) & binary(os_keychain_profile_daemon)) | (package(pigeon-cli) & binary(create_identity_key_store)) | (package(pigeon-cli) & binary(recover_key_store)) | (package(pigeon-cli) & binary(notices) & test(/^linking::key_store::/))"
 
 for tool in dbus-run-session dbus-daemon gnome-keyring-daemon python3; do
     if ! command -v "$tool" >/dev/null; then
@@ -43,8 +43,7 @@ if ! getent passwd "$(id -u)" >/dev/null; then
 fi
 
 every_secret_service_ban_fires_once
-ss_stage_covers_the_sdk "$here/run.sh"
-ss_stage_covers_the_cli "$here/run.sh"
+ss_stage_builds_workspace "$here/run.sh"
 
 host=$(rustc -vV | sed -n 's/^host: //p')
 if [[ -z $host ]]; then

@@ -10,9 +10,10 @@
 //! Both need the seed, as the operations are made of the account the seed
 //! derives; `recover` stays the only command that reads one.
 
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    Libp2pConnector, RecoveryError,
+    RecoveryError,
     recovery::{Finish, GateResult, Removal, StuckExit},
 };
 use zeroize::Zeroizing;

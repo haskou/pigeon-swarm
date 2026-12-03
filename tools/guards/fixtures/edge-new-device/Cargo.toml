@@ -6,7 +6,6 @@ members = [
     "crates/proto",
     "crates/platform",
     "crates/crypto",
-    "crates/net",
     "crates/core",
     "crates/new-device",
     "crates/sdk",

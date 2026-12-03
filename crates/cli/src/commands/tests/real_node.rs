@@ -381,10 +381,11 @@ mod receive_rotation {
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
 
+    use pigeon_libp2p_client::Libp2pConnector;
     use pigeon_platform::clock::{ManualClock, SystemClock};
     use pigeon_sdk::{
-        Libp2pConnector, MailboxVault as _, Messenger, NetworkId, NodeRoles, Profile,
-        directory::DirectoryClient, port::DirectoryConnector,
+        MailboxVault as _, Messenger, NetworkId, NodeRoles, Profile, directory::DirectoryClient,
+        port::DirectoryConnector,
     };
 
     use super::super::receive;

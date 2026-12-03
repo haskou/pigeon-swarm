@@ -47,9 +47,9 @@ pub(crate) use self::handler::{Opens, ProfileOpens};
 /// The shortest wait between two reads of the own mailbox that
 /// [`Receiver::receive`] accepts: 500 ms.
 ///
-/// A protocol floor, not a setting (spec section 4.5, "Reading the own
-/// mailbox", and the decision log in section 1): a zero or tiny interval makes back-to-back fetches
-/// that load the node, so no caller can lower it and no configuration file holds it.
+/// A protocol floor, not a setting (ADR 0021 section 2.0, "Reading the own mailbox", and section
+/// 10, row "Receive poll interval floor: 500 ms"): a zero or tiny interval makes back-to-back
+/// fetches that load the node, so no caller can lower it and no configuration file holds it.
 pub const MIN_RECEIVE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Reads the mailbox that [`Messenger::publish_inbox`](super::Messenger::publish_inbox)

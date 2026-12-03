@@ -290,30 +290,6 @@ fn the_reader_reserves_no_room_from_a_count_the_body_cannot_hold() {
     );
 }
 
-/// Probe by method resolution: the inherent constant exists only for a type
-/// that implements the trait, so a type without it reads `false`.
-macro_rules! implements {
-    ($type:ty, $bound:path) => {{
-        struct Probe<T>(std::marker::PhantomData<T>);
-        #[allow(
-            dead_code,
-            reason = "used only where the type does not implement the trait"
-        )]
-        trait Otherwise {
-            const YES: bool = false;
-        }
-        impl<T> Otherwise for Probe<T> {}
-        #[allow(
-            dead_code,
-            reason = "read only where the type implements the trait; the other expansions use the fallback"
-        )]
-        impl<T: $bound> Probe<T> {
-            const YES: bool = true;
-        }
-        <Probe<$type>>::YES
-    }};
-}
-
 /// Fails to compile unless the type of the borrowed value wipes itself on drop.
 fn assert_zeroizes_on_drop<T: ZeroizeOnDrop>(_value: &T) {}
 
@@ -332,21 +308,21 @@ fn the_batch_is_zeroized_through_its_field_and_has_no_debug_clone_or_display() {
     } = entry;
     assert_zeroizes_on_drop(&grant);
 
-    assert!(!implements!(OwnGrantBatch, Clone));
-    assert!(!implements!(OwnGrantBatch, std::fmt::Debug));
-    assert!(!implements!(OwnGrantBatch, std::fmt::Display));
-    assert!(!implements!(OwnGrantEntry, Clone));
-    assert!(!implements!(OwnGrantEntry, std::fmt::Debug));
-    assert!(!implements!(OwnGrantEntry, std::fmt::Display));
-    assert!(!implements!(OutgoingOwnGrant<'static>, Clone));
-    assert!(!implements!(OutgoingOwnGrant<'static>, std::fmt::Debug));
-    assert!(!implements!(OutgoingOwnGrant<'static>, std::fmt::Display));
+    assert!(!implements!(OwnGrantBatch: Clone));
+    assert!(!implements!(OwnGrantBatch: std::fmt::Debug));
+    assert!(!implements!(OwnGrantBatch: std::fmt::Display));
+    assert!(!implements!(OwnGrantEntry: Clone));
+    assert!(!implements!(OwnGrantEntry: std::fmt::Debug));
+    assert!(!implements!(OwnGrantEntry: std::fmt::Display));
+    assert!(!implements!(OutgoingOwnGrant<'static>: Clone));
+    assert!(!implements!(OutgoingOwnGrant<'static>: std::fmt::Debug));
+    assert!(!implements!(OutgoingOwnGrant<'static>: std::fmt::Display));
 }
 
 #[test]
 fn the_probe_sees_a_type_that_does_implement_the_trait() {
-    assert!(implements!(String, Clone));
-    assert!(implements!(String, std::fmt::Debug));
+    assert!(implements!(String: Clone));
+    assert!(implements!(String: std::fmt::Debug));
 }
 
 fn grant_of(network: &[u8], mailbox: u8) -> WriteGrant {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The move of a kept publication to another node, 24 hours after the first
-//! refusal (exit O1 of the parent module; spec section 1, decision row
-//! "Re-sign window and publication exits"; ADR 0014 section 2.9).
+//! refusal (exit O1 of the parent module; ADR 0014 section 8, decision row
+//! "Re-sign window and publication exits: values", and section 2.9).
 //!
 //! Reached only through `kept_for_this_node`, after the removed check and the
 //! 24 hours. The bundle is not node-bound, so its bytes are kept and sent as

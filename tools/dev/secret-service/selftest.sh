@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of the checks of `just secret-service` (PS-839, holder case G5,
+# Docker-free self-test of the checks of `just secret-service` (case
 # the_recipe_fails_on_zero_or_fewer_tests), each with a planted bug.
 set -euo pipefail
 
@@ -55,7 +55,7 @@ printf '%s\n%s\n' '     Summary [ 1.0s] 33 tests run: 33 passed' '     Summary [
 if ss_check_count "$log" 33 >/dev/null 2>"$work/err"; then fail "accepted two summaries"; fi
 if ss_check_count "$work/none" 33 >/dev/null 2>"$work/err"; then fail "accepted a missing log"; fi
 
-# The name prefix of cross-ns.sh (PS-982): the studio form only.
+# The name prefix of cross-ns.sh: the studio form only.
 for good in pigeon-ps982 pigeon-ps982-r2; do
     ss_cross_ns_prefix_ok "$good" || fail "refused the prefix $good"
 done
@@ -71,7 +71,7 @@ done >"$config"
 ss_ban_table_matches_config "$config" || fail "refused a matching table"
 grep -v 'send_all' "$config" >"$work/short.toml"
 if ss_ban_table_matches_config "$work/short.toml" >/dev/null 2>"$work/err"; then fail "accepted a missing entry"; fi
-# Planted (PS-982): each ban of a read of the peer credentials is checked like the zbus entries.
+# Planted: each ban of a read of the peer credentials is checked like the zbus entries.
 for dropped in 'rustix::net::sockopt::socket_peercred' 'zbus::connection::Connection::peer_creds' \
     'rustix::net::sockopt::set_socket_passcred' 'nix::sys::socket::setsockopt' 'rustix::net::recvmsg'; do
     grep -vF "\"$dropped\"" "$config" >"$work/short.toml"
@@ -165,13 +165,12 @@ if (cd "$work/root" && ss_write_control_crate "$work/no-rustix") >/dev/null 2>"$
     fail "accepted a root manifest without a rustix row"
 fi
 
-# The stage covers the daemon tests of the sdk (PS-959, holder H14 and G3) and of the cli (PS-994, PS-1006),
-# both ways: the real run.sh passes, and each planted copy is refused for its own cause. The checks read live
-# text only (PS-1006): a clause or a package flag kept in a comment, a second or malformed assignment of the
-# filter, and a filter that nextest never gets must each be refused, and the message names the cause, so a
-# planted edit that breaks something else cannot pass for the control it stands for.
-ss_stage_covers_the_sdk "$here/run.sh" || fail "refused the real run.sh for the sdk"
-ss_stage_covers_the_cli "$here/run.sh" || fail "refused the real run.sh for the cli"
+# The stage builds the workspace and reads its filter from one live assignment (ss_live_filter is also the reader of
+# tools/dev/mutants-scope.sh): the real run.sh passes, and each planted copy is refused for its own cause, named in the message.
+# Live text only: a flag kept in a comment, and a second, malformed or missing assignment of the filter, are each refused. Which
+# daemon tests the stage runs is decided by its own log (below), never by a parse of run.sh.
+ss_stage_builds_workspace "$here/run.sh" || fail "refused the real run.sh for the workspace"
+ss_live_filter "$here/run.sh" >/dev/null || fail "refused the real run.sh for the filter"
 
 # The Python program of plant, kept in a quoted heredoc so its text stays literal (a `$` in it is Python's, never
 # the shell's) and no single-quoted program carries a `$` for shellcheck to flag (SC2016).
@@ -184,13 +183,7 @@ found = [number for number, line in enumerate(lines) if line.startswith("SS_FILT
 assert len(found) == 1, "run.sh has not exactly one SS_FILTER line"
 at = found[0]
 live = lines[at]
-if operation == "clause-to-comment":
-    lines[at:at + 1] = ["# " + text, live.replace(" | " + text, "")]
-elif operation == "clause-removed":
-    lines[at] = live.replace(" | " + text, "")
-elif operation == "old-filter-commented":
-    lines[at:at + 1] = ["# " + live, live.replace(" | " + text, "")]
-elif operation == "duplicate":
+if operation == "duplicate":
     lines.insert(at + 1, live)
 elif operation == "second-indented":
     lines.insert(at + 1, "    SS_FILTER=\"(package(pigeon-platform))\"")
@@ -209,12 +202,6 @@ elif operation == "flag-to-comment":
     lines.insert(at, "# " + text)
 elif operation == "flag-removed":
     lines = "\n".join(lines).replace(text + " ", "").split("\n")
-elif operation == "filter-not-passed":
-    lines = "\n".join(lines).replace("-E \"$SS_FILTER\"", "").split("\n")
-elif operation == "filter-passed-in-comment":
-    body = "\n".join(lines).replace("-E \"$SS_FILTER\"", "")
-    lines = body.split("\n")
-    lines.insert(at, "# nextest run -E \"$SS_FILTER\"")
 else:
     raise SystemExit("unknown operation " + operation)
 open(target, "w").write("\n".join(lines))
@@ -238,82 +225,26 @@ refused_for() {
     grep -qF -- "$3" "$work/err" || fail "refused for another cause than '$3': $4: $(cat "$work/err")"
 }
 
-# The reviewer's probe of PS-1006 (SL-PS1006-REV, F-A): the old filter kept in a comment, the new one without
-# the recover clause, and the clause check would find the clause in the comment.
-plant "$work/probe.sh" old-filter-commented "$SS_CLI_RECOVER_CLAUSE"
-refused_for ss_stage_covers_the_cli "$work/probe.sh" "does not select the cli recover daemon tests" \
-    "a filter whose old copy in a comment holds the recover clause"
-
-# One clause removed from the live filter and kept only in a comment, for each of the three clauses.
-plant "$work/sdk-clause-comment.sh" clause-to-comment "$SS_SDK_CLAUSE"
-refused_for ss_stage_covers_the_sdk "$work/sdk-clause-comment.sh" "does not select the sdk daemon tests" \
-    "the sdk clause only in a comment"
-plant "$work/cli-clause-comment.sh" clause-to-comment "$SS_CLI_CLAUSE"
-refused_for ss_stage_covers_the_cli "$work/cli-clause-comment.sh" "does not select the cli create-identity daemon tests" \
-    "the create-identity clause only in a comment"
-plant "$work/cli-recover-clause-comment.sh" clause-to-comment "$SS_CLI_RECOVER_CLAUSE"
-refused_for ss_stage_covers_the_cli "$work/cli-recover-clause-comment.sh" "does not select the cli recover daemon tests" \
-    "the recover clause only in a comment"
-
-# One clause removed outright, one control per clause: each removes only its own clause text, so a check that
-# read one clause only would accept the other copy.
-plant "$work/no-sdk-clause.sh" clause-removed "$SS_SDK_CLAUSE"
-refused_for ss_stage_covers_the_sdk "$work/no-sdk-clause.sh" "does not select the sdk daemon tests" \
-    "a filter without the sdk daemon tests"
-plant "$work/no-cli-clause.sh" clause-removed "$SS_CLI_CLAUSE"
-refused_for ss_stage_covers_the_cli "$work/no-cli-clause.sh" "does not select the cli create-identity daemon tests" \
-    "a filter without the cli create-identity daemon tests"
-plant "$work/no-cli-recover-clause.sh" clause-removed "$SS_CLI_RECOVER_CLAUSE"
-refused_for ss_stage_covers_the_cli "$work/no-cli-recover-clause.sh" "does not select the cli recover daemon tests" \
-    "a filter without the cli recover daemon tests"
-
-# The workspace flag only in a comment, and the workspace flag removed outright (the stage then builds the root package only).
+# The workspace flag only in a comment, and the workspace flag removed outright.
 plant "$work/workspace-comment.sh" flag-to-comment "--workspace"
-refused_for ss_stage_covers_the_sdk "$work/workspace-comment.sh" "does not build the workspace, so not pigeon-sdk" \
-    "the workspace flag only in a comment (sdk)"
-refused_for ss_stage_covers_the_cli "$work/workspace-comment.sh" "does not build the workspace, so not pigeon-cli" \
-    "the workspace flag only in a comment (cli)"
+refused_for ss_stage_builds_workspace "$work/workspace-comment.sh" "does not build the workspace" "the workspace flag only in a comment"
 plant "$work/no-workspace.sh" flag-removed "--workspace"
-refused_for ss_stage_covers_the_sdk "$work/no-workspace.sh" "does not build the workspace, so not pigeon-sdk" \
-    "a stage that does not build the workspace (sdk)"
-refused_for ss_stage_covers_the_cli "$work/no-workspace.sh" "does not build the workspace, so not pigeon-cli" \
-    "a stage that does not build the workspace (cli)"
+refused_for ss_stage_builds_workspace "$work/no-workspace.sh" "does not build the workspace" "a stage that does not build the workspace"
 
 # The assignment of the filter: two of them (a copy, an indented one, an exported one, an append), none, and a
-# trailing comment on the only one. Both functions refuse each.
+# trailing comment on the only one.
 for operation in duplicate second-indented second-exported appended; do
     plant "$work/two-$operation.sh" "$operation"
-    for covers in ss_stage_covers_the_sdk ss_stage_covers_the_cli; do
-        refused_for "$covers" "$work/two-$operation.sh" "live SS_FILTER assignments, expected one" \
-            "two assignments of the filter ($operation)"
-    done
+    refused_for ss_live_filter "$work/two-$operation.sh" "live SS_FILTER assignments, expected one" \
+        "two assignments of the filter ($operation)"
 done
 plant "$work/no-assignment.sh" no-assignment
+refused_for ss_live_filter "$work/no-assignment.sh" "has no live SS_FILTER assignment" "no assignment of the filter"
 plant "$work/trailing-comment.sh" trailing-comment
-for covers in ss_stage_covers_the_sdk ss_stage_covers_the_cli; do
-    refused_for "$covers" "$work/no-assignment.sh" "has no live SS_FILTER assignment" "no assignment of the filter"
-    refused_for "$covers" "$work/trailing-comment.sh" "is not a plain quoted value alone at column 0" \
-        "a trailing comment on the assignment of the filter"
-done
+refused_for ss_live_filter "$work/trailing-comment.sh" "is not a plain quoted value alone at column 0" \
+    "a trailing comment on the assignment of the filter"
 
-# A filter that is assigned and never handed to nextest, or handed only in a comment.
-plant "$work/filter-not-passed.sh" filter-not-passed
-plant "$work/filter-passed-in-comment.sh" filter-passed-in-comment
-for covers in ss_stage_covers_the_sdk ss_stage_covers_the_cli; do
-    refused_for "$covers" "$work/filter-not-passed.sh" "hands the filter to nextest on 0 live lines" \
-        "a filter nextest never gets"
-    refused_for "$covers" "$work/filter-passed-in-comment.sh" "hands the filter to nextest on 0 live lines" \
-        "a filter handed to nextest only in a comment"
-done
-
-# A negated or enlarged copy of a clause is not the clause.
-negated=$work/negated.sh
-python3 -I -c 'import sys; text = open(sys.argv[1]).read(); open(sys.argv[2], "w").write(text.replace(" | " + sys.argv[3], " | !" + sys.argv[3]))' \
-    "$here/run.sh" "$negated" "$SS_CLI_RECOVER_CLAUSE"
-cmp -s "$here/run.sh" "$negated" && fail "the control did not negate the recover clause"
-refused_for ss_stage_covers_the_cli "$negated" "does not select the cli recover daemon tests" "a negated recover clause"
-
-# The stage log decides (PS-1006, SL-PS1006-REV holder): the reviewed table of SS_STAGE_GROUPS, tallied from the
+# The stage log decides: the reviewed table of SS_STAGE_GROUPS, tallied from the
 # result lines of the stage's own nextest log, with a planted log for each way a group can be lost. No text
 # parse of run.sh can hold this, since any shape of bash can change what nextest really runs; the planted logs
 # are what such a run would leave. Each control is refused for its own cause, by the message.
@@ -383,7 +314,7 @@ refuses_stage "has 2 PASS lines of 'pigeon-cli::recover_key_store', the table re
 
 # The recover PASS line replaced by a PASS line of another binary at an equal total.
 start_stage_log
-emit_lines PASS "pigeon-sdk::another_ignored_binary " 1 >>"$stage_log"
+emit_lines PASS "pigeon-libp2p-client::another_ignored_binary " 1 >>"$stage_log"
 end_stage_log 85
 refuses_stage "has 0 PASS lines of 'pigeon-cli::recover_key_store', the table requires 1" \
     "the recover test swapped for another binary at an equal total"
@@ -474,8 +405,33 @@ if command -v gnome-keyring-daemon >/dev/null && command -v dbus-run-session >/d
         fi
         echo "secret-service selftest: start probe, $mode keyring: $(grep -F start-keyring "$work/probe.out")"
     done
+    # The wait of session.sh for its session bus (dbus-run-session returns without it): the child stops the bus, so SIGTERM
+    # does not end it, and a detached program kills it after <delay> s. A bus that ends in time passes, and it is gone when
+    # session.sh returns (positive twin); one that outlives the wait fails the run with the message.
+    # shellcheck disable=SC2016 # the program is for the child shell: its $1, $2 and $PPID are not ours
+    BUS_STOPPER='daemon=$(pgrep -P "$PPID" dbus-daemon) && echo "$daemon" >"$1" && kill -STOP "$daemon" || exit 1
+setsid sh -c "sleep $2; kill -KILL $daemon" </dev/null >/dev/null 2>&1 &'
+    if ! bash "$here/session.sh" sh -c "$BUS_STOPPER" sh "$work/bus.pid" 1 >/dev/null 2>"$work/bus.err"; then
+        fail "session.sh failed on a bus that ends within the wait: $(cat "$work/bus.err")"
+    fi
+    # A killed bus that nobody has reaped yet (state Z) is gone: it holds no pipe.
+    bus_state=$(ps -o stat= -p "$(<"$work/bus.pid")" || true)
+    [[ -z $bus_state || $bus_state == Z* ]] || fail "session.sh returned while its session bus was alive (state $bus_state)"
+    if SS_BUS_EXIT_POLLS=10 bash "$here/session.sh" sh -c "$BUS_STOPPER" sh "$work/bus.pid" 3 >/dev/null 2>"$work/bus.err"; then
+        fail "session.sh accepted a session bus that outlives the wait"
+    fi
+    grep -qF 'a dbus-daemon of this run is still alive' "$work/bus.err" || fail "no message for a bus that outlives the wait: $(cat "$work/bus.err")"
+    # Own run only: a session.sh inside another session leaves that outer bus alive, and its wait must not count it.
+    if ! dbus-run-session -- env SS_BUS_EXIT_POLLS=10 bash "$here/session.sh" true >/dev/null 2>"$work/bus.err"; then
+        fail "session.sh waited for the bus of another run: $(cat "$work/bus.err")"
+    fi
+    # Refused before anything starts: a value that is not a whole number from 1 to 200.
+    for polls in 0 201 1000 -5 ten; do
+        if SS_BUS_EXIT_POLLS=$polls bash "$here/session.sh" true >/dev/null 2>"$work/bus.err"; then fail "accepted SS_BUS_EXIT_POLLS='$polls'"; fi
+        grep -qF 'SS_BUS_EXIT_POLLS must be a whole number from 1 to 200' "$work/bus.err" || fail "no message for SS_BUS_EXIT_POLLS='$polls'"
+    done
 else
-    echo "secret-service selftest: start probe case not run here: no test daemons (it runs in just secret-service)"
+    echo "secret-service selftest: start probe and session bus cases not run here: no test daemons (they run in just secret-service)"
 fi
 
 echo "secret-service selftest: ok"

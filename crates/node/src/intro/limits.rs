@@ -47,8 +47,8 @@ pub const SHARE_DIVISOR: u64 = 64;
 pub const MIN_QUEUE_CAP_BYTES: u64 = MIN_QUEUE_CAP_BUCKETS * LARGEST_BUCKET_BYTES;
 
 /// The per-(source prefix, queue) sub-cap is `1 / divisor` of the cap of the
-/// queue unless set (spec section 4, "Residuals
-/// become code fixes").
+/// queue unless set (ADR 0021 section 10, row "Residuals
+/// become code fixes; intro sub-cap").
 pub const DEFAULT_PREFIX_QUEUE_DIVISOR: u32 = 4;
 
 /// Smallest `--intro-prefix-queue-divisor`: 1 would give one prefix the whole

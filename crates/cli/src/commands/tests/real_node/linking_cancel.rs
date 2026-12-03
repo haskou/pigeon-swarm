@@ -6,10 +6,11 @@
 
 use std::{io, sync::Arc};
 
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{
     clock::SystemClock, error_chain::chain_text, monotonic::SuspendCountingClock,
 };
-use pigeon_sdk::{Libp2pConnector, Profile, linking::NewDeviceLinking};
+use pigeon_sdk::{Profile, linking::NewDeviceLinking};
 
 use crate::{
     commands::{

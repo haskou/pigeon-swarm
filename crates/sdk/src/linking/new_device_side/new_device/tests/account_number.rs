@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The account number of the new device at step 3 (spec sections 3.2 and 3.6.4;
-//! ADR 0025 sections 2.8.3, 2.8.4 and 2.7): the check code of the account the
+//! The account number of the new device at step 3 (ADR 0025 section 10 step 3
+//! and sections 2.8.3, 2.8.4 and 2.7): the check code of the account the
 //! accepted provisioning carries, never the step-2 check code of the temporary
 //! id. The test whose linking is `Waiting` needs a real node and is in
 //! `tests/it/linking_new_device/observer.rs`.

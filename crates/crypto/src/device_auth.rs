@@ -290,8 +290,7 @@ mod tests {
     use super::*;
     use crate::random::process_context::ProcessContext;
     use crate::random::tests::{counting, derive_with, kat, with_planted_r};
-
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+    use crate::test_support::assert_zeroize_on_drop;
 
     /// Binds the hand-written marker to the real field type, like the other
     /// secret types.

@@ -1092,6 +1092,7 @@ fn mothers::account_keys_c()->Result<AccountKeys,RecordError>
 fn mothers::account_keys_d()->Result<AccountKeys,RecordError>
 fn mothers::account_keys_e()->Result<AccountKeys,RecordError>
 fn mothers::device_auth_public_key()->DeviceAuthPublicKey
+fn mothers::flipped_byte(bytes:&[u8],index:usize)->Vec<u8>
 fn mothers::flipped_device_list(record:&[u8],half:SignatureHalf)->Vec<u8>
 fn mothers::flipped_identity_doc(record:&[u8],half:SignatureHalf)->Vec<u8>
 fn mothers::flipped_profile(record:&[u8],half:SignatureHalf)->Vec<u8>

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Doc-dense by design: a public status type documents each field.
 //!
-//! What the user sees of the publication of the device's keys (spec section 1,
-//! "Re-sign window and publication exits"): where a publication in progress is
-//! signed for, when another node may take it over, and when the private keys of
-//! a replaced batch are wiped. Public data only: addresses and times.
+//! What the user sees of the publication of the device's keys (ADR 0014 section
+//! 8, "Re-sign window and publication exits: values"): where a publication in
+//! progress is signed for, when another node may take it over, and when the
+//! private keys of a replaced batch are wiped. Public data only: addresses and
+//! times.
 
 use crate::profile::{
     Profile, ProfileError,

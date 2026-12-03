@@ -74,16 +74,16 @@ fn pass_fixture_keeps_every_rule() {
         report.violations.is_empty(),
         "unexpected violations:\n{text}"
     );
-    assert_eq!(report.members.len(), 14);
+    assert_eq!(report.members.len(), 15);
     // One file per crate, plus proto's build.rs and `#[path]` module,
     // crypto's `kdf` and `kdf/derivation` and platform's `clock` module, the Win32
     // leaf's `lib.rs`, the approved draw site (crypto's `random`) and node's
     // `nonce_source`, which is no draw site since PS-774.
     // Proto's build script is the one the generated-code rule lists (PS-376).
-    assert_eq!(report.files_scanned, 21);
-    // The workspace manifest and the 14 member manifests; the fixture has no
+    assert_eq!(report.files_scanned, 22);
+    // The workspace manifest and the 15 member manifests; the fixture has no
     // `justfile`, cargo config or script.
-    assert_eq!(report.lint_files_checked, 15);
+    assert_eq!(report.lint_files_checked, 16);
 }
 
 #[test]
@@ -199,14 +199,14 @@ fn sdk_test_support_outside_dev_dependencies_fails() {
     let (pairs, text) = summary(&report);
     assert_eq!(
         pairs,
-        vec![(Rule::SdkTestSupport, "pigeon-cli"); 2],
+        vec![(Rule::SdkTestSupport, "pigeon-libp2p-client"); 2],
         "{text}"
     );
     for needle in [
         // `[dependencies]` entry naming the feature.
-        "pigeon-cli: Cargo.toml: enables pigeon-sdk feature `test-support` (normal)",
+        "pigeon-libp2p-client: Cargo.toml: enables pigeon-sdk feature `test-support` (normal)",
         // Feature forward of the same feature.
-        "pigeon-cli: Cargo.toml: feature `fast` forwards `pigeon-sdk/test-support`",
+        "pigeon-libp2p-client: Cargo.toml: feature `fast` forwards `pigeon-sdk/test-support`",
     ] {
         assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
     }

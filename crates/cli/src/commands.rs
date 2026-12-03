@@ -9,10 +9,11 @@ use std::{
     time::Duration,
 };
 
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{clock::SystemClock, key_files::write_user_file};
 use pigeon_sdk::{
-    ContactCard, Libp2pConnector, Messenger, NetworkId, Profile, contact_card::MAX_CARD_BYTES,
-    error::SdkError, messenger::MIN_RECEIVE_POLL_INTERVAL,
+    ContactCard, Messenger, NetworkId, Profile, contact_card::MAX_CARD_BYTES, error::SdkError,
+    messenger::MIN_RECEIVE_POLL_INTERVAL,
 };
 
 mod contacts;

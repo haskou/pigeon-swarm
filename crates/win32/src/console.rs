@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Reading a secret line from the Windows console: unbuffered, without echo, into a buffer the
-//! caller owns and this crate wipes (spec §3.4.4; the secret-bearing call of the crate). Not
-//! `std::io::stdin()`: `Stdin` keeps a buffer that nothing can wipe and reads in the console's code
-//! page. `ConsoleInput::read` calls `ReadConsoleW` straight into a [`ConsoleLine`]: fixed size,
-//! never reallocated (a reallocation would leave a copy), zeroized whole when cleared, when a read
-//! fails and on drop. UTF-8 conversion and the NFKC of the password are the caller's, in code that
-//! is not `unsafe`.
+//! caller owns and this crate wipes (ADR 0004 section 11 item 3; the secret-bearing call of the
+//! crate). Not `std::io::stdin()`: `Stdin` keeps a buffer that nothing can wipe and reads in the
+//! console's code page. `ConsoleInput::read` calls `ReadConsoleW` straight into a [`ConsoleLine`]:
+//! fixed size, never reallocated (a reallocation would leave a copy), zeroized whole when cleared,
+//! when a read fails and on drop. UTF-8 conversion and the NFKC of the password are the caller's,
+//! in code that is not `unsafe`.
 //!
 //! [`Echo::Hidden`] puts the input into raw mode for the life of the `ConsoleInput`: no echo, no
 //! line editing, and no `Ctrl-C` processing (it arrives as the unit `0x03`, so the caller ends the

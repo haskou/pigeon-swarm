@@ -268,6 +268,7 @@ pub fn open_database_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::assert_zeroize_on_drop;
 
     fn statement(key: &DatabaseKey) -> String {
         let mut captured = String::new();
@@ -396,7 +397,6 @@ mod tests {
     /// The marker is bound to the field type.
     #[test]
     fn database_key_is_zeroize_on_drop_heap_storage() {
-        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
         const _: fn(DatabaseKey) -> Secret<[u8; DATABASE_KEY_LEN]> = |DatabaseKey(secret)| secret;
         assert_zeroize_on_drop::<Secret<[u8; DATABASE_KEY_LEN]>>();
         assert_zeroize_on_drop::<DatabaseKey>();

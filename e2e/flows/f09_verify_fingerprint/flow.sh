@@ -5,7 +5,7 @@
 # real `pigeon-cli` in containers against two real `pigeon-node` containers, with
 # real seeds, records, signatures and profiles (spec section 3.2, "Verification").
 # The SDK cases of the same flow (marks, the gate on every outbound path, the
-# hostile node over libp2p) stay in crates/sdk/tests/it/send/identity_change.rs.
+# hostile node over libp2p) stay in crates/libp2p-client/tests/it/send/identity_change.rs.
 #
 # Sourced by run.sh of this directory; it needs `log`, `pass`, `fail`, `die`,
 # `ART`, `ROOT`, the functions of e2e/harness/canary.sh and of F01 (parse.sh,
@@ -18,7 +18,7 @@
 #
 # Who is who: alice (account A) is the account whose identity changes; bob
 # verifies her, carol does not. node1 holds the three accounts and the mailboxes;
-# node2 never saw alice. The tool (crates/sdk/examples/f09_conflicting_identity.rs,
+# node2 never saw alice. The tool (crates/libp2p-client/examples/f09_conflicting_identity.rs,
 # tool.Dockerfile) signs what a real user never signs and plays the hostile node:
 # there is no other way to put a conflicting record in front of the contact rules
 # (a real node refuses to store a conflict document, AccountId v2).

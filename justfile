@@ -80,7 +80,7 @@ ci-selftest:
 # inside `rdeps(<given>)` (SL-HOLD-PS1188 K3). Members (audited 2026-10-28):
 #   1. Tests that walk the sources of the whole workspace: pigeon-proto `signing_domains::` (the registry of
 #      `pigeon.` literals scans every .rs file of crates/ and apps/).
-#   2. Tests that run ANOTHER crate's binary: pigeon-sdk `node_wire` starts the real `pigeon-node` (the sdk
+#   2. Tests that run ANOTHER crate's binary: pigeon-libp2p-client `node_wire` starts the real `pigeon-node` (it
 #      cannot depend on node, ADR 0004) and `f06_link_device` builds and runs the real `pigeon-cli`; pigeon-cli
 #      `notices` starts the real node. Always on, not "when the other crate is in the closure".
 #   3. Tests that read a document: the rows of `card_doc_readers` below. A docs-only group runs only those.
@@ -102,7 +102,7 @@ card_doc_readers := "(package(pigeon-proto) & test(signing_domains::));(package(
 # The packages of those rows: `card-doc-readers` builds only these (never `--workspace`); a row of another package
 # lists no test under these flags and turns the stage red.
 card_doc_reader_packages := "pigeon-proto pigeon-cli pigeon-node pigeon-crypto"
-card_always_on_rows := card_doc_readers + ";(package(pigeon-sdk) & binary(node_wire));(package(pigeon-sdk) & binary(f06_link_device));(package(pigeon-cli) & binary(notices))"
+card_always_on_rows := card_doc_readers + ";(package(pigeon-libp2p-client) & binary(node_wire));(package(pigeon-libp2p-client) & binary(f06_link_device));(package(pigeon-cli) & binary(notices))"
 card_always_on := replace(card_always_on_rows, ";", " | ")
 
 # The compile-fail run of the secret types (spec section 3.4.3), which `ci-crate-review-crypto-ui` adds to `rdeps(<given>)`.
@@ -890,7 +890,7 @@ _group-body +cards:
         # The closure of the Docker flows, from `cargo tree` on this run (no typed crate list, `gs_e2e_parse_tree`): a failing or
         # empty `cargo tree` leaves it unknown, which selects the e2e host step (never a select failure: the run stays complete).
         GS_E2E_CLOSURE=() GS_E2E_CLOSURE_KNOWN=0
-        if closure_out=$(clean cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-sdk -e normal,build,dev --target all --prefix none --format '{p}'); then
+        if closure_out=$(clean cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-libp2p-client -e normal,build,dev --target all --prefix none --format '{p}'); then
             gs_e2e_parse_tree <<<"$closure_out"
         else say "select: cargo tree of the e2e closure failed: the closure is unknown"; fi
         gs_group_select

@@ -21,7 +21,7 @@ pub(super) const CLOCK_ROW_PREFIX: &str = "clock rule: ";
 const START_ROW: &str = "pigeon_platform::monotonic::SuspendCountingClock::start";
 
 /// The clock rows of a member configuration, `(methods, types)`, as `(path, reason)`.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct ClockRows {
     methods: Vec<(String, String)>,
     types: Vec<(String, String)>,
@@ -212,15 +212,8 @@ fn the_new_device_clock_rows_are_the_sdk_rows_without_the_start_row() {
             "methods: a clock row of the sdk the new-device crate lacks: {removed}"
         )]
     );
-    let mut one_more = expected.clone();
-    one_more.methods.extend(
-        sdk.methods
-            .iter()
-            .filter(|(path, _)| path == START_ROW)
-            .cloned(),
-    );
     assert_eq!(
-        new_device_clock_problems(&sdk, &one_more),
+        new_device_clock_problems(&sdk, &sdk),
         [format!(
             "methods: a clock row only the new-device crate has: {START_ROW}"
         )]
@@ -228,6 +221,9 @@ fn the_new_device_clock_rows_are_the_sdk_rows_without_the_start_row() {
 
     let problems = new_device_clock_problems(&sdk, &clock_rows(NEW_DEVICE_DIRECTORY));
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+    // The adapter crate carries every row of the sdk, the start row included.
+    assert_ne!(one_short, sdk);
+    assert_eq!(clock_rows("crates/libp2p-client"), sdk);
 }
 
 /// Prepares the fixture workspace with the clock rows (the start row left out: nothing

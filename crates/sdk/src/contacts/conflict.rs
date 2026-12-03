@@ -11,8 +11,8 @@
 //! under `AccountId` v2 (spec section 3.13.7) the keys of a conflicting record do not hash to its
 //! account.
 //!
-//! The send gate of a contact marked changed is `pigeon_core::contacts::trust::send_gate` (spec
-//! section 3.2 and 3.6.6 item 3). Further reasoning: ADR 0011 section 2.8.
+//! The send gate of a contact marked changed is `pigeon_core::contacts::trust::send_gate` (ADR
+//! 0025 section 10, "Verification"). Further reasoning: ADR 0011 section 2.8.
 
 use std::fmt;
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The versioned payload envelope (spec section 8 seam 1, ADR 0012 row V21):
+//! The versioned payload envelope (ADR 0012 section 10.2 row V21):
 //! inside the session-authenticated plaintext, the list of entries a message
 //! carries, each with its own kind (ADR 0021 section 2.5, way 1). Version 1:
 //! [`ENVELOPE_VERSION`], then per entry a [`PayloadKind`], a `u32` BE length,
@@ -53,14 +53,14 @@ pub const MAX_OWN_GRANT_BATCH_BODY_BYTES: usize = MAX_TEXT_BODY_BYTES;
 /// Bytes of the version at the start of an envelope.
 const VERSION_BYTES: usize = 1;
 
-/// The kind values held for later kinds (spec §8 seam 1, ADR 0021 §2.5 and
-/// ADR 0025 §2.8.6). They never decode today and are never reused for
-/// another meaning: `0x02` reply, `0x03` edit, `0x04` delete, `0x05`
+/// The kind values held for later kinds (ADR 0012 section 10.2 row V21, ADR
+/// 0021 §2.5 and ADR 0025 §2.8.6). They never decode today and are never reused
+/// for another meaning: `0x02` reply, `0x03` edit, `0x04` delete, `0x05`
 /// reaction, `0x06` receipt, `0x07` typing, `0x08` attachment descriptor,
-/// `0x09` sticker reference, `0x0A` call signal, `0x0B` poll. `0x00` is never
-/// a kind and `0x0E` to `0xFF` are unassigned. A kind that decodes has left
-/// this list and is never reused for another meaning (row V21): `0x0D`, held
-/// here for the own-device grant batch, is now [`PayloadKind::OwnGrantBatch`].
+/// `0x09` sticker reference, `0x0A` call signal, `0x0B` poll. `0x00` is never a
+/// kind and `0x0E` to `0xFF` are unassigned. A kind that decodes has left this
+/// list and is never reused for another meaning (row V21): `0x0D`, held here
+/// for the own-device grant batch, is now [`PayloadKind::OwnGrantBatch`].
 pub const RESERVED_PAYLOAD_KINDS: [u8; 10] =
     [0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B];
 

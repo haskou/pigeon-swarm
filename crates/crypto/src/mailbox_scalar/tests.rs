@@ -6,7 +6,6 @@
 //! the code under test and then compared with itself.
 
 use serde_json::Value;
-use zeroize::ZeroizeOnDrop;
 
 use crate::keys::CurvePrivateKey;
 
@@ -17,6 +16,7 @@ use crate::local_protection::{PasswordRule, UnlockEnvironment, UpgradeGate, crea
 use crate::password::Password;
 use crate::random::process_context::{ProcessContext, hedged_with_context};
 use crate::random::tests::{counting, derive_with, with_planted_r};
+use crate::test_support::assert_zeroize_on_drop;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 
@@ -54,7 +54,6 @@ fn context_of(entry: &Value) -> ProcessContext {
 
 #[test]
 fn the_scalar_is_zeroize_on_drop_heap_storage() {
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
     const _: fn(CurveScalar) -> CurvePrivateKey = |CurveScalar(private_key)| private_key;
     assert_zeroize_on_drop::<CurvePrivateKey>();
     assert_zeroize_on_drop::<CurveScalar>();

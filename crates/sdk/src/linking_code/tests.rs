@@ -2,7 +2,6 @@
 //! The writer and the one parser of the `psw1` code (ADR 0025 section 2.4),
 //! with a real temporary id and a real fingerprint.
 
-use libp2p::PeerId;
 use pigeon_crypto::identity_records::linking_bundle::{
     fingerprint::LinkingFingerprint,
     temporary::{LINKING_NONCE_BYTES, TemporaryIdentity, sign_linking_bundle},
@@ -10,6 +9,8 @@ use pigeon_crypto::identity_records::linking_bundle::{
 };
 use pigeon_platform::clock::SystemClock;
 use zeroize::Zeroizing;
+
+use crate::test_network::fixed_peer_id;
 
 use super::{
     FIXED_PAYLOAD_BYTES, LinkingCode, LinkingCodeError, MAX_CODE_INPUT_BYTES, PREFIX, crockford,
@@ -25,7 +26,7 @@ fn temporary() -> (LinkingTemporaryId, LinkingFingerprint) {
 }
 
 fn node_address() -> String {
-    format!("/ip4/127.0.0.1/tcp/4001/p2p/{}", PeerId::random())
+    format!("/ip4/127.0.0.1/tcp/4001/p2p/{}", fixed_peer_id(1))
 }
 
 fn code() -> LinkingCode {
@@ -185,7 +186,7 @@ fn a_huge_input_is_refused_by_its_size() {
 #[test]
 fn the_longest_code_is_542_characters_and_reads_back() {
     let (temporary_id, fingerprint) = temporary();
-    let peer = PeerId::random();
+    let peer = fixed_peer_id(1);
     let tail = format!("/tcp/4001/p2p/{peer}");
     // `/dns4/<name>` is 1 code byte, a length varint and the name; the rest is
     // fixed. A name over 127 bytes has a two-byte varint, so the one-character
@@ -218,7 +219,7 @@ fn the_longest_code_is_542_characters_and_reads_back() {
 #[test]
 fn an_address_one_byte_over_the_limit_cannot_be_written() {
     let (temporary_id, fingerprint) = temporary();
-    let tail = format!("/tcp/4001/p2p/{}", PeerId::random());
+    let tail = format!("/tcp/4001/p2p/{}", fixed_peer_id(1));
     let fixed = LinkingCode::new(
         &format!("/dns4/a{tail}"),
         &temporary_id,
@@ -244,7 +245,7 @@ fn an_address_one_byte_over_the_limit_cannot_be_written() {
 #[test]
 fn an_address_without_a_final_peer_id_cannot_be_written() {
     let (temporary_id, fingerprint) = temporary();
-    let peer = PeerId::random();
+    let peer = fixed_peer_id(1);
     for address in [
         "/ip4/127.0.0.1/tcp/4001".to_owned(),
         format!("/ip4/127.0.0.1/tcp/4001/p2p/{peer}/tcp/1"),
@@ -269,7 +270,7 @@ fn a_payload_with_an_address_that_has_no_final_peer_id_is_refused() {
     let rest = payload.split_off(1 + address_length);
     let address = Vec::from(
         "/ip4/127.0.0.1/tcp/4001"
-            .parse::<libp2p::Multiaddr>()
+            .parse::<multiaddr::Multiaddr>()
             .unwrap()
             .as_ref(),
     );
@@ -366,7 +367,7 @@ fn debug_of_a_code_leaves_the_nonce_and_the_temporary_id_out() {
 /// The code with the longest node address the code can carry: 255 bytes.
 fn longest_code() -> LinkingCode {
     let (temporary_id, fingerprint) = temporary();
-    let tail = format!("/tcp/4001/p2p/{}", PeerId::random());
+    let tail = format!("/tcp/4001/p2p/{}", fixed_peer_id(1));
     let fixed = LinkingCode::new(
         &format!("/dns4/a{tail}"),
         &temporary_id,
@@ -391,7 +392,7 @@ fn longest_code() -> LinkingCode {
 fn shortest_code() -> LinkingCode {
     let (temporary_id, fingerprint) = temporary();
     LinkingCode::new(
-        &format!("/p2p/{}", PeerId::random()),
+        &format!("/p2p/{}", fixed_peer_id(1)),
         &temporary_id,
         fingerprint,
         [1; 16],

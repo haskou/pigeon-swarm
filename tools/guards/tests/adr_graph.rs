@@ -240,8 +240,11 @@ const DEV_END: &str = "<!-- crate-graph-dev-only:end -->";
 /// `(crate, dependency, feature)` of each dev-only edge, as written in the ADR.
 type DevOnlyEdges = BTreeSet<(String, String, String)>;
 
-/// A cell holding one backticked feature name.
+/// A cell holding one backticked feature name, or `none` for an edge with no feature.
 fn feature(cell: &str) -> Result<String, String> {
+    if cell == "none" {
+        return Ok(String::new());
+    }
     let name = cell
         .strip_prefix('`')
         .and_then(|rest| rest.strip_suffix('`'))
@@ -332,14 +335,16 @@ const VALID_DEV: &str = "x\n<!-- crate-graph-dev-only:begin -->\n| Crate | Dev-d
 #[test]
 fn dev_only_parser_reads_rows() {
     let edges = parse_dev_only(VALID_DEV).unwrap();
-    assert_eq!(
-        edges,
-        BTreeSet::from([(
+    let edge = |feature: &str| {
+        (
             "pigeon-a".to_owned(),
             "pigeon-b".to_owned(),
-            "test-support".to_owned()
-        )])
-    );
+            feature.to_owned(),
+        )
+    };
+    assert_eq!(edges, BTreeSet::from([edge("test-support")]));
+    let no_feature = parse_dev_only(&VALID_DEV.replace("`test-support`", "none")).unwrap();
+    assert_eq!(no_feature, BTreeSet::from([edge("")]));
 }
 
 #[test]

@@ -6,8 +6,8 @@
 # with real seeds, records, signatures and profiles. Cases E1 to E5 are
 # described at the head of flow.sh. The SDK cases of the same flow (the marks,
 # the gate on every outbound path, a hostile node over libp2p) stay in
-# crates/sdk/tests/it/send/identity_change.rs, run by
-# `cargo nextest run -p pigeon-sdk --test it -E 'test(/^send::identity_change::/)'`.
+# crates/libp2p-client/tests/it/send/identity_change.rs, run by
+# `cargo nextest run -p pigeon-libp2p-client --test it -E 'test(/^send::identity_change::/)'`.
 #
 #   e2e/flows/f09_verify_fingerprint/run.sh
 #

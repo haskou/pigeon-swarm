@@ -36,6 +36,7 @@ use crate::linking::{
 };
 use crate::profile::UserAuthorization;
 use crate::test_seed::permanent_key;
+use crate::test_type_probes::assert_zeroize_on_drop;
 
 const NONCE: [u8; LINKING_NONCE_BYTES] = [8; LINKING_NONCE_BYTES];
 const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
@@ -543,7 +544,6 @@ async fn a_reply_after_a_restart_is_dropped_and_accepts_nothing() {
 /// destructuring names every field.
 #[test]
 fn the_secret_fields_of_an_accepted_reply_are_wiped_holders() {
-    fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
     const _: fn(AcceptedReply) -> Vec<ReceivedWriteGrant> =
         |AcceptedReply {
              device_key: _,

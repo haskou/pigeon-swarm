@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Doc-dense by design: the public trust API states each refusal and bound.
 //!
-//! Verifying and reconfirming a contact by its safety number (spec section 3.2
-//! and section 3.6.6 item 3; flow F09). The rules are one pure function,
+//! Verifying and reconfirming a contact by its safety number (ADR 0025
+//! section 10, "Verification"; ADR 0011 section 2.8; flow F09). The rules are one pure function,
 //! `pigeon_core::contacts::trust::decide`; this module reads the store and has
 //! it apply the verdict. The state is a store record keyed by the contact's
 //! `AccountId` alone; an identity change never moves the Verified bit, it only
@@ -35,11 +35,11 @@ use crate::{
     error::{SdkError, TrustError},
 };
 
-/// The trust state of one contact, as the user sees it (spec section 3.2).
-/// `Verified` and `changed` are independent: an identity change keeps the
-/// Verified bit (spec section 3.6.6 item 3), so the send decides between a
-/// block (both) and a warning (changed only). Public data: no key and no
-/// account.
+/// The trust state of one contact, as the user sees it (ADR 0025 section 10,
+/// "Verification"). `Verified` and `changed` are independent: an identity
+/// change keeps the Verified bit (ADR 0011 section 2.8), so the send decides
+/// between a block (both) and a warning (changed only). Public data: no key and
+/// no account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ContactTrust {
     verified: bool,

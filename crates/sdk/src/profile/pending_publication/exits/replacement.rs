@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The replacement batch of both exits and the one transaction that writes it
-//! (ADR 0014 sections 2.6 and 2.9; spec section 1, decision row "Re-sign window
-//! and publication exits"): a fresh batch of new one-time keys, never the kept
-//! public keys, and one write of the record, the counter, the sealed set, the
-//! retired ids of the replaced batch and, for a move, the end of the first
+//! (ADR 0014 sections 2.6 and 2.9; section 8, decision row "Re-sign window and
+//! publication exits: values"): a fresh batch of new one-time keys, never the
+//! kept public keys, and one write of the record, the counter, the sealed set,
+//! the retired ids of the replaced batch and, for a move, the end of the first
 //! refusal.
 
 use pigeon_crypto::{

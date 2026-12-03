@@ -14,6 +14,7 @@ use std::cell::Cell;
 
 use super::*;
 use crate::seed::Seed;
+use crate::test_support::{assert_wiped_on_drop, assert_zeroize_on_drop};
 
 thread_local! {
     /// How many times [`verify`] ran on this thread: lets the dual-signature
@@ -425,7 +426,6 @@ fn an_all_ff_key_decodes_but_verifies_nothing() {
 /// `src/lib.rs`; the pin-bump line of ADR 0001 section 2.8 re-reads them).
 #[test]
 fn the_wrapper_and_the_zeroize_features_of_ml_dsa_and_shake_are_on() {
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
     const _: fn(IdentityPqKey) -> Secret<[u8; XI_LEN]> =
         |IdentityPqKey {
              xi,
@@ -447,10 +447,6 @@ fn the_wrapper_and_the_zeroize_features_of_ml_dsa_and_shake_are_on() {
     );
 }
 
-/// Whether `T` wipes itself on drop; bound to a value so the test names the
-/// real field, not a type written next to it.
-fn zeroizes<T: ZeroizeOnDrop>(_: &T) {}
-
 /// The marker `ZeroizeOnDrop for IdentityPqKey` is hand-written, so this test
 /// binds it to the real fields: the destructuring names
 /// every field, so a new field or a changed field type fails to compile; ξ
@@ -465,7 +461,7 @@ fn the_pq_key_secret_field_zeroizes_on_drop() {
         paired_identity_key,
         public_key,
     } = &key;
-    zeroizes(xi);
+    assert_wiped_on_drop(xi);
     let _: &Secret<[u8; XI_LEN]> = xi;
     let tag: &[u8; PUBLIC_KEY_LEN] = paired_identity_key;
     assert_eq!(*tag, kat_identity_key());

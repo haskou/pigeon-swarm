@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The account number the new device shows at step 3 while the user compares it with the existing
-//! device's screen (spec sections 3.2 step 3 and 3.6.4; ADR 0025 sections 2.8.3 and 2.8.4, threat
+//! device's screen (ADR 0025 section 10 step 3 and sections 2.8.3 and 2.8.4, threat
 //! T12 and residual R6).
 //!
 //! It is the check code of the account that the accepted provisioning carries: the `AccountId` of

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The stored counter of the highest bundle version and batch sequence this
-//! device signed (ADR 0014 sections 2.6.1 rule (b) and 2.9; spec section 1,
-//! "Re-sign window and publication exits"). The numbers and the rule that it
-//! only goes up are `pigeon_core::registration::resign::SignedFloor`; this
-//! module reads and writes the record. A write compares and swaps the exact
-//! bytes read, so a lost race is an error, never a lower number. It is raised
-//! in the transaction that keeps the signed bytes, before the first request
-//! leaves, so a stop never leaves a signed value above the counter. No record
-//! starts from the kept publication, or `0`; another shape is
+//! device signed (ADR 0014 sections 2.6.1 rule (b) and 2.9; section 8,
+//! "Re-sign window and publication exits: values"). The numbers and the rule
+//! that it only goes up are `pigeon_core::registration::resign::SignedFloor`;
+//! this module reads and writes the record. A write compares and swaps the
+//! exact bytes read, so a lost race is an error, never a lower number. It is
+//! raised in the transaction that keeps the signed bytes, before the first
+//! request leaves, so a stop never leaves a signed value above the counter. No
+//! record starts from the kept publication, or `0`; another shape is
 //! `StoredRecordMalformed`.
 
 use pigeon_core::registration::resign::SignedFloor;

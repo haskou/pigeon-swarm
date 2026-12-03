@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! An advance from a stale read, next to a stray record or over a changed record is refused and changes nothing.
 
-use crate::mailbox_common::{
-    error_of, flipped, mailbox_key, network, new_database, real_keys, write_key,
-};
+use crate::mailbox_common::{error_of, mailbox_key, network, new_database, real_keys, write_key};
 use crate::own_mailboxes::support::{mailbox_record_name, write_key_record_name};
+use pigeon_crypto::mothers::flipped_byte;
 use pigeon_store::error::{MailboxError, StoreError};
 use pigeon_store::own_mailboxes::{advance, create, load, load_write_key};
 
@@ -31,7 +30,7 @@ fn a_stale_advance_is_refused_as_changed_and_leaves_version_1_key_1_and_no_key_2
         .unwrap();
     // Another writer moved the mailbox record after the read, at the same version.
     let stored = database.get(&name).unwrap().unwrap().to_vec();
-    let moved = flipped(&stored, stored.len() - 1);
+    let moved = flipped_byte(&stored, stored.len() - 1);
     database.put(&name, &moved).unwrap();
 
     let refused = error_of(advance(&database, &root_key, &stale, &write_key(&root_key)));

@@ -48,32 +48,6 @@ impl fmt::Display for Printable {
     }
 }
 
-/// Fails to build when `$type` implements `$trait`: the blanket implementation
-/// and the one for `$trait` both apply to such a type, so the path is
-/// ambiguous (the technique of `static_assertions::assert_not_impl_any`, as in
-/// `pigeon_crypto::creation`).
-macro_rules! assert_not_impl {
-    ($type:ty, $trait:path) => {
-        const _: fn() = || {
-            trait AmbiguousIfImplemented<Marker> {
-                fn probe() {}
-            }
-            impl<T: ?Sized> AmbiguousIfImplemented<()> for T {}
-            impl<T: ?Sized + $trait> AmbiguousIfImplemented<u8> for T {}
-            let _ = <$type as AmbiguousIfImplemented<_>>::probe;
-        };
-    };
-}
-
-/// `assert_not_impl!` of `Clone`, `Debug` and `Display` for each type.
-macro_rules! assert_no_copy_or_print {
-    ($($type:ty),+ $(,)?) => {$(
-        assert_not_impl!($type, Clone);
-        assert_not_impl!($type, fmt::Debug);
-        assert_not_impl!($type, fmt::Display);
-    )+};
-}
-
 /// Every field of a held acceptance, in declaration order.
 type HeldParts = (
     IdentityPublicKey,

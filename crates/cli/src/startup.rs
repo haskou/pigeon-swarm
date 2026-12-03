@@ -16,7 +16,8 @@ use pigeon_platform::{HardenError, Hardening, KeyLogEnvSet};
 #[derive(Debug, thiserror::Error)]
 pub enum StartupError {
     /// This platform is not admitted (`pigeon_platform::target_gate`), or core
-    /// dumps could not be disabled (spec section 3.4.4); the CLI holds a seed.
+    /// dumps could not be disabled (ADR 0001 section 2.7.2 item 4); the CLI
+    /// holds a seed.
     #[error(transparent)]
     Harden(#[from] HardenError),
     /// `SSLKEYLOGFILE` is set; TLS session secrets could reach a file.

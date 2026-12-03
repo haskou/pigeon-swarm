@@ -7,13 +7,14 @@
 
 use std::sync::Arc;
 
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{
     clock::SystemClock,
     monotonic::{ManualMonotonicClock, SuspendCountingClock},
     terminal::Echo,
 };
 use pigeon_sdk::{
-    Libp2pConnector, Profile,
+    Profile,
     linking::{NewDeviceLinking, NodeAddresses, Watch},
 };
 

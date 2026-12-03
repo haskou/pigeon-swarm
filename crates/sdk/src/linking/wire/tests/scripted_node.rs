@@ -13,7 +13,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use libp2p::PeerId;
+use libp2p_identity::PeerId;
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
     identity_records::linking_bundle::{
@@ -377,9 +377,12 @@ impl LinkingNode for ScriptedNode {
     }
 }
 
-/// A node address with a fresh peer id, and that peer id.
+/// The peer id of the scripted node.
+const NODE_PEER_ID: &str = "12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+
+/// A node address with the peer id of the scripted node, and that peer id.
 pub(crate) fn node_address() -> (String, PeerId) {
-    let peer = PeerId::random();
+    let peer = NODE_PEER_ID.parse().expect("a peer id");
     (format!("/ip4/127.0.0.1/tcp/4001/p2p/{peer}"), peer)
 }
 

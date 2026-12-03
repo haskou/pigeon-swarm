@@ -46,13 +46,13 @@ mailbox reads, signal listens and directory fetches.
 
 ### 1.1 What the code does today
 
-- `crates/sdk/src/transport.rs`, `build_swarm`: `SwarmBuilder::with_new_identity()`. Each `Connection` (and each
-  `Libp2pNode` in `crates/sdk/src/libp2p_node.rs`, which uses it) owns **one swarm with a fresh in-memory Ed25519 key
+- `crates/libp2p-client/src/transport.rs`, `build_swarm`: `SwarmBuilder::with_new_identity()`. Each `Connection` (and each
+  `Libp2pNode` in `crates/libp2p-client/src/libp2p_node.rs`, which uses it) owns **one swarm with a fresh in-memory Ed25519 key
   pair and one connection to one node**; the doc comment of both modules says so ("a fresh in-memory identity"). The
   key is never written anywhere and is dropped with the swarm.
 - No other client-side crate builds a libp2p identity: `crates/net` holds the codecs and the protocol types,
   `crates/core`, `crates/cli` and the apps build none, and `crates/node` builds the node's own key. The only fixed-key
-  swarm in `crates/sdk` is the test responder `tests/support/raw_mailbox_responder.rs`, which plays a node.
+  swarm in `crates/libp2p-client` is the test responder `tests/support/raw_mailbox_responder.rs`, which plays a node.
 - The client swarm has one behaviour, `request_response` (outbound only). It runs no Identify, no Kademlia server
   and no ping, so it sends no agent string, no listen address and no signed peer record (relevant to 3.3).
 - The node side keys four things by `PeerId`: at most 4 established connections per peer
@@ -268,7 +268,7 @@ Proposed sentence for the design that is not built yet, and a new row of the §4
 | # | Point | Owner |
 |---|---|---|
 | O1 | The project owner decides section 3: A, with the rule 3.2 and 3.3; Q1 on proof of work | project owner |
-| O2 | Test in `crates/sdk`: two `connect`s to one node present two different client `PeerId`s, the node sees no `PeerId` of a previous connection, and a request after an idle close of the connection builds a new `Libp2pNode` with a new `PeerId` instead of redialling in the old swarm (3.1 item 4) (1 point) | sdk-engineer |
+| O2 | Test in `crates/libp2p-client`: two `connect`s to one node present two different client `PeerId`s, the node sees no `PeerId` of a previous connection, and a request after an idle close of the connection builds a new `Libp2pNode` with a new `PeerId` instead of redialling in the old swarm (3.1 item 4) (1 point) | sdk-engineer |
 | O3 | Guard with a negative control in `tools/guards`: no `with_existing_identity`, `ed25519_from_bytes`, `Keypair::from_protobuf_encoding` or file/keystore write of a libp2p key in `sdk`, `cli`, `sdk-node` and `apps/client` (1 point) | technical-director |
 | O4 | Test: the client swarm's behaviour set is `request_response` only (no Identify, no Kademlia server), so 3.3 cannot regress silently (1 point) | sdk-engineer |
 | O5 | Challenge fair share keyed by source prefix instead of `PeerId` (section 5), with a test where one prefix with many `PeerId`s cannot hold more than its share, and a test that a thief on the same prefix still cannot redeem another peer's challenge: the redemption binding stays on the `PeerId` (2 points) | node-engineer |
@@ -294,7 +294,7 @@ Proposed sentence for the design that is not built yet, and a new row of the §4
 
 - ADR 0025 section 10, ADR 0021 section 2.0, threat model section 2; not built yet: the network transports, the control plane, the Sybil defences. ADR 0001 section 2.3.1; not built yet: the browser transport; ADR 0009 §1.2 and §2.2; ADR 0010; ADR 0013
   row 18; ADR 0014 section 2.11; ADR 0015 §2.5, §3, O4.
-- Code read: `crates/sdk/src/transport.rs` (`build_swarm`, module doc), `crates/sdk/src/libp2p_node.rs` (module doc),
+- Code read: `crates/libp2p-client/src/transport.rs` (`build_swarm`, module doc), `crates/libp2p-client/src/libp2p_node.rs` (module doc),
   `crates/node/src/connection_gate/ledger.rs` (`max_established_per_peer`), `crates/node/src/challenge.rs`
   (`max_per_peer`), `crates/node/src/auth.rs` (`remote_peer`).
 - `libp2p-quic` 0.14.0 and `libp2p-tls` 0.7.0 sources (cargo registry volume): no 0-RTT, early-data, resumption or
@@ -309,7 +309,7 @@ Proposed sentence for the design that is not built yet, and a new row of the §4
 
 The row of a project decision, "No proof of work for client `PeerId`s", moved here from the spec and checked against the code on 2026-11-23. The project owner decided it on 2026-10-30; this ADR
 stays Proposed until its O1 is decided (O9). What is built: the client keeps a fresh key per connection (1.1,
-`crates/sdk/src/transport.rs`), and the connection limits of a node count per source prefix
+`crates/libp2p-client/src/transport.rs`), and the connection limits of a node count per source prefix
 (`crates/node/src/connection_gate/source_prefix.rs`). What is not built is marked in square brackets in the row.
 
 > A client `PeerId` carries no proof of work: the client keeps a fresh key per connection (ADR 0018 option A), and the

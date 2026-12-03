@@ -80,11 +80,12 @@ message DeviceEntry {
 
 // Display name and two images (spec §3.1): a small
 // inline thumbnail of the avatar and of the banner, and a reference to each
-// original, stored elsewhere. The username is not here (§3.6.4).
+// original, stored elsewhere. The username is not here: it is
+// published per network (ADR 0011 section 2.6.4).
 message Profile {
   bytes account_id = 1;
   uint64 version = 2;
-  // Free-form, untrusted UTF-8 (spec §3.6.1).
+  // Free-form, untrusted UTF-8 (ADR 0011 section 2.6.4).
   string display_name = 3;
   Thumbnail avatar_thumbnail = 4;
   Thumbnail banner_thumbnail = 5;

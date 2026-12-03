@@ -4,7 +4,7 @@
 //! Argon2id), real signed records, real libsignal sessions; the only double is
 //! the directory connection, which keeps what it is given, records the requests
 //! in order and can lose one. The node's own answers to a retry (`Identical`)
-//! are proven against a real node in `crates/sdk/tests/it/linking_new_device`.
+//! are proven against a real node in `crates/libp2p-client/tests/it/linking_new_device`.
 
 mod exits;
 mod node;

@@ -53,7 +53,7 @@ impl Profile {
     ) -> Result<Self, ProfileError> {
         #[expect(
             clippy::disallowed_methods,
-            reason = "reviewed site (spec section 3.4.3): an open entry parses the seed its caller passes, once"
+            reason = "reviewed site (ADR 0001 section 2.7.2 item 3): an open entry parses the seed its caller passes, once"
         )]
         let seed = Seed::from_provisioning(seed_bytes)?;
         Self::open_in(

@@ -45,8 +45,8 @@ pub async fn add_contact(
 
 /// The words of the trust state the user reads: whether the safety number was
 /// verified, and whether the identity of the contact is marked changed and not
-/// reconfirmed (spec section 3.2; a change keeps the Verified bit, spec section
-/// 3.6.6 item 3).
+/// reconfirmed (ADR 0025 section 10, "Verification"; a change keeps the
+/// Verified bit, ADR 0011 section 2.8).
 const fn trust_words(verified: bool, changed: bool) -> &'static str {
     match (verified, changed) {
         (false, false) => "unverified",
@@ -96,7 +96,7 @@ pub fn verify(
 
 /// `reconfirm`: as [`verify`], for a contact whose identity is marked changed:
 /// the contact stays or becomes verified and the changed key is accepted
-/// (spec section 3.6.6 item 3). `output` gets the line `contact reconfirmed:
+/// (ADR 0011 section 2.6.7). `output` gets the line `contact reconfirmed:
 /// account <hex>`, then [`RECONFIRMED_NOTE`].
 ///
 /// # Errors

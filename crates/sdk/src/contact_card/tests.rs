@@ -2,9 +2,10 @@
 //! The card codec: the order of its checks, one encoding per card, and a
 //! seeded property test that holds both.
 
-use libp2p::{Multiaddr, PeerId};
+use multiaddr::Multiaddr;
 
 use super::*;
+use crate::test_network::fixed_peer_id;
 
 fn account() -> AccountId {
     let seed =
@@ -15,7 +16,7 @@ fn account() -> AccountId {
 }
 
 fn address(index: u8) -> String {
-    format!("/ip4/10.0.0.{index}/tcp/4001/p2p/{}", PeerId::random())
+    format!("/ip4/10.0.0.{index}/tcp/4001/p2p/{}", fixed_peer_id(index))
 }
 
 fn card_of(count: u8) -> ContactCard {
@@ -137,7 +138,7 @@ fn non_canonical_multiaddr_is_refused() {
     // "/" parses as `Ws("/")`, which encodes under the code 477. Only the
     // re-encode compare of the decoder refuses it; a trailing byte that parses
     // as nothing would be refused by the parser before that compare is reached.
-    let peer = PeerId::random();
+    let peer = fixed_peer_id(1);
     let mut field = binary("/ip4/10.0.0.1/tcp/4001");
     field.extend_from_slice(&[0xA2, 0x25, 0x01, 0x2F]);
     field.extend_from_slice(&binary(&format!("/p2p/{peer}")));
@@ -162,7 +163,7 @@ fn address_without_p2p_tail_is_refused() {
 
 #[test]
 fn two_addresses_with_one_peer_id_are_refused() {
-    let peer = PeerId::random();
+    let peer = fixed_peer_id(1);
     let one = binary(&format!("/ip4/10.0.0.1/tcp/4001/p2p/{peer}"));
     let two = binary(&format!("/ip4/10.0.0.2/tcp/4002/p2p/{peer}"));
     assert_eq!(
@@ -229,7 +230,7 @@ fn a_card_of_1062_bytes_is_read_and_1063_is_refused() {
     // Four addresses of 255 bytes: a dns name pads the multiaddr to the bound.
     let mut addresses = Vec::new();
     for index in 0..4_u8 {
-        let tail = format!("/p2p/{}", PeerId::random());
+        let tail = format!("/p2p/{}", fixed_peer_id(index));
         // The dns name is the one free length: take the one that makes the
         // binary address exactly 255 bytes (the length prefix of the name is a
         // varint, so the binary size does not grow by one per character).

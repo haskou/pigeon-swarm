@@ -53,10 +53,10 @@ use pigeon_crypto::{
     identity_records::{AccountKeys, RecordSigner, device_list::DeviceStatus},
     seed::Seed,
 };
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    Libp2pConnector, PublishRequest, VerifiedOwnList, directory::DirectoryClient,
-    port::DirectoryConnector,
+    PublishRequest, VerifiedOwnList, directory::DirectoryClient, port::DirectoryConnector,
 };
 
 /// The line the command writes to standard error before it asks for the

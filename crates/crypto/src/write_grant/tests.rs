@@ -2,11 +2,10 @@
 //! The grant record with real keys (ADR 0021 section 2.5). The end-to-end path
 //! through real libsignal sessions is in `tests/it/write_grant.rs`.
 
-use zeroize::ZeroizeOnDrop;
-
 use super::*;
 use crate::mailbox_key::MailboxKey;
 use crate::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
+use crate::test_support::{assert_wiped_on_drop, assert_zeroize_on_drop};
 
 fn write_key() -> MailboxWriteKey {
     MailboxWriteKey::generate_for_tests().expect("write key")
@@ -229,10 +228,6 @@ fn a_received_record_that_does_not_fit_the_payload_is_refused_and_writes_nothing
     assert!(payload.is_empty());
 }
 
-/// Compiles only for a value whose type wipes itself on drop; the type is
-/// inferred from the field passed in, never named apart from it.
-fn assert_wiped_on_drop<T: ZeroizeOnDrop>(_secret_field: &T) {}
-
 /// The hand-written `impl ZeroizeOnDrop for WriteGrant` holds because every
 /// secret field wipes itself. The destructure names every field with no `..`,
 /// so a field added to `WriteGrant` fails to compile here until it is classed:
@@ -278,7 +273,6 @@ fn every_secret_field_of_a_received_grant_wipes_itself_on_drop() {
 
 #[test]
 fn a_grant_type_is_zeroize_on_drop() {
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
     assert_zeroize_on_drop::<WriteGrant>();
     assert_zeroize_on_drop::<ReceivedWriteGrant>();
 }

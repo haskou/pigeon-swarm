@@ -13,9 +13,10 @@
 
 use std::io::{self, Read, Write};
 
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::terminal::{Echo, SecretLines, UnbufferedStdin};
 use pigeon_sdk::{
-    Libp2pConnector, NodeRoles, Profile, ProfileError, UserAuthorization,
+    NodeRoles, Profile, ProfileError, UserAuthorization,
     linking::{ConfirmedOffer, LinkingOffer},
     port::LinkingConnector,
 };

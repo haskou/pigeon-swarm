@@ -43,9 +43,9 @@ use crate::{
     identity::AccountCreation,
     port::OwnIntroQueue,
     profile::{
-        Profile, capability::tests::assert_not_impl, devices::own_observation::tests::Scene,
-        devices::own_records::PublishedRecords,
+        Profile, devices::own_observation::tests::Scene, devices::own_records::PublishedRecords,
     },
+    test_type_probes::assert_not_impl,
 };
 
 const NODE_PEER_ID: &[u8] = b"the peer id the handshake proved";

@@ -8,8 +8,8 @@
 //! refused (`INVALID`) before anything else. The node grants it to:
 //!
 //! - the peers named by `--peer` (spec §4.5);
-//! - a member node on the node-to-node endpoint of a private network (spec §4.2;
-//!   ADR 0018 O8) and a public-network peer that the swarm card admits as a
+//! - a member node on the node-to-node endpoint of a private network
+//!   (ADR 0018 O8) and a public-network peer that the swarm card admits as a
 //!   holder of a mailbox key. **Neither exists in this node yet**: it serves the
 //!   public network only and the swarm card has not defined holders, so until
 //!   they land the public network has only the configured peers, as the ADR

@@ -30,6 +30,40 @@ ss_kill_keyrings() {
     done
 }
 
+# dbus-run-session ends the session bus with SIGTERM and returns before the daemon is gone; while it lives it holds the
+# stdout and stderr pipes of the test, and nextest then reports the test as LEAK. A daemon of this run is any dbus-daemon
+# whose environment carries this run's runtime directory ($1): the session bus and the private buses of the tests, which
+# inherit it. A dbus-daemon of another run never matches.
+SS_BUS_EXIT_POLLS=${SS_BUS_EXIT_POLLS:-200} # polls of 0.05 s each: about 10 s; a smaller value only makes the wait stricter
+if [[ ! $SS_BUS_EXIT_POLLS =~ ^[1-9][0-9]{0,2}$ ]] || ((SS_BUS_EXIT_POLLS > 200)); then
+    echo "secret-service: SS_BUS_EXIT_POLLS must be a whole number from 1 to 200, got '$SS_BUS_EXIT_POLLS'" >&2
+    exit 2
+fi
+ss_session_bus_alive() {
+    local entry name variable
+    local -a variables
+    for entry in /proc/[0-9]*; do
+        if IFS= read -r name 2>/dev/null <"$entry/comm" && [[ $name == dbus-daemon ]]; then
+            if mapfile -d '' -t variables 2>/dev/null <"$entry/environ"; then
+                for variable in "${variables[@]}"; do
+                    [[ $variable == "XDG_RUNTIME_DIR=$1" ]] && return 0
+                done
+            fi
+        fi
+    done
+    return 1
+}
+
+ss_wait_for_session_bus_to_exit() {
+    local poll
+    for ((poll = 0; poll < SS_BUS_EXIT_POLLS; poll++)); do
+        ss_session_bus_alive "$1" || return 0
+        sleep 0.05
+    done
+    echo "secret-service: a dbus-daemon of this run is still alive after $SS_BUS_EXIT_POLLS polls of 0.05 s" >&2
+    return 1
+}
+
 scratch=$(mktemp -d /tmp-tests/pigeon-secret-service.XXXXXX)
 mkdir -m 700 "$scratch/runtime" "$scratch/home"
 status=0
@@ -41,6 +75,9 @@ env HOME="$scratch/home" \
     PIGEON_SECRET_SERVICE_SESSION=1 TMPDIR=/tmp-tests \
     dbus-run-session -- "$@" || status=$?
 ss_kill_keyrings
+if ! ss_wait_for_session_bus_to_exit "$scratch/runtime"; then
+    [[ $status -ne 0 ]] || status=1
+fi
 # What the daemon said about itself (control.py DAEMON_LOG): a client that races it makes it abort with
 # CRITICAL lines, and nothing else would name the cause. Test fixtures only; the file goes with the scratch.
 if [[ -r $scratch/home/keyring-daemon.log ]]; then

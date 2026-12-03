@@ -27,7 +27,7 @@ pub const POST_QUANTUM_SIGNATURE_BYTES: usize = 4627;
 pub const MAX_DEVICE_ID: u8 = 127;
 /// SHA-256 output, the content hash of an image original.
 pub const IMAGE_SHA256_BYTES: usize = 32;
-/// Longest network id: the one-byte length prefix of spec §3.6.4
+/// Longest network id: the one-byte length prefix of ADR 0011 section 2.2
 /// (`u8 len(network_id) || network_id`), reused by `IdentityDoc`.
 pub const MAX_NETWORK_ID_BYTES: usize = 255;
 

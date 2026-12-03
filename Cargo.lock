@@ -3069,6 +3069,7 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "pigeon-crypto",
+ "pigeon-libp2p-client",
  "pigeon-platform",
  "pigeon-sdk",
  "tempfile",
@@ -3141,6 +3142,27 @@ dependencies = [
  "image-webp",
  "proptest",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "pigeon-libp2p-client"
+version = "0.0.0"
+dependencies = [
+ "libp2p",
+ "libp2p-identity",
+ "pigeon-core",
+ "pigeon-crypto",
+ "pigeon-net",
+ "pigeon-platform",
+ "pigeon-proto",
+ "pigeon-sdk",
+ "pigeon-store",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "trybuild",
+ "zeroize",
 ]
 
 [[package]]
@@ -3218,12 +3240,10 @@ dependencies = [
 name = "pigeon-sdk"
 version = "0.0.0"
 dependencies = [
- "libp2p",
  "libp2p-identity",
  "multiaddr",
  "pigeon-core",
  "pigeon-crypto",
- "pigeon-net",
  "pigeon-new-device",
  "pigeon-platform",
  "pigeon-proto",

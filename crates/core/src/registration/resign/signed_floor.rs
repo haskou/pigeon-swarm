@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The highest bundle version and batch sequence this device signed, and the
-//! layout of its stored record (ADR 0014 sections 2.6 rule (b) and 2.9; spec
-//! section 1, "Re-sign window and publication exits").
+//! layout of its stored record (ADR 0014 sections 2.6 rule (b) and 2.9; section
+//! 8, "Re-sign window and publication exits: values").
 //!
 //! A node answers `STALE` for a write at or below its floor, even after a
 //! purge; the node's number is only a hint bounded by

@@ -120,8 +120,7 @@ impl SeedBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+    use crate::test_support::assert_zeroize_on_drop;
 
     /// The `ZeroizeOnDrop` marker above is hand-written, so this test binds
     /// the field type: if the field stops being a `Secret<[u8; 64]>` (and so

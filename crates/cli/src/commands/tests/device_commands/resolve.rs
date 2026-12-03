@@ -4,8 +4,9 @@
 
 use pigeon_sdk::{OwnDeviceState, error::SdkError};
 
-use super::{fingerprint, id, keys, listed, lower, rows_of};
+use super::{fingerprint, id, keys, listed, rows_of};
 use crate::commands::{CommandError, devices::row_line, revoke_device::resolve::resolve};
+use crate::notice_support::lower_key;
 
 /// An id with an active key and a standby key resolves to the active key, and
 /// the standby row is listed beside it. Kills: the standby key chosen, a standby
@@ -36,7 +37,7 @@ fn an_id_with_an_active_and_a_standby_key_names_the_active_key_and_lists_the_sta
 fn an_absent_and_a_revoked_id_name_no_key() {
     let [first, second, third] = keys();
     let mut held = listed(&[(1, first), (2, second), (3, third)]);
-    held.revoke(&lower(&second)).unwrap();
+    held.revoke(&lower_key(&second)).unwrap();
     let rows = rows_of(&held, &first);
 
     for device in [2, 9] {
@@ -107,7 +108,7 @@ fn a_standby_device_names_only_its_own_key_by_its_own_id() {
 fn a_removed_device_names_nothing() {
     let [own, sibling] = keys();
     let mut held = listed(&[(1, own), (2, sibling)]);
-    held.revoke(&lower(&own)).unwrap();
+    held.revoke(&lower_key(&own)).unwrap();
     let rows = rows_of(&held, &own);
 
     for device in [1, 2] {

@@ -121,6 +121,13 @@ mod test_support {
         file
     }
 
+    /// Compiles only for a type whose values wipe themselves on drop.
+    pub(crate) fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+
+    /// Compiles only for a value whose type wipes itself on drop; the type is
+    /// inferred from the field passed in, never named apart from it.
+    pub(crate) fn assert_wiped_on_drop<T: zeroize::ZeroizeOnDrop>(_secret_field: &T) {}
+
     /// The context a wrap gives its hedged nonce: the length-prefixed AAD.
     pub(crate) fn nonce_context(associated_data: &[u8]) -> Vec<u8> {
         [

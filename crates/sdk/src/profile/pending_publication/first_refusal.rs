@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The time another node first refused a kept publication (spec section 1, exit
-//! O1; ADR 0014 section 2.9). A kept batch is signed for one node only (ADR
+//! The time another node first refused a kept publication (ADR 0014 section 8,
+//! exit O1, and section 2.9). A kept batch is signed for one node only (ADR
 //! 0014 section 2.6 rule 3); 24 hours after the first refusal a call at another
 //! node signs a fresh batch (`exits`). The time comes from the injected clock,
 //! is written with `put_if_absent` (a later refusal never moves it) and cleared
@@ -26,7 +26,7 @@ const FORMAT: u8 = 1;
 const RECORD_BYTES: usize = 9;
 
 /// How long after the first refusal a call at another node may move the
-/// publication there: 24 hours (spec section 1, exit O1).
+/// publication there: 24 hours (ADR 0014 section 8, exit O1).
 pub(super) const MOVE_AFTER_SECONDS: u64 = 86_400;
 
 /// When another node first refused the kept publication. A public time.

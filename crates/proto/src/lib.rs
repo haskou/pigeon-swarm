@@ -10,7 +10,7 @@
 //! (ADR 0014); [`mailbox_v1`], `/pigeon/mailbox/1`, the only mailbox protocol
 //! (ADR 0021 section 2.12); [`one_body`], the one-canonical-body check of a
 //! `oneof` envelope; [`session_binding`], the CB1 statement (ADR 0011 section
-//! 2.6); [`payload_envelope`] (spec section 8 seam 1, ADR 0012 row V21); and
+//! 2.6); [`payload_envelope`] (ADR 0012 section 10.2 row V21); and
 //! `signing_domains` (tests only), the registry check that no two device-key
 //! domains are prefix-related (ADR 0001 section 2.3, A4). The module graph: ADR
 //! 0011 section 2.6.8, `crates/proto/src/lib.rs`.

@@ -373,7 +373,10 @@ async fn the_correspondent_writes_to_the_new_device_by_put_with_no_intro() {
     assert!(receiver.poll().await.unwrap().is_some());
     assert!(fanned.correspondent_holds_the_grant());
     // One node that does both classes, in the form a card carries.
-    let node = format!("/ip4/10.0.0.9/tcp/4001/p2p/{}", libp2p::PeerId::random());
+    let node = format!(
+        "/ip4/10.0.0.9/tcp/4001/p2p/{}",
+        crate::test_network::fixed_peer_id(9)
+    );
     let card = ContactCard::new(&scene.account.account_id().unwrap(), &[node]).unwrap();
     let intros_before = scene.mesh.intro_attempts();
     let own_mailbox = scene

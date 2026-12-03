@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The trust record of a contact: verified or not, marked changed or not, and
-//! the changed identity the user last acknowledged (spec section 3.2 and 3.6.6
-//! item 3; flow F09). The rules are `pigeon_core::contacts::trust`; this module
-//! keeps the layout, the [`TrustRead`] load and the [`TrustVerdict`] write.
+//! the changed identity the user last acknowledged (ADR 0025 section 10,
+//! "Verification"; flow F09). The rules are `pigeon_core::contacts::trust`;
+//! this module keeps the layout, the [`TrustRead`] load and the
+//! [`TrustVerdict`] write.
 //!
 //! Record `trust.v1.<account id>`, beside the correspondent record (a mark is
 //! written for a held contact that is not a correspondent; no receive path may

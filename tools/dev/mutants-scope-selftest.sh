@@ -468,7 +468,7 @@ case_node_filter() {
     got=$(in_repo "$work" "$lib" ms_node_filter "$file")
     expect_status 0 "$got" 'binary_id(=a::b) & test(/^c::/) | binary_id(=a::d) | test(=e)  ' "ms8 the lines of the set are joined, the comments dropped" || return 1
     got=$(in_repo "$root" "$lib" ms_node_filter "$root/tools/dev/mutants-node-tests.txt")
-    status_is 0 && [[ $got == *'binary_id(=pigeon-sdk::node_wire)'* || $got == *'binary_id(=pigeon-sdk::f06_link_device)'* ]] && [[ $got != *'#'* && $got != *$'\n'* ]] \
+    status_is 0 && [[ $got == *'binary_id(=pigeon-libp2p-client::node_wire)'* || $got == *'binary_id(=pigeon-libp2p-client::f06_link_device)'* ]] && [[ $got != *'#'* && $got != *$'\n'* ]] \
         || { echo "ms8 the real set is refused or holds no node-driving binary (status $(<"$work/status")): $(<"$work/err")"; return 1; }
     printf '%s\n' '# only a comment' '' >"$file"
     got=$(in_repo "$work" "$lib" ms_node_filter "$file") || true

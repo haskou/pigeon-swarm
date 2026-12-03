@@ -2,12 +2,11 @@
 //! Behaviour of the mailbox key with real `XEdDSA` keys. The frozen vectors are
 //! in `tests/it/mailbox_vectors.rs`.
 
-use zeroize::ZeroizeOnDrop;
-
 use super::*;
 use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 use crate::mailbox_scalar::CurveScalar;
 use crate::secret::Secret;
+use crate::test_support::assert_zeroize_on_drop;
 
 fn key() -> MailboxKey {
     MailboxKey::generate_for_tests().expect("key")
@@ -17,7 +16,6 @@ fn key() -> MailboxKey {
 /// types.
 #[test]
 fn a_mailbox_key_is_zeroize_on_drop_heap_storage() {
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
     const _: fn(MailboxKey) -> CurveScalar = |MailboxKey(scalar)| scalar;
     assert_zeroize_on_drop::<Secret<[u8; 32]>>();
     assert_zeroize_on_drop::<CurveScalar>();

@@ -26,7 +26,7 @@ warm, plus the flows.
 | `skeleton` (PS-016) | `flows/skeleton_two_cli_roundtrip/flow.sh` | two CLIs, a mailbox, a canary; sourced by `harness/run.sh` |
 | F01 (PS-022, PS-407) | `flows/f01_create_identity/flow.sh` | create an identity on a node that allows it; sourced by `harness/run.sh` (after the skeleton flow) and by `flows/f01_create_identity/run.sh` (alone, Docker only) |
 | F08a (PS-026, PS-692) | `flows/f08a_recover_identity/flow.sh` | recover the identity from its seed with `pigeon-cli recover`, `--finish` and `--give-up` against a real node; sourced by `harness/run.sh` (after F01) and by `flows/f08a_recover_identity/run.sh` (alone, Docker only). F08b (account state and history, M2, PS-684) is pending |
-| F09 (PS-027, PS-1243) | `flows/f09_verify_fingerprint/flow.sh` | verify the safety number of a contact and what an identity change does to a verified one, with `pigeon-cli add-contact`, `verify`, `reconfirm` and `send` against two real nodes; a test tool image (`tool.Dockerfile`, example `crates/sdk/examples/f09_conflicting_identity.rs`, never a product image) signs the records a real user never signs and plays the hostile node; runs alone with `flows/f09_verify_fingerprint/run.sh` (Docker only), not part of `harness/run.sh` |
+| F09 (PS-027, PS-1243) | `flows/f09_verify_fingerprint/flow.sh` | verify the safety number of a contact and what an identity change does to a verified one, with `pigeon-cli add-contact`, `verify`, `reconfirm` and `send` against two real nodes; a test tool image (`tool.Dockerfile`, example `crates/libp2p-client/examples/f09_conflicting_identity.rs`, never a product image) signs the records a real user never signs and plays the hostile node; runs alone with `flows/f09_verify_fingerprint/run.sh` (Docker only), not part of `harness/run.sh` |
 | F06 (PS-698, PS-1329) | `flows/f06_link_device/run.sh`, then `cli.sh` | the SDK test, then the CLI step: `pigeon-cli link-device` and `approve-link` link a second profile in two CLI containers against a real node; a wrong gate password and a refused check code once each; not part of `harness/run.sh` |
 | F07 (PS-809, PS-1329) | `flows/f07_revoke_device/run.sh`, then `cli.sh` | the SDK test, then the CLI step: on the F06 account, `pigeon-cli revoke-device` behind the password gate, a contact that stops accepting the revoked device, the revoked device's own-device notice; not part of `harness/run.sh` |
 
@@ -99,7 +99,7 @@ volumes each time.
 The other variables of F01 apply (`E2E_SKIP_BUILD`, `E2E_IMAGE`, `E2E_CLI_IMAGE`,
 `E2E_ARTIFACTS`, `E2E_RUN_ID`, `E2E_CAPTURE_GRACE`). Use `pigeon-<card>-...` as a
 prefix when you run one by hand. The rotation of the mailbox write keys after a
-revocation is proven by the SDK test of F07 (`crates/sdk/tests/f07_revoke_device/
+revocation is proven by the SDK test of F07 (`crates/libp2p-client/tests/f07_revoke_device/
 rotation.rs`), not by the CLI step, which shows only that `devices` names the
 network whose rotation is not finished.
 

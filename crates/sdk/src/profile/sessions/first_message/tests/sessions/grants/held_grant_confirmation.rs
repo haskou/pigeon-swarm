@@ -37,24 +37,8 @@ use crate::{
         receive::GrantKeeper,
     },
     scripted::{MemoryDirectory, ScriptedNode},
+    test_type_probes::{assert_zeroize_on_drop, implements},
 };
-
-/// `true` when `$ty` implements `$bound` (the probe of `messenger/tests.rs`).
-macro_rules! implements {
-    ($ty:ty: $bound:path) => {{
-        #[allow(dead_code)]
-        trait Otherwise {
-            const IMPLEMENTED: bool = false;
-        }
-        impl<T: ?Sized> Otherwise for T {}
-        struct Probe<T: ?Sized>(std::marker::PhantomData<T>);
-        #[allow(dead_code)]
-        impl<T: ?Sized + $bound> Probe<T> {
-            const IMPLEMENTED: bool = true;
-        }
-        <Probe<$ty>>::IMPLEMENTED
-    }};
-}
 
 /// What a test of this module needs of the scene.
 struct Linked {
@@ -640,14 +624,13 @@ pub(in crate::profile::sessions::first_message::tests) fn identifiers_of(
 
 #[test]
 fn the_held_grant_has_no_way_to_be_copied_shown_or_written() {
-    fn zeroizes_on_drop<T: zeroize::ZeroizeOnDrop>() {}
     // The grant inside it wipes itself, and so does everything under it; the
     // binding of the field types to `ReceivedWriteGrant` is in
     // `devices/grants/gate/tests.rs`, which sees the fields.
     fn sender_of(held: &HeldGrant) -> &RemoteDevice {
         held.sender()
     }
-    zeroizes_on_drop::<ReceivedWriteGrant>();
+    assert_zeroize_on_drop::<ReceivedWriteGrant>();
     let _ = sender_of;
     assert!(!implements!(HeldGrant: std::fmt::Debug));
     assert!(!implements!(HeldGrant: std::fmt::Display));

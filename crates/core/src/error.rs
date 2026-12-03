@@ -57,8 +57,8 @@ pub enum CoreError {
     #[error("the account has no free device id")]
     NoFreeDeviceId,
     /// The payload of a device-bound message is not one canonical payload
-    /// envelope (spec section 8 seam 1), or a planned one would not be. No
-    /// byte of the payload is in the error.
+    /// envelope (ADR 0012 section 10.2 row V21), or a planned one would not be.
+    /// No byte of the payload is in the error.
     #[error(transparent)]
     PayloadEnvelope(#[from] PayloadEnvelopeError),
     /// The write-grant entry of a payload envelope is not exactly one grant

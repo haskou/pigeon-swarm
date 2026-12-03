@@ -15,6 +15,8 @@ use pigeon_sdk::{
     own_devices::rows_from,
 };
 
+use crate::notice_support::{lower_key, sdk_key};
+
 mod answer;
 mod gate;
 mod handoff;
@@ -40,10 +42,7 @@ pub(super) fn keys<const N: usize>() -> [DeviceAuthPublicKey; N] {
         })
         .collect();
     keys.sort_by_key(LowerKey::serialize);
-    let keys: Vec<DeviceAuthPublicKey> = keys
-        .iter()
-        .map(|key| DeviceAuthPublicKey::from_serialized(&key.serialize()).unwrap())
-        .collect();
+    let keys: Vec<DeviceAuthPublicKey> = keys.iter().map(sdk_key).collect();
     keys.try_into().unwrap()
 }
 
@@ -68,15 +67,10 @@ pub(super) fn rows_of(held: &DeviceSet, own: &DeviceAuthPublicKey) -> Vec<OwnDev
 pub(super) fn listed(entries: &[(u8, DeviceAuthPublicKey)]) -> DeviceSet {
     let mut set = DeviceSet::new();
     for (device, key) in entries {
-        set.add(LowerDeviceId::new(*device).unwrap(), lower(key))
+        set.add(LowerDeviceId::new(*device).unwrap(), lower_key(key))
             .unwrap();
     }
     set
-}
-
-/// The key as the lower crates hold it, for a list built below the SDK.
-pub(super) fn lower(key: &DeviceAuthPublicKey) -> LowerKey {
-    LowerKey::from_serialized(&key.serialize()).unwrap()
 }
 
 /// The text of the fingerprint of `key`.

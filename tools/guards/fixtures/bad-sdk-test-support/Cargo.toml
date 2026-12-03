@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Guard fixture: the `test-support` feature of pigeon-sdk (the device-key
 # accessor) is enabled outside [dev-dependencies] by a normal dependency entry
-# and by a feature forward. The dev-dependency entry of apps/client and the
+# and by a feature forward, both in the crate of the adapters. The dev-dependency entry of apps/client and the
 # self dev-dependency of pigeon-sdk enable it too and must not be reported.
 [workspace]
 resolver = "3"
 members = [
     "crates/sdk",
-    "crates/cli",
+    "crates/libp2p-client",
     "apps/client",
 ]

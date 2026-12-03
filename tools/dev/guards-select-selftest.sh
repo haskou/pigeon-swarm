@@ -1594,7 +1594,7 @@ e2e_tree_text() { # the lines `cargo tree --prefix none --format {p}` prints for
         'pigeon-node v0.0.0 (/w/crates/node)' 'pigeon-proto v0.0.0 (/w/crates/proto)' 'pigeon-crypto v0.0.0 (/w/crates/crypto)' \
         'pigeon-crypto v0.0.0 (/w/crates/crypto) (*)' 'pigeon-store v0.0.0 (/w/crates/store)' 'pigeon-net v0.0.0 (/w/crates/net)' \
         'pigeon-core v0.0.0 (/w/crates/core)' 'pigeon-platform v0.0.0 (/w/crates/platform)' 'pigeon-image v0.0.0 (/w/crates/image)' \
-        'pigeon-sdk v0.0.0 (/w/crates/sdk)' 'pigeon-cli v0.0.0 (/w/crates/cli)' 'pigeon-win32 v0.0.0 (/w/crates/win32)' \
+        'pigeon-sdk v0.0.0 (/w/crates/sdk)' 'pigeon-libp2p-client v0.0.0 (/w/crates/libp2p-client)' 'pigeon-cli v0.0.0 (/w/crates/cli)' 'pigeon-win32 v0.0.0 (/w/crates/win32)' \
         'yamux v0.14.1 (/w/vendor/yamux)' 'serde v1.0.228 (*)' 'serde_derive v1.0.228 (proc-macro)' \
         'libsignal-core v0.1.0 (https://github.com/signalapp/libsignal?rev=b2a5c30f#b2a5c30f)' 'pigeon-sdk-node v1.0.0' 'pigeon-client v1.0.0 (*)'
 }
@@ -1618,7 +1618,7 @@ case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_
     # The parse: members are the lines with a workspace path, nothing else, and the closure is known only with node and cli.
     e2e_closure_text
     members="${GS_E2E_CLOSURE[*]}"
-    [[ $members == "crates/node crates/proto crates/crypto crates/store crates/net crates/core crates/platform crates/image crates/sdk crates/cli crates/win32" ]] \
+    [[ $members == "crates/node crates/proto crates/crypto crates/store crates/net crates/core crates/platform crates/image crates/sdk crates/libp2p-client crates/cli crates/win32" ]] \
         || fail "n11 parse: the members are '$members'"
     [[ $GS_E2E_CLOSURE_KNOWN -eq 1 ]] || fail "n11 parse: the closure with node and cli is not known"
     for path in crates/sdk-node crates/client apps/client vendor/yamux yamux serde pigeon-sdk-node pigeon-client; do
@@ -1643,7 +1643,7 @@ case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_
     done
     # The paths of the holder, with the closure known: every one selects the host step.
     e2e_closure_text
-    for path in crates/node/src/main.rs crates/cli/src/create.rs crates/sdk/examples/f09_conflicting_identity.rs crates/sdk/tests/f06_link_device.rs \
+    for path in crates/node/src/main.rs crates/cli/src/create.rs crates/libp2p-client/examples/f09_conflicting_identity.rs crates/libp2p-client/tests/f06_link_device.rs \
         crates/core/src/padding.rs crates/store/src/key_files.rs crates/crypto/tests/vectors/ml_dsa_87/openssl_frozen.txt crates/image/src/lib.rs \
         crates/net/src/lib.rs crates/proto/src/lib.rs crates/platform/src/keystore.rs crates/win32/src/lib.rs crates/sdk-node/Cargo.toml \
         crates/sdk-node/build.rs apps/client/Cargo.toml Cargo.lock Cargo.toml rust-toolchain.toml clippy.toml .cargo/config.toml Dockerfile \
@@ -1672,7 +1672,7 @@ case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_
     [[ $GS_GROUP_E2E_PATH == crates/core/src/lib.rs ]] || fail "n11: the first trigger is '$GS_GROUP_E2E_PATH'"
     expect_e2e 1 docs/guide/cli.md 'crates/core/a b'
     [[ $GS_GROUP_E2E_PATH == 'crates/core/a\ b' ]] || fail "n11: the trigger path is not printed with %q: '$GS_GROUP_E2E_PATH'"
-    [[ $GS_GROUP_E2E_MEMBERS -eq 11 ]] || fail "n11: the member count is '$GS_GROUP_E2E_MEMBERS', want 11"
+    [[ $GS_GROUP_E2E_MEMBERS -eq 12 ]] || fail "n11: the member count is '$GS_GROUP_E2E_MEMBERS', want 12"
     # The closure is read on each run: a member that joins it (here sdk-node) selects its own sources, with no list to edit.
     e2e_closure_from "$(e2e_tree_text)"$'\npigeon-sdk-node v0.0.0 (/w/crates/sdk-node)'
     expect_e2e 1 crates/sdk-node/src/lib.rs

@@ -97,8 +97,9 @@ pub(crate) fn checked_text(seed: &[u8; SEED_LEN]) -> Secret<[u8; CHECKED_SEED_LE
     text
 }
 
-/// Group `group` of a seed in its checked form (the confirmation, spec §1
-/// "Seed confirmation"), or `None` for an index outside `0..16`.
+/// Group `group` of a seed in its checked form (the confirmation, ADR 0001
+/// section 2.14, row "Seed confirmation"), or `None` for an index outside
+/// `0..16`.
 pub(crate) fn checked_group(
     seed: &[u8; SEED_LEN],
     group: usize,

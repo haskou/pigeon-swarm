@@ -13,8 +13,8 @@
 //!   holds that revocation.
 
 use crate::notice_support::lower_key;
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
-use pigeon_sdk::Libp2pConnector;
 
 use super::{
     Input, Known, assert_listed, assert_served, confirmed, linked_account, open, revoke, runtime,

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 # SPDX-License-Identifier: AGPL-3.0-only
 # Test tool image of flow F09 (PS-1243, SL-HOLD-PS1243): the example
-# `crates/sdk/examples/f09_conflicting_identity.rs`, which signs records with the
+# `crates/libp2p-client/examples/f09_conflicting_identity.rs`, which signs records with the
 # `test-support` signers of `pigeon-crypto` and stands in for a hostile node. This
 # image is NEVER a product image: it is built only by
 # e2e/flows/f09_verify_fingerprint/run.sh, it is not in the scan list of
@@ -43,7 +43,7 @@ COPY vendor ./vendor
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=pigeon-f09-tool-registry \
     --mount=type=cache,target=/usr/local/cargo/git,id=pigeon-f09-tool-git \
-    cargo build --locked --release -p pigeon-sdk --example f09_conflicting_identity \
+    cargo build --locked --release -p pigeon-libp2p-client --example f09_conflicting_identity \
  && install -D -m 0755 target/release/examples/f09_conflicting_identity /out/f09-tool
 
 # The same writable places and owner as the cli image: the flow mounts the

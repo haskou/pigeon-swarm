@@ -42,7 +42,7 @@ use decrypt::{KyberPreKeys, decrypt_wrapped};
 use provenance::Provenance;
 use record::StoredSnapshot;
 
-/// The largest stored mailbox blob of `docs/architecture/v1-design.md` §4.5
+/// The largest stored mailbox blob of ADR 0021 section 2.0
 /// ("Everything is padded to fixed sizes: 4, 16, 64 or 256 KiB"). The buckets
 /// are sizes of the blob the node stores, so a whole session ciphertext, with
 /// its padding header, must fit inside it.
@@ -54,8 +54,8 @@ const LARGEST_MAILBOX_BLOB_BYTES: usize = 256 * 1024;
 /// ciphertext is 1568 bytes), plus the header of the padding scheme that fills
 /// the blob up to its bucket.
 ///
-/// The 4 KiB comes from `docs/architecture/v1-design.md` §1, row "Mailbox
-/// padding buckets" ("the largest plaintext of one message is 256 KiB minus
+/// The 4 KiB comes from ADR 0021 section 10, row "Mailbox padding buckets"
+/// ("the largest plaintext of one message is 256 KiB minus
 /// the ciphertext overhead"), together with the largest padded size of
 /// 258 048 bytes in §3.11.2 (and §3.8.7): 256 KiB - 258 048 bytes = 4 KiB.
 ///
@@ -68,7 +68,7 @@ pub const CIPHERTEXT_OVERHEAD_BYTES: usize = 4 * 1024;
 /// §4.5 minus [`CIPHERTEXT_OVERHEAD_BYTES`] (256 KiB - 4 KiB = 258 048 bytes),
 /// so that the largest plaintext still fits one 256 KiB blob after framing,
 /// libsignal overhead and the padding header. Source:
-/// `docs/architecture/v1-design.md` §1, row "Mailbox padding buckets" ("the
+/// ADR 0021 section 10, row "Mailbox padding buckets" ("the
 /// largest plaintext of one message is 256 KiB minus the ciphertext
 /// overhead"), and the largest padded size of 258 048 bytes in §3.11.2.
 /// Padding itself is the caller's job.

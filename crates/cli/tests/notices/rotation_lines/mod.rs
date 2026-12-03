@@ -35,10 +35,11 @@ use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     log_forms::{self, Watched},
 };
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    DeviceFingerprint, Libp2pConnector, MailboxVault as _, Messenger, NetworkId, NodeRoles,
-    Profile, directory::DirectoryClient, port::DirectoryConnector,
+    DeviceFingerprint, MailboxVault as _, Messenger, NetworkId, NodeRoles, Profile,
+    directory::DirectoryClient, port::DirectoryConnector,
 };
 
 use crate::{

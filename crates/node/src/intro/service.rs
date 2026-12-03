@@ -206,8 +206,8 @@ impl IntroService {
     /// A service over `store`, with the ledger restored from the blobs already
     /// stored. The source prefixes are not stored, so the restored bytes count
     /// as one unknown-source share that scales down every prefix's allowance
-    /// until they are confirmed, expire or are purged (ADR 0021 section 2.7,
-    /// Q11; spec section 4).
+    /// until they are confirmed, expire or are purged (ADR 0021 sections 2.7
+    /// and 2.7.1, Q11).
     ///
     /// Every linking row is deleted first: a linking queue is bound to a
     /// temporary device key kept only in the service state's `linking` map

@@ -12,8 +12,9 @@
 //! the directory request are in `pigeon-net`, which no front end depends on
 //! (ADR 0004). That half is open on the card.
 
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_sdk::{
-    DeviceId, Libp2pConnector, OwnDeviceEvents, OwnDeviceRow, Profile, UserAuthorization,
+    DeviceId, OwnDeviceEvents, OwnDeviceRow, Profile, UserAuthorization,
     directory::DirectoryClient, port::DirectoryConnector,
 };
 

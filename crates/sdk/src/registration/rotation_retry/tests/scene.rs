@@ -35,6 +35,7 @@ use crate::{
         PendingRotation, RegisterKind, RotationRegisterOutcome, RotationRegisterRetry,
         RotationRetryCause,
     },
+    test_network,
 };
 
 const PASSWORD: &str = "a password for the retry tests";
@@ -264,7 +265,7 @@ impl Scene {
     }
 
     pub(super) fn network(name: &str) -> NetworkId {
-        NetworkId::new(name.as_bytes().to_vec()).expect("a network id")
+        test_network::network(name.as_bytes())
     }
 
     /// A mailbox whose version 1 the node at [`OWN_NODE`] accepted and that a

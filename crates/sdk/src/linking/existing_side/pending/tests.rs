@@ -2,9 +2,8 @@
 //! The secret-holding fields of the pending-linking state are wiped holders
 //! (ADR 0025 section 2.8.4).
 
-use zeroize::ZeroizeOnDrop;
-
 use super::*;
+use crate::test_type_probes::assert_zeroize_on_drop;
 
 /// Every field of `PendingLinking` is named below, with no `..`: a field added
 /// later does not compile here until it is classified.
@@ -17,7 +16,6 @@ use super::*;
 /// - the rest is public: account ids, a device id, public keys, a duration, a flag, a count.
 #[test]
 fn the_secret_fields_of_the_pending_linking_are_wiped_holders() {
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
     const _: fn(PendingLinking) -> (Option<ConfirmedReply>, Vec<CarriedGrant>) =
         |PendingLinking {
              own_account: _,

@@ -69,10 +69,10 @@
 //!   `store-file-bans` (with the stub `deps/rusqlite`). The rows and `<member>-planted.txt` must be the same set
 //!   both ways, and each row is reported exactly once. The allowed sites are reviewed `expect`s of
 //!   `suppression-sites.txt`, their own control.
-//! - `the_seed_rows_read_the_same_in_core_sdk_and_new_device` and
+//! - `the_seed_rows_read_the_same_in_every_crate_that_carries_them` and
 //!   `every_seed_row_fires_exactly_once_on_its_planted_use`: the two parsers of a seed and
-//!   `Account::seed` are banned in `pigeon-core`, `pigeon-sdk` and the new-device crate with the
-//!   same rows; the rows of the three files are byte-equal, and the rows of `crates/core` are
+//!   `Account::seed` are banned in `pigeon-core`, `pigeon-sdk`, the new-device crate and
+//!   `pigeon-libp2p-client`; the rows of the four files are byte-equal, and the rows of `core` are
 //!   reported exactly once each on the fixture member `seed-bans`. The pinned sites are in
 //!   `suppression-sites.txt`; `new-device-planted.txt` holds the three plants of the new-device
 //!   copy.

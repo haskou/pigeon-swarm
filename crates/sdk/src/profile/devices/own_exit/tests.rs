@@ -334,7 +334,7 @@ async fn a_messenger_over_the_profile_of_a_removed_device_sends_nothing() {
         &other.account_id().unwrap(),
         &[format!(
             "/ip4/10.0.0.1/tcp/4001/p2p/{}",
-            libp2p::PeerId::random()
+            crate::test_network::fixed_peer_id(1)
         )],
     )
     .unwrap();

@@ -6,9 +6,8 @@ use crate::clock::tests::{FixedClock, clock_at_millis};
 use crate::device::DeviceId;
 use crate::prekeys::OneTimePrekeySecret;
 use crate::registration_id::RegistrationId;
+use crate::test_support::assert_zeroize_on_drop;
 use std::time::UNIX_EPOCH;
-
-fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
 
 fn identity() -> TemporaryIdentity {
     TemporaryIdentity::generate(&clock_at_millis(1_761_300_000_000)).expect("identity")

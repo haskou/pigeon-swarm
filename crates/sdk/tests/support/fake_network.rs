@@ -4,7 +4,7 @@
 //! real one: they verify registration records, read proofs and write proofs
 //! with `pigeon-crypto`, the way the real node does, and they answer `DENIED`
 //! to every refusal (ADR 0021 section 2.3). The real node is exercised by
-//! `tests/node_wire.rs`.
+//! `tests/node_wire.rs` of `pigeon-libp2p-client`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions.

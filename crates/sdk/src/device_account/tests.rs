@@ -10,10 +10,9 @@ use pigeon_crypto::{
     log_forms::{Watched, assert_no_leaks, every_print_of},
     registration_id::RegistrationId,
 };
-use zeroize::ZeroizeOnDrop;
 
 use super::DeviceAccount;
-use crate::{error::SdkError, profile::Profile};
+use crate::{error::SdkError, profile::Profile, test_type_probes::assert_wiped_on_drop};
 
 const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 const PASSWORD: &[u8] = b"device account test password";
@@ -87,8 +86,6 @@ fn a_device_account_from_seed_bytes_is_the_first_device_of_its_account() {
     assert_eq!(handle.account_id().unwrap(), core.account_id().unwrap());
 }
 
-fn wipes<T: ZeroizeOnDrop>(_held: &T) {}
-
 #[test]
 fn the_device_account_holds_only_a_seed_that_wipes_on_drop() {
     let handle = DeviceAccount::from_seed_bytes(
@@ -101,5 +98,5 @@ fn the_device_account_holds_only_a_seed_that_wipes_on_drop() {
     // field must be looked at here before it can hold a secret of its own.
     let DeviceAccount { account } = handle;
 
-    wipes(crate::test_seed::account_seed(&account));
+    assert_wiped_on_drop(crate::test_seed::account_seed(&account));
 }

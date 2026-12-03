@@ -7,7 +7,7 @@ name = "pigeon-sdk"
 version = "0.0.0"
 
 [[package]]
-name = "pigeon-cli"
+name = "pigeon-libp2p-client"
 version = "0.0.0"
 
 [[package]]

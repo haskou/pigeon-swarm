@@ -306,7 +306,7 @@ run ([decision row in section 6.1](#61-quic-stays-off-by-default-until-the-m5-di
 once at start (`crates/node/src/node.rs`; tests `a_node_started_without_listen_prints_only_tcp_listen_lines` and
 `an_owner_quic_address_is_listened_on_served_and_warned_once` in `crates/node/tests/integration/startup.rs`). Client ↔
 gateway node: the native client dials the address the gateway listens on, TCP with Noise and Yamux on the default
-listener, QUIC only where the gateway's QUIC listener is on (`crates/sdk/src/transport.rs`; no M1 flow uses QUIC). The
+listener, QUIC only where the gateway's QUIC listener is on (`crates/libp2p-client/src/transport.rs`; no M1 flow uses QUIC). The
 QUIC listener of a private network follows its policy (default off); private networks are not built (the list above).
 
 Implementation work: the port registry (UDP and the client endpoint included), the wrong-key UX (unchanged by F6),

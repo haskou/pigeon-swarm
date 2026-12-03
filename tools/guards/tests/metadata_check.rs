@@ -262,14 +262,14 @@ fn direction_edges_by_other_spelling_and_by_path_fail() {
             "edge-new-device",
             &[],
             0,
-            &["7 members"],
+            &["6 members"],
         ),
     ]);
 }
 
 #[test]
 fn the_dev_only_edges_of_adr_0004_section_9_hold() {
-    const CLI: &str = "crates/cli/Cargo.toml";
+    const ADAPTERS: &str = "crates/libp2p-client/Cargo.toml";
     run_cases(&[
         case(
             "the dev-only edges pass as dev dependencies with test-support alone",
@@ -304,39 +304,43 @@ fn the_dev_only_edges_of_adr_0004_section_9_hold() {
             ],
         ),
         case(
-            "the dev-only edge turned into a build dependency",
-            "pass-dev-only-crypto-edges",
+            "the dev edge with no feature turned into a normal dependency",
+            "pass",
             &[Edit::Replace(
-                CLI,
-                "[dev-dependencies]",
-                "[build-dependencies]",
+                ADAPTERS,
+                "# The dev-only edge with no feature of ADR 0004 section 9.\n[dev-dependencies]\n",
+                "",
             )],
             1,
             &[
-                "[direction] pigeon-cli: depends on pigeon-crypto (build, features [test-support]): ADR 0004 section 9",
+                "[direction] pigeon-libp2p-client: depends on pigeon-store (normal, features []): ADR 0004 section 9",
             ],
         ),
         case(
-            "a dev entry with no feature",
-            "pass-dev-only-crypto-edges",
-            &[Edit::Replace(CLI, ", features = [\"test-support\"]", "")],
+            "the dev edge with no feature given a feature",
+            "pass",
+            &[
+                Edit::Replace(
+                    ADAPTERS,
+                    "{ path = \"../store\" }",
+                    "{ path = \"../store\", features = [\"extra\"] }",
+                ),
+                Edit::Append("crates/store/Cargo.toml", "\n[features]\nextra = []"),
+            ],
             1,
             &[
-                "[direction] pigeon-cli: depends on pigeon-crypto (dev, features []): ADR 0004 section 9",
+                "[direction] pigeon-libp2p-client: depends on pigeon-store (dev, features [extra]): ADR 0004 section 9",
             ],
         ),
         case(
-            "a dev entry with an extra feature",
-            "pass-dev-only-crypto-edges",
-            &[Edit::Replace(
-                CLI,
-                "[\"test-support\"]",
-                "[\"test-support\", \"extra\"]",
+            "an edge from sdk back to the adapters",
+            "pass",
+            &[Edit::Append(
+                SDK,
+                "\n[dev-dependencies]\npigeon-libp2p-client = { path = \"../libp2p-client\" }",
             )],
             1,
-            &[
-                "[direction] pigeon-cli: depends on pigeon-crypto (dev, features [test-support, extra]): ADR 0004 section 9",
-            ],
+            &["[direction] pigeon-sdk: depends on pigeon-libp2p-client (dev)"],
         ),
     ]);
 }
@@ -406,11 +410,11 @@ fn membership_must_match_the_graph() {
             "pass",
             &[HARMLESS_CONFIG],
             0,
-            &["14 members"],
+            &["15 members"],
         )
         .args(&["--require-all-members"]),
         case(
-            "bad-platform-cfg has four of the fourteen",
+            "bad-platform-cfg has four of the fifteen",
             "bad-platform-cfg",
             &[HARMLESS_CONFIG],
             1,
@@ -421,7 +425,7 @@ fn membership_must_match_the_graph() {
             ],
         )
         .args(&["--require-all-members"])
-        .total(12),
+        .total(13),
         case(
             "a member with no row in the table",
             "pass",
@@ -595,7 +599,7 @@ fn cryptographic_libraries_outside_the_crypto_crate_fail() {
             "pass",
             &[],
             0,
-            &["14 members"],
+            &["15 members"],
         ),
         case(
             "shake and module-lattice",
@@ -717,7 +721,7 @@ fn codec_libraries_outside_the_image_crate_fail_directly_and_below_another_crate
             "pass",
             &[],
             0,
-            &["14 members"],
+            &["15 members"],
         ),
         case(
             "a codec two levels below a third-party crate of sdk fails",
@@ -767,7 +771,7 @@ fn rand_series_and_renames_of_the_crypto_crate_hold() {
                 "getrandom02 = { package = \"getrandom\", version = \"0.2\" }\ngetrandom03 = { package = \"getrandom\", version = \"0.3\" }\ngetrandom04 = { package = \"getrandom\", version = \"0.4\" }",
             )],
             0,
-            &["14 members"],
+            &["15 members"],
         ),
     ]);
 }
@@ -791,6 +795,7 @@ fn target_specific_dependencies_stay_in_the_platform_crates() {
             &[],
             1,
             &[
+                "[direction] pigeon-net: depends on pigeon-platform (normal)",
                 "[platform-cfg] pigeon-sdk: Cargo.toml: target-specific dependency pigeon-platform (normal) under [target.'cfg(unix)']",
             ],
         ),
@@ -799,7 +804,7 @@ fn target_specific_dependencies_stay_in_the_platform_crates() {
             "pass",
             &[],
             0,
-            &["14 members"],
+            &["15 members"],
         ),
     ]);
 }
@@ -833,7 +838,7 @@ fn test_harnesses_are_dev_dependencies_only() {
                 "\n[dev-dependencies]\nproptest = \"1\"\ntrybuild = \"1\"\nwasm-bindgen-test = \"0.3\"",
             )],
             0,
-            &["14 members"],
+            &["15 members"],
         ),
     ]);
 }
@@ -949,7 +954,7 @@ fn a_gateway_is_the_registry_package_and_links_names_a_toolkit() {
                 Edit::Append(SDK, "ssl-fork = \"1\""),
             ],
             0,
-            &["14 members"],
+            &["15 members"],
         ),
     ]);
 }

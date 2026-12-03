@@ -17,6 +17,7 @@ use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use super::*;
 use crate::linking::wire::test_support::manual_clock;
 use crate::test_seed::permanent_key;
+use crate::test_type_probes::assert_zeroize_on_drop;
 
 /// The key of a device as the reply carries it: the SDK type of the shared test key.
 fn device_key() -> DeviceAuthPublicKey {
@@ -290,7 +291,6 @@ fn the_written_plaintext_equals_the_normal_padding_of_the_reply_at_the_bucket_ed
 /// destructuring names every field, so a field added later is classified here.
 #[test]
 fn the_secret_fields_of_a_confirmed_reply_are_wiped_holders() {
-    fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
     const _: fn(ConfirmedReply) -> Vec<ReceivedWriteGrant> =
         |ConfirmedReply {
              device_key: _,

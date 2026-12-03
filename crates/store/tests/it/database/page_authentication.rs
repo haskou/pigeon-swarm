@@ -24,6 +24,7 @@
 use super::support::keys::{PAGE_SIZE, real_keys};
 use crate::shared;
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
+use pigeon_crypto::mothers::flipped_byte;
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
 use std::path::PathBuf;
@@ -97,9 +98,7 @@ impl Profile {
 
     /// The file with one ciphertext byte of page index `page` flipped.
     fn flipped(&self, page: usize) -> Vec<u8> {
-        let mut bytes = self.original.clone();
-        bytes[page * PAGE_SIZE + 100] ^= 0x01;
-        bytes
+        flipped_byte(&self.original, page * PAGE_SIZE + 100)
     }
 
     /// The file with page index `source` copied over page index `target`.

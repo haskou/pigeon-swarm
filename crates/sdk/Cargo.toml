@@ -14,9 +14,9 @@ workspace = true
 # ADR 0004: `sdk` wires `core` to the platform. `pigeon-crypto` is named for the
 # mailbox key, the write key and their proofs (ADR 0021), the device key of the
 # bundles and the injected `Clock`; `pigeon-proto` for the wire types of the
-# mailbox and directory protocols. `libp2p` is the client-to-node transport (an
-# adapter behind the `port` traits), and the codecs it carries for
-# `/pigeon/mailbox/1` and `/pigeon/directory/0` come from `pigeon-net`.
+# mailbox and directory protocols. The client-to-node transport is
+# `pigeon-libp2p-client`, behind the `port` traits (ADR 0028 section 2.4): of
+# libp2p this crate names only the ids, `libp2p-identity` and `multiaddr`.
 # `pigeon-store` supplies the `DeviceState` that holds the
 # device's `registration_id` (spec section 3.2; ADR 0004 lists the edge).
 # `pigeon-platform` supplies the memory reading that the password unlock needs
@@ -28,14 +28,13 @@ workspace = true
 # `NodeAddresses`; this crate implements the ports and re-exports those five
 # types, so their paths here do not change (ADR 0004 section 12).
 [dependencies]
-libp2p = { workspace = true }
 libp2p-identity = { workspace = true }
 multiaddr = { workspace = true }
 pigeon-core = { workspace = true }
 pigeon-crypto = { workspace = true }
-pigeon-net = { workspace = true }
 pigeon-new-device = { workspace = true }
-# `tokio-timer` is the native adapter of the `Timer` port: only this crate enables it (ADR 0004 section 4).
+# `tokio-timer` is the native adapter of the `Timer` port: only this crate and
+# `pigeon-libp2p-client` enable it (ADR 0004 section 4).
 pigeon-platform = { workspace = true, features = ["tokio-timer"] }
 pigeon-proto = { workspace = true }
 pigeon-store = { workspace = true }
@@ -47,8 +46,8 @@ zeroize = { workspace = true }
 [dev-dependencies]
 # The key-file mode helpers of `pigeon-platform` (`permission_bits`,
 # `widen_permission_bits`) exist only with `test-support`; enabled here, never
-# under `[dependencies]` (PS-613; `tools/guards` rule `platform-test-support`).
-# The Argon2 group holder of `pigeon-crypto` (PS-832) exists only under its
+# under `[dependencies]` (`tools/guards` rule `platform-test-support`).
+# The Argon2 group holder of `pigeon-crypto` exists only under its
 # `test-support` feature outside crypto's own unit tests: this entry compiles it
 # into every test build of this package, also `cargo nextest run -p pigeon-sdk`,
 # so a test that derives outside the nextest group `argon2-heavy` fails.
@@ -71,10 +70,12 @@ tokio = { workspace = true, features = ["test-util"] }
 # `serde_json`, never a normal dependency.
 serde = { workspace = true }
 tempfile = { workspace = true }
-# The compile-fail tests of the linking state and of the reply seal (PS-730).
+# The compile-fail tests of the linking state and of the reply seal (ADR 0025
+# sections 2.8.4 and 2.8.5).
 trybuild = { workspace = true }
 
-# The negative controls of the device-list signer bans in `clippy.toml` (PS-816):
+# The negative controls of the device-list signer bans in `clippy.toml` (ADR 0027
+# section 2.3):
 # `examples/forbidden_device_list_signers.rs` is built only with this feature,
 # by `tests/clippy_disallowed.rs`, which runs clippy on it and counts the errors.
 # No dependency: it only keeps the example out of a plain `cargo build`.
@@ -93,7 +94,7 @@ name = "forbidden_device_list_signers"
 required-features = ["lint-negative-controls"]
 
 # The negative control of the `with_trusted_revocations` and
-# `restricted_to_allowed_pairs` bans (PS-960, PS-1096). It sits under
+# `restricted_to_allowed_pairs` bans (`tests/clippy_disallowed.rs`). It sits under
 # `tests/clippy_controls/`, which Cargo does not discover by itself, so the path
 # is explicit.
 [[example]]
@@ -102,7 +103,7 @@ path = "tests/clippy_controls/forbidden_trusted_revocations.rs"
 required-features = ["lint-negative-controls"]
 
 # The negative control of the seed bans (`Seed::from_provisioning`, `Seed::parse_typed` and
-# `Account::seed`, PS-766), registered by path like the one above.
+# `Account::seed`, ADR 0001 section 2.5), registered by path like the one above.
 [[example]]
 name = "forbidden_seed_reads"
 path = "tests/clippy_controls/forbidden_seed_reads.rs"

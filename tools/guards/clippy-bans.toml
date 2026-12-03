@@ -2092,13 +2092,13 @@ path = "rustix::rand::getrandom"
 reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-libp2p-client"
 unit = "example:f09_conflicting_identity"
 path = "rustix::rand::getrandom"
 reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-libp2p-client"
 unit = "example:f09_conflicting_identity"
 path = "rustix::rand::getrandom_uninit"
 reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
@@ -2128,25 +2128,25 @@ path = "rustix::rand::getrandom_uninit"
 reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-libp2p-client"
 unit = "test:f06_link_device"
 path = "rustix::rand::getrandom"
 reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-libp2p-client"
 unit = "test:f06_link_device"
 path = "rustix::rand::getrandom_uninit"
 reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-libp2p-client"
 unit = "test:f07_revoke_device"
 path = "rustix::rand::getrandom"
 reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-libp2p-client"
 unit = "test:f07_revoke_device"
 path = "rustix::rand::getrandom_uninit"
 reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
@@ -2212,73 +2212,73 @@ path = "rustix::rand::getrandom_uninit"
 reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-libp2p-client"
 unit = "test:node_binary_path"
 path = "getrandom::getrandom"
 reason = "exists only in getrandom 0.2; the unit loads no getrandom 0.2"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-libp2p-client"
 unit = "test:node_binary_path"
 path = "getrandom::getrandom_uninit"
 reason = "exists only in getrandom 0.2; the unit loads no getrandom 0.2"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-libp2p-client"
 unit = "test:node_binary_path"
 path = "rand_core::OsRng"
 reason = "defined only by rand_core 0.6 with feature getrandom and rand_core 0.9 with feature os_rng; the unit loads no rand_core with either feature"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-libp2p-client"
 unit = "test:node_binary_path"
 path = "rand_core::SeedableRng::from_entropy"
 reason = "exists only in rand_core 0.6; the unit loads no rand_core 0.6"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-libp2p-client"
 unit = "test:node_binary_path"
 path = "rand_core::SeedableRng::from_os_rng"
 reason = "exists only in rand_core 0.9 with feature os_rng; the unit loads no rand_core with it"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-libp2p-client"
 unit = "test:node_binary_path"
 path = "rand_core::SeedableRng::try_from_os_rng"
 reason = "exists only in rand_core 0.9 with feature os_rng; the unit loads no rand_core with it"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-libp2p-client"
 unit = "test:node_binary_path"
 path = "rustix::rand::getrandom"
 reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-libp2p-client"
 unit = "test:node_binary_path"
 path = "rustix::rand::getrandom_uninit"
 reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-libp2p-client"
 unit = "test:node_wire"
 path = "rustix::rand::getrandom"
 reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-libp2p-client"
 unit = "test:node_wire"
 path = "rustix::rand::getrandom_uninit"
 reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-libp2p-client"
 unit = "test:os_keychain_profile_daemon"
 path = "rustix::rand::getrandom"
 reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
 
 [[unreachable]]
-member = "pigeon-sdk"
+member = "pigeon-libp2p-client"
 unit = "test:os_keychain_profile_daemon"
 path = "rustix::rand::getrandom_uninit"
 reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
@@ -2303,6 +2303,30 @@ reason = "defined only with the feature rand of rustix, which no crate of the gr
 
 [[unreachable]]
 member = "pigeon-store"
+unit = "test:it"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-libp2p-client"
+unit = "lib:pigeon_libp2p_client"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-libp2p-client"
+unit = "lib:pigeon_libp2p_client"
+path = "rustix::rand::getrandom_uninit"
+reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
+
+[[unreachable]]
+member = "pigeon-libp2p-client"
+unit = "test:it"
+path = "rustix::rand::getrandom"
+reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
+
+[[unreachable]]
+member = "pigeon-libp2p-client"
 unit = "test:it"
 path = "rustix::rand::getrandom_uninit"
 reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"

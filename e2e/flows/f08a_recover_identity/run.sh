@@ -5,7 +5,7 @@
 # container against a real `pigeon-node` container, with real seeds, records,
 # signatures and profiles. The SDK cases of the same flow (a stale list, a
 # conflict, a taken device id, a node that holds no device list) stay in
-# crates/sdk/tests/it/recovery.rs, run by `cargo nextest run -p pigeon-sdk --test it -E 'test(/^recovery::/)'`.
+# crates/libp2p-client/tests/it/recovery.rs, run by `cargo nextest run -p pigeon-libp2p-client --test it -E 'test(/^recovery::/)'`.
 #
 #   e2e/flows/f08a_recover_identity/run.sh
 #

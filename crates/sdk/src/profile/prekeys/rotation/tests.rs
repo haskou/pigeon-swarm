@@ -265,7 +265,7 @@ fn first_publication(
         NODE,
         PrekeyBatchContent {
             account_id: &account_id,
-            device_id: DeviceId::new(device_id.get()).unwrap(),
+            device_id: device_id.to_crypto(),
             sequence: 1,
             one_time_prekeys: one_time,
         },

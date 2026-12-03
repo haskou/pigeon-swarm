@@ -17,6 +17,7 @@ members = [
     "crates/image",
     "crates/sdk",
     "crates/sdk-node",
+    "crates/libp2p-client",
     "crates/cli",
     "crates/node",
     "apps/client",
@@ -55,6 +56,7 @@ pigeon-platform = { path = "crates/platform" }
 pigeon-win32 = { path = "crates/win32" }
 pigeon-new-device = { path = "crates/new-device" }
 pigeon-sdk = { path = "crates/sdk" }
+pigeon-libp2p-client = { path = "crates/libp2p-client" }
 
 # External dependencies shared by several members (node and proto; zeroize
 # and rustix, plus serde, serde_json and trybuild as dev-dependencies of

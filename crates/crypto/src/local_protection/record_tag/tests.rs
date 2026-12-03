@@ -6,6 +6,7 @@
 use super::*;
 use crate::local_protection::database_key::DatabaseKey;
 use crate::random::tests::{counting, unhex};
+use crate::test_support::assert_zeroize_on_drop;
 
 /// A row of `tests/vectors/record_tag_kat.txt`.
 fn kat(key: &str) -> [u8; MAC_LEN] {
@@ -239,7 +240,6 @@ fn a_tag_or_a_sum_of_another_length_is_refused() {
 /// The `ZeroizeOnDrop` marker of the keys is bound to their field types.
 #[test]
 fn the_record_keys_zeroize_on_drop() {
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
     type Fields = (Secret<[u8; KEY_LEN]>, Secret<[u8; KEY_LEN]>);
     const _: fn(RecordKeys) -> Fields = |RecordKeys { tag_key, set_key }| (tag_key, set_key);
     assert_zeroize_on_drop::<Secret<[u8; KEY_LEN]>>();

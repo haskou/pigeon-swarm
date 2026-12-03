@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The real `pigeon-node` binary as a child process, for the tests that put the
-//! `cli` on the real wire (the same helper as `crates/sdk/tests/support`). The
+//! `cli` on the real wire (the same helper as `crates/libp2p-client/tests/support`). The
 //! `cli` cannot depend on the node crate (ADR 0004), so the tests run the
 //! binary, the way an operator does, and talk to it over TCP on the loopback
 //! address.

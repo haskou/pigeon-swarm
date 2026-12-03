@@ -7,8 +7,8 @@
 //! `device_account`; messages and contacts: [`messenger`], [`contacts`], [`contact_card`],
 //! `registration` (ADR 0021 section 2.3), `peer`; storage: [`profile`] (spec section 3.3),
 //! [`mailbox_vault`] (ADR 0021 section 2.1); network: [`port`], [`error`], [`directory`],
-//! [`node_roles`] (ADR 0021 section 2.13), [`libp2p_node`] (`/pigeon/mailbox/1`),
-//! [`directory_node`] (`/pigeon/directory/0`, ADR 0014) over `transport`.
+//! [`node_roles`] (ADR 0021 section 2.13). The adapters of the node ports are a crate of their own
+//! (ADR 0028 section 2.4).
 //!
 //! The own mailbox is read only through `ProfileInbox::open_or_link` and [`Receiver::poll`], which
 //! ask the linking state first (ADR 0025 section 2.8.4, rule A1). The witnesses of the port methods
@@ -26,7 +26,6 @@ pub mod contact_card;
 pub mod contacts;
 mod device_account;
 pub mod directory;
-pub mod directory_node;
 pub mod error;
 #[cfg(test)]
 pub mod faulty;
@@ -42,7 +41,6 @@ mod hedge_probe;
 mod hook_slot;
 mod identifiers;
 pub mod identity;
-pub mod libp2p_node;
 pub mod linking;
 pub mod linking_code;
 pub mod mailbox_vault;
@@ -75,11 +73,12 @@ mod test_network;
 mod test_seed;
 #[cfg(test)]
 mod test_signing;
-pub(crate) mod transport;
+#[cfg(test)]
+mod test_type_probes;
 mod verified_own_list;
 
-/// The number of display groups the 64 seed characters are split into (spec section 1, "Seed
-/// confirmation"): the value of the account creation of `pigeon-crypto`.
+/// The number of display groups the 64 seed characters are split into (ADR 0001 section 2.14,
+/// "Seed confirmation"): the value of the account creation of `pigeon-crypto`.
 pub const SEED_GROUP_COUNT: usize = pigeon_crypto::creation::GROUP_COUNT;
 /// The seed characters per display group, before the check letter of the group (spec section
 /// 3.13.1).
@@ -99,7 +98,6 @@ pub use identity::{
     AccountCreation, Confirmation, ConfirmedIdentity, DeviceIdentity, PendingIdentity,
     PublishRequest, Published, ReconcileError, Reconciled, begin_identity,
 };
-pub use libp2p_node::Libp2pConnector;
 pub use linking::{
     Invitation, LinkingError, OwnProfilePart, PollOutcome, SendError, connect_to_node,
 };

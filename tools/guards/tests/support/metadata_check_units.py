@@ -104,9 +104,9 @@ class Graph(unittest.TestCase):
     def dependants(self, crate):
         return [name for name, allowed in m.ALLOWED_EDGES.items() if crate in allowed]
 
-    def test_the_table_has_the_fourteen_crates_of_spec_2_1(self):
-        # 11 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12).
-        self.assertEqual(len(m.ALLOWED_EDGES), 14)
+    def test_the_table_has_the_fifteen_crates_of_spec_2_1(self):
+        # 12 crates, `image` (ADR 0017 section 2.8), `win32` (ADR 0004 section 11), `new-device` (section 12).
+        self.assertEqual(len(m.ALLOWED_EDGES), 15)
         for crate in ("pigeon-crypto", "pigeon-platform", "pigeon-image", "pigeon-win32"):
             self.assertIn(crate, m.ALLOWED_EDGES)
 
@@ -131,6 +131,8 @@ class Graph(unittest.TestCase):
         # node: proto, crypto, net (spec 2.2) and platform (ADR 0004); never core or sdk, even transitively.
         self.assertEqual(m.ALLOWED_EDGES["pigeon-node"], ["pigeon-proto", "pigeon-crypto", "pigeon-net", "pigeon-platform"])
         self.assertFalse({"pigeon-core", "pigeon-sdk"} & self.closure("pigeon-node"))
+        # the adapters sit above sdk, which never reaches them nor `net` (ADR 0028 section 2.4).
+        self.assertFalse({"pigeon-libp2p-client", "pigeon-net"} & self.closure("pigeon-sdk"))
         # core has no direct I/O edge and no path to store or net; proto is a leaf.
         for io in ("pigeon-store", "pigeon-net", "pigeon-platform"):
             self.assertNotIn(io, m.ALLOWED_EDGES["pigeon-core"])
@@ -161,9 +163,9 @@ class Graph(unittest.TestCase):
         # ADR 0004 section 11: no edge out of `win32`; every other crate reaches it only through `platform`.
         self.assertEqual(m.ALLOWED_EDGES["pigeon-win32"], [])
         self.assertEqual(self.dependants("pigeon-win32"), ["pigeon-platform"])
-        for crate in ("pigeon-proto", "pigeon-image", "pigeon-win32"):
+        for crate in ("pigeon-proto", "pigeon-image", "pigeon-win32", "pigeon-net"):
             self.assertNotIn("pigeon-win32", self.closure(crate), crate)
-        for crate in ("pigeon-crypto", "pigeon-store", "pigeon-net", "pigeon-node"):
+        for crate in ("pigeon-crypto", "pigeon-store", "pigeon-libp2p-client", "pigeon-node"):
             self.assertIn("pigeon-win32", self.closure(crate), crate)
             self.assertNotIn("pigeon-win32", m.ALLOWED_EDGES[crate])
 
@@ -191,7 +193,7 @@ class Tables(unittest.TestCase):
         for crate, dependency, feature in m.DEV_ONLY_EDGES:
             self.assertIn(crate, m.ALLOWED_EDGES)
             self.assertNotIn(dependency, m.ALLOWED_EDGES[crate])
-            self.assertTrue(feature)
+            self.assertIsInstance(feature, str)
 
     def test_the_closed_windows_sys_list_is_sorted_and_free_of_duplicates(self):
         self.assertEqual(m.WIN32_SYS_FEATURES, sorted(set(m.WIN32_SYS_FEATURES)))

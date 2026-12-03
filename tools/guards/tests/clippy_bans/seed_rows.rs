@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The rows of the new-device crate and the seed rows of `pigeon-core`, `pigeon-sdk` and the
-//! new-device crate, read verbatim against the fixture members `new-device` and `seed-bans`: each row
+//! The rows of the new-device crate and the seed rows of `pigeon-core`, `pigeon-sdk`, the new-device
+//! crate and `pigeon-libp2p-client`, read verbatim against the fixture members `new-device` and `seed-bans`: each row
 //! is reported exactly once on its planted use.
 
 use crate::clock_rows::CLOCK_ROW_PREFIX;
@@ -128,7 +128,7 @@ fn the_new_device_crate_has_no_pinned_suppression_row() {
     assert_eq!(table.files_of(NEW_DEVICE_PACKAGE), ["src/lib.rs"]);
 }
 
-// ---- the seed rows of pigeon-core, pigeon-sdk and new-device ----
+// ---- the seed rows of pigeon-core, pigeon-sdk, new-device and libp2p-client ----
 
 /// The three paths every seed block carries, in the order of `workspace/seed-bans/src/forms.rs`:
 /// the two parsers of a seed and the accessor that lends the seed of an account. The seed block of
@@ -140,13 +140,13 @@ const SEED_PATHS: [&str; 3] = [
     "pigeon_core::account::Account::seed",
 ];
 
-/// The members whose configuration carries the seed block.
-const SEED_DIRECTORIES: [&str; 3] = ["crates/core", "crates/sdk", "crates/new-device"];
+/// The members whose configuration carries the seed block, as folders of `crates/`.
+const SEED_DIRECTORIES: [&str; 4] = ["core", "sdk", "new-device", "libp2p-client"];
 
 /// The entries of the three seed paths in the methods array of `directory`'s member
 /// configuration, read verbatim, in the order of [`SEED_PATHS`]; each is required.
 fn seed_rows(directory: &str) -> Rows {
-    let config = parse_config(&member_configuration(directory))
+    let config = parse_config(&member_configuration(&format!("crates/{directory}")))
         .unwrap_or_else(|problem| panic!("the member configuration does not parse: {problem:?}"));
     SEED_PATHS
         .iter()
@@ -167,7 +167,7 @@ fn seed_rows(directory: &str) -> Rows {
 }
 
 #[test]
-fn the_seed_rows_read_the_same_in_core_sdk_and_new_device() {
+fn the_seed_rows_read_the_same_in_every_crate_that_carries_them() {
     let core = seed_rows(SEED_DIRECTORIES[0]);
     for directory in &SEED_DIRECTORIES[1..] {
         assert_eq!(

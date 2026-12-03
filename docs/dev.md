@@ -441,8 +441,8 @@ Owner mode checks the packages you name and everything that depends on them:
    inside `rdeps(<package>)`), and its comment says why:
    - Walk the whole workspace: `pigeon-proto` `signing_domains::` (the registry of
      `pigeon.` literals scans every `.rs` file of `crates/` and `apps/`).
-   - Run another crate's binary: `pigeon-sdk` `node_wire` starts the real
-     `pigeon-node` (the sdk cannot depend on node, ADR 0004), `f06_link_device` builds
+   - Run another crate's binary: `pigeon-libp2p-client` `node_wire` starts the real
+     `pigeon-node` (no client crate can depend on node, ADR 0004), `f06_link_device` builds
      and runs the real `pigeon-cli`, and `pigeon-cli` `notices` starts the node.
    - Read a document: the rows of `card_doc_readers` (below), which open the list
      `card_always_on_rows`.
@@ -819,8 +819,8 @@ the target directory lock. `.config/nextest.toml` therefore sets:
 | `slow-timeout` (default profile) | `period = "30s"`, `terminate-after = 4` (120 s) | every test: nextest kills a test that runs 120 s and reports it as TIMEOUT (a failed run, `nextest` exit 100), so a mutant that loops for ever ends the run |
 | `slow-timeout` (override of `nested-cargo`) | `period = "60s"`, `terminate-after = 12` (720 s) | the nested-cargo tests: 2.2 times the slowest cold test measured (`linking_gate_ui` 323 s on an empty target volume; warm 114 s under load) |
 | test group `cli-kdf` | `max-threads = 2` | the `pigeon-cli` `notices` binary (`package(pigeon-cli) & binary(notices)`, the one filter the checker pins): each test spawns the product binary, which derives at the production cost behind the 2-slot cross-process lock of `crates/cli/tests/kdf_slots/mod.rs` (10 ms polling, no queue). Under `argon2-heavy` (6 at once) up to 6 of these tests wait for 2 slots and one can starve past the 120 s `slow-timeout` (observed in a baseline of the cli and sdk tests, where the cohort runs together); the group admits as many tests as there are slots. Its override is the first of the profile; the checker requires exactly one, first, with that filter, and `nested-cargo` tests that landed here are reported |
-| test group `argon2-heavy` (label `argon2-production`) | `max-threads = 6` | the named production set that derives at the production tuple: the `pigeon-crypto` binaries and unit-test modules with real root keys, the `pigeon-store` `production_cost` module (one open), the `pigeon-sdk` raise, environment and end-to-end open tests (`argon2id_raise_on_open`, `node_wire`, `os_keychain_profile_daemon`, the linking and recovery modules of `tests/it`, `profile::environment::tests`, `profile::tests::raise`, `profile::tests::key_protection::raise`) and the `pigeon-cli` profile and `kdf_slots` tests. Every other `pigeon-sdk` and `pigeon-store` test runs at the test-cost policy and is in no group |
-| test group `nested-cargo` | `max-threads = 1` | the tests that start a nested `cargo`: `clippy_disallowed` and `secret_types_ui` of `pigeon-crypto`, `linking_gate_ui` of `pigeon-node`, and the other trybuild and clippy-in-test binaries of `pigeon-sdk`, `pigeon-platform` and `pigeon-cli`. The binaries that only start a node (`node_wire`, `messenger`, `recovery`, `notices`, ...) are not in it since the prebuilt-node change (below) |
+| test group `argon2-heavy` (label `argon2-production`) | `max-threads = 6` | the named production set that derives at the production tuple: the `pigeon-crypto` binaries and unit-test modules with real root keys, the `pigeon-store` `production_cost` module (one open), the `pigeon-sdk` raise and environment tests (`argon2id_raise_on_open`, `profile::environment::tests`, `profile::tests::raise`, `profile::tests::key_protection::raise`), the `pigeon-libp2p-client` end-to-end open tests (`os_keychain_profile_daemon` and the linking and recovery modules of `tests/it`) and the `pigeon-cli` profile and `kdf_slots` tests. Every other `pigeon-sdk`, `pigeon-libp2p-client` and `pigeon-store` test runs at the test-cost policy and is in no group |
+| test group `nested-cargo` | `max-threads = 1` | the tests that start a nested `cargo`: `clippy_disallowed` and `secret_types_ui` of `pigeon-crypto`, `linking_gate_ui` of `pigeon-node`, and the other trybuild and clippy-in-test binaries of `pigeon-sdk`, `pigeon-libp2p-client`, `pigeon-platform` and `pigeon-cli`. The binaries that only start a node (`node_wire`, `messenger`, `recovery`, `notices`, ...) are not in it since the prebuilt-node change (below) |
 
 A test is in one group only (the first override that matches wins). A test that
 is both goes to `nested-cargo`, so the override of that group comes before
@@ -839,7 +839,7 @@ measurement. nextest exit codes: 100 is a failed test run (a TIMEOUT included),
 ### Prebuilt node and the two passes
 
 The tests that put a client on the real wire start the `pigeon-node` binary as a
-child process (`crates/sdk/tests/support/node_process.rs`,
+child process (`crates/libp2p-client/tests/support/node_process.rs`,
 `crates/cli/tests/notice_support/node_process.rs`). They read its path from
 `PIGEON_NODE_BIN` and never start a build. Either variable unset (`CARGO_TARGET_DIR`
 too), a missing file, a path that is not a file, or any path other than
@@ -858,7 +858,7 @@ which links the same package with those features, cannot replace it. `just test`
 `ci-crate` (owner mode) and `ci-crate-review` (it builds after its clean) run it first (`card-test`); the group run builds it in `card-rows` after the sweep; the group modes have no test stage.
 `just mutants` builds it itself, from the swept tree, for a generated scope that the node cannot link
 (below, "Generated rows"), and removes it for every other scope. Other commands that run these
-tests, for example `./dev cargo nextest run -p pigeon-sdk -E 'binary(node_wire)'`,
+tests, for example `./dev cargo nextest run -p pigeon-libp2p-client -E 'binary(node_wire)'`,
 need `./dev just node-prebuild` once and `./dev env PIGEON_NODE_BIN=/target/prebuilt/pigeon-node cargo nextest run ...`.
 
 Without the build inside them, those binaries are plain tests, so they left the
@@ -992,11 +992,14 @@ The tests are `#[ignore]` so that `cargo test` never touches a keyring, and they
 - `tools/dev/secret-service/run.sh` fails, with a hint, when a tool is missing. It never skips: a green stage that ran
   nothing would hide a broken T1 tier, which users would meet as a silent T2 or a false "restore from seed".
 - Every test process runs in the session of `tools/dev/secret-service/session.sh`, the cargo target runner: its own home,
-  runtime directory and session bus, so no test sees the keyring of another test or of a developer.
+  runtime directory and session bus, so no test sees the keyring of another test or of a developer. The script returns only
+  after every `dbus-daemon` of the run is gone (200 polls of 0.05 s, about 10 s; an error line when one stays):
+  `dbus-run-session` returns without waiting, and a bus that outlives the test holds its output pipes, which nextest reports
+  as a leak.
 - The run is `cargo nextest run --workspace --run-ignored only` with the filter of the daemon tests: the feature set of the
   review's test pass, so the build the review made is the one this stage uses and it compiles nothing again (`-p` for four packages
-  was a second feature set and a second compile of the same test binaries). `count-check.sh` refuses a run that does not name
-  `--workspace` for the sdk and cli tests, and `selftest.sh` plants that loss. In a group run `just secret-service-run` (the stage without its own node build)
+  was a second feature set and a second compile of the same test binaries). `count-check.sh` refuses a stage script that does not
+  name `--workspace`, and `selftest.sh` plants that loss. In a group run `just secret-service-run` (the stage without its own node build)
   runs beside `card-review`; `just secret-service` is `node-prebuild` and then the same run.
 - `tools/dev/secret-service/control.py` plants, locks and reads items past the adapter, so the oracle shares no code with it.
   It writes the daemon's own output to a file in the session home, and `session.sh` prints its `WARNING`, `CRITICAL` and
@@ -1026,8 +1029,9 @@ tests ran and passed. A change to the peer-credential read, the bus adapter or t
 `nix`) can break this case while `just secret-service` stays green.
 
 It is a **host step**: one container has one pid namespace, `./dev` has no `CAP_SYS_ADMIN`
-and no docker socket, so no recipe, stage or `just ci` runs it and nothing runs it for you. From the repository root, on
-the host:
+and no docker socket, so no recipe, stage or `just ci` runs it. The Forgejo job runs it (`run_cross_ns` in
+`.forgejo/scripts/ci-job.sh`) when the summary of a group run prints `HOST-STEP-PENDING: the cross-namespace` and at every
+milestone gate; by hand, from the repository root, on the host:
 
 ```sh
 DEV_VOL_TARGET=pigeon-target-<card> bash tools/dev/secret-service/cross-ns.sh --prefix pigeon-<card>

@@ -34,9 +34,8 @@ use std::{
 use pigeon_crypto::{
     device::DeviceId, device_auth::DeviceAuthPublicKey, identity_records::RecordSigner, seed::Seed,
 };
-use pigeon_sdk::{
-    Libp2pConnector, VerifiedOwnList, directory::DirectoryClient, port::DirectoryConnector,
-};
+use pigeon_libp2p_client::Libp2pConnector;
+use pigeon_sdk::{VerifiedOwnList, directory::DirectoryClient, port::DirectoryConnector};
 
 use super::notice_support::{OneDevice, PASSWORD, account_with_one_device, runtime};
 use crate::kdf_slots::KdfSlot;

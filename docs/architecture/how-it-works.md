@@ -377,21 +377,22 @@ Node.js binding for bots is empty.
 | `pigeon-win32` | The only crate with Win32 `unsafe` calls, behind safe functions; only `pigeon-platform` uses it. |
 | `pigeon-image` | A pure-Rust image codec; only `pigeon-core` may depend on it, and nothing does yet. |
 | `pigeon-new-device` | The new-device side of device linking: a state machine over ports. It has no edge to `pigeon-store` or `pigeon-platform`, so it holds the account secrets in memory only; only `pigeon-sdk` uses it. |
-| `pigeon-sdk` | The use cases (create, recover, link, revoke, add a contact, send, receive, rotate the mailbox write key) and the `libp2p` adapters that reach a node. |
-| `pigeon-cli` | The headless client: sixteen commands on top of `pigeon-sdk`. |
+| `pigeon-sdk` | The use cases (create, recover, link, revoke, add a contact, send, receive, rotate the mailbox write key) and the ports that reach a node. |
+| `pigeon-libp2p-client` | The `libp2p` adapters of the ports of `pigeon-sdk`. |
+| `pigeon-cli` | The headless client: sixteen commands on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |
 | `pigeon-node` | The node: `libp2p`, the directory of identity records and prekeys, mailboxes, intro queues. |
 | `pigeon-sdk-node` | Empty. |
 | `apps/client` | A binary that runs the start-up guards and exits. |
 
 ```mermaid
 flowchart TD
-    cli["pigeon-cli"] --> sdk["pigeon-sdk"]
+    cli["pigeon-cli"] --> adapters["pigeon-libp2p-client"]
+    adapters --> sdk["pigeon-sdk"]
+    adapters --> net["pigeon-net"]
     sdk --> newdev["pigeon-new-device"]
     sdk --> store["pigeon-store"]
     sdk --> core["pigeon-core"]
-    sdk --> net["pigeon-net"]
     newdev --> core
-    newdev --> net
     core --> crypto["pigeon-crypto"]
     store --> crypto
     node["pigeon-node"] --> net
@@ -407,9 +408,9 @@ flowchart TD
 The diagram leaves out edges that a longer path already implies (for example `pigeon-sdk` also
 depends directly on `pigeon-crypto`, `pigeon-proto` and `pigeon-platform`, and `pigeon-cli` on
 `pigeon-platform`). The graph is fixed and checked by `tools/guards` (`just guards`, part of
-`just ci`): `crypto` <- `core` <- `new-device` <- `sdk` <- `cli`, and `node` depends only on
-`proto`, `crypto`, `net` and `platform`, never on `core`, `sdk` or `new-device`. The node
-therefore runs none of the client's domain logic: it only checks signatures and sizes and
+`just ci`): `crypto` <- `core` <- `new-device` <- `sdk` <- `libp2p-client` <- `cli`, and `node`
+depends only on `proto`, `crypto`, `net` and `platform`, never on `core`, `sdk` or `new-device`.
+The node therefore runs none of the client's domain logic: it only checks signatures and sizes and
 stores bytes.
 
 Source: `Cargo.toml` of each crate; [ADR 0004](../adr/0004-crate-graph.md) section 3 (the table
@@ -1233,7 +1234,7 @@ receiver sends a confirm only for a blob it is done with, and a bad or unknown k
 An intro blob also leaves by expiry or the linking confirm (`ConfirmLinkingIntro`).
 
 Source: `pigeon-crypto` `intro_queue_key`, `intro_read_proof`, `intro_confirm_proof`;
-`pigeon-node` `intro`, `mailbox_v1`; `pigeon-sdk` `libp2p_node::intro`, `messenger::receiver`;
+`pigeon-node` `intro`, `mailbox_v1`; `pigeon-libp2p-client` `libp2p_node::intro`; `pigeon-sdk` `messenger::receiver`;
 [ADR 0021](../adr/0021-mailbox-write-permission.md) sections 2.7.1 and 2.8.1.
 
 ### 5.5 What a node sees, and what it cannot see
@@ -1555,7 +1556,7 @@ Each line names the document and its section, what it says, and what the code do
   "use the same simple form" (WebP only); an original reference may name PNG, JPEG or WebP (`pigeon-proto`
   `identity_records::profile_fields`); only thumbnails must be WebP.
 - [ADR 0018](../adr/0018-client-peer-id.md) header — "Proposed", with nothing decided; every
-  client connection already uses a fresh `libp2p` identity (`pigeon-sdk` `transport`), and the
+  client connection already uses a fresh `libp2p` identity (`pigeon-libp2p-client` `transport`), and the
   one decided row, no proof of work for client peer ids, sits in section 11 of the same ADR.
 - [ADR 0018](../adr/0018-client-peer-id.md) section 1 — says the client dials a node by its
   address `pigeon://<peer-id>@host:port`; every address in the code is a `libp2p` multiaddr ending in

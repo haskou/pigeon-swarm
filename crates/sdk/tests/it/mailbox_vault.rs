@@ -17,7 +17,7 @@ use pigeon_store::{
 };
 
 use crate::support;
-use crate::support::mailboxes::named_network as network;
+use crate::support::networks::named_network as network;
 use support::{TestProfile, root_key};
 
 struct TestClock;

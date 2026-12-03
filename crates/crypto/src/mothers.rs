@@ -373,6 +373,18 @@ pub enum SignatureHalf {
     PostQuantum,
 }
 
+/// `bytes` with the lowest bit of the byte at `index` flipped.
+///
+/// # Panics
+/// When `bytes` has no byte at `index`.
+#[must_use]
+#[inline(never)]
+pub fn flipped_byte(bytes: &[u8], index: usize) -> Vec<u8> {
+    let mut flipped = bytes.to_vec();
+    flipped[index] ^= 0x01;
+    flipped
+}
+
 /// `signature` with the first bit of `half` flipped. Both halves keep their
 /// lengths and the `XEdDSA` scalar `s` is untouched, so a record that carries
 /// it stays canonical and reaches the signature check, which refuses it.
@@ -644,6 +656,15 @@ mod tests {
             assert_eq!(list.version(), 5);
             assert_eq!(list.devices().active(), [(id, public)]);
         }
+    }
+
+    #[test]
+    fn a_flipped_byte_differs_only_in_the_lowest_bit_at_its_index() {
+        let bytes = [0x00, 0x01, 0xFF];
+
+        assert_eq!(flipped_byte(&bytes, 0), [0x01, 0x01, 0xFF]);
+        assert_eq!(flipped_byte(&bytes, 1), [0x00, 0x00, 0xFF]);
+        assert_eq!(flipped_byte(&bytes, 2), [0x00, 0x01, 0xFE]);
     }
 
     #[test]

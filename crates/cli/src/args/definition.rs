@@ -147,8 +147,8 @@ fn verify() -> Command {
         )
 }
 
-/// `reconfirm`: as [`verify`], for a contact marked changed (spec section 3.6.6
-/// item 3).
+/// `reconfirm`: as [`verify`], for a contact marked changed (ADR 0025 section
+/// 10, "Verification").
 fn reconfirm() -> Command {
     with_card_of_a_held_contact(Command::new("reconfirm"))
         .about(

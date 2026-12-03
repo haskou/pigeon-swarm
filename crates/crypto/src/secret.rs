@@ -56,6 +56,7 @@ impl<Z: Zeroize> ZeroizeOnDrop for Secret<Z> {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::assert_zeroize_on_drop;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -103,8 +104,6 @@ mod tests {
     /// crate (whose `Drop` does the wipe).
     #[test]
     fn the_marker_is_backed_by_the_real_field_type() {
-        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-
         type Field = Box<Zeroizing<[u8; 8]>>;
         const _: fn(Secret<[u8; 8]>) -> Field = |Secret(field)| field;
         assert_zeroize_on_drop::<Zeroizing<[u8; 8]>>();

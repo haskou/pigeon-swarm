@@ -172,11 +172,10 @@ mod tests {
     //! derivations here run Argon2id at the test tuple only, outside the
     //! `argon2-heavy` group.
 
-    use std::marker::PhantomData;
-
     use proptest::prelude::*;
 
     use super::*;
+    use crate::key_probes::implements;
 
     const SALT: [u8; SALT_LEN] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
@@ -326,100 +325,38 @@ mod tests {
         bytes.try_into().expect("32 bytes")
     }
 
-    /// Whether a type has a trait bound, decided at compile time by the
-    /// inherent-beats-trait rule of `key_probes.rs`. Each probe is used once
-    /// with a type that has the bound (`String`, the positive control) and
-    /// once with the policy types, so both of its methods are used.
-    macro_rules! bound_probe {
-        ($($bound:tt)+) => {
-            use super::PhantomData;
-
-            pub(super) struct Probe<T>(pub(super) PhantomData<T>);
-
-            pub(super) trait Fallback {
-                fn holds(&self) -> bool {
-                    false
-                }
-            }
-
-            impl<T> Fallback for Probe<T> {}
-
-            impl<T: $($bound)+> Probe<T> {
-                pub(super) fn holds(&self) -> bool {
-                    true
-                }
-            }
-        };
-    }
-
-    // The probe modules are declared here, not inside the macro: the
-    // `source-scope` guard refuses a module declared in a `macro_rules!` body.
-    mod default_probe {
-        bound_probe!(Default);
-    }
-    mod debug_probe {
-        bound_probe!(std::fmt::Debug);
-    }
-    mod display_probe {
-        bound_probe!(std::fmt::Display);
-    }
-    mod partial_eq_probe {
-        bound_probe!(PartialEq);
-    }
-    mod serialize_probe {
-        bound_probe!(serde::Serialize);
-    }
-    mod deserialize_probe {
-        bound_probe!(serde::de::DeserializeOwned);
-    }
-    mod from_str_probe {
-        bound_probe!(std::str::FromStr);
-    }
-
     /// The policy types have no derived or parsing trait that would give
     /// a default, a printed form, a comparison or a way to select one from data.
     #[test]
     fn the_kdf_cost_has_no_derived_or_parsing_traits() {
-        use debug_probe::Fallback as _;
-        use default_probe::Fallback as _;
-        use deserialize_probe::Fallback as _;
-        use display_probe::Fallback as _;
-        use from_str_probe::Fallback as _;
-        use partial_eq_probe::Fallback as _;
-        use serialize_probe::Fallback as _;
-        macro_rules! has {
-            ($module:ident, $type:ty) => {
-                $module::Probe::<$type>(PhantomData).holds()
-            };
-        }
         let controls = [
-            has!(default_probe, String),
-            has!(debug_probe, String),
-            has!(display_probe, String),
-            has!(partial_eq_probe, String),
-            has!(serialize_probe, String),
-            has!(deserialize_probe, String),
-            has!(from_str_probe, String),
+            implements!(String: Default),
+            implements!(String: std::fmt::Debug),
+            implements!(String: std::fmt::Display),
+            implements!(String: PartialEq),
+            implements!(String: serde::Serialize),
+            implements!(String: serde::de::DeserializeOwned),
+            implements!(String: std::str::FromStr),
         ];
         assert_eq!(controls, [true; 7], "the probes see a bound that holds");
         let cost = [
-            has!(default_probe, KdfCost),
-            has!(debug_probe, KdfCost),
-            has!(display_probe, KdfCost),
-            has!(partial_eq_probe, KdfCost),
-            has!(serialize_probe, KdfCost),
-            has!(deserialize_probe, KdfCost),
-            has!(from_str_probe, KdfCost),
+            implements!(KdfCost: Default),
+            implements!(KdfCost: std::fmt::Debug),
+            implements!(KdfCost: std::fmt::Display),
+            implements!(KdfCost: PartialEq),
+            implements!(KdfCost: serde::Serialize),
+            implements!(KdfCost: serde::de::DeserializeOwned),
+            implements!(KdfCost: std::str::FromStr),
         ];
         assert_eq!(cost, [false; 7], "KdfCost");
         let rules = [
-            has!(default_probe, TestCost),
-            has!(debug_probe, TestCost),
-            has!(display_probe, TestCost),
-            has!(partial_eq_probe, TestCost),
-            has!(serialize_probe, TestCost),
-            has!(deserialize_probe, TestCost),
-            has!(from_str_probe, TestCost),
+            implements!(TestCost: Default),
+            implements!(TestCost: std::fmt::Debug),
+            implements!(TestCost: std::fmt::Display),
+            implements!(TestCost: PartialEq),
+            implements!(TestCost: serde::Serialize),
+            implements!(TestCost: serde::de::DeserializeOwned),
+            implements!(TestCost: std::str::FromStr),
         ];
         assert_eq!(rules, [false; 7], "TestCost");
     }

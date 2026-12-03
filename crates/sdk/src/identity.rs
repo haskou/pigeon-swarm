@@ -242,8 +242,8 @@ impl DeviceIdentity {
 
     /// Where the publication of this device's keys stands: a publication in
     /// progress and its node, when another node may take it over, and when the
-    /// private keys of a replaced batch are wiped (spec section 1, decision row
-    /// "Re-sign window and publication exits": the user sees the state).
+    /// private keys of a replaced batch are wiped (ADR 0014 section 8, decision row
+    /// "Re-sign window and publication exits: values": the user sees the state).
     ///
     /// # Errors
     /// As [`Profile::publication_status`].

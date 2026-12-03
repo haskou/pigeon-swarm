@@ -8,6 +8,7 @@
 
 use crate::support;
 
+use pigeon_crypto::mothers::flipped_byte;
 use pigeon_crypto::prekeys::PrivatePrekeys;
 use pigeon_crypto::session::binding::BindingError;
 use pigeon_crypto::session::first_message::BoundFirstMessage;
@@ -58,12 +59,6 @@ fn truncated(first: &[u8]) -> Vec<u8> {
     first[..first.len() / 2].to_vec()
 }
 
-fn bit_flipped(first: &[u8], at: usize) -> Vec<u8> {
-    let mut flipped = first.to_vec();
-    flipped[at] ^= 0x01;
-    flipped
-}
-
 #[test]
 fn the_held_set_still_opens_the_first_message_after_a_garbled_truncated_and_bit_flipped_one() {
     let fixture = fixture();
@@ -74,8 +69,11 @@ fn the_held_set_still_opens_the_first_message_after_a_garbled_truncated_and_bit_
     let attempts = [
         ("garbled", garbled(fixture.first.len() - 1)),
         ("truncated", truncated(&fixture.first)),
-        ("flipped in the body", bit_flipped(&fixture.first, last / 2)),
-        ("flipped in the MAC", bit_flipped(&fixture.first, last)),
+        (
+            "flipped in the body",
+            flipped_byte(&fixture.first, last / 2),
+        ),
+        ("flipped in the MAC", flipped_byte(&fixture.first, last)),
     ];
 
     for (name, attempt) in &attempts {

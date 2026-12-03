@@ -12,4 +12,5 @@ workspace = true
 
 [dependencies]
 pigeon-sdk = { path = "../sdk" }
+pigeon-libp2p-client = { path = "../libp2p-client" }
 pigeon-platform = { path = "../platform" }

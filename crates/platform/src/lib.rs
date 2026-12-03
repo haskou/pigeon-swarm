@@ -3,8 +3,8 @@
 //! platform `cfg`. What each module serves, its anchors, and the
 //! test-support helpers: ADR 0004 decision 1.
 //!
-//! Start-up hardens the process ([`harden_process`], spec section 3.4.4) and
-//! refuses `SSLKEYLOGFILE` ([`refuse_key_log_env`]).
+//! Start-up hardens the process ([`harden_process`], ADR 0001 section 2.7.2
+//! item 4) and refuses `SSLKEYLOGFILE` ([`refuse_key_log_env`]).
 //!
 //! Every native target but Linux is refused before any profile file is
 //! created or read ([`target_gate`]).

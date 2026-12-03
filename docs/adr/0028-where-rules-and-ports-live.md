@@ -275,7 +275,7 @@ traits would move an authorization seal across a crate boundary for no consumer.
 (the messenger, linking and directory flows), and an abstraction belongs to its consumer: `new-device` already has
 the same shape, with ports it owns and `sdk` implements.
 
-**Decision.** The ports stay in `sdk`. The adapters move to a new crate `pigeon-libp2p-client` (`crates/libp2p-client`):
+**Decision.** The ports stay in `sdk`. The adapters are in a crate of their own, `pigeon-libp2p-client` (`crates/libp2p-client`), built:
 `libp2p_node.rs` with its folder, `transport.rs` and `directory_node.rs`, 679 code lines [C3]. The crate may depend
 on `sdk`, `core`, `crypto`, `proto`, `net` and `platform` (the edge row lists what it uses) and on `libp2p`. A
 composition root depends on it: `cli` now (14 files name the adapters [C5]), `client` and `sdk-node` when they wire a
@@ -283,9 +283,9 @@ node. `sdk` has no edge to it. ADR 0004 section 13.1 changes: `core` is pure rul
 
 Effects: `sdk` loses its direct `libp2p` dependency; after the directory wire layer is in `proto` its only use of
 `pigeon_net` is the `mailbox_v1` codec in the adapter files (5 files [C2]), so its edge to `net` goes as well and
-`ring` and `aws-lc-*`, which are reached below `libp2p`, are expected to leave the closure of `sdk`; the change proves
-it with `cargo tree -p pigeon-sdk -i ring` and `-i aws-lc-rs`. The two lines of
-`crypto-exceptions.txt` that name `pigeon-sdk` [C6] name the new member instead.
+`ring` and `aws-lc-*`, which are reached below `libp2p`, left the closure of `sdk` (`cargo tree -p pigeon-sdk -i ring` and
+`-i aws-lc-rs` match no package). The two lines of `crypto-exceptions.txt` that named `pigeon-sdk` [C6] name the new
+member instead.
 
 **Seals tighten.** Out of `sdk` the adapters can no longer mint the three seals. The rules of the move:
 
@@ -316,7 +316,7 @@ it with `cargo tree -p pigeon-sdk -i ring` and `-i aws-lc-rs`. The two lines of
 features pull no package of the transitive crypto list (`[transitive-crypto]` of `metadata_check.py`); if they cannot, the step stops and
 is reported. Step one also makes the tests of `sdk` independent of the real adapter and adds the sealed intro signer.
 Step two is the
-move above. Step two comes before the web gate that checks the web members for `wasm32`; it moves the code that signs
+move above. Both steps are built. Step two comes before the web gate that checks the web members for `wasm32`; it moves the code that signs
 the mailbox proof and splits the node classes, so it is done once, right before the web needs it.
 
 ### 2.5 `Profile` gets capability handles: design, a pilot, then the waves

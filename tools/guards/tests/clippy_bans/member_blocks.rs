@@ -44,10 +44,11 @@ const ATTEMPT_BAN_BEGIN: &str = "  # ---- attempt bans: begin";
 const ATTEMPT_BAN_END: &str = "  # ---- attempt bans: end ----";
 /// The members whose configuration file holds both blocks; the attempt block of
 /// each is byte-equal to the one of [`BLOCK_MEMBER_DIRECTORY`].
-const ATTEMPT_BAN_MEMBERS: [&str; 7] = [
+const ATTEMPT_BAN_MEMBERS: [&str; 8] = [
     "crates/cli",
     "crates/core",
     "crates/crypto",
+    "crates/libp2p-client",
     "crates/node",
     "crates/sdk-node",
     "crates/sdk",
@@ -217,7 +218,7 @@ fn with_sdk_text(text: &str) -> Vec<(&'static str, String)> {
 #[test]
 fn every_member_holds_the_attempt_bans_right_after_the_file_bans() {
     let members = attempt_ban_member_texts();
-    assert_eq!(members.len(), 7);
+    assert_eq!(members.len(), 8);
 
     let problems = attempt_ban_problems(&members);
 

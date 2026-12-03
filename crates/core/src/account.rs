@@ -400,44 +400,20 @@ mod tests {
         assert_ne!(from_seed, from_other);
     }
 
-    /// Probe by method resolution: the inherent constant exists only for a
-    /// type that implements the trait, so a type without it reads `false`.
-    macro_rules! implements {
-        ($type:ty, $bound:path) => {{
-            struct Probe<T>(std::marker::PhantomData<T>);
-            #[allow(
-                dead_code,
-                reason = "used only where the type does not implement the trait"
-            )]
-            trait Otherwise {
-                const YES: bool = false;
-            }
-            impl<T> Otherwise for Probe<T> {}
-            #[allow(
-                dead_code,
-                reason = "read only where the type implements the trait; the other expansions use the fallback"
-            )]
-            impl<T: $bound> Probe<T> {
-                const YES: bool = true;
-            }
-            <Probe<$type>>::YES
-        }};
-    }
-
     #[test]
     fn the_seed_and_the_account_cannot_be_copied_or_printed() {
-        assert!(!implements!(Seed, Clone));
-        assert!(!implements!(Seed, std::fmt::Debug));
-        assert!(!implements!(Seed, std::fmt::Display));
-        assert!(!implements!(Account, Clone));
-        assert!(!implements!(Account, std::fmt::Debug));
-        assert!(!implements!(Account, std::fmt::Display));
+        assert!(!implements!(Seed: Clone));
+        assert!(!implements!(Seed: std::fmt::Debug));
+        assert!(!implements!(Seed: std::fmt::Display));
+        assert!(!implements!(Account: Clone));
+        assert!(!implements!(Account: std::fmt::Debug));
+        assert!(!implements!(Account: std::fmt::Display));
     }
 
     #[test]
     fn the_probe_sees_a_type_that_does_implement_the_trait() {
-        assert!(implements!(String, Clone));
-        assert!(implements!(String, std::fmt::Debug));
+        assert!(implements!(String: Clone));
+        assert!(implements!(String: std::fmt::Debug));
     }
 
     /// The keys are the product signer's over the seed pair (`mothers` builds

@@ -64,12 +64,12 @@ impl HedgeKey {
 mod tests {
     use super::*;
     use crate::random::tests::{counting, kat};
+    use crate::test_support::assert_zeroize_on_drop;
 
     /// ADR 0013 row 4: `HK` matches the OpenSSL row `hedge-key`, and its
     /// `ZeroizeOnDrop` marker is bound to the field type.
     #[test]
     fn the_hedge_key_is_the_registered_derivation_and_zeroizes() {
-        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
         const _: fn(HedgeKey) -> Secret<[u8; HEDGE_KEY_LEN]> = |HedgeKey(secret)| secret;
         let root_key = RootKey::from_test_bytes(counting::<32>(0x20));
         let hedge_key = HedgeKey::derive(&root_key).expect("hkdf");

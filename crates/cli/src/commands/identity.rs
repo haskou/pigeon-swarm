@@ -4,9 +4,10 @@
 
 use std::path::Path;
 
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{Clock, SystemClock};
 use pigeon_sdk::{
-    ChangeId, DeviceIdentity, Libp2pConnector, NoticeAnswer, Profile, ProfileError, PublishRequest,
+    ChangeId, DeviceIdentity, NoticeAnswer, Profile, ProfileError, PublishRequest,
     RecoveryCandidate, RecoveryError,
 };
 use zeroize::Zeroizing;

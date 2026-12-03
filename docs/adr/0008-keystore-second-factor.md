@@ -1743,7 +1743,7 @@ T1 item (ADR 0008 §2.3 rule 7, §2.12)."
    (d) the T1 tests in CI use a real Secret Service daemon: the stage `secret-service` runs them against
    `dbus-daemon` and `gnome-keyring-daemon` in the derived test image, fails when one is missing and checks the
    exact number of tests. Flow F04 (unlock with password and factor) is proven on T1 only by the
-   profile tests of that stage (`crates/sdk/tests/os_keychain_profile_daemon.rs`, which go through the product
+   profile tests of that stage (`crates/libp2p-client/tests/os_keychain_profile_daemon.rs`, which go through the product
    entries and count one item per profile by its account attribute); a run of F04 that ends on T2 (the dev image
    has no session bus) proves the password path only, and `crates/sdk/tests/no_session_bus.rs` fails when the
    product-path tests of the sdk could reach a real store. **The end-to-end F04 image**: (S1) a test-only sidecar container runs `dbus-daemon` and

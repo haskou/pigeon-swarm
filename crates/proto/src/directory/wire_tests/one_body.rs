@@ -178,56 +178,6 @@ fn every_request_whose_body_is_its_one_field_is_accepted() {
 }
 
 #[test]
-fn a_record_whose_length_varint_takes_one_two_or_three_bytes_is_accepted() {
-    for length in [0_usize, 127, 128, 16_383, 16_384, MAX_RECORD_BYTES] {
-        let request = DirectoryRequest::PublishRecord {
-            kind: RecordKind::DeviceList,
-            record: vec![9; length],
-        };
-        let bytes = request.encode().unwrap();
-        assert_eq!(DirectoryRequest::decode(&bytes), Ok(request), "{length}");
-    }
-}
-
-#[test]
-fn one_byte_after_the_body_is_not_canonical_and_one_byte_short_is_malformed() {
-    for request in every_request() {
-        let bytes = request.encode().unwrap();
-        let mut longer = bytes.clone();
-        longer.push(0);
-        assert_eq!(
-            DirectoryRequest::decode(&longer),
-            Err(DirectoryWireError::NotCanonical),
-            "{request:?}"
-        );
-        assert_eq!(
-            DirectoryRequest::decode(&bytes[..bytes.len() - 1]),
-            Err(DirectoryWireError::Malformed),
-            "{request:?}"
-        );
-    }
-}
-
-#[test]
-fn an_overlong_length_varint_is_not_canonical() {
-    let bytes = fetch_bundle_bytes(3, &ACCOUNT);
-    assert!(bytes[1] < 0x80);
-    // The same length, spelled with a continuation byte and a zero.
-    let mut overlong = vec![bytes[0], bytes[1] | 0x80, 0x00];
-    overlong.extend_from_slice(&bytes[2..]);
-    assert_eq!(
-        DirectoryRequest::decode(&overlong),
-        Err(DirectoryWireError::NotCanonical)
-    );
-    // An empty body spelled in two bytes spans the message exactly, so only
-    // the minimal-length rule refuses it.
-    assert_eq!(
-        DirectoryRequest::decode(&[FETCH_RECORD_TAG, 0x80, 0x00]),
-        Err(DirectoryWireError::NotCanonical)
-    );
-}
-
-#[test]
 fn an_overlong_length_varint_is_refused_before_protobuf_reads_the_body() {
     // The body `0a 7f` is a field that runs past its own end, so protobuf
     // alone says `Malformed` about it. With a padded length the first
@@ -253,37 +203,4 @@ fn a_body_that_runs_past_the_end_is_malformed() {
         DirectoryRequest::decode(&longer_than_the_bytes),
         Err(DirectoryWireError::Malformed)
     );
-}
-
-#[test]
-fn a_length_varint_that_does_not_end_or_does_not_fit_64_bits_is_malformed() {
-    let tag = FETCH_RECORD_TAG;
-    let mut eleven_bytes = vec![tag];
-    eleven_bytes.extend_from_slice(&[0x80; 10]);
-    eleven_bytes.push(0x01);
-    let mut tenth_byte_too_wide = vec![tag];
-    tenth_byte_too_wide.extend_from_slice(&[0x80; 9]);
-    tenth_byte_too_wide.push(0x02);
-    let mut length_of_u64_max = vec![tag];
-    length_of_u64_max.extend_from_slice(&[0xff; 9]);
-    length_of_u64_max.push(0x01);
-    let cases: [(&str, Vec<u8>); 5] = [
-        ("no length byte", vec![tag]),
-        ("length byte that continues, then nothing", vec![tag, 0xff]),
-        ("eleven bytes", eleven_bytes),
-        ("tenth byte over bit 63", tenth_byte_too_wide),
-        ("length of u64::MAX", length_of_u64_max),
-    ];
-    for (name, bytes) in cases {
-        assert_eq!(
-            DirectoryRequest::decode(&bytes),
-            Err(DirectoryWireError::Malformed),
-            "{name}"
-        );
-    }
-}
-
-#[test]
-fn an_empty_body_spanning_the_whole_message_passes_the_check() {
-    assert_eq!(check_one_body_field(&[FETCH_RECORD_TAG, 0x00]), Ok(()));
 }

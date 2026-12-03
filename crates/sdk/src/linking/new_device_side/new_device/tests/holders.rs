@@ -16,39 +16,15 @@
 //! a derive (which bounds the connector) cannot hold, and an implementation
 //! with no bound on the connector shows here.
 
-use std::fmt;
-
 use super::super::draft::{HeldSeed, SdkDraft};
-use crate::linking::{
-    AcceptedProvisioning, CarriedGrant, Invitation, Linked, NewDeviceLinking, ProvisioningRounds,
-    ReceivedCarriedGrant, WaitEnd, WaitStep, test_support::ScriptedConnector,
+use crate::{
+    linking::{
+        AcceptedProvisioning, CarriedGrant, Invitation, Linked, NewDeviceLinking,
+        ProvisioningRounds, ReceivedCarriedGrant, WaitEnd, WaitStep,
+        test_support::ScriptedConnector,
+    },
+    test_type_probes::assert_no_copy_or_print,
 };
-
-/// Fails to build when `$type` implements `$trait`: the blanket implementation
-/// and the one for `$trait` both apply to such a type, so the path is
-/// ambiguous (the technique of `static_assertions::assert_not_impl_any`, as in
-/// `pigeon_crypto::creation`).
-macro_rules! assert_not_impl {
-    ($type:ty, $trait:path) => {
-        const _: fn() = || {
-            trait AmbiguousIfImplemented<Marker> {
-                fn probe() {}
-            }
-            impl<T: ?Sized> AmbiguousIfImplemented<()> for T {}
-            impl<T: ?Sized + $trait> AmbiguousIfImplemented<u8> for T {}
-            let _ = <$type as AmbiguousIfImplemented<_>>::probe;
-        };
-    };
-}
-
-/// `assert_not_impl!` of `Clone`, `Debug` and `Display` for each type.
-macro_rules! assert_no_copy_or_print {
-    ($($type:ty),+ $(,)?) => {$(
-        assert_not_impl!($type, Clone);
-        assert_not_impl!($type, fmt::Debug);
-        assert_not_impl!($type, fmt::Display);
-    )+};
-}
 
 #[test]
 fn the_new_device_secret_holders_implement_no_copy_or_print() {

@@ -12,10 +12,12 @@ publish.workspace = true
 workspace = true
 
 # ADR 0004: `cli` reaches everything through `sdk`, plus `platform` for process
-# hardening (`harden_process`), the `SSLKEYLOGFILE` refusal and the system clock.
+# hardening (`harden_process`), the `SSLKEYLOGFILE` refusal and the system clock, and
+# `libp2p-client` for the adapter it hands to `sdk` (ADR 0028 section 2.4).
 # It names no crypto type: the seed travels as bytes into `pigeon_sdk::DeviceAccount`.
 [dependencies]
 clap = { workspace = true }
+pigeon-libp2p-client = { workspace = true }
 pigeon-platform = { workspace = true }
 pigeon-sdk = { workspace = true }
 thiserror = { workspace = true }

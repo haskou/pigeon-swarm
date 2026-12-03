@@ -8,7 +8,7 @@
 
 # --- the e2e host step (card PS-1282, SL-HOLD-PS1282 items 1 and 2, user decision 2026-11-18: option B) --------------------
 # Every Docker flow of `e2e/` (the harness: skeleton, F01, F08a; then F04, F05, F06, F08a, F09 by their own runner) drives
-# the shipped `pigeon-node` and `pigeon-cli`; F09 adds the `pigeon-sdk` example and F06 the `pigeon-sdk` test. The closures
+# the shipped `pigeon-node` and `pigeon-cli`; F09 adds the `pigeon-libp2p-client` example and F06 the `pigeon-libp2p-client` test. The closures
 # coincide up to members that another row already selects, so one union trigger serves every flow: a per-flow split saves
 # nothing and one missed run is a shipped binary whose output no canary scan has read. A group run that selects the host
 # step ends `HOST-STEP-PENDING` and is not green until the host step has run on the tree it tested (docs/dev.md, "Group run").
@@ -114,7 +114,7 @@ gs_e2e_for_path ()
     return 0
 }
 
-# gs_e2e_parse_tree: reads the text that `cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-sdk -e
+# gs_e2e_parse_tree: reads the text that `cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-libp2p-client -e
 # normal,build,dev --target all --prefix none --format '{p}'` prints on its standard input and sets GS_E2E_CLOSURE and
 # GS_E2E_CLOSURE_KNOWN. The closure is known only when it holds both `crates/node` and `crates/cli` and no line is malformed
 # (`gs_tree_members`): an empty text, a failed run and a text of another command are unknown. Pure.

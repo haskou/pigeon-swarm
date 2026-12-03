@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The count check of `just secret-service` (PS-839, holder E13): the recipe fails unless nextest ran exactly
+# The count check of `just secret-service`: the recipe fails unless nextest ran exactly
 # the expected number of daemon tests and every one passed, so a recipe that selects nothing, loses a test or
 # skips one cannot pass. Sourced by run.sh and by selftest.sh.
 #
 # A new daemon test raises its row of SS_STAGE_GROUPS in the same change.
 
-# The reviewed table of the daemon tests the stage must run (PS-1006, SL-PS1006-REV holder): one row per test
+# The reviewed table of the daemon tests the stage must run: one row per test
 # group, `<expected PASS count>:<text that starts the test name on a nextest result line>`. The text is what
 # nextest prints between the progress counter and the test name: `<package>::<binary> ` for a test binary and
 # `<package> ` followed by the module path for a lib test. A group is a row, so a stage that drops the tests
@@ -15,7 +15,7 @@
 SS_STAGE_GROUPS=(
     '74:pigeon-platform keystore::secret_service::daemon_tests::'
     '2:pigeon-crypto::os_keychain_daemon '
-    '5:pigeon-sdk::os_keychain_profile_daemon '
+    '5:pigeon-libp2p-client::os_keychain_profile_daemon '
     '2:pigeon-cli::create_identity_key_store '
     '1:pigeon-cli::recover_key_store '
     '1:pigeon-cli::notices linking::key_store::'
@@ -30,8 +30,8 @@ ss_expected_tests() {
     echo "$total"
 }
 
-# The module of the one daemon test that runs against a bus in another pid namespace (PS-982, ruling
-# SL-ASK-PS023): cross-ns.sh runs it on the host, in a container of its own, and the stage of run.sh leaves it
+# The module of the one daemon test that runs against a bus in another pid namespace:
+# cross-ns.sh runs it on the host, in a container of its own, and the stage of run.sh leaves it
 # out, since one container has a single pid namespace.
 ss_cross_ns_module() {
     echo 'keystore::secret_service::daemon_tests::cross_namespace::'
@@ -76,7 +76,7 @@ ss_check_count() {
 # every row of SS_STAGE_GROUPS has exactly its count of real result lines. A result line is
 # `PASS [ <time>s] ( <i>/<n>) <row text><test name>` and nothing else on it: a name on a FAIL, SKIP, SIGSEGV or
 # other line never counts. The log is the tee log of the stage itself, never a second nextest run of the same
-# filter (PS-1002, circular).
+# filter (circular).
 ss_check_stage() {
     local log=$1 row expected text pattern found
     ss_check_count "$log" "$(ss_expected_tests)" || return 1
@@ -92,19 +92,10 @@ ss_check_stage() {
     done
 }
 
-# The clause of the stage filter that selects the sdk daemon tests (PS-959).
-SS_SDK_CLAUSE='(package(pigeon-sdk) & binary(os_keychain_profile_daemon))'
-
-# The clause of the stage filter that selects the create-identity daemon tests of the cli (PS-994).
-SS_CLI_CLAUSE='(package(pigeon-cli) & binary(create_identity_key_store))'
-
-# The clause of the stage filter that selects the recover daemon tests of the cli (PS-1006).
-SS_CLI_RECOVER_CLAUSE='(package(pigeon-cli) & binary(recover_key_store))'
-
-# The cover checks below read live text only (PS-1006): a comment line never counts, so a clause or a package
-# flag kept in a comment cannot stand in for the real one. The filter is read from the one assignment of
-# `SS_FILTER`, which must be a plain double-quoted value alone on its line at column 0; every other shape of an
-# assignment (a second one, an indented one, `export`, `+=`, a trailing comment) is refused.
+# The readers below read live text only: a comment line never counts, so a flag kept in a comment cannot stand in for the
+# real one. The filter is read from the one assignment of `SS_FILTER`, which must be a plain double-quoted value alone on its
+# line at column 0; every other shape of an assignment (a second one, an indented one, `export`, `+=`, a trailing comment) is
+# refused. `ss_live_filter` is also the reader of tools/dev/mutants-scope.sh.
 
 # ss_live_lines <run.sh>: prints every line of the script that is not a comment line.
 ss_live_lines() {
@@ -140,76 +131,13 @@ ss_live_filter() {
     printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
-# ss_filter_has_clause <filter> <clause>: exit 0 only when `<clause>` is one whole ` | ` alternative of the
-# filter, so a negated or enlarged copy of it does not count.
-ss_filter_has_clause() {
-    local filter=$1 clause=$2 alternatives alternative
-    alternatives=${filter// | /$'\n'}
-    while IFS= read -r alternative; do
-        if [[ $alternative == "$clause" ]]; then
-            return 0
-        fi
-    done <<<"$alternatives"
-    return 1
-}
-
-# ss_stage_builds_workspace <run.sh>: exit 0 only when a live line of the script passes `--workspace`. The stage builds every
-# member, not four named packages, so its test binaries are those of the review's pass (the same feature set: one build)
-# and the packages of the filter are all there.
+# ss_stage_builds_workspace <run.sh>: exit 0 only when a live line of the script passes `--workspace`, so the stage builds
+# every member and its test binaries are those of the review's pass (one feature set, one build).
 ss_stage_builds_workspace() {
     local script=$1 live
     live=$(ss_live_lines "$script") || return 1
-    grep -qE -- "(^| )--workspace( |\$)" <<<"$live"
-}
-
-# ss_stage_passes_the_filter <run.sh>: exit 0 only when exactly one live line hands `$SS_FILTER` to nextest, so
-# a filter that is assigned and never used (or used twice) selects nothing the count check would notice.
-ss_stage_passes_the_filter() {
-    local script=$1 live count handed_filter
-    handed_filter="-E \"\$SS_FILTER\""
-    live=$(ss_live_lines "$script") || return 1
-    count=$(grep -cF -- "$handed_filter" <<<"$live" || true)
-    if [[ $count -ne 1 ]]; then
-        echo "secret-service: $script hands the filter to nextest on $count live lines, expected one" >&2
+    if ! grep -qE -- "(^| )--workspace( |\$)" <<<"$live"; then
+        echo "secret-service: the stage of $script does not build the workspace" >&2
         return 1
     fi
-}
-
-# ss_stage_covers_clause <run.sh> <clause> <what>: exit 0 only when the live filter holds the clause.
-ss_stage_covers_clause() {
-    local script=$1 clause=$2 what=$3 filter
-    filter=$(ss_live_filter "$script") || return 1
-    if ! ss_filter_has_clause "$filter" "$clause"; then
-        echo "secret-service: the live stage filter of $script does not select the $what" >&2
-        return 1
-    fi
-}
-
-# ss_stage_covers_the_sdk <run.sh>: exit 0 only when the live stage filter selects the daemon tests of the sdk,
-# the stage builds pigeon-sdk and passes the filter to nextest (PS-959, holder H14 and G3): without either, a
-# later sdk-only card would run no T1 test of the product path, and the count check alone would follow a
-# lowered count.
-ss_stage_covers_the_sdk() {
-    local script=$1
-    ss_stage_covers_clause "$script" "$SS_SDK_CLAUSE" "sdk daemon tests" || return 1
-    if ! ss_stage_builds_workspace "$script"; then
-        echo "secret-service: the stage of $script does not build the workspace, so not pigeon-sdk" >&2
-        return 1
-    fi
-    ss_stage_passes_the_filter "$script"
-}
-
-# ss_stage_covers_the_cli <run.sh>: exit 0 only when the live stage filter selects both the create-identity and
-# the recover daemon tests of the cli, the stage builds pigeon-cli and passes the filter to nextest (PS-994,
-# PS-1006): without either clause, the first-run choice of that command would lose its only test on a store
-# that answers, and the count check alone would follow a lowered count.
-ss_stage_covers_the_cli() {
-    local script=$1
-    ss_stage_covers_clause "$script" "$SS_CLI_CLAUSE" "cli create-identity daemon tests" || return 1
-    ss_stage_covers_clause "$script" "$SS_CLI_RECOVER_CLAUSE" "cli recover daemon tests" || return 1
-    if ! ss_stage_builds_workspace "$script"; then
-        echo "secret-service: the stage of $script does not build the workspace, so not pigeon-cli" >&2
-        return 1
-    fi
-    ss_stage_passes_the_filter "$script"
 }

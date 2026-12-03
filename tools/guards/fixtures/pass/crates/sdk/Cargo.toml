@@ -15,5 +15,4 @@ pigeon-core = { path = "../core" }
 pigeon-crypto = { path = "../crypto" }
 pigeon-proto = { path = "../proto" }
 pigeon-store = { path = "../store" }
-pigeon-net = { path = "../net" }
 pigeon-platform = { path = "../platform" }

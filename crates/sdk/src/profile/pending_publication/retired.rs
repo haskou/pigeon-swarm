@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The retired one-time prekeys as the profile keeps them: the record
 //! `publication.retired.v1` with the exact bytes it was read from, and the wipe
-//! of the keys whose 30 days have passed (spec section 1, rows "Re-sign window
-//! and publication exits" and "O2 re-sign retires the replaced batch keys"; ADR
-//! 0014 section 2.9). The list, its rules and its layout are
+//! of the keys whose 30 days have passed (ADR 0014 section 8, rows "Re-sign
+//! window and publication exits: values" and "O2 re-sign retires the replaced
+//! batch keys", and section 2.9). The list, its rules and its layout are
 //! `pigeon_core::registration::retired`.
 //!
 //! A write compares and swaps the exact bytes that were read, so a lost race is

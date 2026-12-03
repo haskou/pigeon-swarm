@@ -70,8 +70,7 @@ impl TemporaryDeviceAuthKey {
 mod tests {
     use super::*;
     use crate::random::tests::with_planted_r;
-
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+    use crate::test_support::assert_zeroize_on_drop;
 
     /// Binds the hand-written marker to the real field type, like the other
     /// secret types.

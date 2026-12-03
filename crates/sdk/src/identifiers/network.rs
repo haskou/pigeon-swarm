@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The id of a network (spec section 3.6.4).
+//! The id of a network (ADR 0011 section 2.6.4).
 
 use std::fmt;
 

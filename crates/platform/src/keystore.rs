@@ -461,11 +461,12 @@ mod tests {
         assert_eq!(KeyLocator::default().bytes(), &[] as &[u8]);
     }
 
+    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+
     #[test]
     fn the_raw_output_buffer_is_a_zeroizing_heap_block() {
         // Binds the field type: the test stops compiling if the buffer stops
         // being a boxed `Zeroizing` block (ADR 0008 section 2.7 rule 1).
-        fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
         const _: fn(RawOutput) -> Box<Zeroizing<[u8; RawOutput::CAPACITY]>> =
             |RawOutput { buffer, length: _ }| buffer;
         assert_zeroize_on_drop::<Zeroizing<[u8; RawOutput::CAPACITY]>>();
@@ -475,7 +476,6 @@ mod tests {
     fn the_t1_value_is_a_zeroizing_heap_block() {
         // Binds the field type: the test stops compiling if the value stops
         // being a boxed `Zeroizing` block (ADR 0008 section 2.7 rules 3 and 5).
-        fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
         const _: fn(T1Value) -> Box<Zeroizing<[u8; T1Value::LEN]>> = |T1Value { bytes }| bytes;
         assert_zeroize_on_drop::<T1Value>();
         assert_zeroize_on_drop::<Zeroizing<[u8; T1Value::LEN]>>();

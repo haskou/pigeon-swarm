@@ -197,14 +197,8 @@ disallowed-methods = [
   { path = "rustix::rand::getrandom_uninit", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
   { path = "libc::getrandom", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
   { path = "libc::getentropy", reason = "reads the operating system directly; ADR 0013 section 3.1 rule 4 allows only the draw functions of DRAW_SITES" },
-  { path = "rand_pcg::Lcg128Xsl64::new", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
-  { path = "rand_pcg::Lcg128Xsl64::from_state", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
-  { path = "rand_pcg::Lcg128CmDxsm64::new", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
-  { path = "rand_pcg::Lcg128CmDxsm64::from_state", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
-  { path = "rand_pcg::Lcg64Xsh32::new", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
-  { path = "rand_pcg::Lcg64Xsh32::from_state", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
-  { path = "rand_pcg::Mcg128Xsl64::new", reason = "builds a generator from a seed or from another generator; a seeded generator is user-space state (ADR 0013 section 3.1 rule 4)" },
   # ---- crate-specific entries: edit only below this line ----
+  # Rows that name items of crypto, core, store or platform are repeated in crates/libp2p-client/clippy.toml.
   # ---- file bans: begin (hand-written; the cases of tools/guards/tests/clippy_bans.rs read this block) ----
   { path = "std::fs::write", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },
   { path = "std::fs::remove_file", reason = "writes or removes a file outside the key-file store and the platform adapter; a key file, a database or a link to one can be truncated or replaced; go through pigeon_store or pigeon_platform::key_files" },

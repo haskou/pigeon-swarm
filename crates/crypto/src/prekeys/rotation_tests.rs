@@ -16,6 +16,7 @@ use crate::device_bundle::sign_device_bundle;
 use crate::keys::test_support;
 use crate::mothers;
 use crate::prekey_batch::generate_one_time_prekeys;
+use crate::test_support::assert_zeroize_on_drop;
 
 const GENERATED_AT: u64 = 1_700_000_000_000;
 const ROTATED_AT: u64 = 1_710_000_000_000;
@@ -341,7 +342,6 @@ fn the_grace_constant_is_thirty_days() {
 /// becomes a libsignal record or plain bytes, this does not compile.
 #[test]
 fn the_retired_private_keys_stay_in_wiped_blocks() {
-    fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
     const _: fn(RetiredPrekeys) -> (SignedPrekeySecret, KyberPrekeySecret) =
         |RetiredPrekeys {
              signed,

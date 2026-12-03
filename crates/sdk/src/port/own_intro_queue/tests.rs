@@ -8,7 +8,7 @@
 use std::fmt;
 
 use super::OwnIntroQueue;
-use crate::profile::{capability::tests::assert_not_impl, devices::own_observation::tests::Scene};
+use crate::{profile::devices::own_observation::tests::Scene, test_type_probes::assert_not_impl};
 
 assert_not_impl!(OwnIntroQueue, Clone);
 assert_not_impl!(OwnIntroQueue, Copy);

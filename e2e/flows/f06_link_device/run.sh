@@ -9,7 +9,7 @@
 # replicate (PS-032). No write key is handed between devices and no message is
 # composed from the core primitives: every message goes through the product's
 # `Messenger`.
-# The test is crates/sdk/tests/f06_link_device.rs; in order it checks:
+# The test is crates/libp2p-client/tests/f06_link_device.rs; in order it checks:
 #
 #   - the invitation of the new device on a node and its text code (the QR);
 #   - the existing device reads the code as scanned, confirms the safety number
@@ -52,7 +52,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd -P)
 cd "$ROOT"
 sdk_rc=0
 # shellcheck disable=SC2016 # the script is the text of `sh -c`: its variables expand in the container
-sdk_command='just node-prebuild && PIGEON_NODE_BIN="$CARGO_TARGET_DIR/prebuilt/pigeon-node" cargo nextest run --no-fail-fast --locked -p pigeon-sdk -E "binary(f06_link_device)"'
+sdk_command='just node-prebuild && PIGEON_NODE_BIN="$CARGO_TARGET_DIR/prebuilt/pigeon-node" cargo nextest run --no-fail-fast --locked -p pigeon-libp2p-client -E "binary(f06_link_device)"'
 ./dev sh -c "$sdk_command" || sdk_rc=$?
 # The CLI step runs after the SDK test, whatever the test did, so one run shows both.
 cli_rc=0

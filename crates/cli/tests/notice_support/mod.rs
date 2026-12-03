@@ -23,11 +23,11 @@ pub mod node_process;
 use std::path::{Path, PathBuf};
 
 use pigeon_crypto::{identity_records::RecordSigner, seed::Seed};
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    Confirmation, DeviceAccount, DeviceFingerprint, DeviceIdentity, Libp2pConnector,
-    OwnDeviceEvents, Profile, PublishRequest, RecoveryCandidate, RegistrationId, SEED_GROUP_LEN,
-    begin_identity,
+    Confirmation, DeviceAccount, DeviceFingerprint, DeviceIdentity, OwnDeviceEvents, Profile,
+    PublishRequest, RecoveryCandidate, RegistrationId, SEED_GROUP_LEN, begin_identity,
     own_recheck::{UniformDraw, check_own_device_list},
     recovery::begin_recovery_in,
 };

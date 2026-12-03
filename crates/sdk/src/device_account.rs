@@ -6,8 +6,8 @@
 //! for that in the SDK operation, and no front end may skip it, so the SDK never hands the core
 //! account to a dependent. A dependent gets a [`DeviceAccount`], which says which account and
 //! device it is, can be given back to the SDK operations that need the keys, and gives nothing else
-//! out. The seed has one exit, the display of a new account (spec section 3.4.3), and it is not
-//! here.
+//! out. The seed has one exit, the display of a new account (ADR 0001 section 2.7.2 item 3), and
+//! it is not here.
 //!
 //! The handle has no `Debug`, `Clone`, `Display` or `Serialize` and no conversion to or from the
 //! core account: the ways to the core account, the seed and the identity key are the `pub(crate)`

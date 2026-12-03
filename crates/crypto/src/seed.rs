@@ -213,8 +213,8 @@ pub(crate) fn is_seed_byte(byte: u8) -> bool {
     byte.is_ascii_digit() || byte.is_ascii_lowercase()
 }
 
-/// A set of the display groups of a seed (`0..16`, spec §1 "Seed
-/// confirmation"), by index only, never a character: the groups that a
+/// A set of the display groups of a seed (`0..16`, ADR 0001 section 2.14, row
+/// "Seed confirmation"), by index only, never a character: the groups that a
 /// [`SeedError::CheckMismatch`] names (spec §3.13.1). Bit `g` of the mask is
 /// group `g`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,14 +249,13 @@ impl core::fmt::Display for SeedGroups {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::assert_zeroize_on_drop;
 
     const VECTOR_ONE: &[u8; SEED_LEN] =
         b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
     /// Vector 1 with its check letters (`tests/vectors/seed_check_letters.txt`).
     const VECTOR_ONE_CHECKED: &[u8; 80] =
         b"abcdpefghwijkl1mnopqqrstmuvwxzyz01v2345n6789labcdhefgh5ijklsmnopgqrstcuvwxayz012";
-
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
 
     /// The `ZeroizeOnDrop` marker on `Seed` is hand-written, so this test binds
     /// the field type: if the field stops being the wiping `SeedBlock` this does

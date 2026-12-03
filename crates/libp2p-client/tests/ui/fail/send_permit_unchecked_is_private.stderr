@@ -1,0 +1,10 @@
+error[E0624]: associated function `unchecked` is private
+ --> tests/ui/fail/send_permit_unchecked_is_private.rs:6:31
+  |
+6 |     let _permit = SendPermit::unchecked();
+  |                               ^^^^^^^^^ private associated function
+  |
+ ::: $WORKSPACE/crates/sdk/src/mailbox_vault/send_permit.rs
+  |
+  |     pub(super) const fn unchecked() -> Self {
+  |     --------------------------------------- private associated function defined here

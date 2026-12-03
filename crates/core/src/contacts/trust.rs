@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The Verified and changed rules of a contact: the one pure function
-//! [`decide`] (spec section 3.2 and 3.6.6 item 3, flow F09) and the one token
-//! [`TrustVerdict`] it returns (ADR 0028 section 2.6).
+//! [`decide`] (ADR 0025 section 10, "Verification"; ADR 0011 section 2.8; flow
+//! F09) and the one token [`TrustVerdict`] it returns (ADR 0028 section 2.6).
 //!
 //! [`decide`] reads the state the store holds for one contact ([`TrustRead`])
 //! and one [`TrustStep`] (a verify or a reconfirm the user typed a number for,
@@ -344,7 +344,7 @@ impl SendGate {
 }
 
 /// A verified contact marked changed gets no send until the user reconfirms
-/// (spec section 3.2 and section 3.6.6 item 3).
+/// (ADR 0025 section 10, "Verification").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("the contact is verified and its identity changed")]
 pub struct VerifiedIdentityChanged;

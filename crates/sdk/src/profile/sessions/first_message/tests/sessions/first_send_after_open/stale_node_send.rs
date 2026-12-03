@@ -162,7 +162,10 @@ async fn a_stale_node_lets_a_send_reach_a_revoked_key_until_it_serves_the_revoki
     let stale_node = the_node_of(&mut bob);
     let (directory, mesh) = (Arc::clone(&stale_node.directory), stale_node.mesh.clone());
     let messenger = Messenger::new(stale_node, &alice.profile, clock()).unwrap();
-    let address = format!("/ip4/10.0.0.1/tcp/4001/p2p/{}", libp2p::PeerId::random());
+    let address = format!(
+        "/ip4/10.0.0.1/tcp/4001/p2p/{}",
+        crate::test_network::fixed_peer_id(1)
+    );
     let mut inbox = messenger
         .publish_inbox(
             &SdkNetworkId::from_proto(public()),
@@ -258,7 +261,10 @@ async fn a_product_send_whose_list_revokes_the_device_confirms_none_of_its_messa
     let node = the_node_of(&mut bob);
     let mesh = node.mesh.clone();
     let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
-    let address = format!("/ip4/10.0.0.1/tcp/4001/p2p/{}", libp2p::PeerId::random());
+    let address = format!(
+        "/ip4/10.0.0.1/tcp/4001/p2p/{}",
+        crate::test_network::fixed_peer_id(1)
+    );
     let mut inbox = messenger
         .publish_inbox(
             &SdkNetworkId::from_proto(public()),

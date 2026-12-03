@@ -7,30 +7,6 @@ use pigeon_store::error::{MailboxError, StoreError};
 use pigeon_store::own_mailboxes;
 use pigeon_store::own_mailboxes::{advance, advance_in, create, load};
 
-/// Probe by method resolution: the inherent constant exists only for a type
-/// that implements the trait, so a type without it reads `false`.
-macro_rules! implements {
-    ($type:ty, $bound:path) => {{
-        struct Probe<T>(std::marker::PhantomData<T>);
-        #[allow(
-            dead_code,
-            reason = "used only where the type does not implement the trait"
-        )]
-        trait Otherwise {
-            const YES: bool = false;
-        }
-        impl<T> Otherwise for Probe<T> {}
-        #[allow(
-            dead_code,
-            reason = "read only where the type implements the trait; the other expansions use the fallback"
-        )]
-        impl<T: $bound> Probe<T> {
-            const YES: bool = true;
-        }
-        <Probe<$type>>::YES
-    }};
-}
-
 #[test]
 fn an_in_memory_mailbox_holds_the_given_keys_network_and_version() {
     let (mailbox_key, write_key) = unhedged_keys();
@@ -72,16 +48,6 @@ fn an_in_memory_mailbox_keeps_its_public_halves_in_canonical_form() {
             .serialize(),
         write_bytes
     );
-}
-
-#[test]
-fn an_in_memory_mailbox_cannot_be_copied_or_printed() {
-    assert!(!implements!(own_mailboxes::OwnMailbox, Clone));
-    assert!(!implements!(own_mailboxes::OwnMailbox, std::fmt::Debug));
-    assert!(!implements!(own_mailboxes::OwnMailbox, std::fmt::Display));
-    // The negative control of the probe: a type that has the traits reads true.
-    assert!(implements!(own_mailboxes::Advance, Clone));
-    assert!(implements!(own_mailboxes::Advance, std::fmt::Debug));
 }
 
 #[test]

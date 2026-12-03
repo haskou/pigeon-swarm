@@ -29,6 +29,7 @@ use crate::linking::{
         seal_payload_with_binding,
     },
 };
+use crate::test_type_probes::assert_zeroize_on_drop;
 
 const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 
@@ -619,7 +620,6 @@ fn n6_the_same_blob_served_again_in_a_later_round_keeps_the_first() {
 /// added later must be classified here.
 #[test]
 fn the_secret_fields_of_an_accepted_provisioning_are_wiped_holders() {
-    fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
     /// The secret fields of `AcceptedProvisioning`.
     type ProvisioningSecrets = (
         Seed,

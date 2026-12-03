@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-libp2p-client"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+pigeon-sdk = { path = "../sdk" }
+pigeon-core = { path = "../core" }
+pigeon-crypto = { path = "../crypto" }
+pigeon-proto = { path = "../proto" }
+pigeon-net = { path = "../net" }
+pigeon-platform = { path = "../platform" }
+
+# The dev-only edge with no feature of ADR 0004 section 9.
+[dev-dependencies]
+pigeon-store = { path = "../store" }

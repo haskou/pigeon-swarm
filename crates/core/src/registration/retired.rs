@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one-time prekeys a replaced batch left behind (exits O1 and O2 of spec
-//! section 1, "Re-sign window and publication exits"; ADR 0014 section 2.9),
-//! kept 30 days after the new batch is published and then wiped.
+//! The one-time prekeys a replaced batch left behind (exits O1 and O2 of ADR
+//! 0014 section 8, "Re-sign window and publication exits: values", and section
+//! 2.9), kept 30 days after the new batch is published and then wiped.
 //!
 //! - **Stamp 0 is "not yet published".** An id enters at stamp 0 when its batch
 //!   is replaced and is stamped with the time of the finish; it is never due at
@@ -30,8 +30,8 @@ pub const NOT_YET_PUBLISHED: u64 = 0;
 
 /// How long the private half of a retired one-time prekey is kept after the
 /// batch that replaced it was published: the 30 days that also bound a retired
-/// static pair (spec section 1, decision row "Re-sign window and publication
-/// exits", exit O1; ADR 0014 section 2.6.1).
+/// static pair (ADR 0014 section 8, decision row "Re-sign window and
+/// publication exits: values", exit O1, and section 2.6.1).
 pub const KEEP_SECONDS: u64 = RETIRED_STATIC_PREKEY_GRACE.as_secs();
 
 /// Why a retired list is not a record. No variant carries record bytes.

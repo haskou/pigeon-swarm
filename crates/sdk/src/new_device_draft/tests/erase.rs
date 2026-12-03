@@ -5,7 +5,6 @@
 use crate::identifiers::NetworkId as SdkNetworkId;
 use pigeon_crypto::clock::Clock;
 use pigeon_platform::clock::SystemClock;
-use zeroize::ZeroizeOnDrop;
 
 use super::{Drafted, drafted, drafter, seed};
 use crate::test_network::network;
@@ -13,6 +12,7 @@ use crate::{
     linking::{DeviceDrafter, ProvisionedSeed},
     mailbox_vault::MailboxVault,
     new_device_draft::secrets::{Secrets, locked},
+    test_type_probes::assert_wiped_on_drop,
 };
 use pigeon_store::error::{KeyFileError, StoreError};
 
@@ -100,8 +100,6 @@ fn full() -> Drafted {
     drafted
 }
 
-fn zeroizes<T: ZeroizeOnDrop>(_: &T) {}
-
 /// The check that an erase is observable at all: a fresh draft holds every
 /// item, so the tests below do not pass on an empty draft.
 #[test]
@@ -131,10 +129,10 @@ fn every_secret_item_zeroizes_on_drop() {
         mailboxes: _,
         registrations: _,
     } = &*secrets;
-    zeroizes(password.as_ref().unwrap());
-    zeroizes(root_key.as_ref().unwrap());
-    zeroizes(database_key.as_ref().unwrap());
-    zeroizes(device_key.as_ref().unwrap());
+    assert_wiped_on_drop(password.as_ref().unwrap());
+    assert_wiped_on_drop(root_key.as_ref().unwrap());
+    assert_wiped_on_drop(database_key.as_ref().unwrap());
+    assert_wiped_on_drop(device_key.as_ref().unwrap());
 }
 
 #[test]

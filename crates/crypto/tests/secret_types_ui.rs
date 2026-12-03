@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Compile-fail tests for the secret-type policy (spec §3.4.3).
+//! Compile-fail tests for the secret-type policy (ADR 0001 section 2.7.2 item
+//! 3).
 //!
 //! `tests/ui/fail/<type>_<trait>.rs` each try one forbidden operation (`Debug`,
 //! `Display`, `Serialize`, `Deserialize`, `Clone`, `Copy`, `PartialEq`, `Hash`

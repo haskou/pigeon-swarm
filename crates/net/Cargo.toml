@@ -10,7 +10,7 @@ publish.workspace = true
 
 # The `libp2p` request-response codecs of
 # `/pigeon/directory/0` and `/pigeon/mailbox/1` live here, so that
-# `pigeon-node` and `pigeon-sdk` both use one copy. `libp2p` is the same
+# `pigeon-node` and `pigeon-libp2p-client` both use one copy. `libp2p` is the same
 # workspace dependency the other two use; ADR 0004 section 6 and
 # `tools/guards/crypto-exceptions.txt` place this crate below the `libp2p`
 # facade as well.

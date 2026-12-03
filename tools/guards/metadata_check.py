@@ -34,17 +34,18 @@ pigeon-win32:
 pigeon-image:
 pigeon-crypto: pigeon-proto pigeon-platform
 pigeon-store: pigeon-crypto pigeon-proto pigeon-platform pigeon-core
-pigeon-net: pigeon-crypto pigeon-proto pigeon-platform
+pigeon-net: pigeon-proto
 pigeon-core: pigeon-crypto pigeon-proto pigeon-image
 pigeon-new-device: pigeon-crypto pigeon-proto pigeon-core
-pigeon-sdk: pigeon-core pigeon-crypto pigeon-proto pigeon-store pigeon-net pigeon-platform pigeon-new-device
+pigeon-sdk: pigeon-core pigeon-crypto pigeon-proto pigeon-store pigeon-platform pigeon-new-device
+pigeon-libp2p-client: pigeon-sdk pigeon-core pigeon-crypto pigeon-proto pigeon-net pigeon-platform
 pigeon-client: pigeon-sdk pigeon-platform
-pigeon-cli: pigeon-sdk pigeon-platform
+pigeon-cli: pigeon-sdk pigeon-libp2p-client pigeon-platform
 pigeon-sdk-node: pigeon-sdk
 pigeon-node: pigeon-proto pigeon-crypto pigeon-net pigeon-platform
 """)
-# (crate, dependency, feature): allowed only as a dev-dependency with exactly that feature.
-DEV_ONLY_EDGES = [("pigeon-crypto", "pigeon-crypto", "test-support"), ("pigeon-cli", "pigeon-crypto", "test-support"), ("pigeon-sdk", "pigeon-sdk", "test-support")]
+# (crate, dependency, feature): allowed only as a dev-dependency with exactly that feature; "" is no feature.
+DEV_ONLY_EDGES = [("pigeon-crypto", "pigeon-crypto", "test-support"), ("pigeon-cli", "pigeon-crypto", "test-support"), ("pigeon-sdk", "pigeon-sdk", "test-support"), ("pigeon-libp2p-client", "pigeon-store", "")]
 # Test harnesses: a dev-dependency only, so no product build contains them.
 TEST_HARNESS = "proptest trybuild wasm-bindgen-test".split()
 CRYPTO_PATTERNS = """libsignal-* openmls* libcrux* hpke hpke-rs* snow aes* chacha20* xchacha20* salsa20 xsalsa20poly1305
@@ -197,8 +198,8 @@ def check_dependencies(members):
                 features = strings(dep["features"], "dependency features")
                 if feature is None:
                     flag("direction", name, f"depends on {dep_name} ({kind}), against spec 2.2; allowed: [{', '.join(allowed)}]")
-                elif not (kind == "dev" and not dep.get("target") and features == [feature]):
-                    flag("direction", name, f"depends on {dep_name} ({kind}, features [{', '.join(features)}]): ADR 0004 section 9 allows this edge only under [dev-dependencies] with features = [\"{feature}\"]")
+                elif not (kind == "dev" and not dep.get("target") and features == ([feature] if feature else [])):
+                    flag("direction", name, f"depends on {dep_name} ({kind}, features [{', '.join(features)}]): ADR 0004 section 9 allows this edge only under [dev-dependencies] with features = {json.dumps([feature] if feature else [])}")
             if dep.get("path") and directories.get(dep_name) != real(dep["path"]):
                 flag("path-dep", name, f"path dependency on {dep_name} ({kind}) at {dep['path']}, which is not a workspace member: only members may be path dependencies (no local helpers, no spike code)")
             if name != CRYPTO_CRATE and matches(CRYPTO_PATTERNS, dep_name):

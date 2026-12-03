@@ -1,0 +1,5 @@
+error[E0451]: fields `signer`, `account_id` and `device_id` of struct `IntroSigner` are private
+ --> tests/ui/fail/intro_signer_made_by_hand.rs:7:36
+  |
+7 |     let _another = IntroSigner { ..signer };
+  |                                    ^^^^^^ fields `signer`, `account_id` and `device_id` are private

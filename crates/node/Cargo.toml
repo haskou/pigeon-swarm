@@ -26,7 +26,7 @@ path = "src/main.rs"
 # `pigeon_crypto::random::node_challenge_nonce` (ADR 0013 row 12); the node
 # names no random-number crate.
 # `pigeon-platform` (ADR 0004 decision 3): `harden_process` and the
-# `SSLKEYLOGFILE` refusal run first in `main` (spec §3.4.4).
+# `SSLKEYLOGFILE` refusal run first in `main` (ADR 0001 section 2.7.2 item 4).
 [dependencies]
 clap = { workspace = true }
 libp2p = { workspace = true }

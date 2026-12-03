@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The account number of the existing device at step 3 (spec sections 3.2 and
-//! 3.6.4; ADR 0025 section 2.8.4): the check code of the device's own account,
+//! The account number of the existing device at step 3 (ADR 0025 section 10
+//! step 3 and section 2.8.4): the check code of the device's own account,
 //! shown only while a linking is pending, and never the step-2 check code of
 //! the temporary account.
 

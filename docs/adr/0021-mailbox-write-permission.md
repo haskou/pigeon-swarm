@@ -1655,7 +1655,7 @@ Status of what other work builds; the rules themselves are in the spec.
   deadline and the delay draw with modulo bias stay with the rotation and the bounded draw.
   **Built: the rotation.** Its tests, by name (sdk: `crates/sdk/src/messenger/rotation_run/tests/` and
   `rotation_run/grant_queue/tests/`; store:
-  `crates/store/src/rotation_mark/tests/decode.rs` and `stored.rs`; core: `crates/core/src/rotation/rounds/tests/`; real node: `crates/sdk/tests/it/rotation_run.rs`): a rotation
+  `crates/store/src/rotation_mark/tests/decode.rs` and `stored.rs`; core: `crates/core/src/rotation/rounds/tests/`; real node: `crates/libp2p-client/tests/it/rotation_run.rs`): a rotation
   before the deadline, `a_round_before_its_deadline_is_not_rotated`, with
   `a_round_whose_deadline_passed_while_the_app_was_closed_is_rotated_at_the_next_open`,
   `a_round_whose_deadline_passes_while_the_app_stays_open_is_rotated_by_the_next_run` and the driver tests of `driver.rs`; a grant
@@ -1689,7 +1689,7 @@ Status of what other work builds; the rules themselves are in the spec.
   **Built: the grants to siblings.** The step is `crates/sdk/src/profile/sibling_grant_send.rs` (one own-list fetch,
   then per sibling the seal of `crates/sdk/src/profile/sessions/device_send/own_account.rs` and the intro write); the run calls it
   once per round after the queueing. Its tests, by name (sdk: `crates/sdk/src/profile/sibling_grant_send/tests/` and
-  `crates/sdk/src/messenger/rotation_run/tests/siblings.rs`; real node: `crates/sdk/tests/it/sibling_grant.rs` and
+  `crates/sdk/src/messenger/rotation_run/tests/siblings.rs`; real node: `crates/libp2p-client/tests/it/sibling_grant.rs` and
   `sibling_rotation.rs`): a grant to a sibling that the verified `DeviceList` does not list active,
   `a_sibling_the_served_list_revokes_gets_no_blob_and_the_active_one_does`,
   `a_sibling_the_observed_set_revokes_gets_no_blob_when_a_stale_node_lists_it_active`,
@@ -2340,7 +2340,7 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   (user delegated 2026-11-08); a relay and a node that collude are a global observer, out of scope
   by threat model section 2. **Pins** (the two-connection rule this bound rests on):
   `registering_and_reading_use_class_u_and_the_intro_queue_class_n_never_the_same_connection` (`crates/sdk/tests/it/messenger.rs`),
-  `two_connections_to_one_node_have_two_client_peer_ids_and_the_same_node_peer_id` (`crates/sdk/tests/node_wire.rs`). Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
+  `two_connections_to_one_node_have_two_client_peer_ids_and_the_same_node_peer_id` (`crates/libp2p-client/tests/node_wire.rs`). Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **The clear sender header** (v1) lets a node that holds several mailboxes guess owners by who writes where and
   when (traffic analysis); sealed sender removes it. **Closer: PS-1081 (slice M4, Gate M4)**, placed before the v1 release gate (user delegated 2026-11-08); Q14 (7) and the clear-header link of 2.6 end with it.
   **Bound:** the header names the sender's identity key and device id and nothing of the content. **Pins:**
@@ -2420,7 +2420,7 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   confirms and so deletes a blob that can never open in the round it classes it, and one that opened only after the caller
   took the outcome, so garbage does not keep its share of the blob and byte cap of the mailbox. Pinned by
   `a_garbage_blob_from_a_grantee_is_confirmed_and_deleted` and `a_first_page_of_64_never_opening_blobs_is_confirmed_and_the_65th_is_read_on_the_next_poll`
-  (`crates/sdk/tests/node_wire/receiver/`), `a_garbage_intro_blob_is_confirmed_and_deleted_by_the_device_key_confirm`
+  (`crates/libp2p-client/tests/node_wire/receiver/`), `a_garbage_intro_blob_is_confirmed_and_deleted_by_the_device_key_confirm`
   (the intro queue) and `every_receive_refusal_has_the_class_of_the_holder_table`
   (`crates/sdk/src/messenger/receiver/tests/refusal.rs`). That no one
   can attribute the garbage is a consequence of the design: the alternative, one write key per grantee, would give
@@ -2488,7 +2488,7 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
 - **Two connections per node per device** (2.13, Q5). **Bound:** a device holds at most one class U and one class N
   connection to a node, each with its own client peer id, inside the per-prefix connection limits of section 2.0. **Pins:**
   `registering_and_reading_use_class_u_and_the_intro_queue_class_n_never_the_same_connection` (`crates/sdk/tests/it/messenger.rs`),
-  `two_connections_to_one_node_have_two_client_peer_ids_and_the_same_node_peer_id` (`crates/sdk/tests/node_wire.rs`).
+  `two_connections_to_one_node_have_two_client_peer_ids_and_the_same_node_peer_id` (`crates/libp2p-client/tests/node_wire.rs`).
   **Closer:** card PS-1089 (slice M4: each class goes through its own relay hop), before Gate M4, which depends on it. Signed 2026-11-22 by the security lead under the user's delegation of 2026-11-12.
 - **Intro custody follows the pool**: if the custodian node is gone, unread intro blobs are lost with it, as its
   one-time prekeys are; senders resend through another custodian. **Bound:** only the unread blobs of that one
@@ -2516,11 +2516,11 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   sent; no message, key or account is exposed by the rules. **Bound:** at most 4 card nodes (card v2); at most 1
   `send_intro` per intro node per device per send; at most 1 own-mailbox read and 1 `Put` retry per device for each
   `DENIED`. **Pinned by:** `a_device_no_card_node_delivers_is_device_unreachable_and_the_others_are_sent`
-  (`crates/sdk/tests/it/linked_correspondents.rs`),
+  (`crates/libp2p-client/tests/it/linked_correspondents.rs`),
   `a_denied_put_reads_the_own_mailbox_on_a_class_u_connection_then_falls_back_to_intro`,
   `a_denied_put_whose_own_mailbox_read_brings_a_new_grant_is_retried_by_put` and
   `a_split_card_takes_the_intro_at_the_intro_node_and_the_reply_by_put_at_the_mailbox_node`
-  (`crates/sdk/tests/it/send/nodes.rs`).
+  (`crates/libp2p-client/tests/it/send/nodes.rs`).
 - **The type of an intro blob (a stated residual; closing card PS-1081, slice M4; signed 2026-11-14 by the security lead under the user's delegation of 2026-11-12).** The type tag
   of the ciphertext (3 for a first message, 2 for a ratchet message) sits in clear right after the envelope header, so
   the custodian of an intro queue reads the type of every blob without any size. A fallback ratchet message sent to the

@@ -8,8 +8,9 @@
 use pigeon_crypto::log_forms::{self, Watched};
 use std::path::{Path, PathBuf};
 
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
-use pigeon_sdk::{Libp2pConnector, directory::DirectoryClient, port::DirectoryConnector};
+use pigeon_sdk::{directory::DirectoryClient, port::DirectoryConnector};
 
 use super::*;
 use crate::notice_support::observe_served_list;

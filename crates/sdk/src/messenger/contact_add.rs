@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Adding a contact from its card (spec section 3.2, "Verification", and section 3.6.6; ADR 0021
-//! section 2.5; flow F09).
+//! Adding a contact from its card (ADR 0025 section 10, "Verification"; ADR 0021 section 2.5;
+//! flow F09).
 //!
 //! The card is a claim: its account id is never trusted because the card states it. The add asks
 //! every intro node of the card that answers for the `IdentityDoc` and `DeviceList` of the claimed

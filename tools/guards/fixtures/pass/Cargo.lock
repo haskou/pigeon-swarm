@@ -28,6 +28,10 @@ name = "pigeon-image"
 version = "0.0.0"
 
 [[package]]
+name = "pigeon-libp2p-client"
+version = "0.0.0"
+
+[[package]]
 name = "pigeon-net"
 version = "0.0.0"
 

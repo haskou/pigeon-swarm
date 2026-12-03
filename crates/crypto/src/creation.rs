@@ -26,11 +26,12 @@ use crate::seed::{SEED_LEN, Seed};
 use zeroize::ZeroizeOnDrop;
 
 /// Number of display groups the 64 seed characters are split into
-/// (spec §1 "Seed confirmation": 16 groups of 4).
+/// (ADR 0001 section 2.14, row "Seed confirmation": 16 groups of 4).
 pub const GROUP_COUNT: usize = 16;
 
-/// Seed characters per display group (spec §1 "Seed confirmation"); the
-/// display adds the group's check letter after them (spec §3.13.1).
+/// Seed characters per display group (ADR 0001 section 2.14, row "Seed
+/// confirmation"); the display adds the group's check letter after them (spec
+/// §3.13.1).
 pub const GROUP_LEN: usize = 4;
 
 /// The capability to make a new seed and to read the raw seed bytes: the
@@ -121,10 +122,10 @@ impl PendingSeed {
     }
 
     /// Shows the seed once: calls `show` with its 80-character checked text
-    /// and returns what it returns (ADR 0001 section 2.5, spec §3.13.3, spec
-    /// §3.4.3 exception). The text is, per display group, its [`GROUP_LEN`]
-    /// characters and then its check letter, without separators; laying it
-    /// out is the client's job.
+    /// and returns what it returns (ADR 0001 section 2.5, spec §3.13.3, ADR
+    /// 0001 section 2.7.2 item 3 exception). The text is, per display group,
+    /// its [`GROUP_LEN`] characters and then its check letter, without
+    /// separators; laying it out is the client's job.
     ///
     /// The text is built from the seed's block into a zeroizing buffer that is
     /// wiped when this call returns; the `&str` borrows it (no `String`) and
@@ -209,6 +210,7 @@ impl PendingSeed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::assert_zeroize_on_drop;
 
     const VECTOR_ONE: &[u8; 64] =
         b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -247,8 +249,6 @@ mod tests {
             .public_key()
             .expect("public key")
     }
-
-    fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
 
     /// The marker above is hand-written; this binds it to a field that
     /// really wipes (`Seed`, whose block is a `Secret`).

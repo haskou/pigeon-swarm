@@ -1080,7 +1080,8 @@ fn the_public_limits_have_the_documented_values() {
     assert_eq!(MAX_PREKEY_ID, 0x00FF_FFFF);
     // ADR 0014 section 2.8 / spec section 4.5: 100 one-time prekeys per device.
     assert_eq!(MAX_HELD_ONE_TIME_PREKEYS, 100);
-    // Spec section 1 "Seed confirmation": 16 display groups of 4 characters.
+    // ADR 0001 section 2.14 row "Seed confirmation": 16 display groups of 4
+    // characters.
     assert_eq!(GROUP_COUNT, 16);
     assert_eq!(GROUP_LEN, 4);
     // ADR 0002 section 2.5: unlock budget 250 to 3000 ms, default 1000 ms.

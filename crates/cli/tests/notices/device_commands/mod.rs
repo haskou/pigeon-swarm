@@ -44,8 +44,9 @@ use pigeon_crypto::{
     identity_records::{AccountKeys, RecordSigner, device_list::DeviceStatus},
     seed::Seed,
 };
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_sdk::{
-    DeviceFingerprint, Libp2pConnector, Profile, VerifiedOwnList, directory::DirectoryClient,
+    DeviceFingerprint, Profile, VerifiedOwnList, directory::DirectoryClient,
     port::DirectoryConnector,
 };
 

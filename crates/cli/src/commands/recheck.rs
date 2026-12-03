@@ -16,10 +16,11 @@ use std::{
     time::Duration,
 };
 
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::error_chain::chain_text;
 use pigeon_sdk::{
-    Libp2pConnector, Messenger, NetworkId, NetworkNodes, NodeRoles, PendingRotation,
-    RecheckSettings, RotationRetryCause,
+    Messenger, NetworkId, NetworkNodes, NodeRoles, PendingRotation, RecheckSettings,
+    RotationRetryCause,
     messenger::{ROTATION_TICK, RotationGrantDelivery},
 };
 

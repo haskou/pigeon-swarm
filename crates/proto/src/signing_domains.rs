@@ -108,7 +108,7 @@ const IDENTITY_KEY_SIGNING_DOMAINS: &[&[u8]] = &[
 /// key (Ed25519, the key behind its `PeerId` in that network, ADR 0003 §3.1).
 /// That key also signs the libp2p handshakes and envelopes listed in
 /// [`LIBP2P_SIGNING_CONTEXTS`], so a domain here must not be prefix-related to
-/// any of them. The sealed rendezvous record's envelope (ADR 0010 §2.3.5) is
+/// any of them. The sealed rendezvous record's envelope (ADR 0010 §2.3) is
 /// written out until `pigeon-proto` defines it.
 const NODE_KEY_SIGNING_DOMAINS: &[&[u8]] = &[b"pigeon.rendezvous-envelope.v1"];
 
@@ -132,13 +132,14 @@ const LIBP2P_SIGNING_CONTEXTS: &[&[u8]] = &[
 
 /// The `pigeon.` strings that are not signing domains: HKDF infos (spec §3.13.2),
 /// the `AccountId` hash prefix (§3.13.7) and the username index-key hash prefixes
-/// (spec §3.6.4, [A5]). The first three are defined in `pigeon-crypto`, which this
-/// crate cannot depend on, so they are written out here; the scan proves each one
-/// still exists in the code. [A7] The local-protection labels (ADR 0002 §2.6, ADR
-/// 0008 §2.8 and §2.9): the unlock and factor HKDF infos, the RFC 9380
-/// `hash_to_curve` DSTs of the peer points and the fixed inputs the TPM adapters
-/// MAC or sign. Until the factor module exists they are written only in
-/// `crates/crypto/tests/it/factor_vectors.rs`.
+/// (ADR 0001 §2.3.1, [A5]). The first three are defined in `pigeon-crypto`,
+/// which this crate cannot depend on, so they are written out here; the scan
+/// proves each one still exists in the code. [A7] The local-protection labels
+/// (ADR 0002 §2.6, ADR 0008 §2.8 and §2.9): the unlock and factor HKDF infos,
+/// the RFC 9380 `hash_to_curve` DSTs of the peer points and the fixed inputs
+/// the TPM adapters MAC or sign. They are defined in `pigeon-crypto`
+/// (`factor_construction.rs` and `kdf/combine.rs`); the vectors of
+/// `crates/crypto/tests/it/factor_vectors.rs` write the factor ones out too.
 const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.identity.v1", Kind::HkdfInfo),
     // Spec §3.13.2: the seed ξ of the ML-DSA-87 identity key.
@@ -243,7 +244,7 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.random.rotation-delay.v1", Kind::HkdfInfo),
     (b"pigeon.random.recheck-interval.v1", Kind::HkdfInfo),
     (b"pigeon.random.recheck-node.v1", Kind::HkdfInfo),
-    // [A19] ADR 0010 section 2.3.3 and 2.3.4: the per-epoch name, seal and
+    // [A19] ADR 0010 section 2.3: the per-epoch name, seal and
     // nonce keys of the sealed rendezvous record, and its hedged nonce (ADR
     // 0013 row 25). [A21] ADR 0021 §2.1 and §2.7: the mailbox id and the
     // intro queue key.
@@ -262,11 +263,10 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.store.record-set.v1", Kind::HkdfInfo),
 ];
 
-/// Registered strings that the design fixes (spec §3.6.4 and §3.13.10 [A5],
-/// ADR 0011 §2.2, ADR 0006 §2.4) but no code defines yet. Each one is also in
-/// its kind's list above. The card that writes one in the code (named in the
-/// doc of [`IDENTITY_KEY_SIGNING_DOMAINS`]; for the three handle strings)
-/// removes it here.
+/// Registered strings that the design fixes (ADR 0001 §2.3.1 and spec §3.13.10
+/// [A5], ADR 0011 §2.2, ADR 0006 §2.4) but no code defines yet. Each one is
+/// also in its kind's list above. The change that writes one in the code removes
+/// it here.
 const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.handle-entry.v1",
     "pigeon.handle-index-key.v1",
@@ -306,12 +306,13 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
 ];
 
 /// The first byte of every serialized libsignal public key that the identity
-/// key can sign, at libsignal `b2a5c30` (spec §3.6.4): `0x05` (`KeyType::Djb`,
-/// `rust/core/src/curve.rs`, signed prekeys) and the three KEM types of
-/// `rust/protocol/src/kem.rs` for Kyber prekeys, `0x07` (`KeyType::Kyber768`,
-/// cargo feature `kyber768`, off), `0x08` (`KeyType::Kyber1024`, always built
-/// and read) and `0x0A` (`KeyType::MLKEM1024`, cargo feature `mlkem1024`, the
-/// one Pigeon generates; ADR 0012 section 4).
+/// key can sign, at libsignal `b2a5c30` (ADR 0001 §2.3.1): `0x05`
+/// (`KeyType::Djb`, `rust/core/src/curve.rs`, signed prekeys) and the three KEM
+/// types of `rust/protocol/src/kem.rs` for Kyber prekeys, `0x07`
+/// (`KeyType::Kyber768`, cargo feature `kyber768`, off), `0x08`
+/// (`KeyType::Kyber1024`, always built and read) and `0x0A`
+/// (`KeyType::MLKEM1024`, cargo feature `mlkem1024`, the one Pigeon generates;
+/// ADR 0012 section 4).
 ///
 /// This is a collision deny set, not the accept set of the Kyber prekey
 /// (`directory::limits::ML_KEM_1024_KEY_TYPE`): a byte stays here as long as

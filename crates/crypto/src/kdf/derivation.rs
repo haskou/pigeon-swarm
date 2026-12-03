@@ -183,6 +183,7 @@ pub(super) fn allocate_matrix(blocks: usize) -> Result<Zeroizing<Vec<Block>>, Kd
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::assert_zeroize_on_drop;
     use zeroize::Zeroize;
 
     /// The hand-written `ZeroizeOnDrop` marker is bound to the field type: if
@@ -190,7 +191,6 @@ mod tests {
     /// not compile.
     #[test]
     fn a_pw_key_is_held_in_zeroize_on_drop_storage() {
-        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
         const _: fn(PwKey) -> Zeroizing<[u8; PW_KEY_LEN]> = |PwKey(zeroizing)| zeroizing;
         assert_zeroize_on_drop::<Zeroizing<[u8; PW_KEY_LEN]>>();
         assert_zeroize_on_drop::<PwKey>();

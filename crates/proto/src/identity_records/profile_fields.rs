@@ -78,7 +78,8 @@ pub struct ImageReference {
 
 /// `Profile` (spec §3.1): display name, the inline thumbnails of the avatar
 /// and the banner, and references to their originals. Not the username
-/// (§3.6.4). Every image is optional and independent of the others.
+/// (ADR 0011 section 2.6.4). Every image is optional and independent of the
+/// others.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Profile {
     /// The account.

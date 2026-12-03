@@ -4,7 +4,6 @@
 //! record". A real profile, real signed bundle and batch.
 
 use pigeon_crypto::{
-    device::DeviceId,
     device_auth::DeviceAuthKey,
     device_bundle::sign_device_bundle,
     prekey_batch::{PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch},
@@ -102,7 +101,7 @@ pub(super) fn publication_at(
         NODE,
         PrekeyBatchContent {
             account_id: &account_id,
-            device_id: DeviceId::new(device_id.get()).unwrap(),
+            device_id: device_id.to_crypto(),
             sequence: batch_sequence,
             one_time_prekeys: one_time,
         },

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a device-bound message carries: the payload envelope of `pigeon_proto::payload_envelope`
-//! (spec section 8 seam 1, ADR 0012 row V21) with a text entry, a write-grant entry (ADR 0021
+//! (ADR 0012 section 10.2 row V21) with a text entry, a write-grant entry (ADR 0021
 //! section 2.5, kind `0x0C`) or both, or the one own-device grant batch entry (spec section 3.8.11,
 //! kind `0x0D`, `grant_batch`), written into a `SecretPayload` with its padding and read back.
 //!

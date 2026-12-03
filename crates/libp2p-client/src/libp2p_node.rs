@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The adapter that speaks `/pigeon/mailbox/1` to a node over libp2p (TCP or QUIC, Noise, Yamux).
+//! It speaks no other version (ADR 0021 §2.12), and no code of this crate sends
+//! `/pigeon/mailbox/0`.
+//!
+//! Each [`Libp2pNode`] owns one swarm with a fresh in-memory identity and one connection to one
+//! node. The node peer id that goes into a signed proof is the one the handshake authenticated: the
+//! address must end in `/p2p/<peer-id>`, libp2p refuses a node that proves another id, and no peer
+//! id is ever taken from a message.
+//!
+//! The connection class is a type parameter ([`ClassU`] or [`ClassN`], ADR 0021 section 2.13):
+//! `Libp2pNode<ClassU>` can register and read the device's own mailboxes and nothing else;
+//! `Libp2pNode<ClassN>` can write into another mailbox, and fetch, close and read the temporary
+//! linking bundle of a new device (`linking`, ADR 0025), and nothing else, so one connection never
+//! carries both. Everything that comes back is already validated by `pigeon_net::mailbox_v1` (size
+//! cap, exact field lengths, one canonical encoding) before it reaches this code.
+
+use std::marker::PhantomData;
+
+use pigeon_crypto::{
+    mailbox_confirm_proof::MailboxConfirmProof,
+    mailbox_key::MailboxKey,
+    mailbox_proof::MailboxProofError,
+    mailbox_read_proof::MailboxReadProof,
+    mailbox_registration::MailboxRegistration,
+    mailbox_write_proof::{MailboxWriteProof, PutSigner},
+};
+use pigeon_net::mailbox_v1::{MailboxV1ClientCodec, protocol};
+use pigeon_proto::{
+    challenge::ChallengeNonce,
+    mailbox_id::MailboxId,
+    mailbox_v1::{
+        ChallengeRequest, ConfirmMailbox, Get, MailboxBlobDigests, Put, RegistrationRecord,
+        Request, Response, WriteProof,
+    },
+};
+
+use pigeon_sdk::{
+    error::TransportError,
+    port::{NodeConnector, OutboundNode, OwnMailboxNode, PutPermit, SendPermit},
+};
+
+use crate::transport::Connection;
+
+mod intro;
+mod linking;
+
+/// Class U of ADR 0021 section 2.13 (own, unnamed): the marker of a
+/// [`Libp2pNode`] that serves the device's own mailboxes. It has no values.
+#[derive(Debug, Clone, Copy)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "uninhabited marker of the class U connection: it has no value, so no variant is added"
+)]
+pub enum ClassU {}
+
+/// Class N of ADR 0021 section 2.13 (named or outbound): the marker of a
+/// [`Libp2pNode`] that writes into another party's mailbox. It has no values.
+#[derive(Debug, Clone, Copy)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "uninhabited marker of the class N connection: it has no value, so no variant is added"
+)]
+pub enum ClassN {}
+
+/// Opens libp2p connections to nodes.
+#[derive(Debug, Default, Clone, Copy)]
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "a unit connector with no state, built by name"
+)]
+pub struct Libp2pConnector;
+
+impl NodeConnector for Libp2pConnector {
+    type Own = Libp2pNode<ClassU>;
+    type Outbound = Libp2pNode<ClassN>;
+
+    async fn connect_own(&self, address: &str) -> Result<Libp2pNode<ClassU>, TransportError> {
+        Libp2pNode::connect(address).await
+    }
+
+    async fn connect_outbound(&self, address: &str) -> Result<Libp2pNode<ClassN>, TransportError> {
+        Libp2pNode::connect(address).await
+    }
+}
+
+/// One authenticated connection to a node, speaking `/pigeon/mailbox/1`, of
+/// the connection class `Class`.
+pub struct Libp2pNode<Class> {
+    connection: Connection<MailboxV1ClientCodec>,
+    class: PhantomData<fn() -> Class>,
+}
+
+impl<Class> Libp2pNode<Class> {
+    /// Dials `address` (a multiaddr ending in `/p2p/<peer-id>`) and waits for
+    /// the handshake. The connection has a peer id of its own.
+    ///
+    /// # Errors
+    /// [`TransportError`] for a malformed address, a failed or timed-out dial.
+    pub async fn connect(address: &str) -> Result<Self, TransportError> {
+        Ok(Self {
+            connection: Connection::open(address, protocol()).await?,
+            class: PhantomData,
+        })
+    }
+
+    /// The bytes of the peer id this client presents on this connection. It is
+    /// new for every connection, so two connections have two.
+    #[must_use]
+    pub fn client_peer_id(&self) -> Vec<u8> {
+        self.connection.local_peer().to_bytes()
+    }
+
+    /// The bytes of the node's peer id, as the handshake proved it.
+    #[must_use]
+    pub fn node_peer_id(&self) -> Vec<u8> {
+        self.connection.peer().to_bytes()
+    }
+}
+
+/// The answer that is not the expected kind, as an error.
+fn unexpected(response: &Response) -> TransportError {
+    match response {
+        Response::Error(code) => TransportError::Rejected(*code),
+        Response::TimestampRefused { node_time_ms } => TransportError::TimestampRefused {
+            node_time_ms: *node_time_ms,
+        },
+        _ => TransportError::UnexpectedResponse,
+    }
+}
+
+fn internal_proof_error<E>(_: E) -> TransportError {
+    TransportError::Proof(MailboxProofError::Internal)
+}
+
+impl Libp2pNode<ClassU> {
+    /// Asks the node for a one-time nonce to read `mailbox` (purpose "mailbox
+    /// read", ADR 0021 section 2.4).
+    async fn challenge(&mut self, mailbox: &MailboxId) -> Result<ChallengeNonce, TransportError> {
+        let request = Request::Challenge(ChallengeRequest::MailboxRead(*mailbox));
+        match self.connection.request(request.into()).await? {
+            Response::Challenge { nonce } => Ok(nonce),
+            other => Err(unexpected(&other)),
+        }
+    }
+}
+
+impl OwnMailboxNode for Libp2pNode<ClassU> {
+    async fn register(
+        &mut self,
+        record: &MailboxRegistration,
+        _permit: SendPermit<'_>,
+    ) -> Result<(), TransportError> {
+        let request = Request::Register(RegistrationRecord {
+            mailbox_public_key: record.mailbox_public_key().serialize(),
+            version: record.version(),
+            write_public_key: record.write_public_key().serialize(),
+            signature: *record.signature().as_bytes(),
+        });
+        match self.connection.request(request.into()).await? {
+            Response::Register => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    async fn fetch(&mut self, mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {
+        let mailbox_id = mailbox_key
+            .public_key()
+            .map_err(internal_proof_error)?
+            .mailbox_id();
+        let nonce = self.challenge(&mailbox_id).await?;
+        // The peer id is the one the handshake of this connection proved.
+        let proof = MailboxReadProof::sign(mailbox_key, &self.node_peer_id(), &nonce)
+            .map_err(TransportError::Proof)?;
+        let request = Request::Get(Get {
+            mailbox_id,
+            auth_proof: *proof.as_bytes(),
+            challenge_nonce: nonce,
+        });
+        match self.connection.request(request.into()).await? {
+            Response::Get { blobs } => Ok(blobs),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    async fn confirm(
+        &mut self,
+        mailbox_key: &MailboxKey,
+        confirm_ts_ms: u64,
+        digests: &MailboxBlobDigests,
+    ) -> Result<(), TransportError> {
+        let mailbox_id = mailbox_key
+            .public_key()
+            .map_err(internal_proof_error)?
+            .mailbox_id();
+        // The statement is built and signed in `pigeon-crypto`: no challenge,
+        // no node peer id (ADR 0021 section 2.11).
+        let proof = MailboxConfirmProof::sign(mailbox_key, confirm_ts_ms, digests)
+            .map_err(TransportError::Proof)?;
+        let request = Request::ConfirmMailbox(ConfirmMailbox {
+            mailbox_id,
+            confirm_ts_ms,
+            digests: digests.clone(),
+            signature: *proof.as_bytes(),
+        });
+        match self.connection.request(request.into()).await? {
+            Response::ConfirmMailbox => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+}
+
+impl OutboundNode for Libp2pNode<ClassN> {
+    async fn put(
+        &mut self,
+        mailbox: &MailboxId,
+        blob: Vec<u8>,
+        write_key: &dyn PutSigner,
+        timestamp_ms: u64,
+        _permit: PutPermit<'_>,
+    ) -> Result<(), TransportError> {
+        let proof = MailboxWriteProof::sign(write_key, mailbox, timestamp_ms, &blob)
+            .map_err(TransportError::Proof)?;
+        let request = Request::Put(Put {
+            mailbox_id: *mailbox,
+            blob,
+            replica: false,
+            proof: WriteProof {
+                timestamp_ms: proof.timestamp_ms(),
+                signature: *proof.signature().as_bytes(),
+            },
+        });
+        match self.connection.request(request.into()).await? {
+            Response::Put => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pigeon_proto::mailbox_v1::ErrorCode;
+
+    use super::*;
+
+    #[test]
+    fn a_refusal_code_becomes_a_rejection_carrying_the_code() {
+        assert_eq!(
+            unexpected(&Response::Error(ErrorCode::Denied)),
+            TransportError::Rejected(ErrorCode::Denied)
+        );
+    }
+
+    #[test]
+    fn a_timestamp_refusal_carries_the_node_time() {
+        assert_eq!(
+            unexpected(&Response::TimestampRefused { node_time_ms: 42 }),
+            TransportError::TimestampRefused { node_time_ms: 42 }
+        );
+    }
+
+    #[test]
+    fn an_answer_of_another_kind_is_unexpected() {
+        assert_eq!(
+            unexpected(&Response::Put),
+            TransportError::UnexpectedResponse
+        );
+    }
+}
+
+/// The confirms against a responder that denies them; at the end of the file so
+/// that the lines of the code above keep their numbers.
+#[cfg(test)]
+mod confirm_tests;
+#[cfg(test)]
+mod test_scene;

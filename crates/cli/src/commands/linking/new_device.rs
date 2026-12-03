@@ -19,13 +19,14 @@ use std::{
     sync::Arc,
 };
 
+use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{
     clock::SystemClock,
     monotonic::SuspendCountingClock,
     terminal::{SecretLines as _, UnbufferedStdin, hidden_input_supported},
 };
 use pigeon_sdk::{
-    Libp2pConnector, LinkingError, MAX_ONE_TIME_PREKEYS_PER_PUBLISH, Profile,
+    LinkingError, MAX_ONE_TIME_PREKEYS_PER_PUBLISH, Profile,
     linking::{Linked, NewDeviceLinking, NodeAddresses, ReplyOutcome, WaitEnd, Watch},
     linking_code::CheckCode,
     messenger::MIN_RECEIVE_POLL_INTERVAL,

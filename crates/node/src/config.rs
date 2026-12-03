@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Node configuration: CLI flags with environment fallbacks.
 //!
-//! No address of our own is baked in (spec §4.3.1): listen addresses default to
-//! "any interface, OS-chosen port" and peers come only from the operator.
-//! The default port policy belongs to spec §4.2 (configurable range) and is
-//! not decided here.
+//! No address of our own is baked in: listen addresses default to "any
+//! interface, OS-chosen port" and peers come only from the operator. The
+//! default port policy (a configurable range) is not decided here.
 
 use std::{
     num::{NonZeroU32, NonZeroU64, NonZeroUsize},
@@ -58,7 +57,8 @@ use crate::{
     store::StoreLimits,
 };
 
-/// Largest `--challenge-ttl-secs`: spec §1, §4.5.
+/// Largest `--challenge-ttl-secs`: ADR 0021 section 10, row "Read
+/// challenge limits", and section 2.0.
 pub const MAX_CHALLENGE_TTL_SECS: u64 = 300;
 
 /// Largest `--request-timeout-secs`: spec §4.5. The request holds and both
@@ -66,7 +66,8 @@ pub const MAX_CHALLENGE_TTL_SECS: u64 = 300;
 /// has a bound.
 pub const MAX_REQUEST_TIMEOUT_SECS: u64 = 120;
 
-/// Largest `--max-challenges`: spec §1, §4.5.
+/// Largest `--max-challenges`: ADR 0021 section 10, row "Read challenge
+/// limits", and section 2.0.
 pub const MAX_CHALLENGES_CAP: usize = 262_144;
 
 /// The `Multiaddr` of a peer to dial, plus the `PeerId` it must authenticate as.

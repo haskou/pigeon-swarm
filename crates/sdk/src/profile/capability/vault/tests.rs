@@ -7,7 +7,7 @@
 use std::fmt;
 
 use super::Vault;
-use crate::profile::capability::tests::assert_not_impl;
+use crate::test_type_probes::assert_not_impl;
 
 use pigeon_crypto::local_protection::RootKey;
 

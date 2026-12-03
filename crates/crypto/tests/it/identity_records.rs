@@ -21,7 +21,7 @@ use pigeon_crypto::identity_records::profile::{
     ProfileContent, VerifiedProfile, image_reference, original_matches,
 };
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner, check_newer};
-use pigeon_crypto::mothers::{self, Account};
+use pigeon_crypto::mothers::{self, Account, SignatureHalf, flipped_signature};
 use pigeon_proto::identity_records as wire_records;
 use pigeon_proto::identity_records::{
     Extension, IdentityRecordFields, ImageFormat, NetworkId, RECORD_FORMAT, RecordEncodingError,
@@ -129,18 +129,6 @@ macro_rules! codec {
 codec!(wire_records::IdentityDoc);
 codec!(wire_records::DeviceList);
 codec!(wire_records::Profile);
-
-fn flip_classical(signature: &mut RecordSignature) {
-    let mut classical = *signature.classical();
-    classical[10] ^= 0x01;
-    *signature = RecordSignature::new(classical, Box::new(*signature.post_quantum()));
-}
-
-fn flip_post_quantum(signature: &mut RecordSignature) {
-    let mut post_quantum = *signature.post_quantum();
-    post_quantum[100] ^= 0x01;
-    *signature = RecordSignature::new(*signature.classical(), Box::new(post_quantum));
-}
 
 // ------------------------------------------------- AccountId
 
@@ -296,10 +284,16 @@ fn a_changed_signature_of_either_kind_is_refused_on_every_record() {
     let doc = signer.identity_doc(1, networks(), None).expect("signed");
     let list = signer.device_list(1, &devices(), &[]).expect("signed");
     let profile = signer.profile(1, named("Alice"), None).expect("signed");
-    for flip in [flip_classical, flip_post_quantum] {
-        let bad_doc = tampered::<wire_records::IdentityDoc>(&doc, |s| flip(&mut s.signature));
-        let bad_list = tampered::<wire_records::DeviceList>(&list, |s| flip(&mut s.signature));
-        let bad_profile = tampered::<wire_records::Profile>(&profile, |s| flip(&mut s.signature));
+    for half in [SignatureHalf::Classical, SignatureHalf::PostQuantum] {
+        let bad_doc = tampered::<wire_records::IdentityDoc>(&doc, |s| {
+            s.signature = flipped_signature(&s.signature, half);
+        });
+        let bad_list = tampered::<wire_records::DeviceList>(&list, |s| {
+            s.signature = flipped_signature(&s.signature, half);
+        });
+        let bad_profile = tampered::<wire_records::Profile>(&profile, |s| {
+            s.signature = flipped_signature(&s.signature, half);
+        });
         assert_eq!(
             VerifiedIdentityDoc::verify(&bad_doc, keys.account_id(), None, None),
             Err(RecordError::InvalidSignature)

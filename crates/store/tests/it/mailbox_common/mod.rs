@@ -86,10 +86,3 @@ pub fn error_of<T>(
 ) -> pigeon_store::error::StoreError {
     result.err().expect("expected an error")
 }
-
-/// `record` with the byte at `index` flipped.
-pub fn flipped(record: &[u8], index: usize) -> Vec<u8> {
-    let mut copy = record.to_vec();
-    copy[index] ^= 0x01;
-    copy
-}

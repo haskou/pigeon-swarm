@@ -5,7 +5,7 @@
 //! The only parser of human-entered seed text: [`crate::seed::Seed::parse_typed`]
 //! uses it for a whole seed (64 characters, or 80 with the check letters) and
 //! the creation flow for the confirmation answer (one display group of 4, or 5
-//! with its letter, spec §1 "Seed confirmation").
+//! with its letter, ADR 0001 section 2.14, row "Seed confirmation").
 
 use super::check_letters::{self, CHECKED_SEED_LEN};
 use super::{SEED_LEN, is_seed_byte};

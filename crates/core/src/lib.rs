@@ -8,6 +8,32 @@
 
 #![deny(missing_docs)]
 
+/// Whether `$type` implements `$bound`, decided at compile time by method
+/// resolution: the inherent constant exists only for a type that implements
+/// the trait. Defined before every module, so each test module names it.
+#[cfg(test)]
+macro_rules! implements {
+    ($type:ty: $bound:path) => {{
+        struct Probe<T>(std::marker::PhantomData<T>);
+        #[allow(
+            dead_code,
+            reason = "used only where the type does not implement the trait"
+        )]
+        trait Otherwise {
+            const YES: bool = false;
+        }
+        impl<T> Otherwise for Probe<T> {}
+        #[allow(
+            dead_code,
+            reason = "read only where the type implements the trait; the other expansions use the fallback"
+        )]
+        impl<T: $bound> Probe<T> {
+            const YES: bool = true;
+        }
+        <Probe<$type>>::YES
+    }};
+}
+
 pub mod account;
 pub mod contacts;
 pub mod device_id;

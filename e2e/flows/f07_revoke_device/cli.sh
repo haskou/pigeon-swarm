@@ -9,7 +9,7 @@
 #   e2e/flows/f07_revoke_device/cli.sh
 #
 # The rotation of the mailbox write keys that follows a revocation is NOT proven
-# here: its proof is PS-809, the SDK test crates/sdk/tests/f07_revoke_device/
+# here: its proof is PS-809, the SDK test crates/libp2p-client/tests/f07_revoke_device/
 # rotation.rs (the rotation runs only past the deadline the product drew, 1 h to
 # 48 h, so a container run cannot reach it; the timed run is PS-1365). This
 # script shows only what the CLI says about it (`devices` names the network whose

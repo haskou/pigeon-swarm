@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use libp2p::PeerId;
+use libp2p_identity::PeerId;
 use pigeon_crypto::{
     clock::Clock,
     identity_records::linking_bundle::{bundle::LinkingBundle, error::LinkingBundleError},
@@ -90,7 +90,7 @@ async fn e1_text_that_is_not_a_code_is_refused_before_the_node_is_dialled() {
 #[tokio::test]
 async fn e2_a_node_that_proves_another_peer_id_is_refused() {
     let mut scene = scene();
-    scene.connector.proven_peer = PeerId::random().to_bytes();
+    scene.connector.proven_peer = crate::test_network::fixed_peer_id(2).to_bytes();
     let refused = error_of(offer_of(&scene, &scene.code, &mut SentAccounts::default()).await);
     assert_eq!(refused, LinkingError::PeerIdMismatch);
     assert_ne!(scene.connector.proven_peer, scene.peer.to_bytes());

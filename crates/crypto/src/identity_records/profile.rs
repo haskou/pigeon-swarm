@@ -21,7 +21,7 @@ use crate::signature_gate::{Gated, Slot};
 /// What a `Profile` says, without its account and version.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct ProfileContent {
-    /// Free-form, untrusted UTF-8 (spec §3.6.1).
+    /// Free-form, untrusted UTF-8 (ADR 0011 section 2.6.4).
     pub display_name: String,
     /// The avatar, inline.
     pub avatar_thumbnail: Option<Thumbnail>,
@@ -34,8 +34,8 @@ pub struct ProfileContent {
 }
 
 /// A `Profile` whose canonical form, account, version and both signatures
-/// were checked. The content is still untrusted (spec §3.6.1): the signature
-/// says the account chose it, not that it is true.
+/// were checked. The content is still untrusted (ADR 0011 section 2.6.4): the
+/// signature says the account chose it, not that it is true.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct VerifiedProfile {
     account_id: AccountId,

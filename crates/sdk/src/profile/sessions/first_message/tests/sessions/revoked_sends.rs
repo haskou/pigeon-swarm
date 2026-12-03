@@ -16,7 +16,9 @@ use std::{
     sync::Arc,
 };
 
-use pigeon_crypto::{device::DeviceId, identity_records::device_list::DeviceStatus};
+use pigeon_crypto::{
+    device::DeviceId, identity_records::device_list::DeviceStatus, mothers::flipped_byte,
+};
 
 use super::{
     confirmation::{alices_devices, alices_list, send_through, serve_list},
@@ -387,10 +389,7 @@ fn stored_list(owner: &Party, of: &Party) -> Vec<u8> {
 /// signature that does not verify. The record ends with its format field (a
 /// tag byte and a one-byte value), so that byte is the third from the end.
 fn corrupted(bytes: &[u8]) -> Vec<u8> {
-    let mut corrupted = bytes.to_vec();
-    let last_signature_byte = corrupted.len() - 3;
-    corrupted[last_signature_byte] ^= 1;
-    corrupted
+    flipped_byte(bytes, bytes.len() - 3)
 }
 
 /// Alice holds version 3 of Bob's list, which lists his key, and Bob's key has

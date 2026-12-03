@@ -15,13 +15,12 @@
 //! on `false`.
 
 use crate::keys::{CurvePrivateKey, CurvePublicKey, KemPublicKey, KemSecretKey};
-use std::marker::PhantomData;
 use std::ops::Deref;
 
 /// Whether `$type` implements the bound `$($bound)+`, decided at compile time.
 macro_rules! implements {
     ($type:ty: $($bound:tt)+) => {{
-        struct Probe<T>(PhantomData<T>);
+        struct Probe<T>(std::marker::PhantomData<T>);
         #[allow(dead_code, reason = "unused when the bound holds")]
         trait Fallback {
             fn holds(&self) -> bool {
@@ -35,9 +34,11 @@ macro_rules! implements {
                 true
             }
         }
-        Probe::<$type>(PhantomData).holds()
+        Probe::<$type>(std::marker::PhantomData).holds()
     }};
 }
+
+pub(crate) use implements;
 
 #[test]
 fn the_probe_sees_a_trait_that_is_implemented() {

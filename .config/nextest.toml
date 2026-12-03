@@ -44,7 +44,7 @@
 # unit tests run the commands in process at the test cost (`profile_environment`,
 # a `cfg(test)` twin; the fixture `tests/notice_support` makes its profiles in the
 # same environment there) and run outside the group. Every other
-# test of `pigeon-sdk` and `pigeon-store` runs the test cost (ADR
+# test of these crates runs the test cost (ADR
 # 0002 section 2.3, amendment 2026-11-10: `m` = 16 MiB, `t` = 1) outside any
 # group, in parallel with the others. A test that derives at the production cost
 # outside this filter fails at run time: `pigeon-crypto` `argon2_group` panics
@@ -84,7 +84,7 @@
 # 114 s under the load of the run. Cold: a new empty target volume, no compiler
 # cache, the nested-cargo tests run once (PS-713 review): `secret_types_ui` 168 s,
 # `linking_gate_ui` 323 s (trybuild builds the whole dependency graph into
-# `<target>/tests/trybuild`) and the first `pigeon-sdk` `node_wire` test 137 s
+# `<target>/tests/trybuild`) and the first `pigeon-libp2p-client` `node_wire` test 137 s
 # (a `cargo build -p pigeon-node` with non-unified features that the test spawned;
 # PS-1126 removed that spawn, see "Prebuilt node" below), with other containers
 # building on the same host.
@@ -148,7 +148,8 @@ filter = """
 | (package(pigeon-node) & binary(linking_gate_ui))
 | (package(pigeon-platform) & binary(factor_source_seal_ui))
 | ((package(pigeon-cli) | package(pigeon-node)) & binary(generator_check))
-| (package(pigeon-sdk) & (binary(linking_state_ui) | binary(f06_link_device) | binary(clippy_disallowed) | binary(key_protection_bans)))
+| (package(pigeon-sdk) & (binary(linking_state_ui) | binary(clippy_disallowed) | binary(key_protection_bans)))
+| (package(pigeon-libp2p-client) & (binary(f06_link_device) | binary(permits_ui)))
 | (package(pigeon-sdk) & (test(/^profile::devices::own_observation::tests::exemption::/) | test(/^profile::devices::own_observation::tests::source::/)))
 """
 test-group = "nested-cargo"
@@ -168,13 +169,16 @@ filter = """
     | test(/^local_protection::wrap_versioning_tests::/) | test(/^mailbox_scalar::tests::/)
     | test(/^local_protection::factor_modes::os_keychain::rewrap::tests::/)
   ))
-| (package(pigeon-sdk) & (
-    binary(argon2id_raise_on_open) | binary(os_keychain_profile_daemon)
+| (package(pigeon-libp2p-client) & (
+    binary(os_keychain_profile_daemon)
     | (binary(it) & (
         test(/^linking_new_device::memory_draft::race::/)
         | test(/^recovery::resume::race::/) | test(/^recovery::production_tuple::/)
         | test(/^kdf_cost_contract::production::/)
       ))
+  ))
+| (package(pigeon-sdk) & (
+    binary(argon2id_raise_on_open)
     | test(/^profile::environment::tests::/) | test(/^profile::tests::raise::/)
     | test(/^profile::tests::key_protection::raise::/)
   ))

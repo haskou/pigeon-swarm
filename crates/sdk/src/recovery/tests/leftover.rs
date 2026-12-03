@@ -40,10 +40,7 @@ pub(super) fn list_with(version: u64, entries: &[(u8, DeviceAuthPublicKey)]) -> 
 }
 
 pub(super) fn other_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    pigeon_crypto::mothers::device_auth_public_key()
 }
 
 /// The profile a recovery creates for device 2 (`activate` does the same).
@@ -77,7 +74,7 @@ fn other_profile(directory: &tempfile::TempDir) -> (std::path::PathBuf, Profile)
 }
 
 pub(super) fn own_key(profile: &Profile) -> DeviceAuthPublicKey {
-    profile.device().auth_key().public_key().unwrap()
+    profile.signer().public_key().unwrap()
 }
 
 async fn finish_over(connector: &OneNode, path: &std::path::Path) -> Result<Finish, RecoveryError> {

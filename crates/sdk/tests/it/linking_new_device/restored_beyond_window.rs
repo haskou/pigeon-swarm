@@ -71,8 +71,7 @@ async fn the_key_goes_on_beyond_the_window(profile: &Profile, plan: &FaultPlan, 
     let mut beyond = bundles_sent(plan).remove(0);
     beyond.version = BEYOND_THE_WINDOW;
     beyond.signature = *profile
-        .device_for_test()
-        .auth_key()
+        .device_key_for_test()
         .sign(&beyond.signed_message())
         .unwrap()
         .as_bytes();

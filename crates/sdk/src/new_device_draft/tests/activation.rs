@@ -21,7 +21,7 @@ use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device_auth::DeviceAuthPublicKey,
     identity_records::{
         RecordSigner,
         device_list::{DeviceSet, VerifiedDeviceList},
@@ -144,10 +144,7 @@ pub(super) fn baseline_lists(
 ) -> BaselineRecords {
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    let existing = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let existing = pigeon_crypto::mothers::device_auth_public_key();
     let mut provisioned = DeviceSet::new();
     provisioned.add(device(100), existing).unwrap();
     let mut activated = provisioned.clone();
@@ -344,9 +341,9 @@ fn activation_opens_the_profile_of_the_draft() {
         profile.device_id(),
         SdkDeviceId::from_crypto(device(DEVICE))
     );
-    assert_eq!(profile.device().registration_id(), registration_id);
+    assert_eq!(profile.signer().registration_id(), registration_id);
     assert_eq!(
-        profile.device().auth_key().public_key().unwrap(),
+        profile.signer().public_key().unwrap(),
         device_key.to_crypto()
     );
     let loaded = profile
@@ -551,10 +548,7 @@ fn a_drafter_with_no_draft_has_nothing_to_activate() {
     let directory = tempfile::tempdir().unwrap();
     let drafter = super::drafter();
     let seed = seed();
-    let key = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let key = pigeon_crypto::mothers::device_auth_public_key();
     let records = baseline_lists(&seed, &key, device(DEVICE));
     let facts = LinkedFacts {
         seed: &seed,

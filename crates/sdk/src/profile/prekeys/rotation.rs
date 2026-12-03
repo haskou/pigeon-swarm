@@ -64,7 +64,7 @@ impl Profile {
     fn drop_expired_retired_pair(&self) -> Result<(), RotationError> {
         self.vault.drop_retired_prekeys(
             &self.database,
-            self.device().registration_id(),
+            self.signer().registration_id(),
             self.crypto_device_id(),
             &*self.wall_clock,
         )?;
@@ -96,7 +96,7 @@ impl Profile {
     fn held_static_pair(&self) -> Result<Option<HeldPrekeys>, RotationError> {
         Ok(self.vault.sealed_prekeys(
             &self.database,
-            self.device().registration_id(),
+            self.signer().registration_id(),
             self.crypto_device_id(),
         )?)
     }

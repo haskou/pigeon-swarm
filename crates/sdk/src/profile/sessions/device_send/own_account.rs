@@ -125,7 +125,7 @@ impl Profile {
     ) -> Result<SendingDevice<'a>, SdkError> {
         let (identity_doc, device_list) = own_records.records_to_hand_out()?;
         Ok(SendingDevice::new(
-            self.device.auth_key(),
+            self.signer.interim_auth_key(),
             own_records.device_list(),
             identity_doc,
             device_list,
@@ -246,11 +246,7 @@ impl Profile {
     ) -> Result<Vec<u8>, SdkError> {
         // The one entry names this device: its account and its own key, never
         // a name a caller passed.
-        let own_key = self
-            .device
-            .auth_key()
-            .public_key()
-            .map_err(CoreError::from)?;
+        let own_key = self.signer.public_key().map_err(CoreError::from)?;
         let entries = [OutgoingOwnGrant::new(&self.account_id, &own_key, grant)];
         let blob = conversation.seal_from_device(
             &OutgoingPayload::own_grant_batch(&entries),

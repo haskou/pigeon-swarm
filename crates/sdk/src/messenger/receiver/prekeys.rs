@@ -34,9 +34,13 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// whether the refill handed a batch to the node.
     async fn keep_on_directory(&mut self) -> bool {
         let network = self.mailbox.network();
-        let Some(directory) = self.directory.as_mut() else {
+        let Some(upkeep) = self
+            .directory
+            .as_mut()
+            .and_then(|directory| directory.prekeys())
+        else {
             return false;
         };
-        directory.keep_prekeys(self.profile, network).await.reached
+        upkeep.keep_prekeys(self.profile, network).await.reached
     }
 }

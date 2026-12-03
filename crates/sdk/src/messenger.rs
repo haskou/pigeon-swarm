@@ -49,7 +49,7 @@ use crate::{
     node_roles::NodeRoles,
     own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings},
     port::{DirectoryConnector, IntroNode as _, NodeConnector, OwnIntroQueue},
-    profile::{Profile, devices::grants::receive::HeldGrantConfirmer},
+    profile::{Profile, devices::grants::receive::ReceiverDirectory},
 };
 
 /// A device with its profile, a way to reach nodes and a clock.
@@ -222,7 +222,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .await
             .ok()
             .map(|node| {
-                Box::new(DirectoryClient::new(node)) as Box<dyn HeldGrantConfirmer + 'profile>
+                Box::new(DirectoryClient::new(node)) as Box<dyn ReceiverDirectory + 'profile>
             });
         let receiver = Receiver::over(
             self.profile,

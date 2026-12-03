@@ -137,11 +137,7 @@ pub(crate) async fn publish_revocation<N: DirectoryNode>(
         .ok_or(SdkError::OwnRecordInvalid(
             pigeon_crypto::error::RecordError::InvalidJoinState,
         ))?;
-    let own_key = profile
-        .device()
-        .auth_key()
-        .public_key()
-        .map_err(SdkError::from)?;
+    let own_key = profile.signer().public_key().map_err(SdkError::from)?;
     // The standing of this device is checked before anything is read from the
     // network or signed: a standby device revokes only its own key.
     profile.refuse_revoking_unless_allowed(&account_id, &[], &target.unwrap_or(own_key))?;

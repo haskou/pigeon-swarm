@@ -27,11 +27,7 @@ impl Profile {
             .database
             .get(RECORD_NAME)?
             .ok_or(RotationError::RetiredPairWithoutRecord)?;
-        let device_key = self
-            .device()
-            .auth_key()
-            .public_key()
-            .map_err(ProfileError::from)?;
+        let device_key = self.signer().public_key().map_err(ProfileError::from)?;
         let own = OwnBundle {
             account_id: *self.account_id.as_bytes(),
             device_id: self.device_id().get(),

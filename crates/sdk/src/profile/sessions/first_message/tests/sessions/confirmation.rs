@@ -29,7 +29,7 @@ use crate::{
 /// Alice's own device, the only entry of the list she published.
 pub(super) fn alices_devices(alice: &Party) -> DeviceSet {
     let mut devices = DeviceSet::new();
-    let key = alice.profile.device().auth_key().public_key().unwrap();
+    let key = alice.profile.signer().public_key().unwrap();
     devices.add(alice.account.device_id(), key).unwrap();
     devices
 }
@@ -47,7 +47,7 @@ pub(super) fn alices_list(alice: &Party, version: u64, devices: &DeviceSet) -> V
 pub(super) fn alices_revoking_list(alice: &Party, version: u64, reuse_the_id: bool) -> Vec<u8> {
     let mut devices = alices_devices(alice);
     devices
-        .revoke(&alice.profile.device().auth_key().public_key().unwrap())
+        .revoke(&alice.profile.signer().public_key().unwrap())
         .unwrap();
     if reuse_the_id {
         let newcomer = DeviceAuthKey::generate_for_tests().unwrap();
@@ -384,10 +384,7 @@ async fn a_fork_of_the_held_list_never_confirms() {
     devices
         .add(
             DeviceId::new(2).unwrap(),
-            DeviceAuthKey::generate_for_tests()
-                .unwrap()
-                .public_key()
-                .unwrap(),
+            pigeon_crypto::mothers::device_auth_public_key(),
         )
         .unwrap();
     let fork = alices_list(&alice, FIRST_VERSION, &devices);
@@ -494,10 +491,7 @@ async fn a_fork_that_teaches_a_revocation_is_stored_and_never_confirms() {
     // Another list for the held version: Alice's device stays active, and a
     // second device is listed as revoked, which the contact has not learned.
     let mut devices = alices_devices(&alice);
-    let second = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let second = pigeon_crypto::mothers::device_auth_public_key();
     devices.add(DeviceId::new(2).unwrap(), second).unwrap();
     devices.revoke(&second).unwrap();
     let fork = alices_list(&alice, FIRST_VERSION, &devices);
@@ -570,10 +564,7 @@ async fn an_older_answer_that_teaches_a_revocation_of_another_device_is_stored_a
     let (mut alice, bob) = bob_bound_alices_first_message().await;
     // Bob holds version 3 with a second device active; the node serves the older
     // version 2, which revokes that second device and keeps Alice's key active.
-    let second = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let second = pigeon_crypto::mothers::device_auth_public_key();
     let mut with_second = alices_devices(&alice);
     with_second.add(DeviceId::new(2).unwrap(), second).unwrap();
     let mut second_revoked = with_second.clone();

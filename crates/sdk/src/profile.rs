@@ -22,7 +22,7 @@ use pigeon_core::{inbox::intro_answers::IntroAnswers, send::fetched_lists::Lists
 use pigeon_crypto::{account::AccountId, clock::Timer, device::DeviceId, kdf::cost::KdfCost};
 use pigeon_platform::clock::Clock;
 use pigeon_store::{
-    database::Database, device_state::DeviceState, error::StoreError, prekey_ids::UsedPrekeyIds,
+    database::Database, error::StoreError, prekey_ids::UsedPrekeyIds,
     received_grants::SenderDeviceAddress,
 };
 
@@ -57,7 +57,7 @@ pub use self::sessions::device_send::{FetchedDeviceList, VerifiedListFetch};
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
 pub use self::sibling_grant_send::SiblingReport;
 use self::{
-    capability::Vault,
+    capability::{DeviceSigner, Vault},
     claims::PrekeyIdClaims,
     devices::{own_observation::EventHub, rotation_schedule::CoreRotationDelay},
     directory::contact_device_notices::ContactEventHub,
@@ -72,7 +72,10 @@ use crate::{error::SdkError, identifiers::DeviceAuthPublicKey, linking::OwnLinki
 /// Holds a secret (the device authentication key), so it has no `Debug`,
 /// `Clone` or `Serialize`.
 pub struct Profile {
-    device: Arc<DeviceState>,
+    /// The device key state, owned: the registration id and the public key, no
+    /// signing method; the key itself is lent only through the interim accessor
+    /// (ADR 0028 section 2.5.2).
+    signer: DeviceSigner,
     /// The one linking state of this profile file (rule A1 of ADR 0025 section
     /// 2.8.4), made at open and handed out only as clones; `_lock` keeps every
     /// other open of the file out.
@@ -140,14 +143,14 @@ impl Profile {
         Ok(PrekeyIdClaims::new(&self.database, self.used_prekey_ids()?))
     }
 
-    /// The state of this device: its registration id and authentication key.
+    /// The device signer of this profile: its registration id and public key.
     ///
     /// Crate-private on purpose: the device signing key is reachable only
     /// inside this crate, so every signature goes through a call that takes a
     /// `SendPermit` (ADR 0027 section 2.4).
     #[must_use]
-    pub(crate) const fn device(&self) -> &Arc<DeviceState> {
-        &self.device
+    pub(crate) const fn signer(&self) -> &DeviceSigner {
+        &self.signer
     }
 
     /// The public half of this device's authentication key: what the device
@@ -156,17 +159,7 @@ impl Profile {
     /// # Errors
     /// [`SdkError::Crypto`] when the derived key is not canonical.
     pub fn device_public_key(&self) -> Result<DeviceAuthPublicKey, SdkError> {
-        Ok(DeviceAuthPublicKey::from_crypto(
-            self.device.auth_key().public_key()?,
-        ))
-    }
-
-    /// The state of this device, for integration tests; only with
-    /// `test-support`, which a product never enables (ADR 0004 section 9).
-    #[cfg(feature = "test-support")]
-    #[must_use]
-    pub const fn device_for_test(&self) -> &Arc<DeviceState> {
-        &self.device
+        Ok(DeviceAuthPublicKey::from_crypto(self.signer.public_key()?))
     }
 
     /// Replaces the linking state with `linking`, for unit tests with manual

@@ -30,7 +30,7 @@ fn the_device_account_of_a_profile_is_the_account_the_profile_keeps() {
     assert_eq!(handle.device_id(), profile.device_id());
     assert_eq!(
         handle.registration_id(),
-        SdkRegistrationId::from_crypto(profile.device().registration_id())
+        SdkRegistrationId::from_crypto(profile.signer().registration_id())
     );
 }
 

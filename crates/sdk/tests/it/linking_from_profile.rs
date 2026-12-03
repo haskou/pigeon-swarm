@@ -19,9 +19,8 @@ use std::sync::Arc;
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, device_auth::DeviceAuthKey,
-    identity_records::device_list::DeviceSet, local_protection::MonotonicClock,
-    registration_id::RegistrationId,
+    account::AccountId, device::DeviceId, identity_records::device_list::DeviceSet,
+    local_protection::MonotonicClock, registration_id::RegistrationId,
 };
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_proto::directory::RecordKind;
@@ -206,10 +205,7 @@ async fn a_standby_device_is_refused_before_the_first_ticket_and_puts_no_provisi
     // is then on standby.
     let own_key = existing.profile.device_public_key().unwrap();
     let rival = loop {
-        let candidate = DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let candidate = pigeon_crypto::mothers::device_auth_public_key();
         if candidate.serialize() > own_key.serialize() {
             break candidate;
         }

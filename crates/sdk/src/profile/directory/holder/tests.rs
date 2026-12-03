@@ -6,7 +6,7 @@
 use crate::test_seed::device_id as device;
 use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device_auth::DeviceAuthPublicKey,
     identity_records::{RecordSigner, device_list::DeviceSet},
     mothers,
     registration_id::RegistrationId,
@@ -16,10 +16,7 @@ use super::same_holder;
 use crate::contacts::{KnownTrust, Source, StoredContact, accept_from};
 
 fn key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    mothers::device_auth_public_key()
 }
 
 /// The contact the acceptance rules make of the first records of Alice, whose

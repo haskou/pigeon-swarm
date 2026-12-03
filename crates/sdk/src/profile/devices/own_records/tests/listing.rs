@@ -8,7 +8,7 @@ use crate::profile::environment::ProfileEnvironment;
 use crate::test_seed::device_id as id;
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
 use pigeon_crypto::{
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device_auth::DeviceAuthPublicKey,
     error::RecordError,
     identity_records::{
         RecordSigner,
@@ -28,15 +28,12 @@ use crate::{
 };
 
 fn key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    pigeon_crypto::mothers::device_auth_public_key()
 }
 
 /// The key of the profile itself: the one the mark is about.
 fn own_key(profile: &Profile) -> DeviceAuthPublicKey {
-    profile.device().auth_key().public_key().unwrap()
+    profile.signer().public_key().unwrap()
 }
 
 /// The set of these entries (id, key, revoked). Two keys under one id come from
@@ -192,7 +189,7 @@ fn a_profile_with_the_mark_does_not_open_as_an_identity() {
     let account = Account::for_device(
         crate::test_seed::from_provisioning(super::ALICE_SEED).unwrap(),
         profile.device_id().to_crypto(),
-        profile.device().registration_id(),
+        profile.signer().registration_id(),
     );
     assert!(matches!(
         DeviceIdentity::from_parts(account, profile),

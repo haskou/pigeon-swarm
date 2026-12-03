@@ -10,7 +10,7 @@
 
 use crate::test_seed::device_id as id;
 use pigeon_crypto::{
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device_auth::DeviceAuthPublicKey,
     error::RecordError,
     identity_records::device_list::DeviceSet,
     mothers::{self, Account},
@@ -40,10 +40,7 @@ fn verify(
 }
 
 fn new_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    mothers::device_auth_public_key()
 }
 
 /// A set of listed devices, each `(id, key)` added by the owner's operation.

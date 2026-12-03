@@ -25,10 +25,7 @@
 //! after it delivered.
 
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -42,13 +39,14 @@ use pigeon_sdk::{
         GrantQueue, MIN_RECEIVE_POLL_INTERVAL, PendingStep, RotationGrantDelivery,
         RotationGrantMessage, RoundOutcome, RoundReport,
     },
-    port::{DirectoryConnector, NodeConnector, OutboundNode},
+    port::{NodeConnector, OutboundNode},
 };
 
 use super::{
     MESSAGE_WAIT, PAST_EVERY_DEADLINE, Rotating, add_each_others_card, kept_versions, run_outcomes,
 };
 use crate::grants::Contact;
+use crate::support::faulty::{Connection, FaultPlan, Faulty, Op, Rule};
 use crate::support::{self, mailboxes::network, node_process::NodeProcess};
 
 /// The size of the blob a probe puts: one bucket of a mailbox blob.
@@ -89,51 +87,6 @@ async fn put_with(address: &str, mailbox: &MailboxId, key: &MailboxWriteKey) -> 
         Ok(()) => Answer::Accepted,
         Err(TransportError::Rejected(ErrorCode::Denied)) => Answer::Denied,
         Err(other) => Answer::Other(other.to_string()),
-    }
-}
-
-/// The libp2p connector whose class U connections cannot be opened while
-/// `down` is set: the app stops, or its own node is gone, after the new key
-/// was stored and before any node took it.
-struct OwnNodeDown {
-    libp2p: Libp2pConnector,
-    down: Arc<AtomicBool>,
-}
-
-impl DirectoryConnector for OwnNodeDown {
-    type Node = <Libp2pConnector as DirectoryConnector>::Node;
-
-    fn connect_directory(
-        &self,
-        address: &str,
-    ) -> impl Future<Output = Result<Self::Node, TransportError>> + Send {
-        self.libp2p.connect_directory(address)
-    }
-}
-
-impl NodeConnector for OwnNodeDown {
-    type Own = <Libp2pConnector as NodeConnector>::Own;
-    type Outbound = <Libp2pConnector as NodeConnector>::Outbound;
-
-    fn connect_own(
-        &self,
-        address: &str,
-    ) -> impl Future<Output = Result<Self::Own, TransportError>> + Send {
-        let down = self.down.load(Ordering::SeqCst);
-        let connected = self.libp2p.connect_own(address);
-        async move {
-            if down {
-                return Err(TransportError::TimedOut);
-            }
-            connected.await
-        }
-    }
-
-    fn connect_outbound(
-        &self,
-        address: &str,
-    ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + Send {
-        self.libp2p.connect_outbound(address)
     }
 }
 
@@ -201,7 +154,10 @@ impl Due {
 async fn a_crash_after_the_new_key_and_before_its_registration_resumes_on_that_key_across_restarts()
 {
     let mut due = Due::new().await;
-    let down = Arc::new(AtomicBool::new(true));
+    // The app stops, or its own node is gone, after the new key was stored and
+    // before any node took it: no class U connection can be opened.
+    let own_node_down =
+        FaultPlan::new([Rule::on(Op::Connect(Connection::Own)).fails(TransportError::TimedOut)]);
     let other = Messenger::new(
         Libp2pConnector,
         &due.correspondent.profile,
@@ -225,10 +181,7 @@ async fn a_crash_after_the_new_key_and_before_its_registration_resumes_on_that_k
     let mut stored_key = None;
     for open in 0..2 {
         let own = Messenger::new(
-            OwnNodeDown {
-                libp2p: Libp2pConnector,
-                down: Arc::clone(&down),
-            },
+            Faulty::new(Libp2pConnector, own_node_down.clone()),
             &due.rotating.profile,
             Arc::new(SystemClock),
         )

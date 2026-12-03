@@ -184,7 +184,7 @@ impl World {
         let batch = one_time_prekey_batch(
             &self
                 .second_account
-                .batch_signer(self.second.profile.device_for_test().auth_key())
+                .batch_signer(self.second.profile.device_key_for_test())
                 .unwrap(),
             &mut self.second_prekeys,
             &directory.node_peer_id(),

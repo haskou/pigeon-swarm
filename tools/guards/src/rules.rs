@@ -30,7 +30,7 @@ pub fn may_have_platform_cfg(name: &str) -> bool {
 /// `[dev-dependencies]` may enable it (`[features]` of the crate).
 pub const TEST_SUPPORT_FEATURE: &str = "test-support";
 
-/// The crate of `Profile::device_for_test`, the device signing key of the
+/// The crate of `Profile::device_key_for_test`, the device signing key of the
 /// integration tests.
 pub const SDK_CRATE: &str = "pigeon-sdk";
 

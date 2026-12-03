@@ -133,11 +133,7 @@ fn refuse_observed_key(
 }
 
 fn own_key(profile: &Profile) -> Result<DeviceAuthPublicKey, OwnListError> {
-    Ok(profile
-        .device()
-        .auth_key()
-        .public_key()
-        .map_err(SdkError::from)?)
+    Ok(profile.signer().public_key().map_err(SdkError::from)?)
 }
 
 /// A revocation is signed unless the served list shows the key revoked

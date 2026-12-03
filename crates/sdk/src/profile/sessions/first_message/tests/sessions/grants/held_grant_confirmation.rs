@@ -34,7 +34,7 @@ use crate::{
     directory::DirectoryClient,
     profile::devices::grants::{
         gate::{Held, HeldGrant},
-        receive::HeldGrantConfirmer,
+        receive::GrantKeeper,
     },
     scripted::{MemoryDirectory, ScriptedNode},
 };
@@ -364,10 +364,7 @@ async fn a_fork_of_a_held_list_that_names_the_sender_keeps_no_grant() {
     let (_received, held) = opens_holding(&bob, &first);
     // Bob learns the list of version 3 that names N and a third device; the
     // record stays `0x01`.
-    let third = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let third = pigeon_crypto::mothers::device_auth_public_key();
     let mut held_devices = both(&one, &n);
     held_devices.add(DeviceId::new(3).unwrap(), third).unwrap();
     learn(&bob, &n, &list_of(&n, 3, &held_devices)).unwrap();

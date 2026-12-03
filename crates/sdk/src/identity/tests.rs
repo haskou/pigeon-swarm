@@ -399,8 +399,8 @@ async fn the_published_device_key_and_registration_id_are_the_ones_the_profile_k
     let device = list
         .active_device(pigeon_crypto::device::DeviceId::new(1).unwrap())
         .unwrap();
-    let kept = identity.profile.device();
-    assert_eq!(*device.key(), kept.auth_key().public_key().unwrap());
+    let kept = identity.profile.signer();
+    assert_eq!(*device.key(), kept.public_key().unwrap());
     assert_eq!(bundle.registration_id, kept.registration_id().get());
 }
 
@@ -506,7 +506,7 @@ fn the_publication_status_of_an_identity_shows_the_publication_its_profile_kept(
         PublicationStatus::default(),
         "a fresh profile has nothing in progress"
     );
-    let key = identity.profile.device().auth_key();
+    let key = identity.profile.device_key_for_test();
     let account = &identity.account;
     let (identity_key, identity_pq) = (account.identity().unwrap(), account.identity_pq().unwrap());
     let signer = RecordSigner::new(&identity_key, &identity_pq).unwrap();
@@ -582,7 +582,7 @@ async fn the_held_prekeys_stay_on_disk_when_the_node_refuses_the_batch() {
 #[tokio::test]
 async fn a_held_set_that_does_not_open_stops_the_publication_before_anything_is_sent() {
     let created = created_identity();
-    let registration_id = created.identity.profile.device().registration_id().get();
+    let registration_id = created.identity.profile.signer().registration_id().get();
     let other = if registration_id == 1 { 2 } else { 1 };
     let kept = private_prekeys_for(&created.identity, 1, other, 3);
     created
@@ -668,7 +668,7 @@ async fn a_publication_above_the_cap_of_held_prekeys_is_refused_with_the_cap_err
 fn the_held_ids_are_used_ids_even_when_no_used_record_names_them() {
     let created = created_identity();
     let account = &created.identity.account;
-    let device_key = created.identity.profile.device().auth_key();
+    let device_key = created.identity.profile.device_key_for_test();
     let mut records = crate::test_signing::first_records(
         account,
         device_key,
@@ -710,7 +710,7 @@ fn the_held_ids_are_used_ids_even_when_no_used_record_names_them() {
 #[test]
 fn a_set_sealed_for_another_registration_id_is_a_store_error_not_a_wrong_password() {
     let created = created_identity();
-    let registration_id = created.identity.profile.device().registration_id().get();
+    let registration_id = created.identity.profile.signer().registration_id().get();
     let other = if registration_id == 1 { 2 } else { 1 };
     let foreign = private_prekeys_for(&created.identity, 1, other, 2);
     created
@@ -733,7 +733,7 @@ fn a_set_sealed_for_another_registration_id_is_a_store_error_not_a_wrong_passwor
 #[test]
 fn a_set_sealed_for_another_device_id_is_a_store_error_not_a_wrong_password() {
     let created = created_identity();
-    let registration_id = created.identity.profile.device().registration_id().get();
+    let registration_id = created.identity.profile.signer().registration_id().get();
     let foreign = private_prekeys_for(&created.identity, 2, registration_id, 2);
     created
         .identity
@@ -834,7 +834,7 @@ async fn records_signed_again_at_the_stored_version_stop_the_publication_before_
     let account_id = identity.account.account_id().unwrap();
     let first = crate::test_signing::first_records(
         &identity.account,
-        identity.profile.device().auth_key(),
+        identity.profile.device_key_for_test(),
         network_ids(&[b"public".to_vec()]).unwrap(),
         &TestClock,
     )

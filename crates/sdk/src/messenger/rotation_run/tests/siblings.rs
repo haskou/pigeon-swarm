@@ -179,8 +179,7 @@ async fn a_reachable_sibling_opens_its_intro_blob_and_reads_the_grant_of_the_new
             entry.device_key_hash(),
             &scene
                 .profile
-                .device()
-                .auth_key()
+                .signer()
                 .public_key()
                 .unwrap()
                 .device_address_hash(),

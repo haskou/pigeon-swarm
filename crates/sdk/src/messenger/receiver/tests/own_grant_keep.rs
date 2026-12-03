@@ -16,12 +16,10 @@ use std::{
 };
 
 use pigeon_core::{account::Account, payload::BlobSource};
-use pigeon_crypto::{
-    clock::Clock, identity_records::device_list::RemoteDevice, write_grant::WriteGrant,
-};
+use pigeon_crypto::{identity_records::device_list::RemoteDevice, write_grant::WriteGrant};
 use pigeon_proto::identity_records::NetworkId;
 
-use super::doubles::{Fixture, Node, ScriptedOpens, Step, no_refill};
+use super::doubles::{Fixture, Node, ScriptedOpens, Step};
 use crate::test_network::network;
 use crate::{
     error::{SdkError, TransportError},
@@ -29,10 +27,9 @@ use crate::{
     profile::{
         Profile, ReceiveError,
         devices::grants::{
-            gate::{Held, HeldGrant, HeldOwnGrant},
-            receive::HeldGrantConfirmer,
+            gate::{Held, HeldOwnGrant},
+            receive::ReceiverDirectory,
         },
-        pending_publication::Attempt,
     },
 };
 
@@ -83,24 +80,8 @@ impl OwnListLearner for CountingDirectory {
     }
 }
 
-impl HeldGrantConfirmer for CountingDirectory {
-    fn confirm<'call>(
-        &'call mut self,
-        _profile: &'call Profile,
-        _parts: (&'call Account, &'call Arc<dyn Clock>),
-        _held: HeldGrant,
-    ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
-        Box::pin(ready(()))
-    }
-
-    fn keep_prekeys<'call>(
-        &'call mut self,
-        _profile: &'call Profile,
-        _network: &'call NetworkId,
-    ) -> Pin<Box<dyn Future<Output = Attempt> + 'call>> {
-        Box::pin(ready(no_refill()))
-    }
-}
+/// The fetch of the own list is the only duty this double drives.
+impl ReceiverDirectory for CountingDirectory {}
 
 fn public() -> NetworkId {
     network(b"public")

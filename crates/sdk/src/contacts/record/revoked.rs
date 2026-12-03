@@ -1,21 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The revoked keys a stored contact keeps beside its newest `DeviceList`, the reload guard that
-//! keeps a restart from admitting more than the joined list did, and the one place the SDK trusts
-//! either without a signature (ADR 0011 section 2.6, merge list, points 3 to 5).
+//! The revoked keys a stored contact keeps beside its newest `DeviceList`, the
+//! reload guard, and the one place the SDK trusts either unsigned (ADR 0011
+//! section 2.6, merge list, points 3 to 5). Only `StoredContact::to_record`
+//! writes the revoked set, from keys that `verify` or `learn_from_stale`
+//! checked. Read back unsigned, it is trusted: it sits in the `SQLCipher`
+//! database, adding keys only revokes (fail closed), deleting them needs the
+//! profile key (accepted risk R7, ADR 0002 section 2.10). The store decodes it
+//! strictly and never lets it shrink.
 //!
-//! Only `StoredContact::to_record` writes the revoked set, from keys of a `DeviceList` that
-//! `verify` or `learn_from_stale` checked. Reading it back unsigned is trusted: it sits in the
-//! `SQLCipher` database, and adding keys only revokes (fail closed), while deleting them needs the
-//! profile key (the accepted risk R7, ADR 0002 section 2.10). The store decodes it strictly and
-//! never lets it shrink.
-//!
-//! The reload guard: when the plain rebuild fails or differs from the guarded one, `to_record` also
-//! stores the allowed and the pinned pairs of `VerifiedDeviceList::reload_pairs`. The guarded
-//! rebuild takes the stored checkpoint ([`super::checkpoint`]), so a floor or an `added_at` the
-//! newest list does not carry makes the two differ and is kept by the guard. The contact is written
-//! only if the rebuilt list carries the stored checkpoint and admits no more than the joined list
-//! ([`ensure_rebuilds`]); a guard whose two rebuilds are equal is no state and does not load. Which
-//! edits of the record admit more: ADR 0011 section 2.8.
+//! The reload guard: when the plain rebuild fails or differs from the guarded
+//! one, which takes the stored checkpoint ([`super::checkpoint`]), `to_record`
+//! stores the allowed and pinned pairs, and the contact is written only if the
+//! rebuilt list carries that checkpoint and admits no more than the joined list
+//! ([`ensure_rebuilds`]); equal rebuilds are no state and do not load. Edits
+//! that admit more: ADR 0011 section 2.8.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_crypto::{

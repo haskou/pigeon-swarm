@@ -66,7 +66,7 @@ pub(super) async fn learn_kept_result<N: DirectoryNode>(
 ) -> Option<OwnListOutcome> {
     let wanted = match work {
         Work::Revoke(witness) => {
-            let own_key = profile.device().auth_key().public_key().ok()?;
+            let own_key = profile.signer().public_key().ok()?;
             Wanted::Revoked(*witness.key(&own_key))
         }
         Work::Reconcile => Wanted::Holds(base.devices()),

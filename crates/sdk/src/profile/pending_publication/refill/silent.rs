@@ -33,7 +33,7 @@ impl Profile {
             &self.database,
             (
                 &self.vault,
-                self.device().registration_id(),
+                self.signer().registration_id(),
                 self.crypto_device_id(),
             ),
             &*self.wall_clock,

@@ -283,7 +283,7 @@ the feature in their `[dev-dependencies]`. Two crates cannot:
   library without it.
 
 The third edge is of another kind: `pigeon-sdk` has no `crypto` feature to forward. Its self dev-dependency compiles
-`Profile::device_for_test`, the one way for the integration tests of `sdk` to reach the device signing key without a
+`Profile::device_key_for_test`, the one way for the integration tests of `sdk` to reach the device signing key without a
 `SendPermit` (ADR 0027 section 2.4), and no product build carries it.
 
 **Decision.** Three dev-only edges, each allowed only as a `[dev-dependencies]` entry whose features are exactly
@@ -294,7 +294,7 @@ The third edge is of another kind: `pigeon-sdk` has no `crypto` feature to forwa
 |---|---|---|---|
 | `pigeon-cli` | `pigeon-crypto` | `test-support` | Compiles the Argon2 group holder into every test build of `cli`, also `-p pigeon-cli`; its tests open profiles through `sdk`. |
 | `pigeon-crypto` | `pigeon-crypto` | `test-support` | Self dev-dependency: compiles the holder into the integration binaries of `crypto`, which link the library without `cfg(test)`; cargo resolves it to the same package. |
-| `pigeon-sdk` | `pigeon-sdk` | `test-support` | Self dev-dependency: compiles `Profile::device_for_test`, the one way to reach the device signing key from outside the crate, into the integration binaries of `sdk`, which link the library without `cfg(test)`; cargo resolves it to the same package. |
+| `pigeon-sdk` | `pigeon-sdk` | `test-support` | Self dev-dependency: compiles `Profile::device_key_for_test`, the one way to reach the device signing key from outside the crate, into the integration binaries of `sdk`, which link the library without `cfg(test)`; cargo resolves it to the same package. |
 <!-- crate-graph-dev-only:end -->
 
 The rules are in section 13.3, "Dev-only `test-support` edges". They are not product edges: they are not in
@@ -675,7 +675,7 @@ reason fails the control):
   `Transaction`;
 - an old row planted below the tags fails the next open and a spliced row fails its read, on the test backend and on
   `SQLCipher` (ADR 0002 section 2.12);
-- `Profile::device()` is not reachable from `cli`.
+- `Profile::signer()` is not reachable from `cli`.
 
 **Review.** Every row, test and exception line above is a gate hunk: the security-lead reads it, and the
 technical-director reviews the table change (section 13.3: changing a table needs a technical-director review).

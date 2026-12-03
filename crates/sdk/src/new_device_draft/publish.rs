@@ -278,8 +278,7 @@ pub(crate) async fn publish_through<N: DirectoryNode>(
 /// The profile is the device the linking listed.
 fn check_profile(facts: &KeyFacts<'_>, profile: &Profile) -> Result<(), PublishKeysError> {
     let key = profile
-        .device()
-        .auth_key()
+        .signer()
         .public_key()
         .map_err(|_| PublishKeysError::NotTheLinkedProfile)?;
     if profile.crypto_device_id() == facts.device_id && key == facts.device_key {

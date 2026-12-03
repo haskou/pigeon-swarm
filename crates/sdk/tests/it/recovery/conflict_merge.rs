@@ -24,10 +24,7 @@ use crate::support::faulty::{FaultPlan, Faulty, Op, Rule};
 use super::*;
 
 fn fresh_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    pigeon_crypto::mothers::device_auth_public_key()
 }
 
 fn sign(seed: &str, version: u64, devices: &DeviceSet) -> Vec<u8> {

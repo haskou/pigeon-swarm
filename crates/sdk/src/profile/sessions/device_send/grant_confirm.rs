@@ -5,7 +5,7 @@
 //! The grant-only message of a newly linked device opens on a `0x01` record.
 //! The grant gate (`devices/grants/gate.rs`, row G2) does the cheap local
 //! checks and hands the grant out as a [`HeldGrant`]; this module needs a node,
-//! so it runs through the seam [`HeldGrantConfirmer`]. In this order, the first
+//! so it runs through the seam [`GrantKeeper`]. In this order, the first
 //! failure drops the grant, stores nothing and logs nothing: the device address
 //! was not tried in this open (`ListsFetched`, marked before the request, so
 //! one request at most per address per open); the stored record is still
@@ -32,13 +32,27 @@ use crate::{
         Profile,
         devices::grants::{
             gate::{AnswerNode, HeldGrant, IntroAnswer},
-            receive::HeldGrantConfirmer,
+            receive::{GrantKeeper, IntroAnswerer, PrekeyUpkeep, ReceiverDirectory},
         },
         pending_publication::Attempt,
     },
 };
 
-impl<N: DirectoryNode> HeldGrantConfirmer for DirectoryClient<N> {
+impl<N: DirectoryNode> ReceiverDirectory for DirectoryClient<N> {
+    fn grants(&mut self) -> Option<&mut dyn GrantKeeper> {
+        Some(self)
+    }
+
+    fn intros(&mut self) -> Option<&mut dyn IntroAnswerer> {
+        Some(self)
+    }
+
+    fn prekeys(&mut self) -> Option<&mut dyn PrekeyUpkeep> {
+        Some(self)
+    }
+}
+
+impl<N: DirectoryNode> GrantKeeper for DirectoryClient<N> {
     fn confirm<'call>(
         &'call mut self,
         profile: &'call Profile,
@@ -47,7 +61,9 @@ impl<N: DirectoryNode> HeldGrantConfirmer for DirectoryClient<N> {
     ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
         Box::pin(profile.confirm_held_grant(self, parts, held))
     }
+}
 
+impl<N: DirectoryNode> IntroAnswerer for DirectoryClient<N> {
     fn answer_intro<'call>(
         &'call mut self,
         profile: &'call Profile,
@@ -57,7 +73,9 @@ impl<N: DirectoryNode> HeldGrantConfirmer for DirectoryClient<N> {
     ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
         Box::pin(profile.answer_intro(self, parts, answer, node))
     }
+}
 
+impl<N: DirectoryNode> PrekeyUpkeep for DirectoryClient<N> {
     fn keep_prekeys<'call>(
         &'call mut self,
         profile: &'call Profile,

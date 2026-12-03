@@ -142,7 +142,7 @@ async fn scan_and_provision(
             &existing.profile,
             &OwnDevice {
                 account: &existing.handle,
-                device_key: existing.profile.device_for_test().auth_key(),
+                device_key: existing.profile.device_key_for_test(),
                 identity_doc,
                 device_list,
                 verified_device_list: records.device_list(),

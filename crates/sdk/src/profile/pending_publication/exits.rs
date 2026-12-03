@@ -244,11 +244,7 @@ where
         .map_err(SdkError::from)?;
     let observed = served.observe(profile, keys.account_id(), keys)?;
     let list = VerifiedDeviceList::verify(observed.bytes(), keys, None).map_err(SdkError::from)?;
-    let own_key = profile
-        .device()
-        .auth_key()
-        .public_key()
-        .map_err(ProfileError::from)?;
+    let own_key = profile.signer().public_key().map_err(ProfileError::from)?;
     match list.active_device(profile.crypto_device_id()) {
         Some(device) if *device.key() == own_key => Ok(device),
         _ => Err(DeviceNotListed.into()),
@@ -282,8 +278,13 @@ fn resign_bundle(
     let public = VerifiedDeviceBundle::verify(kept, keys, device)
         .and_then(|verified| verified.public_bundle(None))
         .map_err(directory_error)?;
-    sign_device_bundle(profile.device().auth_key(), own.keys()?, version, &public)
-        .map_err(directory_error)
+    sign_device_bundle(
+        profile.signer().interim_auth_key(),
+        own.keys()?,
+        version,
+        &public,
+    )
+    .map_err(directory_error)
 }
 
 #[cfg(test)]

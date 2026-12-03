@@ -168,7 +168,7 @@ impl Profile {
         keys: &AccountKeys,
         bytes: &[u8],
     ) -> Result<Kept, SdkError> {
-        let own_key = self.device.auth_key().public_key()?;
+        let own_key = self.signer.public_key()?;
         let observed = own_device_notices::load_observed_set_in(transaction, account_id)
             .map_err(own_store_error)?;
         let Some(anchor) = own_device_notices::load_own_anchor_in(transaction, account_id)
@@ -204,7 +204,7 @@ impl Profile {
         list: &VerifiedDeviceList,
         (keep, offered_before): (&Keep<'_>, Option<&OfferedKeys>),
     ) -> Result<Kept, SdkError> {
-        let own_key = self.device.auth_key().public_key()?;
+        let own_key = self.signer.public_key()?;
         let observed = own_device_notices::load_observed_set_in(transaction, account_id)
             .map_err(own_store_error)?;
         let anchor = own_device_notices::load_own_anchor_in(transaction, account_id)

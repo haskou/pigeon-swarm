@@ -74,10 +74,33 @@ impl Received {
 }
 
 /// The class N directory connection of a receiver, behind an object-safe seam so
-/// that the receiver keeps its type parameters: the one thing a [`HeldGrant`] is
-/// given to, and the directory of the answer an [`IntroAnswer`] stands for
+/// that the receiver keeps its type parameters. It does three duties, each a
+/// trait reached by an accessor that answers `None` for a connection that does
+/// not do it: keeping a held grant ([`GrantKeeper`]), answering an intro
+/// ([`IntroAnswerer`]) and keeping the prekeys ([`PrekeyUpkeep`]). A new duty
+/// adds one trait and one accessor with that default, so no existing
+/// implementer changes.
+pub(crate) trait ReceiverDirectory: crate::own_recheck::OwnListLearner {
+    /// The connection as the keeper of held grants, `None` when it keeps none.
+    fn grants(&mut self) -> Option<&mut dyn GrantKeeper> {
+        None
+    }
+
+    /// The connection as the answerer of intros, `None` when it answers none:
+    /// a connection that cannot seal answers nothing and the token is dropped.
+    fn intros(&mut self) -> Option<&mut dyn IntroAnswerer> {
+        None
+    }
+
+    /// The connection as the keeper of the prekeys, `None` when it keeps none.
+    fn prekeys(&mut self) -> Option<&mut dyn PrekeyUpkeep> {
+        None
+    }
+}
+
+/// The duty of a [`HeldGrant`]: the one thing it is given to
 /// (`device_send/grant_confirm.rs`).
-pub(crate) trait HeldGrantConfirmer: crate::own_recheck::OwnListLearner {
+pub(crate) trait GrantKeeper {
     /// Keeps or drops `held` on this connection after the receive-side R3.
     /// Nothing is returned and nothing fails: a grant that is not kept is gone.
     fn confirm<'call>(
@@ -86,26 +109,28 @@ pub(crate) trait HeldGrantConfirmer: crate::own_recheck::OwnListLearner {
         parts: (&'call Account, &'call Arc<dyn Clock>),
         held: HeldGrant,
     ) -> Pin<Box<dyn Future<Output = ()> + 'call>>;
+}
 
+/// The duty of the directory of the answer an [`IntroAnswer`] stands for.
+pub(crate) trait IntroAnswerer {
     /// Runs the grant-only answer of `answer` for `network` with this
     /// connection as the directory of its seal and `node` as its class N
-    /// connection (`Profile::answer_intro`, `sessions/intro_answer.rs`). Nothing is
-    /// returned and nothing fails. A connection that cannot seal answers
-    /// nothing: the token is dropped.
+    /// connection (`Profile::answer_intro`, `sessions/intro_answer.rs`). Nothing
+    /// is returned and nothing fails.
     fn answer_intro<'call>(
         &'call mut self,
-        _profile: &'call Profile,
-        _parts: (&'call DeviceAccount, &'call Arc<dyn Clock>),
-        _answer: (IntroAnswer, &'call NetworkId),
-        _node: &'call mut dyn AnswerNode,
-    ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
-        Box::pin(std::future::ready(()))
-    }
+        profile: &'call Profile,
+        parts: (&'call DeviceAccount, &'call Arc<dyn Clock>),
+        answer: (IntroAnswer, &'call NetworkId),
+        node: &'call mut dyn AnswerNode,
+    ) -> Pin<Box<dyn Future<Output = ()> + 'call>>;
+}
 
-    /// Keeps the prekeys of this device at this connection's node for the open
-    /// of `network` (`Profile::keep_prekeys`): the static step, then the refill
-    /// of the one-time prekeys. It says whether a batch reached the node. No
-    /// default body: a connection that does not keep prekeys must say so.
+/// The duty of keeping the prekeys of this device at this connection's node.
+pub(crate) trait PrekeyUpkeep {
+    /// Keeps the prekeys for the open of `network` (`Profile::keep_prekeys`):
+    /// the static step, then the refill of the one-time prekeys. It says
+    /// whether a batch reached the node.
     fn keep_prekeys<'call>(
         &'call mut self,
         profile: &'call Profile,

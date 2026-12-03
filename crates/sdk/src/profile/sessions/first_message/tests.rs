@@ -329,7 +329,7 @@ fn receiver_as_device(batch_size: usize, device_id: u8) -> Receiver {
         .unwrap()
     };
     let account = profile.account(&seed).unwrap();
-    let key = profile.device().auth_key();
+    let key = profile.device_key_for_test();
     let mut records = crate::test_signing::first_records(
         &account,
         key,
@@ -670,7 +670,7 @@ fn a_profile_without_private_prekeys_refuses_a_first_message() {
         )
         .unwrap()
     };
-    let account = Account::from_seed_bytes(&seed, profile.device().registration_id()).unwrap();
+    let account = Account::from_seed_bytes(&seed, profile.signer().registration_id()).unwrap();
     let alice = sender("alice");
     let first = alice.seal(
         &mut OutboundConversation::start_to_device(
@@ -697,7 +697,7 @@ fn other_handle_removes_the_last_id(other: &Profile) {
         .vault
         .sealed_prekeys(
             &other.database,
-            other.device.registration_id(),
+            other.signer.registration_id(),
             other.device_id,
         )
         .unwrap()
@@ -708,7 +708,7 @@ fn other_handle_removes_the_last_id(other: &Profile) {
         .vault
         .replace_prekeys(
             &other.database,
-            other.device.registration_id(),
+            other.signer.registration_id(),
             other.device_id,
             &held.sealed,
             &held.prekeys,
@@ -978,10 +978,7 @@ fn a_first_message_whose_records_are_older_than_the_held_ones_binds_to_the_held_
     devices
         .add(
             pigeon_crypto::device::DeviceId::new(2).unwrap(),
-            DeviceAuthKey::generate_for_tests()
-                .unwrap()
-                .public_key()
-                .unwrap(),
+            pigeon_crypto::mothers::device_auth_public_key(),
         )
         .unwrap();
     let version_two =

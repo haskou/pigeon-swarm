@@ -357,10 +357,7 @@ async fn purge_and_return(device: &Activated) {
     let existing = &device.scene.world.existing;
     let own = device.drafter.device_key();
     let larger = loop {
-        let key = DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let key = pigeon_crypto::mothers::device_auth_public_key();
         if key.serialize() > own.serialize() {
             break key;
         }

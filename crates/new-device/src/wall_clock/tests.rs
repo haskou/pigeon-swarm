@@ -24,7 +24,7 @@ impl Clock for FixedClock {
 #[test]
 fn the_injected_time_is_read_to_the_millisecond() {
     // 123.999999 ms past the second: the reading drops the rest and never
-    // rounds up, as the bundle stamp and the `Put` timestamp did before the move.
+    // rounds up, as the bundle stamp and the `Put` timestamp do.
     let clock = FixedClock(UNIX_EPOCH + Duration::new(1_700_000_000, 123_999_999));
     assert_eq!(now_ms(&clock), Ok(1_700_000_000_123));
 }

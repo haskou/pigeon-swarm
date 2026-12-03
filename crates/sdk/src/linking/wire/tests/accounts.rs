@@ -172,10 +172,7 @@ impl Existing {
         version: u64,
     ) -> (Vec<u8>, DeviceAuthPublicKey) {
         let own = self.device_key.public_key().expect("public key");
-        let other = DeviceAuthKey::generate_for_tests()
-            .expect("device key")
-            .public_key()
-            .expect("public key");
+        let other = pigeon_crypto::mothers::device_auth_public_key();
         let mut first = DeviceSet::new();
         first.add(self.account.device_id(), own).expect("added");
         let mut second = DeviceSet::new();

@@ -523,7 +523,7 @@ fn second_prekey_material(seed: &str, second: &Member) -> (Account, PrivatePreke
     );
     let first = support::first_records(
         &account,
-        second.profile.device_for_test().auth_key(),
+        second.profile.device_key_for_test(),
         vec![lower_network()],
         &SystemClock,
     );

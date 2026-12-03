@@ -2,7 +2,7 @@
 //! The stored revoked set: trusted on load, bounded by the entry cap, and never
 //! written in a form that does not read back.
 
-use pigeon_crypto::{device_auth::DeviceAuthKey, identity_records::device_list::DeviceStatus};
+use pigeon_crypto::identity_records::device_list::DeviceStatus;
 use pigeon_store::{
     contacts::{self, MAX_REVOKED_KEYS, RevokedKey},
     error::{ContactError, StoreError},
@@ -21,10 +21,7 @@ fn a_key_added_to_the_stored_set_is_revoked_on_load_and_nothing_else_changes() {
     let (disk, profile) = Disk::new();
     let story = Story::new();
     let accepted = story.accept(&profile, &story.listing_v6).unwrap();
-    let added = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let added = pigeon_crypto::mothers::device_auth_public_key();
     let plain = accepted.to_record().unwrap();
     // Someone with write access to the database adds one key, with the
     // `added_at` the rebuild gives a key that no list carries (above every
@@ -99,10 +96,7 @@ pub(super) fn revoking_many_keys(
     let mut devices = alice.first_devices();
     let mut revoked = Vec::new();
     for _ in 0..count {
-        let key = DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let key = pigeon_crypto::mothers::device_auth_public_key();
         devices.add(device(2), key).unwrap();
         devices.revoke(&key).unwrap();
         revoked.push((device(2), key));
@@ -165,10 +159,7 @@ fn a_newer_list_that_does_not_fit_beside_the_revoked_set_is_stored_with_its_revo
     // would be these two entries plus 1023 revoked keys, past the cap: so the
     // record carries a reload guard that keeps device 3 out and the revoked
     // keys in (ADR 0011 section 2.6, merge list, point 5).
-    let device_three = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let device_three = pigeon_crypto::mothers::device_auth_public_key();
     let mut with_device_three = alice.first_devices();
     with_device_three.add(device(3), device_three).unwrap();
     let newer = alice.device_list(21, &with_device_three);

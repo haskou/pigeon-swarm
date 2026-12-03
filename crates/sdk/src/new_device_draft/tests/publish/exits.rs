@@ -5,7 +5,7 @@
 //! and once per message. A real profile and real signed records; the node is
 //! the in-memory double, which answers `STALE` where a test says so, since it
 //! keeps no floors. The same exit against the real node is in
-//! `tests/it/linking_new_device/publication_exits.rs`.
+//! `tests/it/recovery/publication_exits.rs`.
 
 use super::{
     node::{Kind, Loss},

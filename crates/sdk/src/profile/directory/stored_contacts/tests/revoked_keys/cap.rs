@@ -12,7 +12,7 @@
 
 use pigeon_crypto::{
     device::DeviceId,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device_auth::DeviceAuthPublicKey,
     identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
 };
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
@@ -25,10 +25,7 @@ use super::super::{Disk, PUBLIC, Person, alice, damage_stored_record, fixture::d
 use crate::{contacts::StoredContact, error::SdkError, profile::Profile};
 
 fn new_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    pigeon_crypto::mothers::device_auth_public_key()
 }
 
 /// Two keys, the smaller first, as a list orders them.

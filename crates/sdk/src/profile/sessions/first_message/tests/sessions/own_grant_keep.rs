@@ -82,7 +82,7 @@ async fn batch_send(from: &Party, to: &mut Party, entries: &[OutgoingOwnGrant<'_
         .unwrap();
     let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
     let sending = SendingDevice::new(
-        from.profile.device().auth_key(),
+        from.profile.device_key_for_test(),
         records.device_list(),
         identity_doc,
         device_list,

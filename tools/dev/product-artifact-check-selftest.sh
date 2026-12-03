@@ -154,7 +154,7 @@ expect_pass "clean object" pac_check_stream "$with_files" "${required[@]}"
 
 # The markers this self-test requires, written out here so that dropping one from
 # PAC_MARKERS fails (a loop over the list alone would shrink with the list).
-for expected in generate_with_registration_id permission_bits permission_bits_of widen_permission_bits at_unix_secs FixedClock ManualClock ManualMonotonicClock work_count kdf_timing argon2_group generate_for_tests for_tests permits_out_for_tests queued_for_tests conflicting_signer conflicting_identity_doc_for_tests conflicting_device_list_for_tests dual_sign_unpaired device_for_test; do
+for expected in generate_with_registration_id permission_bits permission_bits_of widen_permission_bits at_unix_secs FixedClock ManualClock ManualMonotonicClock work_count kdf_timing argon2_group generate_for_tests for_tests permits_out_for_tests queued_for_tests conflicting_signer conflicting_identity_doc_for_tests conflicting_device_list_for_tests dual_sign_unpaired device_key_for_test; do
     if ! pac_in_list "$expected" "${PAC_MARKERS[@]}"; then
         fail "PAC_MARKERS lost '$expected'"
     fi
@@ -647,9 +647,9 @@ $gated_fn")
 expect_pass "a gated marked function" pac_sync_markers "$real_sync"
 expect_pass "the real source" pac_sync_markers "$root"
 # The real source gates the module `conflicting_signer`, `dual_sign_unpaired` and
-# the SDK accessor `device_for_test`, so `sync` on the real tree turns red without
+# the SDK accessor `device_key_for_test`, so `sync` on the real tree turns red without
 # any of these markers.
-for dropped in conflicting_signer dual_sign_unpaired device_for_test; do
+for dropped in conflicting_signer dual_sign_unpaired device_key_for_test; do
     (
         kept=()
         for marker in "${PAC_MARKERS[@]}"; do

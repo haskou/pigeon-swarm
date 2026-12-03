@@ -29,7 +29,7 @@ use crate::{
     error::{SdkError, TransportError},
     linking::{InboxOutcome, OwnLinking, ReplyEvent},
     port::{IntroNode, OutboundNode, OwnMailboxNode},
-    profile::{Profile, devices::grants::receive::HeldGrantConfirmer},
+    profile::{Profile, devices::grants::receive::ReceiverDirectory},
 };
 
 mod answer;
@@ -72,10 +72,13 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     profile: &'profile Profile,
     /// The normal handler: reached only by blobs the linking state left alone.
     opens: Box<dyn Opens + 'profile>,
-    /// The class N directory connection that confirms a grant received on a
-    /// `0x01` record (`device_send/grant_confirm.rs`); `None` when the node
-    /// could not be dialled, and then every such grant is dropped.
-    directory: Option<Box<dyn HeldGrantConfirmer + 'profile>>,
+    /// The class N directory connection, with its three duties: keeping a
+    /// grant received on a `0x01` record (`GrantKeeper`,
+    /// `device_send/grant_confirm.rs`), answering an intro (`IntroAnswerer`)
+    /// and keeping the prekeys (`PrekeyUpkeep`). `None` when the node could not
+    /// be dialled, and then every such grant is dropped and nothing is
+    /// answered or kept.
+    directory: Option<Box<dyn ReceiverDirectory + 'profile>>,
     mailbox: OwnMailbox,
     /// The linking state of the device, asked first about every blob.
     linking: OwnLinking,
@@ -139,7 +142,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         account: Arc<DeviceAccount>,
         clock: Arc<dyn Clock>,
         (mailbox_node, intro_node): (N, I),
-        (mailbox, directory): (OwnMailbox, Option<Box<dyn HeldGrantConfirmer + 'profile>>),
+        (mailbox, directory): (OwnMailbox, Option<Box<dyn ReceiverDirectory + 'profile>>),
     ) -> Self
     where
         I: OutboundNode,

@@ -128,7 +128,7 @@ impl Profile {
             .ok_or(SdkError::OwnRecordsNotPublished)?;
         let (identity_doc, device_list) = own_records.records_to_hand_out()?;
         let sending = SendingDevice::new(
-            self.device.auth_key(),
+            self.signer.interim_auth_key(),
             own_records.device_list(),
             identity_doc,
             device_list,

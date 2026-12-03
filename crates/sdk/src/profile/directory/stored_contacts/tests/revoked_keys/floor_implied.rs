@@ -13,10 +13,7 @@
 //! v2) and L (id 3, at v3); the compacting lists add M (id 4, at v16). Every
 //! compacting list has the floor 15, so it revokes K by its floor.
 
-use pigeon_crypto::{
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
-    write_grant::WriteGrant,
-};
+use pigeon_crypto::{device_auth::DeviceAuthPublicKey, write_grant::WriteGrant};
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 use pigeon_store::{contacts, received_grants};
 
@@ -36,10 +33,7 @@ use crate::{
 pub(super) const COMPACTED: (u64, u32) = (15, 1);
 
 pub(super) fn new_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    pigeon_crypto::mothers::device_auth_public_key()
 }
 
 pub(crate) struct Story {

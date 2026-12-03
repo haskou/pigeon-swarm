@@ -20,35 +20,26 @@
     reason = "the run and the inbox futures hold a libp2p connection and the sessions; the test awaits them once, on its own stack"
 )]
 
-use std::{
-    future::Future,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, device_auth::DeviceAuthKey,
-    identity_records::device_list::DeviceSet, mailbox_key::MailboxKey,
-    mailbox_registration::MailboxRegistration, mailbox_write_key::MailboxWriteKey,
-    registration_id::RegistrationId, write_grant::ReceivedWriteGrant,
+    account::AccountId, device::DeviceId, identity_records::device_list::DeviceSet,
+    mailbox_write_key::MailboxWriteKey, registration_id::RegistrationId,
+    write_grant::ReceivedWriteGrant,
 };
 use pigeon_platform::clock::{ManualClock, SystemClock};
-use pigeon_proto::mailbox_v1::MailboxBlobDigests;
 use pigeon_sdk::{
     InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger, NodeRoles, Profile,
     PublishRequest, RotationRetryCause,
-    error::TransportError,
     messenger::{
         MIN_RECEIVE_POLL_INTERVAL, PendingStep, RotationGrantDelivery, RoundOutcome, RoundReport,
     },
-    port::{DirectoryConnector, NodeConnector, OwnMailboxNode, SendPermit},
+    port::{DirectoryConnector, NodeConnector},
 };
 
 use crate::grants::Contact;
+use crate::support::faulty::{FaultPlan, Faulty, Op, Rule};
 use crate::support::kept_versions;
 use crate::support::{
     self, displayed_seed::confirm_new_identity, mailboxes::network, node_process::NodeProcess,
@@ -143,10 +134,7 @@ impl Rotating {
             .expect("published records");
         let version = published.device_list().version();
         let mut devices = published.device_list().devices().clone();
-        let sibling = DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let sibling = pigeon_crypto::mothers::device_auth_public_key();
         devices.add(DeviceId::new(2).unwrap(), sibling).unwrap();
         self.publish_and_observe(address, version + 1, &devices)
             .await;
@@ -231,91 +219,14 @@ async fn a_due_rotation_registers_the_next_version_at_a_real_node_and_the_corres
     assert_eq!(kept, vec![2], "the grant of the new version is kept");
 }
 
-/// The libp2p connector with one switch for HS1: while it
-/// is set, the next registration reaches the node, the node takes it, and its
-/// answer is lost on the way back, as a connection that drops after the
-/// request.
-struct LosingTheNextAnswer {
-    libp2p: Libp2pConnector,
-    lose_next: Arc<AtomicBool>,
-}
-
-/// A class U connection of [`LosingTheNextAnswer`].
-struct LosingOwn {
-    libp2p: <Libp2pConnector as NodeConnector>::Own,
-    lose_next: Arc<AtomicBool>,
-}
-
-impl OwnMailboxNode for LosingOwn {
-    fn register(
-        &mut self,
-        record: &MailboxRegistration,
-        permit: SendPermit<'_>,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        let lose = self.lose_next.swap(false, Ordering::SeqCst);
-        let sent = self.libp2p.register(record, permit);
-        async move {
-            sent.await?;
-            if lose {
-                Err(TransportError::TimedOut)
-            } else {
-                Ok(())
-            }
-        }
-    }
-
-    fn fetch(
-        &mut self,
-        mailbox_key: &MailboxKey,
-    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        self.libp2p.fetch(mailbox_key)
-    }
-
-    fn confirm(
-        &mut self,
-        mailbox_key: &MailboxKey,
-        confirm_ts_ms: u64,
-        digests: &MailboxBlobDigests,
-    ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        self.libp2p.confirm(mailbox_key, confirm_ts_ms, digests)
-    }
-}
-
-impl DirectoryConnector for LosingTheNextAnswer {
-    type Node = <Libp2pConnector as DirectoryConnector>::Node;
-
-    fn connect_directory(
-        &self,
-        address: &str,
-    ) -> impl Future<Output = Result<Self::Node, TransportError>> + Send {
-        self.libp2p.connect_directory(address)
-    }
-}
-
-impl NodeConnector for LosingTheNextAnswer {
-    type Own = LosingOwn;
-    type Outbound = <Libp2pConnector as NodeConnector>::Outbound;
-
-    fn connect_own(
-        &self,
-        address: &str,
-    ) -> impl Future<Output = Result<LosingOwn, TransportError>> + Send {
-        let lose_next = Arc::clone(&self.lose_next);
-        let connected = self.libp2p.connect_own(address);
-        async move {
-            Ok(LosingOwn {
-                libp2p: connected.await?,
-                lose_next,
-            })
-        }
-    }
-
-    fn connect_outbound(
-        &self,
-        address: &str,
-    ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + Send {
-        self.libp2p.connect_outbound(address)
-    }
+/// HS1: the node takes the next registration of the plan and its answer is
+/// lost on the way back, as a connection that drops after the request. The
+/// rule names the registration by its number, counted from the calls the plan
+/// has seen, so it hits the one the test runs next.
+fn lose_the_next_registration_answer(plan: &FaultPlan) {
+    plan.set_rules([Rule::on(Op::Register)
+        .call(plan.calls(Op::Register) + 1)
+        .lose()]);
 }
 
 impl Rotating {
@@ -395,11 +306,8 @@ async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
     let rotating = Rotating::published_at(&address).await;
     let correspondent = Contact::published_at(&address).await;
-    let lose_next = Arc::new(AtomicBool::new(false));
-    let connector = LosingTheNextAnswer {
-        libp2p: Libp2pConnector,
-        lose_next: Arc::clone(&lose_next),
-    };
+    let plan = FaultPlan::new([]);
+    let connector = Faulty::new(Libp2pConnector, plan.clone());
     let own = Messenger::new(connector, &rotating.profile, Arc::new(SystemClock)).unwrap();
     let other = Messenger::new(
         Libp2pConnector,
@@ -414,7 +322,7 @@ async fn a_lost_registration_answer_resumes_at_one_further_version_and_a_restart
     rotating.clock.advance(PAST_EVERY_DEADLINE);
     let delivery = RotationGrantDelivery::new(&own, &roles);
 
-    lose_next.store(true, Ordering::SeqCst);
+    lose_the_next_registration_answer(&plan);
     let lost = own
         .run_due_rotations(&network(), &roles, &delivery)
         .await
@@ -508,11 +416,8 @@ async fn a_lost_registration_answer_is_sent_again_as_the_same_bytes_and_makes_no
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
     let rotating = Rotating::published_at(&address).await;
     let correspondent = Contact::published_at(&address).await;
-    let lose_next = Arc::new(AtomicBool::new(false));
-    let connector = LosingTheNextAnswer {
-        libp2p: Libp2pConnector,
-        lose_next: Arc::clone(&lose_next),
-    };
+    let plan = FaultPlan::new([]);
+    let connector = Faulty::new(Libp2pConnector, plan.clone());
     let retry_clock = ManualClock::at_unix_secs(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -533,7 +438,7 @@ async fn a_lost_registration_answer_is_sent_again_as_the_same_bytes_and_makes_no
     rotating.clock.advance(PAST_EVERY_DEADLINE);
     let delivery = RotationGrantDelivery::new(&own, &roles);
 
-    lose_next.store(true, Ordering::SeqCst);
+    lose_the_next_registration_answer(&plan);
     let lost = own
         .run_due_rotations(&network(), &roles, &delivery)
         .await
@@ -592,17 +497,14 @@ async fn the_inbox_of_an_open_whose_registration_answer_was_lost_sends_the_same_
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
     let rotating = Rotating::published_at(&address).await;
-    let lose_next = Arc::new(AtomicBool::new(false));
-    let connector = LosingTheNextAnswer {
-        libp2p: Libp2pConnector,
-        lose_next: Arc::clone(&lose_next),
-    };
+    let plan = FaultPlan::new([]);
+    let connector = Faulty::new(Libp2pConnector, plan.clone());
     let own = Messenger::new(connector, &rotating.profile, Arc::new(SystemClock)).unwrap();
     let first_inbox = own.publish_inbox(&network(), &roles).await.unwrap();
     rotating.revoke_a_sibling(&address).await;
     rotating.clock.advance(PAST_EVERY_DEADLINE);
 
-    lose_next.store(true, Ordering::SeqCst);
+    lose_the_next_registration_answer(&plan);
     assert_eq!(
         run_outcomes(&own, &roles).await,
         vec![RoundOutcome::Pending(PendingStep::Registration)]

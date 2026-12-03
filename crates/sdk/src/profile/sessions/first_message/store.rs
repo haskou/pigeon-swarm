@@ -134,7 +134,7 @@ impl ProfileInbox<'_> {
         bound: BoundMessage,
     ) -> Result<OpenOutcome, ReceiveError> {
         let profile = self.profile;
-        let registration_id = profile.device.registration_id();
+        let registration_id = profile.signer.registration_id();
         let device_id = profile.device_id;
         let mut held = profile
             .vault

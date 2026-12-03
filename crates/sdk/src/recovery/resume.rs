@@ -92,7 +92,7 @@ impl RecoveryCandidate {
         let account = Account::for_device(
             self.seed,
             profile.crypto_device_id(),
-            profile.device().registration_id(),
+            profile.signer().registration_id(),
         );
         let node = connector.connect_directory(&self.node_address).await?;
         let mut directory = DirectoryClient::new(node);

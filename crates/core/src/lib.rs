@@ -4,24 +4,7 @@
 //! through a mailbox, with no network, disk or clock of their own: the clock is
 //! injected, the bytes go in and out as values.
 //!
-//! - Identity: [`account`] (from the recovery seed), [`device_id`],
-//!   [`registration`] (the records and prekeys a new device publishes, F01, and
-//!   the rules of their upkeep), [`recovery`] (F08), [`rotation`] (the delay of
-//!   the write-key rotation and the silent bound of a retired pair).
-//! - Contacts: [`contacts`] (the Verified and changed rules of a contact and the verdict the store
-//!   applies, F09).
-//! - Records: [`record`] (fixed-layout stored record codec), [`held_record`]
-//!   (version floor and verdict on a served list), [`own_list`] (the one signer
-//!   of the own `DeviceList`, F06 to F08).
-//! - Wire: [`envelope`], [`frame`] (the session-starting plaintext),
-//!   [`padding`] (spec section 4.5 buckets), [`payload`] (text and write grants
-//!   in a `SecretPayload`), [`error`].
-//! - State machines: [`outbound`] and [`inbox`]; [`send`] holds what one open
-//!   fetched, [`inbox::intro_answers`] bounds the intro answers of one
-//!   open, and [`inbox::route`] decides the branch a blob takes.
-//!
-//! Module graph, without cycles: [`padding`], [`envelope`], [`frame`] ←
-//! [`error`] ← [`payload`], [`account`] ← [`outbound`], [`inbox`].
+//! Where a rule lives and what each layer holds: ADR 0028 section 2.2.
 
 #![deny(missing_docs)]
 

@@ -292,7 +292,7 @@ impl Correspondent {
             let account = other.as_ref().unwrap_or(&first);
             let generated;
             let key: &DeviceAuthKey = if number == 1 {
-                profile.device().auth_key()
+                profile.device_key_for_test()
             } else {
                 generated = DeviceAuthKey::generate_for_tests().unwrap();
                 &generated

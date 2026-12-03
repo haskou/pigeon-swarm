@@ -4,9 +4,10 @@
 //!
 //! A browser executor runs futures on one thread and cannot meet `Send`, so a
 //! port future written `impl Future + MaybeSend` compiles on both. The target
-//! `cfg` lives here and nowhere else (spec section 2.2), so a crate that names
-//! the bound carries no `cfg`. Natively `MaybeSend` implies `Send`, so every
-//! spawn site that needs `Send` still compiles.
+//! `cfg` of the ports lives in this crate, in the modules of the port (spec
+//! section 2.2), so a crate that names the bound carries no `cfg`. Natively
+//! `MaybeSend` implies `Send`, so every spawn site that needs `Send` still
+//! compiles.
 
 /// A type that is `Send` on native targets; every type on `wasm32`.
 ///

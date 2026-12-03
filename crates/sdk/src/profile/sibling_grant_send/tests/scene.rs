@@ -119,13 +119,13 @@ impl Household {
             let account = profile.account(seed).unwrap();
             let mut records = test_signing::first_records(
                 &account,
-                profile.device().auth_key(),
+                profile.device_key_for_test(),
                 network_ids(&[public().as_bytes().to_vec()]).unwrap(),
                 &TestClock,
             )
             .unwrap();
             let batch = one_time_prekey_batch(
-                &account.batch_signer(profile.device().auth_key()).unwrap(),
+                &account.batch_signer(profile.device_key_for_test()).unwrap(),
                 &mut records.private_prekeys,
                 b"mesh node",
                 FIRST_VERSION,
@@ -147,7 +147,7 @@ impl Household {
                 records.device_bundle.clone(),
                 batch.one_time_prekeys,
             );
-            let key = profile.device().auth_key().public_key().unwrap();
+            let key = profile.signer().public_key().unwrap();
             firsts.push((records.identity_doc, records.device_list));
             devices.push(Device {
                 _directory: directory,
@@ -410,10 +410,7 @@ impl Household {
 /// order that decides which key of one id is the holder.
 pub(super) fn key_below(key: &DeviceAuthPublicKey) -> DeviceAuthPublicKey {
     loop {
-        let candidate = DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let candidate = pigeon_crypto::mothers::device_auth_public_key();
         if candidate.serialize() < key.serialize() {
             return candidate;
         }

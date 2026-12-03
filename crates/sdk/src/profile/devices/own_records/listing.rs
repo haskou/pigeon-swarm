@@ -74,7 +74,7 @@ impl Profile {
         account_id: &AccountId,
         served: &VerifiedDeviceList,
     ) -> Result<bool, SdkError> {
-        let own_key = self.device().auth_key().public_key()?;
+        let own_key = self.signer().public_key()?;
         let alone = |devices: &DeviceSet| {
             standing_of(devices, self.crypto_device_id(), &own_key) == Standing::Alone
         };

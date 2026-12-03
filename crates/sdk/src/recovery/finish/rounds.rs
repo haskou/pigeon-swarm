@@ -69,7 +69,7 @@ impl Unfinished {
             account: Account::for_device(
                 seed,
                 profile.crypto_device_id(),
-                profile.device().registration_id(),
+                profile.signer().registration_id(),
             ),
             account_id,
             node_address,
@@ -92,7 +92,7 @@ impl Unfinished {
             account: &self.account,
             account_id: &self.account_id,
             keys: self.identity_doc.keys(),
-            device_key: profile.device().auth_key(),
+            device_key: profile.signer().interim_auth_key(),
             profile,
             identity_doc_bytes: &self.identity_doc_bytes,
         }

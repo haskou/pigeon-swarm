@@ -59,17 +59,15 @@ mod tests {
     #[test]
     fn an_error_that_wraps_a_cause_names_itself_and_leaves_the_cause_to_the_source() {
         let path = PathBuf::from("/srv/pigeon");
-        let directory_case = "data_dir::tests::the_variants_with_a_cause_name_the_directory_and_leave_the_cause_to_the_source";
+        let directory_case = "a data directory error";
         let table: [(String, Box<dyn Error>, &str); 6] = [
             (
-                "terminal::tests::a_failed_read_names_itself_and_leaves_its_cause_to_the_source"
-                    .to_owned(),
+                "a failed terminal read".to_owned(),
                 Box::new(TerminalError::from(refused())),
                 "cannot read the input",
             ),
             (
-                "profile_lock::tests::an_unusable_lock_file_names_itself_and_leaves_its_cause_to_the_source"
-                    .to_owned(),
+                "an unusable lock file".to_owned(),
                 Box::new(LockError::Io(refused())),
                 "the lock file of the profile could not be used",
             ),

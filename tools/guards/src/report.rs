@@ -32,7 +32,7 @@ pub enum Rule {
     /// the `test-support` feature enabled outside `[dev-dependencies]`, so a
     /// product build would carry it (PS-611).
     CryptoTestSupport,
-    /// A `pigeon-sdk` test-only accessor (`Profile::device_for_test`, the
+    /// A `pigeon-sdk` test-only accessor (`Profile::device_key_for_test`, the
     /// device signing key) is compiled through the `test-support` feature
     /// enabled outside `[dev-dependencies]`, so a product build would carry it.
     SdkTestSupport,

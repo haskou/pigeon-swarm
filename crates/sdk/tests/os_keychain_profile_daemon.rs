@@ -169,7 +169,7 @@ fn a_profile_on_a_real_keyring_is_t1_and_reopens_after_a_keyring_restart() {
     let database = database(&directory);
 
     let created = create(&database).expect("a T1 profile");
-    let registration = created.device_for_test().registration_id();
+    let registration = created.device_account().unwrap().registration_id();
     assert_eq!(created.key_protection().unwrap(), KeyProtection::OsKeychain);
     drop(created);
     let name = name_on_disk(&database);
@@ -188,7 +188,10 @@ fn a_profile_on_a_real_keyring_is_t1_and_reopens_after_a_keyring_restart() {
         !control(&["marks"]).trim().is_empty(),
         "the store mark is there"
     );
-    assert_eq!(reopened.device_for_test().registration_id(), registration);
+    assert_eq!(
+        reopened.device_account().unwrap().registration_id(),
+        registration
+    );
     assert!(!sibling(&database, ".t1-attempts").exists());
 }
 
@@ -485,7 +488,7 @@ async fn provision(
             existing,
             &OwnDevice {
                 account,
-                device_key: existing.device_for_test().auth_key(),
+                device_key: existing.device_key_for_test(),
                 identity_doc,
                 device_list,
                 verified_device_list: records.device_list(),

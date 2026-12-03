@@ -31,10 +31,7 @@ use crate::test_seed::NEW_DEVICE_PASSWORD as PASSWORD;
 
 fn key_larger_than(key: &DeviceAuthPublicKey) -> DeviceAuthPublicKey {
     loop {
-        let candidate = pigeon_crypto::device_auth::DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let candidate = pigeon_crypto::mothers::device_auth_public_key();
         if candidate.serialize() > key.serialize() {
             return candidate;
         }
@@ -76,10 +73,7 @@ fn relink(extra_at_activation: Option<DeviceAuthPublicKey>) -> Relink {
     let seed = seed();
     let new_key = drafted.draft.device_key();
     let old = key_larger_than(new_key.as_crypto());
-    let existing = pigeon_crypto::device_auth::DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let existing = pigeon_crypto::mothers::device_auth_public_key();
     let mut provisioned = DeviceSet::new();
     provisioned.add(device(1), existing).unwrap();
     provisioned.add(device(2), old).unwrap();
@@ -186,10 +180,7 @@ fn the_listing_id_and_baseline_tombstones_survive_a_restart_unchanged() {
 #[test]
 fn a_key_anyone_else_listed_between_provisioning_and_activation_raises_a_notice_at_activation() {
     let directory = tempfile::tempdir().unwrap();
-    let sneaked = pigeon_crypto::device_auth::DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let sneaked = pigeon_crypto::mothers::device_auth_public_key();
     let scene = relink(Some(sneaked));
 
     let profile = scene.activate(&directory);

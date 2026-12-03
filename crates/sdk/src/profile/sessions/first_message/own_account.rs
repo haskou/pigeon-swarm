@@ -139,8 +139,7 @@ impl ProfileInbox<'_> {
     /// device, so the fetch would teach nothing). An error reads as no.
     fn may_learn(&self) -> bool {
         self.profile
-            .device()
-            .auth_key()
+            .signer()
             .public_key()
             .is_ok_and(|key| matches!(self.profile.own_key_revoked(&key), Ok(false)))
     }

@@ -41,12 +41,12 @@ pub(in crate::new_device_draft) fn build(
     version: u64,
     clock: &dyn Clock,
 ) -> Result<Built, SdkError> {
-    let device_key = profile.device().auth_key();
+    let device_key = profile.signer().interim_auth_key();
     let device = SigningDevice::new(
         facts.seed,
         device_key,
         facts.device_id,
-        profile.device().registration_id(),
+        profile.signer().registration_id(),
     )?;
     let mut bundle = recovery_bundle(&device, version, clock)?;
     let signer = BatchSigner::new(facts.account_id, device_key, facts.device_id);

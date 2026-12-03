@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use pigeon_core::registration::network_ids;
 use pigeon_crypto::{
     clock::Clock,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device_auth::DeviceAuthPublicKey,
     device_fingerprint::DeviceFingerprint,
     identity_records::device_list::{DeviceSet, observation::observed_set::ObservedSet},
     registration_id::RegistrationId,
@@ -58,7 +58,7 @@ fn a_profile_that_keeps_its_first_list_has_one_active_row_for_its_own_key() {
     let account = profile.device_account().unwrap();
     let first = test_signing::first_records(
         account.account(),
-        profile.device().auth_key(),
+        profile.device_key_for_test(),
         network_ids(&[b"public".to_vec()]).unwrap(),
         &TestClock,
     )
@@ -73,7 +73,7 @@ fn a_profile_that_keeps_its_first_list_has_one_active_row_for_its_own_key() {
 
     let rows = profile.own_device_rows().unwrap();
 
-    let own_key = profile.device().auth_key().public_key().unwrap();
+    let own_key = profile.signer().public_key().unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].key(), &SdkDeviceAuthPublicKey::from_crypto(own_key));
     assert_eq!(rows[0].device_id(), profile.device_id());
@@ -88,12 +88,7 @@ fn a_profile_that_keeps_its_first_list_has_one_active_row_for_its_own_key() {
 /// Real device keys, ascending by their bytes (the order the lists keep).
 fn keys<const N: usize>() -> [DeviceAuthPublicKey; N] {
     let mut keys: Vec<DeviceAuthPublicKey> = (0..N)
-        .map(|_| {
-            DeviceAuthKey::generate_for_tests()
-                .unwrap()
-                .public_key()
-                .unwrap()
-        })
+        .map(|_| pigeon_crypto::mothers::device_auth_public_key())
         .collect();
     keys.sort_by_key(DeviceAuthPublicKey::serialize);
     keys.try_into().unwrap()

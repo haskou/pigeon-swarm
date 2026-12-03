@@ -56,7 +56,7 @@ fn a_new_profile_holds_nothing_and_the_preview_names_its_own_account_key_and_dev
     assert_eq!(preview.account_id(), disk.profile.account_id());
     assert_eq!(
         preview.device_key,
-        SdkDeviceAuthPublicKey::from_crypto(disk.profile.device().auth_key().public_key().unwrap())
+        SdkDeviceAuthPublicKey::from_crypto(disk.profile.signer().public_key().unwrap())
     );
 }
 

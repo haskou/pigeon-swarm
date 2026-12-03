@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The rounds of the mailbox write-key rotation: the schedule values and the pure rules over them
-//! (ADR 0021 section 2.6, "When the rotation runs"; spec section 4.5.7 and rows W1 to W8 of
-//! section 3.2.1; ADR 0028 sections 2.2 and 2.6). [`join`] (a revocation learned), [`due`] (the
-//! clamp of a clock set back and the seal), [`link`] and [`complete`] each read a [`RoundRead`] and
-//! return the one write token, [`RoundVerdict`], or nothing when nothing changes; the store applies
-//! it as a compare-and-swap against the bytes it carries. A [`DueRound`] is the handle of a sealed
-//! round: only [`due`] makes one, [`link`] reads it and [`complete`] consumes it.
+//! The rounds of the mailbox write-key rotation: the schedule values and the
+//! pure rules over them (ADR 0021 section 2.6, "When the rotation runs"; spec
+//! section 4.5.7 and rows W1 to W8 of section 3.2.1; ADR 0028 sections 2.2 and
+//! 2.6). [`join`] (a revocation learned), [`due`] (the clamp of a clock set
+//! back and the seal), [`link`] and [`complete`] each read a [`RoundRead`] and
+//! return the one write token, [`RoundVerdict`], or nothing when nothing
+//! changes; the store applies it as a compare-and-swap against the bytes it
+//! carries. A [`DueRound`] is the handle of a sealed round: only [`due`] makes
+//! one, [`link`] reads it and [`complete`] consumes it.
 //!
-//! [`MailboxSchedule::from_parts`] is the one home of the invariants of a schedule; every schedule
-//! a rule writes goes through its checks. The checks of a rule run in a fixed order, cheap first:
-//! join 1 no new key, 2 the mailbox cap, 3 per mailbox in ascending order the clamp, the open
-//! round or the draw, the deadline, the schedule invariants, 4 the record cap (`MAX_NETWORKS`)
-//! over the networks read and the subjects; link and complete 1 the sealed round is in the read,
-//! 2 the link. The clock, the draw and the layout of the record are the caller's.
+//! [`MailboxSchedule::from_parts`] is the one home of the invariants of a
+//! schedule; every schedule a rule writes goes through its checks. The checks
+//! of a rule run in a fixed order, cheap first: join 1 no new key, 2 the
+//! mailbox cap, 3 per mailbox in ascending order the clamp, the open round or
+//! the draw, the deadline, the schedule invariants, 4 the record cap
+//! (`MAX_NETWORKS`) over the networks read and the subjects; link and complete
+//! 1 the sealed round is in the read, 2 the link. The clock, the draw and the
+//! layout of the record are the caller's.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use std::{
@@ -29,11 +33,12 @@ pub use self::schedule::{
 
 mod schedule;
 
-/// A sealed round of a mailbox, taken by [`due`]: what the rotation of that round covers. Private
-/// fields, no public constructor, no `Default`, `Clone` or `Deserialize`: only [`due`] makes one,
-/// so [`link`] and [`complete`] work on rounds the rules handed out, and [`complete`] takes it by
-/// value so a round completes once. It carries no record bytes: each step decides against the
-/// record read in its own transaction.
+/// A sealed round of a mailbox, taken by [`due`]: what the rotation of that
+/// round covers. Private fields, no public constructor, no `Default`, `Clone`
+/// or `Deserialize`: only [`due`] makes one, so [`link`] and [`complete`] work
+/// on rounds the rules handed out, and [`complete`] takes it by value so a
+/// round completes once. It carries no record bytes: each step decides against
+/// the record read in its own transaction.
 #[derive(Debug, PartialEq, Eq)]
 pub struct DueRound {
     network: NetworkId,
@@ -50,10 +55,11 @@ impl DueRound {
         }
     }
 
-    /// The registration version the rotation of this round made the mailbox reach, once the
-    /// rotation made its new write key, and `None` while it has not (spec section 4.5.7; row W5
-    /// of section 3.2.1). It is stored with the round in the transaction that makes the key, so
-    /// a restart resumes the round at that version and never makes a second key for it.
+    /// The registration version the rotation of this round made the mailbox
+    /// reach, once the rotation made its new write key, and `None` while it has
+    /// not (spec section 4.5.7; row W5 of section 3.2.1). It is stored with the
+    /// round in the transaction that makes the key, so a restart resumes the
+    /// round at that version and never makes a second key for it.
     #[must_use]
     pub const fn rotated_version(&self) -> Option<u64> {
         self.rotated_version
@@ -71,22 +77,22 @@ impl DueRound {
     }
 }
 
-/// The bytes of the record and the schedules they decode to: one value, so a caller cannot pair
-/// bytes with other schedules. They agree when the decoder that made the pair is the layout of
-/// the store ([`RoundRead::stored`]).
+/// The bytes of the record and the schedules they decode to: one value, so a
+/// caller cannot pair bytes with other schedules. They agree when the decoder
+/// that made the pair is the layout of the store ([`RoundRead::stored`]).
 struct Stored {
     bytes: Vec<u8>,
     schedules: BTreeMap<NetworkId, MailboxSchedule>,
 }
 
-/// What the store holds when a verdict is decided: the bytes of the whole record and the
-/// schedule of every network in it, or no record. Public data.
+/// What the store holds when a verdict is decided: the bytes of the whole
+/// record and the schedule of every network in it, or no record. Public data.
 pub struct RoundRead {
     stored: Option<Stored>,
 }
 
-/// The length of the bytes and the number of networks, never the bytes, a key or a network id: a
-/// debug line must not write a record of up to 3.5 MiB.
+/// The length of the bytes and the number of networks, never the bytes, a key
+/// or a network id: a debug line must not write a record of up to 3.5 MiB.
 impl fmt::Debug for RoundRead {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -104,9 +110,10 @@ impl RoundRead {
         Self { stored: None }
     }
 
-    /// The read of the record `bytes`: its schedules are what `decode` makes of those bytes. The
-    /// pair agrees only when `decode` is the layout of the store: a decoder that lies is a
-    /// deliberate write of the caller, which no type here can refuse.
+    /// The read of the record `bytes`: its schedules are what `decode` makes of
+    /// those bytes. The pair agrees only when `decode` is the layout of the
+    /// store: a decoder that lies is a deliberate write of the caller, which no
+    /// type here can refuse.
     ///
     /// # Errors
     ///
@@ -144,17 +151,19 @@ impl RoundRead {
 /// Why no verdict was made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum RoundRefusal {
-    /// More mailboxes than networks an identity lists, or more keys in one mailbox than a device
-    /// list names.
+    /// More mailboxes than networks an identity lists, or more keys in one
+    /// mailbox than a device list names.
     #[error("the rotation schedule is full")]
     Full,
     /// The drawn deadline is not later than now.
     #[error("the deadline is not later than now")]
     DeadlineInvalid,
-    /// The mailbox holds no sealed round that covers exactly the keys of the round.
+    /// The mailbox holds no sealed round that covers exactly the keys of the
+    /// round.
     #[error("no sealed round covers those keys")]
     Unknown,
-    /// The round is linked already (the first link stays) or the version is below the least.
+    /// The round is linked already (the first link stays) or the version is
+    /// below the least.
     #[error("the round is linked already or the version is below the least")]
     LinkRefused,
     /// The rule would make a schedule that no writer produces.
@@ -183,7 +192,8 @@ impl From<ScheduleMalformed> for RoundRefusal {
 pub enum Transition {
     /// Newly revoked keys join the rounds of the mailboxes.
     Join,
-    /// Rounds written after now are clamped (a clock set back); no round is sealed.
+    /// Rounds written after now are clamped (a clock set back); no round is
+    /// sealed.
     Clamp,
     /// Rounds that are due are sealed, with the clamp of the same call.
     Seal,
@@ -193,13 +203,13 @@ pub enum Transition {
     Complete,
 }
 
-/// The decision of [`join`], [`due`], [`link`] or [`complete`]: the one token the store applies,
-/// as a compare-and-swap against the bytes of the whole record it was decided from, replacing
-/// only the schedules of its subjects.
+/// The decision of [`join`], [`due`], [`link`] or [`complete`]: the one token
+/// the store applies, as a compare-and-swap against the bytes of the whole
+/// record it was decided from, replacing only the schedules of its subjects.
 ///
-/// The subjects are exactly the networks whose schedule it changes. Private fields, no public
-/// constructor, no `Default`, `Clone` or `Deserialize`, consumed by the store: one decision writes
-/// at most once.
+/// The subjects are exactly the networks whose schedule it changes. Private
+/// fields, no public constructor, no `Default`, `Clone` or `Deserialize`,
+/// consumed by the store: one decision writes at most once.
 #[must_use = "a verdict is applied by the store or dropped; it decides nothing by itself"]
 pub struct RoundVerdict {
     read: Option<Vec<u8>>,
@@ -208,8 +218,8 @@ pub struct RoundVerdict {
 }
 
 impl RoundVerdict {
-    /// The verdict of `transition` that gives each network of `next` its schedule; `None` when
-    /// `next` is empty: no change gives no verdict.
+    /// The verdict of `transition` that gives each network of `next` its
+    /// schedule; `None` when `next` is empty: no change gives no verdict.
     fn decided(
         read: &RoundRead,
         transition: Transition,
@@ -235,13 +245,15 @@ impl RoundVerdict {
         }
     }
 
-    /// The networks whose schedule the verdict changes, in ascending byte order.
+    /// The networks whose schedule the verdict changes, in ascending byte
+    /// order.
     pub fn subjects(&self) -> impl Iterator<Item = &NetworkId> {
         self.next.keys()
     }
 
-    /// The bytes of the whole record the verdict was decided from (`None`: the record was
-    /// absent); the store writes only while the record still holds them.
+    /// The bytes of the whole record the verdict was decided from (`None`: the
+    /// record was absent); the store writes only while the record still holds
+    /// them.
     #[must_use]
     pub fn read_bytes(&self) -> Option<&[u8]> {
         self.read.as_deref()
@@ -253,14 +265,15 @@ impl RoundVerdict {
         self.transition
     }
 
-    /// The schedule to write for each subject, in ascending byte order of the network.
+    /// The schedule to write for each subject, in ascending byte order of the
+    /// network.
     pub fn next_schedules(&self) -> impl Iterator<Item = (&NetworkId, &MailboxSchedule)> {
         self.next.iter()
     }
 }
 
-/// The length of the bytes read, the transition and the number of subjects, never the bytes, a
-/// key or a network id: the same rule as [`RoundRead`].
+/// The length of the bytes read, the transition and the number of subjects,
+/// never the bytes, a key or a network id: the same rule as [`RoundRead`].
 impl fmt::Debug for RoundVerdict {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -272,24 +285,28 @@ impl fmt::Debug for RoundVerdict {
     }
 }
 
-/// Joins the keys of a revocation into the schedule of every mailbox in `mailboxes`, learned at
-/// `now` (whole seconds; `maximum` is the maximum of the delay setting), decided inside the
-/// transaction that commits the observed transition they come from (ADR 0027 section 2.8).
+/// Joins the keys of a revocation into the schedule of every mailbox in
+/// `mailboxes`, learned at `now` (whole seconds; `maximum` is the maximum of
+/// the delay setting), decided inside the transaction that commits the observed
+/// transition they come from (ADR 0027 section 2.8).
 ///
-/// `revoked` holds the keys the transition newly revoked, without the own key. A mailbox that
-/// already holds a key (as rotated for or in a round) takes nothing for it, so a replayed list, or
-/// a list whose keys are all known, gives no verdict. A mailbox with a new key first gets the
-/// clamp of a clock that was set back, so no round is appended before one written earlier; it
-/// then joins the key into its open round with no draw, or, when it has none, seals the last round
-/// and starts a new one: `deadline_of` is called once for that mailbox, in ascending network
-/// order, and returns the deadline of the new round as a time in whole seconds.
+/// `revoked` holds the keys the transition newly revoked, without the own key.
+/// A mailbox that already holds a key (as rotated for or in a round) takes
+/// nothing for it, so a replayed list, or a list whose keys are all known,
+/// gives no verdict. A mailbox with a new key first gets the clamp of a clock
+/// that was set back, so no round is appended before one written earlier; it
+/// then joins the key into its open round with no draw, or, when it has none,
+/// seals the last round and starts a new one: `deadline_of` is called once for
+/// that mailbox, in ascending network order, and returns the deadline of the
+/// new round as a time in whole seconds.
 ///
 /// # Errors
 ///
-/// The error of `deadline_of`; [`RoundRefusal::DeadlineInvalid`] for a deadline that is not later
-/// than `now`; [`RoundRefusal::Full`] for more than `MAX_NETWORKS` mailboxes or more than
-/// `MAX_DEVICE_ENTRIES` keys in one; [`RoundRefusal::Malformed`] for a clamp that would leave a
-/// round with no time before its deadline (a `maximum` of 0).
+/// The error of `deadline_of`; [`RoundRefusal::DeadlineInvalid`] for a deadline
+/// that is not later than `now`; [`RoundRefusal::Full`] for more than
+/// `MAX_NETWORKS` mailboxes or more than `MAX_DEVICE_ENTRIES` keys in one;
+/// [`RoundRefusal::Malformed`] for a clamp that would leave a round with no
+/// time before its deadline (a `maximum` of 0).
 pub fn join<E: From<RoundRefusal>>(
     read: &RoundRead,
     (revoked, mailboxes): (&[DeviceAuthPublicKey], &[NetworkId]),
@@ -324,9 +341,9 @@ pub fn join<E: From<RoundRefusal>>(
     Ok(RoundVerdict::decided(read, Transition::Join, next))
 }
 
-/// The schedule of `before` (none: a mailbox with no schedule) that takes the new keys `fresh`
-/// at `now` after the clamp. `deadline` draws the deadline of a new round and runs only when a
-/// new round is needed.
+/// The schedule of `before` (none: a mailbox with no schedule) that takes the
+/// new keys `fresh` at `now` after the clamp. `deadline` draws the deadline of
+/// a new round and runs only when a new round is needed.
 fn joined<E: From<RoundRefusal>>(
     before: Option<&MailboxSchedule>,
     fresh: Vec<DeviceAuthPublicKey>,
@@ -335,7 +352,8 @@ fn joined<E: From<RoundRefusal>>(
 ) -> Result<MailboxSchedule, E> {
     let mut schedule = before.cloned().unwrap_or_else(MailboxSchedule::blank);
     schedule.clamp(now, maximum);
-    // The one round a key can still join: the last, if unsealed and not yet due.
+    // The one round a key can still join: the last, if unsealed and not yet
+    // due.
     let open = schedule
         .rounds
         .last_mut()
@@ -357,22 +375,25 @@ fn joined<E: From<RoundRefusal>>(
         .map_err(|error| RoundRefusal::from(error).into())
 }
 
-/// The rounds due at `now` (whole seconds) for the mailboxes in `mailboxes` (the networks that
-/// still hold an own mailbox): every round of those mailboxes that is sealed, as a [`DueRound`],
-/// and the verdict that stores what this call decided.
+/// The rounds due at `now` (whole seconds) for the mailboxes in `mailboxes`
+/// (the networks that still hold an own mailbox): every round of those
+/// mailboxes that is sealed, as a [`DueRound`], and the verdict that stores
+/// what this call decided.
 ///
-/// First the clamp: every round written after `now` (a clock set back), in every mailbox of the
-/// record, also one that no longer holds an own mailbox, gets `now` as its time of writing and a
-/// deadline of at most `now + maximum`. Then the rounds whose deadline is not later than `now`
-/// are sealed, which is the start of their rotation: a sealed round never takes another key. A
-/// round sealed by an earlier call and not completed is returned again. The handles are for the
-/// caller to use only after the verdict was applied: the rounds are sealed in the store from
-/// then on, and [`link`] and [`complete`] refuse a handle whose seal was not stored.
+/// First the clamp: every round written after `now` (a clock set back), in
+/// every mailbox of the record, also one that no longer holds an own mailbox,
+/// gets `now` as its time of writing and a deadline of at most `now + maximum`.
+/// Then the rounds whose deadline is not later than `now` are sealed, which is
+/// the start of their rotation: a sealed round never takes another key. A round
+/// sealed by an earlier call and not completed is returned again. The handles
+/// are for the caller to use only after the verdict was applied: the rounds are
+/// sealed in the store from then on, and [`link`] and [`complete`] refuse a
+/// handle whose seal was not stored.
 ///
 /// # Errors
 ///
-/// [`RoundRefusal::Malformed`] for a clamp that would leave a round with no time before its
-/// deadline (a `maximum` of 0).
+/// [`RoundRefusal::Malformed`] for a clamp that would leave a round with no
+/// time before its deadline (a `maximum` of 0).
 pub fn due(
     read: &RoundRead,
     mailboxes: &[NetworkId],
@@ -401,17 +422,18 @@ pub fn due(
     Ok((RoundVerdict::decided(read, transition, next), handles))
 }
 
-/// Links the sealed `round` to the registration `version` its rotation reached, decided inside
-/// the transaction that makes the new write key (spec section 4.5.7; row W5 of section 3.2.1), so
-/// [`DueRound::rotated_version`] gives it back at every later call and a restart never makes a
-/// second key for the round.
+/// Links the sealed `round` to the registration `version` its rotation reached,
+/// decided inside the transaction that makes the new write key (spec section
+/// 4.5.7; row W5 of section 3.2.1), so [`DueRound::rotated_version`] gives it
+/// back at every later call and a restart never makes a second key for the
+/// round.
 ///
 /// # Errors
 ///
-/// [`RoundRefusal::Unknown`] when the mailbox has no sealed round that covers exactly the keys of
-/// `round` (one already completed, or whose seal was not stored); [`RoundRefusal::LinkRefused`]
-/// for a round that is linked already (the first link stays) or a version below
-/// [`MIN_LINKED_VERSION`].
+/// [`RoundRefusal::Unknown`] when the mailbox has no sealed round that covers
+/// exactly the keys of `round` (one already completed, or whose seal was not
+/// stored); [`RoundRefusal::LinkRefused`] for a round that is linked already
+/// (the first link stays) or a version below [`MIN_LINKED_VERSION`].
 pub fn link(
     read: &RoundRead,
     round: &DueRound,
@@ -440,13 +462,14 @@ pub fn link(
     ))
 }
 
-/// Completes `round`: its keys become rotated for and the round goes, its link with it. The
-/// handle is consumed, so one round completes once.
+/// Completes `round`: its keys become rotated for and the round goes, its link
+/// with it. The handle is consumed, so one round completes once.
 ///
 /// # Errors
 ///
-/// [`RoundRefusal::Unknown`] when the mailbox has no sealed round that covers exactly the keys of
-/// `round` (one already completed, or whose seal was not stored).
+/// [`RoundRefusal::Unknown`] when the mailbox has no sealed round that covers
+/// exactly the keys of `round` (one already completed, or whose seal was not
+/// stored).
 #[expect(
     clippy::needless_pass_by_value,
     reason = "the handle is consumed so one round completes once (tests/verdict_ui)"

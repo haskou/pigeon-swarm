@@ -35,8 +35,7 @@ impl ProfileInbox<'_> {
         let own_keys = account.keys()?;
         let device_key = self
             .profile
-            .device()
-            .auth_key()
+            .signer()
             .public_key()
             .map_err(CoreError::from)?;
         let table = SessionTable::new(&self.profile.database);
@@ -44,7 +43,7 @@ impl ProfileInbox<'_> {
             &identity,
             own_keys,
             self.profile.device_id,
-            self.profile.device.registration_id(),
+            self.profile.signer.registration_id(),
             &table,
             Arc::clone(&self.clock),
         );

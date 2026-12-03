@@ -168,6 +168,15 @@ mod tests {
     use super::*;
     use crate::test_fixture::real_keys;
 
+    /// The two fields of the state are the registration id and the key: a
+    /// field added, or another type for the key, fails to build here (holder
+    /// H2 of ADR 0028 section 2.5.5).
+    const _: fn(DeviceState) -> (RegistrationId, DeviceAuthKey) =
+        |DeviceState {
+             registration_id,
+             auth_key,
+         }| (registration_id, auth_key);
+
     /// The lost-insert branch of `create`: another handle inserted the record
     /// after this caller found none. `create` must return the stored state
     /// and leave the record untouched, never the state it drew itself. The

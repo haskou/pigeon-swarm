@@ -192,7 +192,7 @@ impl State {
                 if self.prekeys_changed {
                     profile.vault.replace_prekeys_in(
                         transaction,
-                        profile.device().registration_id(),
+                        profile.signer().registration_id(),
                         profile.crypto_device_id(),
                         &self.sealed,
                         &self.prekeys,

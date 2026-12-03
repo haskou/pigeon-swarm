@@ -45,7 +45,7 @@ impl Profile {
         if anchor.is_some() {
             return Ok(None);
         }
-        let own_key = self.device.auth_key().public_key()?;
+        let own_key = self.signer.public_key()?;
         let transition = ObservedTransition::recovery(kept, &own_key).map_err(own_record_error)?;
         // Every commit of a transition joins the rotation schedule (ADR 0027
         // section 2.8 point 1); a baseline revokes nothing new, so this joins

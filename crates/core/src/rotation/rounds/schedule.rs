@@ -1,33 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The schedule values of one own mailbox and the invariants that make a schedule lawful
-//! (ADR 0021 section 2.6, "When the rotation runs"; ADR 0027 section 10.1): [`MailboxSchedule`],
-//! its [`Round`]s and [`MailboxSchedule::from_parts`], the one home of those invariants. The
-//! rules that change a schedule are `super` (`rounds.rs`); the values have no public mutator.
+//! The schedule values of one own mailbox and the invariants that make a
+//! schedule lawful (ADR 0021 section 2.6, "When the rotation runs"; ADR 0027
+//! section 10.1): [`MailboxSchedule`], its [`Round`]s and
+//! [`MailboxSchedule::from_parts`], the one home of those invariants. The rules
+//! that change a schedule are `super` (`rounds.rs`); the values have no public
+//! mutator.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 
-/// Width of a serialized device authentication public key (type byte `0x05` and the 32-byte
-/// coordinate; `DeviceAuthPublicKey::serialize`).
+/// Width of a serialized device authentication public key (type byte `0x05` and
+/// the 32-byte coordinate; `DeviceAuthPublicKey::serialize`).
 pub const KEY_LEN: usize = 33;
 
-/// The least version a round can be linked to: the first registration is version 1, so the
-/// version a rotation reaches is later (spec section 4.5.7).
+/// The least version a round can be linked to: the first registration is
+/// version 1, so the version a rotation reaches is later (spec section 4.5.7).
 pub const MIN_LINKED_VERSION: u64 = 2;
 
 /// A set of device keys, ordered by their serialized bytes.
 pub type KeySet = BTreeMap<[u8; KEY_LEN], DeviceAuthPublicKey>;
 
-/// Why a schedule is not one that a writer produces: [`MailboxSchedule::from_parts`] refuses it,
-/// so one schedule has one encoding in the store.
+/// Why a schedule is not one that a writer produces:
+/// [`MailboxSchedule::from_parts`] refuses it, so one schedule has one encoding
+/// in the store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ScheduleMalformed {
     /// The schedule holds no rotated-for key and no round.
     #[error("the schedule holds no key and no round")]
     Empty,
-    /// The schedule holds more keys than a device list names (`MAX_DEVICE_ENTRIES`).
+    /// The schedule holds more keys than a device list names
+    /// (`MAX_DEVICE_ENTRIES`).
     #[error("the schedule holds more keys than a device list names")]
     TooManyKeys,
     /// A round holds no key.
@@ -39,13 +43,15 @@ pub enum ScheduleMalformed {
     /// A round is linked without being sealed, or to a version below the least.
     #[error("a round is linked without being sealed or to a version below the least")]
     UnlawfulLink,
-    /// A round follows a round that is not sealed: only the last round may be open.
+    /// A round follows a round that is not sealed: only the last round may be
+    /// open.
     #[error("a round follows a round that is not sealed")]
     RoundAfterOpenRound,
     /// A round is written before the round that precedes it.
     #[error("the rounds are not in the order they were written")]
     RoundsOutOfOrder,
-    /// A key is filed under bytes that are not its serialization: one key has one entry.
+    /// A key is filed under bytes that are not its serialization: one key has
+    /// one entry.
     #[error("a key is filed under bytes that are not its serialization")]
     KeyFiledUnderOtherBytes,
     /// A key is held twice: the sets of a schedule are pairwise disjoint.
@@ -53,8 +59,9 @@ pub enum ScheduleMalformed {
     KeyHeldTwice,
 }
 
-/// One round: the keys a rotation is pending for, with the deadline drawn when the round was
-/// written. Public data; only the rules of this module change one.
+/// One round: the keys a rotation is pending for, with the deadline drawn when
+/// the round was written. Public data; only the rules of this module change
+/// one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Round {
     pub(super) written_at: u64,
@@ -64,8 +71,8 @@ pub struct Round {
     pub(super) keys: KeySet,
 }
 
-/// The fields of a [`Round`] as a decoder reads them, before [`MailboxSchedule::from_parts`]
-/// checks them.
+/// The fields of a [`Round`] as a decoder reads them, before
+/// [`MailboxSchedule::from_parts`] checks them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoundParts {
     /// The wall-clock time the round was written at, in whole seconds.
@@ -93,14 +100,16 @@ impl Round {
         self.deadline
     }
 
-    /// Whether the rotation of the round has started: a sealed round never takes another key.
+    /// Whether the rotation of the round has started: a sealed round never
+    /// takes another key.
     #[must_use]
     pub const fn is_sealed(&self) -> bool {
         self.sealed
     }
 
-    /// The registration version the rotation of the round reached, `None` while it has not made
-    /// its key. Written once, only on a sealed round, at least [`MIN_LINKED_VERSION`].
+    /// The registration version the rotation of the round reached, `None` while
+    /// it has not made its key. Written once, only on a sealed round, at least
+    /// [`MIN_LINKED_VERSION`].
     #[must_use]
     pub const fn rotated_version(&self) -> Option<u64> {
         self.rotated_version
@@ -159,9 +168,9 @@ impl From<RoundParts> for Round {
     }
 }
 
-/// The schedule of one own mailbox: which keys a rotation was done for, and the rounds that wait
-/// for their deadline. Public data. Never empty, and no public mutator: the rules of this module
-/// make the next schedule.
+/// The schedule of one own mailbox: which keys a rotation was done for, and the
+/// rounds that wait for their deadline. Public data. Never empty, and no public
+/// mutator: the rules of this module make the next schedule.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailboxSchedule {
     pub(super) rotated_for: KeySet,
@@ -169,16 +178,18 @@ pub struct MailboxSchedule {
 }
 
 impl MailboxSchedule {
-    /// The schedule of `rotated_for` (the keys a rotation has been done for) and `rounds` (the
-    /// rounds not completed yet, in the order they were written).
+    /// The schedule of `rotated_for` (the keys a rotation has been done for)
+    /// and `rounds` (the rounds not completed yet, in the order they were
+    /// written).
     ///
     /// # Errors
     ///
-    /// The [`ScheduleMalformed`] of the first check that fails: 1 the schedule holds a key or a
-    /// round, 2 at most `MAX_DEVICE_ENTRIES` keys in all, 3 per round a key, a time of writing
-    /// before its deadline and a lawful link (sealed, version at least [`MIN_LINKED_VERSION`]),
-    /// 4 only the last round open and the rounds in the order they were written, 5 every key
-    /// filed under its own serialization and the sets pairwise disjoint.
+    /// The [`ScheduleMalformed`] of the first check that fails: 1 the schedule
+    /// holds a key or a round, 2 at most `MAX_DEVICE_ENTRIES` keys in all, 3
+    /// per round a key, a time of writing before its deadline and a lawful link
+    /// (sealed, version at least [`MIN_LINKED_VERSION`]), 4 only the last round
+    /// open and the rounds in the order they were written, 5 every key filed
+    /// under its own serialization and the sets pairwise disjoint.
     pub fn from_parts(
         rotated_for: KeySet,
         rounds: Vec<RoundParts>,
@@ -218,7 +229,8 @@ impl MailboxSchedule {
                 .sum::<usize>()
     }
 
-    /// This schedule if it holds the invariants of [`MailboxSchedule::from_parts`].
+    /// This schedule if it holds the invariants of
+    /// [`MailboxSchedule::from_parts`].
     pub(super) fn checked(self) -> Result<Self, ScheduleMalformed> {
         if self.rotated_for.is_empty() && self.rounds.is_empty() {
             return Err(ScheduleMalformed::Empty);
@@ -253,8 +265,8 @@ impl MailboxSchedule {
         Ok(self)
     }
 
-    /// Whether the mailbox holds `key`: as rotated for or in any round. Joins compare keys, never
-    /// list versions (ADR 0027 section 2.8).
+    /// Whether the mailbox holds `key`: as rotated for or in any round. Joins
+    /// compare keys, never list versions (ADR 0027 section 2.8).
     pub(super) fn knows(&self, key: &DeviceAuthPublicKey) -> bool {
         let bytes = key.serialize();
         self.rotated_for.contains_key(&bytes)
@@ -264,8 +276,9 @@ impl MailboxSchedule {
                 .any(|round| round.keys.contains_key(&bytes))
     }
 
-    /// The clamp for a clock that was set back: every round written after `now` gets `now` as
-    /// its time of writing and a deadline of at most `now` plus `maximum`.
+    /// The clamp for a clock that was set back: every round written after `now`
+    /// gets `now` as its time of writing and a deadline of at most `now` plus
+    /// `maximum`.
     pub(super) fn clamp(&mut self, now: u64, maximum: u64) {
         let latest = now.saturating_add(maximum);
         for round in self
@@ -278,7 +291,8 @@ impl MailboxSchedule {
         }
     }
 
-    /// Seals every round that is due at `now`; whether any round was sealed by this call.
+    /// Seals every round that is due at `now`; whether any round was sealed by
+    /// this call.
     pub(super) fn seal_due(&mut self, now: u64) -> bool {
         let mut sealed_any = false;
         for round in self
@@ -299,8 +313,9 @@ impl MailboxSchedule {
             .position(|round| round.sealed && round.keys == *keys)
     }
 
-    /// A schedule that holds nothing yet: the start of the join into a mailbox that has none. It
-    /// is never a result; every rule returns a schedule that [`MailboxSchedule::checked`] passed.
+    /// A schedule that holds nothing yet: the start of the join into a mailbox
+    /// that has none. It is never a result; every rule returns a schedule that
+    /// [`MailboxSchedule::checked`] passed.
     pub(super) const fn blank() -> Self {
         Self {
             rotated_for: KeySet::new(),

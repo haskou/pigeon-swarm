@@ -56,7 +56,7 @@ pub(in crate::profile::pending_publication) fn signed_batch_offering(
     let room = PublicationRoom::up_to(held, batch_for.count);
     let signer = BatchSigner::new(
         account_id,
-        profile.device().auth_key(),
+        profile.signer().interim_auth_key(),
         profile.crypto_device_id(),
     );
     with_claimed_ids(profile, |is_used| {

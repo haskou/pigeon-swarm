@@ -12,7 +12,7 @@
 //! rule of what a device may sign. The caller builds the join and reads the
 //! observed set (the removed state of D16, a store read).
 // Every match on a state enum lists its arms, so a new variant fails to compile
-// here and is decided on (code-style.md, "Shape of a rule verdict").
+// here and is decided on.
 #![deny(clippy::wildcard_enum_match_arm)]
 
 use pigeon_crypto::{

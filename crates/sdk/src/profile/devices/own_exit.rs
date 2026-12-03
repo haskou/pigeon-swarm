@@ -194,7 +194,7 @@ impl Profile {
     /// nothing. Reads the set under the account id derived at open. Errors:
     /// [`SdkError`] on a read.
     pub(crate) fn own_device_is_removed(&self) -> Result<bool, SdkError> {
-        let own_key = self.device().auth_key().public_key()?;
+        let own_key = self.signer().public_key()?;
         Ok(self
             .observed_device_set(&self.account_id)?
             .is_revoked(&own_key))

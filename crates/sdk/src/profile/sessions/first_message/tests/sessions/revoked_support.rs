@@ -15,7 +15,7 @@ const SESSION_ROW_PREFIX: &str = "session.v1.";
 
 /// The device key of `party`.
 pub(super) fn key_of(party: &Party) -> DeviceAuthPublicKey {
-    party.profile.device().auth_key().public_key().unwrap()
+    party.profile.signer().public_key().unwrap()
 }
 
 /// A list of `party`'s account at `version` that revokes its device key and
@@ -35,10 +35,7 @@ pub(super) fn id_reuse_list(party: &Party, version: u64) -> (Vec<u8>, DeviceAuth
     let key = key_of(party);
     devices.add(party.account.device_id(), key).unwrap();
     devices.revoke(&key).unwrap();
-    let newcomer = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let newcomer = pigeon_crypto::mothers::device_auth_public_key();
     devices.add(party.account.device_id(), newcomer).unwrap();
     (alices_list(party, version, &devices), newcomer)
 }
@@ -52,10 +49,7 @@ pub(super) fn standby_list(party: &Party, version: u64) -> Vec<u8> {
     // The larger key of two that hold one id is the active one: draw until the
     // newcomer is larger than `party`'s key.
     let newcomer = loop {
-        let candidate = DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let candidate = pigeon_crypto::mothers::device_auth_public_key();
         if candidate.serialize() > own.serialize() {
             break candidate;
         }

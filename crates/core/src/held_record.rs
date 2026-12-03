@@ -15,7 +15,7 @@
 //! ([`Verdict::Linked`], [`Verdict::Revoked`], [`Verdict::Newer`]). ADR 0011 section 2.6.7.
 
 // Every match on a state or verdict enum lists its arms, so a new variant fails
-// to compile here and is decided on (code-style.md, "Shape of a rule verdict").
+// to compile here and is decided on.
 #![deny(clippy::wildcard_enum_match_arm)]
 
 use pigeon_crypto::{

@@ -50,18 +50,14 @@ impl Profile {
             &identity,
             own_keys,
             self.device_id,
-            self.device.registration_id(),
+            self.signer.registration_id(),
             &table,
             Arc::clone(clock),
         );
         let seen = SeenBaseKeyTable::new(&copy);
         let inbox =
             Inbox::with_prekeys(self.load_held_private_prekeys().unwrap(), Arc::clone(clock));
-        let receiver = ReceivingDevice::new(
-            &identity,
-            own_keys,
-            self.device.auth_key().public_key().unwrap(),
-        );
+        let receiver = ReceivingDevice::new(&identity, own_keys, self.signer.public_key().unwrap());
         let pending = inbox
             .begin_first_message(&receiver, blob, None, &held, &seen)
             .unwrap();

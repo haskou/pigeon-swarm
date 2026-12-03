@@ -12,9 +12,8 @@ use crate::scripted::{ServesRecord, ServesRecordNodes};
 use std::{sync::Arc, time::Duration};
 
 use pigeon_crypto::{
-    clock::Clock, device_auth::DeviceAuthKey, identity_records::device_list::DeviceStatus,
-    local_protection::MonotonicClock, session::linking::error::ProvisioningError,
-    write_grant::WriteGrant,
+    clock::Clock, identity_records::device_list::DeviceStatus, local_protection::MonotonicClock,
+    session::linking::error::ProvisioningError, write_grant::WriteGrant,
 };
 use pigeon_new_device::{
     CancelHandle, LinkingError as PortError, NodeRotation, ProvisioningPort as _, PutOutcome,
@@ -83,13 +82,7 @@ fn the_new_key_and_no_grants() -> (
     pigeon_crypto::device_auth::DeviceAuthPublicKey,
     [WriteGrant; 0],
 ) {
-    (
-        DeviceAuthKey::generate_for_tests()
-            .expect("key")
-            .public_key()
-            .expect("public key"),
-        [],
-    )
+    (pigeon_crypto::mothers::device_auth_public_key(), [])
 }
 
 /// The list the existing device signed at `version` with its own key revoked.

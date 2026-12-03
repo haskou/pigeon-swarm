@@ -16,9 +16,7 @@ use std::{
     sync::Arc,
 };
 
-use pigeon_crypto::{
-    device::DeviceId, device_auth::DeviceAuthKey, identity_records::device_list::DeviceStatus,
-};
+use pigeon_crypto::{device::DeviceId, identity_records::device_list::DeviceStatus};
 
 use super::{
     confirmation::{alices_devices, alices_list, send_through, serve_list},
@@ -585,10 +583,7 @@ async fn a_fork_that_teaches_is_stored_and_the_send_fails_closed_with_no_bundle(
     // Another owner device published the held version too, and revoked a key
     // the contact has never seen.
     let mut devices = alices_devices(&bob);
-    let other = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let other = pigeon_crypto::mothers::device_auth_public_key();
     devices
         .add(pigeon_crypto::device::DeviceId::new(2).unwrap(), other)
         .unwrap();
@@ -672,10 +667,7 @@ async fn a_learned_revocation_of_another_device_leaves_the_send_to_this_device_w
     let alice = party("alice", 3).await;
     let mut bob = party("bob", 3).await;
     let first = send(&alice, &mut bob, b"first").await.unwrap();
-    let removed_key = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let removed_key = pigeon_crypto::mothers::device_auth_public_key();
     let removed_id = DeviceId::new(bob.account.device_id().get() % 100 + 1).unwrap();
     let mut devices = alices_devices(&bob);
     devices.add(removed_id, removed_key).unwrap();

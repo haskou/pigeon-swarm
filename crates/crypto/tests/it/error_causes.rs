@@ -14,10 +14,8 @@ use pigeon_proto::{directory::DirectoryEncodingError, identity_records::RecordEn
 
 #[test]
 fn an_error_that_wraps_a_cause_names_itself_and_leaves_the_cause_to_the_source() {
-    let encoding =
-        "error::tests::an_encoding_refusal_names_itself_and_leaves_its_cause_to_the_source";
-    let registration =
-        "error::tests::a_registration_key_refusal_names_its_key_and_leaves_the_cause_to_the_source";
+    let encoding = "an encoding refusal";
+    let registration = "a registration key refusal";
     let table: [(String, Box<dyn Error>, &str, String); 6] = [
         (
             format!("{encoding}: record"),
@@ -48,15 +46,13 @@ fn an_error_that_wraps_a_cause_names_itself_and_leaves_the_cause_to_the_source()
             IdentityKeyError::NotCanonical.to_string(),
         ),
         (
-            "kdf::tests::a_header_refusal_names_itself_and_leaves_its_cause_to_the_source"
-                .to_owned(),
+            "a header refusal".to_owned(),
             Box::new(KdfError::from(HeaderError::Length)),
             "invalid KDF header",
             "the KDF header has the wrong length".to_owned(),
         ),
         (
-            "identity_records::device_list::observation::tests::a_refused_list_names_itself_and_leaves_its_cause_to_the_source"
-                .to_owned(),
+            "a refused device list".to_owned(),
             Box::new(ObservationError::from(RecordError::InvalidKey)),
             "the device list was refused",
             RecordError::InvalidKey.to_string(),

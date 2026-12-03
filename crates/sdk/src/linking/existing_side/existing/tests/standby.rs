@@ -6,7 +6,7 @@
 //! sender's own `DeviceList` of the scene lists the key as active, so the CB1
 //! binding would not stop the send: the standby refusal is the only one here.
 
-use pigeon_crypto::{device_auth::DeviceAuthKey, identity_records::device_list::DeviceSet};
+use pigeon_crypto::identity_records::device_list::DeviceSet;
 
 use super::*;
 
@@ -14,17 +14,9 @@ use super::*;
 /// own list and of a list in which a larger key holds its device id.
 fn put_the_existing_device_on_standby(scene: &Scene) {
     let account_id = scene.existing.account.account_id().expect("account id");
-    let own_key = scene
-        .profile
-        .device()
-        .auth_key()
-        .public_key()
-        .expect("own key");
+    let own_key = scene.profile.signer().public_key().expect("own key");
     let larger = loop {
-        let candidate = DeviceAuthKey::generate_for_tests()
-            .expect("key")
-            .public_key()
-            .expect("public key");
+        let candidate = pigeon_crypto::mothers::device_auth_public_key();
         if candidate.serialize() > own_key.serialize() {
             break candidate;
         }
@@ -67,12 +59,7 @@ async fn an_active_existing_device_with_kept_records_still_sends() {
     let mut own = DeviceSet::new();
     own.add(
         scene.profile.device_id().to_crypto(),
-        scene
-            .profile
-            .device()
-            .auth_key()
-            .public_key()
-            .expect("own key"),
+        scene.profile.signer().public_key().expect("own key"),
     )
     .expect("own key listed");
     scene

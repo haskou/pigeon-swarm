@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The bus side of cross-ns.sh (PS-982, ruling SL-ASK-PS023): runs in the daemon container, under the caller's uid, a
+# The bus side of cross-ns.sh (`docs/dev.md`, "The cross-namespace test"): runs in the daemon container, under the caller's uid, a
 # `dbus-daemon` that listens on the socket file <bus directory>/bus of the shared volume and a `gnome-keyring-daemon` with
 # an unlocked login collection (control.py start-keyring), then marks <bus directory>/ready and waits on the bus. Home,
 # runtime and data directories are fresh and on a tmpfs as in session.sh, here /dev/shm (no /tmp-tests).

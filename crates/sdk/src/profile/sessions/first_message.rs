@@ -208,7 +208,7 @@ impl ProfileInbox<'_> {
             .vault
             .private_prekeys(
                 &self.profile.database,
-                self.profile.device.registration_id(),
+                self.profile.signer.registration_id(),
                 self.profile.device_id,
             )?
             .ok_or(ReceiveError::NoHeldPrekeys)?;

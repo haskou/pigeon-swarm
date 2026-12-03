@@ -754,12 +754,7 @@ fn a_planted_record_at_the_cap_whose_keys_the_contact_does_not_hold_is_counted_a
     // A record at the cap whose keys are not in the revoked set: the writer
     // never makes it, because a notice names only a key of the revoked set.
     let at_cap: Vec<DeviceAuthPublicKey> = (0..contacts::MAX_REVOKED_KEYS)
-        .map(|_| {
-            DeviceAuthKey::generate_for_tests()
-                .unwrap()
-                .public_key()
-                .unwrap()
-        })
+        .map(|_| pigeon_crypto::mothers::device_auth_public_key())
         .collect();
     profile
         .database

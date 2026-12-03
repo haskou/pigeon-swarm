@@ -115,8 +115,7 @@ fn signed_at(kept: &DirectoryRequest, version: u64, seed: &str, path: &Path) -> 
     )
     .unwrap();
     let signature = profile
-        .device_for_test()
-        .auth_key()
+        .device_key_for_test()
         .sign(&later.signed_message())
         .unwrap();
     later.signature = *signature.as_bytes();

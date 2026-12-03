@@ -54,7 +54,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// that count what the receiver asks of it.
     pub(crate) fn with_directory(
         mut self,
-        directory: Box<dyn crate::profile::devices::grants::receive::HeldGrantConfirmer + 'profile>,
+        directory: Box<dyn crate::profile::devices::grants::receive::ReceiverDirectory + 'profile>,
     ) -> Self {
         self.directory = Some(directory);
         self
@@ -314,9 +314,13 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     async fn confirm_held(&mut self, held: Option<Held>) {
         match held {
             Some(Held::Correspondent(held)) => {
-                if let Some(directory) = self.directory.as_mut() {
-                    let parts = (self.account.account(), &self.clock);
-                    directory.confirm(self.profile, parts, held).await;
+                let parts = (self.account.account(), &self.clock);
+                if let Some(keeper) = self
+                    .directory
+                    .as_mut()
+                    .and_then(|directory| directory.grants())
+                {
+                    keeper.confirm(self.profile, parts, held).await;
                 }
             }
             Some(Held::Own(held)) => self.confirm_own_grant(held).await,

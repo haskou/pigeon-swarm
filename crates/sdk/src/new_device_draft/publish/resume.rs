@@ -63,8 +63,7 @@ pub async fn resume_new_device_keys<C: DirectoryConnector>(
         .listing_seen_at_activation()?
         .ok_or(PublishKeysError::NotTheLinkedProfile)?;
     let device_key = profile
-        .device()
-        .auth_key()
+        .signer()
         .public_key()
         .map_err(|_| PublishKeysError::NotTheLinkedProfile)?;
     let node = connector

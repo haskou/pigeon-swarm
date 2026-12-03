@@ -29,7 +29,7 @@ use pigeon_core::account::Account;
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device_auth::DeviceAuthPublicKey,
     device_bundle::VerifiedDeviceBundle,
     identity_records::{
         RecordSigner,
@@ -124,10 +124,7 @@ async fn publish_list(address: &str, seed: &str, version: u64, devices: &DeviceS
 }
 
 fn sibling_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    pigeon_crypto::mothers::device_auth_public_key()
 }
 
 /// The `DeviceList` the node serves for the account of `seed`, verified, as a

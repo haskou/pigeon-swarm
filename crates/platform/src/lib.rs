@@ -3,15 +3,8 @@
 //! platform `cfg`. What each module serves, its anchors, and the
 //! test-support helpers: ADR 0004 decision 1.
 //!
-//! - [`harden_process`] (spec section 3.4.4) and the start-up refusal of
-//!   `SSLKEYLOGFILE` ([`refuse_key_log_env`]);
-//! - the clocks ([`clock`], [`monotonic`]), the timer port ([`timer`]) and the
-//!   [`maybe_send`] bound, the memory probe of the password KDF ([`memory`])
-//!   and the key-protection capabilities ([`capability`]);
-//! - the key files ([`key_files`]), the profile lock ([`profile_lock`]), the
-//!   keystore factor port ([`keystore`]), secret terminal input ([`terminal`])
-//!   and the data directory of the node ([`data_dir`]);
-//! - [`error_chain`], the one printer of an error chain for the binaries.
+//! Start-up hardens the process ([`harden_process`], spec section 3.4.4) and
+//! refuses `SSLKEYLOGFILE` ([`refuse_key_log_env`]).
 //!
 //! Every native target but Linux is refused before any profile file is
 //! created or read ([`target_gate`]).

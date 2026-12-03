@@ -19,7 +19,7 @@ use crate::{
     port::SendPermit,
     profile::devices::grants::{
         gate::{Held, HeldGrant},
-        receive::{HeldGrantConfirmer as _, Received},
+        receive::{GrantKeeper as _, Received},
     },
     scripted::MemoryDirectory,
 };

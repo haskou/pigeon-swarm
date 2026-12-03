@@ -50,10 +50,7 @@ async fn a_served_list_that_makes_the_own_key_a_standby_key_is_not_adopted() {
     let own = key_of(&trio.one);
     // A larger key holds the id of the own key, which stays listed: standby.
     let newcomer = loop {
-        let candidate = DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let candidate = pigeon_crypto::mothers::device_auth_public_key();
         if candidate.serialize() > own.serialize() {
             break candidate;
         }

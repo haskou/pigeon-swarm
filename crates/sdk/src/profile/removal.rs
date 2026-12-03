@@ -27,7 +27,7 @@ impl Profile {
         source: &dyn FactorSource,
     ) -> Result<ProfileRemoved, ProfileError> {
         let Self {
-            device,
+            signer,
             linking,
             device_id: _,
             account_id: _,
@@ -47,7 +47,7 @@ impl Profile {
         // The database is closed first: an open database file cannot be
         // removed on every platform. The lock is not released here.
         drop(database);
-        drop((device, linking, events, contact_events, vault));
+        drop((signer, linking, events, contact_events, vault));
         match lock {
             HeldLock::Held(mut lock) => {
                 // At the cost the profile was opened at, like every other read

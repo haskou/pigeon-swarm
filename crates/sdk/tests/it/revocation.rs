@@ -16,7 +16,7 @@
 use pigeon_core::account::Account;
 use pigeon_crypto::{
     device::DeviceId,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device_auth::DeviceAuthPublicKey,
     error::RecordError,
     identity_records::{
         RecordSigner,
@@ -48,10 +48,7 @@ fn device(id: u8) -> DeviceId {
 }
 
 fn new_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    mothers::device_auth_public_key()
 }
 
 /// Asserts what the node serves: its `version`, the keys it lists `active` and the keys it lists

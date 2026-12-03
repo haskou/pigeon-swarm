@@ -151,7 +151,7 @@ impl Scene {
         let account = profile.account(seed).unwrap();
         let records = test_signing::first_records(
             &account,
-            profile.device().auth_key(),
+            profile.device_key_for_test(),
             network_ids(&[name.to_vec()]).unwrap(),
             &TestClock,
         )
@@ -218,7 +218,7 @@ impl Scene {
             });
             let account = other_device.as_ref().unwrap_or(&first);
             let key: &DeviceAuthKey = if number == 1 {
-                profile.device().auth_key()
+                profile.device_key_for_test()
             } else {
                 generated = DeviceAuthKey::generate_for_tests().unwrap();
                 &generated
@@ -384,15 +384,12 @@ impl Scene {
     /// profile observed (spec 4.9 removed state; ADR 0027 section 2.4).
     pub(super) fn remove_this_device(&self) {
         let id = self.account.account_id().unwrap();
-        let own_key = self.profile.device().auth_key().public_key().unwrap();
+        let own_key = self.profile.signer().public_key().unwrap();
         let mut devices = DeviceSet::new();
         devices
             .add(self.profile.device_id().to_crypto(), own_key)
             .unwrap();
-        let sibling = DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let sibling = pigeon_crypto::mothers::device_auth_public_key();
         devices.add(DeviceId::new(2).unwrap(), sibling).unwrap();
         devices.revoke(&own_key).unwrap();
         let identity = self.account.identity().unwrap();
@@ -412,16 +409,13 @@ impl Scene {
     /// the records a first message carries no longer fit the 16 KiB frame.
     pub(super) fn grow_own_list(&self, count: u8) {
         let id = self.account.account_id().unwrap();
-        let own_key = self.profile.device().auth_key().public_key().unwrap();
+        let own_key = self.profile.signer().public_key().unwrap();
         let mut devices = DeviceSet::new();
         devices
             .add(self.profile.device_id().to_crypto(), own_key)
             .unwrap();
         for number in 2..=count {
-            let key = DeviceAuthKey::generate_for_tests()
-                .unwrap()
-                .public_key()
-                .unwrap();
+            let key = pigeon_crypto::mothers::device_auth_public_key();
             devices.add(DeviceId::new(number).unwrap(), key).unwrap();
         }
         let identity = self.account.identity().unwrap();

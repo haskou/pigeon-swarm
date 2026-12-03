@@ -385,10 +385,7 @@ fn sealed_for(
 /// A device key that sorts below `than`, so `than` keeps the id they share.
 fn smaller_key(than: &DeviceAuthPublicKey) -> DeviceAuthPublicKey {
     loop {
-        let candidate = DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let candidate = pigeon_crypto::mothers::device_auth_public_key();
         if candidate.serialize() < than.serialize() {
             return candidate;
         }
@@ -415,15 +412,9 @@ async fn bob_accepts_alice_with_a_mixed_list()
         .add(alice.account.device_id(), smaller_key(&own))
         .unwrap();
     let mut devices = alices_devices(&alice).merge(&standby).unwrap();
-    let second = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let second = pigeon_crypto::mothers::device_auth_public_key();
     devices.add(DeviceId::new(2).unwrap(), second).unwrap();
-    let revoked = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let revoked = pigeon_crypto::mothers::device_auth_public_key();
     devices.add(DeviceId::new(3).unwrap(), revoked).unwrap();
     devices.revoke(&revoked).unwrap();
     let list = alices_list(&alice, FIRST_VERSION + 1, &devices);

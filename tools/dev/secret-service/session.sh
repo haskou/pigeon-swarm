@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The per-test session of the Secret Service tests (PS-839, holder SL-HOLD-PS839 C1), used as the cargo target runner by
+# The per-test session of the Secret Service tests (`docs/dev.md`, "The secret-service stage"), used as the cargo target runner by
 # run.sh: every test process gets its own home, its own runtime directory and its own session bus, so no test sees the
 # keyring of another test or of a developer. Home and TMPDIR are on the tmpfs /tmp-tests of ./dev: the keyring syncs its
 # file on every write, and on the disk one write passed the 2 s call bound under load. A listing (`--list`) runs bare.
@@ -41,7 +41,7 @@ env HOME="$scratch/home" \
     PIGEON_SECRET_SERVICE_SESSION=1 TMPDIR=/tmp-tests \
     dbus-run-session -- "$@" || status=$?
 ss_kill_keyrings
-# What the daemon said about itself (control.py DAEMON_LOG, PS-1100): a client that races it makes it abort with
+# What the daemon said about itself (control.py DAEMON_LOG): a client that races it makes it abort with
 # CRITICAL lines, and nothing else would name the cause. Test fixtures only; the file goes with the scratch.
 if [[ -r $scratch/home/keyring-daemon.log ]]; then
     grep -E 'WARNING|CRITICAL|ERROR' "$scratch/home/keyring-daemon.log" | sed 's/^/secret-service daemon log: /' >&2 || true

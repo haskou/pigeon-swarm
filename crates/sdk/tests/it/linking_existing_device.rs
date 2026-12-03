@@ -138,7 +138,7 @@ impl Existing {
     }
 
     fn device_key(&self) -> &DeviceAuthKey {
-        self.profile.device_for_test().auth_key()
+        self.profile.device_key_for_test()
     }
 
     fn own(&self) -> OwnDevice<'_> {
@@ -525,10 +525,7 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
 /// The public half of a fresh device key no profile holds, drawn through the
 /// test-only constructor.
 fn fresh_device_public_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    pigeon_crypto::mothers::device_auth_public_key()
 }
 
 /// The first list of the account as the form step four holds it.

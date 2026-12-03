@@ -6,7 +6,7 @@
 //! `pigeon-platform` exposes its test doubles (`FixedClock`, `ManualClock`),
 //! `pigeon-crypto` its test-only constructors
 //! (`TemporaryIdentity::generate_with_registration_id`) and `pigeon-sdk` the
-//! device-key accessor of its integration tests (`Profile::device_for_test`)
+//! device-key accessor of its integration tests (`Profile::device_key_for_test`)
 //! behind a `test-support` feature. A product build must never compile them, so
 //! the feature may be enabled from `[dev-dependencies]` only.
 //!

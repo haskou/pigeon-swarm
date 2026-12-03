@@ -12,7 +12,6 @@ use pigeon_core::{
 };
 use pigeon_crypto::{
     account::AccountId,
-    device_auth::DeviceAuthKey,
     error::RecordError,
     identity_pq::IdentityPqKey,
     identity_records::{RecordSigner, device_list::DeviceSet},
@@ -76,10 +75,7 @@ impl Held {
         devices
             .add(
                 alice.device_id(),
-                DeviceAuthKey::generate_for_tests()
-                    .unwrap()
-                    .public_key()
-                    .unwrap(),
+                pigeon_crypto::mothers::device_auth_public_key(),
             )
             .unwrap();
         let list = crate::test_signing::device_list(&signer, 1, &devices).unwrap();

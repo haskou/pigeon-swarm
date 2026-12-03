@@ -78,10 +78,7 @@ fn list_of(account: &Account, version: u64, ids: &[u8]) -> Vec<u8> {
         devices
             .add(
                 id(*device_id),
-                DeviceAuthKey::generate_for_tests()
-                    .unwrap()
-                    .public_key()
-                    .unwrap(),
+                pigeon_crypto::mothers::device_auth_public_key(),
             )
             .unwrap();
     }

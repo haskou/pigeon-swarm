@@ -152,8 +152,8 @@ PAC_MARKERS=(
     private_tempdir
     # The accessor of the device signing key for the integration tests of the SDK
     # (ADR 0027 section 2.4): the product reaches the key only inside the crate,
-    # and `Profile::device` is crate-private.
-    device_for_test
+    # and `Profile::signer` is crate-private.
+    device_key_for_test
     # The module of the core-limit denying runner (ADR 0004 decision 1): its two
     # non-generic `#[inline(never)]` functions `core_limit_program` and
     # `target_architecture` keep a symbol, so it carries `7denying` in its path; the

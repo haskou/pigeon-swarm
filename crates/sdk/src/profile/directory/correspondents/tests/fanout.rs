@@ -324,10 +324,7 @@ fn a_grant_in_a_network_without_an_own_mailbox_is_not_outstanding() {
 #[test]
 fn a_grant_held_from_a_key_the_list_does_not_name_is_not_outstanding() {
     let scene = Outstanding::new(&[GRANTED], &[GRANTED]);
-    let unknown = pigeon_crypto::device_auth::DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let unknown = pigeon_crypto::mothers::device_auth_public_key();
     scene.hold_from(&unknown, GRANTED, 1);
     assert!(!scene.outstanding().unwrap());
 }

@@ -255,10 +255,7 @@ async fn a_floor_that_omits_the_key_deletes_its_bound_session_as_a_tombstone_doe
     // A newer list whose floor is above the key's `added_at` and that omits
     // it: the floor revokes it and leaves no tombstone (spec 3.10.4 point 7.2).
     let version = held.device_list().version() + 1;
-    let newcomer = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let newcomer = pigeon_crypto::mothers::device_auth_public_key();
     let other_id = alice.account.device_id().get() % 100 + 1;
     let list = test_signing::checkpoint_list(
         &alice.account.identity().unwrap(),

@@ -119,10 +119,7 @@ pub(super) fn revoking(
 
 /// A key no party holds.
 pub(super) fn stranger_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    pigeon_crypto::mothers::device_auth_public_key()
 }
 
 /// `party` keeps `list` as a list its own device signed (a plain keep).
@@ -252,12 +249,12 @@ pub(super) fn open_in_core(receiver: &Party, sender: &Party, blob: &[u8]) -> Ope
         &identity,
         keys,
         receiver.profile.device_id,
-        receiver.profile.device().registration_id(),
+        receiver.profile.signer().registration_id(),
         &table,
         clock(),
     );
     let seen = SeenBaseKeyTable::new(&receiver.profile.database);
-    let device_key = receiver.profile.device().auth_key().public_key().unwrap();
+    let device_key = receiver.profile.signer().public_key().unwrap();
     let pending = inbox
         .begin_first_message(
             &ReceivingDevice::new(&identity, keys, device_key),

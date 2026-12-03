@@ -572,7 +572,7 @@ mod tests {
     }
 
     /// The client never serves the protocol, so a request stream a peer sends
-    /// it stays an error of that stream, as it was before the move.
+    /// it stays an error of that stream.
     #[tokio::test]
     async fn a_client_request_that_does_not_decode_is_a_stream_error() {
         let mut wire = Cursor::new(vec![0xFF, 0xFF, 0xFF]);

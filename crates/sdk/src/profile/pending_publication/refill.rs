@@ -316,7 +316,7 @@ impl Profile {
         self.vault
             .sealed_prekeys(
                 &self.database,
-                self.device().registration_id(),
+                self.signer().registration_id(),
                 self.crypto_device_id(),
             )?
             .ok_or(RefillError::NoHeldPrekeys)

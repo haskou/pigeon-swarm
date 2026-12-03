@@ -178,7 +178,7 @@ impl Scene {
         let network = NetworkId::new(name.to_vec()).unwrap();
         let records = test_signing::first_records(
             &account,
-            profile.device().auth_key(),
+            profile.device_key_for_test(),
             network_ids(&[name.to_vec()]).unwrap(),
             &clock,
         )
@@ -198,7 +198,7 @@ impl Scene {
         own_devices
             .add(
                 profile.device_id().to_crypto(),
-                profile.device().auth_key().public_key().unwrap(),
+                profile.signer().public_key().unwrap(),
             )
             .unwrap();
         let mut scene = Self {
@@ -255,7 +255,7 @@ impl Scene {
             });
             let account = other_device.as_ref().unwrap_or(&first);
             let key: &DeviceAuthKey = if number == 1 {
-                profile.device().auth_key()
+                profile.device_key_for_test()
             } else {
                 generated = DeviceAuthKey::generate_for_tests().unwrap();
                 &generated
@@ -372,10 +372,7 @@ impl Scene {
     /// observation draws the pending mark with its deadline, between 1 h and
     /// 48 h after `NOW_SECONDS`. Returns the revoked key.
     pub(super) fn revoke_a_sibling(&mut self) -> DeviceAuthPublicKey {
-        let sibling = DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let sibling = pigeon_crypto::mothers::device_auth_public_key();
         let device_id = self.take_device_id();
         self.observe_next_own_list(|devices| {
             devices.add(device_id, sibling).unwrap();
@@ -395,10 +392,7 @@ impl Scene {
     /// node serves the own records (the list of the sibling step). No node
     /// serves a bundle of it: the sibling cannot be reached.
     pub(super) fn list_an_active_sibling(&mut self) {
-        let sibling = DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let sibling = pigeon_crypto::mothers::device_auth_public_key();
         let device_id = self.take_device_id();
         self.list_sibling(device_id, sibling);
     }
@@ -420,13 +414,13 @@ impl Scene {
         let account = profile.account(self.seed).unwrap();
         let mut records = test_signing::first_records(
             &account,
-            profile.device().auth_key(),
+            profile.device_key_for_test(),
             network_ids(&[self.network.as_bytes().to_vec()]).unwrap(),
             &self.clock,
         )
         .unwrap();
         let batch = one_time_prekey_batch(
-            &account.batch_signer(profile.device().auth_key()).unwrap(),
+            &account.batch_signer(profile.device_key_for_test()).unwrap(),
             &mut records.private_prekeys,
             b"mesh node",
             FIRST_VERSION,
@@ -443,7 +437,7 @@ impl Scene {
             records.device_bundle,
             batch.one_time_prekeys,
         );
-        self.list_sibling(device_id, profile.device().auth_key().public_key().unwrap());
+        self.list_sibling(device_id, profile.signer().public_key().unwrap());
         Sibling {
             _directory: directory,
             profile,
@@ -478,7 +472,7 @@ impl Scene {
     /// The account removed this device: a list lists the own key as revoked
     /// (spec section 3.2.1 D15 and D16; ADR 0027 section 2.4).
     pub(super) fn remove_this_device(&mut self) {
-        let own_key = self.profile.device().auth_key().public_key().unwrap();
+        let own_key = self.profile.signer().public_key().unwrap();
         self.observe_next_own_list(|devices| devices.revoke(&own_key).unwrap());
     }
 
@@ -486,10 +480,7 @@ impl Scene {
     /// message carries no longer fit the 16 KiB frame.
     pub(super) fn grow_own_list(&mut self, count: u8) {
         for number in 2..=count {
-            let key = DeviceAuthKey::generate_for_tests()
-                .unwrap()
-                .public_key()
-                .unwrap();
+            let key = pigeon_crypto::mothers::device_auth_public_key();
             self.own_devices
                 .add(DeviceId::new(number).unwrap(), key)
                 .unwrap();

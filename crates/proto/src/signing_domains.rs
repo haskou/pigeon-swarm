@@ -138,7 +138,7 @@ const LIBP2P_SIGNING_CONTEXTS: &[&[u8]] = &[
 /// 0008 §2.8 and §2.9): the unlock and factor HKDF infos, the RFC 9380
 /// `hash_to_curve` DSTs of the peer points and the fixed inputs the TPM adapters
 /// MAC or sign. Until the factor module exists they are written only in
-/// `crates/crypto/tests/factor_vectors.rs`.
+/// `crates/crypto/tests/it/factor_vectors.rs`.
 const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.identity.v1", Kind::HkdfInfo),
     // Spec §3.13.2: the seed ξ of the ML-DSA-87 identity key.

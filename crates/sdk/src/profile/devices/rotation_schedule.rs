@@ -1,21 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The schedule of the mailbox write-key rotation in the SDK (ADR 0021 section
-//! 2.6, "When the rotation runs", holds the setting and the clamp of a clock
-//! set back; spec section 4.5.7, decision Q12): the product draw of a deadline
-//! and the calls the rotation (`messenger/rotation_run.rs`) takes from a
-//! profile: the due rounds, the new write key of a round with its link, the
-//! completion, and, read only for a front end that runs no rotation,
-//! [`Profile::rotations_not_finished`]. The delay setting (`RotationDelay`),
-//! the trait of the draw and the arithmetic of one deadline are
-//! `pigeon_core::rotation`; the rules of the rounds are
-//! `pigeon_core::rotation::rounds` and the record `pigeon_store::rotation_mark`:
-//! each call here reads the record, decides and applies in one transaction. The
-//! schedule is written by `own_observation::rotation_join`. The clock is
-//! the wall clock (`pigeon_platform::clock::WallClock` in a product build) in
-//! whole seconds since 1970; one before 1970 is
-//! [`CryptoError::ClockBeforeEpoch`]. A failed draw is the error, never a
-//! substituted value, unlike the draw of `own_recheck/draw.rs` (see
-//! [`DelayDraw`]; ADR 0028 section 2.5.8).
+//! The schedule of the mailbox write-key rotation (ADR 0021 section 2.6 holds
+//! the setting and the clamp of a clock set back; spec section 4.5.7, decision
+//! Q12): the product draw of a deadline and the calls the rotation
+//! (`messenger/rotation_run.rs`) takes from a profile: the due rounds, the new
+//! write key of a round with its link, the completion, and, read only for a
+//! front end that runs no rotation, [`Profile::rotations_not_finished`]. The
+//! delay setting (`RotationDelay`), the draw trait and the deadline arithmetic
+//! are `pigeon_core::rotation`, the round rules
+//! `pigeon_core::rotation::rounds`, the record `pigeon_store::rotation_mark`:
+//! each call here reads the record, decides and applies in one transaction.
+//! `own_observation::rotation_join` writes the schedule. The clock is the wall
+//! clock (`pigeon_platform::clock::WallClock` in a product build) in whole
+//! seconds since 1970; one before 1970 is [`CryptoError::ClockBeforeEpoch`]. A
+//! failed draw is the error, never a substituted value, unlike
+//! `own_recheck/draw.rs` ([`DelayDraw`], ADR 0028 section 2.5.8).
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use std::{num::NonZeroU64, sync::PoisonError};
@@ -130,7 +128,7 @@ impl Profile {
     pub fn due_rotation_rounds(&self) -> Result<Vec<DueRound>, SdkError> {
         let now = unix_seconds(self.wall_clock.as_ref())?;
         let maximum = self.stored_rotation_delay().maximum_seconds();
-        let own_key = self.device.auth_key().public_key()?;
+        let own_key = self.signer.public_key()?;
         self.transact(|transaction| {
             let observed = own_device_notices::load_observed_set_in(transaction, &self.account_id)
                 .map_err(own_store_error)?;

@@ -38,13 +38,7 @@ pub(super) fn files_of(directory: &Path) -> Vec<(String, Vec<u8>)> {
 }
 
 pub(super) fn public_key_of(profile: &Profile) -> Vec<u8> {
-    profile
-        .device()
-        .auth_key()
-        .public_key()
-        .unwrap()
-        .serialize()
-        .to_vec()
+    profile.signer().public_key().unwrap().serialize().to_vec()
 }
 
 pub(super) const OTHER_SEED: &[u8] = pigeon_crypto::mothers::provisioning_b();

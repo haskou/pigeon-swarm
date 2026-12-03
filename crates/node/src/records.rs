@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The record stores of the directory protocol (ADR 0014): what a node keeps of the
-//! public identity records and how it decides which write to take. It holds the
-//! `DeviceList`, `IdentityDoc`, `Profile` and bundle and prekey stores ([`device_list`],
-//! [`identity_doc`], [`profile`], [`bundle`], [`prekeys`]); all share one database
-//! file and, through [`device_list::DevicePurge`] ([`bundle::BundlePurge`]), the
-//! transaction that removes a revoked key's bundle and pool. The `IdentityDoc` store
-//! is the [`device_list::AccountKeyLookup`] of the others. The `DeviceList`, `IdentityDoc`
-//! and `Profile` stores keep each record's signing-domain format under one ratchet
+//! The record stores of the directory protocol (ADR 0014). The `DeviceList`,
+//! `IdentityDoc`, `Profile`, bundle and prekey stores ([`device_list`],
+//! [`identity_doc`], [`profile`], [`bundle`], [`prekeys`]) share one database
+//! file and the transaction that removes a revoked key's bundle and pool
+//! ([`device_list::DevicePurge`], [`bundle::BundlePurge`]). The first three
+//! keep each record's signing-domain format under one ratchet
 //! ([`RecordFormat`]).
 //!
 //! **Opening and writing.** Every store opens the file through one helper
-//! (`database`), which creates every table and guard trigger in one fixed order.
-//! The stores that keep a floor decide outside the locks and store in one transaction
-//! that re-checks what was asked before the lock (`write_path`), so a signature check
-//! never holds a mutex or the write lock, and an account removed or created again
-//! meanwhile cannot get a record stored under keys that are no longer its own.
+//! (`database`), which creates every table and guard trigger in one fixed
+//! order. The stores that keep a floor decide outside the locks and store in
+//! one transaction that re-checks what was asked before the lock
+//! (`write_path`), so a signature check never holds a mutex or the write lock,
+//! and an account removed or created again meanwhile cannot get a record stored
+//! under keys that are no longer its own.
 
 pub mod bundle;
 mod connection_lock;

@@ -61,7 +61,7 @@ impl Profile {
             .transaction(|transaction| {
                 self.vault.replace_prekeys_in(
                     transaction,
-                    self.device().registration_id(),
+                    self.signer().registration_id(),
                     self.crypto_device_id(),
                     &sealed,
                     &prekeys,
@@ -95,7 +95,7 @@ impl Profile {
                 .map_err(ProfileError::from)?
         };
         let keys = account.keys().map_err(SdkError::from)?;
-        sign_device_bundle(self.device().auth_key(), keys, version, &public)
+        sign_device_bundle(self.signer().interim_auth_key(), keys, version, &public)
             .map_err(|error| RotationError::Sdk(directory_error(error)))
     }
 }

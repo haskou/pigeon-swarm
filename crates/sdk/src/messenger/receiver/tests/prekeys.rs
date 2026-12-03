@@ -17,7 +17,6 @@ use std::{
 };
 
 use pigeon_core::{account::Account, payload::BlobSource};
-use pigeon_crypto::clock::Clock;
 use pigeon_proto::identity_records::NetworkId;
 
 use super::doubles::{Fixture, Node, ScriptedOpens, no_refill};
@@ -26,7 +25,7 @@ use crate::{
     own_recheck::OwnListLearner,
     profile::{
         Profile,
-        devices::grants::{gate::HeldGrant, receive::HeldGrantConfirmer},
+        devices::grants::receive::{PrekeyUpkeep, ReceiverDirectory},
         pending_publication::{
             Attempt, RefillError, ledgered_ids, plant_published_node, retired_ids,
         },
@@ -109,16 +108,13 @@ impl OwnListLearner for CountingRefills {
     }
 }
 
-impl HeldGrantConfirmer for CountingRefills {
-    fn confirm<'call>(
-        &'call mut self,
-        _profile: &'call Profile,
-        _parts: (&'call Account, &'call Arc<dyn Clock>),
-        _held: HeldGrant,
-    ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
-        Box::pin(ready(()))
+impl ReceiverDirectory for CountingRefills {
+    fn prekeys(&mut self) -> Option<&mut dyn PrekeyUpkeep> {
+        Some(self)
     }
+}
 
+impl PrekeyUpkeep for CountingRefills {
     fn keep_prekeys<'call>(
         &'call mut self,
         profile: &'call Profile,

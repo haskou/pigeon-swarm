@@ -5,7 +5,6 @@
 
 use pigeon_crypto::{
     device::DeviceId,
-    device_auth::DeviceAuthKey,
     mothers::{self, Account},
 };
 
@@ -14,10 +13,7 @@ use super::*;
 use crate::test_signing::{checkpoint_list, live, tombstone};
 
 fn new_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    mothers::device_auth_public_key()
 }
 
 /// A list at version 20 with the floor 15 (count 1): `listed` under id 1 at

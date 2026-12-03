@@ -15,7 +15,7 @@ use pigeon_core::rotation::rounds::Round;
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device_auth::DeviceAuthPublicKey,
     identity::IdentityPrivateKey,
     identity_pq::IdentityPqKey,
     identity_records::{
@@ -80,10 +80,7 @@ pub(crate) struct Scene {
 }
 
 pub(crate) fn new_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    pigeon_crypto::mothers::device_auth_public_key()
 }
 
 /// A device key that sorts above `key`: on one id it wins over `key`, which
@@ -165,7 +162,7 @@ impl Scene {
     }
 
     pub(crate) fn own_key(&self) -> DeviceAuthPublicKey {
-        self.profile.device().auth_key().public_key().unwrap()
+        self.profile.signer().public_key().unwrap()
     }
 
     pub(crate) fn own_id(&self) -> DeviceId {

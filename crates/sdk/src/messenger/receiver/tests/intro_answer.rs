@@ -234,7 +234,7 @@ async fn peer(word: &str, device_id: u8) -> Peer {
     )
     .unwrap();
     let account = profile.account(&seed).unwrap();
-    let key = profile.device().auth_key();
+    let key = profile.device_key_for_test();
     let mut served = DirectoryClient::new(MemoryDirectory::default());
     let mut records = test_signing::first_records(
         &account,
@@ -305,7 +305,7 @@ impl Peer {
     }
 
     fn key(&self) -> DeviceAuthPublicKey {
-        self.profile.device().auth_key().public_key().unwrap()
+        self.profile.signer().public_key().unwrap()
     }
 
     /// Another handle of this peer's profile file, the way a second process
@@ -360,10 +360,7 @@ fn removing_list(of: &Peer) -> Vec<u8> {
     devices
         .add(
             DeviceId::new(2).unwrap(),
-            DeviceAuthKey::generate_for_tests()
-                .unwrap()
-                .public_key()
-                .unwrap(),
+            pigeon_crypto::mothers::device_auth_public_key(),
         )
         .unwrap();
     devices.revoke(&of.key()).unwrap();
@@ -651,7 +648,7 @@ async fn sibling_blob(sibling: &Peer, to: &mut Peer) -> Vec<u8> {
         .unwrap();
     let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
     let sending = SendingDevice::new(
-        sibling.profile.device().auth_key(),
+        sibling.profile.device_key_for_test(),
         records.device_list(),
         identity_doc,
         device_list,

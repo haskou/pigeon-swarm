@@ -1,21 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The tail of every recovery path: the bundle and the one-time prekeys of the device (spec section
-//! 3.2; ADR 0014 sections 2.6 and 2.9; ADR 0025 section 2.8.4, the recovery paragraph, point 2 case
-//! 4).
-//!
-//! The signed bundle and batch are written to the record `publication.pending.v1` and the private
-//! prekeys are sealed before the first request leaves, so a stop is finished by sending the same
-//! bytes again: signatures are randomized, a bundle signed again at version 1 is answered `STALE`,
-//! and only identical bytes are answered as applied (ADR 0014 section 2.9).
-//!
-//! [`ToPublish::Fresh`] signs, keeps and sends, and holds the proof that its batch fits under the
-//! cap of held keys (`PublicationRoom`): [`to_publish`] makes it, once, before the path sends
-//! anything, and no batch is signed without it. [`ToPublish::Again`] signs nothing and draws no
-//! prekey id: the kept bytes go to the node they are signed for, and another node refuses them
-//! without a request until 24 hours after the first such refusal. A refused resend signs nothing
-//! and keeps the record; a `STALE` after a purge is the one answer signed again, inside the window
-//! (ADR 0014 section 2.6 rule (b)); beyond it `finish::stuck` applies. Further reasoning: ADR 0014
-//! section 2.13.
+//! The tail of every recovery path: the bundle and one-time prekeys of the
+//! device (spec section 3.2; ADR 0014 sections 2.6, 2.9, 2.13; ADR 0025
+//! section 2.8.4, point 2 case 4). The signed bundle and batch go to
+//! `publication.pending.v1`, and the private prekeys are sealed, before the
+//! first request leaves, so a stop is finished by sending the same bytes
+//! again: signatures are randomized, so only identical bytes count as applied
+//! and a bundle signed again at version 1 is `STALE` (ADR 0014 section 2.9).
+//! [`ToPublish::Fresh`] signs, keeps and sends; [`to_publish`] makes its
+//! `PublicationRoom` (the batch fits the cap of held keys) once, before any
+//! send, so no batch is signed without it. [`ToPublish::Again`] signs nothing
+//! and draws no prekey id: the kept bytes go only to the node they are signed
+//! for; another node refuses them with no request until 24 hours after the
+//! first refusal (exit O1, section 2.13). A refused resend signs nothing and
+//! keeps the record; a `STALE` after a purge is signed again only inside the
+//! window of 1 024 numbers (section 2.6.1 rule (b)), else `finish::stuck`.
 
 use pigeon_core::{
     account::Account,
@@ -198,7 +196,7 @@ pub(super) fn sign_publication<N: DirectoryNode>(
     request: &KeysRequest<'_>,
     room: PublicationRoom,
 ) -> Result<(PendingPublication, PrivatePrekeys), RecoveryError> {
-    let device_key = profile.device().auth_key();
+    let device_key = profile.signer().interim_auth_key();
     let mut bundle = recovery_bundle(
         &request
             .account

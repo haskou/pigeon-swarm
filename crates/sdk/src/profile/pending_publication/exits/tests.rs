@@ -166,7 +166,7 @@ fn held_set(profile: &crate::profile::Profile) -> HeldSet {
         .vault
         .sealed_prekeys(
             &profile.database,
-            profile.device().registration_id(),
+            profile.signer().registration_id(),
             profile.device_id().to_crypto(),
         )
         .unwrap()
@@ -673,7 +673,7 @@ fn hold_private_keys(profile: &crate::profile::Profile, total: usize) {
         .vault
         .sealed_prekeys(
             &profile.database,
-            profile.device().registration_id(),
+            profile.signer().registration_id(),
             profile.device_id().to_crypto(),
         )
         .unwrap()
@@ -687,7 +687,7 @@ fn hold_private_keys(profile: &crate::profile::Profile, total: usize) {
         .vault
         .replace_prekeys(
             &profile.database,
-            profile.device().registration_id(),
+            profile.signer().registration_id(),
             profile.device_id().to_crypto(),
             &held.sealed,
             &prekeys,
@@ -771,7 +771,7 @@ async fn an_o2_resign_retires_the_replaced_batch_at_stamp_0_and_the_finish_stamp
         &profile.database,
         (
             &profile.vault,
-            profile.device().registration_id(),
+            profile.signer().registration_id(),
             profile.device_id().to_crypto(),
         ),
         &pigeon_platform::clock::ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS),

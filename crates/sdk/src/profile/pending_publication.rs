@@ -76,7 +76,7 @@ impl Profile {
             .vault
             .private_prekeys(
                 &self.database,
-                self.device.registration_id(),
+                self.signer.registration_id(),
                 self.device_id,
             )?
             .is_some();

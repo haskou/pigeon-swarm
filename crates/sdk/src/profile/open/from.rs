@@ -5,10 +5,7 @@
 //! and builds the [`Profile`] (`finish_open`), in the order of ADR 0028 section
 //! 2.5.8.
 
-use std::{
-    path::Path,
-    sync::{Arc, Mutex},
-};
+use std::{path::Path, sync::Mutex};
 
 use pigeon_crypto::{
     account::AccountId,
@@ -25,7 +22,7 @@ use pigeon_store::{
 
 use crate::profile::{
     IntroAnswers, ListsFetched, OpenMode, Profile, ProfileError,
-    capability::Vault,
+    capability::{DeviceSigner, Vault},
     create::create,
     devices::{
         device_id, own_observation::EventHub, own_records, own_revoked_rows,
@@ -122,7 +119,7 @@ impl Profile {
         let (events, contact_events) = read_notices_and_sweep(&database, &account_id)?;
         clean_up_key_files(files, &mut lock, token, environment);
         Ok(Self {
-            device: Arc::new(device),
+            signer: DeviceSigner::new(device),
             linking: environment.linking(),
             device_id,
             account_id,

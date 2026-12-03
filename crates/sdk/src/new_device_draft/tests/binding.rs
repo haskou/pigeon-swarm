@@ -13,7 +13,6 @@ use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
 use crate::test_files;
 use std::{fs, io};
 
-use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_platform::{clock::SystemClock, profile_lock::ProfileLock};
 use pigeon_store::{
     error::{KeyFileError, StoreError},
@@ -68,10 +67,7 @@ fn a_device_id_the_listing_gives_to_another_key_is_refused_and_nothing_is_writte
     let directory = tempfile::tempdir().unwrap();
     let drafted = drafted();
     let seed = seed();
-    let other = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let other = pigeon_crypto::mothers::device_auth_public_key();
     let facts = LinkedFacts {
         listed_key: Some(other),
         ..listed(&drafted, &seed, device(1))

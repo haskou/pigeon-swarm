@@ -13,13 +13,7 @@ async fn r3_no_reply_is_sent_when_the_initiator_is_no_longer_active() {
         .unwrap();
     devices.revoke(&scene.world.existing.public_key()).unwrap();
     devices
-        .add(
-            id(3),
-            DeviceAuthKey::generate_for_tests()
-                .unwrap()
-                .public_key()
-                .unwrap(),
-        )
+        .add(id(3), pigeon_crypto::mothers::device_auth_public_key())
         .unwrap();
     let list = scene.world.existing.signed_list(2, &devices);
     scene.world.publish_list(list).await;

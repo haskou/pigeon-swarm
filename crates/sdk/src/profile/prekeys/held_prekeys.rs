@@ -37,7 +37,7 @@ impl Profile {
     ) -> Result<PublicationRoom, StoreError> {
         let held = self.vault.private_prekeys(
             &self.database,
-            self.device.registration_id(),
+            self.signer.registration_id(),
             self.device_id,
         )?;
         match held {
@@ -79,7 +79,7 @@ impl Profile {
         self.vault
             .private_prekeys(
                 &self.database,
-                self.device.registration_id(),
+                self.signer.registration_id(),
                 self.device_id,
             )?
             .ok_or(StoreError::Prekey(PrekeyError::PrivatePrekeysChanged))
@@ -103,7 +103,7 @@ impl Profile {
             .vault
             .private_prekeys(
                 &self.database,
-                self.device.registration_id(),
+                self.signer.registration_id(),
                 self.device_id,
             )?
             .map(|held| held.one_time_prekey_ids())

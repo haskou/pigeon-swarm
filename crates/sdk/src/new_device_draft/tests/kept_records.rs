@@ -9,7 +9,6 @@
 use crate::profile::environment::ProfileEnvironment;
 use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::{
-    device_auth::DeviceAuthKey,
     error::RecordError,
     identity_records::{RecordSigner, device_list::DeviceSet},
     mothers,
@@ -233,10 +232,7 @@ fn list_bytes_that_do_not_list_the_key_as_active_at_the_id_are_refused_and_nothi
     // list itself, at the version of the listing, and the bytes are its bytes:
     // the equality half holds and only the half "the key is the active holder
     // of the id" fails.
-    let stranger = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let stranger = pigeon_crypto::mothers::device_auth_public_key();
     let mut devices = DeviceSet::new();
     devices.add(device(DEVICE), stranger).unwrap();
     let (list, bytes) = leaked_list(&signer, LISTED_VERSION, &devices);

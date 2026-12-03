@@ -257,7 +257,7 @@ fn conflicting_list(of: &Party) -> Vec<u8> {
     devices
         .add(
             of.account.device_id(),
-            of.profile.device().auth_key().public_key().unwrap(),
+            of.profile.signer().public_key().unwrap(),
         )
         .unwrap();
     RecordSigner::conflicting_device_list_for_tests(

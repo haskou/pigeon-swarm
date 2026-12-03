@@ -163,7 +163,7 @@ impl Profile {
         )]
         let (root_key, _raised) = unlocked.into_parts();
         let seed = open_stored(&self.database, &root_key)?;
-        let account = Account::for_device(seed, self.device_id, self.device.registration_id());
+        let account = Account::for_device(seed, self.device_id, self.signer.registration_id());
         let account_id = account.account_id()?;
         Ok(UserAuthorization::new(
             account_id,

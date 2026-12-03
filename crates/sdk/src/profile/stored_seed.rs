@@ -68,7 +68,7 @@ impl Profile {
         Ok(Account::for_device(
             seed,
             self.device_id,
-            self.device.registration_id(),
+            self.signer.registration_id(),
         ))
     }
 

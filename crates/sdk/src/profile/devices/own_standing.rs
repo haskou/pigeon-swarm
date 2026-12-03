@@ -49,7 +49,7 @@ impl Profile {
         for list in lists {
             joined = joined.merge(list.devices())?;
         }
-        let own_key = self.device().auth_key().public_key()?;
+        let own_key = self.signer().public_key()?;
         if let Some(kept) = self.published_records(account_id)? {
             joined = joined.merge(kept.device_list().devices())?;
         }
@@ -85,7 +85,7 @@ impl Profile {
         let standing = self.own_key_standing(account_id, lists)?;
         Ok(refuse_signing(
             standing,
-            *target == self.device().auth_key().public_key()?,
+            *target == self.signer().public_key()?,
         )?)
     }
 }

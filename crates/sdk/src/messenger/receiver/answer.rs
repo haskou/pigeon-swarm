@@ -100,7 +100,11 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// it reads. Without a directory connection nothing is answered, as a
     /// correspondent's held grant is dropped then.
     pub(super) async fn answer_intro(&mut self, answer: IntroAnswer) {
-        let Some(directory) = self.directory.as_mut() else {
+        let Some(answerer) = self
+            .directory
+            .as_mut()
+            .and_then(|directory| directory.intros())
+        else {
             return;
         };
         let mut node = IntroConnection {
@@ -108,7 +112,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             put: self.put,
             clock: &self.clock,
         };
-        directory
+        answerer
             .answer_intro(
                 self.profile,
                 (self.account.as_ref(), &self.clock),

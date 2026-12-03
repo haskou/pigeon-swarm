@@ -523,8 +523,8 @@ mod tests {
 
     #[test]
     fn a_line_shaped_like_a_seed_is_message_bytes_and_nothing_parses_it() {
-        // 64 characters of [0-9a-z]: the shape of the seed that `send` and
-        // `receive` used to read on the second line.
+        // 64 characters of [0-9a-z]: the shape of a recovery seed; no command
+        // reads one from the input.
         let seed_shaped = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
         let text = format!("the password\n{seed_shaped}\nthe message");
         let input = read_input(text.as_bytes(), true).unwrap();

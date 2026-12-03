@@ -18,7 +18,6 @@ use pigeon_crypto::{
         observation::{notice::OwnDeviceNoticeKind, transition::ObservedTransition},
     },
 };
-use pigeon_proto::identity_records::{DeviceList, RecordSignature, Signed};
 use pigeon_store::{
     own_device_notices,
     rotation_mark::{self, RotationMark},
@@ -612,15 +611,10 @@ fn the_rounds_that_are_due_come_back_until_they_complete_and_survive_a_restart()
 
 /// The list with one bit of its ML-DSA-87 signature flipped.
 fn with_a_bad_post_quantum_signature(bytes: &[u8]) -> Vec<u8> {
-    let signed = Signed::<DeviceList>::decode(bytes).unwrap();
-    let mut post_quantum = Box::new(*signed.signature.post_quantum());
-    post_quantum[0] ^= 1;
-    Signed {
-        fields: signed.fields,
-        signature: RecordSignature::new(*signed.signature.classical(), post_quantum),
-    }
-    .encode()
-    .unwrap()
+    pigeon_crypto::mothers::flipped_device_list(
+        bytes,
+        pigeon_crypto::mothers::SignatureHalf::PostQuantum,
+    )
 }
 
 #[test]

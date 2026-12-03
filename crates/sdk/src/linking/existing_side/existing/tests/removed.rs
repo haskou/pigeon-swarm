@@ -10,7 +10,6 @@ use pigeon_crypto::clock::timeout;
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
     device::DeviceId,
-    device_auth::DeviceAuthKey,
     identity_records::{
         device_list::DeviceSet,
         linking_bundle::{temporary::TemporaryIdentity, verified::VerifiedLinkingBundle},
@@ -34,12 +33,7 @@ const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 /// device.
 fn remove_the_existing_device(scene: &Scene) {
     let account_id = scene.existing.account.account_id().expect("account id");
-    let own_key = scene
-        .profile
-        .device()
-        .auth_key()
-        .public_key()
-        .expect("own key");
+    let own_key = scene.profile.signer().public_key().expect("own key");
     let mut devices = DeviceSet::new();
     devices
         .add(scene.profile.device_id().to_crypto(), own_key)
@@ -54,10 +48,7 @@ fn remove_the_existing_device(scene: &Scene) {
             &crate::identity::AccountCreation::for_tests(),
         )
         .expect("first records kept");
-    let sibling = DeviceAuthKey::generate_for_tests()
-        .expect("sibling key")
-        .public_key()
-        .expect("sibling public key");
+    let sibling = pigeon_crypto::mothers::device_auth_public_key();
     devices
         .add(DeviceId::new(2).expect("device id"), sibling)
         .expect("sibling listed");

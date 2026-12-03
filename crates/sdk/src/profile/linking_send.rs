@@ -52,7 +52,7 @@ impl Profile {
             records.records_to_hand_out().map_err(device_unreadable)?;
         let own = OwnDevice {
             account: &account,
-            device_key: self.device().auth_key(),
+            device_key: self.signer().interim_auth_key(),
             identity_doc,
             device_list,
             verified_device_list: records.device_list(),

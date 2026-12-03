@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The floors of a device key's bundles and prekey batches (ADR 0014 sections 2.6, "The purge
-//! deletes the bytes and the keys, never the floors", 2.9 and 2.10).
+//! The floors of a device key's bundles and prekey batches (ADR 0014 sections
+//! 2.6 "The purge ... never the floors", 2.9 and 2.10).
 //!
-//! **One row per (account, device authentication key)**: the highest accepted bundle `version`
-//! and batch `sequence`, nothing else. Both are raised in the transaction of the accepted
-//! write, which read them in that same transaction, so a concurrent writer cannot lower them.
-//!
-//! **The floor belongs to the key, not to the device id.** A new holder of a reused id starts
-//! at its own floor, and the purge of a key that stops being the active holder deletes the
-//! bundle and the pool but never this row; the row goes with the account, or with the key when
-//! a checkpoint floor drops it from the join (row D22, spec §4.9.10): no list the node holds
-//! lists that key again, so no bundle of it is accepted and the floor has nothing left to
-//! guard. **Bounded by the join**: a row is written only for the active holder of a device
-//! id, and deleted in the commit that drops its key, so an account has at most
-//! `MAX_DEVICE_ENTRIES` rows.
-//!
-//! These functions take the connection of an open transaction and never begin, commit or roll
-//! back one.
+//! **One row per (account, device authentication key)**: the highest accepted
+//! bundle `version` and batch `sequence`, raised in the transaction of the
+//! accepted write that read them, so a concurrent writer cannot lower them.
+//! **The floor belongs to the key, not to the device id**: a new holder of a
+//! reused id starts at its own floor, and the purge never deletes this row. It
+//! goes with the account, or with the key in the commit that drops it from the
+//! join by a checkpoint floor (row D22, spec §4.9.10): no list the node holds
+//! lists that key again, so no bundle of it is accepted and the floor guards
+//! nothing. **Bounded by the join**: a row is written only for the active
+//! holder of a device id and deleted in that commit, so an account has at most
+//! `MAX_DEVICE_ENTRIES` rows. The functions take the connection of an open
+//! transaction and never begin, commit or roll back one.
 
 use pigeon_proto::directory::limits::CURVE_PUBLIC_KEY_BYTES;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;

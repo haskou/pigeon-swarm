@@ -206,7 +206,7 @@ fn a_linked_profile_on_an_answering_store_is_t1_with_the_draft_root_key() {
     // The database key of the draft opens under the re-wrapped root key, and the
     // device key of the draft is the one of the profile.
     assert_eq!(
-        reopened.device().auth_key().public_key().unwrap(),
+        reopened.signer().public_key().unwrap(),
         draft_key.to_crypto()
     );
     assert_eq!(store.item_names(), names_created);

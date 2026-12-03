@@ -58,7 +58,7 @@ use crate::{
         Profile, ReceiveError, Received,
         devices::grants::{
             gate::{Held, IntroAnswer},
-            receive::HeldGrantConfirmer,
+            receive::ReceiverDirectory,
         },
     },
     scripted::MemoryDirectory,
@@ -111,7 +111,7 @@ async fn peer(seed: &'static [u8; 64]) -> (Peer, Published) {
     )
     .unwrap();
     let account = profile.account(seed).unwrap();
-    let key = profile.device().auth_key();
+    let key = profile.device_key_for_test();
     let mut published = DirectoryClient::new(MemoryDirectory::default());
     let mut records = test_signing::first_records(
         &account,
@@ -371,7 +371,7 @@ fn receiver_of<'p>(
         .load(&SdkNetworkId::from_proto(public()))
         .unwrap()
         .unwrap();
-    let directory: Box<dyn HeldGrantConfirmer + 'p> = Box::new(DirectoryClient::new(directory));
+    let directory: Box<dyn ReceiverDirectory + 'p> = Box::new(DirectoryClient::new(directory));
     Receiver::over(
         owner,
         Arc::new(owner.device_account().unwrap()),

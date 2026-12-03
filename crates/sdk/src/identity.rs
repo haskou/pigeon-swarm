@@ -168,7 +168,7 @@ impl ConfirmedIdentity {
     ) -> Result<DeviceIdentity, ProfileError> {
         let profile =
             Profile::open_or_create_with_seed(database_path, password, &self.seed, environment)?;
-        let registration_id = profile.device().registration_id();
+        let registration_id = profile.signer().registration_id();
         let account = Account::for_device(self.seed, profile.crypto_device_id(), registration_id);
         Ok(DeviceIdentity { account, profile })
     }
@@ -316,7 +316,7 @@ impl DeviceIdentity {
         let room = self
             .profile
             .check_room_for_publication(request.one_time_prekeys)?;
-        let device_key = self.profile.device().auth_key();
+        let device_key = self.profile.signer().interim_auth_key();
         // The one product call of `first_records`: the first list has
         // one device and no tombstone, so a second path that signed it could
         // pass a fork of the own records for a first publication. The keep

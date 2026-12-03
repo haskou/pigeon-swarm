@@ -250,11 +250,11 @@ fn first_publication(
     let own_keys = pigeon_core::account::seed_account_keys(&seed).unwrap();
     let account_id = *own_keys.account_id();
     let device_id = profile.device_id();
-    let key: &DeviceAuthKey = profile.device().auth_key();
+    let key: &DeviceAuthKey = profile.device_key_for_test();
     let (public, mut private) = generate_static_prekeys_with_registration_id(
         &identity,
         device_id.to_crypto(),
-        profile.device().registration_id(),
+        profile.signer().registration_id(),
         clock,
     )
     .unwrap();
@@ -283,7 +283,7 @@ fn held_of(profile: &Profile) -> Option<PrivatePrekeys> {
         .vault
         .private_prekeys(
             &profile.database,
-            profile.device().registration_id(),
+            profile.signer().registration_id(),
             profile.device_id().to_crypto(),
         )
         .unwrap()
@@ -318,7 +318,7 @@ impl Snapshot {
             .vault
             .sealed_prekeys(
                 &profile.database,
-                profile.device().registration_id(),
+                profile.signer().registration_id(),
                 profile.device_id().to_crypto(),
             )
             .unwrap()
@@ -337,7 +337,7 @@ fn remove_this_device(profile: &Profile) {
     let account = profile.account(seed_bytes()).unwrap();
     let records = test_signing::first_records(
         &account,
-        profile.device().auth_key(),
+        profile.device_key_for_test(),
         network_ids(&[PUBLIC.to_vec()]).unwrap(),
         &pigeon_platform::clock::SystemClock,
     )
@@ -351,15 +351,12 @@ fn remove_this_device(profile: &Profile) {
             &crate::identity::AccountCreation::for_tests(),
         )
         .unwrap();
-    let own_key = profile.device().auth_key().public_key().unwrap();
+    let own_key = profile.signer().public_key().unwrap();
     let mut devices = DeviceSet::new();
     devices
         .add(profile.device_id().to_crypto(), own_key)
         .unwrap();
-    let sibling = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let sibling = pigeon_crypto::mothers::device_auth_public_key();
     devices.add(DeviceId::new(2).unwrap(), sibling).unwrap();
     devices.revoke(&own_key).unwrap();
     let identity = account.identity().unwrap();
@@ -698,7 +695,7 @@ async fn a_rival_write_between_the_read_and_the_transaction_leaves_none_of_the_t
             .vault
             .sealed_prekeys(
                 &rival.database,
-                rival.device().registration_id(),
+                rival.signer().registration_id(),
                 rival.device_id().to_crypto(),
             )
             .unwrap()
@@ -707,7 +704,7 @@ async fn a_rival_write_between_the_read_and_the_transaction_leaves_none_of_the_t
             .vault
             .replace_prekeys(
                 &rival.database,
-                rival.device().registration_id(),
+                rival.signer().registration_id(),
                 rival.device_id().to_crypto(),
                 &held.sealed,
                 &held.prekeys,

@@ -57,7 +57,7 @@ use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
     clock::Clock,
     device::DeviceId,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device_auth::DeviceAuthPublicKey,
     identity_records::{
         device_list::{DeviceSet, VerifiedDeviceList},
         identity_doc::VerifiedIdentityDoc,

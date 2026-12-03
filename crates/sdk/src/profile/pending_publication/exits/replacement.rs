@@ -44,7 +44,7 @@ pub(in crate::profile::pending_publication::exits) fn held_prekeys(
         .vault
         .sealed_prekeys(
             &profile.database,
-            profile.device().registration_id(),
+            profile.signer().registration_id(),
             profile.crypto_device_id(),
         )?
         .ok_or(ProfileError::PublicationChanged)
@@ -120,7 +120,7 @@ pub(in crate::profile::pending_publication::exits) fn write(
             stored.raise_in(transaction, signed.signed_floor())?;
             profile.vault.replace_prekeys_in(
                 transaction,
-                profile.device().registration_id(),
+                profile.signer().registration_id(),
                 profile.crypto_device_id(),
                 &held.sealed,
                 &held.prekeys,

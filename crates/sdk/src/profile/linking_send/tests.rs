@@ -22,9 +22,7 @@ fn a_profile_with_one_mailbox_gives_one_own_grant_for_its_network_under_the_send
     scene.baseline();
     let sender = GrantSender::of_device(
         &scene.account_id(),
-        &SdkDeviceAuthPublicKey::from_crypto(
-            scene.profile.device().auth_key().public_key().unwrap(),
-        ),
+        &SdkDeviceAuthPublicKey::from_crypto(scene.profile.signer().public_key().unwrap()),
     );
 
     let grants = scene.profile.own_write_grants(sender).unwrap();

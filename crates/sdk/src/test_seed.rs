@@ -13,13 +13,8 @@
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{
-    account::AccountId,
-    device::DeviceId,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
-    error::SeedError,
-    identity_records::device_list::DeviceSet,
-    registration_id::RegistrationId,
-    seed::Seed,
+    account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey, error::SeedError,
+    identity_records::device_list::DeviceSet, registration_id::RegistrationId, seed::Seed,
 };
 use pigeon_store::correspondents::trust::PqKeyBytes;
 
@@ -106,10 +101,7 @@ pub(crate) fn first_devices(device_id: DeviceId, key: DeviceAuthPublicKey) -> De
 }
 
 pub(crate) fn permanent_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .expect("device key")
-        .public_key()
-        .expect("public key")
+    pigeon_crypto::mothers::device_auth_public_key()
 }
 
 pub(crate) fn publish_request(prekeys: usize) -> PublishRequest {

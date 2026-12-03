@@ -27,31 +27,31 @@ fn an_error_that_wraps_a_cause_names_itself_and_leaves_the_cause_to_the_source()
     let reply = LinkingError::ReplyNotWritable(ReplyError::Truncated);
     let table: [(&str, &dyn std::error::Error, &str, String); 5] = [
         (
-            "a_build_failure_names_itself_and_leaves_the_adapter_error_to_the_source",
+            "a build failure",
             &build,
             "cannot build the transport",
             "the adapter level".to_owned(),
         ),
         (
-            "a_connect_failure_names_itself_and_leaves_the_adapter_error_to_the_source",
+            "a connect failure",
             &connect,
             "cannot connect to the node",
             "the adapter level".to_owned(),
         ),
         (
-            "a_request_failure_names_itself_and_leaves_the_adapter_error_to_the_source",
+            "a request failure",
             &request,
             "the request failed",
             "the adapter level".to_owned(),
         ),
         (
-            "a_proof_failure_names_itself_and_leaves_the_proof_error_to_the_source",
+            "a proof failure",
             &proof,
             "cannot build the proof",
             MailboxProofError::Internal.to_string(),
         ),
         (
-            "an_unwritable_reply_names_itself_and_leaves_the_reply_error_to_the_source",
+            "an unwritable reply",
             &reply,
             "the linking reply could not be written",
             ReplyError::Truncated.to_string(),

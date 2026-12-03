@@ -180,7 +180,7 @@ fn the_account_of_a_profile_carries_the_profile_device_id_and_registration_id() 
     assert_eq!(account.device_id(), id(2));
     assert_eq!(
         account.registration_id(),
-        profile.device().registration_id()
+        profile.signer().registration_id()
     );
 }
 

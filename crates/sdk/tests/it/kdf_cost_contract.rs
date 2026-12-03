@@ -34,7 +34,6 @@ use std::sync::Arc;
 use pigeon_core::account::Account;
 use pigeon_crypto::{
     device::DeviceId,
-    device_auth::DeviceAuthKey,
     error::LocalProtectionError,
     identity_records::{RecordSigner, device_list::DeviceSet},
     kdf::cost::{KdfCost, test_cost::policy as test_cost_policy},
@@ -290,10 +289,7 @@ fn node_with_account_a(runtime: &tokio::runtime::Runtime) -> (NodeProcess, Strin
             None,
         )
         .unwrap();
-    let first_key = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let first_key = pigeon_crypto::mothers::device_auth_public_key();
     let mut devices = DeviceSet::new();
     devices.add(DeviceId::new(1).unwrap(), first_key).unwrap();
     let list = support::signed_device_list(&account, 1, &devices);

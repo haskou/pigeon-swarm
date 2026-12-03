@@ -39,12 +39,8 @@ use pigeon_core::{
     registration::{PublicationRoom, one_time_prekey_batch},
 };
 use pigeon_crypto::{
-    device::DeviceId,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
-    identity_records::device_list::DeviceSet,
-    mailbox_write_key::MailboxWriteKey,
-    prekeys::PrivatePrekeys,
-    registration_id::RegistrationId,
+    device::DeviceId, device_auth::DeviceAuthPublicKey, identity_records::device_list::DeviceSet,
+    mailbox_write_key::MailboxWriteKey, prekeys::PrivatePrekeys, registration_id::RegistrationId,
 };
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
@@ -128,10 +124,7 @@ fn mailbox_of(profile: &Profile) -> OwnMailbox {
 }
 
 fn fresh_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    pigeon_crypto::mothers::device_auth_public_key()
 }
 
 /// An account published at a real node the way F01 does, and its second
@@ -205,7 +198,7 @@ impl Household {
         );
         let second_prekeys = support::first_records(
             &second_account,
-            second.device_for_test().auth_key(),
+            second.device_key_for_test(),
             vec![lower_network()],
             &SystemClock,
         )
@@ -290,7 +283,7 @@ impl Household {
         let batch = one_time_prekey_batch(
             &self
                 .second_account
-                .batch_signer(self.second.device_for_test().auth_key())
+                .batch_signer(self.second.device_key_for_test())
                 .unwrap(),
             &mut self.second_prekeys,
             &directory.node_peer_id(),

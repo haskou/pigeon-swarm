@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The SDK errors of the own-device notice: how a failure of the store of the
 //! notice records and of an observation of an own list maps to [`SdkError`]
-//! (ADR 0027 sections 2.4 and 2.6). Moved out of `own_observation.rs` to keep
-//! that file under the size limit; no behaviour changed.
+//! (ADR 0027 sections 2.4 and 2.6).
 
 use pigeon_crypto::{
     error::RecordError, identity_records::device_list::observation::error::ObservationError,

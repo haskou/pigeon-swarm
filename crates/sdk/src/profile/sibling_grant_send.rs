@@ -82,11 +82,7 @@ impl Profile {
             .served_own_list(account.account(), &mut directory)
             .await?;
         let sending = self.sibling_sender(&own_records)?;
-        let own_key = self
-            .device
-            .auth_key()
-            .public_key()
-            .map_err(CoreError::from)?;
+        let own_key = self.signer.public_key().map_err(CoreError::from)?;
         let mut report = SiblingReport::default();
         for (device_id, _) in list.list().devices().active() {
             let Some(sibling) = self.own_holder_in(list.list(), device_id)? else {

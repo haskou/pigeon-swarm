@@ -376,10 +376,7 @@ async fn a_direct_seal_learns_a_newer_list_only_at_the_next_open() {
 /// list without the device added since.
 fn recovered_list(bob: &Party, version: u64) -> Vec<u8> {
     let mut devices = alices_devices(bob);
-    let recovered_key = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let recovered_key = pigeon_crypto::mothers::device_auth_public_key();
     devices
         .add(DeviceId::new(2).unwrap(), recovered_key)
         .unwrap();

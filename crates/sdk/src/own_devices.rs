@@ -220,7 +220,7 @@ impl Profile {
             return Ok(Vec::new());
         };
         let observed = self.observed_device_set(self.account_id())?;
-        let own_key = self.device().auth_key().public_key()?;
+        let own_key = self.signer().public_key()?;
         Ok(rows_from(
             kept.device_list().devices(),
             &observed,

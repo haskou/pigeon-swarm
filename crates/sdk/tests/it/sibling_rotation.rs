@@ -29,8 +29,8 @@ use std::{
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, device_auth::DeviceAuthKey,
-    identity_records::device_list::DeviceSet, registration_id::RegistrationId,
+    account::AccountId, device::DeviceId, identity_records::device_list::DeviceSet,
+    registration_id::RegistrationId,
 };
 use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_sdk::{
@@ -136,10 +136,7 @@ impl Rotating {
             .expect("published records");
         let version = published.device_list().version();
         let mut devices = published.device_list().devices().clone();
-        let third = DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let third = pigeon_crypto::mothers::device_auth_public_key();
         devices.add(DeviceId::new(3).unwrap(), third).unwrap();
         self.publish_and_observe(address, version + 1, &devices)
             .await;

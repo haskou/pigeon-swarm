@@ -5,9 +5,7 @@
 
 use pigeon_core::registration::{FIRST_VERSION, network_ids};
 use pigeon_crypto::identity_records::RecordSigner;
-use pigeon_crypto::{
-    device::DeviceId, device_auth::DeviceAuthKey, identity_records::device_list::DeviceSet, mothers,
-};
+use pigeon_crypto::{device::DeviceId, identity_records::device_list::DeviceSet, mothers};
 use pigeon_proto::directory::RecordKind;
 
 use super::{SEED_B, SEED_C, Scene, run};
@@ -114,10 +112,7 @@ async fn a_device_that_is_new_in_the_list_and_has_no_carried_grant_is_skipped() 
     let scene = Scene::new(&[(SEED_B, 1)]);
     let correspondent = &scene.correspondents[0];
     let mut devices: DeviceSet = Scene::devices_of(correspondent);
-    let newcomer = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let newcomer = mothers::device_auth_public_key();
     devices.add(DeviceId::new(3).unwrap(), newcomer).unwrap();
     scene.serve_list(correspondent, FIRST_VERSION + 1, &devices);
 

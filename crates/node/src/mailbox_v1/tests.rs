@@ -359,7 +359,8 @@ fn intro_requests_are_denied_and_touch_nothing_without_an_intro_service() {
 
 /// ADR 0021 §2.7, §2.8: a service built without a confirm service and without
 /// intro queues answers a confirm with a valid proof by the right key `DENIED`
-/// and deletes nothing (the production wiring serves both, `tests/confirm.rs`).
+/// and deletes nothing (the production wiring serves both,
+/// `tests/integration/mailbox_confirm.rs`).
 #[test]
 fn both_confirm_kinds_are_denied_on_a_service_without_their_handlers_and_delete_nothing() {
     use pigeon_crypto::{

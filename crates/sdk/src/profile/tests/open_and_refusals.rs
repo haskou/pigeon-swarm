@@ -34,7 +34,7 @@ fn the_public_key_of_a_profile_is_the_public_half_of_its_device_key() {
 
     assert_eq!(
         key,
-        SdkDeviceAuthPublicKey::from_crypto(profile.device().auth_key().public_key().unwrap())
+        SdkDeviceAuthPublicKey::from_crypto(profile.device_key_for_test().public_key().unwrap())
     );
     assert_ne!(key, other.device_public_key().unwrap());
 }
@@ -46,11 +46,11 @@ fn reopening_gives_the_same_registration_id_and_auth_key() {
 
     let first = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
     let (first_registration_id, first_key) =
-        (first.device().registration_id(), public_key_of(&first));
+        (first.signer().registration_id(), public_key_of(&first));
     drop(first);
     let second = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
 
-    assert_eq!(first_registration_id, second.device().registration_id());
+    assert_eq!(first_registration_id, second.signer().registration_id());
     assert_eq!(first_key, public_key_of(&second));
 }
 
@@ -186,7 +186,7 @@ fn a_profile_refuses_the_seed_of_another_account_without_echoing_it() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let first = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
-    let registration_id = first.device().registration_id();
+    let registration_id = first.signer().registration_id();
     drop(first);
 
     let error = Profile::open_or_create(&path, PASSWORD.as_bytes(), OTHER_SEED)
@@ -200,7 +200,7 @@ fn a_profile_refuses_the_seed_of_another_account_without_echoing_it() {
     assert!(!shown.contains(PASSWORD));
     // The refusal changed nothing: the profile still opens for its account.
     let again = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
-    assert_eq!(again.device().registration_id(), registration_id);
+    assert_eq!(again.signer().registration_id(), registration_id);
 }
 
 #[test]

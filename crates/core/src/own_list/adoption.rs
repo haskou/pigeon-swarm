@@ -16,7 +16,7 @@
 //! Notes: ADR 0027 section 10.1, `adoption.rs`.
 
 // Every match on a state or error enum lists its arms, so a new variant fails
-// to compile here and is decided on (code-style.md, "Shape of a rule verdict").
+// to compile here and is decided on.
 #![deny(clippy::wildcard_enum_match_arm)]
 
 use pigeon_crypto::{

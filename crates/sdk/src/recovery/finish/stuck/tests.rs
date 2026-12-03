@@ -53,10 +53,7 @@ async fn candidate() -> RecoveryCandidate {
     devices
         .add(
             DeviceId::new(1).unwrap(),
-            DeviceAuthKey::generate_for_tests()
-                .unwrap()
-                .public_key()
-                .unwrap(),
+            pigeon_crypto::mothers::device_auth_public_key(),
         )
         .unwrap();
     let list = crate::test_signing::device_list(

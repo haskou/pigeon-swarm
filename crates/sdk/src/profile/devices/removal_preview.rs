@@ -177,7 +177,7 @@ impl Profile {
     pub(crate) fn removal_preview(&self) -> Result<RemovalPreview, SdkError> {
         Ok(RemovalPreview {
             account_id: *self.account_id(),
-            device_key: DeviceAuthPublicKey::from_crypto(self.device().auth_key().public_key()?),
+            device_key: DeviceAuthPublicKey::from_crypto(self.signer().public_key()?),
             device_id: self.device_id(),
             held: self.held_data()?,
         })

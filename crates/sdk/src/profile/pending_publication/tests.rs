@@ -87,11 +87,11 @@ pub(super) fn publication_at(
     let own_keys = pigeon_core::account::seed_account_keys(&seed).unwrap();
     let account_id = *own_keys.account_id();
     let device_id = profile.device_id();
-    let key: &DeviceAuthKey = profile.device().auth_key();
+    let key: &DeviceAuthKey = profile.device_key_for_test();
     let (public, mut private) = generate_static_prekeys_with_registration_id(
         &identity,
         device_id.to_crypto(),
-        profile.device().registration_id(),
+        profile.signer().registration_id(),
         &SystemClock,
     )
     .unwrap();

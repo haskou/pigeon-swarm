@@ -7,7 +7,7 @@ use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use crate::test_seed::device_id;
 use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::{
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device_auth::DeviceAuthPublicKey,
     error::RecordError,
     identity_records::{
         RecordSigner,
@@ -30,10 +30,7 @@ use crate::error::SdkError;
 const RECORD_NAME: &str = "own.offered_keys.v1";
 
 fn device_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    pigeon_crypto::mothers::device_auth_public_key()
 }
 
 /// A `DeviceList` of `person` at `version`: the first device and `others`

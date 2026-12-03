@@ -33,23 +33,14 @@ use crate::test_seed::publish_request;
 fn list_with(created: &Created, version: u64, others: &[(u8, DeviceAuthPublicKey)]) -> Vec<u8> {
     let seed = crate::test_seed::from_provisioning(created.seed.as_bytes()).unwrap();
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
-    let own = created
-        .identity
-        .profile
-        .device()
-        .auth_key()
-        .public_key()
-        .unwrap();
+    let own = created.identity.profile.signer().public_key().unwrap();
     let mut entries = vec![live(created.identity.profile.device_id().get(), own, 1)];
     entries.extend(others.iter().map(|(id, key)| live(*id, *key, 1)));
     checkpoint_list(&identity, &identity_pq, version, (0, 0), &entries)
 }
 
 fn new_key() -> DeviceAuthPublicKey {
-    pigeon_crypto::device_auth::DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    pigeon_crypto::mothers::device_auth_public_key()
 }
 
 async fn published() -> (Created, DirectoryClient<MemoryDirectory>) {
@@ -321,13 +312,7 @@ async fn a_removed_device_observes_the_list_that_removed_it_and_then_signs_and_p
     let (created, mut directory) = published().await;
     let seed = crate::test_seed::from_provisioning(created.seed.as_bytes()).unwrap();
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
-    let own = created
-        .identity
-        .profile
-        .device()
-        .auth_key()
-        .public_key()
-        .unwrap();
+    let own = created.identity.profile.signer().public_key().unwrap();
     let mut devices = DeviceSet::new();
     devices
         .add(created.identity.profile.device_id().to_crypto(), own)

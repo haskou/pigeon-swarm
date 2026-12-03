@@ -321,8 +321,8 @@ pub enum TrustError {
 
 impl SdkError {
     /// The error of signing an own list (`pigeon_core::own_list::sign_own_list`):
-    /// a record that cannot be built is the own record's fault, as before the
-    /// signer moved to core. Maps only; it signs nothing.
+    /// a record that cannot be built is the own record's fault. Maps only; it
+    /// signs nothing.
     pub(crate) fn from_join_signing(error: CoreError) -> Self {
         match error {
             CoreError::Record(record) => Self::OwnRecordInvalid(record),
@@ -386,13 +386,13 @@ mod tests {
 
         let table = [
             (
-                "an_own_record_that_does_not_verify_names_itself_and_leaves_the_cause_to_the_source",
+                "an own record that does not verify",
                 SdkError::OwnRecordInvalid(RecordError::WrongAccount),
                 "a record of this account's own does not verify",
                 RecordError::WrongAccount.to_string(),
             ),
             (
-                "a_grant_that_may_not_go_names_itself_and_leaves_the_refusal_to_the_source",
+                "a grant that may not go",
                 SdkError::GrantNotSent(GrantRefusal::NoOwnMailbox),
                 "no write grant may go to this device",
                 GrantRefusal::NoOwnMailbox.to_string(),

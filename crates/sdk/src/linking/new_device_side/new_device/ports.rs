@@ -6,9 +6,8 @@
 //! Every type here is `pub(crate)` and none is re-exported: the crate that
 //! holds the ports cannot reach a store, a libp2p type or a permit, so each
 //! implementation maps the store and libp2p errors at its first step and mints
-//! the permit a send needs inside itself. The closed mint sets of
-//! `SendPermit` and `PreActivationPermit` are the same as before the ports
-//! (the one reply put is [`reply`]).
+//! the permit a send needs inside itself. The mint sets of `SendPermit` and
+//! `PreActivationPermit` are closed (the one reply put is [`reply`]).
 
 mod error_map;
 mod invitation;

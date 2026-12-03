@@ -44,23 +44,22 @@ fn case(
 fn an_error_that_wraps_another_names_itself_and_leaves_the_cause_to_the_source() {
     let ended = LinkingError::Ended.to_string();
     let wiped = "not linked; everything received was wiped and nothing was written";
-    let linking =
-        "a_linking_that_ended_with_a_cause_names_itself_and_leaves_the_cause_to_the_source";
+    let linking = "a linking that ended with a cause";
     let table: [Case; 10] = [
         case(
-            "a_failed_write_to_standard_output_names_itself_and_leaves_the_cause_to_the_source",
+            "a failed write to standard output",
             CommandError::Output(io::Error::other("the pipe is closed")),
             "cannot write the message to standard output",
             "the pipe is closed".to_owned(),
         ),
         case(
-            "an_unreachable_node_names_itself_and_leaves_the_cause_to_the_source",
+            "an unreachable node",
             CommandError::NodeUnreachable(SdkError::OwnRecordsNotPublished),
             "cannot reach the node; nothing was signed",
             SdkError::OwnRecordsNotPublished.to_string(),
         ),
         case(
-            "a_refused_seed_names_itself_and_leaves_the_cause_to_the_source",
+            "a refused seed",
             CommandError::SeedRefused(RecoveryError::Seed(SeedError::WrongLength)),
             "the recovery seed was refused before any node was asked and nothing was created; a \
              seed is 64 characters, or 80 with the check letters that `create-identity` shows, so \
@@ -126,7 +125,7 @@ fn a_code_that_may_be_live_names_itself_and_leaves_the_end_that_caused_it_to_the
         cause: Box::new(ended),
     };
     pinned(
-        "a_code_that_may_be_live_names_itself_and_leaves_the_end_that_caused_it_to_the_source",
+        "a code that may be live",
         &failure,
         "the node did not confirm that the code was withdrawn, so it may still work until its 2 \
          minutes end",

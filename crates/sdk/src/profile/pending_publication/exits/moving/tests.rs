@@ -156,7 +156,7 @@ fn held_now(scene: &Scene) -> private_prekeys::HeldPrekeys {
         .vault
         .sealed_prekeys(
             &scene.profile.database,
-            scene.profile.device().registration_id(),
+            scene.profile.signer().registration_id(),
             scene.profile.device_id().to_crypto(),
         )
         .unwrap()
@@ -426,7 +426,7 @@ async fn a_kept_id_no_longer_held_is_not_put_on_the_retired_list() {
         .vault
         .replace_prekeys(
             &kept.scene.profile.database,
-            kept.scene.profile.device().registration_id(),
+            kept.scene.profile.signer().registration_id(),
             kept.scene.profile.device_id().to_crypto(),
             &held.sealed,
             &prekeys,
@@ -507,7 +507,7 @@ async fn a_chain_a_b_b2_stamps_every_id_at_the_last_finish() {
         &profile.database,
         (
             &profile.vault,
-            profile.device().registration_id(),
+            profile.signer().registration_id(),
             profile.device_id().to_crypto(),
         ),
         &ManualClock::at_unix_secs(finished_at + KEEP_SECONDS),

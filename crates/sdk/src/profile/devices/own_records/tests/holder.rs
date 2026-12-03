@@ -6,7 +6,7 @@
 use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::{
     device::DeviceId,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device_auth::DeviceAuthPublicKey,
     identity_records::{RecordSigner, device_list::DeviceSet},
 };
 
@@ -16,10 +16,7 @@ use crate::profile::Profile;
 const SIBLING_ID: u8 = 2;
 
 fn sibling_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    pigeon_crypto::mothers::device_auth_public_key()
 }
 
 fn id(device_id: u8) -> DeviceId {

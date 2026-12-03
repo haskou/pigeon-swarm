@@ -9,7 +9,6 @@
 use pigeon_core::registration::{FIRST_VERSION, network_ids, retired::KEEP_SECONDS};
 use pigeon_crypto::{
     device::DeviceId,
-    device_auth::DeviceAuthKey,
     identity_records::{RecordSigner, device_list::DeviceSet},
 };
 use pigeon_proto::directory::ErrorCode;
@@ -50,7 +49,7 @@ fn remove_this_device(device: &Device) {
     let account = profile.account(seed).unwrap();
     let records = test_signing::first_records(
         &account,
-        profile.device().auth_key(),
+        profile.device_key_for_test(),
         network_ids(&[PUBLIC.to_vec()]).unwrap(),
         &pigeon_platform::clock::SystemClock,
     )
@@ -64,15 +63,12 @@ fn remove_this_device(device: &Device) {
             &crate::identity::AccountCreation::for_tests(),
         )
         .unwrap();
-    let own_key = profile.device().auth_key().public_key().unwrap();
+    let own_key = profile.signer().public_key().unwrap();
     let mut devices = DeviceSet::new();
     devices
         .add(profile.device_id().to_crypto(), own_key)
         .unwrap();
-    let sibling = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let sibling = pigeon_crypto::mothers::device_auth_public_key();
     devices.add(DeviceId::new(2).unwrap(), sibling).unwrap();
     devices.revoke(&own_key).unwrap();
     let identity = account.identity().unwrap();

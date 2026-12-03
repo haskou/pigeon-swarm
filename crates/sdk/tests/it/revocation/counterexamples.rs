@@ -35,7 +35,7 @@ use pigeon_core::account::Account;
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device_auth::DeviceAuthPublicKey,
     identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
     registration_id::RegistrationId,
 };
@@ -65,10 +65,7 @@ fn id(value: u8) -> DeviceId {
 }
 
 fn fresh_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap()
+    pigeon_crypto::mothers::device_auth_public_key()
 }
 
 const LIST_PUBLISH: Op = Op::PublishRecord(RecordKind::DeviceList);

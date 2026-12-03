@@ -105,7 +105,7 @@ pub(in crate::profile) fn grant_sender_of(address: &SenderDeviceAddress) -> Gran
 
 #[cfg(test)]
 mod tests {
-    use pigeon_crypto::{device_auth::DeviceAuthKey, mothers};
+    use pigeon_crypto::mothers;
 
     use super::*;
 
@@ -167,10 +167,7 @@ mod tests {
     #[test]
     fn the_address_of_a_device_is_its_account_and_the_hash_of_its_key() {
         let keys = mothers::account_keys_a().expect("mother account");
-        let key = DeviceAuthKey::generate_for_tests()
-            .expect("device key")
-            .public_key()
-            .expect("public key");
+        let key = pigeon_crypto::mothers::device_auth_public_key();
 
         let address = sender_address(keys.account_id(), &key);
 

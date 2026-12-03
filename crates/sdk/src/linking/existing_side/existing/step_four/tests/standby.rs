@@ -13,7 +13,7 @@ async fn a_standby_device_refuses_to_link_and_signs_publishes_and_stores_nothing
     let key = permanent_key();
     let mut scene = confirmed(&key).await;
     let existing_key = own_key(&scene);
-    let profile_key = scene.profile.device().auth_key().public_key().unwrap();
+    let profile_key = scene.profile.signer().public_key().unwrap();
     let account_id = scene.existing.account.account_id().unwrap();
     // The profile kept a list that holds its own key at id 2 ...
     let mut kept = DeviceSet::new();

@@ -21,7 +21,6 @@ use pigeon_crypto::{
 };
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::RecordKind;
-use pigeon_proto::identity_records::{IdentityDoc, RecordSignature, Signed};
 
 use super::*;
 use crate::{
@@ -321,11 +320,10 @@ async fn a_card_whose_identity_doc_signature_does_not_verify_stores_nothing() {
     let mut served = bob.served(1);
     // The keys and so the account they name are intact: the answer passes the
     // claim check, and only the contact rules (a signature check) refuse it.
-    let mut signed = Signed::<IdentityDoc>::decode(&served.identity_doc).unwrap();
-    let mut classical = *signed.signature.classical();
-    classical[0] ^= 1;
-    signed.signature = RecordSignature::new(classical, Box::new(*signed.signature.post_quantum()));
-    served.identity_doc = signed.encode().unwrap();
+    served.identity_doc = pigeon_crypto::mothers::flipped_identity_doc(
+        &served.identity_doc,
+        pigeon_crypto::mothers::SignatureHalf::Classical,
+    );
     let node = address(1);
     let messenger = messenger(serving(&node, &bob.account_id(), &served), &scene);
     let one_number = hashed_bytes_of_one_safety_number();
@@ -407,10 +405,7 @@ async fn adding_a_contact_keeps_a_revocation_that_only_one_card_node_serves() {
     let bob = Peer::new(BOB_SEED);
     let (mailbox_node, stale_node, revoking_node) = (address(1), address(2), address(3));
     let doc = bob.identity_doc();
-    let second = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let second = pigeon_crypto::mothers::device_auth_public_key();
     // Bob's second device is listed by the node that answers first and revoked
     // by the node after it: dropping the second answer would keep it active.
     let stale = Served {

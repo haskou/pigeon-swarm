@@ -13,11 +13,9 @@ use pigeon_store::{
 };
 
 use super::RefillError;
-use crate::profile::{Profile, pending_publication::signed_floor::StoredFloor};
-
-/// How many times a number is taken again after another handle recorded one
-/// for the same node between the read and the write.
-const ATTEMPTS: usize = 3;
+use crate::profile::{
+    Profile, pending_publication::signed_floor::StoredFloor, transaction::SWAP_ROUNDS,
+};
 
 /// A sequence recorded for a node, and the signed counter it will raise.
 pub(super) struct Reserved {
@@ -58,14 +56,14 @@ pub(super) enum Start {
 /// Takes the sequence for `node_peer_id` from `start` and records it with
 /// `record_sent`, reading again when another handle recorded one first. Errors:
 /// `NoBatchSequence`, `NodeFault` for an unanswered `STALE` floor,
-/// `SequenceContended` after [`ATTEMPTS`] lost races, and the counter-read
+/// `SequenceContended` after [`SWAP_ROUNDS`] lost races, and the counter-read
 /// errors.
 pub(super) fn reserve(
     profile: &Profile,
     node_peer_id: &[u8],
     start: Start,
 ) -> Result<Reserved, RefillError> {
-    for _ in 0..ATTEMPTS {
+    for _ in 0..SWAP_ROUNDS {
         let highest_sent = batch_sequence::highest_sent(&profile.database, node_peer_id)?;
         let floor = StoredFloor::read(profile, FIRST_SIGNED)?;
         let own = own_sequence(highest_sent, floor.floor.batch_sequence);

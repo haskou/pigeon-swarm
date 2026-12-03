@@ -75,7 +75,7 @@ impl Scene {
     fn publish_records(&self) {
         let list = self
             .existing
-            .device_list_listing(self.profile.device().auth_key(), 2);
+            .device_list_listing(self.profile.device_key_for_test(), 2);
         self.profile
             .keep_published_records(
                 &self.existing.account.account_id().expect("account id"),

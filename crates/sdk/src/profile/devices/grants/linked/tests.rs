@@ -4,8 +4,7 @@
 
 use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use pigeon_crypto::{
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
-    registration_id::RegistrationId,
+    device_auth::DeviceAuthPublicKey, registration_id::RegistrationId,
     write_grant::ReceivedWriteGrant,
 };
 use pigeon_proto::mailbox_id::MailboxId;
@@ -37,10 +36,7 @@ fn profile() -> (tempfile::TempDir, Profile) {
 fn sender() -> (GrantSender, DeviceAuthPublicKey) {
     let account =
         pigeon_core::account::Account::from_seed_bytes(SEED, RegistrationId::generate()).unwrap();
-    let key = DeviceAuthKey::generate_for_tests()
-        .unwrap()
-        .public_key()
-        .unwrap();
+    let key = pigeon_crypto::mothers::device_auth_public_key();
     (
         GrantSender::of_device(
             &account.account_id().unwrap(),

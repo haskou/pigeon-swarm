@@ -94,7 +94,7 @@ impl Scene {
             )
             .unwrap()
         };
-        let new_key = profile.device().auth_key().public_key().unwrap();
+        let new_key = profile.signer().public_key().unwrap();
         let existing_account =
             Account::from_seed_bytes(SEED_TEXT, RegistrationId::generate()).unwrap();
         let existing_key = DeviceAuthKey::generate_for_tests().unwrap();
@@ -175,10 +175,7 @@ impl Scene {
         devices
             .add(id(1), self.existing_key.public_key().unwrap())
             .unwrap();
-        let other = DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        let other = pigeon_crypto::mothers::device_auth_public_key();
         devices.add(id(NEW_DEVICE), other).unwrap();
         Self::sign(&self.existing_account, version, &devices)
     }
@@ -214,10 +211,7 @@ impl Scene {
 
     /// The facts name a key that is not the profile's.
     pub(super) fn facts_name_another_key(&mut self) {
-        self.facts_key = DeviceAuthKey::generate_for_tests()
-            .unwrap()
-            .public_key()
-            .unwrap();
+        self.facts_key = pigeon_crypto::mothers::device_auth_public_key();
     }
 
     /// The facts name a device id that is not the profile's, with the
@@ -294,7 +288,7 @@ impl Scene {
         Account::for_device(
             crate::test_seed::from_provisioning(SEED_TEXT).unwrap(),
             id(NEW_DEVICE),
-            self.profile.device().registration_id(),
+            self.profile.signer().registration_id(),
         )
     }
 

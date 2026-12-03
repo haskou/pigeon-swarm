@@ -45,7 +45,7 @@ impl<'profile> OwnIntroQueue<'profile> {
         Self {
             account_id: *profile.account_id(),
             device_id: profile.crypto_device_id(),
-            auth_key: profile.device().auth_key(),
+            auth_key: profile.signer().interim_auth_key(),
         }
     }
 

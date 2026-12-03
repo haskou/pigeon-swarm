@@ -38,4 +38,6 @@ pub mod storage_policy;
 pub mod store;
 
 #[cfg(test)]
+mod error_causes_tests;
+#[cfg(test)]
 mod guide_tests;

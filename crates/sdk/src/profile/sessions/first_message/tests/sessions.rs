@@ -86,7 +86,7 @@ async fn party_as_device(word: &str, one_time_prekeys: usize, device_id: u8) -> 
         .unwrap()
     };
     let account = profile.account(&seed).unwrap();
-    let key = profile.device().auth_key();
+    let key = profile.device_key_for_test();
     let mut served = DirectoryClient::new(MemoryDirectory::default());
     let mut records: FirstRecords = crate::test_signing::first_records(
         &account,
@@ -505,7 +505,7 @@ async fn a_device_the_held_list_revokes_gets_no_send_on_its_send_ready_record() 
     );
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
     let mut devices = DeviceSet::new();
-    let key = bob.profile.device().auth_key().public_key().unwrap();
+    let key = bob.profile.signer().public_key().unwrap();
     devices.add(bob.account.device_id(), key).unwrap();
     devices.revoke(&key).unwrap();
     let revoking = test_signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();

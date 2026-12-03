@@ -105,7 +105,7 @@ def people_page(d, worst):
              T("The small mark on a community says which network it lives in: a globe for the public network, the first letter for a private one. "
                "Its colour comes from the network's identifier with the same rule as a person's colour, so two networks with the same letter still differ. "
                "Pointing at a mark names the network.", "body", "text/2", w=1000),
-             F("Marks", mark("C", "Casa Rivera#net-1"), mark("C", "Club de lectura#net-2"), mark("C", "Coro del barrio#net-3"), mark("T", "Taller Barro#net-4"), gap=12),
+             F("Marks", mark("C", "Casa Rivera#net-1"), mark("C", "Club de lectura#net-2"), mark("C", "Coro Barrio#net-3"), mark("T", "Taller Barro#net-4"), gap=12),
              d="v", gap=18, pad=40, x=1560, y=0, fill="bg/rail", w=1100))
 
 

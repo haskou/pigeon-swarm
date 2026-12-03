@@ -420,7 +420,7 @@ function go(v) {
   if (!notes[v]) v = "2";
   document.documentElement.dataset.v = v;
   document.getElementById("why").textContent = notes[v];
-  document.querySelectorAll("[data-v-on]").forEach(el => { el.hidden = !el.dataset.vOn.split(" ").includes(v); });
+  document.querySelectorAll("[data-v-on]").forEach(node => { node.hidden = !node.dataset.vOn.split(" ").includes(v); });
   document.querySelectorAll(".review [data-v-go]").forEach(b => b.setAttribute("aria-pressed", b.dataset.vGo == v));
 }
 document.addEventListener("click", e => { const b = e.target.closest("[data-v-go]"); if (b) location.hash = b.dataset.vGo; });

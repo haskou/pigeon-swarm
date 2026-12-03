@@ -585,14 +585,14 @@ const steps = [
 ];
 const dots = document.getElementById("dots");
 steps.forEach((s, i) => { const b = document.createElement("button"); b.textContent = i + 1; b.title = s[0]; b.onclick = () => go(i + 1); dots.append(b); });
-function has(el, attr, n) { return (el.getAttribute(attr) || "").split(" ").includes(String(n)); }
+function has(node, attr, n) { return (node.getAttribute(attr) || "").split(" ").includes(String(n)); }
 let cur = 1;
 function go(n) {
   n = Math.min(steps.length, Math.max(1, n || 1));
-  document.querySelectorAll("[data-on]").forEach(el => { el.hidden = !has(el, "data-on", n); });
-  document.querySelectorAll("[data-active]").forEach(el => el.classList.toggle("active", has(el, "data-active", n)));
-  document.querySelectorAll("[data-on-class]").forEach(el => el.classList.toggle("on", has(el, "data-on-class", n)));
-  document.querySelectorAll("[data-rail]").forEach(el => el.classList.toggle("with-rail", has(el, "data-rail", n)));
+  document.querySelectorAll("[data-on]").forEach(node => { node.hidden = !has(node, "data-on", n); });
+  document.querySelectorAll("[data-active]").forEach(node => node.classList.toggle("active", has(node, "data-active", n)));
+  document.querySelectorAll("[data-on-class]").forEach(node => node.classList.toggle("on", has(node, "data-on-class", n)));
+  document.querySelectorAll("[data-rail]").forEach(node => node.classList.toggle("with-rail", has(node, "data-rail", n)));
   [...dots.children].forEach((b, i) => b.setAttribute("aria-pressed", i + 1 === n));
   document.getElementById("what").textContent = n + ". " + steps[n - 1][0];
   document.getElementById("why").textContent = steps[n - 1][1];

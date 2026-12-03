@@ -47410,7 +47410,7 @@
 "command": "node.create",
 "params": {
 "type": "frame",
-"name": "Coro del barrio#net-3",
+"name": "Coro Barrio#net-3",
 "props": {
 "fill": {
 "$var": "bg/chat"
@@ -47511,8 +47511,8 @@
 "command": "node.create",
 "params": {
 "type": "text",
-"name": "Coro del barrio",
-"text": "Coro del barrio",
+"name": "Coro Barrio",
+"text": "Coro Barrio",
 "props": {
 "fill": {
 "$var": "text/1"

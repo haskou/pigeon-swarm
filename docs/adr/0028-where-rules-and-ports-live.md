@@ -300,8 +300,8 @@ it with `cargo tree -p pigeon-sdk -i ring` and `-i aws-lc-rs`. The two lines of
   root `DeviceAuthKey::sign(&[u8])` in every signing domain, with no `SendPermit`, after the device was removed. `sdk`
   hands the adapter a sealed intro signer instead, whose methods sign typed statements only (the intro read and the
   intro confirm over the node peer id and the nonce), as `TemporaryIdentity` already does for linking and as the
-  `DeviceSigner` of section 2.5 does. Until the `DeviceSigner` wave the signer holds a `&DeviceAuthKey` in a private
-  field (the one interim carrier of section 2.5.2); from that wave it holds a `&DeviceSigner`. Either way it has the
+  `DeviceSigner` of section 2.5 does. The signer holds a `&DeviceSigner`, which owns the state and lends no key, and
+  the account id and device id of the profile (section 2.5.2). It has the
   shape of the capability types of section 2.5: no `Debug`, `Display`, `Serialize`, `Clone` or `Copy`, and no key
   bytes of its own. It checks no refusal in this move, because the move changes no behaviour (today the two port
   methods that need the proofs take a `SendPermit` and ignore it, and the proofs are signed with no refusal checked);
@@ -455,7 +455,7 @@ impl DeviceSigner {
 
 // A refusal and the signer of one profile, made together and spent by one signature.
 #[must_use = "a permitted signer is spent by the one signature it was made for"]
-pub(crate) struct PermittedSigner<'a> { signer: &'a DeviceSigner }
+pub(crate) struct PermittedSigner<'a> { signer: &'a DeviceSigner, account_id: AccountId, device_id: DeviceId }
 impl Profile {
     // The one constructor, an `impl Profile` block inside device_signer.rs: it makes the refusal of `self`
     // (`refuse_sending_when_removed`, ADR 0027 section 2.4), drops the permit it returned (the `Ok` is the proof) and
@@ -467,26 +467,29 @@ impl<'a> PermittedSigner<'a> {
     // I1: pigeon.device-bundle.v1
     pub(crate) fn device_bundle(self, own: &AccountKeys, version: u64, bundle: &PublicBundle)
         -> Result<DeviceBundle, DirectoryError>;
-    pub(crate) fn first_records(self, account: &Account, networks: Vec<NetworkId>, clock: &dyn Clock)
-        -> Result<FirstRecords, CoreError>;
-    pub(crate) fn recovery_bundle(self, device: &SigningDevice<'_>, version: u64, clock: &dyn Clock)
+    pub(crate) fn first_records(self, account: &Account, networks: Vec<NetworkId>, clock: &dyn Clock,
+        creation: &AccountCreation) -> Result<FirstRecords, CoreError>;
+    pub(crate) fn recovery_bundle(self, account: &Account, version: u64, clock: &dyn Clock)
+        -> Result<RecoveryBundle, CoreError>;
+    pub(crate) fn linked_device_bundle(self, seed: &Seed, version: u64, clock: &dyn Clock)
         -> Result<RecoveryBundle, CoreError>;
     // I2: pigeon.prekey-batch.v1
-    pub(crate) fn prekey_batch(self, node_peer_id: &[u8], content: PrekeyBatchContent<'_>)
-        -> Result<PrekeyBatch, DirectoryError>;
+    pub(crate) fn prekey_batch(self, order: BatchOrder<'_>, again: &[OneTimePrekey],
+        is_used: &dyn Fn(u32) -> bool) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), CoreError>;
     pub(crate) fn one_time_prekeys(self, order: BatchOrder<'_>, private: &mut PrivatePrekeys,
         is_used: &dyn Fn(u32) -> bool) -> Result<PrekeyBatch, CoreError>;
-    // I3: pigeon.session-binding.v1, signed when the SendingDevice starts a session
-    pub(crate) fn sending_device(self, own_records: &'a PublishedRecords) -> Result<SendingDevice<'a>, SdkError>;
+    // I3: pigeon.session-binding.v1, signed for the one send it is called for
+    pub(crate) fn seal_from_device(self, conversation: &mut OutboundConversation, payload: &OutgoingPayload<'_>,
+        class: SizeClass, own_records: &PublishedRecords) -> Result<Vec<u8>, SdkError>;
     pub(crate) fn bind_provisioning<'s>(self, session: &'s mut ProvisioningSession,
         own_devices: &VerifiedDeviceList) -> Result<PendingProvisioning<'s>, ProvisioningError>;
     // I4, I5: pigeon.intro-read.v1 and pigeon.intro-confirm.v1, through the intro signer of section 2.4
     pub(crate) fn intro_signer(self) -> IntroSigner<'a>;
 }
-// IntroSigner: `pub`, one private field `signer: &'a DeviceSigner`; from W2 it is defined in device_signer.rs, and its
+// IntroSigner: `pub`, three private fields (`signer: &'a DeviceSigner`, `account_id` and `device_id`); from W2 it is defined in device_signer.rs, and its
 // two methods, `sign_intro_read` and `sign_intro_confirm`, take `self` by value.
-// BatchOrder: `signer` (a `BatchSigner`), `node_peer_id`, `sequence` and `count` of core::registration::one_time_prekey_batch,
-// so that the method stays under the argument limit; `private` and `is_used` stay parameters.
+// BatchOrder<'a> { node_peer_id: &'a [u8], sequence: u64, room: PublicationRoom }: one order type for both batch
+// methods, so that the methods stay under the argument limit; the account id and the device id come from the signer.
 ```
 
 Rules of `DeviceSigner` and `PermittedSigner`:
@@ -502,10 +505,12 @@ Rules of `DeviceSigner` and `PermittedSigner`:
   today hold a refusal and discard it with `let _ =` [E5]; they call `permitted_signer()?` in its place, and a value
   that is dropped unused makes no signature); one refusal covers one signature. Where one flow signs twice
   (`publish_through` signs a bundle and a batch), the second signature calls `permitted_signer()` again: one more read
-  of the observed set per signature, at most two per flow, local. `sending_device` and `bind_provisioning` spend the
-  value when the carrier is made; a `SendingDevice` signs the session bindings of the one send it was made for, as
-  the refusal at the start of `device_send/rounds.rs` covers that send today (the one reviewed exception, a named
-  one: one refusal, several bindings of one send).
+  of the observed set per signature, at most two per flow, local. `seal_from_device` and `bind_provisioning` read the
+  refusal right before the binding they sign, so a device that learns of its removal during a send signs no further
+  binding.
+- **A signer of one profile signs for that profile only.** A method that takes an account, account keys or a seed
+  refuses one of another profile before it signs. `first_records` also takes the `AccountCreation` witness, which only
+  `identity.rs` can make.
 - **The intro signer is made from the same value.** `PermittedSigner::intro_signer` gives an `IntroSigner` that holds
   `&DeviceSigner` and signs one intro read or one intro confirm. The intro port methods that need the proof,
   `read_own_intro` and `confirm_own_intro`, take a `SendPermit` and ignore it today (`_permit`) [E6]. In W2 they take
@@ -514,19 +519,16 @@ Rules of `DeviceSigner` and `PermittedSigner`:
   `refuse_when_removed()` today, and `OwnIntroQueue` loses its key (the field and `auth_key()` go; it keeps the account
   and the device id). The rule of ADR 0027 section 2.4 (a send takes its refusal by value) holds by type, because the
   only path to an `IntroSigner` is the `Ok` of the refusal; any assertion that pins the two port signatures moves with
-  them, in the same wave (a hunk for the security-lead). The intro signer of section 2.4, built before W2 without a
-  refusal, holds a `&DeviceAuthKey` in a private field and is the one interim carrier outside `device_signer.rs`
-  (below).
-- **No type outside `device_signer.rs` holds a `&DeviceAuthKey`.** After W2 the one type that holds one is
-  `SendingDevice` (`pigeon-core`, private field, no accessor), the one external carrier on the closed list;
-  `PermittedSigner` and `IntroSigner` hold a `&DeviceSigner`, which owns the state and lends no key. The carriers of
+  them, in the same wave (a hunk for the security-lead). The intro signer of section 2.4 holds a `&DeviceSigner`, which owns the state and
+  lends no key, so it is not a carrier of a `&DeviceAuthKey` (below).
+- **No type outside `device_signer.rs` holds a `&DeviceAuthKey`.** After W2 the three external types that hold one are
+  `SendingDevice`, `BatchSigner` and `SigningDevice` (`pigeon-core`). They are built and spent inside `device_signer.rs`
+  and are never a parameter, field or return value of another sdk item. `PermittedSigner` and `IntroSigner` hold a
+  `&DeviceSigner`, which owns the state; its one key reader is private to the module. The carriers of
   today go: `OwnIntroQueue` (its `auth_key` field and accessor); `OwnListOperation::RecoveryListing`,
   `Work::Listing` and `ListingContext`, which use `public_key()` only and take a `DeviceAuthPublicKey` by value;
-  `OwnDevice` (a `pub` type with a `pub` field `device_key: &DeviceAuthKey`), which keeps a `PermittedSigner` in a
-  private field, made by a `pub(crate)` constructor that only `Profile::send_linking` calls, and calls
-  `bind_provisioning`. The tests that build an `OwnDevice` from a raw key (6 files in `crates/sdk/tests`, 2 probes in
-  `tests/ui`, 2 unit-test files [E7]) move to `Profile::send_linking`; if the wave measure shows they cannot, a
-  `test-support` constructor takes a `&Profile` and calls `permitted_signer`, never a key. Either way no public field
+  `OwnDevice` loses its `device_key` field and holds no signer. The seal step calls `permitted_signer` on the profile of
+  the send, right before `bind_provisioning`. Tests keep the `OwnDevice` literal without the key. No public field
   and no accessor holds a device key, and a type that held one would need the `&DeviceAuthKey` from
   `DeviceState::auth_key`, which H1 bans outside `device_signer.rs`.
 
@@ -617,14 +619,17 @@ and the capability types are not public); a probe on a method that does not exis
 for `Vault`.
 
 Holder 2, clippy (the third mechanism; needed). Visibility does not hold what is written inside the capability
-modules, which is the whole of the escapes below. The `clippy.toml` of `sdk` gains, below the marker, one
-`disallowed-types` entry (`pigeon_store::device_state::DeviceState`; W2 re-checks it against the kinds below before it
-starts) and six `disallowed-methods` entries:
+modules, which is the whole of the escapes below. The `clippy.toml` of `sdk` gains, below the marker, six
+`disallowed-methods` entries and no `disallowed-types` entry (the reason follows): a type entry on `DeviceState` needs `expect`s on a struct, `use` items and `const` assertions, which no site kind
+admits (`NodeKind::admits`), and widening the kinds is a change of the suppression rule. `DeviceState` is held without
+the entry by its private fields (it has no `Clone`, `Debug` or `Serialize`, and `auth_key` is its only key accessor), by
+the producers of a `RootKey` that `DeviceState::load`, `load_or_create` and `store_new` need (held by W1 and the method
+entries below), and by the `auth_key` entry:
 
 | Method entry | Why | Calls today |
 |---|---|---|
 | `pigeon_store::device_state::DeviceState::auth_key` | the one source of a `&DeviceAuthKey` that is the profile's | 33 in product code and 64 in tests [E8] |
-| `pigeon_crypto::device_auth::DeviceAuthKey::sign` | raw signing of any bytes in any domain, with no refusal | 0 in product code, 3 in tests of `sdk` [E5]: 3 `expect`s |
+| `pigeon_crypto::device_auth::DeviceAuthKey::sign` | raw signing of any bytes in any domain, with no refusal | 0 in product code, 3 in tests of `sdk` [E5], which call `re_signed_device_bundle` of the crypto mothers (no `expect`) |
 | `pigeon_crypto::local_protection::Unlocked::into_parts` | the way a root key enters `sdk` from a key file with no type spelled at the call | 2: `key_unlock.rs`, `authorization.rs` |
 | `pigeon_sdk::profile::key_unlock::unlock`, `pigeon_sdk::profile::create::create`, `pigeon_sdk::profile::key_protection::set_up::write_new_key_files` | the sdk functions that return a `RootKey` to their caller (alone, in a tuple or in the alias `OpenedKeyFile`); `draft_root_key` is on the list already, as the precedent | 6 pins in the lifecycle set: `unlock` in `open/from.rs` and `held_lock.rs`; `create` in `open/from.rs` and `profile/tests/device_id.rs`; `write_new_key_files` in `create.rs` and `key_protection/staged/tests.rs` |
 
@@ -640,45 +645,49 @@ the method entries, which ban every producer of a root key (`into_parts`, `unloc
 `mailbox_vault` (E-a for the root key): that stays with the security-lead lane on key code (finding of medium severity,
 recorded, not a regression: on `main` the profile holds the key as a field).
 
-Every item that spells `DeviceState` or calls one of the methods carries `#[expect(clippy::disallowed_types, reason =
-"...")]` (or `disallowed_methods`) at item level or on its statement, never at module or file level, so a getter that
-names the device state in its signature, an alias, a re-export or a carrier that holds it is red until a reviewed
-`expect` is added; a method call is pinned on its `let` or expression statement. Cost today:
+Every call of one of the methods carries `#[expect(clippy::disallowed_methods, reason = "...")]` on its `let` or
+expression statement, never at module or file level, so a call outside the reviewed site is red until a reviewed
+`expect` is added. Cost today:
 54 lines name `RootKey` in 16 non-test files and 8 lines name `DeviceState` in 3 [E8]; after W1 and W2 the product names
-`RootKey` in the lifecycle set, the draft, `mailbox_vault` and `vault.rs` only, and `DeviceState` in `device_signer.rs`
-and `profile.rs` (`device_for_test`); the sdk does not export it (a trybuild fail fixture holds that). Not entered: the type `DeviceAuthKey` (198 lines in 67
+`RootKey` in the lifecycle set, the draft, `mailbox_vault` and `vault.rs` only, and `DeviceState` in `device_signer.rs`,
+`open/from.rs` (`load_or_create`) and `new_device_draft/stage.rs` (`store_new`); the sdk does not export it (a
+trybuild fail fixture holds that). Not entered: the type `DeviceAuthKey` (198 lines in 67
 test files name it). A `&DeviceAuthKey` of the profile's has one source, `auth_key`, banned outside `device_signer.rs`
 (the other `DeviceAuthKey` values in `sdk` are fresh keys of the draft and test keys); a type or method that names it
 cannot be given one. The test code calls `DeviceState::auth_key` in 64 places in 42 files [E8] (12 through
 `device_for_test()` in `crates/sdk/tests`, the rest through `Profile::device()`); W2 converts them because
 `Profile::device()` goes: a read of the public half becomes `signer().public_key()` and a key reference goes through
 one hook, `Profile::device_key_for_test(&self) -> &DeviceAuthKey` under `test-support`, the one test `expect` of the
-entry. Each entry has a negative control: `crates/sdk/tests/clippy_controls/` gets a source that spells the type and
-calls the method in every shape of `guards-and-source-rules.md` (path, `use` rename, glob, alias, `<T>::`, `Self`,
+entry. Each entry has a negative control: `crates/sdk/tests/clippy_controls/` gets a source that calls the method in every shape of `guards-and-source-rules.md` (path, `use` rename, glob, alias, `<T>::`, `Self`,
 function value, field type, return type, generic bound; for `RootKey`, which has no type entry, the control source
 `forbidden_root_key.rs` holds the `into_parts` shapes only) and, for the `RootKey` producers, the inferred binding with
 no type spelled (`let (key, _) = unlocked.into_parts();`, `let (key, database, _) = unlock(..)?;`), compared with the
 entries of `clippy.toml` in both directions, as `crates/sdk/tests/clippy_disallowed.rs` does for its entries.
 
-Escapes closed, one line each (E-a to E-f read as written for `DeviceState`; `RootKey` has no type entry, so for it they
-are held by H1, the assertions of H2, the method entries on the producers and the review, see Holder 2):
+Escapes closed, one line each (E-a to E-f read as written for `DeviceState`, which is held by its private fields and the
+`auth_key` entry, and for `RootKey`, which is held by H1, the assertions of H2, the method entries on the producers and
+the review; neither has a type entry, see Holder 2):
 
-- E-a. A method of a capability module that returns `&RootKey`, `&DeviceState` or `&Arc<DeviceState>`: its return type
-  is red without a reviewed `expect`. One that returns `&DeviceAuthKey`: the type is not entered, but the body needs a
-  `&DeviceAuthKey`, whose only source is `auth_key`, red outside `device_signer.rs`.
+- E-a. A method of a capability module that returns `&RootKey`, `&DeviceState` or `&Arc<DeviceState>`: no entry
+  stops the return type, so it is held by review and, for `DeviceState`, by the fact that a held `DeviceState` signs
+  nothing without `auth_key`. One that returns `&DeviceAuthKey`: the body needs a `&DeviceAuthKey`, whose only source is
+  `auth_key`, red outside `device_signer.rs`.
 - E-b. A `pub(super)` or `pub(crate)` re-export or alias of the key type (`pub(super) use ... RootKey`, `type K = RootKey`):
-  the `use` and the alias spell the type, red.
+  held by review; for `DeviceState`, a re-export lends nothing without `auth_key`, red outside `device_signer.rs`.
 - E-c. A method that takes a key by reference and returns it inside another type (a tuple, an `Option`, a struct with a
-  reference field, a `Box<dyn ...>`): for a root key the parameter and the carrier definition spell the type, red. For
-  a device key a carrier (a struct with a `&DeviceAuthKey` field, or a getter on `IntroSigner` or the provisioning
+  reference field, a `Box<dyn ...>`): for a root key there is no type entry, so it is held by the assertions of H2
+  (`Vault` lends no key and holds no field of another type), the closed list of producers and the review of the
+  capability files. For a device key a carrier (a struct with a `&DeviceAuthKey` field, or a getter on `IntroSigner` or the provisioning
   carrier that returns one, the shape `OwnIntroQueue::auth_key` has today) needs the reference from `auth_key`, red
   outside `device_signer.rs`; and after W2 no `sdk` type outside that file holds one (2.5.2).
-- E-d. `Deref`, `AsRef` or `Borrow<RootKey>` on a capability type: for `DeviceState` the bound spells the type, red;
-  for the root key there is no type entry, so the assertions of H2 hold it: `Vault` implements none of
+- E-d. `Deref`, `AsRef` or `Borrow<RootKey>` on a capability type: for `DeviceState` and for the root key there is no
+  type entry, so the assertions of H2 hold it: `Vault` implements none of
   `Borrow<RootKey>`, `AsRef<RootKey>` and `Deref` (`capability/vault/tests.rs`). The one existing use is
   `DatabaseVault<K: Borrow<RootKey>>`, a generic bound on the closed list (the type has no `Borrow` impl of its own).
-- E-e. A closure that receives the key (`with_key(|key| ...)`): the bound spells `&RootKey`, red.
-- E-f. `Any` and `downcast_ref::<RootKey>()`: the turbofish spells the type, red.
+- E-e. A closure that receives the key (`with_key(|key| ...)`): no entry sees the bound, so it is held by the review
+  of the capability files (`Vault` has no method that takes a closure over the key) and by the producer entries.
+- E-f. `Any` and `downcast_ref::<RootKey>()`: no entry sees the turbofish, so it is held by the review of the capability
+  files (no capability type implements or stores `Any`).
 - E-g. A read of a private field by a sibling module: a compile error (privacy), no tool needed.
 - E-h. A method that returns an opaque `impl Trait` that hides the key from the type but exposes an operation
   (`impl Fn(&Records) -> Result<..>`): that is an operation of the vault and not the key; reviewed with the capability
@@ -723,15 +732,14 @@ drop in `pigeon-crypto` and `pigeon-store`. Two kinds of proof, each compiled:
   on `serde` for `sdk`, and W1 runs `just guards` to confirm). Without it the assertion does not compile and a probe
   fails on `E0433` (an unresolved crate), which proves nothing; with it the probe fails on `E0277` (the trait bound),
   and its `.stderr` names the trait. The compiler answers: a `derive` or an `impl` in any module or crate of the build
-  shows here. The assertions on `DeviceState` spell a type that has an entry, so each carries the reviewed `expect` of
-  H1; those on `RootKey` need none.
+  shows here. The assertions on `DeviceState` and on `RootKey` need no `expect`: neither type has an entry.
 - *The fields.* A field-bound assertion, as `root_key_is_zeroize_on_drop_heap_storage` is in
   `crates/crypto/src/local_protection/key_material.rs`: it destructures the struct without `..`, so a new field or
   another field type does not compile. In `capability/vault/tests.rs`:
   `const _: fn(Vault) -> RootKey = |Vault { root_key }| root_key;`; in `capability/device_signer/tests.rs`:
   `const _: fn(DeviceSigner) -> DeviceState = |DeviceSigner { state }| state;` and, for the carriers,
-  `const _: for<'a> fn(PermittedSigner<'a>) -> &'a DeviceSigner = |PermittedSigner { signer }| signer;` and the same
-  for `IntroSigner`; in the tests of `crates/store/src/device_state.rs` (a file W2 adds to its paths):
+  `const _: for<'a> fn(PermittedSigner<'a>) -> (&'a DeviceSigner, AccountId, DeviceId) = |PermittedSigner { signer,
+  account_id, device_id }| (signer, account_id, device_id);` and the same for `IntroSigner` (three fields, no `..`); in the tests of `crates/store/src/device_state.rs` (a file W2 adds to its paths):
   `const _: fn(DeviceState) -> (RegistrationId, DeviceAuthKey) = |DeviceState { registration_id, auth_key }|
   (registration_id, auth_key);`. The two crypto types are bound to their zeroizing storage where they are defined
   (`RootKey` by the test above; `DeviceAuthKey` by `device_auth_key_is_zeroize_on_drop_heap_storage` in
@@ -768,10 +776,10 @@ and the signer from the same `self`; `PermittedSigner` has a private field, no `
 (H1, holder 2), so there is no other way to get a signature out of the device key. The refusal itself is the
 `SendPermit` of ADR 0027 section 2.4 (private field, no constructor outside `crate::mailbox_vault`, its existing
 compile-fail probes), and `permitted_signer` is its one caller in the signing path. Proof, compiled: a signature pin
-for every method, in `capability/device_signer/tests.rs`, for example
-`const _: for<'a> fn(PermittedSigner<'a>, &AccountKeys, u64, &PublicBundle) -> Result<DeviceBundle, DirectoryError> =
-PermittedSigner::device_bundle;` and one more per method of 2.5.2: a method that does not take `self` by value, or
-that changes its parameters or its result, does not coerce and does not compile. The behaviour test of each flow,
+for every method, in `capability/device_signer/tests/permitted.rs`: a function generic over `'a` that holds one
+`let _: fn(PermittedSigner<'a>, ..) -> .. = PermittedSigner::method;` for each method (the lifetime belongs to the
+`impl`, so a `const` with `for<'a>` does not compile). A method that does not take `self` by value, or that changes its
+parameters or its result, does not coerce and does not compile. The behaviour test of each flow,
 `<flow>_signs_nothing_for_a_removed_device`, drives a removed profile through the flow and checks that no signature
 exists; it is evidence of behaviour and no longer the holder of the type rule, since a flow refuses earlier than the
 method.
@@ -785,7 +793,7 @@ Escapes closed, one line each:
   refusal to discard; a `PermittedSigner` dropped unused signs nothing, and its `#[must_use]` flags a call that drops
   the `Ok`.
 - E-v. One refusal, two signatures: `PermittedSigner` and `IntroSigner` have no `Clone` or `Copy` (assertions), and the
-  signing methods take `self`; a `SendingDevice` signing several bindings of one send is the one named exception.
+  signing methods take `self`.
 - E-w. A signing call added to `DeviceSigner` itself, or in another type of `device_signer.rs`, outside `impl
   PermittedSigner` and the intro signer: held by review of that one file, read at W2 and at every later change to it.
   `DeviceSigner` has `new`, `registration_id` and `public_key` only, so a signing method is a visible hunk. This is the
@@ -800,13 +808,13 @@ with its compiling control):
 | `fail/profile_permitted_signer_is_crate_private.rs`: `profile.permitted_signer()` from an external crate | the only way to sign is closed beyond `sdk` | the same control |
 | `fail/intro_signer_{clone,copy,debug,display,default,serialize,deserialize}.rs` | the pub intro signer leaks and copies nothing; each fails on the trait | `pass/intro_signer_names_the_type.rs` |
 
-`fail/profile_device_is_crate_private.rs` (exists) is deleted in W5 when `Profile::device()` is removed: a probe on a
-method that does not exist forbids nothing, and the two probes above replace it. The `fail/` probe on
-`OwnIntroQueue::auth_key` goes in W2 with the accessor, for the same reason. No probe is listed for the claim "a domain
+`fail/profile_device_is_crate_private.rs` is deleted in W2: a probe on a method that does not exist forbids nothing, and
+the two probes above replace it. The `fail/` probes on `OwnIntroQueue::auth_key` and `OwnIntroQueue::intro_signer` go
+in W2 with the accessors, for the same reason. No probe is listed for the claim "a domain
 module cannot name the key" (inside `sdk`, not buildable) or for `Vault` (no public path to name).
 
 **Acceptance.** The security-lead accepts H1 to H3 and signs the inventory of [E5] in a note `HOLDER ACCEPTED` before
-the pilot starts. The accepted holder is the one type entry (`DeviceState`, re-checked at W2) and the six method entries
+the pilot starts. The accepted holder is the six method entries
 with their controls,
 the closed list of root-key producers, the assertions of H2 (traits and fields), the signature pins, the carrier list
 and the capability files read at each wave.
@@ -814,11 +822,12 @@ and the capability files read at each wave.
 #### 2.5.6 The path beyond `sdk`
 
 `Profile::device()` has been `pub(crate)` since the change that closed the gap (probe
-`crates/sdk/tests/ui/fail/profile_device_is_crate_private.rs`, control `profile_public_key_is_readable.rs`). `Profile`
+`crates/sdk/tests/ui/fail/profile_signer_is_crate_private.rs`, control `profile_public_key_is_readable.rs`). `Profile`
 has `pub fn device_public_key()` (the public half) and, under the `test-support` feature that only a `[dev-dependencies]`
 entry may enable, `device_for_test()`. The design replaces `device()` by `Profile::signer() -> &DeviceSigner`, also
 `pub(crate)`, with `Profile::permitted_signer() -> Result<PermittedSigner<'_>, SdkError>` beside it, and
-`device_for_test()` by `device_key_for_test()` (H1, W2). No key accessor becomes `pub` for the adapter
+`device_for_test()` by `device_key_for_test()` (H1, W2). W2 adds one more test entry point under the same feature,
+`intro_signer_for_test()`, which makes the refusal of `permitted_signer` and returns an `IntroSigner`. No key accessor becomes `pub` for the adapter
 move (section 2.4).
 
 #### 2.5.7 The waves and the decision at the pilot review
@@ -830,10 +839,10 @@ rest of this page; a work item whose measure at the start is above 8 is split, a
 |---|---|---|---|---|---|
 | Pilot | `capability/` with `Records` and `Events` over `directory` (10 files, 707 code lines); the accessors `records()` and `events()` | 10 | `directory` tests | 21 `database` and 2 `events` sites in `directory` | 5 |
 | W1 `Vault` | `root_key` leaves `Profile`; 15 methods and 3 cfg(test) hooks; `authorization.rs` joins the lifecycle set; the four `RootKey` method entries (`into_parts` and the three producers) with their controls, the inferred bindings among them, and no type entry; the assertions of H2 (traits and fields); `blob_probe` hook | 16 [E2, E3] | 8 | 28 (product files and their inline tests), 12 (test files) | 5 |
-| W2 `DeviceSigner` | `device` leaves `Profile`; `device_key_for_test`; 13 signing sites in 11 files; `PermittedSigner` and `permitted_signer()`; the carriers go (`OwnIntroQueue` loses its key, the intro port methods take the `IntroSigner`); the `DeviceState` type entry and the `auth_key` and `DeviceAuthKey::sign` entries with their controls; the field-bound test in `store`; the signature pins; `Profile::device()` becomes `signer()`; the 13 files outside `profile` [E4]; the reviewed-site `expect` of `first_records` moves into `DeviceSigner::first_records` (a gate hunk for the security-lead) | 24 in `profile`, 13 outside, 6 carriers | 42 files with 64 test sites [E8] | 13 signing, 13 public key, 10 registration id | 8 |
+| W2 `DeviceSigner` | `device` leaves `Profile`; `device_key_for_test`; 14 signing sites in 12 files; `PermittedSigner` and `permitted_signer()`; the carriers go (`OwnIntroQueue` loses its key, the intro port methods take the `IntroSigner`); the `auth_key` and `DeviceAuthKey::sign` entries with their controls (no type entry); the field-bound test in `store`; the signature pins; `Profile::device()` becomes `signer()`; the 13 files outside `profile` [E4]; the reviewed-site `expect` of `first_records` moves into `DeviceSigner::first_records` (a gate hunk for the security-lead) | 24 in `profile`, 13 outside, 6 carriers | 42 files with 64 test sites [E8] | 13 signing, 13 public key, 10 registration id | 8 |
 | W3 `Records` | `database` leaves `Profile`; `transact`; `Profile::records()` returns the owned handle | 44 | 39 | 113 (product files and their inline tests), 90 (test files) | 3 |
 | W4 `Clocks`, `Ledgers`, `Events` | the three fields leave `Profile`; `rotation_delay` and `set_rotation_delay` stay `pub` and delegate | 6 + 11 + 4 | in W3's count where shared | 14 + 16 + 4 | 2 |
-| W5 close | the probe `profile_device_is_crate_private` deleted (the signer probes replace it); dead accessors and test hooks removed; the documents that name `device()` | `profile.rs`, the probes | none | | 3 |
+| W5 close | dead accessors and test hooks removed; the documents that name `device()` | `profile.rs`, the probes | none | | 3 |
 
 Total of the waves after the pilot: 21 points in five changes, none above 8 (W2 is the heaviest: if its measure at the claim is above 8 it
 is two changes in this order: the reads, `signer()` and the test conversion first, with `device()` kept for the signing
@@ -847,13 +856,13 @@ argument, so they do not wait for the types of the pilot. The order is the pilot
 changes `crates/sdk/clippy.toml` (four `RootKey` method entries), `crates/sdk/Cargo.toml` (the
 registration of the control source), `crates/sdk/tests/clippy_controls/` and
 `crates/sdk/tests/clippy_disallowed.rs` (the controls and their comparison with the entries). W2 changes the same four
-files (the `DeviceState` type entry, the `auth_key` and `DeviceAuthKey::sign` entries and their controls) and
+files (the `auth_key` and `DeviceAuthKey::sign` entries and their controls) and
 `crates/store/src/device_state.rs` (the field-bound test). Each new item-level `#[expect(clippy::disallowed_*)]` is a
 gate shape, and the change names them in its submit. W1 lists those on `into_parts` (`key_unlock.rs`,
 `authorization.rs`) and on the three producers (their callers in the lifecycle set), each with its row in
-`tools/guards/keylint/suppression-sites.txt`. W2 lists those on `DeviceState` (`device_signer.rs`,
-`profile.rs`), on `auth_key` (`device_signer.rs`, and `device_key_for_test` for the tests) and the three on
-`DeviceAuthKey::sign`. The `expect` of `first_records` named in the W2 row is one of them.
+`tools/guards/keylint/suppression-sites.txt`. W2 lists those on `auth_key` (the one private key reader of `device_signer.rs`, which `device_key_for_test` also
+goes through) and the `expect` of `first_records` named in the W2 row; there is none on `DeviceAuthKey::sign`, because
+the three tests that signed with it call `re_signed_device_bundle` of the crypto mothers.
 
 **Criteria at the pilot review** (the security-lead reads the pilot diff and the capability files; the producer decides
 with the numbers the pilot report states):
@@ -1439,7 +1448,7 @@ EOF
   `recovery/listing.rs` and `recovery/finish/stuck.rs` (`ListingContext`), `linking/wire/provisioning.rs`
   (`OwnDevice`), `libp2p_node/intro.rs` (I12, I13). All carriers except `OwnDevice` and `OwnIntroQueue` use
   `public_key()` only.
-- **[E5]** The signing sites of the device key in `sdk` (13 call paths in 11 files). Domain, typed statement and the
+- **[E5]** The signing sites of the device key in `sdk` (14 call paths in 12 files). Domain, typed statement and the
   signing function are those of `pigeon-crypto` and `pigeon-core`; the registry is ADR 0001 section 2.3.1 and the list
   `DEVICE_AUTH_SIGNING_DOMAINS` of `crates/proto/src/signing_domains.rs`. "Refusal today" is the removed-state refusal
   that the flow already makes and discards with `let _ =` (or that the port passes as an argument). "Method after" is a
@@ -1448,18 +1457,19 @@ EOF
 | # | Domain | Typed statement (signing function) | Site in `sdk` | Refusal today | Method after |
 |---|---|---|---|---|---|
 | I1 | `pigeon.device-bundle.v1` | device bundle (`sign_device_bundle(&DeviceAuthKey, &AccountKeys, u64, &PublicBundle)`) | `profile/pending_publication/exits.rs`, `resign_bundle` | `exits.rs` `resign`, start | `device_bundle` |
-| I2 | `pigeon.device-bundle.v1` | the bundle of a linked device (`core::recovery::recovery_bundle` over a `SigningDevice`) | `new_device_draft/publish/build.rs` | `new_device_draft/publish.rs`, start | `recovery_bundle` |
+| I2 | `pigeon.device-bundle.v1` | the bundle of a linked device (`core::recovery::recovery_bundle` over a `SigningDevice`) | `new_device_draft/publish/build.rs` | `new_device_draft/publish.rs`, start | `linked_device_bundle` |
 | I3 | `pigeon.device-bundle.v1` | the bundle of the first records (`core::registration::first_records`) | `identity.rs`, `publish_through` | same function, start | `first_records` |
 | I4 | `pigeon.device-bundle.v1` | the bundle of a recovery (`core::recovery::recovery_bundle`) | `recovery/publication.rs` | same file, start of each publication | `recovery_bundle` |
 | I5 | `pigeon.prekey-batch.v1` | one-time prekey batch for one node (`core::registration::signed_batch` over a `BatchSigner`, through `pending_publication/new_batch.rs`) | `profile/pending_publication/exits/replacement.rs`, `fresh_batch` | `exits.rs` and `pending_publication/send.rs`, start | `prekey_batch` |
 | I6 | `pigeon.prekey-batch.v1` | the batch of a linked device (`core::registration::one_time_prekey_batch` over a `BatchSigner`) | `new_device_draft/publish/build.rs` | `new_device_draft/publish.rs`, start | `one_time_prekeys` |
 | I7 | `pigeon.prekey-batch.v1` | the batch of the first publication (`core::registration::one_time_prekey_batch`) | `identity.rs`, `publish_through` | same function, start | `one_time_prekeys` |
 | I8 | `pigeon.prekey-batch.v1` | the batch of a recovery (`one_time_prekey_batch`) | `recovery/publication.rs` | same file | `one_time_prekeys` |
-| I9 | `pigeon.session-binding.v1` | session binding, built from the session record by `Session::session_binding(&DeviceAuthKey, &VerifiedDeviceList)` inside `OutboundConversation::seal_from_device` | `profile/sessions/device_send/rounds.rs` (`SendingDevice::new`) | same function, start | `sending_device` |
-| I10 | `pigeon.session-binding.v1` | the same, to a sibling | `profile/sessions/device_send/own_account.rs`, `sibling_sender`, called there and in `profile/sibling_grant_send.rs` | `own_account.rs` (three refusals), `sibling_grant_send.rs`, start | `sending_device` |
-| I11 | `pigeon.session-binding.v1` | the binding of a linking provisioning (`ProvisioningSession::bind`) | `profile/linking_send.rs` into `linking/wire/provisioning.rs`, `OwnDevice.device_key` | `linking/existing_side/existing/send.rs`, `may_send`; its permit is spent by the put, so a fresh refusal precedes the bind | `bind_provisioning` |
+| I9 | `pigeon.session-binding.v1` | session binding, built from the session record by `Session::session_binding(&DeviceAuthKey, &VerifiedDeviceList)` inside `OutboundConversation::seal_from_device` | `profile/sessions/device_send/rounds.rs` (`SendingDevice::new`) | same function, start | `seal_from_device` |
+| I10 | `pigeon.session-binding.v1` | the same, to a sibling | `profile/sessions/device_send/own_account.rs`, `sibling_sender`, called there and in `profile/sibling_grant_send.rs` | `own_account.rs` (three refusals), `sibling_grant_send.rs`, start | `seal_from_device` |
+| I11 | `pigeon.session-binding.v1` | the binding of a linking provisioning (`ProvisioningSession::bind`) | `linking/wire/provisioning.rs`, refusal at the bind | `linking/existing_side/existing/send.rs`, `may_send`; its permit is spent by the put, so a fresh refusal precedes the bind | `bind_provisioning` |
 | I12 | `pigeon.intro-read.v1` | intro read proof (`IntroReadProof::sign(&DeviceAuthKey, &[u8], &AccountId, DeviceId, &ChallengeNonce)`) | `libp2p_node/intro.rs`, `read_request`, key from `OwnIntroQueue::auth_key` | `read_own_intro` takes a `SendPermit` and ignores it [E6] | `IntroSigner::sign_intro_read` |
 | I13 | `pigeon.intro-confirm.v1` | intro confirm proof (`IntroConfirmProof::sign(..., &IntroBlobNames)`) | `libp2p_node/intro.rs`, `confirm_request` | `confirm_own_intro` takes a `SendPermit` and ignores it [E6] | `IntroSigner::sign_intro_confirm` |
+| I14 | `pigeon.device-bundle.v1` | the re-signed bundle of a rotation (`sign_device_bundle`) | `profile/prekeys/rotation/rotate.rs`, `sign_rotated_bundle` | same function, start | `device_bundle` |
 
   Not entries. `pigeon.mailbox-get.v1` and `pigeon.mailbox-register.v1` are retired: no code path signs them (the
   constants only keep the strings registered; the spec marks them "Retired"). `pigeon.linking-close.v1` and
@@ -1469,7 +1479,8 @@ EOF
   `DeviceState` of `store` and signs nothing. 5 + 2 + 2 of the 9 registered domains of the device authentication key are
   accounted for. Other callers of `DeviceAuthKey::sign` outside `crypto`: three tests of `sdk`
   (`peer/tests/fixture.rs`, `tests/it/recovery/restored_beyond_window.rs`,
-  `tests/it/linking_new_device/restored_beyond_window.rs`), the tests of `node` and of `store`: no product code.
+  `tests/it/linking_new_device/restored_beyond_window.rs`; W2 moves them to `re_signed_device_bundle` of the crypto
+  mothers), the tests of `node` and of `store`: no product code.
 - **[E6]** `grep -n 'permit' crates/sdk/src/libp2p_node/intro.rs` shows `_permit: SendPermit<'_>` in `send_intro`,
   `read_own_intro` and `confirm_own_intro`; the callers `messenger.rs` (`require_intro_node_keys`),
   `messenger/receiver/open.rs` and `messenger/receiver/confirm.rs` hold `let permit = self.profile.refuse_when_removed()?`
@@ -1495,4 +1506,4 @@ EOF
   and `grep -n 'device_for_test' crates/sdk/src/profile.rs` the `test-support` hook; `grep -rn 'Arc::clone' crates/sdk/src/profile.rs
   crates/sdk/src/profile/open` shows no clone of the device state `Arc` and `grep -rn 'Arc<DeviceState>' crates apps` finds
   only `profile.rs` and `profile/open/from.rs`, so the `Arc` is not needed; the probes
-  `crates/sdk/tests/ui/fail/profile_device_is_crate_private.rs` and `pass/profile_public_key_is_readable.rs` exist.
+  `crates/sdk/tests/ui/fail/profile_device_is_crate_private.rs` (deleted in W2) and `pass/profile_public_key_is_readable.rs` existed.

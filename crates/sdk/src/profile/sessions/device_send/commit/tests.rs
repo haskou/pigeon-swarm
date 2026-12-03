@@ -22,6 +22,8 @@ use pigeon_crypto::{
 use super::*;
 use crate::{contacts::Source, test_signing};
 
+mod removed;
+
 const PASSWORD: &[u8] = b"holder check test password";
 const SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 

@@ -38,8 +38,9 @@ use crate::error::{IntroSendError, TransportError};
 
 mod own_intro_queue;
 
+pub use crate::profile::capability::IntroSigner;
 pub use crate::{directory::ViaClient, linking::PreActivationPermit, mailbox_vault::SendPermit};
-pub use own_intro_queue::{IntroSigner, OwnIntroQueue};
+pub use own_intro_queue::OwnIntroQueue;
 
 /// What [`OutboundNode::put`] takes: the [`SendPermit`] of a device of the
 /// account, or the [`PreActivationPermit`] of a new device that puts its
@@ -233,8 +234,8 @@ pub trait LinkingNode: Send {
 ///
 /// Both calls are class N: the first names another party's account, and the read names the own
 /// account, which a class U connection must never do (section 2.13). The proof of a read is signed
-/// through the [`IntroSigner`] of the [`OwnIntroQueue`], over the peer id the handshake proved,
-/// never one taken from a message or an address.
+/// by the [`IntroSigner`] the caller passes, over the peer id the handshake proved, never one
+/// taken from a message or an address.
 ///
 /// The queue key and the wire carry no device key, so a stale [`RemoteDevice`] reaches whoever
 /// holds that device id at the node now: the safety of the content is the device-bound session of
@@ -269,8 +270,8 @@ pub trait IntroNode: Send {
     /// counted before protobuf runs (more than 64 blobs is refused there), and the 1 MiB total is
     /// checked after the parse and before anything is returned. The names the node sends with the
     /// blobs are not returned: the caller names each blob from its bytes and trusts no name it was
-    /// told. `permit` is spent by this one read: a removed device signs nothing with the device key
-    /// (ADR 0027 section 2.4).
+    /// told. `signer` is spent by this one read; the profile hands it out only to a device that is not
+    /// removed (ADR 0027 section 2.4).
     ///
     /// # Errors
     /// [`TransportError::Rejected`] with `DENIED` when the node refuses the proof, does not serve
@@ -278,24 +279,24 @@ pub trait IntroNode: Send {
     /// with no blobs, and a refusal must not look like one.
     fn read_own_intro(
         &mut self,
-        own: &OwnIntroQueue<'_>,
-        permit: SendPermit<'_>,
+        own: &OwnIntroQueue,
+        signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + MaybeSend;
 
     /// Confirms that the blobs named by `names` of the own intro queue were processed, so the node
     /// deletes them and gives their share back (`ConfirmIntro`, ADR 0021 section 2.7): the names
     /// are signed with the device key over this node and a fresh "intro read" nonce. A name the
-    /// queue no longer holds is not an error. `permit` is spent by this one confirm: a removed
-    /// device signs nothing with the device key (ADR 0027 section 2.4).
+    /// queue no longer holds is not an error. `signer` is spent by this one confirm; the profile
+    /// hands it out only to a device that is not removed (ADR 0027 section 2.4).
     ///
     /// # Errors
     /// [`TransportError::Rejected`] with `DENIED` when the node refuses the proof, does not serve
     /// the device or has revoked its key.
     fn confirm_own_intro(
         &mut self,
-        own: &OwnIntroQueue<'_>,
+        own: &OwnIntroQueue,
         names: &IntroBlobNames,
-        permit: SendPermit<'_>,
+        signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + MaybeSend;
 }
 

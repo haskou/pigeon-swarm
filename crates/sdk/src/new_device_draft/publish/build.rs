@@ -2,15 +2,11 @@
 //! Step 3 of the tail: the signed bundle and batch of the linked device, and the
 //! private halves that go with them.
 //!
-//! The construction is `pigeon_core::recovery::recovery_bundle` and
-//! `Profile::signed_first_batch`, over the pieces `Linked` lends (the seed by
-//! reference, the profile's device key and registration id).
+//! The construction is `PermittedSigner::linked_device_bundle` and
+//! `Profile::signed_first_batch`, over the seed `Linked` lends by reference; the
+//! device key stays in the permitted signer of the profile.
 
-use pigeon_core::{
-    account::{BatchSigner, SigningDevice},
-    recovery::recovery_bundle,
-    registration::PublicationRoom,
-};
+use pigeon_core::registration::PublicationRoom;
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::prekeys::PrivatePrekeys;
 
@@ -41,18 +37,12 @@ pub(in crate::new_device_draft) fn build(
     version: u64,
     clock: &dyn Clock,
 ) -> Result<Built, SdkError> {
-    let device_key = profile.signer().interim_auth_key();
-    let device = SigningDevice::new(
-        facts.seed,
-        device_key,
-        facts.device_id,
-        profile.signer().registration_id(),
-    )?;
-    let mut bundle = recovery_bundle(&device, version, clock)?;
-    let signer = BatchSigner::new(facts.account_id, device_key, facts.device_id);
+    let mut bundle = profile
+        .permitted_signer()?
+        .linked_device_bundle(facts.seed, version, clock)?;
     let batch = profile.signed_first_batch(
         room,
-        &signer,
+        profile.permitted_signer()?,
         &mut bundle.private_prekeys,
         (node_peer_id, version),
     )?;

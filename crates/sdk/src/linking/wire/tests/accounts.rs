@@ -60,14 +60,19 @@ pub(crate) fn manual_clock() -> Arc<ManualClock> {
     Arc::new(ManualClock::at(SystemTime::now()))
 }
 
-/// The existing device: account (which holds the seed), device key and the records it signed.
+/// The existing device: account (which holds the seed), a real profile whose
+/// device key signed the records, and the records it signed. The profile holds
+/// the key, so a provisioning sealed through it binds with that key and no
+/// other (ADR 0028 section 2.5).
 pub(crate) struct Existing {
-    /// The seed text of the account, for [`Existing::profile`]; test data only.
-    seed_text: [u8; 64],
+    /// The profile and its folder, until [`Existing::take_profile`] hands them
+    /// to a scene that keeps them.
+    custody: Option<(tempfile::TempDir, Profile)>,
+    /// The public half of the key that signed the records.
+    device_public_key: DeviceAuthPublicKey,
     pub(crate) account: Account,
     /// The same account as the handle that the SDK operations take.
     pub(crate) handle: DeviceAccount,
-    pub(crate) device_key: DeviceAuthKey,
     pub(crate) identity_doc: Vec<u8>,
     pub(crate) device_list: Vec<u8>,
     pub(crate) verified_list: VerifiedDeviceList,
@@ -99,9 +104,13 @@ impl Existing {
             SdkRegistrationId::new(registration_id.get()).expect("a registration id"),
         )
         .expect("handle");
-        let device_key = DeviceAuthKey::generate_for_tests().expect("device key");
+        let (folder, profile) = seam::open_profile(seed_bytes);
+        let device_public_key = profile
+            .device_key_for_test()
+            .public_key()
+            .expect("public key");
         let networks = network_ids(listed).expect("networks");
-        let records = seam::first_records(&account, &device_key, networks, clock);
+        let records = seam::first_records(&account, profile.device_key_for_test(), networks, clock);
         let doc = VerifiedIdentityDoc::verify(
             &records.identity_doc,
             &account.account_id().expect("account id"),
@@ -112,10 +121,10 @@ impl Existing {
         let verified_list =
             VerifiedDeviceList::verify(&records.device_list, doc.keys(), None).expect("list");
         Self {
-            seed_text: *seed_bytes,
+            custody: Some((folder, profile)),
+            device_public_key,
             account,
             handle,
-            device_key,
             identity_doc: records.identity_doc,
             device_list: records.device_list,
             verified_list,
@@ -130,13 +139,29 @@ impl Existing {
             .expect("the first list verifies")
     }
 
-    /// A real profile of this device's account (device id 1), made through the
-    /// host's `seam::open_profile` (the library tests keep Argon2id at its
-    /// production cost inside the slot of the memory budget):
-    /// the profile `send` runs its removed-state refusal on (ADR 0027 section
-    /// 2.4). Keep the folder for as long as the profile is used.
-    pub(crate) fn profile(&self) -> (tempfile::TempDir, Profile) {
-        seam::open_profile(&self.seed_text)
+    /// The profile of this device (the account's device id 1), made through the
+    /// host's `seam::open_profile`: the profile `send` runs its removed-state
+    /// refusal on (ADR 0027 section 2.4), and the one whose key signed the
+    /// records.
+    pub(crate) fn profile(&self) -> &Profile {
+        &self.custody.as_ref().expect("the profile was taken").1
+    }
+
+    /// The device key that signed the records, from the profile.
+    pub(crate) fn device_key(&self) -> &DeviceAuthKey {
+        self.profile().device_key_for_test()
+    }
+
+    /// The public half of the device key.
+    pub(crate) const fn device_public_key(&self) -> DeviceAuthPublicKey {
+        self.device_public_key
+    }
+
+    /// Hands the profile and its folder to a scene that keeps them, as that
+    /// scene's own profile. After this call [`Existing::profile`] and
+    /// [`Existing::device_key`] panic; the public key and the records stay.
+    pub(crate) fn take_profile(&mut self) -> (tempfile::TempDir, Profile) {
+        self.custody.take().expect("the profile was taken")
     }
 
     /// A `DeviceList` of this account, signed by its keys, that lists
@@ -157,7 +182,7 @@ impl Existing {
     /// revokes it, at `version`.
     pub(crate) fn device_list_revoking_this_device(&self, version: u64) -> Vec<u8> {
         let mut devices = DeviceSet::new();
-        let key = self.device_key.public_key().expect("public key");
+        let key = self.device_public_key;
         devices.add(self.account.device_id(), key).expect("added");
         devices.revoke(&key).expect("revoked");
         self.signed_list(version, &devices)
@@ -171,7 +196,7 @@ impl Existing {
         &self,
         version: u64,
     ) -> (Vec<u8>, DeviceAuthPublicKey) {
-        let own = self.device_key.public_key().expect("public key");
+        let own = self.device_public_key;
         let other = pigeon_crypto::mothers::device_auth_public_key();
         let mut first = DeviceSet::new();
         first.add(self.account.device_id(), own).expect("added");
@@ -194,7 +219,6 @@ impl Existing {
     pub(crate) fn own(&self) -> OwnDevice<'_> {
         OwnDevice {
             account: &self.handle,
-            device_key: &self.device_key,
             identity_doc: &self.identity_doc,
             device_list: &self.device_list,
             verified_device_list: &self.verified_list,

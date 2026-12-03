@@ -1,7 +1,7 @@
 error[E0308]: mismatched types
-  --> tests/ui/fail/own_device_holds_no_core_account.rs:17:9
+  --> tests/ui/fail/own_device_holds_no_core_account.rs:14:9
    |
-17 |         account,
+14 |         account,
    |         ^^^^^^^ expected `&DeviceAccount`, found `&Account`
    |
    = note: expected reference `&DeviceAccount`

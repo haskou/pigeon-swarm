@@ -18,7 +18,9 @@
 //!   `tests/clippy_controls/forbidden_seed_reads.rs` reads a seed by the two
 //!   parsers and `Account::seed` in every spelling, and
 //!   `tests/clippy_controls/forbidden_root_key.rs` calls `Unlocked::into_parts` in
-//!   every spelling;
+//!   every spelling, and
+//!   `tests/clippy_controls/forbidden_device_key.rs` calls `DeviceState::auth_key` and
+//!   `DeviceAuthKey::sign` in every spelling;
 //! - coverage: the signer entries of `clippy.toml` and the entries the control
 //!   uses are compared in both directions, so a ban without a control (or a
 //!   control without a ban) fails.
@@ -131,6 +133,19 @@ const ROOT_KEY_ENTRIES_CONTROLLED_IN_CRATE: &[&str] = &[
     "pigeon_sdk::profile::key_protection::set_up::write_new_key_files",
 ];
 
+/// The name of the negative-control example of the device-key entries, and where its source is,
+/// from the crate directory.
+const DEVICE_KEY_CONTROL: &str = "forbidden_device_key";
+const DEVICE_KEY_CONTROL_SOURCE: &str = "tests/clippy_controls/forbidden_device_key.rs";
+
+/// The `disallowed-methods` entries of the device key, with how many errors clippy must report for
+/// each: one per spelling (a call, the three paths, the rename, the alias, the glob import, a
+/// function value, a closure and the inferred key).
+const DEVICE_KEY_METHODS: &[(&str, usize)] = &[
+    ("pigeon_store::device_state::DeviceState::auth_key", 10),
+    ("pigeon_crypto::device_auth::DeviceAuthKey::sign", 10),
+];
+
 /// Runs clippy on the example `control` and checks that it fails with exactly
 /// `entries` reported once per spelling and no other disallowed call.
 fn assert_control_is_refused(control: &str, entries: &[(&str, usize)]) {
@@ -176,6 +191,11 @@ fn the_forbidden_seed_reads_are_refused_by_clippy() {
 #[test]
 fn the_forbidden_root_key_spellings_are_refused_by_clippy() {
     assert_control_is_refused(ROOT_KEY_CONTROL, ROOT_KEY_METHODS);
+}
+
+#[test]
+fn the_forbidden_device_key_spellings_are_refused_by_clippy() {
+    assert_control_is_refused(DEVICE_KEY_CONTROL, DEVICE_KEY_METHODS);
 }
 
 /// The `path = "..."` values of the `disallowed-methods` array of the crate's
@@ -401,32 +421,32 @@ fn the_seed_paths_are_found_in_the_control_source() {
     }
 }
 
-/// The `path = "..."` values of the root-key block of the crate's `clippy.toml`: the lines
-/// between the `root key bans: begin` and `root key bans: end` markers (one block, in the methods
-/// array; the type `RootKey` has no entry).
-fn root_key_bans() -> Vec<String> {
+/// The `path = "..."` values of the block `name` of the crate's `clippy.toml`: the lines between
+/// the `<name> bans: begin` and `<name> bans: end` markers (one block, in the methods array; the
+/// types `RootKey` and `DeviceState` have no entry).
+fn block_bans(name: &str) -> Vec<String> {
     let text = std::fs::read_to_string(crate_directory().join("clippy.toml")).unwrap();
     let mut inside = false;
     let mut paths = Vec::new();
     for line in text.lines() {
         let line = line.trim_start();
-        if line.starts_with("# ---- root key bans: begin") {
-            assert!(!inside, "a root key block opens inside another");
+        if line.starts_with(&format!("# ---- {name} bans: begin")) {
+            assert!(!inside, "a {name} block opens inside another");
             inside = true;
-        } else if line.starts_with("# ---- root key bans: end") {
-            assert!(inside, "a root key block ends before it opens");
+        } else if line.starts_with(&format!("# ---- {name} bans: end")) {
+            assert!(inside, "a {name} block ends before it opens");
             inside = false;
         } else if inside && let Some(path) = path_value(line) {
             paths.push(path);
         }
     }
-    assert!(!inside, "a root key block never ends");
+    assert!(!inside, "a {name} block never ends");
     paths
 }
 
 #[test]
 fn every_root_key_ban_has_a_control() {
-    let banned = root_key_bans();
+    let banned = block_bans("root key");
     let examples = ROOT_KEY_METHODS.iter().map(|(entry, _)| *entry);
     let expected = examples.clone().count() + ROOT_KEY_ENTRIES_CONTROLLED_IN_CRATE.len();
     assert_eq!(
@@ -470,6 +490,55 @@ fn the_root_key_shapes_are_found_in_the_control_source() {
         "= Unlocked::into_parts;",
         "held.into_parts()",
         "let (key, _) = unlocked.into_parts();",
+    ] {
+        assert!(
+            source.contains(needle),
+            "the control lost the shape `{needle}`"
+        );
+    }
+}
+
+#[test]
+fn the_device_key_bans_and_their_controls_are_the_same_paths() {
+    let mut banned = block_bans("device key");
+    let mut controlled: Vec<String> = DEVICE_KEY_METHODS
+        .iter()
+        .map(|(entry, _)| (*entry).to_owned())
+        .collect();
+    banned.sort();
+    controlled.sort();
+    assert_eq!(banned, controlled);
+}
+
+#[test]
+fn the_device_key_control_is_registered_with_its_source_path() {
+    assert_control_registered(DEVICE_KEY_CONTROL_SOURCE);
+}
+
+#[test]
+fn the_device_key_shapes_are_found_in_the_control_source() {
+    let source =
+        std::fs::read_to_string(crate_directory().join(DEVICE_KEY_CONTROL_SOURCE)).unwrap();
+    for needle in [
+        "use pigeon_store::device_state::*;",
+        "use pigeon_crypto::device_auth::*;",
+        "state.auth_key();",
+        " DeviceState::auth_key(state)",
+        "pigeon_store::device_state::DeviceState::auth_key(state)",
+        "<DeviceState>::auth_key(state)",
+        "RenamedState::auth_key(state)",
+        "StateAlias::auth_key(state)",
+        "= DeviceState::auth_key;",
+        "held.auth_key()",
+        "key.sign(b",
+        " DeviceAuthKey::sign(key",
+        "pigeon_crypto::device_auth::DeviceAuthKey::sign(key",
+        "<DeviceAuthKey>::sign(key",
+        "RenamedKey::sign(key",
+        "KeyAlias::sign(key",
+        "= DeviceAuthKey::sign;",
+        "held.sign(b",
+        "state.auth_key().sign(b",
     ] {
         assert!(
             source.contains(needle),

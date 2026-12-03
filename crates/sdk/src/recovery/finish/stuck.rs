@@ -167,11 +167,11 @@ impl RecoveryCandidate {
             return Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState).into());
         };
         let settled = if revocation_kept {
-            served_shows_revoked(&mut directory, &unfinished.context(&profile)).await?
+            served_shows_revoked(&mut directory, &unfinished.context(&profile)?).await?
         } else {
             settle(
                 &mut directory,
-                &unfinished.context(&profile),
+                &unfinished.context(&profile)?,
                 proof,
                 Intent::GiveUp,
             )
@@ -292,7 +292,7 @@ async fn served_shows_revoked<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     context: &ListingContext<'_>,
 ) -> Result<Settled, RecoveryError> {
-    let own_key = context.device_key.public_key().map_err(SdkError::from)?;
+    let own_key = context.device_key;
     let served = fetch_served(directory, context.profile, &context.subject()).await?;
     match standing_of(
         served.devices(),

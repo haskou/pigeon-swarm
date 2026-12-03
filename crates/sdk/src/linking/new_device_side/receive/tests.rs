@@ -348,7 +348,7 @@ fn with_shared_classical_key_records(existing: &mut Existing) -> AccountKeys {
     let account = account_of_doc(&doc).expect("the doc names an account");
     let verified = VerifiedIdentityDoc::verify(&doc, &account, None, None).expect("doc verifies");
     let mut devices = DeviceSet::new();
-    let device_key = existing.device_key.public_key().expect("device key");
+    let device_key = existing.device_public_key();
     devices
         .add(existing.account.device_id(), device_key)
         .expect("added");

@@ -53,6 +53,7 @@ impl AccountCreation {
 }
 
 mod observation;
+mod removed;
 
 struct TestClock;
 

@@ -5,7 +5,11 @@
 //! a kept own list that names them all. Device 1 is the rotating device; the
 //! siblings are the others. The only double is the network (`mesh`).
 
-use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
+use crate::identifiers::{
+    DeviceAuthPublicKey as SdkDeviceAuthPublicKey, DeviceId as SdkDeviceId,
+    NetworkId as SdkNetworkId,
+};
+use crate::linking::OfferedListing;
 use crate::profile::environment::ProfileEnvironment;
 use std::{
     sync::Arc,
@@ -22,7 +26,10 @@ use pigeon_crypto::{
     clock::Clock,
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
-    identity_records::{RecordSigner, device_list::DeviceSet},
+    identity_records::{
+        RecordSigner,
+        device_list::{DeviceSet, observation::intended::ListIntent},
+    },
     mailbox_write_key::MailboxWriteKey,
     mothers,
     registration_id::RegistrationId,
@@ -255,6 +262,36 @@ impl Household {
         self.rotating()
             .profile
             .keep_published_records(&self.account_id(), &self.identity_doc, list)
+            .unwrap();
+    }
+
+    /// The rotating device keeps version 3 of the own list, which lists every
+    /// device and offers the key of device 2 (a linking that is not settled),
+    /// so the set is not handed out.
+    pub(super) fn keep_an_unsettled_list(&self) {
+        let rotating = self.rotating();
+        let key = self.device(2).key;
+        let identity = rotating.account.identity().unwrap();
+        let identity_pq = rotating.account.identity_pq().unwrap();
+        let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+        let list = test_signing::device_list_with_intent(
+            &signer,
+            3,
+            &self.listing(),
+            &ListIntent {
+                listed: Some(&key),
+                revoked: &[],
+            },
+        )
+        .unwrap();
+        rotating
+            .profile
+            .keep_offered_records(
+                &self.account_id(),
+                &self.identity_doc,
+                &list,
+                &OfferedListing::for_test(SdkDeviceAuthPublicKey::from_crypto(key)),
+            )
             .unwrap();
     }
 

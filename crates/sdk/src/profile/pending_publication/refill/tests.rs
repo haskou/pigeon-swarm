@@ -275,7 +275,7 @@ fn keep_published_batch(profile: &Profile, count: usize, rejected: usize) -> Vec
         count,
         sequence: FIRST_SIGNED.batch_sequence,
     };
-    let (batch, secrets) = signed_new_batch(profile, &profile.account_id, &first, 0).unwrap();
+    let (batch, secrets) = signed_new_batch(profile, &first, 0).unwrap();
     private.add_one_time_prekeys(secrets).unwrap();
     profile.keep_first_keys(&private, PEER, &batch).unwrap();
     let receipt = PrekeyReceipt {

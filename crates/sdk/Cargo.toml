@@ -114,3 +114,10 @@ required-features = ["lint-negative-controls"]
 name = "forbidden_root_key"
 path = "tests/clippy_controls/forbidden_root_key.rs"
 required-features = ["lint-negative-controls"]
+
+# The negative control of the device-key entries (`DeviceState::auth_key` and
+# `DeviceAuthKey::sign`), registered by path like the ones above.
+[[example]]
+name = "forbidden_device_key"
+path = "tests/clippy_controls/forbidden_device_key.rs"
+required-features = ["lint-negative-controls"]

@@ -57,7 +57,7 @@ use pigeon_sdk::{
     new_device_draft::ProfileEnvironment,
     port::{DirectoryConnector, IntroNode, OwnMailboxNode, SendPermit},
 };
-use pigeon_store::{database::Database, device_state::DeviceState, own_mailboxes::OwnMailbox};
+use pigeon_store::{database::Database, own_mailboxes::OwnMailbox};
 
 struct UnknownMemory;
 
@@ -172,11 +172,6 @@ impl TestProfile {
     pub fn open_database(&self) -> Database {
         let key: DatabaseKey = open_database_key(root_key(), &self.wrapped_database_key).unwrap();
         Database::open(&Self::path_in(&self.directory), &key).unwrap()
-    }
-
-    /// The device state of this profile: created on first use, loaded after.
-    pub fn device_state(&self) -> DeviceState {
-        DeviceState::load_or_create(&self.open_database(), root_key()).unwrap()
     }
 
     /// The mailbox keys of this profile: a vault over a real database and the

@@ -26,10 +26,7 @@ fn list_with(
 ) -> Vec<u8> {
     let mut devices = DeviceSet::new();
     devices
-        .add(
-            existing.account.device_id(),
-            existing.device_key.public_key().expect("public key"),
-        )
+        .add(existing.account.device_id(), existing.device_public_key())
         .expect("added");
     for (device_id, key, revoked) in others {
         devices.add(*device_id, *key).expect("added");

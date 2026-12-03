@@ -144,7 +144,6 @@ impl Existing {
     fn own(&self) -> OwnDevice<'_> {
         OwnDevice {
             account: &self.handle,
-            device_key: self.device_key(),
             identity_doc: &self.identity_doc,
             device_list: &self.device_list,
             verified_device_list: &self.verified_list,

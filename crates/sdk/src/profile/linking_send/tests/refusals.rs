@@ -55,12 +55,12 @@ impl Scene {
     /// A profile that published nothing and holds no mailbox.
     fn bare() -> Self {
         let clock: Arc<ManualClock> = manual_clock();
-        let existing = Existing::with_seed(SEED, clock.as_ref());
+        let mut existing = Existing::with_seed(SEED, clock.as_ref());
         let new = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
         let (address, peer) = node_address();
         let code = code_text(&address, &new.bundle, NONCE);
         let connector = ScriptedConnector::serving(&peer, &new.bundle);
-        let (profile_dir, profile) = existing.profile();
+        let (profile_dir, profile) = existing.take_profile();
         Self {
             existing,
             code,
@@ -83,6 +83,41 @@ impl Scene {
                 &list,
             )
             .expect("records kept");
+    }
+
+    /// Makes the device of a [`Scene::bare`] profile a removed one: the profile
+    /// keeps the first records of the account with its key listed, then
+    /// observes a received list that revokes that key and lists another device.
+    fn create_then_remove_this_device(&self) {
+        let account_id = self.existing.account.account_id().expect("account id");
+        let own_key = self.profile.signer().public_key().expect("own key");
+        let mut devices =
+            crate::test_seed::first_devices(self.profile.device_id().to_crypto(), own_key);
+        self.profile
+            .keep_created_records(
+                &account_id,
+                &self.existing.identity_doc,
+                &self.existing.signed_list(1, &devices),
+                &crate::identity::AccountCreation::for_tests(),
+            )
+            .expect("first records kept");
+        let sibling = pigeon_crypto::mothers::device_auth_public_key();
+        devices
+            .add(crate::test_seed::device_id(2), sibling)
+            .expect("sibling listed");
+        devices.revoke(&own_key).expect("own key revoked");
+        self.profile
+            .observe_received_own_list(
+                &account_id,
+                self.existing.doc.keys(),
+                &self.existing.signed_list(2, &devices),
+            )
+            .expect("removing list observed");
+        assert_eq!(
+            self.profile.refuse_sending_when_removed().err(),
+            Some(SdkError::OwnDeviceRemoved),
+            "the device is removed"
+        );
     }
 
     /// Stores one received grant, then damages its sealed key, as a record
@@ -222,5 +257,22 @@ async fn a_received_grant_that_does_not_open_refuses_the_send_and_puts_nothing()
         refused,
         Err(unreadable(OwnProfilePart::ReceivedGrants, None))
     );
+    scene.assert_nothing_was_sent().await;
+}
+
+/// The send from the profile keeps the one error of a removed device: never the
+/// error of an unreadable profile, and nothing is bound, sent or pending.
+#[tokio::test]
+async fn linking_send_signs_nothing_for_a_removed_device() {
+    let scene = Scene::bare();
+    let offer = scene.confirmed().await;
+    scene.create_then_remove_this_device();
+
+    let refused = scene
+        .profile
+        .send_linking(offer, UserAuthorization::for_test(&scene.existing.account))
+        .await;
+
+    assert_eq!(refused.err(), Some(SendError::OwnDeviceRemoved));
     scene.assert_nothing_was_sent().await;
 }

@@ -6,7 +6,9 @@
 //! retired ids of the replaced batch and, for a move, the end of the first
 //! refusal.
 
-use pigeon_crypto::{identity_records::AccountKeys, prekeys::PrivatePrekeys};
+use pigeon_crypto::{
+    error::DirectoryError, identity_records::AccountKeys, prekeys::PrivatePrekeys,
+};
 use pigeon_proto::directory::PrekeyBatch;
 use pigeon_store::{
     error::{PrekeyError, StoreError},
@@ -20,8 +22,10 @@ use crate::{
     profile::{
         Profile, ProfileError,
         pending_publication::{
-            PendingPublication, RECORD_NAME, first_refusal, new_batch::signed_new_batch,
-            retired::StoredRetired, signed_floor::StoredFloor,
+            PendingPublication, RECORD_NAME, first_refusal,
+            new_batch::{directory_error, signed_new_batch},
+            retired::StoredRetired,
+            signed_floor::StoredFloor,
         },
     },
 };
@@ -53,15 +57,20 @@ pub(in crate::profile::pending_publication::exits) fn held_prekeys(
 /// A batch of new one-time keys as `batch_for` says, and the sealed set `held`
 /// with their private halves added. The count is the one asked or the room
 /// under the cap of held private keys, whichever is smaller. The ids are
-/// claimed before the transaction (a burned id is safe, 2.6 rule 4).
+/// claimed before the transaction (a burned id is safe, 2.6 rule 4). `keys`
+/// are the account keys of the exit: those of another account are refused with
+/// [`DirectoryError::WrongAccount`] before an id is drawn.
 pub(in crate::profile::pending_publication::exits) fn fresh_batch(
     profile: &Profile,
     keys: &AccountKeys,
     batch_for: &BatchFor<'_>,
     held: HeldPrekeys,
 ) -> Result<(PrekeyBatch, HeldSet), SdkError> {
+    if keys.account_id() != profile.account_id() {
+        return Err(directory_error(DirectoryError::WrongAccount));
+    }
     let held_count = held.prekeys.one_time_prekey_ids().len();
-    let (batch, private) = signed_new_batch(profile, keys.account_id(), batch_for, held_count)?;
+    let (batch, private) = signed_new_batch(profile, batch_for, held_count)?;
     let mut prekeys = held.prekeys;
     prekeys.add_one_time_prekeys(private)?;
     Ok((

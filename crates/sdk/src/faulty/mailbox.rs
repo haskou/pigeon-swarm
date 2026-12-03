@@ -15,8 +15,8 @@ use super::{Connection, Faulty, HeldIntro, HeldPut, Op, settle};
 use pigeon_sdk::{
     error::{IntroSendError, TransportError},
     port::{
-        IntroNode, NodeConnector, OutboundNode, OwnIntroQueue, OwnMailboxNode, PutPermit,
-        SendPermit,
+        IntroNode, IntroSigner, NodeConnector, OutboundNode, OwnIntroQueue, OwnMailboxNode,
+        PutPermit, SendPermit,
     },
 };
 
@@ -124,22 +124,22 @@ impl<N: IntroNode> IntroNode for Faulty<N> {
 
     async fn read_own_intro(
         &mut self,
-        own: &OwnIntroQueue<'_>,
-        permit: SendPermit<'_>,
+        own: &OwnIntroQueue,
+        signer: IntroSigner<'_>,
     ) -> Result<Vec<Vec<u8>>, TransportError> {
         let verdict = self.begin(&self.call(Some(Op::ReadIntro)));
-        settle(&verdict, || self.inner.read_own_intro(own, permit)).await
+        settle(&verdict, || self.inner.read_own_intro(own, signer)).await
     }
 
     async fn confirm_own_intro(
         &mut self,
-        own: &OwnIntroQueue<'_>,
+        own: &OwnIntroQueue,
         names: &IntroBlobNames,
-        permit: SendPermit<'_>,
+        signer: IntroSigner<'_>,
     ) -> Result<(), TransportError> {
         let verdict = self.begin(&self.call(Some(Op::ConfirmIntro)));
         settle(&verdict, || {
-            self.inner.confirm_own_intro(own, names, permit)
+            self.inner.confirm_own_intro(own, names, signer)
         })
         .await
     }

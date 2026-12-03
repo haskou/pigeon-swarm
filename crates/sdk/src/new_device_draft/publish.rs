@@ -9,9 +9,9 @@
 //! signed by a linked device would fork the account. The order (ADR 0025
 //! section 2.15): the profile must be the linked device; the listing is
 //! fetched and verified first, and a device revoked after the wait publishes
-//! nothing ([`PublishKeysError::DeviceNotListed`]); core builds the bundle and
-//! batch over the borrowed seed (`SigningDevice`, `BatchSigner`), and they are
-//! kept with the private prekeys before the first request leaves; then they
+//! nothing ([`PublishKeysError::DeviceNotListed`]); the profile's
+//! permitted signer signs the bundle and the batch over the borrowed seed, and
+//! they are kept with the private prekeys before the first request leaves; then they
 //! are sent. A stop in the middle is retried with the same signed bytes, by
 //! this call or by [`resume_new_device_keys`] after a restart.
 

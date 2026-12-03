@@ -70,11 +70,8 @@ async fn served_list(address: &str, account: &Account) -> VerifiedDeviceList {
 async fn the_key_goes_on_beyond_the_window(profile: &Profile, plan: &FaultPlan, address: &str) {
     let mut beyond = bundles_sent(plan).remove(0);
     beyond.version = BEYOND_THE_WINDOW;
-    beyond.signature = *profile
-        .device_key_for_test()
-        .sign(&beyond.signed_message())
-        .unwrap()
-        .as_bytes();
+    let beyond =
+        pigeon_crypto::mothers::re_signed_device_bundle(beyond, profile.device_key_for_test());
     let sender = support::TestSender::new();
     let version = DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
         .publish_bundle(beyond, sender.permit())

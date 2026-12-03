@@ -279,8 +279,7 @@ impl Profile {
             count,
             sequence: reserved.sequence,
         };
-        let (batch, private) =
-            signed_batch_offering(self, &self.account_id, &batch_for, held, &again)?;
+        let (batch, private) = signed_batch_offering(self, &batch_for, held, &again)?;
         let private = (batch.one_time_prekeys.len() > again.len()).then_some(private);
         let entry = (!batch.one_time_prekeys.is_empty()).then(|| {
             let kept = CustodyBatch {

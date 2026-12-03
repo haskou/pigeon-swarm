@@ -28,6 +28,11 @@ struct Scene {
 async fn scene() -> Scene {
     let clock = manual_clock();
     let existing = Existing::new(clock.as_ref());
+    scene_of(clock, existing).await
+}
+
+/// As [`scene`], for an existing device made by the caller.
+async fn scene_of(clock: Arc<ManualClock>, existing: Existing) -> Scene {
     let placeholder = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
     let (address, peer) = node_address();
     let connector = ScriptedConnector::serving(&peer, &placeholder.bundle);
@@ -61,19 +66,29 @@ impl Scene {
         let mut guard = device.lock().await;
         let offer = guard.offer(&self.node, &code).await.expect("offer");
         let confirmed = offer.confirm_displayed_match();
-        let (_profile_directory, profile) = existing.profile();
-        let authorization = profile
+        let authorization = existing
+            .profile()
             .authorize(CONFIRMATION_PASSWORD)
             .expect("authorization");
         guard
-            .send(confirmed, authorization, &profile, &existing.own(), vec![])
+            .send(
+                confirmed,
+                authorization,
+                existing.profile(),
+                &existing.own(),
+                vec![],
+            )
             .await
             .expect("E9");
     }
 
     /// The provisioning of the scene's own existing device, accepted.
     async fn accepted() -> Self {
-        let mut scene = scene().await;
+        Self::accept(scene().await).await
+    }
+
+    /// As [`Scene::accepted`], for a scene the caller made.
+    async fn accept(mut scene: Self) -> Self {
         scene.provision_from(&scene.existing).await;
         assert_eq!(scene.linking.poll().await, Ok(Watch::Accepted));
         scene

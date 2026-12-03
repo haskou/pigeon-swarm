@@ -319,7 +319,7 @@ linking that run under its temporary identity (`publish_linking_bundle`, `close_
 send nothing for the account and take no permit. Compile-fail tests prove that a send without a permit, a permit made
 by hand or spent twice, and a pre-activation permit on an account send do not compile, so no reading of the source
 holds this rule. The device signing key is reachable only inside `pigeon-sdk`: `Profile::signer` is crate-private, and a
-compile-fail probe (`tests/ui/fail/profile_device_is_crate_private.rs`) proves that code outside the crate cannot name
+compile-fail probe (`tests/ui/fail/profile_signer_is_crate_private.rs`) proves that code outside the crate cannot name
 it. The sole exception is `Profile::device_key_for_test` behind the `test-support` feature of `pigeon-sdk`, which only a
 `[dev-dependencies]` entry may enable (rule `sdk-test-support`, the self edge of ADR 0004 section 9, and the marker
 `device_key_for_test` of `tools/dev/product-artifact-check.sh`).

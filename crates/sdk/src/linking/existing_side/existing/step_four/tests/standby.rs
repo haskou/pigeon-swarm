@@ -12,13 +12,16 @@ use crate::{error::SdkError, linking::existing_side::existing::tests::scene::per
 async fn a_standby_device_refuses_to_link_and_signs_publishes_and_stores_nothing() {
     let key = permanent_key();
     let mut scene = confirmed(&key).await;
-    let existing_key = own_key(&scene);
     let profile_key = scene.profile.signer().public_key().unwrap();
+    assert_eq!(
+        profile_key,
+        own_key(&scene),
+        "the profile is the linking device"
+    );
     let account_id = scene.existing.account.account_id().unwrap();
-    // The profile kept a list that holds its own key at id 2 ...
+    // The profile kept a list that holds its own key at id 1 ...
     let mut kept = DeviceSet::new();
-    kept.add(device(1), existing_key).unwrap();
-    kept.add(device(2), profile_key).unwrap();
+    kept.add(device(1), profile_key).unwrap();
     scene
         .profile
         .keep_published_records(
@@ -35,8 +38,7 @@ async fn a_standby_device_refuses_to_link_and_signs_publishes_and_stores_nothing
         }
     };
     let mut served = DeviceSet::new();
-    served.add(device(1), existing_key).unwrap();
-    served.add(device(2), larger).unwrap();
+    served.add(device(1), larger).unwrap();
     scene.node.serve(scene.existing.signed_list(3, &served));
 
     let refused = scene.apply().await;

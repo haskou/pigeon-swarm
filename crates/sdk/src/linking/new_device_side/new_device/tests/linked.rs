@@ -142,7 +142,7 @@ fn a_waiting_device_counts_the_grants_its_provisioning_carried() {
     let new = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
     let sender = GrantSender::of_device(
         &existing.account.account_id().expect("account id"),
-        &SdkDeviceAuthPublicKey::from_crypto(existing.device_key.public_key().expect("public key")),
+        &SdkDeviceAuthPublicKey::from_crypto(existing.device_public_key()),
     );
     let grants = vec![
         CarriedGrant::new(sender, write_grant(b"public")),

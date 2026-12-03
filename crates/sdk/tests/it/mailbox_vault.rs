@@ -55,18 +55,11 @@ fn a_new_mailbox_starts_at_the_first_registration_version_with_its_two_keys() {
 
 #[test]
 fn the_mailbox_key_is_not_the_device_authentication_key() {
-    let profile = TestProfile::new();
-    let device_key = profile
-        .device_state()
-        .auth_key()
-        .public_key()
-        .unwrap()
-        .serialize();
+    let (_folder, profile, _authorization) =
+        support::confirmed_profile_for_seed(pigeon_crypto::mothers::provisioning_a());
+    let device_key = profile.device_public_key().unwrap().serialize();
 
-    let mailbox = profile
-        .vault()
-        .create(&network(b"public"), &TestClock)
-        .unwrap();
+    let mailbox = profile.create(&network(b"public"), &TestClock).unwrap();
 
     assert_ne!(mailbox.mailbox_public_key().serialize(), device_key);
     assert_ne!(

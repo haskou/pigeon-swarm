@@ -79,7 +79,7 @@ fn seal_frame_as(
     )
     .expect("session");
     let pending = session
-        .bind(&existing.device_key, &existing.verified_list)
+        .bind(existing.device_key(), &existing.verified_list)
         .expect("bind");
     let fixed = FRAME_OVERHEAD_BYTES + existing.identity_doc.len() + existing.device_list.len();
     let mut plaintext = ProvisioningPlaintext::new(fixed + payload.len()).expect("plaintext");

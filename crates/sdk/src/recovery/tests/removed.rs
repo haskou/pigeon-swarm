@@ -11,7 +11,7 @@ use crate::{
     profile::own_observation::tests::Scene,
     recovery::{
         RecoveryError,
-        publication::{KeysRequest, ToPublish, publish_device_keys},
+        publication::{KeysRequest, ToPublish, publish_device_keys, sign_publication},
     },
     scripted::ScriptedNode,
 };
@@ -45,4 +45,30 @@ async fn a_removed_device_publishes_no_bundle_and_no_prekeys() {
         directory.into_node().requests.is_empty(),
         "nothing was sent"
     );
+}
+
+/// The signing step itself refuses, with no refusal of the publication before
+/// it, and makes no private key. The same call before the removal signs.
+#[test]
+fn recovery_publication_signs_nothing_for_a_removed_device() {
+    let scene = Scene::new();
+    let account = scene.profile.stored_account().unwrap();
+    let keys = scene.keys();
+    let directory = DirectoryClient::new(ScriptedNode::answering(Vec::new()));
+    let sign = || {
+        sign_publication(
+            &directory,
+            &scene.profile,
+            &super::request(&account, &keys),
+            scene.profile.check_room_for_publication(1).unwrap(),
+        )
+    };
+    assert!(sign().is_ok(), "a listed device signs");
+
+    scene.remove_this_device();
+
+    assert!(matches!(
+        sign().err(),
+        Some(RecoveryError::Sdk(SdkError::OwnDeviceRemoved))
+    ));
 }

@@ -62,8 +62,9 @@ impl Profile {
     /// # Errors
     /// `OwnDeviceRemoved` (also when the fetched list shows it; no bundle
     /// fetched), `OwnRecordsNotPublished` (before any request), and the
-    /// own-list fetch's: no sibling is known, nothing is sent. Per-sibling
-    /// results are in the report.
+    /// own-list fetch's: no sibling is known, nothing is sent;
+    /// `OwnRecordInvalid` with `InvalidJoinState` while the own list is not
+    /// settled (before any request). Per-sibling results are in the report.
     pub async fn send_sibling_grants<C: NodeConnector + DirectoryConnector>(
         &self,
         account: &DeviceAccount,
@@ -81,7 +82,6 @@ impl Profile {
         let list = self
             .served_own_list(account.account(), &mut directory)
             .await?;
-        let sending = self.sibling_sender(&own_records)?;
         let own_key = self.signer.public_key().map_err(CoreError::from)?;
         let mut report = SiblingReport::default();
         for (device_id, _) in list.list().devices().active() {
@@ -97,7 +97,7 @@ impl Profile {
                     &mut directory,
                     (&list, sibling),
                     (grant, SizeClass::IntroQueue),
-                    (&sending, &clock),
+                    (&own_records, &clock),
                 )
                 .await;
             let stored = match sealed {

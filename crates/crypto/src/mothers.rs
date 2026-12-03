@@ -23,8 +23,11 @@ use crate::identity_records::device_list::DeviceSet;
 use crate::identity_records::profile::ProfileContent;
 use crate::identity_records::{AccountKeys, RecordSigner};
 use crate::seed::Seed;
-use pigeon_proto::identity_records::{
-    ACCOUNT_ID_BYTES, DeviceList, IdentityDoc, NetworkId, Profile, RecordSignature, Signed,
+use pigeon_proto::{
+    directory::DeviceBundle,
+    identity_records::{
+        ACCOUNT_ID_BYTES, DeviceList, IdentityDoc, NetworkId, Profile, RecordSignature, Signed,
+    },
 };
 
 /// ADR 0001 section 2.4 vector 1 seed. A test string, not an account.
@@ -185,6 +188,21 @@ pub fn account_keys_e() -> Result<AccountKeys, RecordError> {
 pub fn device_auth_public_key() -> DeviceAuthPublicKey {
     let key = built(DeviceAuthKey::generate_for_tests(), "device key");
     built(key.public_key(), "public half of a device key")
+}
+
+/// `bundle` with its signature made again by `key` over its fields as they
+/// stand: how a test makes a bundle that differs from a signed one in some field
+/// and still carries a valid signature, so only that field can fail it. It signs
+/// the message of a device bundle and nothing else, so no typed product call
+/// has to sign a deliberately changed bundle.
+///
+/// # Panics
+/// If `key` cannot sign; it does not fail for a key of the product generator.
+#[must_use]
+#[inline(never)]
+pub fn re_signed_device_bundle(mut bundle: DeviceBundle, key: &DeviceAuthKey) -> DeviceBundle {
+    bundle.signature = *built(key.sign(&bundle.signed_message()), "bundle signature").as_bytes();
+    bundle
 }
 
 /// A test account: the two identity private keys of one seed, to sign records
@@ -719,6 +737,56 @@ mod tests {
         assert_eq!(
             DeviceAuthPublicKey::from_serialized(&first.serialize()),
             Ok(first)
+        );
+    }
+
+    #[test]
+    fn a_re_signed_device_bundle_verifies_under_the_key_that_signed_it_and_no_other() {
+        use crate::device_auth::DeviceAuthSignature;
+        use pigeon_proto::directory::{KyberPrekey, SignedPrekey, limits::KYBER_PREKEY_BYTES};
+
+        let key = DeviceAuthKey::generate_for_tests().expect("device key");
+        let public = key.public_key().expect("public key");
+        let unsigned = DeviceBundle {
+            account_id: [1; ACCOUNT_ID_BYTES],
+            device_id: 1,
+            version: 7,
+            registration_id: 9,
+            identity_public_key: [2; 33],
+            device_auth_public_key: public.serialize(),
+            signed_prekey: SignedPrekey {
+                id: 3,
+                public_key: [4; 33],
+                signature: [5; 64],
+            },
+            kyber_prekey: KyberPrekey {
+                id: 6,
+                public_key: Box::new([7; KYBER_PREKEY_BYTES]),
+                signature: [8; 64],
+            },
+            signature: [0; 64],
+        };
+
+        let signed = re_signed_device_bundle(unsigned.clone(), &key);
+
+        let signature = DeviceAuthSignature::from_bytes(&signed.signature).expect("signature");
+        assert_eq!(
+            public.verify(&signed.signed_message(), &signature),
+            Ok(()),
+            "the signature covers the bundle as it stands"
+        );
+        assert_eq!(
+            device_auth_public_key().verify(&signed.signed_message(), &signature),
+            Err(crate::error::CryptoError::InvalidSignature),
+            "no other key verifies it"
+        );
+        assert_eq!(
+            DeviceBundle {
+                signature: [0; 64],
+                ..signed
+            },
+            unsigned,
+            "only the signature changed"
         );
     }
 

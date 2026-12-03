@@ -67,12 +67,11 @@ async fn linking() -> Scene {
     let offer = device.offer(&connector, &code).await.expect("offer");
     let shown = offer.check_code().to_display_text();
     let confirmed = offer.confirm_typed(&shown).expect("confirmed");
-    let (_profile_directory, profile) = existing.profile();
     device
         .send(
             confirmed,
             UserAuthorization::for_test(&existing.account),
-            &profile,
+            existing.profile(),
             &existing.own(),
             Vec::new(),
         )
@@ -435,7 +434,7 @@ async fn a_reply_with_the_temporary_device_key_is_refused() {
 #[tokio::test]
 async fn a_reply_key_held_in_the_join_is_refused() {
     let mut scene = linking().await;
-    let listed = scene.existing.device_key.public_key().expect("public key");
+    let listed = scene.existing.device_public_key();
     scene.held_and_confirmed(&listed, &[]);
     assert_eq!(scene.accept().err(), Some(LinkingError::ReplyKeyKnown));
     assert!(scene.device.pending().is_none());
@@ -444,7 +443,7 @@ async fn a_reply_key_held_in_the_join_is_refused() {
 #[tokio::test]
 async fn a_reply_key_revoked_in_the_join_is_refused() {
     let mut scene = linking().await;
-    let revoked = scene.existing.device_key.public_key().expect("public key");
+    let revoked = scene.existing.device_public_key();
     let list = scene.existing.device_list_revoking_this_device(2);
     let join = VerifiedDeviceList::verify(&list, scene.existing.doc.keys(), None).expect("list");
     scene.held_and_confirmed(&revoked, &[]);

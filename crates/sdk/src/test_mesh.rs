@@ -38,8 +38,8 @@ use crate::scripted::kind_key;
 use crate::{
     error::{IntroSendError, TransportError},
     port::{
-        DirectoryConnector, DirectoryNode, IntroNode, NodeConnector, OutboundNode, OwnIntroQueue,
-        OwnMailboxNode, PutPermit, SendPermit, ViaClient,
+        DirectoryConnector, DirectoryNode, IntroNode, IntroSigner, NodeConnector, OutboundNode,
+        OwnIntroQueue, OwnMailboxNode, PutPermit, SendPermit, ViaClient,
     },
 };
 
@@ -752,17 +752,17 @@ impl<E: From<MeshEvent> + Clone + Send> IntroNode for MeshOutbound<E> {
 
     fn read_own_intro(
         &mut self,
-        _own: &OwnIntroQueue<'_>,
-        _permit: SendPermit<'_>,
+        _own: &OwnIntroQueue,
+        _signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
         ready(Ok(self.mesh.state().own_intro.clone()))
     }
 
     fn confirm_own_intro(
         &mut self,
-        _own: &OwnIntroQueue<'_>,
+        _own: &OwnIntroQueue,
         _names: &IntroBlobNames,
-        _permit: SendPermit<'_>,
+        _signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         ready(Ok(()))
     }

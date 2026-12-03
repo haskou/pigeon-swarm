@@ -181,7 +181,7 @@ impl Profile {
 
 pub(crate) mod activation_records;
 mod authorization;
-mod capability;
+pub(crate) mod capability;
 mod claims;
 mod create;
 pub(crate) mod devices;

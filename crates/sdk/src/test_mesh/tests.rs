@@ -2,16 +2,12 @@
 //! What the mesh serves per address, what it holds as the own intro queue and
 //! what it counts of the requests that are no fetch.
 
-use pigeon_core::account::Account;
-use pigeon_crypto::{
-    device::DeviceId, device_auth::DeviceAuthKey, mothers, registration_id::RegistrationId,
-};
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 
 use super::{Ask, Mesh};
-use crate::port::{
-    DirectoryConnector, DirectoryNode, IntroNode, NodeConnector, OwnIntroQueue, SendPermit,
-    ViaClient,
+use crate::{
+    port::{DirectoryConnector, DirectoryNode, IntroNode, NodeConnector, OwnIntroQueue, ViaClient},
+    profile::{Profile, devices::own_observation::tests::Scene},
 };
 
 const ACCOUNT: [u8; 32] = [7; 32];
@@ -37,16 +33,12 @@ async fn ask(mesh: &Mesh, address: &str, request: DirectoryRequest) -> Directory
     node.request(request, &ViaClient::for_test()).await.unwrap()
 }
 
-/// What a read of the own intro queue returns over a connection of the mesh.
-async fn read_own_intro(mesh: &Mesh) -> Vec<Vec<u8>> {
-    let key = DeviceAuthKey::generate_for_tests().unwrap();
-    let account = Account::from_seed_bytes(mothers::provisioning_a(), RegistrationId::generate())
-        .unwrap()
-        .account_id()
-        .unwrap();
-    let own = OwnIntroQueue::for_test(account, DeviceId::new(1).unwrap(), &key);
+/// What a read of the own intro queue of `profile` returns over a connection of
+/// the mesh.
+async fn read_own_intro(mesh: &Mesh, profile: &Profile) -> Vec<Vec<u8>> {
+    let own = OwnIntroQueue::of(profile);
     let mut node = mesh.connect_outbound("node").await.unwrap();
-    node.read_own_intro(&own, SendPermit::for_test())
+    node.read_own_intro(&own, profile.intro_signer_for_test().unwrap())
         .await
         .unwrap()
 }
@@ -108,8 +100,10 @@ async fn the_own_intro_queue_is_read_back_whole_every_time() {
     let mesh = Mesh::default();
     mesh.serve_own_intro(vec![vec![1], vec![2, 2]]);
 
-    let first = read_own_intro(&mesh).await;
-    let second = read_own_intro(&mesh).await;
+    let scene = Scene::new();
+
+    let first = read_own_intro(&mesh, &scene.profile).await;
+    let second = read_own_intro(&mesh, &scene.profile).await;
 
     assert_eq!(first, [vec![1], vec![2, 2]]);
     assert_eq!(second, first, "reading removes nothing");
@@ -119,7 +113,12 @@ async fn the_own_intro_queue_is_read_back_whole_every_time() {
 async fn an_own_intro_queue_nobody_filled_reads_empty() {
     let mesh = Mesh::default();
 
-    assert_eq!(read_own_intro(&mesh).await, Vec::<Vec<u8>>::new());
+    let scene = Scene::new();
+
+    assert_eq!(
+        read_own_intro(&mesh, &scene.profile).await,
+        Vec::<Vec<u8>>::new()
+    );
 }
 
 #[tokio::test]

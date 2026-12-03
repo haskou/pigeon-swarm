@@ -29,7 +29,7 @@ use crate::{
     linking::InboxOutcome,
     mailbox_vault::MailboxVault as _,
     messenger::{Opens, ProfileOpens, Receiver, receiver::cursor::Digest},
-    port::{IntroNode, OwnIntroQueue, OwnMailboxNode, SendPermit},
+    port::{IntroNode, IntroSigner, OwnIntroQueue, OwnMailboxNode, SendPermit},
     profile::{
         ReceiveError, Received,
         devices::{grants::gate::Held, own_observation::tests::Scene},
@@ -204,17 +204,17 @@ impl IntroNode for NamedConnection {
 
     fn read_own_intro(
         &mut self,
-        _own: &OwnIntroQueue<'_>,
-        _permit: SendPermit<'_>,
+        _own: &OwnIntroQueue,
+        _signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
         ready(Ok(self.0.read(BlobSource::IntroQueue)))
     }
 
     fn confirm_own_intro(
         &mut self,
-        _own: &OwnIntroQueue<'_>,
+        _own: &OwnIntroQueue,
         names: &IntroBlobNames,
-        _permit: SendPermit<'_>,
+        _signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         let confirm = Confirm {
             class: Class::Named,

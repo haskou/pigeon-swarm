@@ -114,12 +114,7 @@ fn signed_at(kept: &DirectoryRequest, version: u64, seed: &str, path: &Path) -> 
         &support::test_cost_environment(),
     )
     .unwrap();
-    let signature = profile
-        .device_key_for_test()
-        .sign(&later.signed_message())
-        .unwrap();
-    later.signature = *signature.as_bytes();
-    later
+    pigeon_crypto::mothers::re_signed_device_bundle(later, profile.device_key_for_test())
 }
 
 /// As [`stopped_at_the_bundle_step`], then the node takes a bundle of the same

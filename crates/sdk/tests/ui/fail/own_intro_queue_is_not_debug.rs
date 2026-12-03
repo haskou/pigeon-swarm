@@ -4,11 +4,11 @@
 //! into a log line or an error text and never copied out of the borrow.
 use pigeon_sdk::port::OwnIntroQueue;
 
-fn formatted(queue: &OwnIntroQueue<'_>) -> String {
+fn formatted(queue: &OwnIntroQueue) -> String {
     format!("{queue:?}")
 }
 
-fn copied<'a>(queue: &OwnIntroQueue<'a>) -> OwnIntroQueue<'a> {
+fn copied(queue: &OwnIntroQueue) -> OwnIntroQueue {
     queue.clone()
 }
 

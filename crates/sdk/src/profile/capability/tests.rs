@@ -19,4 +19,4 @@ macro_rules! assert_not_impl {
     };
 }
 
-pub(super) use assert_not_impl;
+pub(crate) use assert_not_impl;

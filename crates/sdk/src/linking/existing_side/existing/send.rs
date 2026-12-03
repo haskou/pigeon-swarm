@@ -190,6 +190,7 @@ impl ExistingDevice {
             .map_err(|error| SendError::unreadable(OwnProfilePart::Correspondents, Some(error)))?;
         let sealed = seal_provisioning(
             own,
+            profile,
             &offer.target,
             &offer.nonce,
             grants,

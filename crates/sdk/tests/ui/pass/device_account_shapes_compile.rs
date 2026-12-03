@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use pigeon_crypto::{
-    account::AccountId, clock::Clock, device_auth::DeviceAuthKey,
+    account::AccountId, clock::Clock,
     identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
 };
 use pigeon_sdk::{
@@ -58,13 +58,11 @@ async fn seals<N: DirectoryNode>(
 
 fn own_device<'a>(
     handle: &'a DeviceAccount,
-    device_key: &'a DeviceAuthKey,
     records: (&'a [u8], &'a [u8]),
     verified_device_list: &'a VerifiedDeviceList,
 ) -> OwnDevice<'a> {
     OwnDevice {
         account: handle,
-        device_key,
         identity_doc: records.0,
         device_list: records.1,
         verified_device_list,

@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use pigeon_core::{
     grants::gate::GrantRefusal as CoreGrantRefusal,
-    outbound::{OutboundConversation, SendingDevice},
+    outbound::OutboundConversation,
     payload::{OutgoingPayload, SizeClass},
 };
 use pigeon_crypto::{
@@ -28,7 +28,9 @@ use pigeon_crypto::{
 };
 use pigeon_proto::identity_records::NetworkId;
 
-use crate::profile::{Profile, directory::stored_contacts::ReadContact};
+use crate::profile::{
+    Profile, devices::own_records::PublishedRecords, directory::stored_contacts::ReadContact,
+};
 use crate::{
     device_account::DeviceAccount,
     directory::DirectoryClient,
@@ -155,7 +157,7 @@ impl Profile {
         &self,
         conversation: &mut OutboundConversation,
         content: &SendContent<'_>,
-        sending: &SendingDevice<'_>,
+        own_records: &PublishedRecords,
         (basis, device): (&ReadContact, &RemoteDevice),
     ) -> Result<Vec<u8>, SdkError> {
         let offer = self.grant_offer(device.account_id(), basis, content.network)?;
@@ -167,7 +169,12 @@ impl Profile {
                 return Err(SdkError::GrantNotSent(GrantRefusal::from_core(*refusal)));
             }
         };
-        Ok(conversation.seal_from_device(&payload, content.class, sending)?)
+        self.permitted_signer()?.seal_from_device(
+            conversation,
+            &payload,
+            content.class,
+            own_records,
+        )
     }
 
     /// The grant of this device's mailbox in `network` for `peer`, whose

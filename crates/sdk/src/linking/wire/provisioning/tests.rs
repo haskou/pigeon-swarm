@@ -18,7 +18,7 @@ use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 
 use super::*;
 use crate::linking::{
-    SendError,
+    GrantSender, SendError,
     payload::MAX_CARRIED_CORRESPONDENTS,
     wire::grants::GrantError,
     wire::test_support::{
@@ -26,6 +26,8 @@ use crate::linking::{
         manual_clock, parse_bound, provision, provision_with_correspondents,
     },
 };
+
+mod removed;
 
 const NONCE: [u8; LINKING_NONCE_BYTES] = [5; LINKING_NONCE_BYTES];
 
@@ -154,7 +156,7 @@ fn the_envelope_names_the_identity_and_device_id_of_the_borrowed_account() {
 #[test]
 fn the_own_grant_sender_names_this_device_by_its_listed_key() {
     let (_clock, existing, _new) = devices();
-    let sender = existing.own().grant_sender().expect("derived");
+    let sender = existing.profile().own_grant_sender().expect("derived");
     let listed = existing
         .verified_list
         .active_device(existing.account.device_id())
@@ -181,7 +183,7 @@ fn the_own_grant_sender_names_this_device_by_its_listed_key() {
 #[test]
 fn an_own_grant_arrives_under_the_derived_own_sender() {
     let (clock, existing, new) = devices();
-    let own_sender = existing.own().grant_sender().expect("derived");
+    let own_sender = existing.profile().own_grant_sender().expect("derived");
     let write_key = MailboxWriteKey::generate_for_tests().expect("write key");
     let own_grant = CarriedGrant::new(
         own_sender,
@@ -209,7 +211,6 @@ fn an_own_grant_arrives_under_the_derived_own_sender() {
 const _: for<'a> fn(OwnDevice<'a>) -> &'a crate::DeviceAccount =
     |OwnDevice {
          account,
-         device_key: _,
          identity_doc: _,
          device_list: _,
          verified_device_list: _,
@@ -335,7 +336,7 @@ fn grants_that_do_not_fit_go_to_the_overflow_and_the_total_counts_them_all() {
 fn own_grant(existing: &Existing, network: Vec<u8>) -> CarriedGrant {
     let write_key = MailboxWriteKey::generate_for_tests().expect("write key");
     CarriedGrant::new(
-        existing.own().grant_sender().expect("derived"),
+        existing.profile().own_grant_sender().expect("derived"),
         WriteGrant::new(
             NetworkId::new(network).expect("network id"),
             MailboxId::new([7; 32]),
@@ -355,7 +356,7 @@ fn the_provisioning_always_carries_the_existing_device_own_grants() {
     let mut listed: Vec<Vec<u8>> = (0..63_u32).map(long_network).collect();
     listed.push(b"public".to_vec());
     let (clock, existing, new) = devices_listing(&listed);
-    let own_sender = existing.own().grant_sender().expect("derived");
+    let own_sender = existing.profile().own_grant_sender().expect("derived");
     let mut grants = early_grants(700, &listed);
     assert!(
         grants.iter().all(|other| *other.sender() < own_sender),
@@ -406,7 +407,7 @@ fn sixty_four_own_grants_all_arrive_beside_a_full_account() {
 
     let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
 
-    let own_sender = existing.own().grant_sender().expect("derived");
+    let own_sender = existing.profile().own_grant_sender().expect("derived");
     let parsed = parse_bound(&bound).expect("strict reader");
     let own_in_message = parsed
         .grants()
@@ -430,7 +431,7 @@ fn more_than_sixty_four_own_grants_of_listed_networks_are_refused_not_truncated(
         .map(|index| own_grant(&existing, long_network(index)))
         .collect();
     let refused = super::seal_for_networks_unchecked(
-        &existing.own(),
+        (&existing.own(), existing.profile()),
         &new.target(),
         &NONCE,
         grants,
@@ -460,6 +461,7 @@ fn two_grants_for_one_sender_and_network_are_refused() {
     let grants = vec![grant(1, b"public"), grant(1, b"public")];
     let refused = seal_provisioning(
         &existing.own(),
+        existing.profile(),
         &new.target(),
         &NONCE,
         grants,
@@ -479,6 +481,7 @@ fn an_empty_or_oversized_own_record_is_refused_before_anything_is_sealed() {
     own.identity_doc = &[];
     let empty = seal_provisioning(
         &own,
+        existing.profile(),
         &new.target(),
         &NONCE,
         Vec::new(),
@@ -489,7 +492,15 @@ fn an_empty_or_oversized_own_record_is_refused_before_anything_is_sealed() {
     let huge = vec![1_u8; MAX_RECORD_BYTES + 1];
     own.identity_doc = &existing.identity_doc;
     own.device_list = &huge;
-    let oversized = seal_provisioning(&own, &new.target(), &NONCE, Vec::new(), Vec::new(), clock);
+    let oversized = seal_provisioning(
+        &own,
+        existing.profile(),
+        &new.target(),
+        &NONCE,
+        Vec::new(),
+        Vec::new(),
+        clock,
+    );
     assert!(matches!(
         oversized.err(),
         Some(SendError::OwnRecordUnusable)
@@ -502,7 +513,7 @@ fn the_provisioning_session_accepts_no_second_seal() {
     let (mut sealed, _bound) = provision(&existing, &new, &NONCE, Vec::new(), &clock);
     let again = sealed
         .session
-        .bind(&existing.device_key, &existing.verified_list)
+        .bind(existing.device_key(), &existing.verified_list)
         .err();
     assert!(again.is_some(), "a sealed session binds nothing more");
 }
@@ -573,7 +584,15 @@ fn an_identity_doc_of_another_account_is_refused_before_anything_is_sealed() {
     let stranger = Existing::with_seed(pigeon_crypto::mothers::provisioning_b(), clock.as_ref());
     let mut own = existing.own();
     own.identity_doc = &stranger.identity_doc;
-    let refused = seal_provisioning(&own, &new.target(), &NONCE, Vec::new(), Vec::new(), clock);
+    let refused = seal_provisioning(
+        &own,
+        existing.profile(),
+        &new.target(),
+        &NONCE,
+        Vec::new(),
+        Vec::new(),
+        clock,
+    );
     assert!(matches!(refused.err(), Some(SendError::OwnRecordUnusable)));
 }
 
@@ -622,7 +641,7 @@ fn the_carried_set_is_planned_after_the_own_grants_and_before_the_received_grant
     let parsed = parse_bound(&bound).expect("strict reader");
     assert_eq!(parsed.correspondents(), set.as_slice());
     // The own grants are in whatever the set takes.
-    let own_sender = existing.own().grant_sender().expect("derived");
+    let own_sender = existing.profile().own_grant_sender().expect("derived");
     let own_in_message = parsed
         .grants()
         .iter()
@@ -658,7 +677,11 @@ fn a_set_larger_than_the_room_carries_its_longest_ascending_prefix_and_reports_t
 #[test]
 fn the_account_of_the_existing_device_is_not_sealed_into_its_own_set() {
     let (clock, existing, new) = devices();
-    let own = *existing.own().grant_sender().expect("derived").account_id();
+    let own = *existing
+        .profile()
+        .own_grant_sender()
+        .expect("derived")
+        .account_id();
 
     let (sealed, bound) =
         provision_with_correspondents(&existing, &new, &NONCE, (Vec::new(), vec![own]), &clock);

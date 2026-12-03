@@ -12,8 +12,9 @@
 mod device_signer;
 mod vault;
 
-pub(crate) use self::device_signer::DeviceSigner;
+pub use self::device_signer::IntroSigner;
+pub(crate) use self::device_signer::{BatchOrder, DeviceSigner, PermittedSigner};
 pub(in crate::profile) use self::vault::Vault;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

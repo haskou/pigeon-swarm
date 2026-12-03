@@ -17,7 +17,6 @@
 
 use pigeon_core::{
     account::Account,
-    recovery::recovery_bundle,
     registration::{FIRST_VERSION, PublicationRoom},
 };
 use pigeon_crypto::{clock::Clock, identity_records::AccountKeys, prekeys::PrivatePrekeys};
@@ -196,24 +195,14 @@ pub(super) fn sign_publication<N: DirectoryNode>(
     request: &KeysRequest<'_>,
     room: PublicationRoom,
 ) -> Result<(PendingPublication, PrivatePrekeys), RecoveryError> {
-    let device_key = profile.signer().interim_auth_key();
-    let mut bundle = recovery_bundle(
-        &request
-            .account
-            .signing_device(device_key)
-            .map_err(SdkError::from)?,
-        FIRST_VERSION,
-        request.clock,
-    )
-    .map_err(SdkError::from)?;
-    let node_peer_id = directory.node_peer_id();
-    let signer = request
-        .account
-        .batch_signer(device_key)
+    let mut bundle = profile
+        .permitted_signer()?
+        .recovery_bundle(request.account, FIRST_VERSION, request.clock)
         .map_err(SdkError::from)?;
+    let node_peer_id = directory.node_peer_id();
     let batch = profile.signed_first_batch(
         room,
-        &signer,
+        profile.permitted_signer()?,
         &mut bundle.private_prekeys,
         (&node_peer_id, FIRST_VERSION),
     )?;

@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use pigeon_core::{account::Account, error::CoreError, outbound::SendingDevice};
+use pigeon_core::{account::Account, error::CoreError};
 use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
@@ -26,7 +26,10 @@ use pigeon_store::error::{ContactError, SessionError, StoreError};
 
 use super::FetchedDeviceList;
 use crate::profile::transaction::SWAP_ROUNDS;
-use crate::profile::{Profile, devices::grants::send::SendContent};
+use crate::profile::{
+    Profile,
+    devices::{grants::send::SendContent, own_records::PublishedRecords},
+};
 use crate::{
     device_account::DeviceAccount, directory::DirectoryClient, error::SdkError, port::DirectoryNode,
 };
@@ -126,14 +129,9 @@ impl Profile {
         let own_records = self
             .published_records(&account.account_id()?)?
             .ok_or(SdkError::OwnRecordsNotPublished)?;
-        let (identity_doc, device_list) = own_records.records_to_hand_out()?;
-        let sending = SendingDevice::new(
-            self.signer.interim_auth_key(),
-            own_records.device_list(),
-            identity_doc,
-            device_list,
-        )
-        .map_err(CoreError::from)?;
+        // The seal hands the records out; an unsettled set is refused here,
+        // before any request, bundle or one-time prekey.
+        let _ = own_records.records_to_hand_out()?;
         // The R3 fetch is made once per send, however many rounds it takes, and
         // so is the choice of the device the send is for (`commit.rs`).
         let mut fetched = None;
@@ -146,7 +144,7 @@ impl Profile {
                     directory,
                     (peer, device_id),
                     (content, new_state),
-                    &sending,
+                    &own_records,
                     &clock,
                     (&mut fetched, &mut chosen),
                 )
@@ -176,7 +174,7 @@ impl Profile {
         directory: &mut DirectoryClient<N>,
         (peer, device_id): (&AccountId, DeviceId),
         (content, new_state): (&SendContent<'_>, NewState),
-        sending: &SendingDevice<'_>,
+        own_records: &PublishedRecords,
         clock: &Arc<dyn Clock>,
         (fetched, chosen): (&mut Option<FetchedDeviceList>, &mut Option<RemoteDevice>),
     ) -> Result<Sealed, SdkError> {
@@ -196,7 +194,12 @@ impl Profile {
                     )
                     .await?;
                 if let (Some(conversation), Some(remote)) = (stored_session.as_mut(), *chosen) {
-                    match self.seal_and_commit(conversation, content, sending, (&basis, &remote)) {
+                    match self.seal_and_commit(
+                        conversation,
+                        content,
+                        own_records,
+                        (&basis, &remote),
+                    ) {
                         // The current state went stale: a new state starts
                         // from a bundle, in this record (R4).
                         Err(SdkError::Core(CoreError::Binding(BindingError::StaleStart))) => {}
@@ -216,7 +219,7 @@ impl Profile {
             directory,
             (peer, device_id),
             stale,
-            (content, sending, clock),
+            (content, own_records, clock),
             chosen,
         ))
         .await

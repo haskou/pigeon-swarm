@@ -16,11 +16,7 @@
 
 use std::sync::Arc;
 
-use pigeon_core::{
-    account::Account,
-    error::CoreError,
-    outbound::{OutboundConversation, SendingDevice},
-};
+use pigeon_core::{account::Account, error::CoreError, outbound::OutboundConversation};
 use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
@@ -37,7 +33,7 @@ use pigeon_crypto::{
 use pigeon_store::sessions::SessionTable;
 
 use crate::profile::Profile;
-use crate::profile::devices::grants::send::SendContent;
+use crate::profile::devices::{grants::send::SendContent, own_records::PublishedRecords};
 use crate::{
     device_account::DeviceAccount,
     directory::DirectoryClient,
@@ -136,7 +132,7 @@ impl Profile {
         directory: &mut DirectoryClient<N>,
         (peer, device_id): (&AccountId, DeviceId),
         stale: Option<OutboundConversation>,
-        (content, sending, clock): (&SendContent<'_>, &SendingDevice<'_>, &Arc<dyn Clock>),
+        (content, own_records, clock): (&SendContent<'_>, &PublishedRecords, &Arc<dyn Clock>),
         chosen: &mut Option<RemoteDevice>,
     ) -> Result<Vec<u8>, SdkError> {
         let resolved = self
@@ -166,7 +162,7 @@ impl Profile {
         self.seal_and_commit(
             &mut conversation,
             content,
-            sending,
+            own_records,
             (&resolved.stored, &resolved.device),
         )
     }

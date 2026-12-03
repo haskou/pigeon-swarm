@@ -12,10 +12,6 @@
 #[path = "../../tests/support/raw_mailbox_responder.rs"]
 mod raw_mailbox_responder;
 
-use pigeon_core::account::Account;
-use pigeon_crypto::{
-    device::DeviceId, device_auth::DeviceAuthKey, registration_id::RegistrationId,
-};
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::mailbox_v1::{
     ErrorCode, IntroBlobName, IntroBlobNames, MailboxBlobDigest, MailboxBlobDigests,
@@ -28,7 +24,7 @@ use crate::{
     NetworkId,
     error::TransportError,
     mailbox_vault::MailboxVault as _,
-    port::{IntroNode as _, OwnIntroQueue, OwnMailboxNode as _, SendPermit},
+    port::{IntroNode as _, OwnIntroQueue, OwnMailboxNode as _},
     profile::Profile,
 };
 
@@ -60,20 +56,17 @@ async fn a_mailbox_confirm_the_node_denies_comes_back_as_the_rejection() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_intro_confirm_the_node_denies_comes_back_as_the_rejection() {
     let responder = RawMailboxResponder::start(Vec::new()).await;
-    let account = Account::from_seed_bytes(SEED, RegistrationId::generate()).unwrap();
-    let key = DeviceAuthKey::generate_for_tests().unwrap();
-    let own = OwnIntroQueue::for_test(
-        account.account_id().unwrap(),
-        DeviceId::new(1).unwrap(),
-        &key,
-    );
+    let directory = tempfile::tempdir().unwrap();
+    let profile =
+        Profile::open_or_create(&directory.path().join("profile.db"), PASSWORD, SEED).unwrap();
+    let own = OwnIntroQueue::of(&profile);
     let names = IntroBlobNames::new(vec![IntroBlobName::new([1; INTRO_BLOB_NAME_BYTES])]).unwrap();
     let mut node = Libp2pNode::<ClassN>::connect(responder.address())
         .await
         .unwrap();
 
     let result = node
-        .confirm_own_intro(&own, &names, SendPermit::for_test())
+        .confirm_own_intro(&own, &names, profile.intro_signer_for_test().unwrap())
         .await;
 
     assert_eq!(result, Err(TransportError::Rejected(ErrorCode::Denied)));

@@ -33,7 +33,7 @@ use pigeon_sdk::{
     directory::DirectoryClient,
     error::{IntroSendError, TransportError},
     libp2p_node::{ClassN, Libp2pNode},
-    port::{DirectoryConnector as _, IntroNode as _, OwnIntroQueue},
+    port::{DirectoryConnector as _, IntroNode as _, IntroSigner, OwnIntroQueue},
 };
 
 use crate::support::{self, displayed_seed::confirm_new_identity, node_process::NodeProcess};
@@ -118,10 +118,6 @@ impl Receiver {
         self.list.active_device(DeviceId::new(1).unwrap()).unwrap()
     }
 
-    fn own(&self) -> OwnIntroQueue<'_> {
-        OwnIntroQueue::of(&self.profile)
-    }
-
     /// A second profile of the same account, on a fresh file: the same seed, a
     /// device key of its own.
     fn restored_elsewhere(&self) -> (tempfile::TempDir, Profile) {
@@ -146,13 +142,21 @@ async fn send(address: &str, device: &RemoteDevice, blob: Vec<u8>) -> Result<(),
     node.send_intro(device, blob, sender.permit()).await
 }
 
-/// One read on a connection of its own. The queue is the profile's own; the
-/// permit is that of a vault that is no profile: these tests prove the wire,
-/// not the removed state.
-async fn read(address: &str, own: &OwnIntroQueue<'_>) -> Result<Vec<Vec<u8>>, TransportError> {
-    let sender = crate::support::TestSender::new();
+/// One read on a connection of its own, by `profile` with its own queue.
+async fn read(address: &str, profile: &Profile) -> Result<Vec<Vec<u8>>, TransportError> {
+    read_signed(address, profile, profile.intro_signer_for_test().unwrap()).await
+}
+
+/// As [`read`], with a signer made earlier: a device that is removed after it
+/// made its signer reaches the node with a proof the node must refuse.
+async fn read_signed(
+    address: &str,
+    profile: &Profile,
+    signer: IntroSigner<'_>,
+) -> Result<Vec<Vec<u8>>, TransportError> {
     let mut node = Libp2pNode::<ClassN>::connect(address).await.unwrap();
-    node.read_own_intro(own, sender.permit()).await
+    node.read_own_intro(&OwnIntroQueue::of(profile), signer)
+        .await
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -164,7 +168,7 @@ async fn an_intro_put_to_a_verified_device_is_returned_by_its_own_read() {
     send(&address, &receiver.remote(), sent.clone())
         .await
         .unwrap();
-    let read = read(&address, &receiver.own()).await;
+    let read = read(&address, &receiver.profile).await;
 
     assert_eq!(read, Ok(vec![sent]));
 }
@@ -178,8 +182,8 @@ async fn reading_the_own_intro_queue_twice_returns_the_blob_twice() {
         .await
         .unwrap();
 
-    let first = read(&address, &receiver.own()).await;
-    let second = read(&address, &receiver.own()).await;
+    let first = read(&address, &receiver.profile).await;
+    let second = read(&address, &receiver.profile).await;
 
     assert_eq!(first, Ok(vec![sent.clone()]));
     assert_eq!(second, Ok(vec![sent]));
@@ -195,7 +199,7 @@ async fn an_intro_read_proved_by_another_key_for_the_same_device_id_is_denied() 
         .unwrap();
     // Positive control: the right key reads the blob, so the refusal below is
     // the key and nothing else.
-    assert_eq!(read(&address, &receiver.own()).await, Ok(vec![sent]));
+    assert_eq!(read(&address, &receiver.profile).await, Ok(vec![sent]));
     let (_directory, restored) = receiver.restored_elsewhere();
     // Preconditions of the case: the same account and device id 1 (the first
     // device of a seed), and a device key the node never listed.
@@ -209,7 +213,7 @@ async fn an_intro_read_proved_by_another_key_for_the_same_device_id_is_denied() 
         receiver.profile.device_public_key().unwrap().serialize()
     );
 
-    let result = read(&address, &OwnIntroQueue::of(&restored)).await;
+    let result = read(&address, &restored).await;
 
     assert_eq!(result, Err(denied()));
 }
@@ -222,7 +226,9 @@ async fn an_intro_read_by_a_revoked_key_is_denied() {
     send(&address, &receiver.remote(), sent.clone())
         .await
         .unwrap();
-    assert_eq!(read(&address, &receiver.own()).await, Ok(vec![sent]));
+    assert_eq!(read(&address, &receiver.profile).await, Ok(vec![sent]));
+    // Made while the device is still listed; the revocation below does not reach it.
+    let signer = receiver.profile.intro_signer_for_test().unwrap();
     let mut directory =
         DirectoryClient::new(Libp2pConnector.connect_directory(&address).await.unwrap());
     let authorization = receiver.profile.authorize(PASSWORD.as_bytes()).unwrap();
@@ -232,7 +238,7 @@ async fn an_intro_read_by_a_revoked_key_is_denied() {
         .await
         .unwrap();
 
-    let result = read(&address, &receiver.own()).await;
+    let result = read_signed(&address, &receiver.profile, signer).await;
 
     assert_eq!(result, Err(denied()));
 }
@@ -294,7 +300,7 @@ async fn an_intro_blob_of_4_kib_plus_one_is_stored() {
     send(&address, &receiver.remote(), sent.clone())
         .await
         .unwrap();
-    let read = read(&address, &receiver.own()).await;
+    let read = read(&address, &receiver.profile).await;
 
     assert_eq!(read, Ok(vec![sent]));
 }
@@ -327,7 +333,7 @@ async fn an_intro_read_before_the_device_is_served_is_denied() {
     )
     .unwrap();
 
-    let result = read(&address, &OwnIntroQueue::of(&unpublished)).await;
+    let result = read(&address, &unpublished).await;
 
     assert_eq!(result, Err(denied()));
 }

@@ -143,7 +143,7 @@ impl RecoveryCandidate {
         let what = to_publish(&profile, one_time_prekeys)?;
         let settled = settle(
             &mut directory,
-            &unfinished.context(&profile),
+            &unfinished.context(&profile)?,
             proof,
             Intent::Finish,
         )
@@ -202,7 +202,7 @@ impl RecoveryCandidate {
         };
         match settle(
             &mut directory,
-            &unfinished.context(&profile),
+            &unfinished.context(&profile)?,
             proof,
             Intent::GiveUp,
         )
@@ -273,7 +273,7 @@ impl RecoveryCandidate {
         if kept_a_list || mode == Settling::Stuck {
             return Ok(Some((profile, unfinished, directory)));
         }
-        ensure_leftover_unlisted(&mut directory, &unfinished.context(&profile)).await?;
+        ensure_leftover_unlisted(&mut directory, &unfinished.context(&profile)?).await?;
         discard_new_profile(profile);
         Ok(None)
     }

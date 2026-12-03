@@ -251,8 +251,12 @@ disallowed-methods = [
   { path = "pigeon_core::own_list::sign_own_list", reason = "signs the account's own DeviceList over a verified join: only own_list::publish_own_device_list, whose closed operation set carries the witness of each gate (spent authorization, offered key, typed-seed proof) and which keeps the list before it is sent (spec section 3.2)" },
   # ---- end of the own DeviceList signer block ----
   # ---- the first list signer (a block of its own) ----
-  { path = "pigeon_core::registration::first_records", reason = "signs the first IdentityDoc, the first DeviceList (one device, no tombstone) and the device bundle of an account: only DeviceIdentity::publish_through, whose keep refuses a profile that holds own records, and the two reviewed test sites (test_signing and tests/support) (spec sections 3.1 and 3.2)" },
+  { path = "pigeon_core::registration::first_records", reason = "signs the first IdentityDoc, the first DeviceList (one device, no tombstone) and the device bundle of an account: only PermittedSigner::first_records, which takes the AccountCreation witness that only DeviceIdentity::publish_through makes and whose keep refuses a profile that holds own records, and the two reviewed test sites (test_signing and tests/support) (spec sections 3.1 and 3.2)" },
   # ---- end of the first list signer block ----
+  # ---- device key bans: begin (hand-written; tests/clippy_disallowed.rs reads this block) ----
+  { path = "pigeon_store::device_state::DeviceState::auth_key", reason = "reads the device authentication key out of the profile state: only the one private reader in profile::capability::device_signer, one reviewed expect (ADR 0028 section 2.5)" },
+  { path = "pigeon_crypto::device_auth::DeviceAuthKey::sign", reason = "signs any bytes with the device key: the typed signers of pigeon-crypto and pigeon-core call it, and no sdk code does (ADR 0028 section 2.5)" },
+  # ---- device key bans: end ----
   # ---- key-protection bans: begin (hand-written; tests/key_protection_bans.rs reads this block) ----
   { path = "pigeon_crypto::local_protection::create_password_only", reason = "writes or opens a root key wrap of a tier the first-run selection did not choose, or skips the dispatch by kind: only profile::key_protection calls it, one reviewed expect each" },
   { path = "pigeon_crypto::local_protection::create_password_only_with_seed", reason = "writes or opens a root key wrap of a tier the first-run selection did not choose, or skips the dispatch by kind: only profile::key_protection calls it, one reviewed expect each" },

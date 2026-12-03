@@ -22,7 +22,6 @@ use pigeon_core::{
 use pigeon_crypto::{
     account::{ACCOUNT_ID_LEN, claim::ClaimedPqKeyHash},
     clock::Clock,
-    device_auth::DeviceAuthKey,
     error::CryptoError,
     identity_records::{
         device_list::VerifiedDeviceList,
@@ -36,14 +35,12 @@ use pigeon_crypto::{
 };
 use pigeon_proto::identity_records::{MAX_RECORD_BYTES, NetworkId};
 
-use crate::device_account::DeviceAccount;
+use crate::{device_account::DeviceAccount, profile::Profile};
 
 use super::{
-    LinkingError, SendError,
+    SendError,
     grants::{GrantPlan, entry_room, plan_grants_listed},
-    payload::{
-        CORRESPONDENT_COUNT_BYTES, CarriedGrant, GrantSender, PAYLOAD_HEADER_BYTES, write_payload,
-    },
+    payload::{CORRESPONDENT_COUNT_BYTES, CarriedGrant, PAYLOAD_HEADER_BYTES, write_payload},
 };
 
 /// What the existing device sends from: its account and the records it
@@ -61,33 +58,12 @@ pub struct OwnDevice<'a> {
     /// account also rules out a device id or registration id of another
     /// account next to this seed.
     pub account: &'a DeviceAccount,
-    /// This device's authentication key, which signs the CB1 binding.
-    pub device_key: &'a DeviceAuthKey,
     /// The signed `IdentityDoc` bytes, as published.
     pub identity_doc: &'a [u8],
     /// The signed `DeviceList` bytes, as published.
     pub device_list: &'a [u8],
     /// The same `DeviceList` verified: CB1 rule I2 checks this device is active.
     pub verified_device_list: &'a VerifiedDeviceList,
-}
-
-impl OwnDevice<'_> {
-    /// The sender address of this device's own grants in the payload (ADR
-    /// 0025 section 2.8.2: the existing device's own write grants are entries
-    /// whose sender is itself): the account's `AccountId` and the
-    /// `pigeon-crypto` hash of this device's canonical public key, computed
-    /// from the keys held, never read back from stored text.
-    ///
-    /// # Errors
-    ///
-    /// [`LinkingError::Crypto`] if a key of the account or the device cannot
-    /// be derived, which an honest key never causes.
-    pub fn grant_sender(&self) -> Result<GrantSender, LinkingError> {
-        Ok(GrantSender::of_crypto_key(
-            &self.account.account().account_id()?,
-            &self.device_key.public_key()?,
-        ))
-    }
 }
 
 /// A sealed provisioning and what stays on the device.
@@ -121,6 +97,7 @@ pub(in crate::linking) struct Sealed {
 /// network (N2), and the store keeps the grants of networks the account left.
 pub(in crate::linking) fn seal_provisioning(
     own: &OwnDevice<'_>,
+    profile: &Profile,
     target: &VerifiedLinkingTarget,
     nonce: &[u8; LINKING_NONCE_BYTES],
     grants: Vec<CarriedGrant>,
@@ -136,7 +113,7 @@ pub(in crate::linking) fn seal_provisioning(
     )
     .map_err(|_| SendError::OwnRecordUnusable)?;
     seal_for_networks(
-        own,
+        (own, profile),
         target,
         nonce,
         grants,
@@ -160,7 +137,7 @@ fn check_own_record_sizes(own: &OwnDevice<'_>) -> Result<(), SendError> {
 /// Seals for the networks `listed`, which the caller took from the own
 /// `IdentityDoc`.
 fn seal_for_networks(
-    own: &OwnDevice<'_>,
+    (own, profile): (&OwnDevice<'_>, &Profile),
     target: &VerifiedLinkingTarget,
     nonce: &[u8; LINKING_NONCE_BYTES],
     grants: Vec<CarriedGrant>,
@@ -189,12 +166,17 @@ fn seal_for_networks(
     let plan = plan_grants_listed(
         grants,
         correspondents,
-        &own.grant_sender()?,
+        &profile.own_grant_sender()?,
         entry_room(MAX_PROVISIONING_FRAME_BYTES, fixed),
         listed,
     )?;
     let frame_length = fixed + payload_length(&plan);
-    let pending = session.bind(own.device_key, own.verified_device_list)?;
+    // The refusal is read right before the binding it signs, however long the
+    // linking waited before the seal (ADR 0027 section 2.4).
+    let pending = profile
+        .permitted_signer()
+        .map_err(SendError::of_standing_refusal)?
+        .bind_provisioning(&mut session, own.verified_device_list)?;
     let mut plaintext = ProvisioningPlaintext::new(frame_length)?;
     plaintext.extend_from_slice(&[FRAME_VERSION])?;
     plaintext.extend_from_slice(pending.binding().as_bytes())?;
@@ -241,7 +223,7 @@ fn seal_for_networks(
 /// send, to show the new device refuses it (N2); the product never calls it.
 #[cfg(test)]
 pub(super) fn seal_for_networks_unchecked(
-    own: &OwnDevice<'_>,
+    (own, profile): (&OwnDevice<'_>, &Profile),
     target: &VerifiedLinkingTarget,
     nonce: &[u8; LINKING_NONCE_BYTES],
     grants: Vec<CarriedGrant>,
@@ -249,7 +231,15 @@ pub(super) fn seal_for_networks_unchecked(
     clock: Arc<dyn Clock>,
     listed: &[NetworkId],
 ) -> Result<Sealed, SendError> {
-    seal_for_networks(own, target, nonce, grants, correspondents, clock, listed)
+    seal_for_networks(
+        (own, profile),
+        target,
+        nonce,
+        grants,
+        correspondents,
+        clock,
+        listed,
+    )
 }
 
 /// The bytes of the payload of `plan`: the header, the grant entries, the

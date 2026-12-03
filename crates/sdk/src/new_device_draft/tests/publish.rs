@@ -244,3 +244,38 @@ async fn a_removed_device_publishes_no_bundle_and_no_prekeys() {
         "nothing was sent"
     );
 }
+
+/// The signing step itself refuses, with no refusal of the publication before
+/// it, and makes no private key. The same call before the removal signs.
+#[test]
+fn linked_device_publication_signs_nothing_for_a_removed_device() {
+    use crate::{
+        new_device_draft::publish::{KeyFacts, build::build},
+        profile::own_observation::tests::{Scene as Removed, seed},
+    };
+    let scene = Removed::new();
+    let (seed, account_id, keys) = (seed(), scene.account_id(), scene.keys());
+    let facts = KeyFacts {
+        seed: &seed,
+        account_id: &account_id,
+        keys: &keys,
+        device_id: scene.own_id(),
+        device_key: scene.own_key(),
+        listed_version: 1,
+    };
+    let sign = || {
+        build(
+            &facts,
+            &scene.profile,
+            (b"a node", "/node"),
+            scene.profile.check_room_for_publication(1).unwrap(),
+            1,
+            &SystemClock,
+        )
+    };
+    assert!(sign().is_ok(), "a listed device signs");
+
+    scene.remove_this_device();
+
+    assert_eq!(sign().err(), Some(SdkError::OwnDeviceRemoved));
+}

@@ -38,6 +38,10 @@ mod sealing;
 
 pub(crate) use self::{accounts::*, scripted_node::*, sealing::*};
 
+/// The password and the file name of the profile of an [`Existing`] device.
+pub(crate) const PROFILE_PASSWORD: &str = "linking unit test profile password";
+pub(crate) const PROFILE_FILE: &str = "profile.db";
+
 /// What the shared fixtures take from their host.
 mod seam {
     use pigeon_core::{account::Account, registration::FirstRecords};
@@ -79,11 +83,10 @@ mod seam {
     pub(in crate::linking) fn open_profile(
         seed_text: &[u8; 64],
     ) -> (tempfile::TempDir, crate::profile::Profile) {
-        const PASSWORD: &[u8] = b"linking unit test profile password";
         let directory = tempfile::tempdir().expect("profile directory");
         let profile = crate::profile::Profile::open_or_create(
-            &directory.path().join("profile.db"),
-            PASSWORD,
+            &directory.path().join(super::PROFILE_FILE),
+            super::PROFILE_PASSWORD.as_bytes(),
             seed_text,
         )
         .expect("profile");
@@ -130,6 +133,7 @@ pub(in crate::linking) fn seal_only(
 ) -> super::provisioning::Sealed {
     super::provisioning::seal_provisioning(
         &existing.own(),
+        existing.profile(),
         &new.target(),
         nonce,
         grants,
@@ -190,7 +194,7 @@ pub(in crate::linking) fn provision_unchecked(
     clock: &Arc<ManualClock>,
 ) -> super::provisioning::Sealed {
     super::provisioning::seal_for_networks_unchecked(
-        &existing.own(),
+        (&existing.own(), existing.profile()),
         &new.target(),
         nonce,
         grants,

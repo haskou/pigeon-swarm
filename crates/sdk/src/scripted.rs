@@ -27,8 +27,8 @@ use pigeon_proto::{
 use crate::{
     error::{IntroSendError, TransportError},
     port::{
-        DirectoryConnector, DirectoryNode, IntroNode, OutboundNode, OwnIntroQueue, OwnMailboxNode,
-        PutPermit, SendPermit, ViaClient,
+        DirectoryConnector, DirectoryNode, IntroNode, IntroSigner, OutboundNode, OwnIntroQueue,
+        OwnMailboxNode, PutPermit, SendPermit, ViaClient,
     },
 };
 
@@ -290,8 +290,8 @@ macro_rules! impl_no_intro_queue {
 
             fn read_own_intro(
                 &mut self,
-                _own: &$crate::port::OwnIntroQueue<'_>,
-                _permit: $crate::port::SendPermit<'_>,
+                _own: &$crate::port::OwnIntroQueue,
+                _signer: $crate::port::IntroSigner<'_>,
             ) -> impl std::future::Future<
                 Output = Result<Vec<Vec<u8>>, $crate::error::TransportError>,
             > + Send {
@@ -300,9 +300,9 @@ macro_rules! impl_no_intro_queue {
 
             fn confirm_own_intro(
                 &mut self,
-                _own: &$crate::port::OwnIntroQueue<'_>,
+                _own: &$crate::port::OwnIntroQueue,
                 _names: &pigeon_proto::mailbox_v1::IntroBlobNames,
-                _permit: $crate::port::SendPermit<'_>,
+                _signer: $crate::port::IntroSigner<'_>,
             ) -> impl std::future::Future<Output = Result<(), $crate::error::TransportError>> + Send
             {
                 std::future::ready(Ok(()))
@@ -329,17 +329,17 @@ impl IntroNode for ServedIntro {
 
     fn read_own_intro(
         &mut self,
-        _own: &OwnIntroQueue<'_>,
-        _permit: SendPermit<'_>,
+        _own: &OwnIntroQueue,
+        _signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
         std::future::ready(Ok(self.0.clone()))
     }
 
     fn confirm_own_intro(
         &mut self,
-        _own: &OwnIntroQueue<'_>,
+        _own: &OwnIntroQueue,
         _names: &IntroBlobNames,
-        _permit: SendPermit<'_>,
+        _signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         std::future::ready(Ok(()))
     }
@@ -361,17 +361,17 @@ impl IntroNode for RefusingIntro {
 
     fn read_own_intro(
         &mut self,
-        _own: &OwnIntroQueue<'_>,
-        _permit: SendPermit<'_>,
+        _own: &OwnIntroQueue,
+        _signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
         std::future::ready(Err(self.0.clone()))
     }
 
     fn confirm_own_intro(
         &mut self,
-        _own: &OwnIntroQueue<'_>,
+        _own: &OwnIntroQueue,
         _names: &IntroBlobNames,
-        _permit: SendPermit<'_>,
+        _signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         std::future::ready(Err(self.0.clone()))
     }

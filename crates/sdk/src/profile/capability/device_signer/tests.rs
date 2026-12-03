@@ -15,6 +15,9 @@ use crate::{
     test_seed::PASSWORD,
 };
 
+mod other_account;
+mod permitted;
+
 #[test]
 fn the_signer_and_the_device_state_implement_no_print_copy_serialize_or_default() {
     assert_not_impl!(DeviceSigner, fmt::Debug);

@@ -66,7 +66,7 @@ fn scene_listing(listed: &[Vec<u8>]) -> Scene {
 /// window behind.
 fn scene_with_bundle_at(listed: &[Vec<u8>], offset_secs: i64) -> Scene {
     let clock = manual_clock();
-    let existing = Existing::listing_networks(SEED, listed, clock.as_ref());
+    let mut existing = Existing::listing_networks(SEED, listed, clock.as_ref());
     let created_ms = millis_now(clock.as_ref())
         .checked_add_signed(offset_secs * 1_000)
         .expect("a time after the epoch");
@@ -79,7 +79,7 @@ fn scene_with_bundle_at(listed: &[Vec<u8>], offset_secs: i64) -> Scene {
         Arc::clone(&clock) as Arc<dyn Clock>,
         Arc::clone(&monotonic) as Arc<dyn MonotonicClock>,
     );
-    let (profile_dir, profile) = existing.profile();
+    let (profile_dir, profile) = existing.take_profile();
     Scene {
         clock,
         monotonic,

@@ -21,7 +21,7 @@ use pigeon_core::{
 };
 use pigeon_crypto::{
     clock::Clock,
-    device_bundle::{VerifiedDeviceBundle, sign_device_bundle},
+    device_bundle::VerifiedDeviceBundle,
     identity_records::{
         AccountKeys,
         device_list::{RemoteDevice, VerifiedDeviceList},
@@ -275,16 +275,13 @@ fn resign_bundle(
     kept: &DeviceBundle,
     version: u64,
 ) -> Result<DeviceBundle, SdkError> {
+    let signer = profile.permitted_signer()?;
     let public = VerifiedDeviceBundle::verify(kept, keys, device)
         .and_then(|verified| verified.public_bundle(None))
         .map_err(directory_error)?;
-    sign_device_bundle(
-        profile.signer().interim_auth_key(),
-        own.keys()?,
-        version,
-        &public,
-    )
-    .map_err(directory_error)
+    signer
+        .device_bundle(own.keys()?, version, &public)
+        .map_err(directory_error)
 }
 
 #[cfg(test)]

@@ -66,7 +66,7 @@ pub(super) fn plan(
             ))
         }
         Work::Listing { device_key } => {
-            let key = device_key.public_key().map_err(SdkError::from)?;
+            let key = *device_key;
             refuse_observed_key(listed, &key, served, profile)?;
             Ok(Plan::Sign(
                 listing_change(listed, OwnListChange::ListRecovering(key)),

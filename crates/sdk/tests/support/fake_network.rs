@@ -365,8 +365,8 @@ impl IntroNode for Link {
 
     async fn read_own_intro(
         &mut self,
-        own: &OwnIntroQueue<'_>,
-        _permit: pigeon_sdk::port::SendPermit<'_>,
+        own: &OwnIntroQueue,
+        _signer: pigeon_sdk::port::IntroSigner<'_>,
     ) -> Result<Vec<Vec<u8>>, TransportError> {
         assert_eq!(
             self.class,
@@ -379,9 +379,9 @@ impl IntroNode for Link {
 
     async fn confirm_own_intro(
         &mut self,
-        own: &OwnIntroQueue<'_>,
+        own: &OwnIntroQueue,
         names: &IntroBlobNames,
-        _permit: pigeon_sdk::port::SendPermit<'_>,
+        _signer: pigeon_sdk::port::IntroSigner<'_>,
     ) -> Result<(), TransportError> {
         assert_eq!(
             self.class,

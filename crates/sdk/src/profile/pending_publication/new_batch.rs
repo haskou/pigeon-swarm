@@ -5,15 +5,14 @@
 //! module ([`signed_new_batch`], and [`signed_batch_offering`] for a refill
 //! that offers held keys again), so the id rule exists once.
 
-use pigeon_core::{
-    account::BatchSigner,
-    error::CoreError,
-    registration::{PublicationRoom, signed_batch},
-};
-use pigeon_crypto::{account::AccountId, error::DirectoryError, prekeys::PrivateOneTimePrekeys};
+use pigeon_core::{error::CoreError, registration::PublicationRoom};
+use pigeon_crypto::{error::DirectoryError, prekeys::PrivateOneTimePrekeys};
 use pigeon_proto::directory::{OneTimePrekey, PrekeyBatch};
 
-use crate::{error::SdkError, profile::Profile};
+use crate::{
+    error::SdkError,
+    profile::{Profile, capability::BatchOrder},
+};
 
 /// What a new batch is made for: the node it is signed for, how many keys and
 /// its sequence. A count of 0 is a valid batch (ADR 0014 section 2.6 rule 5).
@@ -32,14 +31,14 @@ pub(in crate::profile::pending_publication) struct BatchFor<'a> {
 /// for a device holding `held` private keys, with random ids it never held or
 /// published, signs their public halves for the node of `batch_for` and returns
 /// the batch with the private halves. The ids are claimed before signing (2.6
-/// rule 4); nothing is written to the sealed set.
+/// rule 4); nothing is written to the sealed set. A removed device claims no id
+/// and signs nothing.
 pub(in crate::profile::pending_publication) fn signed_new_batch(
     profile: &Profile,
-    account_id: &AccountId,
     batch_for: &BatchFor<'_>,
     held: usize,
 ) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), SdkError> {
-    signed_batch_offering(profile, account_id, batch_for, held, &[])
+    signed_batch_offering(profile, batch_for, held, &[])
 }
 
 /// As [`signed_new_batch`], with the public halves `again` of held keys in
@@ -48,26 +47,19 @@ pub(in crate::profile::pending_publication) fn signed_new_batch(
 /// 2.6.1); more is a signing failure.
 pub(in crate::profile::pending_publication) fn signed_batch_offering(
     profile: &Profile,
-    account_id: &AccountId,
     batch_for: &BatchFor<'_>,
     held: usize,
     again: &[OneTimePrekey],
 ) -> Result<(PrekeyBatch, PrivateOneTimePrekeys), SdkError> {
-    let room = PublicationRoom::up_to(held, batch_for.count);
-    let signer = BatchSigner::new(
-        account_id,
-        profile.signer().interim_auth_key(),
-        profile.crypto_device_id(),
-    );
+    let order = BatchOrder {
+        node_peer_id: batch_for.node_peer_id,
+        sequence: batch_for.sequence,
+        room: PublicationRoom::up_to(held, batch_for.count),
+    };
+    // The refusal of a removed device comes before any id is claimed.
+    let signer = profile.permitted_signer()?;
     with_claimed_ids(profile, |is_used| {
-        signed_batch(
-            &signer,
-            batch_for.node_peer_id,
-            batch_for.sequence,
-            again,
-            room,
-            is_used,
-        )
+        signer.prekey_batch(order, again, is_used)
     })
 }
 

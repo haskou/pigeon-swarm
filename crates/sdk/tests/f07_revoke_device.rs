@@ -306,8 +306,8 @@ async fn the_node_refuses_the_intro_read_of_the_revoked_device_when_it_holds_the
     scene.pass_the_rotation_deadline().await;
     assert_eq!(
         scene.second_device_reads_its_intro_queue().await,
-        Read::Denied,
-        "still refused after the rotation"
+        Read::Withheld,
+        "after the rotation the device knows it is removed and signs no read"
     );
 }
 
@@ -332,8 +332,8 @@ async fn the_revoked_device_still_reads_its_own_mailbox() {
     let scene = rotated_scene(Devices::Two).await;
     assert_eq!(
         scene.second_device_reads_its_intro_queue().await,
-        Read::Denied,
-        "precondition: the node already holds the revoking list"
+        Read::Withheld,
+        "precondition: the device already knows it is removed, so it signs no intro read"
     );
     assert_eq!(
         scene.second_device_reads_its_own_mailbox().await,

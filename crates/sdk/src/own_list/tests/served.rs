@@ -30,10 +30,7 @@ async fn a_valid_list_of_another_account_served_after_a_refusal_signs_nothing_on
     let other = Existing::with_seed(OTHER_SEED, &clock);
     let mut devices = DeviceSet::new();
     devices
-        .add(
-            other.account.device_id(),
-            other.device_key.public_key().unwrap(),
-        )
+        .add(other.account.device_id(), other.device_public_key())
         .unwrap();
     let foreign = other.signed_list(5, &devices);
     for op in MULTI_ROUND {

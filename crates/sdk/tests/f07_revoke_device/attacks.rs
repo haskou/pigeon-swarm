@@ -27,7 +27,7 @@ use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_sdk::{
     Messenger,
-    error::TransportError,
+    error::{SdkError, TransportError},
     libp2p_node::{ClassN, ClassU, Libp2pNode},
     port::{IntroNode as _, OutboundNode as _, OwnIntroQueue, OwnMailboxNode as _},
     profile::{InboxError, ReceiveError},
@@ -162,7 +162,12 @@ impl World {
             .await
             .unwrap();
         let queue = OwnIntroQueue::of(&self.second.profile);
-        read_of(node.read_own_intro(&queue, self.sender.permit()).await)
+        let signer = match self.second.profile.intro_signer_for_test() {
+            Ok(signer) => signer,
+            Err(SdkError::OwnDeviceRemoved) => return Read::Withheld,
+            Err(other) => return Read::Other(other.to_string()),
+        };
+        read_of(node.read_own_intro(&queue, signer).await)
     }
 
     /// The second device reads its own mailbox at the node that holds it.

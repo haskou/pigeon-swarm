@@ -26,7 +26,6 @@ use super::{
 };
 use crate::{
     error::{SdkError, TransportError},
-    mailbox_vault::MailboxVault as _,
     messenger::timestamp_ms,
     port::{IntroNode, OwnIntroQueue, OwnMailboxNode},
 };
@@ -113,7 +112,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         }
     }
 
-    /// One `ConfirmIntro`, behind the removed-state permit.
+    /// One `ConfirmIntro`, signed by the signer of a device that is not removed.
     async fn confirm_intro(&mut self, batch: &[Digest]) -> Result<(), SdkError> {
         let names = IntroBlobNames::new(
             batch
@@ -122,11 +121,11 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                 .collect(),
         )
         .map_err(TransportError::request)?;
-        let permit = self.profile.refuse_when_removed()?;
+        let signer = self.profile.permitted_signer()?.intro_signer();
         let queue = OwnIntroQueue::of(self.profile);
         Ok(self
             .intro_node
-            .confirm_own_intro(&queue, &names, permit)
+            .confirm_own_intro(&queue, &names, signer)
             .await?)
     }
 }

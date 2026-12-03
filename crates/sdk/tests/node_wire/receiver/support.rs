@@ -260,12 +260,11 @@ pub async fn mailbox_blobs(address: &str, contact: &Contact) -> Vec<Vec<u8>> {
 /// The blobs of the intro queue of `contact` at `address`, on a connection of
 /// its own.
 pub async fn intro_blobs(address: &str, contact: &Contact) -> Vec<Vec<u8>> {
-    let sender = TestSender::new();
     let mut node = Libp2pNode::<ClassN>::connect(address).await.unwrap();
     pigeon_sdk::port::IntroNode::read_own_intro(
         &mut node,
         &OwnIntroQueue::of(&contact.profile),
-        sender.permit(),
+        contact.profile.intro_signer_for_test().unwrap(),
     )
     .await
     .unwrap()

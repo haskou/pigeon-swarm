@@ -6,8 +6,9 @@
 //! [`Profile::send_linking`] builds the parts that
 //! [`ExistingDevice::send`](crate::linking::ExistingDevice::send) takes and
 //! runs that send on the profile's one linking state ([`Profile::linking`]):
-//! the [`OwnDevice`] (the account from the kept seed, its device key and its
-//! published records, handed out only while settled; ADR 0025 A9), the own
+//! the [`OwnDevice`] (the account from the kept seed and its published records,
+//! handed out only while settled; ADR 0025 A9; the device key stays in the
+//! profile and signs only at the seal), the own
 //! write grant of every mailbox this device holds, one per network (spec
 //! section 3.8.7; those of a network the `IdentityDoc` does not list are
 //! dropped), and every grant the account received. The password gate stays: the
@@ -15,6 +16,7 @@
 //! before it checks anything else. The refusals of a removed or standby device
 //! are the send's own.
 
+use pigeon_crypto::error::CryptoError;
 use pigeon_store::own_mailboxes;
 
 use super::{Profile, UserAuthorization};
@@ -52,12 +54,11 @@ impl Profile {
             records.records_to_hand_out().map_err(device_unreadable)?;
         let own = OwnDevice {
             account: &account,
-            device_key: self.signer().interim_auth_key(),
             identity_doc,
             device_list,
             verified_device_list: records.device_list(),
         };
-        let mut grants = self.own_write_grants(own.grant_sender()?)?;
+        let mut grants = self.own_write_grants(self.own_grant_sender()?)?;
         grants.extend(
             self.received_grants()
                 .map_err(|_| SendError::unreadable(OwnProfilePart::ReceivedGrants, None))?,
@@ -66,6 +67,22 @@ impl Profile {
         // The send holds the node connection and the sealed provisioning
         // across its awaits; boxed, this future carries a pointer to them.
         Box::pin(linking.send(offer, authorization, self, &own, grants)).await
+    }
+
+    /// The sender address of this device's own grants in the payload (ADR 0025
+    /// section 2.8.2: the existing device's own write grants are entries whose
+    /// sender is itself): the account id the profile derived at open and the
+    /// `pigeon-crypto` hash of this device's canonical public key, never read
+    /// back from stored text.
+    ///
+    /// # Errors
+    /// [`CryptoError`] if the device key cannot be derived, which an honest key
+    /// never causes.
+    pub(crate) fn own_grant_sender(&self) -> Result<GrantSender, CryptoError> {
+        Ok(GrantSender::of_crypto_key(
+            self.account_id(),
+            &self.signer.public_key()?,
+        ))
     }
 
     /// The write grant of each mailbox this device holds, one per network,

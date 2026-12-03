@@ -264,11 +264,13 @@ impl Household {
 
     /// `B` reads its intro queue at the node, signed with its device key.
     async fn second_reads_intro(&self) -> Answer {
-        let sender = support::TestSender::new();
         let mut node = Libp2pNode::<ClassN>::connect(&self.address).await.unwrap();
         answer_of(
-            node.read_own_intro(&OwnIntroQueue::of(&self.second), sender.permit())
-                .await,
+            node.read_own_intro(
+                &OwnIntroQueue::of(&self.second),
+                self.second.intro_signer_for_test().unwrap(),
+            )
+            .await,
         )
     }
 

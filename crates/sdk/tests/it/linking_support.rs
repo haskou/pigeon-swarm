@@ -152,7 +152,6 @@ async fn provision_and_reply(
             existing.profile,
             &OwnDevice {
                 account: existing.handle,
-                device_key: existing.profile.device_key_for_test(),
                 identity_doc,
                 device_list,
                 verified_device_list: records.device_list(),

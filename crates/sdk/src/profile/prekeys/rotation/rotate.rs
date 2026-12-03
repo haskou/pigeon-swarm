@@ -10,7 +10,7 @@ use pigeon_core::registration::{
     resign::{SignedFloor, successor},
     rotation_record::RotationRecord,
 };
-use pigeon_crypto::{device_bundle::sign_device_bundle, prekeys::PrivatePrekeys};
+use pigeon_crypto::prekeys::PrivatePrekeys;
 use pigeon_proto::directory::DeviceBundle;
 use pigeon_store::{
     error::{PrekeyError, StoreError},
@@ -87,6 +87,7 @@ impl Profile {
         prekeys: &mut PrivatePrekeys,
         version: u64,
     ) -> Result<DeviceBundle, RotationError> {
+        let signer = self.permitted_signer().map_err(RotationError::Sdk)?;
         let account = self.stored_account()?;
         let public = {
             let identity = account.identity().map_err(ProfileError::from)?;
@@ -95,7 +96,8 @@ impl Profile {
                 .map_err(ProfileError::from)?
         };
         let keys = account.keys().map_err(SdkError::from)?;
-        sign_device_bundle(self.signer().interim_auth_key(), keys, version, &public)
+        signer
+            .device_bundle(keys, version, &public)
             .map_err(|error| RotationError::Sdk(directory_error(error)))
     }
 }

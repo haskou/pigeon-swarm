@@ -43,6 +43,8 @@ use crate::{
     scripted::ScriptedNode,
 };
 
+mod removed;
+
 #[test]
 fn only_a_stale_answer_is_read_as_one_and_its_floor_is_passed_on() {
     let refused = |code, current| TransportError::DirectoryRefused { code, current };

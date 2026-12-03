@@ -122,7 +122,7 @@ async fn carrying_the_second_list() -> (Scene, Vec<u8>) {
 /// initiator, the existing device of the scene.
 fn revoking_the_initiator(scene: &Scene, version: u64) -> Vec<u8> {
     let existing = &scene.existing;
-    let initiator = existing.device_key.public_key().expect("public key");
+    let initiator = existing.device_public_key();
     let mut devices = existing.verified_list.devices().clone();
     devices.revoke(&initiator).expect("revoked");
     existing.signed_list(version, &devices)

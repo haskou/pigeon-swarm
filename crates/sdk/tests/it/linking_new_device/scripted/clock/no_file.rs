@@ -2,10 +2,10 @@
 //! scripted half (property I1): from the invitation to every exit before the
 //! reply, the new device opens no file.
 //!
-//! The node is scripted and the existing device holds no profile between two
-//! steps (it opens one inside each provisioning and drops it), so the files
-//! the process holds open at the start of a test are the ones it holds at every
-//! step: a regular file held open at a step was opened by the new device. The
+//! The node is scripted and the existing device keeps its profile, and so its
+//! file, from before the files are listed, so the files the process holds open
+//! at the start of a test are the ones it holds at every step: a regular file
+//! held open at a step was opened by the new device. The
 //! steps from the reply to the activation run on the real wire in
 //! `memory_draft::no_file`.
 
@@ -14,8 +14,24 @@ use std::time::Duration;
 use pigeon_crypto::mothers;
 use pigeon_sdk::linking::{LinkingState, Watch, WipeReason, Withdrawal};
 
-use super::{Existing, Scene, scene};
+use super::{Existing, Scene, manual_clock, scene_of};
 use crate::linking_new_device::open_files::OpenFiles;
+
+/// A scene, and the files held once its existing device exists. That device
+/// keeps its profile, and so its file, for the whole test; the checks look for
+/// the files that the new device opens.
+async fn watched_scene() -> (OpenFiles, Scene) {
+    let clock = manual_clock();
+    let existing = Existing::new(clock.as_ref());
+    let files = OpenFiles::now().await;
+    (files, scene_of(clock, existing).await)
+}
+
+/// As [`watched_scene`], with the provisioning of its existing device accepted.
+async fn watched_accepted() -> (OpenFiles, Scene) {
+    let (files, scene) = watched_scene().await;
+    (files, Scene::accept(scene).await)
+}
 
 /// The linking is over and holds nothing it received or made.
 fn assert_over(scene: &Scene) {
@@ -27,8 +43,7 @@ fn assert_over(scene: &Scene) {
 
 #[tokio::test]
 async fn the_new_device_opens_no_file_from_the_invitation_to_the_reply_cut_off() {
-    let files = OpenFiles::now().await;
-    let mut scene = scene().await;
+    let (files, mut scene) = watched_scene().await;
     files
         .assert_none_opened("the invitation is published")
         .await;
@@ -62,8 +77,7 @@ async fn the_new_device_opens_no_file_from_the_invitation_to_the_reply_cut_off()
 
 #[tokio::test]
 async fn a_cancel_while_inviting_leaves_no_file() {
-    let files = OpenFiles::now().await;
-    let mut scene = scene().await;
+    let (files, mut scene) = watched_scene().await;
     scene.linking.cancel_handle().cancel();
 
     assert_eq!(
@@ -77,10 +91,12 @@ async fn a_cancel_while_inviting_leaves_no_file() {
 
 #[tokio::test]
 async fn two_accounts_answering_leave_no_file() {
+    let clock = manual_clock();
+    let existing = Existing::new(clock.as_ref());
+    let other = Existing::with_seed(mothers::provisioning_b(), clock.as_ref());
     let files = OpenFiles::now().await;
-    let mut scene = scene().await;
+    let mut scene = scene_of(clock, existing).await;
     scene.provision_from(&scene.existing).await;
-    let other = Existing::with_seed(mothers::provisioning_b(), scene.clock.as_ref());
     scene.provision_from(&other).await;
 
     assert_eq!(scene.linking.poll().await, Ok(Watch::AnotherDeviceAnswered));
@@ -91,8 +107,7 @@ async fn two_accounts_answering_leave_no_file() {
 
 #[tokio::test]
 async fn a_cancel_after_the_acceptance_leaves_no_file() {
-    let files = OpenFiles::now().await;
-    let mut scene = Scene::accepted().await;
+    let (files, mut scene) = watched_accepted().await;
     files
         .assert_none_opened("the provisioning is accepted")
         .await;
@@ -107,8 +122,7 @@ async fn a_cancel_after_the_acceptance_leaves_no_file() {
 
 #[tokio::test]
 async fn the_hard_cap_leaves_no_file() {
-    let files = OpenFiles::now().await;
-    let mut scene = Scene::accepted().await;
+    let (files, mut scene) = watched_accepted().await;
     scene.monotonic.advance(Duration::from_mins(12));
 
     assert_eq!(
@@ -122,8 +136,7 @@ async fn the_hard_cap_leaves_no_file() {
 
 #[tokio::test]
 async fn a_linking_dropped_while_it_holds_the_secrets_leaves_no_file() {
-    let files = OpenFiles::now().await;
-    let scene = Scene::accepted().await;
+    let (files, scene) = watched_accepted().await;
     assert!(scene.linking.holds_secrets());
 
     drop(scene);

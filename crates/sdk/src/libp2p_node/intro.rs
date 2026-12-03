@@ -30,7 +30,7 @@ use pigeon_proto::{
 use super::{ClassN, Libp2pNode, unexpected};
 use crate::{
     error::{IntroSendError, TransportError},
-    port::{IntroNode, OwnIntroQueue, SendPermit},
+    port::{IntroNode, IntroSigner, OwnIntroQueue, SendPermit},
 };
 
 /// The smallest blob a node stores in an intro queue: one byte more than the
@@ -73,7 +73,7 @@ fn put_request(device: &RemoteDevice, ticket: IntroTicket, blob: Vec<u8>) -> Req
 }
 
 /// The request for the "intro read" nonce of the own queue.
-fn read_challenge_request(own: &OwnIntroQueue<'_>) -> Request {
+fn read_challenge_request(own: &OwnIntroQueue) -> Request {
     let queue = intro_queue_key(own.account_id().as_bytes(), own.device_id().get());
     Request::Challenge(ChallengeRequest::IntroRead(queue))
 }
@@ -85,12 +85,12 @@ fn read_challenge_request(own: &OwnIntroQueue<'_>) -> Request {
 /// [`TransportError::Proof`] when the proof cannot be built, for example for an
 /// empty or over-long peer id.
 fn read_request(
-    own: &OwnIntroQueue<'_>,
+    own: &OwnIntroQueue,
+    signer: IntroSigner<'_>,
     node_peer_id: &[u8],
     nonce: ChallengeNonce,
 ) -> Result<Request, TransportError> {
-    let proof = own
-        .intro_signer()
+    let proof = signer
         .sign_intro_read(node_peer_id, &nonce)
         .map_err(TransportError::Proof)?;
     Ok(Request::ReadIntro(ReadIntro {
@@ -109,13 +109,13 @@ fn read_request(
 /// [`TransportError::Proof`] when the proof cannot be built, for example for an
 /// empty or over-long peer id.
 fn confirm_request(
-    own: &OwnIntroQueue<'_>,
+    own: &OwnIntroQueue,
+    signer: IntroSigner<'_>,
     node_peer_id: &[u8],
     nonce: ChallengeNonce,
     names: &IntroBlobNames,
 ) -> Result<Request, TransportError> {
-    let proof = own
-        .intro_signer()
+    let proof = signer
         .sign_intro_confirm(node_peer_id, &nonce, names)
         .map_err(TransportError::Proof)?;
     Ok(Request::ConfirmIntro(ConfirmIntro {
@@ -192,7 +192,7 @@ impl Libp2pNode<ClassN> {
     /// The one-time nonce for a read of the own queue.
     async fn own_intro_nonce(
         &mut self,
-        own: &OwnIntroQueue<'_>,
+        own: &OwnIntroQueue,
     ) -> Result<ChallengeNonce, TransportError> {
         match self
             .connection
@@ -220,25 +220,25 @@ impl IntroNode for Libp2pNode<ClassN> {
 
     async fn read_own_intro(
         &mut self,
-        own: &OwnIntroQueue<'_>,
-        _permit: SendPermit<'_>,
+        own: &OwnIntroQueue,
+        signer: IntroSigner<'_>,
     ) -> Result<Vec<Vec<u8>>, TransportError> {
         let nonce = self.own_intro_nonce(own).await?;
         // The peer id is the one the handshake of this connection proved.
-        let request = read_request(own, &Self::node_peer_id(self), nonce)?;
+        let request = read_request(own, signer, &Self::node_peer_id(self), nonce)?;
         let response = self.connection.request(request.into()).await?;
         blobs_of(response)
     }
 
     async fn confirm_own_intro(
         &mut self,
-        own: &OwnIntroQueue<'_>,
+        own: &OwnIntroQueue,
         names: &IntroBlobNames,
-        _permit: SendPermit<'_>,
+        signer: IntroSigner<'_>,
     ) -> Result<(), TransportError> {
         // The nonce of the read is spent: the confirm redeems one of its own.
         let nonce = self.own_intro_nonce(own).await?;
-        let request = confirm_request(own, &Self::node_peer_id(self), nonce, names)?;
+        let request = confirm_request(own, signer, &Self::node_peer_id(self), nonce, names)?;
         match self.connection.request(request.into()).await? {
             Response::ConfirmIntro => Ok(()),
             other => Err(unexpected(&other)),
@@ -248,6 +248,7 @@ impl IntroNode for Libp2pNode<ClassN> {
 
 #[cfg(test)]
 mod tests {
+    use crate::profile::devices::own_observation::tests::Scene;
     use crate::test_seed::device_id;
     use pigeon_core::account::Account;
     use pigeon_crypto::intro_read_proof::IntroReadProof;
@@ -271,8 +272,6 @@ mod tests {
     /// An account that lists two devices, the way a contact's verified list does.
     struct Contact {
         account_id: AccountId,
-        first_key: DeviceAuthKey,
-        second_key: DeviceAuthKey,
         list: VerifiedDeviceList,
     }
 
@@ -293,8 +292,6 @@ mod tests {
         let list = VerifiedDeviceList::verify(&bytes, signer.keys(), None).unwrap();
         Contact {
             account_id: account.account_id().unwrap(),
-            first_key,
-            second_key,
             list,
         }
     }
@@ -338,77 +335,84 @@ mod tests {
 
     #[test]
     fn a_read_challenge_is_for_the_queue_key_of_the_own_account_and_device() {
-        let contact = contact();
-        let own = OwnIntroQueue::for_test(contact.account_id, device_id(2), &contact.second_key);
+        let scene = Scene::new();
+        let own = OwnIntroQueue::of(&scene.profile);
 
         let request = read_challenge_request(&own);
 
-        let expected = intro_queue_key(contact.account_id.as_bytes(), 2);
+        let expected = intro_queue_key(scene.account_id().as_bytes(), scene.own_id().get());
         assert_eq!(
             request,
             Request::Challenge(ChallengeRequest::IntroRead(expected))
         );
         assert_ne!(
             expected,
-            intro_queue_key(contact.account_id.as_bytes(), 1),
-            "the queue of device 1 is another queue"
+            intro_queue_key(scene.account_id().as_bytes(), scene.own_id().get() + 1),
+            "the queue of another device is another queue"
         );
     }
 
     #[test]
     fn a_read_names_the_own_device_and_its_proof_verifies_for_that_device_only() {
-        let contact = contact();
-        let own = OwnIntroQueue::for_test(contact.account_id, device_id(2), &contact.second_key);
+        let scene = Scene::new();
+        let own = OwnIntroQueue::of(&scene.profile);
+        let signer = scene.profile.intro_signer_for_test().unwrap();
         let nonce = ChallengeNonce::new(NONCE);
 
-        let request = read_request(&own, NODE_PEER_ID, nonce).unwrap();
+        let request = read_request(&own, signer, NODE_PEER_ID, nonce).unwrap();
 
         let Request::ReadIntro(read) = request else {
             panic!("a read request was expected");
         };
-        assert_eq!(read.account_id, *contact.account_id.as_bytes());
-        assert_eq!(read.device_id, 2);
+        let (account, id) = (scene.account_id(), scene.own_id());
+        assert_eq!(read.account_id, *account.as_bytes());
+        assert_eq!(read.device_id, id.get());
         assert_eq!(read.challenge_nonce, nonce);
         let proof = IntroReadProof::from_bytes(&read.auth_proof).unwrap();
-        let key = contact.second_key.public_key().unwrap();
-        let account = &contact.account_id;
+        let key = scene.own_key();
         assert_eq!(
-            proof.verify(&key, NODE_PEER_ID, account, device_id(2), &nonce),
+            proof.verify(&key, NODE_PEER_ID, &account, id, &nonce),
             Ok(())
         );
         assert!(
             proof
-                .verify(&key, NODE_PEER_ID, account, device_id(1), &nonce)
+                .verify(
+                    &key,
+                    NODE_PEER_ID,
+                    &account,
+                    device_id(id.get() + 1),
+                    &nonce
+                )
                 .is_err(),
-            "the proof is for device 2 only"
+            "the proof is for the own device only"
         );
         assert!(
             proof
-                .verify(&key, b"another node", account, device_id(2), &nonce)
+                .verify(&key, b"another node", &account, id, &nonce)
                 .is_err(),
             "the proof is for the node it was signed for only"
         );
     }
 
     #[test]
-    fn a_read_is_signed_by_the_key_of_the_queue_and_not_by_another_key_of_the_account() {
-        let contact = contact();
-        let own = OwnIntroQueue::for_test(contact.account_id, device_id(1), &contact.first_key);
+    fn a_read_is_signed_by_the_key_of_the_profile_and_not_by_another_key() {
+        let scene = Scene::new();
+        let own = OwnIntroQueue::of(&scene.profile);
+        let signer = scene.profile.intro_signer_for_test().unwrap();
         let nonce = ChallengeNonce::new(NONCE);
 
-        let Ok(Request::ReadIntro(read)) = read_request(&own, NODE_PEER_ID, nonce) else {
+        let Ok(Request::ReadIntro(read)) = read_request(&own, signer, NODE_PEER_ID, nonce) else {
             panic!("a read request was expected");
         };
 
         let proof = IntroReadProof::from_bytes(&read.auth_proof).unwrap();
-        let other_key = contact.second_key.public_key().unwrap();
         assert!(
             proof
                 .verify(
-                    &other_key,
+                    &pigeon_crypto::mothers::device_auth_public_key(),
                     NODE_PEER_ID,
-                    &contact.account_id,
-                    device_id(1),
+                    &scene.account_id(),
+                    scene.own_id(),
                     &nonce
                 )
                 .is_err()
@@ -417,10 +421,11 @@ mod tests {
 
     #[test]
     fn a_read_with_an_empty_node_peer_id_builds_no_proof() {
-        let contact = contact();
-        let own = OwnIntroQueue::for_test(contact.account_id, device_id(1), &contact.first_key);
+        let scene = Scene::new();
+        let own = OwnIntroQueue::of(&scene.profile);
+        let signer = scene.profile.intro_signer_for_test().unwrap();
 
-        let result = read_request(&own, &[], ChallengeNonce::new(NONCE));
+        let result = read_request(&own, signer, &[], ChallengeNonce::new(NONCE));
 
         assert!(matches!(result, Err(TransportError::Proof(_))));
     }

@@ -4,11 +4,8 @@
 
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
 use pigeon_crypto::{
-    account::AccountId,
-    device::DeviceId,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
-    identity_records::AccountKeys,
-    local_protection::MonotonicClock,
+    account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey,
+    identity_records::AccountKeys, local_protection::MonotonicClock,
 };
 
 use crate::{
@@ -126,7 +123,7 @@ pub(crate) enum OwnListOperation<'a> {
         /// The typed seed.
         proof: TypedSeedProof,
         /// The device key to list.
-        device_key: &'a DeviceAuthKey,
+        device_key: DeviceAuthPublicKey,
         /// The list the node served when the recovery began.
         first: &'a VerifiedOwnList,
     },
@@ -182,7 +179,7 @@ pub(super) enum Work<'a> {
     /// A revocation the user confirmed, of another device or of this one.
     Revoke(RevocationWitness),
     Listing {
-        device_key: &'a DeviceAuthKey,
+        device_key: DeviceAuthPublicKey,
     },
     Finish,
     GiveUp,

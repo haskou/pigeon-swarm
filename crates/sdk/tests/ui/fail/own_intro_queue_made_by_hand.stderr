@@ -1,11 +1,9 @@
-error[E0451]: fields `account_id`, `device_id` and `auth_key` of struct `OwnIntroQueue` are private
-  --> tests/ui/fail/own_intro_queue_made_by_hand.rs:15:9
+error[E0451]: fields `account_id` and `device_id` of struct `OwnIntroQueue` are private
+  --> tests/ui/fail/own_intro_queue_made_by_hand.rs:11:9
    |
-14 |     OwnIntroQueue {
+10 |     OwnIntroQueue {
    |     ------------- in this type
-15 |         account_id,
+11 |         account_id,
    |         ^^^^^^^^^^ private field
-16 |         device_id,
+12 |         device_id,
    |         ^^^^^^^^^ private field
-17 |         auth_key,
-   |         ^^^^^^^^ private field

@@ -59,7 +59,7 @@ use crate::{
     mailbox_vault::MailboxVault as _,
     messenger::{Opens, ProfileOpens, Receiver},
     peer::fetch_verified_bundle,
-    port::{IntroNode, OutboundNode, OwnIntroQueue, PutPermit, SendPermit},
+    port::{IntroNode, IntroSigner, OutboundNode, OwnIntroQueue, PutPermit, SendPermit},
     profile::{
         Profile, ReceiveError, Received,
         devices::grants::gate::{Held, IntroAnswer, delete_session_row, session_row},
@@ -437,19 +437,19 @@ impl IntroNode for Outbound {
 
     fn read_own_intro(
         &mut self,
-        own: &OwnIntroQueue<'_>,
-        permit: SendPermit<'_>,
+        own: &OwnIntroQueue,
+        signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        self.named.read_own_intro(own, permit)
+        self.named.read_own_intro(own, signer)
     }
 
     fn confirm_own_intro(
         &mut self,
-        own: &OwnIntroQueue<'_>,
+        own: &OwnIntroQueue,
         names: &IntroBlobNames,
-        permit: SendPermit<'_>,
+        signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        self.named.confirm_own_intro(own, names, permit)
+        self.named.confirm_own_intro(own, names, signer)
     }
 }
 

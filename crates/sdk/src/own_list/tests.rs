@@ -229,7 +229,7 @@ impl Bench {
             &subject,
             OwnListOperation::RecoveryListing {
                 proof,
-                device_key: self.scene.profile.device_key_for_test(),
+                device_key: self.scene.own_key(),
                 first: &first,
             },
         )

@@ -129,6 +129,9 @@ pub enum Read {
     },
     /// Exactly the wire status `DENIED`.
     Denied,
+    /// The device signed nothing: it knows it is removed (ADR 0027 section 2.4),
+    /// so no request reached the node.
+    Withheld,
     /// Any other wire status or failure, by name.
     Other(String),
 }

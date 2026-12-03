@@ -312,15 +312,13 @@ impl Scene {
             &wrong_write_key,
             world.mailbox.registration_version(),
         );
-        let (_profile_directory, profile, authorization) =
-            support::confirmed_profile_for_seed(SEED_TEXT);
         existing_device
             .lock()
             .await
             .send(
                 confirmed,
-                authorization,
-                &profile,
+                world.existing.authorization(),
+                &world.existing.profile(),
                 &world.existing.own(),
                 vec![
                     CarriedGrant::new(decoy_sender, decoy_grant),

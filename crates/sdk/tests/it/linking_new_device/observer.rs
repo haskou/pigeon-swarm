@@ -126,16 +126,14 @@ impl LinkingNode for HookedNode {
 /// account the linking is for) or the observer (who has only the code).
 struct Party {
     existing: Arc<Existing>,
-    seed: &'static [u8; 64],
     holder: Arc<LinkingHolder>,
 }
 
-/// An existing device of the account `existing` made from `seed`, with a linking
-/// state of its own.
-fn party(existing: Arc<Existing>, seed: &'static [u8; 64]) -> Party {
+/// An existing device of the account `existing`, with a linking state of its
+/// own.
+fn party(existing: Arc<Existing>) -> Party {
     Party {
         existing,
-        seed,
         holder: Arc::new(LinkingHolder::new(
             Arc::new(SystemClock),
             Arc::new(ManualMonotonic::stopped()) as Arc<dyn MonotonicClock>,
@@ -186,14 +184,13 @@ impl Party {
 
     /// E9, with the error it ends in.
     async fn try_send(&self, confirmed: Confirmed, mailbox: &OwnMailbox) -> Result<(), SendError> {
-        let (_directory, profile, authorization) = support::confirmed_profile_for_seed(self.seed);
         self.holder
             .lock()
             .await
             .send(
                 confirmed,
-                authorization,
-                &profile,
+                self.existing.authorization(),
+                &self.existing.profile(),
                 &self.existing.own(),
                 vec![self.grant(mailbox)],
             )
@@ -274,8 +271,8 @@ impl Observation {
         let observer_profile = TestProfile::new();
         let observer_mailbox = registered_mailbox(&observer_profile, &world.addresses[1]).await;
         Self {
-            user: party(Arc::clone(&world.existing), SEED_TEXT),
-            observer: party(observer_existing, OBSERVER_SEED),
+            user: party(Arc::clone(&world.existing)),
+            observer: party(observer_existing),
             observer_mailbox,
             _observer_profile: observer_profile,
             world,
@@ -302,22 +299,19 @@ impl Observation {
     /// when the new device asks the node to withdraw the invitation (N7), that
     /// is after it judged the queue and decided.
     fn arm_the_users_send_at_the_withdrawal(&self, confirmed: Confirmed) {
-        let (directory, profile, authorization) =
-            support::confirmed_profile_for_seed(self.user.seed);
         let grant = self.user.grant(&self.world.mailbox);
         let holder = Arc::clone(&self.user.holder);
         let existing = Arc::clone(&self.user.existing);
         let runtime = tokio::runtime::Handle::current();
         let send: Hook = Box::new(move || {
-            let _directory = directory;
             runtime.block_on(async {
                 holder
                     .lock()
                     .await
                     .send(
                         confirmed,
-                        authorization,
-                        &profile,
+                        existing.authorization(),
+                        &existing.profile(),
                         &existing.own(),
                         vec![grant],
                     )

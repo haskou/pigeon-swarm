@@ -19,11 +19,11 @@ use pigeon_core::outbound::OutboundConversation;
 use pigeon_crypto::{error::DirectoryError, identity_records::device_list::RemoteDevice};
 use pigeon_store::sessions::SessionRows;
 
-use super::{Profile, SendingDevice, before_send_commit};
+use super::{Profile, before_send_commit};
 use crate::{
     error::SdkError,
     profile::{
-        devices::grants::send::SendContent,
+        devices::{grants::send::SendContent, own_records::PublishedRecords},
         directory::{holder::same_holder, stored_contacts::ReadContact, trust::send_gate_in},
         sessions::session_commit_error,
     },
@@ -71,11 +71,11 @@ impl Profile {
         &self,
         conversation: &mut OutboundConversation,
         content: &SendContent<'_>,
-        sending: &SendingDevice<'_>,
+        own_records: &PublishedRecords,
         (basis, device): (&ReadContact, &RemoteDevice),
     ) -> Result<Vec<u8>, SdkError> {
         ensure_holder(basis, device)?;
-        let blob = self.seal_content(conversation, content, sending, (basis, device))?;
+        let blob = self.seal_content(conversation, content, own_records, (basis, device))?;
         before_send_commit();
         let mut blocked = None;
         self.commit_on_unchanged_contact(basis, |transaction| {

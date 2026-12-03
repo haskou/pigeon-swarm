@@ -20,7 +20,6 @@ use super::{
 };
 use crate::{
     directory::DirectoryClient,
-    error::SdkError,
     port::DirectoryNode,
     profile::{
         Profile,
@@ -209,10 +208,9 @@ impl<'a> Run<'a> {
     /// A recovery's listing never lists its key beside another key that holds
     /// its id and is not revoked (ADR 0025 2.8.4): the served list shows it.
     fn refuse_taken_id(&self) -> Result<(), OwnListError> {
-        let Work::Listing { device_key } = &self.work else {
+        let Work::Listing { device_key: own } = self.work else {
             return Ok(());
         };
-        let own = device_key.public_key().map_err(SdkError::from)?;
         match self
             .served
             .devices()

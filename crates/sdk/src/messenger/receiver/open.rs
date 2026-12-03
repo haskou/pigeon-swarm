@@ -20,7 +20,6 @@ use super::{
 use crate::{
     error::SdkError,
     linking::{InboxOutcome, answer_is_full},
-    mailbox_vault::MailboxVault as _,
     port::{IntroNode, OwnIntroQueue, OwnMailboxNode},
     profile::{
         InboxError, ProfileInbox, ReceiveError,
@@ -110,9 +109,9 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         let blobs = match source {
             BlobSource::Mailbox => self.mailbox_node.fetch(self.mailbox.mailbox_key()).await?,
             BlobSource::IntroQueue => {
-                let permit = self.profile.refuse_when_removed()?;
+                let signer = self.profile.permitted_signer()?.intro_signer();
                 let queue = OwnIntroQueue::of(self.profile);
-                self.intro_node.read_own_intro(&queue, permit).await?
+                self.intro_node.read_own_intro(&queue, signer).await?
             }
         };
         let full = answer_is_full(&blobs);

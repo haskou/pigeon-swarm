@@ -1,7 +1,7 @@
 error[E0624]: method `signer` is private
- --> tests/ui/fail/profile_device_is_crate_private.rs:8:21
+ --> tests/ui/fail/profile_signer_is_crate_private.rs:7:21
   |
-8 |     let _ = profile.signer();
+7 |     let _ = profile.signer();
   |                     ^^^^^^ private method
   |
  ::: src/profile.rs

@@ -1096,6 +1096,7 @@ fn mothers::flipped_device_list(record:&[u8],half:SignatureHalf)->Vec<u8>
 fn mothers::flipped_identity_doc(record:&[u8],half:SignatureHalf)->Vec<u8>
 fn mothers::flipped_profile(record:&[u8],half:SignatureHalf)->Vec<u8>
 fn mothers::flipped_signature(signature:&RecordSignature,half:SignatureHalf)->RecordSignature
+fn mothers::re_signed_device_bundle(mut bundle:DeviceBundle,key:&DeviceAuthKey)->DeviceBundle
 fn mothers::seed_a()->Result<Seed,SeedError>
 fn mothers::seed_b()->Result<Seed,SeedError>
 fn mothers::seed_c()->Result<Seed,SeedError>

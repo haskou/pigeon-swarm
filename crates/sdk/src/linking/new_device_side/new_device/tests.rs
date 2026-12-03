@@ -91,17 +91,14 @@ impl Scene {
         let confirmed = offer.confirm_displayed_match();
         let sender = GrantSender::of_device(
             &existing.account.account_id().expect("account id"),
-            &SdkDeviceAuthPublicKey::from_crypto(
-                existing.device_key.public_key().expect("public key"),
-            ),
+            &SdkDeviceAuthPublicKey::from_crypto(existing.device_public_key()),
         );
         let grants = vec![CarriedGrant::new(sender, write_grant(b"public"))];
-        let (_profile_directory, profile) = existing.profile();
         device
             .send(
                 confirmed,
                 UserAuthorization::for_test(&existing.account),
-                &profile,
+                existing.profile(),
                 &existing.own(),
                 grants,
             )

@@ -88,7 +88,7 @@ fn the_new_key_and_no_grants() -> (
 /// The list the existing device signed at `version` with its own key revoked.
 fn list_revoking_the_initiator(existing: &Existing, version: u64) -> Vec<u8> {
     let mut devices = existing.verified_list.devices().clone();
-    let own_key = existing.device_key.public_key().expect("public key");
+    let own_key = existing.device_public_key();
     devices.revoke(&own_key).expect("revoked");
     assert_eq!(
         devices.status(&own_key),
@@ -236,7 +236,7 @@ async fn a_reply_with_a_grant_for_the_initiator_is_put_once() {
     let new = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
     let sender = GrantSender::of_device(
         &existing.account.account_id().expect("account id"),
-        &SdkDeviceAuthPublicKey::from_crypto(existing.device_key.public_key().expect("public key")),
+        &SdkDeviceAuthPublicKey::from_crypto(existing.device_public_key()),
     );
     let grants = vec![CarriedGrant::new(sender, write_grant(b"public"))];
     let provisioning = accepted_provisioning(&existing, &new, grants, &clock);

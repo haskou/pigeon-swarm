@@ -87,15 +87,22 @@ impl Unfinished {
         Ok(DirectoryClient::new(node))
     }
 
-    pub(super) fn context<'a>(&'a self, profile: &'a Profile) -> ListingContext<'a> {
-        ListingContext {
+    /// The listing context of `profile`.
+    ///
+    /// # Errors
+    /// [`SdkError::Crypto`] when the derived device key is not canonical.
+    pub(super) fn context<'a>(
+        &'a self,
+        profile: &'a Profile,
+    ) -> Result<ListingContext<'a>, SdkError> {
+        Ok(ListingContext {
             account: &self.account,
             account_id: &self.account_id,
             keys: self.identity_doc.keys(),
-            device_key: profile.signer().interim_auth_key(),
+            device_key: profile.signer().public_key()?,
             profile,
             identity_doc_bytes: &self.identity_doc_bytes,
-        }
+        })
     }
 }
 
@@ -154,7 +161,7 @@ pub(super) async fn ensure_leftover_unlisted<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     context: &ListingContext<'_>,
 ) -> Result<(), RecoveryError> {
-    let own_key = context.device_key.public_key().map_err(SdkError::from)?;
+    let own_key = context.device_key;
     let served = fetch_served(directory, context.profile, &context.subject()).await?;
     match standing_of(
         served.devices(),

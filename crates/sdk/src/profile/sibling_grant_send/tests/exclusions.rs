@@ -5,11 +5,16 @@
 //! by its bundle: the step fetches no bundle (spends no one-time prekey) for a
 //! device it does not send to.
 
+use std::{cell::Cell, rc::Rc};
+
+use pigeon_core::payload::SizeClass;
 use pigeon_crypto::{device::DeviceId, identity_records::device_list::DeviceSet};
 
 use super::scene::stored_devices;
-use super::scene::{Household, key_below};
-use crate::error::SdkError;
+use super::scene::{Household, NODE, clock, key_below};
+use crate::{
+    directory::DirectoryClient, error::SdkError, port::DirectoryConnector as _, profile::test_hook,
+};
 
 /// A revocation of sibling 2 that the step knows from the served list, from
 /// the observed set (a stale node lists the sibling active) or from the kept
@@ -140,4 +145,59 @@ async fn a_removal_the_own_list_fetch_of_the_step_learns_sends_nothing() {
     assert_eq!(refused.err(), Some(SdkError::OwnDeviceRemoved));
     assert!(home.mesh.intro_addresses().is_empty(), "no intro send");
     assert_eq!(home.mesh.bundle_fetches(), 0, "no one-time prekey spent");
+}
+
+/// The seal of a message to sibling 2, called with no refusal of the send
+/// before it, and how often the hook between the seal and the commit ran. With
+/// `removed`, this device learns of its removal after it read what it needs.
+async fn seal_to_sibling(removed: bool) -> (Option<SdkError>, usize) {
+    let home = Household::new(2);
+    let rotating = home.rotating();
+    let mut directory = DirectoryClient::new(home.mesh.connect_directory(NODE).await.unwrap());
+    let list = rotating
+        .profile
+        .served_own_list(&rotating.account, &mut directory)
+        .await
+        .unwrap();
+    let sibling = rotating
+        .profile
+        .own_holder_in(list.list(), DeviceId::new(2).unwrap())
+        .unwrap()
+        .unwrap();
+    let records = rotating.profile.sibling_records().unwrap();
+    if removed {
+        home.learn(&home.sign_list(3, &home.listing_without(1)));
+    }
+    let seals = Rc::new(Cell::new(0_usize));
+    let _hook = test_hook::set({
+        let seals = Rc::clone(&seals);
+        move || seals.set(seals.get() + 1)
+    });
+
+    let refused = rotating
+        .profile
+        .seal_grant_to_holder(
+            &rotating.account,
+            &mut directory,
+            (&list, sibling),
+            (&Household::new_grant(), SizeClass::IntroQueue),
+            (&records, &clock()),
+        )
+        .await
+        .err();
+
+    (refused, seals.get())
+}
+
+/// The refusal is at the seal, before the signature: the commit returns the
+/// same error, so the hook between the two tells them apart. A listed device
+/// seals once.
+#[tokio::test]
+async fn sibling_seal_signs_nothing_for_a_removed_device() {
+    assert_eq!(seal_to_sibling(false).await, (None, 1));
+
+    assert_eq!(
+        seal_to_sibling(true).await,
+        (Some(SdkError::OwnDeviceRemoved), 0)
+    );
 }

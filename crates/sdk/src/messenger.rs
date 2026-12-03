@@ -156,10 +156,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// comes back. `DENIED` is the one answer of a node that does not serve the
     /// queue (ADR 0021 section 2.7).
     async fn require_intro_node_keys(&self, address: &str) -> Result<(), SdkError> {
-        let permit = self.profile.refuse_when_removed()?;
+        let signer = self.profile.permitted_signer()?.intro_signer();
         let mut node = self.connector.connect_outbound(address).await?;
         let queue = OwnIntroQueue::of(self.profile);
-        match node.read_own_intro(&queue, permit).await {
+        match node.read_own_intro(&queue, signer).await {
             Ok(_unread) => Ok(()),
             Err(TransportError::Rejected(ErrorCode::Denied)) => Err(SdkError::IntroNodeLacksKeys),
             Err(error) => Err(error.into()),

@@ -52,8 +52,8 @@ use pigeon_sdk::{
     error::{IntroSendError, TransportError},
     messenger::{Delivery, MIN_RECEIVE_POLL_INTERVAL, SendReport},
     port::{
-        DirectoryConnector, IntroNode, NodeConnector, OutboundNode, OwnIntroQueue, PutPermit,
-        SendPermit,
+        DirectoryConnector, IntroNode, IntroSigner, NodeConnector, OutboundNode, OwnIntroQueue,
+        PutPermit, SendPermit,
     },
 };
 use tracing::{Event, Metadata, field::Visit, span};
@@ -209,19 +209,19 @@ impl IntroNode for ScriptedOutbound {
 
     async fn read_own_intro(
         &mut self,
-        own: &OwnIntroQueue<'_>,
-        permit: SendPermit<'_>,
+        own: &OwnIntroQueue,
+        signer: IntroSigner<'_>,
     ) -> Result<Vec<Vec<u8>>, TransportError> {
-        self.inner.read_own_intro(own, permit).await
+        self.inner.read_own_intro(own, signer).await
     }
 
     async fn confirm_own_intro(
         &mut self,
-        own: &OwnIntroQueue<'_>,
+        own: &OwnIntroQueue,
         names: &pigeon_proto::mailbox_v1::IntroBlobNames,
-        permit: SendPermit<'_>,
+        signer: IntroSigner<'_>,
     ) -> Result<(), TransportError> {
-        self.inner.confirm_own_intro(own, names, permit).await
+        self.inner.confirm_own_intro(own, names, signer).await
     }
 }
 

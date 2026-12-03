@@ -19,7 +19,7 @@ use std::path::Path;
 
 use pigeon_core::{
     account::Account,
-    registration::{FIRST_VERSION, FirstRecords, first_records, network_ids},
+    registration::{FIRST_VERSION, FirstRecords, network_ids},
 };
 use pigeon_crypto::{
     clock::Clock,
@@ -316,17 +316,18 @@ impl DeviceIdentity {
         let room = self
             .profile
             .check_room_for_publication(request.one_time_prekeys)?;
-        let device_key = self.profile.signer().interim_auth_key();
         // The one product call of `first_records`: the first list has
         // one device and no tombstone, so a second path that signed it could
         // pass a fork of the own records for a first publication. The keep
         // below refuses a profile that already holds own records
         // (`OwnRecordsNotNewer`).
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "reviewed site: the first records of a new account, signed once, here"
-        )]
-        let first = first_records(&self.account, device_key, networks, clock);
+        let creation = AccountCreation(());
+        let first = self.profile.permitted_signer()?.first_records(
+            &self.account,
+            networks,
+            clock,
+            &creation,
+        );
         let FirstRecords {
             identity_doc,
             device_list,
@@ -338,10 +339,9 @@ impl DeviceIdentity {
         // sent: an id recorded and never sent costs one of 2^24 values, an id
         // sent and not recorded could be drawn again after a sender was served
         // it (ADR 0014 section 2.6 rule 4).
-        let signer = self.account.batch_signer(device_key)?;
         let batch = self.profile.signed_first_batch(
             room,
-            &signer,
+            self.profile.permitted_signer()?,
             &mut private_prekeys,
             (&directory.node_peer_id(), FIRST_VERSION),
         )?;
@@ -360,12 +360,8 @@ impl DeviceIdentity {
         // randomized, so records signed again at this version would be a fork
         // that every receiver reports. What is handed out later is read back
         // from the profile, never signed again.
-        self.profile.keep_created_records(
-            &account,
-            &identity_doc,
-            &device_list,
-            &AccountCreation(()),
-        )?;
+        self.profile
+            .keep_created_records(&account, &identity_doc, &device_list, &creation)?;
 
         // The order of ADR 0014 section 2.4: the bundle and the prekeys are
         // accepted only after a `DeviceList` that lists the device. One

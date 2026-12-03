@@ -233,7 +233,6 @@ impl Served {
 }
 
 /// `bundle` signed again by `key` after a change, so only the change can fail.
-pub(super) fn re_signed(mut bundle: DeviceBundle, key: &DeviceAuthKey) -> DeviceBundle {
-    bundle.signature = *key.sign(&bundle.signed_message()).unwrap().as_bytes();
-    bundle
+pub(super) fn re_signed(bundle: DeviceBundle, key: &DeviceAuthKey) -> DeviceBundle {
+    pigeon_crypto::mothers::re_signed_device_bundle(bundle, key)
 }

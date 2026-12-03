@@ -4,10 +4,7 @@
 //! one pre-flight that a first publication still fits under the cap
 //! (`pigeon_core::registration::PublicationRoom`), and the step that makes every held id a used id.
 
-use pigeon_core::{
-    account::BatchSigner,
-    registration::{HeldPrekeysOverCap, PublicationRoom, one_time_prekey_batch},
-};
+use pigeon_core::registration::{HeldPrekeysOverCap, PublicationRoom};
 use pigeon_crypto::{device::DeviceId, prekeys::PrivatePrekeys, registration_id::RegistrationId};
 use pigeon_proto::directory::PrekeyBatch;
 use pigeon_store::{
@@ -18,7 +15,10 @@ use pigeon_store::{
 
 use super::Profile;
 use crate::error::SdkError;
-use crate::profile::{capability::Vault, pending_publication::with_claimed_ids};
+use crate::profile::{
+    capability::{BatchOrder, PermittedSigner, Vault},
+    pending_publication::with_claimed_ids,
+};
 
 /// The cap error of the store, for the one cap check of core.
 fn over_cap(_: HeldPrekeysOverCap) -> StoreError {
@@ -61,12 +61,17 @@ impl Profile {
     pub(crate) fn signed_first_batch(
         &self,
         room: PublicationRoom,
-        signer: &BatchSigner<'_>,
+        signer: PermittedSigner<'_>,
         private: &mut PrivatePrekeys,
         (node_peer_id, sequence): (&[u8], u64),
     ) -> Result<PrekeyBatch, SdkError> {
+        let order = BatchOrder {
+            node_peer_id,
+            sequence,
+            room,
+        };
         with_claimed_ids(self, |is_used| {
-            one_time_prekey_batch(signer, private, node_peer_id, sequence, room, is_used)
+            signer.one_time_prekeys(order, private, is_used)
         })
     }
 

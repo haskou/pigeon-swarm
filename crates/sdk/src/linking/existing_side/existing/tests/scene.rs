@@ -43,9 +43,7 @@ use crate::{
 };
 
 const NONCE: [u8; LINKING_NONCE_BYTES] = [8; LINKING_NONCE_BYTES];
-pub(crate) const PASSWORD: &str = "linking step four test password";
-/// The file name of the profile in the scene's directory.
-const PROFILE_FILE: &str = "profile.db";
+pub(crate) use crate::linking::test_support::{PROFILE_FILE, PROFILE_PASSWORD as PASSWORD};
 
 /// What the scripted directory does with the next `DeviceList` publish request.
 #[derive(Clone, Copy)]
@@ -352,14 +350,8 @@ impl Scene {
     pub(crate) async fn linking_listing(listed: &[Vec<u8>], grants: Vec<CarriedGrant>) -> Self {
         let clock = manual_clock();
         let monotonic = Arc::new(ManualMonotonic::stopped());
-        let existing = Existing::listing_networks(SEED, listed, clock.as_ref());
-        let directory_dir = tempfile::tempdir().expect("directory");
-        let profile = Profile::open_or_create(
-            &directory_dir.path().join(PROFILE_FILE),
-            PASSWORD.as_bytes(),
-            crate::linking::test_support::SEED,
-        )
-        .expect("profile");
+        let mut existing = Existing::listing_networks(SEED, listed, clock.as_ref());
+        let (directory_dir, profile) = existing.take_profile();
         let linking = Linking::begin(&clock, &monotonic, &existing, &profile, grants).await;
         profile
             .keep_published_records(

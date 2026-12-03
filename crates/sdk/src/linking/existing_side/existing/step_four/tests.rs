@@ -40,7 +40,7 @@ fn verified_own(scene: &Scene, bytes: &[u8]) -> VerifiedOwnList {
 }
 
 fn own_key(scene: &Scene) -> DeviceAuthPublicKey {
-    scene.existing.device_key.public_key().expect("public key")
+    scene.existing.device_public_key()
 }
 
 /// A scene whose reply lists `key` and carries one grant for the public network.

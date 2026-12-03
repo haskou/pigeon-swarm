@@ -37,7 +37,7 @@ use pigeon_sdk::{
     linking_code::CheckCode,
     port::{LinkingConnector, LinkingNode},
 };
-use support::existing::{Existing, SEED_TEXT};
+use support::existing::Existing;
 use support::{LinkingHolder, node_process::NodeProcess};
 
 /// The new device: a temporary identity whose bundle is published at `address`.
@@ -118,10 +118,14 @@ async fn the_new_device_reads_and_opens_the_provisioning_the_existing_device_put
     assert_eq!(offer.temporary_id(), &new.identity.temporary_id());
     let confirmed = offer.confirm_typed(&shown_by(&new)).expect("E8");
     let grants = vec![grant(1, b"public"), grant(2, b"public")];
-    let (_profile_directory, profile, authorization) =
-        support::confirmed_profile_for_seed(SEED_TEXT);
     let receipt = linking
-        .send(confirmed, authorization, &profile, &existing.own(), grants)
+        .send(
+            confirmed,
+            existing.authorization(),
+            &existing.profile(),
+            &existing.own(),
+            grants,
+        )
         .await
         .expect("E9 against the real node");
     assert_eq!((receipt.grants_sent, receipt.grants_pending), (2, 0));
@@ -238,13 +242,11 @@ async fn a_pasted_code_confirmed_by_the_users_yes_is_sent_and_the_new_device_acc
     assert_eq!(pasted.check_code().to_display_text(), shown_by(&new));
 
     let confirmed = pasted.confirm_displayed_match();
-    let (_profile_directory, profile, authorization) =
-        support::confirmed_profile_for_seed(SEED_TEXT);
     let receipt = linking
         .send(
             confirmed,
-            authorization,
-            &profile,
+            existing.authorization(),
+            &existing.profile(),
             &existing.own(),
             vec![grant(1, b"public")],
         )
@@ -295,13 +297,11 @@ async fn the_same_code_cannot_be_provisioned_twice() {
     let mut linking = holder.lock().await;
     let offer = linking.offer(&Libp2pConnector, &new.code).await.unwrap();
     let confirmed = offer.confirm_typed(&shown_by(&new)).unwrap();
-    let (_profile_directory, profile, authorization) =
-        support::confirmed_profile_for_seed(SEED_TEXT);
     linking
         .send(
             confirmed,
-            authorization,
-            &profile,
+            existing.authorization(),
+            &existing.profile(),
             &existing.own(),
             Vec::new(),
         )
@@ -330,13 +330,11 @@ async fn a_second_linking_is_refused_while_one_is_pending_and_allowed_after_the_
     let mut linking = holder.lock().await;
     let offer = linking.offer(&Libp2pConnector, &first.code).await.unwrap();
     let confirmed = offer.confirm_typed(&shown_by(&first)).unwrap();
-    let (_profile_directory, profile, authorization) =
-        support::confirmed_profile_for_seed(SEED_TEXT);
     linking
         .send(
             confirmed,
-            authorization,
-            &profile,
+            existing.authorization(),
+            &existing.profile(),
             &existing.own(),
             Vec::new(),
         )
@@ -367,14 +365,13 @@ async fn a_node_that_refuses_the_ticket_leaves_no_state_and_the_code_usable() {
     let mut owner = Libp2pConnector.connect_linking(&address).await.unwrap();
     owner.close_linking(&new.identity).await.unwrap();
     let confirmed = offer.confirm_typed(&shown_by(&new)).unwrap();
-    let (_profile_directory, profile, authorization) =
-        support::confirmed_profile_for_seed(SEED_TEXT);
+    let existing = Existing::new();
     let refused = linking
         .send(
             confirmed,
-            authorization,
-            &profile,
-            &Existing::new().own(),
+            existing.authorization(),
+            &existing.profile(),
+            &existing.own(),
             Vec::new(),
         )
         .await;

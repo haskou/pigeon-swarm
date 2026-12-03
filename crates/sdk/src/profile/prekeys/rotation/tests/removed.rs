@@ -3,7 +3,13 @@
 //! was removed after its rotation signs and sends nothing, yet its stamped
 //! retired pair and the seen base keys of that pair go when the grace ends.
 
+use pigeon_core::registration::resign::SignedFloor;
+
 use super::{BundleNode, Device, GRACE, ROTATED, assert_rotated, remove_this_device};
+use crate::{
+    error::SdkError,
+    profile::{pending_publication::signed_floor::StoredFloor, prekeys::rotation::RotationError},
+};
 
 /// The name prefix of the seen base keys in the store.
 const SEEN_PREFIX: &str = "seen-base-key.v1.";
@@ -60,4 +66,31 @@ async fn a_removed_device_drops_its_stamped_retired_pair_when_the_grace_ends() {
     assert_eq!(device.current(), current, "no rotation");
     assert_eq!(device.record(), record, "the record stays");
     assert_eq!(device.signed_version(), 2, "nothing signed");
+}
+
+/// The signing step itself refuses, with no refusal of the step before it: the
+/// rotation of a due pair of a removed device signs and writes nothing. The
+/// same call of a listed device signs, so the refusal is the removal's.
+#[test]
+fn static_prekey_rotation_signs_nothing_for_a_removed_device() {
+    let rotate = |device: &Device| {
+        let profile = &device.profile;
+        let held = profile.held_static_pair().unwrap().unwrap();
+        let floor = StoredFloor::read(profile, SignedFloor::NOTHING).unwrap();
+        profile.rotate_and_keep(held, &floor)
+    };
+    let removed = Device::published();
+    removed.at(ROTATED);
+    remove_this_device(&removed.profile);
+    let before = removed.snapshot();
+
+    assert!(matches!(
+        rotate(&removed),
+        Err(RotationError::Sdk(SdkError::OwnDeviceRemoved))
+    ));
+    assert_eq!(removed.snapshot(), before);
+
+    let listed = Device::published();
+    listed.at(ROTATED);
+    assert!(matches!(rotate(&listed), Ok(Some(_))));
 }

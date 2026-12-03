@@ -20,7 +20,7 @@ use pigeon_proto::mailbox_v1::{
     limits::{MAX_BLOB_BYTES, MAX_GET_BLOBS, MAX_RESPONSE_BYTES},
 };
 use pigeon_sdk::{
-    MailboxVault as _, Profile,
+    Profile,
     error::TransportError,
     libp2p_node::{ClassN, Libp2pNode},
     port::{IntroNode as _, OwnIntroQueue},
@@ -89,7 +89,7 @@ async fn read_against(answer: Vec<u8>) -> Result<Vec<Vec<u8>>, TransportError> {
         .unwrap();
     node.read_own_intro(
         &OwnIntroQueue::of(&profile),
-        profile.refuse_when_removed().unwrap(),
+        profile.intro_signer_for_test().unwrap(),
     )
     .await
 }
@@ -205,7 +205,7 @@ async fn an_intro_confirm_a_node_refuses_is_an_error_and_never_a_success() {
         .confirm_own_intro(
             &OwnIntroQueue::of(&profile),
             &names,
-            profile.refuse_when_removed().unwrap(),
+            profile.intro_signer_for_test().unwrap(),
         )
         .await;
 

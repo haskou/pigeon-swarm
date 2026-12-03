@@ -2,8 +2,7 @@
 # The reviewed lint-suppression sites of the workspace (PS-833): the one source of truth for which
 # `#[expect(clippy::disallowed_methods)]` and `#[expect(clippy::disallowed_types)]` attributes may exist.
 # Read by the keylint driver and its helper (tools/guards/keylint, KEYLINT_SUPPRESSION_ROWS) and by the
-# lint-suppression scan of tools/guards (include_str!). The format is documented in
-# tools/guards/keylint/support/src/pinned_sites.rs.
+# lint-suppression scan of tools/guards (include_str!).
 #
 # `row <package> <file> <lint>` is one file; the `site` lines under it are its exact site list:
 # `site <owner path> <node kind> <sha256 of the covered node>`. A new row or site, or a changed digest,
@@ -160,8 +159,9 @@ site contacts::record::revoked::with_stored_set let_statement 76c7c81bc43cbfe9a5
 site contacts::record::revoked::with_stored_set let_statement e11df2b96a329053689a8c4f752f65abcf83006e41474e0b1a217da12719cc70
 row pigeon-sdk src/device_account.rs disallowed_methods
 site device_account::{impl#0}::seed let_statement 20940bb04cfa89bf9db4740a4be0a47b0ebbfd4c69ed316e908952fd5295129b
-row pigeon-sdk src/identity.rs disallowed_methods
-site identity::{impl#2}::publish_through let_statement 522b4dcc6b57ea3d2ec5ab0662bf45e14dac38e513115d8abb34e01b24b5b9d9
+row pigeon-sdk src/profile/capability/device_signer.rs disallowed_methods
+site profile::capability::device_signer::{impl#1}::first_records let_statement aa8fcc675fe9d655b2e130b9e026c33cf45df7fce3e84f78f7caaafa7762fad5
+site profile::capability::device_signer::{impl#0}::device_key let_statement 27336aab56353d0f76fefcd861de6a16ad6ed64441c7cb3a10050ac8ab59207a
 row pigeon-sdk src/linking/existing_side/existing.rs disallowed_methods
 site linking::existing_side::existing::{impl#0}::with_platform_clock let_statement 950ab51facf9280b07144fa4d644a5e5dd77ec12a7ec1a10cb6057a7d783165c
 row pigeon-sdk src/linking/wire/payload.rs disallowed_methods

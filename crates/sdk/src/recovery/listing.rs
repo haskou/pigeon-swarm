@@ -11,7 +11,7 @@
 
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
 use pigeon_crypto::{
-    account::AccountId, device_auth::DeviceAuthKey, identity_records::AccountKeys,
+    account::AccountId, device_auth::DeviceAuthPublicKey, identity_records::AccountKeys,
 };
 
 use super::{TypedSeedProof, error::RecoveryError};
@@ -30,7 +30,7 @@ pub(super) struct ListingContext<'recovery> {
     pub(super) account: &'recovery Account,
     pub(super) account_id: &'recovery AccountId,
     pub(super) keys: &'recovery AccountKeys,
-    pub(super) device_key: &'recovery DeviceAuthKey,
+    pub(super) device_key: DeviceAuthPublicKey,
     pub(super) profile: &'recovery Profile,
     pub(super) identity_doc_bytes: &'recovery [u8],
 }

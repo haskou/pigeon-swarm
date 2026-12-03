@@ -1,0 +1,366 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-FileCopyrightText: Pigeon Swarm contributors -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pigeon Swarm: private chat that nobody can scan</title>
+<meta name="description" content="A messenger for friends and communities, run on nodes owned by the people who use it. End-to-end encrypted, post-quantum for one-to-one messages, no phone number, no company server.">
+<link rel="icon" href="assets/logo.png">
+<style>
+:root {
+  --bg-rail: #0e0f23; --bg-panel: #161831; --bg-chat: #1b1e3c; --bg-raised: #272b55; --bg-field: #111329;
+  --text-1: #eef0ff; --text-2: #b9bde3; --text-3: #9297c4;
+  --brand: #4f5bff; --brand-text: #a9b0ff; --teal: #3ad6b5; --orange: #ffa23e; --danger: #ff8089;
+  --teal-bg: #16393f; --orange-bg: #3b2c2b; --danger-bg: #3a1f33;
+  --line: rgba(170, 180, 255, .16); --line-strong: rgba(170, 180, 255, .32);
+  --wrap: 1120px;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg-rail); color: var(--text-1); font: 17px/1.6 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+img { max-width: 100%; height: auto; display: block; }
+a { color: var(--brand-text); }
+a:focus-visible, .btn:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+.wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 24px; }
+h1, h2, h3 { line-height: 1.15; margin: 0; letter-spacing: -.01em; }
+h1 { font-size: clamp(38px, 6vw, 64px); font-weight: 800; }
+h2 { font-size: clamp(28px, 4vw, 40px); font-weight: 750; }
+h3 { font-size: 20px; font-weight: 700; }
+p { margin: 0; }
+.lead { font-size: clamp(18px, 2.2vw, 21px); color: var(--text-2); max-width: 46ch; }
+.eyebrow { font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--teal); }
+.muted { color: var(--text-2); }
+.small { font-size: 14px; color: var(--text-3); }
+
+/* top bar */
+.top { position: sticky; top: 0; z-index: 5; background: var(--bg-rail); border-bottom: 1px solid var(--line); }
+.top .wrap { display: flex; align-items: center; gap: 28px; height: 64px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 750; color: var(--text-1); text-decoration: none; }
+.brand img { width: 34px; height: 34px; border-radius: 9px; }
+.top nav { display: flex; gap: 22px; margin-left: auto; }
+.top nav a { color: var(--text-2); text-decoration: none; font-size: 15px; font-weight: 600; padding: 12px 0; }
+.top nav a:hover { color: var(--text-1); }
+.tag { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 11px; border-radius: 999px; font-size: 13px; font-weight: 650; background: var(--orange-bg); color: var(--orange); white-space: nowrap; }
+.tag.ok { background: var(--teal-bg); color: var(--teal); }
+.tag.soon { background: var(--bg-raised); color: var(--text-2); }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; height: 48px; padding: 0 24px; border-radius: 999px; font-weight: 700; font-size: 16px; text-decoration: none; }
+.btn.primary { background: var(--brand); color: #fff; }
+.btn.neutral { background: var(--bg-raised); color: var(--text-1); }
+
+/* hero */
+.hero { padding: 72px 0 0; }
+.hero .wrap { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 48px; align-items: center; }
+.hero .words { display: grid; gap: 22px; }
+.hero .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.facts { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.facts li { height: 30px; padding: 0 13px; border-radius: 999px; background: var(--bg-raised); color: var(--text-2); font-size: 14px; font-weight: 600; display: flex; align-items: center; }
+.shot { border-radius: 16px; border: 1px solid var(--line-strong); overflow: hidden; background: var(--bg-chat); }
+.caption { margin-top: 10px; font-size: 13px; color: var(--text-3); text-align: center; }
+
+section { padding: 96px 0; }
+section.band { background: var(--bg-panel); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.head { display: grid; gap: 14px; max-width: 720px; margin-bottom: 44px; }
+
+/* cards */
+.grid { display: grid; gap: 18px; }
+.g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.card { background: var(--bg-chat); border: 1px solid var(--line); border-radius: 18px; padding: 26px; display: grid; gap: 10px; align-content: start; }
+.band .card { background: var(--bg-rail); }
+.card p { color: var(--text-2); font-size: 16px; }
+.icon { width: 44px; height: 44px; border-radius: 12px; background: var(--bg-raised); display: grid; place-items: center; color: var(--brand-text); margin-bottom: 6px; }
+.icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* chat control */
+.stand { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 48px; align-items: center; }
+.stand .words { display: grid; gap: 18px; }
+.no { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.no li { display: grid; grid-template-columns: 28px 1fr; gap: 12px; align-items: start; color: var(--text-2); }
+.no b { color: var(--text-1); }
+.no .x { width: 28px; height: 28px; border-radius: 999px; background: var(--danger-bg); color: var(--danger); display: grid; place-items: center; font-weight: 800; font-size: 15px; }
+.quote { background: var(--bg-rail); border: 1px solid var(--line-strong); border-radius: 22px; padding: 32px; display: grid; gap: 16px; }
+.quote p { font-size: 22px; line-height: 1.35; font-weight: 650; }
+.quote img { width: 120px; }
+
+/* table of what is protected */
+.pq { width: 100%; border-collapse: collapse; background: var(--bg-rail); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
+.pq th, .pq td { text-align: left; padding: 16px 20px; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 16px; }
+.pq tr:last-child td { border-bottom: 0; }
+.pq th { font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); font-weight: 700; }
+.pq td:first-child { font-weight: 650; width: 30%; }
+.pq td:nth-child(2) { color: var(--text-2); }
+.pq td:last-child { width: 1%; white-space: nowrap; }
+code { font: 14px/1.4 "Liberation Mono", ui-monospace, Menlo, Consolas, monospace; background: var(--bg-field); padding: 2px 6px; border-radius: 6px; color: var(--text-1); }
+
+/* swarm */
+.swarm { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; align-items: center; }
+.swarm .words { display: grid; gap: 18px; }
+.swarm ul { margin: 0; padding-left: 20px; color: var(--text-2); display: grid; gap: 8px; }
+.swarm svg { width: 100%; height: auto; background: var(--bg-chat); border: 1px solid var(--line); border-radius: 22px; }
+
+/* look */
+.look { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); gap: 28px; align-items: start; }
+.look .phone { border-radius: 28px; border: 1px solid var(--line-strong); overflow: hidden; }
+.stickers { display: flex; gap: 8px; justify-content: center; margin-top: 36px; flex-wrap: wrap; }
+.stickers img { width: 104px; height: 104px; object-fit: contain; }
+
+/* status */
+.steps { display: grid; gap: 14px; }
+.step { display: grid; grid-template-columns: 130px 1fr; gap: 20px; align-items: start; background: var(--bg-chat); border: 1px solid var(--line); border-radius: 16px; padding: 20px 24px; }
+.step p { color: var(--text-2); font-size: 16px; }
+.step h3 { margin-bottom: 4px; }
+.step .tag { justify-self: start; }
+
+footer { padding: 48px 0 64px; border-top: 1px solid var(--line); color: var(--text-3); font-size: 14px; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 16px 32px; align-items: center; }
+footer .brand { margin-right: auto; }
+
+@media (max-width: 900px) {
+  .hero .wrap, .stand, .swarm, .look { grid-template-columns: minmax(0, 1fr); }
+  .g3, .g2 { grid-template-columns: minmax(0, 1fr); }
+  .top nav { display: none; }
+  .top .tag { margin-left: auto; }
+  section { padding: 64px 0; }
+  .hero { padding-top: 44px; }
+  .step { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .pq, .pq tbody, .pq tr, .pq td { display: block; width: 100%; }
+  .pq thead { display: none; }
+  .pq td { border-bottom: 0; padding: 4px 18px; }
+  .pq td:first-child { width: 100%; padding-top: 18px; }
+  .pq td:last-child { width: 100%; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+  .look .phone { max-width: 300px; margin: 0 auto; }
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="assets/logo.png" alt=""> Pigeon Swarm</a>
+    <nav aria-label="Sections">
+      <a href="#why">Why</a>
+      <a href="#scanning">No scanning</a>
+      <a href="#security">Security</a>
+      <a href="#swarm">The swarm</a>
+      <a href="#status">Where we are</a>
+    </nav>
+    <span class="tag">Pre-alpha</span>
+  </div>
+</header>
+
+<main id="top">
+
+<div class="hero">
+  <div class="wrap">
+    <div class="words">
+      <p class="eyebrow">Chat for friends and communities</p>
+      <h1>Talk freely. Nobody is listening.</h1>
+      <p class="lead">Pigeon Swarm is a messenger that runs on nodes owned by the people who use it. Your messages are locked on your device, and no company sits in the middle to read them, scan them or hand them over.</p>
+      <ul class="facts">
+        <li>End-to-end encrypted</li>
+        <li>Post-quantum for one-to-one chats</li>
+        <li>No phone number, no email</li>
+        <li>Open source</li>
+      </ul>
+      <div class="actions">
+        <a class="btn primary" href="#why">See what it is</a>
+        <a class="btn neutral" href="#status">Where we are today</a>
+      </div>
+    </div>
+    <figure style="margin:0">
+      <img class="shot" src="assets/chat.png" width="1440" height="900" alt="The desktop client: a list of chats on the left and a conversation with a photo, a link preview and a sticker on the right">
+      <figcaption class="caption">The client as designed. It is a design, not a screenshot: the app does not look like this yet.</figcaption>
+    </figure>
+  </div>
+</div>
+
+<section id="why">
+  <div class="wrap">
+    <div class="head">
+      <p class="eyebrow">Why Pigeon Swarm</p>
+      <h2>The comfort of a group chat app, without the landlord.</h2>
+      <p class="muted">Channels, direct messages, calls and stickers, the way you already know them. What changes is who holds the keys and who owns the servers: you do.</p>
+    </div>
+    <div class="grid g3">
+      <div class="card">
+        <div class="icon"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg></div>
+        <h3>Run by its users</h3>
+        <p>Anyone can host a node and decide who may use it. There is no central server and no company account to close, sell or subpoena.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
+        <h3>Encrypted end to end</h3>
+        <p>Messages are encrypted on your devices and opened only on the devices of the people you talk to. Nodes carry and store them, and cannot read them.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></div>
+        <h3>An account that is only yours</h3>
+        <p>You pick a username. No phone number, no email, no ID. A recovery seed you write on paper brings the account back on a new device.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></div>
+        <h3>Public and private networks</h3>
+        <p>Join the open public network, or run a closed one for your family, your club or your team that only approved nodes can enter.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg></div>
+        <h3>Calls, photos, stickers</h3>
+        <p>Voice, video and screen sharing, link previews made on your own device, and a pigeon with opinions. Private does not have to mean plain.</p>
+      </div>
+      <div class="card">
+        <div class="icon"><svg viewBox="0 0 24 24"><path d="M8 9l-4 3 4 3M16 9l4 3-4 3M14 5l-4 14"/></svg></div>
+        <h3>Open source, all of it</h3>
+        <p>Client, node and SDK are free software under AGPL-3.0, written in Rust. You can read what it does, build it yourself and run your own.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="scanning" class="band">
+  <div class="wrap stand">
+    <div class="words">
+      <p class="eyebrow">Where we stand</p>
+      <h2>Private means nobody scans it. Not even "for your safety".</h2>
+      <p class="muted">Laws like the proposed EU "Chat Control" would make messengers scan every private message and photo, on your own device, before it is encrypted. A message that is read before it is locked is not private, whoever does the reading.</p>
+      <ul class="no">
+        <li><span class="x" aria-hidden="true">✕</span><span><b>No scanning on your device.</b> The app has no code that inspects what you write or send, and it will not get any.</span></li>
+        <li><span class="x" aria-hidden="true">✕</span><span><b>No back door.</b> There is no spare key. Not for us, not for a node owner, not for anybody with a court order.</span></li>
+        <li><span class="x" aria-hidden="true">✕</span><span><b>No server to lean on.</b> Nodes belong to their owners and hold only locked data. There is no central place to install a filter.</span></li>
+      </ul>
+      <p class="small">If the code ever did otherwise you could see it: it is open, and you can build the app yourself.</p>
+    </div>
+    <div class="quote">
+      <img src="assets/stk-ok.png" alt="">
+      <p>Mass scanning of private messages treats everyone as a suspect and makes everyone less safe. We are against it, and we build software that cannot do it.</p>
+    </div>
+  </div>
+</section>
+
+<section id="security">
+  <div class="wrap">
+    <div class="head">
+      <p class="eyebrow">Security</p>
+      <h2>Strong cryptography, said plainly.</h2>
+      <p class="muted">We use libraries that others have studied for years, and we tell you where the protection stops. No home-made ciphers.</p>
+    </div>
+    <div class="grid g3" style="margin-bottom:28px">
+      <div class="card">
+        <h3>The Signal protocol for chats</h3>
+        <p>One-to-one messages use libsignal: a fresh key for every message, so one stolen key does not open the rest of the conversation.</p>
+      </div>
+      <div class="card">
+        <h3>Ready for quantum computers</h3>
+        <p>Someone can record traffic today and wait for a quantum computer. One-to-one messages are protected against that with ML-KEM-1024 and a post-quantum ratchet.</p>
+      </div>
+      <div class="card">
+        <h3>Keys that stay on your devices</h3>
+        <p>Your key is protected by the security chip of your device where it has one, and by your password. A safety number lets you check that a contact is who they say.</p>
+      </div>
+    </div>
+    <table class="pq">
+      <thead><tr><th>What</th><th>How it is protected</th><th>Against a quantum computer</th></tr></thead>
+      <tbody>
+        <tr><td>The content of one-to-one messages</td><td>PQXDH with <code>ML-KEM-1024</code>, then a ratchet with a post-quantum part</td><td><span class="tag ok">Yes</span></td></tr>
+        <tr><td>Your identity records</td><td>Two signatures, both required: a classical one and <code>ML-DSA-87</code>. Your account identifier commits to both keys</td><td><span class="tag ok">Yes</span></td></tr>
+        <tr><td>Proof of who is on the other end</td><td>Classical keys for now. Compare safety numbers with your contacts</td><td><span class="tag">Not yet</span></td></tr>
+        <tr><td>The connection to a node</td><td>Classical encryption (X25519). It hides metadata, not content: content is already locked</td><td><span class="tag">Not yet</span></td></tr>
+        <tr><td>Community messages</td><td>Designed on OpenMLS. Not built</td><td><span class="tag soon">Later</span></td></tr>
+      </tbody>
+    </table>
+    <p class="small" style="margin-top:14px">Pigeon Swarm has not had an independent security audit yet. Until it has, do not trust it with anything that matters.</p>
+  </div>
+</section>
+
+<section id="swarm" class="band">
+  <div class="wrap swarm">
+    <div class="words">
+      <p class="eyebrow">The swarm</p>
+      <h2>Stored like a torrent. Readable only by you.</h2>
+      <p class="muted">A network is a swarm of nodes that keep copies of the same locked data, the way a torrent lives on many computers at once. No single machine is the server.</p>
+      <ul>
+        <li>Enter through any node of your network and see the same chats.</li>
+        <li>A node can go offline, or disappear for good, and nothing is lost.</li>
+        <li>Small networks keep everything on every node; large ones keep several copies of each piece.</li>
+        <li>What is copied is already encrypted. More copies never means more readers.</li>
+      </ul>
+      <p><span class="tag soon">Designed, not built yet</span></p>
+    </div>
+    <svg viewBox="0 0 520 400" role="img" aria-label="Your device sends locked pieces to five nodes; each piece is kept on several of them">
+      <g stroke="rgba(170,180,255,.32)" stroke-width="2" fill="none">
+        <path d="M260 200 110 80M260 200 410 80M260 200 70 250M260 200 450 250M260 200 260 340"/>
+        <path d="M110 80 410 80M70 250 260 340 450 250M110 80 70 250M410 80 450 250" stroke-dasharray="4 7"/>
+      </g>
+      <g>
+        <circle cx="260" cy="200" r="40" fill="#4f5bff"/>
+        <rect x="246" y="194" width="28" height="22" rx="4" fill="none" stroke="#fff" stroke-width="2.5"/>
+        <path d="M252 194v-6a8 8 0 0 1 16 0v6" fill="none" stroke="#fff" stroke-width="2.5"/>
+        <rect x="208" y="246" width="104" height="24" rx="12" fill="#1b1e3c"/>
+        <text x="260" y="262" text-anchor="middle" fill="#eef0ff" font-size="14" font-weight="700" font-family="Inter, system-ui, sans-serif">Your device</text>
+      </g>
+      <g font-family="Inter, system-ui, sans-serif" font-size="13" font-weight="600" fill="#b9bde3" text-anchor="middle">
+        <g><rect x="74" y="50" width="72" height="56" rx="12" fill="#272b55"/><rect x="86" y="64" width="12" height="12" rx="3" fill="#3ad6b5"/><rect x="104" y="64" width="12" height="12" rx="3" fill="#ffa23e"/><rect x="122" y="64" width="12" height="12" rx="3" fill="#a9b0ff"/><text x="110" y="96">Node</text></g>
+        <g><rect x="374" y="50" width="72" height="56" rx="12" fill="#272b55"/><rect x="386" y="64" width="12" height="12" rx="3" fill="#3ad6b5"/><rect x="404" y="64" width="12" height="12" rx="3" fill="#ff8089"/><rect x="422" y="64" width="12" height="12" rx="3" fill="#a9b0ff"/><text x="410" y="96">Node</text></g>
+        <g><rect x="34" y="222" width="72" height="56" rx="12" fill="#272b55"/><rect x="46" y="236" width="12" height="12" rx="3" fill="#ffa23e"/><rect x="64" y="236" width="12" height="12" rx="3" fill="#ff8089"/><rect x="82" y="236" width="12" height="12" rx="3" fill="#a9b0ff"/><text x="70" y="268">Node</text></g>
+        <g><rect x="414" y="222" width="72" height="56" rx="12" fill="#272b55"/><rect x="426" y="236" width="12" height="12" rx="3" fill="#3ad6b5"/><rect x="444" y="236" width="12" height="12" rx="3" fill="#ffa23e"/><rect x="462" y="236" width="12" height="12" rx="3" fill="#ff8089"/><text x="450" y="268">Node</text></g>
+        <g><rect x="224" y="312" width="72" height="56" rx="12" fill="#272b55"/><rect x="236" y="326" width="12" height="12" rx="3" fill="#3ad6b5"/><rect x="254" y="326" width="12" height="12" rx="3" fill="#ff8089"/><rect x="272" y="326" width="12" height="12" rx="3" fill="#ffa23e"/><text x="260" y="358">Node</text></g>
+      </g>
+      <text x="260" y="30" text-anchor="middle" fill="#9297c4" font-size="13" font-family="Inter, system-ui, sans-serif">Each coloured square is one locked piece. Every piece is on several nodes.</text>
+    </svg>
+  </div>
+</section>
+
+<section id="look">
+  <div class="wrap">
+    <div class="head">
+      <p class="eyebrow">How it will feel</p>
+      <h2>Friendly first. The security stays out of your way.</h2>
+      <p class="muted">A chat looks like a chat. One quiet mark says it is private, and the app speaks up only when something needs you: a contact you have not checked, a new device, a key that changed.</p>
+    </div>
+    <div class="look">
+      <figure style="margin:0">
+        <img class="shot" src="assets/call.png" width="1440" height="900" alt="A voice call with the microphone menu open: a list of microphones, a level meter and a noise reduction switch">
+        <figcaption class="caption">In a call: pick a microphone and turn noise reduction on without leaving the conversation. Design.</figcaption>
+      </figure>
+      <figure style="margin:0">
+        <img class="phone" src="assets/phone-keys.png" width="780" height="1688" alt="On a phone: sending is paused because a contact's keys changed, with one button to compare the number again">
+        <figcaption class="caption">When a contact's keys change, sending stops until you check. Design.</figcaption>
+      </figure>
+    </div>
+    <div class="stickers" aria-hidden="true">
+      <img src="assets/stk-hi.png" alt=""><img src="assets/stk-love.png" alt=""><img src="assets/stk-coffee.png" alt=""><img src="assets/stk-ok.png" alt="">
+    </div>
+  </div>
+</section>
+
+<section id="status" class="band">
+  <div class="wrap">
+    <div class="head">
+      <p class="eyebrow">Where we are</p>
+      <h2>Early, and honest about it.</h2>
+      <p class="muted">Pigeon Swarm is a pre-alpha rewrite in Rust. It is not ready for daily use. This is what exists and what does not.</p>
+    </div>
+    <div class="steps">
+      <div class="step"><span class="tag ok">Works today</span><div><h3>Accounts, devices and one-to-one messages</h3><p>A command-line client and a node you can run: create an account, recover it from its seed, link and remove devices, and exchange encrypted messages with post-quantum protection.</p></div></div>
+      <div class="step"><span class="tag soon">Designed</span><div><h3>The app</h3><p>The desktop and phone client shown on this page: chats, photos, links, stickers, calls. Every screen is designed before it is built.</p></div></div>
+      <div class="step"><span class="tag soon">Designed</span><div><h3>Swarms and private networks</h3><p>Replicated storage across the nodes of a network, and closed networks with their own rules and administrators.</p></div></div>
+      <div class="step"><span class="tag soon">Later</span><div><h3>Communities, bots and an audit</h3><p>Channels and roles for large groups on OpenMLS, an SDK with a Node.js binding for bots, and an independent security audit before anyone is asked to rely on it.</p></div></div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="assets/logo.png" alt=""> Pigeon Swarm</a>
+    <span>Free software under AGPL-3.0-only.</span>
+    <span><a href="https://github.com/haskou/pigeon-swarm">Source on GitHub</a></span>
+    <span>This page loads nothing from other sites and sets no cookies.</span>
+  </div>
+</footer>
+
+</body>
+</html>

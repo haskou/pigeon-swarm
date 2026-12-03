@@ -1,0 +1,442 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-FileCopyrightText: Pigeon Swarm contributors -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pigeon Swarm: talk freely</title>
+<meta name="description" content="The group chat you love, with nobody in the middle. End-to-end encrypted, post-quantum everywhere, run by its own users.">
+<link rel="icon" href="assets/logo.png">
+<style>
+:root {
+  --ink: #0e0f23; --panel: #161831; --chat: #1b1e3c; --raised: #272b55;
+  --t1: #eef0ff; --t2: #b9bde3; --t3: #9297c4;
+  --brand: #4f5bff; --brand-text: #a9b0ff; --teal: #3ad6b5; --orange: #ffa23e; --pink: #ff8089;
+  --line: rgba(170, 180, 255, .2);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--ink); color: var(--t1); font: 18px/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+img { max-width: 100%; height: auto; display: block; }
+h1, h2, h3, p { margin: 0; }
+.wrap { max-width: 1200px; margin: 0 auto; padding: 0 28px; }
+.mono { font-family: "JetBrains Mono", "Liberation Mono", ui-monospace, Menlo, Consolas, monospace; }
+a:focus-visible, input:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+
+.huge { font-size: clamp(54px, 11.5vw, 176px); font-weight: 900; line-height: .9; letter-spacing: -.045em; }
+.big { font-size: clamp(40px, 7vw, 104px); font-weight: 900; line-height: .95; letter-spacing: -.04em; }
+.mid { font-size: clamp(20px, 2.3vw, 28px); line-height: 1.4; color: var(--t2); max-width: 30ch; }
+.kicker { font-size: 14px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--teal); }
+
+.btn { display: inline-flex; align-items: center; height: 60px; padding: 0 34px; border-radius: 999px; font-weight: 800; font-size: 19px; text-decoration: none; color: #fff; background: var(--brand); box-shadow: 6px 6px 0 var(--teal); transition: transform .15s, box-shadow .15s; }
+.btn:hover { transform: translate(3px, 3px); box-shadow: 3px 3px 0 var(--teal); }
+.btn.ghost { background: transparent; color: var(--t1); box-shadow: inset 0 0 0 2px var(--t1); }
+.btn.ghost:hover { transform: none; background: var(--raised); box-shadow: inset 0 0 0 2px var(--t1); }
+
+/* top */
+.top { position: fixed; inset: 0 0 auto 0; z-index: 20; }
+.top .wrap { display: flex; align-items: center; height: 76px; gap: 12px; }
+.brand { display: flex; align-items: center; gap: 12px; font-weight: 850; font-size: 20px; color: var(--t1); text-decoration: none; margin-right: auto; }
+.brand img { width: 40px; height: 40px; border-radius: 11px; }
+.top a.link { color: var(--t1); text-decoration: none; font-weight: 700; font-size: 16px; padding: 10px 16px; border-radius: 999px; }
+.top a.link:hover { background: var(--raised); }
+.top a.gh { display: inline-flex; align-items: center; gap: 9px; height: 44px; padding: 0 18px; border-radius: 999px; background: var(--t1); color: var(--ink); font-weight: 800; font-size: 16px; text-decoration: none; }
+.top a.gh:hover { background: var(--teal); }
+.top.solid { background: var(--ink); border-bottom: 1px solid var(--line); }
+
+/* hero */
+.hero { position: relative; min-height: 100vh; display: grid; align-items: center; padding: 120px 0 80px; overflow: hidden; }
+#sky { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hero .wrap { position: relative; width: 100%; display: grid; gap: 34px; }
+.hero h1 span { display: block; }
+.hero h1 .swap { color: var(--teal); white-space: nowrap; font-size: .56em; line-height: 1.15; letter-spacing: -.035em; margin-top: .12em; }
+.hero .row { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; }
+.float { position: absolute; width: clamp(110px, 15vw, 230px); animation: bob 5s ease-in-out infinite; }
+.float.a { right: 5%; top: 13%; }
+.float.b { right: 20%; bottom: 8%; animation-delay: -2.4s; width: clamp(90px, 11vw, 170px); }
+@keyframes bob { 50% { transform: translateY(-18px) rotate(4deg); } }
+
+/* marquee */
+.tape { background: var(--brand); color: #fff; overflow: hidden; padding: 20px 0; transform: rotate(-1.4deg) scale(1.03); }
+.tape div { display: flex; width: max-content; animation: slide 30s linear infinite; }
+.tape span { font-size: clamp(22px, 3vw, 38px); font-weight: 900; letter-spacing: -.01em; white-space: nowrap; padding: 0 22px; }
+.tape i { font-style: normal; color: var(--ink); }
+@keyframes slide { to { transform: translateX(-50%); } }
+
+section { padding: clamp(90px, 13vw, 190px) 0; position: relative; }
+.rv { opacity: 0; transform: translateY(46px); transition: opacity .7s, transform .7s cubic-bezier(.2, .8, .2, 1); }
+.rv.in { opacity: 1; transform: none; }
+
+/* see what they see */
+.peek { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 34px; margin-top: 64px; }
+.pane { border-radius: 30px; padding: 34px; min-height: 380px; display: grid; gap: 18px; align-content: start; }
+.pane.you { background: var(--chat); box-shadow: 12px 12px 0 var(--brand); }
+.pane.them { background: #000; box-shadow: 12px 12px 0 var(--pink); }
+.pane h3 { font-size: 15px; letter-spacing: .12em; text-transform: uppercase; font-weight: 800; color: var(--t3); }
+.bubble { display: flex; gap: 14px; align-items: flex-start; }
+.bubble img { width: 52px; height: 52px; border-radius: 999px; background: var(--raised); object-fit: contain; }
+.bubble b { color: var(--brand-text); display: block; font-size: 16px; }
+.bubble p { font-size: clamp(22px, 2.6vw, 32px); font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
+.say { margin-top: auto; display: flex; background: var(--ink); border-radius: 18px; padding: 6px 6px 6px 20px; align-items: center; gap: 10px; border: 2px solid var(--line); }
+.say input { flex: 1; min-width: 0; background: none; border: 0; color: var(--t1); font: inherit; font-size: 18px; height: 48px; outline: none; }
+.say span { background: var(--brand); color: #fff; font-weight: 800; border-radius: 13px; padding: 11px 16px; font-size: 15px; white-space: nowrap; }
+#cipher { color: var(--pink); font-size: clamp(15px, 1.5vw, 19px); line-height: 1.7; }
+.pane.them small { color: var(--t3); font-size: 14px; margin-top: auto; }
+
+/* chat control */
+.stand { background: var(--brand); color: #fff; overflow: hidden; }
+.stand .wrap { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 40px; align-items: center; }
+.stand .kicker { color: var(--ink); }
+.stand h2 s { text-decoration-thickness: .09em; text-decoration-color: var(--ink); }
+.stand h2 em { font-style: normal; color: var(--ink); }
+.stand p.mid { color: #fff; max-width: 34ch; margin-top: 30px; }
+.nos { display: grid; gap: 14px; margin-top: 40px; }
+.nos div { background: var(--ink); color: var(--t1); border-radius: 20px; padding: 20px 26px; font-size: clamp(19px, 2vw, 25px); font-weight: 800; display: flex; gap: 16px; align-items: center; }
+.nos div span { color: var(--pink); font-size: 1.2em; }
+.stand img { width: 100%; max-width: 380px; margin: 0 auto; animation: bob 6s ease-in-out infinite; }
+
+/* pq */
+.pq-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; margin-top: 64px; }
+.pq-grid div { border: 2px solid var(--line); border-radius: 24px; padding: 26px 22px; display: grid; gap: 10px; align-content: start; transition: transform .2s, background .2s, border-color .2s; }
+.pq-grid div:hover { transform: translateY(-8px); background: var(--chat); border-color: var(--teal); }
+.pq-grid b { font-size: 22px; font-weight: 850; }
+.pq-grid span { color: var(--t2); font-size: 16px; line-height: 1.45; }
+.pq-grid i { font-style: normal; color: var(--teal); font-size: 13px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+.year { color: var(--teal); }
+.pq-head { display: grid; gap: 30px; }
+.pq-head .mid { max-width: 40ch; }
+
+/* swarm */
+.swarm { background: var(--panel); }
+.swarm h2 { font-size: clamp(40px, 5.6vw, 84px); }
+.swarm .wrap { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 56px; align-items: center; }
+.swarm .words { display: grid; gap: 28px; }
+#flock { width: 100%; height: auto; overflow: visible; }
+#flock .node rect.box { fill: var(--raised); transition: fill .5s, opacity .5s; }
+#flock .node.off rect.box { fill: #000; opacity: .55; }
+#flock .node text { fill: var(--t2); font: 700 12px Inter, system-ui, sans-serif; transition: fill .5s; }
+#flock .node.off text { fill: var(--pink); }
+#flock .pc { transition: transform .6s cubic-bezier(.3, 1.6, .5, 1), opacity .4s; transform-box: fill-box; transform-origin: center; }
+#flock .pc.out { transform: scale(0); opacity: 0; }
+#flock .node.off .pc { opacity: .2; }
+#flock line { stroke: rgba(170, 180, 255, .28); stroke-width: 1.5; transition: opacity .5s; }
+.meter { display: flex; gap: 14px; flex-wrap: wrap; }
+.meter div { background: var(--ink); border-radius: 18px; padding: 16px 22px; }
+.meter b { display: block; font-size: 34px; font-weight: 900; line-height: 1; color: var(--teal); }
+.meter span { font-size: 14px; color: var(--t3); font-weight: 700; }
+
+/* showcase */
+.show { text-align: center; overflow: hidden; }
+.show .mid { margin: 28px auto 0; max-width: 38ch; }
+.stage { position: relative; margin: 90px auto 0; max-width: 1060px; perspective: 1800px; }
+.stage .desk { border-radius: 22px; border: 2px solid var(--line); transform: rotateX(14deg); transform-origin: 50% 100%; box-shadow: 0 0 0 10px var(--panel), 26px 26px 0 10px var(--brand); transition: transform .9s cubic-bezier(.2, .8, .2, 1); }
+.stage.in .desk { transform: none; }
+.stage .ph { position: absolute; width: 21%; border-radius: 9% / 4.4%; border: 6px solid var(--ink); bottom: -7%; box-shadow: 10px 10px 0 var(--teal); transition: transform .9s .15s cubic-bezier(.2, .8, .2, 1); }
+.stage .ph.l { left: -5%; transform: translateY(80px) rotate(-10deg); }
+.stage .ph.r { right: -5%; transform: translateY(80px) rotate(10deg); box-shadow: 10px 10px 0 var(--orange); }
+.stage.in .ph.l { transform: rotate(-5deg); }
+.stage.in .ph.r { transform: rotate(5deg); }
+
+/* bento */
+.bento { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 18px; margin-top: 70px; text-align: left; }
+.cell { border-radius: 28px; padding: 32px; background: var(--chat); display: grid; gap: 12px; align-content: end; min-height: 250px; position: relative; overflow: hidden; }
+.cell h3 { font-size: clamp(24px, 2.4vw, 32px); font-weight: 900; letter-spacing: -.02em; line-height: 1.05; }
+.cell p { color: var(--t2); font-size: 17px; }
+.cell.w3 { grid-column: span 3; } .cell.w2 { grid-column: span 2; } .cell.w4 { grid-column: span 4; }
+.cell.teal { background: var(--teal); color: var(--ink); } .cell.teal p { color: #10343a; }
+.cell.orange { background: var(--orange); color: var(--ink); } .cell.orange p { color: #3d2408; }
+.cell.blue { background: var(--brand); } .cell.blue p { color: #fff; }
+.cell.dark { background: #000; }
+.cell img.pop { position: absolute; right: 14px; top: 10px; width: 150px; }
+.cell .glyph { position: absolute; right: 24px; top: 8px; font-size: 130px; font-weight: 900; line-height: 1; opacity: .16; letter-spacing: -.05em; }
+
+/* end */
+.end { background: var(--teal); color: var(--ink); text-align: center; overflow: hidden; }
+.end .wrap { display: grid; gap: 34px; justify-items: center; }
+.end img { width: clamp(150px, 20vw, 260px); animation: bob 5s ease-in-out infinite; }
+.end p { font-size: clamp(20px, 2.3vw, 28px); font-weight: 650; max-width: 32ch; }
+.end .btn { background: var(--ink); box-shadow: 6px 6px 0 var(--brand); }
+.end .btn:hover { box-shadow: 3px 3px 0 var(--brand); }
+footer { background: var(--ink); color: var(--t3); font-size: 14px; padding: 34px 0; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 10px 30px; }
+footer span:first-child { margin-right: auto; color: var(--t1); font-weight: 800; }
+
+@media (max-width: 900px) {
+  .top a.link { display: none; }
+  .peek, .stand .wrap, .swarm .wrap, .pq-head { grid-template-columns: minmax(0, 1fr); }
+  .pq-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .cell.w2, .cell.w3, .cell.w4 { grid-column: span 6; }
+  .float.a { top: auto; bottom: 3%; right: 4%; } .float.b { display: none; }
+  .hero h1 .swap { white-space: normal; }
+  .pane { min-height: 0; padding: 26px; }
+  .say span { display: none; }
+  .cell img.pop { width: 96px; }
+  .stand img { max-width: 220px; }
+  .stage .ph { width: 26%; } .stage .desk { box-shadow: 0 0 0 6px var(--panel), 12px 12px 0 6px var(--brand); }
+  .btn { height: 54px; padding: 0 26px; font-size: 17px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .rv { opacity: 1; transform: none; } html { scroll-behavior: auto; }
+  .stage .desk, .stage .ph.l, .stage .ph.r { transform: none; }
+}
+</style>
+</head>
+<body>
+
+<header class="top" id="top">
+  <div class="wrap">
+    <a class="brand" href="#hero"><img src="assets/logo.png" alt=""> Pigeon Swarm</a>
+    <a class="link" href="#private">Private</a>
+    <a class="link" href="#stand">No scanning</a>
+    <a class="link" href="#quantum">Quantum-proof</a>
+    <a class="link" href="#swarm">The swarm</a>
+    <a class="gh" href="https://github.com/haskou/pigeon-swarm"><svg viewBox="0 0 16 16" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg> GitHub</a>
+  </div>
+</header>
+
+<main>
+
+<div class="hero" id="hero">
+  <canvas id="sky" aria-hidden="true"></canvas>
+  <img class="float a" src="assets/stk-hi.png" alt="">
+  <img class="float b" src="assets/stk-love.png" alt="">
+  <div class="wrap">
+    <h1 class="huge"><span>Talk freely.</span><span class="swap" id="swap" aria-label="Nobody is listening.">Nobody is listening.</span></h1>
+    <p class="mid">The group chat you love, with nobody in the middle. No company, no scanner, no back door. Just you and your people.</p>
+    <div class="row">
+      <a class="btn" href="#private">See how</a>
+      <a class="btn ghost" href="https://github.com/haskou/pigeon-swarm" style="gap:12px"><svg viewBox="0 0 16 16" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg> View on GitHub</a>
+    </div>
+  </div>
+</div>
+
+<div class="tape" aria-hidden="true"><div id="tape"></div></div>
+
+<section id="private">
+  <div class="wrap">
+    <p class="kicker rv">End-to-end encrypted</p>
+    <h2 class="big rv">You see words.<br>They see noise.</h2>
+    <div class="peek">
+      <div class="pane you rv">
+        <h3>What you and Alice see</h3>
+        <div class="bubble"><img src="assets/logo.png" alt=""><div><b>You</b><p id="plain">See you at six</p></div></div>
+        <label class="say"><input id="msg" value="See you at six" maxlength="60" aria-label="Type a message"><span>Type something</span></label>
+      </div>
+      <div class="pane them rv">
+        <h3>What everyone else sees</h3>
+        <div id="cipher" class="mono" aria-live="off"></div>
+        <small>Every node, every relay, every snoop on the wire. Us too.</small>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="stand" id="stand">
+  <div class="wrap">
+    <div>
+      <p class="kicker rv">Where we stand</p>
+      <h2 class="huge rv"><s>Chat Control</s><br><em>Hard no.</em></h2>
+      <p class="mid rv">They want every private message scanned before it is sent. We built a messenger where that cannot be done.</p>
+      <div class="nos">
+        <div class="rv"><span>✕</span> No scanning. Not on your device, not anywhere.</div>
+        <div class="rv"><span>✕</span> No back door. There is no spare key to hand over.</div>
+        <div class="rv"><span>✕</span> No company server. Nothing to lean on, nothing to seize.</div>
+      </div>
+    </div>
+    <img class="rv" src="assets/stk-ok.png" alt="">
+  </div>
+</section>
+
+<section id="quantum">
+  <div class="wrap">
+    <div class="pq-head">
+      <div>
+        <p class="kicker rv">Post-quantum, everywhere</p>
+        <h2 class="big rv">Record it today.<br>Still locked in <span class="year mono" id="year">2050</span>.</h2>
+      </div>
+      <p class="mid rv">Someone is saving encrypted traffic right now and waiting for a quantum computer. Good luck with ours.</p>
+    </div>
+    <div class="pq-grid">
+      <div class="rv"><i>Layer 1</i><b>Messages</b><span>Every chat, one-to-one or a whole community.</span></div>
+      <div class="rv"><i>Layer 2</i><b>Calls</b><span>Voice, video and your shared screen.</span></div>
+      <div class="rv"><i>Layer 3</i><b>Identity</b><span>Who you are is signed with post-quantum keys.</span></div>
+      <div class="rv"><i>Layer 4</i><b>Connections</b><span>The link to every node, metadata included.</span></div>
+      <div class="rv"><i>Layer 5</i><b>Storage</b><span>What the swarm keeps stays sealed for good.</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="swarm" id="swarm">
+  <div class="wrap">
+    <div class="words">
+      <p class="kicker rv">The swarm</p>
+      <h2 class="big rv">Like a torrent.<br>For your chats.</h2>
+      <p class="mid rv">Your network lives on many nodes at once, run by the people who use it. Pull the plug on one. Or three. Nothing is lost, and nobody noticed.</p>
+      <div class="meter rv">
+        <div><b id="m-on">8/8</b><span>nodes online</span></div>
+        <div><b id="m-ok">100%</b><span>of your chats, still there</span></div>
+        <div><b>0</b><span>nodes that can read them</span></div>
+      </div>
+    </div>
+    <svg id="flock" class="rv" viewBox="0 0 600 560" role="img" aria-label="Eight nodes hold copies of locked pieces. Nodes go offline and come back; every piece stays available."></svg>
+  </div>
+</section>
+
+<section class="show" id="look">
+  <div class="wrap">
+    <p class="kicker rv">And it is actually nice</p>
+    <h2 class="big rv">Private never looked<br>this friendly.</h2>
+    <p class="mid rv">Channels, calls, photos, stickers. Everything you expect, on your desk and in your pocket.</p>
+    <div class="stage rv">
+      <img class="desk" src="assets/chat.png" width="1440" height="900" alt="The desktop app: chats on the left, a conversation with a photo, a link and a sticker on the right">
+      <img class="ph l" src="assets/phone-chat.png" alt="The same conversation on a phone">
+      <img class="ph r" src="assets/phone-keys.png" alt="A phone warning that a contact's keys changed">
+    </div>
+    <div class="bento">
+      <div class="cell w3 blue rv"><span class="glyph">@</span><h3>No phone number. No email. No ID.</h3><p>Pick a name and go. Your account is yours and nobody else's.</p></div>
+      <div class="cell w3 rv"><img class="pop" src="assets/stk-coffee.png" alt=""><h3>Your network,<br>your rules.</h3><p>Join the public one, or run a private one for your family, your club, your team.</p></div>
+      <div class="cell w2 teal rv"><h3>Crystal calls.</h3><p>Voice, video, screen. Noise reduction on your own device.</p></div>
+      <div class="cell w2 dark rv"><span class="glyph">{ }</span><h3>Open source. All of it.</h3><p>Read it, build it, run it. Do not trust us: check.</p></div>
+      <div class="cell w2 orange rv"><h3>Bots welcome.</h3><p>An SDK to build on, with the same encryption as everyone else.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="end" id="end">
+  <div class="wrap">
+    <img src="assets/stk-love.png" alt="">
+    <h2 class="huge">Fly free.</h2>
+    <p>Your conversations belong to you and the people in them. We are building the messenger that keeps it that way.</p>
+    <a class="btn" href="https://github.com/haskou/pigeon-swarm" style="gap:12px"><svg viewBox="0 0 16 16" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg> Get the code on GitHub</a>
+  </div>
+</section>
+
+</main>
+
+<footer><div class="wrap"><span>Pigeon Swarm</span><span>Free software, AGPL-3.0-only.</span><span><a href="https://github.com/haskou/pigeon-swarm" style="color:inherit">github.com/haskou/pigeon-swarm</a></span><span>No trackers, no cookies, nothing loaded from other sites.</span></div></footer>
+
+<script>
+(() => {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const $ = (id) => document.getElementById(id);
+  const rnd = (n) => Math.floor(Math.random() * n);
+
+  // Top bar turns solid once the hero is behind.
+  addEventListener('scroll', () => $('top').classList.toggle('solid', scrollY > 40), { passive: true });
+
+  // Sections rise into view.
+  const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: .15 });
+  document.querySelectorAll('.rv').forEach((el, i) => { el.style.transitionDelay = (i % 5) * 70 + 'ms'; io.observe(el); });
+
+  // The tape.
+  const words = ['No scanning', 'No back doors', 'No phone number', 'No company server', 'No ads', 'No tracking', 'No kidding'];
+  $('tape').innerHTML = (words.map((w) => `<span>${w} <i>✕</i></span>`).join('')).repeat(4);
+
+  // Headline: the second line decrypts itself, then swaps its last word.
+  const glyphs = '0123456789abcdef#%&$@';
+  const lines = ['Nobody is listening.', 'Nobody is scanning.', 'Nobody is selling.', 'Nobody is watching.'];
+  const swap = $('swap');
+  function reveal(text) {
+    let step = 0;
+    const t = setInterval(() => {
+      swap.textContent = [...text].map((c, i) => (c === ' ' || i < step) ? c : glyphs[rnd(glyphs.length)]).join('');
+      if (++step > text.length) clearInterval(t);
+    }, 38);
+  }
+  if (!still) { let n = 0; reveal(lines[0]); setInterval(() => reveal(lines[++n % lines.length]), 3800); }
+
+  // What everyone else sees. The text is really encrypted here, with a key that is thrown away.
+  const msg = $('msg'), plain = $('plain'), cipher = $('cipher');
+  const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, '0')).join(' ');
+  async function seal() {
+    const text = msg.value || ' ';
+    plain.textContent = msg.value || '…';
+    const data = new Uint8Array(96); data.set(new TextEncoder().encode(text).slice(0, 96));
+    let out;
+    try {
+      const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+      out = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: crypto.getRandomValues(new Uint8Array(12)) }, key, data));
+    } catch { out = crypto.getRandomValues(new Uint8Array(112)); }
+    cipher.textContent = hex(out);
+  }
+  msg.addEventListener('input', seal); seal();
+  if (!still) setInterval(seal, 1400);
+
+  // The year keeps moving; the lock does not.
+  if (!still) { let y = 2050; setInterval(() => { y = y >= 2099 ? 2050 : y + 1; $('year').textContent = y; }, 900); }
+
+  // Hero sky: a flock of nodes, linked when close, passing sealed packets.
+  const cv = $('sky'), cx = cv.getContext('2d');
+  let W, H, pts = [], packs = [], mouse = null;
+  function size() {
+    const r = devicePixelRatio || 1; W = cv.clientWidth; H = cv.clientHeight; cv.width = W * r; cv.height = H * r; cx.setTransform(r, 0, 0, r, 0, 0);
+    const n = Math.round(Math.min(110, W * H / 14000));
+    pts = Array.from({ length: n }, () => ({ x: Math.random() * W, y: Math.random() * H, vx: (Math.random() - .5) * .45, vy: (Math.random() - .5) * .45, r: 2 + Math.random() * 3 }));
+  }
+  const cols = ['#3ad6b5', '#ffa23e', '#ff8089', '#a9b0ff'];
+  function frame() {
+    cx.clearRect(0, 0, W, H);
+    const reach = 150, near = [];
+    for (const p of pts) {
+      p.x += p.vx; p.y += p.vy;
+      if (p.x < 0 || p.x > W) p.vx *= -1; if (p.y < 0 || p.y > H) p.vy *= -1;
+      if (mouse) { const dx = mouse.x - p.x, dy = mouse.y - p.y, d = Math.hypot(dx, dy); if (d < 220 && d > 1) { p.x += dx / d * .6; p.y += dy / d * .6; } }
+    }
+    for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+      const a = pts[i], b = pts[j], d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (d < reach) { near.push([a, b]); cx.strokeStyle = `rgba(79,91,255,${(1 - d / reach) * .55})`; cx.lineWidth = 1.2; cx.beginPath(); cx.moveTo(a.x, a.y); cx.lineTo(b.x, b.y); cx.stroke(); }
+    }
+    if (near.length && packs.length < 26 && Math.random() < .35) { const [a, b] = near[rnd(near.length)]; packs.push({ a, b, t: 0, c: cols[rnd(cols.length)] }); }
+    for (const p of pts) { cx.fillStyle = '#4f5bff'; cx.beginPath(); cx.arc(p.x, p.y, p.r, 0, 7); cx.fill(); }
+    packs = packs.filter((k) => (k.t += .018) < 1);
+    for (const k of packs) { const x = k.a.x + (k.b.x - k.a.x) * k.t, y = k.a.y + (k.b.y - k.a.y) * k.t; cx.fillStyle = k.c; cx.fillRect(x - 3.5, y - 3.5, 7, 7); }
+    if (!still) requestAnimationFrame(frame);
+  }
+  size(); frame(); addEventListener('resize', size);
+  $('hero').addEventListener('pointermove', (e) => { const b = cv.getBoundingClientRect(); mouse = { x: e.clientX - b.left, y: e.clientY - b.top }; });
+  $('hero').addEventListener('pointerleave', () => { mouse = null; });
+
+  // The swarm: eight nodes, six pieces, three copies each. Nodes drop and return; copies move.
+  const svg = $('flock'), NS = 'http://www.w3.org/2000/svg';
+  const mk = (tag, at, parent) => { const el = document.createElementNS(NS, tag); for (const k in at) el.setAttribute(k, at[k]); (parent || svg).appendChild(el); return el; };
+  const N = 8, P = 6, COPIES = 3, pcol = ['#3ad6b5', '#ffa23e', '#ff8089', '#a9b0ff', '#4f5bff', '#eef0ff'];
+  const pos = Array.from({ length: N }, (_, i) => { const a = i / N * Math.PI * 2 - Math.PI / 2; return { x: 300 + Math.cos(a) * 225, y: 280 + Math.sin(a) * 215 }; });
+  const links = [];
+  for (let i = 0; i < N; i++) for (const j of [i + 1, i + 3]) links.push({ i, j: j % N, el: mk('line', { x1: pos[i].x, y1: pos[i].y, x2: pos[j % N].x, y2: pos[j % N].y }) });
+  const nodes = pos.map((p, i) => {
+    const g = mk('g', { class: 'node', transform: `translate(${p.x - 52},${p.y - 40})` });
+    mk('rect', { class: 'box', width: 104, height: 80, rx: 18 }, g);
+    const label = mk('text', { x: 52, y: 68, 'text-anchor': 'middle' }, g); label.textContent = 'online';
+    const cells = Array.from({ length: P }, (_, k) => mk('rect', { class: 'pc out', x: 14 + (k % 3) * 27, y: 12 + Math.floor(k / 3) * 22, width: 21, height: 16, rx: 4, fill: pcol[k] }, g));
+    return { g, label, cells, has: new Set(), on: true };
+  });
+  const put = (n, k) => { n.has.add(k); n.cells[k].classList.remove('out'); };
+  const drop = (n, k) => { n.has.delete(k); n.cells[k].classList.add('out'); };
+  for (let k = 0; k < P; k++) for (let c = 0; c < COPIES; c++) put(nodes[(k + c * 3) % N], k);
+  function heal() {
+    for (let k = 0; k < P; k++) {
+      let live = nodes.filter((n) => n.on && n.has.has(k));
+      const spare = nodes.filter((n) => n.on && !n.has.has(k)).sort((a, b) => a.has.size - b.has.size);
+      while (live.length < COPIES && spare.length) { const n = spare.shift(); put(n, k); live.push(n); }
+      while (live.length > COPIES) { const n = live.sort((a, b) => b.has.size - a.has.size).shift(); drop(n, k); }
+    }
+    for (const e of nodes.filter((n) => n.on && n.has.size === 0)) { const big = nodes.filter((n) => n.on).sort((a, b) => b.has.size - a.has.size)[0]; if (big.has.size > 1) { const k = [...big.has][0]; drop(big, k); put(e, k); } }
+    const up = nodes.filter((n) => n.on).length;
+    $('m-on').textContent = up + '/' + N;
+    links.forEach((l) => { l.el.style.opacity = nodes[l.i].on && nodes[l.j].on ? 1 : .12; });
+  }
+  function turn() {
+    const down = nodes.filter((n) => !n.on);
+    const n = (down.length >= 3 || (down.length && Math.random() < .4)) ? down[rnd(down.length)] : nodes.filter((x) => x.on)[rnd(N - down.length)];
+    n.on = !n.on; n.g.classList.toggle('off', !n.on); n.label.textContent = n.on ? 'online' : 'offline';
+    if (n.on) [...n.has].forEach((k) => drop(n, k)); // it comes back empty and is filled again
+    setTimeout(heal, 500);
+  }
+  heal();
+  if (!still) setInterval(turn, 1900); else { turn(); }
+})();
+</script>
+</body>
+</html>

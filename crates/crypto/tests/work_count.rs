@@ -20,8 +20,13 @@ use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthS
 use pigeon_crypto::device_fingerprint::DeviceFingerprint;
 use pigeon_crypto::dual_signature::{DualSignature, dual_sign, dual_verify};
 use pigeon_crypto::error::DirectoryError;
+use pigeon_crypto::handle::index_key::{HandleIndexKey, HandleSuffix};
+use pigeon_crypto::handle::name::{HandleName, ReservedNames};
 use pigeon_crypto::identity::IdentityPublicKey;
 use pigeon_crypto::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
+use pigeon_crypto::identity_records::handle_entry::{
+    HandleEntryContext, HandleEntryDraft, HandleEntryError, HandleEntryRules, VerifiedHandleEntry,
+};
 use pigeon_crypto::identity_records::linking_bundle::bundle::LinkingBundle;
 use pigeon_crypto::identity_records::linking_bundle::temporary::{
     TemporaryIdentity, sign_linking_bundle,
@@ -41,7 +46,8 @@ use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::Session;
 use pigeon_crypto::session::first_message::HeldSessions;
 use pigeon_crypto::work_count::{self, NO_WORK, WorkCounts};
-use pigeon_proto::identity_records::ImageFormat;
+use pigeon_proto::handle_entry::{HandleEntryEncodingError, HandleKind, SignedHandleEntry};
+use pigeon_proto::identity_records::{ImageFormat, NetworkId, RecordSignature};
 use pigeon_proto::mailbox_id::MailboxId;
 use support::{Peer, SEED_V1, SEED_V2, clock};
 
@@ -681,3 +687,238 @@ const _: fn(
     &pigeon_crypto::identity_records::AccountKeys,
     &pigeon_crypto::identity_records::AccountKeys,
 ) -> Result<SafetyNumber, pigeon_crypto::error::CryptoError> = SafetyNumber::between;
+
+/// A `HandleEntry` of mother account A for `alice` in network `net`, the
+/// rules, the network and the full-handle key it is checked under (spec
+/// 3.6.4). The clock of the check is the entry's `published_at`.
+struct HandleFixture {
+    bytes: Vec<u8>,
+    rules: HandleEntryRules,
+    network_id: NetworkId,
+    key: HandleIndexKey,
+}
+
+const HANDLE_NOW: u64 = 1_800_000_000;
+/// The hash inputs of a handle entry check, written out: `pq_key_hash` (30 +
+/// 1 + 2 592), the `AccountId` (20 + 33 + 1 + 32) and the full-handle key of
+/// `alice` (26 + 1 + 5 + 10).
+const HANDLE_ACCOUNT_HASHED_BYTES: usize = 2623 + 86;
+const HANDLE_FULL_KEY_HASHED_BYTES: usize = 42;
+
+fn handle_fixture() -> HandleFixture {
+    let account = pigeon_crypto::mothers::Account::of(pigeon_crypto::mothers::provisioning_a());
+    let name = HandleName::from_canonical(b"alice").unwrap();
+    let network_id = NetworkId::new(b"net".to_vec()).unwrap();
+    let bytes = account
+        .signer()
+        .handle_entry(&HandleEntryDraft {
+            kind: HandleKind::Entry,
+            name: &name,
+            network_id: &network_id,
+            version: 1,
+            clock_now: HANDLE_NOW,
+            supersedes: None,
+        })
+        .unwrap();
+    let key = HandleIndexKey::full_handle(&name, &HandleSuffix::of(account.keys().account_id()));
+    HandleFixture {
+        bytes,
+        rules: HandleEntryRules::new(ReservedNames::new(["root"]).unwrap(), 300),
+        network_id,
+        key,
+    }
+}
+
+/// Checks `bytes` against the fixture's network, key and clock, and returns
+/// the error (if any) with the work of the check alone.
+fn handle_check(fixture: &HandleFixture, bytes: &[u8]) -> (Option<HandleEntryError>, WorkCounts) {
+    let context = HandleEntryContext {
+        network_id: &fixture.network_id,
+        received_under: &fixture.key,
+        now: HANDLE_NOW,
+    };
+    let (result, counts) = counted(|| VerifiedHandleEntry::verify(bytes, &fixture.rules, &context));
+    (result.err(), counts)
+}
+
+/// The fixture's entry re-encoded after `change`, with its old signatures.
+fn handle_tampered(
+    fixture: &HandleFixture,
+    change: impl FnOnce(&mut SignedHandleEntry),
+) -> Vec<u8> {
+    let mut entry = SignedHandleEntry::decode(&fixture.bytes).unwrap();
+    change(&mut entry);
+    entry.encode()
+}
+
+const fn handle_work(
+    classical: u32,
+    post_quantum: u32,
+    key_checks: u32,
+    hashed: usize,
+) -> WorkCounts {
+    WorkCounts {
+        classical_signature_checks: classical,
+        post_quantum_signature_checks: post_quantum,
+        canonical_key_checks: key_checks,
+        hashed_bytes: hashed,
+    }
+}
+
+#[test]
+fn a_valid_handle_entry_costs_one_key_check_three_hashes_and_both_signatures() {
+    let fixture = handle_fixture();
+    assert_eq!(
+        handle_check(&fixture, &fixture.bytes),
+        (
+            None,
+            handle_work(
+                1,
+                1,
+                1,
+                HANDLE_ACCOUNT_HASHED_BYTES + HANDLE_FULL_KEY_HASHED_BYTES
+            )
+        )
+    );
+}
+
+#[test]
+fn a_handle_entry_whose_keys_do_not_hash_to_its_account_costs_no_signature_check() {
+    let fixture = handle_fixture();
+    let other = pigeon_crypto::mothers::account_keys_b().unwrap();
+    let claimed = handle_tampered(&fixture, |entry| {
+        entry.fields.account_id = *other.account_id().as_bytes();
+    });
+    assert_eq!(
+        handle_check(&fixture, &claimed),
+        (
+            Some(HandleEntryError::WrongAccount),
+            handle_work(0, 0, 1, HANDLE_ACCOUNT_HASHED_BYTES)
+        )
+    );
+}
+
+#[test]
+fn a_handle_entry_with_another_pq_key_names_another_account_and_costs_no_signature_check() {
+    let fixture = handle_fixture();
+    let other = pigeon_crypto::mothers::account_keys_b().unwrap();
+    let swapped = handle_tampered(&fixture, |entry| {
+        *entry.fields.identity_pq_public_key = *other.identity_pq_public_key().as_bytes();
+    });
+    assert_eq!(
+        handle_check(&fixture, &swapped),
+        (
+            Some(HandleEntryError::WrongAccount),
+            handle_work(0, 0, 1, HANDLE_ACCOUNT_HASHED_BYTES)
+        )
+    );
+}
+
+#[test]
+fn a_handle_entry_with_a_non_canonical_identity_key_costs_one_key_check_and_nothing_else() {
+    let fixture = handle_fixture();
+    let aliased = handle_tampered(&fixture, |entry| {
+        entry.fields.identity_public_key[32] |= 0x80; // bit 255 set: a second encoding
+    });
+    assert_eq!(
+        handle_check(&fixture, &aliased),
+        (Some(HandleEntryError::InvalidKey), handle_work(0, 0, 1, 0))
+    );
+}
+
+#[test]
+fn a_handle_entry_published_beyond_the_skew_costs_no_work() {
+    let fixture = handle_fixture();
+    let future = handle_tampered(&fixture, |entry| {
+        entry.fields.published_at = HANDLE_NOW + 301;
+    });
+    assert_eq!(
+        handle_check(&fixture, &future),
+        (Some(HandleEntryError::PublishedInFuture), NO_WORK)
+    );
+}
+
+#[test]
+fn a_handle_entry_under_another_key_costs_the_key_hashes_and_no_signature_check() {
+    let fixture = handle_fixture();
+    let name_key = HandleIndexKey::name(&HandleName::from_canonical(b"alicf").unwrap());
+    let context = HandleEntryContext {
+        network_id: &fixture.network_id,
+        received_under: &name_key,
+        now: HANDLE_NOW,
+    };
+    let (result, counts) =
+        counted(|| VerifiedHandleEntry::verify(&fixture.bytes, &fixture.rules, &context));
+    assert_eq!(result.err(), Some(HandleEntryError::WrongIndexKey));
+    // The name key of `alice`: 25 + 1 + 5 bytes.
+    assert_eq!(
+        counts,
+        handle_work(0, 0, 1, HANDLE_ACCOUNT_HASHED_BYTES + 31)
+    );
+}
+
+#[test]
+fn a_handle_entry_without_its_pq_signature_is_refused_with_no_work() {
+    let fixture = handle_fixture();
+    let stripped = &fixture.bytes[..fixture.bytes.len() - 4627];
+    assert_eq!(
+        handle_check(&fixture, stripped),
+        (
+            Some(HandleEntryError::Encoding(
+                HandleEntryEncodingError::Truncated
+            )),
+            NO_WORK
+        )
+    );
+}
+
+#[test]
+fn a_handle_entry_with_a_bad_classical_signature_stops_before_the_pq_check() {
+    let fixture = handle_fixture();
+    let damaged = handle_tampered(&fixture, |entry| {
+        entry.signature = pigeon_crypto::mothers::flipped_signature(
+            &entry.signature,
+            pigeon_crypto::mothers::SignatureHalf::Classical,
+        );
+    });
+    assert_eq!(
+        handle_check(&fixture, &damaged),
+        (
+            Some(HandleEntryError::InvalidSignature),
+            handle_work(
+                1,
+                0,
+                1,
+                HANDLE_ACCOUNT_HASHED_BYTES + HANDLE_FULL_KEY_HASHED_BYTES
+            )
+        )
+    );
+}
+
+#[test]
+fn a_handle_entry_with_a_bad_or_empty_pq_signature_costs_both_checks_and_is_refused() {
+    let fixture = handle_fixture();
+    let flipped = handle_tampered(&fixture, |entry| {
+        entry.signature = pigeon_crypto::mothers::flipped_signature(
+            &entry.signature,
+            pigeon_crypto::mothers::SignatureHalf::PostQuantum,
+        );
+    });
+    let zeroed = handle_tampered(&fixture, |entry| {
+        entry.signature = RecordSignature::new(*entry.signature.classical(), Box::new([0; 4627]));
+    });
+    for damaged in [flipped, zeroed] {
+        assert_eq!(
+            handle_check(&fixture, &damaged),
+            (
+                Some(HandleEntryError::InvalidSignature),
+                handle_work(
+                    1,
+                    1,
+                    1,
+                    HANDLE_ACCOUNT_HASHED_BYTES + HANDLE_FULL_KEY_HASHED_BYTES
+                )
+            )
+        );
+    }
+}

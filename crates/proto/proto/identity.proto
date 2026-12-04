@@ -96,6 +96,8 @@ message Profile {
   uint32 format = 10;
   repeated uint32 capabilities = 11;
   repeated Extension extensions = 12;
+  // Free-form, untrusted UTF-8, absent when empty (ADR 0011 section 2.6.4).
+  string bio = 13;
 }
 
 // One extension of a record (spec §3.10.3): a type of at least 1, a flag a

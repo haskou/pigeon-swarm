@@ -9,11 +9,12 @@
 //! and leaves only through its two encrypting exits, which refuse a session that is not `0x02`
 //! send-ready. `check_plan` refuses what the reader would refuse before anything is written.
 //! Reading: `OpenedPayload::read` locates the envelope once and reads every body from that slice;
-//! a payload that is not one canonical envelope, or whose grant body is not one exact record, is
-//! refused whole with a typed error that carries no byte, with no raw fallback. The kind rule
-//! (spec section 3.8.11, "Kind") is checked before any body is read. Whether a grant may be stored
-//! is the SDK's decision. The caller names the [`SizeClass`]; a session-starting message keeps
-//! the 16 KiB floor. Notes: ADR 0021 section 2.5.3, `payload.rs`.
+//! a payload that is not one canonical envelope, or whose text body is not one valid text (version
+//! byte, strict UTF-8) or whose grant body is not one exact record, is refused whole with a typed
+//! error that carries no byte, with no raw fallback. The kind rule (spec section 3.8.11, "Kind") is
+//! checked before any body is read. Whether a grant may be stored is the SDK's decision. The caller
+//! names the [`SizeClass`]; a session-starting message keeps the 16 KiB floor. Notes: ADR 0021
+//! section 2.5.3, `payload.rs`.
 
 use pigeon_crypto::{
     secret_payload::SecretPayload,
@@ -21,8 +22,8 @@ use pigeon_crypto::{
     write_grant::{MAX_WRITE_GRANT_LEN, ReceivedWriteGrant, WriteGrant},
 };
 use pigeon_proto::payload_envelope::{
-    ENVELOPE_VERSION, EnvelopeLayout, MAX_WRITE_GRANT_BODY_BYTES, PayloadKind, check_plan,
-    entry_header,
+    ENVELOPE_VERSION, EnvelopeLayout, MAX_WRITE_GRANT_BODY_BYTES, PayloadEnvelopeError,
+    PayloadKind, TEXT_BODY_VERSION, check_plan, entry_header, read_text_body, text_body_length,
 };
 use zeroize::Zeroizing;
 
@@ -84,8 +85,9 @@ pub struct OutgoingPayload<'a> {
 }
 
 impl<'a> OutgoingPayload<'a> {
-    /// A message of `text` alone. The text must have at least one byte (an
-    /// envelope entry is never empty).
+    /// A message of `text` alone: strict UTF-8 of 1 to
+    /// [`pigeon_proto::payload_envelope::MAX_TEXT_BYTES`] bytes; the plan
+    /// refuses anything else before a byte is written.
     #[must_use]
     pub const fn text(text: &'a [u8]) -> Self {
         Self {
@@ -134,12 +136,14 @@ impl<'a> OutgoingPayload<'a> {
     /// and body, as `check_plan` counts them.
     ///
     /// # Errors
-    /// [`CoreError::PayloadEnvelope`] for an empty text, a payload with no
-    /// entry, an empty or unordered batch, or a body over the cap of its kind.
+    /// [`CoreError::PayloadEnvelope`] for a text that is empty, over the text
+    /// room or not UTF-8, a payload with no entry, an empty or unordered batch,
+    /// or a body over the cap of its kind.
     pub fn envelope_length(&self) -> Result<usize, CoreError> {
         let mut plan = Vec::with_capacity(PayloadKind::ALL.len());
         if let Some(text) = self.text {
-            plan.push((PayloadKind::Text, text.len()));
+            let body_length = text_body_length(text).map_err(PayloadEnvelopeError::from)?;
+            plan.push((PayloadKind::Text, body_length));
         }
         if let Some(grant) = self.grant {
             plan.push((PayloadKind::WriteGrant, grant.encoded_len()));
@@ -202,10 +206,13 @@ impl<'a> OutgoingPayload<'a> {
 
     /// Writes the envelope: the version byte, the text entry, the grant entry,
     /// then the batch entry, in the ascending kind order the reader requires.
+    /// The plan has checked every body, the text included.
     fn write_envelope(&self, out: &mut SecretPayload) -> Result<(), CoreError> {
         out.extend_from_slice(&[ENVELOPE_VERSION])?;
         if let Some(text) = self.text {
-            out.extend_from_slice(&entry_header(PayloadKind::Text, text.len())?)?;
+            let body_length = text_body_length(text).map_err(PayloadEnvelopeError::from)?;
+            out.extend_from_slice(&entry_header(PayloadKind::Text, body_length)?)?;
+            out.extend_from_slice(&[TEXT_BODY_VERSION])?;
             out.extend_from_slice(text)?;
         }
         if let Some(grant) = self.grant {
@@ -249,21 +256,24 @@ impl OpenedPayload {
     ///
     /// # Errors
     /// [`CoreError::PayloadEnvelope`] for bytes that are not one canonical
-    /// envelope (no raw payload is accepted), for a payload that breaks the
-    /// kind rule of `origin`, or for a batch that is not canonical;
+    /// envelope (no raw payload is accepted), for a text body that is not a
+    /// version byte and strict UTF-8 text, for a payload that breaks the kind
+    /// rule of `origin`, or for a batch that is not canonical;
     /// [`CoreError::WriteGrant`] for a grant body that is not exactly one
     /// record or a batch entry with a bad record. None carries a byte of the
     /// payload.
     pub(crate) fn read(payload: &[u8], origin: PayloadOrigin) -> Result<Self, CoreError> {
         let layout = EnvelopeLayout::locate(payload)?;
         origin.check(&layout)?;
+        let text = layout
+            .body(PayloadKind::Text, payload)
+            .map(read_text_body)
+            .transpose()?
+            .map(|text| Zeroizing::new(text.as_bytes().to_vec()));
         let grant = layout
             .body(PayloadKind::WriteGrant, payload)
             .map(WriteGrant::parse)
             .transpose()?;
-        let text = layout
-            .body(PayloadKind::Text, payload)
-            .map(|text| Zeroizing::new(text.to_vec()));
         let own_batch = layout
             .body(PayloadKind::OwnGrantBatch, payload)
             .map(OwnGrantBatch::read)

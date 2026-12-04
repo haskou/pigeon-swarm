@@ -147,9 +147,12 @@ fn sign_both(
 ///
 /// `identity_pq` must come from a trusted place: the PQ key field inside the
 /// dual-signed `IdentityDoc` fields (so the classical identity signature
-/// covers it), or the key pinned for the account. Never a key taken from an
-/// unsigned field or from the record being verified: then anyone's ML-DSA key
-/// and signature would pass next to a valid classical signature (test
+/// covers it), the key pinned for the account, or, for a `HandleEntry`, the
+/// carried key after the `AccountId` recomputed from both carried keys equals
+/// the entry's account (spec 3.6.4, step 7). Never a key taken from an
+/// unsigned field, or from the record being verified with no such check: then
+/// anyone's ML-DSA key and signature would pass next to a valid classical
+/// signature (test
 /// `dual_signature::tests::a_pq_key_taken_from_outside_the_signed_fields_proves_nothing`).
 ///
 /// `pinned_pq` is the PQ key this verifier saw earlier for the account, if

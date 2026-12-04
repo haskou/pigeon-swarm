@@ -297,6 +297,7 @@ fn profile_to_wire(signed: &Signed<Profile>) -> wire::Profile {
         account_id: record.account_id.to_vec(),
         version: record.version,
         display_name: record.display_name.clone(),
+        bio: record.bio.clone(),
         avatar_thumbnail: record.avatar_thumbnail.as_ref().map(thumbnail_to_wire),
         banner_thumbnail: record.banner_thumbnail.as_ref().map(thumbnail_to_wire),
         avatar_original: record.avatar_original.as_ref().map(reference_to_wire),
@@ -333,6 +334,7 @@ fn profile_from_wire(message: wire::Profile) -> Result<Signed<Profile>, RecordEn
         account_id: account_id(&message.account_id)?,
         version: message.version,
         display_name: message.display_name,
+        bio: message.bio,
         avatar_thumbnail: message
             .avatar_thumbnail
             .map(|thumbnail| thumbnail_from_wire(thumbnail, RecordField::AvatarThumbnail))

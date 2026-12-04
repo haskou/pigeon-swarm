@@ -25,7 +25,9 @@ use pigeon_core::inbox::OpenOutcome;
 use pigeon_core::padding::MAX_RATCHET_PAYLOAD_BYTES;
 use pigeon_core::payload::{BATCH_VERSION, OwnGrantBatch};
 use pigeon_crypto::write_grant::ReceivedWriteGrant;
-use pigeon_proto::payload_envelope::{ENVELOPE_VERSION, PayloadKind, entry_header};
+use pigeon_proto::payload_envelope::{
+    ENVELOPE_VERSION, PayloadKind, TEXT_BODY_VERSION, entry_header,
+};
 
 use self::pair::{Origin, Pairs};
 use super::grants_and_proofs::{grant_record, grant_record_of};
@@ -141,7 +143,8 @@ pub fn check_re_encode(decoder: &'static str, opened: &Opened, payload: &[u8]) {
 fn rebuilt(decoder: &'static str, opened: &Opened, payload: &[u8]) -> Vec<u8> {
     let mut bytes = vec![ENVELOPE_VERSION];
     if let Some(text) = opened.text() {
-        push_header(decoder, &mut bytes, PayloadKind::Text, text.len());
+        push_header(decoder, &mut bytes, PayloadKind::Text, 1 + text.len());
+        bytes.push(TEXT_BODY_VERSION);
         bytes.extend_from_slice(text);
     }
     if let Some(grant) = &opened.grant {
@@ -241,12 +244,12 @@ fn batch_body(entries: &[(u8, &[u8])]) -> Vec<u8> {
 pub fn seeds() -> Vec<Vec<u8>> {
     let record = grant_record(b"public");
     vec![
-        seed(0, &envelope(&[(PayloadKind::Text, b"hello")])),
+        seed(0, &envelope(&[(PayloadKind::Text, b"\x01hello")])),
         seed(0, &envelope(&[(PayloadKind::WriteGrant, &record)])),
         seed(
             0,
             &envelope(&[
-                (PayloadKind::Text, b"hello"),
+                (PayloadKind::Text, b"\x01hello"),
                 (PayloadKind::WriteGrant, &record),
             ]),
         ),

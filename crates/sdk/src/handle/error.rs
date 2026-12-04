@@ -3,7 +3,7 @@
 //! operation it ran.
 
 use crate::{
-    error::SdkError,
+    error::{SdkError, TrustError},
     linking::{LinkingError, SendError, StepFourError},
     profile::ProfileError,
 };
@@ -16,6 +16,10 @@ pub enum HandleError {
     /// [`Messenger`](crate::Messenger): the same error, unchanged.
     #[error(transparent)]
     Sdk(#[from] SdkError),
+    /// The trust command was refused, as the call of the [`Profile`](crate::Profile) refuses it:
+    /// the same error, unchanged. It carries no digit.
+    #[error(transparent)]
+    Trust(#[from] TrustError),
     /// The owner thread has ended or is ending: nothing was run, or the answer was never given.
     #[error("the owner thread of the handle is closed")]
     Closed,

@@ -19,7 +19,7 @@ use pigeon_core::contacts::trust::{
     self as rules, NumberCheck, SendGate, TrustRead, TrustRefusal, TrustStep, TrustVerdict,
     VerifiedIdentityChanged,
 };
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::{account::AccountId, identity_records::AccountKeys};
 use pigeon_store::{
     contacts::held_account_of_claim,
     correspondents::trust,
@@ -27,7 +27,7 @@ use pigeon_store::{
     error::{ContactError, StoreError},
 };
 
-use crate::identifiers::AccountId as SdkAccountId;
+use crate::identifiers::{AccountId as SdkAccountId, SafetyNumber};
 use crate::profile::Profile;
 use crate::{
     contact_card::ContactCard,
@@ -124,6 +124,29 @@ impl Profile {
         Ok(self
             .held_contact_account_crypto(card)?
             .map(SdkAccountId::from_crypto))
+    }
+
+    /// The safety number of the own account and the contact `peer`, from the
+    /// identity keys the profile holds for it: the string both users compare.
+    /// It covers the post-quantum identity key of the contact through its
+    /// account id. Call it on a user action only: it costs about 1 MB of
+    /// SHA-512, so never per message and never per list. Reads the store and
+    /// writes nothing.
+    ///
+    /// # Errors
+    /// [`TrustError::NotAContact`] when the profile holds no contact for `peer`;
+    /// [`TrustError::Sdk`] for a contact that cannot be read and a number that
+    /// cannot be derived.
+    pub fn contact_safety_number(
+        &self,
+        account: &DeviceAccount,
+        peer: &SdkAccountId,
+    ) -> Result<SafetyNumber, TrustError> {
+        let contact = self
+            .contact_crypto(peer.as_crypto())?
+            .ok_or(TrustError::NotAContact)?;
+        let (own, held) = held_keys(account, &contact)?;
+        SafetyNumber::between(own, held).map_err(|error| TrustError::Sdk(SdkError::from(error)))
     }
 
     /// Records `peer` as verified, if `typed` is the safety number of the own
@@ -314,18 +337,26 @@ pub(in crate::profile) fn send_gate_in(
     Ok(gate_of(&trust::load_in(transaction, peer)?))
 }
 
-/// The own keys, the keys of the stored contact and the number the user typed:
-/// what the rules compare. The own keys come from the seed and the contact's
-/// from its verified `IdentityDoc`.
+/// The own keys and the keys of the stored contact: what the safety number is computed from. The
+/// own keys come from the seed and the contact's from its verified `IdentityDoc`.
+fn held_keys<'a>(
+    account: &'a DeviceAccount,
+    contact: &'a StoredContact,
+) -> Result<(&'a AccountKeys, &'a AccountKeys), TrustError> {
+    let own = account.account().keys().map_err(SdkError::from)?;
+    Ok((own, contact.identity_doc_crypto().keys()))
+}
+
+/// The keys of [`held_keys`] and the number the user typed: what the rules compare.
 fn number_check<'a>(
     account: &'a DeviceAccount,
     contact: &'a StoredContact,
     typed: &'a str,
 ) -> Result<NumberCheck<'a>, TrustError> {
-    let own = account.account().keys().map_err(SdkError::from)?;
+    let (own, contact) = held_keys(account, contact)?;
     Ok(NumberCheck {
         own,
-        contact: contact.identity_doc_crypto().keys(),
+        contact,
         typed,
     })
 }

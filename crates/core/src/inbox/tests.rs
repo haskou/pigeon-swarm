@@ -140,10 +140,12 @@ fn device(seed: &[u8; 64]) -> Device {
 }
 
 /// `text` as the one text entry of a payload envelope of version 1, the
-/// payload every device-bound message carries (`crate::payload`).
+/// payload every device-bound message carries (`crate::payload`): the text
+/// body is the text version byte, then the text.
 fn text_envelope(text: &[u8]) -> Vec<u8> {
     let mut envelope = vec![1, 0x01];
-    envelope.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+    envelope.extend_from_slice(&u32::try_from(1 + text.len()).unwrap().to_be_bytes());
+    envelope.push(0x01);
     envelope.extend_from_slice(text);
     envelope
 }

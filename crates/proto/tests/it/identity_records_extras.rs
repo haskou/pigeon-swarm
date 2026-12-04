@@ -18,10 +18,10 @@ use pigeon_proto::identity_records::{
     IDENTITY_DOC_DOMAIN, IdentityDoc, IdentityRecordFields, ImageFormat, ImageReference,
     MAX_AVATAR_ORIGINAL_BYTES, MAX_AVATAR_ORIGINAL_HEIGHT, MAX_AVATAR_ORIGINAL_WIDTH,
     MAX_AVATAR_THUMBNAIL_BYTES, MAX_BANNER_ORIGINAL_BYTES, MAX_BANNER_ORIGINAL_HEIGHT,
-    MAX_BANNER_ORIGINAL_WIDTH, MAX_BANNER_THUMBNAIL_BYTES, MAX_CAPABILITIES, MAX_DEVICE_ENTRIES,
-    MAX_DISPLAY_NAME_BYTES, MAX_EXTENSION_BYTES, MAX_EXTENSIONS, MAX_NETWORK_ID_BYTES,
-    MAX_NETWORKS, MAX_RECORD_BYTES, NetworkId, PROFILE_DOMAIN, Profile, RECORD_FORMAT,
-    RETIRED_DEVICE_LIST_DOMAIN, RETIRED_IDENTITY_DOC_DOMAIN, RETIRED_PROFILE_DOMAIN,
+    MAX_BANNER_ORIGINAL_WIDTH, MAX_BANNER_THUMBNAIL_BYTES, MAX_BIO_CHARS, MAX_CAPABILITIES,
+    MAX_DEVICE_ENTRIES, MAX_DISPLAY_NAME_BYTES, MAX_EXTENSION_BYTES, MAX_EXTENSIONS,
+    MAX_NETWORK_ID_BYTES, MAX_NETWORKS, MAX_RECORD_BYTES, NetworkId, PROFILE_DOMAIN, Profile,
+    RECORD_FORMAT, RETIRED_DEVICE_LIST_DOMAIN, RETIRED_IDENTITY_DOC_DOMAIN, RETIRED_PROFILE_DOMAIN,
     RecordEncodingError, RecordExtras, RecordField, RecordSignature, Signed, Thumbnail, wire,
 };
 
@@ -130,6 +130,7 @@ impl Kind {
                 account_id: vec![0xa1; 32],
                 version: 2,
                 display_name: "Alice".to_owned(),
+                bio: String::new(),
                 avatar_thumbnail: None,
                 banner_thumbnail: None,
                 avatar_original: None,
@@ -296,6 +297,7 @@ fn profile(extras: RecordExtras) -> Profile {
         account_id: [0xa1; 32],
         version: 2,
         display_name: "Alice".to_owned(),
+        bio: String::new(),
         avatar_thumbnail: None,
         banner_thumbnail: None,
         avatar_original: None,
@@ -414,6 +416,7 @@ fn expected_message(kind: Kind, extras_tail: &[u8]) -> Vec<u8> {
             message.extend_from_slice(&2_u64.to_be_bytes());
             message.extend_from_slice(&5_u16.to_be_bytes());
             message.extend_from_slice(b"Alice");
+            message.extend_from_slice(&0_u16.to_be_bytes()); // no bio
             message.extend_from_slice(&[0x00; 4]);
         }
     }
@@ -1091,6 +1094,7 @@ fn a_record_with_every_field_and_the_extras_at_their_caps_fits_the_record_cap() 
     let profile = signed(Profile {
         version: u64::MAX,
         display_name: "n".repeat(MAX_DISPLAY_NAME_BYTES),
+        bio: "\u{1F600}".repeat(MAX_BIO_CHARS),
         avatar_thumbnail: Some(Thumbnail {
             format: ImageFormat::Webp,
             width: AVATAR_THUMBNAIL_WIDTH,

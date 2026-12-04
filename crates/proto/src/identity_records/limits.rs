@@ -41,6 +41,14 @@ pub const MAX_RECORD_BYTES: usize = 65_520;
 pub const MAX_NETWORKS: usize = 64;
 /// Longest display name, in UTF-8 bytes (spec §3.10.3).
 pub const MAX_DISPLAY_NAME_BYTES: usize = 128;
+/// Most Unicode scalar values of a bio (ADR 0011 section 2.6.4, "Caps"). Counted
+/// with `str::chars`, never as graphemes: grapheme rules change with the Unicode
+/// version, so two readers could disagree on one signed record.
+pub const MAX_BIO_CHARS: usize = 190;
+/// Longest bio, in UTF-8 bytes: four bytes per scalar value, so the byte check
+/// is a cheap pre-check that never refuses text the char cap allows (ADR 0011
+/// section 2.6.4, "Caps").
+pub const MAX_BIO_BYTES: usize = 4 * MAX_BIO_CHARS;
 /// Most entries of a `DeviceList`, active and revoked, per list (spec
 /// §3.10.3): tombstones are per key, so ids are reused, and a writer that needs
 /// room drops the tombstones below a new floor (spec §3.10.4 point 7); bounded
@@ -135,6 +143,8 @@ const THUMBNAIL_FIELDS_ENCODED: usize = 5 * PROTOBUF_OVERHEAD_PER_FIELD;
 const MAX_PROFILE_ENCODED: usize = HEADER_ENCODED
     + MAX_DISPLAY_NAME_BYTES
     + PROTOBUF_OVERHEAD_PER_FIELD
+    + MAX_BIO_BYTES
+    + PROTOBUF_OVERHEAD_PER_FIELD
     + MAX_AVATAR_THUMBNAIL_BYTES
     + MAX_BANNER_THUMBNAIL_BYTES
     + 2 * THUMBNAIL_FIELDS_ENCODED
@@ -146,10 +156,11 @@ const _: () = assert!(MAX_IDENTITY_DOC_ENCODED <= MAX_RECORD_BYTES);
 const _: () = assert!(MAX_DEVICE_LIST_ENCODED <= MAX_RECORD_BYTES);
 const _: () = assert!(MAX_PROFILE_ENCODED <= MAX_RECORD_BYTES);
 // The layout's one-byte network count, two-byte device count and two-byte
-// display-name length must hold.
+// display-name and bio lengths must hold.
 const _: () = assert!(MAX_NETWORKS <= u8::MAX as usize);
 const _: () = assert!(MAX_DEVICE_ENTRIES <= u16::MAX as usize);
 const _: () = assert!(MAX_DISPLAY_NAME_BYTES <= u16::MAX as usize);
+const _: () = assert!(MAX_BIO_BYTES <= u16::MAX as usize);
 // The layout's one-byte capability and extension counts and two-byte value
 // length must hold.
 const _: () = assert!(MAX_CAPABILITIES <= u8::MAX as usize);

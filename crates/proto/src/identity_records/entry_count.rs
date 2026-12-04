@@ -166,6 +166,7 @@ impl EntryCounted for Profile {
             tag(12, LENGTH_DELIMITED),
             FieldShape::Entry(CountedList::Extensions),
         ),
+        (tag(13, LENGTH_DELIMITED), FieldShape::Bytes),
     ];
 }
 

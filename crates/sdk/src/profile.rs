@@ -193,6 +193,7 @@ pub(crate) mod environment;
 mod error;
 mod exists;
 mod held_lock;
+pub(crate) mod kept_public_profiles;
 pub(crate) mod key_protection;
 mod key_unlock;
 mod linking_route;

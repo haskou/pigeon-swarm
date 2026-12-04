@@ -10,7 +10,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
     InboxOutcome,
-    handle::{GatePassword, LinkingCodeText, OutgoingText},
+    handle::{GatePassword, LinkingCodeText, OutgoingText, TypedSafetyNumber},
     test_type_probes::implements,
 };
 
@@ -54,4 +54,21 @@ fn a_linking_code_text_is_not_debug_display_clone_or_serde() {
     assert!(!implements!(LinkingCodeText: Clone));
     assert!(!implements!(LinkingCodeText: Serialize));
     assert!(!implements!(LinkingCodeText: DeserializeOwned));
+}
+
+#[test]
+fn a_typed_safety_number_is_not_debug_display_clone_or_serde() {
+    assert!(!implements!(TypedSafetyNumber: Debug));
+    assert!(!implements!(TypedSafetyNumber: Display));
+    assert!(!implements!(TypedSafetyNumber: Clone));
+    assert!(!implements!(TypedSafetyNumber: Serialize));
+    assert!(!implements!(TypedSafetyNumber: DeserializeOwned));
+}
+
+#[test]
+fn a_typed_safety_number_keeps_the_text_as_typed_in_a_buffer_of_its_exact_size() {
+    let typed = TypedSafetyNumber::new("12345 67890");
+
+    assert_eq!(typed.as_str(), "12345 67890");
+    assert_eq!(typed.capacity(), "12345 67890".len());
 }

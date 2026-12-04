@@ -10,7 +10,11 @@
 # Oracle 1 runs in the dev image through ./dev (its own /tmp target dir, never a
 # shared target volume); oracle 2 runs in node:24-slim pinned by digest, as the
 # image's non-root `node` user, read-only root, repository mounted read-only.
-# Expected: three PASS lines and exit 0. Cold time: see ADR 0008 section 8.
+# It also checks the username record vectors (handle_entry.txt) with their
+# oracle, handle_entry_oracle.py (host Python 3.14, whose unicodedata is
+# Unicode 16.0.0, the version of handle_fold.txt; host OpenSSL 3.5 or later; no
+# network).
+# Expected: four PASS lines and exit 0. Cold time: see ADR 0008 section 8.
 set -euo pipefail
 
 if [ $# -ne 1 ]; then
@@ -51,4 +55,5 @@ for oracle in rust noble; do
     fi
 done
 echo "PASS openssl: $(head -1 "$out/openssl.out")"
+python3 -I "$vectors/handle_entry_oracle.py" "$vectors/handle_entry.txt" || status=1
 exit "$status"

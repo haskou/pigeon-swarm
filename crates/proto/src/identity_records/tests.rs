@@ -9,6 +9,8 @@ use prost::Message as _;
 use super::layout::{IMAGE_NONE, STATE_LISTED, STATE_REVOKED};
 use super::*;
 
+mod bio;
+
 fn signature() -> RecordSignature {
     RecordSignature::new([0xc1; 64], Box::new([0xd2; 4627]))
 }
@@ -86,6 +88,7 @@ fn profile() -> Profile {
         account_id: [0xa1; 32],
         version: 2,
         display_name: "Alice Ω".to_owned(),
+        bio: "Hi\nΩ".to_owned(),
         avatar_thumbnail: Some(avatar_thumbnail(b"RIFF")),
         banner_thumbnail: Some(banner_thumbnail(b"RIF")),
         avatar_original: Some(reference(ImageFormat::Png, 0x3a, 40_000, (800, 800))),
@@ -97,6 +100,7 @@ fn profile() -> Profile {
 fn empty_profile() -> Profile {
     Profile {
         display_name: String::new(),
+        bio: String::new(),
         avatar_thumbnail: None,
         banner_thumbnail: None,
         avatar_original: None,
@@ -220,6 +224,7 @@ fn a_record_at_every_cap_still_fits_the_record_limit() {
 
     let profile = signed(Profile {
         display_name: "n".repeat(MAX_DISPLAY_NAME_BYTES),
+        bio: "\u{1F600}".repeat(MAX_BIO_CHARS),
         avatar_thumbnail: Some(avatar_thumbnail(&vec![0x77; MAX_AVATAR_THUMBNAIL_BYTES])),
         banner_thumbnail: Some(banner_thumbnail(&vec![0x78; MAX_BANNER_THUMBNAIL_BYTES])),
         avatar_original: Some(reference(
@@ -964,6 +969,8 @@ fn the_signed_messages_follow_the_documented_layouts() {
     expected.extend_from_slice(&2_u64.to_be_bytes());
     expected.extend_from_slice(&[0x00, 0x08]);
     expected.extend_from_slice("Alice Ω".as_bytes());
+    expected.extend_from_slice(&[0x00, 0x05]);
+    expected.extend_from_slice("Hi\nΩ".as_bytes());
     expected.extend_from_slice(&[0x03, 0, 192, 0, 192, 0, 0, 0, 4]);
     expected.extend_from_slice(b"RIFF");
     expected.extend_from_slice(&[0x03, 0x03, 0x00, 0x01, 0x00, 0, 0, 0, 3]);
@@ -982,7 +989,7 @@ fn the_signed_messages_follow_the_documented_layouts() {
     let mut expected = b"pigeon.profile.v2".to_vec();
     expected.extend_from_slice(&[0xa1; 32]);
     expected.extend_from_slice(&2_u64.to_be_bytes());
-    expected.extend_from_slice(&[0, 0, 0x00, 0x00, 0x00, 0x00]);
+    expected.extend_from_slice(&[0, 0, 0, 0, 0x00, 0x00, 0x00, 0x00]);
     expected.extend_from_slice(NO_EXTRAS);
     assert_eq!(empty_profile().signed_message(), Ok(expected));
 }
@@ -1051,13 +1058,18 @@ fn account_and_version_are_inside_every_signed_message() {
 // ------------------------------------------------------------ Debug
 
 #[test]
-fn debug_forms_carry_no_key_signature_name_or_image_bytes() {
+fn debug_forms_carry_no_key_signature_name_bio_or_image_bytes() {
     let printed = format!(
         "{:?} {:?} {:?}",
         signed(identity_doc()),
         signed(device_list()).signature,
-        signed(profile())
+        signed(Profile {
+            bio: "SENTINEL-BIO".to_owned(),
+            ..profile()
+        })
     );
+    assert!(printed.contains("bio_len: 12"));
+    assert!(!printed.contains("SENTINEL"));
     assert!(printed.contains("classical_len: 64"));
     assert!(printed.contains("post_quantum_len: 4627"));
     assert!(printed.contains("a1a1a1a1.."));

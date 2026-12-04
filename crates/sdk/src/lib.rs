@@ -55,6 +55,7 @@ pub mod own_recheck;
 mod peer;
 pub mod port;
 pub mod profile;
+mod public_profile;
 pub mod recovery;
 pub(crate) mod registration;
 pub mod revocation;
@@ -73,6 +74,8 @@ mod test_mesh;
 mod test_network;
 #[cfg(test)]
 mod test_open_files;
+#[cfg(test)]
+mod test_profile_net;
 #[cfg(test)]
 mod test_seed;
 #[cfg(test)]
@@ -101,6 +104,7 @@ pub use handle::{
     CheckCodeText, CheckCodeTextError, GatePassword, GatePasswordError, Handle, HandleError,
     HandleLimits, LinkConfirmation, LinkedView, LinkingCodeText, LinkingCodeTextError,
     LinkingStatus, OfferId, OfferStarted, OutgoingText, OutgoingTextError, ReceiverId,
+    TypedSafetyNumber,
 };
 pub use identifiers::{
     AccountId, AccountKeys, DeviceAuthPublicKey, DeviceFingerprint, DeviceId, DeviceSet,
@@ -133,6 +137,9 @@ pub use profile::{
         OwnDeviceEvents, OwnDeviceNotice, OwnDeviceNoticeKind, StoredNotice,
     },
     prekeys::PublicationStatus,
+};
+pub use public_profile::{
+    ContactProfileFetch, OwnProfile, PictureView, ProfileEdit, ProfilePicture, PublicProfile,
 };
 pub use recovery::{Recovered, RecoveryCandidate, RecoveryError, begin_recovery};
 pub use registration::{PendingRotation, RotationRetryCause};

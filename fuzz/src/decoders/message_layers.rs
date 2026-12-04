@@ -17,7 +17,7 @@ use pigeon_core::padding::{
 use pigeon_crypto::session::MAX_CIPHERTEXT_BYTES;
 use pigeon_crypto::session::binding::SessionBinding;
 use pigeon_proto::payload_envelope::{
-    ENVELOPE_VERSION, EnvelopeLayout, PayloadKind, check_plan, entry_header,
+    ENVELOPE_VERSION, EnvelopeLayout, PayloadKind, TEXT_BODY_VERSION, check_plan, entry_header,
 };
 
 use super::{
@@ -174,8 +174,9 @@ fn payload_envelope(decoder: &'static str, input: &[u8]) -> bool {
 fn payload_envelope_bytes() -> Vec<u8> {
     let mut bytes = vec![ENVELOPE_VERSION];
     let text = b"hello, pigeon";
-    if let Ok(header) = entry_header(PayloadKind::Text, text.len()) {
+    if let Ok(header) = entry_header(PayloadKind::Text, 1 + text.len()) {
         bytes.extend_from_slice(&header);
+        bytes.push(TEXT_BODY_VERSION);
         bytes.extend_from_slice(text);
     }
     bytes

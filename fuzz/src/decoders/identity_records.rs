@@ -109,6 +109,7 @@ fn profile() -> Signed<Profile> {
             account_id: [0x11; 32],
             version: 1,
             display_name: "Alice".to_owned(),
+            bio: String::new(),
             avatar_thumbnail: None,
             banner_thumbnail: None,
             avatar_original: None,

@@ -25,6 +25,8 @@ pub enum RecordField {
     DeviceAuthPublicKey,
     /// `display_name`.
     DisplayName,
+    /// `bio`.
+    Bio,
     /// `avatar_thumbnail`.
     AvatarThumbnail,
     /// `banner_thumbnail`.
@@ -56,6 +58,7 @@ impl fmt::Display for RecordField {
             Self::Devices => "devices",
             Self::DeviceAuthPublicKey => "auth_public_key",
             Self::DisplayName => "display_name",
+            Self::Bio => "bio",
             Self::AvatarThumbnail => "avatar_thumbnail",
             Self::BannerThumbnail => "banner_thumbnail",
             Self::AvatarOriginal => "avatar_original",
@@ -117,6 +120,22 @@ pub enum RecordEncodingError {
         field: RecordField,
         /// Observed length.
         len: usize,
+    },
+    /// A text field has more Unicode scalar values than its cap.
+    #[error("field {field} has {chars} characters, more than {max}")]
+    TextTooLong {
+        /// The field.
+        field: RecordField,
+        /// Observed count of Unicode scalar values.
+        chars: usize,
+        /// Applicable cap.
+        max: usize,
+    },
+    /// A text field holds a control character its rule refuses.
+    #[error("field {field} holds a control character")]
+    ForbiddenCharacter {
+        /// The field.
+        field: RecordField,
     },
     /// A list has more entries than its cap.
     #[error("list {field} has {count} entries, more than {max}")]

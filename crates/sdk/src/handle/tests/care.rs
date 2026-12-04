@@ -14,7 +14,7 @@ use super::{
 use crate::{
     ContactCard,
     handle::{
-        GatePassword, LinkConfirmation, LinkingCodeText, OutgoingText,
+        GatePassword, LinkConfirmation, LinkingCodeText, OutgoingText, TypedSafetyNumber,
         command::{Command, Reply},
         interrupts::{Care, Interrupts, Recheck},
         lifecycle::lifecycle,
@@ -100,6 +100,97 @@ fn messenger_rows(card: &ContactCard) -> Vec<Row> {
                 reply: Reply::channel().0,
             },
             Care::Interruptible,
+        ),
+    ]
+}
+
+/// The commands of the profile of the account: the own one and a contact's.
+fn profile_rows(card: &ContactCard) -> Vec<Row> {
+    let card = || card.clone();
+    vec![
+        (
+            "OwnProfile",
+            Command::OwnProfile {
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "PublishOwnProfile",
+            Command::PublishOwnProfile {
+                roles: Slot::new(roles()),
+                edit: Slot::new(crate::ProfileEdit::default()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "FetchContactProfile",
+            Command::FetchContactProfile {
+                card: Slot::new(card()),
+                reply: Reply::channel().0,
+            },
+            Care::Interruptible,
+        ),
+        (
+            "ContactProfile",
+            Command::ContactProfile {
+                account: Slot::new(crate::identifiers::AccountId::from_crypto(
+                    *pigeon_crypto::mothers::account_keys_b()
+                        .unwrap()
+                        .account_id(),
+                )),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+    ]
+}
+
+/// The commands on the trust of a contact: they ask no node.
+fn trust_rows() -> Vec<Row> {
+    let account = || {
+        Slot::new(crate::identifiers::AccountId::from_crypto(
+            *pigeon_crypto::mothers::account_keys_b()
+                .unwrap()
+                .account_id(),
+        ))
+    };
+    let typed = || Slot::new(TypedSafetyNumber::new("0"));
+    vec![
+        (
+            "ContactTrust",
+            Command::ContactTrust {
+                peer: account(),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "ContactSafetyNumber",
+            Command::ContactSafetyNumber {
+                peer: account(),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "VerifyContact",
+            Command::VerifyContact {
+                peer: account(),
+                typed: typed(),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "ReconfirmContact",
+            Command::ReconfirmContact {
+                peer: account(),
+                typed: typed(),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
         ),
     ]
 }
@@ -265,6 +356,8 @@ fn receiver_rows() -> Vec<Row> {
 /// One command of every kind, with the care the table of ADR 0028 section 2.9 gives it.
 fn every_command(card: &ContactCard) -> Vec<Row> {
     let mut rows = messenger_rows(card);
+    rows.extend(profile_rows(card));
+    rows.extend(trust_rows());
     rows.extend(state_rows());
     rows.extend(linking_rows());
     rows.extend(receiver_rows());
@@ -278,7 +371,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(&card);
 
-    assert_eq!(table.len(), 24, "one row per command");
+    assert_eq!(table.len(), 32, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }
@@ -299,6 +392,7 @@ fn only_the_reads_the_rotation_run_and_the_offer_may_be_cut_short() {
         cut,
         [
             "RunDueRotations",
+            "FetchContactProfile",
             "LinkOffer",
             "Poll",
             "PollLinking",

@@ -193,6 +193,8 @@ def profile_message(parsed):
     message = header(DOMAINS["profile"], parsed)
     name = single(parsed, 3, b"")
     message += len(name).to_bytes(2, "big") + name
+    bio = single(parsed, 13, b"")
+    message += len(bio).to_bytes(2, "big") + bio
     message += thumbnail(parsed, 4) + thumbnail(parsed, 5)
     message += reference(parsed, 6) + reference(parsed, 7)
     return message + extras_tail("profile", parsed)

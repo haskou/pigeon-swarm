@@ -2,24 +2,40 @@
 //! The two payload types that only the handle owns: the plaintext of an outgoing message and the
 //! public view of the linking in progress.
 
-use pigeon_core::padding::MAX_RATCHET_PAYLOAD_BYTES;
+use pigeon_proto::payload_envelope::{TextError, text_body_length};
 use zeroize::Zeroizing;
 
 use crate::{linking::PendingLinking, linking_code::CheckCode};
 
 /// The plaintext of one outgoing message, wiped on drop. It has no `Debug`, `Display`, `Clone` or
-/// `Serialize`, so it is neither logged nor copied by accident (ADR 0028 section 2.9). It is at
-/// most [`MAX_RATCHET_PAYLOAD_BYTES`] long, the largest message the protocol carries, so the queue
-/// of a handle holds a bounded amount of plaintext.
+/// `Serialize`, so it is neither logged nor copied by accident (ADR 0028 section 2.9). It is
+/// strict UTF-8 of 1 to `MAX_TEXT_BYTES` bytes, the text room of the largest message, so the
+/// queue of a handle holds a bounded amount of plaintext and every queued text can be sent.
 pub struct OutgoingText(Zeroizing<Vec<u8>>);
 
 /// Why an [`OutgoingText`] was refused. It carries no byte of the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum OutgoingTextError {
-    /// The text is longer than the largest message ([`MAX_RATCHET_PAYLOAD_BYTES`] bytes).
+    /// The text is longer than the text room of the largest message (`MAX_TEXT_BYTES` bytes).
     #[error("the text is longer than the largest message")]
     TooLong,
+    /// The text has no byte.
+    #[error("the text is empty")]
+    Empty,
+    /// The bytes are not strict UTF-8.
+    #[error("the text is not valid UTF-8")]
+    NotUtf8,
+}
+
+impl From<TextError> for OutgoingTextError {
+    fn from(error: TextError) -> Self {
+        match error {
+            TextError::TooLarge => Self::TooLong,
+            TextError::Empty => Self::Empty,
+            TextError::NotUtf8 => Self::NotUtf8,
+        }
+    }
 }
 
 impl OutgoingText {
@@ -27,12 +43,11 @@ impl OutgoingText {
     /// text that is refused is wiped here.
     ///
     /// # Errors
-    /// [`OutgoingTextError::TooLong`] above [`MAX_RATCHET_PAYLOAD_BYTES`].
+    /// [`OutgoingTextError::TooLong`] above `MAX_TEXT_BYTES` (checked before the bytes are
+    /// scanned); [`OutgoingTextError::Empty`]; [`OutgoingTextError::NotUtf8`].
     pub fn new(text: Vec<u8>) -> Result<Self, OutgoingTextError> {
         let text = Zeroizing::new(text);
-        if text.len() > MAX_RATCHET_PAYLOAD_BYTES {
-            return Err(OutgoingTextError::TooLong);
-        }
+        text_body_length(&text)?;
         Ok(Self(text))
     }
 

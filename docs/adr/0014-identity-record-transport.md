@@ -1443,7 +1443,7 @@ hard stream limit before decoding (section 2.5.1 step 1). Tighter caps per messa
 | `ErrorResponse` and the small responses | 128 | |
 
 - **Records.** A record is at most `MAX_RECORD_BYTES` (65 520), defined once in `crates/proto/src/identity_records/limits.rs`, and the largest record the structural caps
-  allow is far below the cap: `DeviceList` at 1 024 entries about 50 KB, `Profile` about 47 KB, `IdentityDoc`
+  allow is far below the cap: `DeviceList` at 1 024 entries about 50 KB, `Profile` about 48 KB, `IdentityDoc`
   about 28 KB, each with its capabilities and extensions at their caps (§3.10.3; computed in `crates/proto/src/identity_records/limits.rs`). The compile-time checks of that file hold each against `MAX_RECORD_BYTES`, and `directory::limits` asserts that it is the message cap less the framing, so every record that decodes can be published and served here and none is accepted at decode and refused at fetch. Every runtime check of the `record` field, in `pigeon-net` and in the node (`fits_record_field` of `directory::limits`), reads that one value and is defense in depth, never a second cap.
 - **One-time prekeys.** At most **100** per `PublishPrekeys` (`MAX_ONE_TIME_PREKEYS_PER_PUBLISH`, a wire constant, checked
   after the size cap) and at most `max_one_time_prekeys_per_device` stored per device (section 2.7.1). A one-time prekey is 37

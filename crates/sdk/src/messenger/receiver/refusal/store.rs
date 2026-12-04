@@ -86,7 +86,11 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             | ContactError::FanoutChanged
             | ContactError::ContactDeviceNoticesMalformed
             | ContactError::ContactDeviceNoticesFull
-            | ContactError::ContactDeviceNoticesChanged,
+            | ContactError::ContactDeviceNoticesChanged
+            // Held profile rows are written and read by the profile calls, never by a blob.
+            | ContactError::ContactProfileMalformed
+            | ContactError::ContactProfileNotNewer
+            | ContactError::ContactProfileChanged,
         )
         | StoreError::OwnRecord(
             OwnRecordError::OwnRecordsMalformed
@@ -95,7 +99,10 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             | OwnRecordError::OfferedKeysMalformed
             | OwnRecordError::OfferedKeysFull
             | OwnRecordError::OfferedKeysChanged
-            | OwnRecordError::OwnRecordsUnobserved,
+            | OwnRecordError::OwnRecordsUnobserved
+            | OwnRecordError::OwnProfileMalformed
+            | OwnRecordError::OwnProfileNotNewer
+            | OwnRecordError::OwnProfileChanged,
         )
         | StoreError::Mailbox(
             MailboxError::OwnMailboxMalformed

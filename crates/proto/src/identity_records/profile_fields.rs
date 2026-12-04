@@ -15,8 +15,9 @@ use super::limits::{
     BANNER_THUMBNAIL_WIDTH, IMAGE_SHA256_BYTES, MAX_AVATAR_ORIGINAL_BYTES,
     MAX_AVATAR_ORIGINAL_HEIGHT, MAX_AVATAR_ORIGINAL_WIDTH, MAX_AVATAR_THUMBNAIL_BYTES,
     MAX_BANNER_ORIGINAL_BYTES, MAX_BANNER_ORIGINAL_HEIGHT, MAX_BANNER_ORIGINAL_WIDTH,
-    MAX_BANNER_THUMBNAIL_BYTES, MAX_DISPLAY_NAME_BYTES,
+    MAX_BANNER_THUMBNAIL_BYTES,
 };
+use super::text_rules::{check_bio, check_display_name};
 
 /// Image format of a thumbnail or an original; a closed list (an unknown
 /// value is refused).
@@ -76,7 +77,7 @@ pub struct ImageReference {
     pub height: u16,
 }
 
-/// `Profile` (spec §3.1): display name, the inline thumbnails of the avatar
+/// `Profile` (spec §3.1): display name, bio, the inline thumbnails of the avatar
 /// and the banner, and references to their originals. Not the username
 /// (ADR 0011 section 2.6.4). Every image is optional and independent of the
 /// others.
@@ -86,8 +87,13 @@ pub struct Profile {
     pub account_id: [u8; ACCOUNT_ID_BYTES],
     /// Monotonic version.
     pub version: u64,
-    /// Free-form, untrusted UTF-8, at most [`MAX_DISPLAY_NAME_BYTES`] bytes.
+    /// Free-form, untrusted UTF-8, at most `MAX_DISPLAY_NAME_BYTES` bytes, no
+    /// control character.
     pub display_name: String,
+    /// Free-form, untrusted UTF-8, at most `MAX_BIO_CHARS` scalar values and
+    /// `MAX_BIO_BYTES` bytes, no control character but the line feed; empty
+    /// means absent.
+    pub bio: String,
     /// WebP, exactly 192x192, at most [`MAX_AVATAR_THUMBNAIL_BYTES`].
     pub avatar_thumbnail: Option<Thumbnail>,
     /// WebP, exactly 768x256, at most [`MAX_BANNER_THUMBNAIL_BYTES`].
@@ -100,7 +106,7 @@ pub struct Profile {
     pub extras: RecordExtras,
 }
 
-/// No display name (untrusted text in a log line) and no image bytes.
+/// No display name and no bio (untrusted text in a log line) and no image bytes.
 impl fmt::Debug for Profile {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -108,6 +114,7 @@ impl fmt::Debug for Profile {
             .field("account_id", &AccountPrefix(&self.account_id))
             .field("version", &self.version)
             .field("display_name_len", &self.display_name.len())
+            .field("bio_len", &self.bio.len())
             .field("avatar_thumbnail", &self.avatar_thumbnail)
             .field("banner_thumbnail", &self.banner_thumbnail)
             .field("avatar_original", &self.avatar_original.is_some())
@@ -134,12 +141,8 @@ impl IdentityRecordFields for Profile {
     }
 
     fn validate(&self) -> Result<(), RecordEncodingError> {
-        if self.display_name.len() > MAX_DISPLAY_NAME_BYTES {
-            return Err(RecordEncodingError::FieldLength {
-                field: RecordField::DisplayName,
-                len: self.display_name.len(),
-            });
-        }
+        check_display_name(&self.display_name)?;
+        check_bio(&self.bio)?;
         check_thumbnail(self.avatar_thumbnail.as_ref(), &AVATAR_THUMBNAIL)?;
         check_thumbnail(self.banner_thumbnail.as_ref(), &BANNER_THUMBNAIL)?;
         check_reference(self.avatar_original.as_ref(), &AVATAR_ORIGINAL)?;

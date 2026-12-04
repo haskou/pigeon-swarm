@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Signing and verifying the identity records of spec section 3.1:
 //! `IdentityDoc`, `DeviceList` and `Profile`, dual-signed (ADR 0012 section
-//! 2.8). `pigeon-proto` owns the wire form and the canonical signed bytes; this
-//! module adds what needs cryptography.
+//! 2.8), and the `HandleEntry` of spec 3.6.4 ([`handle_entry`], its own order).
+//! `pigeon-proto` owns the wire forms and signed bytes; this adds the crypto.
 //!
 //! Every verifier runs, cheap checks first and nothing hashed before the
 //! canonical-form check: size and structure (`pigeon-proto`), canonical keys
@@ -19,6 +19,7 @@
 pub mod conflicting_signer;
 pub mod device_join;
 pub mod device_list;
+pub mod handle_entry;
 pub mod identity_conflict;
 pub mod identity_doc;
 pub mod linking_bundle;
@@ -37,12 +38,14 @@ use crate::identity_pq::{IdentityPqKey, IdentityPqPublicKey};
 /// The two public keys of an account, the hash of its PQ key and its
 /// `AccountId`.
 ///
-/// Only two places make one: [`identity_doc::VerifiedIdentityDoc::verify`], where both keys
-/// come from the signed fields of an `IdentityDoc` whose two keys hash to the
-/// account, and [`RecordSigner::new`], from the account's own private keys.
-/// Either way the `AccountId` is computed from both keys of the value (spec
-/// section 3.13.7). So a `DeviceList` or `Profile` is never checked against a key taken
-/// from an unsigned field (ADR 0012 section 2.8).
+/// Only three places make one: [`identity_doc::VerifiedIdentityDoc::verify`],
+/// where both keys come from the signed fields of an `IdentityDoc` whose two
+/// keys hash to the account; [`handle_entry::PendingHandleEntry::check`], from
+/// the two keys a `HandleEntry` carries, kept inside the entry; and
+/// [`RecordSigner::new`], from the account's own private keys. Every time the
+/// `AccountId` is computed from both keys of the value (spec section 3.13.7).
+/// So a `DeviceList` or `Profile` is never checked against a key taken from an
+/// unsigned field (ADR 0012 section 2.8).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct AccountKeys {
     account_id: AccountId,
@@ -163,7 +166,7 @@ fn account_keys_of(
 
 impl AccountKeys {
     /// The keys with the `AccountId` computed from both of them. Private to
-    /// this module and its children: the two callers are the verifier, after
+    /// this module and its children: the callers are the two verifiers, after
     /// the canonical and length checks, and the signer, from one seed.
     fn of(identity: IdentityPublicKey, identity_pq: IdentityPqPublicKey) -> Self {
         let pq_key_hash = IdentityPqKeyHash::of(&identity_pq);

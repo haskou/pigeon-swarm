@@ -342,6 +342,50 @@ fn a_changed_field_is_refused_on_every_record() {
     );
 }
 
+/// One byte of the bio changed after signing: the bio is inside both signatures,
+/// so a layout that left it out would verify the changed record.
+#[test]
+fn a_bio_byte_changed_after_signing_is_refused() {
+    let alice = Account::of(SEED_V1);
+    let signer = alice.signer();
+    let keys = signer.keys();
+    let content = ProfileContent {
+        bio: "Courier of notes".to_owned(),
+        ..named("Alice")
+    };
+    let profile = signer.profile(1, content, None).expect("signed");
+    assert!(VerifiedProfile::verify(&profile, keys, None).is_ok());
+    let changed = tampered::<wire_records::Profile>(&profile, |signed| {
+        signed.fields.bio = "Courier of notez".to_owned();
+    });
+    assert_eq!(
+        VerifiedProfile::verify(&changed, keys, None),
+        Err(RecordError::InvalidSignature)
+    );
+}
+
+/// A verified profile and its content print lengths and flags, never the name or
+/// the bio of a contact (personal text from the network).
+#[test]
+fn the_debug_form_of_a_profile_content_and_a_verified_profile_prints_no_text() {
+    let alice = Account::of(SEED_V1);
+    let signer = alice.signer();
+    let content = ProfileContent {
+        display_name: "SENTINEL-NAME".to_owned(),
+        bio: "SENTINEL-BIO text".to_owned(),
+        avatar_thumbnail: Some(avatar_thumbnail()),
+        ..ProfileContent::default()
+    };
+    let profile = signer.profile(1, content.clone(), None).expect("signed");
+    let verified = VerifiedProfile::verify(&profile, signer.keys(), None).expect("verifies");
+    let printed = [format!("{content:?}"), format!("{verified:?}")];
+    for text in &printed {
+        assert!(!text.contains("SENTINEL"), "{text}");
+        assert!(text.contains("display_name_len: 13"), "{text}");
+        assert!(text.contains("bio_len: 17"), "{text}");
+    }
+}
+
 /// The order `L` of the Ed25519 group (RFC 8032 section 5.1), little-endian.
 const GROUP_ORDER_LE: [u8; 32] = [
     0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
@@ -428,6 +472,7 @@ fn prost_encode(message: &wire_records::wire::Profile) -> Vec<u8> {
             account_id: message.account_id.clone().try_into().expect("32 bytes"),
             version: message.version,
             display_name: message.display_name.clone(),
+            bio: message.bio.clone(),
             avatar_thumbnail: None,
             banner_thumbnail: None,
             avatar_original: None,
@@ -577,6 +622,7 @@ fn records_verify_against_the_keys_of_a_verified_identity_doc() {
     let original = vec![0x5a; 70_000];
     let content = ProfileContent {
         display_name: "Alice Ω".to_owned(),
+        bio: "Courier of notes.\nSecond line Ω".to_owned(),
         avatar_thumbnail: Some(avatar_thumbnail()),
         banner_thumbnail: Some(wire_records::Thumbnail {
             format: ImageFormat::Webp,
@@ -1007,6 +1053,7 @@ fn compacted_fields(list: &wire_records::DeviceList) -> wire_records::DeviceList
 fn vector_profile() -> ProfileContent {
     ProfileContent {
         display_name: "Alice".to_owned(),
+        bio: "Courier of notes.\nSecond line \u{3a9}".to_owned(),
         avatar_thumbnail: Some(avatar_thumbnail()),
         banner_thumbnail: Some(wire_records::Thumbnail {
             format: ImageFormat::Webp,

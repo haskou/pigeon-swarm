@@ -11,9 +11,12 @@ use super::{
     net::Script,
 };
 use crate::{
-    error::{SdkError, TransportError},
-    handle::{Handle, HandleError, ReceiverId},
+    ContactTrust,
+    error::{SdkError, TransportError, TrustError},
+    handle::{Handle, HandleError, ReceiverId, TypedSafetyNumber},
+    identifiers::AccountId,
     messenger::{MIN_RECEIVE_POLL_INTERVAL, RotationRunReport},
+    test_profile_net::{Peer, Served},
 };
 use pigeon_crypto::mailbox_write_proof::BlobDigest;
 
@@ -255,6 +258,131 @@ async fn add_contact_confirm_senders_and_accept_answer_with_the_error_of_the_mes
             !script.dialled_at("directory").is_empty(),
             "the calls asked the directory"
         );
+    })
+    .await;
+}
+
+/// What the profile of `home` gives for `contact` called directly, before any handle opens it: the
+/// account, the trust state, the number and the refusal of a reconfirm.
+struct Direct {
+    account: AccountId,
+    trust: ContactTrust,
+    number: crate::SafetyNumber,
+    reconfirm: Result<(), TrustError>,
+}
+
+/// A home whose profile already holds `contact`, and what the direct calls give for it.
+fn home_holding(contact: &Peer) -> (Home, Direct) {
+    let home = Home::new();
+    let profile = home.opener()().unwrap();
+    let Served {
+        identity_doc: doc,
+        device_list: list,
+    } = contact.served(1);
+    profile
+        .accept_contact_crypto(&contact.account_id(), &doc, &list)
+        .unwrap();
+    let (own, account) = (
+        profile.device_account().unwrap(),
+        AccountId::from_crypto(contact.account_id()),
+    );
+    let direct = Direct {
+        trust: profile.contact_trust(&account).unwrap(),
+        number: profile.contact_safety_number(&own, &account).unwrap(),
+        reconfirm: profile.reconfirm_contact(&own, &account, "0"),
+        account,
+    };
+    (home, direct)
+}
+
+fn bob() -> Peer {
+    Peer::new(pigeon_crypto::mothers::provisioning_b())
+}
+
+#[tokio::test]
+async fn each_trust_command_gives_what_the_direct_call_of_the_profile_gives() {
+    within(async {
+        let script = Script::new();
+        let (home, direct) = home_holding(&bob());
+        let handle = start(&home, &script).await;
+
+        let trust = within(handle.contact_trust(&direct.account)).await.unwrap();
+        let number = within(handle.contact_safety_number(&direct.account))
+            .await
+            .unwrap();
+        let reconfirm = within(handle.reconfirm_contact(&direct.account, TypedSafetyNumber::new("0")))
+            .await;
+
+        assert_eq!(trust, direct.trust);
+        assert_eq!(number.digits(), direct.number.digits());
+        assert!(
+            matches!(&reconfirm, Err(HandleError::Trust(refused)) if Err(refused.clone()) == direct.reconfirm),
+            "{reconfirm:?}"
+        );
+        assert_eq!(Script::count(&script.directory_connects), 0, "no node asked");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_number_typed_back_verifies_the_contact_and_a_wrong_one_writes_nothing() {
+    within(async {
+        let (home, direct) = home_holding(&bob());
+        let script = Script::new();
+        let handle = start(&home, &script).await;
+        let mut wrong = direct.number.digits().to_owned();
+        let last = wrong.pop().unwrap();
+        wrong.push(if last == '0' { '1' } else { '0' });
+
+        let refused =
+            within(handle.verify_contact(&direct.account, TypedSafetyNumber::new(&wrong))).await;
+        let after_refusal = within(handle.contact_trust(&direct.account)).await.unwrap();
+        within(handle.verify_contact(
+            &direct.account,
+            TypedSafetyNumber::new(&direct.number.to_string()),
+        ))
+        .await
+        .unwrap();
+        let after_verify = within(handle.contact_trust(&direct.account)).await.unwrap();
+
+        assert!(
+            matches!(
+                &refused,
+                Err(HandleError::Trust(TrustError::NumberMismatch))
+            ),
+            "{refused:?}"
+        );
+        let printed = format!("{refused:?}");
+        assert!(
+            !printed.chars().any(|character| character.is_ascii_digit()),
+            "{printed}"
+        );
+        assert!(!after_refusal.verified());
+        assert!(after_verify.verified());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_account_that_is_no_contact_has_no_number_and_no_trust_to_write() {
+    within(async {
+        let (home, script) = (Home::new(), Script::new());
+        let handle = start(&home, &script).await;
+        let stranger = AccountId::from_crypto(bob().account_id());
+        let typed = || TypedSafetyNumber::new("0");
+
+        let number = within(handle.contact_safety_number(&stranger)).await;
+        let verified = within(handle.verify_contact(&stranger, typed())).await;
+        let reconfirmed = within(handle.reconfirm_contact(&stranger, typed())).await;
+        let trust = within(handle.contact_trust(&stranger)).await;
+
+        for refused in [number.map(drop), verified, reconfirmed] {
+            assert!(
+                matches!(refused, Err(HandleError::Trust(TrustError::NotAContact))),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(trust.unwrap(), ContactTrust::default());
     })
     .await;
 }

@@ -349,17 +349,19 @@ impl Peer {
 }
 
 /// `text` as the one text entry of a payload envelope of version 1, for the
-/// tests that build a plaintext by hand.
+/// tests that build a plaintext by hand: the text body is the text version
+/// byte, then the text.
 pub fn text_envelope(text: &[u8]) -> Vec<u8> {
     let mut envelope = vec![1, 0x01];
-    envelope.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+    envelope.extend_from_slice(&u32::try_from(1 + text.len()).unwrap().to_be_bytes());
+    envelope.push(0x01);
     envelope.extend_from_slice(text);
     envelope
 }
 
-/// What a text of `length` bytes adds to it in a payload envelope: the version
-/// byte and the header of the text entry.
-pub const TEXT_ENVELOPE_OVERHEAD: usize = 1 + 5;
+/// What a text adds to its own length in a payload envelope: the envelope
+/// version byte, the header of the text entry and the text version byte.
+pub const TEXT_ENVELOPE_OVERHEAD: usize = 1 + 5 + 1;
 
 /// Why the honest receiver refused a blob.
 #[derive(Debug)]

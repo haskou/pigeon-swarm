@@ -239,7 +239,7 @@ impl IdentityRecordFields for IdentityDoc {
 
 /// The first four bytes of an account id, as hex (enough to tell records apart
 /// in a log; the id is public).
-pub(super) struct AccountPrefix<'a>(pub(super) &'a [u8; ACCOUNT_ID_BYTES]);
+pub(crate) struct AccountPrefix<'a>(pub(crate) &'a [u8; ACCOUNT_ID_BYTES]);
 
 impl fmt::Debug for AccountPrefix<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

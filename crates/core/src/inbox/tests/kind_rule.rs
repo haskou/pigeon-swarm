@@ -64,7 +64,7 @@ fn payloads(sender: &Device) -> Payloads {
         batch: envelope(&[(BATCH_KIND, &batch_body)]),
         text: text_envelope(b"text"),
         grant: envelope(&[(GRANT_KIND, &record)]),
-        batch_and_text: envelope(&[(TEXT_KIND, b"text"), (BATCH_KIND, &batch_body)]),
+        batch_and_text: envelope(&[(TEXT_KIND, b"\x01text"), (BATCH_KIND, &batch_body)]),
     }
 }
 
@@ -263,7 +263,7 @@ fn an_established_message_from_another_account_with_a_batch_is_refused_and_the_r
 
     for payload in [
         &batch,
-        &envelope(&[(TEXT_KIND, b"text"), (BATCH_KIND, &batch_body(&alice))]),
+        &envelope(&[(TEXT_KIND, b"\x01text"), (BATCH_KIND, &batch_body(&alice))]),
     ] {
         let sealed = sealed_on(&alice, &mut at_alice, payload);
 

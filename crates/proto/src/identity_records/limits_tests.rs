@@ -18,7 +18,8 @@ fn the_extras_budget_is_the_spec_value() {
 #[test]
 fn every_record_bound_is_the_spec_value() {
     assert_eq!(MAX_IDENTITY_DOC_ENCODED, 29_172);
-    assert_eq!(MAX_PROFILE_ENCODED, 46_767);
+    // 46 767 before the bio, plus 760 bio bytes and 12 bytes of framing.
+    assert_eq!(MAX_PROFILE_ENCODED, 47_539);
     assert_eq!(MAX_DEVICE_LIST_ENCODED, 62_707);
 }
 

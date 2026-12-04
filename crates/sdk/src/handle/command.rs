@@ -15,11 +15,13 @@ use super::{
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
     payload::{LinkingStatus, OutgoingText},
     receivers::ReceiverId,
+    typed_number::TypedSafetyNumber,
     wire::{Slot, Wire, commands},
 };
 use crate::{
-    ContactCard, NetworkId, NodeRoles, PendingRotation, RecheckSettings,
-    error::{SdkError, TransportError},
+    ContactCard, ContactProfileFetch, ContactTrust, NetworkId, NodeRoles, OwnProfile,
+    PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber,
+    error::{SdkError, TransportError, TrustError},
     identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
     messenger::{AddedContact, RotationRunReport, SendReport},
@@ -53,6 +55,12 @@ impl<T: Wire> Reply<T> {
     /// Gives the result of an operation of the messenger: its error comes through unchanged.
     pub(super) fn send_sdk(self, result: Result<T, SdkError>) {
         self.send(result.map_err(HandleError::Sdk));
+    }
+
+    /// Gives the result of a trust operation of the profile: its refusal comes through as
+    /// [`HandleError::Trust`].
+    pub(super) fn send_trust(self, result: Result<T, TrustError>) {
+        self.send(result.map_err(HandleError::Trust));
     }
 
     /// Gives the end of a driven operation of the messenger: its result, or [`HandleError::Closed`]
@@ -89,6 +97,14 @@ commands! {
         } -> SendReport,
         Accept { receiver: ReceiverId, card: ContactCard, network: NetworkId } -> SendReport,
         ConfirmSenders { card: ContactCard } -> AccountId,
+        OwnProfile {} -> Option<OwnProfile>,
+        PublishOwnProfile { roles: NodeRoles, edit: ProfileEdit } -> OwnProfile,
+        FetchContactProfile { card: ContactCard } -> ContactProfileFetch,
+        ContactProfile { account: AccountId } -> Option<PublicProfile>,
+        ContactTrust { peer: AccountId } -> ContactTrust,
+        ContactSafetyNumber { peer: AccountId } -> SafetyNumber,
+        VerifyContact { peer: AccountId, typed: TypedSafetyNumber } -> (),
+        ReconfirmContact { peer: AccountId, typed: TypedSafetyNumber } -> (),
         RunDueRotations { network: NetworkId, roles: NodeRoles } -> RotationRunReport,
         RotationStatus {} -> Vec<PendingRotation>,
         StartRecheck { networks: Vec<NetworkNodes>, settings: RecheckSettings } -> (),
@@ -125,6 +141,7 @@ impl Command {
             | Self::PollLinking { .. }
             | Self::Receive { .. }
             | Self::RunDueRotations { .. }
+            | Self::FetchContactProfile { .. }
             | Self::LinkOffer { .. } => Care::Interruptible,
             Self::ContactCard { .. }
             | Self::PublishInbox { .. }
@@ -132,6 +149,13 @@ impl Command {
             | Self::Send { .. }
             | Self::Accept { .. }
             | Self::ConfirmSenders { .. }
+            | Self::OwnProfile { .. }
+            | Self::PublishOwnProfile { .. }
+            | Self::ContactProfile { .. }
+            | Self::ContactTrust { .. }
+            | Self::ContactSafetyNumber { .. }
+            | Self::VerifyContact { .. }
+            | Self::ReconfirmContact { .. }
             | Self::RotationStatus { .. }
             | Self::StartRecheck { .. }
             | Self::StopRecheck { .. }

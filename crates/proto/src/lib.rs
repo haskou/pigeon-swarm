@@ -6,7 +6,8 @@
 //!
 //! Modules: [`mailbox_id`] and [`challenge`] (over the crate-private `limits`
 //! and `error`, no cycle); [`identity_records`], the records of spec section
-//! 3.1, their domains and signed bytes; [`directory`], `/pigeon/directory/0`
+//! 3.1, their domains and signed bytes; [`handle_entry`], the username record
+//! of spec section 3.6.4; [`directory`], `/pigeon/directory/0`
 //! (ADR 0014); [`mailbox_v1`], `/pigeon/mailbox/1`, the only mailbox protocol
 //! (ADR 0021 section 2.12); [`one_body`], the one-canonical-body check of a
 //! `oneof` envelope; [`session_binding`], the CB1 statement (ADR 0011 section
@@ -18,6 +19,7 @@
 pub mod challenge;
 pub mod directory;
 mod error;
+pub mod handle_entry;
 pub mod identity_records;
 mod limits;
 pub mod mailbox_id;

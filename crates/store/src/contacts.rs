@@ -79,7 +79,7 @@ impl SignedRecord {
 
     /// Whether replacing `self` by `newer` goes forward: a higher version, or
     /// the very same record.
-    fn is_followed_by(&self, newer: &Self) -> bool {
+    pub(crate) fn is_followed_by(&self, newer: &Self) -> bool {
         newer.version > self.version || (newer.version == self.version && newer.bytes == self.bytes)
     }
 }

@@ -78,7 +78,8 @@ sequenceDiagram
     D-->>U: account-id
 ```
 
-Not built yet: a display name and pictures. The CLI publishes no `Profile`
+The SDK can also sign and publish a `Profile` (a display name, a bio and two small
+pictures, [section 4.1](#41-the-three-identity-records)); no command of the CLI does it yet
 ([section 8](#8-what-is-not-built-yet)).
 
 Source: `pigeon-cli` `commands::identity` (`publish_identity`); `pigeon-sdk` `identity`
@@ -428,6 +429,12 @@ full queue answers `Busy` and queues nothing. A caller that stops waiting cancel
 a send: a message that was read is confirmed to the node only after the caller has it. Only the
 tests of `pigeon-libp2p-client` use the handle today; `pigeon-cli` calls the messenger itself, and
 the front ends that need the handle are not built (section 8).
+
+Through the handle a front end shows the number of a held contact (`contact_safety_number`), reads
+its trust state (`contact_trust`) and takes the number the user typed (`verify_contact`,
+`reconfirm_contact`). The typed number crosses the queue in a type that prints no digit; the
+owner thread compares it with the number it computes from the keys the profile holds, a wrong
+number writes nothing, and the refusal carries no digit. None of the four asks a node.
 
 Inside the same crate two types hold the keys of an open profile. `Vault` holds the root key and has one method per
 use of it (seal or open one family of records); no method returns the key. `DeviceSigner` holds
@@ -922,7 +929,8 @@ An account publishes three public records, each with a version that only goes up
   64 network ids of 1 to 255 bytes).
 - `DeviceList`: every device key ever listed, with the device id it was added under and its
   state, `listed` or `revoked` (at most 1024 entries).
-- `Profile`: a display name (at most 128 bytes), optional inline thumbnails of an avatar
+- `Profile`: a display name (at most 128 bytes), a bio (at most 190 characters and 760 bytes),
+  optional inline thumbnails of an avatar
   (192 x 192, WebP, at most 12 KiB) and a banner (768 x 256, WebP, at most 24 KiB), and
   references (SHA-256, length, format, size) to their originals.
 
@@ -951,7 +959,8 @@ DeviceList   "pigeon.device-list.v2"  || account_id (32) || u64 version
                                       || u64 added_at)                ascending key
              || extras
 Profile      "pigeon.profile.v2"      || account_id (32) || u64 version
-             || u16 len || display_name || thumbnails || original references
+             || u16 len || display_name || u16 len || bio || thumbnails
+             || original references
              || extras
 extras       u8 count || count x u32 capability                    ascending
              || u8 count || count x (u32 type || u8 critical || u16 len || value)
@@ -970,6 +979,26 @@ signs or reads them.
 
 The domain doubles as the FIPS 204 context string of the ML-DSA signature. A record is at most
 65 520 bytes.
+
+The display name and the bio are free text and untrusted. Neither may hold a control character
+(the bio may hold line feeds), so a program that prints a contact's text cannot be made to rewrite a
+terminal; the bio is counted in Unicode scalar values, never graphemes. An empty bio is absent.
+
+**Your own profile.** `Messenger::publish_own_profile` (in the SDK) checks every field and
+every picture before it signs; a picture with camera metadata (`EXIF`, `ICCP`, `XMP`) is
+refused, so none is ever signed. The version is the held one plus one, the unknown capabilities and
+extensions of the held profile are carried forward, and the signed bytes are stored in the profile
+file before the first request leaves, so a resend sends the very bytes. If another device of the
+account already published a newer version, the node answers `STALE`: the device reads that profile,
+verifies it with its own keys, holds it, and returns an error so the edit is applied again on top of it.
+
+**A contact's profile.** `Messenger::fetch_contact_profile` asks the nodes of the contact's card
+and `Messenger::contact_profile` shows what is held. The bytes are checked in this order: size,
+canonical form, format, caps and text rule; the account of the record equals the contact's; the
+version is above the held one (the very bytes held again change nothing and cost no signature);
+then both signatures, against the keys the stored contact record pins and never a key the record
+or the node supplies. Only a verified newer profile replaces the held one. A picture that fails
+the picture check is dropped and the rest of the profile is shown.
 
 Source: `pigeon-proto` `identity_records`, `identity_records::layout`,
 `identity_records::limits`; `pigeon-crypto` `identity_records`, `dual_signature`;
@@ -1060,7 +1089,7 @@ Every signing domain the code registers, and who signs it. The list is the one i
 
 | Signed by | Domains | Over |
 | --- | --- | --- |
-| Identity key and ML-DSA key | `pigeon.identity-doc.v2`, `pigeon.device-list.v2`, `pigeon.profile.v2` | The identity records |
+| Identity key and ML-DSA key | `pigeon.identity-doc.v2`, `pigeon.device-list.v2`, `pigeon.profile.v2`, `pigeon.handle-entry.v1` | The identity records and the handle entry |
 | Temporary identity key (`XEdDSA` only: it has no ML-DSA key) | `pigeon.linking-bundle.v1` | The temporary bundle of a device-linking invitation |
 | Device key | `pigeon.device-bundle.v1`, `pigeon.prekey-batch.v1` | Bundle, one-time prekey batch |
 | Device key | `pigeon.session-binding.v1` | The CB1 binding of a first message |
@@ -1073,7 +1102,7 @@ Every signing domain the code registers, and who signs it. The list is the one i
 | Write key `WK` | `pigeon.mailbox-put.v1` | Write of a blob |
 | Device key, retired | `pigeon.mailbox-get.v1`, `pigeon.mailbox-register.v1` | Nothing signs them any more; they stay registered |
 | Identity key, retired | `pigeon.identity-doc.v1`, `pigeon.device-list.v1`, `pigeon.profile.v1` | The first layout of the identity records; nothing signs or reads them, they stay registered |
-| Registered, no code yet | `pigeon.handle-entry.v1`, `pigeon.governance-op.v1`, `pigeon.mls-binding.v1`, `pigeon.account-seal.v1` (identity key); `pigeon.rendezvous-envelope.v1` (node key) | Designed, not built (section 8) |
+| Registered, no code yet | `pigeon.governance-op.v1`, `pigeon.mls-binding.v1`, `pigeon.account-seal.v1` (identity key); `pigeon.rendezvous-envelope.v1` (node key) | Designed, not built (section 8) |
 
 A test refuses any two registered domains, across all keys, where one is a prefix of the other.
 An identity-key domain also never starts with a libsignal key type byte (`0x05`, `0x07`, `0x08`,
@@ -1303,7 +1332,7 @@ keys of a verified `IdentityDoc` and both records verify on at least one node (s
 The **safety number** is 60 digits in 12 groups of five: libsignal's `Fingerprint` over the
 `AccountId` and the identity key of each side, with 5200 rounds of SHA-512 per side. Both sides get
 the same digits. It is public data and is computed only when the user acts (`add-contact`,
-`verify`, `reconfirm`). `verify` reads the number the user typed from standard input (never an
+`verify`, `reconfirm`, or the screen that shows it, `contact_safety_number`). `verify` reads the number the user typed from standard input (never an
 argument, never a terminal), computes it again from the keys the profile holds and not from the
 card, and marks the contact `verified` only when all 60 digits match.
 
@@ -1580,7 +1609,8 @@ Each item is one line; the guides list the details of what the binaries cannot d
 - Replacing the root key: no command does it or re-encrypts the database (section 3.5).
 - The own-list re-check and the rotation run in the CLI `receive` command only.
 - The encrypted history: `pigeon-crypto` seals and opens history objects, nothing stores them.
-- Publishing a `Profile` (name and pictures) from the CLI.
+- A `Profile` command in the CLI and the full-size avatar and banner (their references stay in
+  the record; the bytes need the swarm storage). The SDK signs, publishes and reads the profile.
 - The hybrid post-quantum key exchange for the `libp2p` connection: decided, not built
   ([ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) section 7, item 9, and section 8, R5).
   Post-quantum authentication of a session is not a planned stage (section 2.5).

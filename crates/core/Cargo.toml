@@ -11,11 +11,12 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# Spec 2.2 and ADR 0004: `core` reaches `crypto` and `proto`; the edge to the pure
-# codec leaf `image` (ADR 0017 section 2.8) is allowed and is added with its first
-# use. No I/O crate.
+# Spec 2.2 and ADR 0004: `core` reaches `crypto`, `proto` and the pure codec leaf
+# `image` (ADR 0017 section 2.8: the received-picture check of a `Profile`). No I/O
+# crate.
 [dependencies]
 pigeon-crypto = { workspace = true }
+pigeon-image = { path = "../image" }
 pigeon-proto = { workspace = true }
 thiserror = { workspace = true }
 zeroize = { workspace = true }

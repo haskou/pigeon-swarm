@@ -16,6 +16,8 @@
 //! Further reasoning: ADR 0021 section 2.15.
 
 mod contact_add;
+mod contact_profile;
+mod own_profile;
 mod receiver;
 mod rotation_run;
 mod send;

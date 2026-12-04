@@ -1084,6 +1084,8 @@ and the send permit are the ones of the messenger, and the error is the one it r
 | Command | Calls |
 |---|---|
 | `contact_card`, `add_contact`, `confirm_senders`, `rotation_status` | the `Messenger` method of that name |
+| `own_profile`, `publish_own_profile`, `fetch_contact_profile`, `contact_profile` | the `Messenger` method of that name; the edit, the profile and the fetch outcome are `wire_public` types whose `Debug` prints lengths and states, never the name or the bio |
+| `contact_trust`, `contact_safety_number`, `verify_contact`, `reconfirm_contact` | the `Profile` method of that name, with the account of this device, which the thread unseals for the call and never hands out; none asks a node. The number the user typed is a `TypedSafetyNumber`, a `wire_secret` type, so no log line prints a digit; a wrong number writes nothing and the refusal (`HandleError::Trust`) carries no digit |
 | `publish_inbox` | `Messenger::publish_inbox`; the `Receiver` it returns stays on the thread and the caller gets a `ReceiverId` |
 | `send`, `accept` | `Messenger::send` and `accept` on the receiver the id names; the plaintext is passed as a slice, never copied |
 | `run_due_rotations` | `Messenger::run_due_rotations` with the grant queue that belongs to the thread (a `GrantQueue` is not `Send`, so it is not a parameter) |
@@ -1175,10 +1177,10 @@ the direct API and once through the handle, in `crates/libp2p-client/tests/it/ha
 |---|---|
 | Command queue | 32 by default, `HandleLimits` accepts 1 to 256 and refuses the rest; `mpsc::channel(0)` would panic, and 256 bounds the plaintext in flight at about 66 MB |
 | A full queue | `HandleError::Busy`; the call enqueues when it is made (`try_send`), so nothing is queued and the payload is dropped, which zeroizes it |
-| Worst case in the queue | 32 commands of at most 258 032 bytes (the largest padded ratchet payload) is about 8.3 MB |
+| Worst case in the queue | 32 commands of at most 258 025 bytes (the largest text) is about 8.3 MB |
 | Receivers per network | 1, not configurable: it is rule A1, enforced by `ReceiverExists` |
 | Live receivers per handle | at most `MAX_NETWORKS` (64, `pigeon_proto`), enforced by `ReceiverLimit` |
-| Largest text | `MAX_RATCHET_PAYLOAD_BYTES` of `pigeon_core::padding` (258 032 bytes): `OutgoingText::new` refuses more with `OutgoingTextError::TooLong`, after wrapping the buffer in `Zeroizing`, so the queue bound above holds |
+| Largest text | `MAX_TEXT_BYTES` of `pigeon_proto::payload_envelope` (258 025 bytes: the 258 032 of `MAX_RATCHET_PAYLOAD_BYTES` minus the envelope version, one entry header and the text version byte): `OutgoingText::new` refuses more with `OutgoingTextError::TooLong`, an empty text with `Empty` and bytes that are not strict UTF-8 with `NotUtf8`, after wrapping the buffer in `Zeroizing`, so the queue bound above holds |
 | Largest linking code or check code text | `MAX_CODE_INPUT_BYTES` of `linking_code` (1 024 bytes): `LinkingCodeText::new` and `CheckCodeText::new` refuse more, so 32 queued commands hold at most 32 KiB of them |
 | Live offers per handle | 1, not configurable; a second is `LinkingInProgress` |
 | Longest `receive` | `MAX_RECEIVE_WAIT`, 60 s: a longer wait is refused with `HandleError::ReceiveWaitTooLong` at the call, before it is queued, because a receive holds the one owner thread (a bot that wants a longer wait calls `receive` again, or `poll` on its own timer) |
@@ -1188,14 +1190,15 @@ An awaited send would let every waiter hold its command outside the bound, and t
 into a waiter; `try_send` is what makes the bound hard. A deeper queue adds no throughput because execution is serial.
 
 **Caller cancels.** Each command is `Whole` or `Interruptible`, and the one function `Command::care` says which (its table
-is a test). `Interruptible` ones (`poll`, `poll_linking`, `receive`, `run_due_rotations`, `link_offer`) are dropped when
+is a test). `Interruptible` ones (`poll`, `poll_linking`, `receive`, `run_due_rotations`, `fetch_contact_profile`, `link_offer`) are dropped when
 the caller drops
 its future or when the handle shuts down. A rotation run that is cut resumes at the next run
 (`messenger/rotation_run/driver.rs`), so
 a close never waits for every correspondent. `Whole` ones (`send`, `accept`, `add_contact`, `publish_inbox`,
-`confirm_senders`, `confirm_delivered`, `contact_card`, `rotation_status`, `start_own_list_recheck`,
+`confirm_senders`, `confirm_delivered`, `contact_card`, `own_profile`, `publish_own_profile`, `contact_profile`, `contact_trust`,
+`contact_safety_number`, `verify_contact`, `reconfirm_contact`, `rotation_status`, `start_own_list_recheck`,
 `stop_own_list_recheck`, `link_confirm`, `link_send`, `link_confirm_account_number`, `link_apply_reply`,
-`linking_status`, `cancel_linking`, `last_mailbox_error`, `last_intro_error` and `close_receiver`: 19 in all, as the
+`linking_status`, `cancel_linking`, `last_mailbox_error`, `last_intro_error` and `close_receiver`: 26 in all, as the
 `match` of `Command::care` in `handle/command.rs` lists them) run to the end whether or not anyone waits, and their
 reply is discarded when nobody waits (a `publish_inbox` whose caller left closes its
 receiver, see "Receiver ids"): a message half sent whose outcome nobody can learn is worse than a finished one. One
@@ -1254,22 +1257,22 @@ cannot ride the channel without a line in `handle/classes.rs`. `wire_public!(T)`
 `wire_secret!(T)` asserts, with the
 ambiguity trick, that `T` has neither `Debug` nor `Display`. The type's own derives decide, so a class cannot disagree with
 them, and a secret type that gains `Debug` stops compiling. `OutgoingText` and `InboxOutcome` are secret classes:
-message plaintext, in `Zeroizing` buffers, in both directions; `LinkingCodeText` and `GatePassword` are the other two (see
-"Linking"); `Handed` (an outcome with its ticket) and `Ticket` are secret
+message plaintext, in `Zeroizing` buffers, in both directions; `LinkingCodeText` and `GatePassword` are two more (see
+"Linking"), and `TypedSafetyNumber`, the number a user typed, is another; `Handed` (an outcome with its ticket) and `Ticket` are secret
 too, so the return path holds nothing that prints. Never `Wire`: key types, `Profile`,
 `Messenger`, `Receiver`, `AcceptedReply`, `RotationGrantMessage` and every write grant, `LinkingOffer`, `ConfirmedOffer`,
 `UserAuthorization`, `PendingLinking`, `LinkedDevice`, `StepFour`, `DeviceAccount`, `LinkingCode`, `PermittedSigner`,
 `DeviceSigner`, `IntroSigner` and `SendPermit`. `Password` (the crypto type) is never `Wire`; `GatePassword` is
 `wire_secret`, spent by one `link_send`. `sdk` has no `serde`
 dependency outside its tests, so `Serialize` cannot be named in product code; unit tests with the `implements!` probe
-(`handle/tests/classes.rs`) hold `OutgoingText`, `InboxOutcome`, `LinkingCodeText` and `GatePassword` to none of
+(`handle/tests/classes.rs`) hold `OutgoingText`, `InboxOutcome`, `LinkingCodeText`, `GatePassword` and `TypedSafetyNumber` to none of
 `Serialize`, `Deserialize`, `Debug` and `Display`, with `Vec<u8>` as the positive control, and `handle/tests/delivery.rs`
 holds `Handed` and `Ticket` to no `Debug` and no `Serialize`. `SdkError` is
 public: no variant or nested error carries a key, a seed, plaintext or a blob, and a new variant with bytes inside is a
 security-lead hunk. `Command` and `Reply` have no `Debug`, and no `#[instrument]` covers a function of the thread
 without `skip_all`.
 
-**Errors and panic.** `HandleError` is `#[non_exhaustive]`: `Sdk`, `Closed`, `Busy`, `Spawn`, `OpenFailed`,
+**Errors and panic.** `HandleError` is `#[non_exhaustive]`: `Sdk`, `Trust` (the refusal of a trust command, unchanged), `Closed`, `Busy`, `Spawn`, `OpenFailed`,
 `UnknownReceiver`, `ReceiverExists`, `ReceiverLimit`, `RecheckRunning`, `ReceiveWaitTooLong`, `UnknownOffer`,
 `NotConfirmed`, `AlreadyConfirmed`, `OfferLimit`, `Gate`, `Send`, `StepFour` and `ActorPanicked`. A panic on the owner
 thread
@@ -1291,7 +1294,7 @@ spawns a handle implements `LinkingConnector` (refusing) where it has none.
 **Claims.** S1: no private or secret key, profile, signer, permit, authorization or grant is on the channel (a public
 device key crosses in `LinkedView`). The secrets that cross are only the `wire_secret` types of `classes.rs`: message
 plaintext (`OutgoingText`, `InboxOutcome`), the linking code text,
-the gate password, and `Handed` and `Ticket`. The profile, the keys, the receivers, the messenger and every
+the gate password, the typed safety number, and `Handed` and `Ticket`. The profile, the keys, the receivers, the messenger and every
 guard are built on the owner thread and die there; the command set is closed (the compile-fail cases of
 `wire_*` and the list in `classes.rs`). S2: the receivers drop before the re-check and the messenger, the messenger before
 the profile, and the root key is zeroized and the lock released before `close` returns. S3: the handle adds no way to

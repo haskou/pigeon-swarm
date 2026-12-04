@@ -187,11 +187,11 @@ fn a_padded_length_is_refused_as_not_canonical() {
 
 #[test]
 fn a_top_level_tag_the_record_does_not_define_is_refused_as_not_canonical() {
-    // Field 13, wire type 2: no field of any record; field 9 as a varint is
+    // Field 14, wire type 2: no field of any record; field 9 as a varint is
     // the unpacked spelling of an `IdentityDoc` capability.
     for fields in [IdentityDoc::FIELDS, DeviceList::FIELDS, Profile::FIELDS] {
         assert_eq!(
-            check_entry_counts(fields, &[0x6a, 0x00]),
+            check_entry_counts(fields, &[0x72, 0x00]),
             Err(RecordEncodingError::NotCanonical)
         );
     }

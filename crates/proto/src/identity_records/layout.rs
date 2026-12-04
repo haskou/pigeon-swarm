@@ -63,6 +63,9 @@ pub(super) fn profile(record: &Profile) -> Vec<u8> {
     let name = record.display_name.as_bytes();
     message.extend_from_slice(&u16::try_from(name.len()).unwrap_or(u16::MAX).to_be_bytes());
     message.extend_from_slice(name);
+    let bio = record.bio.as_bytes();
+    message.extend_from_slice(&u16::try_from(bio.len()).unwrap_or(u16::MAX).to_be_bytes());
+    message.extend_from_slice(bio);
     push_thumbnail(&mut message, record.avatar_thumbnail.as_ref());
     push_thumbnail(&mut message, record.banner_thumbnail.as_ref());
     push_reference(&mut message, record.avatar_original.as_ref());

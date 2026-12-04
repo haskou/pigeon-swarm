@@ -25,6 +25,7 @@ mod fields;
 mod layout;
 mod limits;
 mod profile_fields;
+mod text_rules;
 
 /// Generated protobuf messages (`proto/identity.proto`). Prefer the validated
 /// types of this module; the raw messages carry no limits.
@@ -42,6 +43,7 @@ pub use checkpoint_rule::{checkpoint_is_paired, floor_covers};
 pub use device_fields::{DeviceEntry, DeviceList, DeviceState};
 pub use error::{RecordEncodingError, RecordField};
 pub use extensions::{Extension, RecordExtras};
+pub(crate) use fields::AccountPrefix;
 pub use fields::{IdentityDoc, IdentityRecordFields, NetworkId, RecordSignature, Signed};
 pub use limits::{
     ACCOUNT_ID_BYTES, AVATAR_THUMBNAIL_HEIGHT, AVATAR_THUMBNAIL_WIDTH, BANNER_THUMBNAIL_HEIGHT,
@@ -49,9 +51,10 @@ pub use limits::{
     IDENTITY_PQ_PUBLIC_KEY_BYTES, IDENTITY_PUBLIC_KEY_BYTES, IMAGE_SHA256_BYTES,
     MAX_AVATAR_ORIGINAL_BYTES, MAX_AVATAR_ORIGINAL_HEIGHT, MAX_AVATAR_ORIGINAL_WIDTH,
     MAX_AVATAR_THUMBNAIL_BYTES, MAX_BANNER_ORIGINAL_BYTES, MAX_BANNER_ORIGINAL_HEIGHT,
-    MAX_BANNER_ORIGINAL_WIDTH, MAX_BANNER_THUMBNAIL_BYTES, MAX_CAPABILITIES, MAX_DEVICE_ENTRIES,
-    MAX_DEVICE_ID, MAX_DISPLAY_NAME_BYTES, MAX_EXTENSION_BYTES, MAX_EXTENSIONS,
-    MAX_NETWORK_ID_BYTES, MAX_NETWORKS, MAX_RECORD_BYTES, POST_QUANTUM_SIGNATURE_BYTES,
+    MAX_BANNER_ORIGINAL_WIDTH, MAX_BANNER_THUMBNAIL_BYTES, MAX_BIO_BYTES, MAX_BIO_CHARS,
+    MAX_CAPABILITIES, MAX_DEVICE_ENTRIES, MAX_DEVICE_ID, MAX_DISPLAY_NAME_BYTES,
+    MAX_EXTENSION_BYTES, MAX_EXTENSIONS, MAX_NETWORK_ID_BYTES, MAX_NETWORKS, MAX_RECORD_BYTES,
+    POST_QUANTUM_SIGNATURE_BYTES,
 };
 pub use profile_fields::{ImageFormat, ImageReference, Profile, Thumbnail};
 

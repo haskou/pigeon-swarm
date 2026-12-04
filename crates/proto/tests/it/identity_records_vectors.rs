@@ -129,6 +129,7 @@ fn the_frozen_profile_decodes_re_encodes_and_rebuilds_its_signed_message() {
     assert!(message.starts_with(PROFILE_DOMAIN));
     assert_eq!(signed.fields.version, 3);
     assert_eq!(signed.fields.display_name, "Alice");
+    assert_eq!(signed.fields.bio, "Courier of notes.\nSecond line \u{3a9}");
     assert!(signed.fields.avatar_thumbnail.is_some());
     assert!(signed.fields.banner_thumbnail.is_some());
     assert!(signed.fields.avatar_original.is_some());

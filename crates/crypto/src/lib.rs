@@ -27,6 +27,7 @@ pub mod dual_signature;
 pub mod error;
 pub mod factor;
 mod factor_construction;
+pub mod handle;
 pub mod hex;
 pub mod history;
 pub mod identity;

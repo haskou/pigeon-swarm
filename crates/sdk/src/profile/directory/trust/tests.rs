@@ -7,17 +7,16 @@
 use crate::identifiers::RegistrationId as SdkRegistrationId;
 use std::fmt::Write as _;
 
-use pigeon_core::{account::Account, contacts::trust::TrustState, registration::network_ids};
+use pigeon_core::{contacts::trust::TrustState, registration::network_ids};
+use pigeon_crypto::work_count;
 use pigeon_crypto::{
-    device_auth::DeviceAuthKey,
-    identity_records::{RecordSigner, device_list::DeviceSet},
-    mothers,
-    registration_id::RegistrationId,
-    safety_number::SafetyNumber,
+    device_auth::DeviceAuthKey, identity_records::RecordSigner, mothers,
+    registration_id::RegistrationId, safety_number::SafetyNumber,
 };
 use pigeon_store::correspondents::trust::{PqKeyBytes, encode_state};
 
 use crate::hook_slot::{self, Armed, Hook, HookSlot};
+use crate::test_profile_net::Peer;
 
 use super::*;
 use crate::test_seed::pq_key_of;
@@ -84,7 +83,11 @@ impl Scene {
     fn contact(&self, seed: &[u8; 64]) -> Peer {
         let peer = Peer::new(seed);
         self.profile
-            .accept_contact_crypto(&peer.id, &peer.doc(1), &peer.list(1, &peer.first_devices()))
+            .accept_contact_crypto(
+                &peer.account_id(),
+                &peer.identity_doc(),
+                &peer.device_list(1, &peer.first_devices()),
+            )
             .unwrap();
         peer
     }
@@ -98,27 +101,31 @@ impl Scene {
         conflict: Option<&PqKeyBytes>,
         acknowledged: Option<&PqKeyBytes>,
     ) {
-        self.profile
-            .set_trust_state_for_tests(&peer.id, verified, conflict, acknowledged);
+        self.profile.set_trust_state_for_tests(
+            &peer.account_id(),
+            verified,
+            conflict,
+            acknowledged,
+        );
     }
 
     /// The bytes stored under the trust record name of `peer`.
     fn stored(&self, peer: &Peer) -> Option<Vec<u8>> {
         self.profile
             .database
-            .get(&trust_name(&peer.id))
+            .get(&trust_name(&peer.account_id()))
             .unwrap()
             .map(|bytes| bytes.to_vec())
     }
 
     fn verify(&self, peer: &Peer, typed: &str) -> Result<(), TrustError> {
         self.profile
-            .verify_contact_crypto(&self.owner, &peer.id, typed)
+            .verify_contact_crypto(&self.owner, &peer.account_id(), typed)
     }
 
     fn reconfirm(&self, peer: &Peer, typed: &str) -> Result<(), TrustError> {
         self.profile
-            .reconfirm_contact_crypto(&self.owner, &peer.id, typed)
+            .reconfirm_contact_crypto(&self.owner, &peer.account_id(), typed)
     }
 
     /// The number the contact shows on its own side, from both accounts' keys.
@@ -128,7 +135,9 @@ impl Scene {
     }
 
     fn trust(&self, peer: &Peer) -> ContactTrust {
-        self.profile.contact_trust_crypto(&peer.id).unwrap()
+        self.profile
+            .contact_trust_crypto(&peer.account_id())
+            .unwrap()
     }
 }
 
@@ -161,47 +170,13 @@ fn trust_name(account: &AccountId) -> String {
     format!("trust.v1.{digits}")
 }
 
-/// A contact of the tests: an account with its first device.
-struct Peer {
-    account: Account,
-    device_key: DeviceAuthKey,
-    id: AccountId,
-}
-
-impl Peer {
-    fn new(seed: &[u8; 64]) -> Self {
-        let account = Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap();
-        Self {
-            id: account.account_id().unwrap(),
-            account,
-            device_key: DeviceAuthKey::generate_for_tests().unwrap(),
-        }
-    }
-
-    fn signed<T>(&self, sign: impl FnOnce(&RecordSigner<'_>) -> T) -> T {
-        let identity = self.account.identity().unwrap();
-        let identity_pq = self.account.identity_pq().unwrap();
-        sign(&RecordSigner::new(&identity, &identity_pq).unwrap())
-    }
-
-    fn doc(&self, version: u64) -> Vec<u8> {
-        self.signed(|signer| {
-            signer
-                .identity_doc(version, network_ids(&[b"public".to_vec()]).unwrap(), None)
-                .unwrap()
-        })
-    }
-
-    fn list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        self.signed(|signer| crate::test_signing::device_list(signer, version, devices).unwrap())
-    }
-
-    fn first_devices(&self) -> DeviceSet {
-        crate::test_seed::first_devices(
-            self.account.device_id(),
-            self.device_key.public_key().unwrap(),
-        )
-    }
+/// The `IdentityDoc` of `peer` at `version`.
+fn doc_at(peer: &Peer, version: u64) -> Vec<u8> {
+    peer.signed(|signer| {
+        signer
+            .identity_doc(version, network_ids(&[b"public".to_vec()]).unwrap(), None)
+            .unwrap()
+    })
 }
 
 #[test]
@@ -273,7 +248,7 @@ fn an_absent_record_reads_unverified() {
     assert!(!scene.trust(&alice).verified());
     assert!(!scene.trust(&alice).changed());
     assert_eq!(
-        scene.profile.contact_trust_crypto(&stranger.id),
+        scene.profile.contact_trust_crypto(&stranger.account_id()),
         Ok(ContactTrust::default())
     );
 }
@@ -286,14 +261,14 @@ fn a_malformed_trust_record_is_a_typed_error_and_never_unverified() {
     scene
         .profile
         .database
-        .put(&trust_name(&alice.id), &damaged)
+        .put(&trust_name(&alice.account_id()), &damaged)
         .unwrap();
     let malformed = SdkError::Store(StoreCause(StoreError::Contact(
         ContactError::TrustMalformed,
     )));
 
     assert_eq!(
-        scene.profile.contact_trust_crypto(&alice.id),
+        scene.profile.contact_trust_crypto(&alice.account_id()),
         Err(malformed.clone())
     );
     let number = scene.number_of(&alice).to_string();
@@ -334,7 +309,7 @@ fn a_mark_between_the_read_and_the_write_of_reconfirm_is_a_retry_and_keeps_chang
     let second_key = pq_key_of(CAROL_SEED);
     scene.set_state(&alice, true, Some(&first_key), None);
     let other = scene.other_handle();
-    let account = alice.id;
+    let account = alice.account_id();
     let _hook = set_before_trust_write(move || {
         // The other handle marks another conflicting key after this one read.
         other.set_trust_state_for_tests(&account, true, Some(&second_key), None);
@@ -343,7 +318,7 @@ fn a_mark_between_the_read_and_the_write_of_reconfirm_is_a_retry_and_keeps_chang
     let outcome = scene.reconfirm(&alice, &scene.number_of(&alice).to_string());
 
     assert_eq!(outcome, Err(TrustError::Retry));
-    let read = trust::load(&scene.profile.database, &alice.id).unwrap();
+    let read = trust::load(&scene.profile.database, &alice.account_id()).unwrap();
     let stored = read.state().unwrap();
     assert_eq!(stored.conflict(), Some(&second_key));
     assert_eq!(stored.acknowledged(), None);
@@ -356,7 +331,7 @@ fn a_mark_between_the_read_and_the_write_of_verify_is_a_retry() {
     let alice = scene.contact(ALICE_SEED);
     let key = pq_key_of(BOB_SEED);
     let other = scene.other_handle();
-    let account = alice.id;
+    let account = alice.account_id();
     let _hook = set_before_trust_write(move || {
         other.set_trust_state_for_tests(&account, false, Some(&key), None);
     });
@@ -390,10 +365,18 @@ fn the_number_is_unchanged_by_a_revocation_a_newer_list_and_a_newer_doc_of_the_s
 
     scene
         .profile
-        .accept_contact_crypto(&alice.id, &alice.doc(2), &alice.list(2, &devices))
+        .accept_contact_crypto(
+            &alice.account_id(),
+            &doc_at(&alice, 2),
+            &alice.device_list(2, &devices),
+        )
         .unwrap();
 
-    let contact = scene.profile.contact_crypto(&alice.id).unwrap().unwrap();
+    let contact = scene
+        .profile
+        .contact_crypto(&alice.account_id())
+        .unwrap()
+        .unwrap();
     let own = scene.owner.account().keys().unwrap();
     let after = SafetyNumber::between(own, contact.identity_doc_crypto().keys()).unwrap();
     assert_eq!(after.digits(), before);
@@ -487,7 +470,7 @@ fn verifying_a_reconfirmed_contact_again_keeps_the_acknowledged_key() {
 /// A contact card naming `peer`'s account and one node: only its claim is read.
 fn card_of(peer: &Peer) -> ContactCard {
     ContactCard::new_crypto(
-        &peer.id,
+        &peer.account_id(),
         &[
             "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA"
                 .to_owned(),
@@ -498,7 +481,7 @@ fn card_of(peer: &Peer) -> ContactCard {
 
 /// The bytes stored under the contact record name of `peer`.
 fn stored_contact(scene: &Scene, peer: &Peer) -> Option<Vec<u8>> {
-    let name = trust_name(&peer.id).replacen("trust.v1.", "contact.v1.", 1);
+    let name = trust_name(&peer.account_id()).replacen("trust.v1.", "contact.v1.", 1);
     scene
         .profile
         .database
@@ -518,7 +501,7 @@ fn the_held_contact_of_a_card_is_its_account_and_verify_through_it_marks_that_co
         .held_contact_account_crypto(&card_of(&bob))
         .unwrap();
 
-    assert_eq!(found, Some(bob.id));
+    assert_eq!(found, Some(bob.account_id()));
     scene
         .profile
         .verify_contact_crypto(
@@ -557,8 +540,8 @@ fn the_sdk_names_of_the_contact_entries_read_and_write_what_the_lower_ones_do() 
     let scene = Scene::new();
     let alice = scene.contact(ALICE_SEED);
     let stranger = Peer::new(CAROL_SEED);
-    let sdk_alice = crate::identifiers::AccountId::from_crypto(alice.id);
-    let sdk_stranger = crate::identifiers::AccountId::from_crypto(stranger.id);
+    let sdk_alice = crate::identifiers::AccountId::from_crypto(alice.account_id());
+    let sdk_stranger = crate::identifiers::AccountId::from_crypto(stranger.account_id());
     let number = scene.number_of(&alice).to_string();
 
     assert!(scene.profile.contact(&sdk_alice).unwrap().is_some());
@@ -600,5 +583,110 @@ fn the_sdk_names_of_the_contact_entries_read_and_write_what_the_lower_ones_do() 
             .profile
             .verify_contact(&scene.owner, &sdk_stranger, &number),
         Err(TrustError::NotAContact)
+    );
+}
+
+fn sdk_id(peer: &Peer) -> SdkAccountId {
+    SdkAccountId::from_crypto(peer.account_id())
+}
+
+#[test]
+fn the_number_of_a_held_contact_is_the_one_both_sides_compute_and_the_one_verify_takes() {
+    let scene = Scene::new();
+    let alice = scene.contact(ALICE_SEED);
+
+    let shown = scene
+        .profile
+        .contact_safety_number(&scene.owner, &sdk_id(&alice))
+        .unwrap();
+
+    assert_eq!(shown.digits(), scene.number_of(&alice).digits());
+    assert_eq!(shown.to_string(), scene.number_of(&alice).to_string());
+    scene.verify(&alice, &shown.to_string()).unwrap();
+    assert!(scene.trust(&alice).verified());
+}
+
+#[test]
+fn reading_the_number_hashes_one_number_and_writes_nothing() {
+    let scene = Scene::new();
+    let alice = scene.contact(ALICE_SEED);
+    let own = scene.owner.account().keys().unwrap();
+    work_count::reset();
+    SafetyNumber::between(own, alice.account.keys().unwrap()).unwrap();
+    let one_number = work_count::take().hashed_bytes;
+    assert!(one_number > 0, "the counter sees a number");
+    // Loading the contact verifies its records again, which hashes too.
+    scene.profile.contact_crypto(&alice.account_id()).unwrap();
+    let loading = work_count::take().hashed_bytes;
+
+    scene
+        .profile
+        .contact_safety_number(&scene.owner, &sdk_id(&alice))
+        .unwrap();
+
+    assert_eq!(work_count::take().hashed_bytes, loading + one_number);
+    assert_eq!(scene.stored(&alice), None);
+    assert_eq!(scene.trust(&alice), ContactTrust::default());
+}
+
+#[test]
+fn a_peer_with_no_held_contact_has_no_number() {
+    let scene = Scene::new();
+    scene.contact(ALICE_SEED);
+    let stranger = Peer::new(BOB_SEED);
+
+    let refused = scene
+        .profile
+        .contact_safety_number(&scene.owner, &sdk_id(&stranger));
+
+    assert_eq!(refused.unwrap_err(), TrustError::NotAContact);
+}
+
+#[test]
+fn two_contacts_with_the_same_classical_key_and_other_post_quantum_keys_show_other_strings() {
+    use pigeon_crypto::identity_records::identity_doc::account_of_doc;
+
+    let scene = Scene::new();
+    let honest = scene.contact(ALICE_SEED);
+    // The account of the classical key of `honest` with the post-quantum key of another seed,
+    // self-consistent under its own account (the mode (b) of the conflicting signer).
+    let identity = honest.account.identity().unwrap();
+    let foreign_pq = Peer::new(BOB_SEED).account.identity_pq().unwrap();
+    let shared_doc = RecordSigner::shared_classical_key_identity_doc_for_tests(
+        &identity,
+        &foreign_pq,
+        1,
+        network_ids(&[b"public".to_vec()]).unwrap(),
+    )
+    .unwrap();
+    let shared_id = account_of_doc(&shared_doc).unwrap();
+    let shared_list = RecordSigner::shared_classical_key_device_list_for_tests(
+        &identity,
+        &foreign_pq,
+        1,
+        &honest.first_devices(),
+    )
+    .unwrap();
+    let shared = scene
+        .profile
+        .accept_contact_crypto(&shared_id, &shared_doc, &shared_list)
+        .expect("shared");
+    assert_ne!(honest.account_id(), shared_id, "another account");
+    assert_eq!(
+        honest.account.keys().unwrap().identity_public_key(),
+        shared.identity_doc_crypto().keys().identity_public_key(),
+        "the same classical key"
+    );
+
+    let number_of = |id: AccountId| {
+        scene
+            .profile
+            .contact_safety_number(&scene.owner, &SdkAccountId::from_crypto(id))
+            .unwrap()
+    };
+
+    assert_ne!(
+        number_of(honest.account_id()).digits(),
+        number_of(shared_id).digits()
     );
 }

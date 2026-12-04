@@ -48,6 +48,7 @@ pub mod outbound;
 pub mod own_list;
 pub mod padding;
 pub mod payload;
+pub mod profile_record;
 pub mod record;
 pub mod recovery;
 pub mod registration;

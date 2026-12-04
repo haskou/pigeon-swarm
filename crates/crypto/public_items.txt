@@ -28,6 +28,11 @@ const fn device_bundle::VerifiedDeviceBundle::device(&self)->&RemoteDevice
 const fn device_bundle::VerifiedDeviceBundle::version(&self)->u64
 const fn dual_signature::DualSignature::classical(&self)->&[u8;CLASSICAL_SIGNATURE_LEN]
 const fn factor::FactorError::is_key_loss(&self)->bool
+const fn handle::index_key::HandleIndexKey::as_bytes(&self)->&[u8;HANDLE_INDEX_KEY_LEN]
+const fn handle::index_key::HandleIndexKey::kind(&self)->IndexKind
+const fn handle::index_key::HandleIndexKey::received(kind:IndexKind,hash:[u8;HANDLE_INDEX_KEY_LEN])->Self
+const fn handle::index_key::HandleSuffix::as_bytes(&self)->&[u8;HANDLE_SUFFIX_BYTES]
+const fn handle::index_key::HandleSuffix::from_bytes(bytes:[u8;HANDLE_SUFFIX_BYTES])->Self
 const fn history::HistoryHeader::cipher_id(&self)->u8
 const fn history::HistoryHeader::current(object_id:[u8;OBJECT_ID_LEN])->Self
 const fn history::HistoryHeader::format_version(&self)->u8
@@ -75,6 +80,18 @@ const fn identity_records::device_list::observation::transition::ObservedTransit
 const fn identity_records::device_list::observation::transition::ObservedTransition::next_anchor(&self)->&OwnDeviceAnchor
 const fn identity_records::device_list::observation::transition::ObservedTransition::observed(&self)->&ObservedSet
 const fn identity_records::device_list::observation::transition::ObservedTransition::previous(&self)->&ObservedSet
+const fn identity_records::handle_entry::HandleEntryRules::new(reserved:ReservedNames,max_clock_skew_seconds:u64)->Self
+const fn identity_records::handle_entry::PendingHandleEntry::account_id(&self)->&AccountId
+const fn identity_records::handle_entry::PendingHandleEntry::kind(&self)->HandleKind
+const fn identity_records::handle_entry::PendingHandleEntry::published_at(&self)->u64
+const fn identity_records::handle_entry::PendingHandleEntry::version(&self)->u64
+const fn identity_records::handle_entry::VerifiedHandleEntry::account_id(&self)->&AccountId
+const fn identity_records::handle_entry::VerifiedHandleEntry::index_key(&self)->&HandleIndexKey
+const fn identity_records::handle_entry::VerifiedHandleEntry::kind(&self)->HandleKind
+const fn identity_records::handle_entry::VerifiedHandleEntry::name(&self)->&HandleName
+const fn identity_records::handle_entry::VerifiedHandleEntry::network_id(&self)->&NetworkId
+const fn identity_records::handle_entry::VerifiedHandleEntry::published_at(&self)->u64
+const fn identity_records::handle_entry::VerifiedHandleEntry::version(&self)->u64
 const fn identity_records::identity_conflict::IdentityConflict::account_id(&self)->&AccountId
 const fn identity_records::identity_conflict::IdentityConflict::version(&self)->u64
 const fn identity_records::identity_doc::VerifiedIdentityDoc::extras(&self)->&RecordExtras
@@ -157,6 +174,7 @@ const fn session::seen_base_key::SeenBaseKey::kyber_prekey_id(&self)->u32
 const fn session::seen_base_key::SeenBaseKey::signed_prekey_id(&self)->u32
 const fn signature_gate::VerificationGate::slot(&self)->Slot<'_>
 const fn version_window::VersionWindow::new<const FLOOR:u8,const NEWEST:u8>()->Self
+const handle::index_key::HANDLE_INDEX_KEY_LEN:usize
 const history::CIPHER_ID:u8
 const history::FORMAT_VERSION:u8
 const history::HEADER_LEN:usize
@@ -225,6 +243,13 @@ derive Clone for error::PasswordError
 derive Clone for error::RecordError
 derive Clone for error::SeedError
 derive Clone for factor::FactorError
+derive Clone for handle::index_key::HandleIndexKey
+derive Clone for handle::index_key::HandleSuffix
+derive Clone for handle::index_key::IndexKind
+derive Clone for handle::name::HandleName
+derive Clone for handle::name::HandleNameError
+derive Clone for handle::name::ReservedNames
+derive Clone for handle::name::ReservedNamesError
 derive Clone for history::HistoryHeader
 derive Clone for history::error::HistoryError
 derive Clone for identity::IdentityPublicKey
@@ -250,6 +275,10 @@ derive Clone for identity_records::device_list::observation::observed_set::Obser
 derive Clone for identity_records::device_list::observation::observed_set::ObservedSet
 derive Clone for identity_records::device_list::reload::ReloadPairs
 derive Clone for identity_records::device_list::reload::StoredCheckpoint
+derive Clone for identity_records::handle_entry::HandleEntryContext
+derive Clone for identity_records::handle_entry::HandleEntryDraft
+derive Clone for identity_records::handle_entry::HandleEntryError
+derive Clone for identity_records::handle_entry::HandleEntryRules
 derive Clone for identity_records::identity_conflict::error::IdentityConflictError
 derive Clone for identity_records::identity_doc::VerifiedIdentityDoc
 derive Clone for identity_records::linking_bundle::bundle::LinkingBundle
@@ -336,6 +365,11 @@ derive Copy for error::PasswordError
 derive Copy for error::RecordError
 derive Copy for error::SeedError
 derive Copy for factor::FactorError
+derive Copy for handle::index_key::HandleIndexKey
+derive Copy for handle::index_key::HandleSuffix
+derive Copy for handle::index_key::IndexKind
+derive Copy for handle::name::HandleNameError
+derive Copy for handle::name::ReservedNamesError
 derive Copy for history::HistoryHeader
 derive Copy for history::error::HistoryError
 derive Copy for identity::IdentityPublicKey
@@ -348,6 +382,9 @@ derive Copy for identity_records::device_list::observation::notice::NoticeAnswer
 derive Copy for identity_records::device_list::observation::notice::OwnDeviceNotice
 derive Copy for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
 derive Copy for identity_records::device_list::observation::observed_set::ObservedKeyState
+derive Copy for identity_records::handle_entry::HandleEntryContext
+derive Copy for identity_records::handle_entry::HandleEntryDraft
+derive Copy for identity_records::handle_entry::HandleEntryError
 derive Copy for identity_records::identity_conflict::error::IdentityConflictError
 derive Copy for identity_records::linking_bundle::close_proof::LinkingCloseProof
 derive Copy for identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
@@ -413,6 +450,12 @@ derive Debug for error::PasswordError
 derive Debug for error::RecordError
 derive Debug for error::SeedError
 derive Debug for factor::FactorError
+derive Debug for handle::index_key::HandleIndexKey
+derive Debug for handle::index_key::HandleSuffix
+derive Debug for handle::index_key::IndexKind
+derive Debug for handle::name::HandleNameError
+derive Debug for handle::name::ReservedNames
+derive Debug for handle::name::ReservedNamesError
 derive Debug for history::HistoryHeader
 derive Debug for history::error::HistoryError
 derive Debug for identity::IdentityPublicKey
@@ -439,6 +482,10 @@ derive Debug for identity_records::device_list::observation::observed_set::Obser
 derive Debug for identity_records::device_list::observation::transition::ObservedTransition
 derive Debug for identity_records::device_list::reload::ReloadPairs
 derive Debug for identity_records::device_list::reload::StoredCheckpoint
+derive Debug for identity_records::handle_entry::HandleEntryContext
+derive Debug for identity_records::handle_entry::HandleEntryDraft
+derive Debug for identity_records::handle_entry::HandleEntryError
+derive Debug for identity_records::handle_entry::HandleEntryRules
 derive Debug for identity_records::identity_conflict::error::IdentityConflictError
 derive Debug for identity_records::identity_doc::VerifiedIdentityDoc
 derive Debug for identity_records::linking_bundle::close_proof::LinkingCloseProof
@@ -446,8 +493,6 @@ derive Debug for identity_records::linking_bundle::confirm_proof::LinkingConfirm
 derive Debug for identity_records::linking_bundle::error::LinkingBundleError
 derive Debug for identity_records::linking_bundle::fingerprint::LinkingFingerprint
 derive Debug for identity_records::linking_bundle::temporary_id::LinkingTemporaryId
-derive Debug for identity_records::profile::ProfileContent
-derive Debug for identity_records::profile::VerifiedProfile
 derive Debug for intro_confirm_proof::IntroConfirmProof
 derive Debug for intro_read_proof::IntroReadProof
 derive Debug for kdf::HeaderError
@@ -511,6 +556,13 @@ derive Eq for error::PasswordError
 derive Eq for error::RecordError
 derive Eq for error::SeedError
 derive Eq for factor::FactorError
+derive Eq for handle::index_key::HandleIndexKey
+derive Eq for handle::index_key::HandleSuffix
+derive Eq for handle::index_key::IndexKind
+derive Eq for handle::name::HandleName
+derive Eq for handle::name::HandleNameError
+derive Eq for handle::name::ReservedNames
+derive Eq for handle::name::ReservedNamesError
 derive Eq for history::HistoryHeader
 derive Eq for history::error::HistoryError
 derive Eq for identity::IdentityPublicKey
@@ -535,6 +587,8 @@ derive Eq for identity_records::device_list::observation::observed_set::Observed
 derive Eq for identity_records::device_list::observation::transition::ObservedTransition
 derive Eq for identity_records::device_list::reload::ReloadPairs
 derive Eq for identity_records::device_list::reload::StoredCheckpoint
+derive Eq for identity_records::handle_entry::HandleEntryError
+derive Eq for identity_records::handle_entry::HandleEntryRules
 derive Eq for identity_records::identity_conflict::error::IdentityConflictError
 derive Eq for identity_records::identity_doc::VerifiedIdentityDoc
 derive Eq for identity_records::linking_bundle::close_proof::LinkingCloseProof
@@ -603,8 +657,11 @@ derive Error for error::PasswordError
 derive Error for error::RecordError
 derive Error for error::SeedError
 derive Error for factor::FactorError
+derive Error for handle::name::HandleNameError
+derive Error for handle::name::ReservedNamesError
 derive Error for history::error::HistoryError
 derive Error for identity_records::device_list::observation::error::ObservationError
+derive Error for identity_records::handle_entry::HandleEntryError
 derive Error for identity_records::identity_conflict::error::IdentityConflictError
 derive Error for identity_records::linking_bundle::error::LinkingBundleError
 derive Error for kdf::HeaderError
@@ -620,6 +677,10 @@ derive Hash for account::AccountId
 derive Hash for account::IdentityPqKeyHash
 derive Hash for device::DeviceId
 derive Hash for device_auth::DeviceAuthPublicKey
+derive Hash for handle::index_key::HandleIndexKey
+derive Hash for handle::index_key::HandleSuffix
+derive Hash for handle::index_key::IndexKind
+derive Hash for handle::name::HandleName
 derive Hash for identity::IdentityPublicKey
 derive Hash for identity_records::device_list::observation::notice::NoticeAnswer
 derive Hash for identity_records::device_list::observation::notice::NoticeAnswerState
@@ -652,6 +713,13 @@ derive PartialEq for error::PasswordError
 derive PartialEq for error::RecordError
 derive PartialEq for error::SeedError
 derive PartialEq for factor::FactorError
+derive PartialEq for handle::index_key::HandleIndexKey
+derive PartialEq for handle::index_key::HandleSuffix
+derive PartialEq for handle::index_key::IndexKind
+derive PartialEq for handle::name::HandleName
+derive PartialEq for handle::name::HandleNameError
+derive PartialEq for handle::name::ReservedNames
+derive PartialEq for handle::name::ReservedNamesError
 derive PartialEq for history::HistoryHeader
 derive PartialEq for history::error::HistoryError
 derive PartialEq for identity::IdentityPublicKey
@@ -676,6 +744,8 @@ derive PartialEq for identity_records::device_list::observation::observed_set::O
 derive PartialEq for identity_records::device_list::observation::transition::ObservedTransition
 derive PartialEq for identity_records::device_list::reload::ReloadPairs
 derive PartialEq for identity_records::device_list::reload::StoredCheckpoint
+derive PartialEq for identity_records::handle_entry::HandleEntryError
+derive PartialEq for identity_records::handle_entry::HandleEntryRules
 derive PartialEq for identity_records::identity_conflict::error::IdentityConflictError
 derive PartialEq for identity_records::identity_doc::VerifiedIdentityDoc
 derive PartialEq for identity_records::linking_bundle::close_proof::LinkingCloseProof
@@ -745,6 +815,9 @@ enum error::PasswordError
 enum error::RecordError
 enum error::SeedError
 enum factor::FactorError
+enum handle::index_key::IndexKind
+enum handle::name::HandleNameError
+enum handle::name::ReservedNamesError
 enum history::error::HistoryError
 enum identity_records::device_join::AcceptOutcome
 enum identity_records::device_join::StaleOutcome
@@ -755,6 +828,7 @@ enum identity_records::device_list::observation::notice::NoticeAnswer
 enum identity_records::device_list::observation::notice::NoticeAnswerState
 enum identity_records::device_list::observation::notice::OwnDeviceNoticeKind
 enum identity_records::device_list::observation::observed_set::ObservedKeyState
+enum identity_records::handle_entry::HandleEntryError
 enum identity_records::identity_conflict::error::IdentityConflictError
 enum identity_records::linking_bundle::error::LinkingBundleError
 enum kdf::HeaderError
@@ -775,10 +849,20 @@ enum signature_gate::Gated
 enum write_grant::WriteGrantError
 field identity_records::device_list::observation::intended::ListIntent.listed:Option<&'keys DeviceAuthPublicKey>
 field identity_records::device_list::observation::intended::ListIntent.revoked:&'keys[DeviceAuthPublicKey]
+field identity_records::handle_entry::HandleEntryContext.network_id:&'a NetworkId
+field identity_records::handle_entry::HandleEntryContext.now:u64
+field identity_records::handle_entry::HandleEntryContext.received_under:&'a HandleIndexKey
+field identity_records::handle_entry::HandleEntryDraft.clock_now:u64
+field identity_records::handle_entry::HandleEntryDraft.kind:HandleKind
+field identity_records::handle_entry::HandleEntryDraft.name:&'a HandleName
+field identity_records::handle_entry::HandleEntryDraft.network_id:&'a NetworkId
+field identity_records::handle_entry::HandleEntryDraft.supersedes:Option<&'a VerifiedHandleEntry>
+field identity_records::handle_entry::HandleEntryDraft.version:u64
 field identity_records::profile::ProfileContent.avatar_original:Option<ImageReference>
 field identity_records::profile::ProfileContent.avatar_thumbnail:Option<Thumbnail>
 field identity_records::profile::ProfileContent.banner_original:Option<ImageReference>
 field identity_records::profile::ProfileContent.banner_thumbnail:Option<Thumbnail>
+field identity_records::profile::ProfileContent.bio:String
 field identity_records::profile::ProfileContent.display_name:String
 field local_protection::UnlockEnvironment.budget:UnlockBudget
 field local_protection::UnlockEnvironment.clock:&'a dyn MonotonicClock
@@ -833,6 +917,15 @@ fn dual_signature::DualSignature::post_quantum(&self)->&[u8;PQ_SIGNATURE_LEN]
 fn dual_signature::dual_sign(identity:&IdentityPrivateKey,identity_pq:&IdentityPqKey,domain:&[u8],fields:&[u8])->Result<DualSignature,CryptoError>
 fn dual_signature::dual_verify(identity:&IdentityPublicKey,identity_pq:&IdentityPqPublicKey,pinned_pq:Option<&IdentityPqPublicKey>,domain:&[u8],fields:&[u8],signature:&DualSignature)->Result<(),CryptoError>
 fn factor::derive_factor(source:&dyn FactorSource,locator:&KeyLocator)->Result<Factor,FactorError>
+fn handle::index_key::HandleIndexKey::full_handle(name:&HandleName,suffix:&HandleSuffix)->Self
+fn handle::index_key::HandleIndexKey::name(name:&HandleName)->Self
+fn handle::index_key::HandleSuffix::of(account:&AccountId)->Self
+fn handle::name::HandleName::as_bytes(&self)->&[u8]
+fn handle::name::HandleName::as_str(&self)->&str
+fn handle::name::HandleName::from_canonical(bytes:&[u8])->Result<Self,HandleNameError>
+fn handle::name::HandleName::normalize(typed:&str)->Result<Self,HandleNameError>
+fn handle::name::ReservedNames::check(&self,name:&HandleName)->Result<(),HandleNameError>
+fn handle::name::ReservedNames::new<I>(names:I)->Result<Self,ReservedNamesError>where I:IntoIterator,I::Item:AsRef<str>,
 fn hex::encode(bytes:&[u8])->String
 fn history::HistoryHeader::from_parts(format_version:u8,cipher_id:u8,key_version:u8,object_id:[u8;OBJECT_ID_LEN])->Result<Self,HistoryError>
 fn history::HistoryHeader::parse(object:&[u8])->Result<Self,HistoryError>
@@ -917,6 +1010,13 @@ fn identity_records::device_list::reload::VerifiedDeviceList::admits_no_more_tha
 fn identity_records::device_list::reload::VerifiedDeviceList::held_entry_count(&self)->usize
 fn identity_records::device_list::reload::VerifiedDeviceList::reload_pairs(&self,newest:&Self)->Result<ReloadPairs,RecordError>
 fn identity_records::device_list::statuses::DeviceSet::statuses(&self)->Vec<(DeviceAuthPublicKey,DeviceStatus)>
+fn identity_records::handle_entry::PendingHandleEntry::bytes(&self)->&[u8]
+fn identity_records::handle_entry::PendingHandleEntry::check(bytes:&[u8],rules:&HandleEntryRules,context:&HandleEntryContext<'_>)->Result<Self,HandleEntryError>
+fn identity_records::handle_entry::PendingHandleEntry::verify_signatures(self)->Result<VerifiedHandleEntry,HandleEntryError>
+fn identity_records::handle_entry::PendingHandleEntry::verify_signatures_gated(self,slot:&mut Slot<'_>)->Result<VerifiedHandleEntry,Gated<HandleEntryError>>
+fn identity_records::handle_entry::RecordSigner<'_>::handle_entry(&self,draft:&HandleEntryDraft<'_>)->Result<Vec<u8>,HandleEntryError>
+fn identity_records::handle_entry::VerifiedHandleEntry::bytes(&self)->&[u8]
+fn identity_records::handle_entry::VerifiedHandleEntry::verify(bytes:&[u8],rules:&HandleEntryRules,context:&HandleEntryContext<'_>)->Result<Self,HandleEntryError>
 fn identity_records::identity_conflict::IdentityConflict::conflicting_pq_key_bytes(&self)->&[u8;PQ_PUBLIC_KEY_LEN]
 fn identity_records::identity_conflict::IdentityConflict::prove(bytes:&[u8],pinned:&AccountKeys)->Result<Self,IdentityConflictError>
 fn identity_records::identity_doc::RecordSigner<'_>::identity_doc(&self,version:u64,network_ids:Vec<NetworkId>,replaces:Option<&VerifiedIdentityDoc>)->Result<Vec<u8>,RecordError>
@@ -1225,6 +1325,7 @@ fn write_grant::WriteGrant::registration_version(&self)->u64
 impl Default for kdf::UnlockBudget
 impl From<DirectoryError> for signature_gate::Gated<DirectoryError>
 impl From<FactorSourceError> for factor::FactorError
+impl From<HandleEntryError> for identity_records::handle_entry::Gated<HandleEntryError>
 impl From<RecordError> for signature_gate::Gated<RecordError>
 impl HeldSessions for session::first_message::Vec<Session>
 impl HeldSessions for session::stored::StoredSessions<'_>
@@ -1255,11 +1356,16 @@ impl ZeroizeOnDrop for write_grant::ReceivedWriteGrant
 impl ZeroizeOnDrop for write_grant::WriteGrant
 impl core::fmt::Display for seed::SeedGroups
 impl fmt::Debug for dual_signature::DualSignature
+impl fmt::Debug for handle::name::HandleName
 impl fmt::Debug for identity_pq::IdentityPqPublicKey
+impl fmt::Debug for identity_records::handle_entry::PendingHandleEntry
+impl fmt::Debug for identity_records::handle_entry::VerifiedHandleEntry
 impl fmt::Debug for identity_records::identity_conflict::IdentityConflict
 impl fmt::Debug for identity_records::linking_bundle::bundle::LinkingBundle
 impl fmt::Debug for identity_records::linking_bundle::verified::CanonicalLinkingBundle
 impl fmt::Debug for identity_records::linking_bundle::verified::VerifiedLinkingBundle
+impl fmt::Debug for identity_records::profile::ProfileContent
+impl fmt::Debug for identity_records::profile::VerifiedProfile
 impl fmt::Debug for mailbox_key::MailboxPublicKey
 impl fmt::Debug for mailbox_write_key::MailboxWritePublicKey
 impl fmt::Debug for mailbox_write_proof::BlobDigest
@@ -1280,6 +1386,9 @@ mod device_fingerprint
 mod dual_signature
 mod error
 mod factor
+mod handle
+mod handle::index_key
+mod handle::name
 mod hex
 mod history
 mod history::error
@@ -1304,6 +1413,7 @@ mod identity_records::device_list::observation::observed_set
 mod identity_records::device_list::observation::transition
 mod identity_records::device_list::reload
 mod identity_records::device_list::statuses
+mod identity_records::handle_entry
 mod identity_records::identity_conflict
 mod identity_records::identity_conflict::error
 mod identity_records::identity_doc
@@ -1391,6 +1501,10 @@ struct device_fingerprint::DeviceFingerprint
 struct dual_signature::DualSignature
 struct error::AlreadyDisplayed
 struct factor::Factor
+struct handle::index_key::HandleIndexKey
+struct handle::index_key::HandleSuffix
+struct handle::name::HandleName
+struct handle::name::ReservedNames
 struct history::HistoryHeader
 struct history::padded::PaddedPlaintext
 struct identity::IdentityPrivateKey
@@ -1412,6 +1526,11 @@ struct identity_records::device_list::observation::observed_set::ObservedSet
 struct identity_records::device_list::observation::transition::ObservedTransition
 struct identity_records::device_list::reload::ReloadPairs
 struct identity_records::device_list::reload::StoredCheckpoint
+struct identity_records::handle_entry::HandleEntryContext
+struct identity_records::handle_entry::HandleEntryDraft
+struct identity_records::handle_entry::HandleEntryRules
+struct identity_records::handle_entry::PendingHandleEntry
+struct identity_records::handle_entry::VerifiedHandleEntry
 struct identity_records::identity_conflict::IdentityConflict
 struct identity_records::identity_doc::VerifiedIdentityDoc
 struct identity_records::linking_bundle::bundle::LinkingBundle
@@ -1606,6 +1725,19 @@ variant error::SeedError::WrongLength
 variant factor::FactorError::Internal
 variant factor::FactorError::KeyLost(KeyLossReason)
 variant factor::FactorError::Temporary(TemporaryReason)
+variant handle::index_key::IndexKind::FullHandle
+variant handle::index_key::IndexKind::Name
+variant handle::name::HandleNameError::ConsecutiveSeparators
+variant handle::name::HandleNameError::EmailShape
+variant handle::name::HandleNameError::EndsWithSeparator
+variant handle::name::HandleNameError::InvalidCharacter
+variant handle::name::HandleNameError::MustStartWithLetter
+variant handle::name::HandleNameError::PhoneShape
+variant handle::name::HandleNameError::Reserved
+variant handle::name::HandleNameError::TooLong
+variant handle::name::HandleNameError::TooShort
+variant handle::name::ReservedNamesError::Duplicate{index:usize}
+variant handle::name::ReservedNamesError::NotCanonical{index:usize,reason:HandleNameError}
 variant history::error::HistoryError::AuthenticationFailed
 variant history::error::HistoryError::CipherBelowFloor
 variant history::error::HistoryError::CipherUnknown
@@ -1652,6 +1784,18 @@ variant identity_records::device_list::observation::notice::OwnDeviceNoticeKind:
 variant identity_records::device_list::observation::notice::OwnDeviceNoticeKind::ThisDeviceRemoved
 variant identity_records::device_list::observation::observed_set::ObservedKeyState::Listed
 variant identity_records::device_list::observation::observed_set::ObservedKeyState::Revoked
+variant identity_records::handle_entry::HandleEntryError::Encoding(HandleEntryEncodingError)
+variant identity_records::handle_entry::HandleEntryError::Expired
+variant identity_records::handle_entry::HandleEntryError::Internal
+variant identity_records::handle_entry::HandleEntryError::InvalidKey
+variant identity_records::handle_entry::HandleEntryError::InvalidSignature
+variant identity_records::handle_entry::HandleEntryError::Name(HandleNameError)
+variant identity_records::handle_entry::HandleEntryError::NotNewer{received:u64,known:u64}
+variant identity_records::handle_entry::HandleEntryError::PublishedInFuture
+variant identity_records::handle_entry::HandleEntryError::SupersedesOtherKey
+variant identity_records::handle_entry::HandleEntryError::WrongAccount
+variant identity_records::handle_entry::HandleEntryError::WrongIndexKey
+variant identity_records::handle_entry::HandleEntryError::WrongNetwork
 variant identity_records::identity_conflict::error::IdentityConflictError::Encoding(RecordEncodingError)
 variant identity_records::identity_conflict::error::IdentityConflictError::InvalidKey
 variant identity_records::identity_conflict::error::IdentityConflictError::InvalidSignature

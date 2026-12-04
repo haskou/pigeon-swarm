@@ -113,7 +113,12 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         // local trust state, which no blob byte opens or refuses.
         | SdkError::VerifiedIdentityChanged
         // The own custody ledger: local state no blob byte can damage.
-        | SdkError::CustodyLedgerMalformed => Refusal::Retryable,
+        | SdkError::CustodyLedgerMalformed
+        // The profile calls: no blob byte produces them.
+        | SdkError::ProfileRefused(_)
+        | SdkError::ProfileStale
+        | SdkError::ProfileAccountUnknown
+        | SdkError::ProfileNotAContact => Refusal::Retryable,
     }
 }
 

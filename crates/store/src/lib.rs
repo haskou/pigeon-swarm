@@ -57,6 +57,7 @@ pub mod own_mailboxes;
 pub mod own_records;
 pub mod prekey_ids;
 pub mod private_prekeys;
+pub mod public_profiles;
 pub mod received_grants;
 mod record_hex;
 pub mod rotation_mark;

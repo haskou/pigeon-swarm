@@ -24,11 +24,14 @@ mod limits;
 mod linking;
 mod owner;
 mod payload;
+mod profile_calls;
 mod receivers;
 mod session;
 mod shared;
 #[cfg(test)]
 mod tests;
+mod trust_calls;
+mod typed_number;
 mod wire;
 
 use std::{future::Future, sync::Arc, time::Duration};
@@ -47,6 +50,7 @@ pub use self::linking::{
 };
 pub use self::payload::{LinkingStatus, OutgoingText, OutgoingTextError};
 pub use self::receivers::ReceiverId;
+pub use self::typed_number::TypedSafetyNumber;
 use self::{
     call::{Back, Call, Taking},
     command::{Command, Reply},

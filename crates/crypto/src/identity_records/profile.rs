@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `Profile`: display name, the inline thumbnails of the avatar and the banner, and references to
-//! their originals (spec §3.1), dual-signed like the other identity records (ADR 0012 section 2.8).
+//! `Profile`: display name, bio, the inline thumbnails of the avatar and the banner, and references
+//! to their originals (spec §3.1), dual-signed like the other identity records (ADR 0012 section 2.8).
 //!
 //! An original is stored outside the record and named by
 //! [`ImageReference`]: SHA-256 over the stored bytes, their length and their
 //! format. The signature covers the reference, so [`image_reference`] (for
 //! the publisher) and [`original_matches`] (for a reader that fetched the
 //! bytes) are the two ends of that binding.
+
+use std::fmt;
 
 use pigeon_proto::identity_records::{
     ImageFormat, ImageReference, Profile, RecordExtras, Signed, Thumbnail,
@@ -19,10 +21,12 @@ use crate::error::RecordError;
 use crate::signature_gate::{Gated, Slot};
 
 /// What a `Profile` says, without its account and version.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct ProfileContent {
     /// Free-form, untrusted UTF-8 (ADR 0011 section 2.6.4).
     pub display_name: String,
+    /// Free-form, untrusted UTF-8; empty means absent (ADR 0011 section 2.6.4).
+    pub bio: String,
     /// The avatar, inline.
     pub avatar_thumbnail: Option<Thumbnail>,
     /// The banner, inline.
@@ -33,15 +37,43 @@ pub struct ProfileContent {
     pub banner_original: Option<ImageReference>,
 }
 
+/// The lengths and flags only: the display name and the bio are untrusted
+/// personal text, and a log line must never carry them.
+impl fmt::Debug for ProfileContent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProfileContent")
+            .field("display_name_len", &self.display_name.len())
+            .field("bio_len", &self.bio.len())
+            .field("avatar_thumbnail", &self.avatar_thumbnail)
+            .field("banner_thumbnail", &self.banner_thumbnail)
+            .field("avatar_original", &self.avatar_original.is_some())
+            .field("banner_original", &self.banner_original.is_some())
+            .finish()
+    }
+}
+
 /// A `Profile` whose canonical form, account, version and both signatures
 /// were checked. The content is still untrusted (ADR 0011 section 2.6.4): the
 /// signature says the account chose it, not that it is true.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct VerifiedProfile {
     account_id: AccountId,
     version: u64,
     content: ProfileContent,
     extras: RecordExtras,
+}
+
+/// The version, the extras and the content's own length-only form.
+impl fmt::Debug for VerifiedProfile {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("VerifiedProfile")
+            .field("version", &self.version)
+            .field("content", &self.content)
+            .field("extras", &self.extras)
+            .finish_non_exhaustive()
+    }
 }
 
 impl VerifiedProfile {
@@ -92,6 +124,7 @@ impl VerifiedProfile {
             version: fields.version,
             content: ProfileContent {
                 display_name: fields.display_name,
+                bio: fields.bio,
                 avatar_thumbnail: fields.avatar_thumbnail,
                 banner_thumbnail: fields.banner_thumbnail,
                 avatar_original: fields.avatar_original,
@@ -113,7 +146,7 @@ impl VerifiedProfile {
         self.version
     }
 
-    /// The display name and the images.
+    /// The display name, the bio and the images.
     #[must_use]
     pub const fn content(&self) -> &ProfileContent {
         &self.content
@@ -177,7 +210,8 @@ impl RecordSigner<'_> {
     /// # Errors
     ///
     /// [`RecordError::WrongAccount`] when `replaces` is another account's
-    /// profile; [`RecordError::Encoding`] for a display name or thumbnail over its cap, a
+    /// profile; [`RecordError::Encoding`] for a display name, bio or thumbnail over its cap, text
+    /// with a control character the rule refuses, a
     /// thumbnail that is not WebP or not its slot's exact size, or an original
     /// descriptor outside its slot's caps;
     /// [`RecordError::Internal`] if a library refuses to sign.
@@ -195,6 +229,7 @@ impl RecordSigner<'_> {
             account_id: *self.keys().account_id().as_bytes(),
             version,
             display_name: content.display_name,
+            bio: content.bio,
             avatar_thumbnail: content.avatar_thumbnail,
             banner_thumbnail: content.banner_thumbnail,
             avatar_original: content.avatar_original,

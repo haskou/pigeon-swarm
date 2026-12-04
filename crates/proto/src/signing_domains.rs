@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 
 use crate::challenge::{GET_PROOF_DOMAIN, REGISTER_PROOF_DOMAIN};
 use crate::directory::{DEVICE_BUNDLE_DOMAIN, PREKEY_BATCH_DOMAIN};
+use crate::handle_entry::{HANDLE_ENTRY_DOMAIN, HANDLE_INDEX_KEY_PREFIX, HANDLE_NAME_KEY_PREFIX};
 use crate::identity_records::{
     DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN, PROFILE_DOMAIN, RETIRED_DEVICE_LIST_DOMAIN,
     RETIRED_IDENTITY_DOC_DOMAIN, RETIRED_PROFILE_DOMAIN,
@@ -83,15 +84,16 @@ const MAILBOX_WRITE_KEY_SIGNING_DOMAINS: &[&[u8]] = &[MAILBOX_PUT_DOMAIN];
 /// under the other; the domains are still kept prefix-free against the device
 /// auth domains, because it costs nothing and holds if keys are ever shared.
 /// One domain per record the identity key signs (ADR 0011 §2.2). A record that
-/// `pigeon-proto` does not define yet (`HandleEntry`, the governance log, the
-/// MLS binding certificate, the account seal) is written out here, and its line
-/// names the constant once it is defined. `IdentityDoc`, `DeviceList` and
-/// `Profile` are defined in `crate::identity_records`; the linking bundle,
+/// `pigeon-proto` does not define yet (the governance log, the MLS binding
+/// certificate, the account seal) is written out here, and its line names the
+/// constant once it is defined. `HandleEntry` is defined in
+/// `crate::handle_entry`; `IdentityDoc`, `DeviceList` and `Profile` in
+/// `crate::identity_records`; the linking bundle,
 /// signed by the temporary identity key of a device-linking invitation (ADR
 /// 0025 §2.3), in `crate::mailbox_v1`. \[A34\] The three retired `.v1` domains
 /// of the first identity-record layout stay registered, never signed again.
 const IDENTITY_KEY_SIGNING_DOMAINS: &[&[u8]] = &[
-    b"pigeon.handle-entry.v1",
+    HANDLE_ENTRY_DOMAIN,
     IDENTITY_DOC_DOMAIN,
     DEVICE_LIST_DOMAIN,
     PROFILE_DOMAIN,
@@ -134,12 +136,14 @@ const LIBP2P_SIGNING_CONTEXTS: &[&[u8]] = &[
 /// the `AccountId` hash prefix (§3.13.7) and the username index-key hash prefixes
 /// (ADR 0001 §2.3.1, [A5]). The first three are defined in `pigeon-crypto`,
 /// which this crate cannot depend on, so they are written out here; the scan
-/// proves each one still exists in the code. [A7] The local-protection labels
-/// (ADR 0002 §2.6, ADR 0008 §2.8 and §2.9): the unlock and factor HKDF infos,
-/// the RFC 9380 `hash_to_curve` DSTs of the peer points and the fixed inputs
-/// the TPM adapters MAC or sign. They are defined in `pigeon-crypto`
-/// (`factor_construction.rs` and `kdf/combine.rs`); the vectors of
-/// `crates/crypto/tests/it/factor_vectors.rs` write the factor ones out too.
+/// proves each one still exists in the code. The two index-key prefixes are
+/// defined in `crate::handle_entry`, where `pigeon-crypto` reads them. [A7]
+/// The local-protection labels (ADR 0002 §2.6, ADR 0008 §2.8 and §2.9): the
+/// unlock and factor HKDF infos, the RFC 9380 `hash_to_curve` DSTs of the peer
+/// points and the fixed inputs the TPM adapters MAC or sign. They are defined
+/// in `pigeon-crypto` (`factor_construction.rs` and `kdf/combine.rs`); the
+/// vectors of `crates/crypto/tests/it/factor_vectors.rs` write the factor ones
+/// out too.
 const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.identity.v1", Kind::HkdfInfo),
     // Spec §3.13.2: the seed ξ of the ML-DSA-87 identity key.
@@ -163,8 +167,8 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     // [A28] spec §3.13.8: the short fingerprint of a device key,
     // shown on the Devices rows and in the own-device notices.
     (b"pigeon.device-fingerprint.v1", Kind::HashPrefix),
-    (b"pigeon.handle-index-key.v1", Kind::HashPrefix),
-    (b"pigeon.handle-name-key.v1", Kind::HashPrefix),
+    (HANDLE_INDEX_KEY_PREFIX, Kind::HashPrefix),
+    (HANDLE_NAME_KEY_PREFIX, Kind::HashPrefix),
     // [A14] The swarm keys of the identity records and of the device bundle
     // (ADR 0014 section 2.3).
     (b"pigeon.identity-doc-key.v1", Kind::HashPrefix),
@@ -268,9 +272,6 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
 /// also in its kind's list above. The change that writes one in the code removes
 /// it here.
 const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
-    "pigeon.handle-entry.v1",
-    "pigeon.handle-index-key.v1",
-    "pigeon.handle-name-key.v1",
     "pigeon.governance-op.v1",
     "pigeon.mls-binding.v1",
     "pigeon.account-seal.v1",

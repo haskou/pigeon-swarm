@@ -25,6 +25,7 @@ use crate::{
 mod linking_ops;
 mod messenger_ops;
 mod receiver_ops;
+mod trust_ops;
 
 /// What the owner thread holds while it serves commands. `C` is the connector the messenger holds
 /// too (a clone of one `SharedConnector`), which the linking commands dial with.
@@ -113,6 +114,18 @@ where
                 reply,
             } => self.publish_inbox(mode, network, roles, reply).await,
             Command::AddContact { card, reply } => self.add_contact(mode, card, reply).await,
+            Command::OwnProfile { reply } => self.own_profile(reply),
+            Command::PublishOwnProfile { roles, edit, reply } => {
+                self.publish_own_profile(mode, roles, edit, reply).await;
+            }
+            Command::FetchContactProfile { card, reply } => {
+                self.fetch_contact_profile(mode, card, reply).await;
+            }
+            Command::ContactProfile { account, reply } => self.contact_profile(account, reply),
+            Command::ContactTrust { peer, reply } => self.contact_trust(peer, reply),
+            Command::ContactSafetyNumber { peer, reply } => self.safety_number(peer, reply),
+            Command::VerifyContact { peer, typed, reply } => self.verify(peer, typed, reply),
+            Command::ReconfirmContact { peer, typed, reply } => self.reconfirm(peer, typed, reply),
             Command::Send {
                 receiver,
                 card,

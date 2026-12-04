@@ -20,8 +20,8 @@ mod cause;
 pub(crate) use cause::from_lower;
 pub use cause::{
     AlreadyDisplayedCause, ConfirmCause, CoreCause, CryptoCause, IdentityKeyCause, KdfCause,
-    LinkingBundleCause, PasswordCause, PeerBundleCause, ProtectionCause, ProvisioningCause,
-    RecordCause, RecordEncodingCause, RegistrationCause, SeedCause, StoreCause,
+    LinkingBundleCause, PasswordCause, PeerBundleCause, ProfileRecordCause, ProtectionCause,
+    ProvisioningCause, RecordCause, RecordEncodingCause, RegistrationCause, SeedCause, StoreCause,
 };
 pub use pigeon_new_device::{TransportCause, TransportError};
 
@@ -292,6 +292,24 @@ pub enum SdkError {
     /// id. The profile records are left as they were.
     #[error("the custody ledger of the one-time prekeys is malformed")]
     CustodyLedgerMalformed,
+    /// The own profile the caller gave was refused before any signature: a picture that is not a
+    /// simple lossy WebP of its slot's exact size (or that carries `EXIF`, `ICCP` or `XMP`), a name
+    /// or bio over its cap or with a forbidden character. Nothing was signed, kept or sent.
+    #[error("the profile was refused before it was signed")]
+    ProfileRefused(#[source] ProfileRecordCause),
+    /// Another device of this account published a higher version of the profile than the one this
+    /// device held. The served profile was verified with the own keys and is held now; the edit
+    /// was not published, and the caller applies it again on top of the held profile.
+    #[error("another device published a newer profile; it is held now, apply the edit again")]
+    ProfileStale,
+    /// The directory node does not know this account (`UNKNOWN_ACCOUNT`): publish the identity
+    /// records first. Not retried.
+    #[error("the node does not know this account")]
+    ProfileAccountUnknown,
+    /// A contact profile was asked for an account this profile holds no contact for: the keys a
+    /// profile is checked against are the ones the contact record pins, so there are none.
+    #[error("no contact is held for this account")]
+    ProfileNotAContact,
 }
 
 from_lower!(SdkError {

@@ -36,6 +36,8 @@ mod support;
 mod vector_files {
     /// `tests/vectors/directory.txt`.
     pub const DIRECTORY: &str = include_str!("../vectors/directory.txt");
+    /// `tests/vectors/handle_entry.txt`.
+    pub const HANDLE_ENTRY: &str = include_str!("../vectors/handle_entry.txt");
     /// `tests/vectors/identity_records.txt`.
     pub const IDENTITY_RECORDS: &str = include_str!("../vectors/identity_records.txt");
     /// `tests/vectors/linking_bundle_v1.txt`.
@@ -67,6 +69,7 @@ mod first_message;
 mod first_message_bind;
 mod fuzz_identity_records;
 mod fuzz_pq_verify;
+mod handle_vectors;
 mod history_header;
 mod history_padded;
 mod identity_conflict;

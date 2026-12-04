@@ -7,17 +7,9 @@
 
 use std::sync::Arc;
 
-use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
-    account::AccountId,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
-    error::RecordError,
-    identity_records::{
-        AccountKeys, RecordSigner, device_list::DeviceSet, identity_doc::account_of_doc,
-    },
-    registration_id::RegistrationId,
-    safety_number::SafetyNumber,
-    work_count,
+    account::AccountId, error::RecordError, identity_records::identity_doc::account_of_doc,
+    safety_number::SafetyNumber, work_count,
 };
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::directory::RecordKind;
@@ -30,115 +22,11 @@ use crate::{
         own_observation::tests::{Scene, device},
     },
     test_mesh::{Ask, Mesh},
+    test_profile_net::{Peer, Served},
 };
 
 const BOB_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
 const CAROL_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_c();
-
-/// An account of the tests, with its first device.
-struct Peer {
-    account: Account,
-    device_key: DeviceAuthKey,
-}
-
-impl Peer {
-    fn new(seed: &[u8; 64]) -> Self {
-        Self {
-            account: Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap(),
-            device_key: DeviceAuthKey::generate_for_tests().unwrap(),
-        }
-    }
-
-    fn account_id(&self) -> AccountId {
-        self.account.account_id().unwrap()
-    }
-
-    /// The account's keys from its seed pair, as a safety number takes them.
-    fn keys(&self) -> AccountKeys {
-        self.account.keys().unwrap().clone()
-    }
-
-    fn signed<T>(&self, sign: impl FnOnce(&RecordSigner<'_>) -> T) -> T {
-        let identity = self.account.identity().unwrap();
-        let identity_pq = self.account.identity_pq().unwrap();
-        sign(&RecordSigner::new(&identity, &identity_pq).unwrap())
-    }
-
-    fn identity_doc(&self) -> Vec<u8> {
-        self.signed(|signer| {
-            signer
-                .identity_doc(1, network_ids(&[b"public".to_vec()]).unwrap(), None)
-                .unwrap()
-        })
-    }
-
-    fn device_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
-        self.signed(|signer| crate::test_signing::device_list(signer, version, devices).unwrap())
-    }
-
-    /// The first device alone.
-    fn first_devices(&self) -> DeviceSet {
-        crate::test_seed::first_devices(
-            self.account.device_id(),
-            self.device_key.public_key().unwrap(),
-        )
-    }
-
-    /// The first device and a second one with `second` as its key, revoked when
-    /// `revoked`.
-    fn with_second_device(&self, second: &DeviceAuthPublicKey, revoked: bool) -> DeviceSet {
-        let mut devices = self.first_devices();
-        devices.add(device(2), *second).unwrap();
-        if revoked {
-            devices.revoke(second).unwrap();
-        }
-        devices
-    }
-
-    /// The conflict records (mode (a), the test-only signer) of this account:
-    /// its identity key with the ML-DSA-87 key of `other`, under this account,
-    /// signed by both. Their keys name a third account (spec section 3.13.7).
-    fn served_with_pq_key_of(&self, other: &Self) -> Served {
-        let identity = self.account.identity().unwrap();
-        let foreign_pq = other.account.identity_pq().unwrap();
-        let victim = self.account.keys().unwrap();
-        let networks = network_ids(&[b"public".to_vec()]).unwrap();
-        Served {
-            identity_doc: RecordSigner::conflicting_identity_doc_for_tests(
-                &identity,
-                victim,
-                &foreign_pq,
-                1,
-                networks,
-            )
-            .unwrap(),
-            device_list: RecordSigner::conflicting_device_list_for_tests(
-                &identity,
-                victim,
-                &foreign_pq,
-                1,
-                &self.first_devices(),
-            )
-            .unwrap(),
-        }
-    }
-
-    /// What a node serves for this account at `list_version`.
-    fn served(&self, list_version: u64) -> Served {
-        Served {
-            identity_doc: self.identity_doc(),
-            device_list: self.device_list(list_version, &self.first_devices()),
-        }
-    }
-
-    fn card(&self, addresses: &[&str]) -> ContactCard {
-        let addresses: Vec<String> = addresses
-            .iter()
-            .map(|address| (*address).to_owned())
-            .collect();
-        ContactCard::new_crypto(&self.account_id(), &addresses).unwrap()
-    }
-}
 
 /// A node address no other test node has.
 fn address(index: u8) -> String {
@@ -146,13 +34,6 @@ fn address(index: u8) -> String {
         "/ip4/10.0.0.{index}/tcp/4001/p2p/{}",
         crate::test_network::fixed_peer_id(index)
     )
-}
-
-/// The two records a card node serves.
-#[derive(Clone)]
-struct Served {
-    identity_doc: Vec<u8>,
-    device_list: Vec<u8>,
 }
 
 /// Makes the node at `address` serve `served` as the records of `claimed`, the

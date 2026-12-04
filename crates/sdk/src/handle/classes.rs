@@ -10,10 +10,12 @@ use super::{
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
     payload::{LinkingStatus, OutgoingText},
     receivers::ReceiverId,
+    typed_number::TypedSafetyNumber,
     wire::{wire_public, wire_secret},
 };
 use crate::{
-    ContactCard, InboxOutcome, NetworkId, NodeRoles, PendingRotation, RecheckSettings,
+    ContactCard, ContactProfileFetch, ContactTrust, InboxOutcome, NetworkId, NodeRoles, OwnProfile,
+    PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber,
     error::TransportError,
     identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
@@ -26,6 +28,8 @@ wire_public!(AccountId);
 wire_public!(AddedContact);
 wire_public!(LinkConfirmation);
 wire_public!(ContactCard);
+wire_public!(ContactProfileFetch);
+wire_public!(ContactTrust);
 wire_public!(Duration);
 wire_public!(HandleError);
 wire_public!(LinkedView);
@@ -35,21 +39,26 @@ wire_public!(NetworkNodes);
 wire_public!(NodeRoles);
 wire_public!(OfferId);
 wire_public!(OfferStarted);
+wire_public!(OwnProfile);
 wire_public!(PendingRotation);
+wire_public!(ProfileEdit);
 wire_public!(ProvisioningReceipt);
+wire_public!(PublicProfile);
 wire_public!(ReceiverId);
 wire_public!(RecheckSettings);
 wire_public!(ReplyEvent);
 wire_public!(RotationRunReport);
+wire_public!(SafetyNumber);
 wire_public!(SendReport);
 wire_public!(TransportError);
 wire_public!(bool);
 
-// Secret: message plaintext, what names an unconfirmed message, and the two secrets of the linking
-// commands. None has `Debug` or `Display`, which `wire_secret!` asserts.
+// Secret: message plaintext, what names an unconfirmed message, the two secrets of the linking
+// commands and the number a user typed. None has `Debug` or `Display`, which `wire_secret!` asserts.
 wire_secret!(GatePassword);
 wire_secret!(Handed);
 wire_secret!(InboxOutcome);
 wire_secret!(LinkingCodeText);
 wire_secret!(OutgoingText);
 wire_secret!(Ticket);
+wire_secret!(TypedSafetyNumber);

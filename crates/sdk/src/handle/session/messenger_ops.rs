@@ -4,7 +4,8 @@
 
 use super::Session;
 use crate::{
-    ContactCard, NetworkId, NodeRoles, PendingRotation, RecheckSettings,
+    ContactCard, ContactProfileFetch, NetworkId, NodeRoles, OwnProfile, PendingRotation,
+    ProfileEdit, PublicProfile, RecheckSettings,
     handle::{
         command::Reply, error::HandleError, interrupts::Care, payload::LinkingStatus,
         receivers::ReceiverId, wire::Slot,
@@ -91,6 +92,51 @@ where
             .drive(mode, &mut reply, messenger.confirm_senders(&card))
             .await;
         reply.conclude(driven);
+    }
+
+    pub(super) fn own_profile(&mut self, reply: Reply<Option<OwnProfile>>) {
+        reply.send_sdk(self.messenger.own_profile());
+    }
+
+    pub(super) async fn publish_own_profile(
+        &mut self,
+        mode: Care,
+        roles: Slot<NodeRoles>,
+        edit: Slot<ProfileEdit>,
+        mut reply: Reply<OwnProfile>,
+    ) {
+        let (messenger, roles, edit) = (self.messenger, roles.into_inner(), edit.into_inner());
+        let driven = self
+            .interrupts
+            .drive(
+                mode,
+                &mut reply,
+                messenger.publish_own_profile(&roles, edit),
+            )
+            .await;
+        reply.conclude(driven);
+    }
+
+    pub(super) async fn fetch_contact_profile(
+        &mut self,
+        mode: Care,
+        card: Slot<ContactCard>,
+        mut reply: Reply<ContactProfileFetch>,
+    ) {
+        let (messenger, card) = (self.messenger, card.into_inner());
+        let driven = self
+            .interrupts
+            .drive(mode, &mut reply, messenger.fetch_contact_profile(&card))
+            .await;
+        reply.conclude(driven);
+    }
+
+    pub(super) fn contact_profile(
+        &mut self,
+        account: Slot<AccountId>,
+        reply: Reply<Option<PublicProfile>>,
+    ) {
+        reply.send_sdk(self.messenger.contact_profile(&account.into_inner()));
     }
 
     /// Runs the due rounds over the product queue, which delivers through this messenger. A run

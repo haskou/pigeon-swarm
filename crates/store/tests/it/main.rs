@@ -37,6 +37,7 @@ mod own_records;
 mod private_prekeys;
 mod production_cost;
 mod profile_records;
+mod public_profiles;
 mod received_grants;
 mod transaction;
 mod trust;

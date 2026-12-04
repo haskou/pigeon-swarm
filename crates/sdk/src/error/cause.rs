@@ -2,7 +2,7 @@
 //! The causes an error of this crate carries: one struct per error type of a lower crate, so a
 //! client reads the text and the chain of the cause and no lower type is part of this API.
 
-use pigeon_core::error::CoreError;
+use pigeon_core::{error::CoreError, profile_record::ProfileRecordError};
 use pigeon_crypto::{
     error::{
         AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, IdentityKeyError,
@@ -74,6 +74,13 @@ pub struct PasswordCause(pub(crate) PasswordError);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error(transparent)]
 pub struct PeerBundleCause(pub(crate) DirectoryError);
+
+/// Why the profile a caller gave was refused before anything was signed or sent: a picture the
+/// received-picture check refuses, a text rule or cap, a key that could not be made. It names the
+/// slot or the rule and carries no name, bio or picture byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error(transparent)]
+pub struct ProfileRecordCause(pub(crate) ProfileRecordError);
 
 /// Why the keys of a profile could not be opened or written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

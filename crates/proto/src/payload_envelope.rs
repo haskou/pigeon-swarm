@@ -11,12 +11,19 @@
 //! (ADR 0011 section 2.1, rule 2), and `0x00` is never a kind.
 //! [`EnvelopeLayout::locate`] checks [`MAX_ENVELOPE_BYTES`] first, never
 //! allocates by input length, returns ranges, and decides for both carriers;
-//! senders use [`check_plan`], [`entry_header`]. Notes: ADR 0011 section 2.6.8,
+//! senders use [`check_plan`], [`entry_header`]. The text body (`text.rs`) is
+//! [`TEXT_BODY_VERSION`], then UTF-8 text. Notes: ADR 0011 section 2.6.8,
 //! `payload_envelope.rs`.
 
 use std::ops::Range;
 
 use thiserror::Error;
+
+mod text;
+
+pub use self::text::{
+    MAX_TEXT_BYTES, TEXT_BODY_VERSION, TextError, read_text_body, text_body_length,
+};
 
 /// The version byte at offset 0 (ADR 0012 row V21). The floor and the newest
 /// version are both 1: a reader accepts exactly this one and refuses every
@@ -41,8 +48,8 @@ pub const ENTRY_HEADER_BYTES: usize = 5;
 pub const MAX_WRITE_GRANT_BODY_BYTES: usize = 329;
 
 /// The most bytes of a text body: what is left of [`MAX_ENVELOPE_BYTES`] after
-/// the version byte and one entry header. The rules of the text body are
-/// later work; this is only the room of the container.
+/// the version byte and one entry header. The text itself has one byte less
+/// ([`MAX_TEXT_BYTES`]); its rule is [`read_text_body`].
 pub const MAX_TEXT_BODY_BYTES: usize = MAX_ENVELOPE_BYTES - VERSION_BYTES - ENTRY_HEADER_BYTES;
 
 /// The most bytes of an own-device grant batch body: the whole room of the
@@ -69,7 +76,7 @@ pub const RESERVED_PAYLOAD_KINDS: [u8; 10] =
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum PayloadKind {
-    /// User text; the container kind, the rules of its body come later.
+    /// User text: the text version byte, then UTF-8 text ([`read_text_body`]).
     Text = 0x01,
     /// A write grant, one grant record as `pigeon-crypto` writes it (ADR 0021
     /// §2.5).
@@ -142,6 +149,18 @@ pub enum PayloadEnvelopeError {
     /// A body longer than the cap of its kind.
     #[error("the payload envelope has an entry body over the cap of its kind")]
     BodyTooLarge,
+    /// A text body whose version byte is not [`TEXT_BODY_VERSION`].
+    #[error("the text body version is not supported")]
+    UnknownTextVersion,
+    /// A text body with no text.
+    #[error("the text body has no text")]
+    EmptyText,
+    /// A text longer than [`MAX_TEXT_BYTES`]; refused before the UTF-8 scan.
+    #[error("the text is longer than the limit")]
+    TextTooLarge,
+    /// A text that is not strict UTF-8.
+    #[error("the text is not valid UTF-8")]
+    NotUtf8,
     /// A payload from a device of the opening account that is not exactly one
     /// entry of kind `0x0D` (spec §3.8.11, "Kind": the kind rule).
     #[error("a payload from an own device is not one own-device grant batch")]

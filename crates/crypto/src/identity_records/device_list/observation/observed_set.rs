@@ -173,6 +173,30 @@ impl ObservedSet {
             .is_some_and(Entry::is_revoked)
     }
 
+    /// The smallest `added_at` any observed list gave `key`, or `None` while no
+    /// observed list showed it. The set keeps the own key after its floor
+    /// dropped the other revoked keys, so it is the one place that still gives
+    /// that key its `added_at` once this device kept a list that omits it.
+    #[must_use]
+    pub fn added_at(&self, key: &DeviceAuthPublicKey) -> Option<u64> {
+        self.entries
+            .get(&key.serialize())
+            .map(|entry| entry.added_at)
+    }
+
+    /// Whether the set revokes `key`, first listed at `added_at` (the one of
+    /// the list that names the key): the set holds it as revoked, or does not
+    /// hold it and its floor covers `added_at` (spec section 3.10.4 point 7.2,
+    /// the rule of `DeviceSet::revokes`). A key the set holds as listed is
+    /// not revoked, whatever its floor. The set only denies: a `false` never
+    /// admits a key.
+    #[must_use]
+    pub fn revokes(&self, key: &DeviceAuthPublicKey, added_at: u64) -> bool {
+        self.entries
+            .get(&key.serialize())
+            .map_or(self.checkpoint.covers(added_at), Entry::is_revoked)
+    }
+
     /// Every key the set holds as revoked, in ascending key order: the keys
     /// for which [`ObservedSet::is_revoked`] holds.
     #[must_use]

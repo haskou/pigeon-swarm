@@ -5,10 +5,11 @@
 //! account and device lists: [`identity`], [`recovery`], [`linking_code`], [`linking`],
 //! [`new_device_draft`], [`revocation`], [`own_devices`], `own_list`, [`own_recheck`],
 //! `device_account`; messages and contacts: [`messenger`], [`contacts`], [`contact_card`],
-//! `registration` (ADR 0021 section 2.3), `peer`; storage: [`profile`] (spec section 3.3),
-//! `mailbox_vault` (ADR 0021 section 2.1); network: [`port`], [`error`], [`directory`],
-//! [`node_roles`] (ADR 0021 section 2.13). The adapters of the node ports are a crate of their own
-//! (ADR 0028 section 2.4).
+//! `registration` (ADR 0021 section 2.3), `peer`; the owned `'static` handle for a binding or a
+//! client, which runs a profile on a thread of its own: [`handle`] (ADR 0028 section 2.9); storage:
+//! [`profile`] (spec section 3.3), `mailbox_vault` (ADR 0021 section 2.1); network: [`port`],
+//! [`error`], [`directory`], [`node_roles`] (ADR 0021 section 2.13). The adapters of the node ports
+//! are a crate of their own (ADR 0028 section 2.4).
 //!
 //! The own mailbox is read only through `ProfileInbox::open_or_link` and [`Receiver::poll`], which
 //! ask the linking state first (ADR 0025 section 2.8.4, rule A1). The witnesses of the port methods
@@ -35,6 +36,7 @@ mod faulty_mailbox_tests;
 #[cfg(test)]
 #[path = "faulty/tests.rs"]
 mod faulty_tests;
+pub mod handle;
 #[cfg(test)]
 mod hedge_probe;
 #[cfg(test)]
@@ -77,6 +79,8 @@ mod test_seed;
 mod test_signing;
 #[cfg(test)]
 mod test_type_probes;
+#[cfg(test)]
+mod test_wait;
 mod verified_own_list;
 
 /// The number of display groups the 64 seed characters are split into (ADR 0001 section 2.14,
@@ -93,6 +97,11 @@ pub const MAX_ONE_TIME_PREKEYS_PER_PUBLISH: usize =
 pub use contact_card::{ContactCard, ContactCardError};
 pub use contacts::StoredContact;
 pub use device_account::DeviceAccount;
+pub use handle::{
+    CheckCodeText, CheckCodeTextError, GatePassword, GatePasswordError, Handle, HandleError,
+    HandleLimits, LinkConfirmation, LinkedView, LinkingCodeText, LinkingCodeTextError,
+    LinkingStatus, OfferId, OfferStarted, OutgoingText, OutgoingTextError, ReceiverId,
+};
 pub use identifiers::{
     DeviceAuthPublicKey, DeviceFingerprint, DeviceId, NetworkId, RegistrationId, SafetyNumber,
 };

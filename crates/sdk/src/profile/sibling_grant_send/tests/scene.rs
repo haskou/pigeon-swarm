@@ -228,6 +228,25 @@ impl Household {
         test_signing::device_list(&signer, version, devices).unwrap()
     }
 
+    /// A full list at `version` under the checkpoint `(floor, 1)` that lists
+    /// the devices `ids` as first listed at version 2, the version of the
+    /// household's joint list, and holds no entry for any other device.
+    pub(super) fn sign_full_list(&self, version: u64, floor: u64, ids: &[u8]) -> Vec<u8> {
+        let account = &self.rotating().account;
+        let entries: Vec<_> = ids
+            .iter()
+            .map(|id| test_signing::live(*id, self.device(*id).key, 2))
+            .collect();
+        test_signing::checkpoint_list(
+            &account.identity().unwrap(),
+            &account.identity_pq().unwrap(),
+            version,
+            floor,
+            1,
+            &entries,
+        )
+    }
+
     /// The listing with the key of device `id` revoked.
     pub(super) fn listing_without(&self, id: u8) -> DeviceSet {
         let mut devices = self.listing();

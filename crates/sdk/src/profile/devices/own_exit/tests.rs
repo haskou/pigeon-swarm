@@ -220,11 +220,11 @@ fn left_after_deleting_with(strays: &[&str]) -> Vec<String> {
     left
 }
 
-/// Cases E6 and S4: the deletion takes the locator of
+/// The deletion takes the locator of
 /// every hardware kind too (here the stray locator of a T0 kind a crashed kind
 /// change left), asks the store nothing for a profile with no T1 locator, and
 /// leaves only the lock sidecar, which is never removed. A T1 locator that
-/// names no item is kept: S3.
+/// names no item is kept.
 #[test]
 fn deleting_this_device_profile_leaves_no_locator_and_only_the_lock_sidecar() {
     assert_eq!(
@@ -321,9 +321,11 @@ async fn a_messenger_over_the_profile_of_a_removed_device_sends_nothing() {
     let mut inbox = Receiver::from_parts(
         &scene.profile,
         Arc::new(scene.profile.device_account().unwrap()),
-        (NoOwn, NoOutbound),
+        NoOwn,
+        NoOutbound,
         Box::new(ProfileOpens::new(scene.profile.inbox(clock.clone()))),
-        (mailbox, scene.profile.linking().clone()),
+        mailbox,
+        scene.profile.linking().clone(),
     );
     let mut devices = scene.first_devices();
     devices.add(device(2), new_key()).unwrap();
@@ -413,7 +415,7 @@ async fn a_removed_device_publishes_no_revocation_of_its_own_key_even_when_the_l
     assert_eq!(node.requests(), Vec::new(), "nothing was fetched or sent");
 }
 
-// ---- the T1 item goes with the profile (case 5/7) ----
+// ---- the T1 item goes with the profile ----
 
 /// A scripted `os-keychain` store for the deletion: it stands in for the
 /// credential store, never the real bus, answers `availability` and `removal`,
@@ -510,8 +512,8 @@ impl FileOverrides for DatabaseStays {
 const T1_NAME: &[u8] = b"pigeon-swarm-t1:0123456789abcdef0123456789abcdef";
 
 /// Leaves a canonical locator of kind `0x10` naming [`T1_NAME`] beside the
-/// opened profile at `path` (case 3/7 H6r: the profile opens
-/// only as T2, so the locator is planted after the open).
+/// opened profile at `path` (the profile opens only as T2, so the locator is planted after
+/// the open).
 fn plant_a_t1_locator(path: &Path) {
     test_files::write(
         path.with_extension("db.locator-10"),
@@ -520,7 +522,7 @@ fn plant_a_t1_locator(path: &Path) {
     .unwrap();
 }
 
-/// S1, mutant q30: a profile whose attempt list still holds an entry is not
+/// A profile whose attempt list still holds an entry is not
 /// deleted, through the public path, by the explicit arm `KeyStoreNotReady`:
 /// every file stays and no store is asked (the pending check comes first).
 #[test]
@@ -551,7 +553,7 @@ fn deleting_on_a_pending_list_returns_key_store_not_ready_and_leaves_every_file(
     drop(directory);
 }
 
-/// S2, mutant q31: once the files are gone, an item the store could not remove
+/// Once the files are gone, an item the store could not remove
 /// is the explicit arm `KeyStoreItemKept`, and its name stays listed.
 #[test]
 fn deleting_when_the_item_stays_returns_key_store_item_kept() {
@@ -587,7 +589,7 @@ fn deleting_when_the_item_stays_returns_key_store_item_kept() {
     drop(directory);
 }
 
-/// S3: a T1 locator that names no usable item is kept, through the public path,
+/// A T1 locator that names no usable item is kept, through the public path,
 /// and the store is not asked (an unusable locator makes no call).
 #[test]
 fn deleting_with_an_unusable_t1_locator_returns_unusable_locator_kept() {
@@ -613,7 +615,7 @@ fn deleting_with_an_unusable_t1_locator_returns_unusable_locator_kept() {
     drop(directory);
 }
 
-/// S5: a file that cannot go before the key file is `FilesNotRemoved`: the key
+/// A file that cannot go before the key file is `FilesNotRemoved`: the key
 /// file stays, so the profile still opens and a later deletion tries again.
 #[test]
 fn a_failed_file_removal_before_the_key_file_stays_files_not_removed() {
@@ -642,7 +644,7 @@ fn a_failed_file_removal_before_the_key_file_stays_files_not_removed() {
     drop(directory);
 }
 
-/// S6 (escape E14): the errors of a deletion name only their class: no byte, no
+/// The errors of a deletion name only their class: no byte, no
 /// path, no number.
 #[test]
 fn the_errors_of_a_deletion_name_only_the_class() {
@@ -664,7 +666,7 @@ fn the_errors_of_a_deletion_name_only_the_class() {
     }
 }
 
-/// S7 (escape E8): the confirmation of another account refuses the deletion
+/// The confirmation of another account refuses the deletion
 /// before the store is asked anything, even its kind.
 #[test]
 fn deleting_with_the_confirmation_of_another_account_asks_the_source_nothing() {
@@ -712,9 +714,11 @@ async fn a_removed_device_stops_the_poll_at_once() {
     let mut inbox = Receiver::from_parts(
         &scene.profile,
         Arc::new(scene.profile.device_account().unwrap()),
-        (NoOwn, NoOutbound),
+        NoOwn,
+        NoOutbound,
         Box::new(ProfileOpens::new(scene.profile.inbox(clock))),
-        (mailbox, scene.profile.linking().clone()),
+        mailbox,
+        scene.profile.linking().clone(),
     );
     let mut devices = scene.first_devices();
     devices.add(device(2), new_key()).unwrap();

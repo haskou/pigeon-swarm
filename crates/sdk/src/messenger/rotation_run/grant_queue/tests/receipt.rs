@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! HS7, bind B2 of the grant gate to the receive-side R3 (spec
-//! section 4.5.5, "Rules for sending and accepting a grant"; rows G1 and G2):
+//! The grant gate on the receive side (spec section 4.5.5, "Rules for sending and accepting a
+//! grant"; rows G1 and G2):
 //! the rotation's grant-only message to a device it has no session with starts
 //! one, so the receiver opens it on a `0x01` record. The grant leaves the open
 //! held, is kept once the receiver's one `DeviceList` fetch confirms the
@@ -10,18 +10,15 @@ use std::sync::Arc;
 
 use pigeon_core::payload::BlobSource;
 use pigeon_crypto::{clock::Clock, mothers, write_grant::ReceivedWriteGrant};
-use pigeon_proto::directory::RecordKind;
 
 use super::people::{Correspondent, PUBLIC, Rotating, TakingQueue, outcomes};
 use crate::{
-    directory::DirectoryClient,
     messenger::RoundOutcome,
-    port::SendPermit,
     profile::devices::grants::{
         gate::{Held, HeldGrant},
         receive::{GrantKeeper as _, Received},
     },
-    scripted::MemoryDirectory,
+    scripted::serving,
 };
 
 /// A due round, one accepted correspondent of one device that accepted this
@@ -80,16 +77,6 @@ fn kept_versions(rotating: &Rotating, correspondent: &Correspondent) -> Vec<u64>
         .collect()
 }
 
-/// A directory connection that serves `list` as the `DeviceList` asked for.
-async fn serving(list: Vec<u8>) -> DirectoryClient<MemoryDirectory> {
-    let mut directory = DirectoryClient::new(MemoryDirectory::default());
-    directory
-        .publish_record(RecordKind::DeviceList, list, SendPermit::for_test())
-        .await
-        .unwrap();
-    directory
-}
-
 #[tokio::test]
 async fn a_session_starting_rotation_grant_is_kept_once_the_receivers_fetch_confirms_the_sender() {
     let (rotating, correspondent, blob) = a_rotation_message().await;
@@ -104,7 +91,8 @@ async fn a_session_starting_rotation_grant_is_kept_once_the_receivers_fetch_conf
     directory
         .confirm(
             &correspondent.profile,
-            (&correspondent.account, &clock_of(&rotating)),
+            &correspondent.account,
+            &clock_of(&rotating),
             held,
         )
         .await;
@@ -122,7 +110,8 @@ async fn a_session_starting_rotation_grant_is_dropped_when_the_served_list_does_
     directory
         .confirm(
             &correspondent.profile,
-            (&correspondent.account, &clock_of(&rotating)),
+            &correspondent.account,
+            &clock_of(&rotating),
             held,
         )
         .await;

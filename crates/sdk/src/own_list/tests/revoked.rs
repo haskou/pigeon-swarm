@@ -142,9 +142,13 @@ async fn the_tombstone_of_the_failure_rule_is_this_devices_own_change_and_raises
 /// bench's node serves (no key of it is revoked).
 fn planned_change(bench: &Bench, witness: RevocationWitness) -> OwnListChange {
     let served = bench.held();
+    let base = bench
+        .profile()
+        .next_list_base(&bench.fixture.account_id, &[&served], None)
+        .unwrap();
     let planned = plan(
         &Work::Revoke(witness),
-        served.devices(),
+        &base,
         &served,
         bench.profile(),
         None,

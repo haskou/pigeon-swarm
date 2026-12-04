@@ -25,6 +25,7 @@ mod plan;
 mod proof;
 mod sent;
 
+pub(crate) use endings::served_shows_revoked;
 pub(crate) use engine::{publish_noting_the_keep, publish_own_device_list};
 pub(crate) use error::{OwnListError, PublishFailure};
 pub(crate) use fetch::fetch_served;

@@ -179,7 +179,7 @@ row pigeon-sdk src/new_device_draft/drafter.rs disallowed_methods
 site new_device_draft::drafter::{impl#1}::make let_statement b97a83d1b89e89ca9760f2472827944a492645c6c82a242818fd5ebd77a22cbe
 site new_device_draft::drafter::{impl#2}::draft let_statement 32d39fa5fda082204fd49373450adb24d506f741143c4707187d255cf6eb3410
 row pigeon-sdk src/own_list/engine.rs disallowed_methods
-site own_list::engine::{impl#0}::sign let_statement 4bcdc0295bd1ea3da438d3ae1a1a05d7c3418068384e456f7134455e1390b30d
+site own_list::engine::{impl#0}::sign let_statement ec1bfff64d1395d56dd989c90332ce7ca216180d2db9d1e4fc86de1f899a9e83
 row pigeon-sdk src/profile/devices/device_id.rs disallowed_methods
 site profile::devices::device_id::{impl#0}::account let_statement 41125f3da320fe5797721d0c4dfb285ae4b9d7239f9b7f60197051362b987b25
 row pigeon-sdk src/profile/open/device.rs disallowed_methods

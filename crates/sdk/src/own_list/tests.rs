@@ -35,10 +35,12 @@ use crate::{
 };
 
 mod compaction;
+mod dropped_below_floor;
 mod floor;
 mod keep;
 mod kept_result;
 mod listed;
+mod offered_elsewhere;
 mod proof;
 mod refusals;
 mod revoked;

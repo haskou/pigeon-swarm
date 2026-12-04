@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The re-check of the own device list beside the commands (ADR 0027 open point O1; ADR 0028
+//! section 2.9, "Re-check beside every command"): a long read never starves it, and a device it
+//! finds removed is refused by the operations of the handle exactly as the messenger refuses it.
+//!
+//! The owner thread runs on a paused tokio clock, so the ticks of the re-check come as soon as the
+//! thread is idle, and the profile's monotonic clock is a manual one that the test moves.
+
+use std::{path::PathBuf, pin::pin, sync::Arc, time::Duration};
+
+use pigeon_crypto::account::AccountId;
+use pigeon_crypto::clock::Timer as _;
+use pigeon_platform::{
+    clock::{ManualClock, SystemClock},
+    monotonic::ManualMonotonicClock,
+    timer::TokioTimer,
+};
+
+use super::{
+    fixture::{card_of, network, roles, runtime, track, until, within},
+    net::{Net, Script},
+};
+use crate::{
+    ContactCard, NetworkId, Profile, ProfileError, RecheckSettings,
+    error::SdkError,
+    handle::{Handle, HandleError, HandleLimits, OutgoingText, ReceiverId},
+    messenger::Messenger,
+    new_device_draft::ProfileEnvironment,
+    own_recheck::NetworkNodes,
+    profile::own_observation::tests::{NOW_SECONDS, Scene, device, new_key},
+};
+
+/// The password of the profile of `Scene`: the open below fails loudly if it ever changes.
+const SCENE_PASSWORD: &[u8] = b"own observation test password";
+
+/// The longest interval of the re-check (ADR 0027 O1: 45 minutes) and one minute more.
+const PAST_EVERY_INTERVAL: Duration = Duration::from_mins(46);
+
+/// A profile on disk with its first records, and a list that revokes its own key.
+struct Removal {
+    _directory: tempfile::TempDir,
+    path: PathBuf,
+    list: Vec<u8>,
+    account: AccountId,
+}
+
+fn removal() -> Removal {
+    let scene = Scene::new();
+    scene.baseline();
+    let mut devices = scene.first_devices();
+    devices.add(device(2), new_key()).unwrap();
+    devices.revoke(&scene.own_key()).unwrap();
+    let (list, account) = (scene.list(2, &devices), scene.account_id());
+    let Scene {
+        directory,
+        path,
+        profile,
+        ..
+    } = scene;
+    drop(profile);
+    Removal {
+        _directory: directory,
+        path,
+        list,
+        account,
+    }
+}
+
+impl Removal {
+    /// The opener of the profile with `monotonic` as the clock the re-check is timed on.
+    fn opener(
+        &self,
+        monotonic: &ManualMonotonicClock,
+    ) -> impl FnOnce() -> Result<Profile, ProfileError> + Send + 'static {
+        let (path, monotonic) = (self.path.clone(), monotonic.clone());
+        move || {
+            let clock = ManualClock::at_unix_secs(NOW_SECONDS);
+            let environment = ProfileEnvironment::for_open()
+                .with_wall_clock(clock.wall_clock())
+                .with_linking_clocks(Arc::new(SystemClock), Arc::new(monotonic));
+            Profile::open_or_create_in(
+                &path,
+                SCENE_PASSWORD,
+                pigeon_crypto::mothers::provisioning_a(),
+                &environment,
+            )
+        }
+    }
+
+    /// A handle on a paused runtime whose directory serves the removing list, with one receiver in
+    /// `public` and the re-check started and unlocked, but not yet due.
+    async fn running(
+        &self,
+        script: &Arc<Script>,
+        monotonic: &ManualMonotonicClock,
+    ) -> (Handle, ReceiverId) {
+        script.serve_list(self.list.clone());
+        let mut paused = runtime();
+        paused.start_paused(true);
+        let handle = Handle::spawn_on(
+            paused,
+            HandleLimits::default(),
+            Arc::new(SystemClock),
+            Net(Arc::clone(script)),
+            self.opener(monotonic),
+        )
+        .await
+        .unwrap();
+        track(&handle);
+        let public = network(b"public");
+        let receiver = handle.publish_inbox(&public, &roles()).await.unwrap();
+        handle
+            .start_own_list_recheck(
+                vec![NetworkNodes::new(public, vec!["node-a".to_owned()])],
+                RecheckSettings::default(),
+            )
+            .await
+            .unwrap();
+        // The owner polls the re-check before it reads the next command: it is unlocked now.
+        handle.rotation_status().await.unwrap();
+        (handle, receiver)
+    }
+
+    fn card(&self) -> ContactCard {
+        card_of(&self.account)
+    }
+}
+
+#[tokio::test]
+async fn the_recheck_runs_beside_a_poll_that_waits_at_its_read() {
+    within(async {
+        let (removal, script, monotonic) =
+            (removal(), Script::new(), ManualMonotonicClock::stopped());
+        let (handle, receiver) = removal.running(&script, &monotonic).await;
+        let asked_before = Script::count(&script.directory_connects);
+        script.hold_fetches();
+        monotonic.advance(PAST_EVERY_INTERVAL);
+
+        let mut poll = pin!(handle.poll(receiver));
+        until(|| {
+            Script::count(&script.fetches) >= 1
+                && Script::count(&script.directory_connects) > asked_before
+        })
+        .await;
+
+        tokio::select! {
+            biased;
+            _ = &mut poll => panic!("the poll is still at its read"),
+            () = std::future::ready(()) => {}
+        }
+        within(handle.close()).await.unwrap();
+        assert!(matches!(poll.await, Err(HandleError::Closed)));
+    })
+    .await;
+}
+
+/// What `Messenger::send` returns on a device that was removed after its inbox opened, and that no
+/// node was asked after it.
+async fn the_messenger_refuses_a_removed_device() -> SdkError {
+    let (scene, script) = (Scene::new(), Script::new());
+    let messenger = Messenger::new(
+        Net(Arc::clone(&script)),
+        &scene.profile,
+        Arc::new(SystemClock),
+    )
+    .unwrap();
+    let public: NetworkId = network(b"public");
+    let mut inbox = messenger.publish_inbox(&public, &roles()).await.unwrap();
+    scene.remove_this_device();
+    let asked = connections(&script);
+    let card = card_of(&scene.account_id());
+
+    let refused = messenger
+        .send(&mut inbox, &card, &public, b"hello")
+        .await
+        .unwrap_err();
+
+    assert_eq!(connections(&script), asked, "the messenger asked no node");
+    refused
+}
+
+fn connections(script: &Script) -> [usize; 3] {
+    [
+        Script::count(&script.own_connects),
+        Script::count(&script.outbound_connects),
+        Script::count(&script.directory_connects),
+    ]
+}
+
+#[tokio::test]
+async fn a_send_on_a_device_the_recheck_removed_returns_the_error_of_the_messenger() {
+    within(async {
+        let direct = the_messenger_refuses_a_removed_device().await;
+        assert_eq!(direct, SdkError::OwnDeviceRemoved);
+        let (removal, script, monotonic) =
+            (removal(), Script::new(), ManualMonotonicClock::stopped());
+        let (handle, receiver) = removal.running(&script, &monotonic).await;
+        let (card, public) = (removal.card(), network(b"public"));
+        let send = || {
+            handle.send(
+                receiver,
+                &card,
+                &public,
+                OutgoingText::new(b"hello".to_vec()).unwrap(),
+            )
+        };
+        assert!(
+            !matches!(
+                send().await,
+                Err(HandleError::Sdk(SdkError::OwnDeviceRemoved))
+            ),
+            "the device is not removed before the re-check ran"
+        );
+        monotonic.advance(PAST_EVERY_INTERVAL);
+
+        let through_the_handle = within(async {
+            loop {
+                match send().await {
+                    Err(HandleError::Sdk(SdkError::OwnDeviceRemoved)) => {
+                        break SdkError::OwnDeviceRemoved;
+                    }
+                    Err(HandleError::Sdk(_)) => TokioTimer.sleep(Duration::from_millis(5)).await,
+                    other => panic!(
+                        "neither removed nor an error of the messenger: {:?}",
+                        other.err()
+                    ),
+                }
+            }
+        })
+        .await;
+
+        assert_eq!(through_the_handle, direct);
+        let asked = connections(&script);
+        assert!(matches!(
+            send().await,
+            Err(HandleError::Sdk(SdkError::OwnDeviceRemoved))
+        ));
+        assert_eq!(connections(&script), asked, "the refusal asked no node");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_recheck_starts_once_and_stops_when_asked() {
+    within(async {
+        let (removal, script, monotonic) =
+            (removal(), Script::new(), ManualMonotonicClock::stopped());
+        let (handle, _receiver) = removal.running(&script, &monotonic).await;
+        let networks = || {
+            vec![NetworkNodes::new(
+                network(b"public"),
+                vec!["node-a".to_owned()],
+            )]
+        };
+
+        let twice = handle
+            .start_own_list_recheck(networks(), RecheckSettings::default())
+            .await;
+        assert!(matches!(twice, Err(HandleError::RecheckRunning)));
+
+        handle.stop_own_list_recheck().await.unwrap();
+        monotonic.advance(PAST_EVERY_INTERVAL);
+        let asked = Script::count(&script.directory_connects);
+        handle.rotation_status().await.unwrap();
+        // A re-check that kept running would ask a node within a few ticks of the idle paused clock.
+        TokioTimer.sleep(Duration::from_millis(200)).await;
+        assert_eq!(
+            Script::count(&script.directory_connects),
+            asked,
+            "a stopped re-check asks no node, though its interval has passed"
+        );
+        handle.stop_own_list_recheck().await.unwrap();
+        handle
+            .start_own_list_recheck(networks(), RecheckSettings::default())
+            .await
+            .unwrap();
+    })
+    .await;
+}

@@ -197,8 +197,10 @@ async fn a_removed_device_publishes_no_revocation() {
 #[tokio::test]
 async fn a_key_the_served_list_shows_revoked_publishes_nothing() {
     let (scene, second, mut directory, node) = two_devices();
-    let mut devices = scene.first_devices();
-    devices.add(device(2), second).unwrap();
+    // The kept list's devices, each key under the `added_at` it has there, as a
+    // sibling that read that list copies them, with `second` revoked.
+    let kept = VerifiedDeviceList::verify(&kept_list(&scene), &scene.keys(), None).unwrap();
+    let mut devices = kept.devices().clone();
     devices.revoke(&second).unwrap();
     node.serve(scene.list(3, &devices));
 

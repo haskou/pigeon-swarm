@@ -10,8 +10,12 @@ use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 
 use super::{Bench, Op, Scene, device, new_key};
 use crate::{
-    error::SdkError, linking::Publish, own_list::OwnListError,
-    profile::own_observation::tests::key_larger_than,
+    directory::DirectoryClient,
+    error::SdkError,
+    identity::ReconcileError,
+    linking::{ListNode, Publish},
+    own_list::OwnListError,
+    profile::{UserAuthorization, own_observation::tests::key_larger_than},
 };
 
 #[tokio::test]
@@ -220,4 +224,69 @@ async fn a_stale_answer_to_the_recovery_listing_that_no_served_list_backs_signs_
             "{name}: the mark stays"
         );
     }
+}
+
+/// A kept list that puts this device on standby is refused before any request:
+/// the standing of the kept list is read before the fetch, so no node is asked.
+/// A profile gets such a list only from a signature that the rule of standing
+/// refuses.
+#[tokio::test]
+async fn a_kept_list_that_puts_this_device_on_standby_reconciles_nothing_before_any_request() {
+    let scene = Scene::new();
+    scene.baseline();
+    let mut rival = DeviceSet::new();
+    rival
+        .add(device(1), key_larger_than(&scene.own_key()))
+        .unwrap();
+    let standby = scene.first_devices().merge(&rival).unwrap();
+    scene.keep_plain(&scene.list(2, &standby)).unwrap();
+    let node = ListNode::serving(scene.list(2, &standby));
+    let mut directory = DirectoryClient::new(node.clone());
+    let authorization = UserAuthorization::for_test(&scene.profile.stored_account().unwrap());
+
+    let result = scene
+        .profile
+        .reconcile_device_list(authorization, &mut directory, &[])
+        .await;
+
+    assert!(
+        matches!(&result, Err(ReconcileError::Sdk(SdkError::OwnKeyStandby))),
+        "{result:?}"
+    );
+    assert_eq!(node.requests(), [], "refused before any network read");
+}
+
+/// A later round of a linking, after `STALE`, signs over a fresh list: when that
+/// list puts this device on standby, nothing more is signed (ADR 0011 section
+/// 2.6, point 4). One list was sent in all.
+#[tokio::test]
+async fn a_later_round_of_a_linking_over_a_list_that_puts_this_device_on_standby_signs_nothing() {
+    let mut bench = Bench::with_second().await;
+    let own = bench.scene.own_key();
+    let mut rival = DeviceSet::new();
+    rival.add(device(1), key_larger_than(&own)).unwrap();
+    let standby = bench
+        .scene
+        .first_devices()
+        .merge(&rival)
+        .unwrap()
+        .merge(&{
+            let mut second = DeviceSet::new();
+            second.add(device(2), bench.second.unwrap()).unwrap();
+            second
+        })
+        .unwrap();
+    bench.node.script(&[Publish::Stale(5)]);
+    bench
+        .node
+        .serve_when_stale(vec![bench.scene.list(5, &standby)]);
+    let sent = bench.node.published().len();
+
+    let result = bench.link(new_key()).await;
+
+    assert!(
+        matches!(&result, Err(OwnListError::Sdk(SdkError::OwnKeyStandby))),
+        "{result:?}"
+    );
+    assert_eq!(bench.node.published().len() - sent, 1, "one list was sent");
 }

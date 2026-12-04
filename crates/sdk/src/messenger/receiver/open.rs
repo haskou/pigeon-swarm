@@ -13,7 +13,7 @@ use pigeon_core::{account::Account, payload::BlobSource};
 use pigeon_platform::error_chain::chain_text;
 
 use super::{
-    Parked, Receiver, Take,
+    Opened, Receiver, Take,
     cursor::{Digest, digest_of},
     refusal::{Refusal, of_inbox_error},
 };
@@ -73,16 +73,30 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         &mut self,
         source: BlobSource,
         take: Take,
-    ) -> Result<Option<InboxOutcome>, SdkError> {
+    ) -> Result<Option<Opened>, SdkError> {
         let Answer { served, full } = self.read(source).await?;
         let found = self.open_first(source, served, take).await;
+        // The outcome of `found` waits in `opened_early` across this await, so a
+        // poll dropped here does not lose it.
         self.confirm_logged(source).await;
         let reply_may_be_hidden =
             full && take == Take::LinkingOnly && source == BlobSource::Mailbox;
         match found {
             Ok(None) if reply_may_be_hidden => Err(SdkError::OwnMailboxPageFull),
-            other => other,
+            Ok(Some(digest)) => Ok(self.unpark(source, &digest)),
+            Ok(None) => Ok(None),
+            Err(error) => Err(error),
         }
+    }
+
+    /// Takes the outcome of the blob `digest` out of the parked ones: the round
+    /// returns it, with no await after this.
+    pub(super) fn unpark(&mut self, source: BlobSource, digest: &Digest) -> Option<Opened> {
+        let at = self
+            .opened_early
+            .iter()
+            .position(|opened| opened.source == source && opened.digest == *digest)?;
+        self.opened_early.remove(at)
     }
 
     /// Reads the own mailbox once for a send whose `Put` was refused: a grant
@@ -128,20 +142,20 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     }
 
     /// The first new blob of `served` that `take` takes: the rest waits for
-    /// the next poll, which reads the source again.
+    /// the next poll, which reads the source again. Its outcome is parked, and
+    /// the digest of the blob names it.
     async fn open_first(
         &mut self,
         source: BlobSource,
         served: Vec<Served>,
         take: Take,
-    ) -> Result<Option<InboxOutcome>, SdkError> {
+    ) -> Result<Option<Digest>, SdkError> {
         for entry in served {
             if self.cursor_mut(source).is_handled(&entry.digest) {
                 continue;
             }
-            if let Some(outcome) = self.route(&entry, source, take).await? {
-                self.cursor_mut(source).deliver(entry.digest);
-                return Ok(Some(outcome));
+            if self.route(&entry, source, take).await? {
+                return Ok(Some(entry.digest));
             }
         }
         Ok(None)
@@ -154,15 +168,8 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             if self.mailbox_cursor.is_handled(&entry.digest) {
                 continue;
             }
-            if let Some(outcome) = self
-                .route(&entry, BlobSource::Mailbox, Take::Everything)
-                .await?
-            {
-                self.opened_early.push_back(Parked {
-                    outcome,
-                    digest: entry.digest,
-                });
-            }
+            self.route(&entry, BlobSource::Mailbox, Take::Everything)
+                .await?;
         }
         Ok(())
     }
@@ -171,9 +178,14 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// first (A1), the handler only for what it left alone. With
     /// [`Take::LinkingOnly`]: the linking state alone, and a blob it leaves
     /// alone is `Ok(None)` with nothing opened, held, answered, learned or
-    /// marked, so the node keeps it. The blob is handled after this returns, so
-    /// a poll that is dropped while it waits for the linking state (an `offer`
-    /// holds it across a dial) does not lose the blob it never routed.
+    /// marked, so the node keeps it. A poll that is dropped while it waits for
+    /// the linking state (an `offer` holds it across a dial) does not lose the
+    /// blob it never routed.
+    ///
+    /// A blob that opened has its outcome parked in `opened_early` before the
+    /// first await after the open (the answer of an intro, the keep of a grant),
+    /// so a drop there leaves the message for the next round. `true` when an
+    /// outcome was parked.
     ///
     /// # Errors
     /// [`SdkError::Linking`] for a reply that broke the strict reader; the blob
@@ -183,7 +195,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         entry: &Served,
         source: BlobSource,
         take: Take,
-    ) -> Result<Option<InboxOutcome>, SdkError> {
+    ) -> Result<bool, SdkError> {
         // `handed` is `Some` only when the normal handler ran.
         let (routed, handed) = match take {
             Take::Everything => {
@@ -198,12 +210,17 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         match routed {
             Ok(Some(outcome)) => {
                 self.cursor_mut(source).opened(entry.digest);
+                self.opened_early.push_back(Opened {
+                    outcome,
+                    source,
+                    digest: entry.digest,
+                });
                 if let Some(handed) = handed {
                     self.finish_open(handed, source).await;
                 }
-                Ok(Some(outcome))
+                Ok(true)
             }
-            Ok(None) => Ok(None),
+            Ok(None) => Ok(false),
             Err(error) => {
                 let class = of_inbox_error(&error);
                 self.settle_refusal(source, entry.digest, class);
@@ -211,7 +228,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                     InboxError::Linking(error) => Err(error.into()),
                     InboxError::Receive(error) => {
                         tracing::warn!(?source, ?class, error = %chain_text(&error), "skipped a blob that does not open");
-                        Ok(None)
+                        Ok(false)
                     }
                 }
             }
@@ -313,13 +330,14 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     async fn confirm_held(&mut self, held: Option<Held>) {
         match held {
             Some(Held::Correspondent(held)) => {
-                let parts = (self.account.account(), &self.clock);
                 if let Some(keeper) = self
                     .directory
                     .as_mut()
                     .and_then(|directory| directory.grants())
                 {
-                    keeper.confirm(self.profile, parts, held).await;
+                    keeper
+                        .confirm(self.profile, self.account.account(), &self.clock, held)
+                        .await;
                 }
             }
             Some(Held::Own(held)) => self.confirm_own_grant(held).await,

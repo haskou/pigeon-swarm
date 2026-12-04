@@ -23,6 +23,7 @@ use pigeon_store::{
 
 use super::PublishedRecords;
 
+mod floor_holder;
 mod holder;
 mod listing;
 mod offered;

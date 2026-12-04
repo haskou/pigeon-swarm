@@ -152,13 +152,7 @@ impl<'a> Run<'a> {
         let base = self
             .profile
             .next_list_base(self.subject.account_id, &lists, listed_key)?;
-        let planned = plan(
-            &self.work,
-            base.devices(),
-            &self.served,
-            self.profile,
-            self.listed,
-        )?;
+        let planned = plan(&self.work, &base, &self.served, self.profile, self.listed)?;
         let (change, keep) = match planned {
             Plan::Settled { version } => return Ok(Some(OwnListOutcome::Settled { version })),
             Plan::KeyRevoked => return Ok(Some(OwnListOutcome::KeyRevoked)),
@@ -256,7 +250,7 @@ impl<'a> Run<'a> {
         let signed = sign_own_list(
             self.subject.account,
             base.join(),
-            base.offered_revoked(),
+            base.offered_tombstones(),
             change,
         );
         signed.map_err(|error| match error {

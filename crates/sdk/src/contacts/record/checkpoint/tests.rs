@@ -31,7 +31,8 @@ fn compacted() -> Compacted {
         account.identity(),
         account.identity_pq(),
         20,
-        (15, 1),
+        15,
+        1,
         &[
             live(1, listed, 16),
             tombstone(2, revoked, 17),

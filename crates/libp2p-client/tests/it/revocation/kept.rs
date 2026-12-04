@@ -17,7 +17,6 @@
 //! signing `DeviceList`s with its keys.
 
 use crate::support::faulty::{FaultPlan, Rule};
-use crate::support::ids::sdk_key;
 use pigeon_crypto::{identity_records::device_list::DeviceSet, mothers};
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_sdk::{
@@ -433,11 +432,12 @@ async fn a_self_revocation_whose_answer_is_lost_after_the_node_is_read_back() {
         .await;
 }
 
-/// A device whose own key is on standby (a larger key holds its id in the
-/// join it kept) reconciles nothing and sends nothing: the refusal comes before
-/// any request.
+/// A served list that puts this device on standby (a larger key holds its id)
+/// makes the gated reconcile sign nothing and send no list, though a received
+/// list leaves a join that differs from the served one: the standing of the
+/// join is checked after the fetch and before any signature.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_standby_device_reconciles_nothing_and_sends_nothing() {
+async fn a_served_list_that_puts_the_device_on_standby_makes_the_reconcile_sign_nothing() {
     let founded = Founded::new().await;
     let rival = loop {
         let candidate = new_key();
@@ -445,27 +445,18 @@ async fn a_standby_device_reconciles_nothing_and_sends_nothing() {
             break candidate;
         }
     };
-    let mut other = DeviceSet::new();
-    other.add(device(1), rival).unwrap();
-    let other_bytes = support::signed_device_list(&founded.account, 2, &other);
-    founded.sibling_publishes(2, &other).await;
-    // The device joins the list it received (the gated reconcile behind its
-    // own password), which keeps the join: its own key is now beside a larger key at
-    // its id.
-    let mut directory = directory_of(&founded.address).await;
-    let authorization = founded.identity.authorize(PASSWORD.as_bytes()).unwrap();
-    founded
-        .identity
-        .reconcile_device_list(authorization, &mut directory, &[&other_bytes])
-        .await
-        .unwrap();
+    let mut rival_alone = DeviceSet::new();
+    rival_alone.add(device(1), rival).unwrap();
+    let standby = founded.first_devices.merge(&rival_alone).unwrap();
+    founded.sibling_publishes(2, &standby).await;
+    let mut received = founded.first_devices.clone();
+    received.add(device(2), new_key()).unwrap();
+    let received_bytes = support::signed_device_list(&founded.account, 2, &received);
     let Founded {
         address,
         account,
         identity,
         folder,
-        key_a,
-        _node: _held_node,
         ..
     } = founded;
     drop(identity);
@@ -475,17 +466,6 @@ async fn a_standby_device_reconciles_nothing_and_sends_nothing() {
         &support::test_cost_environment(),
     )
     .unwrap();
-    let state = profile
-        .own_device_rows()
-        .unwrap()
-        .into_iter()
-        .find(|row| *row.key() == sdk_key(&key_a))
-        .map(|row| row.state());
-    assert_eq!(
-        state,
-        Some(OwnDeviceState::Standby),
-        "precondition: standby"
-    );
     let plan = FaultPlan::new([]);
     let mut directory = through(&address, &plan).await;
 
@@ -493,15 +473,15 @@ async fn a_standby_device_reconciles_nothing_and_sends_nothing() {
         .reconcile_device_list(
             profile.authorize(PASSWORD.as_bytes()).unwrap(),
             &mut directory,
-            &[],
+            &[&received_bytes],
         )
         .await;
 
     assert!(
         matches!(&result, Err(ReconcileError::Sdk(SdkError::OwnKeyStandby))),
-        "a standby device reconciles nothing: {result:?}"
+        "a device the served list puts on standby signs nothing: {result:?}"
     );
-    assert_eq!(plan.requests().len(), 0, "no request, no fetch either");
+    assert_eq!(plan.calls(LIST_PUBLISH), 0, "no list was sent");
     drop(account);
 }
 
@@ -580,7 +560,9 @@ async fn a_revocation_whose_fetch_fails_is_not_kept_and_leaves_nothing_to_finish
 async fn a_sibling_list_at_the_same_version_that_revokes_the_key_is_not_this_calls_publication() {
     let scene = Scene::start().await;
     let plan = FaultPlan::default();
-    let mut sibling = scene.listed.clone();
+    // The devices of the kept list, each key under its `added_at`, as a sibling
+    // that read that list copies them.
+    let mut sibling = scene.kept().devices().clone();
     sibling.revoke(&scene.key_b).unwrap();
     let sibling_bytes = support::signed_device_list(&scene.account, 3, &sibling);
     plan.begin([swap_publish(sibling_bytes.clone())]);

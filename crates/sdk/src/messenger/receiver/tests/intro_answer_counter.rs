@@ -201,7 +201,8 @@ impl Peer {
     /// what a node publishes about `to`.
     async fn writes(
         &self,
-        (to, to_them): (&Peer, &mut Published),
+        to: &Peer,
+        to_them: &mut Published,
         text: &[u8],
         class: SdkSizeClass,
     ) -> Vec<u8> {
@@ -223,8 +224,16 @@ impl Peer {
 
     /// `self` writes `text` for the device of `to` into the intro queue that
     /// `node` holds.
-    async fn writes_to_intro_queue(&self, to: (&Peer, &mut Published), node: &Node, text: &[u8]) {
-        let blob = self.writes(to, text, SdkSizeClass::IntroQueue).await;
+    async fn writes_to_intro_queue(
+        &self,
+        to: &Peer,
+        to_them: &mut Published,
+        node: &Node,
+        text: &[u8],
+    ) {
+        let blob = self
+            .writes(to, to_them, text, SdkSizeClass::IntroQueue)
+            .await;
         node.put(BlobSource::IntroQueue, blob);
     }
 }
@@ -364,7 +373,8 @@ impl IntroNode for Outbound {
 /// directory connection serves `directory`.
 fn receiver_of<'p>(
     owner: &'p Profile,
-    (node, sends): (&Node, &Sends),
+    node: &Node,
+    sends: &Sends,
     directory: RecordsOf,
 ) -> Receiver<'p, OwnConnection, Outbound> {
     let mailbox = owner
@@ -376,14 +386,13 @@ fn receiver_of<'p>(
         owner,
         Arc::new(owner.device_account().unwrap()),
         clock(),
-        (
-            OwnConnection(node.clone()),
-            Outbound {
-                named: NamedConnection(node.clone()),
-                sends: sends.clone(),
-            },
-        ),
-        (mailbox, Some(directory)),
+        OwnConnection(node.clone()),
+        Outbound {
+            named: NamedConnection(node.clone()),
+            sends: sends.clone(),
+        },
+        mailbox,
+        Some(directory),
     )
 }
 
@@ -428,10 +437,10 @@ async fn a_second_receiver_of_the_same_open_does_not_answer_a_device_the_first_o
     } = bob_accepted_alice().await;
     let (node, sends) = (Node::default(), Sends::default());
     let first = alice
-        .writes((&bob, &mut to_bob), b"first", SdkSizeClass::IntroQueue)
+        .writes(&bob, &mut to_bob, b"first", SdkSizeClass::IntroQueue)
         .await;
     node.put(BlobSource::IntroQueue, first);
-    let mut receiver = receiver_of(&bob.profile, (&node, &sends), records_of(&alice).await.0);
+    let mut receiver = receiver_of(&bob.profile, &node, &sends, records_of(&alice).await.0);
     let opened = receiver.poll().await.unwrap();
     drop(receiver);
     assert!(is_message(opened.as_ref()), "the first message opens");
@@ -442,11 +451,11 @@ async fn a_second_receiver_of_the_same_open_does_not_answer_a_device_the_first_o
     );
     node.drop_oldest(BlobSource::IntroQueue);
     let second = alice
-        .writes((&bob, &mut to_bob), b"second", SdkSizeClass::IntroQueue)
+        .writes(&bob, &mut to_bob, b"second", SdkSizeClass::IntroQueue)
         .await;
     node.put(BlobSource::IntroQueue, second);
 
-    let mut again = receiver_of(&bob.profile, (&node, &sends), records_of(&alice).await.0);
+    let mut again = receiver_of(&bob.profile, &node, &sends, records_of(&alice).await.0);
     let reopened = again.poll().await.unwrap();
     drop(again);
 
@@ -458,11 +467,11 @@ async fn a_second_receiver_of_the_same_open_does_not_answer_a_device_the_first_o
     );
     node.drop_oldest(BlobSource::IntroQueue);
     let third = alice
-        .writes((&bob, &mut to_bob), b"third", SdkSizeClass::IntroQueue)
+        .writes(&bob, &mut to_bob, b"third", SdkSizeClass::IntroQueue)
         .await;
     node.put(BlobSource::IntroQueue, third);
     let other_open = bob.other_open();
-    let mut after_restart = receiver_of(&other_open, (&node, &sends), records_of(&alice).await.0);
+    let mut after_restart = receiver_of(&other_open, &node, &sends, records_of(&alice).await.0);
     let restarted = after_restart.poll().await.unwrap();
     assert!(is_message(restarted.as_ref()), "the third message opens");
     assert_eq!(
@@ -484,13 +493,14 @@ async fn a_message_read_by_take_grants_from_mailbox_is_never_answered() {
     let (node, sends) = (Node::default(), Sends::default());
     let in_the_mailbox = alice
         .writes(
-            (&bob, &mut to_bob),
+            &bob,
+            &mut to_bob,
             b"by the mailbox",
             SdkSizeClass::MailboxPut,
         )
         .await;
     node.put(BlobSource::Mailbox, in_the_mailbox);
-    let mut receiver = receiver_of(&bob.profile, (&node, &sends), records_of(&alice).await.0);
+    let mut receiver = receiver_of(&bob.profile, &node, &sends, records_of(&alice).await.0);
 
     receiver.take_grants_from_mailbox().await.unwrap();
     let parked = receiver.poll().await.unwrap();
@@ -506,7 +516,8 @@ async fn a_message_read_by_take_grants_from_mailbox_is_never_answered() {
     );
     let in_the_intro_queue = alice
         .writes(
-            (&bob, &mut to_bob),
+            &bob,
+            &mut to_bob,
             b"by the intro queue",
             SdkSizeClass::IntroQueue,
         )
@@ -583,7 +594,7 @@ async fn poll_leaving_a_token(leaves: Leaves, garbage_first: bool) -> (bool, Sen
         mut to_bob,
     } = bob_accepted_alice().await;
     let first = alice
-        .writes((&bob, &mut to_bob), b"first", SdkSizeClass::IntroQueue)
+        .writes(&bob, &mut to_bob, b"first", SdkSizeClass::IntroQueue)
         .await;
     let mut direct = ProfileOpens::new(bob.profile.inbox(clock()));
     direct
@@ -596,7 +607,8 @@ async fn poll_leaving_a_token(leaves: Leaves, garbage_first: bool) -> (bool, Sen
     let (carol, _to_carol) = peer(mothers::provisioning_c()).await;
     let from_stranger = carol
         .writes(
-            (&bob, &mut to_bob),
+            &bob,
+            &mut to_bob,
             b"a message request",
             SdkSizeClass::IntroQueue,
         )
@@ -620,15 +632,14 @@ async fn poll_leaving_a_token(leaves: Leaves, garbage_first: bool) -> (bool, Sen
     let mut receiver = Receiver::from_parts(
         &bob.profile,
         Arc::new(bob.profile.device_account().unwrap()),
-        (
-            OwnConnection(node.clone()),
-            Outbound {
-                named: NamedConnection(node.clone()),
-                sends: sends.clone(),
-            },
-        ),
+        OwnConnection(node.clone()),
+        Outbound {
+            named: NamedConnection(node.clone()),
+            sends: sends.clone(),
+        },
         Box::new(opens),
-        (mailbox, bob.profile.linking().clone()),
+        mailbox,
+        bob.profile.linking().clone(),
     )
     .with_clock(clock())
     .with_directory(Box::new(DirectoryClient::new(records_of(&alice).await.0)));
@@ -672,11 +683,12 @@ async fn a_control_message_from_the_intro_queue_is_answered_at_most_once_per_key
     alice.profile.add_correspondent(&bob.id()).unwrap();
     let alice_side = (Node::default(), Sends::denying_puts());
     let bob_side = (Node::default(), Sends::denying_puts());
-    bob.writes_to_intro_queue((&alice, &mut to_alice), &alice_side.0, b"hello alice")
+    bob.writes_to_intro_queue(&alice, &mut to_alice, &alice_side.0, b"hello alice")
         .await;
     let mut alice_receiver = receiver_of(
         &alice.profile,
-        (&alice_side.0, &alice_side.1),
+        &alice_side.0,
+        &alice_side.1,
         records_of(&bob).await.0,
     );
     let opened = alice_receiver.poll().await.unwrap();
@@ -696,7 +708,8 @@ async fn a_control_message_from_the_intro_queue_is_answered_at_most_once_per_key
         .put(BlobSource::IntroQueue, alice_side.1.last_intro());
     let mut bob_receiver = receiver_of(
         &bob.profile,
-        (&bob_side.0, &bob_side.1),
+        &bob_side.0,
+        &bob_side.1,
         records_of(&alice).await.0,
     );
 
@@ -726,12 +739,13 @@ async fn a_control_message_from_the_intro_queue_is_answered_at_most_once_per_key
     );
     drop(alice_receiver);
     alice_side.0.drop_oldest(BlobSource::IntroQueue);
-    bob.writes_to_intro_queue((&alice, &mut to_alice), &alice_side.0, b"are you there")
+    bob.writes_to_intro_queue(&alice, &mut to_alice, &alice_side.0, b"are you there")
         .await;
     let alice_reopened = alice.other_open();
     let mut reopened = receiver_of(
         &alice_reopened,
-        (&alice_side.0, &alice_side.1),
+        &alice_side.0,
+        &alice_side.1,
         records_of(&bob).await.0,
     );
     let opened_again = reopened.poll().await.unwrap();
@@ -779,14 +793,14 @@ async fn a_delivery_no_node_stores_is_tried_once_per_new_intro_message_and_never
     alice.profile.add_correspondent(&bob.id()).unwrap();
     let (node, sends) = (Node::default(), Sends::refusing_everything());
     let (directory, asked) = records_of(&alice).await;
-    let mut receiver = receiver_of(&bob.profile, (&node, &sends), directory);
+    let mut receiver = receiver_of(&bob.profile, &node, &sends, directory);
     let mut tries = Vec::new();
     for text in [&b"one"[..], &b"two"[..], &b"three"[..], &b"four"[..]] {
         if tries.len() == 2 {
             sends.wire().intros_refused = false;
         }
         let blob = alice
-            .writes((&bob, &mut to_bob), text, SdkSizeClass::IntroQueue)
+            .writes(&bob, &mut to_bob, text, SdkSizeClass::IntroQueue)
             .await;
         node.put(BlobSource::IntroQueue, blob);
         let polled = receiver.poll().await.unwrap();

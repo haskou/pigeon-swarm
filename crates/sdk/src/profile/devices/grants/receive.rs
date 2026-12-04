@@ -106,7 +106,8 @@ pub(crate) trait GrantKeeper {
     fn confirm<'call>(
         &'call mut self,
         profile: &'call Profile,
-        parts: (&'call Account, &'call Arc<dyn Clock>),
+        account: &'call Account,
+        clock: &'call Arc<dyn Clock>,
         held: HeldGrant,
     ) -> Pin<Box<dyn Future<Output = ()> + 'call>>;
 }

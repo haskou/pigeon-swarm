@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The errors of the owned handle: what its own machinery refuses, and the [`SdkError`] of the
+//! operation it ran.
+
+use crate::{
+    error::SdkError,
+    linking::{LinkingError, SendError, StepFourError},
+    profile::ProfileError,
+};
+
+/// Why a call on the handle failed. No variant carries a key, a seed or a plaintext.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum HandleError {
+    /// The operation ran in the owner thread and failed there, as it fails on a
+    /// [`Messenger`](crate::Messenger): the same error, unchanged.
+    #[error(transparent)]
+    Sdk(#[from] SdkError),
+    /// The owner thread has ended or is ending: nothing was run, or the answer was never given.
+    #[error("the owner thread of the handle is closed")]
+    Closed,
+    /// The command queue is full: nothing was queued and the payload was dropped.
+    #[error("the command queue of the handle is full")]
+    Busy,
+    /// The owner thread or its runtime could not be started; nothing was opened.
+    #[error("the owner thread of the handle could not be started")]
+    Spawn(#[source] std::io::Error),
+    /// The profile could not be opened in the owner thread; the thread ended.
+    #[error("the profile could not be opened")]
+    OpenFailed(#[source] ProfileError),
+    /// No live receiver has this id: it was closed, or it belongs to another handle.
+    #[error("no live receiver has this id")]
+    UnknownReceiver,
+    /// The network already has a live receiver: a device reads one mailbox per network (rule A1 of
+    /// ADR 0025 section 2.8.4).
+    #[error("this network already has a live receiver")]
+    ReceiverExists,
+    /// No receiver can be opened: the live receivers are at the limit of
+    /// [`MAX_NETWORKS`](pigeon_proto::identity_records::MAX_NETWORKS), or the ids ran out.
+    #[error("no more receivers can be opened")]
+    ReceiverLimit,
+    /// The re-check of the own device list already runs: stop it before starting another.
+    #[error("the re-check of the own device list is already running")]
+    RecheckRunning,
+    /// The wait asked of `receive` is longer than [`MAX_RECEIVE_WAIT`](super::MAX_RECEIVE_WAIT);
+    /// nothing was queued.
+    #[error("the wait of a receive is longer than the limit of the handle")]
+    ReceiveWaitTooLong,
+    /// No live offer has this id, or it is not the offer whose account was sent: it ended, was
+    /// cancelled, or belongs to another handle. Nothing was touched.
+    #[error("no live linking offer has this id")]
+    UnknownOffer,
+    /// The offer was not confirmed yet: no password was checked and nothing was sent; the offer is
+    /// still live.
+    #[error("the check code of the offer was not confirmed")]
+    NotConfirmed,
+    /// The check code of the offer was confirmed already.
+    #[error("the check code of the offer was confirmed already")]
+    AlreadyConfirmed,
+    /// No offer can be made: the ids of the offers ran out.
+    #[error("no more linking offers can be made")]
+    OfferLimit,
+    /// The password gate refused: a wrong password, or a key store that could not answer. The
+    /// offer is over and no account was sent.
+    #[error("the password gate refused")]
+    Gate(#[source] ProfileError),
+    /// The send of the account failed and the offer is over. A refusal before the put (a removed
+    /// device, an own record that cannot be read) left nothing at the node; after a transport
+    /// error in the put the account may have reached the new device, so a front end must not tell
+    /// the user that it was not sent.
+    #[error(transparent)]
+    Send(#[from] SendError),
+    /// Step four failed, as it fails on an [`ExistingDevice`](crate::linking::ExistingDevice).
+    #[error(transparent)]
+    StepFour(#[from] StepFourError),
+    /// The owner thread panicked. The payload is neither kept nor returned.
+    #[error("the owner thread of the handle panicked")]
+    ActorPanicked,
+}
+
+impl From<LinkingError> for HandleError {
+    fn from(error: LinkingError) -> Self {
+        Self::Sdk(SdkError::Linking(error))
+    }
+}

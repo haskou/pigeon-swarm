@@ -1,0 +1,17 @@
+error[E0277]: `InboxOutcome` doesn't implement `Debug`
+  --> tests/ui/fail/wire_public_on_the_inbox_outcome.rs:16:28
+   |
+16 | handle::wire::wire_public!(pigeon_sdk::InboxOutcome);
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Debug` is not implemented for `InboxOutcome`
+   |
+note: required by a bound in `has_debug`
+  --> tests/ui/fail/../../../src/handle/wire.rs
+   |
+   |             fn has_debug<T: ?Sized + core::fmt::Debug>() {}
+   |                                      ^^^^^^^^^^^^^^^^ required by this bound in `has_debug`
+   |
+  ::: tests/ui/fail/wire_public_on_the_inbox_outcome.rs:16:1
+   |
+16 | handle::wire::wire_public!(pigeon_sdk::InboxOutcome);
+   | ---------------------------------------------------- in this macro invocation
+   = note: this error originates in the macro `handle::wire::wire_public` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The loop of the owner thread: one command at a time, in arrival order, over the messenger and
+//! the receivers that this thread owns (ADR 0028 section 2.9, "Thread").
+//!
+//! Serial on purpose: one reader and one cursor of the own mailbox (rule A1 of ADR 0025 section
+//! 2.8.4), one database connection, and `&mut` receivers. The fields drop in declaration order,
+//! which is the order the claims need: receivers, re-check, the messenger of the caller.
+
+use tokio::sync::mpsc;
+
+use super::{
+    command::Command,
+    delivery::Returned,
+    interrupts::{Interrupts, Recheck},
+    lifecycle::Shutdown,
+    linking::offers::Offers,
+    receivers::{ReceiverIds, Receivers},
+};
+use crate::{
+    messenger::Messenger,
+    port::{DirectoryConnector, LinkingConnector, NodeConnector},
+    profile::Profile,
+};
+
+mod linking_ops;
+mod messenger_ops;
+mod receiver_ops;
+
+/// What the owner thread holds while it serves commands. `C` is the connector the messenger holds
+/// too (a clone of one `SharedConnector`), which the linking commands dial with.
+pub(super) struct Session<'messenger, 'profile, C>
+where
+    C: NodeConnector + DirectoryConnector + LinkingConnector,
+{
+    receivers: Receivers<'profile, C>,
+    interrupts: Interrupts<'messenger>,
+    messenger: &'messenger Messenger<'profile, C>,
+    /// The profile the messenger works on: the gate, the send and step four read it.
+    profile: &'profile Profile,
+    connector: C,
+    /// The one live offer of the existing-device linking and the id of the one sent.
+    offers: Offers<<C as LinkingConnector>::Node>,
+}
+
+impl<'messenger, 'profile, C> Session<'messenger, 'profile, C>
+where
+    C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
+{
+    /// A session over `messenger` and its `profile`, ending when `shutdown` fires. `connector` is
+    /// the one `messenger` was built with.
+    pub(super) fn new(
+        messenger: &'messenger Messenger<'profile, C>,
+        profile: &'profile Profile,
+        connector: C,
+        shutdown: Shutdown,
+    ) -> Self {
+        let ids = ReceiverIds::of_a_new_owner();
+        let owner = ids.owner();
+        Self {
+            receivers: Receivers::new(ids),
+            interrupts: Interrupts {
+                recheck: Recheck::stopped(),
+                shutdown,
+            },
+            messenger,
+            profile,
+            connector,
+            offers: Offers::new(owner),
+        }
+    }
+
+    /// Serves `commands` until shutdown is requested or every handle is gone. A command that is
+    /// still queued then never runs: its caller gets `Closed` as its reply drops with it.
+    pub(super) async fn run(
+        mut self,
+        mut commands: mpsc::Receiver<Command>,
+        mut returned: mpsc::UnboundedReceiver<Returned>,
+    ) {
+        while let Some(command) = self.next_command(&mut commands, &mut returned).await {
+            self.execute(command).await;
+        }
+        drop(commands);
+    }
+
+    /// The next command, or `None` at shutdown. The shutdown comes first in the order of the
+    /// branches, so a queued command never starts once it was requested. What callers left
+    /// unread comes before the next command, so a call that read its answer has said so before
+    /// its next call runs.
+    async fn next_command(
+        &mut self,
+        commands: &mut mpsc::Receiver<Command>,
+        returned: &mut mpsc::UnboundedReceiver<Returned>,
+    ) -> Option<Command> {
+        loop {
+            tokio::select! {
+                biased;
+                never = self.interrupts.recheck.advance() => match never {},
+                () = self.interrupts.shutdown.fired() => return None,
+                Some(told) = returned.recv() => self.take_back(told),
+                command = commands.recv() => return command,
+            }
+        }
+    }
+
+    /// Runs one command and gives its answer.
+    async fn execute(&mut self, command: Command) {
+        let mode = command.care();
+        match command {
+            Command::ContactCard { roles, reply } => self.contact_card(mode, roles, reply).await,
+            Command::PublishInbox {
+                network,
+                roles,
+                reply,
+            } => self.publish_inbox(mode, network, roles, reply).await,
+            Command::AddContact { card, reply } => self.add_contact(mode, card, reply).await,
+            Command::Send {
+                receiver,
+                card,
+                network,
+                text,
+                reply,
+            } => {
+                self.send(mode, receiver, card, network, text, reply).await;
+            }
+            Command::Accept {
+                receiver,
+                card,
+                network,
+                reply,
+            } => self.accept(mode, receiver, card, network, reply).await,
+            Command::ConfirmSenders { card, reply } => {
+                self.confirm_senders(mode, card, reply).await;
+            }
+            Command::RunDueRotations {
+                network,
+                roles,
+                reply,
+            } => self.run_due_rotations(mode, network, roles, reply).await,
+            Command::RotationStatus { reply } => self.rotation_status(reply),
+            Command::StartRecheck {
+                networks,
+                settings,
+                reply,
+            } => self.start_recheck(networks, settings, reply).await,
+            Command::StopRecheck { reply } => self.stop_recheck(reply),
+            Command::LinkOffer { code, reply } => self.link_offer(mode, code, reply).await,
+            Command::LinkConfirm { offer, how, reply } => self.link_confirm(offer, how, reply),
+            Command::LinkSend {
+                offer,
+                password,
+                reply,
+            } => self.link_send(mode, offer, password, reply).await,
+            Command::LinkConfirmAccountNumber { offer, reply } => {
+                self.link_confirm_account_number(offer, reply).await;
+            }
+            Command::LinkApplyReply {
+                offer,
+                roles,
+                reply,
+            } => {
+                self.link_apply_reply(mode, offer, roles, reply).await;
+            }
+            Command::LinkingStatus { reply } => self.linking_status(reply).await,
+            Command::CancelLinking { reply } => self.cancel_linking(reply).await,
+            Command::Poll { receiver, reply } => self.poll(mode, receiver, reply).await,
+            Command::PollLinking { receiver, reply } => {
+                self.poll_linking(mode, receiver, reply).await;
+            }
+            Command::Receive {
+                receiver,
+                timeout,
+                interval,
+                reply,
+            } => {
+                self.receive(mode, receiver, timeout, interval, reply).await;
+            }
+            Command::ConfirmDelivered { receiver, reply } => {
+                self.confirm_delivered(mode, receiver, reply).await;
+            }
+            Command::LastMailboxError { receiver, reply } => {
+                self.last_mailbox_error(receiver, reply);
+            }
+            Command::LastIntroError { receiver, reply } => self.last_intro_error(receiver, reply),
+            Command::CloseReceiver { receiver, reply } => self.close_receiver(receiver, reply),
+        }
+    }
+}

@@ -13,6 +13,7 @@ pub mod existing;
 #[path = "../../../sdk/src/faulty.rs"]
 pub mod faulty;
 pub mod ids;
+pub mod log_capture;
 pub mod mailboxes;
 #[path = "../../../sdk/tests/support/networks.rs"]
 pub mod networks;

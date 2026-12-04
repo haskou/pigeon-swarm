@@ -4,13 +4,17 @@
 //! The node returns the whole queue, oldest first, and deletes only what a confirm names, so the
 //! receiver cannot count blobs: an index cursor would skip an honest blob after the node drops an
 //! older one. The receiver names every blob by the digest of the exact bytes it read (the `SHA-256`
-//! the write proof of its `Put` signs, spec section 4.5.9), never by a name the node told it. Three
+//! the write proof of its `Put` signs, spec section 4.5.9), never by a name the node told it. Four
 //! sets of digests per source, each pruned to the latest answer, so none holds more than
 //! [`MAX_GET_BLOBS`]:
 //! - `handled`: opened, or refused for good, and not opened again while the node still serves them;
 //! - `due`: handled blobs whose confirm is to be sent;
 //! - `delivered`: outcome returned by [`Receiver::poll`](super::Receiver::poll), confirm waiting
-//!   until the caller has the message stored or shown.
+//!   until the caller has the message stored or shown;
+//! - `handed`: outcome given to a caller that has not yet said it has it (the owned handle: the
+//!   caller's future may be dropped before it reads the answer). It joins `delivered` when the
+//!   caller has it ([`SourceCursor::acknowledge`]) and leaves when the caller never took it
+//!   ([`SourceCursor::unhand`]); until then no confirm is due for it.
 //!
 //! A blob refused for a local cause is in none and is opened again on every poll. No digest reaches
 //! disk or log.
@@ -35,6 +39,7 @@ pub(super) struct SourceCursor {
     handled: BTreeSet<Digest>,
     due: BTreeSet<Digest>,
     delivered: BTreeSet<Digest>,
+    handed: BTreeSet<Digest>,
 }
 
 impl SourceCursor {
@@ -49,6 +54,7 @@ impl SourceCursor {
         self.handled.retain(|digest| answer.contains(digest));
         self.due.retain(|digest| answer.contains(digest));
         self.delivered.retain(|digest| answer.contains(digest));
+        self.handed.retain(|digest| answer.contains(digest));
     }
 
     /// The blob can never open: it is handled and its confirm is due now.
@@ -67,6 +73,24 @@ impl SourceCursor {
     /// the message is stored or shown yet.
     pub(super) fn deliver(&mut self, digest: Digest) {
         self.delivered.insert(digest);
+    }
+
+    /// The outcome of the blob went to a caller that has not said it has it yet: no confirm is due
+    /// until [`SourceCursor::acknowledge`].
+    pub(super) fn hand_out(&mut self, digest: Digest) {
+        self.handed.insert(digest);
+    }
+
+    /// The caller of a handed outcome has it: its confirm waits like that of a delivered one.
+    pub(super) fn acknowledge(&mut self, digest: Digest) {
+        if self.handed.remove(&digest) {
+            self.delivered.insert(digest);
+        }
+    }
+
+    /// The caller of a handed outcome never took it: the receiver keeps the outcome again.
+    pub(super) fn unhand(&mut self, digest: &Digest) {
+        self.handed.remove(digest);
     }
 
     /// The caller has the outcomes it was given: their confirms are due.

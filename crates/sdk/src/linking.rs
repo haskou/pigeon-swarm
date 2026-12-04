@@ -21,7 +21,7 @@ mod wire;
 
 pub(crate) use existing_side::Deadline;
 #[cfg(test)]
-pub(crate) use existing_side::{ListNode, Publish};
+pub(crate) use existing_side::{ListNode, ProfileHold, Publish, Scene};
 pub(crate) use new_device_side::answer_is_full;
 #[cfg(test)]
 pub(crate) use wire::{plan_grants, test_support};

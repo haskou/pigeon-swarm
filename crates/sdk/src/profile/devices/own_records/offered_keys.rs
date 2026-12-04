@@ -19,14 +19,17 @@ use pigeon_core::{
     error::CoreError,
     own_list::{
         VerifiedJoin, VerifiedOwnList,
-        offered::{self, OfferedRefusal},
+        offered::{self, NextBase, OfferedRefusal},
     },
 };
 use pigeon_crypto::{
     account::AccountId,
     device_auth::DeviceAuthPublicKey,
     error::RecordError,
-    identity_records::device_list::{DeviceSet, observation::intended::IntendedDeviceList},
+    identity_records::device_list::{
+        DeviceSet,
+        observation::{intended::IntendedDeviceList, observed_set::ObservedSet},
+    },
 };
 use pigeon_store::{
     error::{OwnRecordError, StoreError},
@@ -60,20 +63,64 @@ pub(in crate::profile) enum Mark {
 /// What the next own `DeviceList` is built from (module documentation); public
 /// data. [`Profile::next_list_base`] is the only maker and always joins the
 /// list this device kept, so no caller can build a base that leaves it out. The
-/// signer takes the join ([`ListBase::join`]); the offered-keys-revoked devices
-/// are only for decisions.
+/// signer takes the join ([`ListBase::join`]); the base with the offered keys
+/// revoked is only for decisions.
 pub(crate) struct ListBase {
     /// The join of the kept list and the lists given: the set the signer
     /// signs over, and the highest version among them as its floor.
     join: VerifiedJoin,
-    /// `join` with every offered key revoked: the devices the next list
-    /// holds, for the decisions that compare it with a served list.
-    devices: DeviceSet,
-    /// The offered keys whose tombstones `devices` carries (the failure rule
-    /// of A9): the one change of the next list that its signer records as
-    /// intended besides the operation's own (ADR 0027 section 2.3), never a
-    /// change of a joined list.
-    offered_revoked: Vec<DeviceAuthPublicKey>,
+    /// The devices the next list holds (`join` with every offered key revoked)
+    /// and the offered keys whose tombstones they carry: the one change of the
+    /// next list that its signer records as intended besides the operation's
+    /// own (ADR 0027 section 2.3), never a change of a joined list.
+    next: NextBase,
+    /// The list this device kept, if any: whether a node serves it is part of
+    /// what [`ListBase::settles`] decides.
+    kept: Option<VerifiedOwnList>,
+    /// Where a key that a list dropped below its floor still has its
+    /// `added_at`.
+    added_at: AddedAt,
+}
+
+/// The sources of the `added_at` of a key that no list at hand names any more.
+///
+/// A list that revokes a key below its floor holds no entry for it, so once
+/// this device kept such a list (the first round of a call that goes on, or a
+/// call before a restart) no list that is kept or served names the key. The
+/// `added_at` is then read from every list the base was built from, which
+/// include the lists earlier rounds saw, and from the observed set, which holds
+/// the key of this device after its floor dropped the others (ADR 0027 section
+/// 2.10). The smallest value found is the one the join would hold (ADR 0011
+/// point 7.3).
+///
+/// An unconfirmed recovery has no observed set (its keeps observe nothing
+/// before the baseline), and a restart forgets the lists of the call. For the
+/// key of this device one more bound stands in: this device keeps no list
+/// without its own key but one that revokes it, so a kept list with a floor `F`
+/// that names no entry of the key dropped it below `F`, and the key was first
+/// listed at `F - 1` at the latest. A list revokes the key by that bound only
+/// when its floor is `F` or above.
+struct AddedAt {
+    lists: Vec<DeviceSet>,
+    observed: ObservedSet,
+    /// The key of this device and the latest version that can have listed it,
+    /// when the kept list holds a floor and no entry of the key.
+    own_dropped: Option<(DeviceAuthPublicKey, u64)>,
+}
+
+impl AddedAt {
+    fn of(&self, key: &DeviceAuthPublicKey) -> Option<u64> {
+        let bound = self
+            .own_dropped
+            .filter(|(own, _)| own == key)
+            .map(|(_, bound)| bound);
+        self.lists
+            .iter()
+            .filter_map(|devices| devices.added_at(key))
+            .chain(self.observed.added_at(key))
+            .chain(bound)
+            .min()
+    }
 }
 
 impl ListBase {
@@ -85,7 +132,7 @@ impl ListBase {
     /// The devices the next list holds: the join with every offered key
     /// revoked.
     pub(crate) const fn devices(&self) -> &DeviceSet {
-        &self.devices
+        self.next.devices()
     }
 
     /// The highest version known to exist: the new list is one above it.
@@ -93,9 +140,30 @@ impl ListBase {
         self.join.version_floor()
     }
 
-    /// The offered keys the next list revokes.
-    pub(crate) fn offered_revoked(&self) -> &[DeviceAuthPublicKey] {
-        &self.offered_revoked
+    /// The offered keys the signer tombstones: those the join still holds.
+    pub(crate) fn offered_tombstones(&self) -> &[DeviceAuthPublicKey] {
+        self.next.tombstones()
+    }
+
+    /// Whether `devices` revoke `key`, by a tombstone or by a floor, with the
+    /// `added_at` of the lists this base was built from and of the observed
+    /// set: the one rule is [`offered::revoked_by`].
+    pub(crate) fn revoked_in(&self, devices: &DeviceSet, key: &DeviceAuthPublicKey) -> bool {
+        offered::revoked_by(devices, key, |key| self.added_at.of(key))
+    }
+
+    /// Whether the join holds no entry for `key` and the floor of the join
+    /// revokes it: a key that a list this device kept dropped below its floor.
+    /// Nothing is left to revoke, and a plan that revokes it again would find
+    /// no key in the join.
+    pub(crate) fn dropped_below_its_floor(&self, key: &DeviceAuthPublicKey) -> bool {
+        self.join.devices().added_at(key).is_none() && self.revoked_in(self.join.devices(), key)
+    }
+
+    /// Whether `served` leaves nothing to sign (ADR 0025 section 9.9, "The A9
+    /// failure rule"): the one rule is [`offered::nothing_left_to_sign`].
+    pub(crate) fn settles(&self, served: &VerifiedOwnList) -> bool {
+        offered::nothing_left_to_sign(&self.next, self.kept.as_ref(), served)
     }
 }
 
@@ -147,13 +215,28 @@ impl Profile {
             CoreError::Record(record) => SdkError::PeerRecord(RecordCause(record)),
             other => SdkError::Core(CoreCause(other)),
         })?;
+        let own_key = self.signer().public_key()?;
+        let own_dropped = kept.as_ref().and_then(|records| {
+            let devices = records.core_list().devices();
+            let bound = devices.floor().checked_sub(1).filter(|bound| *bound > 0)?;
+            devices
+                .added_at(&own_key)
+                .is_none()
+                .then_some((own_key, bound))
+        });
+        let added_at = AddedAt {
+            lists: known.iter().map(|list| list.devices().clone()).collect(),
+            observed: self.observed_device_set(account_id)?,
+            own_dropped,
+        };
         let offered: Vec<DeviceAuthPublicKey> = self.offered_keys()?.keys().copied().collect();
-        let base = offered::next_base(&join, &offered, listing)
+        let next = offered::next_base(&join, &offered, listing, |key| added_at.of(key))
             .map_err(|error| SdkError::OwnRecordInvalid(RecordCause(error)))?;
         Ok(ListBase {
             join,
-            devices: base.devices().clone(),
-            offered_revoked: base.revoked().to_vec(),
+            next,
+            kept: kept.as_ref().map(|records| records.core_list().clone()),
+            added_at,
         })
     }
 
@@ -246,7 +329,12 @@ impl Profile {
                 .map(|held| held.identity_doc.keys().identity_pq_public_key()),
         )?;
         let before = offered_keys::load(&self.database)?;
-        let after = settled(before.as_ref(), offered, new.device_list.devices())?;
+        let after = settled(
+            before.as_ref(),
+            offered,
+            new.device_list.devices(),
+            pin.as_ref().map(|held| held.device_list.devices()),
+        )?;
         let changes_the_set = match &before {
             Some(before) => *before != after,
             None => !after.is_empty(),
@@ -303,13 +391,17 @@ fn settled(
     before: Option<&OfferedKeys>,
     offered: Option<&DeviceAuthPublicKey>,
     devices: &DeviceSet,
+    held: Option<&DeviceSet>,
 ) -> Result<OfferedKeys, SdkError> {
     let earlier: Vec<DeviceAuthPublicKey> = before
         .into_iter()
         .flat_map(OfferedKeys::keys)
         .copied()
         .collect();
-    let change = offered::keep(&earlier, offered, devices).map_err(|refusal| match refusal {
+    let change = offered::keep(&earlier, offered, devices, |key| {
+        held.and_then(|held| held.added_at(key))
+    })
+    .map_err(|refusal| match refusal {
         OfferedRefusal::UnrevokedEarlierKey => {
             SdkError::OwnRecordInvalid(RecordCause(RecordError::InvalidJoinState))
         }

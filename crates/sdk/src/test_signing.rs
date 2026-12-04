@@ -134,7 +134,8 @@ pub(crate) fn checkpoint_list(
     identity: &pigeon_crypto::identity::IdentityPrivateKey,
     identity_pq: &pigeon_crypto::identity_pq::IdentityPqKey,
     version: u64,
-    (floor, compacted_count): (u64, u32),
+    floor: u64,
+    compacted_count: u32,
     entries: &[CheckpointEntry],
 ) -> Vec<u8> {
     use pigeon_proto::identity_records::{

@@ -25,6 +25,7 @@ use pigeon_proto::{
 };
 
 use crate::{
+    directory::DirectoryClient,
     error::{IntroSendError, TransportError},
     port::{
         DirectoryConnector, DirectoryNode, IntroNode, IntroSigner, OutboundNode, OwnIntroQueue,
@@ -193,6 +194,17 @@ impl MemoryDirectory {
             DirectoryRequest::Unreadable(_) => DirectoryResponse::error(ErrorCode::Invalid),
         }
     }
+}
+
+/// A directory connection over a [`MemoryDirectory`] that serves `list` as the `DeviceList` of
+/// any account.
+pub(crate) async fn serving(list: Vec<u8>) -> DirectoryClient<MemoryDirectory> {
+    let mut directory = DirectoryClient::new(MemoryDirectory::default());
+    directory
+        .publish_record(RecordKind::DeviceList, list, SendPermit::for_test())
+        .await
+        .unwrap();
+    directory
 }
 
 /// A directory connection that serves one record to every request.

@@ -143,7 +143,7 @@ impl ProfileInbox<'_> {
         self.profile
             .signer()
             .public_key()
-            .is_ok_and(|key| matches!(self.profile.own_key_revoked(&key), Ok(false)))
+            .is_ok_and(|key| matches!(self.profile.own_key_revoked_in_kept_list(&key), Ok(false)))
     }
 
     /// The refusal for a claimed id the held own list gives to no usable

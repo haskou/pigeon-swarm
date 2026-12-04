@@ -1058,6 +1058,259 @@ backends is closed").
 | The `SendPermit` as an argument of each signing method (the first version of this design) | The permit binds a borrow and not a profile: a refusal of one profile compiles against the signer of another, and a method that ignores the argument stays green (`_permit`). `PermittedSigner` makes the refusal and the signer together and has no argument to ignore. |
 | A profile identity inside `SendPermit` | Changes ADR 0027 section 2.4 for every send; two of the three mints belong to vaults that are no profile. |
 | Public domain handles now | The public API belongs to the design of the client. |
+| `Box::leak` the profile to a `&'static` | The root key is never zeroized, the file lock is never released and the profile cannot be reopened. |
+| A self-referential struct (`ouroboros`, `self_cell`) | Needs `unsafe` inside a new dependency of the crypto-adjacent closure; the workspace forbids `unsafe`. |
+| Make `Profile` `Sync` (a `Mutex` instead of the `RefCell`) | Touches the 65 files that implement `Profile`, and a `Messenger` future would still hold a guard across awaits; it widens the exposure of the secrets to every thread and contradicts section 2.1. |
+| `Arc<Mutex<Profile>>` with one blocking task per operation | A `Messenger` holds `&Profile` across awaits, so it does not compile, and the secrets would move between pool threads. |
+| A generic `execute(FnOnce(&Profile))` on the handle | Gives every caller the profile and voids the claims of `Vault` and `DeviceSigner` (section 2.5); the command set is closed on purpose. |
+| A multi-thread runtime, or a thread per operation | Two readers of one mailbox break rule A1 (one cursor, one linking state). |
+| An awaited send on the command queue | Every waiter holds its plaintext outside the bound; `try_send` and `Busy` make the bound hard (section 2.9). |
+| The re-check only between commands | A long `receive` starves it and a removed device keeps sending past the schedule of ADR 0027 open point O1. |
+
+### 2.9 The owned handle: the owner thread
+
+`Messenger` and `Receiver` borrow `Profile`, and `Profile` is `Send` but not `Sync` (its `Database` holds a `rusqlite`
+connection and a `RefCell`), so a `Messenger` future is not `Send`: no `tokio::spawn`, no async function of the Node
+binding and no task of the desktop client can run one. Section 2.1 keeps `Profile` synchronous, so the answer is an owner,
+not a `Sync` profile. `pigeon_sdk::Handle` is that owner: one concrete type, not generic over the connector, that
+`sdk-node` and the client hold. The compile-fail cases `profile_is_not_sync`, `messenger_is_not_send` and
+`receiver_is_not_send` keep the premise true.
+
+**Thread.** `Handle::spawn` starts one OS thread named `pigeon-sdk-owner` per profile, with a `current_thread` tokio
+runtime. The closure `open` runs on that thread and builds the `Profile` there, so the profile never crosses a thread; a
+password that `open` holds moves with it once, so the caller keeps it in a wiping type. Only the closure, the connector,
+the clock and the ends of the channels move, once, at spawn. The thread then makes the `Messenger` over the profile as
+a local of one function and keeps every `Receiver` in a `Session` that borrows it, so the borrow checker orders their
+drops and no `unsafe` and no self-referential type is needed.
+
+**Commands.** The `Handle` holds a bounded `mpsc::Sender` of a closed `Command` enum, and each command carries a oneshot
+for its reply. There is no accessor for the profile, the messenger or a receiver and no closure that runs on them, so the
+set of things a caller can do is the set of variants. Execution is serial, in arrival order: rule A1 of ADR 0025 section
+2.8.4 (one reader, one cursor, one linking state), one `SQLCipher` connection and the `&mut Receiver` borrow all need it.
+Every `Messenger` operation is a command that calls the same method with the same arguments, so `refuse_when_removed`
+and the send permit are the ones of the messenger, and the error is the one it returns inside `HandleError::Sdk`:
+
+| Command | Calls |
+|---|---|
+| `contact_card`, `add_contact`, `confirm_senders`, `rotation_status` | the `Messenger` method of that name |
+| `publish_inbox` | `Messenger::publish_inbox`; the `Receiver` it returns stays on the thread and the caller gets a `ReceiverId` |
+| `send`, `accept` | `Messenger::send` and `accept` on the receiver the id names; the plaintext is passed as a slice, never copied |
+| `run_due_rotations` | `Messenger::run_due_rotations` with the grant queue that belongs to the thread (a `GrantQueue` is not `Send`, so it is not a parameter) |
+| `start_own_list_recheck`, `stop_own_list_recheck` | the re-check of `Messenger::own_list_recheck`, run beside the commands |
+| `linking_status`, `cancel_linking` | the linking state of the profile reduced to a view and to one wipe (`cancel_linking` also ends the live offer and the sent one, see "Linking"); no guard and no `&OwnLinking` crosses |
+| `link_offer` | `ExistingDevice::offer` (E1 to E7) on the profile's one linking state, dialled with the connector of the thread |
+| `link_confirm` | `LinkingOffer::confirm_displayed_match` or `confirm_typed` (E8) on the offer the id names |
+| `link_send` | the gate (`Profile::authorize`) and then `Profile::send_linking` (E9), in one command; the `UserAuthorization` never leaves the thread |
+| `link_confirm_account_number` | `PendingLinking::confirm_account_number` (A6), for the offer whose account was sent |
+| `link_apply_reply` | `ExistingDevice::apply_reply` (step four, A9), built from the own records like the command line builds it, over the directory of the node the roles name (`roles.named()`, class N; ADR 0021 section 2.13.1), never the node of the own mailbox, which must not learn the account |
+| `poll`, `receive` | `Receiver::poll` and `receive`, read in the form that hands the outcome out (see "Caller cancels"); `receive` takes a wait of at most `MAX_RECEIVE_WAIT` |
+| `poll_linking`, `confirm_delivered`, `last_mailbox_error`, `last_intro_error`, `close_receiver` | the `Receiver` method of that name |
+
+The two rotation drivers that take a future (`run_rotations_while_unlocked` and `run_with_rotation`) are not commands:
+a front end calls `run_due_rotations` at the open and on every `ROTATION_TICK` while the profile is unlocked.
+
+**Receiver ids.** A `ReceiverId` is opaque and `Copy`. Its two numbers are a process-wide counter of owners and a counter
+of this owner, which is advanced with `checked_add`; neither is ever reused, so an id never names the receiver of
+another network and an
+id of another handle names nothing. `publish_inbox` checks `ReceiverExists` (one live receiver per network, rule A1) and
+`ReceiverLimit` (at most `MAX_NETWORKS` live receivers) before it connects to any node, so a refusal costs no network
+work. A `publish_inbox` whose caller stopped waiting still completes, and its receiver is closed, not kept under an id
+nobody holds.
+
+**Linking.** The existing device's side of device linking (spec section 3.2, steps 2 to 4; ADR 0025 sections 2.7 and
+2.8) is five commands, in the order of the flow: `link_offer` (the pasted code, answered with an `OfferId` and the check
+code of the fetched bundle), `link_confirm` (the answer to the check code: `DisplayedMatch` or the typed code), `link_send`
+(the password of the gate; answered with the `ProvisioningReceipt`), `link_confirm_account_number` (the yes to the account
+number, `false` when the linking is over) and `link_apply_reply` (step four; `None` while no confirmed reply is held, with
+no node dialled). The behaviour is that of the direct API, which is the reference: the same checks, the same errors
+(`LinkingError` inside `HandleError::Sdk`, `SendError` as `HandleError::Send` (over; after a transport error in the put
+the account may have reached the new device), `StepFourError` as `HandleError::StepFour`,
+the gate's `ProfileError` as `HandleError::Gate`), the same receipt, number and listing. That equality is tested against
+real nodes, the same scene once through
+the direct API and once through the handle, in `crates/libp2p-client/tests/it/handle/linking.rs`.
+
+- *One live offer, named.* The thread holds one offer slot. A `link_offer` while it is full, or while the account of the
+  last offer was sent and its linking still runs, is refused with `LinkingError::LinkingInProgress` before any node is
+  dialled. An `OfferId` is minted by the owner thread alone, carries the number of that thread as a `ReceiverId` does,
+  counts
+  with `checked_add` (the last id is given once and the next `link_offer` is refused with `OfferLimit`, never wrapped), is
+  never reused, and has no constructor from numbers, so the id of one handle is `UnknownOffer` on another. Without the name,
+  a late command of an offer that was cancelled would reach the next offer, whose check code the user never compared (E8).
+- *An id is compared before anything is taken.* A stale or wrong id is `UnknownOffer` and touches nothing: the live offer
+  stays as it is. The thread keeps `sent`, the id of the offer whose account was sent, from a successful `link_send` until
+  the linking ends (applied, refused, cancelled, expired, or the thread ends); `link_confirm_account_number` and
+  `link_apply_reply` carry that id, and a mismatch is `UnknownOffer` that consumes nothing. So the yes to the account number
+  of one linking cannot reach the next.
+- *The gate order.* `link_send` compares the id and takes the offer (an offer that was not confirmed answers `NotConfirmed`
+  and stays, and no key derivation ran); then it runs the gate, then it sends. A refused gate (a wrong password, or a key
+  store that cannot answer) ends the offer: the slot is empty, a second `link_send` is `UnknownOffer`, and the next try
+  needs a new code and a new check code. So the handle offers no loop that guesses the password against a held node
+  connection, as the command line gives none. The key derivation of the gate (Argon2id, one run of the profile's cost) runs
+  on the owner thread itself, never on a pool, so a `close` that arrives during it returns after that run. The account
+  leaves only for a caller that still waits and a handle that still runs: `link_send` asks "caller gone or shutdown
+  requested" once, after the gate (the command may have waited in the queue, and the gate takes a key derivation), and when
+  either holds the offer is dropped, nothing is put and the answer is `Closed`. A caller that left in the queue therefore
+  costs one key derivation run. Once `send_linking` began the command is `Whole` and is not cut: it
+  makes at most nine puts, 20 s apart, each with a reservation and a request of up to 30 s, so the bound is nine tries of
+  60 s and eight waits of 20 s, about 12 minutes, and a `close` that arrives then waits for the send to end. The 180 s of
+  the invitation limit only when a try may start (`put_retry.rs`). `Profile::send_linking` refuses a removed device and
+  the offer is over; a code that expired is `BundleTooOld` at the offer, with the slot free.
+- *Two secret types.* `LinkingCodeText` (the pasted text, which carries the nonce) and `GatePassword` (the password typed at
+  the gate) are `wire_secret`, in `Zeroizing` buffers, with no `Debug`, `Display`, `Clone` or `Serialize`.
+  `LinkingCodeText::new` refuses more than `MAX_CODE_INPUT_BYTES` before the text is queued. `GatePassword` is not the
+  crypto `Password`: `new(&str)` checks the text with `Password::for_unlock`, so crypto's own `Empty` and `TooLong`
+  refuse it
+  and no cap is copied, and keeps the typed bytes in a buffer of their exact size, which `link_send` passes to
+  `Profile::authorize` as a slice, without a copy, and drops, wiped, on every path (the queue full, the handle closed, an
+  unknown offer, a refused gate, a sent account). The password is spent by one `link_send`.
+- *An offer nobody can name ends.* The owner places the offer, then answers. When the caller left before it read the
+  answer, the `OfferId` is lost, so the offer (its nonce and its node connection) would stay with no time limit and every
+  later `link_offer` would say `LinkingInProgress` while `linking_status` says `None`. The answer therefore goes through
+  the return path of "Caller cancels": an unread `OfferStarted` tells the owner its `OfferId` (`UnnamedOffer`), and the
+  owner empties the slot only when it still holds that id, so a late return of an old id never reaches the next offer.
+- *Step four asks the named node.* Directory requests are class N (ADR 0021 section 2.13.1): `link_apply_reply` dials
+  `roles.named()` and never `roles.own()`, as `publish_inbox` does, so the node that keeps the own mailbox is not told
+  which account the mailbox belongs to. The command line has one node for both and cannot show the difference; the tests
+  of the handle use two nodes. A node that cannot be reached, and a list that the node serves but the device refuses, both
+  leave the linking pending and named by the same offer, as the library does: the next call asks again. Every other
+  refusal of step four (for example a reply whose key the fetched list already holds) ends the linking: the handle
+  clears the offer, `linking_status` is `None`, the next `link_apply_reply` is `UnknownOffer`, and a new `link_offer` is
+  taken.
+- *Cheap refusals first.* The cap of the code, the slot, the ids and the id compare all run before a node is dialled.
+
+**Values** (a row of this ADR, not of the design index):
+
+| Value | Setting |
+|---|---|
+| Command queue | 32 by default, `HandleLimits` accepts 1 to 256 and refuses the rest; `mpsc::channel(0)` would panic, and 256 bounds the plaintext in flight at about 66 MB |
+| A full queue | `HandleError::Busy`; the call enqueues when it is made (`try_send`), so nothing is queued and the payload is dropped, which zeroizes it |
+| Worst case in the queue | 32 commands of at most 258 032 bytes (the largest padded ratchet payload) is about 8.3 MB |
+| Receivers per network | 1, not configurable: it is rule A1, enforced by `ReceiverExists` |
+| Live receivers per handle | at most `MAX_NETWORKS` (64, `pigeon_proto`), enforced by `ReceiverLimit` |
+| Largest text | `MAX_RATCHET_PAYLOAD_BYTES` of `pigeon_core::padding` (258 032 bytes): `OutgoingText::new` refuses more with `OutgoingTextError::TooLong`, after wrapping the buffer in `Zeroizing`, so the queue bound above holds |
+| Largest linking code or check code text | `MAX_CODE_INPUT_BYTES` of `linking_code` (1 024 bytes): `LinkingCodeText::new` and `CheckCodeText::new` refuse more, so 32 queued commands hold at most 32 KiB of them |
+| Live offers per handle | 1, not configurable; a second is `LinkingInProgress` |
+| Longest `receive` | `MAX_RECEIVE_WAIT`, 60 s: a longer wait is refused with `HandleError::ReceiveWaitTooLong` at the call, before it is queued, because a receive holds the one owner thread (a bot that wants a longer wait calls `receive` again, or `poll` on its own timer) |
+| Shutdown | its own signal in the shared state; it never waits behind the queue |
+
+An awaited send would let every waiter hold its command outside the bound, and the Node binding turns each JavaScript call
+into a waiter; `try_send` is what makes the bound hard. A deeper queue adds no throughput because execution is serial.
+
+**Caller cancels.** Each command is `Whole` or `Interruptible`, and the one function `Command::care` says which (its table
+is a test). `Interruptible` ones (`poll`, `poll_linking`, `receive`, `run_due_rotations`, `link_offer`) are dropped when
+the caller drops
+its future or when the handle shuts down. A rotation run that is cut resumes at the next run
+(`messenger/rotation_run/driver.rs`), so
+a close never waits for every correspondent. `Whole` ones (`send`, `accept`, `add_contact`, `publish_inbox`,
+`confirm_senders`, `confirm_delivered`, `contact_card`, `rotation_status`, `start_own_list_recheck`,
+`stop_own_list_recheck`, `link_confirm`, `link_send`, `link_confirm_account_number`, `link_apply_reply`,
+`linking_status`, `cancel_linking`, `last_mailbox_error`, `last_intro_error` and `close_receiver`: 19 in all, as the
+`match` of `Command::care` in `handle/command.rs` lists them) run to the end whether or not anyone waits, and their
+reply is discarded when nobody waits (a `publish_inbox` whose caller left closes its
+receiver, see "Receiver ids"): a message half sent whose outcome nobody can learn is worse than a finished one. One
+`Whole` command asks once whether it may still go on: `link_send`, after the gate and before anything is put (see
+"Linking"). Each dial and each request of
+a connector is bounded by 30 s (`OPERATION_TIMEOUT` of `crates/libp2p-client/src/transport.rs`); a `Whole` command is
+bounded by that times the dials and requests it makes (a few for `contact_card`, `add_contact`, `confirm_senders` and
+`publish_inbox`; one per device of the correspondent for `send`, `accept` and the grant fan-out of `publish_inbox`), and
+`link_send` also waits between the puts of its send: at most nine puts, 20 s apart, each with a reservation and a request
+of up to 30 s (about 12 minutes in all, see "Linking"). "Accepted" means started: a command still in the queue at shutdown
+gets `Closed` and never runs.
+
+A cut read must not lose a message: a blob that opens moves the ratchet, so its plaintext is the only copy. The receiver
+therefore parks every outcome in `opened_early` before the first await that follows the open (the answer of an intro, the
+keep of a grant, the confirm of the round), and a round takes it out only when it returns it; a read cut at any of those
+awaits leaves the message for the next read. The handle reads in the form that hands the outcome out (`poll_handing`,
+`receive_handing`): the blob stays unconfirmed, and the answer is a `Handed` with a ticket. The caller's side tells the
+owner on an unbounded return path (`handle/delivery.rs`) that it read the answer (`Read`: the confirm is due at the next
+read) or that its future was dropped first (`Unread`, with the outcome: the receiver parks it again, ahead of the others).
+An answer whose caller is gone before the owner sends it comes back the same way, and a shutdown that cuts a read hands the
+waiting caller the outcome the read had parked instead of `Closed`. So a message is confirmed to the node only after a
+caller has it, and `confirm_delivered` never releases an unread one. A receiver id that no caller read is closed
+(`Unnamed`), and so is an offer id no caller read (`UnnamedOffer`, see "Linking"). Two things stay outside this, and
+neither is a loss of text. The event of `poll_linking` is not handed out (the pending linking holds the reply,
+`linking_status` shows it). A cut in the finish step of an open drops the grant it held and the answer to an intro: a
+contact that lost its grant is handled by spec section 4.5.8, but a grant that a sibling device sent is not sent again.
+In v1 no device writes into a sibling's mailbox (ADR 0021 section 2.6.1), so nothing stops working; a later rotation
+brings a newer grant, and the way to ask for a lost one is the fallback of ADR 0021 section 2.6.1, which is not built.
+Closing a receiver drops what it still parked, as the library does.
+
+**Shutdown and drop order.** `close` asks for shutdown on a `watch` signal that is not in the queue, waits until the
+thread has ended and returns; the last `Handle` clone dropping fires the same signal, but a drop does not join, so it
+never blocks a UI or an async thread: a bare drop releases the file lock shortly after, and `close().await` releases it
+before it returns (a reopen inside that window fails closed on the held lock with `OpenFailed`, never a second writer).
+The loop polls the signal before it takes the next command, so a queued command never starts after shutdown. The thread
+drops, in this order: the queue of commands (a command still in it gets `Closed`), what callers left unread, the
+receivers, the re-check and the shutdown wait, the connector clone of the session, the live offer (its nonce and its
+node connection), the messenger (and with it the last connector clone and the connections), the profile (database
+closed, root key zeroized, then the file lock released: the field order of `Profile`), the runtime, and last a guard
+that tells `close` how the thread ended. Section 2.5 pins the fields of `Profile`.
+
+**Re-check beside every command.** The re-check of the own device list (ADR 0027 open point O1) is polled in the same
+`select!` as the command in flight and the cut-short signals, so a long `receive` cannot starve it: a removed device would
+otherwise go on sending as the account for as long as the receive timeout the caller chose (at most 60 s). The rotation of
+the write keys has no such loop: the front end calls `run_due_rotations` on its tick, and a receive delays that call by at
+most its 60 s. The re-check has no thread of its own.
+
+**What may cross.** `handle/wire.rs` holds the sealed trait `Wire`, `Slot<T: Wire>` and the three macros `wire_public!`,
+`wire_secret!` and
+`commands!`, and names no other type of the crate. Besides the classed types, `()`, `Option`, `Vec` and `Result` of `Wire`
+types are `Wire`. The enum of the commands is written only by the `commands!` macro of that file, which writes
+`Slot<Type>` for
+every field and `Reply<Type>` for every answer, so a raw field cannot be written (the compile-fail cases
+`command_with_a_field_that_is_not_wire` and `command_with_an_answer_that_is_not_wire`, with a pass control). A payload
+cannot ride the channel without a line in `handle/classes.rs`. `wire_public!(T)` asserts that `T` has `Debug`;
+`wire_secret!(T)` asserts, with the
+ambiguity trick, that `T` has neither `Debug` nor `Display`. The type's own derives decide, so a class cannot disagree with
+them, and a secret type that gains `Debug` stops compiling. `OutgoingText` and `InboxOutcome` are secret classes:
+message plaintext, in `Zeroizing` buffers, in both directions; `LinkingCodeText` and `GatePassword` are the other two (see
+"Linking"); `Handed` (an outcome with its ticket) and `Ticket` are secret
+too, so the return path holds nothing that prints. Never `Wire`: key types, `Profile`,
+`Messenger`, `Receiver`, `AcceptedReply`, `RotationGrantMessage` and every write grant, `LinkingOffer`, `ConfirmedOffer`,
+`UserAuthorization`, `PendingLinking`, `LinkedDevice`, `StepFour`, `DeviceAccount`, `LinkingCode`, `PermittedSigner`,
+`DeviceSigner`, `IntroSigner` and `SendPermit`. `Password` (the crypto type) is never `Wire`; `GatePassword` is
+`wire_secret`, spent by one `link_send`. `sdk` has no `serde`
+dependency outside its tests, so `Serialize` cannot be named in product code; unit tests with the `implements!` probe
+(`handle/tests/classes.rs`) hold `OutgoingText`, `InboxOutcome`, `LinkingCodeText` and `GatePassword` to none of
+`Serialize`, `Deserialize`, `Debug` and `Display`, with `Vec<u8>` as the positive control, and `handle/tests/delivery.rs`
+holds `Handed` and `Ticket` to no `Debug` and no `Serialize`. `SdkError` is
+public: no variant or nested error carries a key, a seed, plaintext or a blob, and a new variant with bytes inside is a
+security-lead hunk. `Command` and `Reply` have no `Debug`, and no `#[instrument]` covers a function of the thread
+without `skip_all`.
+
+**Errors and panic.** `HandleError` is `#[non_exhaustive]`: `Sdk`, `Closed`, `Busy`, `Spawn`, `OpenFailed`,
+`UnknownReceiver`, `ReceiverExists`, `ReceiverLimit`, `RecheckRunning`, `ReceiveWaitTooLong`, `UnknownOffer`,
+`NotConfirmed`, `AlreadyConfirmed`, `OfferLimit`, `Gate`, `Send`, `StepFour` and `ActorPanicked`. A panic on the owner
+thread
+unwinds, which drops the profile (zeroize, lock release); every pending reply gets `Closed` and `close` returns
+`ActorPanicked`. There is no `catch_unwind`, and neither the payload nor the message is logged or returned. The process
+panic hook belongs to the binary (item 8 of section 3).
+
+**Spawn errors.** A `spawn` that fails after the thread started (`OpenFailed`, `Sdk`, `ActorPanicked` when `open` or the
+connector panics) waits for the thread to end before it returns, so the file lock is free when the error arrives. A caller
+that drops the spawn future leaves the thread to end by itself the same way.
+
+**The spawn bound.** `Handle::spawn` takes `C: NodeConnector + DirectoryConnector + LinkingConnector + 'static` and
+`F: FnOnce() -> Result<Profile, ProfileError> + Send + 'static`. `link_offer` dials the node of a code and
+`link_apply_reply` the directory of step four with it. The messenger takes the connector by value and has no accessor to
+it, so the thread wraps it once in an `Arc` (`handle/shared.rs`), gives a clone to the messenger and keeps one in the
+session; every clone is on the owner thread, so the connector is still made, used and dropped there. A test double that
+spawns a handle implements `LinkingConnector` (refusing) where it has none.
+
+**Claims.** S1: no private or secret key, profile, signer, permit, authorization or grant is on the channel (a public
+device key crosses in `LinkedView`). The secrets that cross are only the `wire_secret` types of `classes.rs`: message
+plaintext (`OutgoingText`, `InboxOutcome`), the linking code text,
+the gate password, and `Handed` and `Ticket`. The profile, the keys, the receivers, the messenger and every
+guard are built on the owner thread and die there; the command set is closed (the compile-fail cases of
+`wire_*` and the list in `classes.rs`). S2: the receivers drop before the re-check and the messenger, the messenger before
+the profile, and the root key is zeroized and the lock released before `close` returns. S3: the handle adds no way to
+sign or to get a
+permit, and goes around no refusal of the library; its own refusals only refuse more; a removed device gets from
+`Handle::send` the error `Messenger::send` gives (a test compares
+them). S4: the owner thread logs and returns no panic payload. S5: message plaintext is secret-class in both directions.
+S6: the handle adds no accessor to an offer, an authorization or a
+grant; the `UserAuthorization` is made and spent inside `link_send` and never crosses; a refused gate ends its offer; a
+late command of an ended offer touches nothing of the next (`UnknownOffer`).
 
 ## 3. Consequences
 
@@ -1119,6 +1372,17 @@ are one implementation in `Database`, and the list of Pins gets the new paths. N
    by the security-lead before the pilot starts, and closed by W1 (`Vault`) and W2
    (`DeviceSigner`) (M1.5), each tests-first with its assertions, entries and controls in the same
    change.
+8. **The process panic hook prints the panic message.** The owner thread logs and returns no payload, but the standard
+   hook of the process prints the message to stderr and a library cannot own it. Closed by each binary that installs a
+   hook that prints none: `sdk-node` (PS-055, M4) and the desktop client (PS-255, M4).
+9. **Plaintext ends its `Zeroizing` at the Node copy.** A JavaScript string or buffer cannot be wiped. Closed by PS-055
+   (M4), in the same class as its seed-sealing criterion.
+10. **Web has no threads.** On `wasm32` the spawn fails closed with `HandleError::Spawn` and nothing opens; a web
+    client holds its `Profile` on its one thread through the same command set. Closed by PS-072 (the web threat model,
+    M4); section 2.7 keeps the web out of scope now.
+11. **No event stream on the handle.** The own-device and contact-device notices of the profile are not a `Messenger`
+    operation and are not on the handle; they get an owned stream whose payloads are classed through `Wire` like every
+    other. Closed by PS-051 (M4).
 
 **Cost of the plan this ADR decides, in points:** store error classes 3 and the record backend trait 8 (at the cap: it
 moves the SQL out of `rows.rs` and `record_set.rs` and keeps their tag logic in `Database`; if the measure at the claim

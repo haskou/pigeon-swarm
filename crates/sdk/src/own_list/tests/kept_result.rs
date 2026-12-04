@@ -39,7 +39,12 @@ fn sibling_revoking_the_second(bench: &Bench, version: u64) -> Vec<u8> {
     devices.add(device(2), bench.second.unwrap()).unwrap();
     devices.revoke(&bench.second.unwrap()).unwrap();
     devices.add(device(4), bench.third).unwrap();
-    bench.scene.list(version, &devices)
+    // Each key under the `added_at` the kept list gives it, so the list holds
+    // everything the call signed.
+    let kept = bench.verified(bench.kept_bytes());
+    bench
+        .scene
+        .list(version, &kept.devices().merge(&devices).unwrap())
 }
 
 #[tokio::test]

@@ -29,8 +29,10 @@ use crate::{
     test_signing::{CheckpointEntry, checkpoint_list, live, tombstone},
 };
 
-/// The floor and the count of every compacting list of these tests.
-pub(super) const COMPACTED: (u64, u32) = (15, 1);
+/// The floor of every compacting list of these tests.
+pub(super) const COMPACTED_FLOOR: u64 = 15;
+/// The compacted count of every compacting list of these tests.
+pub(super) const COMPACTED_COUNT: u32 = 1;
 
 pub(super) fn new_key() -> DeviceAuthPublicKey {
     pigeon_crypto::mothers::device_auth_public_key()
@@ -68,7 +70,8 @@ impl Story {
     pub(crate) fn list(
         &self,
         version: u64,
-        checkpoint: (u64, u32),
+        floor: u64,
+        compacted_count: u32,
         entries: &[CheckpointEntry],
     ) -> Vec<u8> {
         let account = &self.alice.account;
@@ -76,7 +79,8 @@ impl Story {
             &account.identity().unwrap(),
             &account.identity_pq().unwrap(),
             version,
-            checkpoint,
+            floor,
+            compacted_count,
             entries,
         )
     }
@@ -99,7 +103,8 @@ impl Story {
     fn listing_k(&self, version: u64) -> Vec<u8> {
         self.list(
             version,
-            (0, 0),
+            0,
+            0,
             &[self.first_device(), live(2, self.k, 2), live(3, self.l, 3)],
         )
     }
@@ -109,7 +114,8 @@ impl Story {
     fn compacted(&self, version: u64) -> Vec<u8> {
         self.list(
             version,
-            COMPACTED,
+            COMPACTED_FLOOR,
+            COMPACTED_COUNT,
             &[self.first_device(), live(3, self.l, 3), live(4, self.m, 16)],
         )
     }
@@ -256,7 +262,7 @@ fn a_newer_list_joined_at_the_cap_whose_floor_revokes_a_live_key_deletes_its_gra
     ];
     at_the_cap.extend_from_slice(&fillers);
     let held = story
-        .accept(&profile, &story.list(17, (0, 0), &at_the_cap))
+        .accept(&profile, &story.list(17, 0, 0, &at_the_cap))
         .unwrap();
     assert_eq!(held.device_list().held_entry_count(), MAX_DEVICE_ENTRIES);
     story.plant_grant(&profile, &story.k);
@@ -266,7 +272,8 @@ fn a_newer_list_joined_at_the_cap_whose_floor_revokes_a_live_key_deletes_its_gra
     let n = new_key();
     let newer = story.list(
         20,
-        COMPACTED,
+        COMPACTED_FLOOR,
+        COMPACTED_COUNT,
         &[
             story.first_device(),
             live(3, story.l, 3),

@@ -188,6 +188,32 @@ fn the_join_floor_is_the_highest_version_in_any_order() {
     }
 }
 
+/// `fields` signed by both keys of `account` over its own signed message, as
+/// the bytes of a record: the writer API of the product cannot sign a chosen
+/// floor, `added_at`, extras, or two lists of one version, and the tests that
+/// need one of them sign the fields themselves.
+pub(super) fn sign_fields(account: &Account, fields: DeviceList) -> Vec<u8> {
+    let message = fields.signed_message().unwrap();
+    let identity = account.identity().unwrap();
+    let identity_pq = account.identity_pq().unwrap();
+    let signature = dual_sign(
+        &identity,
+        &identity_pq,
+        DeviceList::DOMAIN,
+        &message[DeviceList::DOMAIN.len()..],
+    )
+    .unwrap();
+    Signed {
+        fields,
+        signature: RecordSignature::new(
+            *signature.classical(),
+            Box::new(*signature.post_quantum()),
+        ),
+    }
+    .encode()
+    .unwrap()
+}
+
 /// `list` signed again by the account at `version` with the unknown
 /// capability `capability`: a list a newer device of the account published.
 fn with_capability(
@@ -196,22 +222,10 @@ fn with_capability(
     version: u64,
     capability: u32,
 ) -> VerifiedOwnList {
-    let mut signed = Signed::<DeviceList>::decode(list.bytes()).unwrap();
-    signed.fields.version = version;
-    signed.fields.extras = RecordExtras::new(vec![capability], Vec::new()).unwrap();
-    let message = signed.fields.signed_message().unwrap();
-    let identity = scene.account.identity().unwrap();
-    let identity_pq = scene.account.identity_pq().unwrap();
-    let signature = dual_sign(
-        &identity,
-        &identity_pq,
-        DeviceList::DOMAIN,
-        &message[DeviceList::DOMAIN.len()..],
-    )
-    .unwrap();
-    signed.signature =
-        RecordSignature::new(*signature.classical(), Box::new(*signature.post_quantum()));
-    VerifiedOwnList::verify(signed.encode().unwrap(), &scene.keys).unwrap()
+    let mut fields = Signed::<DeviceList>::decode(list.bytes()).unwrap().fields;
+    fields.version = version;
+    fields.extras = RecordExtras::new(vec![capability], Vec::new()).unwrap();
+    VerifiedOwnList::verify(sign_fields(&scene.account, fields), &scene.keys).unwrap()
 }
 
 /// Spec §3.10.3, writer carry-forward: the signer reads the extras from the

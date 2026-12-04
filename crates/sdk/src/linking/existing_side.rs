@@ -20,7 +20,7 @@ mod pending;
 mod sent_accounts;
 
 #[cfg(test)]
-pub(crate) use self::existing::tests::scene::{ListNode, Publish};
+pub(crate) use self::existing::tests::scene::{ListNode, ProfileHold, Publish, Scene};
 pub(crate) use self::pending::Deadline;
 pub use self::{
     existing::{

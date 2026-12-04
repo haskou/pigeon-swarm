@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What the secret-class types of the channel implement: no `Debug`, `Display` or serde trait, so
+//! no log line prints a plaintext and no serializer writes one (ADR 0028 section 2.9).
+//! `wire_secret!` already refuses `Debug` and `Display` when the crate compiles; `Serialize` cannot
+//! be named in product code, so it is asserted here, next to the other two.
+
+use std::fmt::{Debug, Display};
+
+use serde::{Serialize, de::DeserializeOwned};
+
+use crate::{
+    InboxOutcome,
+    handle::{GatePassword, LinkingCodeText, OutgoingText},
+    test_type_probes::implements,
+};
+
+#[test]
+fn the_probe_tells_a_type_that_implements_the_four_traits_from_one_that_does_not() {
+    assert!(implements!(Vec<u8>: Debug));
+    assert!(implements!(Vec<u8>: Serialize));
+    assert!(implements!(Vec<u8>: DeserializeOwned));
+    assert!(implements!(String: Display));
+}
+
+#[test]
+fn an_outgoing_text_is_not_debug_display_or_serde() {
+    assert!(!implements!(OutgoingText: Debug));
+    assert!(!implements!(OutgoingText: Display));
+    assert!(!implements!(OutgoingText: Serialize));
+    assert!(!implements!(OutgoingText: DeserializeOwned));
+}
+
+#[test]
+fn an_inbox_outcome_is_not_debug_display_or_serde() {
+    assert!(!implements!(InboxOutcome: Debug));
+    assert!(!implements!(InboxOutcome: Display));
+    assert!(!implements!(InboxOutcome: Serialize));
+    assert!(!implements!(InboxOutcome: DeserializeOwned));
+}
+
+#[test]
+fn a_gate_password_is_not_debug_display_clone_or_serde() {
+    assert!(!implements!(GatePassword: Debug));
+    assert!(!implements!(GatePassword: Display));
+    assert!(!implements!(GatePassword: Clone));
+    assert!(!implements!(GatePassword: Serialize));
+    assert!(!implements!(GatePassword: DeserializeOwned));
+}
+
+#[test]
+fn a_linking_code_text_is_not_debug_display_clone_or_serde() {
+    assert!(!implements!(LinkingCodeText: Debug));
+    assert!(!implements!(LinkingCodeText: Display));
+    assert!(!implements!(LinkingCodeText: Clone));
+    assert!(!implements!(LinkingCodeText: Serialize));
+    assert!(!implements!(LinkingCodeText: DeserializeOwned));
+}

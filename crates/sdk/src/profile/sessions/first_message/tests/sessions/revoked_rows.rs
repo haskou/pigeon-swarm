@@ -262,7 +262,8 @@ async fn a_floor_that_omits_the_key_deletes_its_bound_session_as_a_tombstone_doe
         &alice.account.identity().unwrap(),
         &alice.account.identity_pq().unwrap(),
         version,
-        (added_at + 1, 1),
+        added_at + 1,
+        1,
         &[test_signing::live(other_id, newcomer, version)],
     );
 

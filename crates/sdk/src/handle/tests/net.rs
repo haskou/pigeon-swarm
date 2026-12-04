@@ -1,0 +1,383 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The connector of the handle tests: it opens connections that answer at once, count what they
+//! are asked, remember the thread they run on, and wait at a gate a test closes. Only the
+//! transport is a double; the profile and its keys are the real ones.
+
+use std::{
+    future::Future,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    thread::ThreadId,
+};
+
+use pigeon_crypto::{
+    identity_records::device_list::RemoteDevice,
+    mailbox_key::MailboxKey,
+    mailbox_registration::MailboxRegistration,
+    mailbox_write_proof::{BlobDigest, PutSigner},
+};
+use pigeon_proto::{
+    mailbox_id::MailboxId,
+    mailbox_v1::{ErrorCode, IntroBlobNames, MailboxBlobDigests},
+};
+use tokio::sync::watch;
+
+use crate::{
+    error::{IntroSendError, TransportError},
+    linking::{
+        ListNode,
+        test_support::{ScriptedConnector, ScriptedNode},
+    },
+    port::{
+        DirectoryConnector, IntroNode, IntroSigner, LinkingConnector, NodeConnector, OutboundNode,
+        OwnIntroQueue, OwnMailboxNode, PutPermit, SendPermit,
+    },
+};
+
+/// A gate that starts closed: [`Gate::pass`] waits until [`Gate::open`].
+pub(super) struct Gate(watch::Sender<bool>);
+
+impl Gate {
+    fn closed() -> Self {
+        Self(watch::channel(false).0)
+    }
+
+    /// Lets every waiter and every later caller through.
+    pub(super) fn open(&self) {
+        self.0.send_replace(true);
+    }
+
+    async fn pass(&self) {
+        let _ = self.0.subscribe().wait_for(|open| *open).await;
+    }
+}
+
+/// What the connections do and what they were asked, shared by the test and the connector.
+pub(super) struct Script {
+    /// `connect_own` calls, which `publish_inbox` makes first.
+    pub(super) own_connects: AtomicUsize,
+    /// `fetch` calls of the own mailbox.
+    pub(super) fetches: AtomicUsize,
+    /// `connect_directory` calls.
+    pub(super) directory_connects: AtomicUsize,
+    /// `connect_linking` calls, whether a node was served or not.
+    pub(super) linking_connects: AtomicUsize,
+    /// `connect_directory` calls that went through [`Script::directory_gate`].
+    pub(super) directory_passed: AtomicUsize,
+    /// The digests the own mailbox was asked to confirm, in order.
+    pub(super) confirmed: Mutex<Vec<[u8; 32]>>,
+    /// `connect_outbound` calls.
+    pub(super) outbound_connects: AtomicUsize,
+    /// A connect waits at this gate when [`Script::hold_connects`] was called.
+    pub(super) connect_gate: Gate,
+    /// A fetch waits at this gate when [`Script::hold_fetches`] was called.
+    pub(super) fetch_gate: Gate,
+    /// A directory connect waits at this gate when [`Script::hold_directory`] was called.
+    pub(super) directory_gate: Gate,
+    holds_directory: AtomicBool,
+    /// The blobs the own mailbox serves until a confirm names them.
+    served_blobs: Mutex<Vec<Vec<u8>>>,
+    holds_connects: AtomicBool,
+    holds_fetches: AtomicBool,
+    panics_on_connect: AtomicBool,
+    fails_mailbox_reads: AtomicBool,
+    fails_intro_reads: AtomicBool,
+    /// The class and the address of every `connect_own`, `connect_outbound` and `connect_directory`.
+    dialled: Mutex<Vec<(&'static str, String)>>,
+    /// The threads that ran a connect or a fetch.
+    pub(super) threads: Mutex<Vec<ThreadId>>,
+    /// The threads the connector was dropped on.
+    pub(super) dropped_on: Mutex<Vec<ThreadId>>,
+    /// The `DeviceList` a directory connection serves; none refuses the connection.
+    served_list: Mutex<Option<Vec<u8>>>,
+    /// The node the linking connections reach; none refuses them.
+    linking_node: Mutex<Option<ScriptedConnector>>,
+}
+
+impl Script {
+    pub(super) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            own_connects: AtomicUsize::new(0),
+            fetches: AtomicUsize::new(0),
+            directory_connects: AtomicUsize::new(0),
+            linking_connects: AtomicUsize::new(0),
+            directory_passed: AtomicUsize::new(0),
+            confirmed: Mutex::new(Vec::new()),
+            outbound_connects: AtomicUsize::new(0),
+            connect_gate: Gate::closed(),
+            fetch_gate: Gate::closed(),
+            directory_gate: Gate::closed(),
+            holds_directory: AtomicBool::new(false),
+            served_blobs: Mutex::new(Vec::new()),
+            holds_connects: AtomicBool::new(false),
+            holds_fetches: AtomicBool::new(false),
+            panics_on_connect: AtomicBool::new(false),
+            fails_mailbox_reads: AtomicBool::new(false),
+            fails_intro_reads: AtomicBool::new(false),
+            dialled: Mutex::new(Vec::new()),
+            threads: Mutex::new(Vec::new()),
+            dropped_on: Mutex::new(Vec::new()),
+            served_list: Mutex::new(None),
+            linking_node: Mutex::new(None),
+        })
+    }
+
+    /// Every connect to the own mailbox waits at [`Script::connect_gate`].
+    pub(super) fn hold_connects(&self) {
+        self.holds_connects.store(true, Ordering::SeqCst);
+    }
+
+    /// Every fetch of the own mailbox waits at [`Script::fetch_gate`].
+    pub(super) fn hold_fetches(&self) {
+        self.holds_fetches.store(true, Ordering::SeqCst);
+    }
+
+    /// Every directory connect waits at [`Script::directory_gate`].
+    pub(super) fn hold_directory(&self) {
+        self.holds_directory.store(true, Ordering::SeqCst);
+    }
+
+    /// The own mailbox serves `blob` until a confirm names its digest.
+    pub(super) fn serve_blob(&self, blob: Vec<u8>) {
+        self.served_blobs.lock().unwrap().push(blob);
+    }
+
+    /// The next connect to the own mailbox panics.
+    pub(super) fn panic_on_connect(&self) {
+        self.panics_on_connect.store(true, Ordering::SeqCst);
+    }
+
+    /// Every read of the own mailbox fails with a timeout.
+    pub(super) fn fail_mailbox_reads(&self) {
+        self.fails_mailbox_reads.store(true, Ordering::SeqCst);
+    }
+
+    /// Every read of the own intro queue fails with a timeout.
+    pub(super) fn fail_intro_reads(&self) {
+        self.fails_intro_reads.store(true, Ordering::SeqCst);
+    }
+
+    /// Directory connections serve `list` to every request.
+    pub(super) fn serve_list(&self, list: Vec<u8>) {
+        *self.served_list.lock().unwrap() = Some(list);
+    }
+
+    /// Directory connections are refused until [`Script::serve_list`] serves a list again.
+    pub(super) fn refuse_directory(&self) {
+        *self.served_list.lock().unwrap() = None;
+    }
+
+    /// Linking connections reach `node`, which keeps what the existing device puts.
+    pub(super) fn serve_linking(&self, node: ScriptedConnector) {
+        *self.linking_node.lock().unwrap() = Some(node);
+    }
+
+    pub(super) fn count(counter: &AtomicUsize) -> usize {
+        counter.load(Ordering::SeqCst)
+    }
+
+    /// The addresses dialled for `class` (`"own"`, `"outbound"` or `"directory"`), in order.
+    pub(super) fn dialled_at(&self, class: &str) -> Vec<String> {
+        self.dialled
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(dialled, _)| *dialled == class)
+            .map(|(_, address)| address.clone())
+            .collect()
+    }
+
+    fn note_dial(&self, class: &'static str, address: &str) {
+        self.dialled
+            .lock()
+            .unwrap()
+            .push((class, address.to_owned()));
+    }
+
+    fn note_thread(&self) {
+        self.threads
+            .lock()
+            .unwrap()
+            .push(std::thread::current().id());
+    }
+}
+
+/// The connector. It records the thread it is dropped on.
+pub(super) struct Net(pub(super) Arc<Script>);
+
+impl Drop for Net {
+    fn drop(&mut self) {
+        self.0
+            .dropped_on
+            .lock()
+            .unwrap()
+            .push(std::thread::current().id());
+    }
+}
+
+/// A class U connection of [`Net`].
+pub(super) struct Own(Arc<Script>);
+
+impl OwnMailboxNode for Own {
+    fn register(
+        &mut self,
+        _record: &MailboxRegistration,
+        _permit: SendPermit<'_>,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        std::future::ready(Ok(()))
+    }
+
+    async fn fetch(&mut self, _mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {
+        self.0.note_thread();
+        self.0.fetches.fetch_add(1, Ordering::SeqCst);
+        if self.0.holds_fetches.load(Ordering::SeqCst) {
+            self.0.fetch_gate.pass().await;
+        }
+        if self.0.fails_mailbox_reads.load(Ordering::SeqCst) {
+            return Err(TransportError::TimedOut);
+        }
+        Ok(self.0.served_blobs.lock().unwrap().clone())
+    }
+
+    fn confirm(
+        &mut self,
+        _mailbox_key: &MailboxKey,
+        _confirm_ts_ms: u64,
+        digests: &MailboxBlobDigests,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        let named: Vec<[u8; 32]> = digests
+            .as_slice()
+            .iter()
+            .map(|digest| *digest.as_bytes())
+            .collect();
+        self.0.confirmed.lock().unwrap().extend(&named);
+        self.0
+            .served_blobs
+            .lock()
+            .unwrap()
+            .retain(|blob| !named.contains(BlobDigest::of(blob).as_bytes()));
+        std::future::ready(Ok(()))
+    }
+}
+
+/// A class N connection of [`Net`]: nothing can be put, the intro queue is empty.
+pub(super) struct Quiet(Arc<Script>);
+
+impl OutboundNode for Quiet {
+    fn put(
+        &mut self,
+        _mailbox: &MailboxId,
+        _blob: Vec<u8>,
+        _write_key: &dyn PutSigner,
+        _timestamp_ms: u64,
+        _permit: PutPermit<'_>,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        std::future::ready(Err(TransportError::TimedOut))
+    }
+}
+
+impl IntroNode for Quiet {
+    fn send_intro(
+        &mut self,
+        _device: &RemoteDevice,
+        _blob: Vec<u8>,
+        _permit: SendPermit<'_>,
+    ) -> impl Future<Output = Result<(), IntroSendError>> + Send {
+        std::future::ready(Err(IntroSendError::TicketRefused))
+    }
+
+    fn read_own_intro(
+        &mut self,
+        _own: &OwnIntroQueue,
+        _signer: IntroSigner<'_>,
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
+        std::future::ready(if self.0.fails_intro_reads.load(Ordering::SeqCst) {
+            Err(TransportError::TimedOut)
+        } else {
+            Ok(Vec::new())
+        })
+    }
+
+    fn confirm_own_intro(
+        &mut self,
+        _own: &OwnIntroQueue,
+        _names: &IntroBlobNames,
+        _signer: IntroSigner<'_>,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        std::future::ready(Ok(()))
+    }
+}
+
+impl NodeConnector for Net {
+    type Own = Own;
+    type Outbound = Quiet;
+
+    async fn connect_own(&self, address: &str) -> Result<Own, TransportError> {
+        self.0.note_dial("own", address);
+        self.0.note_thread();
+        self.0.own_connects.fetch_add(1, Ordering::SeqCst);
+        assert!(
+            !self.0.panics_on_connect.load(Ordering::SeqCst),
+            "the connector panics on purpose"
+        );
+        if self.0.holds_connects.load(Ordering::SeqCst) {
+            self.0.connect_gate.pass().await;
+        }
+        Ok(Own(Arc::clone(&self.0)))
+    }
+
+    fn connect_outbound(
+        &self,
+        address: &str,
+    ) -> impl Future<Output = Result<Quiet, TransportError>> + Send {
+        self.0.note_dial("outbound", address);
+        self.0.outbound_connects.fetch_add(1, Ordering::SeqCst);
+        std::future::ready(Ok(Quiet(Arc::clone(&self.0))))
+    }
+}
+
+impl DirectoryConnector for Net {
+    type Node = ListNode;
+
+    async fn connect_directory(&self, address: &str) -> Result<ListNode, TransportError> {
+        self.0.note_dial("directory", address);
+        self.0.directory_connects.fetch_add(1, Ordering::SeqCst);
+        if self.0.holds_directory.load(Ordering::SeqCst) {
+            self.0.directory_gate.pass().await;
+        }
+        self.0.directory_passed.fetch_add(1, Ordering::SeqCst);
+        let served = self.0.served_list.lock().unwrap().clone();
+        match served {
+            Some(list) => Ok(ListNode::serving(list)),
+            None => Err(TransportError::TimedOut),
+        }
+    }
+}
+
+/// Linking connections reach the node a test served, or are refused.
+impl LinkingConnector for Net {
+    type Node = ScriptedNode;
+
+    fn connect_linking(
+        &self,
+        address: &str,
+    ) -> impl Future<Output = Result<ScriptedNode, TransportError>> + Send {
+        self.0.linking_connects.fetch_add(1, Ordering::SeqCst);
+        let node = self
+            .0
+            .linking_node
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(ScriptedConnector::sibling);
+        let address = address.to_owned();
+        async move {
+            match node {
+                Some(node) => node.connect_linking(&address).await,
+                None => Err(TransportError::Rejected(ErrorCode::Denied)),
+            }
+        }
+    }
+}

@@ -1471,7 +1471,10 @@ is never told as a wrong password: the retry or restore line of
 
 Standard output says `device <id> revoked: list version <v>`, or `device <id> was
 already revoked: list version <v>` when the node already served a list that revokes
-it. Revoking this device's own id removes this device: its row then reads
+it and nothing is left to sign: no key of an unfinished linking waits for its
+revocation, the served list holds every device this device knows, and the list
+this device kept is the served one or older. Otherwise the command signs the
+list that joins them and says `device <id> revoked`. Revoking this device's own id removes this device: its row then reads
 `removed`, it signs and sends nothing for the account and keeps its data, and
 standard error says so. If the node cannot be reached, nothing was signed. If the
 publication fails after the password was accepted, the message says whether the
@@ -1495,8 +1498,9 @@ printf '%s\nyes\n%s\n' "$PASSWORD" "$PASSWORD" | ./dev cargo run -q -p pigeon-cl
 Publishes the device list kept on this device when no node serves it yet (flow
 F07). Use it when `revoke-device` says that a revocation is kept on this device
 and that no node confirmed it. It revokes no device that this device has not
-revoked already, so it asks no question; the password is the gate. When the node
-already serves the kept list, it signs nothing.
+revoked already, except the key of an unfinished linking, so it asks no question;
+the password is the gate. When the node already serves the kept list, and no key
+of an unfinished linking waits for its revocation, it signs nothing.
 
 | Flag | Required | Default | What it does |
 | --- | --- | --- | --- |
@@ -1508,14 +1512,18 @@ Standard input is, in this order: the password line that opens the profile
 (unless `--password-file` is given), and the password again. On a terminal the
 passwords are typed without echo, and a terminal that cannot hide what is typed
 is refused. A removed device and a standby device are refused with exit code 1
-before any password is read: a removed device signs and sends nothing for the
-account. Standard error then says what the command does, and the password is
+before any password is read, as far as this device knows: a removed device signs
+and sends nothing for the account. A device that only the node's list puts on
+standby or removes is refused after the password, with nothing signed. Standard
+error then says what the command does, and the password is
 read after it, fresh, and is never an argument or a variable of the
 environment; a wrong one signs nothing, and so does a key store that cannot answer
 when the password is checked, or that lost the key, which is never told as a wrong
 password. The command fetches the list the node
-serves and joins it with the list kept on this device. When they differ, it
-signs the join above every version it has seen and publishes it, with every
+serves and joins it with the list kept on this device. When they differ, when
+the key of an unfinished linking still waits for its revocation, or when the
+node serves an older list than the kept one or another list of the same version,
+it signs the join above every version it has seen and publishes it, with every
 revocation made here and every device the lists hold.
 
 Standard output says `device list published: list version <v>`, or `the node

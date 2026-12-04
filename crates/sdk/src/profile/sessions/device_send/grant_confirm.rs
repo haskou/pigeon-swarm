@@ -56,10 +56,10 @@ impl<N: DirectoryNode> GrantKeeper for DirectoryClient<N> {
     fn confirm<'call>(
         &'call mut self,
         profile: &'call Profile,
-        parts: (&'call Account, &'call Arc<dyn Clock>),
+        account: &'call Account,
+        clock: &'call Arc<dyn Clock>,
         held: HeldGrant,
     ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
-        let (account, clock) = parts;
         Box::pin(profile.confirm_held_grant(self, account, clock, held))
     }
 }

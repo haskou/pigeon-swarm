@@ -30,7 +30,7 @@ use pigeon_crypto::{
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::{
-        device_list::{DeviceStatus, VerifiedDeviceList},
+        device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
         identity_doc::VerifiedIdentityDoc,
         linking_bundle::{
             temporary::{TemporaryIdentity, sign_linking_bundle},
@@ -439,27 +439,26 @@ async fn served_list(
     VerifiedDeviceList::verify(observed.bytes(), existing.doc.keys(), None).unwrap()
 }
 
-#[tokio::test]
-async fn a_lost_answer_where_the_node_stored_the_list_bars_the_next_linking_until_a_list_revokes_the_offered_key()
- {
-    let (_node, address) = NodeProcess::identities_and_mailboxes();
-    let existing = Existing::published_at(&address).await;
-    let clock = Arc::new(ManualClock::at(SystemTime::now()));
-
-    // First linking: the node takes the list that offers `first_key`, the
-    // answer is lost and the network is gone, so the outcome stays unknown.
-    let new = new_device_publishing(&address).await;
+/// A first linking whose list the node takes, with the answer lost and the
+/// network gone, so the outcome stays unknown (ADR 0025 A9): returns the key
+/// that the failed linking offered, which the node lists as active.
+async fn linking_whose_list_the_node_took_and_whose_answer_was_lost(
+    address: &str,
+    existing: &Existing,
+    clock: &Arc<ManualClock>,
+) -> DeviceAuthPublicKey {
+    let new = new_device_publishing(address).await;
     let linking = existing.profile.linking().clone();
-    let mut bound = provisioned(&address, &existing, &linking, &new).await;
+    let mut bound = provisioned(address, existing, &linking, &new).await;
     let first_key = fresh_device_public_key();
     let blob = reply_blob(
-        &existing,
+        existing,
         &new,
         &mut bound,
         &first_key,
         &[write_grant(NETWORK)],
     );
-    let mut inbox = existing.profile.inbox(Arc::clone(&clock) as Arc<dyn Clock>);
+    let mut inbox = existing.profile.inbox(Arc::clone(clock) as Arc<dyn Clock>);
     inbox.open_or_link(&existing.handle, &blob).await.unwrap();
     linking
         .lock()
@@ -468,7 +467,7 @@ async fn a_lost_answer_where_the_node_stored_the_list_bars_the_next_linking_unti
         .unwrap()
         .confirm_account_number();
     let mut lossy = DirectoryClient::new(Faulty::new(
-        Libp2pConnector.connect_directory(&address).await.unwrap(),
+        Libp2pConnector.connect_directory(address).await.unwrap(),
         FaultPlan::new(loses_the_answer_then_the_network()),
     ));
     // The fresh list is fetched before the publication, so the loss starts
@@ -482,7 +481,7 @@ async fn a_lost_answer_where_the_node_stored_the_list_bars_the_next_linking_unti
             account: &existing.handle,
             identity_doc: &existing.doc,
             identity_doc_bytes: &existing.identity_doc,
-            held_device_list: &held_list(&existing),
+            held_device_list: &held_list(existing),
         })
         .await;
     assert!(matches!(
@@ -490,14 +489,30 @@ async fn a_lost_answer_where_the_node_stored_the_list_bars_the_next_linking_unti
         Err(pigeon_sdk::linking::StepFourError::OutcomeUnknown)
     ));
     assert!(existing.held_grants().is_empty());
-    let mut directory = directory_of(&address).await;
-    let at_node = served_list(&mut directory, &existing).await;
+    let mut directory = directory_of(address).await;
+    let at_node = served_list(&mut directory, existing).await;
     assert_eq!(at_node.version(), 2, "the node took the list");
     assert_eq!(
         at_node.devices().status(&first_key),
         Some(DeviceStatus::Active(id(2))),
         "and it lists the key of a linking that failed"
     );
+
+    first_key
+}
+
+#[tokio::test]
+async fn a_lost_answer_where_the_node_stored_the_list_bars_the_next_linking_until_a_list_revokes_the_offered_key()
+ {
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let existing = Existing::published_at(&address).await;
+    let clock = Arc::new(ManualClock::at(SystemTime::now()));
+
+    let first_key =
+        linking_whose_list_the_node_took_and_whose_answer_was_lost(&address, &existing, &clock)
+            .await;
+    let linking = existing.profile.linking().clone();
+    let mut directory = directory_of(&address).await;
 
     // With the network back, the records of the profile are not handed out
     // while the offered key is unsettled.
@@ -538,6 +553,157 @@ async fn a_lost_answer_where_the_node_stored_the_list_bars_the_next_linking_unti
         "the next linking keeps the revocation"
     );
     assert_eq!(existing.held_grants().len(), 1);
+}
+
+/// Another device of the account revokes the key of the failed linking and the
+/// node serves that list. The gated reconcile signs one list above it, the key
+/// of the failed linking leaves the record of offered keys, and the next linking
+/// works (ADR 0025 section 9.9, "The A9 failure rule").
+#[tokio::test]
+async fn a_key_another_device_revoked_is_settled_by_the_gated_reconcile_and_the_next_linking_works()
+{
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let existing = Existing::published_at(&address).await;
+    let clock = Arc::new(ManualClock::at(SystemTime::now()));
+    let first_key =
+        linking_whose_list_the_node_took_and_whose_answer_was_lost(&address, &existing, &clock)
+            .await;
+    let mut directory = directory_of(&address).await;
+    let mut devices = served_list(&mut directory, &existing)
+        .await
+        .devices()
+        .clone();
+    devices.revoke(&first_key).unwrap();
+    directory
+        .publish_record(
+            RecordKind::DeviceList,
+            support::signed_device_list(&existing.account, 3, &devices),
+            support::TestSender::new().permit(),
+        )
+        .await
+        .unwrap();
+    let kept = existing
+        .profile
+        .published_records(&existing.account_id)
+        .unwrap()
+        .unwrap();
+    assert!(
+        !kept.is_settled(),
+        "the key of the failed linking is recorded"
+    );
+
+    let authorization = existing.profile.authorize(PASSWORD.as_bytes()).unwrap();
+    let reconciled = existing
+        .profile
+        .reconcile_device_list(authorization, &mut directory, &[])
+        .await
+        .unwrap();
+
+    assert!(
+        reconciled.published,
+        "a list is signed though the node revokes the key"
+    );
+    assert_eq!(reconciled.version, 4);
+    let kept = existing
+        .profile
+        .published_records(&existing.account_id)
+        .unwrap()
+        .unwrap();
+    assert!(kept.is_settled(), "the key left the record of offered keys");
+    assert_eq!(kept.device_list().version(), 4);
+    let new = new_device_publishing(&address).await;
+    link(&address, &existing, &new, &clock, &mut directory).await;
+    let at_node = served_list(&mut directory, &existing).await;
+    assert_eq!(at_node.version(), 5);
+    assert_eq!(
+        at_node.devices().status(&first_key),
+        Some(DeviceStatus::Revoked(id(2))),
+        "the next linking keeps the revocation"
+    );
+}
+
+/// The node's list puts the existing device on standby after the provisioning
+/// was sent: step four reads the fresh list and ends with `OwnKeyStandby`,
+/// before it signs, publishes or stores anything (ADR 0011 section 2.6, point 4).
+#[tokio::test]
+async fn a_list_that_puts_the_existing_device_on_standby_ends_step_four_before_anything_is_signed()
+{
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let existing = Existing::published_at(&address).await;
+    let new = new_device_publishing(&address).await;
+    let clock = Arc::new(ManualClock::at(SystemTime::now()));
+    let linking = existing.profile.linking().clone();
+    let mut bound = provisioned(&address, &existing, &linking, &new).await;
+    let blob = reply_blob(
+        &existing,
+        &new,
+        &mut bound,
+        &fresh_device_public_key(),
+        &[write_grant(NETWORK)],
+    );
+    let mut inbox = existing.profile.inbox(Arc::clone(&clock) as Arc<dyn Clock>);
+    inbox.open_or_link(&existing.handle, &blob).await.unwrap();
+    linking
+        .lock()
+        .await
+        .pending()
+        .unwrap()
+        .confirm_account_number();
+    // Another device of the account lists a larger key at the id of this one.
+    let own_key = existing.profile.device_public_key().unwrap();
+    let rival = loop {
+        let candidate = fresh_device_public_key();
+        if candidate.serialize() > own_key.serialize() {
+            break candidate;
+        }
+    };
+    let mut rival_list = DeviceSet::new();
+    rival_list.add(existing.account.device_id(), rival).unwrap();
+    let mut directory = directory_of(&address).await;
+    directory
+        .publish_record(
+            RecordKind::DeviceList,
+            support::signed_device_list(&existing.account, 2, &rival_list),
+            support::TestSender::new().permit(),
+        )
+        .await
+        .unwrap();
+
+    let ended = linking
+        .lock()
+        .await
+        .apply_reply(StepFour {
+            directory: &mut directory,
+            profile: &existing.profile,
+            account: &existing.handle,
+            identity_doc: &existing.doc,
+            identity_doc_bytes: &existing.identity_doc,
+            held_device_list: &held_list(&existing),
+        })
+        .await;
+
+    assert!(
+        matches!(
+            ended,
+            Err(pigeon_sdk::linking::StepFourError::Sdk(
+                pigeon_sdk::error::SdkError::OwnKeyStandby
+            ))
+        ),
+        "step four did not end with the standby refusal"
+    );
+    let at_node = served_list(&mut directory, &existing).await;
+    assert_eq!(at_node.version(), 2, "no list of this device was published");
+    assert_eq!(
+        at_node.devices().active_key(existing.account.device_id()),
+        Some(rival)
+    );
+    let kept = existing
+        .profile
+        .published_records(&existing.account_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.device_list().version(), 1, "nothing was kept");
+    assert!(existing.held_grants().is_empty(), "no grant was stored");
 }
 
 /// Links `new` and checks that the node serves its key as active.

@@ -94,7 +94,7 @@ impl Scene {
 
 /// The checkpoint v9: floor 8, `count` dropped tombstones, this device and Z.
 fn compaction_v9(scene: &Scene, count: u32, z: DeviceAuthPublicKey) -> Vec<u8> {
-    scene.checkpoint_list(9, (8, count), &[scene.own_entry(), live(3, z, 8)])
+    scene.checkpoint_list(9, 8, count, &[scene.own_entry(), live(3, z, 8)])
 }
 
 /// A device that saw S added (v2) and revoked (v3), then nothing until v9.
@@ -102,8 +102,8 @@ fn device_that_saw_s() -> (Scene, DeviceAuthPublicKey) {
     let scene = Scene::new();
     scene.baseline();
     let s = new_key();
-    scene.observe(&scene.checkpoint_list(2, (0, 0), &[scene.own_entry(), live(2, s, 2)]));
-    scene.observe(&scene.checkpoint_list(3, (0, 0), &[scene.own_entry(), tombstone(2, s, 2)]));
+    scene.observe(&scene.checkpoint_list(2, 0, 0, &[scene.own_entry(), live(2, s, 2)]));
+    scene.observe(&scene.checkpoint_list(3, 0, 0, &[scene.own_entry(), tombstone(2, s, 2)]));
     (scene, s)
 }
 
@@ -143,14 +143,11 @@ fn a_device_that_held_every_dropped_tombstone_raises_no_aggregate_notice() {
     let (scene, s) = device_that_saw_s();
     let (x, y) = (new_key(), new_key());
     let own = scene.own_entry();
-    scene.observe(&scene.checkpoint_list(
-        5,
-        (0, 0),
-        &[own, tombstone(2, s, 2), tombstone(4, x, 4)],
-    ));
+    scene.observe(&scene.checkpoint_list(5, 0, 0, &[own, tombstone(2, s, 2), tombstone(4, x, 4)]));
     scene.observe(&scene.checkpoint_list(
         7,
-        (0, 0),
+        0,
+        0,
         &[
             own,
             tombstone(2, s, 2),
@@ -185,7 +182,7 @@ fn a_second_compaction_adds_to_the_one_pending_aggregate_notice() {
 
     // Two more tombstones this device never saw: 5 - 3 - 0 = 2, added to the
     // pending n = 3.
-    scene.observe(&scene.checkpoint_list(12, (11, 5), &[scene.own_entry(), live(3, z, 8)]));
+    scene.observe(&scene.checkpoint_list(12, 11, 5, &[scene.own_entry(), live(3, z, 8)]));
 
     let aggregates = scene.pending_aggregates();
     assert_eq!(aggregates.len(), 1, "at most one aggregate is pending");
@@ -201,12 +198,8 @@ fn the_answered_notices_of_the_keys_a_floor_drops_are_deleted_and_pending_ones_f
     let (scene, s) = device_that_saw_s();
     let t = new_key();
     let own = scene.own_entry();
-    scene.observe(&scene.checkpoint_list(4, (0, 0), &[own, tombstone(2, s, 2), live(4, t, 4)]));
-    scene.observe(&scene.checkpoint_list(
-        5,
-        (0, 0),
-        &[own, tombstone(2, s, 2), tombstone(4, t, 4)],
-    ));
+    scene.observe(&scene.checkpoint_list(4, 0, 0, &[own, tombstone(2, s, 2), live(4, t, 4)]));
+    scene.observe(&scene.checkpoint_list(5, 0, 0, &[own, tombstone(2, s, 2), tombstone(4, t, 4)]));
     scene.answer_the_change_of(&s, OwnDeviceNoticeKind::DeviceAdded);
     scene.answer_the_change_of(&s, OwnDeviceNoticeKind::SiblingRemoved);
     scene.answer_the_change_of(&t, OwnDeviceNoticeKind::DeviceAdded);
@@ -259,7 +252,7 @@ fn a_sibling_omitted_below_the_floor_folds_its_removal_into_the_aggregate() {
     let scene = Scene::new();
     scene.baseline();
     let s = new_key();
-    scene.observe(&scene.checkpoint_list(2, (0, 0), &[scene.own_entry(), live(2, s, 2)]));
+    scene.observe(&scene.checkpoint_list(2, 0, 0, &[scene.own_entry(), live(2, s, 2)]));
     scene.answer_the_change_of(&s, OwnDeviceNoticeKind::DeviceAdded);
 
     // S was revoked and compacted while this device was away: the floor 8
@@ -286,9 +279,9 @@ fn this_device_omitted_below_the_floor_is_removed() {
     let scene = Scene::new();
     scene.baseline();
     let s = new_key();
-    scene.observe(&scene.checkpoint_list(2, (0, 0), &[scene.own_entry(), live(2, s, 2)]));
+    scene.observe(&scene.checkpoint_list(2, 0, 0, &[scene.own_entry(), live(2, s, 2)]));
 
-    scene.observe(&scene.checkpoint_list(9, (8, 1), &[live(2, s, 2), live(3, new_key(), 8)]));
+    scene.observe(&scene.checkpoint_list(9, 8, 1, &[live(2, s, 2), live(3, new_key(), 8)]));
 
     assert!(
         scene
@@ -307,7 +300,7 @@ fn this_device_omitted_below_the_floor_is_removed() {
 fn a_baseline_tombstone_the_floor_drops_leaves_the_anchor_in_the_same_commit() {
     let scene = Scene::new();
     let r = key_larger_than(&scene.own_key());
-    let kept_bytes = scene.checkpoint_list(5, (0, 0), &[scene.own_entry(), tombstone(2, r, 2)]);
+    let kept_bytes = scene.checkpoint_list(5, 0, 0, &[scene.own_entry(), tombstone(2, r, 2)]);
     let kept = VerifiedDeviceList::verify(&kept_bytes, &scene.keys(), None).unwrap();
     let account_id = scene.account_id();
     scene

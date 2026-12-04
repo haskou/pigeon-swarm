@@ -139,7 +139,8 @@ async fn link_new_device(
             &existing.account_id,
             PASSWORD,
         ),
-        (address, folder),
+        address,
+        folder,
         NEW_DEVICE_PASSWORD,
         expected_correspondents,
     )
@@ -159,7 +160,7 @@ fn card_of(party: &Party, address: &String) -> ContactCard {
 }
 
 /// C and D both write to E first, so both are contacts of E; E accepts only C.
-async fn accept_only(existing: &Party, (friend, stranger): (&Party, &Party), address: &String) {
+async fn accept_only(existing: &Party, friend: &Party, stranger: &Party, address: &String) {
     let roles = roles_of(address);
     let messenger = messenger_of(existing);
     let mut inbox = messenger.publish_inbox(&network(), &roles).await.unwrap();
@@ -256,7 +257,7 @@ async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
     let friend = Party::published_at(&address).await;
     let stranger = Party::published_at(&address).await;
 
-    accept_only(&existing, (&friend, &stranger), &address).await;
+    accept_only(&existing, &friend, &stranger, &address).await;
 
     let folder = tempfile::tempdir().unwrap();
     let path = link_new_device(&existing, &address, folder.path(), 1).await;

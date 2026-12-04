@@ -36,6 +36,7 @@ mod answer;
 mod confirm;
 mod cursor;
 mod handler;
+mod handout;
 mod open;
 mod prekeys;
 mod refusal;
@@ -43,6 +44,7 @@ mod refusal;
 mod tests;
 
 pub(crate) use self::handler::{Opens, ProfileOpens};
+pub(crate) use self::handout::Handout;
 
 /// The shortest wait between two reads of the own mailbox that
 /// [`Receiver::receive`] accepts: 500 ms.
@@ -88,11 +90,13 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     mailbox_cursor: SourceCursor,
     /// The same for the intro queue.
     intro_cursor: SourceCursor,
-    /// What an own-mailbox read made for a send
-    /// ([`Receiver::take_grants_from_mailbox`]) opened: a message that arrived
-    /// meanwhile is kept here and returned by the next [`Receiver::poll`], never
-    /// lost to the send that happened to read it.
-    opened_early: VecDeque<Parked>,
+    /// What was opened and the caller has not taken yet. A blob that opens is put
+    /// here before the first await that follows its open, and leaves only when a
+    /// round returns it, so a read that is dropped while it waits (a cut
+    /// `receive`, a closing owner) leaves the message for the next round instead
+    /// of losing it: a message that arrived during a send
+    /// ([`Receiver::take_grants_from_mailbox`]) waits here the same way.
+    opened_early: VecDeque<Opened>,
     /// The error of the last read of each source, `None` when that read worked:
     /// a source that fails does not hide the other one, and the failure stays
     /// visible here ([`Receiver::last_mailbox_error`]).
@@ -101,10 +105,11 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     prekeys_kept: bool,
 }
 
-/// An outcome that waits for the next [`Receiver::poll`], with the digest of
-/// the blob it came from.
-struct Parked {
+/// An outcome that waits for the next [`Receiver::poll`], with the source and
+/// the digest of the blob it came from.
+struct Opened {
     outcome: InboxOutcome,
+    source: BlobSource,
     digest: Digest,
 }
 
@@ -129,7 +134,7 @@ enum Take {
 
 /// How one source read ended, once a transport failure is kept apart.
 enum Read {
-    Blob(InboxOutcome),
+    Blob(Opened),
     Nothing,
     Failed(TransportError),
 }
@@ -141,8 +146,10 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         profile: &'profile Profile,
         account: Arc<DeviceAccount>,
         clock: Arc<dyn Clock>,
-        (mailbox_node, intro_node): (N, I),
-        (mailbox, directory): (OwnMailbox, Option<Box<dyn ReceiverDirectory + 'profile>>),
+        mailbox_node: N,
+        intro_node: I,
+        mailbox: OwnMailbox,
+        directory: Option<Box<dyn ReceiverDirectory + 'profile>>,
     ) -> Self
     where
         I: OutboundNode,
@@ -173,9 +180,11 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     pub(crate) fn from_parts(
         profile: &'profile Profile,
         account: Arc<DeviceAccount>,
-        (mailbox_node, intro_node): (N, I),
+        mailbox_node: N,
+        intro_node: I,
         opens: Box<dyn Opens + 'profile>,
-        (mailbox, linking): (OwnMailbox, OwnLinking),
+        mailbox: OwnMailbox,
+        linking: OwnLinking,
     ) -> Self {
         Self {
             mailbox_node,
@@ -233,7 +242,15 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// when the linking handler took a reply that broke the strict reader (the
     /// linking is over and the blob is not handed on), also at once.
     pub async fn poll(&mut self) -> Result<Option<InboxOutcome>, SdkError> {
-        self.poll_taking(Take::Everything).await
+        let taken = self.poll_taking(Take::Everything).await?;
+        Ok(taken.map(|opened| self.deliver(opened)))
+    }
+
+    /// The outcome of `opened` goes to the caller of a poll: its confirm waits
+    /// for the next one.
+    fn deliver(&mut self, opened: Opened) -> InboxOutcome {
+        self.cursor_mut(opened.source).deliver(opened.digest);
+        opened.outcome
     }
 
     /// [`Receiver::poll`] for a caller that waits for the linking handler's
@@ -262,22 +279,26 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// otherwise.
     pub async fn poll_linking(&mut self) -> Result<Option<ReplyEvent>, SdkError> {
         let taken = self.poll_taking(Take::LinkingOnly).await?;
-        Ok(taken.and_then(|outcome| match outcome {
-            InboxOutcome::Linking(event) => Some(event),
-            // Only the linking state takes a blob in this mode; nothing else
-            // can come out of it.
-            InboxOutcome::Message(..)
-            | InboxOutcome::UnconfirmedMessage(_)
-            | InboxOutcome::Control => None,
-        }))
+        Ok(taken
+            .map(|opened| self.deliver(opened))
+            .and_then(|outcome| match outcome {
+                InboxOutcome::Linking(event) => Some(event),
+                // Only the linking state takes a blob in this mode; nothing else
+                // can come out of it.
+                InboxOutcome::Message(..)
+                | InboxOutcome::UnconfirmedMessage(_)
+                | InboxOutcome::Control => None,
+            }))
     }
 
     /// The round of [`Receiver::poll`] and [`Receiver::poll_linking`].
-    async fn poll_taking(&mut self, take: Take) -> Result<Option<InboxOutcome>, SdkError> {
+    ///
+    /// The outcome it returns is not marked yet: the caller marks it as delivered
+    /// ([`Receiver::poll`]) or as handed out (`handout`), with no await between.
+    async fn poll_taking(&mut self, take: Take) -> Result<Option<Opened>, SdkError> {
         self.release_delivered();
         if let Some(parked) = self.take_parked(take) {
-            self.mailbox_cursor.deliver(parked.digest);
-            return Ok(Some(parked.outcome));
+            return Ok(Some(parked));
         }
         let mailbox = self.poll_source(BlobSource::Mailbox, take).await;
         let mailbox = self.settle(BlobSource::Mailbox, mailbox)?;
@@ -304,7 +325,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// The parked outcome the next round hands out: the oldest, for a normal
     /// poll; the oldest linking event, for a linking-only one, which leaves the
     /// parked messages in their order.
-    fn take_parked(&mut self, take: Take) -> Option<Parked> {
+    fn take_parked(&mut self, take: Take) -> Option<Opened> {
         match take {
             Take::Everything => self.opened_early.pop_front(),
             Take::LinkingOnly => {
@@ -336,7 +357,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     fn settle(
         &mut self,
         source: BlobSource,
-        read: Result<Option<InboxOutcome>, SdkError>,
+        read: Result<Option<Opened>, SdkError>,
     ) -> Result<Read, SdkError> {
         let slot = match source {
             BlobSource::Mailbox => &mut self.last_errors.mailbox,
@@ -379,6 +400,18 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         timeout: Duration,
         interval: Duration,
     ) -> Result<InboxOutcome, SdkError> {
+        let taken = self.receive_taking(timeout, interval).await?;
+        Ok(self.deliver(taken))
+    }
+
+    /// The loop of [`Receiver::receive`] that leaves the outcome unmarked. A
+    /// poll that the timeout cuts has parked what it opened, so the next round
+    /// returns it.
+    async fn receive_taking(
+        &mut self,
+        timeout: Duration,
+        interval: Duration,
+    ) -> Result<Opened, SdkError> {
         if interval < MIN_RECEIVE_POLL_INTERVAL {
             return Err(SdkError::PollIntervalBelowFloor {
                 minimum: MIN_RECEIVE_POLL_INTERVAL,
@@ -387,8 +420,8 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         let timer = self.profile.timer();
         let attempt = async {
             loop {
-                if let Some(outcome) = self.poll().await? {
-                    return Ok(outcome);
+                if let Some(opened) = self.poll_taking(Take::Everything).await? {
+                    return Ok(opened);
                 }
                 timer.sleep(interval).await;
             }

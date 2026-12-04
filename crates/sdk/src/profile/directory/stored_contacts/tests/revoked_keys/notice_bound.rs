@@ -33,20 +33,19 @@ const DROPPED_COUNT: u32 = 1_022;
 /// aggregate, no notice names a device, and K is live with a write grant.
 fn past_a_floor(profile: &Profile, story: &Story) {
     story
-        .accept(profile, &story.list(10, (0, 0), &[story.first_device()]))
+        .accept(profile, &story.list(10, 0, 0, &[story.first_device()]))
         .unwrap();
     let mut v11 = vec![story.first_device()];
     v11.extend((0..DROPPED).map(|_| tombstone(5, new_key(), 11)));
-    story
-        .accept(profile, &story.list(11, (0, 0), &v11))
-        .unwrap();
+    story.accept(profile, &story.list(11, 0, 0, &v11)).unwrap();
     assert_eq!(story.pending(profile).len(), DROPPED);
     story
         .accept(
             profile,
             &story.list(
                 20,
-                (15, DROPPED_COUNT),
+                15,
+                DROPPED_COUNT,
                 &[story.first_device(), live(2, story.k, 20)],
             ),
         )
@@ -67,7 +66,7 @@ fn revoking_k(story: &Story) -> (Vec<u8>, [DeviceAuthPublicKey; 2]) {
         tombstone(4, others[1], 21),
     ]
     .into();
-    (story.list(21, (15, DROPPED_COUNT), &entries), others)
+    (story.list(21, 15, DROPPED_COUNT, &entries), others)
 }
 
 /// The keys of the pending notices that name a device, sorted.
@@ -163,7 +162,7 @@ fn acknowledging_a_count_read_before_a_later_floor_leaves_the_removals_counted_s
     let read = profile.pending_contact_devices_removed().unwrap();
     drained(&mut events);
     // v30 has the floor 25: it drops the three tombstones of v21.
-    let v30 = story.list(30, (25, DROPPED_COUNT + 3), &[story.first_device()]);
+    let v30 = story.list(30, 25, DROPPED_COUNT + 3, &[story.first_device()]);
     story.accept(&profile, &v30).unwrap();
     let (notices, removed) = removal(&mut events);
     assert_eq!(notices, []);

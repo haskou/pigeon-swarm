@@ -21,6 +21,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod handle;
 mod intro_answer;
 mod kdf_cost_contract;
 mod linked_correspondents;

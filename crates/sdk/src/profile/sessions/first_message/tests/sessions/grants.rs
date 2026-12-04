@@ -118,14 +118,15 @@ pub(super) async fn grant_only_through<N: DirectoryNode>(
     peer: &AccountId,
     device_id: DeviceId,
 ) -> Result<Vec<u8>, SdkError> {
-    grant_only_in(from, directory, (peer, device_id), &public()).await
+    grant_only_in(from, directory, peer, device_id, &public()).await
 }
 
 /// As [`grant_only_through`], for the mailbox `from` has in `network`.
 async fn grant_only_in<N: DirectoryNode>(
     from: &Party,
     directory: &mut DirectoryClient<N>,
-    (peer, device_id): (&AccountId, DeviceId),
+    peer: &AccountId,
+    device_id: DeviceId,
     network: &NetworkId,
 ) -> Result<Vec<u8>, SdkError> {
     let handle = from.profile.device_account().unwrap();
@@ -164,7 +165,7 @@ async fn correspondents_after_a_reply() -> (Party, Party, Vec<u8>) {
 
 pub(super) mod held_grant_confirmation;
 
-// H1, the receive gate.
+// The receive gate.
 
 #[tokio::test]
 async fn a_grant_in_a_first_message_at_0x01_is_stripped_and_not_stored() {
@@ -361,7 +362,7 @@ async fn a_grant_on_a_bound_record_that_is_not_confirmed_is_not_stored() {
     assert_eq!(held_grant(&bob, &sender, b"public"), None);
 }
 
-// H3, H4, the send gate and the accepted correspondents.
+// The send gate and the accepted correspondents.
 
 #[tokio::test]
 async fn a_stranger_whose_first_message_was_never_answered_receives_no_grant() {
@@ -578,7 +579,8 @@ async fn a_grant_only_message_for_a_network_the_peer_does_not_list_is_refused() 
     let refused = grant_only_in(
         &bob,
         &mut alice.served,
-        (&peer, device_id),
+        &peer,
+        device_id,
         &network(b"private"),
     )
     .await;
@@ -604,7 +606,7 @@ async fn a_grant_only_message_for_a_network_the_peer_does_not_list_is_refused() 
     assert!(grant_only(&bob, &mut alice).await.is_ok());
 }
 
-// H5, the strip.
+// The strip.
 
 #[tokio::test]
 async fn the_opened_message_holds_the_text_only() {

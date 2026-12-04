@@ -7,7 +7,7 @@
 //! answer may be sealed all run before any request (row W10, first bullet).
 //!
 //! The receiver-level cases (what the answer does on the wire, in which order,
-//! how often) are in `tests/it/intro_answer.rs`, against the real node.
+//! how often) are in `crates/libp2p-client/tests/it/intro_answer.rs`, against the real node.
 
 use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
 use crate::profile::environment::ProfileEnvironment;
@@ -110,7 +110,7 @@ fn own_device(fixture: &Fixture) -> RemoteDevice {
         .unwrap()
 }
 
-// T2 and T3 at the gate, property P3
+// The gate refuses a device of the own account, even a correspondent
 
 #[test]
 fn the_answer_gate_refuses_a_device_of_the_own_account_even_when_it_is_a_correspondent() {
@@ -139,7 +139,7 @@ fn the_answer_gate_refuses_a_device_of_the_own_account_even_when_it_is_a_corresp
     );
 }
 
-// T4 at the gate
+// The gate refuses a stranger
 
 #[test]
 fn the_answer_gate_refuses_a_stranger_and_passes_the_same_device_once_accepted() {
@@ -156,7 +156,7 @@ fn the_answer_gate_refuses_a_stranger_and_passes_the_same_device_once_accepted()
     assert_eq!(after, Ok(()), "the control: accepted, the device passes");
 }
 
-// T15 at the gate
+// The gate refuses a peer whose identity document does not list the network
 
 #[test]
 fn the_answer_gate_refuses_a_peer_whose_identity_doc_does_not_list_the_network() {
@@ -179,12 +179,13 @@ fn the_answer_gate_refuses_a_peer_whose_identity_doc_does_not_list_the_network()
     assert_eq!(refused, Err(CoreGrantRefusal::NetworkNotListed));
 }
 
-// The receiver-level cases (T3 at the open, T7, T8, T13): two or three real
+// The receiver-level cases (the open that hands the token, the session row, the committed
+// revocation, the removed device): two or three real
 // profiles of real accounts, real sessions and signed records. Bob's receiver
 // runs over a scripted node and the class N doubles below; the only handler
 // that is not the production one is `Handing`, which wraps the production open
 // and hands the answer token itself, so that the answer is observed apart from
-// the open that makes the token (that open is T3). What Bob did is read from
+// the open that makes the token. What Bob did is read from
 // his profile: the session row of Alice's device moves when a grant-only blob
 // is sealed on it and the node counts every request the receiver makes.
 
@@ -596,15 +597,14 @@ impl Scene {
         let mut receiver = Receiver::from_parts(
             &self.bob.profile,
             Arc::new(self.bob.profile.device_account().unwrap()),
-            (
-                OwnConnection(self.node.clone()),
-                Outbound {
-                    named: NamedConnection(self.node.clone()),
-                    sent: Arc::clone(&self.sent),
-                },
-            ),
+            OwnConnection(self.node.clone()),
+            Outbound {
+                named: NamedConnection(self.node.clone()),
+                sent: Arc::clone(&self.sent),
+            },
             Box::new(opens),
-            (mailbox, self.bob.profile.linking().clone()),
+            mailbox,
+            self.bob.profile.linking().clone(),
         )
         .with_clock(clock())
         .with_directory(Box::new(DirectoryClient::new(counting)));
@@ -623,7 +623,7 @@ impl Scene {
     }
 }
 
-// T3 at the open, property P2: the answer token
+// The answer token: handed at the open, for the intro queue only
 
 /// An own sibling device that sends Bob's device a grant batch, the first message
 /// a newly linked device writes.
@@ -780,7 +780,7 @@ async fn a_message_of_an_accepted_correspondent_from_the_own_mailbox_hands_no_an
     );
 }
 
-// T7, property P6, and its control
+// A session row deleted between the open and the answer, and its control
 
 #[tokio::test]
 async fn a_session_row_deleted_between_the_open_and_the_answer_seals_nothing_and_fetches_no_bundle()
@@ -816,7 +816,7 @@ async fn a_session_row_deleted_between_the_open_and_the_answer_seals_nothing_and
     assert_eq!((run.puts, run.intros), (0, 0), "nothing was sent");
 }
 
-// T8: a revocation committed between the seal and the commit
+// A revocation committed between the seal and the commit
 
 #[tokio::test]
 async fn a_list_that_revokes_the_sender_committed_before_the_seal_commit_drops_the_answer() {
@@ -858,7 +858,7 @@ async fn a_list_that_revokes_the_sender_committed_before_the_seal_commit_drops_t
     );
 }
 
-// T13: a removed own device, a verified contact marked changed
+// A removed own device, a verified contact marked changed
 
 #[tokio::test]
 async fn a_device_removed_between_the_open_and_the_answer_answers_nothing() {

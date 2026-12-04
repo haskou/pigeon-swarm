@@ -179,7 +179,8 @@ async fn the_send_from_a_profile_carries_the_grants_the_account_received() {
             &existing.account_id,
             PASSWORD,
         ),
-        (&address, folder.path()),
+        &address,
+        folder.path(),
         NEW_DEVICE_PASSWORD,
         0,
     ))
@@ -196,13 +197,15 @@ async fn the_send_from_a_profile_carries_the_grants_the_account_received() {
     assert_eq!(linking.carried_grant_count(), 1 + received);
 }
 
+/// The send refuses on the lists the profile kept and fetches nothing for it
+/// (`send.rs`): a node that serves a list which puts this device on standby does
+/// not stop the provisioning. Step four reads the fresh list and ends with the
+/// standby refusal (`linking_existing_device.rs`), before it signs anything.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_standby_device_is_refused_before_the_first_ticket_and_puts_no_provisioning() {
+async fn a_served_standby_list_does_not_stop_the_send_which_reads_only_the_kept_lists() {
     let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let existing = Existing::published_at(&address).await;
-    // Another device of the account lists a larger key at the id of this
-    // device, and this device keeps the join behind its password: its own key
-    // is then on standby.
+    // Another device of the account lists a larger key at the id of this one.
     let own_key = existing.profile.device_public_key().unwrap();
     let rival = loop {
         let candidate = pigeon_crypto::mothers::device_auth_public_key();
@@ -212,26 +215,22 @@ async fn a_standby_device_is_refused_before_the_first_ticket_and_puts_no_provisi
     };
     let mut other = DeviceSet::new();
     other.add(DeviceId::new(1).unwrap(), rival).unwrap();
-    let other_list = support::signed_device_list(&existing.account, 2, &other);
     let mut directory =
         DirectoryClient::new(Libp2pConnector.connect_directory(&address).await.unwrap());
     directory
         .publish_record(
             RecordKind::DeviceList,
-            other_list.clone(),
+            support::signed_device_list(&existing.account, 2, &other),
             support::TestSender::new().permit(),
         )
         .await
         .unwrap();
-    existing
-        .profile
-        .reconcile_device_list(
-            existing.profile.authorize(PASSWORD.as_bytes()).unwrap(),
-            &mut directory,
-            &[&other_list],
-        )
-        .await
-        .unwrap();
+    let mut linking = new_device_at(&address).await;
+
+    let receipt = existing.send_to(&linking).await;
+
+    assert!(receipt.is_ok(), "{receipt:?}");
+    assert_eq!(linking.poll().await, Ok(Watch::Accepted));
     let standing = existing
         .profile
         .own_device_rows()
@@ -241,21 +240,7 @@ async fn a_standby_device_is_refused_before_the_first_ticket_and_puts_no_provisi
         .map(|row| row.state());
     assert_eq!(
         standing,
-        Some(OwnDeviceState::Standby),
-        "precondition: standby"
-    );
-    let mut linking = new_device_at(&address).await;
-
-    let refused = existing.send_to(&linking).await;
-
-    assert_eq!(refused, Err(SendError::OwnKeyStandby));
-    assert_eq!(
-        linking.poll().await,
-        Ok(Watch::Waiting),
-        "no provisioning blob reached the temporary queue"
-    );
-    assert!(
-        existing.profile.linking().lock().await.pending().is_none(),
-        "no linking is pending"
+        Some(OwnDeviceState::Active),
+        "the send kept nothing: the kept list still has this device active"
     );
 }

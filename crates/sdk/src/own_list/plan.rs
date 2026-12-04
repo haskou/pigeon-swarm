@@ -8,16 +8,14 @@ use pigeon_core::own_list::OwnListChange;
 use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_core::own_list::standing::{OwnKeyStanding, Standing, refuse_signing, standing_of};
 use pigeon_crypto::{
-    device::DeviceId,
-    device_auth::DeviceAuthPublicKey,
-    error::RecordError,
-    identity_records::device_list::{DeviceSet, DeviceStatus},
+    device::DeviceId, device_auth::DeviceAuthPublicKey, error::RecordError,
+    identity_records::device_list::DeviceSet,
 };
 
 use super::{OwnListError, operation::Work};
 use crate::{
     error::{RecordCause, SdkError},
-    profile::Profile,
+    profile::{Profile, own_records::ListBase},
 };
 
 /// How the signed list is kept before it leaves.
@@ -48,19 +46,20 @@ pub(super) enum Plan {
     KeyRevoked,
 }
 
-/// The plan of `work` over the effective devices of the base and the list the
-/// round was built from. `listed` is the key and the id of the list this run
-/// signed and kept for a linking or a recovery's listing, if any: the first
-/// round lists the key strictly, every later one lists it again as it is.
+/// The plan of `work` over the base of the round and the list it was built
+/// from. `listed` is the key and the id of the list this run signed and kept
+/// for a linking or a recovery's listing, if any: the first round lists the key
+/// strictly, every later one lists it again as it is.
 pub(super) fn plan(
     work: &Work<'_>,
-    devices: &DeviceSet,
+    base: &ListBase,
     served: &VerifiedOwnList,
     profile: &Profile,
     listed: Option<(DeviceAuthPublicKey, DeviceId)>,
 ) -> Result<Plan, OwnListError> {
     match work {
         Work::Linking { offered, .. } => {
+            refuse_unless_may_sign(base.devices(), profile, false)?;
             let key = offered.key().to_crypto();
             refuse_observed_key(listed, &key, served, profile)?;
             Ok(Plan::Sign(
@@ -84,19 +83,19 @@ pub(super) fn plan(
             } else {
                 OwnListChange::RevokeChosen(key)
             };
-            revocation(change, &key, devices, served, profile)
+            revocation(change, &key, base, served, profile)
         }
         Work::Reconcile => {
-            if devices == served.devices() {
-                Ok(Plan::Settled {
+            if base.settles(served) {
+                return Ok(Plan::Settled {
                     version: served.version(),
-                })
-            } else {
-                Ok(Plan::Sign(OwnListChange::Rejoin, KeepKind::Joined))
+                });
             }
+            refuse_unless_may_sign(base.devices(), profile, false)?;
+            Ok(Plan::Sign(OwnListChange::Rejoin, KeepKind::Joined))
         }
-        Work::Finish => decide(false, devices, served, profile),
-        Work::GiveUp => decide(true, devices, served, profile),
+        Work::Finish => decide(false, base, served, profile),
+        Work::GiveUp => decide(true, base, served, profile),
     }
 }
 
@@ -139,52 +138,85 @@ fn own_key(profile: &Profile) -> Result<DeviceAuthPublicKey, OwnListError> {
     Ok(profile.signer().public_key().map_err(SdkError::from)?)
 }
 
-/// A revocation is signed unless the served list shows the key revoked
-/// already. What a standby or removed device may revoke, whatever list shows
-/// it, is the one rule of [`refuse_signing`] (ADR 0011 section 2.6, merge list,
-/// point 4, ADR 0027 section 2.4).
-fn revocation(
-    change: OwnListChange,
-    target: &DeviceAuthPublicKey,
+/// Refuses a device that may not sign: what a standby or removed device may
+/// sign, whatever list shows it, is the one rule of [`refuse_signing`] (ADR
+/// 0011 section 2.6, merge list, point 4, ADR 0027 section 2.4).
+/// `revoking_own_key` is true for the revocation of this device's own key.
+fn refuse_unless_may_sign(
     devices: &DeviceSet,
-    served: &VerifiedOwnList,
     profile: &Profile,
-) -> Result<Plan, OwnListError> {
+    revoking_own_key: bool,
+) -> Result<(), OwnListError> {
     let own_key = own_key(profile)?;
     refuse_signing(
         OwnKeyStanding::of(devices.status(&own_key)),
-        *target == own_key,
+        revoking_own_key,
     )
     .map_err(SdkError::from)?;
-    if matches!(
-        served.devices().status(target),
-        Some(DeviceStatus::Revoked(_))
-    ) {
+    Ok(())
+}
+
+/// A revocation is signed unless the served list shows the key revoked
+/// already, by a tombstone or by its floor, and leaves nothing to sign
+/// ([`ListBase::settles`]). When the served list differs, the join is signed as
+/// it is, so the revocation another device made is not marked as a change of
+/// this device and only the tombstones of the recorded keys are (ADR 0025
+/// section 9.9, "The A9 failure rule"). The base holds the tombstone of a key
+/// that an earlier round of this call kept, so a later round never forgets it;
+/// a key whose tombstone the floor dropped is held by no entry, and a later
+/// round signs the join instead of revoking it again.
+fn revocation(
+    change: OwnListChange,
+    target: &DeviceAuthPublicKey,
+    base: &ListBase,
+    served: &VerifiedOwnList,
+    profile: &Profile,
+) -> Result<Plan, OwnListError> {
+    refuse_unless_may_sign(base.devices(), profile, *target == own_key(profile)?)?;
+    if !base.revoked_in(served.devices(), target) {
+        // A list this device kept dropped the target below its floor: the join
+        // holds no entry for it and there is nothing left to revoke, so the
+        // join is signed over the lists the node still serves.
+        if base.dropped_below_its_floor(target) {
+            return Ok(Plan::Sign(OwnListChange::Rejoin, KeepKind::Joined));
+        }
+        return Ok(Plan::Sign(change, KeepKind::Revocation));
+    }
+    if base.settles(served) {
         return Ok(Plan::Settled {
             version: served.version(),
         });
     }
-    Ok(Plan::Sign(change, KeepKind::Revocation))
+    Ok(Plan::Sign(OwnListChange::Rejoin, KeepKind::Joined))
 }
 
-/// The decision of ADR 0025 2.8.4, point 2, in its order, on `join` (the kept
-/// list joined to the served one) and `served`. Giving up is cases 2 and 3 for
-/// every key that is listed: it always signs the join with the key revoked.
+/// The decision of ADR 0025 2.8.4, point 2, in its order, on the join of the
+/// base (the kept list joined to the served one) and `served`. Giving up is
+/// cases 2 and 3 for every key that is listed: it always signs the join with the
+/// key revoked. A key that the served list revokes by its floor counts as
+/// revoked, with the `added_at` the lists of the call, the kept list and the
+/// observed set give it ([`ListBase::revoked_in`]).
 fn decide(
     give_up: bool,
-    join: &DeviceSet,
+    base: &ListBase,
     served: &VerifiedOwnList,
     profile: &Profile,
 ) -> Result<Plan, OwnListError> {
+    let join = base.devices();
     let own_key = own_key(profile)?;
     let device_id: DeviceId = profile.crypto_device_id();
-    let served_standing = standing_of(served.devices(), device_id, &own_key);
-    if served_standing == Standing::Revoked {
+    if base.revoked_in(served.devices(), &own_key) {
         return Ok(Plan::KeyRevoked);
     }
+    let served_standing = standing_of(served.devices(), device_id, &own_key);
     let publish = |change| Ok(Plan::Sign(change, KeepKind::Joined));
     match standing_of(join, device_id, &own_key) {
-        // The kept list always lists the key: a join without it is corruption.
+        // The kept list lists the key, unless a list this device signed dropped
+        // it below its floor: the join is then signed as it is, and a join
+        // without the key that no floor revokes is corruption.
+        Standing::Absent if base.dropped_below_its_floor(&own_key) => {
+            publish(OwnListChange::Rejoin)
+        }
         Standing::Absent => {
             Err(SdkError::OwnRecordInvalid(RecordCause(RecordError::UnknownDevice)).into())
         }

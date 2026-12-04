@@ -133,8 +133,8 @@ pub(crate) enum OwnListOperation<'a> {
     /// A recovery that gives up: always ends with its key revoked.
     RecoveryGiveUp(TypedSeedProof),
     /// Reconcile, behind the gate of spec section 3.2: publishes the join of
-    /// the served list, the lists in `received` and the kept list when it
-    /// differs from the served list. Adds nothing but the offered tombstones.
+    /// the served list, the lists in `received` and the kept list unless
+    /// nothing is left to sign. Adds nothing but the offered tombstones.
     Reconcile {
         /// The authorization the caller spent for this account and device.
         spent: SpentAuthorization,
@@ -155,7 +155,10 @@ pub(crate) enum OwnListOutcome {
         device_id: Option<DeviceId>,
     },
     /// Nothing was published: the node already serves what the operation
-    /// wants (reconcile of an equal join, a key revoked already).
+    /// wants (reconcile with nothing left to sign; a revocation of a key the
+    /// served list shows revoked, when no offered key is recorded, the served
+    /// list holds the devices of the join and the kept list is the served one
+    /// or older: otherwise the join is signed).
     Settled {
         /// The version of the served list.
         version: u64,

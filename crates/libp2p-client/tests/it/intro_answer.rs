@@ -29,19 +29,21 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{
-    fmt::Write as _,
     path::PathBuf,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
+use crate::support::networks::network;
+use crate::support::{
+    self,
+    displayed_seed::confirm_new_identity,
+    log_capture::Capture,
+    node_process::NodeProcess,
+    recording_connector::{Recording, RecordingDirectory, RecordingOutbound, RecordingOwn},
+};
 use pigeon_crypto::{
-    account::AccountId,
-    log_forms::{self, Leak, Watched},
-    mailbox_write_key::MailboxWriteKey,
+    account::AccountId, log_forms::Watched, mailbox_write_key::MailboxWriteKey,
     mailbox_write_proof::PutSigner,
 };
 use pigeon_libp2p_client::Libp2pConnector;
@@ -55,15 +57,6 @@ use pigeon_sdk::{
         DirectoryConnector, IntroNode, IntroSigner, NodeConnector, OutboundNode, OwnIntroQueue,
         PutPermit, SendPermit,
     },
-};
-use tracing::{Event, Metadata, field::Visit, span};
-
-use crate::support::networks::network;
-use crate::support::{
-    self,
-    displayed_seed::confirm_new_identity,
-    node_process::NodeProcess,
-    recording_connector::{Recording, RecordingDirectory, RecordingOutbound, RecordingOwn},
 };
 
 const NETWORK: &[u8] = b"public";
@@ -565,8 +558,6 @@ async fn two_parties(address: &str) -> (Party, Party) {
     )
 }
 
-// T1
-
 #[tokio::test(flavor = "multi_thread")]
 async fn an_accepted_correspondents_intro_message_gets_one_grant_only_answer_that_heals_its_next_put()
  {
@@ -600,8 +591,6 @@ async fn an_accepted_correspondents_intro_message_gets_one_grant_only_answer_tha
     );
 }
 
-// T2
-
 #[tokio::test(flavor = "multi_thread")]
 async fn the_same_message_from_the_own_mailbox_gets_no_answer() {
     let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
@@ -634,8 +623,6 @@ async fn the_same_message_from_the_own_mailbox_gets_no_answer() {
     assert_eq!(bob_device.net.count("put"), 1, "the control: one answer");
 }
 
-// T4
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_strangers_intro_message_gets_no_answer_no_list_fetch_and_no_seal() {
     let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
@@ -667,7 +654,7 @@ async fn a_strangers_intro_message_gets_no_answer_no_list_fetch_and_no_seal() {
     assert_eq!(bob_device.net.count("put"), 1, "the control: one answer");
 }
 
-// T5, T6: the first message of an accepted correspondent's device, on a `0x01`
+// The first message of an accepted correspondent's device, on a `0x01`
 // record, carries its grant. Alice stands for the device (a newly linked device
 // opens on the same kind of record: no session with Bob yet).
 
@@ -738,8 +725,6 @@ async fn a_first_message_whose_r3_does_not_confirm_seals_nothing() {
     );
 }
 
-// T6
-
 #[tokio::test(flavor = "multi_thread")]
 async fn the_answer_comes_after_the_receive_side_r3_of_the_same_blob_in_the_same_poll() {
     let scene = Box::pin(alices_first_message_reaches_an_accepting_bob(false)).await;
@@ -758,8 +743,6 @@ async fn the_answer_comes_after_the_receive_side_r3_of_the_same_blob_in_the_same
         scene.requests
     );
 }
-
-// T9
 
 #[tokio::test(flavor = "multi_thread")]
 async fn two_intro_messages_of_one_device_in_one_open_get_one_answer() {
@@ -820,8 +803,6 @@ async fn when_the_first_delivery_is_refused_by_every_node_the_second_message_is_
     assert_eq!(alice.grant_version(), 2);
 }
 
-// T10
-
 #[tokio::test(flavor = "multi_thread")]
 async fn after_a_rotation_in_the_same_open_the_device_is_answered_again_at_the_new_version() {
     let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
@@ -856,7 +837,7 @@ async fn after_a_rotation_in_the_same_open_the_device_is_answered_again_at_the_n
     assert_eq!(alice.grant_version(), 3);
 }
 
-// T11: two profiles whose grants of each other are refused for good (every
+// Two profiles whose grants of each other are refused for good (every
 // `Put` of each is `DENIED`, the effect of a held grant that no new grant can
 // replace) answer through the intro queue, so each answer is a message the
 // other answers. Without the bound of one answer each the exchange never ends.
@@ -890,8 +871,6 @@ async fn two_profiles_with_refused_grants_exchange_at_most_one_answer_each_and_i
     assert_eq!(bob_net.count("send_intro"), 1, "the exchange stopped");
     assert_eq!(alice_net.count("send_intro"), 1, "the exchange stopped");
 }
-
-// T12
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_answer_goes_on_a_class_n_connection_and_the_class_u_node_sees_no_put_or_intro() {
@@ -928,8 +907,6 @@ async fn the_answer_goes_on_a_class_n_connection_and_the_class_u_node_sees_no_pu
     );
 }
 
-// T14
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_denied_put_of_the_answer_falls_to_one_intro_and_reads_no_own_mailbox() {
     let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
@@ -964,69 +941,6 @@ async fn a_denied_put_of_the_answer_falls_to_one_intro_and_reads_no_own_mailbox(
     );
     alice_device.next_control().await;
     assert_eq!(alice.grant_version(), 2, "the intro blob carried the grant");
-}
-
-/// A subscriber that keeps every event and every span field of the process, at
-/// every level and from every thread, as text (the unit tests of `pigeon-sdk` have their own
-/// copy in `src/profile/tests/log_capture.rs`, which an integration test cannot
-/// reach). What the text may hold is decided by `pigeon_crypto::log_forms`.
-#[derive(Clone, Default)]
-struct Capture {
-    lines: Arc<Mutex<Vec<String>>>,
-    last_span: Arc<AtomicU64>,
-}
-
-struct FieldText<'text>(&'text mut String);
-
-impl Visit for FieldText<'_> {
-    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-        write!(self.0, "{}={value:?} ", field.name()).unwrap();
-    }
-}
-
-impl Capture {
-    /// The capture as the global subscriber: a process has one, so the test runs
-    /// under nextest, one process per test.
-    fn install() -> Self {
-        let capture = Self::default();
-        tracing::subscriber::set_global_default(capture.clone()).expect(
-            "a global subscriber is already set: run the test under nextest, one process per test",
-        );
-        capture
-    }
-
-    fn clear(&self) {
-        self.lines.lock().unwrap().clear();
-    }
-
-    fn leaks(&self, watched: &[Watched]) -> Vec<Leak> {
-        log_forms::leaks(&self.lines.lock().unwrap().join("\n"), watched)
-    }
-}
-
-impl tracing::Subscriber for Capture {
-    fn enabled(&self, _: &Metadata<'_>) -> bool {
-        true
-    }
-    fn new_span(&self, attributes: &span::Attributes<'_>) -> span::Id {
-        let mut text = String::new();
-        attributes.record(&mut FieldText(&mut text));
-        self.lines.lock().unwrap().push(text);
-        span::Id::from_u64(self.last_span.fetch_add(1, Ordering::Relaxed) + 1)
-    }
-    fn record(&self, _: &span::Id, values: &span::Record<'_>) {
-        let mut text = String::new();
-        values.record(&mut FieldText(&mut text));
-        self.lines.lock().unwrap().push(text);
-    }
-    fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
-    fn event(&self, event: &Event<'_>) {
-        let mut text = String::new();
-        event.record(&mut FieldText(&mut text));
-        self.lines.lock().unwrap().push(text);
-    }
-    fn enter(&self, _: &span::Id) {}
-    fn exit(&self, _: &span::Id) {}
 }
 
 #[tokio::test]
@@ -1100,8 +1014,6 @@ async fn an_answer_both_nodes_refuse_is_not_an_error_keeps_the_confirm_class_and
         .unwrap();
     assert_eq!(capture.leaks(&watched).len(), 2, "another thread");
 }
-
-// T16
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_answered_blob_served_again_after_a_restart_opens_as_a_replay_and_gets_no_answer() {

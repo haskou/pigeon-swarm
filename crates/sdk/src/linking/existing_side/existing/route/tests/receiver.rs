@@ -133,9 +133,11 @@ fn receiver_with<'p>(
     Receiver::from_parts(
         &scene.profile,
         Arc::new(account),
-        (ServedBlobs(blobs), NoIntro),
+        ServedBlobs(blobs),
+        NoIntro,
         handler,
-        (mailbox, linking.clone()),
+        mailbox,
+        linking.clone(),
     )
 }
 
@@ -299,9 +301,11 @@ async fn receive_with_interval(interval: Duration) -> (Result<InboxOutcome, SdkE
     let mut receiver = Receiver::from_parts(
         &scene.profile,
         Arc::new(account),
-        (CountedReads(Arc::clone(&reads)), NoIntro),
+        CountedReads(Arc::clone(&reads)),
+        NoIntro,
         Box::new(ProfileOpens::new(scene.profile.inbox(clock))),
-        (mailbox, linking),
+        mailbox,
+        linking,
     );
 
     let outcome = receiver.receive(Duration::from_millis(30), interval).await;
@@ -408,10 +412,8 @@ async fn the_reply_that_ended_the_linking_is_confirmed_once_and_is_not_handled_a
     let mut receiver = receiver_over(
         &scene,
         &linking,
-        (
-            ServedAndConfirmed(vec![blob], Arc::clone(&confirms)),
-            NoIntro,
-        ),
+        ServedAndConfirmed(vec![blob], Arc::clone(&confirms)),
+        NoIntro,
     );
 
     let ended = receiver.poll().await;
@@ -477,10 +479,8 @@ async fn the_linking_only_read_takes_the_reply_behind_an_ordinary_blob_and_confi
     let mut receiver = receiver_over(
         &scene,
         &linking,
-        (
-            ServedAndConfirmed(vec![ordinary, reply], Arc::clone(&confirms)),
-            NoIntro,
-        ),
+        ServedAndConfirmed(vec![ordinary, reply], Arc::clone(&confirms)),
+        NoIntro,
     );
 
     let taken = receiver.poll_linking().await.expect("polled");
@@ -539,10 +539,8 @@ async fn a_reply_that_breaks_the_reader_ends_the_linking_through_the_linking_onl
     let mut receiver = receiver_over(
         &scene,
         &linking,
-        (
-            ServedAndConfirmed(vec![blob], Arc::clone(&confirms)),
-            NoIntro,
-        ),
+        ServedAndConfirmed(vec![blob], Arc::clone(&confirms)),
+        NoIntro,
     );
 
     let ended = receiver.poll_linking().await;
@@ -677,7 +675,8 @@ impl Opens for RecordsSources {
 fn two_source_receiver<'p>(
     scene: &'p Scene,
     linking: &OwnLinking,
-    (mailbox_blobs, intro_blobs): (Vec<Vec<u8>>, Vec<Vec<u8>>),
+    mailbox_blobs: Vec<Vec<u8>>,
+    intro_blobs: Vec<Vec<u8>>,
     handler: Box<dyn Opens + 'p>,
 ) -> Receiver<'p, ServedBlobs, ServedIntro> {
     let clock = Arc::clone(&scene.clock) as Arc<dyn Clock>;
@@ -690,9 +689,11 @@ fn two_source_receiver<'p>(
     Receiver::from_parts(
         &scene.profile,
         Arc::new(account),
-        (ServedBlobs(mailbox_blobs), ServedIntro(intro_blobs)),
+        ServedBlobs(mailbox_blobs),
+        ServedIntro(intro_blobs),
         handler,
-        (mailbox, linking.clone()),
+        mailbox,
+        linking.clone(),
     )
 }
 
@@ -705,7 +706,8 @@ async fn every_intro_blob_goes_to_the_linking_state_first() {
     let mut receiver = two_source_receiver(
         &scene,
         &linking,
-        (Vec::new(), vec![blob]),
+        Vec::new(),
+        vec![blob],
         Box::new(RecordsSources(Arc::clone(&seen))),
     );
 
@@ -729,7 +731,8 @@ async fn the_normal_handler_is_told_which_source_each_blob_came_from() {
     let mut receiver = two_source_receiver(
         &scene,
         &linking,
-        (vec![vec![1, 2, 3]], vec![vec![4, 5, 6]]),
+        vec![vec![1, 2, 3]],
+        vec![vec![4, 5, 6]],
         Box::new(RecordsSources(Arc::clone(&seen))),
     );
 
@@ -787,7 +790,8 @@ const DENIED: TransportError =
 fn receiver_over<'p, N: OwnMailboxNode, I: IntroNode>(
     scene: &'p Scene,
     linking: &OwnLinking,
-    nodes: (N, I),
+    mailbox_node: N,
+    intro_node: I,
 ) -> Receiver<'p, N, I> {
     let clock = Arc::clone(&scene.clock) as Arc<dyn Clock>;
     let network = NetworkId::new(b"public".to_vec()).expect("network");
@@ -800,9 +804,11 @@ fn receiver_over<'p, N: OwnMailboxNode, I: IntroNode>(
     Receiver::from_parts(
         &scene.profile,
         Arc::new(account),
-        nodes,
+        mailbox_node,
+        intro_node,
         Box::new(RecordsSources(seen)),
-        (mailbox, linking.clone()),
+        mailbox,
+        linking.clone(),
     )
 }
 
@@ -813,7 +819,8 @@ async fn a_mailbox_message_is_read_when_the_intro_node_refuses_the_read() {
     let mut receiver = receiver_over(
         &scene,
         &linking,
-        (ServedBlobs(vec![vec![1, 2, 3]]), RefusingIntro(DENIED)),
+        ServedBlobs(vec![vec![1, 2, 3]]),
+        RefusingIntro(DENIED),
     );
 
     let read = receiver.poll().await.expect("polled");
@@ -838,7 +845,8 @@ async fn receive_reports_the_source_that_failed_at_the_timeout_instead_of_nothin
     let mut receiver = receiver_over(
         &scene,
         &linking,
-        (ServedBlobs(Vec::new()), RefusingIntro(DENIED)),
+        ServedBlobs(Vec::new()),
+        RefusingIntro(DENIED),
     );
 
     let outcome = receiver
@@ -853,20 +861,18 @@ async fn a_poll_fails_only_when_both_sources_fail() {
     let scene = Scene::linking(Vec::new()).await;
     let linking = scene.profile.linking().clone();
 
-    let mut both = receiver_over(
-        &scene,
-        &linking,
-        (UnreachableMailbox, RefusingIntro(DENIED)),
-    );
+    let mut both = receiver_over(&scene, &linking, UnreachableMailbox, RefusingIntro(DENIED));
     let mut intro_only = receiver_over(
         &scene,
         &linking,
-        (UnreachableMailbox, ServedIntro(vec![vec![4, 5, 6]])),
+        UnreachableMailbox,
+        ServedIntro(vec![vec![4, 5, 6]]),
     );
     let mut mailbox_only = receiver_over(
         &scene,
         &linking,
-        (ServedBlobs(Vec::new()), RefusingIntro(DENIED)),
+        ServedBlobs(Vec::new()),
+        RefusingIntro(DENIED),
     );
 
     assert_eq!(

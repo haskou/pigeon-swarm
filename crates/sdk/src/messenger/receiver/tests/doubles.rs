@@ -73,6 +73,8 @@ struct NodeState {
     confirms: Vec<Confirm>,
     /// The answers of the next confirms, one each; `Ok` once they are used up.
     answers: VecDeque<Result<(), TransportError>>,
+    /// A confirm of the own mailbox waits for ever (a node that does not answer).
+    holds_confirms: bool,
 }
 
 /// The node of a test, shared by its two connections and the test.
@@ -110,6 +112,11 @@ impl Node {
     /// The next confirm is answered with `answer` instead of being applied.
     pub(super) fn answer_next_confirm(&self, answer: Result<(), TransportError>) {
         self.state().answers.push_back(answer);
+    }
+
+    /// The confirms of the own mailbox wait for ever while `held` is set: nothing is applied.
+    pub(super) fn hold_confirms(&self, held: bool) {
+        self.state().holds_confirms = held;
     }
 
     /// The node serves the whole queue, not the first 64 blobs.
@@ -185,7 +192,14 @@ impl OwnMailboxNode for OwnConnection {
                 .map(|digest| *digest.as_bytes())
                 .collect(),
         };
-        ready(self.0.apply(BlobSource::Mailbox, &confirm))
+        let node = self.0.clone();
+        async move {
+            let held = node.state().holds_confirms;
+            if held {
+                std::future::pending::<()>().await;
+            }
+            node.apply(BlobSource::Mailbox, &confirm)
+        }
     }
 }
 
@@ -375,9 +389,11 @@ impl Fixture {
         Receiver::from_parts(
             &self.scene.profile,
             Arc::new(self.scene.profile.device_account().unwrap()),
-            (OwnConnection(node.clone()), NamedConnection(node.clone())),
+            OwnConnection(node.clone()),
+            NamedConnection(node.clone()),
             opens,
-            (mailbox, self.scene.profile.linking().clone()),
+            mailbox,
+            self.scene.profile.linking().clone(),
         )
     }
 }

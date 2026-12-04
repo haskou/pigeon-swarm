@@ -1705,8 +1705,13 @@ list refused as `CONFLICT`), and the answer to the list that carries it is `STAL
 and that no node confirmed. A standby, removed or unconfirmed device is refused before any request, and a removed
 device sends nothing for its own kept revocation (ADR 0027 section 2.4). The join is of the served list, every list
 the caller received and the list this device kept (`Profile::next_list_base`, which also revokes every key whose
-linking did not settle); it is published as v+1 only when it differs from the served list (a tombstone the served list
-lacks, or an entry it does not hold), so calling it again after a success publishes nothing.
+linking did not settle); it is published as v+1 unless nothing is left to sign: no offered key is recorded, the served
+list holds the devices of the join, and the list this device kept is the served one or older than it (a kept list
+that is newer than the served one, or has its version and other bytes, is one no node serves, so it is signed
+over again). A key that a served list shows revoked is still a recorded change until this device signs and keeps
+a list that revokes it (ADR 0025 section 9.9, "The A9 failure rule"). The standing of the device in the join is
+checked before it signs: a standby or removed device signs nothing. Calling it again after a success publishes
+nothing.
 
 Received means every list whose two signatures verify against the `IdentityDoc` of the account, whatever the node
 answered (accepted, `STALE` or `CONFLICT`). A list that does not decode or verify teaches nothing: it is left out of

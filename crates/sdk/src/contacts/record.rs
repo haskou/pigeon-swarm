@@ -57,9 +57,7 @@ impl StoredContact {
         {
             return Err(StoreError::Contact(ContactError::ContactMalformed).into());
         }
-        let guard = record
-            .reload_guard()
-            .map(|guard| (guard.allowed(), guard.pinned()));
+        let guard = guard_of(record);
         let checkpoint = JoinedCheckpoint::of_record(record)?;
         let device_list = revoked::reload(newest, record.revoked_keys(), guard, &checkpoint)?;
         Ok(Self {
@@ -121,9 +119,7 @@ impl StoredContact {
         let checkpoint = JoinedCheckpoint::of(&self.device_list, keys.map(|(_, key)| key))?;
         let record = checkpoint.written_to(record)?;
         let checkpoint = JoinedCheckpoint::of_record(&record)?;
-        let guard = record
-            .reload_guard()
-            .map(|guard| (guard.allowed(), guard.pinned()));
+        let guard = guard_of(&record);
         revoked::ensure_rebuilds(
             &self.device_list,
             newest,
@@ -142,4 +138,12 @@ impl StoredContact {
     pub(crate) fn floor_revoked_since(&self, held: &Self) -> Vec<(DeviceId, DeviceAuthPublicKey)> {
         revoked::dropped_live(&held.device_list, &self.device_list)
     }
+}
+
+/// The reload guard that `record` stores, as the pairs the rebuild takes.
+fn guard_of(record: &ContactRecord) -> Option<revoked::GuardPairs<'_>> {
+    record.reload_guard().map(|guard| revoked::GuardPairs {
+        allowed: guard.allowed(),
+        pinned: guard.pinned(),
+    })
 }

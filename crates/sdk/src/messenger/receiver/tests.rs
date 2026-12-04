@@ -9,6 +9,7 @@ mod classes;
 mod confirm;
 mod doubles;
 mod expiry;
+mod handout;
 mod intro_answer;
 mod intro_answer_counter;
 mod linking_only;

@@ -23,7 +23,8 @@ fn a_floor_learned_from_a_stale_list_survives_a_restart_and_revives_no_compacted
     // omits K, first listed at v2: the stale step learns that K is revoked.
     let listing_k = story.list(
         20,
-        (0, 0),
+        0,
+        0,
         &[
             story.first_device(),
             live(2, story.k, 2),
@@ -32,7 +33,8 @@ fn a_floor_learned_from_a_stale_list_survives_a_restart_and_revives_no_compacted
     );
     let compacted = story.list(
         18,
-        (15, 1),
+        15,
+        1,
         &[
             story.first_device(),
             live(3, story.l, 3),
@@ -52,7 +54,8 @@ fn a_floor_learned_from_a_stale_list_survives_a_restart_and_revives_no_compacted
     let reopened = disk.open();
     let relisting_k = story.list(
         21,
-        (0, 0),
+        0,
+        0,
         &[
             story.first_device(),
             live(2, story.k, 2),
@@ -83,7 +86,8 @@ fn the_revoked_keys_a_floor_covers_leave_the_stored_set_in_that_commit() {
     let story = Story::new();
     let listing = story.list(
         3,
-        (0, 0),
+        0,
+        0,
         &[
             story.first_device(),
             live(2, story.k, 2),
@@ -92,7 +96,8 @@ fn the_revoked_keys_a_floor_covers_leave_the_stored_set_in_that_commit() {
     );
     let revoking = story.list(
         4,
-        (0, 0),
+        0,
+        0,
         &[
             story.first_device(),
             tombstone(2, story.k, 2),
@@ -107,7 +112,8 @@ fn the_revoked_keys_a_floor_covers_leave_the_stored_set_in_that_commit() {
     );
     let compacted = story.list(
         20,
-        (15, 1),
+        15,
+        1,
         &[
             story.first_device(),
             live(3, story.l, 3),

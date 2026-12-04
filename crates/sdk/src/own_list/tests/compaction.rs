@@ -31,7 +31,7 @@ fn at_the_cap(scene: &Scene, live_entries: &[CheckpointEntry]) -> Vec<u8> {
         let added_at = 2 + u64::try_from(index).unwrap();
         entries.push(tombstone(9, new_key(), added_at));
     }
-    scene.checkpoint_list(CAP_VERSION, (0, 0), &entries)
+    scene.checkpoint_list(CAP_VERSION, 0, 0, &entries)
 }
 
 /// This device's own entry, first listed at v1.
@@ -128,10 +128,10 @@ async fn a_reconcile_keeps_the_checkpoint_of_the_lists_it_joins() {
     scene.baseline();
     let (l, j) = (new_key(), new_key());
     let own = own_entry(&scene);
-    let served = scene.checkpoint_list(20, (15, 1), &[own, live(2, l, 16)]);
+    let served = scene.checkpoint_list(20, 15, 1, &[own, live(2, l, 16)]);
     // A fork the node does not serve revoked J (first listed at v17, above
     // the floor): the reconcile must publish the join.
-    let forked = scene.checkpoint_list(19, (0, 0), &[own, live(2, l, 16), tombstone(3, j, 17)]);
+    let forked = scene.checkpoint_list(19, 0, 0, &[own, live(2, l, 16), tombstone(3, j, 17)]);
     let mut bench = Bench::around(scene, served);
     let received = vec![bench.verified(forked)];
     let spent = bench.spent();

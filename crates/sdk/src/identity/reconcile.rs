@@ -7,7 +7,7 @@
 //! It signs, so it runs behind the gate of spec section 3.2 (ADR 0025 section 2.8.4): it takes the
 //! [`UserAuthorization`] by value. [`DeviceIdentity::reconcile_device_list`] joins the served list
 //! with every received list and with the kept one (`Profile::next_list_base`) and publishes the
-//! join as v+1 only when it differs from the served list.
+//! join as v+1 unless nothing is left to sign (`offered::nothing_left_to_sign`).
 //!
 //! The bound is [`MAX_LISTING_ATTEMPTS`](crate::profile::own_records::MAX_LISTING_ATTEMPTS) (ADR
 //! 0025 LV15): a second owner device cannot keep this one signing forever and a refusal counts no
@@ -115,9 +115,9 @@ impl From<TransportError> for ReconcileError {
 }
 
 impl DeviceIdentity {
-    /// Publishes the merged `DeviceList` v+1 when the join of the served list,
-    /// the lists in `received` and the list this device kept differs from the
-    /// served list (module documentation), behind the password confirmation
+    /// Publishes the merged `DeviceList` v+1 of the served list, the lists in
+    /// `received` and the list this device kept, unless nothing is left to sign
+    /// (module documentation), behind the password confirmation
     /// `authorization` (spec section 3.2, "A revocation that no node
     /// confirmed"). `received` holds the bytes of lists of this account the
     /// caller got from anywhere: a contact, a relay, a replica, the answer of a
@@ -161,8 +161,8 @@ impl DeviceIdentity {
 }
 
 impl Profile {
-    /// Publishes the merged `DeviceList` when the join differs from the served
-    /// list, from an opened profile, behind the password confirmation
+    /// Publishes the merged `DeviceList` unless nothing is left to sign (module
+    /// documentation), from an opened profile, behind the password confirmation
     /// `authorization` (spec section 3.2, "A revocation that no node
     /// confirmed"): the gated reconcile that finishes a kept list no node
     /// serves. It runs the same body as

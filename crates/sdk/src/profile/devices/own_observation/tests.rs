@@ -179,14 +179,16 @@ impl Scene {
     pub(crate) fn checkpoint_list(
         &self,
         version: u64,
-        checkpoint: (u64, u32),
+        floor: u64,
+        compacted_count: u32,
         entries: &[crate::test_signing::CheckpointEntry],
     ) -> Vec<u8> {
         crate::test_signing::checkpoint_list(
             &self.identity,
             &self.identity_pq,
             version,
-            checkpoint,
+            floor,
+            compacted_count,
             entries,
         )
     }

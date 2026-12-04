@@ -510,6 +510,16 @@ first listed below its floor, and its floor still revokes them. The observation 
    lower bound on a fork: hiding keys that way needs the seed and stays under R1 and R2. A key added on a fork that the
    compacting device never saw, below the floor, arrives revoked and raises `DeviceAddedAndRemoved` for it (fail
    closed; that device links again).
+6. **The own holder reads the floor.** The observed set drops a revoked key below its floor but keeps the floor, and
+   it holds the own key after its floor dropped the other keys (point 2). `ObservedSet::revokes(key, added_at)` is its
+   one query, with the rule of `DeviceSet::revokes`: the set holds the key as `revoked`, or does not hold it and its
+   floor covers `added_at`, the `added_at` of the list that names the key (the kept list or a list a node serves). The
+   holder of a device id of the own account, the grants sent to a sibling and the rows of the own devices ask it, and
+   the kept list's own `DeviceSet::revokes`, so a key that a floor revoked is no holder and its row is `revoked`
+   while the kept list still lists it as active (adoption is blocked) and when a node serves an old list that lists
+   it; a key listed at or above the floor is still a holder. The set only denies: a `false` never admits a key.
+   `ObservedSet::added_at` gives the `added_at` of the own key after this device signed a list that dropped it, for
+   the failure rule of ADR 0025 section 9.9 and the read of a stuck exit (ADR 0014 section 2.13).
 
 ## 3. Threats and how the design meets them
 

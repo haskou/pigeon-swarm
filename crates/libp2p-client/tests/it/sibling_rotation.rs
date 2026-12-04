@@ -55,7 +55,8 @@ async fn link_new_device(existing: &Rotating, address: &str, folder: &Path) -> P
             &existing.account_id,
             PASSWORD,
         ),
-        (address, folder),
+        address,
+        folder,
         NEW_DEVICE_PASSWORD,
         0,
     )

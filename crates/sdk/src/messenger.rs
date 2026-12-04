@@ -29,6 +29,7 @@ use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 pub use self::contact_add::AddedContact;
+pub(crate) use self::receiver::Handout;
 pub use self::receiver::{MIN_RECEIVE_POLL_INTERVAL, Receiver};
 #[cfg(test)]
 pub(crate) use self::receiver::{Opens, ProfileOpens};
@@ -230,8 +231,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             self.profile,
             Arc::clone(&self.account),
             Arc::clone(&self.clock),
-            (node, intro),
-            (mailbox, directory),
+            node,
+            intro,
+            mailbox,
+            directory,
         );
         // A linked device sends its one grant-only message to each carried
         // correspondent device now that this mailbox is open (spec section

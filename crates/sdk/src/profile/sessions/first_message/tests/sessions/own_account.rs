@@ -110,6 +110,78 @@ async fn a_first_message_from_a_sibling_revoked_only_by_a_learned_list_is_refuse
     assert_refused_with_nothing_stored(&siblings.one, &first, &before);
 }
 
+/// A full list at version 50 under the floor `floor` that lists the first
+/// sibling only, and holds no entry for the second one, first listed at 2 by
+/// the joint list.
+fn full_list_without_the_second(siblings: &Siblings, floor: u64) -> Vec<u8> {
+    let account = &siblings.one.account;
+    crate::test_signing::checkpoint_list(
+        &account.identity().unwrap(),
+        &account.identity_pq().unwrap(),
+        50,
+        floor,
+        1,
+        &[crate::test_signing::live(
+            account.device_id().get(),
+            key_of(&siblings.one),
+            1,
+        )],
+    )
+}
+
+/// A sibling that a full list dropped below its floor is no holder (ADR 0011
+/// point 7.2): the observation step drops it from the observed set and the
+/// kept list still lists it, yet its first message is refused with the exact
+/// error of a revoked sibling and nothing is stored. A floor equal to the
+/// version that listed it does not cover it: the message is taken.
+#[tokio::test]
+async fn a_first_message_from_a_sibling_a_full_list_dropped_below_its_floor_is_refused() {
+    for (floor, refused) in [(3, true), (2, false)] {
+        let mut siblings = siblings().await;
+        let first = first_message_to(&siblings.two, &mut siblings.one).await;
+        learn_own(
+            &siblings.one,
+            &full_list_without_the_second(&siblings, floor),
+        );
+        let before = snapshot(&siblings.one);
+
+        if refused {
+            assert_refused_with_nothing_stored(&siblings.one, &first, &before);
+        } else {
+            assert!(open(&siblings.one, &first).is_ok(), "floor {floor}");
+        }
+    }
+}
+
+/// The same for a message of an established session.
+#[tokio::test]
+async fn an_established_message_from_a_sibling_a_full_list_dropped_below_its_floor_is_refused() {
+    for (floor, refused) in [(3, true), (2, false)] {
+        let mut siblings = siblings().await;
+        let first = first_message_to(&siblings.two, &mut siblings.one).await;
+        open(&siblings.one, &first).unwrap();
+        let reply = sibling_send(&siblings.one, &mut siblings.two)
+            .await
+            .unwrap();
+        open(&siblings.two, &reply).unwrap();
+        let established = sibling_send(&siblings.two, &mut siblings.one)
+            .await
+            .unwrap();
+        assert!(!starts_session(&established));
+        learn_own(
+            &siblings.one,
+            &full_list_without_the_second(&siblings, floor),
+        );
+        let before = snapshot(&siblings.one);
+
+        if refused {
+            assert_refused_with_nothing_stored(&siblings.one, &established, &before);
+        } else {
+            assert!(open(&siblings.one, &established).is_ok(), "floor {floor}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn what_the_attached_list_of_a_refused_sibling_taught_stays_stored() {
     let mut siblings = siblings().await;

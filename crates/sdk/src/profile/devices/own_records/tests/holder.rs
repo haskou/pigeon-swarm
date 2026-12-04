@@ -23,12 +23,20 @@ fn id(device_id: u8) -> DeviceId {
     DeviceId::new(device_id).unwrap()
 }
 
-/// A `DeviceList` of `person` at `version`: the first device and a sibling
-/// under `SIBLING_ID`, revoked when `revoked` says so.
+/// What a list says of the sibling under `SIBLING_ID`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SiblingStanding {
+    Active,
+    Revoked,
+}
+
+/// A `DeviceList` of `person` at `version`: the first device and the sibling under `SIBLING_ID`
+/// as `standing` says.
 fn list_with_sibling(
     person: &Person,
     version: u64,
-    (sibling, revoked): (&DeviceAuthPublicKey, bool),
+    sibling: &DeviceAuthPublicKey,
+    standing: SiblingStanding,
 ) -> Vec<u8> {
     let mut devices = DeviceSet::new();
     devices
@@ -38,7 +46,7 @@ fn list_with_sibling(
         )
         .unwrap();
     devices.add(id(SIBLING_ID), *sibling).unwrap();
-    if revoked {
+    if standing == SiblingStanding::Revoked {
         devices.revoke(sibling).unwrap();
     }
     crate::test_signing::device_list(
@@ -80,7 +88,7 @@ fn the_holder_in_a_served_list_is_the_active_holder_of_the_id_in_that_list() {
     let list = served(
         &profile,
         &person,
-        list_with_sibling(&person, 2, (&sibling, false)),
+        list_with_sibling(&person, 2, &sibling, SiblingStanding::Active),
     );
 
     let holder = profile.own_holder_in(list.list(), id(SIBLING_ID)).unwrap();
@@ -96,7 +104,7 @@ fn an_id_the_given_list_gives_no_active_holder_has_none() {
     let list = served(
         &profile,
         &person,
-        list_with_sibling(&person, 2, (&sibling, true)),
+        list_with_sibling(&person, 2, &sibling, SiblingStanding::Revoked),
     );
 
     assert!(
@@ -121,13 +129,13 @@ fn a_key_the_kept_list_revoked_is_no_holder_even_when_the_given_list_lists_it_ac
         &profile,
         &person,
         &person.identity_doc(2),
-        &list_with_sibling(&person, 2, (&sibling, true)),
+        &list_with_sibling(&person, 2, &sibling, SiblingStanding::Revoked),
     )
     .unwrap();
     let stale = served(
         &profile,
         &person,
-        list_with_sibling(&person, 3, (&sibling, false)),
+        list_with_sibling(&person, 3, &sibling, SiblingStanding::Active),
     );
 
     let holder = profile.own_holder_in(stale.list(), id(SIBLING_ID)).unwrap();

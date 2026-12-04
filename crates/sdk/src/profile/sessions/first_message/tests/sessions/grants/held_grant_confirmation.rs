@@ -36,7 +36,7 @@ use crate::{
         gate::{Held, HeldGrant},
         receive::GrantKeeper,
     },
-    scripted::{MemoryDirectory, ScriptedNode},
+    scripted::{ScriptedNode, serving},
     test_type_probes::{assert_zeroize_on_drop, implements},
 };
 
@@ -91,22 +91,8 @@ async fn confirms<N: crate::port::DirectoryNode>(
     held: HeldGrant,
 ) {
     directory
-        .confirm(&bob.profile, (&bob.account, &clock()), held)
+        .confirm(&bob.profile, &bob.account, &clock(), held)
         .await;
-}
-
-/// A directory that serves `list` as the `DeviceList` of any account.
-async fn serving(list: Vec<u8>) -> DirectoryClient<MemoryDirectory> {
-    let mut directory = DirectoryClient::new(MemoryDirectory::default());
-    directory
-        .publish_record(
-            pigeon_proto::directory::RecordKind::DeviceList,
-            list,
-            crate::port::SendPermit::for_test(),
-        )
-        .await
-        .unwrap();
-    directory
 }
 
 /// A directory that answers `answers` in order, then nothing.
@@ -119,8 +105,6 @@ fn bob_kept_nothing(bob: &Party, n: &Party) {
     assert_eq!(held_grant(bob, &n.remote(), b"public"), None);
     assert_eq!(bob.row_for(n).unwrap()[0], BOUND_NOT_CONFIRMED);
 }
-
-// T1
 
 #[tokio::test]
 async fn a_grant_from_a_correspondents_new_device_on_a_bound_record_is_kept_after_one_fetch() {
@@ -158,8 +142,6 @@ async fn a_grant_from_a_correspondents_new_device_on_a_bound_record_is_kept_afte
             .is_some()
     );
 }
-
-// T2, T9
 
 #[tokio::test]
 async fn a_stranger_causes_no_fetch() {
@@ -256,8 +238,6 @@ async fn a_sender_that_is_no_correspondent_or_a_malformed_record_holds_no_grant(
     assert!(holds_for(&bob, &sender, &networks, b"public"));
 }
 
-// T3
-
 /// Bob opens N's first message and confirms it against the list `served` makes
 /// (from the existing device and N): the grant is dropped, what the answer
 /// taught is stored and the blob was delivered.
@@ -305,8 +285,6 @@ async fn a_list_that_gives_the_id_to_another_key_drops_the_grant() {
     let (_n, _bob) = a_served_list_drops_the_grant(|_, n| id_reuse_list(n, 3).0).await;
 }
 
-// T4, T5, T6
-
 #[tokio::test]
 async fn an_older_served_list_keeps_no_grant() {
     let Linked { n, bob, first, .. } = the_new_device_wrote_first().await;
@@ -341,7 +319,7 @@ async fn a_fork_keeps_no_grant() {
 }
 
 /// A fork of a list that already names the sender: the one case where the
-/// equivocation, not a missing holder, is what refuses (H14).
+/// equivocation, not a missing holder, is what refuses.
 #[tokio::test]
 async fn a_fork_of_a_held_list_that_names_the_sender_keeps_no_grant() {
     let Linked { one, n, bob, first } = the_new_device_wrote_first().await;
@@ -380,8 +358,6 @@ async fn no_answer_or_not_found_keeps_no_grant_and_the_blob_is_still_delivered()
         bob_kept_nothing(&bob, &n);
     }
 }
-
-// T7
 
 #[tokio::test]
 async fn a_device_gets_one_fetch_per_open_whatever_the_answer_was() {
@@ -427,8 +403,6 @@ async fn a_device_gets_one_fetch_per_open_whatever_the_answer_was() {
     confirms(&bob, &mut n.served, third).await;
     assert_eq!(held_grant(&bob, &n.remote(), b"public"), Some(1));
 }
-
-// T8
 
 #[tokio::test]
 async fn two_devices_of_one_correspondent_each_get_their_one_fetch() {
@@ -485,10 +459,8 @@ async fn two_devices_of_one_correspondent_each_get_their_one_fetch() {
     }
 }
 
-// T10
-
 /// On a `0x02` record the receive gate judges the grant at once and nothing is
-/// held for a fetch (H2): the grant of N's established message is stored by the
+/// held for a fetch: the grant of N's established message is stored by the
 /// gate and the open hands out no `HeldGrant`.
 #[tokio::test]
 async fn a_grant_on_a_send_ready_record_is_never_held_for_a_fetch() {
@@ -511,8 +483,6 @@ async fn a_grant_on_a_send_ready_record_is_never_held_for_a_fetch() {
     assert!(held.is_none(), "a 0x02 record holds nothing for a fetch");
     assert_eq!(held_grant(&bob, &n.remote(), b"public"), Some(1));
 }
-
-// T11
 
 #[tokio::test]
 async fn an_established_message_on_a_bound_record_is_confirmed_the_same_way() {
@@ -570,8 +540,6 @@ async fn the_next_send_to_the_device_still_runs_its_first_send_fetch() {
     );
 }
 
-// T12
-
 #[tokio::test]
 async fn a_record_another_handle_promoted_before_the_confirm_keeps_no_grant() {
     let Linked {
@@ -593,8 +561,6 @@ async fn a_record_another_handle_promoted_before_the_confirm_keeps_no_grant() {
     assert_eq!(held_grant(&bob, &n.remote(), b"public"), None);
 }
 
-// T14
-
 #[tokio::test]
 async fn the_public_open_or_link_path_keeps_no_bound_record_grant_and_fetches_nothing() {
     let Linked { n, bob, first, .. } = the_new_device_wrote_first().await;
@@ -606,8 +572,6 @@ async fn the_public_open_or_link_path_keeps_no_bound_record_grant_and_fetches_no
     assert_eq!(device_list_fetches(&n.served.node().requests), asked);
     bob_kept_nothing(&bob, &n);
 }
-
-// T15
 
 /// The identifiers of `party` that a log must not print, in every form: its
 /// account id and the `Debug` of the account id and of its device (a decimal

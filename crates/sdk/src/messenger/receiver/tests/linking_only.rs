@@ -14,7 +14,7 @@ use super::doubles::{Fixture, Node, ScriptedOpens, digest_of, text_of};
 use crate::{
     error::SdkError,
     linking::{InboxOutcome, ReplyEvent},
-    messenger::receiver::{Parked, cursor::Digest},
+    messenger::receiver::{Opened, cursor::Digest},
 };
 
 /// `count` distinct blobs of `bytes` bytes each.
@@ -162,8 +162,12 @@ async fn a_full_page_of_the_intro_queue_is_no_refusal() {
     assert_eq!(node.confirms().len(), 0, "nothing was confirmed");
 }
 
-fn parked(outcome: InboxOutcome, digest: Digest) -> Parked {
-    Parked { outcome, digest }
+fn parked(outcome: InboxOutcome, digest: Digest) -> Opened {
+    Opened {
+        outcome,
+        source: BlobSource::Mailbox,
+        digest,
+    }
 }
 
 fn message_text(outcome: Option<InboxOutcome>) -> Vec<u8> {

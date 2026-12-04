@@ -38,7 +38,11 @@ mod tests;
 pub(super) type RevokedEntry = (DeviceId, DeviceAuthPublicKey);
 
 /// The allowed and the pinned pairs of a reload guard, as the store holds them.
-pub(super) type GuardPairs<'pairs> = (&'pairs [RevokedEntry], &'pairs [RevokedEntry]);
+#[derive(Clone, Copy, Default)]
+pub(super) struct GuardPairs<'pairs> {
+    pub(super) allowed: &'pairs [RevokedEntry],
+    pub(super) pinned: &'pairs [RevokedEntry],
+}
 
 /// The revoked entries of `list`, in ascending key order: the set a contact
 /// stores. It is a superset of the set the list was rebuilt from, because
@@ -123,7 +127,7 @@ fn with_stored_set(
         reason = "reviewed site (ADR 0011 section 2.6, merge list, point 5): the one place the stored tombstones of a verified contact are applied, no signature checked (module rule)"
     )]
     let applied = newest.with_trusted_revocations(stored);
-    let Some((allowed, pinned)) = guard else {
+    let Some(GuardPairs { allowed, pinned }) = guard else {
         return Rebuilds {
             plain: applied,
             restricted: None,
@@ -208,7 +212,10 @@ pub(super) fn guard_pairs(
     let rebuilds = with_stored_set(
         newest.clone(),
         stored,
-        Some((pairs.allowed(), pairs.pinned())),
+        Some(GuardPairs {
+            allowed: pairs.allowed(),
+            pinned: pairs.pinned(),
+        }),
         &checkpoint.stored()?,
     );
     let Some(restricted) = rebuilds.restricted.transpose()? else {

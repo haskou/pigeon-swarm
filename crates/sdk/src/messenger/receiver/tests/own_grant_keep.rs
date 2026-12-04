@@ -100,7 +100,7 @@ fn grant() -> pigeon_crypto::write_grant::ReceivedWriteGrant {
 
 /// A scene whose handler holds a grant of this device for `blob`, and the
 /// device that sent it.
-fn scene_holding(
+pub(super) fn scene_holding(
     fixture: &Fixture,
     node: &Node,
     source: BlobSource,

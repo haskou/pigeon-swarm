@@ -44,7 +44,10 @@ impl DeviceIdentity {
     /// again: a second publication reads the kept list as its floor.
     ///
     /// A device that is on standby or removed revokes no other device. A key
-    /// the served list shows revoked already publishes nothing.
+    /// the served list shows revoked already publishes nothing only when
+    /// nothing is left to sign: no offered key is recorded, the served list
+    /// holds the devices of the join, and the kept list is the served one or
+    /// older. Otherwise the join is signed (ADR 0025 section 9.9).
     ///
     /// # Errors
     /// [`RevocationError::Authorization`] when the authorization was made for

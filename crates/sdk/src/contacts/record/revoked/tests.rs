@@ -59,7 +59,7 @@ fn checkpoint_of(
     stored: &[RevokedEntry],
     guard: Option<GuardPairs<'_>>,
 ) -> JoinedCheckpoint {
-    let (allowed, pinned) = guard.unwrap_or_default();
+    let GuardPairs { allowed, pinned } = guard.unwrap_or_default();
     let keys = stored.iter().chain(allowed).chain(pinned);
     JoinedCheckpoint::of(joined, keys.map(|(_, key)| key)).unwrap()
 }
@@ -102,7 +102,10 @@ fn a_guard_that_drops_a_pin_is_refused_before_the_write() {
     let (joined, newest, large) = standby_case(&account);
     let pairs = joined.reload_pairs(&newest).unwrap();
     // Control: the pairs the joined list gives rebuild a list that admits no more.
-    let honest = Some((pairs.allowed(), pairs.pinned()));
+    let honest = Some(GuardPairs {
+        allowed: pairs.allowed(),
+        pinned: pairs.pinned(),
+    });
     assert_eq!(
         ensure_rebuilds(
             &joined,
@@ -123,7 +126,10 @@ fn a_guard_that_drops_a_pin_is_refused_before_the_write() {
         .copied()
         .collect();
     assert_eq!(without_the_pin.len(), pairs.pinned().len() - 1);
-    let tampered = Some((pairs.allowed(), without_the_pin.as_slice()));
+    let tampered = Some(GuardPairs {
+        allowed: pairs.allowed(),
+        pinned: without_the_pin.as_slice(),
+    });
 
     let held = checkpoint_of(&joined, &[], tampered);
     let refused = ensure_rebuilds(&joined, newest, &[], tampered, &held);
@@ -195,7 +201,10 @@ fn a_plain_rebuild_over_the_cap_needs_a_guard() {
     let needed = guard_pairs(&joined, &newest, &stored).unwrap().unwrap();
     assert_eq!(needed.allowed(), &[(id(1), k1)]);
     assert_eq!(needed.pinned(), []);
-    let guard = Some((needed.allowed(), needed.pinned()));
+    let guard = Some(GuardPairs {
+        allowed: needed.allowed(),
+        pinned: needed.pinned(),
+    });
     let held = checkpoint_of(&joined, &stored, guard);
     assert_eq!(
         ensure_rebuilds(&joined, newest, &stored, guard, &held),

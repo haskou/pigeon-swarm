@@ -11,7 +11,8 @@
 //! key derivation; the notice goes to standard error; the password is read,
 //! fresh and without echo, and checked by [`Profile::authorize`]; only then is
 //! the node contacted and the list reconciled by the SDK, which signs nothing
-//! when the node serves what is kept.
+//! only when the node serves what is kept, or a newer list that holds it, and
+//! no offered key waits for its revocation.
 
 use std::io::{Read, Write};
 

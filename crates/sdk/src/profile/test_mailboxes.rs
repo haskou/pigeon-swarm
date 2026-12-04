@@ -36,3 +36,17 @@ pub(in crate::profile) fn stored_seed(profile: &Profile) -> Result<Seed, Profile
     let seed = profile.vault.stored_seed(&profile.database);
     seed
 }
+
+/// Damages the sealed seed record of `profile`: one bit of the sealed bytes flips, so every open
+/// of the seed (`device_account`, and with it `Messenger::new`) fails with `SeedUnreadable`.
+pub(crate) fn damage_the_stored_seed(profile: &Profile) {
+    const SEALED_SEED_RECORD: &str = "seed.sealed.v1";
+    let mut sealed = profile
+        .database
+        .get(SEALED_SEED_RECORD)
+        .unwrap()
+        .unwrap()
+        .to_vec();
+    sealed[40] ^= 0x01;
+    profile.database.put(SEALED_SEED_RECORD, &sealed).unwrap();
+}

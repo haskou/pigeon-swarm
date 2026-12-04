@@ -12,7 +12,9 @@
 //! The held list is the one source of an active key: the observed set only denies (ADR 0027 section
 //! 2.1), so a key that only the observed set lists as not revoked has no row, and a key that only
 //! it holds as revoked is `Revoked`. "Revoked" is one predicate: a tombstone of the held list or
-//! [`ObservedSet::is_revoked`].
+//! [`ObservedSet::revokes`], a revoked entry of the observed set or its floor over the `added_at`
+//! of the held list that names the key (ADR 0011 point 7.2): a key that a full list dropped below
+//! its floor is `Revoked` while the held list still lists it.
 
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
@@ -130,7 +132,8 @@ pub(crate) fn rows_from(
             DeviceStatus::Standby(device_id) => (device_id, OwnDeviceState::Standby),
             DeviceStatus::Revoked(device_id) => (device_id, OwnDeviceState::Revoked),
         };
-        let state = if observed.is_revoked(&key) {
+        let added_at = held.added_at(&key).unwrap_or(u64::MAX);
+        let state = if observed.revokes(&key, added_at) {
             OwnDeviceState::Revoked
         } else {
             live_state

@@ -421,14 +421,8 @@ async fn a_profile_that_published_no_records_opens_no_connection() {
 }
 
 /// Polls `condition` until it holds; ends the test at [`DEADLINE`].
-async fn until(mut condition: impl FnMut() -> bool) {
-    timeout(&TokioTimer, DEADLINE, async {
-        while !condition() {
-            TokioTimer.sleep(Duration::from_millis(1)).await;
-        }
-    })
-    .await
-    .expect("the condition held before the deadline");
+async fn until(condition: impl FnMut() -> bool) {
+    crate::test_wait::until(DEADLINE, condition).await;
 }
 
 #[tokio::test(start_paused = true)]

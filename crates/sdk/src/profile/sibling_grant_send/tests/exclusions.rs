@@ -58,6 +58,55 @@ async fn a_sibling_the_account_revokes_gets_no_blob_and_the_active_one_does() {
     }
 }
 
+/// A full list that dropped sibling 2 below its floor revokes it (ADR 0011
+/// point 7.2), though the observation step dropped it from the observed set at
+/// once and the kept list or a stale node still lists it active: no blob, no
+/// one-time prekey spent, and the active sibling gets its blob. The floor 3 is
+/// above the version 2 that listed the sibling; a floor of 2 is not.
+#[tokio::test]
+async fn a_sibling_a_full_list_dropped_below_its_floor_gets_no_blob_and_the_active_one_does() {
+    type Learn = fn(&Household, Vec<u8>);
+    let cases: [(&str, Learn); 2] = [
+        (
+            "the_observed_set_dropped_it_and_the_kept_list_lists_it_active",
+            |home, list| home.learn(&list),
+        ),
+        (
+            "the_kept_list_adopted_the_full_list_and_a_stale_node_lists_it_active",
+            |home, list| {
+                home.learn(&list);
+                home.keep(&list);
+            },
+        ),
+    ];
+    for (case, learn) in cases {
+        let home = Household::new(3);
+        learn(&home, home.sign_full_list(50, 3, &[1, 3]));
+
+        let report = home.run().await.unwrap();
+
+        assert_eq!(stored_devices(&home), [3], "{case}");
+        assert_eq!(
+            home.bundle_fetches_of(2),
+            0,
+            "{case}: no one-time prekey spent"
+        );
+        assert_eq!(report.sent(), 1, "{case}");
+    }
+}
+
+/// The twin of the test above, with the floor at the version that listed the
+/// sibling: the floor does not cover it, so it still gets its blob.
+#[tokio::test]
+async fn a_sibling_listed_at_the_floor_of_a_full_list_still_gets_its_blob() {
+    let home = Household::new(3);
+    home.learn(&home.sign_full_list(50, 2, &[1, 3]));
+
+    home.run().await.unwrap();
+
+    assert_eq!(stored_devices(&home), [2, 3]);
+}
+
 #[tokio::test]
 async fn a_standby_key_of_a_sibling_id_gets_nothing_and_the_active_holder_gets_the_blob() {
     let home = Household::new(2);

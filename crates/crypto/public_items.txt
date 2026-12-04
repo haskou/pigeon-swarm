@@ -888,12 +888,14 @@ fn identity_records::device_list::observation::intended::IntendedDeviceList::int
 fn identity_records::device_list::observation::intended::IntendedDeviceList::intended_revocations(&self)->Vec<DeviceAuthPublicKey>
 fn identity_records::device_list::observation::intended::IntendedDeviceList::into_bytes(self)->Vec<u8>
 fn identity_records::device_list::observation::intended::RecordSigner<'_>::device_list_with_intent(&self,version:u64,devices:&DeviceSet,intent:&ListIntent<'_>,replaces:&[&VerifiedDeviceList])->Result<IntendedDeviceList,RecordError>
+fn identity_records::device_list::observation::observed_set::ObservedSet::added_at(&self,key:&DeviceAuthPublicKey)->Option<u64>
 fn identity_records::device_list::observation::observed_set::ObservedSet::from_bytes(bytes:&[u8],account_id:&AccountId,observation_full_version:Option<u64>)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::observed_set::ObservedSet::is_empty(&self)->bool
 fn identity_records::device_list::observation::observed_set::ObservedSet::is_revoked(&self,key:&DeviceAuthPublicKey)->bool
 fn identity_records::device_list::observation::observed_set::ObservedSet::keys(&self)->Vec<(DeviceId,DeviceAuthPublicKey,ObservedKeyState)>
 fn identity_records::device_list::observation::observed_set::ObservedSet::len(&self)->usize
 fn identity_records::device_list::observation::observed_set::ObservedSet::revoked_keys(&self)->Vec<DeviceAuthPublicKey>
+fn identity_records::device_list::observation::observed_set::ObservedSet::revokes(&self,key:&DeviceAuthPublicKey,added_at:u64)->bool
 fn identity_records::device_list::observation::observed_set::ObservedSet::status(&self,key:&DeviceAuthPublicKey)->Option<(DeviceId,ObservedKeyState)>
 fn identity_records::device_list::observation::observed_set::ObservedSet::to_bytes(&self)->Vec<u8>
 fn identity_records::device_list::observation::transition::ObservedTransition::account_creation(first:&VerifiedDeviceList,own_key:&DeviceAuthPublicKey)->Result<Self,ObservationError>

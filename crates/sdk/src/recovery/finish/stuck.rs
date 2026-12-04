@@ -17,7 +17,6 @@
 
 use std::path::Path;
 
-use pigeon_core::own_list::standing::{Standing, standing_of};
 use pigeon_crypto::{clock::Clock, error::RecordError};
 
 use super::{Intent, Removal, Settled, Settling, settle};
@@ -25,7 +24,7 @@ use crate::{
     directory::DirectoryClient,
     error::{RecordCause, SdkError},
     new_device_draft::resume_new_device_keys,
-    own_list::fetch_served,
+    own_list::served_shows_revoked as served_list_shows_revoked,
     port::{DirectoryConnector, DirectoryNode},
     profile::{
         NodeFaultCause, Profile, ProfileError, RemovalPreview,
@@ -169,7 +168,7 @@ impl RecoveryCandidate {
             );
         };
         let settled = if revocation_kept {
-            served_shows_revoked(&mut directory, &unfinished.context(&profile)?).await?
+            settled_by_served_list(&mut directory, &unfinished.context(&profile)?).await?
         } else {
             settle(
                 &mut directory,
@@ -290,21 +289,21 @@ fn require_stuck(profile: &Profile) -> Result<(), RecoveryError> {
 /// A verified list that `directory` serves shows the key of the profile
 /// revoked: the end of an exit whose revocation an earlier call kept. Signs
 /// nothing.
-async fn served_shows_revoked<N: DirectoryNode>(
+async fn settled_by_served_list<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     context: &ListingContext<'_>,
 ) -> Result<Settled, RecoveryError> {
-    let own_key = context.device_key;
-    let served = fetch_served(directory, context.profile, &context.subject()).await?;
-    match standing_of(
-        served.devices(),
-        context.profile.crypto_device_id(),
-        &own_key,
-    ) {
-        Standing::Revoked => Ok(Settled::KeyRevoked),
-        Standing::Absent | Standing::Shared | Standing::Alone => {
-            Err(RecoveryError::RevocationNotServed)
-        }
+    let shown = served_list_shows_revoked(
+        directory,
+        context.profile,
+        &context.subject(),
+        &context.device_key,
+    )
+    .await?;
+    if shown {
+        Ok(Settled::KeyRevoked)
+    } else {
+        Err(RecoveryError::RevocationNotServed)
     }
 }
 

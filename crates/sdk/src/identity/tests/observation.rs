@@ -36,7 +36,7 @@ fn list_with(created: &Created, version: u64, others: &[(u8, DeviceAuthPublicKey
     let own = created.identity.profile.signer().public_key().unwrap();
     let mut entries = vec![live(created.identity.profile.device_id().get(), own, 1)];
     entries.extend(others.iter().map(|(id, key)| live(*id, *key, 1)));
-    checkpoint_list(&identity, &identity_pq, version, (0, 0), &entries)
+    checkpoint_list(&identity, &identity_pq, version, 0, 0, &entries)
 }
 
 fn new_key() -> DeviceAuthPublicKey {

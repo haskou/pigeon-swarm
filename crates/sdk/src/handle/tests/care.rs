@@ -1,0 +1,413 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! How far each command may be cut short (ADR 0028 section 2.9, "Caller cancels"): the table of
+//! `Command::care`, the one place that classes it, and a dropped send that still completes.
+
+use std::{future::pending, time::Duration};
+
+use pigeon_crypto::clock::{Timer as _, timeout};
+use pigeon_platform::timer::TokioTimer;
+
+use super::{
+    fixture::{Home, network, roles, start, until, within},
+    net::{Net, Script},
+};
+use crate::{
+    ContactCard,
+    handle::{
+        GatePassword, LinkConfirmation, LinkingCodeText, OutgoingText,
+        command::{Command, Reply},
+        interrupts::{Care, Interrupts, Recheck},
+        lifecycle::lifecycle,
+        linking::OfferId,
+        receivers::{ReceiverId, ReceiverIds, Receivers},
+        wire::Slot,
+    },
+    profile::devices::own_observation::tests::Scene,
+};
+
+fn receiver() -> ReceiverId {
+    Receivers::<Net>::new(ReceiverIds::of_a_new_owner())
+        .admit(&network(b"public"))
+        .unwrap()
+}
+
+type Row = (&'static str, Command, Care);
+
+/// The commands of the messenger that name no receiver id but a card or a node.
+fn messenger_rows(card: &ContactCard) -> Vec<Row> {
+    let (network, roles, receiver) = (network(b"public"), roles(), receiver());
+    let card = || card.clone();
+    vec![
+        (
+            "ContactCard",
+            Command::ContactCard {
+                roles: Slot::new(roles.clone()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "PublishInbox",
+            Command::PublishInbox {
+                network: Slot::new(network.clone()),
+                roles: Slot::new(roles.clone()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "AddContact",
+            Command::AddContact {
+                card: Slot::new(card()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "Send",
+            Command::Send {
+                receiver: Slot::new(receiver),
+                card: Slot::new(card()),
+                network: Slot::new(network.clone()),
+                text: Slot::new(OutgoingText::new(b"text".to_vec()).unwrap()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "Accept",
+            Command::Accept {
+                receiver: Slot::new(receiver),
+                card: Slot::new(card()),
+                network: Slot::new(network.clone()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "ConfirmSenders",
+            Command::ConfirmSenders {
+                card: Slot::new(card()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "RunDueRotations",
+            Command::RunDueRotations {
+                network: Slot::new(network),
+                roles: Slot::new(roles),
+                reply: Reply::channel().0,
+            },
+            Care::Interruptible,
+        ),
+    ]
+}
+
+/// The commands that run no request: the re-check and the linking state.
+fn state_rows() -> Vec<Row> {
+    vec![
+        (
+            "RotationStatus",
+            Command::RotationStatus {
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "StartRecheck",
+            Command::StartRecheck {
+                networks: Slot::new(Vec::new()),
+                settings: Slot::new(crate::RecheckSettings::default()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "StopRecheck",
+            Command::StopRecheck {
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "LinkingStatus",
+            Command::LinkingStatus {
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "CancelLinking",
+            Command::CancelLinking {
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+    ]
+}
+
+/// The commands of the existing device's side of device linking.
+fn linking_rows() -> Vec<Row> {
+    let offer = OfferId::first(0);
+    vec![
+        (
+            "LinkOffer",
+            Command::LinkOffer {
+                code: Slot::new(LinkingCodeText::new("PSW1".to_owned()).unwrap()),
+                reply: Reply::channel().0,
+            },
+            Care::Interruptible,
+        ),
+        (
+            "LinkConfirm",
+            Command::LinkConfirm {
+                offer: Slot::new(offer),
+                how: Slot::new(LinkConfirmation::DisplayedMatch),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "LinkSend",
+            Command::LinkSend {
+                offer: Slot::new(offer),
+                password: Slot::new(GatePassword::new("password").unwrap()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "LinkConfirmAccountNumber",
+            Command::LinkConfirmAccountNumber {
+                offer: Slot::new(offer),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "LinkApplyReply",
+            Command::LinkApplyReply {
+                offer: Slot::new(offer),
+                roles: Slot::new(roles()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+    ]
+}
+
+/// The commands that name a receiver.
+fn receiver_rows() -> Vec<Row> {
+    let (receiver, wait) = (receiver(), std::time::Duration::from_secs(1));
+    vec![
+        (
+            "Poll",
+            Command::Poll {
+                receiver: Slot::new(receiver),
+                reply: Reply::channel().0,
+            },
+            Care::Interruptible,
+        ),
+        (
+            "PollLinking",
+            Command::PollLinking {
+                receiver: Slot::new(receiver),
+                reply: Reply::channel().0,
+            },
+            Care::Interruptible,
+        ),
+        (
+            "Receive",
+            Command::Receive {
+                receiver: Slot::new(receiver),
+                timeout: Slot::new(wait),
+                interval: Slot::new(wait),
+                reply: Reply::channel().0,
+            },
+            Care::Interruptible,
+        ),
+        (
+            "ConfirmDelivered",
+            Command::ConfirmDelivered {
+                receiver: Slot::new(receiver),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "LastMailboxError",
+            Command::LastMailboxError {
+                receiver: Slot::new(receiver),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "LastIntroError",
+            Command::LastIntroError {
+                receiver: Slot::new(receiver),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "CloseReceiver",
+            Command::CloseReceiver {
+                receiver: Slot::new(receiver),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+    ]
+}
+
+/// One command of every kind, with the care the table of ADR 0028 section 2.9 gives it.
+fn every_command(card: &ContactCard) -> Vec<Row> {
+    let mut rows = messenger_rows(card);
+    rows.extend(state_rows());
+    rows.extend(linking_rows());
+    rows.extend(receiver_rows());
+    rows
+}
+
+#[test]
+fn every_command_has_the_care_of_the_table() {
+    let scene = Scene::new();
+    let card = super::fixture::card_of(&scene.account_id());
+
+    let table = every_command(&card);
+
+    assert_eq!(table.len(), 24, "one row per command");
+    for (name, command, care) in table {
+        assert_eq!(command.care(), care, "{name}");
+    }
+}
+
+#[test]
+fn only_the_reads_the_rotation_run_and_the_offer_may_be_cut_short() {
+    let scene = Scene::new();
+    let card = super::fixture::card_of(&scene.account_id());
+
+    let cut: Vec<&str> = every_command(&card)
+        .into_iter()
+        .filter(|(_, command, _)| command.care() == Care::Interruptible)
+        .map(|(name, _, _)| name)
+        .collect();
+
+    assert_eq!(
+        cut,
+        [
+            "RunDueRotations",
+            "LinkOffer",
+            "Poll",
+            "PollLinking",
+            "Receive"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_send_whose_caller_left_still_completes_at_the_node() {
+    within(async {
+        let (home, script) = (Home::new(), Script::new());
+        let handle = start(&home, &script).await;
+        let receiver = handle
+            .publish_inbox(&network(b"public"), &roles())
+            .await
+            .unwrap();
+        let scene = Scene::new();
+        let card = super::fixture::card_of(&scene.account_id());
+        // The publication dialled the directory once already: only the dials at the address of
+        // the card are the send's own.
+        let passed_before = Script::count(&script.directory_passed);
+        let send_dials = || {
+            let at_card = super::fixture::card_address();
+            let dialled = script.dialled_at("directory");
+            dialled
+                .iter()
+                .filter(|address| **address == at_card)
+                .count()
+        };
+        script.hold_directory();
+        let sending = handle.send(
+            receiver,
+            &card,
+            &network(b"public"),
+            OutgoingText::new(b"never read".to_vec()).unwrap(),
+        );
+        until(|| send_dials() == 1).await;
+
+        drop(sending);
+        TokioTimer.sleep(STILL_RUNNING).await;
+        script.directory_gate.open();
+
+        until(|| Script::count(&script.directory_passed) == passed_before + 1).await;
+        assert!(
+            handle.rotation_status().await.is_ok(),
+            "the owner finished the send and serves on"
+        );
+    })
+    .await;
+}
+
+/// How long a command that must not end is given before the test calls it still running.
+const STILL_RUNNING: Duration = Duration::from_millis(100);
+
+/// The reasons that may cut a command short.
+#[derive(Clone, Copy)]
+enum Reason {
+    Shutdown,
+    CallerLeft,
+}
+
+/// A held operation (a run of due rotations behind a stalling node never ends by itself) driven
+/// under the signals of the session: `Some(None)` when it was cut short, `None` when it still ran
+/// after the time given.
+async fn drive_a_held_operation(care: Care, reason: Reason) -> Option<Option<()>> {
+    let (shared, shutdown, _end) = lifecycle();
+    let mut interrupts = Interrupts {
+        recheck: Recheck::stopped(),
+        shutdown,
+    };
+    let (mut reply, answer) = Reply::<Duration>::channel();
+    match reason {
+        Reason::Shutdown => shared.request_shutdown(),
+        Reason::CallerLeft => drop(answer),
+    }
+    timeout(
+        &TokioTimer,
+        STILL_RUNNING,
+        interrupts.drive(care, &mut reply, pending::<()>()),
+    )
+    .await
+    .ok()
+}
+
+#[tokio::test]
+async fn a_shutdown_or_a_caller_that_left_cuts_a_held_interruptible_command() {
+    within(async {
+        for reason in [Reason::Shutdown, Reason::CallerLeft] {
+            assert_eq!(
+                drive_a_held_operation(Care::Interruptible, reason).await,
+                Some(None),
+                "the held command is dropped at once, so close() returns without waiting for it"
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_shutdown_or_a_caller_that_left_never_cuts_a_whole_command() {
+    within(async {
+        for reason in [Reason::Shutdown, Reason::CallerLeft] {
+            assert_eq!(
+                drive_a_held_operation(Care::Whole, reason).await,
+                None,
+                "the command still runs after the signal"
+            );
+        }
+    })
+    .await;
+}

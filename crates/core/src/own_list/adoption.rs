@@ -24,7 +24,7 @@ use pigeon_crypto::{
     identity_records::device_list::DeviceStatus,
 };
 
-use super::VerifiedOwnList;
+use super::{VerifiedOwnList, offered::revoked_by};
 
 /// This device, as the rule needs it: its authentication key and the id the
 /// account listed it under when it was created or linked (the listing id).
@@ -182,15 +182,13 @@ fn active_holder(
     served: &VerifiedOwnList,
     this_device: &ThisDevice,
 ) -> Result<(), KeepReason> {
-    let revoked_by_the_floor = || {
-        held.devices()
-            .added_at(&this_device.key)
-            .is_some_and(|added_at| served.devices().revokes(&this_device.key, added_at))
-    };
+    let revoked = revoked_by(served.devices(), &this_device.key, |key| {
+        held.devices().added_at(key)
+    });
     match served.devices().status(&this_device.key) {
         Some(DeviceStatus::Active(id)) if id == this_device.listing_id => Ok(()),
         Some(DeviceStatus::Revoked(_)) => Err(KeepReason::ThisDeviceRevoked),
-        None if revoked_by_the_floor() => Err(KeepReason::ThisDeviceRevoked),
+        None if revoked => Err(KeepReason::ThisDeviceRevoked),
         Some(DeviceStatus::Active(_) | DeviceStatus::Standby(_)) | None => {
             Err(KeepReason::ThisDeviceNotActiveHolder)
         }

@@ -1,7 +1,0 @@
-error[E0451]: field `provisioning` of struct `PreActivationPermit` is private
-  --> tests/ui/fail/pre_activation_permit_by_struct_literal.rs:11:9
-   |
-10 |     PreActivationPermit {
-   |     ------------------- in this type
-11 |         provisioning: PhantomData,
-   |         ^^^^^^^^^^^^ private field

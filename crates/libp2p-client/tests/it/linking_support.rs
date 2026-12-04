@@ -191,7 +191,8 @@ async fn list_the_new_device(existing: &ExistingDevice<'_>, mailbox: &OwnMailbox
 /// path of the profile the activation wrote in `folder`.
 pub(crate) async fn link_new_device(
     existing: &ExistingDevice<'_>,
-    (address, folder): (&str, &Path),
+    address: &str,
+    folder: &Path,
     new_device_password: &str,
     expected_correspondents: usize,
 ) -> PathBuf {

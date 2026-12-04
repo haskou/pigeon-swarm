@@ -7,7 +7,9 @@ use std::{sync::Arc, time::Duration};
 
 use pigeon_core::account::Account;
 use pigeon_crypto::clock::Clock;
-use pigeon_crypto::{identity::IdentityPublicKey, registration_id::RegistrationId};
+use pigeon_crypto::{
+    identity::IdentityPublicKey, identity_records::AccountKeys, registration_id::RegistrationId,
+};
 use pigeon_libp2p_client::{
     Libp2pConnector,
     libp2p_node::{ClassN, ClassU, Libp2pNode},
@@ -36,6 +38,9 @@ pub fn roles_of(address: &str) -> NodeRoles {
 /// One account's first device: its profile, published at the node.
 pub struct Contact {
     pub profile: Profile,
+    pub account_id: pigeon_sdk::AccountId,
+    /// The public keys of the account in the form the lower crates take.
+    pub keys: AccountKeys,
     pub device: pigeon_sdk::DeviceId,
     /// The identity key the account's messages name in their clear header.
     pub identity: IdentityPublicKey,
@@ -47,13 +52,11 @@ impl Contact {
     /// reopened with its password alone.
     pub async fn published_at(address: &str) -> Self {
         let (confirmed, seed) = confirm_new_identity();
-        let identity_key =
+        let account =
             Account::from_seed_bytes(seed.canonical.as_bytes(), RegistrationId::generate())
-                .unwrap()
-                .identity()
-                .unwrap()
-                .public_key()
                 .unwrap();
+        let identity_key = account.identity().unwrap().public_key().unwrap();
+        let keys = account.keys().unwrap().clone();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
         let identity = confirmed
@@ -83,8 +86,11 @@ impl Contact {
         )
         .unwrap();
         let device = profile.device_id();
+        let account_id = profile.device_account().unwrap().account_id().unwrap();
         Self {
             profile,
+            account_id,
+            keys,
             device,
             identity: identity_key,
             _directory: directory,

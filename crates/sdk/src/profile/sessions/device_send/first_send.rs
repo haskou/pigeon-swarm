@@ -9,10 +9,10 @@
 //! answer, `NotFound` or an unverified list returns the error, adds nothing and
 //! keeps the message; only `DeviceNotActive` drops it. [`ListsFetched`] holds
 //! public device addresses only, added after a verified answer, never before.
-//! [`ListsFetched::record`] takes a [`VerifiedListFetch`] that only this module
-//! and `contact_fetch.rs` can build, each right after the answer it stands for.
-//! A node that withholds a newer list leaves the held list (residual of ADR
-//! 0014 section 2.9). The receive side is in
+//! [`ListsFetched::record`] takes a spent [`VerifiedListFetch`] that only this
+//! module and `contact_fetch.rs` can build, each right after the answer it
+//! stands for. A node that withholds a newer list leaves the held list
+//! (residual of ADR 0014 section 2.9). The receive side is in
 //! `pigeon_core::send::fetched_lists`.
 
 use std::sync::Arc;
@@ -52,8 +52,9 @@ pub(super) struct LearnedInSend<'send> {
 }
 
 /// The proof that a verified answer fetched the `DeviceList` of the device at
-/// `address` in this open: what `ListsFetched::record` takes. Public only for
-/// the compile-fail test; no `Default`, `Clone`, `Copy`, `Debug`, `Display` or
+/// `address` in this open. Spending it (`VerifiedListFetch::spend`) gives the
+/// `SpentListFetch` that `ListsFetched::record` takes. Public only for the
+/// compile-fail test; no `Default`, `Clone`, `Copy`, `Debug`, `Display` or
 /// `Serialize`. Field and constructor carry no visibility modifier on purpose:
 /// do not widen them.
 pub struct VerifiedListFetch {
@@ -71,10 +72,23 @@ impl VerifiedListFetch {
     }
 }
 
-impl From<VerifiedListFetch> for SessionRecordAddress {
+/// What `ListsFetched::record` takes: the address of a [`VerifiedListFetch`]
+/// that was spent. Only this module makes one, from a proof. No `Default`,
+/// `Clone`, `Copy`, `Debug`, `Display` or `Serialize` (held by `tests.rs`). The
+/// field and the constructor carry no visibility modifier on purpose: do not
+/// widen them.
+pub(crate) struct SpentListFetch(SessionRecordAddress);
+
+impl From<SpentListFetch> for SessionRecordAddress {
+    fn from(spent: SpentListFetch) -> Self {
+        spent.0
+    }
+}
+
+impl VerifiedListFetch {
     /// Spends the proof: the address it stands for.
-    fn from(proof: VerifiedListFetch) -> Self {
-        proof.address
+    fn spend(self) -> SpentListFetch {
+        SpentListFetch(self.address)
     }
 }
 
@@ -100,7 +114,7 @@ impl Profile {
             .holder_of(device_id)
             .ok_or(DirectoryError::DeviceNotActive)?;
         pin_holder(learned.chosen, remote)?;
-        let peer = SessionPeer::new(read.contact.identity_doc().keys(), &remote)?;
+        let peer = SessionPeer::new(read.contact.identity_doc_crypto().keys(), &remote)?;
         match self.stored_session(account, &peer, clock)? {
             // No row: the resolution that follows fetches the records itself.
             Stored::Absent => Ok((read, None)),
@@ -116,7 +130,7 @@ impl Profile {
                     .await?;
                 // R3: the list the node served confirms, and the contact it made
                 // is the one the rest of the round reads.
-                let peer = read.contact.account_id();
+                let peer = read.contact.account_id_crypto();
                 let own = OwnAccount::of_profile(self);
                 let list = fetched_once(learned.fetched, directory, peer, &own).await?;
                 let confirmed =
@@ -145,7 +159,7 @@ impl Profile {
         if self.lists_fetched.holds(&SessionRecordAddress::of(&held)?) {
             return Ok(read);
         }
-        let peer = read.contact.account_id();
+        let peer = read.contact.account_id_crypto();
         let own = OwnAccount::of_profile(self);
         let list = fetched_once(learned.fetched, directory, peer, &own).await?;
         let stored = self.accept_answers_into_basis(
@@ -158,7 +172,8 @@ impl Profile {
             .holder_of(device_id)
             .ok_or(DirectoryError::DeviceNotActive)?;
         pin_holder(learned.chosen, holder)?;
-        self.lists_fetched.record(VerifiedListFetch::of(&holder)?);
+        self.lists_fetched
+            .record(VerifiedListFetch::of(&holder)?.spend());
         Ok(stored)
     }
 
@@ -189,7 +204,10 @@ impl Profile {
     /// which only the resolution builds after it stored what the answer taught.
     pub(super) fn record_resolved_list(&self, resolved: &Resolved) {
         if let Ok(proof) = VerifiedListFetch::of(&resolved.device) {
-            self.lists_fetched.record(proof);
+            self.lists_fetched.record(proof.spend());
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

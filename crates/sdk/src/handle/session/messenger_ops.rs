@@ -2,8 +2,6 @@
 //! The commands that run on the messenger of the owner thread and name no receiver: each calls the
 //! one method of [`Messenger`](crate::Messenger) it stands for, and nothing else.
 
-use pigeon_crypto::account::AccountId;
-
 use super::Session;
 use crate::{
     ContactCard, NetworkId, NodeRoles, PendingRotation, RecheckSettings,
@@ -11,6 +9,7 @@ use crate::{
         command::Reply, error::HandleError, interrupts::Care, payload::LinkingStatus,
         receivers::ReceiverId, wire::Slot,
     },
+    identifiers::AccountId,
     messenger::{AddedContact, RotationGrantDelivery, RotationRunReport},
     own_recheck::NetworkNodes,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},

@@ -48,7 +48,7 @@ fn the_notice_of_k(profile: &Profile, story: &Story) -> ContactDeviceNotice {
     let mut pending = profile.pending_contact_device_notices().unwrap();
     assert_eq!(pending.len(), 1);
     let notice = pending.remove(0);
-    assert_eq!(notice.account_id(), &story.alice.account_id());
+    assert_eq!(notice.account_id().to_crypto(), story.alice.account_id());
     assert_eq!(notice.device_id(), SdkDeviceId::from_crypto(device(2)));
     assert_eq!(
         notice.key().serialize(),
@@ -135,9 +135,14 @@ fn a_learned_revocation_shows_one_notice_and_keeps_the_safety_number() {
     assert_eq!(removal_in(&mut events), vec![notice]);
     assert!(events.try_next().is_none());
     assert_eq!(identity_of(&profile, &story), identity_before);
-    assert_eq!(learned.account_id(), &story.alice.account_id());
+    assert_eq!(learned.account_id().to_crypto(), story.alice.account_id());
     // The contact's other device is not blocked.
-    assert!(learned.device_list().active_device(device(1)).is_some());
+    assert!(
+        learned
+            .device_list_crypto()
+            .active_device(device(1))
+            .is_some()
+    );
 }
 
 #[test]
@@ -156,7 +161,12 @@ fn a_revocation_learned_from_a_newer_list_shows_the_same_notice() {
     let notice = the_notice_of_k(&profile, &story);
     assert_eq!(removal_in(&mut events), vec![notice]);
     assert_eq!(identity_of(&profile, &story), identity_before);
-    assert!(learned.device_list().active_device(device(1)).is_some());
+    assert!(
+        learned
+            .device_list_crypto()
+            .active_device(device(1))
+            .is_some()
+    );
 }
 
 // D2
@@ -195,13 +205,13 @@ fn two_removed_keys_raise_two_notices_in_one_event() {
     let doc = alice.identity_doc(1, &[PUBLIC]);
     let main = alice.device_list(20, &alice.first_devices());
     profile
-        .accept_contact(&alice.account_id(), &doc, &main)
+        .accept_contact_crypto(&alice.account_id(), &doc, &main)
         .unwrap();
     let mut events = events_of(&profile);
     let (stale, revoked) = revoking_many_keys(&alice, 10, 2);
 
     profile
-        .accept_contact(&alice.account_id(), &doc, &stale)
+        .accept_contact_crypto(&alice.account_id(), &doc, &stale)
         .unwrap();
 
     let mut expected: Vec<Vec<u8>> = revoked
@@ -231,16 +241,16 @@ fn a_later_revocation_adds_its_notice_beside_the_pending_one() {
     let doc = alice.identity_doc(1, &[PUBLIC]);
     let main = alice.device_list(20, &alice.first_devices());
     profile
-        .accept_contact(&alice.account_id(), &doc, &main)
+        .accept_contact_crypto(&alice.account_id(), &doc, &main)
         .unwrap();
     let (first, _) = revoking_many_keys(&alice, 10, 1);
     let (second, _) = revoking_many_keys(&alice, 9, 1);
 
     profile
-        .accept_contact(&alice.account_id(), &doc, &first)
+        .accept_contact_crypto(&alice.account_id(), &doc, &first)
         .unwrap();
     profile
-        .accept_contact(&alice.account_id(), &doc, &second)
+        .accept_contact_crypto(&alice.account_id(), &doc, &second)
         .unwrap();
 
     assert_eq!(pending_count(&profile), 2);
@@ -494,11 +504,11 @@ fn acknowledging_one_notice_keeps_the_others_of_the_contact_and_of_another_conta
     let doc = alice.identity_doc(1, &[PUBLIC]);
     let main = alice.device_list(20, &alice.first_devices());
     profile
-        .accept_contact(&alice.account_id(), &doc, &main)
+        .accept_contact_crypto(&alice.account_id(), &doc, &main)
         .unwrap();
     let (stale, _) = revoking_many_keys(&alice, 10, 2);
     profile
-        .accept_contact(&alice.account_id(), &doc, &stale)
+        .accept_contact_crypto(&alice.account_id(), &doc, &stale)
         .unwrap();
     let bob = Story::of(Person::new(BOB_SEED));
     bob.accept(&profile, &bob.listing_v6).unwrap();
@@ -507,7 +517,7 @@ fn acknowledging_one_notice_keeps_the_others_of_the_contact_and_of_another_conta
     assert_eq!(all.len(), 3);
     let alices: Vec<&ContactDeviceNotice> = all
         .iter()
-        .filter(|notice| notice.account_id() == &alice.account_id())
+        .filter(|notice| notice.account_id().to_crypto() == alice.account_id())
         .collect();
     assert_eq!(alices.len(), 2);
 
@@ -521,7 +531,7 @@ fn acknowledging_one_notice_keeps_the_others_of_the_contact_and_of_another_conta
     assert!(kept.contains(alices[1]));
     assert!(
         kept.iter()
-            .any(|notice| notice.account_id() == &bob.alice.account_id())
+            .any(|notice| notice.account_id().to_crypto() == bob.alice.account_id())
     );
 }
 
@@ -566,7 +576,7 @@ impl SharedClassicalKey {
         )
         .unwrap();
         profile
-            .accept_contact(&self.account_id(), &self.doc, &list)
+            .accept_contact_crypto(&self.account_id(), &self.doc, &list)
             .unwrap();
     }
 }
@@ -609,7 +619,7 @@ fn two_contacts_that_share_a_classical_key_each_get_only_their_own_notice() {
     let key_of = |account: &AccountId| -> Vec<[u8; 33]> {
         pending
             .iter()
-            .filter(|notice| notice.account_id() == account)
+            .filter(|notice| notice.account_id().to_crypto() == *account)
             .map(|notice| notice.key().serialize())
             .collect()
     };
@@ -682,11 +692,11 @@ fn a_malformed_notices_record_is_refused_when_read_and_when_a_revocation_would_r
     let doc = alice.identity_doc(1, &[PUBLIC]);
     let main = alice.device_list(20, &alice.first_devices());
     profile
-        .accept_contact(&alice.account_id(), &doc, &main)
+        .accept_contact_crypto(&alice.account_id(), &doc, &main)
         .unwrap();
     let (first, _) = revoking_many_keys(&alice, 10, 1);
     profile
-        .accept_contact(&alice.account_id(), &doc, &first)
+        .accept_contact_crypto(&alice.account_id(), &doc, &first)
         .unwrap();
     let (name, mut record) = stored_notices(&profile);
     // A trailing byte: not what the store writes.
@@ -695,7 +705,7 @@ fn a_malformed_notices_record_is_refused_when_read_and_when_a_revocation_would_r
     let (second, _) = revoking_many_keys(&alice, 9, 1);
 
     let read = profile.pending_contact_device_notices();
-    let raised = profile.accept_contact(&alice.account_id(), &doc, &second);
+    let raised = profile.accept_contact_crypto(&alice.account_id(), &doc, &second);
 
     let refused = SdkError::Store(StoreCause(StoreError::Contact(
         ContactError::ContactDeviceNoticesMalformed,
@@ -744,11 +754,11 @@ fn a_planted_record_at_the_cap_whose_keys_the_contact_does_not_hold_is_counted_a
     let doc = alice.identity_doc(1, &[PUBLIC]);
     let main = alice.device_list(20, &alice.first_devices());
     profile
-        .accept_contact(&alice.account_id(), &doc, &main)
+        .accept_contact_crypto(&alice.account_id(), &doc, &main)
         .unwrap();
     let (first, _) = revoking_many_keys(&alice, 10, 1);
     profile
-        .accept_contact(&alice.account_id(), &doc, &first)
+        .accept_contact_crypto(&alice.account_id(), &doc, &first)
         .unwrap();
     let (name, _) = stored_notices(&profile);
     // A record at the cap whose keys are not in the revoked set: the writer
@@ -763,7 +773,7 @@ fn a_planted_record_at_the_cap_whose_keys_the_contact_does_not_hold_is_counted_a
     let (second, newly) = revoking_many_keys(&alice, 9, 1);
 
     profile
-        .accept_contact(&alice.account_id(), &doc, &second)
+        .accept_contact_crypto(&alice.account_id(), &doc, &second)
         .unwrap();
 
     let named: Vec<[u8; 33]> = profile

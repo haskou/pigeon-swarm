@@ -108,7 +108,7 @@ impl Profile {
         let Ok(Some(read)) = self.read_contact(sender.account_id()) else {
             return;
         };
-        let Ok(peer) = SessionPeer::new(read.contact.identity_doc().keys(), &sender) else {
+        let Ok(peer) = SessionPeer::new(read.contact.identity_doc_crypto().keys(), &sender) else {
             return;
         };
         let Ok(Stored::NotConfirmed(mut conversation)) = self.stored_session(account, &peer, clock)

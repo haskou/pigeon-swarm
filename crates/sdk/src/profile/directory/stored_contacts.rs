@@ -12,6 +12,7 @@ use pigeon_store::{
     error::{ContactError, StoreError},
 };
 
+use crate::identifiers::AccountId as SdkAccountId;
 use crate::profile::{
     Profile,
     directory::{contact_device_notices, revoked_rows, trust::mark_identity_change_in},
@@ -47,8 +48,21 @@ impl Profile {
     /// # Errors
     /// [`SdkError::PeerRecord`] when a stored record no longer verifies;
     /// [`SdkError::Store`] for a record the store cannot read.
-    pub fn contact(&self, account_id: &AccountId) -> Result<Option<StoredContact>, SdkError> {
+    pub(crate) fn contact_crypto(
+        &self,
+        account_id: &AccountId,
+    ) -> Result<Option<StoredContact>, SdkError> {
         Ok(self.read_contact(account_id)?.map(|read| read.contact))
+    }
+
+    /// The contact stored for `account_id`, with both records verified again,
+    /// or `None` when the profile has none.
+    ///
+    /// # Errors
+    /// [`SdkError::PeerRecord`] when a stored record no longer verifies;
+    /// [`SdkError::Store`] for a record the store cannot read.
+    pub fn contact(&self, account_id: &SdkAccountId) -> Result<Option<StoredContact>, SdkError> {
+        self.contact_crypto(account_id.as_crypto())
     }
 
     /// The contact stored for `account_id` with the record it was read from;
@@ -118,7 +132,7 @@ impl Profile {
     ) -> Result<(), SdkError> {
         let newly_revoked = revoked_rows::newly_revoked_by_store(Some(basis), basis);
         self.store_record_with(
-            basis.contact.account_id(),
+            basis.contact.account_id_crypto(),
             Some(&basis.record),
             &basis.record,
             &newly_revoked,
@@ -167,13 +181,31 @@ impl Profile {
     /// # Errors
     /// `PeerRecord`, `PeerEquivocation`, `Store` (`ContactRevokedKeysFull`,
     /// `ContactChanged`).
-    pub fn accept_contact(
+    pub(crate) fn accept_contact_crypto(
         &self,
         account_id: &AccountId,
         identity_doc: &[u8],
         device_list: &[u8],
     ) -> Result<StoredContact, SdkError> {
         self.accept_contact_answers(account_id, &[(identity_doc, device_list)])
+    }
+
+    /// Stores the `IdentityDoc` and `DeviceList` bytes a node served for
+    /// `account_id` as the contact's last accepted records in one
+    /// compare-and-swap. A `DeviceList` goes first to the stale step (ADR 0011
+    /// section 2.6, points 6.1, 6.2): an older list or a fork stores only what
+    /// it revoked, a fork returns `PeerEquivocation`.
+    ///
+    /// # Errors
+    /// `PeerRecord`, `PeerEquivocation`, `Store` (`ContactRevokedKeysFull`,
+    /// `ContactChanged`).
+    pub fn accept_contact(
+        &self,
+        account_id: &SdkAccountId,
+        identity_doc: &[u8],
+        device_list: &[u8],
+    ) -> Result<StoredContact, SdkError> {
+        self.accept_contact_crypto(account_id.as_crypto(), identity_doc, device_list)
     }
 
     /// Every answer of a fetch that asked several nodes, accepted for

@@ -27,6 +27,7 @@ use pigeon_store::{
     error::{ContactError, StoreError},
 };
 
+use crate::identifiers::AccountId as SdkAccountId;
 use crate::profile::Profile;
 use crate::{
     contact_card::ContactCard,
@@ -77,9 +78,20 @@ impl Profile {
     /// # Errors
     /// [`SdkError::Store`]: `TrustMalformed` for a stored record that is not
     /// canonical (never read as unverified), `Sqlite`.
-    pub fn contact_trust(&self, peer: &AccountId) -> Result<ContactTrust, SdkError> {
+    pub(crate) fn contact_trust_crypto(&self, peer: &AccountId) -> Result<ContactTrust, SdkError> {
         let read = trust::load(&self.database, peer)?;
         Ok(ContactTrust::of_read(&read))
+    }
+
+    /// The trust state of `peer`: no record is unverified and not changed. It
+    /// asks for no contact, so a mark written for a held contact reads the same
+    /// whatever else the profile holds. Computes no safety number.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`]: `TrustMalformed` for a stored record that is not
+    /// canonical (never read as unverified), `Sqlite`.
+    pub fn contact_trust(&self, peer: &SdkAccountId) -> Result<ContactTrust, SdkError> {
+        self.contact_trust_crypto(peer.as_crypto())
     }
 
     /// The account of the contact this profile holds for the account `card`
@@ -90,8 +102,55 @@ impl Profile {
     /// # Errors
     /// `SdkError::Store`: `ContactMalformed` for a stored contact that gives no
     /// account.
-    pub fn held_contact_account(&self, card: &ContactCard) -> Result<Option<AccountId>, SdkError> {
+    pub(crate) fn held_contact_account_crypto(
+        &self,
+        card: &ContactCard,
+    ) -> Result<Option<AccountId>, SdkError> {
         Ok(held_account_of_claim(&self.database, card.account_bytes())?)
+    }
+
+    /// The account of the contact this profile holds for the account `card`
+    /// claims, or `None`: the id that `verify_contact`, `reconfirm_contact` and
+    /// `contact_trust` take. It comes from the stored contact, never from the
+    /// claim alone (spec section 3.13.7). Writes nothing and reads no node.
+    ///
+    /// # Errors
+    /// `SdkError::Store`: `ContactMalformed` for a stored contact that gives no
+    /// account.
+    pub fn held_contact_account(
+        &self,
+        card: &ContactCard,
+    ) -> Result<Option<SdkAccountId>, SdkError> {
+        Ok(self
+            .held_contact_account_crypto(card)?
+            .map(SdkAccountId::from_crypto))
+    }
+
+    /// Records `peer` as verified, if `typed` is the safety number of the own
+    /// account and the contact (see the module documentation).
+    ///
+    /// Verifying a contact that is already verified, after the number matches,
+    /// changes nothing. The Verified bit set here survives an identity change.
+    ///
+    /// # Errors
+    /// [`TrustError::NotAContact`] when the profile holds no contact for `peer`
+    /// or its keys are not those of `peer`; [`TrustError::ReconfirmRequired`]
+    /// for a contact marked changed; [`TrustError::NumberMismatch`] when
+    /// `typed` is not the number (nothing is written); [`TrustError::Retry`]
+    /// when another handle wrote the state in between; [`TrustError::Sdk`] for
+    /// a contact or record that cannot be read (`TrustMalformed` included) and
+    /// a number that cannot be derived.
+    pub(crate) fn verify_contact_crypto(
+        &self,
+        account: &DeviceAccount,
+        peer: &AccountId,
+        typed: &str,
+    ) -> Result<(), TrustError> {
+        let contact = self.contact_crypto(peer)?.ok_or(TrustError::NotAContact)?;
+        let read = trust::load(&self.database, peer).map_err(SdkError::from)?;
+        let check = number_check(account, &contact, typed)?;
+        let verdict = rules::decide(&read, TrustStep::Verify(check)).map_err(trust_error)?;
+        self.write_trust(verdict)
     }
 
     /// Records `peer` as verified, if `typed` is the safety number of the own
@@ -111,13 +170,34 @@ impl Profile {
     pub fn verify_contact(
         &self,
         account: &DeviceAccount,
+        peer: &SdkAccountId,
+        typed: &str,
+    ) -> Result<(), TrustError> {
+        self.verify_contact_crypto(account, peer.as_crypto(), typed)
+    }
+
+    /// The user reconfirms a contact marked changed: if `typed` is its safety
+    /// number, the contact stays verified, the mark is cleared and the changed
+    /// identity key is recorded as acknowledged, so it is not marked again. The
+    /// number is the one the contact had before (see the module documentation).
+    ///
+    /// # Errors
+    /// [`TrustError::NotAContact`] when the profile holds no contact for
+    /// `peer`; [`TrustError::NotChanged`] for a contact that is not marked
+    /// changed; [`TrustError::NumberMismatch`] when `typed` is not the number
+    /// (the mark is kept and nothing is written); [`TrustError::Retry`] when
+    /// another handle wrote the state in between (the mark is kept);
+    /// [`TrustError::Sdk`] as for [`Profile::verify_contact`].
+    pub(crate) fn reconfirm_contact_crypto(
+        &self,
+        account: &DeviceAccount,
         peer: &AccountId,
         typed: &str,
     ) -> Result<(), TrustError> {
-        let contact = self.contact(peer)?.ok_or(TrustError::NotAContact)?;
+        let contact = self.contact_crypto(peer)?.ok_or(TrustError::NotAContact)?;
         let read = trust::load(&self.database, peer).map_err(SdkError::from)?;
         let check = number_check(account, &contact, typed)?;
-        let verdict = rules::decide(&read, TrustStep::Verify(check)).map_err(trust_error)?;
+        let verdict = rules::decide(&read, TrustStep::Reconfirm(check)).map_err(trust_error)?;
         self.write_trust(verdict)
     }
 
@@ -136,14 +216,10 @@ impl Profile {
     pub fn reconfirm_contact(
         &self,
         account: &DeviceAccount,
-        peer: &AccountId,
+        peer: &SdkAccountId,
         typed: &str,
     ) -> Result<(), TrustError> {
-        let contact = self.contact(peer)?.ok_or(TrustError::NotAContact)?;
-        let read = trust::load(&self.database, peer).map_err(SdkError::from)?;
-        let check = number_check(account, &contact, typed)?;
-        let verdict = rules::decide(&read, TrustStep::Reconfirm(check)).map_err(trust_error)?;
-        self.write_trust(verdict)
+        self.reconfirm_contact_crypto(account, peer.as_crypto(), typed)
     }
 
     /// The gate of a send to `peer` (`rules::send_gate`): one read of the
@@ -249,7 +325,7 @@ fn number_check<'a>(
     let own = account.account().keys().map_err(SdkError::from)?;
     Ok(NumberCheck {
         own,
-        contact: contact.identity_doc().keys(),
+        contact: contact.identity_doc_crypto().keys(),
         typed,
     })
 }

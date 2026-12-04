@@ -152,7 +152,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         if roles.is_split() {
             addresses.push(roles.named().to_owned());
         }
-        Ok(ContactCard::new(&self.account.account_id()?, &addresses)?)
+        Ok(ContactCard::new_crypto(
+            &self.account.account_id_crypto()?,
+            &addresses,
+        )?)
     }
 
     /// Reads the own intro queue of this device at `address` once and drops what

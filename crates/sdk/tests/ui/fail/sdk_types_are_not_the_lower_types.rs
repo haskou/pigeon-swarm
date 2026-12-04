@@ -126,7 +126,7 @@ fn _t27(v: pigeon_sdk::error::PeerBundleCause) -> pigeon_crypto::error::Director
     v
 }
 
-fn _t28(v: pigeon_sdk::error::PeerRecordKind) -> pigeon_proto::directory::RecordKind {
+fn _t28(v: pigeon_sdk::RecordKind) -> pigeon_proto::directory::RecordKind {
     v
 }
 
@@ -153,6 +153,62 @@ fn _t33(v: pigeon_sdk::error::SeedCause) -> pigeon_crypto::error::SeedError {
 }
 
 fn _t34(v: pigeon_sdk::error::StoreCause) -> pigeon_store::error::StoreError {
+    v
+}
+
+fn _t35(v: pigeon_sdk::error::IdentityKeyCause) -> pigeon_crypto::error::IdentityKeyError {
+    v
+}
+
+fn _t36(v: pigeon_sdk::error::KdfCause) -> pigeon_crypto::kdf::KdfError {
+    v
+}
+
+fn _t37(
+    v: pigeon_sdk::error::RecordEncodingCause,
+) -> pigeon_proto::identity_records::RecordEncodingError {
+    v
+}
+
+fn _t38(v: pigeon_sdk::AccountId) -> pigeon_crypto::account::AccountId {
+    v
+}
+
+fn _t39(v: pigeon_sdk::IdentityPublicKey) -> pigeon_crypto::identity::IdentityPublicKey {
+    v
+}
+
+fn _t40(v: pigeon_sdk::IdentityPqPublicKey) -> pigeon_crypto::identity_pq::IdentityPqPublicKey {
+    v
+}
+
+fn _t41(v: pigeon_sdk::AccountKeys) -> pigeon_crypto::identity_records::AccountKeys {
+    v
+}
+
+fn _t42(
+    v: pigeon_sdk::LinkingTemporaryId,
+) -> pigeon_crypto::identity_records::linking_bundle::temporary_id::LinkingTemporaryId {
+    v
+}
+
+fn _t43(
+    v: pigeon_sdk::VerifiedIdentityDoc,
+) -> pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc {
+    v
+}
+
+fn _t44(
+    v: pigeon_sdk::VerifiedDeviceList,
+) -> pigeon_crypto::identity_records::device_list::VerifiedDeviceList {
+    v
+}
+
+fn _t45(v: pigeon_sdk::DeviceSet) -> pigeon_crypto::identity_records::device_list::DeviceSet {
+    v
+}
+
+fn _t46(v: pigeon_sdk::RemoteDevice) -> pigeon_crypto::identity_records::device_list::RemoteDevice {
     v
 }
 

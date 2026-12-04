@@ -3,8 +3,8 @@
 
 - Status: **Accepted**. A technical-director decision within a project decision, "Platforms" and the S1 row of §8.
   A gate that fails reopens this ADR. The security-lead reviews the gates that touch keys (G3, G6).
-- Spec: `docs/architecture/v1-design.md` §1 (Platforms), §2.1 (`store`), §2.2, §3.3.8, §4.2.8, §6.1,
-  §7.2 (F24), §8 (S1, S3, S5), §9 (the web is less secure). The gates and the wasm settings
+- Spec: `docs/architecture/v1-design.md` §2.1 (`store`), §2.2,
+  §7.2 (F24), §9 (the web is less secure). The gates and the wasm settings
   are the values of this ADR: sections 2.4 and 2.5.
 - Inputs: spike S1 report (primary), S2 §4.2 item 4, S3 (d), S4 §3.3 and §7 item 7, S5, S6 §4 (the reports are
   not in the repository)

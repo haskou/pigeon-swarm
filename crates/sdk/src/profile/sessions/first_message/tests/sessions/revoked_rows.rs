@@ -178,7 +178,7 @@ async fn a_lost_swap_of_the_contact_keeps_the_row_of_the_key() {
     let other = OtherHandle::of(&bob, &alice);
     other
         .profile
-        .accept_contact(
+        .accept_contact_crypto(
             &alice.account_id(),
             &alice.identity_doc,
             &alices_list(&alice, FIRST_VERSION + 1, &alices_devices(&alice)),
@@ -251,11 +251,15 @@ async fn a_floor_that_omits_the_key_deletes_its_bound_session_as_a_tombstone_doe
     let (alice, bob) = bob_bound_alices_first_message().await;
     assert_eq!(bob.row_for(&alice).unwrap()[0], BOUND_NOT_CONFIRMED);
     let key = key_of(&alice);
-    let held = bob.profile.contact(&alice.account_id()).unwrap().unwrap();
-    let added_at = held.device_list().devices().added_at(&key).unwrap();
+    let held = bob
+        .profile
+        .contact_crypto(&alice.account_id())
+        .unwrap()
+        .unwrap();
+    let added_at = held.device_list_crypto().devices().added_at(&key).unwrap();
     // A newer list whose floor is above the key's `added_at` and that omits
     // it: the floor revokes it and leaves no tombstone (spec 3.10.4 point 7.2).
-    let version = held.device_list().version() + 1;
+    let version = held.device_list_crypto().version() + 1;
     let newcomer = pigeon_crypto::mothers::device_auth_public_key();
     let other_id = alice.account.device_id().get() % 100 + 1;
     let list = test_signing::checkpoint_list(
@@ -269,9 +273,13 @@ async fn a_floor_that_omits_the_key_deletes_its_bound_session_as_a_tombstone_doe
 
     let contact = learn(&bob, &alice, &list).unwrap();
 
-    assert_eq!(contact.device_list().version(), version, "the newer list");
     assert_eq!(
-        contact.device_list().devices().status(&key),
+        contact.device_list_crypto().version(),
+        version,
+        "the newer list"
+    );
+    assert_eq!(
+        contact.device_list_crypto().devices().status(&key),
         None,
         "no tombstone"
     );

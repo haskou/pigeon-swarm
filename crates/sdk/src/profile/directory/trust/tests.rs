@@ -84,7 +84,7 @@ impl Scene {
     fn contact(&self, seed: &[u8; 64]) -> Peer {
         let peer = Peer::new(seed);
         self.profile
-            .accept_contact(&peer.id, &peer.doc(1), &peer.list(1, &peer.first_devices()))
+            .accept_contact_crypto(&peer.id, &peer.doc(1), &peer.list(1, &peer.first_devices()))
             .unwrap();
         peer
     }
@@ -112,11 +112,13 @@ impl Scene {
     }
 
     fn verify(&self, peer: &Peer, typed: &str) -> Result<(), TrustError> {
-        self.profile.verify_contact(&self.owner, &peer.id, typed)
+        self.profile
+            .verify_contact_crypto(&self.owner, &peer.id, typed)
     }
 
     fn reconfirm(&self, peer: &Peer, typed: &str) -> Result<(), TrustError> {
-        self.profile.reconfirm_contact(&self.owner, &peer.id, typed)
+        self.profile
+            .reconfirm_contact_crypto(&self.owner, &peer.id, typed)
     }
 
     /// The number the contact shows on its own side, from both accounts' keys.
@@ -126,7 +128,7 @@ impl Scene {
     }
 
     fn trust(&self, peer: &Peer) -> ContactTrust {
-        self.profile.contact_trust(&peer.id).unwrap()
+        self.profile.contact_trust_crypto(&peer.id).unwrap()
     }
 }
 
@@ -271,7 +273,7 @@ fn an_absent_record_reads_unverified() {
     assert!(!scene.trust(&alice).verified());
     assert!(!scene.trust(&alice).changed());
     assert_eq!(
-        scene.profile.contact_trust(&stranger.id),
+        scene.profile.contact_trust_crypto(&stranger.id),
         Ok(ContactTrust::default())
     );
 }
@@ -291,7 +293,7 @@ fn a_malformed_trust_record_is_a_typed_error_and_never_unverified() {
     )));
 
     assert_eq!(
-        scene.profile.contact_trust(&alice.id),
+        scene.profile.contact_trust_crypto(&alice.id),
         Err(malformed.clone())
     );
     let number = scene.number_of(&alice).to_string();
@@ -388,12 +390,12 @@ fn the_number_is_unchanged_by_a_revocation_a_newer_list_and_a_newer_doc_of_the_s
 
     scene
         .profile
-        .accept_contact(&alice.id, &alice.doc(2), &alice.list(2, &devices))
+        .accept_contact_crypto(&alice.id, &alice.doc(2), &alice.list(2, &devices))
         .unwrap();
 
-    let contact = scene.profile.contact(&alice.id).unwrap().unwrap();
+    let contact = scene.profile.contact_crypto(&alice.id).unwrap().unwrap();
     let own = scene.owner.account().keys().unwrap();
-    let after = SafetyNumber::between(own, contact.identity_doc().keys()).unwrap();
+    let after = SafetyNumber::between(own, contact.identity_doc_crypto().keys()).unwrap();
     assert_eq!(after.digits(), before);
     scene.verify(&alice, &before).unwrap();
     assert!(scene.trust(&alice).verified());
@@ -484,7 +486,7 @@ fn verifying_a_reconfirmed_contact_again_keeps_the_acknowledged_key() {
 
 /// A contact card naming `peer`'s account and one node: only its claim is read.
 fn card_of(peer: &Peer) -> ContactCard {
-    ContactCard::new(
+    ContactCard::new_crypto(
         &peer.id,
         &[
             "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA"
@@ -511,12 +513,15 @@ fn the_held_contact_of_a_card_is_its_account_and_verify_through_it_marks_that_co
     let alice = scene.contact(mothers::provisioning_a());
     let bob = scene.contact(mothers::provisioning_b());
 
-    let found = scene.profile.held_contact_account(&card_of(&bob)).unwrap();
+    let found = scene
+        .profile
+        .held_contact_account_crypto(&card_of(&bob))
+        .unwrap();
 
     assert_eq!(found, Some(bob.id));
     scene
         .profile
-        .verify_contact(
+        .verify_contact_crypto(
             &scene.owner,
             &found.unwrap(),
             &scene.number_of(&bob).to_string(),
@@ -539,10 +544,61 @@ fn a_card_of_an_account_the_profile_does_not_hold_finds_nothing_and_writes_nothi
 
     let found = scene
         .profile
-        .held_contact_account(&card_of(&stranger))
+        .held_contact_account_crypto(&card_of(&stranger))
         .unwrap();
 
     assert_eq!(found, None);
     assert_eq!(snapshot(&scene), before);
     assert!(before[0].1.is_some(), "the held contact is stored");
+}
+
+#[test]
+fn the_sdk_names_of_the_contact_entries_read_and_write_what_the_lower_ones_do() {
+    let scene = Scene::new();
+    let alice = scene.contact(ALICE_SEED);
+    let stranger = Peer::new(CAROL_SEED);
+    let sdk_alice = crate::identifiers::AccountId::from_crypto(alice.id);
+    let sdk_stranger = crate::identifiers::AccountId::from_crypto(stranger.id);
+    let number = scene.number_of(&alice).to_string();
+
+    assert!(scene.profile.contact(&sdk_alice).unwrap().is_some());
+    assert!(scene.profile.contact(&sdk_stranger).unwrap().is_none());
+    assert_eq!(
+        scene.profile.contact_trust(&sdk_alice).unwrap(),
+        ContactTrust::default()
+    );
+    assert_eq!(
+        scene
+            .profile
+            .held_contact_account(&card_of(&alice))
+            .unwrap(),
+        Some(sdk_alice)
+    );
+    assert_eq!(
+        scene
+            .profile
+            .held_contact_account(&card_of(&stranger))
+            .unwrap(),
+        None
+    );
+
+    scene
+        .profile
+        .verify_contact(&scene.owner, &sdk_alice, &number)
+        .unwrap();
+
+    assert!(scene.profile.contact_trust(&sdk_alice).unwrap().verified());
+    assert!(scene.trust(&alice).verified());
+    assert_eq!(
+        scene
+            .profile
+            .reconfirm_contact(&scene.owner, &sdk_alice, &number),
+        Err(TrustError::NotChanged)
+    );
+    assert_eq!(
+        scene
+            .profile
+            .verify_contact(&scene.owner, &sdk_stranger, &number),
+        Err(TrustError::NotAContact)
+    );
 }

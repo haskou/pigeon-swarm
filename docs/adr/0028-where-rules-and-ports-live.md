@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0028 — Where rules and ports live: the record backend, the placement rule, the ports of `sdk` and the handles of `Profile`
 
-- Status: **Accepted**. A technical-director decision within ADR 0004 section 13.1 and ADR 0004 section 13.2, on the user decisions
+- Status: **Accepted**. A technical-director decision within ADR 0004 section 13.1 and ADR 0004 section 13.2, on the decisions
   (section 2.7) and the picks and conditions of the security-lead, which are the rules of
   the text below. Custom construction: **yes, two**. (1) The verdict token of section 2.6 is a compile-time seal of the
   kind `ObservedTransition` already is (visibility only, no cryptographic step) and it carries the subject it was decided
@@ -12,13 +12,15 @@
   ADR 0002 section 2.12 (the record tags and the record-set sum). Amended with this ADR: ADR 0004 (section 14,
   the text of sections 3 and 7, the copy of the spec in section 13), ADR 0005 (G4), and the lines of ADR 0017 and of
   `docs/architecture/how-it-works.md` that state the edge `core -> image` (section 3).
-- Source: user decision (store port now, no web work now, the rest as the security-lead
+- Source: decision (store port now, no web work now, the rest as the security-lead
   picks); the options paper of the technical-director and the picks and conditions of the security-lead
   (the options paper is not in the repository); the architecture audit (not in the repository), section 1 (layers);
   ADR 0002 section 2.12 for the record tags (the
   security-lead review asked that they sit above the trait). The numbers of this page are measured; the
-  command behind each one is in Appendix A, and Appendix E for the handle design of section 2.5
-  (user decision: design, a pilot on `directory`, the rest after the pilot review).
+  command behind each one, the tables of files and the waves are kept in the project's internal plans, not
+  published; the bracket labels `[A..]`, `[D..]`, `[E..]` and `W1` to `W5` name their entries, except `[E5]`, which is
+  Appendix A of this page, because the security-lead signs it
+  (decision: design, a pilot on `directory`, the rest after the pilot review).
 
 ## 1. Context
 
@@ -56,7 +58,7 @@ The facts the answers start from:
    the root key is read in 22 of them, the device key state in 18, the database in 49 [D1, D2, D3]. Privacy by
    descendant: every module under `profile` can read the private fields. Beyond `sdk`, `Profile::device()` was `pub` when this page was
    measured, with `DeviceState::auth_key()` and `DeviceAuthKey::sign(&[u8])`, and no non-test code outside `sdk` used
-   the path [D5, D6]; `Profile::device()` has been crate-private since then (section 2.5.6, [E9]).
+   the path [D5, D6]; `Profile::device()` was crate-private from then on and W2 replaced it by the crate-private `Profile::signer()` (section 2.5.6, [E9]).
 
 ## 2. Decision
 
@@ -285,7 +287,12 @@ Effects: `sdk` loses its direct `libp2p` dependency; after the directory wire la
 `pigeon_net` is the `mailbox_v1` codec in the adapter files (5 files [C2]), so its edge to `net` goes as well and
 `ring` and `aws-lc-*`, which are reached below `libp2p`, left the closure of `sdk` (`cargo tree -p pigeon-sdk -i ring` and
 `-i aws-lc-rs` match no package). The two lines of `crypto-exceptions.txt` that named `pigeon-sdk` [C6] name the new
-member instead.
+member instead. One coupling by file path stays: the tests of `pigeon-libp2p-client` compile four files of `pigeon-sdk`
+with `#[path]` (`src/faulty.rs`, `src/test_open_files.rs`, `tests/support/networks.rs` and
+`tests/support/test_profile.rs`), so a rename or move of one of them breaks the test build of the adapter crate and the
+file layout of those four is an input of another crate. The tests of `pigeon-cli` include
+`tests/support/node_process.rs` of `pigeon-libp2p-client` the same way, and with it `tests/support/node_binary_path.rs`. A shared test-support crate would be a new crate and a new row
+of ADR 0004 section 3, which this move does not add.
 
 **Seals tighten.** Out of `sdk` the adapters can no longer mint the three seals. The rules of the move:
 
@@ -295,19 +302,20 @@ member instead.
   [C5]); the tests that stay in `sdk` use no adapter.
 - A compile-fail probe from the new crate shows that none of the three can be built there.
 - No accessor that returns `DeviceAuthKey`, or any other reference to a secret key, becomes `pub` for the move. The
-  intro adapter signs `IntroReadProof` and `IntroConfirmProof` with the device key, and `OwnIntroQueue::auth_key()` is
-  `pub(crate)` while `OwnIntroQueue::of(&Profile)` is `pub`; making `auth_key()` `pub` would give any composition
+  intro adapter signs `IntroReadProof` and `IntroConfirmProof` with the device key, and `OwnIntroQueue::auth_key()` was
+  `pub(crate)` (W2 deleted it) while `OwnIntroQueue::of(&Profile)` is `pub`; making `auth_key()` `pub` would have given any composition
   root `DeviceAuthKey::sign(&[u8])` in every signing domain, with no `SendPermit`, after the device was removed. `sdk`
   hands the adapter a sealed intro signer instead, whose methods sign typed statements only (the intro read and the
   intro confirm over the node peer id and the nonce), as `TemporaryIdentity` already does for linking and as the
   `DeviceSigner` of section 2.5 does. The signer holds a `&DeviceSigner`, which owns the state and lends no key, and
   the account id and device id of the profile (section 2.5.2). It has the
   shape of the capability types of section 2.5: no `Debug`, `Display`, `Serialize`, `Clone` or `Copy`, and no key
-  bytes of its own. It checks no refusal in this move, because the move changes no behaviour (today the two port
-  methods that need the proofs take a `SendPermit` and ignore it, and the proofs are signed with no refusal checked);
-  the inventory of section 2.5 lists it as an entry and decides how the refusal reaches it, which is a change of its
-  own: section 2.5.2 replaces the `SendPermit` argument of the two intro port methods by the by-value intro signer, in the `DeviceSigner` wave. A compile-fail probe from the new crate and from `cli` shows that
-  `OwnIntroQueue::auth_key` cannot be named there, with the typed signer compiling as the control.
+  bytes of its own. The move itself checked no refusal and changed no behaviour. The refusal reaches the signer through W2:
+  `Profile::permitted_signer` makes it, and `PermittedSigner::intro_signer` hands the by-value `IntroSigner` to the two
+  intro port methods, `read_own_intro` and `confirm_own_intro`, which take it in place of the `SendPermit` they took
+  before (section 2.5.2). `OwnIntroQueue::auth_key` is deleted, so no probe names it; the probes of section 2.5.5 hold
+  the path to the signer closed beyond `sdk`, and `crates/libp2p-client/tests/ui/fail/intro_signer_made_by_hand.rs`
+  holds that no caller builds an `IntroSigner`.
 - The new crate carries the file-ban block of every member whose closure holds `pigeon-sdk` (7 members carry it
   today [C6]), and it takes the libp2p lines of `crypto-exceptions.txt` in place of `pigeon-sdk`.
 
@@ -328,14 +336,16 @@ the six carry a security claim and four only group state:
 | Handle | Owns | Claim it carries |
 |---|---|---|
 | `Vault` | the root key | a domain module cannot unseal: no method returns the key, and every use of the key is a method that seals or opens one family of records |
-| `DeviceSigner` | the device key state | a removed device signs nothing with its device key: every signing method is on `PermittedSigner`, which only `Profile::permitted_signer` makes, after the refusal of the same profile, and signs a typed statement, never `&[u8]` (ADR 0027 section 2.4 for every signature, where today it holds for sends by type and for signatures by review) |
+| `DeviceSigner` | the device key state | a removed device signs nothing with its device key: every signing method is on `PermittedSigner`, which only `Profile::permitted_signer` makes, after the refusal of the same profile, and signs a typed statement, never `&[u8]` (ADR 0027 section 2.4 for every signature, which holds by type for sends; for signatures it holds by type and by the lint entries of section 2.5.5 outside `device_signer.rs`, and by review inside that file (E-w)) |
 | `Records` | the database | none (typed access to the store, the database and its transactions) |
 | `Clocks` | the wall clock | none |
 | `Ledgers` | the per-open in-memory ledgers | none |
 | `Events` | the two event hubs | none |
 
 One design (this section), one pilot on `directory` (707 code lines [D4]), then the waves of 2.5.7. The measures of
-this design are in Appendix E, taken at commit `c282d8c7`.
+this design carry the labels `[E1]` to `[E4]` and `[E7]` to `[E9]` and were taken at commit `c282d8c7`.
+
+**Status.** Built: `Vault` (W1, PS-1625) and `DeviceSigner` with `PermittedSigner` (W2, PS-1626 and PS-1729). Stopped by the pilot verdict of 2.5.7: `Records`, `Clocks`, `Ledgers` and `Events`; their fields stay on `Profile`, which has 16 fields today. Sections 2.5.1 to 2.5.3 give the design as decided, with the measures of the base; they describe built code only for the two key handles.
 
 **Why the waves go by handle and not by domain.** A field of `Profile` is visible to every descendant module of
 `profile`. A key is therefore sealed from a domain only when its field is no longer on `Profile`, and that is one change
@@ -362,7 +372,7 @@ does not stand in for either.
 | 7 | `wall_clock` | `Arc<dyn Clock>` | `Clocks` | |
 | 8 | `rotation_delay` | `Mutex<RotationDelay>` | `Ledgers` | per-open setting, in memory, default at every open |
 | 9 | `database` | `Database` | `Records` | |
-| 10 | `lists_fetched` | `ListsFetched<VerifiedListFetch>` | `Ledgers` | in memory, empty at every open |
+| 10 | `lists_fetched` | `ListsFetched<SpentListFetch>` | `Ledgers` | in memory, empty at every open |
 | 11 | `intro_answers` | `IntroAnswers<SenderDeviceAddress>` | `Ledgers` | in memory, empty at every open |
 | 12 | `events` | `EventHub` | `Events` | |
 | 13 | `contact_events` | `ContactEventHub` | `Events` | |
@@ -382,8 +392,8 @@ sibling of the domain modules, not an ancestor, so no domain module can read a p
 `Profile::signer()` and `permitted_signer()` are called from 13 files outside `profile` [E4], and a
 `pub(in crate::profile)` type in a `pub(crate)` signature is a `private_interfaces` warning, red under `-D warnings`.
 The same rule holds for any other accessor reached outside `profile`: its type is widened to `pub(crate)` in the same
-change, with the field private; today only `signer()` is [E4]. The methods are as written; `PermittedSigner` is a carrier of the
-`DeviceSigner` wave and not a seventh handle.
+change, with the field private; only `signer()` is [E4]. The methods are as written; `PermittedSigner` is a carrier of
+`DeviceSigner` and not a seventh handle.
 
 ```rust
 // vault.rs: every method is one record family sealed under the root key (ADR 0001 section 2.3.1).
@@ -434,9 +444,9 @@ impl Vault {
 }
 ```
 
-The free functions of `crate::mailbox_vault` that take `&RootKey` become private helpers that `Vault` and `DatabaseVault`
-call; the carriers that hold a `&RootKey` today (`HedgedDelayDraw`, `WipedDevice`, the `baselines.rs` parameter) take
-`&Vault` or a draw closure instead. The create and open chain of the profile (`stored_seed::check_open_account`,
+The free functions of `crate::mailbox_vault` that take `&RootKey` (`load_mailbox`, `create_mailbox`,
+`rotate_mailbox`, `rotate_mailbox_for_round`) are called by `Vault` only; the carriers that held a `&RootKey`
+(`HedgedDelayDraw`, `WipedDevice`, the `baselines.rs` parameter) take `&Vault` or a `&dyn DelayDraw` instead. The four functions are `pub(crate)`: a caller needs a `&RootKey`, which `Vault` never gives out, and review holds the rest. The create and open chain of the profile (`stored_seed::check_open_account`,
 `bind_with_seed`, `create.rs`, `open/*`, `key_protection/*`) works on the local `RootKey` before a `Vault` exists and
 stays as it is: that is the lifecycle set of 2.5.5. Three `#[cfg(test)]` hooks, none of which returns a `RootKey`,
 replace the reads of the field in tests: `scratch_database_key` for the `create_database_key(&self.root_key)` of
@@ -486,7 +496,7 @@ impl<'a> PermittedSigner<'a> {
     // I4, I5: pigeon.intro-read.v1 and pigeon.intro-confirm.v1, through the intro signer of section 2.4
     pub(crate) fn intro_signer(self) -> IntroSigner<'a>;
 }
-// IntroSigner: `pub`, three private fields (`signer: &'a DeviceSigner`, `account_id` and `device_id`); from W2 it is defined in device_signer.rs, and its
+// IntroSigner: `pub`, three private fields (`signer: &'a DeviceSigner`, `account_id` and `device_id`); it is defined in `device_signer.rs`, and its
 // two methods, `sign_intro_read` and `sign_intro_confirm`, take `self` by value.
 // BatchOrder<'a> { node_peer_id: &'a [u8], sequence: u64, room: PublicationRoom }: one order type for both batch
 // methods, so that the methods stay under the argument limit; the account id and the device id come from the signer.
@@ -495,14 +505,14 @@ impl<'a> PermittedSigner<'a> {
 Rules of `DeviceSigner` and `PermittedSigner`:
 
 - **Typed statements only.** Every statement above is built inside `pigeon-crypto` or `pigeon-core` from typed inputs, and
-  the five domains are the five of the profile's device key [E5]. `DeviceAuthKey::sign(&[u8])` has no caller in `sdk`
+  the five domains are the five of the profile's device key (Appendix A). `DeviceAuthKey::sign(&[u8])` has no caller in `sdk`
   outside tests, and H1 bans it.
 - **A refusal and a signer are made together and spent together.** `DeviceSigner` has no signing method. Every signing
   method is on `PermittedSigner`, takes `self` by value, and the only way to hold one is `Profile::permitted_signer`,
   which refuses for `self` and lends the signer of `self`. So: a signature with no refusal does not compile (there is
   nothing to call); a refusal of one profile cannot be spent on the signer of another (no signing method takes a refusal
-  as an argument, and the constructor reads both from the same `self`); a discarded refusal signs nothing (the sites
-  today hold a refusal and discard it with `let _ =` [E5]; they call `permitted_signer()?` in its place, and a value
+  as an argument, and the constructor reads both from the same `self`); a discarded refusal signs nothing (before this
+  type the sites held a refusal and discarded it with `let _ =`; they call `permitted_signer()?` now, and a value
   that is dropped unused makes no signature); one refusal covers one signature. Where one flow signs twice
   (`publish_through` signs a bundle and a batch), the second signature calls `permitted_signer()` again: one more read
   of the observed set per signature, at most two per flow, local. `seal_from_device` and `bind_provisioning` read the
@@ -513,22 +523,21 @@ Rules of `DeviceSigner` and `PermittedSigner`:
   `identity.rs` can make.
 - **The intro signer is made from the same value.** `PermittedSigner::intro_signer` gives an `IntroSigner` that holds
   `&DeviceSigner` and signs one intro read or one intro confirm. The intro port methods that need the proof,
-  `read_own_intro` and `confirm_own_intro`, take a `SendPermit` and ignore it today (`_permit`) [E6]. In W2 they take
-  the `IntroSigner` by value in place of the `SendPermit`: the callers (`messenger.rs`, `messenger/receiver/open.rs`,
-  `messenger/receiver/confirm.rs`) call `self.profile.permitted_signer()?.intro_signer()` where they call
-  `refuse_when_removed()` today, and `OwnIntroQueue` loses its key (the field and `auth_key()` go; it keeps the account
-  and the device id). The rule of ADR 0027 section 2.4 (a send takes its refusal by value) holds by type, because the
-  only path to an `IntroSigner` is the `Ok` of the refusal; any assertion that pins the two port signatures moves with
-  them, in the same wave (a hunk for the security-lead). The intro signer of section 2.4 holds a `&DeviceSigner`, which owns the state and
+  `read_own_intro` and `confirm_own_intro`, take the `IntroSigner` by value, not a `SendPermit` that they would ignore.
+  The callers (`messenger.rs`, `messenger/receiver/open.rs`, `messenger/receiver/confirm.rs`) call
+  `self.profile.permitted_signer()?.intro_signer()`, and `OwnIntroQueue` holds no key (it keeps the account and the
+  device id). The rule of ADR 0027 section 2.4 (a send takes its refusal by value) holds by type, because the
+  only path to an `IntroSigner` is the `Ok` of the refusal, and the assertions that pin the two port signatures name
+  the `IntroSigner`. The intro signer of section 2.4 holds a `&DeviceSigner`, which owns the state and
   lends no key, so it is not a carrier of a `&DeviceAuthKey` (below).
-- **No type outside `device_signer.rs` holds a `&DeviceAuthKey`.** After W2 the three external types that hold one are
+- **No type outside `device_signer.rs` holds a `&DeviceAuthKey`.** The three external types that hold one are
   `SendingDevice`, `BatchSigner` and `SigningDevice` (`pigeon-core`). They are built and spent inside `device_signer.rs`
   and are never a parameter, field or return value of another sdk item. `PermittedSigner` and `IntroSigner` hold a
-  `&DeviceSigner`, which owns the state; its one key reader is private to the module. The carriers of
-  today go: `OwnIntroQueue` (its `auth_key` field and accessor); `OwnListOperation::RecoveryListing`,
-  `Work::Listing` and `ListingContext`, which use `public_key()` only and take a `DeviceAuthPublicKey` by value;
-  `OwnDevice` loses its `device_key` field and holds no signer. The seal step calls `permitted_signer` on the profile of
-  the send, right before `bind_provisioning`. Tests keep the `OwnDevice` literal without the key. No public field
+  `&DeviceSigner`, which owns the state; its one key reader is private to the module. The carriers that held one
+  are gone: `OwnIntroQueue` has no `auth_key` field or accessor; `OwnListOperation::RecoveryListing`,
+  `Work::Listing` and `ListingContext` use `public_key()` only and take a `DeviceAuthPublicKey` by value; `OwnDevice`
+  has no `device_key` field and holds no signer. The seal step calls `permitted_signer` on the profile of the send,
+  right before `bind_provisioning`. Tests build the `OwnDevice` literal without the key. No public field
   and no accessor holds a device key, and a type that held one would need the `&DeviceAuthKey` from
   `DeviceState::auth_key`, which H1 bans outside `device_signer.rs`.
 
@@ -549,13 +558,13 @@ impl Clocks {
     pub(in crate::profile) fn unix_seconds(&self) -> Result<u64, CryptoError>;
 }
 pub(in crate::profile) struct Ledgers {
-    lists_fetched: ListsFetched<VerifiedListFetch>,
+    lists_fetched: ListsFetched<SpentListFetch>,
     intro_answers: IntroAnswers<SenderDeviceAddress>,
     rotation_delay: Mutex<RotationDelay>,
 }
 impl Ledgers {
     pub(in crate::profile) fn new() -> Self;
-    pub(in crate::profile) const fn lists_fetched(&self) -> &ListsFetched<VerifiedListFetch>;
+    pub(in crate::profile) const fn lists_fetched(&self) -> &ListsFetched<SpentListFetch>;
     pub(in crate::profile) const fn intro_answers(&self) -> &IntroAnswers<SenderDeviceAddress>;
     pub(in crate::profile) fn rotation_delay(&self) -> RotationDelay;
     pub(in crate::profile) fn set_rotation_delay(&self, delay: RotationDelay);
@@ -577,7 +586,7 @@ store and of `core` (`&Database`, as `Vault` does) and never a handle, so no sig
 
 #### 2.5.3 The files: handles per `impl Profile` file
 
-Appendix E, [E2], maps each of the 65 files of [D1] to the handle or handles it needs, from the reads of the field in
+The measure [E2] maps each of the 65 files of [D1] to the handle or handles it needs, from the reads of the field in
 non-test code; [E3] does the same for the 22 other files of the `profile` tree that read a field and for the files
 outside it that use `Profile::device()` ([E4]). The totals, over the 61 product files of the 65 (4 are `cfg(test)`
 modules): root key 12 files with the 4 outside the 65 that read it (16 in all), device key state 19 and 5 (24), database
@@ -589,9 +598,9 @@ through `Profile::device()`. The figures above are the ones the plan uses.
 
 #### 2.5.4 `DeviceSigner`: the inventory of the signing sites of the device key
 
-Appendix E, [E5], lists every place where `sdk` makes the device key sign: 13 call paths in 11 files, with the signing
-domain, the typed statement, the refusal in scope today and the method that replaces it. Nine signing domains of the
-device authentication key are registered; five are signed with the profile's key (I1 to I5), two are retired and never
+Appendix A lists every place where `sdk` makes the device key sign: 14 call paths in 10 files, with the signing
+domain, the typed statement, the site and the method of `PermittedSigner` or `IntroSigner` that signs it. Nine signing domains of the
+device authentication key are registered; five are signed with the profile's key (device bundle, prekey batch, session binding, intro read and intro confirm: I1 to I14), two are retired and never
 signed again, and two are signed with a temporary key of a linking, which is not the device key. The inventory is
 what the security-lead signs, with the decision of 2.5.2 that a refusal and the signer are made together.
 
@@ -605,8 +614,8 @@ The lifecycle set is the code that runs before a `Vault` and a `DeviceSigner` ex
 `password_change.rs`, `removal.rs`, `held_lock.rs` (the signature pin of `unlock`), the unit tests of the lifecycle
 modules (`profile/tests/device_id.rs`), and `authorization.rs` (the password confirmation: it unlocks the key file and
 checks that the root key opens the seed of this profile, the same work as `key_unlock.rs`; it reads no `Vault` and takes
-the root key from the key file each time). The other holders of a root key outside `Profile` are `mailbox_vault.rs` with
-`mailbox_vault/database_vault.rs` (the vault of an embedder, generic over `K: Borrow<RootKey>`) and the new-device draft
+the root key from the key file each time). The other holders of a root key outside `Profile` are `mailbox_vault.rs`
+(its free functions over a database and a root key) and the new-device draft
 (`new_device_draft/secrets.rs`, `carried.rs`, `stage.rs`, `drafter.rs`), which make a key that is not yet a profile's.
 The `Vault` claim covers the root key. `Vault::stored_seed` hands the `Seed` to a domain module, and the seed is held by
 its own entries of `clippy.toml` (`Seed::from_provisioning`, `Seed::parse_typed`, `Account::seed`,
@@ -623,21 +632,21 @@ modules, which is the whole of the escapes below. The `clippy.toml` of `sdk` gai
 `disallowed-methods` entries and no `disallowed-types` entry (the reason follows): a type entry on `DeviceState` needs `expect`s on a struct, `use` items and `const` assertions, which no site kind
 admits (`NodeKind::admits`), and widening the kinds is a change of the suppression rule. `DeviceState` is held without
 the entry by its private fields (it has no `Clone`, `Debug` or `Serialize`, and `auth_key` is its only key accessor), by
-the producers of a `RootKey` that `DeviceState::load`, `load_or_create` and `store_new` need (held by W1 and the method
+the producers of a `RootKey` that `DeviceState::load`, `load_or_create` and `store_new` need (held by `Vault` and the method
 entries below), and by the `auth_key` entry:
 
 | Method entry | Why | Calls today |
 |---|---|---|
-| `pigeon_store::device_state::DeviceState::auth_key` | the one source of a `&DeviceAuthKey` that is the profile's | 33 in product code and 64 in tests [E8] |
-| `pigeon_crypto::device_auth::DeviceAuthKey::sign` | raw signing of any bytes in any domain, with no refusal | 0 in product code, 3 in tests of `sdk` [E5], which call `re_signed_device_bundle` of the crypto mothers (no `expect`) |
+| `pigeon_store::device_state::DeviceState::auth_key` | the one source of a `&DeviceAuthKey` that is the profile's | 1 in product code (`device_signer.rs`) and 0 in tests of `sdk` outside the clippy control `forbidden_device_key.rs`; 33 and 64 at the base [E8] |
+| `pigeon_crypto::device_auth::DeviceAuthKey::sign` | raw signing of any bytes in any domain, with no refusal | 0 in product code, 0 in tests of `sdk` outside the clippy control `forbidden_device_key.rs` (Appendix A); three tests call `re_signed_device_bundle` of the crypto mothers instead (no `expect`) |
 | `pigeon_crypto::local_protection::Unlocked::into_parts` | the way a root key enters `sdk` from a key file with no type spelled at the call | 2: `key_unlock.rs`, `authorization.rs` |
 | `pigeon_sdk::profile::key_unlock::unlock`, `pigeon_sdk::profile::create::create`, `pigeon_sdk::profile::key_protection::set_up::write_new_key_files` | the sdk functions that return a `RootKey` to their caller (alone, in a tuple or in the alias `OpenedKeyFile`); `draft_root_key` is on the list already, as the precedent | 6 pins in the lifecycle set: `unlock` in `open/from.rs` and `held_lock.rs`; `create` in `open/from.rs` and `profile/tests/device_id.rs`; `write_new_key_files` in `create.rs` and `key_protection/staged/tests.rs` |
 
 `RootKey` has no type entry (decided in W1, a finding of the security-lead). A reviewed lint-suppression site
 (ADR 0002 section 2.4) pins a `disallowed_types` expect only on a `fn`, an impl `fn`, a `let` or an expression, and a
 `disallowed_methods` expect only on a `let` or an expression statement (`NodeKind::admits`). The type entry for the root
-key needed about 27 expects on `use`, struct, impl, alias, static and const nodes (the fields of `Vault` and
-`DatabaseVault`, the draft secrets, an impl bound, the vault alias of a test), for which no site can exist, and widening
+key needed about 27 expects on `use`, struct, impl, alias, static and const nodes (the field of `Vault`,
+the draft secrets, an impl bound, the vault alias of a test), for which no site can exist, and widening
 the kinds is a change of the suppression rule, which is not taken here. The root key is held without the type entry by
 H1 visibility (`Vault` is `pub(in crate::profile)` with a private field and lends nothing), by the assertions of H2 and by
 the method entries, which ban every producer of a root key (`into_parts`, `unlock`, `create`, `write_new_key_files`,
@@ -647,16 +656,16 @@ recorded, not a regression: on `main` the profile holds the key as a field).
 
 Every call of one of the methods carries `#[expect(clippy::disallowed_methods, reason = "...")]` on its `let` or
 expression statement, never at module or file level, so a call outside the reviewed site is red until a reviewed
-`expect` is added. Cost today:
-54 lines name `RootKey` in 16 non-test files and 8 lines name `DeviceState` in 3 [E8]; after W1 and W2 the product names
+`expect` is added. Cost at the base [E8]:
+54 lines name `RootKey` in 16 non-test files and 8 lines name `DeviceState` in 3; since W1 and W2 the product names
 `RootKey` in the lifecycle set, the draft, `mailbox_vault` and `vault.rs` only, and `DeviceState` in `device_signer.rs`,
 `open/from.rs` (`load_or_create`) and `new_device_draft/stage.rs` (`store_new`); the sdk does not export it (a
 trybuild fail fixture holds that). Not entered: the type `DeviceAuthKey` (198 lines in 67
 test files name it). A `&DeviceAuthKey` of the profile's has one source, `auth_key`, banned outside `device_signer.rs`
 (the other `DeviceAuthKey` values in `sdk` are fresh keys of the draft and test keys); a type or method that names it
-cannot be given one. The test code calls `DeviceState::auth_key` in 64 places in 42 files [E8] (12 through
-`device_for_test()` in `crates/sdk/tests`, the rest through `Profile::device()`); W2 converts them because
-`Profile::device()` goes: a read of the public half becomes `signer().public_key()` and a key reference goes through
+cannot be given one. At the base the test code called `DeviceState::auth_key` in 64 places in 42 files [E8] (12 through
+`device_for_test()` in `crates/sdk/tests`, the rest through `Profile::device()`); W2 converted them when
+`Profile::device()` went: a read of the public half is `signer().public_key()` and a key reference goes through
 one hook, `Profile::device_key_for_test(&self) -> &DeviceAuthKey` under `test-support`, the one test `expect` of the
 entry. Each entry has a negative control: `crates/sdk/tests/clippy_controls/` gets a source that calls the method in every shape of `guards-and-source-rules.md` (path, `use` rename, glob, alias, `<T>::`, `Self`,
 function value, field type, return type, generic bound; for `RootKey`, which has no type entry, the control source
@@ -678,12 +687,13 @@ the review; neither has a type entry, see Holder 2):
   reference field, a `Box<dyn ...>`): for a root key there is no type entry, so it is held by the assertions of H2
   (`Vault` lends no key and holds no field of another type), the closed list of producers and the review of the
   capability files. For a device key a carrier (a struct with a `&DeviceAuthKey` field, or a getter on `IntroSigner` or the provisioning
-  carrier that returns one, the shape `OwnIntroQueue::auth_key` has today) needs the reference from `auth_key`, red
-  outside `device_signer.rs`; and after W2 no `sdk` type outside that file holds one (2.5.2).
+  carrier that returns one, the shape `OwnIntroQueue::auth_key` had before W2) needs the reference from `auth_key`, red
+  outside `device_signer.rs`; and no `sdk` type outside that file holds one (2.5.2).
 - E-d. `Deref`, `AsRef` or `Borrow<RootKey>` on a capability type: for `DeviceState` and for the root key there is no
   type entry, so the assertions of H2 hold it: `Vault` implements none of
-  `Borrow<RootKey>`, `AsRef<RootKey>` and `Deref` (`capability/vault/tests.rs`). The one existing use is
-  `DatabaseVault<K: Borrow<RootKey>>`, a generic bound on the closed list (the type has no `Borrow` impl of its own).
+  `Borrow<RootKey>`, `AsRef<RootKey>` and `Deref` (`capability/vault/tests.rs`). No type of the tree has a
+  bound `K: Borrow<RootKey>` or a `Borrow<RootKey>` impl (the one `Borrow` impl in
+  `profile/key_protection/staged.rs` is for `DatabaseKey`).
 - E-e. A closure that receives the key (`with_key(|key| ...)`): no entry sees the bound, so it is held by the review
   of the capability files (`Vault` has no method that takes a closure over the key) and by the producer entries.
 - E-f. `Any` and `downcast_ref::<RootKey>()`: no entry sees the turbofish, so it is held by the review of the capability
@@ -719,17 +729,16 @@ intro signer, and no `Default`; the key bytes they own are the fields `RootKey` 
 drop in `pigeon-crypto` and `pigeon-store`. Two kinds of proof, each compiled:
 
 - *The traits.* One assertion per type and per trait with the `assert_not_impl!` macro defined in
-  `crates/sdk/src/profile/capability/tests.rs` (one definition, shared by the capability tests; the linking tests keep
-  their own copies): in `capability/vault/tests.rs` for
+  `crates/sdk/src/test_type_probes.rs` (one definition, shared by every test of the crate that asserts a missing
+  trait): in `capability/vault/tests.rs` for
   `Vault`, in `capability/device_signer/tests.rs` for `DeviceSigner`, `PermittedSigner`, `IntroSigner` and
   `SendingDevice` (the core carrier of the device key), and for each field type that holds key bytes: `RootKey`
   (probes exist in `crypto/tests/ui/fail/root_key_*.rs`; the assertion in `sdk` adds the view from `sdk`),
-  `DeviceAuthKey` (`device_auth_*.rs` the same) and `DeviceState`, which has no probe or assertion today and gets all
-  of them. The `Serialize` and `Deserialize` assertions name `serde::Serialize` and `serde::Deserialize`; `serde` is not
+  `DeviceAuthKey` (`device_auth_*.rs` the same) and `DeviceState`, which gets all of them in the same file. The `Serialize` and `Deserialize` assertions name `serde::Serialize` and `serde::Deserialize`; `serde` is not
   in `[dependencies]` of `sdk` (so product code cannot write a derive or an impl), and it was added by PS-1621 to
   `[dev-dependencies]` of `crates/sdk/Cargo.toml` with a comment that says it is there for the assertions and the
   probes only, as `crates/crypto/Cargo.toml` does (a gate file: a hunk for the security-lead; ADR 0004 names no rule
-  on `serde` for `sdk`, and W1 runs `just guards` to confirm). Without it the assertion does not compile and a probe
+  on `serde` for `sdk`, and W1 ran `just guards` to confirm). Without it the assertion does not compile and a probe
   fails on `E0433` (an unresolved crate), which proves nothing; with it the probe fails on `E0277` (the trait bound),
   and its `.stderr` names the trait. The compiler answers: a `derive` or an `impl` in any module or crate of the build
   shows here. The assertions on `DeviceState` and on `RootKey` need no `expect`: neither type has an entry.
@@ -739,7 +748,7 @@ drop in `pigeon-crypto` and `pigeon-store`. Two kinds of proof, each compiled:
   `const _: fn(Vault) -> RootKey = |Vault { root_key }| root_key;`; in `capability/device_signer/tests.rs`:
   `const _: fn(DeviceSigner) -> DeviceState = |DeviceSigner { state }| state;` and, for the carriers,
   `const _: for<'a> fn(PermittedSigner<'a>) -> (&'a DeviceSigner, AccountId, DeviceId) = |PermittedSigner { signer,
-  account_id, device_id }| (signer, account_id, device_id);` and the same for `IntroSigner` (three fields, no `..`); in the tests of `crates/store/src/device_state.rs` (a file W2 adds to its paths):
+  account_id, device_id }| (signer, account_id, device_id);` and the same for `IntroSigner` (three fields, no `..`); in the tests of `crates/store/src/device_state.rs` (a file W2 changed):
   `const _: fn(DeviceState) -> (RegistrationId, DeviceAuthKey) = |DeviceState { registration_id, auth_key }|
   (registration_id, auth_key);`. The two crypto types are bound to their zeroizing storage where they are defined
   (`RootKey` by the test above; `DeviceAuthKey` by `device_auth_key_is_zeroize_on_drop_heap_storage` in
@@ -795,25 +804,25 @@ Escapes closed, one line each:
 - E-v. One refusal, two signatures: `PermittedSigner` and `IntroSigner` have no `Clone` or `Copy` (assertions), and the
   signing methods take `self`.
 - E-w. A signing call added to `DeviceSigner` itself, or in another type of `device_signer.rs`, outside `impl
-  PermittedSigner` and the intro signer: held by review of that one file, read at W2 and at every later change to it.
+  PermittedSigner` and the intro signer: held by review of that one file, read when W2 built it and at every later change to it.
   `DeviceSigner` has `new`, `registration_id` and `public_key` only, so a signing method is a visible hunk. This is the
   second escape that stays with review.
 
-**Probes that `trybuild` can build** (the public surface of `sdk`; the existing driver in `crates/sdk/tests/ui`, each
-with its compiling control):
+**Probes that `trybuild` can build** (the public surface of `sdk`; the drivers in `crates/sdk/tests/ui` and
+`crates/libp2p-client/tests/ui`, each with its compiling control):
 
 | Probe | Shows | Control |
 |---|---|---|
-| `fail/profile_signer_is_crate_private.rs`: `profile.signer()` from an external crate | the path to the signer is closed beyond `sdk` | `pass/profile_public_key_is_readable.rs` (exists) |
-| `fail/profile_permitted_signer_is_crate_private.rs`: `profile.permitted_signer()` from an external crate | the only way to sign is closed beyond `sdk` | the same control |
-| `fail/intro_signer_{clone,copy,debug,display,default,serialize,deserialize}.rs` | the pub intro signer leaks and copies nothing; each fails on the trait | `pass/intro_signer_names_the_type.rs` |
+| `crates/libp2p-client/tests/ui/fail/profile_signer_is_crate_private.rs`: `profile.signer()` from an external crate | the path to the signer is closed beyond `sdk` | `crates/sdk/tests/ui/pass/profile_public_key_is_readable.rs` (exists) |
+| `crates/libp2p-client/tests/ui/fail/permitted_signer_is_crate_private.rs`: `profile.permitted_signer()` from an external crate | the only way to sign is closed beyond `sdk` | the same control |
+| `crates/sdk/tests/ui/fail/intro_signer_{clone,copy,debug,display,default,serialize,deserialize}.rs` | the pub intro signer leaks and copies nothing; each fails on the trait | `crates/sdk/tests/ui/pass/intro_signer_names_the_type.rs` |
 
-`fail/profile_device_is_crate_private.rs` is deleted in W2: a probe on a method that does not exist forbids nothing, and
-the two probes above replace it. The `fail/` probes on `OwnIntroQueue::auth_key` and `OwnIntroQueue::intro_signer` go
+`fail/profile_device_is_crate_private.rs` was deleted in W2: a probe on a method that does not exist forbids nothing, and
+the two probes above replace it. The `fail/` probes on `OwnIntroQueue::auth_key` and `OwnIntroQueue::intro_signer` went
 in W2 with the accessors, for the same reason. No probe is listed for the claim "a domain
 module cannot name the key" (inside `sdk`, not buildable) or for `Vault` (no public path to name).
 
-**Acceptance.** The security-lead accepts H1 to H3 and signs the inventory of [E5] in a note `HOLDER ACCEPTED` before
+**Acceptance.** The security-lead accepts H1 to H3 and signs the inventory of Appendix A in a note `HOLDER ACCEPTED` before
 the pilot starts. The accepted holder is the six method entries
 with their controls,
 the closed list of root-key producers, the assertions of H2 (traits and fields), the signature pins, the carrier list
@@ -821,46 +830,28 @@ and the capability files read at each wave.
 
 #### 2.5.6 The path beyond `sdk`
 
-`Profile::device()` has been `pub(crate)` since the change that closed the gap (probe
-`crates/sdk/tests/ui/fail/profile_signer_is_crate_private.rs`, control `profile_public_key_is_readable.rs`). `Profile`
+`Profile::signer()` is `pub(crate)`, as `Profile::device()` was before it (probe
+`crates/libp2p-client/tests/ui/fail/profile_signer_is_crate_private.rs`, control `crates/sdk/tests/ui/pass/profile_public_key_is_readable.rs`). `Profile`
 has `pub fn device_public_key()` (the public half) and, under the `test-support` feature that only a `[dev-dependencies]`
-entry may enable, `device_for_test()`. The design replaces `device()` by `Profile::signer() -> &DeviceSigner`, also
+entry may enable, `device_key_for_test()`. W2 replaced `device()` by `Profile::signer() -> &DeviceSigner`, also
 `pub(crate)`, with `Profile::permitted_signer() -> Result<PermittedSigner<'_>, SdkError>` beside it, and
-`device_for_test()` by `device_key_for_test()` (H1, W2). W2 adds one more test entry point under the same feature,
-`intro_signer_for_test()`, which makes the refusal of `permitted_signer` and returns an `IntroSigner`. No key accessor becomes `pub` for the adapter
+`device_for_test()` by `device_key_for_test()` (H1, W2). W2 added one more test entry point under the same feature,
+`intro_signer_for_test()`, which makes the refusal of `permitted_signer` and returns an `IntroSigner`. No key accessor is `pub` for the adapter
 move (section 2.4).
 
 #### 2.5.7 The waves and the decision at the pilot review
 
-The waves move one field family each. The points are estimates from the measures of Appendix E, at the scale of the
-rest of this page; a work item whose measure at the start is above 8 is split, as the record backend work is.
-
-| Wave | Content | Product files | Test files | Sites | Points |
-|---|---|---|---|---|---|
-| Pilot | `capability/` with `Records` and `Events` over `directory` (10 files, 707 code lines); the accessors `records()` and `events()` | 10 | `directory` tests | 21 `database` and 2 `events` sites in `directory` | 5 |
-| W1 `Vault` | `root_key` leaves `Profile`; 15 methods and 3 cfg(test) hooks; `authorization.rs` joins the lifecycle set; the four `RootKey` method entries (`into_parts` and the three producers) with their controls, the inferred bindings among them, and no type entry; the assertions of H2 (traits and fields); `blob_probe` hook | 16 [E2, E3] | 8 | 28 (product files and their inline tests), 12 (test files) | 5 |
-| W2 `DeviceSigner` | `device` leaves `Profile`; `device_key_for_test`; 14 signing sites in 12 files; `PermittedSigner` and `permitted_signer()`; the carriers go (`OwnIntroQueue` loses its key, the intro port methods take the `IntroSigner`); the `auth_key` and `DeviceAuthKey::sign` entries with their controls (no type entry); the field-bound test in `store`; the signature pins; `Profile::device()` becomes `signer()`; the 13 files outside `profile` [E4]; the reviewed-site `expect` of `first_records` moves into `DeviceSigner::first_records` (a gate hunk for the security-lead) | 24 in `profile`, 13 outside, 6 carriers | 42 files with 64 test sites [E8] | 13 signing, 13 public key, 10 registration id | 8 |
-| W3 `Records` | `database` leaves `Profile`; `transact`; `Profile::records()` returns the owned handle | 44 | 39 | 113 (product files and their inline tests), 90 (test files) | 3 |
-| W4 `Clocks`, `Ledgers`, `Events` | the three fields leave `Profile`; `rotation_delay` and `set_rotation_delay` stay `pub` and delegate | 6 + 11 + 4 | in W3's count where shared | 14 + 16 + 4 | 2 |
-| W5 close | dead accessors and test hooks removed; the documents that name `device()` | `profile.rs`, the probes | none | | 3 |
-
-Total of the waves after the pilot: 21 points in five changes, none above 8 (W2 is the heaviest: if its measure at the claim is above 8 it
-is two changes in this order: the reads, `signer()` and the test conversion first, with `device()` kept for the signing
-sites; then the signing sites, the carriers, the intro port change, the removal of `device()` and the clippy entries of
-the two methods). It replaces the earlier estimate of 35
-by domain (section 3): that plan re-homed methods domain by domain and could not seal a key before its last domain.
-W1 and W2 are independent of the grouping handles: they carry the two claims and take `&Database` as the store
-argument, so they do not wait for the types of the pilot. The order is the pilot, W1, W2, W3, W4, W5; W3 and W4 may swap.
+The waves (one field family each, with their measures, points and order) are in the internal plans, section "The waves". The order is the pilot, W1, W2, W3, W4, W5; W3 and W4 may swap. W1 and W2 were independent of the grouping handles: they carry the two claims and take `&Database` as the store argument, so they did not wait for the types of the pilot.
 
 **Gate files and gate shapes of W1 and W2** (each hunk is read by the security-lead, `review.md`, "Gate files"). W1
-changes `crates/sdk/clippy.toml` (four `RootKey` method entries), `crates/sdk/Cargo.toml` (the
+changed `crates/sdk/clippy.toml` (four `RootKey` method entries), `crates/sdk/Cargo.toml` (the
 registration of the control source), `crates/sdk/tests/clippy_controls/` and
-`crates/sdk/tests/clippy_disallowed.rs` (the controls and their comparison with the entries). W2 changes the same four
+`crates/sdk/tests/clippy_disallowed.rs` (the controls and their comparison with the entries). W2 changed the same four
 files (the `auth_key` and `DeviceAuthKey::sign` entries and their controls) and
 `crates/store/src/device_state.rs` (the field-bound test). Each new item-level `#[expect(clippy::disallowed_*)]` is a
-gate shape, and the change names them in its submit. W1 lists those on `into_parts` (`key_unlock.rs`,
+gate shape, and the change names them in its submit. W1 listed those on `into_parts` (`key_unlock.rs`,
 `authorization.rs`) and on the three producers (their callers in the lifecycle set), each with its row in
-`tools/guards/keylint/suppression-sites.txt`. W2 lists those on `auth_key` (the one private key reader of `device_signer.rs`, which `device_key_for_test` also
+`tools/guards/keylint/suppression-sites.txt`. W2 listed those on `auth_key` (the one private key reader of `device_signer.rs`, which `device_key_for_test` also
 goes through) and the `expect` of `first_records` named in the W2 row; there is none on `DeviceAuthKey::sign`, because
 the three tests that signed with it call `re_signed_device_bundle` of the crypto mothers.
 
@@ -970,7 +961,7 @@ default, or an optional record whose absence is a normal state. A required recor
 the change that adds it, found at review. There is no third answer such as "a missing record is read as an empty one"
 for a record the rules need.
 
-**No migration, no old format.** There are no users yet (user decision): a database without the format
+**No migration, no old format.** There are no users yet: a database without the format
 record or with another number is not opened, no converter reads it, and the fixtures of a changed format are
 regenerated. A migration step is designed together with the first format change that has a profile to keep, and it
 is a change of its own that amends this section.
@@ -1020,7 +1011,7 @@ in the closure of `store` and `cargo tree` does not.
 
 ### 2.7 The web client is out of scope now; what stays ready
 
-**Decided by the user.** No web work now: the focus is native, and the code is kept ready for a later
+**Decided by the project owner.** No web work now: the focus is native, and the code is kept ready for a later
 web client. The storage backend must be swappable (SQL to Mongo or to any other), so the store trait is built now and
 not at the web adapter. The web-store spike is dropped. The rest follows the security-lead picks of section 2.
 
@@ -1232,7 +1223,7 @@ neither is a loss of text. The event of `poll_linking` is not handed out (the pe
 `linking_status` shows it). A cut in the finish step of an open drops the grant it held and the answer to an intro: a
 contact that lost its grant is handled by spec section 4.5.8, but a grant that a sibling device sent is not sent again.
 In v1 no device writes into a sibling's mailbox (ADR 0021 section 2.6.1), so nothing stops working; a later rotation
-brings a newer grant, and the way to ask for a lost one is the fallback of ADR 0021 section 2.6.1, which is not built.
+brings a newer grant, and the way to ask for a lost one is the fallback of ADR 0021 section 2.6.1, which is not built (PS-1265).
 Closing a receiver drops what it still parked, as the library does.
 
 **Shutdown and drop order.** `close` asks for shutdown on a `watch` signal that is not in the queue, waits until the
@@ -1350,10 +1341,9 @@ are one implementation in `Database`, and the list of Pins gets the new paths. N
    fails a verdict applied to another record; a wrong load of current bytes is held by review and by the tests of the
    loads.
 3. **1 202 lines of client-only observation stay in `crypto`.** Accepted, with the reason of section 2.3.
-4. **The handles beyond the pilot are not yet committed.** Closed by W1 (`Vault`) and W2
-   (`DeviceSigner`), both in M1.5 and after the pilot. W3 and W4 are scheduled at the security-lead review of the pilot, on the
-   criteria of section 2.5.7, when criterion 3 shows a gain; if the pilot fails, the rest stays on `Profile` (section
-   2.5).
+4. **The handles beyond the pilot were not committed.** Closed: W1 (`Vault`, PS-1625) and W2 (`DeviceSigner`,
+   PS-1626 and PS-1729) are built, and the security-lead review of the pilot stopped W3 and W4 on criterion 4 of
+   section 2.5.7, so the rest stays on `Profile` (section 2.5).
 5. **Browser eviction of the OPFS origin.** The browser may evict the origin that holds the web store, and the user
    then loses the local state. Accepted as a residual until the web store adapter (M4) closes it: it measures how often it
    happens and what the user sees, and anything left gets a bound signed by the security-lead in that change (section 2.1,
@@ -1367,10 +1357,10 @@ are one implementation in `Database`, and the list of Pins gets the new paths. N
    reviewed by the security-lead: the claims are restated for the backend (rules 2 and 6 of section 2.1), the R7
    residual covers a whole-store rollback and nothing wider, and a backend on another host adds the store host as an
    adversary. Until a second backend exists, `SQLCipher` is the only one and every current claim is true.
-7. **The pilot does not exercise the two key handles.** `directory` reads neither key outside a test module, so the
-   claims of `Vault` and `DeviceSigner` have no code until W1 and W2. Held until then by the holders of 2.5.5, accepted
-   by the security-lead before the pilot starts, and closed by W1 (`Vault`) and W2
-   (`DeviceSigner`) (M1.5), each tests-first with its assertions, entries and controls in the same
+7. **The pilot did not exercise the two key handles.** `directory` reads neither key outside a test module, so the
+   claims of `Vault` and `DeviceSigner` had no code in the pilot. Held until then by the holders of 2.5.5, accepted
+   by the security-lead before the pilot started. Closed: W1 (`Vault`, PS-1625) and W2 (`DeviceSigner`, PS-1626 and
+   PS-1729) built them, each tests-first with its assertions, entries and controls in the same
    change.
 8. **The process panic hook prints the panic message.** The owner thread logs and returns no payload, but the standard
    hook of the process prints the message to stderr and a library cannot own it. Closed by each binary that installs a
@@ -1393,381 +1383,52 @@ with the sealed intro signer 4 and the adapter crate 8; the handle design 3 and 
 none above 8. The contact-trust verdict (`store/correspondents/trust.rs` and `sdk/profile/directory/trust.rs`, section
 2.2) is carried by an existing change of 5 points that depends on the declared edge; it is not in this total. The
 estimated waves after the pilot (21, in five changes by handle, section 2.5.7; the first version of this page
-estimated 35 by domain) are not committed.
+estimated 35 by domain) were not committed when this page was written; W1 and W2 are built and W3 and W4 were stopped (section 2.5.7).
 
-## Appendix A. Measurements
 
-Every number of this page, with the command that gives it, run from the repository root at commit
-`26538cc2` (the milestone tip that holds the record tags and the record-set sum, before this change). Two helpers:
+## Appendix A. The signing sites of the device key
 
-```sh
-NT='(^|/)(tests?|test_[a-z_]+)(/|\.rs$)|_tests?(/|\.rs$)'
-nontest() { grep -vE "$NT"; }          # drops test files from a list of paths
-loc_under() { python3 -B tools/refactor/loc.py "crates/$1/src" | awk -v p="$2" '$1 ~ /^[0-9]+$/ && index($2,p)>0 {s+=$1} END{print s+0}'; }
-```
+The inventory of section 2.5.4: every place where `sdk` makes the device key of the profile sign, at the tree this
+page describes. The signing domain, the typed statement and the signing function are those of `pigeon-crypto` and
+`pigeon-core`; the registry is ADR 0001 section 2.3.1 and the list `DEVICE_AUTH_SIGNING_DOMAINS` of
+`crates/proto/src/signing_domains.rs`. "Method" is the method of `PermittedSigner` (2.5.2) that signs, except I12 and
+I13, which are methods of `IntroSigner`. At every site the removed-state refusal is read by `Profile::permitted_signer`
+right before the signature, and its result is used (`?`), except I11, where the refusal becomes
+`SendError::of_standing_refusal`, and I12 and I13, where the callers (`messenger.rs`, `messenger/receiver/open.rs`,
+`messenger/receiver/confirm.rs`) call `permitted_signer()?.intro_signer()` and `crates/libp2p-client` signs. Sites are
+under `crates/sdk/src/` unless they start with `crates/`.
 
-"Code lines" are the lines `tools/refactor/loc.py` counts: no blank lines, no comment lines, no test code. "Files"
-are files that `grep -l` finds, test files dropped with `nontest`.
+| # | Domain | Typed statement (signing function) | Site | Method |
+|---|---|---|---|---|
+| I1 | `pigeon.device-bundle.v1` | device bundle (`sign_device_bundle(&DeviceAuthKey, &AccountKeys, u64, &PublicBundle)`) | `profile/pending_publication/exits.rs`, `resign_bundle` | `device_bundle` |
+| I2 | `pigeon.device-bundle.v1` | the bundle of a linked device (`core::recovery::recovery_bundle` over a `SigningDevice`) | `new_device_draft/publish/build.rs`, `build` | `linked_device_bundle` |
+| I3 | `pigeon.device-bundle.v1` | the bundle of the first records (`core::registration::first_records`) | `identity.rs`, `publish_through` | `first_records` |
+| I4 | `pigeon.device-bundle.v1` | the bundle of a recovery (`core::recovery::recovery_bundle`) | `recovery/publication.rs`, `sign_publication` | `recovery_bundle` |
+| I5 | `pigeon.prekey-batch.v1` | one-time prekey batch for one node (`core::registration::signed_batch` over a `BatchSigner`) | `profile/pending_publication/new_batch.rs` | `prekey_batch` |
+| I6 | `pigeon.prekey-batch.v1` | the batch of a linked device (`core::registration::one_time_prekey_batch` over a `BatchSigner`) | `new_device_draft/publish/build.rs`, `build`, through `profile/prekeys/held_prekeys.rs` | `one_time_prekeys` |
+| I7 | `pigeon.prekey-batch.v1` | the batch of the first publication (`core::registration::one_time_prekey_batch`) | `identity.rs`, `publish_through`, through `profile/prekeys/held_prekeys.rs` | `one_time_prekeys` |
+| I8 | `pigeon.prekey-batch.v1` | the batch of a recovery (`one_time_prekey_batch`) | `recovery/publication.rs`, `sign_publication`, through `profile/prekeys/held_prekeys.rs` | `one_time_prekeys` |
+| I9 | `pigeon.session-binding.v1` | session binding to a contact device, built from the session record by `Session::session_binding(&DeviceAuthKey, &VerifiedDeviceList)` inside `OutboundConversation::seal_from_device` | `profile/devices/grants/send.rs`, `seal_content` | `seal_from_device` |
+| I10 | `pigeon.session-binding.v1` | the same, to a sibling device | `profile/sessions/device_send/own_account.rs`, `seal_and_commit_sibling` | `seal_from_device` |
+| I11 | `pigeon.session-binding.v1` | the binding of a linking provisioning (`ProvisioningSession::bind`) | `linking/wire/provisioning.rs` | `bind_provisioning` |
+| I12 | `pigeon.intro-read.v1` | intro read proof (`IntroReadProof::sign(&DeviceAuthKey, &[u8], &AccountId, DeviceId, &ChallengeNonce)`) | `crates/libp2p-client/src/libp2p_node/intro.rs`, `read_request` | `IntroSigner::sign_intro_read` |
+| I13 | `pigeon.intro-confirm.v1` | intro confirm proof (`IntroConfirmProof::sign(..., &IntroBlobNames)`) | `crates/libp2p-client/src/libp2p_node/intro.rs`, `confirm_request` | `IntroSigner::sign_intro_confirm` |
+| I14 | `pigeon.device-bundle.v1` | the re-signed bundle of a rotation (`sign_device_bundle`) | `profile/prekeys/rotation/rotate.rs`, `sign_rotated_bundle` | `device_bundle` |
 
-**A. Store**
+The count: 14 call paths in 10 files (`exits.rs`, `build.rs` with I2 and I6, `identity.rs` with I3 and I7,
+`recovery/publication.rs` with I4 and I8, `new_batch.rs`, `grants/send.rs`, `own_account.rs`, `provisioning.rs`,
+`libp2p_node/intro.rs` with I12 and I13, `rotate.rs`); `profile/prekeys/held_prekeys.rs` is the shared body of I6 to I8
+and signs through the `PermittedSigner` it is handed. `grep -rn 'permitted_signer()' crates/sdk/src` over the non-test
+files lists the sites of I1 to I11 and I14 and the three callers of `intro_signer`.
 
-- **[A1]** Record operations: `grep -hoE 'pub(\(crate\))? fn (get|put|put_if_absent|replace_if|names_with_prefix|delete|delete_if_present|delete_name_range)\b' crates/store/src/database.rs crates/store/src/database/transaction.rs | sed 's/.* fn //' | sort -u | wc -l`
-  gives 8 (`delete`, `delete_if_present`, `delete_name_range`, `get`, `names_with_prefix`, `put`, `put_if_absent`,
-  `replace_if`).
-- **[A2]** Control steps of the transaction: `sed -n 1,241p crates/store/src/database/transaction.rs | grep -cE 'new_unchecked|\.commit\(\)|\.rollback\(\)'` gives 3.
-- **[A3]** Authentication checks: `grep -c 'authenticated(' crates/store/src/database.rs crates/store/src/database/rows.rs crates/store/src/database/transaction.rs`
-  gives 4, 9 and 4 (17 call sites; the test modules of these files hold none).
-- **[A4]** Reserved-name check: `grep -rn 'refuse_reserved_name(' crates/store/src | grep -vc 'fn refuse_reserved_name'` gives 5
-  (3 in `database.rs`, 2 in `database/transaction.rs`).
-- **[A5]** Users: `grep -rlw pigeon_store crates/sdk/src --include='*.rs' | nontest | wc -l` gives 118;
-  `grep -rlw Database crates/sdk/src --include='*.rs' | nontest | wc -l` gives 28;
-  `grep -rlw pigeon_store crates/cli/src --include='*.rs' | nontest | wc -l` gives 0;
-  `grep -rn '\.pragma(' crates apps --include='*.rs' | grep -vc '^crates/store/'` gives 0.
-- **[A6]** Call sites in the typed modules of `store`, non-test, outside `src/database`:
-  `grep -rnw <op> crates/store/src --include='*.rs' | grep -v 'src/database' | nontest | wc -l` gives `put_if_absent` 30,
-  `replace_if` 17, `names_with_prefix` 12, `delete_if_present` 1, `delete_name_range` 2; `.delete(` 4.
-  Transactions: `grep -rn '\.transaction(' crates/store/src --include='*.rs' | grep -v 'src/database' | nontest | wc -l`
-  gives 14, and `grep -rn '\.transaction(' crates/sdk/src --include='*.rs' | nontest | wc -l` gives 19.
-- **[A7]** `StoreError` variants: `grep -cE '^\s+[A-Z][A-Za-z]+(\(|,)' crates/store/src/error.rs` gives 21 (19 variants plus
-  `RecordAuthentication` and `RecordSetAuthentication`, which name no backend);
-  `grep -cE '^\s+(WrongDatabaseKey|PageAuthentication|NotSqlcipher|PolicyNotApplied|DatabaseFile|Sqlite|SqliteDriver)(\(|,)' crates/store/src/error.rs`
-  gives 7.
-- **[A8]** `rusqlite` named outside the database files: `grep -rl rusqlite crates/store/src --include='*.rs' | nontest`
-  gives `database.rs`, `database/rows.rs`, `database/record_set.rs`, `database/transaction.rs` and
-  `error/conversions.rs`.
-- **[A9]** Typed modules: `ls crates/store/src/*.rs | grep -vE '/(lib|database|error|key_files|device_state)\.rs$' | wc -l`
-  gives 17. Code lines: `loc_under store crates/store/src/` gives 6 446; `loc_under store crates/store/src/database`
-  gives 597.
-- **[A10]** Rules in `store`: `loc_under store correspondents/trust.rs` gives 177; `loc_under store rotation_mark/rounds.rs`
-  gives 141 (the measurement at the base: the rules have since moved to `core::rotation::rounds`); `loc_under store crates/store/src/received_grants` gives 345; `loc_under sdk profile/directory/trust.rs`
-  gives 159.
-
-**B. Device-list rules**
-
-- **[B1]** `loc_under crypto device_list/observation` gives 1 202; `loc_under crypto identity_records/device_list` gives
-  1 860; `loc_under crypto crates/crypto/src/identity_records` gives 3 751; `loc_under crypto crates/crypto/src/` gives
-  15 826.
-- **[B2]** Files naming the observation types, per crate:
-  `grep -rlE 'ObservedTransition|ObservedSet|IntendedDeviceList|device_list::observation' crates/<crate>/src --include='*.rs' | nontest | wc -l`
-  gives `crypto` 10, `sdk` 14, `store` 7, `core` 1, `node` 0.
-- **[B3]** `grep -c 'pub(crate) struct IntendedChange' crates/crypto/src/identity_records/device_list/observation/intended.rs`
-  gives 1; `grep -c IntendedChange crates/crypto/public_items.txt` gives 0.
-- **[B4]** Files naming `identity_records`: `grep -rl identity_records crates/<crate>/src --include='*.rs' | nontest | wc -l`
-  gives `core` 9, `node` 36, `sdk` 116, `store` 21.
-- **[B5]** `grep -rlw DeviceSet crates/<crate>/src --include='*.rs' | nontest | wc -l` gives `node` 2, `sdk` 9, `core` 3;
-  the same with `VerifiedDeviceList` gives `node` 0, `sdk` 28, `core` 4.
-
-**C. Ports and graph**
-
-- **[C1]** Traits in `core`: `grep -rnE '^\s*(pub )?trait ' crates/core/src --include='*.rs' | grep -vc Otherwise`
-  gives 0 (the two lines the plain command shows are inside doc-test snippets). Traits in `sdk/src/port.rs`:
-  `grep -cE '^pub trait ' crates/sdk/src/port.rs` gives 8; `loc_under sdk crates/sdk/src/port.rs` gives 150.
-- **[C2]** `grep -rlw pigeon_net crates/sdk/src --include='*.rs' | nontest | wc -l` gives 20 (`pigeon_net::directory`
-  15 files, `pigeon_net::mailbox_v1` 5); `grep -rl 'libp2p::' crates/sdk/src --include='*.rs' | nontest | wc -l` gives 5;
-  `grep -rlwE 'PeerId|Multiaddr' crates/sdk/src --include='*.rs' | nontest | wc -l` gives 5, and with
-  `| grep -v 'src/transport.rs'` (the adapter) 4: `contact_card.rs`, `linking_code.rs`, `linking/new_device_side/publish.rs`,
-  `linking/wire/connect.rs`.
-- **[C3]** Adapters: `loc_under sdk crates/sdk/src/libp2p_node` gives 510 (file and folder); `loc_under sdk crates/sdk/src/transport.rs`
-  gives 128; `loc_under sdk crates/sdk/src/directory_node.rs` gives 41; sum 679.
-- **[C4]** Seals: `grep -rnE 'const fn (for_test|for_reply)' crates/sdk/src/mailbox_vault/send_permit.rs crates/sdk/src/linking/new_device_side/receive.rs crates/sdk/src/directory.rs`
-  gives `pub(crate) const fn for_test` (`SendPermit`, under `cfg(test)`), `pub(super) const fn for_reply`
-  (`PreActivationPermit`) and `pub(crate) const fn for_test` (`ViaClient`). `grep -cw SendPermit crates/sdk/src/port.rs`
-  gives 16.
-- **[C5]** Tests and users of the real adapter: `grep -rlE 'Libp2p(Connector|Node)|libp2p_node|directory_node' crates/sdk/src crates/sdk/tests crates/sdk/examples --include='*.rs' | grep -vE 'sdk/src/(libp2p_node|transport|directory_node)' | wc -l`
-  gives 70 (7 under `src`); `grep -rhoE 'Libp2pConnector|Libp2pNode' crates/sdk/src crates/sdk/tests crates/sdk/examples --include='*.rs' | wc -l`
-  gives 513; `grep -rlE 'Libp2p|libp2p_node' crates/cli/src --include='*.rs' | wc -l` gives 14.
-- **[C6]** Closures, `./dev cargo tree -p <package> --locked --offline -e normal,build,dev --prefix none --no-dedupe | grep -E '^pigeon-' | sed 's/ v.*//' | sort -u`:
-  `pigeon-node`: `crypto`, `net`, `platform`, `proto`; `pigeon-store`: `crypto`, `platform`, `proto`; `pigeon-core`:
-  `crypto`, `platform`, `proto`; `pigeon-sdk`: `core`, `crypto`, `net`, `new-device`, `platform`, `proto`, `store` (each
-  plus the package itself; `win32` is a Windows-only dependency and does not show on Linux). The run at `26538cc2`
-  also listed `image` for `core`, `sdk`, `new-device` and `cli`, and only through an unused dependency of `core`
-  that the tree no longer has (`pigeon-image` has no other dependant), so the lists above are the lists without it.
-  Lines of `tools/guards/crypto-exceptions.txt` that name `pigeon-sdk`: `grep -c 'member=pigeon-sdk' tools/guards/crypto-exceptions.txt`
-  gives 2. Members that carry the file-ban block with the `ProfileLock` paths: `grep -l 'pigeon_platform::profile_lock::ProfileLock' crates/*/clippy.toml apps/*/clippy.toml | wc -l`
-  gives 7.
-
-- **[C7]** `sed -n 68,71p Cargo.toml` prints the feature list of the workspace `libp2p` dependency quoted in section 2.7.
-- **[C8]** Members that ban `Database::create`: `grep -l 'Database::create' crates/*/clippy.toml apps/*/clippy.toml | wc -l`
-  gives 5 (`cli`, `core`, `sdk`, `sdk-node`, `client`).
-
-**D. `Profile`**
-
-- **[D1]** Fields: `awk '/^pub struct Profile/,/^}/' crates/sdk/src/profile.rs | grep -cE '^\s+[a-z_]+:'` gives 15. Files with
-  an `impl Profile` block: `grep -rlE '^impl(<[^>]*>)? Profile( |<)' crates/sdk/src/profile crates/sdk/src/profile.rs --include='*.rs' | nontest | wc -l`
-  gives 65.
-- **[D2]** Methods at four spaces of indent inside the `impl Profile` blocks of those 65 files (a block runs from its
-  `impl` line to the next line that starts with `}`): 55 `pub`, 129 `pub(crate)` or `pub(super)`, 35 private, 219 in
-  all. The command:
-
-  ```sh
-  python3 -I - <<'EOF'
-  import re, subprocess
-  nt = re.compile(r'(^|/)(tests?|test_[a-z_]+)(/|\.rs$)|_tests?(/|\.rs$)')
-  head = r'^impl(<[^>]*>)? Profile( |<)'
-  files = subprocess.run(["grep", "-rlE", head, "crates/sdk/src/profile", "crates/sdk/src/profile.rs",
-                          "--include=*.rs"], capture_output=True, text=True).stdout.split()
-  count = {"pub": 0, "restricted": 0, "private": 0}
-  for path in (f for f in files if not nt.search(f)):
-      inside = False
-      for line in open(path):
-          if re.match(head, line):
-              inside = True
-          elif inside and line.startswith("}"):
-              inside = False
-          elif inside and re.match(r"^    pub (const )?(async )?fn", line):
-              count["pub"] += 1
-          elif inside and re.match(r"^    pub\(.*\bfn\b", line):
-              count["restricted"] += 1
-          elif inside and re.match(r"^    (const |async |unsafe )*fn\b", line):
-              count["private"] += 1
-  print(count)
-  EOF
-  ```
-- **[D3]** Files that read the fields, in `crates/sdk/src/profile` and `profile.rs`, non-test:
-  `grep -rl '\.root_key'` gives 22, `grep -rl 'self\.device\b'` gives 18, `grep -rl '\.database\b'` gives 49.
-- **[D4]** `loc_under sdk crates/sdk/src/profile` gives 9 336; `loc_under sdk crates/sdk/src/profile/directory` gives 707;
-  `loc_under sdk crates/sdk/src/` gives 23 168; `loc_under core crates/core/src/` gives 1 917.
-- **[D5]** `grep -n 'pub const fn device' crates/sdk/src/profile.rs` (line 207); `grep -n 'pub fn sign' crates/crypto/src/device_auth.rs`
-  (line 118); `grep -n 'pub const fn auth_key' crates/store/src/device_state.rs` (line 175).
-- **[D6]** `grep -rln '\.device()' crates/cli/src crates/sdk-node/src apps/client/src` gives one file,
-  `crates/cli/src/commands/tests/real_node/handoff.rs`, a test.
-
-## Appendix E. The handle design: measures, files and inventory
-
-Run from the repository root at commit `c282d8c7` (the base of the change that wrote section 2.5). [D5] and
-[D6] describe the tree before the change that made `Profile::device()` crate-private; [E9] is the present state.
-
-- **[E1]** The reads of the fields of `Profile` in non-test code. A read counts when it comes before the inline
-  `#[cfg(test)] mod` of its file, and a file that is itself a `#[cfg(test)] mod name;` of its parent is marked and left
-  out of the totals. Columns of the tables below: `V` reads `root_key`; `sign` passes `auth_key()` on without
-  `public_key()` (the key reference goes into a signing call or a carrier); `pub` reads `auth_key().public_key()`;
-  `reg` reads the registration id; `R` reads `database`; `C` reads `wall_clock` or `kdf_cost`; `L` reads
-  `lists_fetched`, `intro_answers` or `rotation_delay`; `E` reads an event hub; `P` reads a field that stays on
-  `Profile` (`device_id`, `account_id`, `database_path`, `kdf_cost`, `linking`). The number is the count of reads in the
-  file. The script prints one line per file and the totals:
-
-```sh
-python3 -I - <<'EOF'
-import re, subprocess
-nt = re.compile(r'(^|/)(tests?|test_[a-z_]+)(/|\.rs$)|_tests?(/|\.rs$)')
-head = r'^impl(<[^>]*>)? Profile( |<)'
-roots = ["crates/sdk/src/profile", "crates/sdk/src/profile.rs"]
-def grep(*args):
-    return subprocess.run(["grep", *args, *roots, "--include=*.rs"], capture_output=True, text=True).stdout
-impl = {f for f in grep("-rlE", head).split() if not nt.search(f)}
-touch = r"\.root_key|\.database\b|\.device\b|\.device\(\)|\.events\b|\.contact_events\b|\.wall_clock\b|\.kdf_cost\b|\.lists_fetched\b|\.intro_answers\b|\.rotation_delay\b|\.linking\b"
-files = sorted(({f for f in grep("-rlE", touch).split() if not nt.search(f)}) | impl)
-cfg_test = set()  # files that are `#[cfg(test)] mod name;` of their parent
-lines = grep("-rn", "-A1", r"^\s*#\[cfg(test)\]").split("\n")
-for line in lines:
-    m = re.match(r"(.*\.rs)-\d+-\s*(?:pub(?:\([a-z]+\))? )?mod ([a-z_]+);", line)
-    if m:
-        cfg_test.add(f"{m.group(1)[:-3]}/{m.group(2)}.rs")
-F = r"(?<![A-Za-z_])(?:self|profile)(?:\.profile)?\."
-pat = {
-    "V": F + r"root_key\b",
-    "sign": r"\.auth_key\(\)(?!\.public_key)",
-    "pub": r"\.auth_key\(\)\.public_key\(",
-    "reg": r"\.device(?:\(\))?\.registration_id",
-    "R": F + r"database\b",
-    "C": F + r"(?:wall_clock|kdf_cost)\b",
-    "L": F + r"(?:lists_fetched|intro_answers|rotation_delay)\b",
-    "E": r"\.(?:events|contact_events)\b",
-    "P": F + r"(?:device_id|account_id|database_path|linking)\b",
-}
-total = {k: 0 for k in pat} | {"S": 0}
-for path in files:
-    text = open(path).read().split("\n")
-    stop = next((i for i, l in enumerate(text) if re.match(r"#\[cfg\(test\)\]", l)
-                 and i + 1 < len(text) and re.match(r"(pub(\([a-z:]+\))? )?mod ", text[i + 1])), len(text))
-    body = "\n".join(l for l in text[:stop] if not l.lstrip().startswith("//"))
-    body = re.sub(r"\s*\n\s*\.", ".", body)  # a method chain split over lines
-    hit = {k: len(re.findall(p, body)) for k, p in pat.items()}
-    if path not in cfg_test:
-        for k, n in hit.items():
-            total[k] += bool(n)
-        total["S"] += bool(hit["sign"] or hit["pub"] or hit["reg"])
-    print(path.replace("crates/sdk/src/", ""), "impl" if path in impl else "-",
-          "test-module" if path in cfg_test else "-", {k: n for k, n in hit.items() if n})
-print(len(impl), "impl files;", len(files), "files read a field; files without a cfg(test) module:", total)
-EOF
-```
-
-  Its last line gives, over the files that are not `cfg(test)` modules: root key 16, device key state 24 (`sign` 5,
-  `pub` 13, `reg` 10), database 44, clocks 6, ledgers 11, events 4, fields that stay 26. The 65 files of [D1] split into
-  61 product files and 4 `cfg(test)` modules (`directory/correspondents/blob_probe.rs`,
-  `directory/correspondents/fanout_plants.rs`, `directory/grantees/damage.rs`, `sharing.rs`). Occurrences, in product
-  files with their inline tests, and in test files: `grep -rEo '(self|profile)(\.profile)?\.database\b'` over `profile`
-  and `profile.rs` gives 113 and 90; the same for `root_key` gives 28 and 12; for `events` and `contact_events` 4
-  (product); for `wall_clock` and `kdf_cost` 14; for `lists_fetched`, `intro_answers` and `rotation_delay` 16.
-- **[E2]** The 65 files with an `impl Profile` block of [D1], the reads of [E1] and the handles each needs. Four more
-  files have an `impl Profile` block outside the `profile` tree (`own_devices.rs`, `identity/reconcile.rs`,
-  `identity/revoke.rs`, `mailbox_vault/send_permit.rs`; they reach the fields only through crate-private accessors) and
-  are in [E4]. Paths are under `crates/sdk/src/profile/` unless they start with `profile.rs`.
-
-| File | Reads | Handles |
-|---|---|---|
-| `profile.rs` | pub1 R2 P2 | DeviceSigner, Records |
-| `activation_records.rs` | R5 | Records |
-| `authorization.rs` | reg1 R1 C1 P9 | DeviceSigner, Records, Clocks |
-| `devices/device_id.rs` | reg1 R1 P2 | DeviceSigner, Records |
-| `devices/grants/gate.rs` | V2 R4 L1 P4 | Vault, Records, Ledgers |
-| `devices/grants/gate/answer.rs` | none | Profile only |
-| `devices/grants/linked.rs` | V1 R2 | Vault, Records |
-| `devices/grants/listing.rs` | V1 R2 | Vault, Records |
-| `devices/grants/lookup.rs` | V1 R6 | Vault, Records |
-| `devices/grants/receive.rs` | none | Profile only |
-| `devices/grants/send.rs` | none | Profile only |
-| `devices/own_exit.rs` | pub1 P2 | DeviceSigner |
-| `devices/own_observation.rs` | pub2 R1 E1 | DeviceSigner, Records, Events |
-| `devices/own_observation/adopt.rs` | R2 L1 | Records, Ledgers |
-| `devices/own_observation/baselines.rs` | pub1 | DeviceSigner |
-| `devices/own_observation/queries.rs` | R4 E1 | Records, Events |
-| `devices/own_observation/rotation_join.rs` | V1 R1 C2 L1 | Vault, Records, Clocks, Ledgers |
-| `devices/own_records.rs` | R2 | Records |
-| `devices/own_records/holder.rs` | R1 P3 | Records |
-| `devices/own_records/listing.rs` | pub1 R5 P1 | DeviceSigner, Records |
-| `devices/own_records/offered_keys.rs` | R6 | Records |
-| `devices/own_standing.rs` | pub2 | DeviceSigner |
-| `devices/recovery_mark.rs` | R1 | Records |
-| `devices/removal_preview.rs` | pub1 R4 P8 | DeviceSigner, Records |
-| `devices/rotation_schedule.rs` | V3 pub1 R6 C1 L3 P1 | Vault, DeviceSigner, Records, Clocks, Ledgers |
-| `directory/contact_device_notices.rs` | R2 E1 | Records, Events |
-| `directory/correspondents.rs` | R2 | Records |
-| `directory/correspondents/blob_probe.rs` (test module) | V1 pub1 reg1 P1 | Vault, DeviceSigner |
-| `directory/correspondents/carried.rs` | R1 | Records |
-| `directory/correspondents/fanout.rs` | R3 | Records |
-| `directory/correspondents/fanout_plants.rs` (test module) | R3 | Records |
-| `directory/grantees.rs` | R2 P1 | Records |
-| `directory/grantees/damage.rs` (test module) | R2 | Records |
-| `directory/stored_contacts.rs` | R2 E1 | Records, Events |
-| `directory/trust.rs` | R8 | Records |
-| `exists.rs` | none | Profile only |
-| `key_protection/plan.rs` | C1 P1 | Clocks |
-| `linking_send.rs` | sign1 R1 P2 | DeviceSigner, Records |
-| `open/check_new.rs` | none | Profile only |
-| `open/device.rs` | none | Profile only |
-| `open/entries.rs` | P1 | Profile only |
-| `open/from.rs` | none | Profile only |
-| `open/stored.rs` | none | Profile only |
-| `open/with_choice.rs` | none | Profile only |
-| `password_change.rs` | C1 | Clocks |
-| `pending_publication.rs` | V1 reg1 R6 P1 | Vault, DeviceSigner, Records |
-| `pending_publication/send.rs` | V1 reg1 R3 P1 | Vault, DeviceSigner, Records |
-| `prekeys/held_prekeys.rs` | V4 reg3 R4 P3 | Vault, DeviceSigner, Records |
-| `prekeys/status.rs` | R1 | Records |
-| `removal.rs` | none | Profile only |
-| `sessions/device_send.rs` | none | Profile only |
-| `sessions/device_send/commit.rs` | none | Profile only |
-| `sessions/device_send/confirmation.rs` | none | Profile only |
-| `sessions/device_send/first_send.rs` | L6 | Ledgers |
-| `sessions/device_send/first_send/contact_fetch.rs` | L1 | Ledgers |
-| `sessions/device_send/grant_confirm.rs` | L1 | Ledgers |
-| `sessions/device_send/own_account.rs` | sign1 pub1 P5 | DeviceSigner |
-| `sessions/device_send/resolve.rs` | none | Profile only |
-| `sessions/device_send/rounds.rs` | sign1 | DeviceSigner |
-| `sessions/first_message.rs` | V1 reg1 R1 P1 | Vault, DeviceSigner, Records |
-| `sessions/intro_answer.rs` | V1 R1 L1 | Vault, Records, Ledgers |
-| `sharing.rs` (test module) | none | Profile only |
-| `sibling_grant_send.rs` | pub1 | DeviceSigner |
-| `stored_seed.rs` | V1 reg1 R2 P1 | Vault, DeviceSigner, Records |
-| `transaction.rs` | R1 | Records |
-
-  Handles over the 65 (61 product files): `Vault` 13 (12), `DeviceSigner` 20 (19), `Records` 37 (35), `Clocks` 5 (5),
-  `Ledgers` 8 (8), `Events` 4 (4), none 16 (15: these read only the fields that stay on `Profile`, or call other
-  methods).
-- **[E3]** The other files of the `profile` tree that read a field of `Profile` in non-test code and have no
-  `impl Profile` block of the counted kind. Six files that the greps of [D3] match read no field of `Profile`:
-  `devices/own_revoked_rows.rs`, `directory/address.rs`, `key_protection/change.rs`, `key_protection/set_up.rs`, `key_protection/unlock.rs`, `pending_publication/retired.rs`. They read no field in non-test code: they name the wrapped key of the key files, take a key as a
-  parameter, or read a field only in a test. The columns are those of [E2].
-
-| File | Reads | Handles |
-|---|---|---|
-| `claims.rs` | R1 | Records |
-| `devices/grants/gate/support.rs` (test module) | R2 P1 | Records |
-| `environment.rs` | C8 | Clocks |
-| `linking_route.rs` | P1 | Profile only |
-| `own_recheck/draw.rs` | V1 | Vault |
-| `pending_publication/exits.rs` | sign1 pub1 R1 P1 | DeviceSigner, Records |
-| `pending_publication/exits/moving.rs` | R1 | Records |
-| `pending_publication/exits/replacement.rs` | V2 sign1 reg2 R2 P3 | Vault, DeviceSigner, Records |
-| `pending_publication/first_refusal.rs` | R2 | Records |
-| `pending_publication/signed_floor.rs` | R1 | Records |
-| `sessions/first_message/begin.rs` | pub1 reg1 R2 P1 | DeviceSigner, Records |
-| `sessions/first_message/contact.rs` | L1 | Ledgers |
-| `sessions/first_message/established.rs` | L1 | Ledgers |
-| `sessions/first_message/own_account.rs` | pub1 L1 P1 | DeviceSigner, Ledgers |
-| `sessions/first_message/store.rs` | V2 reg1 R1 P1 | Vault, DeviceSigner, Records |
-| `vault.rs` | V3 R5 P1 | Vault, Records |
-
-- **[E4]** Files outside the `profile` tree that reach the device state through the crate-private `Profile::device()`
-  (13): `identity.rs` (`sign`: I3, I4, I7; `reg`), `identity/revoke.rs` (`pub`), `own_devices.rs`
-  (`pub`), `own_list/plan.rs` (`pub`), `own_list/endings.rs` (`pub`), `port/own_intro_queue.rs` (carrier, I12 and I13),
-  `new_device_draft/publish.rs` (`pub`), `new_device_draft/publish/build.rs` (`sign`: I2, I6; `reg`),
-  `new_device_draft/publish/resume.rs` (`pub`), `recovery/activate.rs` (`reg`; carrier `ListingContext`),
-  `recovery/publication.rs` (`sign`: I4, I8), `recovery/resume.rs` (`reg`), `recovery/finish/rounds.rs` (`reg`; carrier
-  `ListingContext`). Command: `grep -rn 'auth_key()\|\.device()' crates/sdk/src --include='*.rs'` with the `profile`
-  tree and the test files taken out. Files that hold a `&DeviceAuthKey` as a carrier and are not in the list:
-  `own_list/operation.rs` (`RecoveryListing`), `own_list/engine.rs` and `own_list/plan.rs` (`Work::Listing`),
-  `recovery/listing.rs` and `recovery/finish/stuck.rs` (`ListingContext`), `linking/wire/provisioning.rs`
-  (`OwnDevice`), `libp2p_node/intro.rs` (I12, I13). All carriers except `OwnDevice` and `OwnIntroQueue` use
-  `public_key()` only.
-- **[E5]** The signing sites of the device key in `sdk` (14 call paths in 12 files). Domain, typed statement and the
-  signing function are those of `pigeon-crypto` and `pigeon-core`; the registry is ADR 0001 section 2.3.1 and the list
-  `DEVICE_AUTH_SIGNING_DOMAINS` of `crates/proto/src/signing_domains.rs`. "Refusal today" is the removed-state refusal
-  that the flow already makes and discards with `let _ =` (or that the port passes as an argument). "Method after" is a
-  method of `PermittedSigner` (2.5.2), except I12 and I13, which are methods of `IntroSigner`.
-
-| # | Domain | Typed statement (signing function) | Site in `sdk` | Refusal today | Method after |
-|---|---|---|---|---|---|
-| I1 | `pigeon.device-bundle.v1` | device bundle (`sign_device_bundle(&DeviceAuthKey, &AccountKeys, u64, &PublicBundle)`) | `profile/pending_publication/exits.rs`, `resign_bundle` | `exits.rs` `resign`, start | `device_bundle` |
-| I2 | `pigeon.device-bundle.v1` | the bundle of a linked device (`core::recovery::recovery_bundle` over a `SigningDevice`) | `new_device_draft/publish/build.rs` | `new_device_draft/publish.rs`, start | `linked_device_bundle` |
-| I3 | `pigeon.device-bundle.v1` | the bundle of the first records (`core::registration::first_records`) | `identity.rs`, `publish_through` | same function, start | `first_records` |
-| I4 | `pigeon.device-bundle.v1` | the bundle of a recovery (`core::recovery::recovery_bundle`) | `recovery/publication.rs` | same file, start of each publication | `recovery_bundle` |
-| I5 | `pigeon.prekey-batch.v1` | one-time prekey batch for one node (`core::registration::signed_batch` over a `BatchSigner`, through `pending_publication/new_batch.rs`) | `profile/pending_publication/exits/replacement.rs`, `fresh_batch` | `exits.rs` and `pending_publication/send.rs`, start | `prekey_batch` |
-| I6 | `pigeon.prekey-batch.v1` | the batch of a linked device (`core::registration::one_time_prekey_batch` over a `BatchSigner`) | `new_device_draft/publish/build.rs` | `new_device_draft/publish.rs`, start | `one_time_prekeys` |
-| I7 | `pigeon.prekey-batch.v1` | the batch of the first publication (`core::registration::one_time_prekey_batch`) | `identity.rs`, `publish_through` | same function, start | `one_time_prekeys` |
-| I8 | `pigeon.prekey-batch.v1` | the batch of a recovery (`one_time_prekey_batch`) | `recovery/publication.rs` | same file | `one_time_prekeys` |
-| I9 | `pigeon.session-binding.v1` | session binding, built from the session record by `Session::session_binding(&DeviceAuthKey, &VerifiedDeviceList)` inside `OutboundConversation::seal_from_device` | `profile/sessions/device_send/rounds.rs` (`SendingDevice::new`) | same function, start | `seal_from_device` |
-| I10 | `pigeon.session-binding.v1` | the same, to a sibling | `profile/sessions/device_send/own_account.rs`, `sibling_sender`, called there and in `profile/sibling_grant_send.rs` | `own_account.rs` (three refusals), `sibling_grant_send.rs`, start | `seal_from_device` |
-| I11 | `pigeon.session-binding.v1` | the binding of a linking provisioning (`ProvisioningSession::bind`) | `linking/wire/provisioning.rs`, refusal at the bind | `linking/existing_side/existing/send.rs`, `may_send`; its permit is spent by the put, so a fresh refusal precedes the bind | `bind_provisioning` |
-| I12 | `pigeon.intro-read.v1` | intro read proof (`IntroReadProof::sign(&DeviceAuthKey, &[u8], &AccountId, DeviceId, &ChallengeNonce)`) | `libp2p_node/intro.rs`, `read_request`, key from `OwnIntroQueue::auth_key` | `read_own_intro` takes a `SendPermit` and ignores it [E6] | `IntroSigner::sign_intro_read` |
-| I13 | `pigeon.intro-confirm.v1` | intro confirm proof (`IntroConfirmProof::sign(..., &IntroBlobNames)`) | `libp2p_node/intro.rs`, `confirm_request` | `confirm_own_intro` takes a `SendPermit` and ignores it [E6] | `IntroSigner::sign_intro_confirm` |
-| I14 | `pigeon.device-bundle.v1` | the re-signed bundle of a rotation (`sign_device_bundle`) | `profile/prekeys/rotation/rotate.rs`, `sign_rotated_bundle` | same function, start | `device_bundle` |
-
-  Not entries. `pigeon.mailbox-get.v1` and `pigeon.mailbox-register.v1` are retired: no code path signs them (the
-  constants only keep the strings registered; the spec marks them "Retired"). `pigeon.linking-close.v1` and
-  `pigeon.linking-confirm.v1` are signed by a `TemporaryDeviceAuthKey` of a linking invitation (`crypto/src/identity_records/linking_bundle/`),
-  a different key that the new device holds, through typed proofs, with no permit by ADR 0027 section 2.4; the temporary
-  variant of `pigeon.intro-read.v1` is the same. The wrap of the key at rest (`DeviceAuthKey::wrap`, `open_sealed`) is in
-  `DeviceState` of `store` and signs nothing. 5 + 2 + 2 of the 9 registered domains of the device authentication key are
-  accounted for. Other callers of `DeviceAuthKey::sign` outside `crypto`: three tests of `sdk`
-  (`peer/tests/fixture.rs`, `tests/it/recovery/restored_beyond_window.rs`,
-  `tests/it/linking_new_device/restored_beyond_window.rs`; W2 moves them to `re_signed_device_bundle` of the crypto
-  mothers), the tests of `node` and of `store`: no product code.
-- **[E6]** `grep -n 'permit' crates/sdk/src/libp2p_node/intro.rs` shows `_permit: SendPermit<'_>` in `send_intro`,
-  `read_own_intro` and `confirm_own_intro`; the callers `messenger.rs` (`require_intro_node_keys`),
-  `messenger/receiver/open.rs` and `messenger/receiver/confirm.rs` hold `let permit = self.profile.refuse_when_removed()?`
-  and pass it. `grep -rn 'let _ = .*refuse_sending_when_removed\|let _ = .*refuse_when_removed' crates/sdk/src` lists the
-  flows that discard the permit today. In W2 these three callers take `self.profile.permitted_signer()?.intro_signer()`
-  in its place (2.5.2).
-- **[E7]** Users of `OwnDevice { ... }`: `grep -rln 'OwnDevice {' crates apps --include='*.rs'` gives one product file
-  (`profile/linking_send.rs`), 2 unit-test files (`linking/wire/provisioning/tests.rs`, `linking/wire/tests/accounts.rs`),
-  6 files in `crates/sdk/tests` (`support/existing.rs`, `it/linking_existing_device.rs`, `it/linking_support.rs`,
-  `f06_link_device.rs`, `f07_revoke_device/linking.rs`, `os_keychain_profile_daemon.rs`) and 2 probes in `tests/ui`.
-- **[E8]** Lines that name the key types in `crates/sdk/src`, product code (before the inline `#[cfg(test)] mod`) and test
-  code, from a script that classifies a file by `NT` and by the inline module: `RootKey` 54 in 16 files and 0;
-  `DeviceAuthKey` 15 in 6 files and 198 in 67; `DeviceState` 8 in 3 files and 1 in 1. Calls of the method
-  `DeviceState::auth_key` through `Profile::device()`, `self.device`, `self.state` or `device_for_test()` (a call chain
-  split over lines is joined first): 33 in product code and 64 in test code in 42 files, of which 12 are in
-  `crates/sdk/tests`. Product files naming `RootKey`:
-  `mailbox_vault.rs`, `mailbox_vault/database_vault.rs`, `new_device_draft/{secrets,carried}.rs`,
-  `profile.rs` and `profile/{key_unlock,pending_publication,stored_seed,create}.rs`, `profile/prekeys/held_prekeys.rs`,
-  `profile/devices/rotation_schedule.rs`, `profile/devices/own_observation/baselines.rs`, `profile/open/{staging,from}.rs`,
-  `profile/key_protection/set_up.rs`, `profile/pending_publication/retired.rs`. `new_device_draft/secrets.rs` has a method
-  `root_key(&self) -> Result<&RootKey, StoreError>`: the accessor of the draft's own key, on the closed list of H1.
-- **[E9]** `grep -n 'pub(crate) const fn device' crates/sdk/src/profile.rs` gives `device(&self) -> &Arc<DeviceState>`
-  and `grep -n 'device_for_test' crates/sdk/src/profile.rs` the `test-support` hook; `grep -rn 'Arc::clone' crates/sdk/src/profile.rs
-  crates/sdk/src/profile/open` shows no clone of the device state `Arc` and `grep -rn 'Arc<DeviceState>' crates apps` finds
-  only `profile.rs` and `profile/open/from.rs`, so the `Arc` is not needed; the probes
-  `crates/sdk/tests/ui/fail/profile_device_is_crate_private.rs` (deleted in W2) and `pass/profile_public_key_is_readable.rs` existed.
+Not entries. `pigeon.mailbox-get.v1` and `pigeon.mailbox-register.v1` are retired: no code path signs them (the
+constants only keep the strings registered; the spec marks them "Retired"). `pigeon.linking-close.v1` and
+`pigeon.linking-confirm.v1` are signed by a `TemporaryDeviceAuthKey` of a linking invitation
+(`crates/crypto/src/identity_records/linking_bundle/`), a different key that the new device holds, through typed proofs,
+with no permit by ADR 0027 section 2.4; the temporary variant of `pigeon.intro-read.v1` is the same. The wrap of the
+key at rest (`DeviceAuthKey::wrap`, `open_sealed`) is in `DeviceState` of `store` and signs nothing. 5 + 2 + 2 of the 9
+registered domains of the device authentication key are accounted for. `DeviceAuthKey::sign` has no caller in product
+code of `sdk` or `libp2p-client`; its callers outside `crypto` are the clippy control `forbidden_device_key.rs` of
+`sdk`, the tests of `node` and the tests of `store`. Three tests use `re_signed_device_bundle` of the crypto mothers
+instead of calling it (`peer/tests/fixture.rs`, `tests/it/recovery/restored_beyond_window.rs` and
+`tests/it/linking_new_device/restored_beyond_window.rs`).

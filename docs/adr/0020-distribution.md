@@ -6,7 +6,7 @@
 - Author: technical-director · Reviewer: security-lead
 - Where the values are: **the values of this page are proposals and are in this ADR, not in the spec**, except the
   decision-log row of the project decisions (distribution order), which cites this ADR.
-- Spec: `docs/architecture/v1-design.md` §0 (one UI, AGPL), §1 (Platforms, UI, web rows; the decision-log row of this ADR), §2.1, §2.2, §3.3, §3.4.4, §7.4 (reproducibility, publishing), §8 (phase plan, "not yet placed"), §9
+- Spec: `docs/architecture/v1-design.md` §0 (one UI, AGPL), §2.1, §2.2, §3.3, §3.4.4, §9
 - Inputs: ADR 0005 (web gates), ADR 0007 (`dx` and the desktop smoke test, T8), ADR 0008 (D1 macOS route, K4,
   Linux and Windows factors), ADR 0004 (crate graph, `platform`), ADR 0013 (OS random source on Android and iOS),
   the work on a reproducible release of the node image, on a pinned `dx` toolchain and on a node without Docker, `deny.toml` and `tools/dev/Dockerfile` (as they stand on 2026-10-24)
@@ -36,7 +36,7 @@ Constraints that shape every choice:
 - Priorities are security, then usability (the project's priorities). A signed binary that nobody can verify against source adds
   little for a messenger; the build must be checkable (section 4).
 - "No URLs of our own" for bootstrap: the product should not need a server of ours to start. A self-update
-  channel or a download host is the first thing that would break this, so section 5 treats it as a user decision.
+  channel or a download host is the first thing that would break this, so section 5 treats it as a project-owner decision.
 - Only `crates/crypto` depends on cryptographic libraries (ADR 0004 section 13.2). Any updater that verifies a signature is
   therefore either inside `crypto` (a custom construction, threat model section 3) or outside our process (an OS or store updater).
 - `apps/client` has no platform `cfg` (ADR 0004 section 13.2). Per-platform packaging config lives in `apps/client` manifests and in
@@ -292,7 +292,7 @@ version and type bytes, one encoding per value, validated before any hash or sig
 rule against accepting an older record as new); and that update credentials and the release key never sit in an
 environment variable or a CI job.
 
-Recommendation: U0 for v1, U1 designed as an ADR in a later phase if the user wants it (Q6). Security releases
+Recommendation: U0 for v1, U1 designed as an ADR in a later phase if the project owner wants it (Q6). Security releases
 until then are announced through the channels the user chooses.
 
 ## 6. Mobile preparation that costs little now
@@ -327,7 +327,7 @@ Negative / accepted:
   builds on two hosts match before signing.
 - Store policies move yearly; every number in section 4 has a re-read duty in its packaging work.
 - Developer identity is public in the stores (legal name, address in the EU for traders). It is a privacy cost for the
-  person behind the project, so it is a user decision (Q3), not an engineering one.
+  person behind the project, so it is a project-owner decision (Q3), not an engineering one.
 
 ## 8. Follow-ups (proposed; the project owner decides)
 

@@ -39,7 +39,11 @@ async fn a_doc_with_the_right_classical_key_and_a_foreign_pq_key_is_refused_befo
     assert_eq!(report.sent(), 0);
     assert_eq!(report.pending(), 1);
     assert!(
-        scene.profile.contact(&victim.id()).unwrap().is_none(),
+        scene
+            .profile
+            .contact_crypto(&victim.id())
+            .unwrap()
+            .is_none(),
         "no contact row"
     );
     assert_eq!(
@@ -174,7 +178,7 @@ async fn a_held_grant_whose_key_does_not_open_sends_nothing_and_leaves_the_recor
     let correspondent = scene.correspondent(SEED_B, 1, 1);
     scene
         .profile
-        .add_correspondent(&correspondent.id())
+        .add_correspondent_crypto(&correspondent.id())
         .unwrap();
     scene.profile.plant_fanout(&correspondent.bytes()).unwrap();
     let (device_id, key) = correspondent.devices[0];
@@ -201,10 +205,10 @@ async fn a_list_the_contact_rules_refuse_records_no_device_of_the_account() {
     let (victim, other) = (&scene.correspondents[0], &scene.correspondents[1]);
     let device = victim
         .profile
-        .published_records(&victim.id())
+        .published_records_crypto(&victim.id())
         .unwrap()
         .unwrap()
-        .device_list()
+        .device_list_crypto()
         .active_device(DeviceId::new(1).unwrap())
         .unwrap();
     // The node answers for the victim with the list of another account: signed,
@@ -218,7 +222,13 @@ async fn a_list_the_contact_rules_refuse_records_no_device_of_the_account() {
     let report = run(&scene).await;
 
     assert_eq!(report.pending(), 1, "the victim stays pending");
-    assert!(scene.profile.contact(&victim.id()).unwrap().is_none());
+    assert!(
+        scene
+            .profile
+            .contact_crypto(&victim.id())
+            .unwrap()
+            .is_none()
+    );
     assert!(
         !scene.profile.list_fetched_for_a_test(&device),
         "a list the rules refused recorded nothing"

@@ -134,10 +134,13 @@ fn the_revoked_keys_a_floor_covers_leave_the_stored_set_in_that_commit() {
     drop(profile);
     let reopened = disk.open();
     let contact = held(&reopened, &story.alice);
-    assert_eq!(contact.device_list().devices().status(&story.k), None);
-    assert_eq!(contact.device_list().devices().floor(), 15);
     assert_eq!(
-        contact.device_list().devices().status(&story.m),
+        contact.device_list_crypto().devices().status(&story.k),
+        None
+    );
+    assert_eq!(contact.device_list_crypto().devices().floor(), 15);
+    assert_eq!(
+        contact.device_list_crypto().devices().status(&story.m),
         Some(DeviceStatus::Active(device(4)))
     );
 }

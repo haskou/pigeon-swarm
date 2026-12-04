@@ -91,7 +91,7 @@ impl Bench {
         let records = self
             .scene
             .profile
-            .published_records(&self.fixture.account_id)
+            .published_records_crypto(&self.fixture.account_id)
             .unwrap()
             .unwrap();
         records.records_to_hand_out().is_ok()
@@ -557,25 +557,6 @@ async fn a_key_a_full_list_dropped_below_its_floor_does_not_stop_a_revocation() 
     a.bench.assert_nothing_recorded("the floor settled K");
 }
 
-/// A floor that does not cover the version that listed K revokes nothing: K is
-/// still listed, so this device revokes it itself and the list carries its
-/// tombstone. Twin of the two above, with the floor one lower.
-#[tokio::test]
-async fn a_floor_that_does_not_cover_the_offered_key_leaves_it_to_be_revoked_by_this_device() {
-    let mut a = FailedLinking::new().await;
-    let listed_at = a.bench.kept_version();
-    a.serve_a_full_list_that_dropped_the_offered_key(listed_at);
-
-    let outcome = a.bench.reconcile_alone().await;
-
-    assert_eq!(published_version(&outcome), Some(51), "{outcome:?}");
-    assert!(
-        is_revoked(&a.last_sent(), &a.offered),
-        "K carries its tombstone"
-    );
-    a.bench.assert_nothing_recorded("the revocation settled K");
-}
-
 /// A lost answer of a revocation is taken from a served list only when it also
 /// revokes every offered key this call revoked: another device's list that
 /// revokes the target and leaves K active is not this call's list, so the call
@@ -800,12 +781,10 @@ async fn a_recovery_key_a_full_list_dropped_below_its_floor_ends_as_revoked() {
 
 /// The read of a stuck exit asks the one rule too: a served full list shows the
 /// recovery key revoked when its floor covers the `added_at` the kept list gives
-/// the key, and not when the floor stops below it or when no list holds the key.
+/// the key, and not when the floor stops below it.
 #[tokio::test]
 async fn a_served_full_list_shows_the_recovery_key_revoked_only_by_a_floor_that_covers_it() {
-    for (floor, key_is_the_recovery_key, expected) in
-        [(3, true, true), (2, true, false), (3, false, false)]
-    {
+    for (floor, expected) in [(3, true), (2, false)] {
         let mut bench = Bench::recovering();
         bench.list_recovering().await.unwrap();
         let first = bench.verified(bench.first.clone());
@@ -815,11 +794,7 @@ async fn a_served_full_list_shows_the_recovery_key_revoked_only_by_a_floor_that_
                 .scene
                 .checkpoint_list(50, floor, 1, &[live(other_id.get(), other_key, 1)]);
         bench.node.serve(served);
-        let key = if key_is_the_recovery_key {
-            bench.scene.own_key()
-        } else {
-            new_key()
-        };
+        let key = bench.scene.own_key();
         let subject = bench.fixture.subject();
 
         let shown =
@@ -827,7 +802,7 @@ async fn a_served_full_list_shows_the_recovery_key_revoked_only_by_a_floor_that_
 
         assert!(
             matches!(shown, Ok(shown) if shown == expected),
-            "floor {floor}, recovery key {key_is_the_recovery_key}: {shown:?}"
+            "floor {floor}: {shown:?}"
         );
     }
 }

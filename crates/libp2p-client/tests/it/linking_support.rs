@@ -14,13 +14,13 @@
     reason = "the linking futures hold a libp2p connection and the sessions; the test awaits them once, on its own stack"
 )]
 
+use pigeon_sdk::AccountId;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 
-use pigeon_crypto::account::AccountId;
 use pigeon_crypto::clock::timeout;
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::timer::TokioTimer;
@@ -198,7 +198,7 @@ pub(crate) async fn link_new_device(
 ) -> PathBuf {
     let drafter = MemoryDrafter::new(
         new_device_password,
-        ProfileEnvironment::system().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy()),
+        ProfileEnvironment::system().test_cost(),
     )
     .unwrap();
     let mut linking = NewDeviceLinking::publish(

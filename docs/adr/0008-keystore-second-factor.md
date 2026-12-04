@@ -8,7 +8,7 @@
   are open and are not taken here** (2.5): the macOS route (Swift shim or signed app) and whether the host may run
   Rust on macOS hardware. The third, whether the T0 no-password mode needs user presence (2.5 D3), was decided by the project owner: it does. The factor derivations are own constructions and need the security-lead's
   review (threat model section 3).
-- Spec: `docs/architecture/v1-design.md` §2.1 (`platform`), §3.3, §3.4, §3.5, §8 (S6), §9. The values and rules of
+- Spec: `docs/architecture/v1-design.md` §2.1 (`platform`), §3.3, §3.4, §3.5, §9. The values and rules of
   the second factor are in section 2 of this page.
 - Inputs: spike S6 report (not in the public tree), ADR 0002 section 2.5.1, ADR 0002 section 2.6.1 (the factor port and the unlock labels), ADR 0001 section 2.4.1
   (label style and the registry of `pigeon.` strings), ADR 0004 (`platform` is a leaf), the first security re-review
@@ -1842,7 +1842,7 @@ Negative / accepted:
   `a_remove_anyway_keeps_an_attempt_of_this_boot` (`crates/store/tests/it/key_file_remove_anyway.rs`),
   `a_remove_anyway_never_drops_a_superseded_name` (`crates/store/tests/it/key_file_remove_anyway/holder.rs`), and the
   four probes `remove_anyway_confirmation_made_by_hand`, `_is_not_clone_or_copy`, `_has_no_default` and
-  `_is_not_debug_or_display` (`crates/store/tests/key_files_ui/fail/`). *End:* closing cards PS-969 and PS-1339 (M1.5), the row closed only when both are Done: the confirmed remove-anyway (PS-969), and its command with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach (PS-1339; its texts-only form closes the text half). *Signer:* the security lead under the delegation of the user (user decision 2026-11-14), in a run other than the owner's.
+  `_is_not_debug_or_display` (`crates/store/tests/key_files_ui/fail/`). *End:* closing cards PS-969 and PS-1339 (M1.5), the row closed only when both are Done: the confirmed remove-anyway (PS-969), and its command with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach (PS-1339; its texts-only form closes the text half). *Signer:* the security lead under the delegation of the user (decision of 2026-11-14), in a run other than the owner's.
 - **Row R-A, a copy of the same mark store (LOW, integrity).** The daemon serves a copy of the mark store that
   lacks a later item (a backup restore, a sync, a copy), before or inside an operation. The mark of the name is in both
   databases with the same object paths, so the mark window (section 2.7, The bus) sees equal replies. A read answers
@@ -1897,7 +1897,7 @@ Negative / accepted:
   items only in a store the app cannot reach; at most 80 s of store time per call (section 2.10, Remove anyway).
   *Tests:* `a_remove_anyway_never_drops_a_superseded_name` (`crates/store/tests/it/key_file_remove_anyway/holder.rs`),
   `a_profile_removal_goes_through_after_the_drop_and_still_waits_for_a_superseded_name`
-  (`crates/store/tests/it/key_file_remove_anyway.rs`), and those of the row after R4. *End:* closing cards PS-969 and PS-1339 (M1.5), the row closed only when both are Done: the confirmed remove-anyway (PS-969), and its command with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach (PS-1339; its texts-only form closes the text half). *Signer:* the security lead under the delegation of the user (user decision 2026-11-14), in a run other than the owner's.
+  (`crates/store/tests/it/key_file_remove_anyway.rs`), and those of the row after R4. *End:* closing cards PS-969 and PS-1339 (M1.5), the row closed only when both are Done: the confirmed remove-anyway (PS-969), and its command with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach (PS-1339; its texts-only form closes the text half). *Signer:* the security lead under the delegation of the user (decision of 2026-11-14), in a run other than the owner's.
 - **Residual of a failed T1 set-up, confirmed by the user on 2026-11-07**, verbatim: "A T1 set-up that fails after its item may exist (process killed, store stalled, a later write failed) leaves one 32-byte item in the OS credential store, named by an entry of the attempt list of that profile path. A clean-up removes it at the next T1 creation or the next successful unlock at that path; if neither runs there again, the item and its entry stay. Bound: one item per failed set-up, at most 8 entries per path; a full list makes a T1 set-up Temporary and the password-only choice still creates T2. The item protects no durable wrap and is never read; its exposure is that of a T1 item to the same user (ADR 0008 section 2.3 rule 7 (b))."
   *Tests* (`crates/sdk/src/profile/tests/key_protection/set_up_order.rs`, and C3 in `crates/sdk/src/profile/tests/key_protection/clean_up.rs`): c1
   `a_crash_after_the_record_before_create_item_leaves_a_listed_name_and_no_item`, c2
@@ -1920,7 +1920,7 @@ Negative / accepted:
   `a_remove_anyway_keeps_an_attempt_of_this_boot` (`crates/store/tests/it/key_file_remove_anyway.rs`),
   `a_remove_anyway_never_drops_a_superseded_name` (`crates/store/tests/it/key_file_remove_anyway/holder.rs`), and the
   four probes `remove_anyway_confirmation_made_by_hand`, `_is_not_clone_or_copy`, `_has_no_default` and
-  `_is_not_debug_or_display` (`crates/store/tests/key_files_ui/fail/`). *End:* closing cards PS-969 and PS-1339 (M1.5), the row closed only when both are Done: the confirmed remove-anyway (PS-969), and its command with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach (PS-1339; its texts-only form closes the text half). *Signer:* the security lead under the delegation of the user (user decision 2026-11-14), in a run other than the owner's.
+  `_is_not_debug_or_display` (`crates/store/tests/key_files_ui/fail/`). *End:* closing cards PS-969 and PS-1339 (M1.5), the row closed only when both are Done: the confirmed remove-anyway (PS-969), and its command with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach (PS-1339; its texts-only form closes the text half). *Signer:* the security lead under the delegation of the user (decision of 2026-11-14), in a run other than the owner's.
 - **Row R-D, a copy that is no state of the store (LOW, integrity).** A provider that keeps one file per
   item, copied by a tool that walks its folder while a create runs, can yield a copy with the witness and without the
   item; served later, a read answers `KeyLost(KeyMissing)` and a removal of another boot `AbsentFinal` while the item

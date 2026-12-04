@@ -22,9 +22,13 @@ async fn a_list_that_hands_the_id_to_another_key_is_refused_and_records_no_devic
 
     assert!(is_device_not_active(&refused), "{refused:?}");
     before.assert_only_lists_since(&bob.served, 1);
-    let stored = alice.profile.contact(&bob.account_id()).unwrap().unwrap();
+    let stored = alice
+        .profile
+        .contact_crypto(&bob.account_id())
+        .unwrap()
+        .unwrap();
     let new_holder = stored
-        .device_list()
+        .device_list_crypto()
         .active_device(bob.account.device_id())
         .unwrap();
     assert!(

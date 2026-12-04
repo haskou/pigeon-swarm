@@ -28,6 +28,7 @@
 // `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use pigeon_sdk::AccountId;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -43,8 +44,7 @@ use crate::support::{
     recording_connector::{Recording, RecordingDirectory, RecordingOutbound, RecordingOwn},
 };
 use pigeon_crypto::{
-    account::AccountId, log_forms::Watched, mailbox_write_key::MailboxWriteKey,
-    mailbox_write_proof::PutSigner,
+    log_forms::Watched, mailbox_write_key::MailboxWriteKey, mailbox_write_proof::PutSigner,
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;

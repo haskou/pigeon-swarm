@@ -33,8 +33,8 @@ fn real_code() -> String {
     let bundle = sign_linking_bundle(&identity, 1_700_000_000_000).unwrap();
     let code = LinkingCode::new(
         "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA",
-        &identity.temporary_id(),
-        bundle.fingerprint(),
+        &crate::notice_support::sdk_temporary_id(&identity),
+        *bundle.fingerprint().as_bytes(),
         [0x5A; LINKING_NONCE_BYTES],
     )
     .unwrap();

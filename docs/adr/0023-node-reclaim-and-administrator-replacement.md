@@ -2,22 +2,21 @@
 # ADR 0023 — Reclaiming a node and replacing a network administrator after seed exposure
 
 - Status: **Proposed**. Reviewer: the security lead. Nothing here is implemented. Q1, Q2 and Q3 (section 8)
-  are recommendations pending the user's decision; no text treats them as settled.
-- Spec: every rule and value below is not built yet; see also [`v1-design.md`](../architecture/v1-design.md) §1 row "Seed
-  exposure"; §3.7.7 and §3.7.8; §4.2; §4.6; §4.8; §7.3
-- Source: the user decision that an account move or migration is a non-goal (Non-goals below); Q1, Q2 and Q3 are recommendations pending the user (section 8).
+  are recommendations pending the project owner's decision; no text treats them as settled.
+- Spec: every rule and value below is not built yet; see also [`v1-design.md`](../architecture/v1-design.md) §4.8; §7.3
+- Source: the project-owner decision that an account move or migration is a non-goal (Non-goals below); Q1, Q2 and Q3 are recommendations pending the user (section 8).
 - Related: ADR 0011 §2.7 (governance log, finding G1) and ADR 0024 (witnessed finality; not built yet); ADR 0022; not built yet: seal, owned nodes, closing state; ADR 0001 section 2.3.1 and [A19] (signing domains); threat model
   `docs/security/threat-model.md` §2.6 (a thief who holds the seed) and §2.8 (whoever can write the node's disk)
 - Custom construction: **yes, two elements**: the node ownership attestation (a new object signed by a member node's
   per-network key) and the administrator consent (a new identity-key domain), plus the reclaim code, a secret handled
   like the first-start code. Section 2.8 holds the checklist. Everything else reuses the first-start claim and the
   governance operations of the design that is not built yet.
-- Non-goals: an account move or migration (user decision); the account seal (ADR 0022); the fork-choice rule
+- Non-goals: an account move or migration (project-owner decision); the account seal (ADR 0022); the fork-choice rule
   and witnessed finality (ADR 0011 §2.7, ADR 0024); the format of the first-start code; any code.
 
 ## 1. Context
 
-The user decided that v1 does not move an account when its recovery seed may be exposed: every step of a
+The project owner decided that v1 does not move an account when its recovery seed may be exposed: every step of a
 move is signed with the old key, which is no stronger than the stolen seed. The guidance screen tells the user
 to create a new account with a new seed and to **reclaim owned nodes and network administration**. This ADR designs that
 reclaim. The seed gives two authorities to whoever holds it:
@@ -210,7 +209,7 @@ by majority.
 | Node host | Installs a new owner with one command; sees the old and the new account (it already sees who claims) |
 | The node | Refuses the old owner from the commit (per request and per stream item); pins the new owner; drops join requests in flight and lists them; keeps its memberships and mailboxes |
 | New account | Owner of the node after redemption; administrator only after a majority-signed addition with an attestation, its consent and (recommended, Q1) a verified contact |
-| Old account in its closing state (not built yet) | Cannot redeem the code; signs "replace A by A′" in every network where A is the only administrator (settled, user decision Q2 of ADR 0022) and in every other network where A is an administrator (recommended, pending Q3(a)) |
+| Old account in its closing state (not built yet) | Cannot redeem the code; signs "replace A by A′" in every network where A is the only administrator (settled, decision Q2 of ADR 0022) and in every other network where A is an administrator (recommended, pending Q3(a)) |
 | Other administrators, three or more | Replace A by A′ in one operation; A's own copy counts toward the majority (pending Q3(a)); see the whole operation on one screen; approve A′ only as a verified contact (recommended, Q1); after a split vote completed by the seed holder, the one that did not stand is proposed again (R11) |
 | Remaining administrator, two-administrator network | With the user's copy of A: two of two, replace A by A′ (pending Q3(a)). Without it: deadlocked, and no key rotation either (the seal, not built yet, or a new network) |
 | Single-administrator network | Hand over first, prepared, and done only when the client shows it final; screen warning while under two administrators; the replacement that becomes final first wins a conflict, and while no witness is online the seed holder wins provisionally; a new network after a loss (R1) |
@@ -264,7 +263,7 @@ by majority.
 - **A reclaim that removes the old owner from the administrator set, or makes the new owner an administrator.** Any
   node's host could then change the administrator set without the majority (AR4).
 - **Replacing an administrator with member nodes' votes in small networks.** It changes the trust model of the design that is not built yet
-  (administrators are accounts, not nodes) for one case; not without a user decision.
+  (administrators are accounts, not nodes) for one case; not without a project-owner decision.
 - **An attestation without a position.** Leaves R6 open for as long as the node keeps its owner; binding the head costs
   one more request when the head moves.
 - **Freezing governance on any proven equivocation.** One seed holder could then freeze a network of three
@@ -278,6 +277,6 @@ by majority.
 
 | # | Question | Recommendation |
 |---|---|---|
-| Q1 (user) | Does approving an administrator addition require the added account to be a verified contact (in-person safety number) of the approving administrator, or only show the unverified warning of ADR 0025 section 10? | **Recommended, pending user decision:** required for every addition (not built yet). Reason: the seed holder can ask every administrator to add its own "new account" from the old one. To be asked together with Q3 |
-| Q2 (project lead, then user) | The first-start code has no values in the spec: length or entropy, lifetime, redemption attempt limit. Its work cannot start without them; the reclaim code reuses them | **Recommended, pending user decision:** the values of PD2 of the design that is not built yet. This ADR adds no value of its own beyond them |
-| Q3 (project lead, then user) | The closing-state operations go beyond the option the user accepted in ADR 0022 (seal, handover in one-administrator networks, re-publishing the seal): **(a)** the closing state also signs "replace A by A′" in every network where A administers; **(b)** it is exempt from S4 for its own account's seal (2.7); **(c)** it counts only its own local votes against the pre-vote check of R4 of the design that is not built yet (2.7). Does this need the user's re-approval? | **Recommended, pending user decision:** the project lead informs the user and asks for confirmation in the same batch as Q1, naming all three widenings. No security weakening: the seed holder already holds these powers, each is still gated by the password and presence of the closing state, and from two administrators on it needs honest co-approvers; the cost is a longer retention of old signing keys. It does not block this ADR |
+| Q1 (user) | Does approving an administrator addition require the added account to be a verified contact (in-person safety number) of the approving administrator, or only show the unverified warning of ADR 0025 section 10? | **Recommended, pending project-owner decision:** required for every addition (not built yet). Reason: the seed holder can ask every administrator to add its own "new account" from the old one. To be asked together with Q3 |
+| Q2 (project lead, then user) | The first-start code has no values in the spec: length or entropy, lifetime, redemption attempt limit. Its work cannot start without them; the reclaim code reuses them | **Recommended, pending project-owner decision:** the values of PD2 of the design that is not built yet. This ADR adds no value of its own beyond them |
+| Q3 (project lead, then user) | The closing-state operations go beyond the option the user accepted in ADR 0022 (seal, handover in one-administrator networks, re-publishing the seal): **(a)** the closing state also signs "replace A by A′" in every network where A administers; **(b)** it is exempt from S4 for its own account's seal (2.7); **(c)** it counts only its own local votes against the pre-vote check of R4 of the design that is not built yet (2.7). Does this need the user's re-approval? | **Recommended, pending project-owner decision:** the project lead informs the user and asks for confirmation in the same batch as Q1, naming all three widenings. No security weakening: the seed holder already holds these powers, each is still gated by the password and presence of the closing state, and from two administrators on it needs honest co-approvers; the cost is a longer retention of old signing keys. It does not block this ADR |

@@ -51,6 +51,7 @@ pub use self::key_protection::{
 };
 pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::{OpenMode, OpenRequest};
+pub(crate) use self::sessions::device_send::SpentListFetch;
 #[cfg(test)]
 pub(crate) use self::sessions::device_send::test_hook;
 pub use self::sessions::device_send::{FetchedDeviceList, VerifiedListFetch};
@@ -73,8 +74,8 @@ use crate::{error::SdkError, identifiers::DeviceAuthPublicKey, linking::OwnLinki
 /// `Clone` or `Serialize`.
 pub struct Profile {
     /// The device key state, owned: the registration id and the public key, no
-    /// signing method; the key itself is lent only through the interim accessor
-    /// (ADR 0028 section 2.5.2).
+    /// signing method. A signature needs a `PermittedSigner`, or the
+    /// `IntroSigner` it gives, each made for one use (ADR 0028 section 2.5.2).
     signer: DeviceSigner,
     /// The one linking state of this profile file (rule A1 of ADR 0025 section
     /// 2.8.4), made at open and handed out only as clones; `_lock` keeps every
@@ -104,7 +105,7 @@ pub struct Profile {
     database: Database,
     /// The device addresses whose `DeviceList` this open already fetched (spec
     /// section 3.11.4, rule R4); in memory only, so a restart fetches again.
-    lists_fetched: ListsFetched<VerifiedListFetch>,
+    lists_fetched: ListsFetched<SpentListFetch>,
     /// Bound B1 of the answers to intro messages
     /// (`pigeon_core::inbox::intro_answers`): in memory, shared by every receiver.
     intro_answers: IntroAnswers<SenderDeviceAddress>,
@@ -145,9 +146,11 @@ impl Profile {
 
     /// The device signer of this profile: its registration id and public key.
     ///
-    /// Crate-private on purpose: the device signing key is reachable only
-    /// inside this crate, so every signature goes through a call that takes a
-    /// `SendPermit` (ADR 0027 section 2.4).
+    /// Crate-private on purpose, and it has no signing method. The product signs
+    /// with the device key only through a `PermittedSigner`
+    /// ([`Profile::permitted_signer`], which refuses a removed device) or the
+    /// `IntroSigner` made from it; each is spent by one call (ADR 0027 section
+    /// 2.4, ADR 0028 section 2.5.2).
     #[must_use]
     pub(crate) const fn signer(&self) -> &DeviceSigner {
         &self.signer

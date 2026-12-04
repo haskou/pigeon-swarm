@@ -17,7 +17,7 @@ async fn a_grant_only_message_to_the_own_account_is_refused_before_any_directory
     let rotating = home.rotating();
     rotating
         .profile
-        .add_correspondent(&home.account_id())
+        .add_correspondent_crypto(&home.account_id())
         .unwrap();
     let handle = rotating.profile.device_account().unwrap();
     let mut directory =

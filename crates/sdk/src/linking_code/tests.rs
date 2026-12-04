@@ -31,7 +31,7 @@ fn node_address() -> String {
 
 fn code() -> LinkingCode {
     let (temporary_id, fingerprint) = temporary();
-    LinkingCode::new(
+    LinkingCode::new_crypto(
         &node_address(),
         &temporary_id,
         fingerprint,
@@ -65,7 +65,7 @@ fn a_code_reads_back_to_the_values_it_was_written_from() {
     assert_eq!(parsed, code);
     assert_eq!(parsed.node_peer_id(), code.node_peer_id());
     assert_eq!(parsed.temporary_id(), code.temporary_id());
-    assert_eq!(parsed.fingerprint(), code.fingerprint());
+    assert_eq!(parsed.fingerprint_crypto(), code.fingerprint_crypto());
     assert_eq!(parsed.nonce(), &[0x5A; LINKING_NONCE_BYTES]);
 }
 
@@ -192,7 +192,7 @@ fn the_longest_code_is_542_characters_and_reads_back() {
     // fixed. A name over 127 bytes has a two-byte varint, so the one-character
     // address is `fixed` bytes and a name of `n` bytes makes `fixed + n - 1 + 1`.
     // Pick the name length that makes the whole address 255 bytes.
-    let fixed = LinkingCode::new(
+    let fixed = LinkingCode::new_crypto(
         &format!("/dns4/a{tail}"),
         &temporary_id,
         fingerprint,
@@ -203,7 +203,7 @@ fn the_longest_code_is_542_characters_and_reads_back() {
     .as_ref()
     .len();
     let name = "a".repeat(255 - fixed);
-    let longest = LinkingCode::new(
+    let longest = LinkingCode::new_crypto(
         &format!("/dns4/{name}{tail}"),
         &temporary_id,
         fingerprint,
@@ -220,7 +220,7 @@ fn the_longest_code_is_542_characters_and_reads_back() {
 fn an_address_one_byte_over_the_limit_cannot_be_written() {
     let (temporary_id, fingerprint) = temporary();
     let tail = format!("/tcp/4001/p2p/{}", fixed_peer_id(1));
-    let fixed = LinkingCode::new(
+    let fixed = LinkingCode::new_crypto(
         &format!("/dns4/a{tail}"),
         &temporary_id,
         fingerprint,
@@ -232,7 +232,7 @@ fn an_address_one_byte_over_the_limit_cannot_be_written() {
     .len();
     let name = "a".repeat(256 - fixed);
     assert_eq!(
-        LinkingCode::new(
+        LinkingCode::new_crypto(
             &format!("/dns4/{name}{tail}"),
             &temporary_id,
             fingerprint,
@@ -254,7 +254,7 @@ fn an_address_without_a_final_peer_id_cannot_be_written() {
         String::new(),
     ] {
         assert_eq!(
-            LinkingCode::new(&address, &temporary_id, fingerprint, [1; 16]),
+            LinkingCode::new_crypto(&address, &temporary_id, fingerprint, [1; 16]),
             Err(LinkingCodeError::InvalidNodeAddress),
             "{address}"
         );
@@ -368,7 +368,7 @@ fn debug_of_a_code_leaves_the_nonce_and_the_temporary_id_out() {
 fn longest_code() -> LinkingCode {
     let (temporary_id, fingerprint) = temporary();
     let tail = format!("/tcp/4001/p2p/{}", fixed_peer_id(1));
-    let fixed = LinkingCode::new(
+    let fixed = LinkingCode::new_crypto(
         &format!("/dns4/a{tail}"),
         &temporary_id,
         fingerprint,
@@ -379,7 +379,7 @@ fn longest_code() -> LinkingCode {
     .as_ref()
     .len();
     let name = "a".repeat(255 - fixed);
-    LinkingCode::new(
+    LinkingCode::new_crypto(
         &format!("/dns4/{name}{tail}"),
         &temporary_id,
         fingerprint,
@@ -391,7 +391,7 @@ fn longest_code() -> LinkingCode {
 /// The code with the shortest address that ends in a peer id: the peer id alone.
 fn shortest_code() -> LinkingCode {
     let (temporary_id, fingerprint) = temporary();
-    LinkingCode::new(
+    LinkingCode::new_crypto(
         &format!("/p2p/{}", fixed_peer_id(1)),
         &temporary_id,
         fingerprint,

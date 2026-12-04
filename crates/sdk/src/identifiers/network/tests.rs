@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The conversions of the network id: a lower value round-trips and a refused length stays
-//! refused with the lower error. The length rule itself is tested in `pigeon-proto`.
+//! The conversions of the network id: a lower value round-trips and a refused
+//! length stays refused with the cause of the lower error. The length rule
+//! itself is tested in `pigeon-proto`.
 
 use super::*;
+use crate::error::RecordEncodingCause;
 
 #[test]
 fn a_network_id_of_the_lower_crate_comes_back_unchanged() {
@@ -16,11 +18,11 @@ fn a_network_id_of_the_lower_crate_comes_back_unchanged() {
 }
 
 #[test]
-fn a_length_the_lower_crate_refuses_is_refused_with_its_error() {
+fn a_length_the_lower_crate_refuses_is_refused_with_the_same_cause() {
     for bytes in [vec![], vec![7; 256]] {
         assert_eq!(
             NetworkId::new(bytes.clone()).unwrap_err(),
-            ProtoNetworkId::new(bytes).unwrap_err()
+            RecordEncodingCause(ProtoNetworkId::new(bytes).unwrap_err())
         );
     }
 }

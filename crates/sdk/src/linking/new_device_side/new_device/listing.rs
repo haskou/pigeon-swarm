@@ -13,6 +13,7 @@
 use pigeon_crypto::identity_records::device_list::VerifiedDeviceList;
 use pigeon_new_device::LinkingError as PortError;
 
+use crate::identifiers::VerifiedDeviceList as SdkVerifiedDeviceList;
 use crate::{
     linking::AcceptedProvisioning,
     peer::{HeldDeviceList, verify_device_list},
@@ -36,8 +37,14 @@ pub struct FreshDeviceList(VerifiedDeviceList);
 impl FreshDeviceList {
     /// The fetched and verified list.
     #[must_use]
-    pub const fn list(&self) -> &VerifiedDeviceList {
+    pub(crate) const fn list_crypto(&self) -> &VerifiedDeviceList {
         &self.0
+    }
+
+    /// The fetched and verified list.
+    #[must_use]
+    pub fn list(&self) -> SdkVerifiedDeviceList {
+        SdkVerifiedDeviceList::from_crypto(self.0.clone())
     }
 
     /// The list, given up: the new device keeps it as the held list while it
@@ -63,8 +70,15 @@ pub(super) fn fresh_list(
     served: &[u8],
     provisioning: &AcceptedProvisioning,
 ) -> Result<FreshDeviceList, PortError> {
-    let held = HeldDeviceList::new(provisioning.device_list(), provisioning.device_list_bytes());
-    verify_device_list(served, provisioning.identity_doc().keys(), Some(held))
-        .map(FreshDeviceList)
-        .map_err(|_| PortError::DeviceListUnavailable)
+    let held = HeldDeviceList::new(
+        provisioning.device_list_crypto(),
+        provisioning.device_list_bytes(),
+    );
+    verify_device_list(
+        served,
+        provisioning.identity_doc_crypto().keys(),
+        Some(held),
+    )
+    .map(FreshDeviceList)
+    .map_err(|_| PortError::DeviceListUnavailable)
 }

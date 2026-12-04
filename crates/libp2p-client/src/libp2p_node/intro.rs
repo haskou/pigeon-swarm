@@ -42,7 +42,7 @@ use super::{ClassN, Libp2pNode, unexpected};
 /// a little shorter than its bucket, so a floor at a larger bucket would
 /// refuse every real first message. The node holds the same rule; the test
 /// `an_intro_blob_of_exactly_4_kib_is_refused_before_a_ticket_is_taken` pins
-/// the two together, since the sdk cannot depend on the node.
+/// the two together, since this crate cannot depend on the node.
 const MIN_INTRO_BLOB_BYTES: usize = BUCKET_BYTES[0] + 1;
 
 /// Refuses a blob of a size no node stores in an intro queue, before a ticket
@@ -73,10 +73,10 @@ fn put_request(device: &RemoteDevice, ticket: IntroTicket, blob: Vec<u8>) -> Req
     })
 }
 
-/// The request for the "intro read" nonce of the own queue.
-fn read_challenge_request(own: &OwnIntroQueue) -> Request {
+/// The challenge for the "intro read" nonce of the own queue.
+fn read_challenge_request(own: &OwnIntroQueue) -> ChallengeRequest {
     let queue = intro_queue_key(own.account_id().as_bytes(), own.device_id().get());
-    Request::Challenge(ChallengeRequest::IntroRead(queue))
+    ChallengeRequest::IntroRead(queue)
 }
 
 /// The request that reads the own queue: the proof of the device key over
@@ -189,21 +189,6 @@ impl Libp2pNode<ClassN> {
             .await?;
         put_outcome(response)
     }
-
-    /// The one-time nonce for a read of the own queue.
-    async fn own_intro_nonce(
-        &mut self,
-        own: &OwnIntroQueue,
-    ) -> Result<ChallengeNonce, TransportError> {
-        match self
-            .connection
-            .request(read_challenge_request(own).into())
-            .await?
-        {
-            Response::Challenge { nonce } => Ok(nonce),
-            other => Err(unexpected(&other)),
-        }
-    }
 }
 
 impl IntroNode for Libp2pNode<ClassN> {
@@ -224,7 +209,7 @@ impl IntroNode for Libp2pNode<ClassN> {
         own: &OwnIntroQueue,
         signer: IntroSigner<'_>,
     ) -> Result<Vec<Vec<u8>>, TransportError> {
-        let nonce = self.own_intro_nonce(own).await?;
+        let nonce = self.challenge(read_challenge_request(own)).await?;
         // The peer id is the one the handshake of this connection proved.
         let request = read_request(own, signer, &Self::node_peer_id(self), nonce)?;
         let response = self.connection.request(request.into()).await?;
@@ -238,7 +223,7 @@ impl IntroNode for Libp2pNode<ClassN> {
         signer: IntroSigner<'_>,
     ) -> Result<(), TransportError> {
         // The nonce of the read is spent: the confirm redeems one of its own.
-        let nonce = self.own_intro_nonce(own).await?;
+        let nonce = self.challenge(read_challenge_request(own)).await?;
         let request = confirm_request(own, signer, &Self::node_peer_id(self), nonce, names)?;
         match self.connection.request(request.into()).await? {
             Response::ConfirmIntro => Ok(()),
@@ -336,10 +321,7 @@ mod tests {
         let request = read_challenge_request(&own);
 
         let expected = intro_queue_key(scene.account_id().as_bytes(), scene.own_id().get());
-        assert_eq!(
-            request,
-            Request::Challenge(ChallengeRequest::IntroRead(expected))
-        );
+        assert_eq!(request, ChallengeRequest::IntroRead(expected));
         assert_ne!(
             expected,
             intro_queue_key(scene.account_id().as_bytes(), scene.own_id().get() + 1),

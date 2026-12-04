@@ -70,17 +70,26 @@ fn list_of(person: &Person, version: u64, entries: &[(u8, DeviceAuthPublicKey, b
 
 /// The list verified as a node would serve it to the account.
 fn served(person: &Person, profile: &Profile, bytes: &[u8]) -> VerifiedDeviceList {
-    VerifiedDeviceList::verify(bytes, held(profile, person).identity_doc().keys(), None).unwrap()
+    VerifiedDeviceList::verify(
+        bytes,
+        held(profile, person).identity_doc_crypto().keys(),
+        None,
+    )
+    .unwrap()
 }
 
 /// `bytes` as a node serves them, for the confirmation of the listing.
 fn served_own(person: &Person, profile: &Profile, bytes: &[u8]) -> VerifiedOwnList {
-    VerifiedOwnList::verify(bytes.to_vec(), held(profile, person).identity_doc().keys()).unwrap()
+    VerifiedOwnList::verify(
+        bytes.to_vec(),
+        held(profile, person).identity_doc_crypto().keys(),
+    )
+    .unwrap()
 }
 
 /// Confirms the listing of `profile` on `bytes` as served.
 fn confirm(person: &Person, profile: &Profile, bytes: &[u8]) -> Result<(), SdkError> {
-    let keys = held(profile, person).identity_doc().keys().clone();
+    let keys = held(profile, person).identity_doc_crypto().keys().clone();
     profile.confirm_listing(
         &person.account_id(),
         &keys,
@@ -105,13 +114,13 @@ fn the_first_unconfirmed_keep_stores_the_mark_with_the_list_and_it_survives_a_re
     let (disk, profile, alice) = marked();
     assert!(profile.listing_unconfirmed().unwrap());
     assert!(profile.has_kept_records().unwrap());
-    assert_eq!(held(&profile, &alice).device_list().version(), 2);
+    assert_eq!(held(&profile, &alice).device_list_crypto().version(), 2);
     drop(profile);
 
     let restarted = disk.open_unconfirmed();
 
     assert!(restarted.listing_unconfirmed().unwrap());
-    assert_eq!(held(&restarted, &alice).device_list().version(), 2);
+    assert_eq!(held(&restarted, &alice).device_list_crypto().version(), 2);
 }
 
 #[test]
@@ -158,7 +167,7 @@ fn a_later_keep_carries_the_mark_and_never_clears_it() {
     keep(&profile, &alice, &doc, &list).unwrap();
 
     assert!(profile.listing_unconfirmed().unwrap());
-    assert_eq!(held(&profile, &alice).device_list().version(), 3);
+    assert_eq!(held(&profile, &alice).device_list_crypto().version(), 3);
 }
 
 #[test]
@@ -219,7 +228,7 @@ fn confirming_on_a_served_list_below_the_kept_version_clears_the_mark_and_keeps_
     confirm(&alice, &profile, &below).unwrap();
 
     assert!(!profile.listing_unconfirmed().unwrap());
-    assert_eq!(held(&profile, &alice).device_list().version(), 2);
+    assert_eq!(held(&profile, &alice).device_list_crypto().version(), 2);
 }
 
 #[test]

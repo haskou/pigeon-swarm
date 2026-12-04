@@ -12,8 +12,8 @@
   the decisions and the rejected alternatives. Its sections 2.1 to 2.14 keep the numbers they always had (the table below
   gives the block of each); the decision rows of the mailbox limits are in section 10.
 - Spec: `docs/architecture/v1-design.md` §3.2 (device authentication key, linking), §3.8 (linking), §3.11 (first message,
-  bound reply session), §4.4 (swarms), §4.8 (what each actor
-  can learn), §7.3 (attacks that must fail), §8 (seams for sealed sender, placed in v1 milestone M4), §9 (storage abuse). The values and rules of this ADR are
+  bound reply session), §4.8 (what each actor
+  can learn), §7.3 (attacks that must fail), §9 (storage abuse). The values and rules of this ADR are
   in section 2 of this page.
 - Inputs: ADR 0014 section 2.4 to section 2.11 (linking order, custody of one-time prekeys, their rate limit, what a node learns), ADR 0015
   §2.3 (the listen key: the same self-certifying pattern), ADR 0018 §3.1, §4.1 and §5 (client `PeerId`, one connection per
@@ -1089,7 +1089,7 @@ networks are not simultaneous. The mark and its deadline are stored, so closing 
   channel of §3.8.11: the rotating device sends the grant of its own mailbox as the payload of an ordinary own-device
   session (option B3: provenance `0x02`, started from a verified bundle of a sibling that the verified `DeviceList` lists
   active) and writes it into the **sibling's intro queue** (option C4: `ReserveIntro` and `PutIntro`, padded to the intro
-  bucket, section 2.7.1), never into the sibling's mailbox. The sibling step runs in the run of the rotation, after version + 1 was accepted and after the grant-only messages of the correspondents, with at most one blob per sibling and network in each run. A sibling the step could not reach is tried again by the next run while the round is pending; the completion of the round does not wait for the siblings. The sibling accepts it by the own-device accept rule of section 2.5.1 and stores it under store rules 1 to 5, which do not change. **Fallback (Not built yet; it is built with own-device sync):** a sibling whose `Put` into the rotated
+  bucket, section 2.7.1), never into the sibling's mailbox. The sibling step runs in the run of the rotation, after version + 1 was accepted and after the grant-only messages of the correspondents, with at most one blob per sibling and network in each run. A sibling the step could not reach is tried again by the next run while the round is pending; the completion of the round does not wait for the siblings. The sibling accepts it by the own-device accept rule of section 2.5.1 and stores it under store rules 1 to 5, which do not change. **Fallback (Not built yet; PS-1265 builds it with own-device sync):** a sibling whose `Put` into the rotated
   mailbox is `DENIED` asks through the rotating device's intro queue, as a contact that lost its grant does (section 2.7.1), and gets the
   grant back through its own intro queue. Intro blobs are not replicated and expire after 30 days (section 2.7.1), so the fallback covers a
   grant that was lost with its node or expired unread. In v1 no device writes into a sibling's mailbox (§3.8.11, Kind), so the fallback and its 30-day expiry recovery are built with own-device sync. **This is a custom construction (CW1):** the security lead reviews it on
@@ -2410,7 +2410,7 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   `at_the_least_max_blobs_one_prefix_fills_one_queue_by_count_in_three_restarts` (the blob count, `(R + 1) x max_blobs / 4`)
   (`crates/node/src/intro/ledger_restart_tests.rs`), and `at_the_default_divisor_one_prefix_fills_one_queue_over_three_real_restarts`
   (`crates/node/tests/integration/intro_storage.rs`, real restarts of the store).
-  **Restatement 2026-11-22 (security-lead pick; the text above stays as the user decided it):** a kill for memory is a
+  **Restatement 2026-11-22 (security-lead pick; the text above stays as the project owner decided it):** a kill for memory is a
   crash for the precondition above. At the former defaults (512 connections, 16 streams) a remote peer could cause one on any real host
   (transport term 13.8 GiB, 2.14); at the defaults since 2026-11-22 the terms of 2.14 fit a 2 GiB host with QUIC off (2.14, "The terms
   above fit a 2 GiB host with QUIC off"), so the precondition holds on a host sized that way; a smaller host lowers
@@ -2685,7 +2685,7 @@ O1 to O3 are owned by other work.
 
 ## 9. Sources
 
-- Spec `docs/architecture/v1-design.md` §0, §1, §3.1, §3.2, §3.4, §3.8, §3.11, §4.2, §4.4, §4.5, §4.7, §4.8, §7.3, §8, §9.
+- Spec `docs/architecture/v1-design.md` §0, §3.1, §3.2, §3.4, §3.8, §3.11, §4.5, §4.7, §4.8, §7.3, §9.
 - ADR 0001 section 2.3.1, [A19]; ADR 0004; ADR 0012 section 10.1, ADR 0012 section 10.2 V10; ADR 0013 §3.2, §3.3; ADR 0014 section 2.4 to section 2.11, O3; ADR 0015 §2.3;
   ADR 0018 §3.1, §4, §5, O8; `docs/security/threat-model.md` §2.1, §2.6, §2.9.
 - libsignal `MAX_UNACKNOWLEDGED_SESSION_AGE` (30 days), for the intro expiry (Q9).

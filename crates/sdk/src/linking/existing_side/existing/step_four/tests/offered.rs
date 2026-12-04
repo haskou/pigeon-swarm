@@ -41,10 +41,10 @@ fn kept_list(scene: &Scene) -> VerifiedDeviceList {
     let account_id = scene.existing.account.account_id().expect("account id");
     scene
         .profile
-        .published_records(&account_id)
+        .published_records_crypto(&account_id)
         .expect("records")
         .expect("kept")
-        .device_list()
+        .device_list_crypto()
         .clone()
 }
 

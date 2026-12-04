@@ -18,6 +18,7 @@ use std::future::Future;
 
 use pigeon_crypto::account::AccountId;
 
+use crate::identifiers::AccountId as SdkAccountId;
 use crate::{
     contact_card::CardNodes,
     error::{SdkError, is_refusal},
@@ -39,8 +40,14 @@ pub struct RotationGrantMessage {
 impl RotationGrantMessage {
     /// The correspondent account the message is for.
     #[must_use]
-    pub const fn peer(&self) -> &AccountId {
+    pub(crate) const fn peer_crypto(&self) -> &AccountId {
         &self.peer
+    }
+
+    /// The correspondent account the message is for.
+    #[must_use]
+    pub fn peer(&self) -> SdkAccountId {
+        SdkAccountId::from_crypto(self.peer)
     }
 
     /// The device of that account the message is sealed for.
@@ -115,7 +122,7 @@ impl<'messenger, 'profile, C: NodeConnector + DirectoryConnector>
                 .messenger
                 .deliver_sealed_grant(
                     &nodes,
-                    message.peer(),
+                    message.peer_crypto(),
                     message.device_id().to_crypto(),
                     message.network().as_proto(),
                     message.blob().to_vec(),

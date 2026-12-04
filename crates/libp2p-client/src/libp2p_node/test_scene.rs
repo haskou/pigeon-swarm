@@ -20,8 +20,7 @@ pub(super) struct Scene {
 impl Scene {
     pub(super) fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let environment = ProfileEnvironment::for_open()
-            .with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy());
+        let environment = ProfileEnvironment::for_open().test_cost();
         let profile = Profile::open_or_create_in(
             &directory.path().join("profile.db"),
             PASSWORD,

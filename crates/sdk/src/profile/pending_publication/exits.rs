@@ -163,11 +163,12 @@ fn numbers_for(
     stale: Stale,
     kept: &PendingPublication,
 ) -> Result<Numbers, ProfileError> {
-    decide(own, stale).map_err(|refusal| node_fault(kept, refusal.into()))
+    decide(own, stale).map_err(|refusal| node_fault(kept, NodeFaultCause::of_refusal(refusal)))
 }
 
-impl From<ResignRefusal> for NodeFaultCause {
-    fn from(refusal: ResignRefusal) -> Self {
+impl NodeFaultCause {
+    /// The fault that a refusal to sign again stands for.
+    pub(super) fn of_refusal(refusal: ResignRefusal) -> Self {
         match refusal {
             ResignRefusal::BeyondWindow => Self::BeyondWindow,
             ResignRefusal::NoCurrentReported => Self::NoCurrentReported,
@@ -244,7 +245,7 @@ where
         .fetch_device_list(*keys.account_id().as_bytes())
         .await
         .map_err(SdkError::from)?;
-    let observed = served.observe(profile, keys.account_id(), keys)?;
+    let observed = served.observe_crypto(profile, keys.account_id(), keys)?;
     let list = VerifiedDeviceList::verify(observed.bytes(), keys, None).map_err(SdkError::from)?;
     let own_key = profile.signer().public_key().map_err(ProfileError::from)?;
     match list.active_device(profile.crypto_device_id()) {

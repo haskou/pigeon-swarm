@@ -98,7 +98,7 @@ async fn publish_at<C: LinkingConnector>(
     let mut node = connect_to_node(connector, &multiaddr).await?;
     let bundle = publish_with_one_correction(&mut node, identity, clock).await?;
     let code = identity.with_nonce(|nonce| {
-        LinkingCode::new(
+        LinkingCode::new_crypto(
             address,
             &identity.temporary_id(),
             bundle.fingerprint(),

@@ -18,7 +18,7 @@ use super::{
     store::{CommitScope, before_commit},
 };
 use crate::profile::{
-    VerifiedListFetch,
+    SpentListFetch,
     devices::grants::{gate::Held, receive::Received},
 };
 use pigeon_core::{
@@ -128,7 +128,7 @@ impl ProfileInbox<'_> {
         &self,
         mut opened: OpenOutcome,
         holder: &RemoteDevice,
-        standing: Option<ConfirmedSender<VerifiedListFetch>>,
+        standing: Option<ConfirmedSender<SpentListFetch>>,
     ) -> (Received, Option<Held>) {
         let held = opened
             .take_own_grant_batch()

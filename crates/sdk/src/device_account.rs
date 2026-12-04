@@ -20,6 +20,7 @@ use pigeon_crypto::{
     identity::IdentityPrivateKey, seed::Seed,
 };
 
+use crate::identifiers::AccountId as SdkAccountId;
 use crate::{
     error::SdkError,
     identifiers::{DeviceId, RegistrationId},
@@ -87,8 +88,16 @@ impl DeviceAccount {
     ///
     /// # Errors
     /// [`SdkError::Crypto`] if the derivation fails.
-    pub fn account_id(&self) -> Result<AccountId, SdkError> {
+    pub(crate) fn account_id_crypto(&self) -> Result<AccountId, SdkError> {
         Ok(self.account.account_id()?)
+    }
+
+    /// The public id of the account.
+    ///
+    /// # Errors
+    /// [`SdkError::Crypto`] if the derivation fails.
+    pub fn account_id(&self) -> Result<SdkAccountId, SdkError> {
+        self.account_id_crypto().map(SdkAccountId::from_crypto)
     }
 
     /// This device's id in the account (spec section 3.2).

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- SPDX-FileCopyrightText: Pigeon Swarm contributors -->
 
-# Pigeon sticker pack (PS-253, tooling test)
+# Pigeon sticker pack: tooling test
 
 Three static stickers of the Pigeon Swarm pigeon in the Telegram sticker
 style, made with `vectorcraft-cli` to test that the tool works for us. The
@@ -15,7 +15,7 @@ pigeon is redrawn by hand as vectors from the mascot's look
 | `encrypted` | Encrypted | U+1F512 lock | Holding a padlock, with sparkles |
 
 The names are short English display names, and every one is a string to
-translate later (spec section 6.1). An emoji is what Telegram needs to
+translate later (`design/README.md`, "Localisation comes later"). An emoji is what Telegram needs to
 file a sticker under a keyboard emoji; the pack can list more than one per
 sticker if we ever upload it.
 

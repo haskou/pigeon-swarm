@@ -7,6 +7,7 @@
 //! of `FaultConnector` only stop a request or its answer, as a network does,
 //! and the connector records the bundle and the batch that left.
 
+use crate::support::bundle_wire::BundleDirectory;
 use crate::support::ids::sdk_device;
 use pigeon_sdk::recovery::GateResult;
 use pigeon_store::error::{PrekeyError, StoreError};
@@ -218,7 +219,7 @@ async fn a_resent_batch_does_not_put_back_a_prekey_a_sender_took() {
         .account_id()
         .unwrap()
         .as_bytes();
-    let mut sender = directory_of(&scene.address).await;
+    let mut sender = BundleDirectory::at(&scene.address).await;
     let taken = sender
         .fetch_bundle(account_id, 2)
         .await
@@ -715,7 +716,7 @@ async fn a_stale_answer_to_a_resend_after_a_purge_is_signed_again_and_the_node_s
         .account_id()
         .unwrap()
         .as_bytes();
-    let fetched = directory_of(&scene.address)
+    let fetched = BundleDirectory::at(&scene.address)
         .await
         .fetch_bundle(account_id, 2)
         .await

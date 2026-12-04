@@ -62,7 +62,7 @@ fn naming(blob: &[u8], named: &Party) -> Vec<u8> {
 fn sender_of(outcome: &InboxOutcome) -> Option<(AccountId, DeviceId)> {
     match outcome {
         InboxOutcome::Message(_, sender) => {
-            Some((*sender.account_id(), sender.device_id().to_crypto()))
+            Some((*sender.account_id_crypto(), sender.device_id().to_crypto()))
         }
         InboxOutcome::UnconfirmedMessage(_) | InboxOutcome::Control | InboxOutcome::Linking(_) => {
             None

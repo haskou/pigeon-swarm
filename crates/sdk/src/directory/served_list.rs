@@ -76,7 +76,7 @@ impl ServedDeviceList {
     /// are not the profile's own; the errors of the observation step;
     /// [`SdkError::ServedListOfAnotherAccount`] when the fetch asked for
     /// another account.
-    pub fn observe(
+    pub(crate) fn observe_crypto(
         self,
         profile: &Profile,
         account_id: &AccountId,
@@ -86,6 +86,24 @@ impl ServedDeviceList {
         profile.observe_received_own_list(account_id, keys, &self.bytes)?;
         self.refuse_unless_of(account_id)?;
         Ok(ObservedOwnList { bytes: self.bytes })
+    }
+
+    /// X1: the own list of `profile`, observed before anything verifies it (ADR
+    /// 0027 section 2.2), with the account and the keys as a client holds them.
+    /// The steps and the refusals are those of the observation of the crate.
+    ///
+    /// # Errors
+    /// [`SdkError::ObservationOfAnotherAccount`] when `account_id` or `keys`
+    /// are not the profile's own; the errors of the observation step;
+    /// [`SdkError::ServedListOfAnotherAccount`] when the fetch asked for
+    /// another account.
+    pub fn observe(
+        self,
+        profile: &Profile,
+        account_id: &crate::identifiers::AccountId,
+        keys: &crate::identifiers::AccountKeys,
+    ) -> Result<ObservedOwnList, SdkError> {
+        self.observe_crypto(profile, account_id.as_crypto(), keys.as_crypto())
     }
 
     /// X1b: as [`ServedDeviceList::observe`], and the held own list of the
@@ -134,7 +152,7 @@ impl ServedDeviceList {
     /// [`SdkError::ServedListOfAnotherAccount`] when the fetch asked for
     /// another account.
     pub fn for_new_device(self, provisioning: &AcceptedProvisioning) -> Result<Vec<u8>, SdkError> {
-        self.refuse_unless_of(provisioning.account_id())?;
+        self.refuse_unless_of(provisioning.account_id_crypto())?;
         Ok(self.bytes)
     }
 

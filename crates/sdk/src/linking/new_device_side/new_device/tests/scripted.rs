@@ -2,7 +2,8 @@
 //! The doubles of the unit tests of the new device: a node set that cannot be
 //! reached, a class U node that answers `Register` from a script, and a drafter
 //! that counts how often it was asked. The reply, the keys and the wait run
-//! against real nodes in `tests/it/linking_new_device.rs`.
+//! against real nodes in `tests/it/linking_new_device.rs` of
+//! `pigeon-libp2p-client`.
 
 use crate::{
     scripted::{NoDirectoryNode, NoOutbound, NoOwn, ServesRecord},

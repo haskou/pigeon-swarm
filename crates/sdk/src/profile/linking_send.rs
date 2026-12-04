@@ -47,7 +47,7 @@ impl Profile {
             .device_account()
             .map_err(|_| device_unreadable(SdkError::SeedUnreadable))?;
         let records = self
-            .published_records(self.account_id())
+            .published_records_crypto(self.account_id())
             .map_err(device_unreadable)?
             .ok_or_else(|| device_unreadable(SdkError::OwnRecordsNotPublished))?;
         let (identity_doc, device_list) =
@@ -56,7 +56,7 @@ impl Profile {
             account: &account,
             identity_doc,
             device_list,
-            verified_device_list: records.device_list(),
+            verified_device_list: records.device_list_crypto(),
         };
         let mut grants = self.own_write_grants(self.own_grant_sender()?)?;
         grants.extend(

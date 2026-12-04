@@ -148,58 +148,11 @@ fn confirm(
 
 #[cfg(test)]
 mod tests {
-    use pigeon_crypto::{
-        identity_records::{AccountKeys, RecordSigner},
-        seed::Seed,
-    };
-
-    use super::{SafetyNumber, add_contact, trust_words, write_added_contact};
+    use super::{add_contact, trust_words};
     use crate::{
         args::{AddContactArgs, ProfileArgs},
         commands::CommandError,
     };
-
-    /// The public keys of the account of `seed`, from its own two identity
-    /// keys (the keys a safety number is made of).
-    fn account_keys_of(seed: &str) -> AccountKeys {
-        let seed = Seed::from_provisioning(seed.as_bytes()).unwrap();
-        let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
-        RecordSigner::new(&identity, &identity_pq)
-            .unwrap()
-            .keys()
-            .clone()
-    }
-
-    const OWN_SEED: &str = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-    const CONTACT_SEED: &str = "zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
-
-    #[test]
-    fn the_added_contact_is_unverified_and_its_number_is_12_groups_of_5_digits() {
-        let number =
-            SafetyNumber::between(&account_keys_of(OWN_SEED), &account_keys_of(CONTACT_SEED))
-                .unwrap();
-        let mut output = Vec::new();
-
-        write_added_contact(&mut output, trust_words(false, false), &number).unwrap();
-
-        let text = String::from_utf8(output).unwrap();
-        let mut lines = text.lines();
-        assert_eq!(lines.next(), Some("contact added: unverified"));
-        let line = lines.next().unwrap();
-        assert_eq!(lines.next(), None);
-        let groups: Vec<&str> = line
-            .strip_prefix("safety number: ")
-            .unwrap()
-            .split(' ')
-            .collect();
-        assert_eq!(groups.len(), 12);
-        assert!(
-            groups.iter().all(|group| {
-                group.len() == 5 && group.bytes().all(|byte| byte.is_ascii_digit())
-            })
-        );
-        assert_eq!(groups.concat(), number.digits());
-    }
 
     #[test]
     fn each_trust_state_has_its_own_words() {

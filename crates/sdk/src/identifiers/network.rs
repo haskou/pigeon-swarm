@@ -3,7 +3,9 @@
 
 use std::fmt;
 
-use pigeon_proto::identity_records::{NetworkId as ProtoNetworkId, RecordEncodingError};
+use pigeon_proto::identity_records::NetworkId as ProtoNetworkId;
+
+use crate::error::RecordEncodingCause;
 
 /// The id of a network, 1 to 255 bytes, ordered byte-wise (the order of the `IdentityDoc`).
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -13,9 +15,11 @@ impl NetworkId {
     /// A network id from its bytes.
     ///
     /// # Errors
-    /// [`RecordEncodingError::FieldLength`] for an empty id or one over 255 bytes.
-    pub fn new(bytes: Vec<u8>) -> Result<Self, RecordEncodingError> {
-        ProtoNetworkId::new(bytes).map(Self)
+    /// [`RecordEncodingCause`] for an empty id or one over 255 bytes.
+    pub fn new(bytes: Vec<u8>) -> Result<Self, RecordEncodingCause> {
+        ProtoNetworkId::new(bytes)
+            .map(Self)
+            .map_err(RecordEncodingCause)
     }
 
     /// The id bytes.

@@ -9,6 +9,7 @@
 use pigeon_crypto::account::AccountId;
 use pigeon_store::correspondents;
 
+use crate::identifiers::AccountId as SdkAccountId;
 use crate::{error::SdkError, profile::Profile};
 
 impl Profile {
@@ -19,9 +20,20 @@ impl Profile {
     /// # Errors
     /// `Store` (`CorrespondentMalformed`; the stored record is not
     /// overwritten).
-    pub fn add_correspondent(&self, peer: &AccountId) -> Result<(), SdkError> {
+    pub(crate) fn add_correspondent_crypto(&self, peer: &AccountId) -> Result<(), SdkError> {
         correspondents::add(&self.database, peer)?;
         Ok(())
+    }
+
+    /// Makes `peer` an accepted correspondent: the user started a conversation
+    /// with it, replied to it, or added it as a contact. Adding one again
+    /// changes nothing.
+    ///
+    /// # Errors
+    /// `Store` (`CorrespondentMalformed`; the stored record is not
+    /// overwritten).
+    pub fn add_correspondent(&self, peer: &SdkAccountId) -> Result<(), SdkError> {
+        self.add_correspondent_crypto(peer.as_crypto())
     }
 
     /// Whether `peer` is an accepted correspondent.
@@ -29,8 +41,17 @@ impl Profile {
     /// # Errors
     /// [`SdkError::Store`]: `CorrespondentMalformed`, `Sqlite`; a malformed
     /// record is never read as "not a correspondent".
-    pub fn is_correspondent(&self, peer: &AccountId) -> Result<bool, SdkError> {
+    pub(crate) fn is_correspondent_crypto(&self, peer: &AccountId) -> Result<bool, SdkError> {
         Ok(correspondents::contains(&self.database, peer)?)
+    }
+
+    /// Whether `peer` is an accepted correspondent.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`]: `CorrespondentMalformed`, `Sqlite`; a malformed
+    /// record is never read as "not a correspondent".
+    pub fn is_correspondent(&self, peer: &SdkAccountId) -> Result<bool, SdkError> {
+        self.is_correspondent_crypto(peer.as_crypto())
     }
 }
 

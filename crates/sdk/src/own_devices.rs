@@ -230,13 +230,13 @@ impl Profile {
     /// [`SdkError::OwnRecordInvalid`] for a stored record that no longer
     /// verifies; [`SdkError::Store`] for a stored record the store cannot read.
     pub fn own_device_rows(&self) -> Result<Vec<OwnDeviceRow>, SdkError> {
-        let Some(kept) = self.published_records(self.account_id())? else {
+        let Some(kept) = self.published_records_crypto(self.account_id())? else {
             return Ok(Vec::new());
         };
         let observed = self.observed_device_set(self.account_id())?;
         let own_key = self.signer().public_key()?;
         Ok(rows_from(
-            kept.device_list().devices(),
+            kept.device_list_crypto().devices(),
             &observed,
             &DeviceAuthPublicKey::from_crypto(own_key),
         ))

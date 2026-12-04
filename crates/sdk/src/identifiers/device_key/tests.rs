@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The conversions of the public device key and its fingerprint: a lower value round-trips, a
-//! refused encoding stays refused with the lower error, and the text is the lower text.
+//! The conversions of the public device key and its fingerprint: a lower value
+//! round-trips, a refused encoding stays refused with the cause of the lower
+//! error, and the text is the lower text.
 
 use super::*;
+use crate::error::IdentityKeyCause;
 
 fn lower_key() -> CryptoDeviceAuthPublicKey {
     CryptoDeviceAuthPublicKey::stand_in().unwrap()
@@ -30,13 +32,13 @@ fn a_device_key_prints_as_the_lower_key() {
 }
 
 #[test]
-fn bytes_the_lower_crate_refuses_as_a_device_key_are_refused_with_its_error() {
+fn bytes_the_lower_crate_refuses_as_a_device_key_are_refused_with_the_same_cause() {
     let mut off_curve = lower_key().serialize();
     off_curve[0] = 0x00;
     for bytes in [vec![], vec![0x05; 32], vec![0x05; 34], off_curve.to_vec()] {
         assert_eq!(
             DeviceAuthPublicKey::from_serialized(&bytes).unwrap_err(),
-            CryptoDeviceAuthPublicKey::from_serialized(&bytes).unwrap_err()
+            IdentityKeyCause(CryptoDeviceAuthPublicKey::from_serialized(&bytes).unwrap_err())
         );
     }
 }

@@ -114,7 +114,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             pending: pending.malformed,
             ..FanoutReport::default()
         };
-        let own = self.account.account_id()?;
+        let own = self.account.account_id_crypto()?;
         let addresses = [roles.named()];
         let nodes = CardNodes::of(&addresses)?;
         let total = pending.records.len();
@@ -172,7 +172,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             }
             let recipient = Recipient {
                 target: Target {
-                    peer: contact.account_id(),
+                    peer: contact.account_id_crypto(),
                     device_id: device.device_id(),
                     network,
                     content: Content::GrantOnly,

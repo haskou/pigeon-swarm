@@ -35,15 +35,22 @@ impl CheckCode {
     /// The account number of `account_id`: what both devices show for the
     /// account being linked.
     #[must_use]
-    pub fn of(account_id: &AccountId) -> Self {
+    pub(crate) fn of_crypto(account_id: &AccountId) -> Self {
         Self::of_hash_bytes(account_id.as_bytes())
+    }
+
+    /// The account number of `account_id`: what both devices show for the
+    /// account being linked.
+    #[must_use]
+    pub fn of(account_id: &crate::identifiers::AccountId) -> Self {
+        Self::of_crypto(account_id.as_crypto())
     }
 
     /// The check code of `bundle` (ADR 0025 section 9.3). It takes the verified
     /// bundle only, so a fingerprint that came with a pasted code cannot be
     /// shown as one.
     #[must_use]
-    pub fn of_bundle(bundle: &VerifiedLinkingBundle) -> Self {
+    pub(crate) fn of_bundle(bundle: &VerifiedLinkingBundle) -> Self {
         Self::of_hash_bytes(bundle.fingerprint().as_bytes())
     }
 

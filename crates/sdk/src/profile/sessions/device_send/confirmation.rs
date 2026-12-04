@@ -97,7 +97,7 @@ impl Profile {
         conversation: &mut OutboundConversation,
         fetched: &FetchedDeviceList,
     ) -> Result<ReadContact, SdkError> {
-        let peer = read.contact.account_id();
+        let peer = read.contact.account_id_crypto();
         let acceptance = match accept_served_list(&read.contact, fetched.bytes()) {
             Ok(acceptance) => acceptance,
             Err(SdkError::PeerRecord(RecordCause(RecordError::NotNewer { .. }))) => {
@@ -123,7 +123,7 @@ impl Profile {
             return Err(SdkError::SessionNotConfirmed);
         }
         // The holder with the verified keys of its account, from the same list.
-        let holder = SessionPeer::new(contact.identity_doc().keys(), &holder)?;
+        let holder = SessionPeer::new(contact.identity_doc_crypto().keys(), &holder)?;
         #[expect(
             clippy::disallowed_methods,
             reason = "reviewed site: the one promotion of a bound session in the sdk, reached only with the holder read from the list the fetched DeviceList left (ADR 0011 section 2.6 R3)"

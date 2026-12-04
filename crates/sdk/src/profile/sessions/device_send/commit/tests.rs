@@ -77,7 +77,7 @@ fn scene() -> Scene {
         .unwrap();
     let holder = held
         .contact
-        .device_list()
+        .device_list_crypto()
         .active_device(contact.device_id())
         .unwrap();
     Scene {

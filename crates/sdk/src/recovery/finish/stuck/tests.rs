@@ -4,7 +4,7 @@
 //! the preview binding and the state of the profile are all decided before the
 //! first connection. Seeds, keys, records, signatures and profiles are real. The
 //! exit itself (the live resend and the revocation) runs against the real node in
-//! `tests/it/recovery/restored_beyond_window.rs`.
+//! `tests/it/recovery/restored_beyond_window.rs` of `pigeon-libp2p-client`.
 
 use crate::identifiers::NetworkId as SdkNetworkId;
 use std::path::{Path, PathBuf};

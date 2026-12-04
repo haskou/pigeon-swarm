@@ -118,11 +118,11 @@ pub(crate) fn profile_environment() -> ProfileEnvironment {
 
 /// The environment of the unit tests of this crate: the product one at the
 /// test cost of the same amendment (`m` = 16 MiB, `t` = 1), which only the
-/// `test-support` feature of `pigeon-crypto` can name (a dev-only edge, ADR 0004
+/// `test-support` feature of `pigeon-sdk` can name (a dev-only edge, ADR 0004
 /// section 9). No variable, flag or file selects it: the `cfg(test)` build does.
 #[cfg(test)]
 pub(crate) fn profile_environment() -> ProfileEnvironment {
-    ProfileEnvironment::for_open().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy())
+    ProfileEnvironment::for_open().test_cost()
 }
 
 /// The T1 notice of ADR 0008 section 2.3 (the table), shown once when a profile

@@ -11,10 +11,13 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use crate::support::ids::lower_device;
+use crate::support::ids::{lower_device, lower_list};
 use pigeon_core::envelope::Envelope;
 use pigeon_crypto::{
-    account::claim::ClaimedPqKeyHash, device::DeviceId, identity_records::device_list::RemoteDevice,
+    account::{IdentityPqKeyHash, claim::ClaimedPqKeyHash},
+    device::DeviceId,
+    identity_pq::IdentityPqPublicKey,
+    identity_records::device_list::RemoteDevice,
 };
 use pigeon_libp2p_client::{
     Libp2pConnector,
@@ -53,7 +56,15 @@ fn forged_header_naming(owner: &Contact, ciphertext: Vec<u8>) -> Vec<u8> {
         .account_id()
         .unwrap();
     let records = owner.profile.published_records(&account).unwrap().unwrap();
-    let pq_key_hash = *records.identity_doc().keys().pq_key_hash().as_bytes();
+    let pq = IdentityPqPublicKey::from_bytes(
+        records
+            .identity_doc()
+            .keys()
+            .identity_pq_public_key()
+            .as_bytes(),
+    )
+    .unwrap();
+    let pq_key_hash = *IdentityPqKeyHash::of(&pq).as_bytes();
     Envelope {
         sender_identity: owner.identity,
         sender_claim: ClaimedPqKeyHash::from_bytes(pq_key_hash),
@@ -64,14 +75,12 @@ fn forged_header_naming(owner: &Contact, ciphertext: Vec<u8>) -> Vec<u8> {
 }
 
 fn remote_device_of(contact: &Contact) -> RemoteDevice {
-    let account = contact.profile.device_account().unwrap();
     let records = contact
         .profile
-        .published_records(&account.account_id().unwrap())
+        .published_records(&contact.account_id)
         .unwrap()
         .unwrap();
-    records
-        .device_list()
+    lower_list(records.kept_list(), &contact.keys)
         .active_device(DeviceId::new(1).unwrap())
         .unwrap()
 }

@@ -35,12 +35,11 @@ use crate::notice_support::lower_key;
 use crate::{
     kdf_slots::exclusive_memory_lock,
     notice_support::{
-        new_identity,
-        node_process::{NODE_BINARY_VARIABLE, TARGET_DIRECTORY_VARIABLE, resolve_node_binary},
-        observe_served_list, recovery_of, reopen,
+        new_identity, node_process::node_binary, observe_served_list, recovery_of, reopen,
     },
     test_files,
 };
+use pigeon_crypto::identity_records::device_list::VerifiedDeviceList;
 
 use std::{
     fs,
@@ -55,9 +54,7 @@ use pigeon_crypto::{
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
-use pigeon_sdk::{
-    PublishRequest, VerifiedOwnList, directory::DirectoryClient, port::DirectoryConnector,
-};
+use pigeon_sdk::{PublishRequest, directory::DirectoryClient, port::DirectoryConnector};
 
 /// The line the command writes to standard error before it asks for the
 /// password (spec section 3.2, "A revocation that no node confirmed").
@@ -231,12 +228,7 @@ impl OwnedNode {
     /// Starts the prebuilt node on `data`, which takes new identities for the
     /// network `public`, and waits until it says where it listens.
     fn start(data: tempfile::TempDir) -> Self {
-        let binary = resolve_node_binary(
-            std::env::var_os(NODE_BINARY_VARIABLE),
-            std::env::var_os(TARGET_DIRECTORY_VARIABLE),
-        )
-        .unwrap();
-        let mut child = Command::new(binary)
+        let mut child = Command::new(node_binary())
             .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
             .args(["--allow-new-mailboxes", "--max-mailboxes", "16"])
             .args(["--allow-new-identities", "--max-identities", "10"])
@@ -381,7 +373,7 @@ impl TwoNodes {
 
     /// The `DeviceList` the node at `address` serves, verified under the
     /// account's keys.
-    fn served(&self, address: &str) -> VerifiedOwnList {
+    fn served(&self, address: &str) -> VerifiedDeviceList {
         let keys = self.keys();
         runtime().block_on(async {
             let mut directory =
@@ -392,7 +384,7 @@ impl TwoNodes {
                 .unwrap()
                 .of_contact(&crate::another_account())
                 .unwrap();
-            VerifiedOwnList::verify(bytes, &keys).unwrap()
+            VerifiedDeviceList::verify(&bytes, &keys, None).unwrap()
         })
     }
 
@@ -400,7 +392,7 @@ impl TwoNodes {
     fn kept_version(&self) -> u64 {
         let keys = self.keys();
         open(&self.first_profile)
-            .published_records(keys.account_id())
+            .published_records(&crate::notice_support::sdk_account_of(&keys))
             .unwrap()
             .expect("the profile kept a list")
             .device_list()

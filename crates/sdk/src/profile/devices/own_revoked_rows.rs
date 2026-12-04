@@ -36,15 +36,15 @@ pub(in crate::profile) fn delete_keep_revocations(
     held: Option<&PublishedRecords>,
     new: &PublishedRecords,
 ) -> Result<(), StoreError> {
-    let before = held.map(|held| held.device_list().devices().revoked());
+    let before = held.map(|held| held.device_list_crypto().devices().revoked());
     let newly: Vec<DeviceAuthPublicKey> = new
-        .device_list()
+        .device_list_crypto()
         .devices()
         .revoked()
         .into_iter()
         .filter(|key| !before.as_ref().is_some_and(|before| before.contains(key)))
         .collect();
-    delete_rows(transaction, new.device_list().account_id(), &newly)
+    delete_rows(transaction, new.device_list_crypto().account_id(), &newly)
 }
 
 /// The start-up sweep for the own account: deletes the session rows and

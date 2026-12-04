@@ -38,7 +38,7 @@ fn seal_to_contact(own: &Own) -> (Option<SdkError>, usize) {
         .unwrap();
     let holder = basis
         .contact
-        .device_list()
+        .device_list_crypto()
         .active_device(contact.device_id())
         .unwrap();
     let bundle =

@@ -2,7 +2,7 @@
 //! The preview of what the exit of a stuck publication removes: its binding to
 //! the profile it was read from, its counts and what it shows. A real profile
 //! on disk; the counts of the families with data are proven against a real node
-//! in `tests/it/recovery/restored_beyond_window.rs`.
+//! in `tests/it/recovery/restored_beyond_window.rs` of `pigeon-libp2p-client`.
 
 use crate::identifiers::{DeviceAuthPublicKey as SdkDeviceAuthPublicKey, DeviceId as SdkDeviceId};
 use pigeon_crypto::{account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey};
@@ -53,7 +53,7 @@ fn a_new_profile_holds_nothing_and_the_preview_names_its_own_account_key_and_dev
     assert_eq!(preview.contacts_with_a_session(), 0);
     assert_eq!(preview.mailboxes(), 0);
     assert_eq!(preview.device_id(), disk.profile.device_id());
-    assert_eq!(preview.account_id(), disk.profile.account_id());
+    assert_eq!(&preview.account_id().to_crypto(), disk.profile.account_id());
     assert_eq!(
         preview.device_key,
         SdkDeviceAuthPublicKey::from_crypto(disk.profile.signer().public_key().unwrap())

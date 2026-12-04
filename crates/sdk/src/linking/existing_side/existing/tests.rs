@@ -3,7 +3,7 @@
 //! linking and its timeout (ADR 0025 sections 2.7 and 2.8.4), with real
 //! signed bundles and real libsignal sessions. The node is scripted so the
 //! tests can read what was put; the wire against a real node is in
-//! `tests/it/linking_provisioning.rs`.
+//! `tests/it/linking_provisioning.rs` of `pigeon-libp2p-client`.
 
 use crate::identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey;
 use std::{sync::Arc, time::Duration};
@@ -155,7 +155,10 @@ async fn sending_starts_the_pending_linking_with_the_temporary_id() {
     assert!(scene.device.pending().is_none());
     scene.send(Vec::new()).await.expect("sent");
     let pending = scene.device.pending().expect("pending");
-    assert_eq!(pending.temporary_id(), scene.new.bundle.temporary_id());
+    assert_eq!(
+        pending.temporary_id().as_crypto(),
+        scene.new.bundle.temporary_id()
+    );
     assert_eq!(
         pending.temporary_identity_key(),
         scene.new.bundle.identity_public_key()

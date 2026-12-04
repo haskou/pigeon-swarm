@@ -5,7 +5,9 @@
 //! carried. The retry after a stop is proven against the real node's own
 //! answers (`Identical` for the same signed bytes).
 
+use crate::support::bundle_wire::BundleDirectory;
 use crate::support::faulty::{FaultPlan, Faulty, Op, Rule};
+use crate::support::ids::sdk_device;
 use pigeon_crypto::device_bundle::VerifiedDeviceBundle;
 use pigeon_sdk::{
     error::SdkError,
@@ -106,15 +108,13 @@ impl Activated {
 
     /// The bundle the node serves for the new device, as a contact fetches it
     /// (it hands out one one-time prekey).
-    async fn fetch_bundle(&self) -> Result<pigeon_sdk::directory::FetchedBundle, TransportError> {
-        DirectoryClient::new(
-            Libp2pConnector
-                .connect_directory(self.node())
-                .await
-                .unwrap(),
-        )
-        .fetch_bundle(self.account_id(), 2)
-        .await
+    async fn fetch_bundle(
+        &self,
+    ) -> Result<crate::support::bundle_wire::FetchedBundle, TransportError> {
+        BundleDirectory::at(self.node())
+            .await
+            .fetch_bundle(self.account_id(), 2)
+            .await
     }
 }
 
@@ -135,13 +135,25 @@ async fn the_linked_device_publishes_a_bundle_that_a_contact_verifies_under_the_
         fetched.one_time_prekey.is_some(),
         "a one-time prekey is served"
     );
-    let remote = device.linked.device_list().active_device(id(2)).unwrap();
-    VerifiedDeviceBundle::verify(
-        &fetched.bundle,
-        device.scene.world.existing.verified_doc.keys(),
-        &remote,
-    )
-    .expect("the bundle verifies for the key the listing gives device 2");
+    let existing = &device.scene.world.existing;
+    let served = existing.served_list_at(device.node()).await;
+    let remote = VerifiedDeviceList::verify(&served, existing.account.keys().unwrap(), None)
+        .unwrap()
+        .active_device(id(2))
+        .unwrap();
+    assert_eq!(
+        device
+            .linked
+            .device_list()
+            .active_device(sdk_device(id(2)))
+            .unwrap()
+            .key()
+            .serialize(),
+        remote.key().serialize(),
+        "the list the profile holds and the list the node serves name the same key"
+    );
+    VerifiedDeviceBundle::verify(&fetched.bundle, existing.account.keys().unwrap(), &remote)
+        .expect("the bundle verifies for the key the listing gives device 2");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -245,15 +257,11 @@ async fn after_a_restart_the_seed_finishes_a_publication_whose_answer_was_lost()
 
     assert_eq!(exit, StuckExit::Resumed);
     let account_id = *existing.account_id().as_bytes();
-    let fetched = DirectoryClient::new(
-        Libp2pConnector
-            .connect_directory(&scene.world.addresses[0])
-            .await
-            .unwrap(),
-    )
-    .fetch_bundle(account_id, 2)
-    .await
-    .expect("the node serves the bundle");
+    let fetched = BundleDirectory::at(&scene.world.addresses[0])
+        .await
+        .fetch_bundle(account_id, 2)
+        .await
+        .expect("the node serves the bundle");
     assert!(fetched.one_time_prekey.is_some());
     drop(drafter);
 }

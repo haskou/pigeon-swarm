@@ -6,7 +6,13 @@
 //! with the lower crates and then drives the SDK crosses here, by the same public value
 //! (`new(get())`, `from_serialized(serialize())`) that a client would use.
 
+use pigeon_core::account::Account;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_crypto::identity_records::{
+    AccountKeys,
+    device_list::{DeviceSet, VerifiedDeviceList},
+    linking_bundle::{fingerprint::LinkingFingerprint, temporary::TemporaryIdentity},
+};
 use pigeon_crypto::{device::DeviceId, registration_id::RegistrationId};
 use pigeon_proto::identity_records::NetworkId;
 
@@ -43,4 +49,50 @@ pub fn lower_key(key: &pigeon_sdk::DeviceAuthPublicKey) -> DeviceAuthPublicKey {
 /// The SDK registration id of the lower one.
 pub fn sdk_registration(id: RegistrationId) -> pigeon_sdk::RegistrationId {
     pigeon_sdk::RegistrationId::new(id.get()).unwrap()
+}
+
+/// The SDK id of the account whose keys are `keys`, built the way a client
+/// builds it: from the two public identity keys, which the SDK types take by
+/// their bytes.
+pub fn sdk_account_of(keys: &AccountKeys) -> pigeon_sdk::AccountId {
+    let identity =
+        pigeon_sdk::IdentityPublicKey::from_serialized(&keys.identity_public_key().serialize())
+            .unwrap();
+    let identity_pq =
+        pigeon_sdk::IdentityPqPublicKey::from_bytes(keys.identity_pq_public_key().as_bytes())
+            .unwrap();
+    pigeon_sdk::AccountId::of(&identity, &identity_pq)
+}
+
+/// The SDK id of `account`.
+pub fn sdk_account(account: &Account) -> pigeon_sdk::AccountId {
+    sdk_account_of(account.keys().unwrap())
+}
+
+/// The lower device set of the kept list `kept`, with the `added_at` of every
+/// key: the form a test that plays a sibling device signs its next list from.
+/// It is read back through the lower verifier from the kept bytes, as any
+/// device holding the seed would.
+pub fn lower_devices(kept: &pigeon_sdk::VerifiedOwnList, account: &Account) -> DeviceSet {
+    lower_list(kept, account.keys().unwrap()).devices().clone()
+}
+
+/// The lower verified list of the kept list `kept`, read back from its bytes
+/// under the account keys `keys`.
+pub fn lower_list(kept: &pigeon_sdk::VerifiedOwnList, keys: &AccountKeys) -> VerifiedDeviceList {
+    VerifiedDeviceList::verify(kept.bytes(), keys, None).unwrap()
+}
+
+/// The SDK id of the temporary identity of a new device, as its linking code
+/// carries it.
+pub fn sdk_temporary_id(identity: &TemporaryIdentity) -> pigeon_sdk::LinkingTemporaryId {
+    let key =
+        pigeon_sdk::IdentityPublicKey::from_serialized(&identity.identity_public_key().serialize())
+            .unwrap();
+    pigeon_sdk::LinkingTemporaryId::of(&key)
+}
+
+/// The lower fingerprint of the bytes a linking code carries.
+pub fn lower_fingerprint(bytes: &[u8; 32]) -> LinkingFingerprint {
+    LinkingFingerprint::from_bytes(bytes).unwrap()
 }

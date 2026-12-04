@@ -64,10 +64,8 @@ mod support;
 
 use std::{collections::BTreeSet, time::Duration};
 
-use pigeon_crypto::{
-    account::{AccountId, IdentityPqKeyHash},
-    identity_pq::PQ_PUBLIC_KEY_LEN,
-};
+use pigeon_crypto::identity_pq::PQ_PUBLIC_KEY_LEN;
+use pigeon_sdk::AccountId;
 use scene::{
     Answer, CanaryScan, Device, Devices, Form, GrantView, LATE_MESSAGES, Opened, OwnDeviceNotice,
     Party, Place, Plant, Read, Scene, Secret,
@@ -417,12 +415,9 @@ async fn every_identity_of_the_flow_is_a_v2_identity() {
             "{:?}: an ML-DSA-87 key of 2 592 bytes",
             identity.party
         );
-        let recomputed = AccountId::of(
-            keys.identity_public_key(),
-            &IdentityPqKeyHash::of(keys.identity_pq_public_key()),
-        );
+        let recomputed = AccountId::of(&keys.identity_public_key(), &keys.identity_pq_public_key());
         assert_eq!(
-            *keys.account_id(),
+            keys.account_id(),
             recomputed,
             "{:?}: the AccountId commits to both keys (spec section 3.13.7)",
             identity.party

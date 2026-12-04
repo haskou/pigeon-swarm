@@ -72,7 +72,7 @@ impl Owner {
                 .unwrap();
         let account_id = account.account_id().unwrap();
         self.profile
-            .accept_contact(&account_id, &records.identity_doc, &records.device_list)
+            .accept_contact_crypto(&account_id, &records.identity_doc, &records.device_list)
             .unwrap();
         account_id
     }
@@ -124,7 +124,7 @@ fn a_contact_that_is_not_a_correspondent_is_not_carried() {
     let owner = Owner::new();
     let friend = owner.contact(ALICE_SEED);
     let stranger = owner.contact(BOB_SEED);
-    owner.profile.add_correspondent(&friend).unwrap();
+    owner.profile.add_correspondent_crypto(&friend).unwrap();
 
     let (accounts, skipped) = owner.carried();
 
@@ -137,7 +137,7 @@ fn a_contact_that_is_not_a_correspondent_is_not_carried() {
 fn a_correspondent_without_a_contact_is_not_carried() {
     let owner = Owner::new();
     let unknown = account_id_of(ALICE_SEED);
-    owner.profile.add_correspondent(&unknown).unwrap();
+    owner.profile.add_correspondent_crypto(&unknown).unwrap();
 
     assert_eq!(owner.carried(), (Vec::new(), 0));
 }
@@ -147,7 +147,7 @@ fn a_malformed_correspondent_record_is_not_carried_and_is_reported() {
     let owner = Owner::new();
     let damaged = owner.contact(ALICE_SEED);
     let sound = owner.contact(BOB_SEED);
-    owner.profile.add_correspondent(&sound).unwrap();
+    owner.profile.add_correspondent_crypto(&sound).unwrap();
     owner
         .profile
         .damage_correspondent_record_for_tests(&damaged);
@@ -162,9 +162,9 @@ fn a_malformed_correspondent_record_is_not_carried_and_is_reported() {
 fn a_malformed_contact_record_is_not_carried_and_is_reported() {
     let owner = Owner::new();
     let sound = owner.contact(BOB_SEED);
-    owner.profile.add_correspondent(&sound).unwrap();
+    owner.profile.add_correspondent_crypto(&sound).unwrap();
     let damaged = account_id_of(ALICE_SEED);
-    owner.profile.add_correspondent(&damaged).unwrap();
+    owner.profile.add_correspondent_crypto(&damaged).unwrap();
     owner.profile.damage_contact_record_for_tests(&damaged);
 
     let (accounts, skipped) = owner.carried();
@@ -178,7 +178,7 @@ fn the_own_account_is_never_carried() {
     let owner = Owner::new();
     let own = owner.contact(OWNER_SEED);
     assert_eq!(&own, owner.profile.account_id());
-    owner.profile.add_correspondent(&own).unwrap();
+    owner.profile.add_correspondent_crypto(&own).unwrap();
 
     assert_eq!(owner.carried(), (Vec::new(), 0));
 }
@@ -188,7 +188,7 @@ fn the_carried_accounts_are_strictly_ascending_whatever_the_order_they_were_acce
     let owner = Owner::new();
     for seed in [CAROL_SEED, ALICE_SEED, BOB_SEED] {
         let account = owner.contact(seed);
-        owner.profile.add_correspondent(&account).unwrap();
+        owner.profile.add_correspondent_crypto(&account).unwrap();
     }
 
     let (accounts, skipped) = owner.carried();
@@ -201,7 +201,7 @@ fn the_carried_accounts_are_strictly_ascending_whatever_the_order_they_were_acce
 /// A correspondent that is a contact, accepted as the user would.
 fn correspondent(owner: &Owner, seed: &[u8; 64]) -> AccountId {
     let account = owner.contact(seed);
-    owner.profile.add_correspondent(&account).unwrap();
+    owner.profile.add_correspondent_crypto(&account).unwrap();
     account
 }
 
@@ -267,4 +267,20 @@ fn a_trust_record_of_a_contact_that_is_not_a_correspondent_is_not_counted() {
         .set_trust_state_for_tests(&stranger, true, None, None);
 
     assert_eq!(owner.carried(), (Vec::new(), 0));
+}
+
+#[test]
+fn the_sdk_names_of_the_correspondent_entries_write_and_read_the_same_record() {
+    let owner = Owner::new();
+    let friend = owner.contact(ALICE_SEED);
+    let stranger = owner.contact(BOB_SEED);
+    let sdk_friend = crate::identifiers::AccountId::from_crypto(friend);
+    let sdk_stranger = crate::identifiers::AccountId::from_crypto(stranger);
+    assert!(!owner.profile.is_correspondent(&sdk_friend).unwrap());
+
+    owner.profile.add_correspondent(&sdk_friend).unwrap();
+
+    assert!(owner.profile.is_correspondent(&sdk_friend).unwrap());
+    assert!(owner.profile.is_correspondent_crypto(&friend).unwrap());
+    assert!(!owner.profile.is_correspondent(&sdk_stranger).unwrap());
 }

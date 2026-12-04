@@ -38,8 +38,8 @@ impl MemoryProbe for UnknownMemory {
 }
 
 /// The environment of a drafter: unknown memory (no raise) and a stopped
-/// clock. The Argon2id cost is the one of the build, so each caller states its
-/// own with `ProfileEnvironment::with_kdf_cost`.
+/// clock. The Argon2id cost is the production one, which `test_cost` lowers for
+/// the callers that do not test the cost.
 fn drafter_environment() -> ProfileEnvironment {
     ProfileEnvironment::with_ports(
         Box::new(UnknownMemory),
@@ -49,8 +49,7 @@ fn drafter_environment() -> ProfileEnvironment {
 
 /// The real drafter at the test cost of ADR 0002 section 2.3.
 pub(super) fn test_drafter() -> MemoryDrafter {
-    let environment =
-        drafter_environment().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy());
+    let environment = drafter_environment().test_cost();
     MemoryDrafter::new(PASSWORD, environment).unwrap()
 }
 

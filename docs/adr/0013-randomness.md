@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0013 — Randomness: sources, hedging and generator failure
 
-- Status: **Accepted**. Section 5.1 records a **user decision** (no
+- Status: **Accepted**. Section 5.1 records a **decision** (no
   user-supplied entropy).
-- Spec: `docs/architecture/v1-design.md` §1 (decision log), §3.2 (devices, linking), §3.3 (local key protection),
+- Spec: `docs/architecture/v1-design.md` §3.2 (devices, linking), §3.3 (local key protection),
   §3.4 (invariants on secrets), §4.5 (mailboxes, challenges). The values and rules of this ADR are in section 3 of
   this page.
 - Inputs: ADR 0001 section 2.3.1 (registry of `pigeon.` strings), §3.13.4 (seed generation), §3.13.5 rule 9 (which
@@ -174,7 +174,7 @@ adds it.
 | 11 | Node hedge key `NHK` | 32 | new | — | Derived from the node's persistent secret, not drawn | node secret | `pigeon.random.node-hedge-key.v1` | — (plain HKDF, no `R`) |
 | 12 | Read and register challenge nonce (§4.5) | 32 | `crypto/src/random.rs` `random::node_challenge_nonce`; outside the tests of `pigeon-crypto` called only from `node/src/nonce_source.rs` (section 3.8 rule 4) | `random::fill` (the aborting draw path, section 3.6) | OS only until the node has a persistent secret; then hedged | `NHK` / — | `pigeon.random.challenge-nonce.v1` | u64 BE process start time (ms) ‖ u64 BE process counter |
 | 13 | libsignal registration id, prekey ids | u32 ranges | `crypto/src/session.rs`, `prekeys.rs` | `OsRng`, `random_range` | OS; public identifiers (sent in bundles), uniqueness only | — | — | — |
-| 14 | libsignal key pairs: one-time, signed and Kyber prekeys; PQXDH base key and Kyber encapsulation; ratchet keys | 32 / ML-KEM seeds | inside libsignal, from the `rng` `crypto` passes (`prekeys.rs`, `session.rs`) | `OsRng.unwrap_err()` | OS, through the aborting generator of section 3.6; **not hedged in v1** (section 3.5; F5, a user decision) | — | — | — |
+| 14 | libsignal key pairs: one-time, signed and Kyber prekeys; PQXDH base key and Kyber encapsulation; ratchet keys | 32 / ML-KEM seeds | inside libsignal, from the `rng` `crypto` passes (`prekeys.rs`, `session.rs`) | `OsRng.unwrap_err()` | OS, through the aborting generator of section 3.6; **not hedged in v1** (section 3.5; F5, a project-owner decision) | — | — | — |
 | 15 | XEdDSA signature randomness `Z` (device auth key, identity key) | 64 | inside libsignal `calculate_signature` | `rng` passed by `crypto` | OS; **hedged by libsignal itself** (section 3.5) | — | — | — |
 | 16 | Linking: temporary identity, temporary device key and QR nonce (§3.2 step 1) | nonce 16 | `crypto/src/identity_records/linking_bundle/temporary.rs` `generate_with` (the nonce, `random::fill`) and `crypto/src/identity_records/linking_bundle/temporary_device_key.rs` (the temporary device key) | — | Temporary identity: row 14; temporary device key: row 9, OS only. QR nonce (the linking nonce): **OS only**, through the aborting draw path, no domain: the profile is made only by linking, so `HK` never exists when the nonce is drawn, and a hedge of the nonce alone would add nothing while the temporary key pairs (row 14) are not hedged (ADR 0025 §2.1) | — | — | — |
 | 17 | OpenMLS: leaf and path secrets, HPKE ephemeral keys, signature keys | — | phase 3 | `openmls_rust_crypto` provider generator (section 3.5) | Requirements for the MLS build in section 3.5 (F4) | — | — | — |
@@ -983,7 +983,7 @@ path (3.6).
 
 ## 5. Alternatives rejected
 
-### 5.1 User-supplied entropy (mouse movement, device motion) — a user decision
+### 5.1 User-supplied entropy (mouse movement, device motion) — a decision
 
 Asking the user to move the mouse or the phone at account creation, and mixing those samples into the seed, is
 **rejected**. Reasons:
@@ -1042,7 +1042,7 @@ Residual risks (G4):
   what passes the check is the OS generator's output. **Pins:** `the_health_check_refuses_zero_constant_and_failing_generators`
   and `every_refusal_aborts_the_process_with_the_fixed_line` (`crates/crypto/src/random.rs`). **Closed by** the generator health check at client start work, before Gate M4 (planned work, not built yet): the same health check at the start of the desktop client and the web Worker. Accepted by the security lead.
 - **R2** Values drawn inside libsignal (row 14), OpenMLS (row 17, until the OpenMLS provider uses the crypto generator), libp2p (row 18) and `SQLCipher` (row 19)
-  are not hedged; libsignal signatures are (row 15). libsignal key generation stays unhedged by a user decision
+  are not hedged; libsignal signatures are (row 15). libsignal key generation stays unhedged by a project-owner decision
   (F5: not in v1, revisit later); its draws still go through the aborting path of 3.6. **Pins:**
   `the_aborting_generator_fills_and_varies` and `every_refusal_aborts_the_process_with_the_fixed_line`
   (`crates/crypto/src/random.rs`). **Closed by** the OpenMLS provider on the crypto generator work, before Gate M6, and the unhedged dependency draws work, before Gate M5 (planned work, not built yet): the OpenMLS provider draws from the crypto
@@ -1082,7 +1082,7 @@ Residual risks (G4):
   (`crates/crypto/src/random.rs`), `two_start_times_give_distinct_device_keys_under_a_constant_r` and
   `a_constant_generator_still_gives_each_profile_its_own_key` (`crates/crypto/src/local_protection/device_key_hedge_tests.rs`).
   **Closed by** planned work (not built yet): the rotation of the root key, with the rotated key hedged.
-  Accepted by the security lead; the rotation is a user decision.
+  Accepted by the security lead; the rotation is a project-owner decision.
 
 ## 7. Open follow-ups
 
@@ -1090,7 +1090,7 @@ Residual risks (G4):
   `random::node_challenge_nonce` (rows 11, 12; the abort on generator failure holds), after the persistent node secret exists (which must provide ≥ 256 bits).
 - **F4** Pigeon `OpenMlsProvider` with the `pigeon-crypto` generator (section 3.5 requirements a to d), part of the MLS
   build of phase 3.
-- **F5 — decided, no work item.** Whether libsignal receives a hedged generator (row 14): **no, not in v1** (a user decision);
+- **F5 — decided, no work item.** Whether libsignal receives a hedged generator (row 14): **no, not in v1** (a project-owner decision);
   libsignal key generation keeps the plain OS generator through the aborting draw path of 3.6; revisit later.
 - F1 (rows 9, 23 and 24) and F6 (the guard of the draw sites) are done; F2 (row 10) is withdrawn (ADR 0021 section 2.9.1).
 
@@ -1132,6 +1132,6 @@ The `openmls_rust_crypto` and `hpke-rs-rust-crypto` sources are in the registry 
 
 ## 10. Decision-log row
 
-**Randomness (ADR 0013; a user decision on user entropy)**
+**Randomness (ADR 0013; a decision on user entropy)**
 
-Threat model: a compromised OS is out of scope (it reads secrets directly); weak or repeated generator output (library bugs such as Debian OpenSSL 2008, faulty `RDRAND`/`RDSEED`, cloned VMs, fork) is in scope. Every random value starts from the OS generator, drawn per value, with no user-space generator state. Every salt, nonce and key Pigeon derives itself is **hedged**: HKDF-SHA256 with 32 fresh OS bytes as salt, a device secret as input keying material (the client hedge key from the root key; the seed for the root key; a node hedge key once the node has a persistent secret) and a registered `pigeon.random.*` domain plus context; AES-GCM nonces are also bound to their plaintext and AAD. The seed (and a root key made without a seed) cannot be hedged: no secret exists yet, so the OS generator and the health check cover it. libsignal's XEdDSA signatures are hedged by libsignal itself; libsignal key generation keeps the plain OS generator in v1, without a hedge (a user decision; revisit later). A generator error aborts the process (`pigeon-crypto`) or is fatal for it (node, SDK), never retried or replaced; a start-up health check refuses all-zero or repeated output. **User-supplied entropy (mouse or device motion) is rejected**: OS pools already mix sources, its entropy is unmeasurable, malware can read the same sensors, it adds friction at creation and web motion sensors need a permission (section 3.3, section 3.4 and ADR 0013 §5.1)
+Threat model: a compromised OS is out of scope (it reads secrets directly); weak or repeated generator output (library bugs such as Debian OpenSSL 2008, faulty `RDRAND`/`RDSEED`, cloned VMs, fork) is in scope. Every random value starts from the OS generator, drawn per value, with no user-space generator state. Every salt, nonce and key Pigeon derives itself is **hedged**: HKDF-SHA256 with 32 fresh OS bytes as salt, a device secret as input keying material (the client hedge key from the root key; the seed for the root key; a node hedge key once the node has a persistent secret) and a registered `pigeon.random.*` domain plus context; AES-GCM nonces are also bound to their plaintext and AAD. The seed (and a root key made without a seed) cannot be hedged: no secret exists yet, so the OS generator and the health check cover it. libsignal's XEdDSA signatures are hedged by libsignal itself; libsignal key generation keeps the plain OS generator in v1, without a hedge (a project-owner decision; revisit later). A generator error aborts the process (`pigeon-crypto`) or is fatal for it (node, SDK), never retried or replaced; a start-up health check refuses all-zero or repeated output. **User-supplied entropy (mouse or device motion) is rejected**: OS pools already mix sources, its entropy is unmeasurable, malware can read the same sensors, it adds friction at creation and web motion sensors need a permission (section 3.3, section 3.4 and ADR 0013 §5.1)

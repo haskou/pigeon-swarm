@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use pigeon_crypto::{kdf::cost::KdfCost, local_protection::MonotonicClock};
+use pigeon_crypto::local_protection::MonotonicClock;
 use pigeon_platform::{
     clock::{Clock, WallClock},
     memory::MemoryProbe,
@@ -30,7 +30,7 @@ impl ProfileEnvironment {
 
     /// The environment of the default entries of a profile: the default unlock
     /// budget, a first run that follows the selection, the platform clocks and
-    /// the Argon2id cost of the build ([`KdfCost::PRODUCTION`] but in unit tests).
+    /// the Argon2id cost of the build (the production cost but in unit tests).
     #[must_use]
     pub fn for_open() -> Self {
         Self(Environment::for_open())
@@ -43,13 +43,18 @@ impl ProfileEnvironment {
         Self(Environment::with_ports(memory, clock))
     }
 
-    /// This environment at the Argon2id cost `cost`; a profile opened or created
-    /// in it uses `cost` for its whole life. A product build can name only
-    /// [`KdfCost::PRODUCTION`]: the test cost (ADR 0002 section 2.3) exists only
-    /// with the `test-support` feature, and no variable or flag reaches this call.
+    /// This environment at the test Argon2id cost; a profile opened or created
+    /// in it uses that cost for its whole life. The only change is the cost:
+    /// the derivation is the real Argon2id. No product build has this method
+    /// (ADR 0002 section 2.3): it exists only with the `test-support` feature.
+    #[cfg(feature = "test-support")]
+    #[inline(never)]
     #[must_use]
-    pub fn with_kdf_cost(self, cost: KdfCost) -> Self {
-        Self(self.0.with_kdf_cost(cost))
+    pub fn test_cost(self) -> Self {
+        Self(
+            self.0
+                .with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy()),
+        )
     }
 
     /// This environment with `budget` as the unlock time budget of the raise of

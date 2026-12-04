@@ -4,8 +4,8 @@
 //!
 //! Errors, identifiers, the challenge and the `/1` limits all read these
 //! values, so they sit below all of them in the module graph. The public paths
-//! are the re-exports in [`crate::mailbox_id`], [`crate::challenge`],
-//! [`crate::mailbox_v1::limits`] and [`crate::directory::limits`].
+//! are the re-exports in [`crate::mailbox_id`], [`crate::challenge`] and
+//! [`crate::mailbox_v1::limits`].
 
 /// Mailbox identifiers are random 256-bit values (spec §4.5).
 pub const MAILBOX_ID_BYTES: usize = 32;
@@ -20,7 +20,7 @@ pub const MAILBOX_PUBLIC_KEY_BYTES: usize = 33;
 /// Most bytes accepted for the node peer id inside the signed message. A
 /// `libp2p` peer id is at most 64 bytes of digest plus a few of header; the
 /// bound only has to fit the one-byte length prefix of the message.
-pub const MAX_NODE_PEER_ID_BYTES: usize = 255;
+pub const MAX_NODE_PEER_ID_BYTES: usize = u8::MAX as usize;
 
 /// The one-byte length prefix of `node_peer_id` in a node-bound signed message
 /// (ADR 0021 section 2.4; ADR 0014 section 2.6 rule 3): `None` for an empty id
@@ -30,7 +30,7 @@ pub const MAX_NODE_PEER_ID_BYTES: usize = 255;
 pub fn node_peer_id_length_prefix(node_peer_id: &[u8]) -> Option<u8> {
     u8::try_from(node_peer_id.len())
         .ok()
-        .filter(|length| *length > 0 && usize::from(*length) <= MAX_NODE_PEER_ID_BYTES)
+        .filter(|length| *length > 0)
 }
 
 /// Largest blob: the biggest padding bucket of spec §4.5 (4, 16, 64, 256 KiB).

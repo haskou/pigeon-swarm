@@ -89,7 +89,7 @@ impl LinkingCode {
     /// [`LinkingCodeError::InvalidNodeAddress`] unless `node_address` is a
     /// multiaddr of 1 to 255 bytes in canonical form whose last component is
     /// `/p2p/<peer id>`.
-    pub fn new(
+    pub(crate) fn new_crypto(
         node_address: &str,
         temporary_id: &LinkingTemporaryId,
         fingerprint: LinkingFingerprint,
@@ -103,6 +103,28 @@ impl LinkingCode {
             fingerprint,
             nonce: Zeroizing::new(nonce),
         })
+    }
+
+    /// Builds the code of one invitation from the bytes of the fingerprint of
+    /// the bundle.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkingCodeError::InvalidNodeAddress`] unless `node_address` is a
+    /// multiaddr of 1 to 255 bytes in canonical form whose last component is
+    /// `/p2p/<peer id>`.
+    pub fn new(
+        node_address: &str,
+        temporary_id: &crate::identifiers::LinkingTemporaryId,
+        fingerprint: [u8; LINKING_FINGERPRINT_BYTES],
+        nonce: [u8; LINKING_NONCE_BYTES],
+    ) -> Result<Self, LinkingCodeError> {
+        // A `[u8; 32]` has the one length `from_bytes` accepts, so the refusal
+        // below cannot happen; `pigeon-crypto` offers no constructor from an
+        // array that cannot fail.
+        let fingerprint = LinkingFingerprint::from_bytes(&fingerprint)
+            .map_err(|_| LinkingCodeError::NotALinkingCode)?;
+        Self::new_crypto(node_address, temporary_id.as_crypto(), fingerprint, nonce)
     }
 
     /// Reads a code typed, pasted or scanned (the QR carries the same text).
@@ -186,8 +208,14 @@ impl LinkingCode {
 
     /// The fingerprint of the bundle the code names.
     #[must_use]
-    pub const fn fingerprint(&self) -> &LinkingFingerprint {
+    pub(crate) const fn fingerprint_crypto(&self) -> &LinkingFingerprint {
         &self.fingerprint
+    }
+
+    /// The fingerprint of the bundle the code names.
+    #[must_use]
+    pub const fn fingerprint(&self) -> &[u8; LINKING_FINGERPRINT_BYTES] {
+        self.fingerprint.as_bytes()
     }
 
     /// The linking nonce (ADR 0025 section 2.1). It is secret from everyone

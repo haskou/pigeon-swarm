@@ -3,15 +3,19 @@
 # Publishes the landing page (`design/landing/`) with GitHub Pages.
 #
 # It runs on a push to `main` that changes the page or this file, and by hand.
-# The job is skipped while the repository is private, so it costs no runner
-# minutes before the repository is public. Pages must have its source set to
+# The job runs only from `main`, also when started by hand on another branch,
+# and is skipped while the repository is private, so it costs no runner
+# minutes before the repository is public. A branch can change this file, so the
+# `github-pages` environment must also allow deployments from `main` only
+# (repository settings). Pages must have its source set to
 # "GitHub Actions" in the repository settings.
 #
 # Rules this file keeps:
 #   - the token can read the repository and publish Pages, nothing else, and the
 #     checkout does not keep it (`persist-credentials: false`);
-#   - only `design/landing/` is checked out and uploaded: no other file of the
-#     repository reaches the published site;
+#   - the checkout is sparse in cone mode: `design/landing/` plus the files at the
+#     top of the repository and of `design/`. Only `design/landing/` is uploaded,
+#     so no other file of the repository reaches the published site;
 #   - no secrets are read;
 #   - every action is pinned by its full commit SHA (the tag is in the comment).
 name: pages
@@ -36,7 +40,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: ${{ !github.event.repository.private }}
+    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:

@@ -27,7 +27,7 @@ fn card_of(count: u8) -> ContactCard {
 /// cards of one account does not derive its keys for each of them.
 fn card_for(account: &AccountId, count: u8) -> ContactCard {
     let addresses: Vec<String> = (1..=count).map(address).collect();
-    ContactCard::new(account, &addresses).unwrap()
+    ContactCard::new_crypto(account, &addresses).unwrap()
 }
 
 /// A card with one raw address field, for the refusals that need bytes no
@@ -97,7 +97,7 @@ fn count_0_and_count_5_are_refused() {
 #[test]
 fn the_writer_refuses_a_card_with_no_address() {
     assert_eq!(
-        ContactCard::new(&account(), &[]),
+        ContactCard::new_crypto(&account(), &[]),
         Err(ContactCardError::InvalidCount)
     );
 }
@@ -106,7 +106,7 @@ fn the_writer_refuses_a_card_with_no_address() {
 fn the_writer_refuses_a_card_with_five_valid_distinct_addresses() {
     let five: Vec<String> = (1..=5).map(address).collect();
     assert_eq!(
-        ContactCard::new(&account(), &five),
+        ContactCard::new_crypto(&account(), &five),
         Err(ContactCardError::InvalidCount)
     );
 }
@@ -175,7 +175,7 @@ fn two_addresses_with_one_peer_id_are_refused() {
         format!("/ip4/10.0.0.2/tcp/4002/p2p/{peer}"),
     ];
     assert_eq!(
-        ContactCard::new(&account(), &both),
+        ContactCard::new_crypto(&account(), &both),
         Err(ContactCardError::DuplicateNode)
     );
 }
@@ -240,7 +240,7 @@ fn a_card_of_1062_bytes_is_read_and_1063_is_refused() {
             .expect("a name length that makes a 255-byte address");
         addresses.push(text);
     }
-    let card = ContactCard::new(&account(), &addresses).unwrap();
+    let card = ContactCard::new_crypto(&account(), &addresses).unwrap();
     let encoded = card.encode();
     // The spec literal (ADR 0021 section 2.7): four addresses of 255 bytes, each
     // with its two-byte length, after the 34 fixed bytes.

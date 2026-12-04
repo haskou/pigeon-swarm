@@ -76,7 +76,7 @@ async fn a_good_code_gives_an_offer_with_the_check_code_of_the_fetched_bundle() 
     let offer = offer_of(&scene, &scene.code, &mut SentAccounts::default())
         .await
         .expect("offer");
-    assert_eq!(offer.temporary_id(), scene.new.bundle.temporary_id());
+    assert_eq!(offer.temporary_id_crypto(), scene.new.bundle.temporary_id());
     assert_eq!(offer.check_code(), &CheckCode::of_bundle(&scene.new.bundle));
 }
 
@@ -134,7 +134,7 @@ async fn e5_a_code_whose_temporary_id_is_not_the_hash_of_the_bundle_key_is_refus
     // temporary id of another identity: the derived id differs from the code's.
     let other = NewDevice::new(scene.clock.as_ref(), millis_now(scene.clock.as_ref()));
     let (address, peer) = node_address();
-    let forged = crate::linking_code::LinkingCode::new(
+    let forged = crate::linking_code::LinkingCode::new_crypto(
         &address,
         other.bundle.temporary_id(),
         scene.new.bundle.fingerprint(),
@@ -168,7 +168,7 @@ async fn e5_a_bundle_with_a_broken_signature_is_refused_even_when_the_fingerprin
     bytes[last] ^= 1;
     let tampered = LinkingBundle::parse(&bytes).expect("structure is intact");
     let (address, peer) = node_address();
-    let code = crate::linking_code::LinkingCode::new(
+    let code = crate::linking_code::LinkingCode::new_crypto(
         &address,
         scene.new.bundle.temporary_id(),
         tampered.fingerprint(),
@@ -284,7 +284,7 @@ async fn a_second_bundle_of_the_same_temporary_identity_shows_another_check_code
     .await
     .expect("the second bundle passes E1 to E7");
 
-    assert_eq!(offer.temporary_id(), scene.new.bundle.temporary_id());
+    assert_eq!(offer.temporary_id_crypto(), scene.new.bundle.temporary_id());
     assert_ne!(offer.check_code(), &genuine);
     assert!(matches!(
         offer.confirm_typed(&genuine.to_display_text()),

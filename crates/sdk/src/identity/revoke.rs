@@ -136,7 +136,7 @@ pub(crate) async fn publish_revocation<N: DirectoryNode>(
     }
     let account_id = account.account_id().map_err(SdkError::from)?;
     let kept = profile
-        .published_records(&account_id)?
+        .published_records_crypto(&account_id)?
         .ok_or(SdkError::OwnRecordInvalid(RecordCause(
             pigeon_crypto::error::RecordError::InvalidJoinState,
         )))?;
@@ -147,7 +147,7 @@ pub(crate) async fn publish_revocation<N: DirectoryNode>(
     let subject = OwnListSubject {
         account,
         account_id: &account_id,
-        keys: kept.identity_doc().keys(),
+        keys: kept.identity_doc_crypto().keys(),
         identity_doc_bytes: kept.identity_doc_bytes(),
     };
     let operation = match target {

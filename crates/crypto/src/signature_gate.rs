@@ -71,7 +71,7 @@ pub struct VerificationGate {
 impl VerificationGate {
     /// A gate with `limit` permits and `queue` waiting places. Both sizes are
     /// the node's validated configuration; a size of zero does not exist here,
-    /// since a queue of zero would erase the wait queue the user decided (spec
+    /// since a queue of zero would erase the wait queue that was decided (spec
     /// 4.5, decision of 2026-10-24).
     #[must_use]
     pub fn new(limit: NonZeroUsize, queue: NonZeroUsize) -> Self {

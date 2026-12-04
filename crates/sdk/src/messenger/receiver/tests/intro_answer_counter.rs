@@ -150,11 +150,11 @@ async fn peer(seed: &'static [u8; 64]) -> (Peer, Published) {
     let (identity_doc, device_list) = (records.identity_doc.clone(), records.device_list.clone());
     let permit = || SendPermit::for_test();
     published
-        .publish_record(RecordKind::IdentityDoc, records.identity_doc, permit())
+        .publish_record_proto(RecordKind::IdentityDoc, records.identity_doc, permit())
         .await
         .unwrap();
     published
-        .publish_record(RecordKind::DeviceList, records.device_list, permit())
+        .publish_record_proto(RecordKind::DeviceList, records.device_list, permit())
         .await
         .unwrap();
     published
@@ -181,10 +181,10 @@ impl Peer {
     /// This peer's device as a contact sees it.
     fn remote(&self) -> RemoteDevice {
         self.profile
-            .published_records(&self.id())
+            .published_records_crypto(&self.id())
             .unwrap()
             .unwrap()
-            .device_list()
+            .device_list_crypto()
             .active_device(self.account.device_id())
             .unwrap()
     }
@@ -250,7 +250,7 @@ async fn records_of(of: &Peer) -> (RecordsOf, FaultPlan) {
         (RecordKind::DeviceList, of.device_list.clone()),
     ] {
         served
-            .publish_record(kind, record, SendPermit::for_test())
+            .publish_record_proto(kind, record, SendPermit::for_test())
             .await
             .unwrap();
     }
@@ -419,9 +419,9 @@ async fn bob_accepted_alice() -> Pair {
     let (bob, to_bob) = peer(mothers::provisioning_b()).await;
     let contact = bob
         .profile
-        .accept_contact(&alice.id(), &alice.identity_doc, &alice.device_list)
+        .accept_contact_crypto(&alice.id(), &alice.identity_doc, &alice.device_list)
         .unwrap();
-    bob.profile.add_correspondent(&alice.id()).unwrap();
+    bob.profile.add_correspondent_crypto(&alice.id()).unwrap();
     bob.profile.note_lists_fetched_for_a_test(&contact);
     Pair { alice, bob, to_bob }
 }
@@ -679,8 +679,8 @@ async fn a_control_message_from_the_intro_queue_is_answered_at_most_once_per_key
  {
     let (alice, mut to_alice) = peer(mothers::provisioning_a()).await;
     let (bob, _to_bob) = peer(mothers::provisioning_b()).await;
-    bob.profile.add_correspondent(&alice.id()).unwrap();
-    alice.profile.add_correspondent(&bob.id()).unwrap();
+    bob.profile.add_correspondent_crypto(&alice.id()).unwrap();
+    alice.profile.add_correspondent_crypto(&bob.id()).unwrap();
     let alice_side = (Node::default(), Sends::denying_puts());
     let bob_side = (Node::default(), Sends::denying_puts());
     bob.writes_to_intro_queue(&alice, &mut to_alice, &alice_side.0, b"hello alice")
@@ -790,7 +790,7 @@ async fn a_delivery_no_node_stores_is_tried_once_per_new_intro_message_and_never
     } = bob_accepted_alice().await;
     // Alice accepts Bob too: her messages carry her grant, so Bob's answer
     // tries a `Put` first.
-    alice.profile.add_correspondent(&bob.id()).unwrap();
+    alice.profile.add_correspondent_crypto(&bob.id()).unwrap();
     let (node, sends) = (Node::default(), Sends::refusing_everything());
     let (directory, asked) = records_of(&alice).await;
     let mut receiver = receiver_of(&bob.profile, &node, &sends, directory);

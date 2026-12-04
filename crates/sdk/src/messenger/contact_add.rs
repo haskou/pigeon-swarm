@@ -18,6 +18,7 @@
 use pigeon_crypto::account::AccountId;
 
 use super::{Messenger, send::resolve_claimed_account};
+use crate::identifiers::AccountId as SdkAccountId;
 use crate::{
     contact_card::{CardNodes, ContactCard},
     directory::{DirectoryClient, OwnAccount},
@@ -45,8 +46,8 @@ pub struct AddedContact {
 impl AddedContact {
     /// The account of the contact, proven by its served `IdentityDoc`.
     #[must_use]
-    pub const fn account_id(&self) -> &AccountId {
-        &self.account_id
+    pub fn account_id(&self) -> SdkAccountId {
+        SdkAccountId::from_crypto(self.account_id)
     }
 
     /// The safety number of this account and the contact (60 digits, the same
@@ -115,8 +116,8 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         // `Profile::verify_contact`): after the commit, from the stored (verified)
         // keys of the contact and the own keys of the seed.
         let own_keys = self.account.account().keys()?;
-        let safety_number = SafetyNumber::between(own_keys, contact.identity_doc().keys())?;
-        let trust = self.profile.contact_trust(&account_id)?;
+        let safety_number = SafetyNumber::between(own_keys, contact.identity_doc_crypto().keys())?;
+        let trust = self.profile.contact_trust_crypto(&account_id)?;
         Ok(AddedContact {
             account_id,
             safety_number,

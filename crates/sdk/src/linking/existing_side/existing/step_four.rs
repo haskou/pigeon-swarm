@@ -15,10 +15,7 @@ mod error;
 mod listing;
 
 use pigeon_core::own_list::VerifiedOwnList as CoreVerifiedOwnList;
-use pigeon_crypto::{
-    account::AccountId, identity_records::identity_doc::VerifiedIdentityDoc,
-    write_grant::ReceivedWriteGrant,
-};
+use pigeon_crypto::{account::AccountId, write_grant::ReceivedWriteGrant};
 
 pub use error::StepFourError;
 use listing::{Listed, PublishContext, fetch_list, publish_listing};
@@ -49,7 +46,7 @@ pub struct StepFour<'step, N: DirectoryNode> {
     /// The account of this device; its keys sign `DeviceList` v+1.
     pub account: &'step DeviceAccount,
     /// The account's verified `IdentityDoc` (its networks and keys).
-    pub identity_doc: &'step VerifiedIdentityDoc,
+    pub identity_doc: &'step crate::identifiers::VerifiedIdentityDoc,
     /// The same `IdentityDoc` as published, for the profile's record check.
     pub identity_doc_bytes: &'step [u8],
     /// The `DeviceList` this device holds, joined to the one fetched so a node
@@ -177,7 +174,7 @@ impl ExistingDevice {
             .account_id()
             .map_err(SdkError::from)?;
         check_authorized_account(pending, &account_id, &step)?;
-        let keys = step.identity_doc.keys();
+        let keys = step.identity_doc.as_crypto().keys();
         let fetch_subject = OwnListSubject {
             account: step.account.account(),
             account_id: &account_id,
@@ -197,7 +194,7 @@ impl ExistingDevice {
             self.finish_pending();
             return Err(refusal.into());
         }
-        let Some(accepted) = self.accept_reply(fresh.list(), step.identity_doc)? else {
+        let Some(accepted) = self.accept_reply(fresh.list(), step.identity_doc.as_crypto())? else {
             return Ok(None);
         };
         let (device_key, grants) = accepted.into_parts();

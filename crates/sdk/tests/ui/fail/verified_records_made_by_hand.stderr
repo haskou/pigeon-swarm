@@ -1,0 +1,88 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+  --> tests/ui/fail/verified_records_made_by_hand.rs:13:13
+   |
+13 |     let _ = VerifiedDeviceList(lower);
+   |             ^^^^^^^^^^^^^^^^^^
+   |
+   = note: a struct named `VerifiedDeviceList` exists in another namespace
+note: constructor is not visible here due to private fields
+  --> src/identifiers/records.rs
+   |
+   | pub struct VerifiedDeviceList(CryptoVerifiedDeviceList);
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^ private field
+help: you might have meant to use the `from_crypto` associated function
+   |
+13 |     let _ = VerifiedDeviceList::from_crypto(lower);
+   |                               +++++++++++++
+
+error[E0423]: cannot initialize a tuple struct which contains private fields
+  --> tests/ui/fail/verified_records_made_by_hand.rs:14:13
+   |
+14 |     let _ = DeviceSet(lower);
+   |             ^^^^^^^^^
+   |
+   = note: a struct named `DeviceSet` exists in another namespace
+note: constructor is not visible here due to private fields
+  --> src/identifiers/records.rs
+   |
+   | pub struct DeviceSet(CryptoDeviceSet);
+   |                      ^^^^^^^^^^^^^^^ private field
+help: you might have meant to use the `from_crypto` associated function
+   |
+14 |     let _ = DeviceSet::from_crypto(lower);
+   |                      +++++++++++++
+
+error[E0423]: cannot initialize a tuple struct which contains private fields
+  --> tests/ui/fail/verified_records_made_by_hand.rs:15:13
+   |
+15 |     let _ = RemoteDevice(lower);
+   |             ^^^^^^^^^^^^
+   |
+   = note: a struct named `RemoteDevice` exists in another namespace
+note: constructor is not visible here due to private fields
+  --> src/identifiers/records.rs
+   |
+   | pub struct RemoteDevice(CryptoRemoteDevice);
+   |                         ^^^^^^^^^^^^^^^^^^ private field
+help: you might have meant to use the `from_crypto` associated function
+   |
+15 |     let _ = RemoteDevice::from_crypto(lower);
+   |                         +++++++++++++
+
+error[E0423]: cannot initialize a tuple struct which contains private fields
+  --> tests/ui/fail/verified_records_made_by_hand.rs:16:13
+   |
+16 |     let _ = AccountKeys(lower);
+   |             ^^^^^^^^^^^
+   |
+   = note: a struct named `AccountKeys` exists in another namespace
+note: constructor is not visible here due to private fields
+  --> src/identifiers/account.rs
+   |
+   | pub struct AccountKeys(CryptoAccountKeys);
+   |                        ^^^^^^^^^^^^^^^^^ private field
+help: you might have meant to use the `from_crypto` associated function
+   |
+16 |     let _ = AccountKeys::from_crypto(lower);
+   |                        +++++++++++++
+
+error[E0423]: cannot initialize a tuple struct which contains private fields
+  --> tests/ui/fail/verified_records_made_by_hand.rs:17:13
+   |
+17 |     let _ = AccountId(lower);
+   |             ^^^^^^^^^
+   |
+   = note: a struct named `AccountId` exists in another namespace
+note: constructor is not visible here due to private fields
+  --> src/identifiers/account.rs
+   |
+   | pub struct AccountId(CryptoAccountId);
+   |                      ^^^^^^^^^^^^^^^ private field
+help: you might have meant to use an associated function to build this type
+   |
+17 -     let _ = AccountId(lower);
+17 +     let _ = AccountId::of(_, _);
+   |
+17 -     let _ = AccountId(lower);
+17 +     let _ = AccountId::from_crypto(_);
+   |

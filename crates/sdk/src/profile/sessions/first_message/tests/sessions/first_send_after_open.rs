@@ -370,7 +370,7 @@ fn recovered_list(bob: &Party, version: u64) -> Vec<u8> {
 
 fn key_is_revoked(contact: &StoredContact, bob: &Party) -> bool {
     matches!(
-        contact.device_list().devices().status(&key_of(bob)),
+        contact.device_list_crypto().devices().status(&key_of(bob)),
         Some(DeviceStatus::Revoked(_))
     )
 }
@@ -398,7 +398,11 @@ async fn a_list_signed_over_a_stale_node_does_not_undo_a_revocation_a_contact_ho
             "version {held_version}: {:?}",
             refused.as_ref().err()
         );
-        let contact = alice.profile.contact(&bob.account_id()).unwrap().unwrap();
+        let contact = alice
+            .profile
+            .contact_crypto(&bob.account_id())
+            .unwrap()
+            .unwrap();
         assert!(key_is_revoked(&contact, &bob), "version {held_version}");
         assert_eq!(
             held_list_bytes(&alice, &bob),
@@ -424,7 +428,7 @@ async fn a_recovered_list_above_the_held_version_joins_and_keeps_the_revocation(
     );
     assert!(
         joined
-            .device_list()
+            .device_list_crypto()
             .active_device(DeviceId::new(2).unwrap())
             .is_some(),
         "the recovered device is listed"

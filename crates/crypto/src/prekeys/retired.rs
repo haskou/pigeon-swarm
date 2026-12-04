@@ -90,7 +90,8 @@ impl PrivatePrekeys {
             identity,
             self.registration_id,
             self.device_id,
-            (&signed, &kyber),
+            &signed,
+            &kyber,
             None,
         )?;
         self.retired = Some(Box::new(RetiredPrekeys {
@@ -214,12 +215,19 @@ impl PrivatePrekeys {
         retired_signed: bool,
     ) -> PublicBundle {
         let retired = self.retired.as_deref().expect("a retired pair is held");
-        let pair = if retired_signed {
+        let (signed, kyber) = if retired_signed {
             (&retired.signed, &self.kyber)
         } else {
             (&self.signed, &retired.kyber)
         };
-        static_bundle(identity, self.registration_id, self.device_id, pair, None)
-            .expect("bundle of real parts")
+        static_bundle(
+            identity,
+            self.registration_id,
+            self.device_id,
+            signed,
+            kyber,
+            None,
+        )
+        .expect("bundle of real parts")
     }
 }

@@ -45,11 +45,11 @@ fn pair_list(first: &Sender, second: &Sender, version: u64, second_revoked: bool
 /// Whether the contact holds the key of `device` as revoked.
 fn is_revoked_in(contact: &StoredContact, device: &Sender) -> bool {
     contact
-        .device_list()
+        .device_list_crypto()
         .active_device(device.device.account.device_id())
         .is_none()
         && contact
-            .device_list()
+            .device_list_crypto()
             .devices()
             .status(&device.key.public_key().unwrap())
             .is_some()
@@ -59,7 +59,7 @@ fn is_revoked_in(contact: &StoredContact, device: &Sender) -> bool {
 /// contact lists it.
 fn holds_a_session_row_for(bob: &Receiver, contact: &StoredContact, device: &Sender) -> bool {
     let remote = contact
-        .device_list()
+        .device_list_crypto()
         .active_device(device.device.account.device_id())
         .unwrap();
     let name = row_name(&SessionRecordAddress::of(&remote).unwrap());
@@ -119,7 +119,7 @@ fn teaching() -> Teaching {
     second.device.list_bytes.clone_from(&version_two);
     let bob = receiver(3);
     bob.profile
-        .accept_contact(&alice.account_id(), &alice.device.doc_bytes, &version_two)
+        .accept_contact_crypto(&alice.account_id(), &alice.device.doc_bytes, &version_two)
         .unwrap();
     alice.device.list_bytes = pair_list(&alice, &second, FIRST_VERSION, true);
     let refused_blob = bob.first_message_from(&alice, 0, b"from the first device");
@@ -229,7 +229,7 @@ fn a_newer_list_that_the_refused_message_would_have_joined_is_not_kept() {
     let second = sender_as_device("alice", 2);
     let bob = receiver(3);
     bob.profile
-        .accept_contact(
+        .accept_contact_crypto(
             &alice.account_id(),
             &alice.device.doc_bytes,
             &alice.device.list_bytes,
@@ -327,7 +327,9 @@ fn another_handle_writes_before_each_keep(
     let hook = set_before_keep(move || {
         counted.set(counted.get() + 1);
         if let Some(doc) = docs.next() {
-            other.accept_contact(&account_id, &doc, &list).unwrap();
+            other
+                .accept_contact_crypto(&account_id, &doc, &list)
+                .unwrap();
         }
     });
     (hook, keeps)
@@ -360,7 +362,7 @@ fn a_keep_that_loses_its_swap_accepts_the_attached_records_again_and_stores_the_
         "the revocation is stored on top of what the other handle wrote"
     );
     assert_eq!(
-        contact.identity_doc().version(),
+        contact.identity_doc_crypto().version(),
         FIRST_VERSION + 1,
         "the document the other handle stored is kept"
     );
@@ -439,7 +441,7 @@ fn a_keep_that_loses_its_swap_after_a_contended_commit_accepts_the_attached_reco
     );
     assert_eq!(keeps.get(), 2, "the lost keep is followed by one more");
     assert_eq!(
-        contact.identity_doc().version(),
+        contact.identity_doc_crypto().version(),
         FIRST_VERSION + 1,
         "the document the other handle stored is kept"
     );

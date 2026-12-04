@@ -112,7 +112,7 @@ impl<D: DirectoryConnector> DeviceListSource<AcceptedProvisioning> for SdkDirect
         address: &str,
         limit: Duration,
     ) -> Result<Vec<u8>, PortError> {
-        let account_id = *provisioning.account_id().as_bytes();
+        let account_id = *provisioning.account_id_crypto().as_bytes();
         let attempt = async {
             let node = self.directory.connect_directory(address).await?;
             DirectoryClient::new(node)

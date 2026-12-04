@@ -15,7 +15,6 @@ mod linking_caller;
 mod linking_close;
 mod linking_commands;
 mod linking_failures;
-mod linking_log;
 mod linking_status;
 mod linking_types;
 mod net;

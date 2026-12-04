@@ -8,5 +8,6 @@ error[E0432]: unresolved import `pigeon_sdk::DeviceState`
   |
 help: a similar name exists in the module
   |
-4 | use pigeon_sdk::OwnDeviceState;
-  |                 +++
+4 - use pigeon_sdk::DeviceState;
+4 + use pigeon_sdk::DeviceSet;
+  |

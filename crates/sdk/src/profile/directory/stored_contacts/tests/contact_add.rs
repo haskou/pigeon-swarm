@@ -50,9 +50,12 @@ fn add(
 /// Neither a contact nor a correspondent is stored for `person`.
 fn assert_nothing_stored(profile: &Profile, person: &Person) {
     let account = person.account_id();
-    assert!(profile.contact(&account).unwrap().is_none(), "no contact");
     assert!(
-        !profile.is_correspondent(&account).unwrap(),
+        profile.contact_crypto(&account).unwrap().is_none(),
+        "no contact"
+    );
+    assert!(
+        !profile.is_correspondent_crypto(&account).unwrap(),
         "no correspondent"
     );
 }
@@ -62,14 +65,22 @@ fn adding_a_new_contact_stores_it_and_makes_it_a_correspondent() {
     let (_disk, profile) = Disk::new();
     let alice = alice();
     let (doc, list) = signed_records(&alice, 1, 1);
-    assert!(!profile.is_correspondent(&alice.account_id()).unwrap());
+    assert!(
+        !profile
+            .is_correspondent_crypto(&alice.account_id())
+            .unwrap()
+    );
 
     let added = add(&profile, &alice, &doc, &list).unwrap();
 
     let stored = held(&profile, &alice);
-    assert_eq!(added.device_list(), stored.device_list());
-    assert_eq!(added.identity_doc(), stored.identity_doc());
-    assert!(profile.is_correspondent(&alice.account_id()).unwrap());
+    assert_eq!(added.device_list_crypto(), stored.device_list_crypto());
+    assert_eq!(added.identity_doc_crypto(), stored.identity_doc_crypto());
+    assert!(
+        profile
+            .is_correspondent_crypto(&alice.account_id())
+            .unwrap()
+    );
     // Unverified at add: the one format the store writes (the verify command of flow F09 adds the
     // verified and changed states under other format bytes).
     let record = profile
@@ -94,7 +105,11 @@ fn adding_the_same_contact_again_changes_nothing() {
 
     let after = contacts::load(&profile.database, &alice.account_id()).unwrap();
     assert!(after.is_some() && after == before);
-    assert!(profile.is_correspondent(&alice.account_id()).unwrap());
+    assert!(
+        profile
+            .is_correspondent_crypto(&alice.account_id())
+            .unwrap()
+    );
 }
 
 #[test]
@@ -175,7 +190,12 @@ fn a_failed_correspondent_write_rolls_back_the_new_contact() {
             ContactError::CorrespondentMalformed
         ))))
     );
-    assert!(profile.contact(&alice.account_id()).unwrap().is_none());
+    assert!(
+        profile
+            .contact_crypto(&alice.account_id())
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(
         profile
             .database
@@ -194,17 +214,25 @@ fn a_contact_a_first_message_already_stored_becomes_a_correspondent_and_keeps_it
     let alice = alice();
     let (doc, list) = signed_records(&alice, 2, 3);
     let from_first_message = profile
-        .accept_contact(&alice.account_id(), &doc, &list)
+        .accept_contact_crypto(&alice.account_id(), &doc, &list)
         .unwrap();
-    assert!(!profile.is_correspondent(&alice.account_id()).unwrap());
+    assert!(
+        !profile
+            .is_correspondent_crypto(&alice.account_id())
+            .unwrap()
+    );
     let before = contacts::load(&profile.database, &alice.account_id()).unwrap();
 
     let added = add(&profile, &alice, &doc, &list).unwrap();
 
-    assert!(profile.is_correspondent(&alice.account_id()).unwrap());
+    assert!(
+        profile
+            .is_correspondent_crypto(&alice.account_id())
+            .unwrap()
+    );
     assert_eq!(
-        added.identity_pq().as_bytes(),
-        from_first_message.identity_pq().as_bytes()
+        added.identity_pq_crypto().as_bytes(),
+        from_first_message.identity_pq_crypto().as_bytes()
     );
     let after = contacts::load(&profile.database, &alice.account_id()).unwrap();
     assert!(
@@ -219,15 +247,19 @@ fn a_newer_list_for_a_held_contact_is_stored_with_its_correspondent() {
     let alice = alice();
     let (doc, list) = signed_records(&alice, 2, 3);
     profile
-        .accept_contact(&alice.account_id(), &doc, &list)
+        .accept_contact_crypto(&alice.account_id(), &doc, &list)
         .unwrap();
     let newer = alice.device_list(4, &alice.first_devices());
 
     let added = add(&profile, &alice, &doc, &newer).unwrap();
 
-    assert_eq!(added.device_list().version(), 4);
-    assert_eq!(held(&profile, &alice).device_list().version(), 4);
-    assert!(profile.is_correspondent(&alice.account_id()).unwrap());
+    assert_eq!(added.device_list_crypto().version(), 4);
+    assert_eq!(held(&profile, &alice).device_list_crypto().version(), 4);
+    assert!(
+        profile
+            .is_correspondent_crypto(&alice.account_id())
+            .unwrap()
+    );
 }
 
 #[test]
@@ -236,7 +268,7 @@ fn a_held_contact_whose_served_records_are_refused_gets_no_correspondent() {
     let alice = alice();
     let (doc, list) = signed_records(&alice, 2, 3);
     profile
-        .accept_contact(&alice.account_id(), &doc, &list)
+        .accept_contact_crypto(&alice.account_id(), &doc, &list)
         .unwrap();
     let lower_doc = alice.identity_doc(1, &[PUBLIC]);
     let before = contacts::load(&profile.database, &alice.account_id()).unwrap();
@@ -244,7 +276,11 @@ fn a_held_contact_whose_served_records_are_refused_gets_no_correspondent() {
     let added = add(&profile, &alice, &lower_doc, &list);
 
     assert_eq!(added.err(), Some(not_newer(1, 2)));
-    assert!(!profile.is_correspondent(&alice.account_id()).unwrap());
+    assert!(
+        !profile
+            .is_correspondent_crypto(&alice.account_id())
+            .unwrap()
+    );
     let after = contacts::load(&profile.database, &alice.account_id()).unwrap();
     assert!(
         after.is_some() && after == before,
@@ -258,7 +294,7 @@ fn a_refused_identity_doc_beside_a_newer_list_stores_the_list_and_no_corresponde
     let alice = alice();
     let (doc, list) = signed_records(&alice, 2, 3);
     profile
-        .accept_contact(&alice.account_id(), &doc, &list)
+        .accept_contact_crypto(&alice.account_id(), &doc, &list)
         .unwrap();
     let lower_doc = alice.identity_doc(1, &[PUBLIC]);
     let newer = alice.device_list(4, &alice.first_devices());
@@ -267,11 +303,15 @@ fn a_refused_identity_doc_beside_a_newer_list_stores_the_list_and_no_corresponde
 
     assert_eq!(added.err(), Some(not_newer(1, 2)));
     assert_eq!(
-        held(&profile, &alice).device_list().version(),
+        held(&profile, &alice).device_list_crypto().version(),
         4,
         "what the refused answer's list taught is kept (merge list, point 6.1)"
     );
-    assert!(!profile.is_correspondent(&alice.account_id()).unwrap());
+    assert!(
+        !profile
+            .is_correspondent_crypto(&alice.account_id())
+            .unwrap()
+    );
 }
 
 #[test]
@@ -289,7 +329,7 @@ fn a_lost_swap_to_the_same_contact_still_makes_it_a_correspondent() {
             // Another handle stores the same records between the decision and
             // the store: the swap fails, and the second round finds them held.
             other
-                .accept_contact(&account, &stored_doc, &stored_list)
+                .accept_contact_crypto(&account, &stored_doc, &stored_list)
                 .unwrap();
         }
     });
@@ -302,5 +342,9 @@ fn a_lost_swap_to_the_same_contact_still_makes_it_a_correspondent() {
         1,
         "the unchanged second round stores nothing new"
     );
-    assert!(profile.is_correspondent(&alice.account_id()).unwrap());
+    assert!(
+        profile
+            .is_correspondent_crypto(&alice.account_id())
+            .unwrap()
+    );
 }

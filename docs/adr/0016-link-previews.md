@@ -7,10 +7,8 @@
   code follows from it until the Phase 2 message design and the image codec ADR exist.
 - Date: 2026-10-24
 - Author: sdk-engineer · Reviewer: security-lead
-- Spec: `docs/architecture/v1-design.md` §1 (decision log, 2026-10-24 row "Link previews"; rows "Profile images and
-  presence" and "Mailbox padding buckets"), §3.1 (profile images: Rust-only decoding, the sender re-encodes), §4.5
-  (padding buckets, `MAX_PLAINTEXT`), §4.8 (what each actor can learn), §5 (`sdk` and `sdk-node`), §8 (Phase 2:
-  markdown safe subset with no HTML; seam 5 on the image codec ADR)
+- Spec: `docs/architecture/v1-design.md` §3.1 (profile images: Rust-only decoding, the sender re-encodes), §4.5
+  (padding buckets, `MAX_PLAINTEXT`), §4.8 (what each actor can learn), §5 (`sdk` and `sdk-node`)
 - Inputs: ADR 0004 (crate graph and ports), ADR 0015 §3 (how the call-signal note states what an actor learns)
 - Non-goals: any code; the message envelope itself (Phase 2 design); the image codec and its limits (the codec ADR
   of seam 5); the markdown parser; link previews in communities (Phase 6); a spec edit (the sentence proposed in section 7 is for the maintainers of the spec).
@@ -25,7 +23,7 @@ Amended 2026-11-16: standard form; decided values cited from the spec.
 ## 1. Context
 
 A link preview is a small card under a message: the title, a short description and a small picture of the page the
-link points to. Somebody has to fetch the page to build it. The user decided that this somebody is the **sender's
+link points to. Somebody has to fetch the page to build it. It is decided that this somebody is the **sender's
 client**, and that the finished preview is sent inside the encrypted message. Two other choices were available and
 are ruled out: the receiver fetches (the receiver's IP address would reach any site a stranger can name in a
 message, with no click), or a node fetches (a project decision says no node does, and a node would read the link, which

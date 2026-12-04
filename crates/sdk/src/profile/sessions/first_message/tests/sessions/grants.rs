@@ -53,10 +53,10 @@ pub(super) async fn accept_and_seal(
 ) -> Vec<(SdkDeviceId, Result<Vec<u8>, SdkError>)> {
     let handle = from.profile.device_account().unwrap();
     let peer_id = peer.account_id();
-    from.profile.add_correspondent(&peer_id).unwrap();
+    from.profile.add_correspondent_crypto(&peer_id).unwrap();
     let held = from.profile.read_contact(&peer_id).unwrap().unwrap();
     let mut sealed = Vec::new();
-    for (device, _key) in held.contact.device_list().devices().active() {
+    for (device, _key) in held.contact.device_list_crypto().devices().active() {
         let device = SdkDeviceId::from_crypto(device);
         let blob = from
             .profile
@@ -101,7 +101,10 @@ pub(super) fn received_grant(name: &[u8]) -> ReceivedWriteGrant {
 /// `peer` is an accepted correspondent.
 pub(super) fn may_grant(owner: &Party, peer: &Party) {
     with_mailbox(owner, b"public");
-    owner.profile.add_correspondent(&peer.account_id()).unwrap();
+    owner
+        .profile
+        .add_correspondent_crypto(&peer.account_id())
+        .unwrap();
 }
 
 /// `from` seals a grant-only message of its mailbox in `public` for `to`'s
@@ -154,7 +157,7 @@ async fn correspondents_after_a_reply() -> (Party, Party, Vec<u8>) {
         with_mailbox(owner, b"public");
         owner
             .profile
-            .add_correspondent(&other.account_id())
+            .add_correspondent_crypto(&other.account_id())
             .unwrap();
     }
     let first = send(&alice, &mut bob, b"hello bob").await.unwrap();
@@ -173,7 +176,10 @@ async fn a_grant_in_a_first_message_at_0x01_is_stripped_and_not_stored() {
     let mut bob = party("bob", 3).await;
     with_mailbox(&alice, b"public");
     with_mailbox(&bob, b"public");
-    alice.profile.add_correspondent(&bob.account_id()).unwrap();
+    alice
+        .profile
+        .add_correspondent_crypto(&bob.account_id())
+        .unwrap();
     // Bob holds Alice's records already, so her device is the held holder of
     // its id: of the gate, only the `0x01` record refuses the grant.
     learn(&bob, &alice, &alice.device_list).unwrap();
@@ -257,7 +263,7 @@ async fn a_grant_of_a_revoked_holder_of_the_same_device_id_is_not_used_and_is_de
     let (reused, newcomer) = id_reuse_list(&alice, FIRST_VERSION + 1);
     let stored = learn(&bob, &alice, &reused).unwrap();
     let new_holder = stored
-        .device_list()
+        .device_list_crypto()
         .active_device(alice.account.device_id())
         .unwrap();
     assert_eq!(*new_holder.key(), newcomer);
@@ -380,7 +386,9 @@ async fn a_stranger_whose_first_message_was_never_answered_receives_no_grant() {
 
     // The control: once Alice is accepted, the next message carries Bob's
     // grant and Alice stores it.
-    bob.profile.add_correspondent(&alice.account_id()).unwrap();
+    bob.profile
+        .add_correspondent_crypto(&alice.account_id())
+        .unwrap();
     let next = send(&bob, &mut alice, b"accepted").await.unwrap();
     assert_eq!(open(&alice, &next).unwrap().as_slice(), b"accepted");
     assert_eq!(held_grant(&alice, &bob.remote(), b"public"), Some(1));
@@ -394,11 +402,26 @@ async fn a_received_stranger_first_message_adds_no_correspondent() {
 
     assert_eq!(open(&bob, &first).unwrap().as_slice(), b"hello bob");
 
-    assert!(!bob.profile.is_correspondent(&alice.account_id()).unwrap());
+    assert!(
+        !bob.profile
+            .is_correspondent_crypto(&alice.account_id())
+            .unwrap()
+    );
     // The sender of the message did not become one either.
-    assert!(!alice.profile.is_correspondent(&bob.account_id()).unwrap());
-    bob.profile.add_correspondent(&alice.account_id()).unwrap();
-    assert!(bob.profile.is_correspondent(&alice.account_id()).unwrap());
+    assert!(
+        !alice
+            .profile
+            .is_correspondent_crypto(&bob.account_id())
+            .unwrap()
+    );
+    bob.profile
+        .add_correspondent_crypto(&alice.account_id())
+        .unwrap();
+    assert!(
+        bob.profile
+            .is_correspondent_crypto(&alice.account_id())
+            .unwrap()
+    );
 }
 
 /// What the acceptance sealed for device `id`.
@@ -464,7 +487,11 @@ async fn bob_accepts_alice_with_a_mixed_list()
 async fn accepting_a_correspondent_sends_a_grant_only_to_each_active_device_only() {
     let (alice, bob, sealed) = bob_accepts_alice_with_a_mixed_list().await;
 
-    assert!(bob.profile.is_correspondent(&alice.account_id()).unwrap());
+    assert!(
+        bob.profile
+            .is_correspondent_crypto(&alice.account_id())
+            .unwrap()
+    );
     let mut ids: Vec<u8> = sealed.iter().map(|(id, _)| id.get()).collect();
     ids.sort_unstable();
     assert_eq!(ids, vec![1, 2], "the two active devices, each once");
@@ -500,7 +527,9 @@ async fn a_session_that_is_not_send_ready_seals_no_grant() {
     // than the one he holds, so nothing may confirm it (rule R3).
     let (mut alice, bob) = bob_bound_alices_first_message().await;
     with_mailbox(&bob, b"public");
-    bob.profile.add_correspondent(&alice.account_id()).unwrap();
+    bob.profile
+        .add_correspondent_crypto(&alice.account_id())
+        .unwrap();
     let newer = alices_list(&alice, FIRST_VERSION + 1, &alices_devices(&alice));
     learn(&bob, &alice, &newer).unwrap();
     let row_before = bob.row_for(&alice).unwrap();
@@ -545,7 +574,9 @@ async fn an_intro_fallback_from_a_stranger_gets_no_answer() {
 #[tokio::test]
 async fn a_grant_only_message_without_an_own_mailbox_in_the_network_is_refused() {
     let (mut alice, bob) = bob_bound_alices_first_message().await;
-    bob.profile.add_correspondent(&alice.account_id()).unwrap();
+    bob.profile
+        .add_correspondent_crypto(&alice.account_id())
+        .unwrap();
     let requests_before = requests_made(&alice.served);
 
     let refused = grant_only(&bob, &mut alice).await;

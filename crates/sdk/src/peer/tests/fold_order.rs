@@ -60,7 +60,7 @@ fn fold_in(order: [u64; 2]) -> (u64, WorkCounts) {
         panic!("a first sight of two good answers makes a contact");
     };
     assert!(refusal.is_none(), "{refusal:?}");
-    (contact.device_list().version(), counts)
+    (contact.device_list_crypto().version(), counts)
 }
 
 #[test]

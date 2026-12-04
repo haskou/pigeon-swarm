@@ -33,7 +33,7 @@ impl Profile {
             .iter()
             .map(|holder| holder.key().device_address_hash())
             .collect();
-        let grantable = self.grantable_networks(contact.identity_doc().network_ids())?;
+        let grantable = self.grantable_networks(contact.identity_doc_crypto().network_ids())?;
         Ok(grant_fanout::mark_done(
             &self.database,
             record,
@@ -52,7 +52,7 @@ impl Profile {
         record: &FanoutRecord,
         contact: &StoredContact,
     ) -> Result<bool, SdkError> {
-        let grantable = self.grantable_networks(contact.identity_doc().network_ids())?;
+        let grantable = self.grantable_networks(contact.identity_doc_crypto().network_ids())?;
         for device in contact.active_holders() {
             let hash = device.key().device_address_hash();
             for network in &grantable {

@@ -404,7 +404,7 @@ pub(crate) fn code_text(
     bundle: &VerifiedLinkingBundle,
     nonce: [u8; LINKING_NONCE_BYTES],
 ) -> Zeroizing<String> {
-    LinkingCode::new(address, bundle.temporary_id(), bundle.fingerprint(), nonce)
+    LinkingCode::new_crypto(address, bundle.temporary_id(), bundle.fingerprint(), nonce)
         .expect("code")
         .to_text()
 }

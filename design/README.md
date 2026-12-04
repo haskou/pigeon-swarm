@@ -15,7 +15,7 @@ The rule (user decision, 2026-10-23, "Design before code"):
 4. Only then is the implementation card moved to Ready; its brief links the
    approved design.
 
-The screens themselves follow spec section 6 (`docs/architecture/v1-design.md`)
+The screens themselves follow the client design file (`design/client/nest/README.md`)
 and are reviewed against it. Design copy is English, in plain language and sentence case, with actionable
 error messages. Localisation comes later.
 

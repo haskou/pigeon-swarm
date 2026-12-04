@@ -359,11 +359,29 @@ pub(crate) fn hedged_pieces<const S: usize, const L: usize>(
     context: &[&[u8]],
     output: &mut [u8; L],
 ) -> Result<(), ExtraTooLong> {
-    let length = extra_length_prefix(extra_pieces)?;
+    let extra = ExtraInput::of(extra_pieces)?;
     let mut r = Zeroizing::new([0_u8; R_LEN]);
     draw_nonzero_r(&mut r);
-    derive_pieces(&r, domain, secret, (&length, extra_pieces), context, output);
+    derive_pieces(&r, domain, secret, &extra, context, output);
     Ok(())
+}
+
+/// The extra input `X` of a variable-length row: the pieces of the plaintext and
+/// the length prefix written before them. A type of its own, so `X` and the
+/// context of a derivation cannot be swapped.
+struct ExtraInput<'a> {
+    length: [u8; 4],
+    pieces: &'a [&'a [u8]],
+}
+
+impl<'a> ExtraInput<'a> {
+    /// The input of `pieces`, with their length.
+    fn of(pieces: &'a [&'a [u8]]) -> Result<Self, ExtraTooLong> {
+        Ok(Self {
+            length: extra_length_prefix(pieces)?,
+            pieces,
+        })
+    }
 }
 
 /// The deterministic derivation of [`hedged_pieces`], for fixed `R`.
@@ -371,14 +389,14 @@ fn derive_pieces<const S: usize, const L: usize>(
     r: &[u8; R_LEN],
     domain: &[u8],
     secret: &[u8; S],
-    (length, extra_pieces): (&[u8; 4], &[&[u8]]),
+    extra: &ExtraInput<'_>,
     context: &[&[u8]],
     output: &mut [u8; L],
 ) {
-    let mut ikm_pieces: Vec<&[u8]> = Vec::with_capacity(extra_pieces.len() + 2);
+    let mut ikm_pieces: Vec<&[u8]> = Vec::with_capacity(extra.pieces.len() + 2);
     ikm_pieces.push(&secret[..]);
-    ikm_pieces.push(length);
-    ikm_pieces.extend_from_slice(extra_pieces);
+    ikm_pieces.push(&extra.length);
+    ikm_pieces.extend_from_slice(extra.pieces);
     derive_from_pieces(r, domain, &ikm_pieces, context, output);
 }
 
@@ -477,16 +495,9 @@ pub(crate) mod tests {
         extra_pieces: &[&[u8]],
         context: &[&[u8]],
     ) -> Result<[u8; L], ExtraTooLong> {
-        let length = extra_length_prefix(extra_pieces)?;
+        let extra = ExtraInput::of(extra_pieces)?;
         let mut output = [0_u8; L];
-        derive_pieces(
-            r,
-            domain,
-            secret,
-            (&length, extra_pieces),
-            context,
-            &mut output,
-        );
+        derive_pieces(r, domain, secret, &extra, context, &mut output);
         Ok(output)
     }
 

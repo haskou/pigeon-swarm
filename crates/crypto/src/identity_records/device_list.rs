@@ -31,7 +31,7 @@ pub mod reload;
 pub mod statuses;
 
 use self::checkpoint::Checkpoint;
-use self::entry::{Entry, EntryState, KeyBytes};
+use self::entry::{Entry, EntryState, KeyBytes, added_at_of};
 use super::{AccountKeys, RecordCodec, RecordSigner, next_version, verify_decoded_with};
 use crate::account::AccountId;
 use crate::device::DeviceId;
@@ -203,9 +203,7 @@ impl DeviceSet {
     /// signed yet.
     #[must_use]
     pub fn added_at(&self, key: &DeviceAuthPublicKey) -> Option<u64> {
-        self.entries
-            .get(&key.serialize())
-            .map(|entry| entry.added_at)
+        added_at_of(&self.entries, key)
     }
 
     /// Whether this set revokes `key`, first listed at `added_at`: a tombstone
@@ -214,9 +212,7 @@ impl DeviceSet {
     /// K": every path that asks it calls this function.
     #[must_use]
     pub fn revokes(&self, key: &DeviceAuthPublicKey, added_at: u64) -> bool {
-        self.entries
-            .get(&key.serialize())
-            .map_or(self.checkpoint.covers(added_at), Entry::is_revoked)
+        self.checkpoint.revokes(&self.entries, key, added_at)
     }
 
     /// Adds a device as [`Self::add`] does; when the set is at

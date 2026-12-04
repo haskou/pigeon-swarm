@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! a second task of the runtime keeps running while the reply derives the
 //! keys. The window of the race is the length of the Argon2id run, so this
-//! module derives at the product cost (`KdfCost::PRODUCTION`) and is in the
+//! module derives at the default cost of `drafter_environment` (the product
+//! cost) and is in the
 //! `argon2-heavy` group of `.config/nextest.toml` (rule R-REAL 6).
 
 use pigeon_crypto::clock::Timer;
-use pigeon_crypto::kdf::cost::KdfCost;
 use pigeon_platform::timer::TokioTimer;
 
 use super::*;
@@ -48,7 +48,7 @@ pub(in crate::linking_new_device) fn ticking(
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn a_second_task_keeps_running_while_the_reply_derives_the_keys() {
     let ticks = Arc::new(AtomicUsize::new(0));
-    let environment = drafter_environment().with_kdf_cost(KdfCost::PRODUCTION);
+    let environment = drafter_environment();
     let drafter = Arc::new(Observing {
         inner: MemoryDrafter::new(PASSWORD, environment).unwrap(),
         ticks: Arc::clone(&ticks),

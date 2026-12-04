@@ -14,7 +14,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support;
-use crate::support::ids::{lower_network_of, sdk_device};
+use crate::support::bundle_wire::BundleDirectory;
+use crate::support::ids::{lower_devices, lower_key, lower_network_of, sdk_device, sdk_key};
+use pigeon_proto::directory::RecordKind as WireRecordKind;
 
 use std::{
     collections::VecDeque,
@@ -40,7 +42,8 @@ use pigeon_crypto::{
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
+use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
     Profile, ProfileError, RecoveryError, begin_recovery,
     directory::{DirectoryClient, FetchKind},
@@ -97,7 +100,11 @@ async fn resolved_device(
         .unwrap();
     let list = VerifiedDeviceList::verify(&list_bytes, doc.keys(), None).unwrap();
     let holder = list.active_device(device).unwrap();
-    let fetched = directory.fetch_bundle(account, device.get()).await.unwrap();
+    let fetched = BundleDirectory::at(address)
+        .await
+        .fetch_bundle(account, device.get())
+        .await
+        .unwrap();
     VerifiedDeviceBundle::verify(&fetched.bundle, doc.keys(), &holder).unwrap()
 }
 
@@ -377,7 +384,7 @@ impl DirectoryNode for FaultNode {
         let publishes_list = matches!(
             request,
             DirectoryRequest::PublishRecord {
-                kind: RecordKind::DeviceList,
+                kind: WireRecordKind::DeviceList,
                 ..
             }
         );
@@ -387,7 +394,7 @@ impl DirectoryNode for FaultNode {
         let fetches_list = matches!(
             request,
             DirectoryRequest::FetchRecord {
-                kind: RecordKind::DeviceList,
+                kind: WireRecordKind::DeviceList,
                 ..
             }
         );
@@ -432,7 +439,7 @@ impl DirectoryNode for FaultNode {
             (
                 Fault::ServeOtherListBack,
                 DirectoryRequest::FetchRecord {
-                    kind: RecordKind::DeviceList,
+                    kind: WireRecordKind::DeviceList,
                     ..
                 },
             ) if self.list_taken => {
@@ -497,7 +504,7 @@ async fn assert_path_is_free_for_a_retry(
     assert!(
         own.device_list()
             .devices()
-            .active_key(expected_id)
+            .active_key(sdk_device(expected_id))
             .is_some()
     );
 }
@@ -712,7 +719,8 @@ async fn a_device_that_takes_the_chosen_id_meanwhile_ends_the_recovery_with_devi
         .unwrap()
         .device_list()
         .devices()
-        .active_key(id(1))
+        .active_key(sdk_device(id(1)))
+        .map(|key| lower_key(&key))
         .unwrap();
     let mut sibling_list = DeviceSet::new();
     sibling_list.add(id(1), first_key).unwrap();
@@ -758,7 +766,8 @@ async fn the_id_of_a_revoked_first_device_is_taken_again_and_its_key_stays_revok
         .unwrap()
         .device_list()
         .devices()
-        .active_key(id(1))
+        .active_key(sdk_device(id(1)))
+        .map(|key| lower_key(&key))
         .unwrap();
     // A sibling at id 2 revokes the first device (v2).
     let mut after_revocation = DeviceSet::new();
@@ -904,14 +913,8 @@ async fn a_conflict_from_the_node_ends_the_recovery_and_keeps_the_profile_unconf
 /// first device, as a sibling that publishes meanwhile does.
 fn sibling_lists(first: &FirstDevice, versions: &[u64]) -> Vec<(u64, Vec<u8>)> {
     let account = account_of(&first.seed);
-    let devices = first
-        .identity
-        .published_records()
-        .unwrap()
-        .unwrap()
-        .device_list()
-        .devices()
-        .clone();
+    let records = first.identity.published_records().unwrap().unwrap();
+    let devices = lower_devices(records.kept_list(), &account);
     versions
         .iter()
         .map(|version| {

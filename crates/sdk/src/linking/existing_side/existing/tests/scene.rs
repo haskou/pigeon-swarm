@@ -496,7 +496,9 @@ impl Scene {
                 directory: &mut self.directory,
                 profile: &self.profile,
                 account: &self.existing.handle,
-                identity_doc: &self.existing.doc,
+                identity_doc: &crate::identifiers::VerifiedIdentityDoc::from_crypto(
+                    self.existing.doc.clone(),
+                ),
                 identity_doc_bytes: &self.existing.identity_doc,
                 held_device_list: &SdkVerifiedOwnList::from_core(held.clone()),
             })

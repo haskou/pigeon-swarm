@@ -187,7 +187,8 @@ impl<'a> Run<'a> {
         // before the signing: a refusal between the keep and the request would
         // stop the list that removes this device, because its keep makes the
         // profile removed (ADR 0027 section 2.4).
-        let request = directory.publish_record(RecordKind::DeviceList, published.clone(), permit);
+        let request =
+            directory.publish_record_proto(RecordKind::DeviceList, published.clone(), permit);
         let sent = answered_within(self.profile.timer(), remaining, request).await;
         self.answer(
             directory,

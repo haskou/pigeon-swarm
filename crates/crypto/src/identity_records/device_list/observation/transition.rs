@@ -129,7 +129,9 @@ impl ObservedTransition {
         anchor: &OwnDeviceAnchor,
     ) -> Result<Self, ObservationError> {
         signed_step::observe_signed(
-            (list.account_id(), list.devices(), list.version()),
+            list.account_id(),
+            list.devices(),
+            list.version(),
             observed,
             anchor,
             &IntendedChange::none(),
@@ -157,7 +159,9 @@ impl ObservedTransition {
         anchor: &OwnDeviceAnchor,
     ) -> Result<Self, ObservationError> {
         signed_step::observe_signed(
-            (kept.account_id(), kept.devices(), kept.version()),
+            kept.account_id(),
+            kept.devices(),
+            kept.version(),
             observed,
             anchor,
             kept.intended(),

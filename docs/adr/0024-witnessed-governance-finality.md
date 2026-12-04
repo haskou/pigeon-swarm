@@ -3,10 +3,10 @@
 
 - Status: **Proposed**. Custom construction: it stays Proposed until the model check W-S passes and an
   independent security review approves it.
-- Decided by: the project lead, under the user's standing rule "security first, no later rework": Q-W1, Q-W2
+- Decided by: the project lead, under the project owner's standing rule "security first, no later rework": Q-W1, Q-W2
   and Q-W3 (section 4). Author of the design: the security lead.
 - Spec: the rules and every value of this construction are not built yet, and neither is the governance log it extends;
-  also `docs/architecture/v1-design.md` §4.2 (membership gate), §4.3 (64 KiB control-plane messages), §4.5
+  also `docs/architecture/v1-design.md` §4.3 (64 KiB control-plane messages), §4.5
   (request rate), §4.8 (what each actor learns), §7.3 (attacks that must fail).
 - Related: ADR 0011 §2.7 (finding G1, Exploits A and B, the requirements on witnessed finality, tests); ADR 0022; not built yet: seals; ADR 0023; not built yet: reclaim, replacement, addition proofs; the design that is not built yet (per-network key, membership gate; node key signs the
   rendezvous envelope, `verify_strict`); ADR 0001 section 2.3.1 and [A19] (`NODE_KEY_SIGNING_DOMAINS`); ADR 0013 row 18;
@@ -17,7 +17,7 @@
   key-rotation rules on a reorganisation. Section 6 holds the checklist.
 - Non-goals: any code; the bytes of the kind values (the node work fixes them); the `pnet` key transition at a rotation
   (not built yet); the delivery path of seals (not built yet); a per-network `PeerId` rotation (not in v1, not built yet).
-- Pending user decisions on ADR 0023 Q3, marked "pending" in the spec rules: Q3(a) (the user's copy of `A` signs a
+- Pending project-owner decisions on ADR 0023 Q3, marked "pending" in the spec rules: Q3(a) (the user's copy of `A` signs a
   replacement in every network where `A` administers; tests 18 and 19 of ADR 0011), Q3(b) (the S4 exemption, not built yet), Q3(c) (the closing state counts only its own local votes, R4 of the design that is not built yet).
 
 ## 1. Context

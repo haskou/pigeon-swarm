@@ -66,7 +66,7 @@ fn the_holder_of_an_id_is_its_active_key() {
 
     assert_eq!(holder.device_id(), device(2));
     assert_eq!(holder.key(), &keys[1]);
-    assert_eq!(holder.account_id(), contact.account_id());
+    assert_eq!(holder.account_id(), contact.account_id_crypto());
 }
 
 #[test]

@@ -347,7 +347,7 @@ async fn a_receiver_names_the_sender_once_its_open_fetched_the_senders_list() {
         panic!("the open fetched Alice's list: the message names its sender");
     };
     assert_eq!(text.as_slice(), b"hello bob");
-    assert_eq!(sender.account_id(), &alice.account_id);
+    assert_eq!(sender.account_id(), alice.account_id);
     assert_eq!(sender.device_id(), alice.device);
     assert!(
         !bob.profile.is_correspondent(&alice.account_id).unwrap(),

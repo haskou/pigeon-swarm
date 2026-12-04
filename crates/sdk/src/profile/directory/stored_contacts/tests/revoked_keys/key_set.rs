@@ -44,11 +44,16 @@ fn a_key_added_to_the_stored_set_is_revoked_on_load_and_nothing_else_changes() {
     let contact = story.contact(&disk.open());
 
     assert_eq!(
-        contact.device_list().devices().status(&added),
+        contact.device_list_crypto().devices().status(&added),
         Some(DeviceStatus::Revoked(device(3)))
     );
-    assert_eq!(contact.device_list().version(), 6);
-    assert!(contact.device_list().active_device(device(1)).is_some());
+    assert_eq!(contact.device_list_crypto().version(), 6);
+    assert!(
+        contact
+            .device_list_crypto()
+            .active_device(device(1))
+            .is_some()
+    );
     assert!(!story.is_revoked_in(&contact));
 }
 
@@ -66,7 +71,7 @@ fn a_stored_set_with_a_key_that_is_not_canonical_does_not_load() {
     });
     drop(profile);
 
-    let loaded = disk.open().contact(&story.alice.account_id());
+    let loaded = disk.open().contact_crypto(&story.alice.account_id());
 
     assert_eq!(
         loaded.err(),
@@ -111,16 +116,16 @@ fn a_set_at_the_cap_refuses_one_more_key_whole_and_no_held_key_is_lost() {
     let doc = alice.identity_doc(1, &[PUBLIC]);
     let main = alice.device_list(20, &alice.first_devices());
     profile
-        .accept_contact(&alice.account_id(), &doc, &main)
+        .accept_contact_crypto(&alice.account_id(), &doc, &main)
         .unwrap();
     // Device 1 and 1023 revoked keys: the list holds MAX_REVOKED_KEYS entries.
     let (filling, revoked) = revoking_many_keys(&alice, 10, MAX_REVOKED_KEYS - 1);
     profile
-        .accept_contact(&alice.account_id(), &doc, &filling)
+        .accept_contact_crypto(&alice.account_id(), &doc, &filling)
         .unwrap();
     let (one_more, _) = revoking_many_keys(&alice, 11, 1);
 
-    let over = profile.accept_contact(&alice.account_id(), &doc, &one_more);
+    let over = profile.accept_contact_crypto(&alice.account_id(), &doc, &one_more);
 
     assert_eq!(over.err(), Some(not_newer(11, 20)));
     drop(profile);
@@ -133,7 +138,7 @@ fn a_set_at_the_cap_refuses_one_more_key_whole_and_no_held_key_is_lost() {
     let contact = held(&reopened, &alice);
     for (device_id, key) in &expected {
         assert_eq!(
-            contact.device_list().devices().status(key),
+            contact.device_list_crypto().devices().status(key),
             Some(DeviceStatus::Revoked(*device_id))
         );
     }
@@ -147,12 +152,12 @@ fn a_newer_list_that_does_not_fit_beside_the_revoked_set_is_stored_with_its_revo
     let doc = alice.identity_doc(1, &[PUBLIC]);
     let main = alice.device_list(20, &alice.first_devices());
     profile
-        .accept_contact(&alice.account_id(), &doc, &main)
+        .accept_contact_crypto(&alice.account_id(), &doc, &main)
         .unwrap();
     // The joined list now holds device 1 and 1023 revoked keys: the entry cap.
     let (filling, revoked) = revoking_many_keys(&alice, 10, MAX_REVOKED_KEYS - 1);
     profile
-        .accept_contact(&alice.account_id(), &doc, &filling)
+        .accept_contact_crypto(&alice.account_id(), &doc, &filling)
         .unwrap();
     // Version 21 lists device 1 and a new device 3. The join at the cap keeps
     // the held entries and takes no listed key from it, and the stored record
@@ -165,20 +170,30 @@ fn a_newer_list_that_does_not_fit_beside_the_revoked_set_is_stored_with_its_revo
     let newer = alice.device_list(21, &with_device_three);
 
     let accepted = profile
-        .accept_contact(&alice.account_id(), &doc, &newer)
+        .accept_contact_crypto(&alice.account_id(), &doc, &newer)
         .unwrap();
 
-    assert_eq!(accepted.device_list().version(), 21);
+    assert_eq!(accepted.device_list_crypto().version(), 21);
     let same_handle = held(&profile, &alice);
     drop(profile);
     let restarted = held(&disk.open(), &alice);
     for contact in [accepted, same_handle, restarted] {
-        assert_eq!(contact.device_list().version(), 21);
-        assert!(contact.device_list().active_device(device(3)).is_none());
-        assert!(contact.device_list().active_device(device(1)).is_some());
+        assert_eq!(contact.device_list_crypto().version(), 21);
+        assert!(
+            contact
+                .device_list_crypto()
+                .active_device(device(3))
+                .is_none()
+        );
+        assert!(
+            contact
+                .device_list_crypto()
+                .active_device(device(1))
+                .is_some()
+        );
         for (device_id, key) in &revoked {
             assert_eq!(
-                contact.device_list().devices().status(key),
+                contact.device_list_crypto().devices().status(key),
                 Some(DeviceStatus::Revoked(*device_id))
             );
         }

@@ -4,9 +4,10 @@
 use std::fmt;
 
 use pigeon_crypto::{
-    device::DeviceId as CryptoDeviceId, error::CryptoError,
-    registration_id::RegistrationId as CryptoRegistrationId,
+    device::DeviceId as CryptoDeviceId, registration_id::RegistrationId as CryptoRegistrationId,
 };
+
+use crate::error::CryptoCause;
 
 /// The id of one device of an account, in `1..=127`, ordered by number (the order of a
 /// `DeviceList`).
@@ -17,11 +18,11 @@ impl DeviceId {
     /// A device id from its number.
     ///
     /// # Errors
-    /// [`CryptoError::InvalidDeviceId`] unless `id` is in `1..=127`.
-    pub const fn new(id: u8) -> Result<Self, CryptoError> {
+    /// [`CryptoCause`] unless `id` is in `1..=127`.
+    pub const fn new(id: u8) -> Result<Self, CryptoCause> {
         match CryptoDeviceId::new(id) {
             Ok(inner) => Ok(Self(inner)),
-            Err(error) => Err(error),
+            Err(error) => Err(CryptoCause(error)),
         }
     }
 
@@ -63,11 +64,11 @@ impl RegistrationId {
     /// A registration id read back from storage.
     ///
     /// # Errors
-    /// [`CryptoError::InvalidRegistrationId`] unless `value` is in `1..=0x3FFC`.
-    pub const fn new(value: u32) -> Result<Self, CryptoError> {
+    /// [`CryptoCause`] unless `value` is in `1..=0x3FFC`.
+    pub const fn new(value: u32) -> Result<Self, CryptoCause> {
         match CryptoRegistrationId::new(value) {
             Ok(inner) => Ok(Self(inner)),
-            Err(error) => Err(error),
+            Err(error) => Err(CryptoCause(error)),
         }
     }
 

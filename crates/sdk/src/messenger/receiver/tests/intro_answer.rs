@@ -86,14 +86,14 @@ fn held_peer(fixture: &Fixture, seed: &'static [u8; 64], networks: &[&[u8]]) -> 
     let contact = fixture
         .scene
         .profile
-        .accept_contact(
+        .accept_contact_crypto(
             &account.account_id().unwrap(),
             &records.identity_doc,
             &records.device_list,
         )
         .unwrap();
     contact
-        .device_list()
+        .device_list_crypto()
         .active_device(account.device_id())
         .unwrap()
 }
@@ -102,10 +102,10 @@ fn held_peer(fixture: &Fixture, seed: &'static [u8; 64], networks: &[&[u8]]) -> 
 fn own_device(fixture: &Fixture) -> RemoteDevice {
     let profile = &fixture.scene.profile;
     profile
-        .published_records(&fixture.scene.account_id())
+        .published_records_crypto(&fixture.scene.account_id())
         .unwrap()
         .unwrap()
-        .device_list()
+        .device_list_crypto()
         .active_device(profile.device_id().to_crypto())
         .unwrap()
 }
@@ -118,7 +118,7 @@ fn the_answer_gate_refuses_a_device_of_the_own_account_even_when_it_is_a_corresp
     let profile = &fixture.scene.profile;
     let public = network(b"public");
     let peer = held_peer(&fixture, mothers::provisioning_b(), &[b"public"]);
-    profile.add_correspondent(peer.account_id()).unwrap();
+    profile.add_correspondent_crypto(peer.account_id()).unwrap();
     assert_eq!(
         profile.intro_answer_refusal(&peer, &public).unwrap(),
         Ok(()),
@@ -128,7 +128,7 @@ fn the_answer_gate_refuses_a_device_of_the_own_account_even_when_it_is_a_corresp
     // W10, implementation column): the answer gate must, whatever the
     // correspondents set holds.
     profile
-        .add_correspondent(&fixture.scene.account_id())
+        .add_correspondent_crypto(&fixture.scene.account_id())
         .unwrap();
 
     let refused = profile.intro_answer_refusal(&own_device(&fixture), &public);
@@ -149,7 +149,9 @@ fn the_answer_gate_refuses_a_stranger_and_passes_the_same_device_once_accepted()
     let stranger = held_peer(&fixture, mothers::provisioning_b(), &[b"public"]);
 
     let before = profile.intro_answer_refusal(&stranger, &public).unwrap();
-    profile.add_correspondent(stranger.account_id()).unwrap();
+    profile
+        .add_correspondent_crypto(stranger.account_id())
+        .unwrap();
     let after = profile.intro_answer_refusal(&stranger, &public).unwrap();
 
     assert_eq!(before, Err(CoreGrantRefusal::NotACorrespondent));
@@ -165,9 +167,11 @@ fn the_answer_gate_refuses_a_peer_whose_identity_doc_does_not_list_the_network()
     let public = network(b"public");
     let lists_it = held_peer(&fixture, mothers::provisioning_b(), &[b"public"]);
     let lists_another = held_peer(&fixture, mothers::provisioning_c(), &[b"private"]);
-    profile.add_correspondent(lists_it.account_id()).unwrap();
     profile
-        .add_correspondent(lists_another.account_id())
+        .add_correspondent_crypto(lists_it.account_id())
+        .unwrap();
+    profile
+        .add_correspondent_crypto(lists_another.account_id())
         .unwrap();
 
     let passes = profile.intro_answer_refusal(&lists_it, &public).unwrap();
@@ -266,11 +270,11 @@ async fn peer(word: &str, device_id: u8) -> Peer {
     let (identity_doc, device_list) = (records.identity_doc.clone(), records.device_list.clone());
     let permit = || crate::port::SendPermit::for_test();
     served
-        .publish_record(RecordKind::IdentityDoc, records.identity_doc, permit())
+        .publish_record_proto(RecordKind::IdentityDoc, records.identity_doc, permit())
         .await
         .unwrap();
     served
-        .publish_record(RecordKind::DeviceList, records.device_list, permit())
+        .publish_record_proto(RecordKind::DeviceList, records.device_list, permit())
         .await
         .unwrap();
     served
@@ -297,10 +301,10 @@ impl Peer {
     /// This peer's device as a contact sees it.
     fn remote(&self) -> RemoteDevice {
         self.profile
-            .published_records(&self.id())
+            .published_records_crypto(&self.id())
             .unwrap()
             .unwrap()
-            .device_list()
+            .device_list_crypto()
             .active_device(self.account.device_id())
             .unwrap()
     }
@@ -541,9 +545,9 @@ impl Scene {
             .unwrap();
         let contact = bob
             .profile
-            .accept_contact(&alice.id(), &alice.identity_doc, &alice.device_list)
+            .accept_contact_crypto(&alice.id(), &alice.identity_doc, &alice.device_list)
             .unwrap();
-        bob.profile.add_correspondent(&alice.id()).unwrap();
+        bob.profile.add_correspondent_crypto(&alice.id()).unwrap();
         bob.profile.note_lists_fetched_for_a_test(&contact);
         let first = alice.first_message_to(&mut bob, b"hello bob").await;
         let node = Node::default();
@@ -643,13 +647,13 @@ async fn sibling_blob(sibling: &Peer, to: &mut Peer) -> Vec<u8> {
     .unwrap();
     let records = sibling
         .profile
-        .published_records(&sibling.id())
+        .published_records_crypto(&sibling.id())
         .unwrap()
         .unwrap();
     let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
     let sending = SendingDevice::new(
         sibling.profile.device_key_for_test(),
-        records.device_list(),
+        records.device_list_crypto(),
         identity_doc,
         device_list,
     )
@@ -832,7 +836,7 @@ async fn a_list_that_revokes_the_sender_committed_before_the_seal_commit_drops_t
         move || {
             rounds.set(rounds.get() + 1);
             if rounds.get() == 1 {
-                other.accept_contact(&id, &doc, &revoking).unwrap();
+                other.accept_contact_crypto(&id, &doc, &revoking).unwrap();
             }
         }
     });
@@ -913,7 +917,7 @@ async fn verified_scene() -> Scene {
     scene
         .bob
         .profile
-        .verify_contact(
+        .verify_contact_crypto(
             &scene.bob.profile.device_account().unwrap(),
             &scene.alice.id(),
             number.digits(),
@@ -933,7 +937,7 @@ async fn a_verified_correspondent_marked_changed_between_the_open_and_the_answer
 
     let run = scene
         .poll(move || {
-            let refused = other.accept_contact(&id, &conflicting, &list);
+            let refused = other.accept_contact_crypto(&id, &conflicting, &list);
             assert!(
                 refused.is_err(),
                 "the identity change is refused and marked"
@@ -945,7 +949,11 @@ async fn a_verified_correspondent_marked_changed_between_the_open_and_the_answer
         answered.sealed(),
         "the control: an unmarked, verified correspondent is answered"
     );
-    let trust = scene.bob.profile.contact_trust(&scene.alice.id()).unwrap();
+    let trust = scene
+        .bob
+        .profile
+        .contact_trust_crypto(&scene.alice.id())
+        .unwrap();
     assert!(
         trust.verified() && trust.changed(),
         "the scene marked a verified contact"

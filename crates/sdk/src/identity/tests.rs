@@ -792,7 +792,10 @@ async fn the_published_bytes_are_the_ones_the_profile_returns_after_a_restart() 
     let account_id = created.identity.account.account_id().unwrap();
 
     let reopened = reopened_profile(&created).unwrap();
-    let records = reopened.published_records(&account_id).unwrap().unwrap();
+    let records = reopened
+        .published_records_crypto(&account_id)
+        .unwrap()
+        .unwrap();
 
     assert_eq!(
         records.identity_doc_bytes(),
@@ -802,8 +805,8 @@ async fn the_published_bytes_are_the_ones_the_profile_returns_after_a_restart() 
         records.device_list_bytes(),
         first_published_record(&requests, RecordKind::DeviceList)
     );
-    assert_eq!(records.identity_doc().version(), FIRST_VERSION);
-    assert_eq!(records.device_list().version(), FIRST_VERSION);
+    assert_eq!(records.identity_doc_crypto().version(), FIRST_VERSION);
+    assert_eq!(records.device_list_crypto().version(), FIRST_VERSION);
     let returned = created.identity.published_records().unwrap().unwrap();
     assert_eq!(returned.identity_doc_bytes(), records.identity_doc_bytes());
 }
@@ -823,7 +826,7 @@ async fn the_bytes_are_stored_before_the_first_request_leaves() {
 
     let stored = reopened_profile(&created)
         .unwrap()
-        .published_records(&created.identity.account.account_id().unwrap())
+        .published_records_crypto(&created.identity.account.account_id().unwrap())
         .unwrap()
         .expect("stored although nothing was accepted");
     assert_eq!(

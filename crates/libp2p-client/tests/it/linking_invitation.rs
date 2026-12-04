@@ -14,6 +14,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support;
+use crate::support::ids::lower_fingerprint;
 
 use std::{
     sync::{
@@ -102,9 +103,12 @@ async fn existing_device_verifies(
         .await
         .unwrap();
     let bundle = LinkingBundle::parse(bytes.as_bytes()).unwrap();
-    let verified =
-        VerifiedLinkingBundle::verify_for_code(bundle, code.temporary_id(), code.fingerprint())
-            .unwrap();
+    let verified = VerifiedLinkingBundle::verify_for_code(
+        bundle,
+        code.temporary_id(),
+        &lower_fingerprint(code.fingerprint()),
+    )
+    .unwrap();
     (node, verified)
 }
 
@@ -140,7 +144,7 @@ async fn the_code_names_the_node_that_holds_the_published_bundle() {
     // the code's fingerprint pins.
     let (_connection, verified) = existing_device_verifies(code).await;
     assert_eq!(verified.temporary_id().as_bytes(), code.temporary_id());
-    assert_eq!(&verified.fingerprint(), code.fingerprint());
+    assert_eq!(verified.fingerprint().as_bytes(), code.fingerprint());
 }
 
 #[tokio::test]

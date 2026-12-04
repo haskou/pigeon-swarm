@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- SPDX-FileCopyrightText: Pigeon Swarm contributors -->
 
-# Client design notes (PS-223, PS-252, PS-257, PS-299): foundations and the M1 flows
+# Client design notes: foundations and the M1 flows
 
-Low-fidelity designs for the first client milestone, made in FigCraft under `design/client/`. They follow spec section 6 (`docs/architecture/v1-design.md`), spec 3 (identity and devices), ADR 0001 (seed), ADR 0002 (password) and ADR 0008 (second factor), and the rules in `design/README.md`. Status: approved by the user on 2026-10-23 (round 2 overviews), after the client-engineer feasibility APPROVE, the security-lead final APPROVE and the accessibility PASS. Nothing here is implemented, and no implementation card may use it before the approval.
+Low-fidelity designs for the first client milestone, made in FigCraft under `design/client/`. They follow the client design file (`design/client/nest/README.md`), spec 3 (identity and devices), ADR 0001 (seed), ADR 0002 (password) and ADR 0008 (second factor), and the rules in `design/README.md`. Status: approved by the user on 2026-10-23 (round 2 overviews), after the client-engineer feasibility APPROVE, the security-lead final APPROVE and the accessibility PASS. Nothing here is implemented, and no implementation card may use it before the approval.
 
 Status of the flow "Change password and replace keys": Approved by the user on 2026-10-23 (round 3 overviews; recorded on card PS-252), after the client-engineer feasibility APPROVE, the security-lead review (changes F1 to F3 applied), re-review APPROVE and F3 check APPROVE. PS-251 and PS-257 may now use it.
 
@@ -1180,7 +1180,7 @@ English only for now (user decision 2026-10-23; spec 1 and 6.1). Each string has
 | `pf.channels` | Channels | PF-02c, PF-03 |
 
 
-## 10. Profile images: proposed sizes and caps (PS-299)
+## 10. Profile images: proposed sizes and caps
 
 The signed `Profile` carries two small inline thumbnails, an avatar and a banner; the originals are stored apart and referenced by hash (user decision 2026-10-23). The whole signed Profile must fit the 64 KiB control-plane message cap together with both signatures (ADR 0012 2.8: an ML-DSA-65 signature of 3 309 bytes plus the XEdDSA signature). The crypto engineer's provisional caps are 16 KiB for the avatar thumbnail and 24 KiB for the banner thumbnail; the proposal confirms 24 KiB for the banner and lowers the avatar to 12 KiB. The sizes below come from what the design displays (flow `profile`, screens PF-01 to PF-05 and PFM-01 to PFM-04: the compact popover, the full profile, the phone profile, the own profile, the chat list and the conversation). The sizes and caps below were approved by the user on 2026-10-23 (U11) after the client-engineer feasibility APPROVE and the security-lead input, and are the values for PS-020.
 

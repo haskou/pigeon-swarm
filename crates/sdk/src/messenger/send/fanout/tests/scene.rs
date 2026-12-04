@@ -298,7 +298,9 @@ impl Scene {
 
     /// As [`Scene::carry`], with a grant only from the devices `granting`.
     pub(super) fn carry_with_grants(&self, correspondent: &Correspondent, granting: &[u8]) {
-        self.profile.add_correspondent(&correspondent.id()).unwrap();
+        self.profile
+            .add_correspondent_crypto(&correspondent.id())
+            .unwrap();
         self.profile.plant_fanout(&correspondent.bytes()).unwrap();
         for (device_id, key) in &correspondent.devices {
             if granting.contains(&device_id.get()) {

@@ -23,6 +23,7 @@ use super::{
     DeviceDraft, NewDeviceLinking, WipeReason,
     ports::{SdkDirectory, outcome, sdk_error},
 };
+use crate::identifiers::VerifiedDeviceList as SdkVerifiedDeviceList;
 use crate::{
     identifiers::DeviceId,
     linking::{LinkingError, new_device_side::receive::AcceptedProvisioning},
@@ -67,8 +68,14 @@ impl Linked {
 
     /// The verified `DeviceList` that lists the device.
     #[must_use]
-    pub const fn device_list(&self) -> &VerifiedDeviceList {
+    pub(crate) const fn device_list_crypto(&self) -> &VerifiedDeviceList {
         &self.device_list
+    }
+
+    /// The verified `DeviceList` that lists the device.
+    #[must_use]
+    pub fn device_list(&self) -> SdkVerifiedDeviceList {
+        SdkVerifiedDeviceList::from_crypto(self.device_list.clone())
     }
 
     /// The signed bytes of the `DeviceList` that lists the device, exactly as
@@ -101,13 +108,13 @@ impl Linked {
         self,
     ) -> (
         DeviceId,
-        VerifiedDeviceList,
+        SdkVerifiedDeviceList,
         AcceptedProvisioning,
         Box<dyn DeviceDraft>,
     ) {
         (
             self.device_id,
-            self.device_list,
+            SdkVerifiedDeviceList::from_crypto(self.device_list),
             self.provisioning,
             self.draft,
         )

@@ -34,7 +34,7 @@ use pigeon_platform::{
 use pigeon_sdk::{
     DeviceAuthPublicKey, DeviceId, GatePassword, Handle, HandleError, HandleLimits,
     LinkConfirmation, LinkedView, LinkingCodeText, LinkingError, NodeRoles, OfferStarted, Profile,
-    PublishRequest,
+    PublishRequest, RecordKind,
     directory::DirectoryClient,
     error::SdkError,
     linking::{
@@ -47,6 +47,7 @@ use pigeon_sdk::{
 };
 
 use super::{Device, PASSWORD, WAIT, open, roles_of};
+use crate::support::ids::{lower_devices, lower_key, sdk_account, sdk_device};
 use crate::support::{
     self, blobs_of, displayed_seed::confirm_new_identity, log_capture::Capture,
     mailboxes::registered_mailbox, node_process::NodeProcess, signed_device_list,
@@ -78,8 +79,7 @@ impl NewSide {
     async fn publish(address: &str) -> Self {
         let drafter = MemoryDrafter::new(
             "new device password",
-            ProfileEnvironment::system()
-                .with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy()),
+            ProfileEnvironment::system().test_cost(),
         )
         .unwrap();
         let linking = NewDeviceLinking::publish(
@@ -396,13 +396,18 @@ async fn removed_device(address: &str, folder: &Path) -> std::path::PathBuf {
         )
         .await
         .unwrap();
+    let account =
+        CoreAccount::from_seed_bytes(texts.canonical.as_bytes(), RegistrationId::generate())
+            .unwrap();
     let records = identity.published_records().unwrap().unwrap();
-    let own_key = records
-        .device_list()
-        .devices()
-        .active_key(LowerDeviceId::new(1).unwrap())
-        .unwrap();
-    let mut devices = records.device_list().devices().clone();
+    let own_key = lower_key(
+        &records
+            .device_list()
+            .devices()
+            .active_key(sdk_device(LowerDeviceId::new(1).unwrap()))
+            .unwrap(),
+    );
+    let mut devices = lower_devices(records.kept_list(), &account);
     devices
         .add(
             LowerDeviceId::new(2).unwrap(),
@@ -411,17 +416,14 @@ async fn removed_device(address: &str, folder: &Path) -> std::path::PathBuf {
         .unwrap();
     devices.revoke(&own_key).unwrap();
     drop(identity);
-    let account =
-        CoreAccount::from_seed_bytes(texts.canonical.as_bytes(), RegistrationId::generate())
-            .unwrap();
-    let account_id = account.account_id().unwrap();
+    let account_id = sdk_account(&account);
     let profile = open(&path).unwrap();
     let list = signed_device_list(&account, 2, &devices);
     let mut directory =
         DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap());
     directory
         .publish_record(
-            pigeon_proto::directory::RecordKind::DeviceList,
+            RecordKind::DeviceList,
             list,
             support::TestSender::new().permit(),
         )
@@ -431,7 +433,7 @@ async fn removed_device(address: &str, folder: &Path) -> std::path::PathBuf {
         .fetch_device_list(*account_id.as_bytes())
         .await
         .unwrap()
-        .observe(&profile, &account_id, account.keys().unwrap())
+        .observe(&profile, &account_id, records.identity_doc().keys())
         .unwrap();
     path
 }

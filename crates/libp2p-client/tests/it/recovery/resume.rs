@@ -5,7 +5,7 @@
 //! real ones; the faults of `FaultConnector` only stop a request or its
 //! answer, as a network does.
 
-use crate::support::ids::sdk_device;
+use crate::support::ids::{lower_key, sdk_device};
 use pigeon_sdk::new_device_draft::ProfileEnvironment;
 use pigeon_store::error::{KeyFileError, PrekeyError, StoreError};
 
@@ -301,7 +301,8 @@ async fn a_resume_on_a_profile_no_recovery_made_is_refused_though_the_list_holds
         .unwrap()
         .device_list()
         .devices()
-        .active_key(id(1))
+        .active_key(sdk_device(id(1)))
+        .map(|key| lower_key(&key))
         .unwrap();
     let mut sibling_list = DeviceSet::new();
     sibling_list.add(id(1), first_key).unwrap();

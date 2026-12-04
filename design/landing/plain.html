@@ -5,8 +5,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pigeon Swarm: private chat that nobody can scan</title>
-<meta name="description" content="A messenger for friends and communities, run on nodes owned by the people who use it. End-to-end encrypted, post-quantum for one-to-one messages, no phone number, no company server.">
+<title>Pigeon Swarm: private chat without scanning</title>
+<meta name="description" content="A messenger in development, for friends and communities, run on nodes owned by the people who use it. Today: end-to-end encrypted one-to-one messages whose content is protected by post-quantum cryptography. No phone number, no company server. Pre-alpha.">
 <link rel="icon" href="assets/logo.png">
 <style>
 :root {
@@ -157,11 +157,11 @@ footer .brand { margin-right: auto; }
   <div class="wrap">
     <div class="words">
       <p class="eyebrow">Chat for friends and communities</p>
-      <h1>Talk freely. Nobody is listening.</h1>
-      <p class="lead">Pigeon Swarm is a messenger that runs on nodes owned by the people who use it. Your messages are locked on your device, and no company sits in the middle to read them, scan them or hand them over.</p>
+      <h1>Talk freely. Nobody is reading.</h1>
+      <p class="lead">Pigeon Swarm is a messenger that runs on nodes owned by the people who use it. Your messages are locked on your device. No company sits in the middle to read or scan them, and no node holds a key that opens one.</p>
       <ul class="facts">
         <li>End-to-end encrypted</li>
-        <li>Post-quantum for one-to-one chats</li>
+        <li>Post-quantum for the content of one-to-one chats</li>
         <li>No phone number, no email</li>
         <li>Open source</li>
       </ul>
@@ -171,7 +171,7 @@ footer .brand { margin-right: auto; }
       </div>
     </div>
     <figure style="margin:0">
-      <img class="shot" src="assets/chat.png" width="1440" height="900" alt="The desktop client: a list of chats on the left and a conversation with a photo, a link preview and a sticker on the right">
+      <img class="shot" src="assets/chat.png" width="1440" height="900" alt="Design: The desktop client: a list of chats on the left and a conversation with a photo, a link preview and a sticker on the right">
       <figcaption class="caption">The client as designed. It is a design, not a screenshot: the app does not look like this yet.</figcaption>
     </figure>
   </div>
@@ -182,38 +182,40 @@ footer .brand { margin-right: auto; }
     <div class="head">
       <p class="eyebrow">Why Pigeon Swarm</p>
       <h2>The comfort of a group chat app, without the landlord.</h2>
-      <p class="muted">Channels, direct messages, calls and stickers, the way you already know them. What changes is who holds the keys and who owns the servers: you do.</p>
+      <p class="muted">The design has channels, direct messages, calls and stickers, the way you already know them. What changes is who holds the keys and who owns the servers: you do. Of all this, only one-to-one messages work today (see <a href="#status">where we are</a>).</p>
     </div>
     <div class="grid g3">
       <div class="card">
         <div class="icon"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg></div>
         <h3>Run by its users</h3>
-        <p>Anyone can host a node and decide who may use it. There is no central server and no company account to close, sell or subpoena.</p>
+        <p>Anyone can host a node and decide whether it takes new accounts, and how many. There is no central server and no company account to close, sell or subpoena.</p>
       </div>
       <div class="card">
         <div class="icon"><svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
         <h3>Encrypted end to end</h3>
-        <p>Messages are encrypted on your devices and opened only on the devices of the people you talk to. Nodes carry and store them, and cannot read them.</p>
+        <p>One-to-one messages are encrypted on your devices and opened only on the devices of the people you talk to. Nodes carry and store them, and cannot read them. Community chats are not built.</p>
       </div>
       <div class="card">
         <div class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></div>
         <h3>An account that is only yours</h3>
-        <p>You pick a username. No phone number, no email, no ID. A recovery seed you write on paper brings the account back on a new device.</p>
+        <p>No phone number, no email, no ID. The account is made on your device, and a recovery seed you write on paper brings it back on a new device. Usernames and display names are not built yet.</p>
       </div>
       <div class="card">
         <div class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></div>
         <h3>Public and private networks</h3>
         <p>Join the open public network, or run a closed one for your family, your club or your team that only approved nodes can enter.</p>
+        <span class="tag soon" style="justify-self:start">Not built yet</span>
       </div>
       <div class="card">
         <div class="icon"><svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg></div>
         <h3>Calls, photos, stickers</h3>
         <p>Voice, video and screen sharing, link previews made on your own device, and a pigeon with opinions. Private does not have to mean plain.</p>
+        <span class="tag soon" style="justify-self:start">Not built yet</span>
       </div>
       <div class="card">
         <div class="icon"><svg viewBox="0 0 24 24"><path d="M8 9l-4 3 4 3M16 9l4 3-4 3M14 5l-4 14"/></svg></div>
         <h3>Open source, all of it</h3>
-        <p>Client, node and SDK are free software under AGPL-3.0, written in Rust. You can read what it does, build it yourself and run your own.</p>
+        <p>The node, the command-line client and the SDK are free software under AGPL-3.0, written in Rust. You can read what they do, build them yourself and run your own. The app will be the same.</p>
       </div>
     </div>
   </div>
@@ -226,15 +228,15 @@ footer .brand { margin-right: auto; }
       <h2>Private means nobody scans it. Not even "for your safety".</h2>
       <p class="muted">Laws like the proposed EU "Chat Control" would make messengers scan every private message and photo, on your own device, before it is encrypted. A message that is read before it is locked is not private, whoever does the reading.</p>
       <ul class="no">
-        <li><span class="x" aria-hidden="true">✕</span><span><b>No scanning on your device.</b> The app has no code that inspects what you write or send, and it will not get any.</span></li>
-        <li><span class="x" aria-hidden="true">✕</span><span><b>No back door.</b> There is no spare key. Not for us, not for a node owner, not for anybody with a court order.</span></li>
-        <li><span class="x" aria-hidden="true">✕</span><span><b>No server to lean on.</b> Nodes belong to their owners and hold only locked data. There is no central place to install a filter.</span></li>
+        <li><span class="x" aria-hidden="true">✕</span><span><b>No scanning on your device.</b> The code has no part that inspects what you write or send. It is open: you can read it and build it yourself.</span></li>
+        <li><span class="x" aria-hidden="true">✕</span><span><b>No back door.</b> Keys are made on devices, and no node ever holds one it can read, so there is no spare key to hand over.</span></li>
+        <li><span class="x" aria-hidden="true">✕</span><span><b>No server to lean on.</b> Nodes belong to their owners. They keep encrypted messages and public signed account records, never a key that opens a message. A node does see your IP address, the times, the sizes and which account sent a message: that is not hidden yet. There is no central place to install a filter.</span></li>
       </ul>
       <p class="small">If the code ever did otherwise you could see it: it is open, and you can build the app yourself.</p>
     </div>
     <div class="quote">
       <img src="assets/stk-ok.png" alt="">
-      <p>Mass scanning of private messages treats everyone as a suspect and makes everyone less safe. We are against it, and we build software that cannot do it.</p>
+      <p>Mass scanning of private messages treats everyone as a suspect and makes everyone less safe. We are against it, and we build software that does not do it.</p>
     </div>
   </div>
 </section>
@@ -244,20 +246,20 @@ footer .brand { margin-right: auto; }
     <div class="head">
       <p class="eyebrow">Security</p>
       <h2>Strong cryptography, said plainly.</h2>
-      <p class="muted">We use libraries that others have studied for years, and we tell you where the protection stops. No home-made ciphers.</p>
+      <p class="muted">We use known libraries, and we tell you where the protection stops. One of them, the post-quantum signature library, has had no audit. No home-made ciphers.</p>
     </div>
     <div class="grid g3" style="margin-bottom:28px">
       <div class="card">
         <h3>The Signal protocol for chats</h3>
-        <p>One-to-one messages use libsignal: a fresh key for every message, so one stolen key does not open the rest of the conversation.</p>
+        <p>One-to-one messages use libsignal: a fresh key for every message, so one stolen message key opens one message.</p>
       </div>
       <div class="card">
-        <h3>Ready for quantum computers</h3>
-        <p>Someone can record traffic today and wait for a quantum computer. One-to-one messages are protected against that with ML-KEM-1024 and a post-quantum ratchet.</p>
+        <h3>Recorded today, content still locked</h3>
+        <p>Someone can record traffic today and wait for a quantum computer. The content of one-to-one messages is protected against that with ML-KEM-1024 and a post-quantum ratchet. The content of community messages is not, yet.</p>
       </div>
       <div class="card">
         <h3>Keys that stay on your devices</h3>
-        <p>Your key is protected by the security chip of your device where it has one, and by your password. A safety number lets you check that a contact is who they say.</p>
+        <p>Your keys are protected by your password and, where the system key store (the Secret Service on Linux) is there, by a value kept in it. Security chips are not supported yet. A safety number lets you check that a contact is who they say.</p>
       </div>
     </div>
     <table class="pq">
@@ -266,7 +268,7 @@ footer .brand { margin-right: auto; }
         <tr><td>The content of one-to-one messages</td><td>PQXDH with <code>ML-KEM-1024</code>, then a ratchet with a post-quantum part</td><td><span class="tag ok">Yes</span></td></tr>
         <tr><td>Your identity records</td><td>Two signatures, both required: a classical one and <code>ML-DSA-87</code>. Your account identifier commits to both keys</td><td><span class="tag ok">Yes</span></td></tr>
         <tr><td>Proof of who is on the other end</td><td>Classical keys for now. Compare safety numbers with your contacts</td><td><span class="tag">Not yet</span></td></tr>
-        <tr><td>The connection to a node</td><td>Classical encryption (X25519). It hides metadata, not content: content is already locked</td><td><span class="tag">Not yet</span></td></tr>
+        <tr><td>The connection to a node</td><td>Classical encryption (X25519). It covers metadata only: content is already locked end to end. A post-quantum key exchange is decided, not built</td><td><span class="tag">Not yet</span></td></tr>
         <tr><td>Community messages</td><td>Designed on OpenMLS. Not built</td><td><span class="tag soon">Later</span></td></tr>
       </tbody>
     </table>
@@ -278,13 +280,13 @@ footer .brand { margin-right: auto; }
   <div class="wrap swarm">
     <div class="words">
       <p class="eyebrow">The swarm</p>
-      <h2>Stored like a torrent. Readable only by you.</h2>
+      <h2>Stored like a torrent. Opened only by the people in the chat.</h2>
       <p class="muted">A network is a swarm of nodes that keep copies of the same locked data, the way a torrent lives on many computers at once. No single machine is the server.</p>
       <ul>
         <li>Enter through any node of your network and see the same chats.</li>
         <li>A node can go offline, or disappear for good, and nothing is lost.</li>
         <li>Small networks keep everything on every node; large ones keep several copies of each piece.</li>
-        <li>What is copied is already encrypted. More copies never means more readers.</li>
+        <li>What is copied is already encrypted. More copies never means more people who can open a message.</li>
       </ul>
       <p><span class="tag soon">Designed, not built yet</span></p>
     </div>
@@ -321,11 +323,11 @@ footer .brand { margin-right: auto; }
     </div>
     <div class="look">
       <figure style="margin:0">
-        <img class="shot" src="assets/call.png" width="1440" height="900" alt="A voice call with the microphone menu open: a list of microphones, a level meter and a noise reduction switch">
+        <img class="shot" src="assets/call.png" width="1440" height="900" alt="Design: A voice call with the microphone menu open: a list of microphones, a level meter and a noise reduction switch">
         <figcaption class="caption">In a call: pick a microphone and turn noise reduction on without leaving the conversation. Design.</figcaption>
       </figure>
       <figure style="margin:0">
-        <img class="phone" src="assets/phone-keys.png" width="780" height="1688" alt="On a phone: sending is paused because a contact's keys changed, with one button to compare the number again">
+        <img class="phone" src="assets/phone-keys.png" width="780" height="1688" alt="Design: On a phone: sending is paused because a contact's keys changed, with one button to compare the number again">
         <figcaption class="caption">When a contact's keys change, sending stops until you check. Design.</figcaption>
       </figure>
     </div>
@@ -343,7 +345,7 @@ footer .brand { margin-right: auto; }
       <p class="muted">Pigeon Swarm is a pre-alpha rewrite in Rust. It is not ready for daily use. This is what exists and what does not.</p>
     </div>
     <div class="steps">
-      <div class="step"><span class="tag ok">Works today</span><div><h3>Accounts, devices and one-to-one messages</h3><p>A command-line client and a node you can run: create an account, recover it from its seed, link and remove devices, and exchange encrypted messages with post-quantum protection.</p></div></div>
+      <div class="step"><span class="tag ok">Works today</span><div><h3>Accounts, devices and one-to-one messages</h3><p>On Linux, a command-line client and a node you can run: create an account, recover it from its seed, link and remove devices, and exchange one-to-one messages with post-quantum protection of their content.</p></div></div>
       <div class="step"><span class="tag soon">Designed</span><div><h3>The app</h3><p>The desktop and phone client shown on this page: chats, photos, links, stickers, calls. Every screen is designed before it is built.</p></div></div>
       <div class="step"><span class="tag soon">Designed</span><div><h3>Swarms and private networks</h3><p>Replicated storage across the nodes of a network, and closed networks with their own rules and administrators.</p></div></div>
       <div class="step"><span class="tag soon">Later</span><div><h3>Communities, bots and an audit</h3><p>Channels and roles for large groups on OpenMLS, an SDK with a Node.js binding for bots, and an independent security audit before anyone is asked to rely on it.</p></div></div>

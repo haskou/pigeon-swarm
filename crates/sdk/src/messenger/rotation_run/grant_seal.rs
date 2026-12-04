@@ -66,7 +66,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                 Err(SdkError::Transport(_)) => return Ok(None),
                 Err(other) => return Err(other),
             };
-            for (device_id, _key) in contact.device_list().devices().active() {
+            for (device_id, _key) in contact.device_list_crypto().devices().active() {
                 let blob = self
                     .profile
                     .seal_grant_only_for_device(

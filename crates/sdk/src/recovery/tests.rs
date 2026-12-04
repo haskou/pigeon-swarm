@@ -3,7 +3,7 @@
 //! only: seeds, keys, records and signatures are real, and the submodules that
 //! activate, settle or resume make real profiles (Argon2id and a `SQLCipher`
 //! file) over the double. The recovery against the real node stays in
-//! `tests/it/recovery.rs`.
+//! `tests/it/recovery.rs` of `pigeon-libp2p-client`.
 
 use crate::identifiers::DeviceId as SdkDeviceId;
 use crate::recovery::publication::KeysRequest;
@@ -211,8 +211,8 @@ async fn a_list_with_one_device_leaves_id_two_for_the_new_device() {
         SdkDeviceId::from_crypto(id(2))
     );
     assert_eq!(
-        candidate.account_id(),
-        &account_of(SEED).account_id().unwrap()
+        candidate.account_id().to_crypto(),
+        account_of(SEED).account_id().unwrap()
     );
     assert_eq!(
         candidate
@@ -243,8 +243,8 @@ async fn a_seed_typed_with_separators_and_capitals_finds_the_same_account() {
     let typed = "ABCD EFGH-IJKL mnop qrst uvwx yz01 2345 6789 abcd efgh ijkl mnop qrst uvwx yz01";
     let candidate = begin(&node, typed).await.unwrap();
     assert_eq!(
-        candidate.account_id(),
-        &account_of(SEED).account_id().unwrap()
+        candidate.account_id().to_crypto(),
+        account_of(SEED).account_id().unwrap()
     );
 }
 

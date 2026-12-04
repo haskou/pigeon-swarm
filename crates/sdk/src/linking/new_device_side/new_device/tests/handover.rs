@@ -11,9 +11,7 @@
 //! hands over a copy of the seed or of a key no longer builds. The holders of
 //! `pigeon-new-device` are bound in that crate.
 
-use pigeon_crypto::identity_records::device_list::VerifiedDeviceList;
-
-use crate::identifiers::DeviceId;
+use crate::identifiers::{DeviceId, VerifiedDeviceList};
 use crate::linking::{AcceptedProvisioning, DeviceDraft, Linked, WaitEnd};
 
 /// What the linked device hands to the activation.

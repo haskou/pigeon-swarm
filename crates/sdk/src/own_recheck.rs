@@ -209,7 +209,7 @@ impl<D: UniformDraw> RecheckSchedule<D> {
 /// [`SdkError::OwnRecordInvalid`] for a stored observation record that does not
 /// decode; [`SdkError::ObservationOfAnotherAccount`] when `account_id` or `keys`
 /// are not the profile's own (ADR 0027 section 2.2).
-pub async fn check_own_device_list<C: DirectoryConnector>(
+pub(crate) async fn check_own_device_list_crypto<C: DirectoryConnector>(
     profile: &Profile,
     connector: &C,
     draw: &impl UniformDraw,
@@ -232,6 +232,36 @@ pub async fn check_own_device_list<C: DirectoryConnector>(
     // 3.10.4 point 4).
     let _observed = served.observe_to_learn(profile, account_id, keys)?;
     Ok(())
+}
+
+/// One check, as [`OwnListRecheck`] makes it: picks a node of `nodes` at
+/// random, opens a short-lived class N connection to it, fetches the account's
+/// `DeviceList` on it and observes the list (ADR 0027 section 2.2). The
+/// connection is dropped when the check ends.
+///
+/// # Errors
+/// [`SdkError::NoNodeAddress`] when `nodes` is empty; [`SdkError::Transport`]
+/// when the node cannot be reached or does not serve the list;
+/// [`SdkError::OwnRecordInvalid`] for a stored observation record that does not
+/// decode; [`SdkError::ObservationOfAnotherAccount`] when `account_id` or
+/// `keys` are not the profile's own (ADR 0027 section 2.2).
+pub async fn check_own_device_list<C: DirectoryConnector>(
+    profile: &Profile,
+    connector: &C,
+    draw: &impl UniformDraw,
+    nodes: &[String],
+    account_id: &crate::identifiers::AccountId,
+    keys: &crate::identifiers::AccountKeys,
+) -> Result<(), SdkError> {
+    check_own_device_list_crypto(
+        profile,
+        connector,
+        draw,
+        nodes,
+        account_id.as_crypto(),
+        keys.as_crypto(),
+    )
+    .await
 }
 
 mod driver;

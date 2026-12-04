@@ -15,6 +15,7 @@
     reason = "the messaging futures hold a libp2p connection and the sessions; the test awaits them once, on its own stack"
 )]
 
+use crate::support::bundle_wire::BundleDirectory;
 use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -36,10 +37,7 @@ use pigeon_sdk::{
 use super::{
     Answer, Opened, OwnDeviceNotice, Read, node_store,
     tap::Actor,
-    world::{
-        ACCOUNT_NODE, BUNDLE_NODE, PREKEYS, World, account_roles, contact_roles, directory_of,
-        network,
-    },
+    world::{ACCOUNT_NODE, BUNDLE_NODE, PREKEYS, World, account_roles, contact_roles, network},
 };
 use crate::support;
 
@@ -182,7 +180,7 @@ impl World {
     /// The second device publishes a fresh one-time prekey batch at the bundle
     /// node, signed by its device key.
     pub async fn second_publishes_prekeys(&mut self) -> Answer {
-        let mut directory = directory_of(self.node(BUNDLE_NODE)).await;
+        let mut directory = BundleDirectory::at(self.node(BUNDLE_NODE)).await;
         self.prekey_sequence += 1;
         let room = PublicationRoom::check(self.second_prekeys.one_time_prekey_ids().len(), PREKEYS)
             .unwrap();

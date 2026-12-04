@@ -61,13 +61,13 @@ impl Story {
     }
 
     fn accept(&self, profile: &Profile, list: &[u8]) -> Result<StoredContact, SdkError> {
-        profile.accept_contact(&self.alice.account_id(), &self.doc, list)
+        profile.accept_contact_crypto(&self.alice.account_id(), &self.doc, list)
     }
 
     /// Whether `contact` holds `K` as revoked.
     fn is_revoked_in(&self, contact: &StoredContact) -> bool {
         contact
-            .device_list()
+            .device_list_crypto()
             .devices()
             .status(&self.key.public_key().unwrap())
             == Some(DeviceStatus::Revoked(device(2)))
@@ -111,9 +111,14 @@ fn a_revocation_learned_from_an_older_list_survives_a_restart() {
     assert!(story.is_revoked_in(&learned));
     let contact = story.contact(&reopened);
     assert!(story.is_revoked_in(&contact));
-    assert_eq!(contact.device_list().version(), 6);
+    assert_eq!(contact.device_list_crypto().version(), 6);
     assert_eq!(story.stored_set(&reopened), [story.k_entry()]);
-    assert!(contact.device_list().active_device(device(2)).is_none());
+    assert!(
+        contact
+            .device_list_crypto()
+            .active_device(device(2))
+            .is_none()
+    );
 }
 
 #[test]
@@ -124,7 +129,7 @@ fn the_newest_list_and_its_bytes_do_not_change_when_an_older_list_teaches_a_revo
 
     let learned = story.accept(&profile, &story.revoking_v4).unwrap();
 
-    assert_eq!(learned.device_list().version(), 6);
+    assert_eq!(learned.device_list_crypto().version(), 6);
     let record = contacts::load(&profile.database, &story.alice.account_id())
         .unwrap()
         .unwrap();
@@ -146,13 +151,13 @@ fn a_newer_list_that_omits_the_revoked_device_leaves_it_revoked_after_a_restart(
     drop(reopened);
     let restarted = story.contact(&disk.open());
 
-    assert_eq!(joined.device_list().version(), 7);
+    assert_eq!(joined.device_list_crypto().version(), 7);
     assert!(story.is_revoked_in(&joined));
-    assert_eq!(restarted.device_list().version(), 7);
+    assert_eq!(restarted.device_list_crypto().version(), 7);
     assert!(story.is_revoked_in(&restarted));
     assert_eq!(
-        restarted.device_list().devices().revoked(),
-        joined.device_list().devices().revoked()
+        restarted.device_list_crypto().devices().revoked(),
+        joined.device_list_crypto().devices().revoked()
     );
     assert_eq!(story.stored_set(&disk.open()), [story.k_entry()]);
 }
@@ -252,13 +257,24 @@ fn the_same_list_served_again_does_not_bring_a_revoked_device_back() {
     // A node serves version 6 again: it lists `K` as active.
     let again = story.accept(&reopened, &story.listing_v6).unwrap();
 
-    assert!(again.device_list().active_device(device(1)).is_some());
-    assert!(again.device_list().active_device(device(2)).is_none());
+    assert!(
+        again
+            .device_list_crypto()
+            .active_device(device(1))
+            .is_some()
+    );
+    assert!(
+        again
+            .device_list_crypto()
+            .active_device(device(2))
+            .is_none()
+    );
     assert!(story.is_revoked_in(&story.contact(&reopened)));
     // Control: the served list alone, without what the contact holds, has
     // `K` active. Only what the contact learned keeps the device out.
     let alone =
-        VerifiedDeviceList::verify(&story.listing_v6, again.identity_doc().keys(), None).unwrap();
+        VerifiedDeviceList::verify(&story.listing_v6, again.identity_doc_crypto().keys(), None)
+            .unwrap();
     assert!(alone.active_device(device(2)).is_some());
 }
 
@@ -294,7 +310,7 @@ fn a_stored_record_of_the_retired_format_two_does_not_load() {
     });
     drop(profile);
 
-    let loaded = disk.open().contact(&story.alice.account_id());
+    let loaded = disk.open().contact_crypto(&story.alice.account_id());
 
     assert_eq!(
         loaded.err(),

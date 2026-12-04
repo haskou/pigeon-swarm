@@ -717,7 +717,7 @@ Owner mode checks the packages you name and everything that depends on them:
 
 `./dev just ci-crate-review <package>...` (name every crate the diff changes; the reviewer
 reads no changed-file list and the recipe calls no git) is the reviewer's run of the
-dependents' tests (user decision 2026-11-01). The packages are checked like in owner mode
+dependents' tests (decision of 2026-11-01). The packages are checked like in owner mode
 (item 1). In this order, stopping at the first failure of step 1:
 
 1. `just ci-crate-clean-only <target>` (stage `clean`; below): the forced rebuild.
@@ -760,8 +760,10 @@ review run rebuilding it and red.
 in review mode: an old-mtime edit can leave them stale on a reused volume, and the gate from a new
 volume holds them, failing loud (ADR 0029, row 5). Two reviewer duties no script holds:
 name every crate the diff changes, and look for a new nested `cargo` whose target directory is
-outside the target root (none today: `clippy_disallowed`, the sdk `node_process` and the cli
-`notice_support` helpers use the outer target, and the three trybuild users are swept).
+outside the target root (none today: the crypto `clippy_disallowed` test, the sdk
+`tests/support/clippy_run.rs` helper and the `pigeon-cli` build in the libp2p-client
+`f06_link_device` test use the outer target, and every trybuild test is swept, because
+`ci-crate-clean-only` also clears the build that trybuild keeps under `<target>/tests/trybuild`).
 
 **The same hole in the other targets.** The key-type lint and the guard tool write into
 reused target folders too, and each now cleans first:
@@ -839,8 +841,8 @@ measurement. nextest exit codes: 100 is a failed test run (a TIMEOUT included),
 ### Prebuilt node and the two passes
 
 The tests that put a client on the real wire start the `pigeon-node` binary as a
-child process (`crates/libp2p-client/tests/support/node_process.rs`,
-`crates/cli/tests/notice_support/node_process.rs`). They read its path from
+child process (`crates/libp2p-client/tests/support/node_process.rs`, which the tests
+of `pigeon-cli` include with `#[path]`). They read its path from
 `PIGEON_NODE_BIN` and never start a build. Either variable unset (`CARGO_TARGET_DIR`
 too), a missing file, a path that is not a file, or any path other than
 `$CARGO_TARGET_DIR/prebuilt/pigeon-node` stops the test with a message that names the
@@ -1520,7 +1522,7 @@ leftovers with `docker volume rm qa-tmp-target qa-tmp-reg qa-tmp-git`.
 
 ## Group run: `just group-run`
 
-The producer tests each group once, with one fixed recipe and no script written for the run (user decision 2026-11-13).
+The producer tests each group once, with one fixed recipe and no script written for the run (decision of 2026-11-13).
 `just group-run PS-NNN [PS-MMM ...]` runs the stages of a group in the order below, keeps going after a red stage (except a red stage of the fast stage, "Order, gates and the mutants" item 2, which
 ends the run before any heavy stage), writes
 every log into a new run directory and exits non-zero on any red, skipped or pending stage. It adds no check of its own: its
@@ -1547,7 +1549,7 @@ before (chained in the same line, so a run never reuses an old database; the fol
 copies only the `advisory-db-*` folders, prints the commit with its age and the age of the fetch stamp, and runs `just deny offline` (the
 same three checks, `--offline`). `DEV_SCCACHE=0`: no compiler wrapper in any stage (the recipe
 refuses one). `DEV_WASM=1` and `DEV_KEYLINT=1`: the `wasm`, `secret-service` and `guards` stages need the derived images.
-`MUTANTS_JOBS=1` with `-e MUTANTS_JOBS`: one cargo-mutants job on the shared `/target` (user decision 2026-11-15; "Group-run mutants", "Jobs"); a daemon scope still runs one job. The recipe refuses anything but empty or 1 to 6 (exit 2) before any stage (`just mutants` refuses more than 1 inside `./dev`, "Group-run mutants"),
+`MUTANTS_JOBS=1` with `-e MUTANTS_JOBS`: one cargo-mutants job on the shared `/target` (decision of 2026-11-15; "Group-run mutants", "Jobs"); a daemon scope still runs one job. The recipe refuses anything but empty or 1 to 6 (exit 2) before any stage (`just mutants` refuses more than 1 inside `./dev`, "Group-run mutants"),
 keeps the name in every stage environment and, when jobs > 1, adds 2 GB per job to the disk floor of the mutants. A daemon scope (`MUTANTS_RUN_IGNORED=only`) always runs one job: `group-run` puts `MUTANTS_JOBS=1` in the daemon settings, and `just mutants` refuses more than 1 job with `MUTANTS_RUN_IGNORED=only` (exit 2). `-e DEV_MIN_FREE_GB`: the floor the recipe checks before the mutants (`./dev` checks the disk only before the container
 starts). `/runs`: the run directory has a home that outlives the volume. `DEV_SCRATCH`: the per-card input, read-only at `/scratch`.
 Everything else is the environment of the session (`CARGO_BUILD_JOBS`). The recipe refuses before any stage, exit 2, a
@@ -1562,7 +1564,7 @@ the volume): step 1 above; step 2 above; after a `docker kill` in the middle of 
 print the `tree hash at start` value that `HOST-STEP-PENDING` names, or the step tested another tree. Remove `pigeon-target-psNNN` when
 the card is Done.
 
-**The e2e host step** (user decision 2026-11-18, option B). A group run whose diff selects the Docker flows prints
+**The e2e host step** (decision of 2026-11-18, option B). A group run whose diff selects the Docker flows prints
 `e2e=1 (<first path>)` on its `select` line, then `select: the e2e host step is required: start it now, beside this run`, and ends
 `HOST-STEP-PENDING: e2e` with exit 1. It is not green until this step has run on that tree and exited 0. The group run has no
 docker socket, so the step runs on the host, from the root of the group worktree. The gate job (`.forgejo/scripts/ci-job.sh`) starts it
@@ -1918,7 +1920,7 @@ values must be equal, and the same call after a `docker kill` in the middle of a
 ### Generated rows: `just mutants-scopes`, `just mutants-diff` and `just mutants`
 
 The scope is computed, never chosen. The group run lists the packages that own a changed
-`.rs` file of the diff against `branch.<branch>.pigeonBase`, and tests every mutant of every one of them with the tests of the mutated package only (user decision 2026-11-28). A row that
+`.rs` file of the diff against `branch.<branch>.pigeonBase`, and tests every mutant of every one of them with the tests of the mutated package only (decision of 2026-11-28). A row that
 only a dependent's test kills is MISSED: the fix is a test in the package, never an `exclude_re` entry (its reason, "no test can tell this mutant apart", would be false). A card cannot
 shrink it: it has no path list, package list or filter, and `tools/dev/mutants.toml` is the one place of exclusions.
 
@@ -1999,7 +2001,7 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANT
   starts.
   Every argument is checked and enters the script once, through `quote()`.
 - Jobs: `MUTANTS_JOBS` is the `-j` of cargo-mutants, an integer from 1 to 6; empty or unset means 1, anything else is refused
-  (exit 2, "MUTANTS_JOBS is empty or an integer from 1 to 6"). The fixed call line sets 1 (user decision 2026-11-15; it replaces the 6 of 2026-11-14). The test timeout
+  (exit 2, "MUTANTS_JOBS is empty or an integer from 1 to 6"). The fixed call line sets 1 (decision of 2026-11-15; it replaces the 6 of 2026-11-14). The test timeout
   of cargo-mutants comes from the baseline, so a loaded machine can turn a kill into a TIMEOUT: a TIMEOUT at `-j 6` is no kill until
   a second run of that scope at `-j 1` confirms it (see "TIMEOUT" below). `just group-run`
   keeps `MUTANTS_JOBS` in the stage environment and the fixed call line passes it with `-e MUTANTS_JOBS` ("Group run"). A value above 1 is refused (exit 2) while `/tmp-tests`
@@ -2045,7 +2047,7 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANT
   `--copy-target` (exit 1), so the pair fails closed. The recipe passes no timeout flag and never passes `--in-place`, `--timeout`, `-t`, `--timeout-multiplier`, `--minimum-test-timeout`,
   `--build-timeout`, `--build-timeout-multiplier`, `--test-package`, `--test-workspace`, `--exclude`, `--exclude-re`, `--file`, `--re`, `--skip-calls`, `--no-config`, `--config-file`
   or `--baseline=skip`.
-- Fail-fast (user decision 2026-11-19). A generated row passes `--fail-fast` after the `--`: nextest stops the run of a mutant at the
+- Fail-fast (decision of 2026-11-19). A generated row passes `--fail-fast` after the `--`: nextest stops the run of a mutant at the
   first failing test, so a caught mutant no longer runs its whole test set. There is no `named` scope any more: the log of a row holds its first killer, and the test that
   kills a mutant is not part of the evidence (the row is caught or it is red). Every mutant run and the baseline of cargo-mutants get `--no-tests=fail --fail-fast`. The recipe prints `mutants: fail-fast: on`, and the evidence file of the scope `fail-fast: on`. The kill rule
   below is unchanged; what changes is how many `FAIL` lines a log holds: one or more under fail-fast, never zero for a real kill. A mutant that makes a test hang or abort

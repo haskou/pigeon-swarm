@@ -64,7 +64,7 @@ fn list_with_sibling(
 /// The list verified as a node would serve it to this account.
 fn served(profile: &Profile, person: &Person, bytes: Vec<u8>) -> VerifiedOwnList {
     let kept = held(profile, person);
-    VerifiedOwnList::verify(bytes, kept.identity_doc().keys()).unwrap()
+    VerifiedOwnList::verify(bytes, kept.identity_doc_crypto().keys()).unwrap()
 }
 
 /// A profile that kept only the first device of `person` at version 1.
@@ -151,7 +151,9 @@ fn the_holder_of_the_kept_list_is_the_holder_in_the_kept_list() {
     let first_id = person.account.device_id();
 
     let by_kept = profile.own_holder(first_id).unwrap();
-    let by_list = profile.own_holder_in(kept.device_list(), first_id).unwrap();
+    let by_list = profile
+        .own_holder_in(kept.device_list_crypto(), first_id)
+        .unwrap();
 
     assert!(by_kept.is_some());
     assert_eq!(by_kept, by_list);

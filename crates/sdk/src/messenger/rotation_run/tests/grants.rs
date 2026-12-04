@@ -110,7 +110,7 @@ async fn a_device_the_held_list_revokes_gets_no_message_even_when_a_node_serves_
     // the first list, in which device 2 is active.
     scene
         .profile
-        .accept_contact(&b.id(), &b.identity_doc, &b.list_revoking(2, 2))
+        .accept_contact_crypto(&b.id(), &b.identity_doc, &b.list_revoking(2, 2))
         .unwrap();
 
     let run = scene.run().await;
@@ -134,7 +134,11 @@ async fn no_message_goes_to_a_device_of_this_account() {
     // The own account is, by mistake, a held contact and an accepted
     // correspondent: its devices are still not grantees.
     let own = scene.account.account_id().unwrap();
-    let published = scene.profile.published_records(&own).unwrap().unwrap();
+    let published = scene
+        .profile
+        .published_records_crypto(&own)
+        .unwrap()
+        .unwrap();
     let (doc, list) = published.records_to_hand_out().unwrap();
     scene
         .profile
@@ -315,10 +319,10 @@ async fn a_newer_list_a_node_serves_that_adds_a_device_gives_it_a_message() {
 fn held_device(scene: &Scene, correspondent: &Correspondent, device_id: u8) -> RemoteDevice {
     scene
         .profile
-        .contact(&correspondent.id())
+        .contact_crypto(&correspondent.id())
         .unwrap()
         .unwrap()
-        .device_list()
+        .device_list_crypto()
         .active_device(DeviceId::new(device_id).unwrap())
         .expect("an active device of the held list")
 }

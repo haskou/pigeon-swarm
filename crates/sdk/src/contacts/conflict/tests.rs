@@ -185,7 +185,7 @@ fn record(
 #[test]
 fn a_real_conflicting_doc_proves_and_marks() {
     let held = Held::new();
-    let pin_before = held.contact.identity_pq().as_bytes().to_vec();
+    let pin_before = held.contact.identity_pq_crypto().as_bytes().to_vec();
     let doc_before = held.contact.identity_doc_bytes().to_vec();
 
     let (result, change, counts) = held.accept(
@@ -205,7 +205,10 @@ fn a_real_conflicting_doc_proves_and_marks() {
     );
     assert_eq!(counts.classical_signature_checks, 1);
     assert_eq!(counts.post_quantum_signature_checks, 0);
-    assert_eq!(held.contact.identity_pq().as_bytes().to_vec(), pin_before);
+    assert_eq!(
+        held.contact.identity_pq_crypto().as_bytes().to_vec(),
+        pin_before
+    );
     assert_eq!(held.contact.identity_doc_bytes(), doc_before);
 }
 
@@ -467,7 +470,10 @@ fn a_first_sight_fold_of_an_honest_and_a_conflicting_answer_marks_the_change() {
     let Ok(Folded::Changed { contact, .. }) = folded.result else {
         panic!("the honest answer is stored");
     };
-    assert_eq!(contact.identity_pq(), held.contact.identity_pq());
+    assert_eq!(
+        contact.identity_pq_crypto(),
+        held.contact.identity_pq_crypto()
+    );
     assert_eq!(
         folded.change.as_ref().map(IdentityChange::conflicting_key),
         Some(&pq_key_of(BOB_SEED))

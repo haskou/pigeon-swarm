@@ -23,9 +23,7 @@ use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
 use super::{grants, send_conflict::OtherHandle, *};
 use crate::scripted::device_list_fetches;
 use crate::{
-    error::{PeerBundleCause, PeerRecordKind},
-    port::DirectoryNode,
-    profile::sessions::device_send::test_hook,
+    error::PeerBundleCause, port::DirectoryNode, profile::sessions::device_send::test_hook,
     scripted::ScriptedNode,
 };
 
@@ -65,7 +63,7 @@ pub(super) fn alices_revoking_list(alice: &Party, version: u64, reuse_the_id: bo
 pub(super) async fn serve_list(alice: &mut Party, list: Vec<u8>) {
     alice
         .served
-        .publish_record(
+        .publish_record_proto(
             RecordKind::DeviceList,
             list,
             crate::port::SendPermit::for_test(),
@@ -105,7 +103,7 @@ fn node_answering(answers: Vec<DirectoryResponse>) -> DirectoryClient<ScriptedNo
 pub(super) fn held_list_bytes(owner: &Party, of: &Party) -> Vec<u8> {
     owner
         .profile
-        .contact(&of.account_id())
+        .contact_crypto(&of.account_id())
         .unwrap()
         .unwrap()
         .device_list_bytes()
@@ -121,10 +119,10 @@ async fn a_bound_record_does_not_send_before_confirmation() {
     // holder: it is not enough.
     assert!(
         bob.profile
-            .contact(&alice.account_id())
+            .contact_crypto(&alice.account_id())
             .unwrap()
             .unwrap()
-            .device_list()
+            .device_list_crypto()
             .active_device(alice.account.device_id())
             .is_some()
     );
@@ -298,9 +296,13 @@ async fn no_reply_goes_to_a_device_the_fetched_list_revokes() {
         bob.row_for(&alice).is_none(),
         "the revoked key lost its row, never `0x02`"
     );
-    let held = bob.profile.contact(&alice.account_id()).unwrap().unwrap();
+    let held = bob
+        .profile
+        .contact_crypto(&alice.account_id())
+        .unwrap()
+        .unwrap();
     assert!(
-        held.device_list()
+        held.device_list_crypto()
             .active_device(alice.account.device_id())
             .is_none(),
         "the contact kept what the list taught"
@@ -336,7 +338,7 @@ async fn the_list_that_came_with_the_first_message_cannot_confirm_a_session() {
     let (mut alice, bob) = bob_bound_alices_first_message().await;
     let newer = alices_list(&alice, FIRST_VERSION + 1, &alices_devices(&alice));
     bob.profile
-        .accept_contact(&alice.account_id(), &alice.identity_doc, &newer)
+        .accept_contact_crypto(&alice.account_id(), &alice.identity_doc, &newer)
         .unwrap();
     let row_before = bob.row_for(&alice).unwrap();
     let list_before = held_list_bytes(&bob, &alice);
@@ -360,7 +362,7 @@ async fn an_older_answer_that_revokes_the_key_drops_the_message_and_is_kept() {
     let revoking_two = alices_revoking_list(&alice, FIRST_VERSION + 1, false);
     let newer = alices_list(&alice, FIRST_VERSION + 2, &alices_devices(&alice));
     bob.profile
-        .accept_contact(&alice.account_id(), &alice.identity_doc, &newer)
+        .accept_contact_crypto(&alice.account_id(), &alice.identity_doc, &newer)
         .unwrap();
     serve_list(&mut alice, revoking_two).await;
 
@@ -379,9 +381,13 @@ async fn an_older_answer_that_revokes_the_key_drops_the_message_and_is_kept() {
         bob.row_for(&alice).is_none(),
         "what the older answer taught deleted the row"
     );
-    let held = bob.profile.contact(&alice.account_id()).unwrap().unwrap();
+    let held = bob
+        .profile
+        .contact_crypto(&alice.account_id())
+        .unwrap()
+        .unwrap();
     assert!(
-        held.device_list()
+        held.device_list_crypto()
             .active_device(alice.account.device_id())
             .is_none()
     );
@@ -517,7 +523,7 @@ async fn a_fork_that_teaches_a_revocation_is_stored_and_never_confirms() {
         matches!(
             refused,
             Err(SdkError::PeerEquivocation {
-                kind: PeerRecordKind(RecordKind::DeviceList)
+                kind: crate::identifiers::RecordKind::DeviceList
             })
         ),
         "{refused:?}"
@@ -526,9 +532,13 @@ async fn a_fork_that_teaches_a_revocation_is_stored_and_never_confirms() {
         bob.row_for(&alice).unwrap() == row_before,
         "still 0x01: the key the fork revoked is another one"
     );
-    let held = bob.profile.contact(&alice.account_id()).unwrap().unwrap();
+    let held = bob
+        .profile
+        .contact_crypto(&alice.account_id())
+        .unwrap()
+        .unwrap();
     assert!(
-        held.device_list()
+        held.device_list_crypto()
             .active_device(DeviceId::new(2).unwrap())
             .is_none(),
         "the revocation the fork taught is kept"
@@ -552,7 +562,7 @@ async fn a_confirmation_that_loses_the_contact_swap_reads_again_and_fetches_no_s
                 // of the contact and its confirmation: the swap is lost.
                 other
                     .profile
-                    .accept_contact(&alice_id, &alice_doc, &newer)
+                    .accept_contact_crypto(&alice_id, &alice_doc, &newer)
                     .unwrap();
             }
         }
@@ -585,7 +595,7 @@ async fn an_older_answer_that_teaches_a_revocation_of_another_device_is_stored_a
     let held_three = alices_list(&alice, FIRST_VERSION + 2, &with_second);
     let served_two = alices_list(&alice, FIRST_VERSION + 1, &second_revoked);
     bob.profile
-        .accept_contact(&alice.account_id(), &alice.identity_doc, &held_three)
+        .accept_contact_crypto(&alice.account_id(), &alice.identity_doc, &held_three)
         .unwrap();
     serve_list(&mut alice, served_two).await;
     let row_before = bob.row_for(&alice).unwrap();
@@ -600,9 +610,13 @@ async fn an_older_answer_that_teaches_a_revocation_of_another_device_is_stored_a
         bob.row_for(&alice).unwrap() == row_before,
         "still 0x01: the key the older list revoked is another one"
     );
-    let held = bob.profile.contact(&alice.account_id()).unwrap().unwrap();
+    let held = bob
+        .profile
+        .contact_crypto(&alice.account_id())
+        .unwrap()
+        .unwrap();
     assert!(
-        held.device_list()
+        held.device_list_crypto()
             .active_device(DeviceId::new(2).unwrap())
             .is_none(),
         "the revocation the older list taught is kept"
@@ -632,7 +646,7 @@ async fn a_revocation_stored_in_the_gap_before_the_confirmation_deletes_the_reco
             if rounds.get() == 1 {
                 other
                     .profile
-                    .accept_contact(&alice_id, &alice_doc, &revoking)
+                    .accept_contact_crypto(&alice_id, &alice_doc, &revoking)
                     .unwrap();
             }
         }

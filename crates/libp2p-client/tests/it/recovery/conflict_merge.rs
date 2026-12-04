@@ -17,6 +17,7 @@
 //! node refuses it. A module of the `recovery` test binary (the `nested-cargo`
 //! group of `.config/nextest.toml`).
 
+use pigeon_proto::directory::RecordKind as WireRecordKind;
 use std::sync::{Mutex, atomic::AtomicBool};
 
 use crate::support::faulty::{FaultPlan, Faulty, Op, Rule};
@@ -116,12 +117,12 @@ impl DirectoryNode for SiblingNode {
         let publishes_list = matches!(
             request,
             DirectoryRequest::PublishRecord {
-                kind: RecordKind::DeviceList,
+                kind: WireRecordKind::DeviceList,
                 ..
             }
         );
         if let DirectoryRequest::PublishRecord {
-            kind: RecordKind::DeviceList,
+            kind: WireRecordKind::DeviceList,
             record,
         } = &request
         {
@@ -131,7 +132,7 @@ impl DirectoryNode for SiblingNode {
         let fetches_list = matches!(
             request,
             DirectoryRequest::FetchRecord {
-                kind: RecordKind::DeviceList,
+                kind: WireRecordKind::DeviceList,
                 ..
             }
         );
@@ -157,7 +158,7 @@ impl DirectoryNode for SiblingNode {
                     .inner
                     .request(
                         DirectoryRequest::PublishRecord {
-                            kind: RecordKind::DeviceList,
+                            kind: WireRecordKind::DeviceList,
                             record,
                         },
                         via,
@@ -181,14 +182,8 @@ async fn node_that_holds_a_hidden_revocation(
     address: &str,
     first: &FirstDevice,
 ) -> (DeviceAuthPublicKey, DeviceSet, Vec<u8>) {
-    let first_devices = first
-        .identity
-        .published_records()
-        .unwrap()
-        .unwrap()
-        .device_list()
-        .devices()
-        .clone();
+    let first_records = first.identity.published_records().unwrap().unwrap();
+    let first_devices = lower_devices(first_records.kept_list(), &account_of(&first.seed));
     let sibling = fresh_key();
     let mut served = first_devices;
     served.add(id(2), sibling).unwrap();
@@ -250,7 +245,10 @@ async fn a_conflict_the_recovery_meets_ends_with_one_merged_v_plus_1_and_no_revo
     // identity with its bundle at the node.
     let own = recovered.identity.published_records().unwrap().unwrap();
     assert_eq!(own.device_list().version(), 4);
-    assert_eq!(own.device_list().devices().active_key(id(3)), Some(own_key));
+    assert_eq!(
+        own.device_list().devices().active_key(sdk_device(id(3))),
+        Some(sdk_key(&own_key))
+    );
     assert!(own.is_settled());
     assert_eq!(recovered.published.one_time_prekeys_stored, 5);
     let account_id = account_of(&scene.first.seed).account_id().unwrap();
@@ -447,15 +445,12 @@ async fn a_finishing_that_meets_a_conflict_nothing_explains_signs_once_and_keeps
 
 /// A list at version 9 that lists only the first device, signed by `seed`.
 fn forged_v9(seed: &str, first: &FirstDevice) -> Vec<u8> {
-    let devices = first
-        .identity
-        .published_records()
-        .unwrap()
-        .unwrap()
-        .device_list()
-        .devices()
-        .clone();
-    sign(seed, 9, &devices)
+    let records = first.identity.published_records().unwrap().unwrap();
+    sign(
+        seed,
+        9,
+        &lower_devices(records.kept_list(), &account_of(&first.seed)),
+    )
 }
 
 /// The node serves `forged` after the `CONFLICT`: the recovery must believe
@@ -622,7 +617,7 @@ async fn a_merge_never_lists_the_recovering_key_beside_another_active_key_under_
     assert!(!recovered_path(&directory).exists());
 }
 
-const LIST_PUBLISH: Op = Op::PublishRecord(RecordKind::DeviceList);
+const LIST_PUBLISH: Op = Op::PublishRecord(WireRecordKind::DeviceList);
 
 /// Rules under which siblings publish just before each of the first three
 /// `DeviceList`s of the device (`lists`, in order), so the node answers `STALE`
@@ -635,7 +630,7 @@ fn racing(lists: [Vec<u8>; 3]) -> Vec<Rule> {
             Rule::on(LIST_PUBLISH)
                 .call(number)
                 .precedes(DirectoryRequest::PublishRecord {
-                    kind: RecordKind::DeviceList,
+                    kind: WireRecordKind::DeviceList,
                     record,
                 })
         })
@@ -654,15 +649,8 @@ async fn a_recovery_signs_at_most_the_bound_in_all_when_stale_rounds_end_in_a_co
     // Three genuine newer lists, one published before each of the first three
     // publications of the device: v2 adds a sibling under id 3, v3 another
     // under id 4, v4 another under id 5. The device chose id 2 and keeps it.
-    let mut v2 = scene
-        .first
-        .identity
-        .published_records()
-        .unwrap()
-        .unwrap()
-        .device_list()
-        .devices()
-        .clone();
+    let records = scene.first.identity.published_records().unwrap().unwrap();
+    let mut v2 = lower_devices(records.kept_list(), &account_of(&scene.first.seed));
     v2.add(id(3), fresh_key()).unwrap();
     let mut v3 = v2.clone();
     v3.add(id(4), fresh_key()).unwrap();

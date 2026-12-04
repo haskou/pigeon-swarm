@@ -18,9 +18,12 @@
 
 use crate::support::faulty::{FaultPlan, Rule};
 use pigeon_crypto::{identity_records::device_list::DeviceSet, mothers};
-use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_proto::directory::{
+    DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind as WireRecordKind,
+};
 use pigeon_sdk::{
-    OwnDeviceState, OwnExitError, Profile, ProfileError, ReconcileError, RevocationError,
+    OwnDeviceState, OwnExitError, Profile, ProfileError, ReconcileError, RecordKind,
+    RevocationError,
     error::{SdkError, TransportError},
 };
 
@@ -58,7 +61,7 @@ fn swap_publish(other: Vec<u8>) -> Rule {
     Rule::on(LIST_PUBLISH)
         .every()
         .substitutes(DirectoryRequest::PublishRecord {
-            kind: RecordKind::DeviceList,
+            kind: WireRecordKind::DeviceList,
             record: other,
         })
 }
@@ -562,7 +565,7 @@ async fn a_sibling_list_at_the_same_version_that_revokes_the_key_is_not_this_cal
     let plan = FaultPlan::default();
     // The devices of the kept list, each key under its `added_at`, as a sibling
     // that read that list copies them.
-    let mut sibling = scene.kept().devices().clone();
+    let mut sibling = scene.kept_devices();
     sibling.revoke(&scene.key_b).unwrap();
     let sibling_bytes = support::signed_device_list(&scene.account, 3, &sibling);
     plan.begin([swap_publish(sibling_bytes.clone())]);

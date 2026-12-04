@@ -30,6 +30,7 @@ use pigeon_store::{
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::error::SdkError;
+use crate::identifiers::AccountId as SdkAccountId;
 use crate::identifiers::{DeviceAuthPublicKey, DeviceId};
 use crate::profile::{Profile, wall_clock::unix_seconds};
 
@@ -40,8 +41,8 @@ pub struct ContactDeviceNotice(StoreContactDeviceNotice);
 impl ContactDeviceNotice {
     /// The contact whose device was removed.
     #[must_use]
-    pub const fn account_id(&self) -> &AccountId {
-        self.0.account_id()
+    pub fn account_id(&self) -> SdkAccountId {
+        SdkAccountId::from_crypto(*self.0.account_id())
     }
 
     /// The id the removed device had in the contact's list.
@@ -72,8 +73,8 @@ pub struct ContactDevicesRemoved(StoreContactDevicesRemoved);
 impl ContactDevicesRemoved {
     /// The contact whose devices were removed.
     #[must_use]
-    pub const fn account_id(&self) -> &AccountId {
-        self.0.account_id()
+    pub fn account_id(&self) -> SdkAccountId {
+        SdkAccountId::from_crypto(*self.0.account_id())
     }
 
     /// How many removed devices the notice counts, at least 1, as it was read; it saturates at

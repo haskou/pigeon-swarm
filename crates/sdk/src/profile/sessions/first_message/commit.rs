@@ -113,7 +113,7 @@ impl ProfileInbox<'_> {
         let bound = match (refusal, remote) {
             (Some(refusal), _) => Err(refusal),
             (None, Err(no_holder)) => Err(no_holder),
-            (None, Ok(remote)) => SessionPeer::new(contact.identity_doc().keys(), &remote)
+            (None, Ok(remote)) => SessionPeer::new(contact.identity_doc_crypto().keys(), &remote)
                 .map_err(CoreError::from)
                 .and_then(|peer| pending.bind(&peer))
                 .map(|bound| (bound, remote))

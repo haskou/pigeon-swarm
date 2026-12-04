@@ -144,7 +144,8 @@ fn generate(
         identity,
         registration_id.get(),
         device_id,
-        (&signed, &kyber),
+        &signed,
+        &kyber,
         one_time.as_ref().map(|(id, public, _)| OneTimePart {
             id: u32::from(*id),
             key: *public,
@@ -214,13 +215,14 @@ const fn id_other_than(drawn: u32, avoided: u32) -> u32 {
     if drawn >= avoided { drawn + 1 } else { drawn }
 }
 
-/// The bundle that publishes the static pair `pair` of the device, signed by
-/// `identity`, with `one_time` as its one-time prekey (or none).
+/// The bundle that publishes the static pair `signed` and `kyber` of the device,
+/// signed by `identity`, with `one_time` as its one-time prekey (or none).
 fn static_bundle(
     identity: &IdentityPrivateKey,
     registration_id: u32,
     device_id: DeviceId,
-    pair: (&SignedPrekeySecret, &KyberPrekeySecret),
+    signed: &SignedPrekeySecret,
+    kyber: &KyberPrekeySecret,
     one_time: Option<OneTimePart>,
 ) -> Result<PublicBundle, CryptoError> {
     let identity_public = identity.public_key()?;
@@ -228,8 +230,8 @@ fn static_bundle(
         registration_id,
         device_id,
         one_time,
-        signed: pair.0.bundle_part(),
-        kyber: pair.1.bundle_part(),
+        signed: signed.bundle_part(),
+        kyber: kyber.bundle_part(),
         identity: identity_public,
     })?;
     Ok(PublicBundle::new(bundle, identity_public, device_id, None))

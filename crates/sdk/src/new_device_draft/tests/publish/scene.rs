@@ -132,7 +132,7 @@ impl Scene {
 
     async fn serve_record(&self, kind: RecordKind, bytes: Vec<u8>) {
         DirectoryClient::new(self.node.clone())
-            .publish_record(kind, bytes, crate::port::SendPermit::for_test())
+            .publish_record_proto(kind, bytes, crate::port::SendPermit::for_test())
             .await
             .unwrap();
     }
@@ -272,7 +272,7 @@ impl Scene {
     pub(super) async fn other_node_listing(&self, version: u64) -> Node {
         let other = Node::new(b"another node");
         DirectoryClient::new(other.clone())
-            .publish_record(
+            .publish_record_proto(
                 RecordKind::DeviceList,
                 self.list(version, false),
                 crate::port::SendPermit::for_test(),
@@ -328,7 +328,7 @@ impl Contact {
     /// The node serves this contact's `IdentityDoc`.
     pub(super) async fn publish_identity_doc_to(&self, node: &Node) {
         DirectoryClient::new(node.clone())
-            .publish_record(
+            .publish_record_proto(
                 RecordKind::IdentityDoc,
                 self.doc_bytes.clone(),
                 crate::port::SendPermit::for_test(),

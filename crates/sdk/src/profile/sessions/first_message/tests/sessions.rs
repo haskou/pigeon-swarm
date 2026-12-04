@@ -119,7 +119,7 @@ async fn party_as_device(word: &str, one_time_prekeys: usize, device_id: u8) -> 
         .unwrap();
     let (identity_doc, device_list) = (records.identity_doc.clone(), records.device_list.clone());
     served
-        .publish_record(
+        .publish_record_proto(
             RecordKind::IdentityDoc,
             records.identity_doc,
             crate::port::SendPermit::for_test(),
@@ -127,7 +127,7 @@ async fn party_as_device(word: &str, one_time_prekeys: usize, device_id: u8) -> 
         .await
         .unwrap();
     served
-        .publish_record(
+        .publish_record_proto(
             RecordKind::DeviceList,
             records.device_list,
             crate::port::SendPermit::for_test(),
@@ -162,10 +162,10 @@ impl Party {
     /// the list the profile published.
     fn remote(&self) -> RemoteDevice {
         self.profile
-            .published_records(&self.account_id())
+            .published_records_crypto(&self.account_id())
             .unwrap()
             .unwrap()
-            .device_list()
+            .device_list_crypto()
             .active_device(self.account.device_id())
             .unwrap()
     }
@@ -471,7 +471,7 @@ async fn a_row_copied_under_the_address_of_another_device_is_refused() {
     let mut carol = party("carol", 3).await;
     alice
         .profile
-        .accept_contact(&carol.account_id(), &carol.identity_doc, &carol.device_list)
+        .accept_contact_crypto(&carol.account_id(), &carol.identity_doc, &carol.device_list)
         .unwrap();
     send(&alice, &mut bob, b"to bob").await.unwrap();
     let bobs_row = alice.row_for(&bob).unwrap();
@@ -514,7 +514,7 @@ async fn a_device_the_held_list_revokes_gets_no_send_on_its_send_ready_record() 
     let revoking = test_signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
     alice
         .profile
-        .accept_contact(&bob.account_id(), &bob.identity_doc, &revoking)
+        .accept_contact_crypto(&bob.account_id(), &bob.identity_doc, &revoking)
         .unwrap();
     assert!(alice.row_for(&bob).is_none(), "the revocation took the row");
     // The row back under the revoked key, as a restored file would hold it: the
@@ -582,7 +582,12 @@ fn a_first_message_stores_its_session_with_the_contact_and_the_spent_prekey() {
             .len(),
         1
     );
-    assert!(restarted.contact(&alice.account_id()).unwrap().is_some());
+    assert!(
+        restarted
+            .contact_crypto(&alice.account_id())
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(restarted.held_one_time_prekey_ids().unwrap().len(), 2);
 }
 
@@ -613,7 +618,12 @@ fn a_first_message_that_loses_the_prekey_swap_stores_no_session_and_no_contact()
         0,
         "the session of a rolled-back transaction is not stored"
     );
-    assert!(restarted.contact(&alice.account_id()).unwrap().is_none());
+    assert!(
+        restarted
+            .contact_crypto(&alice.account_id())
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

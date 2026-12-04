@@ -7,7 +7,7 @@
 use pigeon_crypto::error::RecordError;
 
 use super::*;
-use crate::error::{CoreCause, PeerRecordKind, RecordCause};
+use crate::error::{CoreCause, RecordCause};
 use crate::profile::devices::grants::receive::Received;
 use crate::test_broken_records::{BOTH_PARTS, device_list_with_broken, identity_doc_with_broken};
 
@@ -31,7 +31,7 @@ fn bob_holding_a_newer_identity_doc(alice: &Sender) -> Receiver {
             .unwrap()
     });
     bob.profile
-        .accept_contact(&alice.account_id(), &doc_two, &alice.device.list_bytes)
+        .accept_contact_crypto(&alice.account_id(), &doc_two, &alice.device.list_bytes)
         .unwrap();
     bob
 }
@@ -57,7 +57,7 @@ fn bob_holding_a_newer_device_list(alice: &Sender) -> Receiver {
         crate::test_signing::device_list(signer, FIRST_VERSION + 1, &devices).unwrap()
     });
     bob.profile
-        .accept_contact(&alice.account_id(), &alice.device.doc_bytes, &list_two)
+        .accept_contact_crypto(&alice.account_id(), &alice.device.doc_bytes, &list_two)
         .unwrap();
     bob
 }
@@ -105,8 +105,11 @@ fn an_older_attached_identity_doc_with_a_flipped_signature_is_refused_and_stores
         assert_refused_as_a_bad_signature(refused);
         assert_eq!(sorted(bob.held_ids()), sorted(published));
         assert_eq!(
-            bob.contact_of(&alice).unwrap().identity_doc().version(),
-            held_before.identity_doc().version()
+            bob.contact_of(&alice)
+                .unwrap()
+                .identity_doc_crypto()
+                .version(),
+            held_before.identity_doc_crypto().version()
         );
     }
 }
@@ -176,9 +179,12 @@ fn second_is_revoked_in(
     contact: &StoredContact,
     second: &(DeviceAuthKey, pigeon_crypto::device::DeviceId),
 ) -> bool {
-    contact.device_list().active_device(second.1).is_none()
+    contact
+        .device_list_crypto()
+        .active_device(second.1)
+        .is_none()
         && contact
-            .device_list()
+            .device_list_crypto()
             .devices()
             .status(&second.0.public_key().unwrap())
             .is_some()
@@ -192,7 +198,7 @@ fn an_older_attached_device_list_that_teaches_with_a_flipped_signature_is_refuse
         let second = second_device();
         let bob = receiver(3);
         bob.profile
-            .accept_contact(
+            .accept_contact_crypto(
                 &alice.account_id(),
                 &alice.device.doc_bytes,
                 &alices_pair_list(&alice, FIRST_VERSION + 1, &second, false),
@@ -228,7 +234,7 @@ fn an_attached_fork_that_teaches_is_stored_then_refused_and_spends_no_prekey() {
     let second = second_device();
     let bob = receiver(3);
     bob.profile
-        .accept_contact(
+        .accept_contact_crypto(
             &alice.account_id(),
             &alice.device.doc_bytes,
             &alices_pair_list(&alice, FIRST_VERSION, &second, false),
@@ -246,7 +252,7 @@ fn an_attached_fork_that_teaches_is_stored_then_refused_and_spends_no_prekey() {
         matches!(
             refused,
             Err(ReceiveError::Records(SdkError::PeerEquivocation {
-                kind: PeerRecordKind(pigeon_proto::directory::RecordKind::DeviceList)
+                kind: crate::identifiers::RecordKind::DeviceList
             }))
         ),
         "{:?}",
@@ -289,7 +295,7 @@ fn what_an_attached_older_list_taught_is_stored_when_the_message_finds_no_holder
         crate::test_signing::device_list(signer, FIRST_VERSION + 1, &held_devices).unwrap()
     });
     bob.profile
-        .accept_contact(&alice.account_id(), &alice.device.doc_bytes, &held_two)
+        .accept_contact_crypto(&alice.account_id(), &alice.device.doc_bytes, &held_two)
         .unwrap();
     // Version 1, attached: Alice's device active, the second revoked. It
     // teaches the revocation of the second device and gives no holder to Alice.
@@ -329,7 +335,7 @@ fn what_an_attached_older_list_taught_is_stored_when_the_binding_is_refused() {
         crate::test_signing::device_list(signer, FIRST_VERSION + 1, &held_devices).unwrap()
     });
     bob.profile
-        .accept_contact(&alice.account_id(), &alice.device.doc_bytes, &held_two)
+        .accept_contact_crypto(&alice.account_id(), &alice.device.doc_bytes, &held_two)
         .unwrap();
     // Version 1, attached: it revokes the second device and lists Alice's key
     // at her id, but the held list decides who holds the id, so the message
@@ -360,7 +366,7 @@ fn an_attached_forged_identity_doc_does_not_stop_its_list_when_the_contact_is_he
         let second = second_device();
         let bob = receiver(3);
         bob.profile
-            .accept_contact(
+            .accept_contact_crypto(
                 &alice.account_id(),
                 &alice.device.doc_bytes,
                 &alices_pair_list(&alice, FIRST_VERSION + 1, &second, false),
@@ -417,7 +423,7 @@ fn foreign_pq() -> pigeon_crypto::identity_pq::IdentityPqKey {
 fn bob_holding(alice: &Sender) -> Receiver {
     let bob = receiver(3);
     bob.profile
-        .accept_contact(
+        .accept_contact_crypto(
             &alice.account_id(),
             &alice.device.doc_bytes,
             &alice.device.list_bytes,
@@ -428,7 +434,7 @@ fn bob_holding(alice: &Sender) -> Receiver {
 
 fn changed(bob: &Receiver, alice: &Sender) -> bool {
     bob.profile
-        .contact_trust(&alice.account_id())
+        .contact_trust_crypto(&alice.account_id())
         .unwrap()
         .changed()
 }
@@ -499,7 +505,7 @@ fn a_conflicting_attached_doc_beside_a_list_that_teaches_is_marked_with_the_revo
     let second = second_device();
     let bob = receiver(3);
     bob.profile
-        .accept_contact(
+        .accept_contact_crypto(
             &alice.account_id(),
             &alice.device.doc_bytes,
             &alices_pair_list(&alice, FIRST_VERSION + 1, &second, false),

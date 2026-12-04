@@ -11,7 +11,6 @@
 //! leaves with the decision on every exit ([`Accepted`]).
 
 use pigeon_crypto::{account::AccountId, error::RecordError};
-use pigeon_proto::directory::RecordKind;
 
 use super::{
     StoredContact,
@@ -19,7 +18,7 @@ use super::{
     doc::{AcceptedDoc, route_doc},
     route::{AcceptedList, Routed, route_list},
 };
-use crate::error::{PeerRecordKind, RecordCause, SdkError};
+use crate::error::{RecordCause, SdkError};
 
 /// Where the records an acceptance decides on come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,7 +107,7 @@ pub(crate) fn accept_served_list(
     accept_routed(
         Source::Served,
         Some(held),
-        held.account_id(),
+        held.account_id_crypto(),
         Ok(AcceptedDoc::held(held)),
         device_list_bytes,
     )
@@ -227,7 +226,7 @@ fn decide(source: Source, routed: Routed) -> Result<Outcome, SdkError> {
             accepted,
             learned: true,
             refusal: fork.then_some(SdkError::PeerEquivocation {
-                kind: PeerRecordKind(RecordKind::DeviceList),
+                kind: crate::identifiers::RecordKind::DeviceList,
             }),
         }),
         Routed::NothingNew { kept, stale: None } => Ok(Outcome::Keep(kept)),

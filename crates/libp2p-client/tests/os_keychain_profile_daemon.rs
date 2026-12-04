@@ -38,14 +38,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pigeon_crypto::clock::timeout;
-use pigeon_crypto::{account::AccountId, device::DeviceId};
+use pigeon_crypto::device::DeviceId;
 use pigeon_libp2p_client::{
     Libp2pConnector,
     libp2p_node::{ClassU, Libp2pNode},
 };
 use pigeon_platform::timer::TokioTimer;
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
-use pigeon_proto::directory::RecordKind;
+use pigeon_sdk::AccountId;
+use pigeon_sdk::RecordKind;
 use pigeon_sdk::profile::{KeyProtection, KeyStoreClass};
 use pigeon_sdk::{
     DeviceAccount, InboxOutcome, PublishRequest,

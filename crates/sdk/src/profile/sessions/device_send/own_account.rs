@@ -79,7 +79,7 @@ impl Profile {
     /// the records.
     pub(in crate::profile) fn sibling_records(&self) -> Result<PublishedRecords, SdkError> {
         let records = self
-            .published_records(&self.account_id)?
+            .published_records_crypto(&self.account_id)?
             .ok_or(SdkError::OwnRecordsNotPublished)?;
         let _ = records.records_to_hand_out()?;
         Ok(records)

@@ -251,3 +251,13 @@ fn a_stored_schedule_that_does_not_decode_is_an_error_and_is_left_as_it_is() {
     );
     assert_eq!(mark_bytes(&scene), b"not a mark");
 }
+
+#[test]
+fn the_count_of_due_rounds_is_nothing_before_the_deadline_and_one_round_after_it() {
+    let (scene, _, _) = scene_with_a_pending_round();
+    assert_eq!(scene.profile.due_rotation_round_count(), Ok(0));
+
+    scene.clock.advance(Duration::from_secs(TWO_DAYS));
+
+    assert_eq!(scene.profile.due_rotation_round_count(), Ok(1));
+}

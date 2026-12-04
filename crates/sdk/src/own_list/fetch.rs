@@ -39,7 +39,7 @@ pub(crate) async fn fetch_served<N: DirectoryNode>(
         ) => return Err(OwnListError::DeviceListMissing(error)),
         Err(error) => return Err(error.into()),
     };
-    let observed = served.observe(profile, subject.account_id, subject.keys)?;
+    let observed = served.observe_crypto(profile, subject.account_id, subject.keys)?;
     VerifiedOwnList::verify(observed.into_bytes(), subject.keys)
         .map_err(OwnListError::ServedInvalid)
 }

@@ -105,7 +105,7 @@ async fn the_linked_device_holds_the_list_that_listed_it_exactly_as_the_node_ser
     let verified =
         VerifiedDeviceList::verify(linked.device_list_bytes(), scene.existing.doc.keys(), None)
             .expect("the kept bytes verify as the list that listed the device");
-    assert_eq!(verified.version(), linked.device_list().version());
+    assert_eq!(verified.version(), linked.device_list_crypto().version());
     assert_eq!(
         linked.device_id(),
         SdkDeviceId::from_crypto(DeviceId::new(2).unwrap())

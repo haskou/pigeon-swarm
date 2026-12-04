@@ -118,9 +118,12 @@ async fn reconcile_after_a_linking_that_did_not_settle_revokes_the_offered_key_a
     let (created, mut directory) = published().await;
     let profile = &created.identity.profile;
     let account_id = created.identity.account.account_id().unwrap();
-    let held = profile.published_records(&account_id).unwrap().unwrap();
+    let held = profile
+        .published_records_crypto(&account_id)
+        .unwrap()
+        .unwrap();
     let offered = new_key();
-    let mut devices = held.device_list().devices().clone();
+    let mut devices = held.device_list_crypto().devices().clone();
     devices.add(DeviceId::new(2).unwrap(), offered).unwrap();
     let seed = crate::test_seed::from_provisioning(created.seed.as_bytes()).unwrap();
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
@@ -168,7 +171,7 @@ async fn a_list_the_node_serves_is_observed_when_reconcile_fetches_it() {
     let (created, mut directory) = published().await;
     let other = new_key();
     directory
-        .publish_record(
+        .publish_record_proto(
             RecordKind::DeviceList,
             list_with(&created, 2, &[(2, other)]),
             crate::port::SendPermit::for_test(),

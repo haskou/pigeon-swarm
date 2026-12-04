@@ -103,7 +103,9 @@ pub use handle::{
     LinkingStatus, OfferId, OfferStarted, OutgoingText, OutgoingTextError, ReceiverId,
 };
 pub use identifiers::{
-    DeviceAuthPublicKey, DeviceFingerprint, DeviceId, NetworkId, RegistrationId, SafetyNumber,
+    AccountId, AccountKeys, DeviceAuthPublicKey, DeviceFingerprint, DeviceId, DeviceSet,
+    IdentityPqPublicKey, IdentityPublicKey, LinkingTemporaryId, NetworkId, RecordKind,
+    RegistrationId, RemoteDevice, SafetyNumber, VerifiedDeviceList, VerifiedIdentityDoc,
 };
 pub use identity::{
     AccountCreation, Confirmation, ConfirmedIdentity, DeviceIdentity, PendingIdentity,

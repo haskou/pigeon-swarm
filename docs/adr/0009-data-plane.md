@@ -5,8 +5,8 @@
   ADR 0003. The private-network performance shortfall of section 3 is a known gap, not a pass.
   The project owner signed off (ADR 0003 §6): QUIC on a private network is optional per
   network, off by default, and turning it on shows a warning of what it reveals; the default "off" is confirmed (2.4).
-- Spec: the configuration, the conditions of 2.5 and the E1 values are not built yet; also `docs/architecture/v1-design.md` §4.2.1 and §4.3
-  (the transports), §4.2.7 (the QUIC switch and its default), §1 (decision-log row "S7 definitions"), §7.1 point 7, §8 (S7), §9
+- Spec: the configuration, the conditions of 2.5 and the E1 values are not built yet; also `docs/architecture/v1-design.md` §4.3
+  (the transports), §4.2.7 (the QUIC switch and its default), §7.1 point 7, §9
 - Inputs: spike S7 report (not in the public tree; its section 5 is the proposal this ADR adopts), the membership gate and its checks (not built yet),
   ADR 0003 section 3.3.1, ADR 0003 section 3.6, ADR 0003 §3.3.1 (the residual), spike S3 report
 - Evidence: spike code `spikes/s7/` (throwaway, not in the public tree, never imported by a product crate), raw results

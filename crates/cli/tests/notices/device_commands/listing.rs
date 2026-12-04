@@ -9,7 +9,7 @@ use pigeon_crypto::{
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::device_list::{DeviceSet, observation::observed_set::ObservedSet},
 };
-use pigeon_sdk::{DeviceAccount, DeviceFingerprint, OwnDeviceRow, OwnDeviceState, RegistrationId};
+use pigeon_sdk::{DeviceFingerprint, OwnDeviceRow, OwnDeviceState};
 
 use super::{
     Fixture, Input, Known, PASSWORD, assert_served, devices, kept_version, linked_account,
@@ -241,11 +241,13 @@ fn observe_without_adopting(fixture: &Fixture) {
                 .await
                 .unwrap(),
         );
+        let account_id = crate::notice_support::sdk_account_of(&keys);
+        let records = profile.published_records(&account_id).unwrap().unwrap();
         directory
-            .fetch_device_list(*keys.account_id().as_bytes())
+            .fetch_device_list(*account_id.as_bytes())
             .await
             .unwrap()
-            .observe(&profile, keys.account_id(), &keys)
+            .observe(&profile, &account_id, records.identity_doc().keys())
             .unwrap();
     });
 }
@@ -273,13 +275,9 @@ fn the_rows_of_the_sdk_say_active_standby_revoked_and_removed_and_mark_only_the_
     let mut keys: Vec<DeviceAuthPublicKey> = (0..5).map(|_| new_key()).collect();
     keys.sort_by_key(DeviceAuthPublicKey::serialize);
     let [small, large, own, gone, spare] = [0, 1, 2, 3, 4].map(|index| keys[index]);
-    let account_id = DeviceAccount::from_seed_bytes(
-        pigeon_crypto::mothers::provisioning_a(),
-        RegistrationId::generate(),
-    )
-    .unwrap()
-    .account_id()
-    .unwrap();
+    let account_id = *pigeon_crypto::mothers::account_keys_a()
+        .unwrap()
+        .account_id();
     let observed = ObservedSet::empty(account_id);
 
     let mut first = DeviceSet::new();

@@ -171,7 +171,9 @@ impl Profile {
         basis: &ReadContact,
         network: &NetworkId,
     ) -> Result<Result<WriteGrant, CoreGrantRefusal>, SdkError> {
-        if let Err(refusal) = self.seal_refusal(peer, basis.contact.identity_doc(), network)? {
+        if let Err(refusal) =
+            self.seal_refusal(peer, basis.contact.identity_doc_crypto(), network)?
+        {
             return Ok(Err(refusal));
         }
         // The gate saw an own mailbox in `network`, so the record is there; a

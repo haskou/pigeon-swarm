@@ -14,6 +14,7 @@ use super::{
     error::RecoveryError,
     fetch::{fetch_if_held, fetch_list_if_held},
 };
+use crate::identifiers::AccountId as SdkAccountId;
 use crate::{
     directory::{DirectoryClient, FetchKind},
     error::{RecordCause, SdkError},
@@ -46,8 +47,8 @@ impl RecoveryCandidate {
     /// The account the seed derives, to show the user before the device is
     /// activated (the safety number is shown by the verification flow, F09).
     #[must_use]
-    pub const fn account_id(&self) -> &AccountId {
-        &self.account_id
+    pub fn account_id(&self) -> SdkAccountId {
+        SdkAccountId::from_crypto(self.account_id)
     }
 
     /// The networks the account's `IdentityDoc` lists.

@@ -19,17 +19,21 @@
 // `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::support::ids::lower_devices;
+use pigeon_proto::directory::RecordKind as WireRecordKind;
+use pigeon_sdk::AccountId;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use crate::support::faulty::{FaultPlan, Faulty, Op, Rule};
 use pigeon_core::account::Account;
 use pigeon_crypto::{
-    account::AccountId, identity_records::RecordSigner, mothers, registration_id::RegistrationId,
+    identity_records::RecordSigner, mothers, registration_id::RegistrationId,
     safety_number::SafetyNumber,
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::directory::{DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
+use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
     ContactCard, DeviceAccount, InboxOutcome, Messenger, NodeRoles, Profile, PublishRequest,
     Receiver,
@@ -158,14 +162,12 @@ impl Person {
     /// a `DeviceList` of the same devices that only those keys verify (finding
     /// F1).
     fn conflict_records(&self) -> (Vec<u8>, Vec<u8>) {
-        let devices = self
+        let records = self
             .profile
             .published_records(&self.account_id)
             .unwrap()
-            .unwrap()
-            .device_list()
-            .devices()
-            .clone();
+            .unwrap();
+        let devices = lower_devices(records.kept_list(), &self.account);
         let list = RecordSigner::conflicting_device_list_for_tests(
             &self.account.identity().unwrap(),
             self.account.keys().unwrap(),
@@ -247,8 +249,8 @@ fn hostile_rules(account_id: [u8; 32], identity_doc: Vec<u8>, device_list: Vec<u
             .answers(DirectoryResponse::FetchRecord { record })
     };
     [
-        plant(RecordKind::IdentityDoc, identity_doc),
-        plant(RecordKind::DeviceList, device_list),
+        plant(WireRecordKind::IdentityDoc, identity_doc),
+        plant(WireRecordKind::DeviceList, device_list),
     ]
 }
 

@@ -36,10 +36,10 @@ fn keeping_a_sibling() -> (Scene, DeviceAuthPublicKey, DeviceSet, u64) {
 fn kept_devices(scene: &Scene) -> DeviceSet {
     scene
         .profile
-        .published_records(&scene.account_id())
+        .published_records_crypto(&scene.account_id())
         .unwrap()
         .unwrap()
-        .device_list()
+        .device_list_crypto()
         .devices()
         .clone()
 }

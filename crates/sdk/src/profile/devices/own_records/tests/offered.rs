@@ -64,7 +64,7 @@ fn list_of(person: &Person, version: u64, others: &[(u8, &DeviceAuthPublicKey, b
 /// The list verified as a node would serve it to this account.
 fn verified(profile: &crate::profile::Profile, person: &Person, bytes: &[u8]) -> VerifiedOwnList {
     let kept = held(profile, person);
-    VerifiedOwnList::verify(bytes.to_vec(), kept.identity_doc().keys()).unwrap()
+    VerifiedOwnList::verify(bytes.to_vec(), kept.identity_doc_crypto().keys()).unwrap()
 }
 
 fn offered(profile: &crate::profile::Profile) -> OfferedKeys {
@@ -182,7 +182,7 @@ fn keeping_a_list_that_offers_a_key_records_the_key_and_it_survives_a_restart() 
     assert!(offered(&profile).contains(&key));
     let restarted = disk.open();
     assert!(offered(&restarted).contains(&key), "the file keeps it");
-    assert_eq!(held(&restarted, &alice).device_list().version(), 2);
+    assert_eq!(held(&restarted, &alice).device_list_crypto().version(), 2);
 }
 
 #[test]
@@ -507,7 +507,7 @@ fn a_damaged_record_of_offered_keys_stops_the_base_and_the_keep_and_is_not_rewri
         );
         // Handing out the kept list needs the offered keys too: fail closed.
         assert_eq!(
-            profile.published_records(&alice.account_id()).err(),
+            profile.published_records_crypto(&alice.account_id()).err(),
             malformed,
             "{name}: records"
         );

@@ -22,7 +22,7 @@ use pigeon_proto::identity_records::{
 };
 
 use super::super::checkpoint::Checkpoint;
-use super::super::entry::{Entry, KeyBytes};
+use super::super::entry::{Entry, KeyBytes, added_at_of};
 use super::error::ObservationError;
 use crate::account::{ACCOUNT_ID_LEN, AccountId};
 use crate::device::DeviceId;
@@ -121,11 +121,11 @@ impl ObservedSet {
     }
 
     /// Whether the set revokes the key of `entry` by its floor alone: it does
-    /// not hold the key, and its floor covers the `added_at` the entry gives
-    /// it (spec section 3.10.4 point 7.2, `Checkpoint::covers`, the rule of
-    /// `DeviceSet::revokes` for a key the set lacks).
+    /// not hold the key, and [`Self::revokes`] says so with the `added_at` the
+    /// entry gives it (spec section 3.10.4 point 7.2).
     pub(super) fn revokes_by_its_floor(&self, entry: &Entry) -> bool {
-        !self.entries.contains_key(&entry.key.serialize()) && self.checkpoint.covers(entry.added_at)
+        !self.entries.contains_key(&entry.key.serialize())
+            && self.revokes(&entry.key, entry.added_at)
     }
 
     /// The account.
@@ -179,22 +179,18 @@ impl ObservedSet {
     /// that key its `added_at` once this device kept a list that omits it.
     #[must_use]
     pub fn added_at(&self, key: &DeviceAuthPublicKey) -> Option<u64> {
-        self.entries
-            .get(&key.serialize())
-            .map(|entry| entry.added_at)
+        added_at_of(&self.entries, key)
     }
 
     /// Whether the set revokes `key`, first listed at `added_at` (the one of
     /// the list that names the key): the set holds it as revoked, or does not
     /// hold it and its floor covers `added_at` (spec section 3.10.4 point 7.2,
-    /// the rule of `DeviceSet::revokes`). A key the set holds as listed is
+    /// `Checkpoint::revokes`). A key the set holds as listed is
     /// not revoked, whatever its floor. The set only denies: a `false` never
     /// admits a key.
     #[must_use]
     pub fn revokes(&self, key: &DeviceAuthPublicKey, added_at: u64) -> bool {
-        self.entries
-            .get(&key.serialize())
-            .map_or(self.checkpoint.covers(added_at), Entry::is_revoked)
+        self.checkpoint.revokes(&self.entries, key, added_at)
     }
 
     /// Every key the set holds as revoked, in ascending key order: the keys

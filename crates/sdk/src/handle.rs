@@ -33,7 +33,7 @@ mod wire;
 
 use std::{future::Future, sync::Arc, time::Duration};
 
-use pigeon_crypto::{account::AccountId, clock::Clock};
+use pigeon_crypto::clock::Clock;
 use tokio::sync::{mpsc, oneshot};
 
 pub use self::error::HandleError;
@@ -58,6 +58,7 @@ use self::{
 use crate::{
     ContactCard, InboxOutcome, NetworkId, NodeRoles, PendingRotation, RecheckSettings,
     error::TransportError,
+    identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
     messenger::{AddedContact, RotationRunReport, SendReport},
     own_recheck::NetworkNodes,

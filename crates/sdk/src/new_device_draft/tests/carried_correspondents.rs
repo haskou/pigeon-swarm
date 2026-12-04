@@ -62,9 +62,13 @@ fn activation_writes_the_carried_set_with_the_grants_in_one_transaction() {
 
     let profile = activate_facts(&draft, &facts, &database_path(&directory)).unwrap();
 
-    assert!(profile.is_correspondent(&friend).unwrap());
-    assert!(profile.is_correspondent(&other).unwrap());
-    assert!(!profile.is_correspondent(&account_of(NOT_CARRIED)).unwrap());
+    assert!(profile.is_correspondent_crypto(&friend).unwrap());
+    assert!(profile.is_correspondent_crypto(&other).unwrap());
+    assert!(
+        !profile
+            .is_correspondent_crypto(&account_of(NOT_CARRIED))
+            .unwrap()
+    );
     assert_eq!(profile.received_grants().unwrap().len(), 1);
     let fanout = profile.pending_fanouts().unwrap();
     let fanned_out: Vec<[u8; 32]> = fanout
@@ -124,7 +128,11 @@ fn a_provisioning_without_correspondents_stores_none() {
 
     let profile = activate_facts(&draft, &facts, &database_path(&directory)).unwrap();
 
-    assert!(!profile.is_correspondent(&account_of(FRIEND)).unwrap());
+    assert!(
+        !profile
+            .is_correspondent_crypto(&account_of(FRIEND))
+            .unwrap()
+    );
     let fanout = profile.pending_fanouts().unwrap();
     assert!(
         fanout.records.is_empty(),

@@ -39,10 +39,10 @@ impl Profile {
         &self,
         device_id: DeviceId,
     ) -> Result<Option<RemoteDevice>, SdkError> {
-        let Some(kept) = self.published_records(&self.account_id)? else {
+        let Some(kept) = self.published_records_crypto(&self.account_id)? else {
             return Ok(None);
         };
-        self.own_holder_in(kept.device_list(), device_id)
+        self.own_holder_in(kept.device_list_crypto(), device_id)
     }
 
     /// The one rule of "who is the holder of `device_id`": the active holder in
@@ -81,8 +81,8 @@ impl Profile {
         key: &DeviceAuthPublicKey,
     ) -> Result<bool, SdkError> {
         let added_at = self
-            .published_records(&self.account_id)?
-            .and_then(|kept| kept.device_list().devices().added_at(key))
+            .published_records_crypto(&self.account_id)?
+            .and_then(|kept| kept.device_list_crypto().devices().added_at(key))
             .unwrap_or(u64::MAX);
         self.own_list_revokes(key, added_at)
     }
@@ -94,8 +94,8 @@ impl Profile {
     /// key.
     fn own_list_revokes(&self, key: &DeviceAuthPublicKey, added_at: u64) -> Result<bool, SdkError> {
         let in_kept_list = self
-            .published_records(&self.account_id)?
-            .is_some_and(|kept| kept.device_list().devices().revokes(key, added_at));
+            .published_records_crypto(&self.account_id)?
+            .is_some_and(|kept| kept.device_list_crypto().devices().revokes(key, added_at));
         let observed = own_device_notices::load_observed_set(&self.database, &self.account_id)
             .map_err(own_store_error)?;
         Ok(in_kept_list || observed.revokes(key, added_at))
@@ -134,6 +134,6 @@ fn kept_revoked_keys(database: &Database, account_id: &AccountId) -> Vec<DeviceA
         return Vec::new();
     };
     PublishedRecords::from_record(account_id, &record)
-        .map(|kept| kept.device_list().devices().revoked())
+        .map(|kept| kept.device_list_crypto().devices().revoked())
         .unwrap_or_default()
 }

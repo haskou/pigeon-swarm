@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Which `pigeon-node` binary the tests run: the path of the prebuilt node, read
-//! from `PIGEON_NODE_BIN` and checked against the target directory. Split from
-//! `node_process.rs` so that the tests of the check run in one test binary
+//! from `PIGEON_NODE_BIN` and checked against the target directory. Its own file,
+//! so that the tests of the check run in one test binary
 //! (`tests/node_binary_path.rs`) and not in every binary that starts a node.
 
 use std::{

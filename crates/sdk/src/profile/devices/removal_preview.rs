@@ -21,6 +21,7 @@ use pigeon_crypto::account::AccountId;
 use pigeon_store::{contacts, own_mailboxes, received_grants, sessions};
 
 use crate::error::SdkError;
+use crate::identifiers::AccountId as SdkAccountId;
 use crate::identifiers::{DeviceAuthPublicKey, DeviceFingerprint, DeviceId};
 use crate::profile::Profile;
 
@@ -63,8 +64,8 @@ pub struct RemovalPreview {
 impl RemovalPreview {
     /// The account of the profile.
     #[must_use]
-    pub const fn account_id(&self) -> &AccountId {
-        &self.account_id
+    pub fn account_id(&self) -> SdkAccountId {
+        SdkAccountId::from_crypto(self.account_id)
     }
 
     /// The fingerprint of the device key the exit would revoke.

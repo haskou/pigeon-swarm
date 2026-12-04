@@ -2,9 +2,9 @@
 //! `StepFour` holds the handle, not a core account (E0308). The probe names a
 //! core account on purpose.
 use pigeon_core::account::Account;
-use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
 use pigeon_sdk::{
-    Profile, VerifiedOwnList, directory::DirectoryClient, linking::StepFour, port::DirectoryNode,
+    Profile, VerifiedIdentityDoc, VerifiedOwnList, directory::DirectoryClient, linking::StepFour,
+    port::DirectoryNode,
 };
 
 fn probe<'step, N: DirectoryNode>(

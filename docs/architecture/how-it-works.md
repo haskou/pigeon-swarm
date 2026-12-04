@@ -16,7 +16,7 @@ Read it with three rules in mind:
   section lists the difference.
 - Every paragraph ends with a `Source:` line: the crate and module path that hold the behaviour,
   or the decision record section that fixes the rule. Read those when you need the exact rule.
-- It was checked against the code at commit `a6acca16`. Two guides list what the binaries do
+- It was checked against the code at commit `d9652c08`. Two guides list what the binaries do
   today, flag by flag: [the command-line client](../guide/cli.md) and
   [running a node](../guide/node.md). A test in each binary fails when its guide and its command
   line disagree.
@@ -41,7 +41,7 @@ Eight things a person does, each as plain steps and one diagram. All of them run
 `pigeon-cli`; the desktop and web client is not built (section 8). Each journey names its
 command, links its walk-through in [the command-line guide](../guide/cli.md) and links the
 sections of this page that hold the rules. A step says no more than those sections and the code
-say. The journeys were checked against the code at commit `d738e35a`.
+say. The journeys were checked against the code at commit `d9652c08`.
 
 ### Create an account
 
@@ -371,13 +371,13 @@ Node.js binding for bots is empty.
 | `pigeon-crypto` | Every cryptographic operation: libsignal (pinned to commit `b2a5c30`), ML-DSA-87 (`ml-dsa` 0.1.1), Argon2id (`argon2` 0.5.3), HKDF and SHA-256, and P-256 hash-to-curve for the hardware factor input. No other crate may depend on a cryptographic library. |
 | `pigeon-proto` | The wire types (protobuf through `prost`), their size caps and their one canonical encoding. No cryptography. |
 | `pigeon-core` | Domain logic with no I/O: accounts, envelopes, padding, the first-message frame, the receiving state machine, the rules of the own device list and of write grants. |
-| `pigeon-store` | The client's encrypted local storage: a `SQLCipher` database and the key files next to it. |
+| `pigeon-store` | The client's encrypted local storage: a record backend behind a port, with `SQLCipher` as its one implementation, and the key files next to it. |
 | `pigeon-net` | The `libp2p` codecs of the two node protocols, shared by node and client. |
 | `pigeon-platform` | Operating-system services: the target gate, process hardening, clocks, durable key files, the system key store adapter, terminal input without echo, the profile lock, the data directory check, a memory probe. |
 | `pigeon-win32` | The only crate with Win32 `unsafe` calls, behind safe functions; only `pigeon-platform` uses it. |
 | `pigeon-image` | A pure-Rust image codec; only `pigeon-core` may depend on it, and nothing does yet. |
 | `pigeon-new-device` | The new-device side of device linking: a state machine over ports. It has no edge to `pigeon-store` or `pigeon-platform`, so it holds the account secrets in memory only; only `pigeon-sdk` uses it. |
-| `pigeon-sdk` | The use cases (create, recover, link, revoke, add a contact, send, receive, rotate the mailbox write key) and the ports that reach a node. |
+| `pigeon-sdk` | The use cases (create, recover, link, revoke, add a contact, send, receive, rotate the mailbox write key), the ports that reach a node, and `Handle`, the owned handle a front end holds (below). |
 | `pigeon-libp2p-client` | The `libp2p` adapters of the ports of `pigeon-sdk`. |
 | `pigeon-cli` | The headless client: sixteen commands on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |
 | `pigeon-node` | The node: `libp2p`, the directory of identity records and prekeys, mailboxes, intro queues. |
@@ -392,6 +392,7 @@ flowchart TD
     sdk --> newdev["pigeon-new-device"]
     sdk --> store["pigeon-store"]
     sdk --> core["pigeon-core"]
+    store --> core
     newdev --> core
     core --> crypto["pigeon-crypto"]
     store --> crypto
@@ -415,6 +416,35 @@ stores bytes.
 
 Source: `Cargo.toml` of each crate; [ADR 0004](../adr/0004-crate-graph.md) section 3 (the table
 of allowed edges) and section 13.2 (the rules); `tools/guards/metadata_check.py` (`ALLOWED_EDGES`).
+
+`Profile`, the open profile of `pigeon-sdk`, is not `Sync`, and the messenger that sends and
+receives borrows it, so no async task of a Node.js binding or a desktop client can hold one.
+`Handle` is the type they hold instead. It starts one operating-system thread per profile; that
+thread opens the profile, so the profile never leaves it, and keeps the messenger and every
+receiver. The caller sends one command of a closed list over a bounded queue and waits for the
+reply. The handle gives out no profile, no key and no closure to run on the profile, so what a
+caller can do is the list of commands. Commands run one at a time, in the order they arrive. A
+full queue answers `Busy` and queues nothing. A caller that stops waiting cancels a read, but not
+a send: a message that was read is confirmed to the node only after the caller has it. Only the
+tests of `pigeon-libp2p-client` use the handle today; `pigeon-cli` calls the messenger itself, and
+the front ends that need the handle are not built (section 8).
+
+Inside the same crate two types hold the keys of an open profile. `Vault` holds the root key and has one method per
+use of it (seal or open one family of records); no method returns the key. `DeviceSigner` holds
+the device key, and every signature made with it is a method of `PermittedSigner`, or of the `IntroSigner` that a
+`PermittedSigner` turns into for one proof of the own intro queue. Only
+`Profile::permitted_signer` makes one, and only after the check that this device has not been
+removed (the refusal of [ADR 0027](../adr/0027-own-device-list-change-notice.md) section 2.4).
+Each method takes the permit by value, so a permit serves one call, and it signs a typed
+statement, never bytes. Both types are private to the crate; a lint ban on the methods that return
+a key and a compile-fail test on the way to the signer keep the rest of the crate and the crates
+above it from reaching a key.
+
+Source: `pigeon-sdk` `handle` (`Handle`, `Command`, `Handle::spawn`, `HandleError::Busy`),
+`profile::capability::vault` (`Vault`), `profile::capability::device_signer` (`PermittedSigner`,
+`Profile::permitted_signer`); `crates/sdk/clippy.toml`;
+`crates/libp2p-client/tests/ui/fail/profile_signer_is_crate_private.rs`;
+[ADR 0028](../adr/0028-where-rules-and-ports-live.md) sections 2.5 and 2.9.
 
 Every native binary starts the same way, before it reads its command line: it refuses to start
 on a native target other than Linux, disables core dumps (core limit zero, and
@@ -828,7 +858,9 @@ log), temporary data in memory, `synchronous = EXTRA` and `fullfsync` on.
 `SQLCipher` authenticates each page alone, so an attacker who can write the file and holds an
 older copy could put one old page back. The store therefore tags every record row with an
 HMAC-SHA256 under a key derived from the database key, and keeps a keyed sum over the tags of
-all rows in a head row. Every read checks the tag; every open runs `PRAGMA quick_check` and
+all rows in a head row. The tags and the sum are made above the storage backend, which is a port
+of twelve row operations; `SQLCipher` is its only implementation, and the set of backends is
+closed. Every read checks the tag; every open runs `PRAGMA quick_check` and
 compares the sum. At open, a set of rows that is not the whole set of one committed state is
 refused. An older overflow page passes the open and is refused at the read of its record, which
 then cannot be read or changed. While the profile is open, a writer of the file can make a read
@@ -836,7 +868,7 @@ return an earlier whole value, until the next open refuses the file. Putting bac
 is a rollback that this does not detect: [ADR 0002](../adr/0002-password-kdf.md) section 2.10
 (risk R7) accepts it.
 
-Source: `pigeon-store` `key_files`, `database`; `pigeon-crypto`
+Source: `pigeon-store` `key_files`, `database`, `database::sqlcipher`; `pigeon-crypto`
 `local_protection::database_key`, `local_protection::record_tag`; `pigeon-platform`
 `key_files`, `profile_lock`; [ADR 0002](../adr/0002-password-kdf.md) sections 2.10 to 2.12.
 
@@ -978,7 +1010,7 @@ Source: `pigeon-crypto` `identity_records`, `identity_records::identity_conflict
 section 2.8.
 
 Device lists merge instead of replacing each other. Per device key, the merge keeps the lower device
-id and ORs the revoked flag, so a revocation always wins and a revoked key never comes back. Which
+id and ORs the revoked flag (a key that a list's floor drops also counts as revoked, section 4.1), so a revocation always wins and a revoked key never comes back. Which
 key holds a device id is computed from the merged set: the largest non-revoked key with that id is
 **active**, the others are **standby**. A contact joins every verified list into the one it holds,
 and a list at or below the held version still teaches its revocations. A device id can be reused by
@@ -1140,7 +1172,7 @@ its account: class U (register and read the own mailbox) and class N (directory 
 calls and writes to others), on different nodes when two are reachable. Each connection gets a
 fresh `libp2p` identity, so a peer id does not follow the client between connections.
 
-Source: `pigeon-sdk` `node_roles`, `transport`;
+Source: `pigeon-sdk` `node_roles`; `pigeon-libp2p-client` `transport`;
 [ADR 0021](../adr/0021-mailbox-write-permission.md) section 2.13.1.
 
 ### 5.3 Setting up a session
@@ -1300,7 +1332,7 @@ The node identity is a new Ed25519 key at every start: the peer id and therefore
 change at each restart. Peers come only from `--peer`; there is no discovery, no DHT and no
 replication. The node forwards nothing.
 
-Source: `pigeon-node` `node`, `node::swarm`, `main`; `pigeon-sdk` `transport`.
+Source: `pigeon-node` `node`, `node::swarm`, `main`; `pigeon-libp2p-client` `transport`.
 
 ### 6.2 How a node starts
 
@@ -1348,6 +1380,11 @@ defaults and ranges. The main groups:
   publishes never blocks a fetch.
 - **The `Register` rate.** Per source prefix, 64 at once, then 60 an hour, counted before any
   signature check; per mailbox, 16 accepted registrations at once, then one a minute.
+- **Byte budgets.** Each of the two protocols has a budget of request bytes in flight and a budget
+  of answer bytes in flight, so a flood of large requests cannot hold more than the budget, and one
+  source prefix holds at most an eighth of an answer budget, or one largest answer if that is more. A request that does not fit is
+  answered `INTERNAL` (mailbox) or dropped unanswered (directory) before its body is read or
+  before it runs. The defaults and ranges are in the node guide.
 - **Mailbox jobs.** `Register`, writes and reads run on blocking threads in three classes with
   their own bounds (16, 32, 32); a request that finds its class full is dropped unanswered.
 - **Quotas.** New mailboxes only with `--allow-new-mailboxes` and a `--max-mailboxes`; total
@@ -1424,7 +1461,11 @@ approve-link` on an existing one (`e2e/flows/f06_link_device`).
    device key under the lowest free id and publishes it. The new device waits at most 12
    minutes (on a clock that counts suspended time) for a list that lists its key. Then it
    writes its profile to disk and publishes its bundle and one-time prekeys. Without such a
-   list, it wipes the seed, its keys and its draft profile.
+   list, it wipes the seed, its keys and its draft profile. After a transport error when the
+   existing device publishes that list, it sends no second publication. It fetches the list once:
+   if the list shows the new key, the linking succeeded. If not, or if the fetch fails, the linking
+   ends, and the user has the existing device sign a list that revokes the offered key before a
+   new linking (ADR 0025, R12 and R13).
 
 The seed is sent at step 3, so the comparison at step 4 is a check, not a take-back: someone who
 received the seed holds the account, and only a new account stops them.
@@ -1477,8 +1518,12 @@ Source: `pigeon-sdk` `recovery`, `recovery::activate`, `recovery::finish`,
 
 Every time a device verifies a `DeviceList` of its own account, it compares it with the set of
 devices it has already seen. A device added or revoked that this device did not do itself (and
-the removal of this device) raises a notice, stored in the profile and printed on standard error
-by every command that opens the profile, until the user answers it with `answer-change`. A notice names the device by
+the removal of this device) raises a notice. So does a list that displaces this device: one that
+lists a larger key under this device's id, or this device's key under another id, or lists this
+device's key without revoking a larger key that this device's first observed set already held as
+revoked (ADR 0027 section 2.4, rule (c)). So does a list that carries a key which the observed
+set, full at 1 024 entries, cannot hold. A notice is stored in the profile and printed on standard error
+by every command that opens the profile, until the user answers it with `answer-change`. A notice that names a key shows the device by
 its id and its short fingerprint and says that, if the user did not make the change, someone
 else holds the seed. A device that sees its own key removed signs and sends nothing more for
 the account. When a verified list of a contact gains a revoked key, the profile keeps a notice
@@ -1542,7 +1587,8 @@ Each item is one line; the guides list the details of what the binaries cannot d
 - A persistent node identity, discovery, bootstrap, replication and swarm storage.
 - Private networks, governance and administration.
 - OpenMLS and communities: OpenMLS is not a dependency yet.
-- The desktop and web client, and the Node.js binding.
+- The desktop and web client, and the Node.js binding, the two front ends of the owned handle
+  (section 1).
 
 ## Where the decision records differ from the code
 

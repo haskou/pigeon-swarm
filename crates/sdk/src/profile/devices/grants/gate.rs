@@ -252,7 +252,7 @@ impl Profile {
         let held = self.read_contact(peer)?;
         let listed = held
             .as_ref()
-            .map(|read| read.contact.identity_doc().network_ids());
+            .map(|read| read.contact.identity_doc_crypto().network_ids());
         let accepted_correspondent = self.is_accepted_correspondent(peer)?;
         let own_mailboxes = self.own_mailbox_networks()?;
         Ok(send_refusal(&SendFacts::BeforeRequest {
@@ -293,8 +293,8 @@ impl Profile {
     /// The networks the own `IdentityDoc` of the kept records lists. A record
     /// that cannot be read or verified lists nothing.
     fn own_listed_networks(&self) -> Vec<NetworkId> {
-        match self.published_records(&self.account_id) {
-            Ok(Some(kept)) => kept.identity_doc().network_ids().to_vec(),
+        match self.published_records_crypto(&self.account_id) {
+            Ok(Some(kept)) => kept.identity_doc_crypto().network_ids().to_vec(),
             Ok(None) | Err(_) => Vec::new(),
         }
     }

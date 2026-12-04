@@ -62,7 +62,7 @@ impl OtherHandle {
         // address would ask a node for the list (spec section 3.11.4, rule R4),
         // and the directory of `seal` serves nothing. The list was fetched in
         // the open of `from`; this handle takes that as given.
-        if let Some(contact) = profile.contact(&to.account_id()).unwrap() {
+        if let Some(contact) = profile.contact_crypto(&to.account_id()).unwrap() {
             profile.note_lists_fetched_for_a_test(&contact);
         }
         Self {

@@ -3,7 +3,9 @@
 
 use std::{fmt, time::Duration};
 
-use pigeon_crypto::kdf::{KdfError, UnlockBudget as CryptoUnlockBudget};
+use pigeon_crypto::kdf::UnlockBudget as CryptoUnlockBudget;
+
+use crate::error::KdfCause;
 
 /// The unlock time budget of the raise of the stored Argon2id memory cost: 250 to 3000 ms,
 /// default 1000 ms. A raised `m` must keep the measured Argon2 time, scaled linearly, within it.
@@ -21,9 +23,9 @@ impl UnlockBudget {
     /// A budget read from the configuration file.
     ///
     /// # Errors
-    /// [`KdfError::BudgetOutOfRange`] outside 250..=3000 ms.
-    pub fn new(budget: Duration) -> Result<Self, KdfError> {
-        CryptoUnlockBudget::new(budget).map(Self)
+    /// [`KdfCause`] outside 250..=3000 ms.
+    pub fn new(budget: Duration) -> Result<Self, KdfCause> {
+        CryptoUnlockBudget::new(budget).map(Self).map_err(KdfCause)
     }
 
     /// The budget as a duration.

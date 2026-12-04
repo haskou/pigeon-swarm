@@ -50,8 +50,8 @@ impl Profile {
             joined = joined.merge(list.devices())?;
         }
         let own_key = self.signer().public_key()?;
-        if let Some(kept) = self.published_records(account_id)? {
-            joined = joined.merge(kept.device_list().devices())?;
+        if let Some(kept) = self.published_records_crypto(account_id)? {
+            joined = joined.merge(kept.device_list_crypto().devices())?;
         }
         Ok(OwnKeyStanding::of(joined.status(&own_key)))
     }

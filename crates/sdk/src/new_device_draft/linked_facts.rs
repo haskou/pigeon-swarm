@@ -66,20 +66,20 @@ impl<'a> LinkedFacts<'a> {
             device_id,
             offered_key: linked.draft().device_key().to_crypto(),
             listed_key: linked
-                .device_list()
+                .device_list_crypto()
                 .active_device(device_id)
                 .map(|device| *device.key()),
             grants: linked.provisioning().grants(),
             correspondents: linked.provisioning().correspondents(),
-            networks: linked.provisioning().identity_doc().network_ids(),
-            listed_version: linked.device_list().version(),
-            provisioning_list: linked.provisioning().device_list(),
-            activation_list: linked.device_list(),
+            networks: linked.provisioning().identity_doc_crypto().network_ids(),
+            listed_version: linked.device_list_crypto().version(),
+            provisioning_list: linked.provisioning().device_list_crypto(),
+            activation_list: linked.device_list_crypto(),
             identity_doc_bytes: linked.provisioning().identity_doc_bytes(),
             activation_list_bytes: linked.device_list_bytes(),
             initiator: linked
                 .provisioning()
-                .initiator()
+                .initiator_crypto()
                 .key()
                 .device_address_hash(),
             total_grants: linked.provisioning().total_grants(),

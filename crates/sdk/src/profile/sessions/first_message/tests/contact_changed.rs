@@ -34,7 +34,7 @@ fn a_revocation_stored_by_another_handle_after_an_unchanged_read_stops_the_messa
         if !fired {
             fired = true;
             other
-                .accept_contact(&alice_id, &doc, &revoking_list)
+                .accept_contact_crypto(&alice_id, &doc, &revoking_list)
                 .unwrap();
         }
     });

@@ -112,7 +112,11 @@ async fn carrying_the_second_list() -> (Scene, Vec<u8>) {
     scene.existing.device_list = second;
     scene.provision_from(&scene.existing).await;
     assert_eq!(scene.linking.poll().await, Ok(Watch::Accepted));
-    let carried = scene.linking.accepted().expect("accepted").device_list();
+    let carried = scene
+        .linking
+        .accepted()
+        .expect("accepted")
+        .device_list_crypto();
     assert_eq!(carried.version(), 2, "the carried list");
     scene.linking.confirm_account_number().expect("confirmed");
     (scene, first)

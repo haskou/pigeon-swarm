@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- SPDX-FileCopyrightText: Pigeon Swarm contributors -->
 
-# Device linked: notice on the other devices (PS-228)
+# Device linked: notice on the other devices
 
 Design for the acceptance criterion "every existing device shows a notice naming the new device and when it was
 linked, with a path to remove it". Built with `python3 build.py` in this folder (same generic pipeline as the

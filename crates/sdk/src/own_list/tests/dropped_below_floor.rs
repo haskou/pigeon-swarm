@@ -61,7 +61,7 @@ fn rival(bench: &Bench, version: u64, second: DeviceAuthPublicKey, lists_second:
     scene.checkpoint_list(version, FLOOR, 2, &entries)
 }
 
-/// Story 2 of the card. The first round signs the revocation of the second
+/// The first round signs the revocation of the second
 /// device, which the served floor already covers: the tombstone is dropped, the
 /// list holds no entry for the key. The node answers `STALE` with a list of
 /// another device that still lists the second device active. The next round
@@ -108,7 +108,7 @@ async fn a_stale_round_after_a_revocation_a_floor_dropped_settles_on_a_list_that
     assert_eq!(bench.node.published().len(), 1, "the first round only");
 }
 
-/// Story 1 of the card, in the call. The served full list lists the key of the
+/// Giving up inside one call. The served full list lists the key of the
 /// recovery below the floor; giving up signs the revocation, the signed list
 /// drops the key, and the node takes it. The next round reads the served list
 /// again: the key is in no list, and the list the call signed revokes it by the

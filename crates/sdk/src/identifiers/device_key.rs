@@ -5,8 +5,10 @@ use std::fmt;
 
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey as CryptoDeviceAuthPublicKey,
-    device_fingerprint::DeviceFingerprint as CryptoDeviceFingerprint, error::IdentityKeyError,
+    device_fingerprint::DeviceFingerprint as CryptoDeviceFingerprint,
 };
+
+use crate::error::IdentityKeyCause;
 
 /// The serialized length of a device authentication public key.
 pub const DEVICE_KEY_BYTES: usize = 33;
@@ -19,9 +21,11 @@ impl DeviceAuthPublicKey {
     /// The key of its 33 serialized bytes.
     ///
     /// # Errors
-    /// [`IdentityKeyError`] unless `bytes` are the canonical encoding of a key.
-    pub fn from_serialized(bytes: &[u8]) -> Result<Self, IdentityKeyError> {
-        CryptoDeviceAuthPublicKey::from_serialized(bytes).map(Self)
+    /// [`IdentityKeyCause`] unless `bytes` are the canonical encoding of a key.
+    pub fn from_serialized(bytes: &[u8]) -> Result<Self, IdentityKeyCause> {
+        CryptoDeviceAuthPublicKey::from_serialized(bytes)
+            .map(Self)
+            .map_err(IdentityKeyCause)
     }
 
     /// The 33 serialized bytes of the key.

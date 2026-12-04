@@ -337,7 +337,7 @@ impl Scene {
     /// accepted correspondent (a stranger whose first message was not answered).
     pub(super) fn acquaint(&self, correspondent: &Correspondent) {
         self.profile
-            .accept_contact(
+            .accept_contact_crypto(
                 &correspondent.id(),
                 &correspondent.identity_doc,
                 &correspondent.device_list,
@@ -461,7 +461,11 @@ impl Scene {
             &self.own_devices,
         )
         .unwrap();
-        let published = self.profile.published_records(&own).unwrap().unwrap();
+        let published = self
+            .profile
+            .published_records_crypto(&own)
+            .unwrap()
+            .unwrap();
         let (doc, _) = published.records_to_hand_out().unwrap();
         self.mesh
             .serve_record(*own.as_bytes(), RecordKind::IdentityDoc, doc.to_vec());

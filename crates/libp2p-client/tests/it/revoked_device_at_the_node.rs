@@ -28,6 +28,7 @@
 // `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::support::bundle_wire::BundleDirectory;
 use crate::support::ids::{lower_device, lower_key, sdk_device};
 use std::{
     sync::Arc,
@@ -47,8 +48,9 @@ use pigeon_libp2p_client::{
     libp2p_node::{ClassN, Libp2pNode},
 };
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
+use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::{mailbox_id::MailboxId, mailbox_v1::ErrorCode};
+use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
     Messenger, NodeRoles, Profile, PublishRequest,
     directory::DirectoryClient,
@@ -281,7 +283,7 @@ impl Household {
     /// device key.
     async fn second_publishes_prekeys(&mut self) -> Answer {
         let sender = support::TestSender::new();
-        let mut directory = directory_of(&self.address).await;
+        let mut directory = BundleDirectory::at(&self.address).await;
         self.prekey_sequence += 1;
         let room = PublicationRoom::check(self.second_prekeys.one_time_prekey_ids().len(), PREKEYS)
             .unwrap();

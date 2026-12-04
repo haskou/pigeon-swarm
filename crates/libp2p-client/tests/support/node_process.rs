@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The real `pigeon-node` binary as a child process, for the tests that put the
-//! `sdk` on the real wire. The `sdk` cannot depend on the node crate (ADR 0004:
-//! `sdk` and `node` never see each other), so the tests run the binary, the way
-//! an operator does, and talk to it over TCP on the loopback address.
+//! adapters of this crate on the real wire. This crate cannot depend on the
+//! node crate (ADR 0004: `sdk` and `node` never see each other), so the tests
+//! run the binary, the way an operator does, and talk to it over TCP on the
+//! loopback address. The tests of `pigeon-cli`, which cannot depend on the node
+//! crate either, include this file with `#[path]`.
 //!
 //! The binary is built before the run, by a separate build the recipes make, and
 //! its path is read from `PIGEON_NODE_BIN`: a test never starts a build.
@@ -49,7 +51,7 @@ const BUSY_REQUESTS_PER_SECOND: usize = 200;
 
 /// Path of the prebuilt `pigeon-node` (`PIGEON_NODE_BIN`). Panics, naming the
 /// reason, when it is unset, missing or not `<CARGO_TARGET_DIR>/prebuilt/pigeon-node`.
-fn node_binary() -> &'static Path {
+pub fn node_binary() -> &'static Path {
     static BINARY: OnceLock<PathBuf> = OnceLock::new();
     BINARY.get_or_init(|| {
         resolve_node_binary(

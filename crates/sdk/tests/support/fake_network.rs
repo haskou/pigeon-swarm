@@ -405,7 +405,7 @@ impl IntroNode for Link {
 }
 
 /// The directory of the stand-in nodes: none. The tests that need one use the
-/// real node (`tests/it/send.rs`).
+/// real node (`tests/it/send.rs` of `pigeon-libp2p-client`).
 ///
 /// Stays a hand double: it answers every request with a timeout, as
 /// `scripted::NoDirectoryNode` does, which this separate test crate cannot see.

@@ -101,8 +101,8 @@ async fn the_reply_of_a_temporary_identity_carries_the_zero_claim() {
     let mut device = scene.existing_device.lock().await;
     let pending = device.pending().expect("pending");
     assert_eq!(
-        &LinkingTemporaryId::of(&envelope.sender_identity),
-        pending.temporary_id()
+        LinkingTemporaryId::of(&envelope.sender_identity).as_bytes(),
+        pending.temporary_id().as_bytes()
     );
     assert_eq!(envelope.sender_device, DeviceId::new(1).unwrap());
 }

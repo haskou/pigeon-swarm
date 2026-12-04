@@ -13,15 +13,15 @@ use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_store::error::StoreError;
 
-use crate::{contact_card::ContactCardError, linking::LinkingError};
+use crate::{contact_card::ContactCardError, identifiers::RecordKind, linking::LinkingError};
 
 mod cause;
 
 pub(crate) use cause::from_lower;
 pub use cause::{
-    AlreadyDisplayedCause, ConfirmCause, CoreCause, CryptoCause, LinkingBundleCause, PasswordCause,
-    PeerBundleCause, PeerRecordKind, ProtectionCause, ProvisioningCause, RecordCause,
-    RegistrationCause, SeedCause, StoreCause,
+    AlreadyDisplayedCause, ConfirmCause, CoreCause, CryptoCause, IdentityKeyCause, KdfCause,
+    LinkingBundleCause, PasswordCause, PeerBundleCause, ProtectionCause, ProvisioningCause,
+    RecordCause, RecordEncodingCause, RegistrationCause, SeedCause, StoreCause,
 };
 pub use pigeon_new_device::{TransportCause, TransportError};
 
@@ -184,7 +184,7 @@ pub enum SdkError {
     #[error("the node served another {kind:?} signed for the version already held")]
     PeerEquivocation {
         /// The kind of the record.
-        kind: PeerRecordKind,
+        kind: RecordKind,
     },
     /// The device bundle of a peer, or its one-time prekey, was refused by its
     /// verifier, or the `DeviceList` does not list the device as active.
@@ -400,7 +400,7 @@ mod tests {
     #[test]
     fn a_served_second_record_is_named_by_its_kind() {
         let error = SdkError::PeerEquivocation {
-            kind: PeerRecordKind(pigeon_proto::directory::RecordKind::DeviceList),
+            kind: RecordKind::DeviceList,
         };
         assert_eq!(
             error.to_string(),

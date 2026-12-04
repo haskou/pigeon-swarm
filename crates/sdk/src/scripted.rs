@@ -201,7 +201,7 @@ impl MemoryDirectory {
 pub(crate) async fn serving(list: Vec<u8>) -> DirectoryClient<MemoryDirectory> {
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
     directory
-        .publish_record(RecordKind::DeviceList, list, SendPermit::for_test())
+        .publish_record_proto(RecordKind::DeviceList, list, SendPermit::for_test())
         .await
         .unwrap();
     directory

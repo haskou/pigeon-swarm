@@ -4,8 +4,8 @@
 //! re-sign. The window and the numbers are tested in `pigeon-core`. The flows
 //! over a node are in `recovery::tests::resend` and
 //! `new_device_draft::tests::publish::exits`, and against the real node in
-//! `tests/it/recovery/publication_exits.rs`. A real profile and real signed
-//! messages.
+//! `tests/it/recovery/publication_exits.rs` of `pigeon-libp2p-client`. A real
+//! profile and real signed messages.
 
 use pigeon_core::error::CoreError;
 use pigeon_core::registration::{

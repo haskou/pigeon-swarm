@@ -13,6 +13,7 @@
 // `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::support::ids::{sdk_account, sdk_device};
 use pigeon_core::account::Account;
 use pigeon_crypto::{
     device::DeviceId,
@@ -26,8 +27,9 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
 };
 use pigeon_libp2p_client::Libp2pConnector;
-use pigeon_proto::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
+use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::identity_records::NetworkId;
+use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
     Profile,
     directory::DirectoryClient,
@@ -82,7 +84,7 @@ async fn a_revocation_signed_by_the_classical_key_alone_is_refused_by_a_contact_
     // Test account A, whose devices 1 and 2 are listed in version 1.
     let account =
         Account::from_seed_bytes(mothers::provisioning_a(), RegistrationId::generate()).unwrap();
-    let account_id = account.account_id().unwrap();
+    let account_id = sdk_account(&account);
     let (identity, identity_pq) = (account.identity().unwrap(), account.identity_pq().unwrap());
     let doc = RecordSigner::new(&identity, &identity_pq)
         .unwrap()
@@ -160,7 +162,11 @@ async fn a_revocation_signed_by_the_classical_key_alone_is_refused_by_a_contact_
     );
     let held = contact.contact(&account_id).unwrap().unwrap();
     assert_eq!(held.device_list().version(), 1);
-    assert!(held.device_list().active_device(device(2)).is_some());
+    assert!(
+        held.device_list()
+            .active_device(sdk_device(device(2)))
+            .is_some()
+    );
 
     // The control: the same revocation signed by both keys of the account.
     let genuine = support::signed_device_list(&account, 2, &revoking);
@@ -170,7 +176,12 @@ async fn a_revocation_signed_by_the_classical_key_alone_is_refused_by_a_contact_
         .unwrap();
     let learned = contact.accept_contact(&account_id, &doc, &genuine).unwrap();
     assert_eq!(version, 2);
-    assert!(learned.device_list().active_device(device(2)).is_none());
+    assert!(
+        learned
+            .device_list()
+            .active_device(sdk_device(device(2)))
+            .is_none()
+    );
 }
 
 /// The error of `result`, asserting that it is one (a failed test is an assertion,

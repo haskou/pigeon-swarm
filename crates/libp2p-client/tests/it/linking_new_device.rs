@@ -74,8 +74,8 @@ use pigeon_libp2p_client::{
 };
 use pigeon_platform::clock::SystemClock;
 use pigeon_platform::monotonic::ManualMonotonicClock as ManualMonotonic;
-use pigeon_proto::directory::RecordKind;
 use pigeon_proto::mailbox_v1::{IntroBlobNames, IntroTicket, LinkingBundleBytes};
+use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
     LinkingError, Profile,
     directory::DirectoryClient,

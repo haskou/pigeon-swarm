@@ -5,3 +5,8 @@ error[E0432]: unresolved import `pigeon_sdk::Account`
   |     ^^^^^^^^^^^^-------
   |                 |
   |                 no `Account` in the root
+  |
+help: a similar name exists in the module
+  |
+4 | use pigeon_sdk::AccountId;
+  |                        ++

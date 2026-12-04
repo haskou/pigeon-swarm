@@ -11,6 +11,7 @@
 //! the exit revokes it through the served list and never removes the profile as
 //! one that sent nothing.
 
+use crate::support::bundle_wire::BundleDirectory;
 use crate::support::faulty::{FaultPlan, Faulty, Op, Rule};
 use crate::support::ids::sdk_device;
 use pigeon_proto::directory::{DeviceBundle, DirectoryRequest};
@@ -71,7 +72,8 @@ async fn the_key_goes_on_beyond_the_window(profile: &Profile, plan: &FaultPlan, 
     let beyond =
         pigeon_crypto::mothers::re_signed_device_bundle(beyond, profile.device_key_for_test());
     let sender = support::TestSender::new();
-    let version = DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
+    let version = BundleDirectory::at(address)
+        .await
         .publish_bundle(beyond, sender.permit())
         .await
         .unwrap();

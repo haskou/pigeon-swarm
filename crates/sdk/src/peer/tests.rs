@@ -30,7 +30,7 @@ async fn published_by_alice(alice: &Person, count: usize) -> DirectoryClient<Mem
     )
     .unwrap();
     directory
-        .publish_record(
+        .publish_record_proto(
             RecordKind::IdentityDoc,
             records.identity_doc,
             SendPermit::for_test(),
@@ -38,7 +38,7 @@ async fn published_by_alice(alice: &Person, count: usize) -> DirectoryClient<Mem
         .await
         .unwrap();
     directory
-        .publish_record(
+        .publish_record_proto(
             RecordKind::DeviceList,
             records.device_list,
             SendPermit::for_test(),

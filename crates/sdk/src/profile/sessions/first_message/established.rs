@@ -14,7 +14,7 @@ use pigeon_crypto::session::peer::SessionPeer;
 use pigeon_store::sessions::SessionRows;
 
 use super::{Failure, ProfileInbox, ReceiveError, contention};
-use crate::profile::VerifiedListFetch;
+use crate::profile::SpentListFetch;
 
 impl ProfileInbox<'_> {
     /// Opens the established-session `blob` from `sender` on its stored
@@ -30,7 +30,7 @@ impl ProfileInbox<'_> {
         source: BlobSource,
         sender: &SessionPeer,
         in_transaction: impl FnOnce() -> Result<(), ReceiveError>,
-    ) -> Result<(OpenOutcome, Option<ConfirmedSender<VerifiedListFetch>>), Failure> {
+    ) -> Result<(OpenOutcome, Option<ConfirmedSender<SpentListFetch>>), Failure> {
         let opened = self
             .profile
             .transact_with::<_, ReceiveError>(|transaction| {

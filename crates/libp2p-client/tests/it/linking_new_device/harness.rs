@@ -17,8 +17,8 @@ use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_libp2p_client::libp2p_node::{ClassU, Libp2pNode};
 use pigeon_platform::clock::SystemClock;
 use pigeon_platform::monotonic::ManualMonotonicClock as ManualMonotonic;
-use pigeon_proto::directory::RecordKind;
 use pigeon_sdk::LinkingError;
+use pigeon_sdk::RecordKind;
 use pigeon_sdk::directory::DirectoryClient;
 use pigeon_sdk::linking::{
     DeviceDraft, DeviceDrafter, DraftError, DraftMailboxes, LinkingState, NewDeviceLinking,

@@ -48,6 +48,15 @@ pub(super) enum EntryState {
     Revoked,
 }
 
+/// The `added_at` that `entries` give `key`, or `None` when they do not hold it:
+/// the one lookup of `DeviceSet::added_at` and `ObservedSet::added_at`.
+pub(super) fn added_at_of(
+    entries: &BTreeMap<KeyBytes, Entry>,
+    key: &DeviceAuthPublicKey,
+) -> Option<u64> {
+    entries.get(&key.serialize()).map(|entry| entry.added_at)
+}
+
 /// One key's entry: the id it was added under, its state and the version of
 /// the first list that listed it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

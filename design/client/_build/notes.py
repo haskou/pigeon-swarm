@@ -11,7 +11,6 @@ from notes_data import (ACCESSIBLE_NAMES, CLAIMS, DECISIONS, FINDINGS, GEOMETRY_
 from strings import COPY
 from tokens import COLORS, RADIUS, SIZE, SPACE, TEXT_STYLES
 
-SPEC = "docs/architecture/v1-design.md"
 
 PLATFORM_VARIANT_KEYS = {"presence.method.windows", "presence.method.ios", "presence.method.android"}
 
@@ -38,10 +37,10 @@ def build_notes(flows, out_path):
     w("<!-- SPDX" + "-License-Identifier: AGPL-3.0-only -->")
     w("<!-- SPDX" + "-FileCopyrightText: Pigeon Swarm contributors -->")
     w("")
-    w("# Client design notes (PS-223, PS-252, PS-257, PS-299): foundations and the M1 flows")
+    w("# Client design notes: foundations and the M1 flows")
     w("")
     w("Low-fidelity designs for the first client milestone, made in FigCraft under `design/client/`. "
-      "They follow spec section 6 (`" + SPEC + "`), spec 3 (identity and devices), ADR 0001 (seed), "
+      "They follow the client design file (`design/client/nest/README.md`), spec 3 (identity and devices), ADR 0001 (seed), "
       "ADR 0002 (password) and ADR 0008 (second factor), and the rules in `design/README.md`. "
       "Status: approved by the user on 2026-10-23 (round 2 overviews), after the client-engineer feasibility APPROVE, the security-lead final APPROVE and the accessibility PASS. "
       "Nothing here is implemented, and no implementation card may use it before the approval.")
@@ -380,7 +379,7 @@ def build_notes(flows, out_path):
         raise SystemExit(f"copy keys never used: {unused}")
     # ---- profile images
     w("")
-    w("## 10. Profile images: proposed sizes and caps (PS-299)")
+    w("## 10. Profile images: proposed sizes and caps")
     w("")
     w("The signed `Profile` carries two small inline thumbnails, an avatar and a banner; the originals are stored apart and referenced by hash (user decision 2026-10-23). "
       "The whole signed Profile must fit the 64 KiB control-plane message cap together with both signatures (ADR 0012 2.8: an ML-DSA-65 signature of 3 309 bytes plus the XEdDSA signature). "

@@ -45,7 +45,7 @@ impl ProfileInbox<'_> {
             .contact
             .holder_of(claimed.device_id)
             .ok_or(ReceiveError::NoActiveHolder)?;
-        let sender = SessionPeer::new(read.contact.identity_doc().keys(), &holder)
+        let sender = SessionPeer::new(read.contact.identity_doc_crypto().keys(), &holder)
             .map_err(CoreError::from)?;
         // A contact's message has no guard of its own inside the transaction.
         let (opened, standing) =

@@ -7,8 +7,8 @@
 //!
 //! These are the offline killers of the generated mutants of the engine, the
 //! endings and the error mapping; the end-to-end halves are the tests K1 to K6
-//! and KR1 to KR7 of `tests/it/revocation/kept.rs`, which run against the real
-//! node.
+//! and KR1 to KR7 of `tests/it/revocation/kept.rs` of `pigeon-libp2p-client`,
+//! which run against the real node.
 
 use pigeon_crypto::identity_records::device_list::DeviceSet;
 use pigeon_proto::directory::ErrorCode;

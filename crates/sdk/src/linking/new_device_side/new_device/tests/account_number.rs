@@ -3,7 +3,7 @@
 //! and sections 2.8.3, 2.8.4 and 2.7): the check code of the account the
 //! accepted provisioning carries, never the step-2 check code of the linking
 //! bundle. The test whose linking is `Waiting` needs a real node and is in
-//! `tests/it/linking_new_device/observer.rs`.
+//! `tests/it/linking_new_device/observer.rs` of `pigeon-libp2p-client`.
 
 use pigeon_core::account::seed_account_keys;
 
@@ -26,14 +26,14 @@ async fn the_new_device_shows_the_account_number_of_the_accepted_provisioning() 
     let existing_account = scene.existing.account.account_id().expect("account id");
     assert_eq!(
         shown,
-        CheckCode::of(&existing_account),
+        CheckCode::of_crypto(&existing_account),
         "step 3 shows the account number of the existing device"
     );
     let seed = crate::test_seed::accepted_seed(scene.linking.accepted().expect("held"));
     let from_the_seed = *seed_account_keys(seed).expect("keys").account_id();
     assert_eq!(
         shown,
-        CheckCode::of(&from_the_seed),
+        CheckCode::of_crypto(&from_the_seed),
         "the number is the one of the account that the carried seed derives"
     );
 }

@@ -34,12 +34,11 @@ use pigeon_crypto::{
     session::{binding::BindingError, seen_base_key::SeenBaseKey},
 };
 use pigeon_proto::directory::OneTimePrekey;
-use pigeon_proto::directory::RecordKind;
 
 use super::*;
 use crate::{
     contacts::StoredContact,
-    error::{CoreCause, PeerRecordKind, SdkError},
+    error::{CoreCause, SdkError},
     hook_slot::{self, Armed, Hook, HookSlot},
 };
 use pigeon_store::error::StoreError;
@@ -306,7 +305,7 @@ impl Receiver {
 
     /// The contact the profile stored for `sender`, if any.
     fn contact_of(&self, sender: &Sender) -> Option<StoredContact> {
-        self.profile.contact(&sender.account_id()).unwrap()
+        self.profile.contact_crypto(&sender.account_id()).unwrap()
     }
 }
 
@@ -471,7 +470,7 @@ fn a_device_with_id_two_sends_a_first_message_that_a_contact_receives() {
     let contact = bob.contact_of(&alice).unwrap();
     assert!(
         contact
-            .device_list()
+            .device_list_crypto()
             .active_device(DeviceId::new(2).unwrap())
             .is_some()
     );
@@ -806,18 +805,18 @@ fn a_first_message_stores_its_sender_as_a_contact_from_the_records_it_carries() 
         .unwrap();
 
     let contact = bob.contact_of(&alice).expect("stored with the message");
-    assert_eq!(contact.identity_doc().version(), FIRST_VERSION);
-    assert_eq!(contact.device_list().version(), FIRST_VERSION);
+    assert_eq!(contact.identity_doc_crypto().version(), FIRST_VERSION);
+    assert_eq!(contact.device_list_crypto().version(), FIRST_VERSION);
     assert_eq!(
         contact
-            .device_list()
+            .device_list_crypto()
             .active_device(alice.device.remote.device_id()),
         Some(alice.device.remote)
     );
     // Stored for good: a restart reads the same contact.
     assert!(
         bob.restarted()
-            .contact(&alice.account_id())
+            .contact_crypto(&alice.account_id())
             .unwrap()
             .is_some()
     );
@@ -837,7 +836,7 @@ fn the_contact_and_the_spent_prekey_are_stored_together_before_the_plaintext_is_
     // by the one transaction that follows, and the plaintext has not left.
     let _hook = set_before_swap(move || {
         *seen.borrow_mut() = Some((
-            observer.contact(&alice_id).unwrap().is_some(),
+            observer.contact_crypto(&alice_id).unwrap().is_some(),
             observer.held_one_time_prekey_ids().unwrap().len(),
         ));
     });
@@ -893,7 +892,7 @@ fn a_prekey_message_from_a_held_contact_with_a_binding_of_another_key_is_refused
     assert!(matches!(
         refused,
         Err(ReceiveError::Records(SdkError::PeerEquivocation {
-            kind: PeerRecordKind(RecordKind::IdentityDoc)
+            kind: crate::identifiers::RecordKind::IdentityDoc
         }))
     ));
     assert_eq!(sorted(bob.held_ids()), sorted(held_ids));
@@ -930,7 +929,7 @@ fn a_first_message_from_the_revoked_holder_of_a_reused_id_is_refused_and_stores_
     let version_two = list_after_the_id_was_reused(&old_alice, &new_key);
     // Bob already learned the reuse: the contact holds version 2.
     bob.profile
-        .accept_contact(
+        .accept_contact_crypto(
             &old_alice.account_id(),
             &old_alice.device.doc_bytes,
             &version_two,
@@ -954,8 +953,8 @@ fn a_first_message_from_the_revoked_holder_of_a_reused_id_is_refused_and_stores_
     assert_eq!(sorted(bob.held_ids()), sorted(published));
     let after = bob.contact_of(&old_alice).unwrap();
     assert_eq!(
-        after.device_list().version(),
-        held_before.device_list().version()
+        after.device_list_crypto().version(),
+        held_before.device_list_crypto().version()
     );
 }
 
@@ -984,7 +983,7 @@ fn a_first_message_whose_records_are_older_than_the_held_ones_binds_to_the_held_
     let version_two =
         crate::test_signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
     bob.profile
-        .accept_contact(&alice.account_id(), &alice.device.doc_bytes, &version_two)
+        .accept_contact_crypto(&alice.account_id(), &alice.device.doc_bytes, &version_two)
         .unwrap();
     let first = bob.first_message_from(&alice, 0, b"from a stale view");
     let mut inbox = bob.profile.inbox(clock());
@@ -994,7 +993,10 @@ fn a_first_message_whose_records_are_older_than_the_held_ones_binds_to_the_held_
     assert_eq!(plaintext.as_slice(), b"from a stale view");
     // The held version 2 stayed; the stale list taught nothing.
     assert_eq!(
-        bob.contact_of(&alice).unwrap().device_list().version(),
+        bob.contact_of(&alice)
+            .unwrap()
+            .device_list_crypto()
+            .version(),
         FIRST_VERSION + 1
     );
 }
@@ -1019,7 +1021,7 @@ fn a_sender_with_no_active_device_in_the_list_in_effect_is_refused() {
     let version_two =
         crate::test_signing::device_list(&signer, FIRST_VERSION + 1, &devices).unwrap();
     bob.profile
-        .accept_contact(&alice.account_id(), &alice.device.doc_bytes, &version_two)
+        .accept_contact_crypto(&alice.account_id(), &alice.device.doc_bytes, &version_two)
         .unwrap();
     let published = bob.published_ids();
     let first = bob.first_message_from(&alice, 0, b"from a revoked device");
@@ -1046,7 +1048,7 @@ fn another_handle_writing_the_contact_in_between_makes_the_open_decide_again() {
     let _hook = set_before_contact_store(move || {
         if !fired {
             fired = true;
-            other.accept_contact(&alice_id, &doc, &list).unwrap();
+            other.accept_contact_crypto(&alice_id, &doc, &list).unwrap();
         }
     });
 
@@ -1125,15 +1127,20 @@ fn a_list_that_forks_the_held_one_and_revokes_the_senders_key_refuses_the_messag
     assert_eq!(sorted(bob.held_ids()), published, "no prekey spent");
     let after = bob.contact_of(&alice).unwrap();
     let device_id = alice.device.remote.device_id();
-    assert!(held_before.device_list().active_device(device_id).is_some());
+    assert!(
+        held_before
+            .device_list_crypto()
+            .active_device(device_id)
+            .is_some()
+    );
     assert_eq!(
-        after.device_list().active_device(device_id),
+        after.device_list_crypto().active_device(device_id),
         None,
         "the revocation the fork taught is stored although the message is refused"
     );
     assert_eq!(
-        after.device_list().version(),
-        held_before.device_list().version(),
+        after.device_list_crypto().version(),
+        held_before.device_list_crypto().version(),
         "the held version stays"
     );
 }

@@ -381,12 +381,12 @@ impl Correspondent {
             .unwrap();
         let account = rotating.account_id();
         self.profile
-            .accept_contact(
+            .accept_contact_crypto(
                 &account,
                 &rotating.scene.identity_doc(),
                 &rotating.current_list(),
             )
             .unwrap();
-        self.profile.add_correspondent(&account).unwrap();
+        self.profile.add_correspondent_crypto(&account).unwrap();
     }
 }

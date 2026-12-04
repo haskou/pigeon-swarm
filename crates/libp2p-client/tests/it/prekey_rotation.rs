@@ -18,16 +18,16 @@
 // `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::support::bundle_wire::BundleDirectory;
+use pigeon_sdk::AccountId;
 use std::{path::Path, sync::Arc, time::Duration};
 
-use pigeon_crypto::account::AccountId;
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{Clock, ManualClock, SystemClock};
 use pigeon_sdk::{
     ContactCard, InboxOutcome, Messenger, NodeRoles, Profile, PublishRequest, Receiver,
-    directory::DirectoryClient,
     messenger::MIN_RECEIVE_POLL_INTERVAL,
-    port::{DirectoryConnector, IntroNode, NodeConnector},
+    port::{IntroNode, NodeConnector},
 };
 
 use crate::support::networks::network;
@@ -223,9 +223,8 @@ async fn bob_reads_one(bob: &Device<'_>) -> Vec<u8> {
 
 /// The bundle version the node serves for Bob's device now.
 async fn served_version(address: &str, bob: &Party) -> u64 {
-    let mut directory =
-        DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap());
-    directory
+    BundleDirectory::at(address)
+        .await
         .fetch_bundle(*bob.account_id.as_bytes(), bob.device.get())
         .await
         .unwrap()

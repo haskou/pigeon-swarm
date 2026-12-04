@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The versioned wrap format (ADR 0012 section 4, PQ-5) through the public API: the
 //! frozen v1 password-only wrap of `tests/vectors/wrap_v1.txt` unlocks with its
-//! password, and a wrap whose format version is below the floor or unknown is
-//! refused by `WrappedRootKey::from_bytes`, which derives nothing. The
-//! factor-mode vector is checked in
+//! password. The factor-mode vector and the refused versions are checked in
 //! `src/local_protection/wrap_versioning_tests.rs`.
 //!
 //! Real Argon2id (256 MiB) and AES-256-GCM: run with `--test-threads=1`.
@@ -15,7 +13,6 @@
 
 use std::sync::LazyLock;
 
-use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::kdf::{RamPolicy, UnlockBudget};
 use pigeon_crypto::local_protection::{
     PasswordRule, UnlockEnvironment, UpgradeGate, WrappedRootKey, unlock_password_only,
@@ -49,11 +46,6 @@ fn row(key: &str) -> Vec<u8> {
         .collect()
 }
 
-fn with_version(mut bytes: Vec<u8>, version: u8) -> Vec<u8> {
-    bytes[0] = version;
-    bytes
-}
-
 #[test]
 fn the_frozen_v1_password_only_wrap_unlocks_with_its_password() {
     let wrapped = WrappedRootKey::from_bytes(&row("password-only")).expect("v1");
@@ -72,23 +64,4 @@ fn the_frozen_v1_password_only_wrap_unlocks_with_its_password() {
     let (_root_key, raised) = unlocked.into_parts();
     assert!(raised.is_none());
     assert_eq!(wrapped.to_bytes(), row("password-only"));
-}
-
-#[test]
-fn a_wrap_below_the_floor_is_refused_with_a_typed_error() {
-    assert_eq!(
-        WrappedRootKey::from_bytes(&with_version(row("password-only"), 0)).err(),
-        Some(LocalProtectionError::FormatVersionBelowFloor)
-    );
-}
-
-#[test]
-fn a_wrap_with_an_unknown_version_is_refused_with_a_typed_error() {
-    for version in [2, 0x80, 0xff] {
-        assert_eq!(
-            WrappedRootKey::from_bytes(&with_version(row("password-only"), version)).err(),
-            Some(LocalProtectionError::FormatVersionUnknown),
-            "version {version}"
-        );
-    }
 }

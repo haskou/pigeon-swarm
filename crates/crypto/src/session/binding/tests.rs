@@ -417,7 +417,9 @@ fn a_base_key_in_a_second_encoding_is_refused() {
         verify_for_responder(
             binding,
             &alice.contact,
-            (&bob_account, bob.device_id, &bob_key),
+            &bob_account,
+            bob.device_id,
+            &bob_key,
             &CurvePublicKey::from_serialized(base_key).unwrap(),
         )
     };
@@ -499,7 +501,9 @@ fn a_binding_signed_for_one_responder_party_is_refused_for_another() {
         verify_for_responder(
             &binding,
             &alice.contact,
-            (responder, bob.device_id, bob.contact.key()),
+            responder,
+            bob.device_id,
+            bob.contact.key(),
             &base_key,
         )
     };

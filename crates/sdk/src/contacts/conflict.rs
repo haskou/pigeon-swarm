@@ -107,11 +107,11 @@ pub(crate) fn decide(
     }
     let decoded = Signed::<IdentityDoc>::decode(received).ok()?;
     let key = &*decoded.fields.identity_pq_public_key;
-    let pinned = held.identity_pq().as_bytes();
+    let pinned = held.identity_pq_crypto().as_bytes();
     if key == pinned || known.acknowledged == Some(key) {
         return None;
     }
-    IdentityConflict::prove(received, held.identity_doc().keys())
+    IdentityConflict::prove(received, held.identity_doc_crypto().keys())
         .ok()
         .map(|proof| IdentityChange::proven(&proof))
 }

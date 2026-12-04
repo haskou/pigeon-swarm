@@ -369,11 +369,9 @@ impl<'a> UnboundFirstMessage<'a> {
         verify_for_responder(
             binding,
             remote.device(),
-            (
-                &self.receiver.party,
-                self.receiver.prekeys.device_id,
-                &self.receiver.device_key,
-            ),
+            &self.receiver.party,
+            self.receiver.prekeys.device_id,
+            &self.receiver.device_key,
             &key_message::base_key(&self.message).map_err(|_| BindingError::Invalid)?,
         )?;
         let address = remote.address()?;

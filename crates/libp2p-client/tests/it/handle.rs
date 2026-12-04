@@ -12,12 +12,11 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use self::gated::{Gated, Hold};
 
-use pigeon_crypto::account::AccountId;
 use pigeon_crypto::clock::{Timer as _, timeout};
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{clock::SystemClock, timer::TokioTimer};
 use pigeon_sdk::{
-    ContactCard, DeviceId, Handle, HandleError, HandleLimits, InboxOutcome, NodeRoles,
+    AccountId, ContactCard, DeviceId, Handle, HandleError, HandleLimits, InboxOutcome, NodeRoles,
     OutgoingText, Profile, PublishRequest, ReceiverId,
     messenger::{Delivery, MIN_RECEIVE_POLL_INTERVAL},
 };
@@ -221,8 +220,8 @@ async fn add_contact_gives_both_sides_the_same_safety_number() {
     let of_bob = alice.handle.add_contact(&bob.card).await.unwrap();
     let of_alice = bob.handle.add_contact(&alice.card).await.unwrap();
 
-    assert_eq!(of_bob.account_id(), &bob.account.identity);
-    assert_eq!(of_alice.account_id(), &alice.account.identity);
+    assert_eq!(of_bob.account_id(), bob.account.identity);
+    assert_eq!(of_alice.account_id(), alice.account.identity);
     assert_eq!(
         of_bob.safety_number().digits(),
         of_alice.safety_number().digits()
@@ -280,7 +279,7 @@ async fn confirm_senders_names_the_account_the_node_proved_and_the_next_read_nam
         panic!("the open fetched Alice's list: the message names its sender");
     };
     assert_eq!(text.as_slice(), b"hello bob");
-    assert_eq!(sender.account_id(), &alice.account.identity);
+    assert_eq!(sender.account_id(), alice.account.identity);
     assert_eq!(sender.device_id(), alice.account.device);
 }
 

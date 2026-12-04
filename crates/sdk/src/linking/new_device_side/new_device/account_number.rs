@@ -36,6 +36,6 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
     pub fn account_number(&self) -> Option<CheckCode> {
         self.machine
             .accepted()
-            .map(|provisioning| CheckCode::of(provisioning.account_id()))
+            .map(|provisioning| CheckCode::of_crypto(provisioning.account_id_crypto()))
     }
 }

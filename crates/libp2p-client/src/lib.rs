@@ -6,7 +6,8 @@
 //! 2.13) and [`directory_node`] speaks `/pigeon/directory/0` (ADR 0014); both run over `transport`.
 //! This crate and `pigeon-net` are the only client crates that name `libp2p`.
 //!
-//! The crate holds no rule and mints no permit: the witnesses the port methods take are made inside
+//! The crate holds one rule, the smallest intro blob a node stores (ADR 0021 section 2.7; `intro`),
+//! and mints no permit: the witnesses the port methods take are made inside
 //! `pigeon-sdk` alone, and the intro proofs are signed by the `IntroSigner` a caller hands over.
 
 #![deny(missing_docs, clippy::exhaustive_enums, clippy::exhaustive_structs)]

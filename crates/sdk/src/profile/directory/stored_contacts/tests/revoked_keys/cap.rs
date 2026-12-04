@@ -57,17 +57,17 @@ fn add_revoked_fillers(devices: &mut DeviceSet, count: usize) -> Vec<DeviceAuthP
 
 fn is_active(contact: &StoredContact, key: &DeviceAuthPublicKey) -> bool {
     matches!(
-        contact.device_list().devices().status(key),
+        contact.device_list_crypto().devices().status(key),
         Some(DeviceStatus::Active(_))
     )
 }
 
 fn status(contact: &StoredContact, key: &DeviceAuthPublicKey) -> Option<DeviceStatus> {
-    contact.device_list().devices().status(key)
+    contact.device_list_crypto().devices().status(key)
 }
 
 fn active(contact: &StoredContact) -> Vec<(DeviceId, DeviceAuthPublicKey)> {
-    contact.device_list().devices().active()
+    contact.device_list_crypto().devices().active()
 }
 
 /// Alice, her `IdentityDoc` and her records in one profile.
@@ -116,7 +116,7 @@ impl Cap {
         devices: &DeviceSet,
     ) -> Result<StoredContact, SdkError> {
         let list = self.list(version, devices);
-        profile.accept_contact(&self.alice.account_id(), &self.doc, &list)
+        profile.accept_contact_crypto(&self.alice.account_id(), &self.doc, &list)
     }
 
     /// The contact read again from the same handle, then after a restart.
@@ -174,7 +174,7 @@ fn a_device_refused_at_the_cap_stays_refused_after_a_reread_and_a_restart() {
     assert_eq!(status(&accepted, &three), None);
     assert_eq!(status(&accepted, &four), None);
     for (step, contact) in cap.views(&disk, &profile) {
-        assert_eq!(contact.device_list().version(), 21, "{step}");
+        assert_eq!(contact.device_list_crypto().version(), 21, "{step}");
         // A refused device is unknown, not stored as revoked.
         assert_eq!(status(&contact, &three), None, "{step}: device 3");
         assert_eq!(status(&contact, &four), None, "{step}: device 4");
@@ -190,9 +190,12 @@ fn a_device_refused_at_the_cap_stays_refused_after_a_reread_and_a_restart() {
     assert_eq!(fillers.len(), MAX_DEVICE_ENTRIES - 3);
     // Control: the served list alone, with nothing the contact holds, has
     // devices 3 and 4 active. Only the guard keeps them out.
-    let alone =
-        VerifiedDeviceList::verify(&cap.list(21, &newer), accepted.identity_doc().keys(), None)
-            .unwrap();
+    let alone = VerifiedDeviceList::verify(
+        &cap.list(21, &newer),
+        accepted.identity_doc_crypto().keys(),
+        None,
+    )
+    .unwrap();
     assert!(alone.active_device(device(3)).is_some());
     assert!(alone.active_device(device(4)).is_some());
 }
@@ -358,7 +361,7 @@ fn does_not_load(
     .unwrap();
     drop(profile);
 
-    let loaded = disk.open().contact(&cap.alice.account_id());
+    let loaded = disk.open().contact_crypto(&cap.alice.account_id());
 
     assert_eq!(
         loaded.err(),
@@ -464,7 +467,7 @@ fn a_guarded_record_with_a_trailing_byte_or_a_key_that_is_not_canonical_does_not
         damage_stored_record(&profile, damage);
         drop(profile);
 
-        let loaded = disk.open().contact(&cap.alice.account_id());
+        let loaded = disk.open().contact_crypto(&cap.alice.account_id());
 
         assert_eq!(
             loaded.err(),
@@ -501,7 +504,10 @@ fn a_standby_key_listed_alone_by_a_newer_list_is_not_active_after_a_restart() {
             .unwrap();
         assert!(!is_active(&accepted, &small), "v{version}");
         assert_eq!(
-            accepted.device_list().devices().active_key(device(2)),
+            accepted
+                .device_list_crypto()
+                .devices()
+                .active_key(device(2)),
             None,
             "v{version}"
         );
@@ -591,7 +597,7 @@ fn a_key_listed_under_another_id_is_not_active_after_a_restart() {
     for (step, contact) in views {
         assert!(!is_active(&contact, &key_m), "{step}: M");
         assert!(!is_active(&contact, &key_q), "{step}: Q");
-        let devices = contact.device_list().devices();
+        let devices = contact.device_list_crypto().devices();
         assert_eq!(devices.active_key(device(5)), None, "{step}: id 5");
         assert_eq!(devices.active_key(device(7)), None, "{step}: id 7");
         assert_eq!(active(&contact), vec![(device(1), cap.k1())], "{step}");
@@ -620,7 +626,9 @@ fn a_key_pinned_by_a_reload_and_listed_again_is_counted_once() {
     let cap = Cap::new();
     let (key_q, key_m) = other_id_case(&cap, &profile);
     // Device 1, M and Q: three entries, two of them pins.
-    let before = held(&profile, &cap.alice).device_list().held_entry_count();
+    let before = held(&profile, &cap.alice)
+        .device_list_crypto()
+        .held_entry_count();
     assert_eq!(before, 3);
     assert_eq!(cap.pinned(&profile).len(), 2);
 
@@ -629,9 +637,13 @@ fn a_key_pinned_by_a_reload_and_listed_again_is_counted_once() {
         .accept(&profile, 23, &merged_under_id_five(&cap, key_q, key_m))
         .unwrap();
 
-    assert_eq!(lifted.device_list().held_entry_count(), before);
+    assert_eq!(lifted.device_list_crypto().held_entry_count(), before);
     for (step, contact) in cap.views(&disk, &profile) {
-        assert_eq!(contact.device_list().held_entry_count(), before, "{step}");
+        assert_eq!(
+            contact.device_list_crypto().held_entry_count(),
+            before,
+            "{step}"
+        );
     }
     let record = cap.record(&profile);
     let guard = record.reload_guard().expect("the standby key stays pinned");
@@ -703,7 +715,7 @@ fn a_tombstone_dropped_at_the_cap_stays_unusable_after_a_restart() {
     for (step, contact) in cap.views(&disk, &profile) {
         assert!(!is_active(&contact, &tombstone), "{step}: X");
         assert_eq!(
-            contact.device_list().held_entry_count(),
+            contact.device_list_crypto().held_entry_count(),
             MAX_DEVICE_ENTRIES,
             "{step}"
         );
@@ -724,10 +736,14 @@ fn a_restart_frees_no_room_for_a_new_device() {
     let omitted = cap
         .accept(&profile, 21, &cap.alice.first_devices())
         .unwrap();
-    let before = omitted.device_list().held_entry_count();
+    let before = omitted.device_list_crypto().held_entry_count();
     assert_eq!(before, MAX_DEVICE_ENTRIES);
     for (step, contact) in cap.views(&disk, &profile) {
-        assert_eq!(contact.device_list().held_entry_count(), before, "{step}");
+        assert_eq!(
+            contact.device_list_crypto().held_entry_count(),
+            before,
+            "{step}"
+        );
     }
 
     // Version 22 adds device 3: without the pin of device 5 there would be room.

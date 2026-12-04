@@ -15,16 +15,17 @@
     reason = "the test-only allowances of the lint configuration do not reach integration-test helpers"
 )]
 
+use pigeon_sdk::AccountId;
 use std::sync::Arc;
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, identity_records::device_list::DeviceSet,
-    local_protection::MonotonicClock, registration_id::RegistrationId,
+    device::DeviceId, identity_records::device_list::DeviceSet, local_protection::MonotonicClock,
+    registration_id::RegistrationId,
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
-use pigeon_proto::directory::RecordKind;
+use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
     DeviceAccount, OwnDeviceState, Profile, PublishRequest, SendError,
     directory::DirectoryClient,

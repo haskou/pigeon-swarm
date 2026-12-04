@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- SPDX-FileCopyrightText: Pigeon Swarm contributors -->
 
-# If your recovery seed may be exposed (card PS-230) — design notes
+# If your recovery seed may be exposed: design notes
 
 Status: **designed, not yet reviewed or approved.** Needs security-lead review and the user's
 approval before any implementation card uses it. Nothing here is implemented.
 
-User decision 2026-10-24 (spec section 1, "Seed exposure: a guidance screen, not a migration"):
+Decision of 2026-10-24 (ADR 0001 section 2.14, row "Seed exposure: a guidance screen, not a migration"):
 v1 has no account move, because every step signed by the old account is no stronger than the
 stolen seed. This card is one guidance screen, replacing the earlier 30-screen move flow (deleted).
 

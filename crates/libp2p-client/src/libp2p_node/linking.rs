@@ -19,13 +19,10 @@ use pigeon_crypto::{
     },
     intro_queue_key::intro_queue_key,
 };
-use pigeon_proto::{
-    challenge::ChallengeNonce,
-    mailbox_v1::{
-        ChallengeRequest, CloseLinking, ConfirmLinkingIntro, FetchLinkingBundle, IntroBlobNames,
-        IntroQueueKey, IntroTicket, LinkingBundleBytes, PutIntro, ReadIntro, Request, ReserveIntro,
-        Response,
-    },
+use pigeon_proto::mailbox_v1::{
+    ChallengeRequest, CloseLinking, ConfirmLinkingIntro, FetchLinkingBundle, IntroBlobNames,
+    IntroQueueKey, IntroTicket, LinkingBundleBytes, PutIntro, ReadIntro, Request, ReserveIntro,
+    Response,
 };
 
 use pigeon_sdk::{
@@ -40,24 +37,6 @@ impl LinkingConnector for Libp2pConnector {
 
     async fn connect_linking(&self, address: &str) -> Result<Libp2pNode<ClassN>, TransportError> {
         Libp2pNode::connect(address).await
-    }
-}
-
-impl Libp2pNode<ClassN> {
-    /// Asks for a one-time nonce for `request`, a `Challenge` of the intro
-    /// read or the linking close purpose.
-    async fn linking_challenge(
-        &mut self,
-        challenge: ChallengeRequest,
-    ) -> Result<ChallengeNonce, TransportError> {
-        match self
-            .connection
-            .request(Request::Challenge(challenge).into())
-            .await?
-        {
-            Response::Challenge { nonce } => Ok(nonce),
-            other => Err(unexpected(&other)),
-        }
     }
 }
 
@@ -98,7 +77,7 @@ impl LinkingNode for Libp2pNode<ClassN> {
 
     async fn close_linking(&mut self, identity: &TemporaryIdentity) -> Result<(), TransportError> {
         let nonce = self
-            .linking_challenge(ChallengeRequest::LinkingClose(queue_key_of(identity)))
+            .challenge(ChallengeRequest::LinkingClose(queue_key_of(identity)))
             .await?;
         let proof = identity
             .sign_linking_close(&Self::node_peer_id(self), &nonce)
@@ -153,7 +132,7 @@ impl LinkingNode for Libp2pNode<ClassN> {
         identity: &TemporaryIdentity,
     ) -> Result<Vec<Vec<u8>>, TransportError> {
         let nonce = self
-            .linking_challenge(ChallengeRequest::IntroRead(queue_key_of(identity)))
+            .challenge(ChallengeRequest::IntroRead(queue_key_of(identity)))
             .await?;
         let proof = identity
             .sign_intro_read(&Self::node_peer_id(self), &nonce)
@@ -179,7 +158,7 @@ impl LinkingNode for Libp2pNode<ClassN> {
     ) -> Result<(), TransportError> {
         // The nonce of the read is spent: the confirm redeems one of its own.
         let nonce = self
-            .linking_challenge(ChallengeRequest::IntroRead(queue_key_of(identity)))
+            .challenge(ChallengeRequest::IntroRead(queue_key_of(identity)))
             .await?;
         let proof = identity
             .sign_linking_confirm(&Self::node_peer_id(self), &nonce, names)

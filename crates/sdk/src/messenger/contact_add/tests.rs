@@ -136,7 +136,7 @@ impl Peer {
             .iter()
             .map(|address| (*address).to_owned())
             .collect();
-        ContactCard::new(&self.account_id(), &addresses).unwrap()
+        ContactCard::new_crypto(&self.account_id(), &addresses).unwrap()
     }
 }
 
@@ -205,11 +205,11 @@ fn nothing_stored(scene: &Scene, peers: &[&Peer]) {
     for peer in peers {
         let account = peer.account_id();
         assert!(
-            scene.profile.contact(&account).unwrap().is_none(),
+            scene.profile.contact_crypto(&account).unwrap().is_none(),
             "no contact"
         );
         assert!(
-            !scene.profile.is_correspondent(&account).unwrap(),
+            !scene.profile.is_correspondent_crypto(&account).unwrap(),
             "no correspondent"
         );
     }
@@ -227,9 +227,20 @@ async fn adding_a_contact_from_a_card_stores_it_as_a_correspondent_and_returns_t
     let added = messenger.add_contact(&bob.card(&[&node])).await.unwrap();
 
     let hashed = work_count::take().hashed_bytes;
-    assert_eq!(added.account_id(), &bob.account_id());
-    assert!(scene.profile.contact(&bob.account_id()).unwrap().is_some());
-    assert!(scene.profile.is_correspondent(&bob.account_id()).unwrap());
+    assert_eq!(added.account_id().to_crypto(), bob.account_id());
+    assert!(
+        scene
+            .profile
+            .contact_crypto(&bob.account_id())
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        scene
+            .profile
+            .is_correspondent_crypto(&bob.account_id())
+            .unwrap()
+    );
     let expected = SafetyNumber::between(&scene.keys(), &bob.keys()).unwrap();
     assert_eq!(added.safety_number().digits(), expected.digits());
     let from_bobs_side = SafetyNumber::between(&bob.keys(), &scene.keys()).unwrap();
@@ -290,7 +301,7 @@ async fn a_served_doc_whose_keys_do_not_hash_to_the_card_claim_is_refused() {
         let card = claimed.card(&[&node]);
 
         let added = messenger.add_contact(&card).await.err();
-        let confirmed = messenger.confirm_senders(&card).await.err();
+        let confirmed = messenger.confirm_senders_crypto(&card).await.err();
 
         for refused in [added, confirmed] {
             assert!(
@@ -308,8 +319,14 @@ async fn a_served_doc_whose_keys_do_not_hash_to_the_card_claim_is_refused() {
             "{name}: nothing asked after the claim"
         );
         nothing_stored(&scene, &[&claimed, &other]);
-        assert!(scene.profile.contact(&named).unwrap().is_none(), "{name}");
-        assert!(!scene.profile.is_correspondent(&named).unwrap(), "{name}");
+        assert!(
+            scene.profile.contact_crypto(&named).unwrap().is_none(),
+            "{name}"
+        );
+        assert!(
+            !scene.profile.is_correspondent_crypto(&named).unwrap(),
+            "{name}"
+        );
     }
 }
 
@@ -352,13 +369,13 @@ async fn a_card_of_this_own_account_stores_nothing() {
     };
     let own_account = scene.account_id();
     let node = address(1);
-    let own_card = ContactCard::new(&own_account, std::slice::from_ref(&node)).unwrap();
+    let own_card = ContactCard::new_crypto(&own_account, std::slice::from_ref(&node)).unwrap();
     let messenger = messenger(serving(&node, &own_account, &own_records), &scene);
 
     let added = messenger.add_contact(&own_card).await;
 
     assert_eq!(added.err(), Some(SdkError::OwnListAsContactList));
-    assert!(!scene.profile.is_correspondent(&own_account).unwrap());
+    assert!(!scene.profile.is_correspondent_crypto(&own_account).unwrap());
 }
 
 #[tokio::test]
@@ -427,9 +444,18 @@ async fn adding_a_contact_keeps_a_revocation_that_only_one_card_node_serves() {
         .await
         .unwrap();
 
-    let contact = scene.profile.contact(&bob.account_id()).unwrap().unwrap();
-    assert_eq!(contact.device_list().version(), 2);
-    assert!(contact.device_list().active_device(device(2)).is_none());
+    let contact = scene
+        .profile
+        .contact_crypto(&bob.account_id())
+        .unwrap()
+        .unwrap();
+    assert_eq!(contact.device_list_crypto().version(), 2);
+    assert!(
+        contact
+            .device_list_crypto()
+            .active_device(device(2))
+            .is_none()
+    );
     assert_eq!(
         mesh.directory_connections(),
         [stale_node, revoking_node],
@@ -452,8 +478,13 @@ async fn a_node_that_serves_another_accounts_records_is_one_refused_answer() {
         .await
         .unwrap();
 
-    assert_eq!(added.account_id(), &bob.account_id());
-    assert!(scene.profile.is_correspondent(&bob.account_id()).unwrap());
+    assert_eq!(added.account_id().to_crypto(), bob.account_id());
+    assert!(
+        scene
+            .profile
+            .is_correspondent_crypto(&bob.account_id())
+            .unwrap()
+    );
     nothing_stored(&scene, &[&carol]);
 }
 
@@ -487,14 +518,19 @@ fn a_received_first_message_computes_no_safety_number() {
     // verify them and the profile stores the sender as a contact.
     scene
         .profile
-        .accept_contact(&bob.account_id(), &served.identity_doc, &served.device_list)
+        .accept_contact_crypto(&bob.account_id(), &served.identity_doc, &served.device_list)
         .unwrap();
 
     assert!(
         work_count::take().hashed_bytes < one_number,
         "a record received from outside costs no safety number"
     );
-    assert!(!scene.profile.is_correspondent(&bob.account_id()).unwrap());
+    assert!(
+        !scene
+            .profile
+            .is_correspondent_crypto(&bob.account_id())
+            .unwrap()
+    );
 }
 
 #[tokio::test]
@@ -511,7 +547,7 @@ async fn re_adding_a_verified_contact_reports_verified() {
     let device = scene.profile.device_account().unwrap();
     scene
         .profile
-        .verify_contact(
+        .verify_contact_crypto(
             &device,
             &bob.account_id(),
             &first.safety_number().to_string(),

@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 use super::gate::{AnswerNode, GrantSource, HeldGrant, IntroAnswer};
 use crate::{
     device_account::DeviceAccount,
-    profile::{Profile, VerifiedListFetch, pending_publication::Attempt},
+    profile::{Profile, SpentListFetch, pending_publication::Attempt},
 };
 
 /// What one blob of the own mailbox came to once the normal handler opened it:
@@ -30,7 +30,7 @@ pub(crate) enum Received {
     /// A message whose sender a `DeviceList` served in this open confirmed
     /// (`pigeon_core::send::fetched_lists`, the receive side): its text, wiped on
     /// drop, and the confirmed device.
-    Message(Zeroizing<Vec<u8>>, ConfirmedSender<VerifiedListFetch>),
+    Message(Zeroizing<Vec<u8>>, ConfirmedSender<SpentListFetch>),
     /// A message whose sender no list served in this open confirmed: its text,
     /// wiped on drop, and no sender. It is shown with no sender name (ADR 0002
     /// section 2.10, R7 receive side).
@@ -152,7 +152,7 @@ impl Profile {
         mut opened: OpenOutcome,
         source: &GrantSource<'_>,
         from: BlobSource,
-        standing: Option<ConfirmedSender<VerifiedListFetch>>,
+        standing: Option<ConfirmedSender<SpentListFetch>>,
     ) -> (Received, Option<HeldGrant>, Option<IntroAnswer>) {
         let held = opened
             .take_write_grant()
@@ -169,7 +169,7 @@ impl Received {
     /// here, not judged.
     pub(in crate::profile) fn without_grant(
         mut opened: OpenOutcome,
-        standing: Option<ConfirmedSender<VerifiedListFetch>>,
+        standing: Option<ConfirmedSender<SpentListFetch>>,
     ) -> Self {
         drop(opened.take_write_grant());
         Self::of(opened, standing)
@@ -177,7 +177,7 @@ impl Received {
 
     /// The outcome of the open `opened` once its grant was taken out: a control
     /// message, a message with its confirmed sender, or one with none.
-    fn of(opened: OpenOutcome, standing: Option<ConfirmedSender<VerifiedListFetch>>) -> Self {
+    fn of(opened: OpenOutcome, standing: Option<ConfirmedSender<SpentListFetch>>) -> Self {
         match (opened.is_control(), standing) {
             (true, _) => Self::Control,
             (false, Some(sender)) => Self::Message(opened.plaintext, sender),

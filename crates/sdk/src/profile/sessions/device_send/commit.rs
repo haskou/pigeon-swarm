@@ -84,7 +84,7 @@ impl Profile {
         before_send_commit();
         let mut blocked = None;
         self.commit_on_unchanged_contact(basis, |transaction| {
-            if let Err(block) = send_gate_in(transaction, basis.contact.account_id())? {
+            if let Err(block) = send_gate_in(transaction, basis.contact.account_id_crypto())? {
                 // Nothing of the send is stored: the session step stays out.
                 blocked = Some(block);
                 return Ok(());

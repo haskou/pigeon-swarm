@@ -161,8 +161,8 @@ fn real_code(address: &str) -> String {
     let bundle = sign_linking_bundle(&identity, 1_700_000_000_000).unwrap();
     LinkingCode::new(
         address,
-        &identity.temporary_id(),
-        bundle.fingerprint(),
+        &crate::notice_support::sdk_temporary_id(&identity),
+        *bundle.fingerprint().as_bytes(),
         [0x5A; LINKING_NONCE_BYTES],
     )
     .unwrap()

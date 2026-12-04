@@ -14,7 +14,6 @@ use pigeon_crypto::{
     identity_records::{RecordSigner, device_list::DeviceSet},
     registration_id::RegistrationId,
 };
-use pigeon_proto::directory::RecordKind;
 use pigeon_store::{
     contacts::SignedRecord,
     error::{IdentityError, OwnRecordError, StoreError},
@@ -28,7 +27,7 @@ mod holder;
 mod listing;
 mod offered;
 use crate::{
-    error::{PeerRecordKind, RecordCause, SdkError, StoreCause},
+    error::{RecordCause, SdkError, StoreCause},
     profile::Profile,
 };
 
@@ -183,7 +182,7 @@ fn alice() -> Person {
 /// The records the profile holds, which must exist.
 fn held(profile: &Profile, person: &Person) -> PublishedRecords {
     profile
-        .published_records(&person.account_id())
+        .published_records_crypto(&person.account_id())
         .unwrap()
         .expect("published records")
 }
@@ -197,7 +196,7 @@ fn a_profile_that_published_nothing_has_no_records() {
     let (_disk, profile) = Disk::new(ALICE_SEED);
     assert!(
         profile
-            .published_records(&alice().account_id())
+            .published_records_crypto(&alice().account_id())
             .unwrap()
             .is_none()
     );
@@ -216,9 +215,12 @@ fn the_published_bytes_come_back_exactly_and_verified_after_a_restart() {
     let records = held(&restarted, &alice);
     assert_eq!(records.identity_doc_bytes(), doc);
     assert_eq!(records.device_list_bytes(), list);
-    assert_eq!(records.identity_doc().version(), 1);
-    assert_eq!(records.device_list().version(), 1);
-    assert_eq!(*records.device_list().account_id(), alice.account_id());
+    assert_eq!(records.identity_doc_crypto().version(), 1);
+    assert_eq!(records.device_list_crypto().version(), 1);
+    assert_eq!(
+        *records.device_list_crypto().account_id(),
+        alice.account_id()
+    );
 }
 
 #[test]
@@ -266,18 +268,18 @@ fn records_signed_again_at_the_published_version_are_a_fork_and_are_refused() {
     // A receiver that accepted the published bytes reports the re-signed ones.
     let (_receiver_disk, receiver) = Disk::new(BOB_SEED);
     receiver
-        .accept_contact(&alice.account_id(), &doc, &list)
+        .accept_contact_crypto(&alice.account_id(), &doc, &list)
         .unwrap();
     assert!(matches!(
-        receiver.accept_contact(&alice.account_id(), &resigned_doc, &list),
+        receiver.accept_contact_crypto(&alice.account_id(), &resigned_doc, &list),
         Err(SdkError::PeerEquivocation {
-            kind: PeerRecordKind(RecordKind::IdentityDoc)
+            kind: crate::identifiers::RecordKind::IdentityDoc
         })
     ));
     // Another list for the held version teaches nothing: a plain refusal, not
     // an equivocation (ADR 0011 section 2.6, merge list, point 6.1).
     assert!(matches!(
-        receiver.accept_contact(&alice.account_id(), &doc, &resigned_list),
+        receiver.accept_contact_crypto(&alice.account_id(), &doc, &resigned_list),
         Err(SdkError::PeerRecord(RecordCause(RecordError::NotNewer {
             received: 1,
             known: 1
@@ -286,7 +288,7 @@ fn records_signed_again_at_the_published_version_are_a_fork_and_are_refused() {
     // The bytes the profile hands out are accepted without a complaint.
     let handed_out = held(&restarted, &alice);
     receiver
-        .accept_contact(
+        .accept_contact_crypto(
             &alice.account_id(),
             handed_out.identity_doc_bytes(),
             handed_out.device_list_bytes(),
@@ -316,7 +318,7 @@ fn a_higher_version_replaces_the_published_records() {
     let records = held(&restarted, &alice);
     assert_eq!(records.identity_doc_bytes(), first_doc);
     assert_eq!(records.device_list_bytes(), list);
-    assert_eq!(records.device_list().version(), 2);
+    assert_eq!(records.device_list_crypto().version(), 2);
 }
 
 #[test]
@@ -366,12 +368,12 @@ fn records_of_another_account_are_refused_and_nothing_is_stored() {
     );
     assert!(
         profile
-            .published_records(&alice.account_id())
+            .published_records_crypto(&alice.account_id())
             .unwrap()
             .is_none()
     );
     assert_eq!(
-        profile.published_records(&bob.account_id()).err(),
+        profile.published_records_crypto(&bob.account_id()).err(),
         Some(SdkError::Store(StoreCause(StoreError::Identity(
             IdentityError::AccountMismatch
         ))))
@@ -398,7 +400,7 @@ fn a_device_list_that_does_not_verify_under_the_identity_doc_is_refused() {
     );
     assert!(
         profile
-            .published_records(&alice.account_id())
+            .published_records_crypto(&alice.account_id())
             .unwrap()
             .is_none()
     );
@@ -429,7 +431,7 @@ fn a_newer_identity_doc_with_another_post_quantum_key_is_refused() {
             RecordError::WrongAccount
         )))
     );
-    assert_eq!(held(&profile, &alice).identity_doc().version(), 1);
+    assert_eq!(held(&profile, &alice).identity_doc_crypto().version(), 1);
 }
 
 /// Replaces the stored value with `record`, as an edit of the file would.
@@ -457,7 +459,7 @@ fn a_stored_record_whose_signature_was_edited_no_longer_verifies() {
         &OwnRecords::new(signed(1, &edited), signed(1, &list)),
     );
 
-    let result = profile.published_records(&alice.account_id());
+    let result = profile.published_records_crypto(&alice.account_id());
 
     assert_eq!(
         result.err(),
@@ -507,7 +509,7 @@ fn a_stored_version_that_is_not_the_version_of_its_record_is_malformed() {
         &OwnRecords::new(signed(5, &doc), signed(1, &list)),
     );
 
-    let result = profile.published_records(&alice.account_id());
+    let result = profile.published_records_crypto(&alice.account_id());
 
     assert_eq!(
         result.err(),

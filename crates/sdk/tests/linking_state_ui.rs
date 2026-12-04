@@ -14,7 +14,13 @@
 //!   `Clone`, `Copy`, `Debug`, `Display`, `Default` or serde impl, an `OwnIntroQueue` is not made by
 //!   hand, a `MonotonicClock` is not implemented outside `pigeon-platform`;
 //! - the rotation token (`RoundVerdict`, `DueRound`) and the proof of a fetched list;
-//! - the types of the lower crates that the SDK replaces by its own (ADR 0004 section 3);
+//! - the types of the lower crates that the SDK replaces by its own (ADR 0004 section 3): one
+//!   function per type returns the SDK value as the lower one (E0308,
+//!   `sdk_types_are_not_the_lower_types`), the verified records and the account values are not
+//!   made by hand (E0423 for the tuple types, `verified_records_made_by_hand`, and E0451 for the
+//!   doc, `verified_identity_doc_made_by_hand`), and the lower error inside a cause is private
+//!   (E0616, `cause_lends_no_lower_error`); that no `From` of a lower type exists for the account
+//!   and record types is held by `assert_no_from!` in the unit tests of `identifiers`;
 //! - the classes of what crosses the channel of the owned handle (ADR 0028 section 2.9), including
 //!   `GatePassword` and `LinkingCodeText` as secret only.
 //!

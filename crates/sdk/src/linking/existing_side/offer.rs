@@ -26,6 +26,7 @@ use pigeon_proto::mailbox_v1::ErrorCode;
 use zeroize::Zeroizing;
 
 use super::sent_accounts::SentAccounts;
+use crate::identifiers::LinkingTemporaryId as SdkLinkingTemporaryId;
 use crate::{
     error::TransportError,
     linking::{
@@ -89,8 +90,14 @@ impl<N> LinkingOffer<N> {
 
     /// The temporary id the verified bundle names.
     #[must_use]
-    pub const fn temporary_id(&self) -> &LinkingTemporaryId {
+    pub(crate) const fn temporary_id_crypto(&self) -> &LinkingTemporaryId {
         self.bundle.temporary_id()
+    }
+
+    /// The temporary id the verified bundle names.
+    #[must_use]
+    pub fn temporary_id(&self) -> SdkLinkingTemporaryId {
+        SdkLinkingTemporaryId::from_crypto(*self.temporary_id_crypto())
     }
 
     /// The user typed the check code the new device shows, on either path (spec
@@ -154,8 +161,11 @@ pub(super) async fn fetch_offer<C: LinkingConnector>(
         other => other?,
     };
     let bundle = LinkingBundle::parse(bytes.as_bytes())?;
-    let verified =
-        VerifiedLinkingBundle::verify_for_code(bundle, code.temporary_id(), code.fingerprint())?;
+    let verified = VerifiedLinkingBundle::verify_for_code(
+        bundle,
+        code.temporary_id(),
+        code.fingerprint_crypto(),
+    )?;
     check_bundle_age(verified.created_at_ms(), now_ms(clock)?)?;
     if sent.contains(verified.temporary_id(), clock.now()) {
         return Err(LinkingError::AlreadyProvisioned);

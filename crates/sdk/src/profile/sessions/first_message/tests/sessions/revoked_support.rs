@@ -63,7 +63,7 @@ pub(super) fn standby_list(party: &Party, version: u64) -> Vec<u8> {
 pub(super) fn learn(learner: &Party, of: &Party, list: &[u8]) -> Result<StoredContact, SdkError> {
     learner
         .profile
-        .accept_contact(&of.account_id(), &of.identity_doc, list)
+        .accept_contact_crypto(&of.account_id(), &of.identity_doc, list)
 }
 
 /// The name of the session row of `party`'s device, as `learner` stores it.

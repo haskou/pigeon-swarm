@@ -491,7 +491,7 @@ Reasons: [ADR 0008 section 2.4](../adr/0008-keystore-second-factor.md#24-windows
 
 [ADR 0013 section 3.7](../adr/0013-randomness.md#37-start-up-health-check-decision-d6)
 
-#### 3.16.8 Rules for code (summary for PS-235 and PS-236)
+#### 3.16.8 Rules for code
 
 [ADR 0013 section 3.8](../adr/0013-randomness.md#38-rules-for-code-summary)
 
@@ -531,7 +531,7 @@ Not built yet.
 
 [ADR 0017 section 2.8](../adr/0017-image-codec.md#28-where-the-code-lives-a-new-leaf-crate-pigeon-image-cratesimage)
 
-#### 3.17.9 Room for stickers and attachments (card PS-314, a separate ADR)
+#### 3.17.9 Room for stickers and attachments
 
 Not built yet.
 
@@ -595,7 +595,7 @@ Not built yet.
 
 Not built yet.
 
-#### 4.3.3.1 Envelope fields: `capabilities` and the client-facing address (decided, PS-188)
+#### 4.3.3.1 Envelope fields: `capabilities` and the client-facing address
 
 Not built yet.
 
@@ -635,7 +635,7 @@ Not built yet.
 
 Not built yet.
 
-#### 4.3.3.11 Tests and vectors (for PS-899 and PS-900)
+#### 4.3.3.11 Tests and vectors
 
 Not built yet.
 

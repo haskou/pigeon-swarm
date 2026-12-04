@@ -1,16 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0026 — Linking a device of an account that lives in private networks: client-endpoint hints in the provisioning
 
-- Status: **Accepted**: security-lead approval; user decision D1 = H with M as fallback
+- Status: **Accepted**: security-lead approval; decision D1 = H with M as fallback
   (section 8.1). Custom construction: **yes, small** (a new length-prefixed
   section of the provisioning payload (ADR 0025 section 9.7), parsed by the new device). Code may follow
   once the public network id is fixed in the spec (open point O1; section 4.2, "The public network is refused").
 - Closes follow-up **F-R2a** of ADR 0025 §2.13 and the second caveat of ADR 0025 §2.14.
-- **Amends (option H, decided by the user):** ADR 0025 section 9.6 (a new check E7a before the gate), §3.8.7 (a trailer after the
+- **Amends (option H, decided by the project owner):** ADR 0025 section 9.6 (a new check E7a before the gate), §3.8.7 (a trailer after the
   grant entries), §3.8.8 (N3 parses it; a new step N9 on where the new device sends), §3.8.9 (which network carries
   the reply); applied there. Nothing on the node side changes (section 6).
-- Spec: the values and rules of this ADR are not built yet; the linking steps it amends are in ADR 0025 sections 9.6 to 9.9 and 9.12; also `docs/architecture/v1-design.md` §4.2,
-  §4.3, §4.5, §4.6, §4.8
+- Spec: the values and rules of this ADR are not built yet; the linking steps it amends are in ADR 0025 sections 9.6 to 9.9 and 9.12; also `docs/architecture/v1-design.md`
+  §4.3, §4.5, §4.8
 - Where the values are: **the values and rules of option H are not built yet**. This page keeps the reasons, the
   residual risks and the open points of section 11.
 
@@ -18,7 +18,7 @@
 
 ### 1.1 The problem as ADR 0025 states it
 
-The user chose option (a) for ADR 0025 (LV11): the invitation code names a node of the **public** network
+Option (a) was chosen for ADR 0025 (LV11): the invitation code names a node of the **public** network
 and the whole temporary exchange (publish, fetch, `PutIntro`, `ReadIntro`, close) runs there. After the provisioning,
 the new device must still do two things in the **account's own networks** (ADR 0025 section 9.7, ADR 0025 section 9.9):
 
@@ -73,7 +73,7 @@ private networks, for the same reason. The design below covers both.
 
 ### 1.3 Constraints
 
-- ADR 0018 §3.1: a fresh random client key per connection, one connection per node per class (as amended by ADR 0021 section 2.13.1: class U and class N never mixed, and with two reachable nodes they go to different nodes, user decision Q3); no stable key that links the device's connections.
+- ADR 0018 §3.1: a fresh random client key per connection, one connection per node per class (as amended by ADR 0021 section 2.13.1: class U and class N never mixed, and with two reachable nodes they go to different nodes, decision Q3); no stable key that links the device's connections.
 - not built yet: no hard-coded addresses of our own; a client finds nodes only through the layers above.
 - ADR 0025 section 9.7: the provisioning is padded to exactly 258 048 bytes (LV8); the payload layout is strict, with one encoding; nothing in the provisioning is in clear outside the libsignal session.
 - No hand-rolled primitive; no new key, signature, hash or domain.
@@ -131,7 +131,7 @@ offers to show the address of its own gateway of that network as a QR or text (a
 transfer by the user inside the LV10 window (10 minutes), a screen on each device, an address on screen. It is the
 **fallback** of H (D1, section 4.4, step N9).
 
-### 3.5 Option H (recommended; chosen by the user): client-endpoint hints inside the provisioning
+### 3.5 Option H (recommended and chosen): client-endpoint hints inside the provisioning
 
 **How.** The existing device copies into the provisioning payload, per private network of the account, the
 client-endpoint addresses of a few nodes it has used for that network, in the exact form that the design that is not built yet fixes
@@ -197,7 +197,7 @@ Rules: not built yet, "N3 and N9, on the new device" (ADR 0025 section 9.8 names
 
 ### 4.5 Values
 
-HV1 to HV5 are not built yet ("Values"). No new value is invented. The option itself is the user's decision D1
+HV1 to HV5 are not built yet ("Values"). No new value is invented. The option itself is the decision D1
 (section 8.1: H).
 
 ### 4.6 What each actor learns (option H against ADR 0025 as decided)
@@ -300,7 +300,7 @@ stop working once the remaining devices rotate them (ADR 0021 §2.6, ADR 0021 se
 
 | # | Decision | Options | Recommendation | Decision |
 |---|---|---|---|---|
-| D1 | How a new device of an account with private networks reaches them | H (hints in the provisioning, with M as fallback); M alone; U (not in v1); P and G rejected (3.1, 3.2) | **H with M as fallback**: it closes F-R2a and the mixed-account gap, carries no secret, adds nothing a private node learns beyond what step 4 tells it, needs no node or governance change, and does not touch the node side | **H with M as the fallback, chosen by the user** (the option "addresses in the provisioning (recommended)", relayed by the project lead; translated from the user's words); recorded as a project decision by the project lead. Not chosen: M alone, U |
+| D1 | How a new device of an account with private networks reaches them | H (hints in the provisioning, with M as fallback); M alone; U (not in v1); P and G rejected (3.1, 3.2) | **H with M as fallback**: it closes F-R2a and the mixed-account gap, carries no secret, adds nothing a private node learns beyond what step 4 tells it, needs no node or governance change, and does not touch the node side | **H with M as the fallback, chosen by the project owner** (the option "addresses in the provisioning (recommended)", relayed by the project lead; translated from the project owner's words); recorded as a project decision by the project lead. Not chosen: M alone, U |
 
 ### 8.2 Residual risks under H
 
@@ -320,7 +320,7 @@ and there is no new row, because the private gateway learns what the "Gateway no
 
 ## 10. References
 
-- Spec `docs/architecture/v1-design.md` §3.2, §3.8.13, §4.2, §4.3, §4.3.1, §4.5, §4.6, §4.8.
+- Spec `docs/architecture/v1-design.md` §3.2, §4.3, §4.5, §4.8.
 - not built yet (clients, the membership gate and the client rules); ADR 0010 §2.3.2 (`client_addresses`, O6);
   ADR 0014 section 2.4; ADR 0018 §1, §3.1, O8; ADR 0021 section 2.3.1, ADR 0021 section 2.5.1 and ADR 0021 section 2.13.1; ADR 0025 section 9.6 to §3.8.9, §3.8.12; threat model section 2; ADR 0025 §2.13, §2.14, R6, R7.
 - Threat model §2.11 (`docs/security/threat-model.md`, "Linking into private networks").

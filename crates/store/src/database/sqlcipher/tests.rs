@@ -9,7 +9,7 @@ use rusqlite::Connection;
 use zeroize::Zeroizing;
 
 use super::planting::{SqlCipherStore, failed_copy};
-use super::policy::{MEMORY_SECURITY, POLICY, read_pragma, set_and_check};
+use super::policy::{MEMORY_SECURITY, POLICY, PragmaSetting, read_pragma, set_and_check};
 use super::*;
 use crate::database::Database;
 use crate::database::conformance::{Planting, run_all};
@@ -124,19 +124,16 @@ fn the_memory_security_setting_is_not_part_of_the_after_key_policy() {
     assert!(
         POLICY
             .iter()
-            .all(|(pragma, _, _)| *pragma != MEMORY_SECURITY.0)
+            .all(|setting| setting.pragma != MEMORY_SECURITY.pragma)
     );
 }
 
-/// The policy entry of `pragma`, as `(set, read back)`.
-fn policy_entry(pragma: &str) -> (&'static str, &'static str) {
-    POLICY
+/// The policy entry of `pragma`.
+fn policy_entry(pragma: &str) -> PragmaSetting {
+    *POLICY
         .iter()
-        .find(|(name, _, _)| *name == pragma)
-        .map_or_else(
-            || panic!("{pragma} is not in POLICY"),
-            |(_, value, read_back)| (*value, *read_back),
-        )
+        .find(|setting| setting.pragma == pragma)
+        .unwrap_or_else(|| panic!("{pragma} is not in POLICY"))
 }
 
 /// A value that reads back differently from what the policy expects
@@ -144,9 +141,12 @@ fn policy_entry(pragma: &str) -> (&'static str, &'static str) {
 /// runs on every open, driven here with a wrong expectation for the
 /// pragma, so a pragma that would not read back as set cannot pass.
 fn mismatch_is_refused(pragma: &'static str) {
-    let (value, _) = policy_entry(pragma);
+    let setting = PragmaSetting {
+        read_back: "not-the-read-back",
+        ..policy_entry(pragma)
+    };
     let connection = open_memory_connection().expect("in-memory");
-    let refused = set_and_check(&connection, (pragma, value, "not-the-read-back"));
+    let refused = set_and_check(&connection, &setting);
     assert!(
         matches!(refused, Err(StoreError::BackendPolicyNotApplied(name)) if name == pragma),
         "{pragma}: {refused:?}"
@@ -158,9 +158,10 @@ fn mismatch_is_refused(pragma: &'static str) {
 /// as the journal's old pages. `SQLite` reads `EXTRA` back as `3`.
 #[test]
 fn synchronous_is_extra_in_the_policy_and_reads_back_as_three() {
-    assert_eq!(policy_entry("synchronous"), ("EXTRA", "3"));
+    let setting = policy_entry("synchronous");
+    assert_eq!((setting.value, setting.read_back), ("EXTRA", "3"));
     let connection = open_memory_connection().expect("in-memory");
-    set_and_check(&connection, ("synchronous", "EXTRA", "3")).expect("accepted");
+    set_and_check(&connection, &setting).expect("accepted");
 }
 
 #[test]
@@ -172,9 +173,10 @@ fn a_synchronous_value_that_does_not_read_back_refuses_the_open() {
 /// platforms the flag is stored and read back but has no effect.
 #[test]
 fn fullfsync_is_on_in_the_policy_and_reads_back_as_one() {
-    assert_eq!(policy_entry("fullfsync"), ("ON", "1"));
+    let setting = policy_entry("fullfsync");
+    assert_eq!((setting.value, setting.read_back), ("ON", "1"));
     let connection = open_memory_connection().expect("in-memory");
-    set_and_check(&connection, ("fullfsync", "ON", "1")).expect("accepted");
+    set_and_check(&connection, &setting).expect("accepted");
 }
 
 #[test]
@@ -203,7 +205,12 @@ const CIPHER_PINS: [(&str, &str, &str); 6] = [
 #[test]
 fn the_cipher_settings_are_pinned_in_the_policy() {
     for (pragma, value, read_back) in CIPHER_PINS {
-        assert_eq!(policy_entry(pragma), (value, read_back), "{pragma}");
+        let setting = policy_entry(pragma);
+        assert_eq!(
+            (setting.value, setting.read_back),
+            (value, read_back),
+            "{pragma}"
+        );
     }
 }
 

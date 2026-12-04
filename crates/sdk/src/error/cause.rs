@@ -2,18 +2,17 @@
 //! The causes an error of this crate carries: one struct per error type of a lower crate, so a
 //! client reads the text and the chain of the cause and no lower type is part of this API.
 
-use std::fmt;
-
 use pigeon_core::error::CoreError;
 use pigeon_crypto::{
     error::{
-        AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, LocalProtectionError,
-        MailboxRegistrationError, PasswordError, RecordError, SeedError,
+        AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, IdentityKeyError,
+        LocalProtectionError, MailboxRegistrationError, PasswordError, RecordError, SeedError,
     },
     identity_records::linking_bundle::error::LinkingBundleError,
+    kdf::KdfError,
     session::linking::error::ProvisioningError,
 };
-use pigeon_proto::directory::RecordKind;
+use pigeon_proto::identity_records::RecordEncodingError;
 use pigeon_store::error::StoreError;
 
 /// The conversions of an error from the lower errors its variants carry, so a
@@ -51,6 +50,16 @@ pub struct CoreCause(pub(crate) CoreError);
 #[error(transparent)]
 pub struct CryptoCause(pub(crate) CryptoError);
 
+/// Why the bytes of a key were refused: not the canonical encoding of a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error(transparent)]
+pub struct IdentityKeyCause(pub(crate) IdentityKeyError);
+
+/// Why a setting of the password derivation was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error(transparent)]
+pub struct KdfCause(pub(crate) KdfError);
+
 /// Why the bundle of a new device was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error(transparent)]
@@ -76,6 +85,11 @@ pub struct ProtectionCause(pub(crate) LocalProtectionError);
 #[error(transparent)]
 pub struct ProvisioningCause(pub(crate) ProvisioningError);
 
+/// Why a field of a record was refused before any cryptography.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error(transparent)]
+pub struct RecordEncodingCause(pub(crate) RecordEncodingError);
+
 /// Why a signed record was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error(transparent)]
@@ -95,13 +109,3 @@ pub struct SeedCause(pub(crate) SeedError);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error(transparent)]
 pub struct StoreCause(pub(crate) StoreError);
-
-/// The kind of a signed record: `IdentityDoc`, `DeviceList` or `Profile`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct PeerRecordKind(pub(crate) RecordKind);
-
-impl fmt::Debug for PeerRecordKind {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(&self.0, formatter)
-    }
-}

@@ -73,7 +73,7 @@ impl AcceptedProvisioning {
     ) -> Result<Vec<u8>, SealReplyError> {
         let payload = write_reply(&ReplyBody::Confirmed { device_key, grants })
             .map_err(SealReplyError::NotWritable)?;
-        self.seal(fresh.list(), &payload)
+        self.seal(fresh.list_crypto(), &payload)
     }
 
     /// Seals the reply of kind "refused" (kind `0x02`: two bytes, no key and no

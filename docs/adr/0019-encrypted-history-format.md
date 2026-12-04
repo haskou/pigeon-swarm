@@ -10,8 +10,7 @@
   format, with a test vector; (2) the history object header carries a key version and a cipher id (ADR 0012 PQ-6).
 - Spec: `docs/architecture/v1-design.md` §3.1 and the decision-log row "Seed and password KDF values" (the history
   key), §3.2 step 2 (the seed reaches a new device), §3.4 invariants 3 and 5, §3.5 (recovery from the seed),
-  §4.4 (swarms: "account state and history, encrypted with a key derived from the seed"; every stored object has a
-  key in the DHT key space), §4.5 (padding buckets), §4.8 (what each actor can learn)
+  §4.5 (padding buckets), §4.8 (what each actor can learn)
 - Inputs: ADR 0001 section 2.4.1 (the `HistoryKey` root and vector 1) and §3.13.10 (the registry of `pigeon.` strings); ADR 0004
   (only `crates/crypto` holds cryptographic libraries); ADR 0002 section 2.7.1, the wrap (AES-256-GCM through
   libsignal's `signal_crypto`); ADR 0012 section 10.1 (AG1 to AG9), §3.12.2 (rows V1 and V13), §3.12.3 (Q1); ADR 0012 §2.9, PQ-6; ADR 0013 §3.2, §3.3,

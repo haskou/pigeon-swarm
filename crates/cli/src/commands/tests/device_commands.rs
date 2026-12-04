@@ -10,9 +10,7 @@ use pigeon_crypto::{
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey as LowerKey},
     identity_records::device_list::{DeviceSet, observation::observed_set::ObservedSet},
 };
-use pigeon_sdk::{
-    DeviceAccount, DeviceAuthPublicKey, DeviceFingerprint, DeviceId, OwnDeviceRow, RegistrationId,
-};
+use pigeon_sdk::{DeviceAuthPublicKey, DeviceFingerprint, DeviceId, OwnDeviceRow};
 
 use crate::notice_support::{lower_key, sdk_key};
 
@@ -47,14 +45,11 @@ pub(super) fn keys<const N: usize>() -> [DeviceAuthPublicKey; N] {
 
 /// An observed set with no key, of an account no test depends on.
 pub(super) fn empty_observed() -> ObservedSet {
-    let account_id = DeviceAccount::from_seed_bytes(
-        pigeon_crypto::mothers::provisioning_a(),
-        RegistrationId::generate(),
+    ObservedSet::empty(
+        *pigeon_crypto::mothers::account_keys_a()
+            .unwrap()
+            .account_id(),
     )
-    .unwrap()
-    .account_id()
-    .unwrap();
-    ObservedSet::empty(account_id)
 }
 
 /// The rows of `held` as the device with key `own` sees them, nothing observed.

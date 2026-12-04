@@ -173,7 +173,7 @@ async fn a_stale_node_lets_a_send_reach_a_revoked_key_until_it_serves_the_revoki
         )
         .await
         .unwrap();
-    let card = ContactCard::new(&bob.account_id(), &[address]).unwrap();
+    let card = ContactCard::new_crypto(&bob.account_id(), &[address]).unwrap();
     // The node also holds what the earlier open asked (its send fetched the
     // records and a bundle): only the requests of this open are counted.
     let (lists_before, bundles_before) = (lists_asked(&directory), bundles_asked(&directory));
@@ -215,7 +215,7 @@ async fn a_stale_node_lets_a_send_reach_a_revoked_key_until_it_serves_the_revoki
     let revoking = revoking_list(&bob, FIRST_VERSION + 1);
     let mut publisher = DirectoryClient::new(SharedDirectory(Arc::clone(&directory)));
     publisher
-        .publish_record(
+        .publish_record_proto(
             RecordKind::DeviceList,
             revoking,
             crate::port::SendPermit::for_test(),
@@ -272,7 +272,7 @@ async fn a_product_send_whose_list_revokes_the_device_confirms_none_of_its_messa
         )
         .await
         .unwrap();
-    let card = ContactCard::new(&bob.account_id(), &[address]).unwrap();
+    let card = ContactCard::new_crypto(&bob.account_id(), &[address]).unwrap();
 
     let report = messenger
         .send(

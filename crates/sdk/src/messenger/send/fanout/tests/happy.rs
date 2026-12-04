@@ -76,7 +76,7 @@ async fn a_contact_that_is_not_a_carried_correspondent_gets_nothing() {
     );
     scene
         .profile
-        .accept_contact(&stranger.id(), &doc, &list)
+        .accept_contact_crypto(&stranger.id(), &doc, &list)
         .unwrap();
     scene.hold_grant(&stranger, stranger.devices[0].0, &stranger.devices[0].1);
 
@@ -153,7 +153,7 @@ async fn a_correspondent_seen_for_the_first_time_is_an_unverified_contact() {
     assert!(
         scene
             .profile
-            .contact(&correspondent.id())
+            .contact_crypto(&correspondent.id())
             .unwrap()
             .is_none()
     );
@@ -163,11 +163,14 @@ async fn a_correspondent_seen_for_the_first_time_is_an_unverified_contact() {
     assert!(
         scene
             .profile
-            .contact(&correspondent.id())
+            .contact_crypto(&correspondent.id())
             .unwrap()
             .is_some()
     );
-    let trust = scene.profile.contact_trust(&correspondent.id()).unwrap();
+    let trust = scene
+        .profile
+        .contact_trust_crypto(&correspondent.id())
+        .unwrap();
     assert!(!trust.verified() && !trust.changed());
 }
 
@@ -229,10 +232,14 @@ async fn the_first_sight_of_a_carried_account_records_every_active_device_of_its
 
     run(&scene).await;
 
-    let held = scene.profile.contact(&correspondent.id()).unwrap().unwrap();
+    let held = scene
+        .profile
+        .contact_crypto(&correspondent.id())
+        .unwrap()
+        .unwrap();
     for device_id in [1, 2] {
         let device = held
-            .device_list()
+            .device_list_crypto()
             .active_device(DeviceId::new(device_id).unwrap())
             .unwrap();
         assert!(

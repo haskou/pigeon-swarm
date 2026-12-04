@@ -59,6 +59,7 @@
 mod support;
 
 use crate::support::ids::{lower_key, sdk_device};
+use pigeon_sdk::AccountId;
 use std::{
     io::Write as _,
     path::{Path, PathBuf},
@@ -70,7 +71,6 @@ use support::{blobs_of, control_of, text_of};
 
 use pigeon_crypto::clock::{Timer, timeout};
 use pigeon_crypto::{
-    account::AccountId,
     device::DeviceId,
     identity_records::device_list::{DeviceStatus, VerifiedDeviceList},
 };
@@ -80,7 +80,7 @@ use pigeon_platform::{
     clock::{Clock as _, SystemClock},
     monotonic::ManualMonotonicClock,
 };
-use pigeon_proto::directory::RecordKind;
+use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
     ContactCard, DeviceAccount, InboxOutcome, LinkingCode, Messenger, NodeRoles, Profile,
     PublishRequest,
@@ -507,8 +507,12 @@ impl Flow {
             .unwrap()
             .of_contact(&OwnAccount::of_profile(&self.contact.profile))
             .unwrap();
-        let list =
-            VerifiedDeviceList::verify(&served, records.identity_doc().keys(), None).unwrap();
+        let account = pigeon_core::account::Account::from_seed_bytes(
+            existing.seed_text.as_bytes(),
+            pigeon_crypto::registration_id::RegistrationId::generate(),
+        )
+        .unwrap();
+        let list = VerifiedDeviceList::verify(&served, account.keys().unwrap(), None).unwrap();
         assert_eq!(list.version(), 2);
         assert_eq!(list.devices().active().len(), 2);
         assert_eq!(

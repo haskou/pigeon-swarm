@@ -8,6 +8,7 @@
 //! one that starts at the time of the host, so the 24 hours pass in the test
 //! and the open of a profile (on the host clock) never reaches a wipe.
 
+use crate::support::bundle_wire::BundleDirectory;
 use std::time::{Duration, UNIX_EPOCH};
 
 use pigeon_platform::clock::{Clock, ManualClock};
@@ -273,7 +274,7 @@ async fn at_first_plus_86400_the_batch_moves() {
         .account_id()
         .unwrap()
         .as_bytes();
-    let served = directory_of(&moving.other_address)
+    let served = BundleDirectory::at(&moving.other_address)
         .await
         .fetch_bundle(account_id, 2)
         .await

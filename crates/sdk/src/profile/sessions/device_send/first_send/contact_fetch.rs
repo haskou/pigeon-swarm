@@ -40,7 +40,7 @@ impl Profile {
             .fetch_device_list(*peer.as_bytes())
             .await?
             .of_contact(&OwnAccount::of_profile(self))?;
-        let contact = self.accept_contact(peer, document, &list)?;
+        let contact = self.accept_contact_crypto(peer, document, &list)?;
         self.record_fetched_devices(&contact);
         Ok(contact)
     }
@@ -77,20 +77,20 @@ impl Profile {
     ) -> Result<Option<StoredContact>, SdkError> {
         let served = match directory.fetch_device_list(*peer.as_bytes()).await {
             Ok(served) => served,
-            Err(error) if is_refusal(&error) => return self.contact(peer),
+            Err(error) if is_refusal(&error) => return self.contact_crypto(peer),
             Err(error) => return Err(error.into()),
         };
         let list = served.of_contact(&OwnAccount::of_profile(self))?;
-        let Some(held) = self.contact(peer)? else {
+        let Some(held) = self.contact_crypto(peer)? else {
             return Ok(None);
         };
-        match self.accept_contact(peer, held.identity_doc_bytes(), &list) {
+        match self.accept_contact_crypto(peer, held.identity_doc_bytes(), &list) {
             Ok(contact) => {
                 self.record_fetched_devices(&contact);
                 Ok(Some(contact))
             }
             Err(SdkError::Store(StoreCause(error))) => Err(error.into()),
-            Err(_refused) => self.contact(peer),
+            Err(_refused) => self.contact_crypto(peer),
         }
     }
 
@@ -100,7 +100,7 @@ impl Profile {
     fn record_fetched_devices(&self, contact: &StoredContact) {
         for holder in contact.active_holders() {
             if let Ok(proof) = VerifiedListFetch::of(&holder) {
-                self.lists_fetched.record(proof);
+                self.lists_fetched.record(proof.spend());
             }
         }
     }

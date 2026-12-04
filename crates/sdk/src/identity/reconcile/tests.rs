@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The gated reconcile of a profile whose listing is unconfirmed (a recovery that did not settle)
-//! is refused for that cause before any request. A profile in that state cannot be opened through
-//! the public entries (every open refuses it, `tests/it/recovery.rs`), so this is a unit test over
-//! the crate's scene, as the one of the revocation entries (`revocation::tests`). Kills: the
-//! unconfirmed-listing refusal dropped, or moved after the first fetch.
+//! The gated reconcile of a profile whose listing is unconfirmed (a recovery
+//! that did not settle) is refused for that cause before any request. A profile
+//! in that state cannot be opened through the public entries (every open
+//! refuses it, `tests/it/recovery.rs` of `pigeon-libp2p-client`), so this is a
+//! unit test over the crate's scene, as the one of the revocation entries
+//! (`revocation::tests`). Kills: the unconfirmed-listing refusal dropped, or
+//! moved after the first fetch.
 
 use pigeon_crypto::identity_records::device_list::DeviceSet;
 
@@ -50,7 +52,7 @@ async fn a_profile_with_an_unconfirmed_listing_reconciles_nothing_and_sends_noth
     assert_eq!(node.requests(), [], "refused before any network read");
     let kept = scene
         .profile
-        .published_records(&scene.account_id())
+        .published_records_crypto(&scene.account_id())
         .unwrap()
         .unwrap();
     assert_eq!(kept.device_list_bytes(), bytes, "nothing was kept");

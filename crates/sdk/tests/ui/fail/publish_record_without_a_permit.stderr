@@ -1,8 +1,8 @@
 error[E0061]: this method takes 3 arguments but 2 arguments were supplied
-  --> tests/ui/fail/publish_record_without_a_permit.rs:10:23
+  --> tests/ui/fail/publish_record_without_a_permit.rs:11:10
    |
-10 |     let _ = directory.publish_record(RecordKind::DeviceList, record).await;
-   |                       ^^^^^^^^^^^^^^-------------------------------- argument #3 of type `SendPermit<'_>` is missing
+11 |         .publish_record(RecordKind::DeviceList, record)
+   |          ^^^^^^^^^^^^^^-------------------------------- argument #3 of type `SendPermit<'_>` is missing
    |
 note: method defined here
   --> src/directory.rs
@@ -11,5 +11,5 @@ note: method defined here
    |                  ^^^^^^^^^^^^^^
 help: provide the argument
    |
-10 |     let _ = directory.publish_record(RecordKind::DeviceList, record, /* SendPermit<'_> */).await;
-   |                                                                    ++++++++++++++++++++++
+11 |         .publish_record(RecordKind::DeviceList, record, /* SendPermit<'_> */)
+   |                                                       ++++++++++++++++++++++

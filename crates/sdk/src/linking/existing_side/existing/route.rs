@@ -17,7 +17,8 @@ use pigeon_crypto::account::AccountId;
 use zeroize::Zeroizing;
 
 use super::{ExistingDevice, accept::ReplyEvent};
-use crate::{identifiers::DeviceId, linking::LinkingError, profile::VerifiedListFetch};
+use crate::identifiers::AccountId as SdkAccountId;
+use crate::{identifiers::DeviceId, linking::LinkingError, profile::SpentListFetch};
 
 /// What one blob of the own mailbox came to, for every reader of that mailbox
 /// that asks the linking state first (rule A1): the profile inbox
@@ -64,18 +65,24 @@ pub enum InboxOutcome {
 /// Public data (an account id and a device id), but it names a contact: no
 /// `Clone`, `Debug`, `Serialize` or `Display`, so it is not copied out of the
 /// message or written to a log by accident.
-pub struct MessageSender(ConfirmedSender<VerifiedListFetch>);
+pub struct MessageSender(ConfirmedSender<SpentListFetch>);
 
 impl MessageSender {
     /// The sender of a message whose standing the profile confirmed.
-    pub(crate) const fn confirmed(sender: ConfirmedSender<VerifiedListFetch>) -> Self {
+    pub(crate) const fn confirmed(sender: ConfirmedSender<SpentListFetch>) -> Self {
         Self(sender)
     }
 
     /// The account that sent the message.
     #[must_use]
-    pub fn account_id(&self) -> &AccountId {
+    pub(crate) fn account_id_crypto(&self) -> &AccountId {
         self.0.as_ref().account_id()
+    }
+
+    /// The account that sent the message.
+    #[must_use]
+    pub fn account_id(&self) -> SdkAccountId {
+        SdkAccountId::from_crypto(*self.account_id_crypto())
     }
 
     /// The device of that account that sent the message.

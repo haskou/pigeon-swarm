@@ -17,7 +17,6 @@ use pigeon_crypto::{
     session::{binding::BindingError, record::SessionRecordError},
     write_grant::WriteGrantError,
 };
-use pigeon_proto::directory::RecordKind;
 use pigeon_proto::payload_envelope::PayloadEnvelopeError;
 use pigeon_store::error::{
     BatchSequenceError, ContactError, IdentityError, KeyFileError, MailboxError, OwnDeviceError,
@@ -29,7 +28,7 @@ use crate::{
     contact_card::ContactCardError,
     error::{
         AlreadyDisplayedCause, ConfirmCause, CoreCause, CryptoCause, GrantRefusal, PeerBundleCause,
-        PeerRecordKind, RecordCause, RegistrationCause, SdkError, StoreCause, TransportError,
+        RecordCause, RegistrationCause, SdkError, StoreCause, TransportError,
     },
     linking::{LinkingError, ReplyError},
     profile::{InboxError, ReceiveError},
@@ -90,7 +89,7 @@ fn every_records_refusal_is_classed_by_the_error_it_carries() {
         ),
         (
             SdkError::PeerEquivocation {
-                kind: PeerRecordKind(RecordKind::DeviceList),
+                kind: crate::identifiers::RecordKind::DeviceList,
             },
             PERMANENT,
         ),

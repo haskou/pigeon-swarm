@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The real wire: the `sdk` against the real `pigeon-node` binary
-//! over TCP on the loopback address. The cryptography is the real one on both
-//! sides (the mailbox key, the write key and their proofs; a real sealed store);
-//! nothing is a stand-in. The cases that need a node to misbehave are in
-//! `tests/it/messenger.rs`, over an in-memory network. Every profile derives at
-//! the test cost of ADR 0002 section 2.3, so the
-//! binary runs outside the `argon2-heavy` group; the node stays the real one.
+//! The real wire: the `sdk` against the real `pigeon-node` binary over TCP on
+//! the loopback address. The cryptography is the real one on both sides (the
+//! mailbox key, the write key and their proofs; a real sealed store); nothing
+//! is a stand-in. The cases that need a node to misbehave are in
+//! `tests/it/messenger.rs` of `pigeon-sdk`, over an in-memory network. Every
+//! profile derives at the test cost of ADR 0002 section 2.3, so the binary runs
+//! outside the `argon2-heavy` group; the node stays the real one.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions: a failed setup is a

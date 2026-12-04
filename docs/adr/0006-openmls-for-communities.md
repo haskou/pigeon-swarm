@@ -7,8 +7,8 @@
   only when that review has resolved them. Versions are fixed at the start of phase 3, and that change amends this
   ADR.
 - Spec: the values of this ADR are not built yet (this page keeps the reasons, the spike
-  facts and the rejected alternatives); also `docs/architecture/v1-design.md` §1 (crypto for communities), §2.1 (`store`), §2.2.1, §3.1, §3.2, §3.3.10,
-  §3.9, §7.4 step 3, §8 (S4), §9 (custom constructions, audited crypto); ADR 0028 section 2.1 (records of the
+  facts and the rejected alternatives); also `docs/architecture/v1-design.md` §2.1 (`store`), §2.2.1, §3.1, §3.2, §3.3.10,
+  §3.9, §9 (custom constructions, audited crypto); ADR 0028 section 2.1 (records of the
   store port)
 - Inputs: spike S4 report (primary), S2 §5 (libsignal secret types), ADR 0001 section 2.1.1 (`AccountId`, rules for secret
   types), ADR 0005 (web), ADR 0004 (crate graph)

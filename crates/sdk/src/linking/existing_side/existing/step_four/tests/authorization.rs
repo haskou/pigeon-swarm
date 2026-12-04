@@ -57,7 +57,9 @@ async fn step_four_for_another_account_is_refused() {
             directory: &mut scene.directory,
             profile: &profile_b,
             account: &account_b.handle,
-            identity_doc: &account_b.doc,
+            identity_doc: &crate::identifiers::VerifiedIdentityDoc::from_crypto(
+                account_b.doc.clone(),
+            ),
             identity_doc_bytes: &account_b.identity_doc,
             held_device_list: &SdkVerifiedOwnList::from_core(account_b.held_list()),
         })
@@ -81,7 +83,9 @@ async fn step_four_for_the_account_with_the_profile_of_another_is_refused() {
             directory: &mut scene.directory,
             profile: &profile_b,
             account: &scene.existing.handle,
-            identity_doc: &scene.existing.doc,
+            identity_doc: &crate::identifiers::VerifiedIdentityDoc::from_crypto(
+                scene.existing.doc.clone(),
+            ),
             identity_doc_bytes: &scene.existing.identity_doc,
             held_device_list: &SdkVerifiedOwnList::from_core(scene.existing.held_list()),
         })
@@ -109,7 +113,9 @@ async fn step_four_for_another_device_of_the_account_is_refused() {
             directory: &mut scene.directory,
             profile: &scene.profile,
             account: &second_device,
-            identity_doc: &scene.existing.doc,
+            identity_doc: &crate::identifiers::VerifiedIdentityDoc::from_crypto(
+                scene.existing.doc.clone(),
+            ),
             identity_doc_bytes: &scene.existing.identity_doc,
             held_device_list: &SdkVerifiedOwnList::from_core(scene.existing.held_list()),
         })
@@ -134,7 +140,9 @@ async fn after_a_refusal_the_authorized_account_still_links_the_device() {
             directory: &mut scene.directory,
             profile: &profile_b,
             account: &account_b.handle,
-            identity_doc: &account_b.doc,
+            identity_doc: &crate::identifiers::VerifiedIdentityDoc::from_crypto(
+                account_b.doc.clone(),
+            ),
             identity_doc_bytes: &account_b.identity_doc,
             held_device_list: &SdkVerifiedOwnList::from_core(account_b.held_list()),
         })

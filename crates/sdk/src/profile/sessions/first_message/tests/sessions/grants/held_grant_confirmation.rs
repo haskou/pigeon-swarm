@@ -61,7 +61,9 @@ async fn the_new_device_wrote_first() -> Linked {
     // N's own `IdentityDoc` (the one it attaches), with the list of before the linking.
     learn(&bob, &n, &one.device_list).unwrap();
     with_mailbox(&bob, b"public");
-    bob.profile.add_correspondent(&n.account_id()).unwrap();
+    bob.profile
+        .add_correspondent_crypto(&n.account_id())
+        .unwrap();
     may_grant(&n, &bob);
     let first = send(&n, &mut bob, b"hello from the new device")
         .await
@@ -134,10 +136,14 @@ async fn a_grant_from_a_correspondents_new_device_on_a_bound_record_is_kept_afte
     assert_eq!(held_grant(&bob, &n.remote(), b"public"), Some(1));
     assert_eq!(bob.row_for(&n).unwrap()[0], SEND_READY);
     assert_eq!(held_list_bytes(&bob, &n), attached, "the same list, kept");
-    let contact = bob.profile.contact(&n.account_id()).unwrap().unwrap();
+    let contact = bob
+        .profile
+        .contact_crypto(&n.account_id())
+        .unwrap()
+        .unwrap();
     assert!(
         contact
-            .device_list()
+            .device_list_crypto()
             .active_device(n.account.device_id())
             .is_some()
     );
@@ -151,7 +157,9 @@ async fn a_stranger_causes_no_fetch() {
     let mut carol = party("carol", 3).await;
     learn(&carol, &n, &one.device_list).unwrap();
     with_mailbox(&carol, b"public");
-    n.profile.add_correspondent(&carol.account_id()).unwrap();
+    n.profile
+        .add_correspondent_crypto(&carol.account_id())
+        .unwrap();
     let first_to_carol = send(&n, &mut carol, b"hello carol").await.unwrap();
     let asked = device_list_fetches(&n.served.node().requests);
 
@@ -173,7 +181,9 @@ async fn a_stranger_causes_no_fetch() {
 /// Bob, who accepted `peer`'s account and has a mailbox in `public`.
 fn correspondent_with_a_mailbox(bob: &Party, peer: &Party) {
     with_mailbox(bob, b"public");
-    bob.profile.add_correspondent(&peer.account_id()).unwrap();
+    bob.profile
+        .add_correspondent_crypto(&peer.account_id())
+        .unwrap();
 }
 
 /// `bob` holds a grant `sender` sent on a `0x01` record, with `networks` as the
@@ -433,7 +443,7 @@ async fn two_devices_of_one_correspondent_each_get_their_one_fetch() {
     }
     let mut bob = party("bob", 3).await;
     bob.profile
-        .accept_contact(&two.account_id(), &doc, &one.device_list)
+        .accept_contact_crypto(&two.account_id(), &doc, &one.device_list)
         .unwrap();
     correspondent_with_a_mailbox(&bob, &two);
     let mut firsts = Vec::new();

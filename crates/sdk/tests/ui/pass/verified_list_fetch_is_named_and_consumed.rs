@@ -2,13 +2,13 @@
 //! Negative control for the fail tests of `VerifiedListFetch`: the same imports
 //! compile, and the one permitted shape is accepted, so the failures cannot be
 //! the harness. The type can be named and passed by value, and it is consumed
-//! into the address it stands for; nothing outside the crate makes one.
-use pigeon_crypto::session::record::SessionRecordAddress;
+//! once; nothing outside the crate makes one, and no conversion out of it is
+//! public (the crate spends it into the address it stands for).
 use pigeon_sdk::profile::VerifiedListFetch;
 
-/// The address a proof stands for; the proof is spent.
-fn consume(proof: VerifiedListFetch) -> SessionRecordAddress {
-    proof.into()
+/// The proof is spent by its one use.
+fn consume(proof: VerifiedListFetch) {
+    drop(proof);
 }
 
 fn main() {

@@ -99,7 +99,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     fn active_holder(&self, target: &Target<'_>) -> Result<RemoteDevice, SdkError> {
         let contact = self
             .profile
-            .contact(target.peer)?
+            .contact_crypto(target.peer)?
             .ok_or(DirectoryError::DeviceNotActive)?;
         Ok(contact
             .holder_of(target.device_id)

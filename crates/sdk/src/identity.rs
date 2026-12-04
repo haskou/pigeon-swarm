@@ -267,7 +267,8 @@ impl DeviceIdentity {
     /// [`SdkError::OwnRecordInvalid`] when a stored record no longer verifies;
     /// [`SdkError::Store`] for a stored record the store cannot read.
     pub fn published_records(&self) -> Result<Option<PublishedRecords>, SdkError> {
-        self.profile.published_records(&self.account.account_id()?)
+        self.profile
+            .published_records_crypto(&self.account.account_id()?)
     }
 
     /// Opens a connection to `request.node_address` and publishes through it
@@ -369,11 +370,11 @@ impl DeviceIdentity {
         // refusal per send (ADR 0027 section 2.4).
         let permit = self.profile.refuse_sending_when_removed()?;
         directory
-            .publish_record(RecordKind::IdentityDoc, identity_doc.clone(), permit)
+            .publish_record_proto(RecordKind::IdentityDoc, identity_doc.clone(), permit)
             .await?;
         let permit = self.profile.refuse_sending_when_removed()?;
         directory
-            .publish_record(RecordKind::DeviceList, device_list.clone(), permit)
+            .publish_record_proto(RecordKind::DeviceList, device_list.clone(), permit)
             .await?;
         let permit = self.profile.refuse_sending_when_removed()?;
         directory.publish_bundle(device_bundle, permit).await?;

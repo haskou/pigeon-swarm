@@ -5,10 +5,9 @@
   user: **every protocol id, field, number and name below is "proposed, needs decision"**, for the technical director
   and the security lead to confirm or change. No code follows from it until the call ADR exists.
 - Open for the security lead: the listen key and its signing domain (2.3) and open point O3
-- Spec: `docs/architecture/v1-design.md` §1 (calls are relay-only by default), §3.1 (no presence in v1),
-  §4.3 (control-plane cap, "the circuit relay only carries signalling"), §4.4 (swarms), §4.5 (mailboxes, request
-  limits, challenges, connection classes), §4.8 (what each actor can learn), §8 (Phase 4 "Encrypted 1:1 calls"; seam 4
-  "Call signalling path")
+- Spec: `docs/architecture/v1-design.md` §3.1 (no presence in v1),
+  §4.3 (control-plane cap, "the circuit relay only carries signalling"), §4.5 (mailboxes, request
+  limits, challenges, connection classes), §4.8 (what each actor can learn)
 - Inputs: ADR 0009 §2.1 and §2.2 (the transports and the gate), ADR 0014 section 2.1, ADR 0014 section 2.7, ADR 0014 section 2.11 (a second protocol
   next to the mailbox one, swarm keys, rate limits, what a serving node learns), ADR 0001 section 2.3.1 (registry of
   `pigeon.` strings), `crates/proto/proto/mailbox_v1.proto`, `crates/proto/src/limits.rs`
@@ -235,14 +234,14 @@ fraction is unknown until nodes ship). The public option needs the service and a
   it. A member cannot forge another member's capabilities; an insider can overwrite a slot (ADR 0010 O3), which can hide
   or inject a claim for a whole record but is the same failure as a liar (2.8.5).
 - **A client cannot read the slots.** It is not a member and never holds the `pnet` key (not built yet), and the
-  record is sealed under a key derived from it. **Proposed, needs user decision (ADR 0010 §2.3.2):** the client's
+  record is sealed under a key derived from it. **Proposed, needs project-owner decision (ADR 0010 §2.3.2):** the client's
   **member gateway**, which reads the slots as a member, answers one client-protocol request: for the derived key of
   2.3, it returns at most 8 `client_addresses` entries of the nearest records whose `capabilities` list
   `/pigeon/signal/0` and whose `client_addresses` is not empty. The gateway does the filtering and the ordering of 2.3,
   so sender and recipient get the same nearest nodes while their gateways have the same view of the members. The cost is
   one request per `signal_id`, cached by the client until it rotates or a node fails, not a DHT lookup.
 - *What this exposes, and what it trusts.* The client learns the client endpoint of a few members, and that those IPs
-  are in this network; anybody the gateway answers learns the same (**needs user decision**, ADR 0010 §2.3.2). The
+  are in this network; anybody the gateway answers learns the same (**needs project-owner decision**, ADR 0010 §2.3.2). The
   client cannot check the answer. A lying gateway can **deny** (no nodes or dead nodes, so this client's calls stop):
   no new power, since it already sees the client's IP and mailbox traffic and could drop all of it (the case "all three
   nodes lying" of 2.8.5, covered by the missed-call message of 2.7 only if that message goes through another gateway). It can also
@@ -434,7 +433,7 @@ Costs, to record:
 - The client's gateway sees the derived key of every signal-node query, in both kinds of network, and learns the
   recipient's online periods and call frequency (2.8.4). The key is stable until `signal_id` rotates; rotation (2.3) is
   the only mitigation, and a second gateway spreads the key to more parties. In a private network the client also learns the client endpoints
-  of a few members (needs user decision); in the public network they are public already.
+  of a few members (needs project-owner decision); in the public network they are public already.
 - Timing: the sender's and the listener's connections can be matched by time by anyone who sees both (2.1).
 - IP-level linking of the listener's signal poll to its other traffic on the same node (2.5). How strong it is depends on
   open point O4: a client `PeerId` that is stable across connections makes the match certain, a fresh one per connection
@@ -459,7 +458,7 @@ Costs, to record:
 | O3 | The listen key construction (hash of a fresh public key as the id, `XEdDSA` proof under `pigeon.signal-listen.v1`, no registration) is a custom construction; the security lead reviews it and the registry entry | security-lead |
 | O4 | The client's own `PeerId` towards nodes must not be derived from the `AccountId` or be stable across accounts, or "no `AccountId` outside the payload" fails at the transport; the spec does not say what the client's `PeerId` is | technical-director |
 | O5 | All numbers and names of this page; the freshness window, resend interval and ring timeout are the call ADR's, from the calls spike | technical-director, security-lead |
-| O6 | Service discovery: how a client knows which nodes offer the signal service. **Proposed answer in 2.8**: in both kinds of network the client's gateway resolves, because the client swarm runs no Kademlia and no Identify (ADR 0018 §1.1); in both, a filter with `signal_slack`. The gateway learns the derived key per query, not `signal_id`; a lying gateway can deny or place observers. **Remaining:** the user decision on the private exposure, and the client-protocol request | technical-director, with ADR 0010's owner; the user |
+| O6 | Service discovery: how a client knows which nodes offer the signal service. **Proposed answer in 2.8**: in both kinds of network the client's gateway resolves, because the client swarm runs no Kademlia and no Identify (ADR 0018 §1.1); in both, a filter with `signal_slack`. The gateway learns the derived key per query, not `signal_id`; a lying gateway can deny or place observers. **Remaining:** the project-owner decision on the private exposure, and the client-protocol request | technical-director, with ADR 0010's owner; the user |
 | O7 | A client reaches only nodes with a client-facing listener (not built yet). Answered: the separate field `client_addresses` (not built yet, ADR 0010 §2.3.1) | technical-director, with ADR 0010's owner |
 
 If accepted, the implementation is a separate change after the call ADR: `pigeon-proto` message types and limits,

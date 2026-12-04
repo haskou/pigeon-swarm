@@ -90,7 +90,7 @@ impl Queue {
         let batch = messages
             .iter()
             .map(|message| Queued {
-                peer: *message.peer(),
+                peer: *message.peer_crypto(),
                 device_id: message.device_id().get(),
                 network: message.network().clone().as_proto().clone(),
                 blob: message.blob().to_vec(),

@@ -11,12 +11,12 @@ use pigeon_sdk::{Profile, UserAuthorization, new_device_draft::ProfileEnvironmen
 /// opens when its subject is not the Argon2id cost: the default environment of
 /// the product entries ([`ProfileEnvironment::for_open`]) with the test cost of
 /// ADR 0002 section 2.3 (amendment 2026-11-10), which only the `test-support`
-/// build of `pigeon-crypto` can name. Only the cost moves; the memory reading,
-/// the clocks, the T1 store and the raise attempt stay the product's. A test
-/// whose assertion depends on the product cost (rule R-REAL) opens through the
-/// default entries instead.
+/// build of `pigeon-sdk` can name ([`ProfileEnvironment::test_cost`]). Only the
+/// cost moves; the memory reading, the clocks, the T1 store and the raise
+/// attempt stay the product's. A test whose assertion depends on the product
+/// cost (rule R-REAL) opens through the default entries instead.
 pub fn test_cost_environment() -> ProfileEnvironment {
-    ProfileEnvironment::for_open().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy())
+    ProfileEnvironment::for_open().test_cost()
 }
 
 /// The password of the profiles of [`confirmed_profile_for_seed`].

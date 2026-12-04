@@ -10,21 +10,15 @@ use std::sync::Arc;
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{
-    account::AccountId,
-    clock::Clock,
-    device::DeviceId,
-    device_auth::DeviceAuthPublicKey,
-    identity_records::{
-        device_list::{DeviceSet, VerifiedDeviceList},
-        identity_doc::VerifiedIdentityDoc,
-    },
-    local_protection::MonotonicClock,
+    clock::Clock, device::DeviceId, device_auth::DeviceAuthPublicKey,
+    identity_records::device_list::DeviceSet, local_protection::MonotonicClock,
     registration_id::RegistrationId,
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    DeviceAccount, Profile, PublishRequest, SendError, VerifiedOwnList,
+    AccountId, DeviceAccount, Profile, PublishRequest, SendError, VerifiedDeviceList,
+    VerifiedIdentityDoc, VerifiedOwnList,
     directory::{DirectoryClient, ServedDeviceList},
     linking::{ConfirmedOffer, LinkingGuard, OwnLinking, ProvisioningReceipt},
     port::{DirectoryConnector as _, LinkingNode},
@@ -34,7 +28,7 @@ use pigeon_store::own_mailboxes::OwnMailbox;
 use super::{
     CONFIRMATION_PASSWORD, another_account,
     displayed_seed::confirm_new_identity,
-    ids::{lower_key, sdk_registration},
+    ids::{lower_key, sdk_account, sdk_registration},
     mailboxes::register_at,
     networks::{PUBLIC_NETWORK, network},
     test_cost_environment,
@@ -60,6 +54,7 @@ pub struct Existing {
     pub device_list: Vec<u8>,
     pub verified_doc: VerifiedIdentityDoc,
     pub verified_list: VerifiedDeviceList,
+    kept_list: VerifiedOwnList,
 }
 
 impl Existing {
@@ -104,7 +99,7 @@ impl Existing {
             DeviceAccount::from_seed_bytes(seed_text.as_bytes(), sdk_registration(registration_id))
                 .unwrap();
         let records = profile
-            .published_records(&account.account_id().unwrap())
+            .published_records(&sdk_account(&account))
             .unwrap()
             .unwrap();
         let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
@@ -120,7 +115,8 @@ impl Existing {
             identity_doc,
             device_list,
             verified_doc: records.identity_doc().clone(),
-            verified_list: records.device_list().clone(),
+            verified_list: records.device_list(),
+            kept_list: records.kept_list().clone(),
         }
     }
 
@@ -158,7 +154,7 @@ impl Existing {
     }
 
     pub fn account_id(&self) -> AccountId {
-        self.account.account_id().unwrap()
+        sdk_account(&self.account)
     }
 
     pub const fn public_key(&self) -> DeviceAuthPublicKey {
@@ -167,7 +163,7 @@ impl Existing {
 
     /// The first list of the account as the form step four holds it.
     pub fn held_list(&self) -> VerifiedOwnList {
-        VerifiedOwnList::verify(self.device_list.clone(), self.verified_doc.keys()).unwrap()
+        self.kept_list.clone()
     }
 
     /// The `DeviceList` the node at `address` serves for the account, as bytes.

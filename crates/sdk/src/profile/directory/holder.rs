@@ -22,7 +22,7 @@ impl StoredContact {
     /// never listed).
     #[must_use]
     pub(crate) fn holder_of(&self, device_id: DeviceId) -> Option<RemoteDevice> {
-        self.device_list().active_device(device_id)
+        self.device_list_crypto().active_device(device_id)
     }
 
     /// The holder of the id of `device` in this contact, when it is `device`
@@ -37,7 +37,7 @@ impl StoredContact {
     /// Every active holder of this contact, ascending by device id.
     #[must_use]
     pub(crate) fn active_holders(&self) -> Vec<RemoteDevice> {
-        self.device_list()
+        self.device_list_crypto()
             .devices()
             .active()
             .into_iter()

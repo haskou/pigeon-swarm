@@ -22,6 +22,7 @@ mod leftover;
 mod numbers;
 mod refusals;
 
+use pigeon_crypto::identity_records::device_list::VerifiedDeviceList;
 use std::{
     io::{BufRead as _, BufReader, Write as _},
     path::{Path, PathBuf},
@@ -35,7 +36,7 @@ use pigeon_crypto::{
     device::DeviceId, device_auth::DeviceAuthPublicKey, identity_records::RecordSigner, seed::Seed,
 };
 use pigeon_libp2p_client::Libp2pConnector;
-use pigeon_sdk::{VerifiedOwnList, directory::DirectoryClient, port::DirectoryConnector};
+use pigeon_sdk::{directory::DirectoryClient, port::DirectoryConnector};
 
 use super::notice_support::{OneDevice, PASSWORD, account_with_one_device, runtime};
 use crate::kdf_slots::KdfSlot;
@@ -385,7 +386,7 @@ impl Scene {
     }
 
     /// The `DeviceList` the node serves, verified under the account's keys.
-    fn served_list(&self) -> VerifiedOwnList {
+    fn served_list(&self) -> VerifiedDeviceList {
         let seed = Seed::from_provisioning(self.account.seed.as_bytes()).unwrap();
         let keys = RecordSigner::new(&seed.identity().unwrap(), &seed.identity_pq().unwrap())
             .unwrap()
@@ -404,7 +405,7 @@ impl Scene {
                 .unwrap()
                 .of_contact(&crate::another_account())
                 .unwrap();
-            VerifiedOwnList::verify(bytes, &keys).unwrap()
+            VerifiedDeviceList::verify(&bytes, &keys, None).unwrap()
         })
     }
 

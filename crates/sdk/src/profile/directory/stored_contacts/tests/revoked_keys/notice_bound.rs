@@ -100,13 +100,16 @@ fn a_contact_whose_unacknowledged_removals_pass_1024_keeps_revoking() {
 
     let contact = story.accept(&profile, &v21).unwrap();
 
-    let devices = contact.device_list().devices();
+    let devices = contact.device_list_crypto().devices();
     assert_eq!(
         devices.status(&story.k),
         Some(DeviceStatus::Revoked(device(2)))
     );
     assert!(
-        contact.device_list().active_device(device(2)).is_none(),
+        contact
+            .device_list_crypto()
+            .active_device(device(2))
+            .is_none(),
         "nothing goes to K"
     );
     assert!(

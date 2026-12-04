@@ -194,7 +194,12 @@ async fn the_adopted_bytes_are_handed_out_and_the_next_list_is_signed_above_them
     learn_list!(trio.one, v3.clone()).await.unwrap();
 
     let id = trio.one.account_id();
-    let records = trio.one.profile.published_records(&id).unwrap().unwrap();
+    let records = trio
+        .one
+        .profile
+        .published_records_crypto(&id)
+        .unwrap()
+        .unwrap();
     let (doc, list) = records.records_to_hand_out().unwrap();
     assert_eq!(
         doc,

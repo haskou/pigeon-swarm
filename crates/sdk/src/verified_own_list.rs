@@ -5,6 +5,7 @@
 //! delegates to the one verification, so the bytes and the list cannot disagree and no list that
 //! did not verify is held. The wrapper holds no key and has no unchecked constructor.
 
+use crate::identifiers::DeviceSet as SdkDeviceSet;
 use pigeon_core::own_list::VerifiedOwnList as CoreVerifiedOwnList;
 use pigeon_crypto::{
     error::RecordError,
@@ -22,7 +23,7 @@ impl VerifiedOwnList {
     ///
     /// # Errors
     /// The [`RecordError`] of the first check that fails.
-    pub fn verify(bytes: Vec<u8>, keys: &AccountKeys) -> Result<Self, RecordError> {
+    pub(crate) fn verify(bytes: Vec<u8>, keys: &AccountKeys) -> Result<Self, RecordError> {
         CoreVerifiedOwnList::verify(bytes, keys).map(Self)
     }
 
@@ -40,8 +41,14 @@ impl VerifiedOwnList {
 
     /// The devices of the list.
     #[must_use]
-    pub const fn devices(&self) -> &DeviceSet {
+    pub(crate) const fn devices_crypto(&self) -> &DeviceSet {
         self.0.devices()
+    }
+
+    /// The devices of the list.
+    #[must_use]
+    pub fn devices(&self) -> SdkDeviceSet {
+        SdkDeviceSet::from_crypto(self.0.devices().clone())
     }
 
     /// The witness as this crate holds it, for a test that makes a list below the SDK.

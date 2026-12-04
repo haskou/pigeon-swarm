@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Test support: what a type implements, decided when the tests compile. The one
-//! copy of the `implements!` probe, of `assert_not_impl!` and
-//! `assert_no_copy_or_print!`, which fail the build instead of answering, and of
-//! the two wiped-on-drop checks for the unit tests of the crate.
+//! copy of the `implements!` probe, of `assert_not_impl!`,
+//! `assert_no_copy_or_print!` and `assert_no_from!`, which fail the build
+//! instead of answering, and of the two wiped-on-drop checks for the unit tests
+//! of the crate.
 
 use zeroize::ZeroizeOnDrop;
 
@@ -58,7 +59,17 @@ macro_rules! assert_no_copy_or_print {
     )+};
 }
 
-pub(crate) use {assert_no_copy_or_print, assert_not_impl, implements};
+/// `assert_not_impl!` of `From` in both directions between an SDK type and the
+/// lower type it stands for: a `From` either way would let a value of a front
+/// end's making cross without the one parser of the SDK type.
+macro_rules! assert_no_from {
+    ($sdk:ty, $lower:ty) => {
+        $crate::test_type_probes::assert_not_impl!($sdk, From<$lower>);
+        $crate::test_type_probes::assert_not_impl!($lower, From<$sdk>);
+    };
+}
+
+pub(crate) use {assert_no_copy_or_print, assert_no_from, assert_not_impl, implements};
 
 /// Compiles only for a type whose values wipe themselves on drop.
 pub(crate) fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}

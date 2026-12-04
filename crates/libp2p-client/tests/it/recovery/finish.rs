@@ -5,7 +5,7 @@
 //! signatures and the node's checks are the real ones; the faults of
 //! `FaultConnector` only stop a request or its answer, as a network does.
 
-use crate::support::ids::sdk_device;
+use crate::support::ids::{lower_key, sdk_device};
 use pigeon_sdk::recovery::{Finish, GateResult, Removal};
 
 use super::*;
@@ -198,7 +198,8 @@ async fn a_next_start_whose_id_another_key_took_revokes_the_key_above_the_kept_v
         .unwrap()
         .device_list()
         .devices()
-        .active_key(id(1))
+        .active_key(sdk_device(id(1)))
+        .map(|key| lower_key(&key))
         .unwrap();
     let sibling = sibling_key();
     let mut sibling_list = DeviceSet::new();
@@ -365,7 +366,8 @@ async fn a_stale_round_whose_served_list_adds_another_key_under_the_id_signs_a_l
         .unwrap()
         .device_list()
         .devices()
-        .active_key(id(1))
+        .active_key(sdk_device(id(1)))
+        .map(|key| lower_key(&key))
         .unwrap();
     let sibling = sibling_key();
     let mut sibling_devices = DeviceSet::new();

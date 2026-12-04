@@ -8,7 +8,6 @@
 //! `/pigeon/directory/0`.
 
 use crate::identity_records::{ACCOUNT_ID_BYTES, CLASSICAL_SIGNATURE_BYTES, MAX_RECORD_BYTES};
-pub use crate::limits::MAX_NODE_PEER_ID_BYTES;
 
 /// Every request and response of `/pigeon/directory/0` at most: the
 /// control-plane message cap of spec §4.3 (64 KiB), ADR 0014 §2.8.

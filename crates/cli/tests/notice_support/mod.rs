@@ -17,11 +17,12 @@
 // `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 
+// The node helper of `pigeon-libp2p-client`, shared with these tests (ADR 0028 section 2.4).
+#[path = "../../../libp2p-client/tests/support/node_process.rs"]
 pub mod node_process;
 
 use std::path::{Path, PathBuf};
 
-use pigeon_crypto::{identity_records::RecordSigner, seed::Seed};
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
@@ -320,15 +321,7 @@ pub fn observe_served_list(profile: &Profile, seed_text: &str, address: &str) {
     let account =
         DeviceAccount::from_seed_bytes(seed_text.as_bytes(), RegistrationId::generate()).unwrap();
     let account_id = account.account_id().unwrap();
-    // The SDK gives no key out: the test plays a holder of the seed with the
-    // crypto dev-dependency, as a recovery on another device would.
-    let seed = Seed::from_provisioning(seed_text.as_bytes()).unwrap();
-    let identity = seed.identity().unwrap();
-    let identity_pq = seed.identity_pq().unwrap();
-    let keys = RecordSigner::new(&identity, &identity_pq)
-        .unwrap()
-        .keys()
-        .clone();
+    let records = profile.published_records(&account_id).unwrap().unwrap();
     runtime()
         .block_on(check_own_device_list(
             profile,
@@ -336,7 +329,7 @@ pub fn observe_served_list(profile: &Profile, seed_text: &str, address: &str) {
             &FirstNode,
             &[address.to_owned()],
             &account_id,
-            &keys,
+            records.identity_doc().keys(),
         ))
         .unwrap();
 }
@@ -377,4 +370,29 @@ pub fn rows_of(stdout: &str) -> Vec<&str> {
         .lines()
         .filter(|line| line.starts_with("device "))
         .collect()
+}
+
+/// The SDK id of the account whose keys are `keys`, built from the two public
+/// identity keys the way a client builds it.
+pub fn sdk_account_of(
+    keys: &pigeon_crypto::identity_records::AccountKeys,
+) -> pigeon_sdk::AccountId {
+    let identity =
+        pigeon_sdk::IdentityPublicKey::from_serialized(&keys.identity_public_key().serialize())
+            .unwrap();
+    let identity_pq =
+        pigeon_sdk::IdentityPqPublicKey::from_bytes(keys.identity_pq_public_key().as_bytes())
+            .unwrap();
+    pigeon_sdk::AccountId::of(&identity, &identity_pq)
+}
+
+/// The SDK id of the temporary identity of a new device, as its linking code
+/// carries it.
+pub fn sdk_temporary_id(
+    identity: &pigeon_crypto::identity_records::linking_bundle::temporary::TemporaryIdentity,
+) -> pigeon_sdk::LinkingTemporaryId {
+    let key =
+        pigeon_sdk::IdentityPublicKey::from_serialized(&identity.identity_public_key().serialize())
+            .unwrap();
+    pigeon_sdk::LinkingTemporaryId::of(&key)
 }

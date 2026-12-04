@@ -374,7 +374,7 @@ async fn a_message_of_a_contact_is_not_taken_for_the_own_account() {
         siblings
             .one
             .profile
-            .contact(&carol.account_id())
+            .contact_crypto(&carol.account_id())
             .unwrap()
             .is_some(),
         "the contact path stored the contact"

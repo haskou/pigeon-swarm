@@ -197,9 +197,9 @@ async fn reconcile<N: DirectoryNode>(
     let account_id = account.account_id().map_err(SdkError::from)?;
     profile.refuse_linking_unless_active(&account_id, &[])?;
     let kept = profile
-        .published_records(&account_id)?
+        .published_records_crypto(&account_id)?
         .ok_or(ReconcileError::NoPublishedRecords)?;
-    let keys = kept.identity_doc().keys();
+    let keys = kept.identity_doc_crypto().keys();
     let identity_doc_bytes = kept.identity_doc_bytes();
     // Every input and every served list is observed before it is joined or
     // signed over (ADR 0027 section 2.2): a change another device made and

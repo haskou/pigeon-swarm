@@ -24,6 +24,7 @@ use pigeon_crypto::{
     session::linking::initiator::ProvisioningSession,
 };
 
+use crate::identifiers::LinkingTemporaryId as SdkLinkingTemporaryId;
 use crate::{
     identifiers::{DeviceAuthPublicKey, DeviceId},
     linking::CarriedGrant,
@@ -141,11 +142,11 @@ impl PendingLinking {
         (&self.own_account, self.own_device)
     }
 
-    /// The temporary id of the new device: never an `AccountId` (spec
-    /// section 3.13.7).
+    /// The temporary id of the new device: never an `AccountId` (spec section
+    /// 3.13.7).
     #[must_use]
-    pub const fn temporary_id(&self) -> &LinkingTemporaryId {
-        &self.temporary_id
+    pub fn temporary_id(&self) -> SdkLinkingTemporaryId {
+        SdkLinkingTemporaryId::from_crypto(self.temporary_id)
     }
 
     /// The temporary identity key: the pending linking is the only handler of a
@@ -175,7 +176,7 @@ impl PendingLinking {
     /// temporary identity.
     #[must_use]
     pub fn account_number(&self) -> CheckCode {
-        CheckCode::of(&self.own_account)
+        CheckCode::of_crypto(&self.own_account)
     }
 
     /// Whether the local user confirmed that the account numbers match (A6).

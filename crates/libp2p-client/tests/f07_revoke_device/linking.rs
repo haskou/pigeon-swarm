@@ -57,7 +57,7 @@ pub async fn link_device(
     let drafter = MemoryDrafter::new(
         password,
         ProfileEnvironment::system()
-            .with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy())
+            .test_cost()
             .with_wall_clock(clock.wall_clock()),
     )
     .unwrap();

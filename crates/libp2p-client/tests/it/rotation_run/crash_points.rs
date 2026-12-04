@@ -324,11 +324,7 @@ async fn a_crash_after_the_messages_were_queued_and_before_the_round_completed_s
     );
     assert_eq!(due.registered(), Some(2));
     assert!(
-        due.rotating
-            .profile
-            .due_rotation_rounds()
-            .unwrap()
-            .is_empty(),
+        due.rotating.profile.due_rotation_round_count().unwrap() == 0,
         "the round is gone"
     );
     let again = other_inbox
@@ -351,13 +347,7 @@ async fn a_crash_after_the_messages_were_queued_and_before_the_round_completed_s
 /// refuses `first`, the key the revoked device holds.
 async fn assert_one_key(due: &Due, first: &pigeon_store::own_mailboxes::OwnMailbox) {
     for _ in 0..OPENS_TO_SETTLE {
-        if due
-            .rotating
-            .profile
-            .due_rotation_rounds()
-            .unwrap()
-            .is_empty()
-        {
+        if due.rotating.profile.due_rotation_round_count().unwrap() == 0 {
             break;
         }
         let next_open = Messenger::new(
@@ -369,11 +359,7 @@ async fn assert_one_key(due: &Due, first: &pigeon_store::own_mailboxes::OwnMailb
         run_outcomes(&next_open, &due.roles).await;
     }
     assert!(
-        due.rotating
-            .profile
-            .due_rotation_rounds()
-            .unwrap()
-            .is_empty(),
+        due.rotating.profile.due_rotation_round_count().unwrap() == 0,
         "no round is due once the race settled"
     );
     let stored = due.rotating.mailbox();

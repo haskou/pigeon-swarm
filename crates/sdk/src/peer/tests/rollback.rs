@@ -37,7 +37,7 @@ use super::fixture::{
 };
 use crate::{
     contacts::{Acceptance, KnownTrust, Source, StoredContact, accept_from},
-    error::{PeerRecordKind, RecordCause, SdkError},
+    error::{RecordCause, SdkError},
     peer::{HeldDeviceList, HeldIdentityDoc, verify_device_list, verify_identity_doc},
 };
 
@@ -50,7 +50,7 @@ fn not_newer(received: u64, known: u64) -> SdkError {
 
 fn equivocation(kind: RecordKind) -> SdkError {
     SdkError::PeerEquivocation {
-        kind: PeerRecordKind(kind),
+        kind: crate::identifiers::RecordKind::from_proto(kind),
     }
 }
 
@@ -375,7 +375,10 @@ impl Scene {
     }
 
     fn second_is_revoked_in(contact: &StoredContact) -> bool {
-        contact.device_list().active_device(device(2)).is_none()
+        contact
+            .device_list_crypto()
+            .active_device(device(2))
+            .is_none()
     }
 
     /// A list of version 2 (below the held one) that revokes the second device.
@@ -508,7 +511,7 @@ fn a_newer_list_is_joined_after_one_dual_verification() {
     let (decision, counts) = scene.route(Source::Served, &scene.doc, &newer);
 
     let accepted = decision.ok().unwrap();
-    assert_eq!(accepted.contact.device_list().version(), 4);
+    assert_eq!(accepted.contact.device_list_crypto().version(), 4);
     assert_eq!(accepted.contact.device_list_bytes(), newer);
     assert_eq!(signature_checks(counts), (1, 1));
 }

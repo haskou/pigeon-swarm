@@ -5,7 +5,7 @@
 //! (what `Account::from_seed_bytes` takes) and the answer to the question
 //! "retype group N"; this is the one place in the integration tests of this
 //! crate that knows where they sit. The unit tests of `identity`
-//! (`src/identity/tests.rs`) and the CLI's notice fixture
+//! (`src/identity/tests.rs` of `pigeon-sdk`) and the CLI's notice fixture
 //! (`crates/cli/tests/notice_support/mod.rs`) keep their own copy of the
 //! split: a test crate cannot share a module with unit tests or with another
 //! crate's tests, and the split is no public API of the SDK.

@@ -110,7 +110,7 @@ fn rows_of(held: &DeviceSet, own: &DeviceAuthPublicKey) -> Vec<OwnDeviceRow> {
         SdkRegistrationId::from_crypto(RegistrationId::generate()),
     )
     .unwrap()
-    .account_id()
+    .account_id_crypto()
     .unwrap();
     OwnDeviceRow::rows_for_test(
         held,

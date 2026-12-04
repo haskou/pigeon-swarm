@@ -251,11 +251,11 @@ async fn a_stale_version_the_served_list_does_not_have_signs_and_keeps_nothing_m
     let account_id = scene.existing.account.account_id().expect("account id");
     let kept = scene
         .profile
-        .published_records(&account_id)
+        .published_records_crypto(&account_id)
         .expect("records")
         .expect("kept");
     assert_eq!(
-        kept.device_list().version(),
+        kept.device_list_crypto().version(),
         2,
         "only the first list, signed before the request, was kept"
     );
@@ -416,7 +416,9 @@ async fn a_revocation_the_node_hides_is_not_lost_from_the_new_list() {
             directory: &mut scene.directory,
             profile: &scene.profile,
             account: &scene.existing.handle,
-            identity_doc: &scene.existing.doc,
+            identity_doc: &crate::identifiers::VerifiedIdentityDoc::from_crypto(
+                scene.existing.doc.clone(),
+            ),
             identity_doc_bytes: &scene.existing.identity_doc,
             held_device_list: &SdkVerifiedOwnList::from_core(held_verified),
         })

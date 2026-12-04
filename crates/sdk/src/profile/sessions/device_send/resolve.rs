@@ -100,7 +100,7 @@ impl Profile {
         let bundle = fetch_verified_bundle(
             directory,
             peer,
-            stored.contact.identity_doc().keys(),
+            stored.contact.identity_doc_crypto().keys(),
             &device,
         )
         .await?;

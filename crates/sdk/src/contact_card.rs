@@ -96,7 +96,7 @@ impl ContactCard {
     /// [`ContactCardError::InvalidAddress`] for an address that is not
     /// canonical, has no `/p2p` tail or is too long;
     /// [`ContactCardError::DuplicateNode`] for one peer id twice.
-    pub fn new(
+    pub(crate) fn new_crypto(
         account_id: &AccountId,
         node_addresses: &[String],
     ) -> Result<Self, ContactCardError> {
@@ -111,6 +111,21 @@ impl ContactCard {
             });
         }
         Self::checked(*account_id.as_bytes(), nodes)
+    }
+
+    /// A card for `account_id` at `node_addresses`, each a multiaddr in text
+    /// form ending in `/p2p/<peer id>`.
+    ///
+    /// # Errors
+    /// [`ContactCardError::InvalidCount`] for no address or more than four;
+    /// [`ContactCardError::InvalidAddress`] for an address that is not
+    /// canonical, has no `/p2p` tail or is too long;
+    /// [`ContactCardError::DuplicateNode`] for one peer id twice.
+    pub fn new(
+        account_id: &crate::identifiers::AccountId,
+        node_addresses: &[String],
+    ) -> Result<Self, ContactCardError> {
+        Self::new_crypto(account_id.as_crypto(), node_addresses)
     }
 
     /// The count and duplicate rules, shared by the writer and the reader.

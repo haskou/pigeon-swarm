@@ -14,13 +14,13 @@ use prost::Message as _;
 
 use super::error::{DirectoryEncodingError, DirectoryField};
 use super::limits::{
-    CURVE_PUBLIC_KEY_BYTES, MAX_NODE_PEER_ID_BYTES, MAX_ONE_TIME_PREKEYS_PER_PUBLISH,
-    MAX_PUBLISH_PREKEYS_REQUEST_BYTES, SIGNATURE_BYTES,
+    CURVE_PUBLIC_KEY_BYTES, MAX_ONE_TIME_PREKEYS_PER_PUBLISH, MAX_PUBLISH_PREKEYS_REQUEST_BYTES,
+    SIGNATURE_BYTES,
 };
 use super::prekey_count::check_one_time_prekey_count;
 use super::{PREKEY_BATCH_DOMAIN, decode_canonical, device_id_from_wire, exact, wire};
 use crate::identity_records::ACCOUNT_ID_BYTES;
-use crate::limits::node_peer_id_length_prefix;
+use crate::limits::{MAX_NODE_PEER_ID_BYTES, node_peer_id_length_prefix};
 
 /// One one-time prekey: libsignal's id and the 33-byte key. Unsigned by the
 /// identity (ADR 0011 §2.6, bundle list, point 3); the batch signature covers it. Public

@@ -76,8 +76,9 @@ impl ForgetReport {
     }
 }
 
-impl From<RemoveAnywayReport> for ForgetReport {
-    fn from(report: RemoveAnywayReport) -> Self {
+impl ForgetReport {
+    /// The report of a forget that the lower crate counted.
+    fn of_report(report: RemoveAnywayReport) -> Self {
         Self {
             retired: report.retired,
             dropped: report.dropped,
@@ -173,7 +174,7 @@ pub(crate) fn forget_through<E: std::error::Error + 'static>(
         return Ok(ForgetOutcome::Declined);
     }
     let report = forget_confirmed(&key_files, database_path, source)?;
-    Ok(ForgetOutcome::Forgot(report.into()))
+    Ok(ForgetOutcome::Forgot(ForgetReport::of_report(report)))
 }
 
 /// Where a call failed before `confirm` or after it, apart from the error of

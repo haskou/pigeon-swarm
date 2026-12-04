@@ -81,9 +81,12 @@ impl Profile {
         if !alone(served.devices()) {
             return Ok(false);
         }
-        match self.published_records(account_id)? {
+        match self.published_records_crypto(account_id)? {
             Some(kept) => Ok(alone(
-                &kept.device_list().devices().merge(served.devices())?,
+                &kept
+                    .device_list_crypto()
+                    .devices()
+                    .merge(served.devices())?,
             )),
             None => Ok(true),
         }
@@ -119,7 +122,7 @@ impl Profile {
         let kept = PublishedRecords::from_record(account_id, &held)?;
         let change = self.transact(|transaction| {
             let baseline =
-                self.write_recovery_baseline(transaction, account_id, kept.device_list())?;
+                self.write_recovery_baseline(transaction, account_id, kept.device_list_crypto())?;
             // The list stays as it is: only the mark clears.
             let observed = baseline.as_ref().map_or(Observed::SameList, Observed::List);
             own_records::replace_in(

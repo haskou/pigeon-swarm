@@ -134,7 +134,8 @@ impl<'a> PermittedSigner<'a> {
         version: u64,
         public: &PublicBundle,
     ) -> Result<DeviceBundle, DirectoryError> {
-        if *keys.account_id() != self.account_id || public.device_id() != self.device_id {
+        self.refuse_other_account_id(keys.account_id())?;
+        if public.device_id() != self.device_id {
             return Err(DirectoryError::WrongAccount);
         }
         sign_device_bundle(self.signer.device_key(), keys, version, public)
@@ -199,9 +200,8 @@ impl<'a> PermittedSigner<'a> {
         version: u64,
         clock: &dyn Clock,
     ) -> Result<RecoveryBundle, CoreError> {
-        if *seed_account_keys(seed)?.account_id() != self.account_id {
-            return Err(wrong_account());
-        }
+        self.refuse_other_account_id(seed_account_keys(seed)?.account_id())
+            .map_err(CoreError::Directory)?;
         let device = SigningDevice::new(
             seed,
             self.signer.device_key(),
@@ -270,7 +270,7 @@ impl<'a> PermittedSigner<'a> {
         let (identity_doc, device_list) = own_records.records_to_hand_out()?;
         let sending = SendingDevice::new(
             self.signer.device_key(),
-            own_records.device_list(),
+            own_records.device_list_crypto(),
             identity_doc,
             device_list,
         )
@@ -304,12 +304,25 @@ impl<'a> PermittedSigner<'a> {
         BatchSigner::new(&self.account_id, self.signer.device_key(), self.device_id)
     }
 
+    /// Refuses an account id that is not the one of this profile: the one
+    /// comparison that every account id handed in by a caller goes through.
+    /// Batches, seals and intro proofs sign for the own id that this signer
+    /// holds, and compare nothing.
+    fn refuse_other_account_id(&self, account_id: &AccountId) -> Result<(), DirectoryError> {
+        if *account_id == self.account_id {
+            Ok(())
+        } else {
+            Err(DirectoryError::WrongAccount)
+        }
+    }
+
     /// Refuses an account that is not the one of this profile: the account id,
     /// the device id and the registration id are compared.
     fn refuse_other_account(&self, account: &Account) -> Result<(), CoreError> {
         let own = account.account_id().map_err(CoreError::from)?;
-        if own != self.account_id
-            || account.device_id() != self.device_id
+        self.refuse_other_account_id(&own)
+            .map_err(CoreError::Directory)?;
+        if account.device_id() != self.device_id
             || account.registration_id() != self.signer.registration_id()
         {
             return Err(wrong_account());

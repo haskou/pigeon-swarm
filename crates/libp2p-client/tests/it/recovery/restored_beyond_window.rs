@@ -9,6 +9,7 @@
 //! (`FaultConnector`) play only a lying node and a lost answer. The profiles,
 //! the lists, the signatures and the node's checks are the real ones.
 
+use crate::support::bundle_wire::BundleDirectory;
 use crate::support::ids::{lower_key, sdk_device};
 use pigeon_proto::directory::DeviceBundle;
 use pigeon_sdk::{
@@ -129,7 +130,7 @@ async fn stuck_beyond_the_window() -> Stuck {
         &stuck.path(),
     );
     let sender = support::TestSender::new();
-    let version = directory_of(&stuck.address)
+    let version = BundleDirectory::at(&stuck.address)
         .await
         .publish_bundle(beyond, sender.permit())
         .await
@@ -282,7 +283,7 @@ async fn activate_after_the_exit_takes_a_fresh_key_on_its_own_floor() {
     let new_key = list.devices().active_key(new_id).unwrap();
     assert_ne!(new_key.serialize(), stuck.key.serialize(), "a fresh key");
     assert_eq!(recovered.published.one_time_prekeys_stored, 5);
-    let fetched = directory_of(&stuck.address)
+    let fetched = BundleDirectory::at(&stuck.address)
         .await
         .fetch_bundle(
             *account_of(&stuck.first.seed)
@@ -315,7 +316,7 @@ async fn the_stuck_key_stays_revoked_after_the_exit() {
     // Another copy of the key (a restored backup) signs a bundle above the floor
     // and sends it: the node refuses a key that no served list shows active.
     let sender = support::TestSender::new();
-    let refused = directory_of(&stuck.address)
+    let refused = BundleDirectory::at(&stuck.address)
         .await
         .publish_bundle(stuck.later_bundle.clone(), sender.permit())
         .await;

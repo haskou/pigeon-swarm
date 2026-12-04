@@ -2,10 +2,9 @@
 # ADR 0022 — Account seal: a permanent, absorbing retirement of an account, with no successor
 
 - Status: **Proposed**. It moves to Accepted only after an independent re-review, which has not
-  run; that review may change the values in the design that is not built yet. The user decided that the seal ships in v1, whole.
-- Spec: every value and rule below is not built yet; see also [`v1-design.md`](../architecture/v1-design.md) §1 rows "Seed
-  exposure", "Account seal in v1", "Seal notices through the intro fallback"; §3.1, §3.6.4, §4.4 to §4.8, §7.3
-- Source: the user decision that the seal ships in v1, whole (Status above); the reasons of the record rules are ADR 0011 section 2.6 and 2.7.
+  run; that review may change the values in the design that is not built yet. It is decided that the seal ships in v1, whole.
+- Spec: every value and rule below is not built yet; see also [`v1-design.md`](../architecture/v1-design.md) §3.1, §4.5, §4.7, §4.8, §7.3
+- Source: the decision that the seal ships in v1, whole (Status above); the reasons of the record rules are ADR 0011 section 2.6 and 2.7.
 - Related: ADR 0011; not built yet: record rules, governance side entries S1 to S5 (ADR 0011 §2.6 and §2.7 are the reasons); ADR 0014 (directory protocol),
   ADR 0021 (intro queue), ADR 0023 (reclaim, administrator replacement), ADR 0024 (witnessed finality, "Seal keeping")
 - Custom construction: **yes** (a new identity-signed record with a verifier rule at every node and client, and a
@@ -90,7 +89,7 @@ connections of its own, or a node could link those profiles to the exposed accou
   one prefix that factor more tickets at every target; a "retry after" refusal would tell a prober which targets a node
   serves, ADR 0021 section 2.7.1). Own devices behind one prefix share a bucket and do not see each other's done records, so the
   contact devices told per hour can fall to `120 / D`: accepted, because it costs time, not safety (contacts also learn
-  by paths 1, 2 and 6 and by the notice). By user decision, key deletion (2.9) waits for the
+  by paths 1, 2 and 6 and by the notice). By decision, key deletion (2.9) waits for the
   queue by default and the user may delete now.
 - **Pending Q3(b):** a closing-state device that did not sign the seal itself may still sign its own replacement of the
   old account where the seal is not yet listed. After a seal this device signed, the core refuses every governance
@@ -196,7 +195,7 @@ ground for free.
   else's, so sealing an honest, exposed administrator raises a compromised co-administrator's share (the sealing screen
   shows the remaining administrators and shares). With two administrators `B` alone folds `A`'s seal in and then decides
   alone, which ends the deadlock that ADR 0023 alone leaves. With one, hand over first (`A` signs "replace `A` by `A′`",
-  done when final), then seal; sealing without a handover freezes governance for good (user decision Q6: a frozen
+  done when final), then seal; sealing without a handover freezes governance for good (decision Q6: a frozen
   network is safer than one a seed holder can administer). The race with a seed holder who acts first exists without
   the seal too.
 - **Pending Q3(a):** the closing state also signs the replacement where `A` is not the only administrator. **Pending
@@ -212,7 +211,7 @@ needed to seal and to hand over, but not to reclaim a node (a host code) or re-p
 is deleted on entry: it serves no operation and would be one more copy of the secret the user was told is exposed. The
 signing keys, sessions and received write grants stay until deletion because the sends after the seal need them, and
 someone who unlocks the device gains nothing a seed holder lacks. Deletion waits for the seal-only queue by default
-(user decision) and "delete now" is always offered. The history archive is kept by default and holds no key
+(decision) and "delete now" is always offered. The history archive is kept by default and holds no key
 (Q3).
 
 The seal and every request of the new account use separate connections, so a shared connection does not tell a node the
@@ -248,7 +247,7 @@ new account belongs to the sealed one; IP and timing still link them (R8).
 - **Why in v1.** A verifier without the rule fails open (most later security features fail closed on old software; a
   seal is a denial). The first-message path carries the sender's records inside the encryption and bypasses nodes, so
   only client software closes it. A governance side-entry kind added later would split existing networks.
-- **Decided by the user:** Q1 the seal ships in v1, whole; Q2 the closing state (2.9); Q3 a read-only
+- **Decided by the project owner:** Q1 the seal ships in v1, whole; Q2 the closing state (2.9); Q3 a read-only
   archive kept by default, no key; Q4 each network's bridge policy is kept; Q5 the seal flow is F29 and joins the v1
   success criterion, later flows from F30 (F29 and F30 are not in the spec yet); Q6 sealing the only administrator freezes
   it, with the handover first and an acknowledgement that names the freeze; Q7 no check at receive time. Also:

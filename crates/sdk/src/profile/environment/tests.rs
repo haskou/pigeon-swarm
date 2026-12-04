@@ -8,7 +8,7 @@
 use super::unlock_budget::UnlockBudget as SdkUnlockBudget;
 use std::{sync::Arc, time::Duration};
 
-use pigeon_crypto::kdf::{UnlockBudget, cost::KdfCost};
+use pigeon_crypto::kdf::UnlockBudget;
 use pigeon_platform::{
     clock::SystemClock,
     memory::{MemInfo, MemoryProbe},
@@ -83,7 +83,7 @@ fn the_public_open_environment_keeps_the_defaults_and_its_cost_setter_only_the_c
     let chosen = ProfileEnvironment::for_open()
         .with_unlock_budget(SdkUnlockBudget::from_crypto(max))
         .with_first_run_choice(FirstRunChoice::PasswordOnlyIfStoreCannotAnswer)
-        .with_kdf_cost(KdfCost::PRODUCTION);
+        .test_cost();
     assert_eq!(budget_of(chosen.environment()), max);
     assert_eq!(
         chosen.environment().first_run_choice(),
@@ -421,3 +421,7 @@ fn an_open_the_budget_refuses_does_not_spend_the_attempt() {
         "a refused open spent the attempt of the process"
     );
 }
+
+/// Pin: the public test-cost setter takes nothing and changes nothing but the
+/// cost.
+const _: fn(ProfileEnvironment) -> ProfileEnvironment = ProfileEnvironment::test_cost;

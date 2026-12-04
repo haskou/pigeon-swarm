@@ -321,7 +321,7 @@ impl Bench {
     /// The bytes of the list the profile kept.
     pub(super) fn kept_bytes(&self) -> Vec<u8> {
         self.profile()
-            .published_records(&self.fixture.account_id)
+            .published_records_crypto(&self.fixture.account_id)
             .unwrap()
             .unwrap()
             .device_list_bytes()
@@ -360,7 +360,7 @@ impl Bench {
 
 /// The list the profile kept, or `first` when it holds none that reads.
 fn held_list(profile: &Profile, fixture: &Fixture, first: &[u8]) -> VerifiedOwnList {
-    match profile.published_records(&fixture.account_id) {
+    match profile.published_records_crypto(&fixture.account_id) {
         Ok(Some(records)) => records.core_list().clone(),
         _ => VerifiedOwnList::verify(first.to_vec(), &fixture.keys).unwrap(),
     }

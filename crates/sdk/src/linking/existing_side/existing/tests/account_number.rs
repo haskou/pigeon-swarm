@@ -15,10 +15,10 @@ async fn the_pending_linking_shows_the_own_account_number() {
     scene.send(Vec::new()).await.expect("sent");
     let own_account = scene.existing.account.account_id().expect("account id");
     let pending = scene.device.pending().expect("pending");
-    assert_eq!(pending.account_number(), CheckCode::of(&own_account));
+    assert_eq!(pending.account_number(), CheckCode::of_crypto(&own_account));
     assert_eq!(
         pending.account_number(),
-        CheckCode::of(pending.authorized_for().0),
+        CheckCode::of_crypto(pending.authorized_for().0),
         "the account the provisioning was sent for"
     );
 }

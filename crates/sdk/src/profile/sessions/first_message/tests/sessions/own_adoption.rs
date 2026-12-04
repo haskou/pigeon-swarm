@@ -29,8 +29,9 @@ use super::{
     *,
 };
 use crate::{
-    error::TransportError,
-    own_recheck::{UniformDraw, check_own_device_list},
+    error::{SdkError, TransportError},
+    identifiers::{AccountId, AccountKeys},
+    own_recheck::{UniformDraw, check_own_device_list, check_own_device_list_crypto},
     port::{DirectoryConnector, SendPermit},
     scripted::MemoryDirectory,
 };
@@ -102,7 +103,7 @@ pub(super) use learn_list;
 pub(super) fn held_list(party: &Party) -> Vec<u8> {
     party
         .profile
-        .published_records(&party.account_id())
+        .published_records_crypto(&party.account_id())
         .unwrap()
         .unwrap()
         .device_list_bytes()
@@ -145,7 +146,7 @@ impl DirectoryConnector for ServesList {
         async move {
             let mut directory = DirectoryClient::new(MemoryDirectory::default());
             directory
-                .publish_record(RecordKind::DeviceList, list, SendPermit::for_test())
+                .publish_record_proto(RecordKind::DeviceList, list, SendPermit::for_test())
                 .await
                 .unwrap();
             Ok(directory.into_node())
@@ -176,7 +177,7 @@ async fn a_newer_served_superset_is_adopted_and_a_sibling_linked_after_the_last_
     );
 
     let (id, keys) = (trio.one.account_id(), trio.one.account.keys().unwrap());
-    check_own_device_list(
+    check_own_device_list_crypto(
         &trio.one.profile,
         &ServesList(v3.clone()),
         &First,
@@ -320,8 +321,11 @@ async fn no_adoption_while_an_offered_key_is_held() {
         .forget_offered_key(&key_of(&trio.three))
         .unwrap();
     learn_list!(trio.one, third_version(&trio)).await.unwrap();
-    let adopted = trio.one.profile.published_records(&trio.one.account_id());
-    assert_eq!(adopted.unwrap().unwrap().device_list().version(), 3);
+    let adopted = trio
+        .one
+        .profile
+        .published_records_crypto(&trio.one.account_id());
+    assert_eq!(adopted.unwrap().unwrap().device_list_crypto().version(), 3);
 }
 
 #[tokio::test]
@@ -353,6 +357,44 @@ async fn no_adoption_while_the_listing_is_unconfirmed() {
         .confirm_listing(&id, keys, &confirming)
         .unwrap();
     learn_list!(trio.one, third_version(&trio)).await.unwrap();
-    let adopted = trio.one.profile.published_records(&id);
-    assert_eq!(adopted.unwrap().unwrap().device_list().version(), 3);
+    let adopted = trio.one.profile.published_records_crypto(&id);
+    assert_eq!(adopted.unwrap().unwrap().device_list_crypto().version(), 3);
+}
+
+#[tokio::test]
+async fn the_public_check_adopts_a_served_list_and_refuses_an_empty_node_list() {
+    let mut trio = trio().await;
+    let v3 = third_version(&trio);
+    keep(&trio.three, &v3);
+    serve_list(&mut trio.three, v3.clone()).await;
+    let id = AccountId::from_crypto(trio.one.account_id());
+    let keys = AccountKeys::from_crypto(trio.one.account.keys().unwrap().clone());
+
+    let error = check_own_device_list(
+        &trio.one.profile,
+        &ServesList(Vec::new()),
+        &First,
+        &[],
+        &id,
+        &keys,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, SdkError::NoNodeAddress), "{error:?}");
+
+    check_own_device_list(
+        &trio.one.profile,
+        &ServesList(v3.clone()),
+        &First,
+        &["node".to_owned()],
+        &id,
+        &keys,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        held_list(&trio.one),
+        v3,
+        "the public check adopts the served list as the inner check does"
+    );
 }

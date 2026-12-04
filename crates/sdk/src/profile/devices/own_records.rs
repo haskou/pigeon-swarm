@@ -30,6 +30,9 @@ use pigeon_store::{
     own_records::{self, OwnRecords},
 };
 
+use crate::identifiers::{
+    VerifiedDeviceList as SdkVerifiedDeviceList, VerifiedIdentityDoc as SdkVerifiedIdentityDoc,
+};
 use crate::profile::{Profile, devices::own_observation::Keep};
 use crate::{
     error::{RecordCause, SdkError},
@@ -54,7 +57,7 @@ pub const MAX_LISTING_ATTEMPTS: usize = 3;
 /// exact bytes that were signed. Public data.
 #[derive(Clone, Debug)]
 pub struct PublishedRecords {
-    identity_doc: VerifiedIdentityDoc,
+    identity_doc: SdkVerifiedIdentityDoc,
     identity_doc_bytes: Vec<u8>,
     device_list: VerifiedOwnList,
     unsettled_offered_keys: Vec<DeviceAuthPublicKey>,
@@ -63,7 +66,13 @@ pub struct PublishedRecords {
 impl PublishedRecords {
     /// The `IdentityDoc`, verified.
     #[must_use]
-    pub const fn identity_doc(&self) -> &VerifiedIdentityDoc {
+    pub(crate) const fn identity_doc_crypto(&self) -> &VerifiedIdentityDoc {
+        self.identity_doc.as_crypto()
+    }
+
+    /// The `IdentityDoc`, verified.
+    #[must_use]
+    pub const fn identity_doc(&self) -> &SdkVerifiedIdentityDoc {
         &self.identity_doc
     }
 
@@ -75,8 +84,14 @@ impl PublishedRecords {
 
     /// The `DeviceList`, verified.
     #[must_use]
-    pub const fn device_list(&self) -> &VerifiedDeviceList {
+    pub(crate) const fn device_list_crypto(&self) -> &VerifiedDeviceList {
         self.device_list.as_core().list()
+    }
+
+    /// The `DeviceList`, verified.
+    #[must_use]
+    pub fn device_list(&self) -> SdkVerifiedDeviceList {
+        SdkVerifiedDeviceList::from_crypto(self.device_list.as_core().list().clone())
     }
 
     /// The `DeviceList`, verified, with the bytes it verified from: the form
@@ -153,7 +168,7 @@ impl PublishedRecords {
         let device_list = VerifiedOwnList::verify(device_list_bytes.to_vec(), identity_doc.keys())
             .map_err(|error| SdkError::OwnRecordInvalid(RecordCause(error)))?;
         Ok(Self {
-            identity_doc,
+            identity_doc: SdkVerifiedIdentityDoc::from_crypto(identity_doc),
             identity_doc_bytes: identity_doc_bytes.to_vec(),
             device_list,
             unsettled_offered_keys: Vec::new(),
@@ -199,7 +214,7 @@ impl Profile {
     ///
     /// # Errors
     /// `AccountMismatch`, `OwnRecordsMalformed`, `OwnRecordInvalid`.
-    pub fn published_records(
+    pub(crate) fn published_records_crypto(
         &self,
         account_id: &AccountId,
     ) -> Result<Option<PublishedRecords>, SdkError> {
@@ -210,6 +225,19 @@ impl Profile {
         let mut records = PublishedRecords::from_record(account_id, &record)?;
         records.unsettled_offered_keys = self.offered_keys()?.keys().copied().collect();
         Ok(Some(records))
+    }
+
+    /// The records this profile published about `account_id`, verified again,
+    /// or `None`: signed bytes, never to be signed again. Hand them out only
+    /// when [`PublishedRecords::is_settled`] holds (A9).
+    ///
+    /// # Errors
+    /// `AccountMismatch`, `OwnRecordsMalformed`, `OwnRecordInvalid`.
+    pub fn published_records(
+        &self,
+        account_id: &crate::identifiers::AccountId,
+    ) -> Result<Option<PublishedRecords>, SdkError> {
+        self.published_records_crypto(account_id.as_crypto())
     }
 
     /// Stores the exact `identity_doc` and `device_list` bytes about to be

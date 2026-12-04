@@ -22,7 +22,6 @@ use std::{
 };
 
 use pigeon_crypto::{
-    account::{AccountId, IdentityPqKeyHash},
     error::RecordError,
     identity::IdentityPrivateKey,
     identity_pq::IdentityPqKey,
@@ -32,9 +31,9 @@ use pigeon_crypto::{
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::key_files::write_user_file;
-use pigeon_proto::{directory::RecordKind, identity_records::NetworkId};
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
-    ContactCard, Profile,
+    AccountId, ContactCard, IdentityPqPublicKey, IdentityPublicKey, Profile, RecordKind,
     directory::{DirectoryClient, FetchKind, OwnAccount},
     error::{SdkError, TransportError},
     port::DirectoryConnector,
@@ -251,10 +250,24 @@ fn shared_account(holder: &Holder) -> Result<AccountId, ToolError> {
     let foreign_public = foreign_pq()?
         .public_key()
         .map_err(|_| ToolError::Step("the foreign post-quantum key".into()))?;
-    Ok(AccountId::of(
-        holder.keys.identity_public_key(),
-        &IdentityPqKeyHash::of(&foreign_public),
-    ))
+    let step = |what: &str| ToolError::Step(what.into());
+    let identity =
+        IdentityPublicKey::from_serialized(&holder.keys.identity_public_key().serialize())
+            .map_err(|_| step("the identity key"))?;
+    let foreign = IdentityPqPublicKey::from_bytes(foreign_public.as_bytes())
+        .map_err(|_| step("the foreign post-quantum key"))?;
+    Ok(AccountId::of(&identity, &foreign))
+}
+
+/// The account of the keys of `holder`, as the SDK names it.
+fn holder_account(holder: &Holder) -> Result<AccountId, ToolError> {
+    let step = |what: &str| ToolError::Step(what.into());
+    let identity =
+        IdentityPublicKey::from_serialized(&holder.keys.identity_public_key().serialize())
+            .map_err(|_| step("the identity key"))?;
+    let pq = IdentityPqPublicKey::from_bytes(holder.keys.identity_pq_public_key().as_bytes())
+        .map_err(|_| step("the post-quantum key"))?;
+    Ok(AccountId::of(&identity, &pq))
 }
 
 async fn share_classical(args: &[String], secrets: &Secrets) -> Result<(), ToolError> {
@@ -348,7 +361,7 @@ async fn serve_conflict(args: &[String], secrets: &Secrets) -> Result<(), ToolEr
     let node = flag_value(args, "--node", usage)?;
     let profile_path = PathBuf::from(flag_value(args, "--profile", usage)?);
     let holder = Holder::of(secrets.seed.as_bytes())?;
-    let account = *holder.keys.account_id();
+    let account = holder_account(&holder)?;
     let profile = Profile::open_existing_in(
         &profile_path,
         secrets.password.as_bytes(),

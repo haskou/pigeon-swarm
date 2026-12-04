@@ -90,7 +90,7 @@ impl Profile {
         let held = self.read_contact(sender.account_id())?;
         let listed: &[NetworkId] = held
             .as_ref()
-            .map_or(&[], |read| read.contact.identity_doc().network_ids());
+            .map_or(&[], |read| read.contact.identity_doc_crypto().network_ids());
         let accepted_correspondent = self.is_accepted_correspondent(sender.account_id())?;
         let own_mailboxes = self.own_mailbox_networks()?;
         Ok(send_refusal(&SendFacts::IntroAnswer {

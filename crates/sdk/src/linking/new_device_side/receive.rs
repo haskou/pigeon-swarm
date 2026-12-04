@@ -17,6 +17,10 @@
 
 use std::{marker::PhantomData, sync::Arc};
 
+use crate::identifiers::{
+    AccountId as SdkAccountId, RemoteDevice as SdkRemoteDevice,
+    VerifiedDeviceList as SdkVerifiedDeviceList, VerifiedIdentityDoc as SdkVerifiedIdentityDoc,
+};
 use pigeon_core::{
     account::seed_account_keys,
     envelope::{Envelope, EnvelopeError},
@@ -152,8 +156,15 @@ impl AcceptedProvisioning {
     /// The account the provisioning is for (the sender's, which the seed
     /// derives).
     #[must_use]
-    pub const fn account_id(&self) -> &AccountId {
+    pub(crate) const fn account_id_crypto(&self) -> &AccountId {
         &self.account_id
+    }
+
+    /// The account the provisioning is for (the sender's, which the seed
+    /// derives).
+    #[must_use]
+    pub fn account_id(&self) -> SdkAccountId {
+        SdkAccountId::from_crypto(self.account_id)
     }
 
     /// The seed of the account. It leaves through the one exit of ADR 0001
@@ -166,8 +177,14 @@ impl AcceptedProvisioning {
 
     /// The existing device that sent it, as the verified list names it.
     #[must_use]
-    pub const fn initiator(&self) -> &RemoteDevice {
+    pub(crate) const fn initiator_crypto(&self) -> &RemoteDevice {
         &self.initiator
+    }
+
+    /// The existing device that sent it, as the verified list names it.
+    #[must_use]
+    pub const fn initiator(&self) -> SdkRemoteDevice {
+        SdkRemoteDevice::from_crypto(self.initiator)
     }
 
     /// The grants this message carries, in the payload's order.
@@ -206,21 +223,26 @@ impl AcceptedProvisioning {
 
     /// The verified `IdentityDoc`.
     #[must_use]
-    pub const fn identity_doc(&self) -> &VerifiedIdentityDoc {
+    pub(crate) const fn identity_doc_crypto(&self) -> &VerifiedIdentityDoc {
         &self.identity_doc
+    }
+
+    /// The verified `IdentityDoc`.
+    #[must_use]
+    pub fn identity_doc(&self) -> SdkVerifiedIdentityDoc {
+        SdkVerifiedIdentityDoc::from_crypto(self.identity_doc.clone())
     }
 
     /// The verified `DeviceList`.
     #[must_use]
-    pub const fn device_list(&self) -> &VerifiedDeviceList {
+    pub(crate) const fn device_list_crypto(&self) -> &VerifiedDeviceList {
         &self.device_list
     }
 
-    /// Whether the temporary session is still held, so the one reply can be
-    /// sealed.
+    /// The verified `DeviceList`.
     #[must_use]
-    pub const fn session_is_held(&self) -> bool {
-        self.bound.is_some()
+    pub fn device_list(&self) -> SdkVerifiedDeviceList {
+        SdkVerifiedDeviceList::from_crypto(self.device_list.clone())
     }
 
     /// Wipes the temporary session and the plaintext it holds. The seed and
@@ -386,7 +408,7 @@ impl ProvisioningRounds {
             };
             match &self.first {
                 None => self.first = Some(accepted),
-                Some(first) if first.account_id() != accepted.account_id() => {
+                Some(first) if first.account_id_crypto() != accepted.account_id_crypto() => {
                     self.first = None;
                     self.over = true;
                     return Ok(RoundOutcome::AnotherDeviceAnswered);

@@ -35,6 +35,7 @@ use pigeon_store::{
 
 pub use self::delay::{RotationDelay, RotationDelayError};
 use crate::error::{CryptoCause, SdkError, StoreCause};
+use crate::identifiers::NetworkId as SdkNetworkId;
 use crate::profile::{
     Profile, capability::Vault, devices::own_observation::own_store_error, wall_clock::unix_seconds,
 };
@@ -125,7 +126,7 @@ impl Profile {
     ///
     /// # Errors
     /// `Crypto` (clock before 1970), `OwnRecordInvalid`, `Store`.
-    pub fn due_rotation_rounds(&self) -> Result<Vec<DueRound>, SdkError> {
+    pub(crate) fn due_rotation_rounds(&self) -> Result<Vec<DueRound>, SdkError> {
         let now = unix_seconds(self.wall_clock.as_ref())?;
         let maximum = self.stored_rotation_delay().maximum_seconds();
         let own_key = self.signer.public_key()?;
@@ -147,13 +148,23 @@ impl Profile {
         })
     }
 
+    /// How many rounds of the rotation are due now, with the effect of
+    /// `due_rotation_rounds`: the first call seals them and sends nothing. A
+    /// removed device has none.
+    ///
+    /// # Errors
+    /// `Crypto` (clock before 1970), `OwnRecordInvalid`, `Store`.
+    pub fn due_rotation_round_count(&self) -> Result<usize, SdkError> {
+        self.due_rotation_rounds().map(|rounds| rounds.len())
+    }
+
     /// The networks in which a rotation of this device's own mailbox is not
     /// finished, in ascending byte order, for a front end: only the network, no
     /// key, id or deadline; only reads. A removed device rotates nothing.
     ///
     /// # Errors
     /// `OwnRecordInvalid`, `Store`.
-    pub fn rotations_not_finished(&self) -> Result<Vec<crate::identifiers::NetworkId>, SdkError> {
+    pub fn rotations_not_finished(&self) -> Result<Vec<SdkNetworkId>, SdkError> {
         if self.own_device_is_removed()? {
             return Ok(Vec::new());
         }
@@ -162,7 +173,7 @@ impl Profile {
             rotation_mark::unfinished(&self.database, &mailboxes).map_err(own_store_error)?;
         Ok(unfinished
             .into_iter()
-            .map(crate::identifiers::NetworkId::from_proto)
+            .map(SdkNetworkId::from_proto)
             .collect())
     }
 

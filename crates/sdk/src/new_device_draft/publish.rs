@@ -167,7 +167,7 @@ pub(crate) struct KeyFacts<'a> {
 impl<'a> KeyFacts<'a> {
     fn of(linked: &'a Linked) -> Result<Self, PublishKeysError> {
         let device = linked
-            .device_list()
+            .device_list_crypto()
             .active_device(linked.device_id().to_crypto())
             .ok_or(PublishKeysError::NotTheLinkedProfile)?;
         let provisioning = linked.provisioning();
@@ -178,11 +178,11 @@ impl<'a> KeyFacts<'a> {
         let seed = provisioning.seed();
         Ok(Self {
             seed,
-            account_id: provisioning.account_id(),
-            keys: provisioning.identity_doc().keys(),
+            account_id: provisioning.account_id_crypto(),
+            keys: provisioning.identity_doc_crypto().keys(),
             device_id: linked.device_id().to_crypto(),
             device_key: *device.key(),
-            listed_version: linked.device_list().version(),
+            listed_version: linked.device_list_crypto().version(),
         })
     }
 }
@@ -308,7 +308,7 @@ async fn verify_listing<N: DirectoryNode>(
         }) => return Err(PublishKeysError::ListingNotServed),
         Err(error) => return Err(SdkError::from(error).into()),
     };
-    let observed = served.observe(profile, facts.account_id, facts.keys)?;
+    let observed = served.observe_crypto(profile, facts.account_id, facts.keys)?;
     let list =
         VerifiedDeviceList::verify(observed.bytes(), facts.keys, None).map_err(SdkError::from)?;
     if list.version() < facts.listed_version {

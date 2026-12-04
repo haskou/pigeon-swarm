@@ -85,12 +85,24 @@ async fn a_confirmed_revocation_of_another_device_is_kept_and_published() {
     assert_eq!(
         scene
             .profile
-            .published_records(&scene.account_id())
+            .published_records_crypto(&scene.account_id())
             .unwrap()
             .unwrap()
             .device_list_bytes(),
         published[0],
         "the list that left is the list that was kept"
+    );
+    assert_eq!(
+        scene
+            .profile
+            .published_records(&crate::identifiers::AccountId::from_crypto(
+                scene.account_id()
+            ))
+            .unwrap()
+            .unwrap()
+            .device_list_bytes(),
+        published[0],
+        "the sdk name of the read gives the same kept list"
     );
     assert_eq!(
         scene.kinds(),
@@ -240,7 +252,7 @@ async fn a_revocation_of_a_key_in_no_list_signs_nothing() {
 fn kept_list(scene: &Scene) -> Vec<u8> {
     scene
         .profile
-        .published_records(&scene.account_id())
+        .published_records_crypto(&scene.account_id())
         .unwrap()
         .unwrap()
         .device_list_bytes()

@@ -205,7 +205,7 @@ impl Profile {
         lists: &[&VerifiedOwnList],
         listing: Option<&DeviceAuthPublicKey>,
     ) -> Result<ListBase, SdkError> {
-        let kept = self.published_records(account_id)?;
+        let kept = self.published_records_crypto(account_id)?;
         let known: Vec<&VerifiedOwnList> = kept
             .iter()
             .map(PublishedRecords::core_list)
@@ -326,14 +326,14 @@ impl Profile {
             identity_doc,
             device_list,
             pin.as_ref()
-                .map(|held| held.identity_doc.keys().identity_pq_public_key()),
+                .map(|held| held.identity_doc_crypto().keys().identity_pq_public_key()),
         )?;
         let before = offered_keys::load(&self.database)?;
         let after = settled(
             before.as_ref(),
             offered,
-            new.device_list.devices(),
-            pin.as_ref().map(|held| held.device_list.devices()),
+            new.device_list.devices_crypto(),
+            pin.as_ref().map(|held| held.device_list.devices_crypto()),
         )?;
         let changes_the_set = match &before {
             Some(before) => *before != after,

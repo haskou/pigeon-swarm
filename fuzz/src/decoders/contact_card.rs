@@ -2,10 +2,10 @@
 //! Family F7, the contact card a user receives from outside (a QR, a link, a paste) and adds as a
 //! contact (`pigeon-sdk`, module `contact_card`): the account and the node addresses it names.
 
-use pigeon_sdk::ContactCard;
 use pigeon_sdk::contact_card::MAX_CARD_BYTES;
+use pigeon_sdk::{AccountId, ContactCard, IdentityPqPublicKey, IdentityPublicKey};
 
-use super::{Verdict, fixed_account, over_cap_seed, pick, same_bytes, seed};
+use super::{Verdict, base_point, over_cap_seed, pick, same_bytes, seed};
 
 /// The decoders, in selector order.
 pub const DECODERS: [&str; 1] = ["contact_card::ContactCard::decode"];
@@ -30,10 +30,17 @@ const ADDRESSES: [&str; 3] = [
     "/dns4/node.example.org/tcp/443/p2p/QmcgpsyWgH8Y8ajJz1Cu72KnS5uo2Aa2LpzU7kinSupNKC",
 ];
 
+/// The account of the seed cards: the one of `fixed_account`, built with the keys of the SDK.
+fn seed_account() -> Option<AccountId> {
+    let identity = IdentityPublicKey::from_serialized(&base_point()).ok()?;
+    let pq = IdentityPqPublicKey::from_bytes(&[0x71; 2592]).ok()?;
+    Some(AccountId::of(&identity, &pq))
+}
+
 /// The seeds: cards of one, two and three nodes.
 #[must_use]
 pub fn seeds() -> Vec<Vec<u8>> {
-    let Some(account) = fixed_account() else {
+    let Some(account) = seed_account() else {
         return Vec::new();
     };
     let mut seeds: Vec<Vec<u8>> = (1..=ADDRESSES.len())
@@ -42,7 +49,7 @@ pub fn seeds() -> Vec<Vec<u8>> {
                 .iter()
                 .map(|text| (*text).to_owned())
                 .collect();
-            ContactCard::new(account, &addresses).ok()
+            ContactCard::new(&account, &addresses).ok()
         })
         .map(|card| seed(0, &card.encode()))
         .collect();

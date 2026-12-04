@@ -10,12 +10,11 @@
 use pigeon_core::linking::payload::{PROVISIONING_VERSION, SEED_LEN, parse_payload};
 use pigeon_core::linking::reply::{ParsedReply, REPLY_VERSION, parse_reply, read_padded_reply};
 use pigeon_core::padding::unpad_ratchet;
-use pigeon_crypto::identity::IdentityPublicKey;
 use pigeon_crypto::identity_records::linking_bundle::bundle::LinkingBundle;
 use pigeon_crypto::identity_records::linking_bundle::fingerprint::LinkingFingerprint;
-use pigeon_crypto::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
 use pigeon_crypto::session::MAX_PLAINTEXT_BYTES;
 use pigeon_sdk::linking_code::LinkingCode;
+use pigeon_sdk::{IdentityPublicKey, LinkingTemporaryId};
 
 use super::grants_and_proofs::grant_record_of;
 use super::{
@@ -223,12 +222,11 @@ fn confirmed_reply() -> Vec<u8> {
 
 /// A code for a node whose peer id is a public example id of `libp2p`.
 fn code_text() -> Option<String> {
-    let fingerprint = LinkingFingerprint::from_bytes(&[0x61; 32]).ok()?;
     let identity = IdentityPublicKey::from_serialized(&base_point()).ok()?;
     let code = LinkingCode::new(
         "/ip4/127.0.0.1/tcp/4001/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA",
         &LinkingTemporaryId::of(&identity),
-        fingerprint,
+        [0x61; 32],
         [0x62; NONCE_BYTES],
     )
     .ok()?;

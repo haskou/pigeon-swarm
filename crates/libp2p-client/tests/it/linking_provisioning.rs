@@ -13,6 +13,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support;
+use crate::support::ids::{sdk_device, sdk_temporary_id};
 
 use std::{sync::Arc, time::SystemTime};
 
@@ -33,7 +34,6 @@ use pigeon_sdk::{
     LinkingCode, LinkingError, SendError,
     error::TransportError,
     linking::{NewDeviceLinking, PENDING_LINKING_TIMEOUT, Watch},
-    linking_code::CheckCode,
     port::{LinkingConnector, LinkingNode},
 };
 use support::existing::Existing;
@@ -54,8 +54,8 @@ async fn new_device_publishing(address: &str) -> NewDevice {
     let code = identity.with_nonce(|nonce| {
         LinkingCode::new(
             address,
-            &identity.temporary_id(),
-            bundle.fingerprint(),
+            &sdk_temporary_id(&identity),
+            *bundle.fingerprint().as_bytes(),
             *nonce,
         )
         .unwrap()
@@ -108,9 +108,13 @@ fn device(clock: &Arc<ManualClock>) -> LinkingHolder {
     )
 }
 
-/// The check code the new device shows for its bundle.
-fn shown_by(new: &NewDevice) -> String {
-    CheckCode::of_bundle(&new.bundle).to_display_text()
+/// The check code the new device shows for its bundle: the one another existing
+/// device computes from the bundle it fetches from the node.
+async fn shown_by(new: &NewDevice) -> String {
+    let holder = device(&manual_clock());
+    let mut linking = holder.lock().await;
+    let offer = linking.offer(&Libp2pConnector, &new.code).await.unwrap();
+    offer.check_code().to_display_text()
 }
 
 #[tokio::test]
@@ -130,7 +134,7 @@ async fn the_new_device_reads_and_opens_the_provisioning_the_existing_device_put
         .offer(&Libp2pConnector, &new.code().unwrap().to_text())
         .await
         .expect("E1 to E7 against the real node");
-    let temporary_id = *offer.temporary_id();
+    let temporary_id = offer.temporary_id();
     let shown = new.check_code().unwrap();
     assert_eq!(offer.check_code(), &shown);
     let confirmed = offer.confirm_typed(&shown.to_display_text()).expect("E8");
@@ -150,21 +154,21 @@ async fn the_new_device_reads_and_opens_the_provisioning_the_existing_device_put
     let accepted = new.accepted().expect("N1 to N5 accept the blob");
     assert_eq!(
         accepted.account_id(),
-        &existing.account_id(),
+        existing.account_id(),
         "N5: the seed is the sender's"
     );
     assert_eq!(accepted.identity_doc_bytes(), existing.identity_doc);
     assert_eq!(accepted.device_list_bytes(), existing.device_list);
     assert_eq!(
         accepted.initiator().device_id(),
-        existing.account.device_id()
+        sdk_device(existing.account.device_id())
     );
     assert_eq!(new.carried_grant_count(), 1);
     assert_eq!(accepted.total_grants(), 1);
 
     let mut linking = existing.lock().await;
     let pending = linking.pending().expect("pending linking");
-    assert_eq!(pending.temporary_id(), &temporary_id);
+    assert_eq!(pending.temporary_id(), temporary_id);
 }
 
 #[tokio::test]
@@ -175,8 +179,8 @@ async fn a_code_for_a_bundle_the_node_does_not_hold_is_unknown_or_expired() {
     let code = identity.with_nonce(|nonce| {
         LinkingCode::new(
             &address,
-            &identity.temporary_id(),
-            bundle.fingerprint(),
+            &sdk_temporary_id(&identity),
+            *bundle.fingerprint().as_bytes(),
             *nonce,
         )
         .unwrap()
@@ -198,8 +202,8 @@ async fn a_code_that_names_another_node_than_the_one_reached_is_refused() {
     let code = new.identity.with_nonce(|nonce| {
         LinkingCode::new(
             &wrong.to_string(),
-            &new.identity.temporary_id(),
-            new.bundle.fingerprint(),
+            &sdk_temporary_id(&new.identity),
+            *new.bundle.fingerprint().as_bytes(),
             *nonce,
         )
         .unwrap()
@@ -219,8 +223,8 @@ async fn a_code_with_the_fingerprint_of_another_bundle_is_refused_at_e4() {
     let code = new.identity.with_nonce(|nonce| {
         LinkingCode::new(
             &address,
-            &new.identity.temporary_id(),
-            other.bundle.fingerprint(),
+            &sdk_temporary_id(&new.identity),
+            *other.bundle.fingerprint().as_bytes(),
             *nonce,
         )
         .unwrap()
@@ -262,7 +266,7 @@ async fn a_pasted_code_confirmed_by_the_users_yes_is_sent_and_the_new_device_acc
     assert_eq!(new.poll().await, Ok(Watch::Accepted));
     assert_eq!(
         new.accepted().expect("accepted").account_id(),
-        &existing.account_id()
+        existing.account_id()
     );
 }
 
@@ -274,7 +278,7 @@ async fn a_typed_check_code_of_another_device_is_refused_and_nothing_is_put() {
     let holder = device(&manual_clock());
     let mut linking = holder.lock().await;
     let offer = linking.offer(&Libp2pConnector, &new.code).await.unwrap();
-    let refused = offer.confirm_typed(&shown_by(&attacker));
+    let refused = offer.confirm_typed(&shown_by(&attacker).await);
     assert!(matches!(
         refused.err(),
         Some(LinkingError::CheckCodeMismatch)
@@ -302,7 +306,7 @@ async fn the_same_code_cannot_be_provisioned_twice() {
         .offer(&Libp2pConnector, &new.code)
         .await
         .unwrap();
-    let confirmed = offer.confirm_typed(&shown_by(&new)).unwrap();
+    let confirmed = offer.confirm_typed(&shown_by(&new).await).unwrap();
     existing.send(confirmed).await.unwrap();
     let mut linking = existing.lock().await;
     linking.cancel_pending();
@@ -330,7 +334,7 @@ async fn a_second_linking_is_refused_while_one_is_pending_and_allowed_after_the_
         .offer(&Libp2pConnector, &first.code)
         .await
         .unwrap();
-    let confirmed = offer.confirm_typed(&shown_by(&first)).unwrap();
+    let confirmed = offer.confirm_typed(&shown_by(&first).await).unwrap();
     existing.send(confirmed).await.unwrap();
     let mut linking = existing.lock().await;
 
@@ -366,7 +370,8 @@ async fn a_node_that_refuses_the_ticket_leaves_no_state_and_the_code_usable() {
     // The invitation is withdrawn between the offer and the send.
     let mut owner = Libp2pConnector.connect_linking(&address).await.unwrap();
     owner.close_linking(&new.identity).await.unwrap();
-    let confirmed = offer.confirm_typed(&shown_by(&new)).unwrap();
+    let shown = offer.check_code().to_display_text();
+    let confirmed = offer.confirm_typed(&shown).unwrap();
     let refused = existing.send(confirmed).await;
     assert_eq!(
         refused.err(),

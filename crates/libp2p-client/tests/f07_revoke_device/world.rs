@@ -20,6 +20,7 @@
 )]
 
 use crate::support::ids::lower_device;
+use pigeon_sdk::AccountId;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -29,7 +30,7 @@ use std::{
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{
-    account::AccountId, mailbox_registration::MailboxRegistration, prekeys::PrivatePrekeys,
+    mailbox_registration::MailboxRegistration, prekeys::PrivatePrekeys,
     registration_id::RegistrationId,
 };
 use pigeon_libp2p_client::{
@@ -37,8 +38,8 @@ use pigeon_libp2p_client::{
     libp2p_node::{ClassU, Libp2pNode},
 };
 use pigeon_platform::clock::{Clock as _, ManualClock, SystemClock};
-use pigeon_proto::directory::RecordKind;
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
+use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
     DeviceAccount, NodeRoles, Profile, PublishRequest,
     directory::{DirectoryClient, FetchKind},

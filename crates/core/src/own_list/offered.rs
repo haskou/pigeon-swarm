@@ -1,28 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The verdicts of the offered keys: which keys the next own list revokes, and
-//! what a kept list does with the record of offered keys (ADR 0025 section
-//! 2.8.4, A9 "A9 when the publication fails"; ADR 0014 section 2.9; ADR 0027
-//! section 2.3).
+//! what a kept list does with the record of offered keys (the reasons: ADR 0025
+//! section 9.9, "The A9 failure rule"; ADR 0014 section 2.9; ADR 0027 section 2.3).
 //!
-//! A key that a list offered stays listed at every node that may hold those
-//! bytes, and a join never drops an addition (ADR 0011 section 2.6, merge list,
-//! point 3), only a tombstone does. [`next_base`] holds the base of the next
-//! list (every offered key revoked, except the one the publication in progress
-//! lists again), [`nothing_left_to_sign`] whether a served list leaves it
-//! unsigned, and [`keep`] the check of a kept list against the record.
-//!
-//! A full list may drop a tombstone below its floor (ADR 0011 section 2.6,
-//! point 7.2), so a key that a list does not hold is revoked by it when the
-//! floor covers the `added_at` that another list gives the key: [`next_base`],
-//! [`keep`] and the callers of [`revoked_by`] ask that one question of
-//! [`DeviceSet::revokes`]. Where the other `added_at` comes from is the
-//! caller's: the lists it saw, the list it kept, the observed set. A list this
-//! device signed that dropped the key names it no more, so the caller reads
-//! the `added_at` from what it held before.
+//! [`next_base`] holds the base of the next list (every offered key revoked,
+//! except the one the publication in progress lists again),
+//! [`nothing_left_to_sign`] whether a served list leaves it unsigned, and
+//! [`keep`] the check of a kept list against the record. Whether a list revoked
+//! a key is [`revoked_by`]; the caller gives the `added_at` of a key that the
+//! list does not hold (ADR 0011 section 2.6, point 7.2).
 //!
 //! Nothing is stored or signed here: the profile (`pigeon-sdk`) loads the
 //! record and the lists, builds the [`VerifiedJoin`], applies the verdict inside
-//! the keep transaction and maps the refusals; the cap of the record is the store's.
+//! the keep transaction and maps the refusals; the record's cap is the store's.
 
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey, error::RecordError, identity_records::device_list::DeviceSet,

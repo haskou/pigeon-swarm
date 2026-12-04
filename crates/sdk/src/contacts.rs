@@ -24,6 +24,10 @@ mod route;
 
 use std::fmt;
 
+use crate::identifiers::{
+    AccountId as SdkAccountId, IdentityPqPublicKey as SdkIdentityPqPublicKey,
+    VerifiedDeviceList as SdkVerifiedDeviceList, VerifiedIdentityDoc as SdkVerifiedIdentityDoc,
+};
 use pigeon_crypto::{
     account::AccountId,
     identity_pq::IdentityPqPublicKey,
@@ -59,27 +63,52 @@ impl fmt::Debug for StoredContact {
 impl StoredContact {
     /// The account.
     #[must_use]
-    pub const fn account_id(&self) -> &AccountId {
+    pub(crate) const fn account_id_crypto(&self) -> &AccountId {
         &self.account_id
     }
 
     /// The ML-DSA-87 identity key the account is pinned to.
     #[must_use]
-    pub const fn identity_pq(&self) -> &IdentityPqPublicKey {
+    pub(crate) const fn identity_pq_crypto(&self) -> &IdentityPqPublicKey {
         &self.identity_pq
     }
 
     /// The `IdentityDoc` last accepted, verified.
     #[must_use]
-    pub const fn identity_doc(&self) -> &VerifiedIdentityDoc {
+    pub(crate) const fn identity_doc_crypto(&self) -> &VerifiedIdentityDoc {
         &self.identity_doc
     }
 
     /// The `DeviceList` last accepted, verified, with every revocation the
     /// contact holds joined into it.
     #[must_use]
-    pub const fn device_list(&self) -> &VerifiedDeviceList {
+    pub(crate) const fn device_list_crypto(&self) -> &VerifiedDeviceList {
         &self.device_list
+    }
+
+    /// The account.
+    #[must_use]
+    pub fn account_id(&self) -> SdkAccountId {
+        SdkAccountId::from_crypto(self.account_id)
+    }
+
+    /// The ML-DSA-87 identity key the account is pinned to.
+    #[must_use]
+    pub fn identity_pq(&self) -> SdkIdentityPqPublicKey {
+        SdkIdentityPqPublicKey::from_crypto(self.identity_pq.clone())
+    }
+
+    /// The `IdentityDoc` last accepted, verified.
+    #[must_use]
+    pub fn identity_doc(&self) -> SdkVerifiedIdentityDoc {
+        SdkVerifiedIdentityDoc::from_crypto(self.identity_doc.clone())
+    }
+
+    /// The `DeviceList` last accepted, verified, with every revocation the
+    /// contact holds joined into it.
+    #[must_use]
+    pub fn device_list(&self) -> SdkVerifiedDeviceList {
+        SdkVerifiedDeviceList::from_crypto(self.device_list.clone())
     }
 
     /// The signed bytes of the `IdentityDoc` last accepted: public data.

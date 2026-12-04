@@ -15,7 +15,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support;
+use crate::support::bundle_wire::BundleDirectory;
+use crate::support::ids::sdk_account;
+use crate::support::ids::sdk_temporary_id;
 use crate::support::ids::{sdk_device, sdk_registration};
+use pigeon_proto::directory::RecordKind as WireRecordKind;
+use pigeon_sdk::AccountId;
 
 use std::{sync::Arc, time::SystemTime};
 
@@ -25,16 +30,14 @@ use pigeon_core::{
     frame, padding,
 };
 use pigeon_crypto::{
-    account::AccountId,
     clock::Clock,
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::{
         device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
-        identity_doc::VerifiedIdentityDoc,
         linking_bundle::{
             temporary::{TemporaryIdentity, sign_linking_bundle},
-            verified::{LINKING_DEVICE_ID, VerifiedLinkingBundle},
+            verified::LINKING_DEVICE_ID,
         },
     },
     mailbox_write_key::MailboxWriteKey,
@@ -48,14 +51,12 @@ use pigeon_crypto::{
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{ManualClock, SystemClock};
-use pigeon_proto::directory::RecordKind;
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_sdk::{
-    DeviceAccount, InboxOutcome, LinkingCode, Profile, PublishRequest,
+    DeviceAccount, InboxOutcome, LinkingCode, Profile, PublishRequest, RecordKind,
     directory::DirectoryClient,
     error::{SdkError, TransportError},
     linking::{OwnLinking, OwnProfilePart, ProvisioningReceipt, ReplyEvent, SendError, StepFour},
-    linking_code::CheckCode,
     port::{DirectoryConnector, DirectoryNode, LinkingConnector, LinkingNode},
 };
 use pigeon_store::received_grants::SenderDeviceAddress;
@@ -79,9 +80,9 @@ struct Existing {
     handle: DeviceAccount,
     account_id: AccountId,
     identity_doc: Vec<u8>,
-    device_list: Vec<u8>,
     verified_list: VerifiedDeviceList,
-    doc: VerifiedIdentityDoc,
+    doc: pigeon_sdk::VerifiedIdentityDoc,
+    kept_list: pigeon_sdk::VerifiedOwnList,
     profile: Profile,
     _directory: tempfile::TempDir,
 }
@@ -124,17 +125,19 @@ impl Existing {
         let handle =
             DeviceAccount::from_seed_bytes(seed.as_bytes(), sdk_registration(registration_id))
                 .unwrap();
-        let account_id = account.account_id().unwrap();
+        let account_id = sdk_account(&account);
         let records = profile.published_records(&account_id).unwrap().unwrap();
         let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
+        let verified_list =
+            VerifiedDeviceList::verify(device_list, account.keys().unwrap(), None).unwrap();
         Self {
             account,
             handle,
             account_id,
             identity_doc: identity_doc.to_vec(),
-            device_list: device_list.to_vec(),
-            verified_list: records.device_list().clone(),
+            verified_list,
             doc: records.identity_doc().clone(),
+            kept_list: records.kept_list().clone(),
             profile,
             _directory: directory,
         }
@@ -159,7 +162,6 @@ async fn directory_of(
 /// The new device: its temporary identity, published at `address`.
 struct NewDevice {
     identity: TemporaryIdentity,
-    bundle: VerifiedLinkingBundle,
     code: zeroize::Zeroizing<String>,
 }
 
@@ -171,18 +173,14 @@ async fn new_device_publishing(address: &str) -> NewDevice {
     let code = identity.with_nonce(|nonce| {
         LinkingCode::new(
             address,
-            &identity.temporary_id(),
-            bundle.fingerprint(),
+            &sdk_temporary_id(&identity),
+            *bundle.fingerprint().as_bytes(),
             *nonce,
         )
         .unwrap()
         .to_text()
     });
-    NewDevice {
-        identity,
-        bundle,
-        code,
-    }
+    NewDevice { identity, code }
 }
 
 fn write_grant(network: &[u8]) -> WriteGrant {
@@ -208,7 +206,7 @@ async fn send_provisioning(
         .offer(&Libp2pConnector, &new.code)
         .await
         .unwrap();
-    let shown = CheckCode::of_bundle(&new.bundle).to_display_text();
+    let shown = offer.check_code().to_display_text();
     let confirmed = offer.confirm_typed(&shown).unwrap();
     let authorization = existing.profile.authorize(PASSWORD.as_bytes()).unwrap();
     existing
@@ -245,7 +243,7 @@ async fn provisioned(
         .verified_list
         .active_device(existing.account.device_id())
         .unwrap();
-    let peer = SessionPeer::new(existing.doc.keys(), &initiator).unwrap();
+    let peer = SessionPeer::new(existing.account.keys().unwrap(), &initiator).unwrap();
     unbound.bind(&peer, &binding).unwrap()
 }
 
@@ -359,7 +357,8 @@ async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_befor
     );
 
     // The new device has not published its bundle yet: the list came first.
-    let bundle = directory
+    let bundle = BundleDirectory::at(&address)
+        .await
         .fetch_bundle(*existing.account_id.as_bytes(), 2)
         .await;
     assert!(
@@ -412,8 +411,8 @@ async fn a_blob_that_names_the_pending_identity_and_is_dropped_never_reaches_the
 /// nothing else). It is the lost answer of ADR 0025 A9, with the list at the
 /// node.
 fn loses_the_answer_then_the_network() -> [Rule; 3] {
-    let publish = Op::PublishRecord(RecordKind::DeviceList);
-    let fetch = Op::FetchRecord(RecordKind::DeviceList);
+    let publish = Op::PublishRecord(WireRecordKind::DeviceList);
+    let fetch = Op::FetchRecord(WireRecordKind::DeviceList);
     [
         Rule::on(publish).call(1).lose(),
         Rule::on(publish).from(2).fails(TransportError::TimedOut),
@@ -436,7 +435,7 @@ async fn served_list(
         .unwrap()
         .observe(&existing.profile, &existing.account_id, existing.doc.keys())
         .unwrap();
-    VerifiedDeviceList::verify(observed.bytes(), existing.doc.keys(), None).unwrap()
+    VerifiedDeviceList::verify(observed.bytes(), existing.account.keys().unwrap(), None).unwrap()
 }
 
 /// A first linking whose list the node takes, with the answer lost and the
@@ -755,5 +754,5 @@ fn fresh_device_public_key() -> DeviceAuthPublicKey {
 
 /// The first list of the account as the form step four holds it.
 fn held_list(existing: &Existing) -> pigeon_sdk::VerifiedOwnList {
-    pigeon_sdk::VerifiedOwnList::verify(existing.device_list.clone(), existing.doc.keys()).unwrap()
+    existing.kept_list.clone()
 }

@@ -8,17 +8,18 @@ use std::time::Duration;
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, identity_records::device_list::DeviceSet,
-    registration_id::RegistrationId,
+    device::DeviceId, identity_records::device_list::DeviceSet, registration_id::RegistrationId,
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{ManualClock, SystemClock};
-use pigeon_sdk::{DeviceAccount, Profile, PublishRequest};
+use pigeon_sdk::{AccountId, DeviceAccount, Profile, PublishRequest};
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 use super::{
-    displayed_seed::confirm_new_identity, networks::network, publish_and_observe,
-    test_cost_environment,
+    displayed_seed::confirm_new_identity,
+    ids::{lower_devices, sdk_account},
+    networks::network,
+    publish_and_observe, test_cost_environment,
 };
 
 /// Past every deadline the delay setting can draw (spec section 4.5.7: 48 h at
@@ -74,7 +75,7 @@ impl Rotating {
         let account =
             Account::from_seed_bytes(texts.canonical.as_bytes(), RegistrationId::generate())
                 .unwrap();
-        let account_id = account.account_id().unwrap();
+        let account_id = sdk_account(&account);
         Self {
             profile,
             handle,
@@ -114,7 +115,7 @@ impl Rotating {
             .unwrap()
             .expect("published records");
         let version = published.device_list().version();
-        let mut devices = published.device_list().devices().clone();
+        let mut devices = lower_devices(published.kept_list(), &self.account);
         let listed = pigeon_crypto::mothers::device_auth_public_key();
         devices
             .add(DeviceId::new(device_id).unwrap(), listed)

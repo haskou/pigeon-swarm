@@ -7,6 +7,7 @@
 // `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 
+pub mod bundle_wire;
 pub mod contact;
 pub mod displayed_seed;
 pub mod existing;
@@ -34,7 +35,6 @@ use std::{
 use faulty::{FaultPlan, Faulty};
 use pigeon_core::account::Account;
 use pigeon_core::registration::FirstRecords;
-use pigeon_crypto::account::AccountId;
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::identity_records::{RecordSigner, device_list::DeviceSet};
@@ -44,9 +44,9 @@ use pigeon_libp2p_client::{
     Libp2pConnector,
     libp2p_node::{ClassU, Libp2pNode},
 };
-use pigeon_proto::{directory::RecordKind, identity_records::NetworkId};
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
-    InboxOutcome, Profile, Receiver,
+    AccountId, InboxOutcome, Profile, Receiver, RecordKind,
     directory::{DirectoryClient, OwnAccount},
     linking::LinkingGuard,
     messenger::MIN_RECEIVE_POLL_INTERVAL,
@@ -198,11 +198,12 @@ pub async fn publish_and_observe(
         .publish_record(RecordKind::DeviceList, list, sender.permit())
         .await
         .unwrap();
+    let records = profile.published_records(account_id).unwrap().unwrap();
     directory
         .fetch_device_list(*account_id.as_bytes())
         .await
         .unwrap()
-        .observe(profile, account_id, account.keys().unwrap())
+        .observe(profile, account_id, records.identity_doc().keys())
         .unwrap();
 }
 

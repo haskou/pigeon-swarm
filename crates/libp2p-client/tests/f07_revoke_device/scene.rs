@@ -71,8 +71,6 @@ mod world;
 
 use std::time::Duration;
 
-use pigeon_crypto::identity_records::AccountKeys;
-
 /// How many devices the account has when the scene starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Devices {
@@ -174,7 +172,7 @@ pub struct IdentityFacts {
     /// Which account.
     pub party: Party,
     /// The account's identity keys and `AccountId`, as read from its profile.
-    pub keys: AccountKeys,
+    pub keys: pigeon_sdk::AccountKeys,
     /// Every envelope version that account's messages carried on the wire in
     /// the flow, without repeats.
     pub envelope_versions_seen: Vec<u8>,
@@ -372,9 +370,10 @@ impl Scene {
     /// The deadline, counted from the revocation, that the product drew for the
     /// rotation of `of`, read from its rotation mark (spec section 4.5.7, Q12).
     ///
-    /// Source: the profile store, through the product's `due_rotation_rounds`
-    /// (the mark has no accessor of its deadline): the smallest time at which a
-    /// copy of the profile opened on a clock at that time holds a due round.
+    /// Source: the profile store, through the product's
+    /// `due_rotation_round_count` (the mark has no accessor of its deadline):
+    /// the smallest time at which a copy of the profile opened on a clock at
+    /// that time holds a due round.
     pub async fn rotation_deadline(&self, of: Device) -> Duration {
         self.world.deadline_of(of)
     }

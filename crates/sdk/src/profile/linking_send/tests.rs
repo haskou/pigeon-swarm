@@ -3,7 +3,7 @@
 //! the provisioning (spec section 3.8.7: the existing device's own grants are
 //! entries whose sender is itself). A real profile on a `SQLCipher` file with a
 //! real mailbox; nothing is a double. The send itself, with the node, is in
-//! `tests/it/linking_from_profile.rs`.
+//! `tests/it/linking_from_profile.rs` of `pigeon-libp2p-client`.
 
 mod refusals;
 

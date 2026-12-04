@@ -4,8 +4,6 @@
 
 use std::time::Duration;
 
-use pigeon_crypto::account::AccountId;
-
 use super::{
     delivery::{Handed, Ticket},
     error::HandleError,
@@ -17,6 +15,7 @@ use super::{
 use crate::{
     ContactCard, InboxOutcome, NetworkId, NodeRoles, PendingRotation, RecheckSettings,
     error::TransportError,
+    identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
     messenger::{AddedContact, RotationRunReport, SendReport},
     own_recheck::NetworkNodes,

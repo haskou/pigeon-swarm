@@ -533,7 +533,7 @@ mod receive_rotation {
             .mailbox_for_test(&network())
             .unwrap()
             .expect("a mailbox");
-        mailbox.registration_version() == 2 && profile.due_rotation_rounds().unwrap().is_empty()
+        mailbox.registration_version() == 2 && profile.due_rotation_round_count().unwrap() == 0
     }
 
     /// Completes when `profile` shows the rotation done; fails at
@@ -559,7 +559,7 @@ mod receive_rotation {
             .expect("a mailbox");
         assert_eq!(mailbox.registration_version(), 2, "version 2 registered");
         assert!(
-            profile.due_rotation_rounds().unwrap().is_empty(),
+            profile.due_rotation_round_count().unwrap() == 0,
             "the round completed"
         );
     }

@@ -169,7 +169,7 @@ impl Party {
     /// serves it.
     async fn device_list_version(&self, address: &str) -> u64 {
         let bytes = self.existing.served_list_at(address).await;
-        VerifiedDeviceList::verify(&bytes, self.existing.verified_doc.keys(), None)
+        VerifiedDeviceList::verify(&bytes, self.existing.account.keys().unwrap(), None)
             .unwrap()
             .version()
     }

@@ -88,7 +88,7 @@ impl Story {
     /// Whether K holds its id in `contact`.
     pub(crate) fn k_is_active_in(&self, contact: &StoredContact) -> bool {
         contact
-            .device_list()
+            .device_list_crypto()
             .active_device(device(2))
             .is_some_and(|holder| holder.key() == &self.k)
     }
@@ -121,7 +121,7 @@ impl Story {
     }
 
     pub(crate) fn accept(&self, profile: &Profile, list: &[u8]) -> Result<StoredContact, SdkError> {
-        profile.accept_contact(&self.alice.account_id(), &self.doc, list)
+        profile.accept_contact_crypto(&self.alice.account_id(), &self.doc, list)
     }
 
     /// Stores a write grant of the device that holds `key` in `public`.
@@ -158,7 +158,7 @@ impl Story {
         assert!(
             notices
                 .iter()
-                .all(|notice| notice.account_id() == &self.alice.account_id()),
+                .all(|notice| notice.account_id().to_crypto() == self.alice.account_id()),
             "every notice names Alice"
         );
         notices
@@ -172,7 +172,7 @@ impl Story {
         let removed = profile.pending_contact_devices_removed().unwrap();
         assert!(removed.len() <= 1, "one aggregate per contact");
         removed.first().map(|aggregate| {
-            assert_eq!(aggregate.account_id(), &self.alice.account_id());
+            assert_eq!(aggregate.account_id().to_crypto(), self.alice.account_id());
             aggregate.count()
         })
     }
@@ -181,7 +181,7 @@ impl Story {
     /// write grant of each.
     fn holding_k_and_l(&self, profile: &Profile, version: u64) {
         let held = self.accept(profile, &self.listing_k(version)).unwrap();
-        assert!(held.device_list().active_device(device(2)).is_some());
+        assert!(held.device_list_crypto().active_device(device(2)).is_some());
         self.plant_grant(profile, &self.k);
         self.plant_grant(profile, &self.l);
     }
@@ -190,7 +190,7 @@ impl Story {
     /// the joined list, K's grant is gone and L's stays, no notice names a
     /// device and the aggregate counts K alone.
     fn assert_k_revoked_by_the_floor(&self, profile: &Profile, contact: &StoredContact) {
-        assert_eq!(contact.device_list().devices().status(&self.k), None);
+        assert_eq!(contact.device_list_crypto().devices().status(&self.k), None);
         assert!(!self.holds_grant(profile, &self.k), "K's grant is deleted");
         assert!(self.holds_grant(profile, &self.l), "L's grant stays");
         assert_eq!(self.pending(profile), [], "no tombstone to name");
@@ -219,7 +219,11 @@ fn a_newer_list_whose_floor_revokes_a_live_key_deletes_its_grant_and_counts_it_i
 
     let accepted = story.accept(&profile, &story.compacted(20)).unwrap();
 
-    assert_eq!(accepted.device_list().version(), 20, "the newer-list join");
+    assert_eq!(
+        accepted.device_list_crypto().version(),
+        20,
+        "the newer-list join"
+    );
     story.assert_k_revoked_by_the_floor(&profile, &accepted);
     let (notices, removed) = removal(&mut events);
     assert_eq!(notices, []);
@@ -239,7 +243,7 @@ fn a_stale_list_whose_floor_revokes_a_live_key_deletes_its_grant_and_counts_it_i
     let learned = story.accept(&profile, &story.compacted(18)).unwrap();
 
     assert_eq!(
-        learned.device_list().version(),
+        learned.device_list_crypto().version(),
         20,
         "the held version stays"
     );
@@ -264,7 +268,10 @@ fn a_newer_list_joined_at_the_cap_whose_floor_revokes_a_live_key_deletes_its_gra
     let held = story
         .accept(&profile, &story.list(17, 0, 0, &at_the_cap))
         .unwrap();
-    assert_eq!(held.device_list().held_entry_count(), MAX_DEVICE_ENTRIES);
+    assert_eq!(
+        held.device_list_crypto().held_entry_count(),
+        MAX_DEVICE_ENTRIES
+    );
     story.plant_grant(&profile, &story.k);
     story.plant_grant(&profile, &story.l);
     // v20 adds M and N: with the tombstones held, the join passes the cap, so
@@ -284,7 +291,7 @@ fn a_newer_list_joined_at_the_cap_whose_floor_revokes_a_live_key_deletes_its_gra
 
     let accepted = story.accept(&profile, &newer).unwrap();
 
-    let devices = accepted.device_list().devices();
+    let devices = accepted.device_list_crypto().devices();
     assert_eq!(
         (devices.status(&story.m), devices.status(&n)),
         (None, None),

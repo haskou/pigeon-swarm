@@ -184,9 +184,9 @@ impl World {
     /// rotation of `of`. The profile keeps its mark in its store and offers no
     /// accessor of the deadline, and asking the profile itself would seal the
     /// round it holds due, so it is found by what the product does with a copy:
-    /// copies of the profile are opened with a clock that stands `t` seconds past
-    /// the revocation, and the smallest `t` at which `due_rotation_rounds` holds
-    /// a round is the deadline.
+    /// copies of the profile are opened with a clock that stands `t` seconds
+    /// past the revocation, and the smallest `t` at which
+    /// `due_rotation_round_count` holds a round is the deadline.
     pub fn deadline_of(&self, of: Device) -> Duration {
         let member = self.member(of);
         if let Some(found) = self.deadlines.lock().unwrap().get(&member.actor) {
@@ -203,7 +203,7 @@ impl World {
                 &environment_of(&clock),
             )
             .unwrap();
-            let due = !profile.due_rotation_rounds().unwrap().is_empty();
+            let due = profile.due_rotation_round_count().unwrap() != 0;
             drop(profile);
             due
         };

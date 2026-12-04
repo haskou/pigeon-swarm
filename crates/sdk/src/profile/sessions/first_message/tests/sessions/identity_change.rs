@@ -51,7 +51,7 @@ fn conflicting_doc(of: &Party) -> Vec<u8> {
 /// `viewer` is served the identity change of `peer` beside `peer`'s own list
 /// and marks it; the records stay refused.
 fn marks_a_change_of(viewer: &Profile, peer: &Party) {
-    let refused = viewer.accept_contact(
+    let refused = viewer.accept_contact_crypto(
         &peer.account_id(),
         &conflicting_doc(peer),
         &peer.device_list,
@@ -63,7 +63,12 @@ fn marks_a_change_of(viewer: &Profile, peer: &Party) {
         ),
         "{refused:?}"
     );
-    assert!(viewer.contact_trust(&peer.account_id()).unwrap().changed());
+    assert!(
+        viewer
+            .contact_trust_crypto(&peer.account_id())
+            .unwrap()
+            .changed()
+    );
 }
 
 /// `from` verifies `peer` with the number both show.
@@ -71,7 +76,7 @@ fn verifies(from: &Party, peer: &Party) {
     let number =
         SafetyNumber::between(from.account.keys().unwrap(), peer.account.keys().unwrap()).unwrap();
     from.profile
-        .verify_contact(
+        .verify_contact_crypto(
             &from.profile.device_account().unwrap(),
             &peer.account_id(),
             number.digits(),
@@ -86,7 +91,7 @@ async fn holding(viewer: &str, peer: &str) -> (Party, Party) {
     let peer = party(peer, 3).await;
     viewer
         .profile
-        .accept_contact(&peer.account_id(), &peer.identity_doc, &peer.device_list)
+        .accept_contact_crypto(&peer.account_id(), &peer.identity_doc, &peer.device_list)
         .unwrap();
     (viewer, peer)
 }
@@ -124,7 +129,10 @@ async fn a_marked_verified_contact_stays_blocked() {
     send(&alice, &mut bob, b"before").await.unwrap();
     verifies(&alice, &bob);
     marks_a_change_of(&alice.profile, &bob);
-    let trust = alice.profile.contact_trust(&bob.account_id()).unwrap();
+    let trust = alice
+        .profile
+        .contact_trust_crypto(&bob.account_id())
+        .unwrap();
     assert!(
         trust.verified(),
         "an identity change keeps the Verified bit"
@@ -171,7 +179,7 @@ async fn a_mark_stored_during_the_seal_drops_the_blob() {
     // Another handle marks Bob between the seal and the commit of this send:
     // the early gate has passed, the one in the commit transaction must hold.
     let _hook = test_hook::set(move || {
-        let _ = other.profile.accept_contact(&peer, &doc, &list);
+        let _ = other.profile.accept_contact_crypto(&peer, &doc, &list);
     });
 
     let blocked = send(&alice, &mut bob, b"sealed while marked").await;
@@ -234,20 +242,31 @@ async fn a_grant_only_seal_to_a_verified_changed_contact_is_blocked() {
 #[tokio::test]
 async fn a_conflicting_served_doc_marks_and_leaves_the_contact_as_it_was() {
     let (alice, bob) = alice_holds_bob().await;
-    let held_before = alice.profile.contact(&bob.account_id()).unwrap().unwrap();
+    let held_before = alice
+        .profile
+        .contact_crypto(&bob.account_id())
+        .unwrap()
+        .unwrap();
 
     marks_a_change_of(&alice.profile, &bob);
 
-    let held_after = alice.profile.contact(&bob.account_id()).unwrap().unwrap();
+    let held_after = alice
+        .profile
+        .contact_crypto(&bob.account_id())
+        .unwrap()
+        .unwrap();
     assert_eq!(
         held_after.identity_doc_bytes(),
         held_before.identity_doc_bytes()
     );
-    assert_eq!(held_after.identity_pq(), held_before.identity_pq());
+    assert_eq!(
+        held_after.identity_pq_crypto(),
+        held_before.identity_pq_crypto()
+    );
     assert!(
         !alice
             .profile
-            .contact_trust(&bob.account_id())
+            .contact_trust_crypto(&bob.account_id())
             .unwrap()
             .verified()
     );
@@ -279,15 +298,16 @@ async fn a_conflicting_doc_with_its_own_list_marks_on_the_refused_answer() {
     let (alice, bob) = alice_holds_bob().await;
     let list = conflicting_list(&bob);
 
-    let refused = alice
-        .profile
-        .accept_contact(&bob.account_id(), &conflicting_doc(&bob), &list);
+    let refused =
+        alice
+            .profile
+            .accept_contact_crypto(&bob.account_id(), &conflicting_doc(&bob), &list);
 
     assert!(refused.is_err());
     assert!(
         alice
             .profile
-            .contact_trust(&bob.account_id())
+            .contact_trust_crypto(&bob.account_id())
             .unwrap()
             .changed()
     );
@@ -308,9 +328,16 @@ async fn a_first_sight_of_an_honest_and_a_conflicting_answer_stores_the_contact_
     // stored; the conflicting one is refused and marks it in the same write.
     let stored = stored.unwrap();
     assert_eq!(stored.identity_doc_bytes(), bob.identity_doc.as_slice());
-    let held = alice.profile.contact(&bob.account_id()).unwrap().unwrap();
+    let held = alice
+        .profile
+        .contact_crypto(&bob.account_id())
+        .unwrap()
+        .unwrap();
     assert_eq!(held.identity_doc_bytes(), bob.identity_doc.as_slice());
-    let trust = alice.profile.contact_trust(&bob.account_id()).unwrap();
+    let trust = alice
+        .profile
+        .contact_trust_crypto(&bob.account_id())
+        .unwrap();
     assert!(trust.changed() && !trust.verified(), "{trust:?}");
 }
 
@@ -331,7 +358,7 @@ async fn one_conflicting_answer_beside_an_honest_one_marks_the_held_contact() {
     assert!(
         alice
             .profile
-            .contact_trust(&bob.account_id())
+            .contact_trust_crypto(&bob.account_id())
             .unwrap()
             .changed(),
         "the fold taught nothing, the change is still marked"
@@ -346,7 +373,7 @@ async fn serves(peer: &mut Party, identity_doc: Vec<u8>, device_list: Vec<u8>) {
         (RecordKind::DeviceList, device_list),
     ] {
         peer.served
-            .publish_record(kind, record, crate::port::SendPermit::for_test())
+            .publish_record_proto(kind, record, crate::port::SendPermit::for_test())
             .await
             .unwrap();
     }
@@ -374,7 +401,10 @@ async fn a_send_served_the_conflict_records_marks_and_blocks_a_verified_contact_
         "the profile refuses the records that showed the change: {marking:?}"
     );
     assert_eq!(blocked, Err(SdkError::VerifiedIdentityChanged));
-    let trust = alice.profile.contact_trust(&bob.account_id()).unwrap();
+    let trust = alice
+        .profile
+        .contact_trust_crypto(&bob.account_id())
+        .unwrap();
     assert!(trust.verified() && trust.changed(), "{trust:?}");
     assert_eq!(after_restart, Err(SdkError::VerifiedIdentityChanged));
     assert_eq!(bundle_fetches(&bob.served), 0, "no one-time prekey spent");

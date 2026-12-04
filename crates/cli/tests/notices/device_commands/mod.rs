@@ -31,6 +31,7 @@ mod revoke_flow;
 mod trace_logging;
 
 use crate::notice_support::{lower_key, sdk_key};
+use pigeon_crypto::identity_records::device_list::VerifiedDeviceList;
 use std::{
     io::Write as _,
     path::Path,
@@ -46,8 +47,7 @@ use pigeon_crypto::{
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_sdk::{
-    DeviceFingerprint, Profile, VerifiedOwnList, directory::DirectoryClient,
-    port::DirectoryConnector,
+    DeviceFingerprint, Profile, directory::DirectoryClient, port::DirectoryConnector,
 };
 
 use super::{
@@ -313,7 +313,7 @@ async fn directory_of(
 }
 
 /// The `DeviceList` the node serves now, verified under the account's keys.
-fn served_list(fixture: &Fixture) -> VerifiedOwnList {
+fn served_list(fixture: &Fixture) -> VerifiedDeviceList {
     let keys = holder(fixture);
     runtime().block_on(async {
         let bytes = directory_of(&fixture.address)
@@ -323,7 +323,7 @@ fn served_list(fixture: &Fixture) -> VerifiedOwnList {
             .unwrap()
             .of_contact(&crate::another_account())
             .unwrap();
-        VerifiedOwnList::verify(bytes, &keys).unwrap()
+        VerifiedDeviceList::verify(&bytes, &keys, None).unwrap()
     })
 }
 
@@ -331,7 +331,7 @@ fn served_list(fixture: &Fixture) -> VerifiedOwnList {
 fn kept_version(profile: &Path, fixture: &Fixture) -> u64 {
     let keys = holder(fixture);
     open(profile)
-        .published_records(keys.account_id())
+        .published_records(&crate::notice_support::sdk_account_of(&keys))
         .unwrap()
         .expect("the profile kept a list")
         .device_list()

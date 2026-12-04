@@ -69,7 +69,7 @@ fn mark_fanout_done_keeps_exactly_the_networks_the_fan_out_sends_for() {
     owner.profile.plant_fanout(peer.as_bytes()).unwrap();
     let contact = owner.profile.read_contact(&peer).unwrap().unwrap().contact;
     let key_hash = contact
-        .device_list()
+        .device_list_crypto()
         .devices()
         .active()
         .iter()
@@ -119,7 +119,7 @@ fn mark_fanout_done_keeps_exactly_the_networks_the_fan_out_sends_for() {
 
     let grantable = owner
         .profile
-        .grantable_networks(contact.identity_doc().network_ids())
+        .grantable_networks(contact.identity_doc_crypto().network_ids())
         .unwrap();
     assert_eq!(grantable, vec![network(IN_AND_LISTED)]);
     for name in universe {
@@ -165,14 +165,17 @@ impl Outstanding {
 
     fn device_key(&self) -> DeviceAuthPublicKey {
         let contact = self.contact();
-        let (_, key) = contact.device_list().devices().active().remove(0);
+        let (_, key) = contact.device_list_crypto().devices().active().remove(0);
         key
     }
 
     fn device(&self) -> RemoteDevice {
         let contact = self.contact();
-        let (device_id, _) = contact.device_list().devices().active().remove(0);
-        contact.device_list().active_device(device_id).unwrap()
+        let (device_id, _) = contact.device_list_crypto().devices().active().remove(0);
+        contact
+            .device_list_crypto()
+            .active_device(device_id)
+            .unwrap()
     }
 
     fn record(&self) -> FanoutRecord {

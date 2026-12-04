@@ -4,13 +4,13 @@
 //! section 2.3, amendment 2026-11-10, rules K1 to K5).
 //!
 //! One body, [`contract`], runs under both policies: [`production`] passes an
-//! environment at `KdfCost::PRODUCTION`, [`test_cost`] one at the test cost of
-//! `pigeon-crypto`. Only the cost differs between the two (no raise in either:
-//! the memory reading is unknown), so the same assertions prove the test cost
-//! behaves as the product cost does for every step a profile takes with its
-//! key file: create, reopen, a wrong password refused, a password change, the
-//! protection read and the removal. Everything is real: Argon2id, the
-//! `SQLCipher` file, the key file on disk.
+//! environment at the production cost, [`test_cost`] one at the test cost of
+//! `ProfileEnvironment::test_cost`. Only the cost differs between the two (no
+//! raise in either: the memory reading is unknown), so the same assertions
+//! prove the test cost behaves as the product cost does for every step a
+//! profile takes with its key file: create, reopen, a wrong password refused, a
+//! password change, the protection read and the removal. Everything is real:
+//! Argon2id, the `SQLCipher` file, the key file on disk.
 //!
 //! The canaries of [`production`] pin the product side: a profile made by any
 //! default entry carries the floor tuple of ADR 0002 section 2.3 in its stored
@@ -36,7 +36,6 @@ use pigeon_crypto::{
     device::DeviceId,
     error::LocalProtectionError,
     identity_records::{RecordSigner, device_list::DeviceSet},
-    kdf::cost::{KdfCost, test_cost::policy as test_cost_policy},
     mothers,
     registration_id::RegistrationId,
 };
@@ -46,7 +45,7 @@ use pigeon_platform::{
     memory::{MemInfo, MemoryProbe},
     monotonic::ManualMonotonicClock,
 };
-use pigeon_proto::directory::RecordKind;
+use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
     NetworkId, Profile, ProfileError, RecoveryError, UnlockBudget,
     directory::DirectoryClient,
@@ -114,13 +113,13 @@ impl MemoryProbe for UnknownMemory {
     }
 }
 
-/// An environment that never raises, at `cost`.
-fn quiet_environment_at(cost: KdfCost) -> ProfileEnvironment {
+/// An environment that never raises, at the cost that `with_ports` gives, which
+/// is the production one in this build: `test_cost` lowers it.
+fn quiet_environment() -> ProfileEnvironment {
     ProfileEnvironment::with_ports(
         Box::new(UnknownMemory),
         Box::new(ManualMonotonicClock::stopped()),
     )
-    .with_kdf_cost(cost)
 }
 
 fn key_file_of(database: &Path) -> PathBuf {
@@ -348,12 +347,33 @@ mod production {
     use super::*;
 
     fn environment() -> ProfileEnvironment {
-        quiet_environment_at(KdfCost::PRODUCTION)
+        quiet_environment()
     }
 
     #[test]
     fn the_life_of_a_profile_keeps_its_outcomes_at_the_product_cost() {
         contract(environment);
+    }
+
+    /// An environment over given ports starts at the production cost: a profile
+    /// made in `quiet_environment()` carries the floor tuple, so the contract
+    /// above runs at the product cost and `test_cost` is the only way down.
+    #[test]
+    fn an_environment_over_given_ports_writes_the_floor_header() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("ports.db");
+
+        drop(
+            Profile::open_or_create_in(
+                &database,
+                PASSWORD,
+                mothers::provisioning_a(),
+                &quiet_environment(),
+            )
+            .unwrap(),
+        );
+
+        assert_eq!(stored_tuple(&database), FLOOR);
     }
 
     /// Each default entry that creates a profile writes the floor tuple: none of
@@ -405,7 +425,7 @@ mod production {
                 &database,
                 PASSWORD,
                 mothers::provisioning_a(),
-                &quiet_environment_at(test_cost_policy()),
+                &quiet_environment().test_cost(),
             )
             .unwrap(),
         );
@@ -467,7 +487,7 @@ mod production {
                 PASSWORD,
                 mothers::provisioning_a(),
                 sdk_device(DeviceId::new(2).unwrap()),
-                &quiet_environment_at(test_cost_policy()),
+                &quiet_environment().test_cost(),
             )
             .unwrap(),
         );
@@ -531,13 +551,13 @@ mod production {
 }
 
 /// The contract at the test cost, which a `tests/` file selects through the
-/// gated `test_cost::policy` of `pigeon-crypto` (ADR 0002 section 2.3,
+/// `test-support` method `ProfileEnvironment::test_cost` (ADR 0002 section 2.3,
 /// amendment 2026-11-10).
 mod test_cost {
     use super::*;
 
     fn environment() -> ProfileEnvironment {
-        quiet_environment_at(test_cost_policy())
+        quiet_environment().test_cost()
     }
 
     #[test]

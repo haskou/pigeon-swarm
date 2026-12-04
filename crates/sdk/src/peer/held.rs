@@ -20,7 +20,7 @@ use pigeon_crypto::{
 };
 use pigeon_proto::directory::RecordKind;
 
-use crate::error::{PeerRecordKind, RecordCause, SdkError};
+use crate::error::{RecordCause, SdkError};
 
 /// Verifies a served `IdentityDoc` against the one held, if any.
 pub(crate) fn verify_identity_doc(
@@ -49,7 +49,7 @@ fn sdk_error(error: FloorError, kind: RecordKind) -> SdkError {
     match error {
         FloorError::Record(record) => SdkError::PeerRecord(RecordCause(record)),
         FloorError::Equivocation => SdkError::PeerEquivocation {
-            kind: PeerRecordKind(kind),
+            kind: crate::identifiers::RecordKind::from_proto(kind),
         },
     }
 }

@@ -10,9 +10,8 @@
   `PeerId` is never a security bound, 5)
 - Where the values are: **the values of this page are proposals and are not in the spec**, except what open point O9
   names. The decided rules this note relies on are cited from the spec (the list below).
-- Spec: `docs/architecture/v1-design.md` §3.2 (device authentication key), §4.2 (a private network uses its own
-  `PeerId` so the same node cannot be correlated across networks), §4.3 (client to gateway node; the client never
-  holds the `pnet` key), §4.4 (Sybil defences), §4.5 (mailboxes; connection and request limits), §4.8 (what each
+- Spec: `docs/architecture/v1-design.md` §3.2 (device authentication key), §4.3 (client to gateway node; the client never
+  holds the `pnet` key), §4.5 (mailboxes; connection and request limits), §4.8 (what each
   actor can learn)
 - Inputs: ADR 0015 §2.5, §3 and open point O4 (the question this ADR answers), ADR 0009 §2.2 (client to node over
   QUIC, WebRTC-direct from a browser) and §1.2 (set-up cost), the design that is not built yet (the client endpoint; "which identity the

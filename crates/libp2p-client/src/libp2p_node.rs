@@ -116,6 +116,22 @@ impl<Class> Libp2pNode<Class> {
     pub fn node_peer_id(&self) -> Vec<u8> {
         self.connection.peer().to_bytes()
     }
+
+    /// Asks the node for a one-time nonce for the purpose that `challenge`
+    /// names (ADR 0021 section 2.4): the one request of every challenge.
+    async fn challenge(
+        &mut self,
+        challenge: ChallengeRequest,
+    ) -> Result<ChallengeNonce, TransportError> {
+        match self
+            .connection
+            .request(Request::Challenge(challenge).into())
+            .await?
+        {
+            Response::Challenge { nonce } => Ok(nonce),
+            other => Err(unexpected(&other)),
+        }
+    }
 }
 
 /// The answer that is not the expected kind, as an error.
@@ -131,18 +147,6 @@ fn unexpected(response: &Response) -> TransportError {
 
 fn internal_proof_error<E>(_: E) -> TransportError {
     TransportError::Proof(MailboxProofError::Internal)
-}
-
-impl Libp2pNode<ClassU> {
-    /// Asks the node for a one-time nonce to read `mailbox` (purpose "mailbox
-    /// read", ADR 0021 section 2.4).
-    async fn challenge(&mut self, mailbox: &MailboxId) -> Result<ChallengeNonce, TransportError> {
-        let request = Request::Challenge(ChallengeRequest::MailboxRead(*mailbox));
-        match self.connection.request(request.into()).await? {
-            Response::Challenge { nonce } => Ok(nonce),
-            other => Err(unexpected(&other)),
-        }
-    }
 }
 
 impl OwnMailboxNode for Libp2pNode<ClassU> {
@@ -168,7 +172,9 @@ impl OwnMailboxNode for Libp2pNode<ClassU> {
             .public_key()
             .map_err(internal_proof_error)?
             .mailbox_id();
-        let nonce = self.challenge(&mailbox_id).await?;
+        let nonce = self
+            .challenge(ChallengeRequest::MailboxRead(mailbox_id))
+            .await?;
         // The peer id is the one the handshake of this connection proved.
         let proof = MailboxReadProof::sign(mailbox_key, &self.node_peer_id(), &nonce)
             .map_err(TransportError::Proof)?;
@@ -268,8 +274,7 @@ mod tests {
     }
 }
 
-/// The confirms against a responder that denies them; at the end of the file so
-/// that the lines of the code above keep their numbers.
+/// The confirms against a responder that denies them.
 #[cfg(test)]
 mod confirm_tests;
 #[cfg(test)]

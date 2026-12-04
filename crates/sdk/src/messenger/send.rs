@@ -28,6 +28,7 @@ use pigeon_proto::identity_records::NetworkId;
 pub use self::fanout::FanoutReport;
 pub use self::report::{Delivery, DeviceUnreachable, SendReport};
 use super::{Messenger, Receiver};
+use crate::identifiers::AccountId as SdkAccountId;
 use crate::{
     contact_card::{CardNodes, ContactCard},
     contacts::{StoredContact, block_or},
@@ -108,6 +109,19 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .await
     }
 
+    /// The account `card` names, as the lower type: the body of
+    /// [`Messenger::confirm_senders`], which holds the rules and the errors.
+    pub(crate) async fn confirm_senders_crypto(
+        &self,
+        card: &ContactCard,
+    ) -> Result<AccountId, SdkError> {
+        let _ = self.profile.refuse_when_removed()?;
+        let addresses: Vec<&str> = card.node_addresses().collect();
+        let nodes = CardNodes::of(&addresses)?;
+        let (_directory, peer, _contact) = self.fetch_contact(card, &nodes).await?;
+        Ok(peer)
+    }
+
     /// Fetches the `DeviceList` of the account `card` names the way step 1 of a
     /// send does (see the module documentation), and seals and sends nothing:
     /// the list is stored as the contact, and its active devices count as
@@ -128,12 +142,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// that do not verify or a fork, [`SdkError::OwnListAsContactList`] for a
     /// card of this account, and [`SdkError::Store`]. Nothing is recorded as
     /// fetched then.
-    pub async fn confirm_senders(&self, card: &ContactCard) -> Result<AccountId, SdkError> {
-        let _ = self.profile.refuse_when_removed()?;
-        let addresses: Vec<&str> = card.node_addresses().collect();
-        let nodes = CardNodes::of(&addresses)?;
-        let (_directory, peer, _contact) = self.fetch_contact(card, &nodes).await?;
-        Ok(peer)
+    pub async fn confirm_senders(&self, card: &ContactCard) -> Result<SdkAccountId, SdkError> {
+        self.confirm_senders_crypto(card)
+            .await
+            .map(SdkAccountId::from_crypto)
     }
 
     async fn deliver(
@@ -157,9 +169,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             Err(refused) => return Err(self.block_or(&peer, refused)),
         };
         let gate = self.profile.send_gate(&peer)?;
-        self.profile.add_correspondent(&peer)?;
+        self.profile.add_correspondent_crypto(&peer)?;
         let mut devices = Vec::new();
-        for (device_id, _key) in contact.device_list().devices().active() {
+        for (device_id, _key) in contact.device_list_crypto().devices().active() {
             let target = Target {
                 peer: &peer,
                 device_id,

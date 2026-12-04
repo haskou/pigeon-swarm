@@ -53,6 +53,7 @@ mod own_account;
 mod resolve;
 mod rounds;
 pub use confirmation::FetchedDeviceList;
+pub(crate) use first_send::SpentListFetch;
 pub use first_send::VerifiedListFetch;
 pub(in crate::profile) use own_account::{ServedHolder, SiblingMessage};
 pub(in crate::profile) use rounds::Sealed;

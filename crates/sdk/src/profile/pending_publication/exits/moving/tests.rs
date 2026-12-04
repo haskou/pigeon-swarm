@@ -3,7 +3,7 @@
 //! the 24 hours, the order of the checks, the one transaction and what it
 //! writes. A real profile, real signed messages, and a node played by a script
 //! that serves the account's real list; the flows against real nodes are in
-//! `tests/it/recovery/publication_move.rs`.
+//! `tests/it/recovery/publication_move.rs` of `pigeon-libp2p-client`.
 
 use std::time::{Duration, UNIX_EPOCH};
 

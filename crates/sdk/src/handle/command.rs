@@ -6,7 +6,6 @@
 
 use std::time::Duration;
 
-use pigeon_crypto::account::AccountId;
 use tokio::sync::oneshot;
 
 use super::{
@@ -21,6 +20,7 @@ use super::{
 use crate::{
     ContactCard, NetworkId, NodeRoles, PendingRotation, RecheckSettings,
     error::{SdkError, TransportError},
+    identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
     messenger::{AddedContact, RotationRunReport, SendReport},
     own_recheck::NetworkNodes,

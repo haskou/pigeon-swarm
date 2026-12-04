@@ -1,10 +1,11 @@
 error[E0382]: use of moved value: `permit`
-  --> tests/ui/fail/send_permit_spent_by_two_sends.rs:17:74
+  --> tests/ui/fail/send_permit_spent_by_two_sends.rs:17:61
    |
-13 |     permit: SendPermit<'_>,
-   |     ------ move occurs because `permit` has type `SendPermit<'_>`, which does not implement the `Copy` trait
+11 | async fn probe<N: DirectoryNode>(directory: &mut DirectoryClient<N>, permit: SendPermit<'_>) {
+   |                                                                      ------ move occurs because `permit` has type `SendPermit<'_>`, which does not implement the `Copy` trait
 ...
-16 |     let _ = directory.publish_record(RecordKind::IdentityDoc, Vec::new(), permit).await;
-   |                                                                           ------ value moved here
-17 |     let _ = directory.publish_record(RecordKind::DeviceList, Vec::new(), permit).await;
-   |                                                                          ^^^^^^ value used here after move
+14 |         .publish_record(RecordKind::IdentityDoc, Vec::new(), permit)
+   |                                                              ------ value moved here
+...
+17 |         .publish_record(RecordKind::DeviceList, Vec::new(), permit)
+   |                                                             ^^^^^^ value used here after move

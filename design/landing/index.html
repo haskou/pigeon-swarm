@@ -6,7 +6,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pigeon Swarm: talk freely</title>
-<meta name="description" content="The group chat you love, with nobody in the middle. End-to-end encrypted, post-quantum everywhere, run by its own users.">
+<meta name="description" content="A messenger in development: end-to-end encrypted one-to-one messages whose content is protected by post-quantum cryptography, run by its own users. Pre-alpha. Most of what this page shows is not built yet.">
 <link rel="icon" href="assets/logo.png">
 <style>
 :root {
@@ -36,6 +36,8 @@ a:focus-visible, input:focus-visible { outline: 3px solid #fff; outline-offset: 
 
 /* top */
 .top { position: fixed; inset: 0 0 auto 0; z-index: 20; }
+.notice { background: var(--orange); color: var(--ink); text-align: center; font-size: 14px; font-weight: 700; line-height: 1.35; padding: 8px 16px; }
+.notice a { color: var(--ink); }
 .top .wrap { display: flex; align-items: center; height: 76px; gap: 12px; }
 .brand { display: flex; align-items: center; gap: 12px; font-weight: 850; font-size: 20px; color: var(--t1); text-decoration: none; margin-right: auto; }
 .brand img { width: 40px; height: 40px; border-radius: 11px; }
@@ -46,7 +48,7 @@ a:focus-visible, input:focus-visible { outline: 3px solid #fff; outline-offset: 
 .top.solid { background: var(--ink); border-bottom: 1px solid var(--line); }
 
 /* hero */
-.hero { position: relative; min-height: 100vh; display: grid; align-items: center; padding: 120px 0 80px; overflow: hidden; }
+.hero { position: relative; min-height: 100vh; display: grid; align-items: center; padding: 170px 0 80px; overflow: hidden; }
 #sky { position: absolute; inset: 0; width: 100%; height: 100%; }
 .hero .wrap { position: relative; width: 100%; display: grid; gap: 34px; }
 .hero h1 span { display: block; }
@@ -186,11 +188,12 @@ footer span:first-child { margin-right: auto; color: var(--t1); font-weight: 800
 <body>
 
 <header class="top" id="top">
+  <p class="notice">Pre-alpha. This page shows the product we are building, and most of it is not built yet. What works today: <a href="plain.html">the plain page</a>. There has been no independent security audit.</p>
   <div class="wrap">
     <a class="brand" href="#hero"><img src="assets/logo.png" alt=""> Pigeon Swarm</a>
     <a class="link" href="#private">Private</a>
     <a class="link" href="#stand">No scanning</a>
-    <a class="link" href="#quantum">Quantum-proof</a>
+    <a class="link" href="#quantum">Post-quantum</a>
     <a class="link" href="#swarm">The swarm</a>
     <a class="gh" href="https://github.com/haskou/pigeon-swarm"><svg viewBox="0 0 16 16" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg> GitHub</a>
   </div>
@@ -203,8 +206,8 @@ footer span:first-child { margin-right: auto; color: var(--t1); font-weight: 800
   <img class="float a" src="assets/stk-hi.png" alt="">
   <img class="float b" src="assets/stk-love.png" alt="">
   <div class="wrap">
-    <h1 class="huge"><span>Talk freely.</span><span class="swap" id="swap" aria-label="Nobody is listening.">Nobody is listening.</span></h1>
-    <p class="mid">The group chat you love, with nobody in the middle. No company, no scanner, no back door. Just you and your people.</p>
+    <h1 class="huge"><span>Talk freely.</span><span class="swap" id="swap" aria-label="Nobody is reading.">Nobody is reading.</span></h1>
+    <p class="mid">We are building the group chat you love, with nobody in the middle. No company, no scanner, no back door. Today it carries one-to-one messages.</p>
     <div class="row">
       <a class="btn" href="#private">See how</a>
       <a class="btn ghost" href="https://github.com/haskou/pigeon-swarm" style="gap:12px"><svg viewBox="0 0 16 16" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0"/></svg> View on GitHub</a>
@@ -225,9 +228,9 @@ footer span:first-child { margin-right: auto; color: var(--t1); font-weight: 800
         <label class="say"><input id="msg" value="See you at six" maxlength="60" aria-label="Type a message"><span>Type something</span></label>
       </div>
       <div class="pane them rv">
-        <h3>What everyone else sees</h3>
+        <h3>What everyone else sees of your words</h3>
         <div id="cipher" class="mono" aria-live="off"></div>
-        <small>Every node, every relay, every snoop on the wire. Us too.</small>
+        <small>This is what a node or a snoop sees instead of your words. A node also sees your IP address, the time, the size and which account sent a message: that is not hidden yet. This is a demo in your browser (AES-GCM, a key thrown away). The app uses libsignal.</small>
       </div>
     </div>
   </div>
@@ -238,11 +241,11 @@ footer span:first-child { margin-right: auto; color: var(--t1); font-weight: 800
     <div>
       <p class="kicker rv">Where we stand</p>
       <h2 class="huge rv"><s>Chat Control</s><br><em>Hard no.</em></h2>
-      <p class="mid rv">They want every private message scanned before it is sent. We built a messenger where that cannot be done.</p>
+      <p class="mid rv">They want every private message scanned before it is sent. This messenger has no code that does it, and no central server where it could run.</p>
       <div class="nos">
-        <div class="rv"><span>✕</span> No scanning. Not on your device, not anywhere.</div>
+        <div class="rv"><span>✕</span> No scanning. Not in the app, and a node cannot read a message to scan it.</div>
         <div class="rv"><span>✕</span> No back door. There is no spare key to hand over.</div>
-        <div class="rv"><span>✕</span> No company server. Nothing to lean on, nothing to seize.</div>
+        <div class="rv"><span>✕</span> No company server. No central place to lean on.</div>
       </div>
     </div>
     <img class="rv" src="assets/stk-ok.png" alt="">
@@ -253,17 +256,17 @@ footer span:first-child { margin-right: auto; color: var(--t1); font-weight: 800
   <div class="wrap">
     <div class="pq-head">
       <div>
-        <p class="kicker rv">Post-quantum, everywhere</p>
-        <h2 class="big rv">Record it today.<br>Still locked in <span class="year mono" id="year">2050</span>.</h2>
+        <p class="kicker rv">Post-quantum, layer by layer</p>
+        <h2 class="big rv">Record it today.<br>Built to stay locked in <span class="year mono" id="year">2050</span>.</h2>
       </div>
-      <p class="mid rv">Someone is saving encrypted traffic right now and waiting for a quantum computer. Good luck with ours.</p>
+      <p class="mid rv">Someone is saving encrypted traffic right now and waiting for a quantum computer. The content of one-to-one messages is built to stay locked. The other layers are not there yet, and the cards say which.</p>
     </div>
     <div class="pq-grid">
-      <div class="rv"><i>Layer 1</i><b>Messages</b><span>Every chat, one-to-one or a whole community.</span></div>
-      <div class="rv"><i>Layer 2</i><b>Calls</b><span>Voice, video and your shared screen.</span></div>
-      <div class="rv"><i>Layer 3</i><b>Identity</b><span>Who you are is signed with post-quantum keys.</span></div>
-      <div class="rv"><i>Layer 4</i><b>Connections</b><span>The link to every node, metadata included.</span></div>
-      <div class="rv"><i>Layer 5</i><b>Storage</b><span>What the swarm keeps stays sealed for good.</span></div>
+      <div class="rv"><i>Layer 1 · Built for one-to-one</i><b>Messages</b><span>One-to-one chats use ML-KEM-1024 and a post-quantum ratchet. Community messages are not built, and not post-quantum yet.</span></div>
+      <div class="rv"><i>Layer 2 · Not built yet</i><b>Calls</b><span>Voice, video and a shared screen are designed. Nothing is protected yet because nothing exists yet.</span></div>
+      <div class="rv"><i>Layer 3 · Built</i><b>Identity</b><span>Identity records carry a classical and a post-quantum signature. Proof of who is on the other end of a chat is still classical: compare safety numbers.</span></div>
+      <div class="rv"><i>Layer 4 · Not yet</i><b>Connections</b><span>The link to a node uses X25519 and covers metadata only. A post-quantum key exchange is decided, not built.</span></div>
+      <div class="rv"><i>Layer 5 · Not built yet</i><b>Storage</b><span>Swarm storage is designed, not built. A message kept on a node is locked by layer 1.</span></div>
     </div>
   </div>
 </section>
@@ -271,35 +274,36 @@ footer span:first-child { margin-right: auto; color: var(--t1); font-weight: 800
 <section class="swarm" id="swarm">
   <div class="wrap">
     <div class="words">
-      <p class="kicker rv">The swarm</p>
+      <p class="kicker rv">The swarm · not built yet</p>
       <h2 class="big rv">Like a torrent.<br>For your chats.</h2>
-      <p class="mid rv">Your network lives on many nodes at once, run by the people who use it. Pull the plug on one. Or three. Nothing is lost, and nobody noticed.</p>
+      <p class="mid rv">In the design, your network lives on many nodes at once, run by the people who use it. Pull the plug on one. Or three. Nothing is lost, and nobody notices.</p>
       <div class="meter rv">
         <div><b id="m-on">8/8</b><span>nodes online</span></div>
         <div><b id="m-ok">100%</b><span>of your chats, still there</span></div>
-        <div><b>0</b><span>nodes that can read them</span></div>
+        <div><b>0</b><span>nodes with a key to open them</span></div>
       </div>
+      <p class="rv" style="color:var(--t3);font-size:14px;font-weight:700;margin-top:18px">An animation of the design, not live data. Replication between nodes is not built yet.</p>
     </div>
-    <svg id="flock" class="rv" viewBox="0 0 600 560" role="img" aria-label="Eight nodes hold copies of locked pieces. Nodes go offline and come back; every piece stays available."></svg>
+    <svg id="flock" class="rv" viewBox="0 0 600 560" role="img" aria-label="Design animation, not built yet: Eight nodes hold copies of locked pieces. Nodes go offline and come back; every piece stays available."></svg>
   </div>
 </section>
 
 <section class="show" id="look">
   <div class="wrap">
-    <p class="kicker rv">And it is actually nice</p>
+    <p class="kicker rv">And it will be nice</p>
     <h2 class="big rv">Private never looked<br>this friendly.</h2>
-    <p class="mid rv">Channels, calls, photos, stickers. Everything you expect, on your desk and in your pocket.</p>
+    <p class="mid rv">Channels, calls, photos, stickers, on your desk and in your pocket. All designed, none built yet: these are renders of the design, not the app.</p>
     <div class="stage rv">
-      <img class="desk" src="assets/chat.png" width="1440" height="900" alt="The desktop app: chats on the left, a conversation with a photo, a link and a sticker on the right">
-      <img class="ph l" src="assets/phone-chat.png" alt="The same conversation on a phone">
-      <img class="ph r" src="assets/phone-keys.png" alt="A phone warning that a contact's keys changed">
+      <img class="desk" src="assets/chat.png" width="1440" height="900" alt="Design: The desktop app: chats on the left, a conversation with a photo, a link and a sticker on the right">
+      <img class="ph l" src="assets/phone-chat.png" alt="Design: The same conversation on a phone">
+      <img class="ph r" src="assets/phone-keys.png" alt="Design: A phone warning that a contact's keys changed">
     </div>
     <div class="bento">
-      <div class="cell w3 blue rv"><span class="glyph">@</span><h3>No phone number. No email. No ID.</h3><p>Pick a name and go. Your account is yours and nobody else's.</p></div>
-      <div class="cell w3 rv"><img class="pop" src="assets/stk-coffee.png" alt=""><h3>Your network,<br>your rules.</h3><p>Join the public one, or run a private one for your family, your club, your team.</p></div>
-      <div class="cell w2 teal rv"><h3>Crystal calls.</h3><p>Voice, video, screen. Noise reduction on your own device.</p></div>
-      <div class="cell w2 dark rv"><span class="glyph">{ }</span><h3>Open source. All of it.</h3><p>Read it, build it, run it. Do not trust us: check.</p></div>
-      <div class="cell w2 orange rv"><h3>Bots welcome.</h3><p>An SDK to build on, with the same encryption as everyone else.</p></div>
+      <div class="cell w3 blue rv"><span class="glyph">@</span><h3>No phone number. No email. No ID.</h3><p>Your account is made on your device from a seed you write on paper. Nobody else holds it.</p></div>
+      <div class="cell w3 rv"><img class="pop" src="assets/stk-coffee.png" alt=""><h3>Your network,<br>your rules.</h3><p>Planned: join the public network, or run a private one for your family, your club, your team. Not built yet.</p></div>
+      <div class="cell w2 teal rv"><h3>Calls.</h3><p>Planned: voice, video and screen, with noise reduction on your own device. Not built yet.</p></div>
+      <div class="cell w2 dark rv"><span class="glyph">{ }</span><h3>Open source. All of it.</h3><p>Read it, build it, run it. Do not trust us: check. It has had no independent audit yet.</p></div>
+      <div class="cell w2 orange rv"><h3>Bots welcome.</h3><p>An SDK in Rust exists. The Node.js binding for bots is not built yet. Bots will use the same encryption as everyone else.</p></div>
     </div>
   </div>
 </section>
@@ -336,7 +340,7 @@ footer span:first-child { margin-right: auto; color: var(--t1); font-weight: 800
 
   // Headline: the second line decrypts itself, then swaps its last word.
   const glyphs = '0123456789abcdef#%&$@';
-  const lines = ['Nobody is listening.', 'Nobody is scanning.', 'Nobody is selling.', 'Nobody is watching.'];
+  const lines = ['Nobody is reading.', 'Nobody is scanning.', 'Nobody is selling.'];
   const swap = $('swap');
   function reveal(text) {
     let step = 0;

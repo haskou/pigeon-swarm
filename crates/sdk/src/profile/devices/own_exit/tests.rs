@@ -82,7 +82,7 @@ fn directory_serving(bytes: Vec<u8>) -> (DirectoryClient<ListNode>, ListNode) {
 fn kept_list_bytes(scene: &Scene) -> Vec<u8> {
     scene
         .profile
-        .published_records(&scene.account_id())
+        .published_records_crypto(&scene.account_id())
         .unwrap()
         .unwrap()
         .device_list_bytes()
@@ -332,7 +332,7 @@ async fn a_messenger_over_the_profile_of_a_removed_device_sends_nothing() {
     devices.revoke(&scene.own_key()).unwrap();
     scene.receive(&scene.list(2, &devices)).unwrap();
     let other = Account::from_seed_bytes(OTHER_SEED, RegistrationId::generate()).unwrap();
-    let card = ContactCard::new(
+    let card = ContactCard::new_crypto(
         &other.account_id().unwrap(),
         &[format!(
             "/ip4/10.0.0.1/tcp/4001/p2p/{}",

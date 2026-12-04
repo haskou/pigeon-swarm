@@ -18,6 +18,7 @@
 //! 16 MiB floor), so a change of the defaults shows here first.
 
 use crate::support::ids::sdk_device;
+use crate::support::ids::{lower_list, sdk_account};
 use std::path::PathBuf;
 
 use pigeon_core::account::Account;
@@ -104,12 +105,12 @@ impl Receiver {
         let account =
             Account::from_seed_bytes(seed.as_bytes(), RegistrationId::generate()).unwrap();
         let records = profile
-            .published_records(&account.account_id().unwrap())
+            .published_records(&sdk_account(&account))
             .unwrap()
             .unwrap();
         Self {
+            list: lower_list(records.kept_list(), account.keys().unwrap()),
             seed,
-            list: records.device_list().clone(),
             profile,
             _directory: directory,
         }

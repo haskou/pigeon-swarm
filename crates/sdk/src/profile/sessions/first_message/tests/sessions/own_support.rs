@@ -175,12 +175,12 @@ pub(super) fn learn_own(party: &Party, list: &[u8]) {
 pub(super) fn plant_own_contact(owner: &Party, list: &[u8]) {
     owner
         .profile
-        .accept_contact(&owner.account_id(), &owner.identity_doc, list)
+        .accept_contact_crypto(&owner.account_id(), &owner.identity_doc, list)
         .unwrap();
     assert!(
         owner
             .profile
-            .contact(&owner.account_id())
+            .contact_crypto(&owner.account_id())
             .unwrap()
             .is_some()
     );
@@ -191,7 +191,7 @@ pub(super) fn plant_own_contact(owner: &Party, list: &[u8]) {
 pub(super) fn assert_no_own_contact_or_trust(owner: &Party) {
     let own = owner.account_id();
     assert!(
-        owner.profile.contact(&own).unwrap().is_none(),
+        owner.profile.contact_crypto(&own).unwrap().is_none(),
         "no contact row for the own account"
     );
     assert!(

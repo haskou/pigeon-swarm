@@ -106,7 +106,7 @@ async fn a_due_rotation_leaves_the_grant_of_the_next_version_in_the_intro_queue_
     let after = rotating.mailbox();
     assert_eq!(after.registration_version(), 2, "version 2 registered");
     assert!(
-        rotating.profile.due_rotation_rounds().unwrap().is_empty(),
+        rotating.profile.due_rotation_round_count().unwrap() == 0,
         "the round is gone"
     );
     assert!(

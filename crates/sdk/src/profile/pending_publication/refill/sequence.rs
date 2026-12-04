@@ -17,7 +17,8 @@ use pigeon_store::{
 
 use super::RefillError;
 use crate::profile::{
-    Profile, pending_publication::signed_floor::StoredFloor, transaction::SWAP_ROUNDS,
+    NodeFaultCause, Profile, pending_publication::signed_floor::StoredFloor,
+    transaction::SWAP_ROUNDS,
 };
 
 /// A sequence recorded for a node, and the signed counter it will raise.
@@ -144,9 +145,8 @@ fn recover(
 fn number_from(start: Start, own: u64) -> Result<u64, RefillError> {
     match start {
         Start::Next => successor(own).ok_or(RefillError::NoBatchSequence),
-        Start::AfterStale(current) => {
-            after_stale(own, current).map_err(|refusal| RefillError::NodeFault(refusal.into()))
-        }
+        Start::AfterStale(current) => after_stale(own, current)
+            .map_err(|refusal| RefillError::NodeFault(NodeFaultCause::of_refusal(refusal))),
     }
 }
 

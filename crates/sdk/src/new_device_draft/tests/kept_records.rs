@@ -45,18 +45,18 @@ fn the_activation_keeps_the_identity_doc_and_the_list_that_listed_the_device_as_
     let profile = activate_facts(&draft, &facts, &database_path(&directory)).unwrap();
 
     let kept = profile
-        .published_records(&account_of(&seed))
+        .published_records_crypto(&account_of(&seed))
         .unwrap()
         .expect("a linked device keeps its own records");
     assert_eq!(kept.identity_doc_bytes(), facts.identity_doc_bytes);
     assert_eq!(kept.kept_list().bytes(), facts.activation_list_bytes);
-    assert_eq!(kept.device_list().version(), LISTED_VERSION);
+    assert_eq!(kept.device_list_crypto().version(), LISTED_VERSION);
     assert!(
         kept.is_settled(),
         "no offered key is unsettled on this device"
     );
     assert_eq!(
-        kept.device_list()
+        kept.device_list_crypto()
             .active_device(device(DEVICE))
             .map(|holder| *holder.key()),
         Some(draft.draft.device_key().to_crypto())
@@ -79,7 +79,7 @@ fn the_own_records_of_a_linked_device_are_read_back_after_a_restart() {
     .unwrap();
 
     let kept = reopened
-        .published_records(&account_of(&seed))
+        .published_records_crypto(&account_of(&seed))
         .unwrap()
         .expect("the records are in the profile, not in memory");
     assert_eq!(kept.identity_doc_bytes(), facts.identity_doc_bytes);

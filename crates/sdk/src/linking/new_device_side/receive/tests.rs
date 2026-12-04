@@ -102,13 +102,13 @@ fn a_provisioning_that_passes_n1_to_n5_is_accepted_with_its_seed_records_and_gra
     );
     let accepted = scene.judge(&sealed.blob).expect("accepted");
     assert_eq!(
-        accepted.account_id(),
+        accepted.account_id_crypto(),
         &scene.existing.account.account_id().expect("account id")
     );
     assert_eq!(accepted.total_grants(), 2);
     assert_eq!(accepted.grants().len(), 2);
     assert_eq!(
-        accepted.initiator().device_id(),
+        accepted.initiator_crypto().device_id(),
         scene.existing.account.device_id()
     );
     assert_eq!(
@@ -506,7 +506,7 @@ fn n6_several_blobs_of_one_account_count_as_one_and_the_first_is_used() {
     let blobs = [scene.blob(), scene.blob()];
     let taken = accepted(one_round(&scene, &blobs));
     assert_eq!(
-        taken.account_id(),
+        taken.account_id_crypto(),
         &scene.existing.account.account_id().expect("id")
     );
 }
@@ -618,7 +618,7 @@ fn n6_the_same_blob_served_again_in_a_later_round_keeps_the_first() {
     let second = rounds.add_round(identity, &clock, &[blob], false);
 
     assert_eq!(
-        accepted(second).account_id(),
+        accepted(second).account_id_crypto(),
         &scene.existing.account.account_id().expect("account id")
     );
 }

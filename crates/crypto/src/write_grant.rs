@@ -119,11 +119,9 @@ impl WriteGrant {
     pub fn append_to(&self, payload: &mut SecretPayload) -> Result<(), SecretPayloadError> {
         append_record(
             payload,
-            (
-                &self.network_id,
-                &self.mailbox_id,
-                self.registration_version,
-            ),
+            &self.network_id,
+            &self.mailbox_id,
+            self.registration_version,
             |out| self.write_key.append_private_bytes_to(out),
         )
     }
@@ -247,11 +245,9 @@ impl ReceivedWriteGrant {
     pub fn append_to(&self, payload: &mut SecretPayload) -> Result<(), SecretPayloadError> {
         append_record(
             payload,
-            (
-                &self.network_id,
-                &self.mailbox_id,
-                self.registration_version,
-            ),
+            &self.network_id,
+            &self.mailbox_id,
+            self.registration_version,
             |out| self.write_key.append_private_bytes_to(out),
         )
     }
@@ -319,10 +315,12 @@ fn encoded_len(network_id: &NetworkId) -> usize {
 }
 
 /// Writes a record of the public fields around the private key, all or nothing:
-/// `(network, mailbox, registration version)`, and `append_key` for the 32 bytes.
+/// `append_key` writes the 32 bytes of the key.
 fn append_record(
     payload: &mut SecretPayload,
-    (network_id, mailbox_id, registration_version): (&NetworkId, &MailboxId, u64),
+    network_id: &NetworkId,
+    mailbox_id: &MailboxId,
+    registration_version: u64,
     append_key: impl FnOnce(&mut SecretPayload) -> Result<(), SecretPayloadError>,
 ) -> Result<(), SecretPayloadError> {
     let Ok(network_id_len) = u8::try_from(network_id.as_bytes().len()) else {

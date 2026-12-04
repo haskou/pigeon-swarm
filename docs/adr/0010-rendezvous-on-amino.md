@@ -12,8 +12,8 @@
   of them changes who sees what. Any change to the construction of the design that is not built yet needs a new security-lead
   review. Nothing is implemented yet: the sealed-record construction of 2.3 (in `crypto`, `proto`, `net` and `node`), the
   public provider record of 2.2 and the Kademlia settings are not built yet.
-- Spec: the values and rules of this ADR are not built yet; also `docs/architecture/v1-design.md` §4.3.1 (item 4), §4.2, §7.1
-  point 4, §7.2 (F26, F27), §8 (S8), §9
+- Spec: the values and rules of this ADR are not built yet; also `docs/architecture/v1-design.md` §7.1
+  point 4, §7.2 (F26, F27), §9
 - Inputs: spike S8 report (not in the public tree), the design that is not built yet (a private instance never joins Amino with its per-network
   PeerId)
 - Evidence: spike code `spikes/s8/` (throwaway, not in the public tree; 18 unit and 4 swarm tests, a Kubo proof, a

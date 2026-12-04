@@ -18,7 +18,7 @@ fn contact(scene: &Scene, seed: &[u8; 64]) -> pigeon_crypto::account::AccountId 
     let account_id = other.account.account_id().expect("account id");
     scene
         .profile
-        .accept_contact(&account_id, &other.identity_doc, &other.device_list)
+        .accept_contact_crypto(&account_id, &other.identity_doc, &other.device_list)
         .expect("contact");
     account_id
 }
@@ -28,7 +28,10 @@ async fn the_provisioning_carries_the_accepted_correspondents_and_the_receipt_co
     let mut scene = scene();
     let friend = contact(&scene, FRIEND_SEED);
     let stranger = contact(&scene, STRANGER_SEED);
-    scene.profile.add_correspondent(&friend).expect("accepted");
+    scene
+        .profile
+        .add_correspondent_crypto(&friend)
+        .expect("accepted");
 
     let receipt = scene.send(Vec::new()).await.expect("sent");
 
@@ -50,8 +53,14 @@ async fn a_damaged_correspondent_is_left_out_and_counted_in_the_receipt() {
     let mut scene = scene();
     let friend = contact(&scene, FRIEND_SEED);
     let damaged = contact(&scene, DAMAGED_SEED);
-    scene.profile.add_correspondent(&friend).expect("accepted");
-    scene.profile.add_correspondent(&damaged).expect("accepted");
+    scene
+        .profile
+        .add_correspondent_crypto(&friend)
+        .expect("accepted");
+    scene
+        .profile
+        .add_correspondent_crypto(&damaged)
+        .expect("accepted");
     scene
         .profile
         .damage_correspondent_record_for_tests(&damaged);

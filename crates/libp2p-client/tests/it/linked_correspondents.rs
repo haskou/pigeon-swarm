@@ -30,13 +30,14 @@
 )]
 
 use crate::support::ids::{lower_device, lower_key, sdk_device};
+use pigeon_sdk::AccountId;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 
-use pigeon_crypto::{account::AccountId, device::DeviceId};
+use pigeon_crypto::device::DeviceId;
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
@@ -358,9 +359,9 @@ async fn the_activated_device_keeps_the_activation_list_as_its_own_records() {
     assert!(kept.is_settled());
     assert_eq!(
         kept.device_list()
-            .active_device(lower_device(linked.device_id()))
-            .map(|holder| *holder.key()),
-        Some(lower_key(&linked.device_public_key().unwrap()))
+            .active_device(linked.device_id())
+            .map(|holder| holder.key()),
+        Some(linked.device_public_key().unwrap())
     );
 }
 

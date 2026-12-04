@@ -100,7 +100,7 @@ async fn a_due_rotation_registers_the_next_version_at_a_real_node_and_the_corres
         "the node accepted version 2"
     );
     assert!(
-        rotating.profile.due_rotation_rounds().unwrap().is_empty(),
+        rotating.profile.due_rotation_round_count().unwrap() == 0,
         "the round is gone"
     );
     let outcome = other_inbox

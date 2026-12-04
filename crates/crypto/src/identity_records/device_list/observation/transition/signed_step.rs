@@ -17,7 +17,9 @@ use crate::account::AccountId;
 /// The step over the list of `account_id` with `devices` at `version`,
 /// against `observed` and `anchor`, with the `exempt` change.
 pub(super) fn observe_signed(
-    (account_id, devices, version): (&AccountId, &DeviceSet, u64),
+    account_id: &AccountId,
+    devices: &DeviceSet,
+    version: u64,
     observed: &ObservedSet,
     anchor: &OwnDeviceAnchor,
     exempt: &IntendedChange,

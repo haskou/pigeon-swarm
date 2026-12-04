@@ -1,14 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0003 — Private network transport: pnet only on TCP, one port per network, browser
 
-- Status: **Accepted**. The user decided that QUIC is optional on private networks, off by default and with a
+- Status: **Accepted**. The project owner decided that QUIC is optional on private networks, off by default and with a
   warning; the default "off" is confirmed (section 6). The default **off** is also the outcome of the rule of section 3.6 on the S7 results, and
   the S7 fail path applies to private networks (ADR 0009 §2.4). Turning QUIC on shows a clear warning of what it
   reveals (section 4, not built yet), and the switch is not offered in the UI, CLI or SDK until the vendored QUIC patch
   and the E1 and Retry hardening of 3.3.1 are built (section 3.6). The default `--listen` of `pigeon-node` is a separate default: TCP only until the M5
   distributed DoS run ([decision row in section 6.1](#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)); the QUIC listener of a private network follows its policy (default off). It changes no value of this ADR.
-- Spec: the values and rules are in section 3.3.1 and section 3.6, or not built yet (this page keeps the reasons); also `docs/architecture/v1-design.md` §1,
-  §4.2, §4.3, §4.3.1, §4.6, §4.8, §7.3, §8 (S3, S7), §9
+- Spec: the values and rules are in section 3.3.1 and section 3.6, or not built yet (this page keeps the reasons); also `docs/architecture/v1-design.md`
+  §4.3, §4.8, §7.3, §9
 - Inputs: spike S3 on libp2p multi-network (its report is not in the repository)
 - Evidence: spike S3 code (throwaway, not in the repository) and the libp2p, quinn and rustls sources listed in
   section 7, read in the cargo registry on 2026-10-22.
@@ -342,7 +342,7 @@ each rule of the design that is not built yet).
    punching, in-band resync). Rejected until S7 shows that TCP+pnet misses the thresholds **and** the QUIC reject
    cost is bounded; S7 showed the first and not the second (3.6).
 
-## 6. The user's decision and open points
+## 6. The project owner's decision and open points
 
 Questions put to the user:
 1. Accept the privacy change of option 2 for networks that turn QUIC on (stable per-network PeerId visible
@@ -351,7 +351,7 @@ Questions put to the user:
    thresholds and M4 shows a bounded reject cost, or on?
 3. Must TCP+pnet meet the full S7 thresholds (recommended: yes, it is the default path), or only be reported?
 
-**The user's decision:** yes, QUIC is optional on private networks, off by default and with a warning; the user also
+**The project owner's decision:** yes, QUIC is optional on private networks, off by default and with a warning; the user also
 confirms that the default is off.
 - Question 1: **accepted.** QUIC is optional per private network, and turning it on shows a clear warning of what it
   reveals (section 4, not built yet).

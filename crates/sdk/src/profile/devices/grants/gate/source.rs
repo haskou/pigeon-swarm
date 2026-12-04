@@ -30,7 +30,7 @@ impl<'a> GrantSource<'a> {
         Self {
             held_holder,
             sender,
-            sender_networks: contact.identity_doc().network_ids(),
+            sender_networks: contact.identity_doc_crypto().network_ids(),
         }
     }
 }

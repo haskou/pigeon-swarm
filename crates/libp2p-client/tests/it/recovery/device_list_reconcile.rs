@@ -15,20 +15,20 @@
 use super::support::displayed_seed::{confirm_new_identity, new_seed_texts};
 use super::support::node_process::NodeProcess;
 use crate::support::faulty::{FaultPlan, Op, Rule};
+use crate::support::ids::lower_devices;
 use crate::support::through;
 use pigeon_core::account::Account;
 use pigeon_crypto::{
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
-    identity_records::{
-        device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
-        identity_doc::VerifiedIdentityDoc,
-    },
+    identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
     registration_id::RegistrationId,
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_proto::directory::RecordKind as WireRecordKind;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
+use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
     DeviceIdentity, PublishRequest, ReconcileError, Reconciled, directory::DirectoryClient,
     port::DirectoryConnector, recovery::MAX_LISTING_ATTEMPTS,
@@ -51,7 +51,6 @@ struct Owner {
     identity: DeviceIdentity,
     seed: String,
     account: Account,
-    doc: VerifiedIdentityDoc,
     /// The `DeviceList` v1 the device published: the device itself, alone.
     first: DeviceSet,
     _directory: tempfile::TempDir,
@@ -82,10 +81,11 @@ impl Owner {
             .await
             .unwrap();
         let records = identity.published_records().unwrap().unwrap();
+        let account =
+            Account::from_seed_bytes(seed.as_bytes(), RegistrationId::generate()).unwrap();
         Self {
-            account: Account::from_seed_bytes(seed.as_bytes(), RegistrationId::generate()).unwrap(),
-            doc: records.identity_doc().clone(),
-            first: records.device_list().devices().clone(),
+            first: lower_devices(records.kept_list(), &account),
+            account,
             identity,
             seed,
             _directory: directory,
@@ -107,7 +107,7 @@ impl Owner {
             .unwrap()
             .of_contact(crate::support::another_account())
             .unwrap();
-        VerifiedDeviceList::verify(&bytes, self.doc.keys(), None).unwrap()
+        VerifiedDeviceList::verify(&bytes, self.account.keys().unwrap(), None).unwrap()
     }
 
     /// Publishes `devices` at `version` as another device of the account.
@@ -148,7 +148,7 @@ fn revoking(devices: &DeviceSet, key: &DeviceAuthPublicKey) -> DeviceSet {
     revoked
 }
 
-const LIST_PUBLISH: Op = Op::PublishRecord(RecordKind::DeviceList);
+const LIST_PUBLISH: Op = Op::PublishRecord(WireRecordKind::DeviceList);
 
 /// Another device of the account publishes `record` before the call number
 /// `number` (from 1) of the device under test, and the node must take it.
@@ -156,7 +156,7 @@ fn publish_first(number: u32, record: Vec<u8>) -> Rule {
     Rule::on(LIST_PUBLISH)
         .call(number)
         .precedes(DirectoryRequest::PublishRecord {
-            kind: RecordKind::DeviceList,
+            kind: WireRecordKind::DeviceList,
             record,
         })
 }

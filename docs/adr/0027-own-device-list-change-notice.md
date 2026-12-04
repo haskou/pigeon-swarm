@@ -2,14 +2,14 @@
 # ADR 0027 — The own-device notice: a change of the account's `DeviceList` that this device did not make
 
 - Status: **Accepted** (designed by the security lead, reviewed by the technical director;
-  user decision, delegated to the security lead; residuals R1 to R6
+  project-owner decision, delegated to the security lead; residuals R1 to R6
   signed in section 4). Custom construction: **no**.
   The design adds no wire format, no signed or hashed input and no cryptographic step: it is a local state machine
   over `DeviceList`s that are already verified by the rules of ADR 0011 and ADR 0014 section 2.4. Its store records and
   the paths that feed it are security-relevant, so their code is reviewed by the security lead (section 7).
 - Closes: the open sentence of the device steps (ADR 0025 section 10), "After a link": how the notice reaches the other devices
   (own-device sync is Phase 2, §8).
-- Reason (rule 1): user decision (Q4, option A).
+- Reason (rule 1): project-owner decision (Q4, option A).
 - Coordinates with: the write-key rotation of ADR 0021 section 2.6.1 (in flight: every own-device revoke rotates the mailbox write
   keys of every remaining device). This ADR does not depend on its final wording (section 2.8).
 - Spec: the limits and stored forms of this ADR are in section 10.
@@ -77,7 +77,7 @@ that contains it (ADR 0011 point 4).
 **The stored ids decide nothing.** Displacement is judged on each list alone against the fixed anchor of 2.4 (the
 listing id and the baseline tombstone set), never on the ids of the observed set. The smallest id kept per key is
 shown on the device list screen and written into the notices; no rule of this ADR reads it. Lower-id evidence (2.2
-step 2) is kept by the user decision of the first amendment (option A), and its cost, bounded in section 10, buys exactly that: the set shows the id under which a holder that took the
+step 2) is kept by the project-owner decision of the first amendment (option A), and its cost, bounded in section 10, buys exactly that: the set shows the id under which a holder that took the
 smallest id places each key.
 
 The size of the observed set is bounded in section 10; section 2.6
@@ -224,7 +224,7 @@ id, which is case (b). At the cap, a displacing key the set cannot hold is cover
 key is always held, so case (b) is always raised, and T holds only keys the observed set holds (2.6), so case (c) is
 always raised.
 
-**Why the baseline tombstone set (user decision 2026-10-30, option C).** Rule (a) alone raises a false notice on the
+**Why the baseline tombstone set (decision of 2026-10-30, option C).** Rule (a) alone raises a false notice on the
 ordinary relink. Linking step A9 takes the lowest free device id, and an id whose holders are all revoked is free
 (ADR 0025 section 9.9, A9; ADR 0011 point 2), so a new device K often gets the id L of a revoked old key K_old. When
 K_old is larger than K, any list from before that revocation, served by a lagging node or replayed, lists K_old not
@@ -319,7 +319,7 @@ linking that run under its temporary identity (`publish_linking_bundle`, `close_
 send nothing for the account and take no permit. Compile-fail tests prove that a send without a permit, a permit made
 by hand or spent twice, and a pre-activation permit on an account send do not compile, so no reading of the source
 holds this rule. The device signing key is reachable only inside `pigeon-sdk`: `Profile::signer` is crate-private, and a
-compile-fail probe (`tests/ui/fail/profile_signer_is_crate_private.rs`) proves that code outside the crate cannot name
+compile-fail probe (`crates/libp2p-client/tests/ui/fail/profile_signer_is_crate_private.rs`) proves that code outside the crate cannot name
 it. The sole exception is `Profile::device_key_for_test` behind the `test-support` feature of `pigeon-sdk`, which only a
 `[dev-dependencies]` entry may enable (rule `sdk-test-support`, the self edge of ADR 0004 section 9, and the marker
 `device_key_for_test` of `tools/dev/product-artifact-check.sh`).
@@ -554,7 +554,7 @@ first listed below its floor, and its floor still revokes them. The observation 
 - **R2. Lag and withholding.** A device notices a change only when a list carrying it reaches the device: at the next
   connect or unlock, or on another path. A device that stays unlocked and connected without reconnecting, or never
   comes online, notices late or never, and an attacker who controls every node the device reaches can withhold the
-  list. While the app is unlocked a periodic re-check narrows the lag (user decision 2026-10-30, O1: every 15 to 45 minutes per
+  list. While the app is unlocked a periodic re-check narrows the lag (decision of 2026-10-30, O1: every 15 to 45 minutes per
   network, uniform, section 8, O1); it does not remove withholding by an attacker who controls every node the device
   reaches. The fetch at
   connect asks a node of each network (not built yet), and ADR 0014 O7 reconciliation narrows withholding further.
@@ -584,7 +584,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   the same round freed L, (c) (2.6); the notice is shown and answered like any other, and its mark is per id, so a
   later move to another id still raises. The mark is once per id: after an answered (b) at id d, an already-known
   larger key later placed at d raises nothing (a new key raises `DeviceAdded`); it is the same once-per-key rule as
-  for (a) and (c) (user decision A).
+  for (a) and (c) (decision A).
   Bound: a key this device added through its gated operation raises nothing here, and one answer moves every notice
   of the change out of pending once.
   Pins: `a_key_this_device_added_through_its_gated_operation_raises_nothing`

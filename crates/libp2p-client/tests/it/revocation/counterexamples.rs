@@ -292,8 +292,8 @@ async fn two_revocations_at_once_on_one_profile_lose_no_tombstone() {
     let kept = scene.kept();
     assert_eq!(kept.version(), served.version(), "kept and served versions");
     assert_eq!(
-        kept.devices(),
-        served.devices(),
+        scene.kept_devices(),
+        *served.devices(),
         "the kept list is the served one"
     );
 }

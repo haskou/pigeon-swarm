@@ -10,7 +10,7 @@
 
 ## 1. The attacker class of the guards
 
-**Attacker class (user decision 2026-11-01; amended 2026-11-28 to the careless contributor).** The guards of this repository hold against a careless contributor: a shape that such a contributor can produce is an escape that blocks and is closed in code with a permanent fixture. A guard names a fact the diff cannot show (dependency or macro output, feature unification, the compiled set, shipped artifacts) or a silent harm to an app user that review could miss. A check-gaming edit of a gate file is held by the `GATE-CHANGE` verdict, the approve of the security-lead or the technical-director and the diff-tree hash of row 8; a check-gaming shape in product source is held only where a compiler-level holder sees it, and otherwise it is row 6. No lexical spelling hardening is required. A deliberate writer to the repository, or code that already runs on the host, the Docker daemon, a build script or a procedural macro on the gate path, is outside what any repository file can stop, is recorded as a residual row with the user's sign-off, and is left to independent review, dependency review and the milestone gate run on the Forgejo runner from a checkout of the milestone tip on new volumes (row 8).
+**Attacker class (project-owner decision of 2026-11-01; amended 2026-11-28 to the careless contributor).** The guards of this repository hold against a careless contributor: a shape that such a contributor can produce is an escape that blocks and is closed in code with a permanent fixture. A guard names a fact the diff cannot show (dependency or macro output, feature unification, the compiled set, shipped artifacts) or a silent harm to an app user that review could miss. A check-gaming edit of a gate file is held by the `GATE-CHANGE` verdict, the approve of the security-lead or the technical-director and the diff-tree hash of row 8; a check-gaming shape in product source is held only where a compiler-level holder sees it, and otherwise it is row 6. No lexical spelling hardening is required. A deliberate writer to the repository, or code that already runs on the host, the Docker daemon, a build script or a procedural macro on the gate path, is outside what any repository file can stop, is recorded as a residual row with the user's sign-off, and is left to independent review, dependency review and the milestone gate run on the Forgejo runner from a checkout of the milestone tip on new volumes (row 8).
 
 ## 2. Context and the rejected plan
 
@@ -59,7 +59,7 @@ Rows 1 to 5 were signed by the user on 2026-11-01, to be reviewed again in the M
 
 ## 6. Source
 
-User decision 2026-11-01 (the guard re-scope, decision D1) and the user's
+Project-owner decision of 2026-11-01 (the guard re-scope, decision D1) and the user's
 sign-off of the same day on the six rows of the first wording, on condition that PS-911 reviews them again;
 `tools/guards/tests/unsafe_leaf.rs`; section 11 item 5 of ADR 0004; `tools/dev/wasm/selftest.sh`,
 `tools/dev/keylint-image-selftest.sh`; `rust-toolchain.toml`. Review rules: the guard guide, "Attacker class", and

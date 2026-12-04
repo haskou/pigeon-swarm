@@ -56,7 +56,7 @@ impl Owner {
         .unwrap();
         let account_id = account.account_id().unwrap();
         self.profile
-            .accept_contact(&account_id, &records.identity_doc, &records.device_list)
+            .accept_contact_crypto(&account_id, &records.identity_doc, &records.device_list)
             .unwrap();
         account_id
     }
@@ -64,7 +64,7 @@ impl Owner {
     /// The account of `seed` becomes a contact and an accepted correspondent.
     fn correspondent(&self, seed: &[u8; 64]) -> AccountId {
         let account = self.contact(seed);
-        self.profile.add_correspondent(&account).unwrap();
+        self.profile.add_correspondent_crypto(&account).unwrap();
         account
     }
 

@@ -17,7 +17,7 @@ impl SafetyNumber {
     ///
     /// # Errors
     /// [`CryptoError::Internal`] if the library's fingerprint is malformed.
-    pub fn between(local: &AccountKeys, remote: &AccountKeys) -> Result<Self, CryptoError> {
+    pub(crate) fn between(local: &AccountKeys, remote: &AccountKeys) -> Result<Self, CryptoError> {
         CryptoSafetyNumber::between(local, remote).map(Self)
     }
 

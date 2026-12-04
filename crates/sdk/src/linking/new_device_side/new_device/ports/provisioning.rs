@@ -59,15 +59,15 @@ impl ProvisioningPort<AcceptedProvisioning, dyn DeviceDrafter + '_> for SdkProvi
     }
 
     fn initiator<'a>(&self, provisioning: &'a AcceptedProvisioning) -> &'a RemoteDevice {
-        provisioning.initiator()
+        provisioning.initiator_crypto()
     }
 
     fn identity_doc<'a>(&self, provisioning: &'a AcceptedProvisioning) -> &'a VerifiedIdentityDoc {
-        provisioning.identity_doc()
+        provisioning.identity_doc_crypto()
     }
 
     fn device_list<'a>(&self, provisioning: &'a AcceptedProvisioning) -> &'a VerifiedDeviceList {
-        provisioning.device_list()
+        provisioning.device_list_crypto()
     }
 
     fn device_list_bytes<'a>(&self, provisioning: &'a AcceptedProvisioning) -> &'a [u8] {
@@ -87,7 +87,7 @@ impl ProvisioningPort<AcceptedProvisioning, dyn DeviceDrafter + '_> for SdkProvi
     }
 
     fn fresh_list<'a>(&self, fresh: &'a FreshDeviceList) -> &'a VerifiedDeviceList {
-        fresh.list()
+        fresh.list_crypto()
     }
 
     fn take_fresh_list(&self, fresh: FreshDeviceList) -> VerifiedDeviceList {
@@ -135,8 +135,10 @@ impl ProvisioningPort<AcceptedProvisioning, dyn DeviceDrafter + '_> for SdkProvi
 pub(super) fn initiator_grant(
     provisioning: &AcceptedProvisioning,
 ) -> Option<&ReceivedCarriedGrant> {
-    let sender =
-        GrantSender::of_crypto_key(provisioning.account_id(), provisioning.initiator().key());
+    let sender = GrantSender::of_crypto_key(
+        provisioning.account_id_crypto(),
+        provisioning.initiator_crypto().key(),
+    );
     provisioning
         .grants()
         .iter()

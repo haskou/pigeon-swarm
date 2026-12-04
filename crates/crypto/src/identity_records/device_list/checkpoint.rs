@@ -5,7 +5,8 @@
 //!
 //! Every rule that asks "does this list revoke K" calls
 //! [`DeviceSet::revokes`] (in `device_list`, with the public checkpoint API
-//! and the one compaction, [`DeviceSet::add_compacting`]); the join
+//! and the one compaction, [`DeviceSet::add_compacting`]), whose body is
+//! `Checkpoint::revokes`, the same for the observed set; the join
 //! (`merge`), the stale step and the cap fallback (`reload::PinnedView::learn`,
 //! through `DeviceSet::revocations_for`) and the node's rollback rule
 //! (`DeviceSet::rolls_back`) live here or call it. A set is kept canonical
@@ -19,7 +20,7 @@ use pigeon_proto::identity_records::{
 };
 
 use super::DeviceSet;
-use super::entry::{KeyBytes, UNSIGNED_ADDED_AT};
+use super::entry::{Entry, KeyBytes, UNSIGNED_ADDED_AT};
 use crate::device_auth::DeviceAuthPublicKey;
 
 /// The floor and the compacted count of a set (spec §3.10.3): 0 and 0 until
@@ -60,9 +61,24 @@ impl Checkpoint {
     /// lacks the key revokes it, and a tombstone of it is dropped (spec
     /// §3.10.4 points 7.2 and 7.3). The comparison is [`floor_covers`] of
     /// `pigeon-proto`, the one place of the rule (row D22); in this crate
-    /// [`DeviceSet::revokes`] and every canonical-form rule reach it here.
+    /// [`Self::revokes`] and every canonical-form rule reach it here.
     pub(in crate::identity_records) const fn covers(self, added_at: u64) -> bool {
         floor_covers(self.floor, added_at)
+    }
+
+    /// Whether a set that holds `entries` under this checkpoint revokes `key`,
+    /// first listed at `added_at`: a tombstone of `entries`, or a key they do
+    /// not hold whose `added_at` the floor covers (spec §3.10.4 point 7.2). The
+    /// one body of [`DeviceSet::revokes`] and `ObservedSet::revokes`.
+    pub(super) fn revokes(
+        self,
+        entries: &BTreeMap<KeyBytes, Entry>,
+        key: &DeviceAuthPublicKey,
+        added_at: u64,
+    ) -> bool {
+        entries
+            .get(&key.serialize())
+            .map_or(self.covers(added_at), Entry::is_revoked)
     }
 
     /// Whether this checkpoint, of a node's served view, fits the join's

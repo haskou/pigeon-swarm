@@ -455,14 +455,14 @@ fn enable_memory_security() -> Result<MemorySecurityOn, StoreError> {
     static ENABLED: OnceLock<Result<(), StoreError>> = OnceLock::new();
     let enabled = ENABLED.get_or_init(|| {
         let throwaway = open_memory_connection()?;
-        set_and_check(&throwaway, MEMORY_SECURITY)
+        set_and_check(&throwaway, &MEMORY_SECURITY)
     });
     (*enabled).map(|()| MemorySecurityOn(()))
 }
 
 /// The setting is global, so a new connection must already read it as on.
 fn check_memory_security(connection: &Connection) -> Result<(), StoreError> {
-    set_and_check(connection, MEMORY_SECURITY)
+    set_and_check(connection, &MEMORY_SECURITY)
 }
 
 /// The key statement; only after memory security is on.

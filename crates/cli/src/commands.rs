@@ -545,7 +545,7 @@ mod tests {
         let (outcome, output) = add(&adder, &card);
 
         outcome.unwrap();
-        let number = pigeon_sdk::SafetyNumber::between(
+        let number = pigeon_crypto::safety_number::SafetyNumber::between(
             &account_keys_of(&adder.seed),
             &account_keys_of(&contact.seed),
         )
@@ -554,6 +554,20 @@ mod tests {
             output,
             format!("contact added: unverified\nsafety number: {number}\n")
         );
+        let line = output.lines().nth(1).unwrap();
+        let groups: Vec<&str> = line
+            .strip_prefix("safety number: ")
+            .unwrap()
+            .split(' ')
+            .collect();
+        assert_eq!(groups.len(), 12, "the number is 12 groups");
+        assert!(
+            groups.iter().all(|group| {
+                group.len() == 5 && group.bytes().all(|byte| byte.is_ascii_digit())
+            }),
+            "each group is 5 digits"
+        );
+        assert_eq!(groups.concat(), number.digits());
         let reopened = crate::notice_support::reopen(
             &adder.first_profile,
             crate::notice_support::PASSWORD.as_bytes(),
@@ -627,7 +641,7 @@ mod tests {
             .block_on(future)
     }
 
-    fn account_id_of_seed(seed: &[u8]) -> pigeon_crypto::account::AccountId {
+    fn account_id_of_seed(seed: &[u8]) -> pigeon_sdk::AccountId {
         pigeon_sdk::DeviceAccount::from_seed_bytes(seed, pigeon_sdk::RegistrationId::generate())
             .unwrap()
             .account_id()
@@ -635,13 +649,11 @@ mod tests {
     }
 
     /// The account of the third test seed, one that no test account knows.
-    fn a_stranger() -> pigeon_crypto::account::AccountId {
+    fn a_stranger() -> pigeon_sdk::AccountId {
         account_id_of_seed(mothers::provisioning_c())
     }
 
-    fn account_id_of(
-        account: &crate::notice_support::OneDevice,
-    ) -> pigeon_crypto::account::AccountId {
+    fn account_id_of(account: &crate::notice_support::OneDevice) -> pigeon_sdk::AccountId {
         account_id_of_seed(account.seed.as_bytes())
     }
 
@@ -656,8 +668,8 @@ mod tests {
     fn number_between(
         viewer: &crate::notice_support::OneDevice,
         contact: &crate::notice_support::OneDevice,
-    ) -> pigeon_sdk::SafetyNumber {
-        pigeon_sdk::SafetyNumber::between(
+    ) -> pigeon_crypto::safety_number::SafetyNumber {
+        pigeon_crypto::safety_number::SafetyNumber::between(
             &account_keys_of(&viewer.seed),
             &account_keys_of(&contact.seed),
         )
@@ -703,13 +715,21 @@ mod tests {
         let contact_id = account_id_of(contact);
         let own = open(contact);
         let records = own.published_records(&contact_id).unwrap().unwrap();
-        let (_, list) = records.records_to_hand_out().unwrap();
+        let (doc_bytes, list) = records.records_to_hand_out().unwrap();
+        let keys = account_keys_of(&contact.seed);
+        let lower_doc = pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc::verify(
+            doc_bytes,
+            keys.account_id(),
+            None,
+            None,
+        )
+        .unwrap();
         let doc = RecordSigner::conflicting_identity_doc_for_tests(
             &seed.identity().unwrap(),
-            &account_keys_of(&contact.seed),
+            &keys,
             &foreign_pq,
             1,
-            records.identity_doc().network_ids().to_vec(),
+            lower_doc.network_ids().to_vec(),
         )
         .unwrap();
 

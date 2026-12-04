@@ -21,7 +21,7 @@ use pigeon_store::{
 
 use self::fixture::{ALICE_SEED, BOB_SEED, OTHER, PUBLIC, Person, device};
 use crate::{
-    error::{PeerRecordKind, RecordCause, SdkError, StoreCause},
+    error::{RecordCause, SdkError, StoreCause},
     hook_slot::{self, Armed, Hook, HookSlot},
     peer::PeerPins,
     profile::Profile,
@@ -98,7 +98,7 @@ fn not_newer(received: u64, known: u64) -> SdkError {
 
 fn equivocation(kind: RecordKind) -> SdkError {
     SdkError::PeerEquivocation {
-        kind: PeerRecordKind(kind),
+        kind: crate::identifiers::RecordKind::from_proto(kind),
     }
 }
 
@@ -109,7 +109,7 @@ fn accept(
     doc_version: u64,
     list_version: u64,
 ) -> Result<crate::StoredContact, SdkError> {
-    profile.accept_contact(
+    profile.accept_contact_crypto(
         &alice.account_id(),
         &alice.identity_doc(doc_version, &[PUBLIC]),
         &alice.device_list(list_version, &alice.first_devices()),
@@ -129,7 +129,7 @@ fn signed_records(alice: &Person, doc_version: u64, list_version: u64) -> (Vec<u
 
 fn held(profile: &Profile, person: &Person) -> crate::StoredContact {
     profile
-        .contact(&person.account_id())
+        .contact_crypto(&person.account_id())
         .unwrap()
         .expect("a stored contact")
 }
@@ -137,7 +137,12 @@ fn held(profile: &Profile, person: &Person) -> crate::StoredContact {
 #[test]
 fn a_profile_with_no_contact_has_none() {
     let (_disk, profile) = Disk::new();
-    assert!(profile.contact(&alice().account_id()).unwrap().is_none());
+    assert!(
+        profile
+            .contact_crypto(&alice().account_id())
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -148,9 +153,12 @@ fn a_first_contact_is_pinned_to_the_key_of_its_identity_doc() {
     let accepted = accept(&profile, &alice, 1, 1).unwrap();
 
     let expected_key = alice.account.identity_pq().unwrap().public_key().unwrap();
-    assert_eq!(accepted.identity_pq().as_bytes(), expected_key.as_bytes());
     assert_eq!(
-        held(&profile, &alice).identity_pq().as_bytes(),
+        accepted.identity_pq_crypto().as_bytes(),
+        expected_key.as_bytes()
+    );
+    assert_eq!(
+        held(&profile, &alice).identity_pq_crypto().as_bytes(),
         expected_key.as_bytes()
     );
 }
@@ -162,7 +170,7 @@ fn a_contact_is_the_same_after_a_restart() {
     let doc = alice.identity_doc(2, &[PUBLIC]);
     let list = alice.device_list(3, &alice.first_devices());
     profile
-        .accept_contact(&alice.account_id(), &doc, &list)
+        .accept_contact_crypto(&alice.account_id(), &doc, &list)
         .unwrap();
     let before = held(&profile, &alice);
     drop(profile);
@@ -170,14 +178,14 @@ fn a_contact_is_the_same_after_a_restart() {
     let reopened = disk.open();
     let after = held(&reopened, &alice);
 
-    assert_eq!(after.identity_doc().version(), 2);
-    assert_eq!(after.device_list().version(), 3);
+    assert_eq!(after.identity_doc_crypto().version(), 2);
+    assert_eq!(after.device_list_crypto().version(), 3);
     assert_eq!(
-        after.identity_pq().as_bytes(),
-        before.identity_pq().as_bytes()
+        after.identity_pq_crypto().as_bytes(),
+        before.identity_pq_crypto().as_bytes()
     );
-    assert_eq!(after.device_list(), before.device_list());
-    assert_eq!(after.identity_doc(), before.identity_doc());
+    assert_eq!(after.device_list_crypto(), before.device_list_crypto());
+    assert_eq!(after.identity_doc_crypto(), before.identity_doc_crypto());
 }
 
 #[test]
@@ -187,7 +195,7 @@ fn the_records_a_contact_hands_back_are_the_bytes_that_were_accepted() {
     let doc = alice.identity_doc(2, &[PUBLIC]);
     let list = alice.device_list(3, &alice.first_devices());
     profile
-        .accept_contact(&alice.account_id(), &doc, &list)
+        .accept_contact_crypto(&alice.account_id(), &doc, &list)
         .unwrap();
     drop(profile);
 
@@ -209,11 +217,11 @@ fn a_newer_record_replaces_the_stored_one() {
 
     accept(&profile, &alice, 2, 5).unwrap();
 
-    assert_eq!(held(&profile, &alice).identity_doc().version(), 2);
+    assert_eq!(held(&profile, &alice).identity_doc_crypto().version(), 2);
     drop(profile);
     let reopened = held(&disk.open(), &alice);
-    assert_eq!(reopened.identity_doc().version(), 2);
-    assert_eq!(reopened.device_list().version(), 5);
+    assert_eq!(reopened.identity_doc_crypto().version(), 2);
+    assert_eq!(reopened.device_list_crypto().version(), 5);
 }
 
 #[test]
@@ -223,12 +231,12 @@ fn the_same_records_again_are_accepted_and_change_nothing() {
     let doc = alice.identity_doc(2, &[PUBLIC]);
     let list = alice.device_list(2, &alice.first_devices());
     profile
-        .accept_contact(&alice.account_id(), &doc, &list)
+        .accept_contact_crypto(&alice.account_id(), &doc, &list)
         .unwrap();
     let before = contacts::load(&profile.database, &alice.account_id()).unwrap();
 
     profile
-        .accept_contact(&alice.account_id(), &doc, &list)
+        .accept_contact_crypto(&alice.account_id(), &doc, &list)
         .unwrap();
 
     let after = contacts::load(&profile.database, &alice.account_id()).unwrap();
@@ -241,16 +249,16 @@ fn contacts_are_kept_per_account() {
     let (alice, bob) = (alice(), Person::new(BOB_SEED));
     accept(&profile, &alice, 4, 4).unwrap();
     profile
-        .accept_contact(
+        .accept_contact_crypto(
             &bob.account_id(),
             &bob.identity_doc(9, &[PUBLIC]),
             &bob.device_list(8, &bob.first_devices()),
         )
         .unwrap();
 
-    assert_eq!(held(&profile, &alice).identity_doc().version(), 4);
-    assert_eq!(held(&profile, &bob).identity_doc().version(), 9);
-    assert_eq!(held(&profile, &bob).device_list().version(), 8);
+    assert_eq!(held(&profile, &alice).identity_doc_crypto().version(), 4);
+    assert_eq!(held(&profile, &bob).identity_doc_crypto().version(), 9);
+    assert_eq!(held(&profile, &bob).device_list_crypto().version(), 8);
 }
 
 // Rollback
@@ -261,22 +269,22 @@ fn an_older_record_is_refused_after_a_restart_and_the_stored_one_stays() {
     let alice = alice();
     let (doc, list) = signed_records(&alice, 3, 3);
     profile
-        .accept_contact(&alice.account_id(), &doc, &list)
+        .accept_contact_crypto(&alice.account_id(), &doc, &list)
         .unwrap();
     drop(profile);
     let reopened = disk.open();
     let (older_doc, older_list) = signed_records(&alice, 2, 2);
 
-    let with_older_doc = reopened.accept_contact(&alice.account_id(), &older_doc, &list);
-    let with_older_list = reopened.accept_contact(&alice.account_id(), &doc, &older_list);
+    let with_older_doc = reopened.accept_contact_crypto(&alice.account_id(), &older_doc, &list);
+    let with_older_list = reopened.accept_contact_crypto(&alice.account_id(), &doc, &older_list);
 
     assert_eq!(with_older_doc.err(), Some(not_newer(2, 3)));
     assert_eq!(with_older_list.err(), Some(not_newer(2, 3)));
     let still = held(&reopened, &alice);
     assert_eq!(
         (
-            still.identity_doc().version(),
-            still.device_list().version()
+            still.identity_doc_crypto().version(),
+            still.device_list_crypto().version()
         ),
         (3, 3)
     );
@@ -291,7 +299,7 @@ fn a_newer_identity_doc_with_an_older_list_stores_neither() {
     let outcome = accept(&profile, &alice, 4, 2);
 
     assert_eq!(outcome.err(), Some(not_newer(2, 3)));
-    assert_eq!(held(&profile, &alice).identity_doc().version(), 3);
+    assert_eq!(held(&profile, &alice).identity_doc_crypto().version(), 3);
 }
 
 #[test]
@@ -300,13 +308,13 @@ fn an_older_device_list_is_refused_by_a_reloaded_contact() {
     let alice = alice();
     let (doc, list) = signed_records(&alice, 3, 5);
     profile
-        .accept_contact(&alice.account_id(), &doc, &list)
+        .accept_contact_crypto(&alice.account_id(), &doc, &list)
         .unwrap();
     drop(profile);
     let reopened = disk.open();
 
     let old_list = alice.device_list(4, &alice.first_devices());
-    let outcome = reopened.accept_contact(&alice.account_id(), &doc, &old_list);
+    let outcome = reopened.accept_contact_crypto(&alice.account_id(), &doc, &old_list);
 
     assert_eq!(outcome.err(), Some(not_newer(4, 5)));
 }
@@ -317,13 +325,13 @@ fn an_older_identity_doc_is_refused_by_a_reloaded_contact() {
     let alice = alice();
     let (doc, list) = signed_records(&alice, 4, 4);
     profile
-        .accept_contact(&alice.account_id(), &doc, &list)
+        .accept_contact_crypto(&alice.account_id(), &doc, &list)
         .unwrap();
     drop(profile);
     let reopened = disk.open();
 
     let old_doc = alice.identity_doc(3, &[PUBLIC]);
-    let outcome = reopened.accept_contact(&alice.account_id(), &old_doc, &list);
+    let outcome = reopened.accept_contact_crypto(&alice.account_id(), &old_doc, &list);
 
     assert_eq!(outcome.err(), Some(not_newer(3, 4)));
 }
@@ -335,7 +343,7 @@ fn a_device_revoked_in_the_stored_list_is_not_brought_back_by_an_old_list() {
     let second = DeviceAuthKey::generate_for_tests().unwrap();
     let doc = alice.identity_doc(1, &[PUBLIC]);
     profile
-        .accept_contact(
+        .accept_contact_crypto(
             &alice.account_id(),
             &doc,
             &alice.device_list(2, &revoked(&alice, &second)),
@@ -347,12 +355,12 @@ fn a_device_revoked_in_the_stored_list_is_not_brought_back_by_an_old_list() {
     // A node serves the list from before the revocation: the signatures are
     // good, only the version tells it is old, and it teaches nothing.
     let stale_list = alice.device_list(1, &alice.two_devices(&second));
-    let outcome = reopened.accept_contact(&alice.account_id(), &doc, &stale_list);
+    let outcome = reopened.accept_contact_crypto(&alice.account_id(), &doc, &stale_list);
 
     assert_eq!(outcome.err(), Some(not_newer(1, 2)));
     assert!(
         held(&reopened, &alice)
-            .device_list()
+            .device_list_crypto()
             .active_device(device(2))
             .is_none()
     );
@@ -367,17 +375,17 @@ fn the_records_a_node_serves_again_are_accepted_by_a_reloaded_contact() {
         alice.device_list(2, &alice.first_devices()),
     );
     profile
-        .accept_contact(&alice.account_id(), &doc, &list)
+        .accept_contact_crypto(&alice.account_id(), &doc, &list)
         .unwrap();
     drop(profile);
     let reopened = disk.open();
 
     let contact = reopened
-        .accept_contact(&alice.account_id(), &doc, &list)
+        .accept_contact_crypto(&alice.account_id(), &doc, &list)
         .unwrap();
 
-    assert_eq!(contact.identity_doc().version(), 2);
-    assert_eq!(contact.device_list().version(), 2);
+    assert_eq!(contact.identity_doc_crypto().version(), 2);
+    assert_eq!(contact.device_list_crypto().version(), 2);
 }
 
 #[test]
@@ -391,11 +399,11 @@ fn a_newer_pair_of_records_is_accepted_and_replaces_the_held_pair() {
     );
 
     let contact = profile
-        .accept_contact(&alice.account_id(), &doc, &list)
+        .accept_contact_crypto(&alice.account_id(), &doc, &list)
         .unwrap();
 
-    assert_eq!(contact.identity_doc().version(), 2);
-    assert_eq!(held(&profile, &alice).identity_doc().version(), 2);
+    assert_eq!(contact.identity_doc_crypto().version(), 2);
+    assert_eq!(held(&profile, &alice).identity_doc_crypto().version(), 2);
 }
 
 #[tokio::test]
@@ -410,7 +418,7 @@ async fn the_bytes_a_resolved_peer_hands_back_are_accepted_and_stored_as_the_con
         .await
         .unwrap();
     let accepted = profile
-        .accept_contact(
+        .accept_contact_crypto(
             &alice.account_id(),
             peer.identity_doc_bytes(),
             peer.device_list_bytes(),
@@ -419,15 +427,15 @@ async fn the_bytes_a_resolved_peer_hands_back_are_accepted_and_stored_as_the_con
 
     assert_eq!(peer.identity_doc_bytes(), doc);
     assert_eq!(peer.device_list_bytes(), list);
-    assert_eq!(accepted.identity_doc().version(), 1);
+    assert_eq!(accepted.identity_doc_crypto().version(), 1);
     assert_eq!(
-        accepted.identity_pq(),
+        accepted.identity_pq_crypto(),
         peer.account_keys().identity_pq_public_key()
     );
     let stored = held(&profile, &alice);
-    assert_eq!(stored.identity_doc().version(), 1);
-    assert_eq!(stored.device_list().version(), 1);
-    assert_eq!(stored.identity_pq(), accepted.identity_pq());
+    assert_eq!(stored.identity_doc_crypto().version(), 1);
+    assert_eq!(stored.device_list_crypto().version(), 1);
+    assert_eq!(stored.identity_pq_crypto(), accepted.identity_pq_crypto());
 }
 
 // Equivocation
@@ -440,7 +448,7 @@ fn another_identity_doc_at_the_stored_version_is_an_equivocation_after_a_restart
     drop(profile);
     let reopened = disk.open();
 
-    let outcome = reopened.accept_contact(
+    let outcome = reopened.accept_contact_crypto(
         &alice.account_id(),
         &alice.identity_doc(2, &[PUBLIC, OTHER]),
         &alice.device_list(2, &alice.first_devices()),
@@ -448,7 +456,10 @@ fn another_identity_doc_at_the_stored_version_is_an_equivocation_after_a_restart
 
     assert_eq!(outcome.err(), Some(equivocation(RecordKind::IdentityDoc)));
     assert_eq!(
-        held(&reopened, &alice).identity_doc().network_ids().len(),
+        held(&reopened, &alice)
+            .identity_doc_crypto()
+            .network_ids()
+            .len(),
         1
     );
 }
@@ -459,7 +470,7 @@ fn another_device_list_at_the_stored_version_that_teaches_nothing_is_refused_aft
     let alice = alice();
     let (doc, list) = signed_records(&alice, 2, 2);
     profile
-        .accept_contact(&alice.account_id(), &doc, &list)
+        .accept_contact_crypto(&alice.account_id(), &doc, &list)
         .unwrap();
     drop(profile);
     let reopened = disk.open();
@@ -468,7 +479,7 @@ fn another_device_list_at_the_stored_version_that_teaches_nothing_is_refused_aft
         2,
         &alice.two_devices(&DeviceAuthKey::generate_for_tests().unwrap()),
     );
-    let outcome = reopened.accept_contact(&alice.account_id(), &doc, &other_list);
+    let outcome = reopened.accept_contact_crypto(&alice.account_id(), &doc, &other_list);
 
     // The fork adds a device and revokes none: the stale step learns nothing, so
     // no signature is checked and nothing frames the account (ADR 0011 section
@@ -476,7 +487,7 @@ fn another_device_list_at_the_stored_version_that_teaches_nothing_is_refused_aft
     assert_eq!(outcome.err(), Some(not_newer(2, 2)));
     assert_eq!(
         held(&reopened, &alice)
-            .device_list()
+            .device_list_crypto()
             .devices()
             .active()
             .len(),
@@ -490,13 +501,13 @@ fn another_identity_doc_at_the_stored_version_is_reported_with_the_list_still_ro
     let alice = alice();
     let (doc, list) = signed_records(&alice, 2, 2);
     profile
-        .accept_contact(&alice.account_id(), &doc, &list)
+        .accept_contact_crypto(&alice.account_id(), &doc, &list)
         .unwrap();
     drop(profile);
     let reopened = disk.open();
     let other_doc = alice.identity_doc(2, &[PUBLIC, OTHER]);
 
-    let outcome = reopened.accept_contact(&alice.account_id(), &other_doc, &list);
+    let outcome = reopened.accept_contact_crypto(&alice.account_id(), &other_doc, &list);
 
     assert_eq!(outcome.err(), Some(equivocation(RecordKind::IdentityDoc)));
 }
@@ -511,7 +522,7 @@ fn an_identity_doc_with_another_pq_key_is_refused_after_a_restart() {
     drop(profile);
     let reopened = disk.open();
 
-    let outcome = reopened.accept_contact(
+    let outcome = reopened.accept_contact_crypto(
         &alice.account_id(),
         &alice.identity_doc_with_pq_key_of(&bob, 2),
         &alice.device_list(2, &alice.first_devices()),
@@ -523,7 +534,7 @@ fn an_identity_doc_with_another_pq_key_is_refused_after_a_restart() {
         outcome.err(),
         Some(SdkError::PeerRecord(RecordCause(RecordError::WrongAccount)))
     );
-    assert_eq!(held(&reopened, &alice).identity_doc().version(), 1);
+    assert_eq!(held(&reopened, &alice).identity_doc_crypto().version(), 1);
 }
 
 #[test]
@@ -531,7 +542,7 @@ fn records_of_another_account_are_not_stored() {
     let (_disk, profile) = Disk::new();
     let (alice, bob) = (alice(), Person::new(BOB_SEED));
 
-    let outcome = profile.accept_contact(
+    let outcome = profile.accept_contact_crypto(
         &bob.account_id(),
         &alice.identity_doc(1, &[PUBLIC]),
         &alice.device_list(1, &alice.first_devices()),
@@ -541,7 +552,7 @@ fn records_of_another_account_are_not_stored() {
         outcome.err(),
         Some(SdkError::PeerRecord(RecordCause(RecordError::WrongAccount)))
     );
-    assert!(profile.contact(&bob.account_id()).unwrap().is_none());
+    assert!(profile.contact_crypto(&bob.account_id()).unwrap().is_none());
 }
 
 #[test]
@@ -553,14 +564,19 @@ fn a_record_with_a_broken_signature_is_not_stored() {
         *last ^= 1;
     }
 
-    let outcome = profile.accept_contact(
+    let outcome = profile.accept_contact_crypto(
         &alice.account_id(),
         &doc,
         &alice.device_list(1, &alice.first_devices()),
     );
 
     assert!(outcome.is_err());
-    assert!(profile.contact(&alice.account_id()).unwrap().is_none());
+    assert!(
+        profile
+            .contact_crypto(&alice.account_id())
+            .unwrap()
+            .is_none()
+    );
 }
 
 /// Overwrites the stored record of Alice, which is the only one, by
@@ -588,7 +604,7 @@ fn a_stored_record_that_was_edited_does_not_load_and_is_not_replaced() {
     drop(profile);
     let reopened = disk.open();
 
-    let loaded = reopened.contact(&alice.account_id());
+    let loaded = reopened.contact_crypto(&alice.account_id());
     let replaced = accept(&reopened, &alice, 2, 2);
 
     assert!(matches!(loaded, Err(SdkError::PeerRecord(_))));
@@ -604,7 +620,7 @@ fn a_stored_version_that_is_not_the_version_of_its_record_does_not_load() {
     damage_stored_record(&profile, |record| record[8] = 9);
     drop(profile);
 
-    let loaded = disk.open().contact(&alice.account_id());
+    let loaded = disk.open().contact_crypto(&alice.account_id());
 
     assert_eq!(
         loaded.err(),
@@ -624,7 +640,7 @@ fn a_second_handle_of_the_profile_sees_what_the_first_accepted() {
     let from_older_view = accept(&second, &alice, 2, 2);
 
     assert_eq!(from_older_view.err(), Some(not_newer(2, 3)));
-    assert_eq!(held(&second, &alice).identity_doc().version(), 3);
+    assert_eq!(held(&second, &alice).identity_doc_crypto().version(), 3);
 }
 
 #[test]

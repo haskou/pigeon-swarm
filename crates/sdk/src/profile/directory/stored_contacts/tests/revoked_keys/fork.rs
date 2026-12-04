@@ -85,7 +85,7 @@ fn a_revocation_learned_from_a_fork_survives_a_newer_list_that_omits_it() {
 
     assert!(story.is_revoked_in(&joined));
     assert!(story.is_revoked_in(&restarted));
-    assert_eq!(restarted.device_list().version(), 7);
+    assert_eq!(restarted.device_list_crypto().version(), 7);
     assert_eq!(story.stored_set(&disk.open()), [story.k_entry()]);
 }
 
@@ -96,15 +96,15 @@ fn a_fork_at_the_cap_teaches_nothing_and_no_held_key_is_lost() {
     let doc = alice.identity_doc(1, &[PUBLIC]);
     let main = alice.device_list(20, &alice.first_devices());
     profile
-        .accept_contact(&alice.account_id(), &doc, &main)
+        .accept_contact_crypto(&alice.account_id(), &doc, &main)
         .unwrap();
     let (filling, _) = revoking_many_keys(&alice, 10, MAX_REVOKED_KEYS - 1);
     profile
-        .accept_contact(&alice.account_id(), &doc, &filling)
+        .accept_contact_crypto(&alice.account_id(), &doc, &filling)
         .unwrap();
     let (fork, _) = revoking_many_keys(&alice, 20, 1);
 
-    let over = profile.accept_contact(&alice.account_id(), &doc, &fork);
+    let over = profile.accept_contact_crypto(&alice.account_id(), &doc, &fork);
 
     assert_eq!(over.err(), Some(not_newer(20, 20)));
     drop(profile);
@@ -127,7 +127,7 @@ impl Story {
     fn is_revoked_key(contact: &StoredContact, key: &DeviceAuthKey) -> bool {
         matches!(
             contact
-                .device_list()
+                .device_list_crypto()
                 .devices()
                 .status(&key.public_key().unwrap()),
             Some(DeviceStatus::Revoked(_))
@@ -199,7 +199,7 @@ fn every_answer_of_a_fetch_from_several_nodes_reaches_the_stale_step() {
             Story::is_revoked_key(&contact, &other_key),
             "J in order {order:?}"
         );
-        assert_eq!(contact.device_list().version(), 7, "order {order:?}");
+        assert_eq!(contact.device_list_crypto().version(), 7, "order {order:?}");
     }
 }
 
@@ -260,7 +260,7 @@ fn an_answer_with_a_refused_identity_doc_does_not_stop_the_answers_after_it() {
     let story = Story::new();
     let newer_doc = story.alice.identity_doc(2, &[PUBLIC]);
     profile
-        .accept_contact(&story.alice.account_id(), &newer_doc, &story.listing_v6)
+        .accept_contact_crypto(&story.alice.account_id(), &newer_doc, &story.listing_v6)
         .unwrap();
     let account = story.alice.account_id();
 
@@ -293,7 +293,7 @@ fn a_fold_that_loses_the_swap_decides_every_answer_again_from_the_contact_that_w
         move || {
             folds.set(folds.get() + 1);
             if folds.get() == 1 {
-                other.accept_contact(&account, &doc, &newer).unwrap();
+                other.accept_contact_crypto(&account, &doc, &newer).unwrap();
             }
         }
     });
@@ -309,7 +309,7 @@ fn a_fold_that_loses_the_swap_decides_every_answer_again_from_the_contact_that_w
     let contact = story.contact(&profile);
     assert!(story.is_revoked_in(&contact), "K, the first answer");
     assert!(Story::is_revoked_key(&contact, &other_key), "J, the second");
-    assert_eq!(contact.device_list().version(), 7);
+    assert_eq!(contact.device_list_crypto().version(), 7);
 }
 
 #[test]

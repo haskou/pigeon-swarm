@@ -29,7 +29,7 @@ fn the_device_account_of_a_profile_is_the_account_the_profile_keeps() {
 
     let handle = profile.device_account().unwrap();
 
-    assert_eq!(&handle.account_id().unwrap(), profile.account_id());
+    assert_eq!(&handle.account_id_crypto().unwrap(), profile.account_id());
     assert_eq!(handle.device_id(), profile.device_id());
     assert_eq!(
         handle.registration_id(),
@@ -87,7 +87,10 @@ fn a_device_account_from_seed_bytes_is_the_first_device_of_its_account() {
         handle.registration_id(),
         SdkRegistrationId::from_crypto(registration_id)
     );
-    assert_eq!(handle.account_id().unwrap(), core.account_id().unwrap());
+    assert_eq!(
+        handle.account_id_crypto().unwrap(),
+        core.account_id().unwrap()
+    );
 }
 
 #[test]

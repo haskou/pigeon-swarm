@@ -9,12 +9,13 @@
 // `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::support::bundle_wire::BundleDirectory;
 use std::sync::Arc;
 
 use libp2p::PeerId;
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::directory::RecordKind;
+use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
     ContactCard, Messenger, NodeRoles,
     directory::DirectoryClient,
@@ -423,8 +424,7 @@ async fn a_contact_card_spends_no_one_time_prekey() {
     }
 
     // The pool is counted by taking from it, as a sender would.
-    let mut directory =
-        DirectoryClient::new(Libp2pConnector.connect_directory(&address).await.unwrap());
+    let mut directory = BundleDirectory::at(&address).await;
     let mut left = 0;
     while left <= published {
         let fetched = directory

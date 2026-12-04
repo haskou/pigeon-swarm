@@ -166,7 +166,8 @@ fn settled_by<C: ClientCodec>(
     }
 }
 
-/// Builds a swarm with a fresh identity that speaks one request-response protocol over TCP.
+/// Builds a swarm with a fresh identity that speaks one request-response
+/// protocol over TCP or QUIC.
 fn build_swarm<C: ClientCodec>(
     protocol: StreamProtocol,
 ) -> Result<Swarm<request_response::Behaviour<C>>, TransportError> {

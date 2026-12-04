@@ -199,7 +199,9 @@ fn statement(parties: &Parties<'_>) -> Result<[u8; SESSION_BINDING_SIGNED_BYTES]
 pub(super) fn verify_for_responder(
     binding: &SessionBinding,
     initiator: &RemoteDevice,
-    responder: (&PartyId, DeviceId, &DeviceAuthPublicKey),
+    responder: &PartyId,
+    responder_device: DeviceId,
+    responder_key: &DeviceAuthPublicKey,
     base_key: &CurvePublicKey,
 ) -> Result<(), BindingError> {
     if !signature_scalar_is_canonical(&binding.0) {
@@ -210,9 +212,9 @@ pub(super) fn verify_for_responder(
         initiator_account: initiator.account_id(),
         initiator_device: initiator.device_id(),
         initiator_key: initiator.key(),
-        responder: responder.0,
-        responder_device: responder.1,
-        responder_key: responder.2,
+        responder,
+        responder_device,
+        responder_key,
         base_key: &base_key,
     })?;
     verify_statement(initiator.key(), &bytes, binding)

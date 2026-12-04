@@ -24,7 +24,7 @@ use std::{
 use pigeon_crypto::{clock::Clock, local_protection::MonotonicClock};
 use pigeon_platform::error_chain::chain_text;
 
-use super::{RecheckSchedule, RecheckSettings, UniformDraw, check_own_device_list};
+use super::{RecheckSchedule, RecheckSettings, UniformDraw, check_own_device_list_crypto};
 use crate::{
     error::SdkError,
     identifiers::NetworkId,
@@ -204,16 +204,16 @@ impl<'borrow, C: DirectoryConnector, D: UniformDraw> OwnListRecheck<'borrow, C, 
     /// so no connection is opened.
     async fn check(&self, network: &NetworkId) -> Result<(), SdkError> {
         let account_id = self.profile.account_id();
-        let Some(records) = self.profile.published_records(account_id)? else {
+        let Some(records) = self.profile.published_records_crypto(account_id)? else {
             return Ok(());
         };
-        check_own_device_list(
+        check_own_device_list_crypto(
             self.profile,
             self.connector,
             &self.node_draw,
             self.nodes_of(network),
             account_id,
-            records.identity_doc().keys(),
+            records.identity_doc_crypto().keys(),
         )
         .await
     }

@@ -3,7 +3,7 @@
 //! reached: the order of the steps, the cut-offs, the single send and the wipe
 //! that runs whatever the `Put` did (ADR 0025 section 2.8.4). That the two bytes
 //! arrive and end the linking on the existing device runs against a real node
-//! in `tests/it/linking_new_device.rs`.
+//! in `tests/it/linking_new_device.rs` of `pigeon-libp2p-client`.
 
 use std::time::Duration;
 

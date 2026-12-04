@@ -6,9 +6,9 @@
 //! profile, from seed bytes), reads which account and device it is, and gives
 //! it to the operations that need the keys; a drafter of its own forwards the
 //! provisioned seed to the drafter of the SDK and never reads it.
-use pigeon_crypto::{account::AccountId, identity_records::identity_doc::VerifiedIdentityDoc};
 use pigeon_sdk::{
-    DeviceAccount, DeviceId, Profile, RegistrationId, VerifiedOwnList,
+    AccountId, DeviceAccount, DeviceId, Profile, RegistrationId, VerifiedIdentityDoc,
+    VerifiedOwnList,
     directory::DirectoryClient,
     linking::{
         AcceptedProvisioning, DeviceDraft, DeviceDrafter, DraftError, ProvisionedSeed, StepFour,
@@ -63,7 +63,7 @@ impl DeviceDrafter for Forwarding {
     }
 }
 
-fn accepted_account(accepted: &AcceptedProvisioning) -> &AccountId {
+fn accepted_account(accepted: &AcceptedProvisioning) -> AccountId {
     accepted.account_id()
 }
 

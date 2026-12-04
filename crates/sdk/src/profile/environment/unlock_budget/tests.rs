@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The unlock budget is the lower budget: a lower value round-trips and a refused duration stays
-//! refused with the lower error. The range rule itself is tested in `pigeon-crypto`.
+//! The unlock budget is the lower budget: a lower value round-trips and a
+//! refused duration stays refused with the cause of the lower error. The range
+//! rule itself is tested in `pigeon-crypto`.
 
 use super::*;
+use crate::error::KdfCause;
 
 #[test]
 fn a_budget_of_the_lower_crate_comes_back_unchanged() {
@@ -19,12 +21,12 @@ fn a_budget_of_the_lower_crate_comes_back_unchanged() {
 }
 
 #[test]
-fn a_duration_the_lower_crate_refuses_is_refused_with_its_error() {
+fn a_duration_the_lower_crate_refuses_is_refused_with_the_same_cause() {
     for millis in [0, 249, 3001] {
         let duration = Duration::from_millis(millis);
         assert_eq!(
             UnlockBudget::new(duration).unwrap_err(),
-            CryptoUnlockBudget::new(duration).unwrap_err()
+            KdfCause(CryptoUnlockBudget::new(duration).unwrap_err())
         );
     }
 }

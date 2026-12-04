@@ -12,10 +12,9 @@
   (the same pending ruling, with the project owner's signature); Q3, the limits. The other questions of section 5 keep their owners. Values the project owner fixed are marked as such; **every value marked proposed stays proposed** until its question is answered.
 - Date: 2026-10-24
 - Author: technical-director · Reviewer: security-lead
-- Spec: `docs/architecture/v1-design.md` §1 (decision log: "Profile images
-  and presence", 2026-10-23; "Stickers are static and animated from the start", 2026-10-24; "Image codec"), §2.1 and
+- Spec: `docs/architecture/v1-design.md` §2.1 and
   §2.2 (crates and dependency rules), §3.1 (profile images: WebP, lossy VP8 only, simple form; Rust-only decoding; the
-  sender always re-encodes), §8 (seam 5, the sticker image format ADR)
+  sender always re-encodes)
 - Inputs: the WebP encoder spike (report not in the public tree; verdict PASS, encoder `zenwebp` 0.4.4); ADR 0004
   (crate graph, binding table in section 3); ADR 0016 section 2.5 (link previews: the requirements it hands to this
   ADR).

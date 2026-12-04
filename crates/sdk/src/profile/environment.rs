@@ -70,8 +70,8 @@ pub(crate) struct Environment {
     linking_clocks: Option<LinkingClocks>,
     /// The Argon2id cost policy of this environment and of every key file read
     /// beside it (ADR 0002 section 2.3): [`kdf_cost_of_this_build`] in every
-    /// constructor; only [`Environment::with_kdf_cost`] sets another, and a
-    /// product caller can name no value but [`KdfCost::PRODUCTION`]. A profile
+    /// constructor; only [`Environment::with_kdf_cost`] sets another, and no
+    /// caller outside the crate has a setter in a product build. A profile
     /// keeps the cost for its whole life.
     kdf_cost: KdfCost,
 }
@@ -188,10 +188,9 @@ impl Environment {
     }
 
     /// This environment at the Argon2id cost `cost`, nothing else changed: the
-    /// one setter of the cost. A product build can name only
-    /// [`KdfCost::PRODUCTION`]; the test cost exists only with the
-    /// `test-support` feature of `pigeon-crypto` (ADR 0002 section 2.3), so
-    /// this is no runtime selector.
+    /// one setter of the cost. The password change and the authorization use it
+    /// to keep the cost of the profile they work on; a caller outside the crate
+    /// has no setter ([`ProfileEnvironment::test_cost`] exists only in tests).
     pub(crate) const fn with_kdf_cost(mut self, cost: KdfCost) -> Self {
         self.kdf_cost = cost;
         self
@@ -316,7 +315,6 @@ const _: fn() -> ProfileEnvironment = ProfileEnvironment::system;
 const _: fn() -> ProfileEnvironment = ProfileEnvironment::for_open;
 const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> ProfileEnvironment =
     ProfileEnvironment::with_ports;
-const _: fn(ProfileEnvironment, KdfCost) -> ProfileEnvironment = ProfileEnvironment::with_kdf_cost;
 const _: fn(ProfileEnvironment, WallClock) -> ProfileEnvironment =
     ProfileEnvironment::with_wall_clock;
 const _: fn(ProfileEnvironment, FirstRunChoice) -> ProfileEnvironment =

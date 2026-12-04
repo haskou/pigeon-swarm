@@ -482,7 +482,7 @@ async fn a_served_list_of_another_account_is_refused_by_the_observation_exit() {
     let other = other_account().account_id().unwrap();
     let served = served_for(&other, own_list).await;
 
-    let observed = served.observe(&scene.profile, &scene.account_id(), &scene.keys());
+    let observed = served.observe_crypto(&scene.profile, &scene.account_id(), &scene.keys());
 
     assert!(matches!(
         observed,
@@ -508,7 +508,7 @@ async fn the_observation_exit_refuses_an_account_that_is_not_the_profiles() {
 
     // `other` with its own keys: the keys check holds, so only the account
     // check can refuse.
-    let observed = served.observe(&scene.profile, &other, &other_keys);
+    let observed = served.observe_crypto(&scene.profile, &other, &other_keys);
 
     assert!(matches!(
         observed,
@@ -529,7 +529,7 @@ async fn the_observation_exit_refuses_keys_of_another_account() {
     let served = served_for(&account_id, own_list).await;
     let stranger_keys = keys_of(&other_account());
 
-    let observed = served.observe(&scene.profile, &account_id, &stranger_keys);
+    let observed = served.observe_crypto(&scene.profile, &account_id, &stranger_keys);
 
     assert!(matches!(
         observed,

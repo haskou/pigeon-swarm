@@ -64,7 +64,7 @@ fn another_account() -> pigeon_sdk::directory::OwnAccount {
         b"notices test password of another account",
         pigeon_crypto::mothers::provisioning_b(),
         &notice_fixture_environment()
-            .with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy())
+            .test_cost()
             .with_first_run_choice(
                 pigeon_sdk::profile::FirstRunChoice::PasswordOnlyIfStoreCannotAnswer,
             ),

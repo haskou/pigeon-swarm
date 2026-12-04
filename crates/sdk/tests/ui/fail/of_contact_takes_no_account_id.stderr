@@ -7,7 +7,7 @@ error[E0308]: mismatched types
   |                    arguments to this method are incorrect
   |
   = note: expected reference `&OwnAccount`
-             found reference `&AccountId`
+             found reference `&pigeon_crypto::account::AccountId`
 note: method defined here
  --> src/directory/served_list.rs
   |

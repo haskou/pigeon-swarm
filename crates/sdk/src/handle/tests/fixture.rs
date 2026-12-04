@@ -180,5 +180,9 @@ pub(super) fn card_address() -> String {
 
 /// A card of `account` at one node address that a card accepts.
 pub(super) fn card_of(account: &AccountId) -> ContactCard {
-    ContactCard::new(account, &[card_address()]).unwrap()
+    ContactCard::new(
+        &crate::identifiers::AccountId::from_crypto(*account),
+        &[card_address()],
+    )
+    .unwrap()
 }

@@ -42,10 +42,10 @@ fn with_a_sibling() -> (Scene, DeviceAuthPublicKey, DeviceSet) {
 fn kept_version(scene: &Scene) -> u64 {
     scene
         .profile
-        .published_records(&scene.account_id())
+        .published_records_crypto(&scene.account_id())
         .unwrap()
         .unwrap()
-        .device_list()
+        .device_list_crypto()
         .version()
 }
 
@@ -321,12 +321,12 @@ fn the_list_the_revocation_keep_stores_revokes_the_key_of_the_witness() {
 
     let kept = scene
         .profile
-        .published_records(&scene.account_id())
+        .published_records_crypto(&scene.account_id())
         .unwrap()
         .unwrap();
 
     assert!(matches!(
-        kept.device_list().devices().status(&sibling),
+        kept.device_list_crypto().devices().status(&sibling),
         Some(DeviceStatus::Revoked(_))
     ));
 }

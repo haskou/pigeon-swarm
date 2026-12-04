@@ -136,7 +136,7 @@ impl Profile {
         // Before any directory request, bundle or one-time prekey.
         self.send_gate(peer)?;
         let own_records = self
-            .published_records(&account.account_id()?)?
+            .published_records_crypto(&account.account_id()?)?
             .ok_or(SdkError::OwnRecordsNotPublished)?;
         // The seal hands the records out; an unsettled set is refused here,
         // before any request, bundle or one-time prekey.

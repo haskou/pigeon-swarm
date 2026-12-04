@@ -151,9 +151,16 @@ impl Fanned {
         let blob = scene.mesh.stored_in(correspondent.mailbox(1)).remove(0);
         let account = scene.account.account_id().unwrap();
         if accepted {
-            correspondent.profile.add_correspondent(&account).unwrap();
+            correspondent
+                .profile
+                .add_correspondent_crypto(&account)
+                .unwrap();
         }
-        let records = scene.profile.published_records(&account).unwrap().unwrap();
+        let records = scene
+            .profile
+            .published_records_crypto(&account)
+            .unwrap()
+            .unwrap();
         let (doc, list) = records.records_to_hand_out().unwrap();
         scene
             .mesh
@@ -182,11 +189,11 @@ impl Fanned {
         let correspondent = &self.scene.correspondents[0];
         let own_account = self.scene.account.account_id().unwrap();
         // No contact yet: the first message of the new device was not opened.
-        let Some(contact) = correspondent.profile.contact(&own_account).unwrap() else {
+        let Some(contact) = correspondent.profile.contact_crypto(&own_account).unwrap() else {
             return false;
         };
         let new_device = contact
-            .device_list()
+            .device_list_crypto()
             .active_device(self.scene.profile.device_id().to_crypto())
             .expect("the new device is listed");
         correspondent
@@ -377,7 +384,7 @@ async fn the_correspondent_writes_to_the_new_device_by_put_with_no_intro() {
         "/ip4/10.0.0.9/tcp/4001/p2p/{}",
         crate::test_network::fixed_peer_id(9)
     );
-    let card = ContactCard::new(&scene.account.account_id().unwrap(), &[node]).unwrap();
+    let card = ContactCard::new_crypto(&scene.account.account_id().unwrap(), &[node]).unwrap();
     let intros_before = scene.mesh.intro_attempts();
     let own_mailbox = scene
         .profile

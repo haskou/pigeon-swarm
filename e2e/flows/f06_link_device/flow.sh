@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flows F06 and F07, CLI step (PS-1329): the library both `cli.sh` files source,
+# Flows F06 and F07, CLI step: the library both `cli.sh` files source,
 # with `link.sh` and `scan.sh`. Functions and variables only, no run starts here:
 # the runners of the CLI, the node and its cleanup, the account, the run
 # begin and end, and `f06_flow`. The caller (`cli.sh`) sets E2E_F01_PREFIX,

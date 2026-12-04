@@ -73,12 +73,6 @@ pub const PREFIX_PER_HOUR_RANGE: RangeInclusive<u32> = 1..=1_000;
 /// Valid `--intro-prefix-burst`.
 pub const PREFIX_BURST_RANGE: RangeInclusive<u32> = 1..=100;
 
-/// Until the outer pad makes every blob exactly one bucket,
-/// an intro blob must be longer than the 4 KiB bucket, that is, at least one
-/// byte more (ADR 0021 section 2.7, `PutIntro` step 2). Then the check becomes
-/// exactly 16, 64 or 256 KiB.
-pub const MIN_INTRO_BLOB_BYTES: usize = 4 * 1024 + 1;
-
 const SECONDS_PER_DAY: u64 = 86_400;
 
 /// Why a set of intro limits is refused at start-up. The text names the flag,

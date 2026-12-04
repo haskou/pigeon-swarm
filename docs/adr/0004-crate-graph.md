@@ -139,7 +139,7 @@ keep the format (backticked package names, three cells).
 | `pigeon-sdk` | `pigeon-platform` | Wires platform adapters (clock, keychain) into the ports of `sdk`. |
 | `pigeon-sdk` | `pigeon-new-device` | Runs the new-device state machine and implements its ports over the store and the node connection (section 12). |
 | `pigeon-libp2p-client` | `pigeon-sdk` | Implements the ports of `sdk` and takes its permit types, its errors and its sealed intro signer (ADR 0028 section 2.4). |
-| `pigeon-libp2p-client` | `pigeon-core` | The padding bucket of a sealed envelope that its size check names. |
+| `pigeon-libp2p-client` | `pigeon-core` | Used by the tests only: the unit test of the smallest intro blob pins `MIN_INTRO_BLOB_BYTES` of `pigeon-proto` to the first padding bucket, and the integration tests build accounts and records with it. No product code of the crate names `core`. |
 | `pigeon-libp2p-client` | `pigeon-crypto` | Signs the mailbox proof of a connection and checks the typed records a port answers with, behind the facade. |
 | `pigeon-libp2p-client` | `pigeon-proto` | The wire types of the two node protocols and of the intro calls. |
 | `pigeon-libp2p-client` | `pigeon-net` | The `libp2p` codecs of the two node protocols. |

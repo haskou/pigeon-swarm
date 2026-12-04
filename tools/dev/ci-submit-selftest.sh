@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Self-test of the paths.list step of .forgejo/scripts/ci-submit.sh: the card's board path record is the only source
-# of its paths.list, and a submit that the record does not cover is refused before any push.
+# Self-test of .forgejo/scripts/ci-submit.sh: the paths.list step (the card's board path record is the only source of its
+# paths.list, an uncovered submit is refused before any push) and the token (40 lower-case hex digits, on no git or curl command line).
 # Run: bash tools/dev/ci-submit-selftest.sh      (docker-free, no board, no network: a fake `kw`, a fake `curl`
 #      and a bare repository on disk stand in for the board, Forgejo and its API)
-#
 # Every case builds its own group worktree and runs the real script on it. The negative controls (one case each):
-# a record missing one changed file, a record naming a path outside the worktree, a card with no record. Then each
+# a record missing one changed file, a path outside the worktree, a card with no record, a bad token, a token on a command line. Then each
 # check of the script is removed in a planted copy and the case that guards it must go red.
 set -euo pipefail
 
@@ -16,10 +15,9 @@ work=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$work"' EXIT
 
 # The script under test runs git in throwaway repositories: no user or system configuration reaches it.
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
-export STUDIO_CI_SERVER=$work/remote STUDIO_CI_REPO=r STUDIO_CI_BASE_BRANCH=feat/test
-export STUDIO_CI_TOKEN_FILE=$work/token STUDIO_CI_KW=$work/bin/kw
-echo dummy-token >"$work/token"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null STUDIO_CI_SERVER=$work/remote STUDIO_CI_REPO=r
+export STUDIO_CI_BASE_BRANCH=feat/test STUDIO_CI_TOKEN_FILE=$work/token STUDIO_CI_KW=$work/bin/kw
+good=0123456789abcdef0123456789abcdef01234567; echo "$good" >"$work/token"
 
 # The fake board: `kw show <card> --json` prints the record kept in $work/records/<card> (no file: an empty record;
 # the card PS-9999: not on the board, exit 1).
@@ -31,18 +29,20 @@ record=
 [[ ! -f $RECORDS/$2 ]] || record=$(<"$RECORDS/$2")
 python3 -I -c 'import json,sys; print(json.dumps({"id": sys.argv[1], "branch": sys.argv[2]}))' "$2" "$record"
 EOF
-# The fake API: no pull request is open; opening one answers number 7.
+# The fake API: no pull request is open; opening one answers number 7. It and the git wrapper log their command line.
 cat >"$work/bin/curl" <<'EOF'
 #!/usr/bin/env bash
+printf 'curl %s\n' "$*" >>"$ARGV_LOG"
 case " $* " in
     *" -X POST "*) echo '{"number": 7}' ;;
     *" -X PATCH "*) echo '{}' ;;
     *) echo '[]' ;;
 esac
 EOF
-chmod +x "$work/bin/kw" "$work/bin/curl"
-export RECORDS=$work/records PATH=$work/bin:$PATH
-
+# shellcheck disable=SC2016 # the wrapper is source text
+printf '#!/usr/bin/env bash\nprintf "git %%s\\n" "$*" >>"$ARGV_LOG"\nexec %s "$@"\n' "$(command -v git)" >"$work/bin/git"
+chmod +x "$work/bin/kw" "$work/bin/curl" "$work/bin/git"
+export RECORDS=$work/records ARGV_LOG=$work/argv.log PATH=$work/bin:$PATH
 fail() { echo "FAIL $*" >&2; return 1; }
 
 # new_fixture <name>: sets FX (the case folder), WT (a group worktree on card/PS-9001 whose base commit holds the
@@ -63,8 +63,11 @@ new_fixture() {
     rm -rf "$work/remote/r.git"
     git init -q --bare "$work/remote/r.git"
     export STUDIO_CI_SCRATCH=$SCRATCH
-    rm -f "$RECORDS"/*
+    rm -f "$RECORDS"/* "$ARGV_LOG"
 }
+
+# covered_fixture <name>: new_fixture plus one changed file, src/a.rs, that the card's record covers.
+covered_fixture() { new_fixture "$1"; echo changed >>"$WT/src/a.rs"; printf '%s' 'nogit:src/a.rs' >"$RECORDS/PS-9001"; }
 
 # change_tree: edits one tracked file, adds two new files (one nested), deletes one file.
 change_tree() {
@@ -108,6 +111,7 @@ case_the_record_is_the_only_source() {
     echo 'hand/written.rs' >"$SCRATCH/mutants/PS-9001/paths.list"
     echo 'none' >"$SCRATCH/mutants/PS-9001/card.list"
     submit "$script" PS-9001 || { fail "a covered tree was refused: $OUT"; return 1; }
+    [[ $(<"$ARGV_LOG") == *' push '*'-X POST'* && $(<"$ARGV_LOG") != *"$good"* ]] || { fail "no command line was logged, or the token was on one"; return 1; }
     # The folder entry became the changed files under it (the nested and the deleted one included), the exact entry stayed.
     local want got
     want=$'docs/a.md\ndocs/m.md\ndocs/new/deep/n.md\nsrc/a.rs'
@@ -203,21 +207,15 @@ case_a_batch_admits_the_union_of_the_records() {
 
 case_the_paths_only_mode_pushes_nothing() {
     local script=$1
-    new_fixture paths-only
-    echo changed >>"$WT/src/a.rs"
-    printf '%s' 'nogit:src/a.rs' >"$RECORDS/PS-9001"
-    rm "$work/token"
-    if ! OUT=$(STUDIO_CI_PATHS_ONLY=1 "$script" "$WT" PS-9001 2>&1); then fail "the paths-only mode failed: $OUT"; echo dummy-token >"$work/token"; return 1; fi
-    echo dummy-token >"$work/token"
+    covered_fixture paths-only
+    if ! OUT=$(STUDIO_CI_TOKEN_FILE=$FX/none STUDIO_CI_PATHS_ONLY=1 "$script" "$WT" PS-9001 2>&1); then fail "the paths-only mode failed: $OUT"; return 1; fi
     [[ $(<"$SCRATCH/mutants/PS-9001/paths.list") == src/a.rs ]] || { fail "paths-only wrote no list"; return 1; }
     [[ -z $(remote_refs) ]] || { fail "paths-only pushed: $(remote_refs)"; return 1; }
 }
 
 case_the_list_is_written_through_a_private_temp_file() {
     local script=$1
-    new_fixture private-temp-file
-    echo changed >>"$WT/src/a.rs"
-    printf '%s' 'nogit:src/a.rs' >"$RECORDS/PS-9001"
+    covered_fixture private-temp-file
     mkdir -p "$SCRATCH/mutants/PS-9001"
     echo untouched >"$FX/outside/victim"
     ln -s "$FX/outside/victim" "$SCRATCH/mutants/PS-9001/paths.list.new"
@@ -235,6 +233,15 @@ case_the_list_is_written_through_a_private_temp_file() {
     [[ ! -e $SCRATCH/mutants/PS-9001 && -z $(remote_refs) ]] || { fail "something was written or pushed before the refusal"; return 1; }
 }
 
+case_a_bad_token_is_refused() {
+    local script=$1 token
+    covered_fixture bad-token
+    for token in "${good/0/\"}" "${good/0/\\}" "${good/0/$'\n'}" "${good:1}" "${good}0" "${good^^}" "${good/0/g}"; do
+        printf '%s' "$token" >"$FX/token"
+        STUDIO_CI_TOKEN_FILE=$FX/token expect_refused "a bad token" "does not hold a Forgejo access token" "$script" PS-9001 || return 1
+    done
+}
+
 cases=(
     case_the_record_is_the_only_source
     case_a_changed_file_outside_the_record_is_refused
@@ -244,6 +251,7 @@ cases=(
     case_a_batch_admits_the_union_of_the_records
     case_the_paths_only_mode_pushes_nothing
     case_the_list_is_written_through_a_private_temp_file
+    case_a_bad_token_is_refused
 )
 
 real=$root/.forgejo/scripts/ci-submit.sh
@@ -284,56 +292,48 @@ plant_must_fail() {
 }
 
 # shellcheck disable=SC2016 # the plant texts are literal source text of the script
-plant_must_fail foreign-check-dropped case_a_changed_file_outside_the_record_is_refused \
-    'if [[ ${#GS_FOREIGN[@]} -gt 0 ]]; then' 'if false; then'
-# shellcheck disable=SC2016 # the plant texts are literal source text of the script
-plant_must_fail foreign-check-ignores-new-files case_a_new_file_outside_the_record_is_refused \
-    'git -C "$wt" diff-tree -r --no-renames --name-only -z "$pigeon_base" "$tree"' 'git -C "$wt" diff-tree -r --no-renames --name-only -z "$pigeon_base" HEAD'
-# shellcheck disable=SC2016 # the plant texts are literal source text of the script
-# The prefix check still refuses an empty record: this plant controls the reason text only.
-plant_must_fail empty-record-reason-lost case_a_card_with_no_record_is_refused \
-    '[[ -n $record ]] || die' ': || die' "the reason lacks"
-# shellcheck disable=SC2016 # the plant texts are literal source text of the script
-plant_must_fail record-prefix-unchecked case_a_card_with_no_record_is_refused \
-    '[[ $record == nogit:?* ]] || die' ': || die'
-# shellcheck disable=SC2016 # the plant texts are literal source text of the script
-# The generic grammar branch still refuses a .. entry: this plant controls the reason text only.
-plant_must_fail dotdot-reason-lost case_a_record_naming_a_path_outside_the_worktree_is_refused \
-    "'an absolute path' | 'a . or .. component')" "'an absolute path')" "the reason lacks"
-# shellcheck disable=SC2016 # the plant texts are literal source text of the script
-plant_must_fail symlink-escape-accepted case_a_record_naming_a_path_outside_the_worktree_is_refused \
-    '[[ $resolved == "$wt/"* ]] || die' ': || die'
-# shellcheck disable=SC2016 # the plant texts are literal source text of the script
-plant_must_fail missing-file-accepted case_a_record_naming_a_path_outside_the_worktree_is_refused \
-    '[[ $found -eq 1 || -e $wt/$entry || -L $wt/$entry ]] || die' ': || die'
-# shellcheck disable=SC2016 # the plant texts are literal source text of the script
-plant_must_fail folder-expansion-dropped case_the_record_is_the_only_source \
-    'if [[ $path == "$entry"* ]]; then found_paths+=("$path"); found=1; fi' 'if false; then found=1; fi' "a covered tree was refused"
-# shellcheck disable=SC2016 # the plant texts are literal source text of the script
-# The foreign check still refuses the files below the folder: this plant controls the reason text only.
-plant_must_fail folder-without-slash-reason-lost case_a_record_naming_a_path_outside_the_worktree_is_refused \
-    '[[ ! -d $wt/$entry ]] || die' ': || die' "the reason lacks"
-# shellcheck disable=SC2016 # the plant texts are literal source text of the script
-# The foreign check still refuses the tree (src/b.rs is in no record): this plant controls the reason text only.
-plant_must_fail duplicate-card-reason-lost case_a_batch_admits_the_union_of_the_records \
-    '[[ -z ${named[$card]:-} ]] || die' ': || die' "the reason lacks"
-# shellcheck disable=SC2016 # the plant texts are literal source text of the script
-plant_must_fail hand-list-kept case_the_record_is_the_only_source \
-    'mv -f -- "$tmp" "$dest/paths.list"' 'rm -f -- "$tmp"' "paths.list is not the expansion"
-# shellcheck disable=SC2016 # the plant texts are literal source text of the script
-plant_must_fail paths-only-stop-dropped case_the_paths_only_mode_pushes_nothing \
-    '[[ -z ${STUDIO_CI_PATHS_ONLY:-} ]] || { echo "ci-submit: STUDIO_CI_PATHS_ONLY set, nothing pushed"; exit 0; }' ':' "paths-only pushed"
-# shellcheck disable=SC2016 # the plant texts are literal source text of the script
-plant_must_fail control-character-cut case_a_card_with_no_record_is_refused \
-    '[[ $record != *[[:cntrl:]]* ]] || die' ': || die'
-# shellcheck disable=SC2016 # the plant texts are literal source text of the script
-plant_must_fail fixed-temp-name case_the_list_is_written_through_a_private_temp_file \
-    'tmp=$(mktemp "$dest/.paths.list.XXXXXX")' 'tmp=$dest/paths.list.new' "written through a planted link"
-# shellcheck disable=SC2016 # the plant texts are literal source text of the script
-plant_must_fail linked-card-folder-accepted case_the_list_is_written_through_a_private_temp_file \
-    '[[ ! -L $scratch_mutants/$card ]] || die' ': || die' "a linked card folder was accepted"
-# shellcheck disable=SC2016 # the plant texts are literal source text of the script
-plant_must_fail missing-folder-accepted case_a_record_naming_a_path_outside_the_worktree_is_refused \
-    '[[ $found -eq 1 || -d $wt/$entry ]] || die' ': || die'
+plants() {
+    plant_must_fail foreign-check-dropped case_a_changed_file_outside_the_record_is_refused \
+        'if [[ ${#GS_FOREIGN[@]} -gt 0 ]]; then' 'if false; then'
+    plant_must_fail foreign-check-ignores-new-files case_a_new_file_outside_the_record_is_refused \
+        'git -C "$wt" diff-tree -r --no-renames --name-only -z "$pigeon_base" "$tree"' 'git -C "$wt" diff-tree -r --no-renames --name-only -z "$pigeon_base" HEAD'
+    # The prefix check still refuses an empty record: this plant controls the reason text only.
+    plant_must_fail empty-record-reason-lost case_a_card_with_no_record_is_refused \
+        '[[ -n $record ]] || die' ': || die' "the reason lacks"
+    plant_must_fail record-prefix-unchecked case_a_card_with_no_record_is_refused \
+        '[[ $record == nogit:?* ]] || die' ': || die'
+    # The generic grammar branch still refuses a .. entry: this plant controls the reason text only.
+    plant_must_fail dotdot-reason-lost case_a_record_naming_a_path_outside_the_worktree_is_refused \
+        "'an absolute path' | 'a . or .. component')" "'an absolute path')" "the reason lacks"
+    plant_must_fail symlink-escape-accepted case_a_record_naming_a_path_outside_the_worktree_is_refused \
+        '[[ $resolved == "$wt/"* ]] || die' ': || die'
+    plant_must_fail missing-file-accepted case_a_record_naming_a_path_outside_the_worktree_is_refused \
+        '[[ $found -eq 1 || -e $wt/$entry || -L $wt/$entry ]] || die' ': || die'
+    plant_must_fail folder-expansion-dropped case_the_record_is_the_only_source \
+        'if [[ $path == "$entry"* ]]; then found_paths+=("$path"); found=1; fi' 'if false; then found=1; fi' "a covered tree was refused"
+    # The foreign check still refuses the files below the folder: this plant controls the reason text only.
+    plant_must_fail folder-without-slash-reason-lost case_a_record_naming_a_path_outside_the_worktree_is_refused \
+        '[[ ! -d $wt/$entry ]] || die' ': || die' "the reason lacks"
+    # The foreign check still refuses the tree (src/b.rs is in no record): this plant controls the reason text only.
+    plant_must_fail duplicate-card-reason-lost case_a_batch_admits_the_union_of_the_records \
+        '[[ -z ${named[$card]:-} ]] || die' ': || die' "the reason lacks"
+    plant_must_fail hand-list-kept case_the_record_is_the_only_source \
+        'mv -f -- "$tmp" "$dest/paths.list"' 'rm -f -- "$tmp"' "paths.list is not the expansion"
+    plant_must_fail paths-only-stop-dropped case_the_paths_only_mode_pushes_nothing \
+        '[[ -z ${STUDIO_CI_PATHS_ONLY:-} ]] || { echo "ci-submit: STUDIO_CI_PATHS_ONLY set, nothing pushed"; exit 0; }' ':' "paths-only pushed"
+    plant_must_fail control-character-cut case_a_card_with_no_record_is_refused \
+        '[[ $record != *[[:cntrl:]]* ]] || die' ': || die'
+    plant_must_fail fixed-temp-name case_the_list_is_written_through_a_private_temp_file \
+        'tmp=$(mktemp "$dest/.paths.list.XXXXXX")' 'tmp=$dest/paths.list.new' "written through a planted link"
+    plant_must_fail linked-card-folder-accepted case_the_list_is_written_through_a_private_temp_file \
+        '[[ ! -L $scratch_mutants/$card ]] || die' ': || die' "a linked card folder was accepted"
+    plant_must_fail missing-folder-accepted case_a_record_naming_a_path_outside_the_worktree_is_refused \
+        '[[ $found -eq 1 || -d $wt/$entry ]] || die' ': || die'
+
+    plant_must_fail token-shape-unchecked case_a_bad_token_is_refused '[[ $token =~ ^[0-9a-f]{40}$ ]] || die' ': || die'
+    plant_must_fail token-on-git-command-line case_the_record_is_the_only_source 'git -C "$wt" "$@"' 'git -C "$wt" -c "http.extraHeader=Authorization: token $token" "$@"' "the token was on one"
+    plant_must_fail token-on-curl-command-line case_the_record_is_the_only_source "-K <(printf 'header = \"Authorization: token %s\"\\n' \"\$token\")" '-H "Authorization: token $token"' "the token was on one"
+}
+plants
 
 echo "ci-submit selftest: PASS"

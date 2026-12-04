@@ -21,8 +21,11 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_proto::identity_records::{MAX_DEVICE_ENTRIES, MAX_DEVICE_ID};
 
+use super::malformed;
 use super::revoked::{KEY_LEN, MAX_REVOKED_KEYS, RevokedKeys};
-use crate::error::{ContactError, StoreError};
+#[cfg(doc)]
+use crate::error::ContactError;
+use crate::error::StoreError;
 
 /// A device key and the id it is held under. Public data.
 pub type ReloadPair = (DeviceId, DeviceAuthPublicKey);
@@ -90,7 +93,7 @@ impl ReloadGuard {
         if allowed_ascending && pinned_ascending && ids_distinct && within_caps {
             Ok(Self { allowed, pinned })
         } else {
-            Err(StoreError::Contact(ContactError::ContactMalformed))
+            Err(malformed())
         }
     }
 
@@ -116,14 +119,14 @@ impl ReloadGuard {
     pub(super) fn fits(&self, revoked: &RevokedKeys) -> Result<(), StoreError> {
         let revoked = revoked.as_slice();
         if self.allowed.len() + self.pinned.len() + revoked.len() > MAX_DEVICE_ENTRIES {
-            return Err(StoreError::Contact(ContactError::ContactMalformed));
+            return Err(malformed());
         }
         let mut keys = BTreeSet::new();
         let mut all = revoked.iter().chain(&self.allowed).chain(&self.pinned);
         if all.all(|(_, key)| keys.insert(key.serialize())) {
             Ok(())
         } else {
-            Err(StoreError::Contact(ContactError::ContactMalformed))
+            Err(malformed())
         }
     }
 
@@ -208,6 +211,7 @@ mod tests {
     use pigeon_crypto::mothers::device_auth_public_key;
 
     use super::*;
+    use crate::error::ContactError;
 
     fn pair(id: u8) -> ReloadPair {
         (

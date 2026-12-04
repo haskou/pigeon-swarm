@@ -27,7 +27,7 @@
 # Uses from the caller: $here, $work, $clippy_env_dir, fail.
 
 # ---------------------------------------------------------------------------
-# The clippy rows of `just clippy` (PS-912, spec section 2.2).
+# The clippy rows of `just clippy` (spec section 2.2).
 #
 # `--workspace --all-targets` is one cargo invocation: it unifies the dev-dependency features (so code
 # under `cfg(not(feature = "test-support"))` is compiled out of it), it compiles the dev profile only
@@ -175,7 +175,7 @@ open(target, "w", encoding="utf-8").write(text.replace(needle, replacement))
     fi
 }
 
-# The oracle is the dependency of `clippy` and its red stops every row (SL-HOLD-PS956). The oracle cannot
+# The oracle is the dependency of `clippy` and its red stops every row. The oracle cannot
 # check its own recipe, so these controls live here, next to the rows check.
 oracle_checks() {
     local justfile="$here/../../justfile" oracle_recipe=$'\nlint-oracle:\n    bash tools/dev/lint-oracle.sh\n'

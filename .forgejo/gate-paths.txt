@@ -3,14 +3,26 @@
 # tree (a new guard must be tested), and its job ends CI-VERDICT GATE-CHANGE. The board (tools/kanban/ci.mjs) reads
 # the pull request's files and this list from the base itself and then needs an approve by security-lead or
 # technical-director on the card (internal/audits/2026-11-22-studio-runner-design.md).
-# One entry per line: an exact file, or a folder ending in `/`.
+# One entry per line: an exact file, or a folder ending in `/`. No globs.
+# The Cargo.toml, clippy.toml and build.rs entries are the files that .studio/guides/review.md "Gate files" names
+# (`**/Cargo.toml`, `**/clippy.toml`, `**/build.rs`), written one by one. A new crate also changes the root Cargo.toml
+# (the workspace members), which is listed, so the gate sees it; a new nested file of those names is added here by the
+# card that creates it. Files under `spikes/` and `internal/spikes/` are not listed, as review.md "Gate files" says:
+# no CI stage builds them.
+# Checked against `git ls-files`: every file of the review.md globs outside those two folders is listed here
+# or under a listed folder (tools/, e2e/, .forgejo/, .github/, .config/); no base guard holds one of them instead.
 justfile
 dev
 Dockerfile
 .dockerignore
 rust-toolchain.toml
 deny.toml
+fuzz/deny.toml
 clippy.toml
+Cargo.lock
+fuzz/Cargo.lock
+vendor/yamux/Cargo.lock
+.gitignore
 rustfmt.toml
 REUSE.toml
 .config/
@@ -18,3 +30,38 @@ REUSE.toml
 .github/
 tools/
 e2e/
+Cargo.toml
+apps/client/Cargo.toml
+apps/client/clippy.toml
+crates/cli/Cargo.toml
+crates/cli/clippy.toml
+crates/core/Cargo.toml
+crates/core/clippy.toml
+crates/crypto/Cargo.toml
+crates/crypto/clippy.toml
+crates/image/Cargo.toml
+crates/image/clippy.toml
+crates/libp2p-client/Cargo.toml
+crates/libp2p-client/clippy.toml
+crates/net/Cargo.toml
+crates/net/clippy.toml
+crates/new-device/Cargo.toml
+crates/new-device/clippy.toml
+crates/node/Cargo.toml
+crates/node/clippy.toml
+crates/platform/Cargo.toml
+crates/platform/clippy.toml
+crates/proto/Cargo.toml
+crates/proto/build.rs
+crates/proto/clippy.toml
+crates/sdk-node/Cargo.toml
+crates/sdk-node/clippy.toml
+crates/sdk/Cargo.toml
+crates/sdk/clippy.toml
+crates/sdk/src/new_device_draft/publish/build.rs
+crates/store/Cargo.toml
+crates/store/clippy.toml
+crates/win32/Cargo.toml
+crates/win32/clippy.toml
+fuzz/Cargo.toml
+vendor/yamux/Cargo.toml

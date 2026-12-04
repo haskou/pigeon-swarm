@@ -6,21 +6,21 @@
 //! and the libsignal record in one value, so no write changes one without the other (R2). The
 //! store keeps bytes and checks none; `Session::import_record` refuses a bad one and such a row
 //! counts as no record.
-//! Two views: [`SessionTable`] reads through a [`Database`] and refuses every write, so an open
-//! can never store a session; [`SessionRows`] reads and writes through the caller's
-//! [`Transaction`], so the commit shares it with the contact and the prekey record (step 6 of
-//! decrypt-then-bind). `read_record` answers `Ok(None)` only for a missing row; a read failure is
-//! an error, never an empty answer. Nothing here logs, formats or returns a row.
-//! The rows live only in `SQLCipher`. [`delete_key_rows_in`] removes every row of a revoked key
-//! (one key can hold rows under two ids; merge list, point 6.5). Notes: ADR 0011 section 2.6.7,
-//! `sessions.rs`.
+//! Views: [`SessionTable`] (read only, so an open can never store a session), [`SessionRows`]
+//! (reads and writes in the caller's [`Transaction`], step 6 of decrypt-then-bind) and
+//! [`HeldSessionKeys`] (the accounts and keys that have rows, from the names alone).
+//! `read_record` answers `Ok(None)` only for a missing row; a read failure is an error, never an
+//! empty answer. Nothing here logs, formats or returns a row. The rows live only in `SQLCipher`.
+//! [`delete_key_rows_in`] removes every row of a revoked key (one key can hold rows under two
+//! ids; merge list, point 6.5). The address format is `pigeon-crypto`'s. Notes: ADR 0011
+//! section 2.6.7, `sessions.rs`.
 
-use std::{collections::BTreeSet, fmt::Write as _};
+use std::collections::BTreeSet;
 
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::session::record::{
     ExportedSessionRecord, SessionRecordAddress, SessionRecordKeyPrefix, SessionRecordStore,
-    SessionStoreFailure,
+    SessionStoreFailure, StoredAddressKey,
 };
 
 use crate::database::{Database, RawRecords, Transaction};
@@ -227,13 +227,10 @@ pub fn delete_key_rows_in(
     transaction.delete_name_range(&first, &end)
 }
 
-/// The separator inside a row name, between the account, the device key hash and
-/// the device id (`SessionRecordAddress`).
-const NAME_SEPARATOR: char = '.';
-
 /// Which accounts and which device keys hold at least one session row, read from
 /// the row names in one pass ([`held_session_keys`]). It is a view of names: no
-/// row value is read, and it names a contact's devices, so it has no `Debug`.
+/// row value is read, and it names a contact's devices, so it has no `Debug`. The
+/// names are read only through `pigeon-crypto` (`StoredAddressKey`).
 pub struct HeldSessionKeys {
     /// `<account>` of every row.
     accounts: BTreeSet<String>,
@@ -247,9 +244,10 @@ pub struct HeldSessionKeys {
 /// deletes, so a contact whose account has no session row costs no delete (one
 /// pass over the names instead of one range delete per revoked key).
 ///
-/// A name under the table prefix that does not read as `<account>.<key>.<id>`
-/// holds no key and is skipped: no range delete of [`delete_key_rows_in`] can
-/// reach it, because every such range ends in the `.` after the key part.
+/// A name under the table prefix that [`StoredAddressKey::parse`] refuses holds
+/// no key and is skipped: no range delete of [`delete_key_rows_in`] can reach
+/// it, because every such range is a canonical key prefix of two 64-digit
+/// parts.
 ///
 /// # Errors
 ///
@@ -261,16 +259,11 @@ pub fn held_session_keys(database: &Database) -> Result<HeldSessionKeys, StoreEr
     };
     for name in database.names_with_prefix(NAME_PREFIX)? {
         let address = name.strip_prefix(NAME_PREFIX).unwrap_or_default();
-        let Some((account, rest)) = address.split_once(NAME_SEPARATOR) else {
+        let Some(key) = StoredAddressKey::parse(address) else {
             continue;
         };
-        let Some((key_hash, _device_id)) = rest.split_once(NAME_SEPARATOR) else {
-            continue;
-        };
-        held.accounts.insert(account.to_owned());
-        held.keys.insert(format!(
-            "{account}{NAME_SEPARATOR}{key_hash}{NAME_SEPARATOR}"
-        ));
+        held.accounts.insert(key.account_part().to_owned());
+        held.keys.insert(key.key_prefix().to_owned());
     }
     Ok(held)
 }
@@ -279,12 +272,8 @@ impl HeldSessionKeys {
     /// Whether any session row belongs to `account`.
     #[must_use]
     pub fn holds_account(&self, account: &AccountId) -> bool {
-        let mut text = String::with_capacity(account.as_bytes().len() * 2);
-        for byte in account.as_bytes() {
-            // Writing to a `String` cannot fail.
-            let _ = write!(text, "{byte:02x}");
-        }
-        self.accounts.contains(&text)
+        self.accounts
+            .contains(&StoredAddressKey::account_part_of(account))
     }
 
     /// Whether any session row, under any device id, belongs to the key `prefix`

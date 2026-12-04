@@ -20,9 +20,11 @@ use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_records::device_list::checkpoint;
 use pigeon_proto::identity_records::{checkpoint_is_paired, floor_covers};
 
-use super::ContactRecord;
 use super::revoked::KEY_LEN;
-use crate::error::{ContactError, StoreError};
+use super::{ContactRecord, malformed};
+#[cfg(doc)]
+use crate::error::ContactError;
+use crate::error::StoreError;
 
 /// A device key and the version of the first list that listed it (spec
 /// §3.10.4 point 7.1). Public data.
@@ -178,10 +180,6 @@ impl ContactRecord {
     pub fn added_at(&self, key: &DeviceAuthPublicKey) -> Option<u64> {
         self.checkpoint.added_at(key)
     }
-}
-
-const fn malformed() -> StoreError {
-    StoreError::Contact(ContactError::ContactMalformed)
 }
 
 #[cfg(test)]

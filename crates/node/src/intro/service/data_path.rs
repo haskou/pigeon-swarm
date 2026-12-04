@@ -10,13 +10,15 @@ use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
         ChallengePurpose, IntroQueueKey, PutIntro, ReadIntro,
-        limits::{MAX_BLOB_BYTES, MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES},
+        limits::{
+            MAX_BLOB_BYTES, MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES, MIN_INTRO_BLOB_BYTES,
+        },
     },
 };
 
 use super::{IntroBlob, IntroService, PutOutcome, QueueKind, ReadOutcome, Requester};
 use crate::{
-    intro::{blob_name::intro_blob_name, limits::MIN_INTRO_BLOB_BYTES, store::IntroStoreError},
+    intro::{blob_name::intro_blob_name, store::IntroStoreError},
     store::lock,
 };
 

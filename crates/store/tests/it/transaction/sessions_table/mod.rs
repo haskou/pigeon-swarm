@@ -29,7 +29,9 @@ mod key_rows {
     use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordKeyPrefix};
     use pigeon_store::database::{Database, Transaction};
     use pigeon_store::error::{ContactError, StoreError};
-    use pigeon_store::sessions::{delete_key_rows_in, plant_row_for_a_test, row_name};
+    use pigeon_store::sessions::{
+        delete_key_rows_in, held_session_keys, plant_row_for_a_test, row_name,
+    };
 
     use super::Profile;
     use super::support::SEED;
@@ -55,7 +57,11 @@ mod key_rows {
     }
 
     fn account() -> AccountId {
-        let seed = Seed::from_provisioning(SEED).unwrap();
+        account_of(SEED)
+    }
+
+    fn account_of(seed: &[u8]) -> AccountId {
+        let seed = Seed::from_provisioning(seed).unwrap();
         let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
         *RecordSigner::new(&identity, &identity_pq)
             .unwrap()
@@ -164,6 +170,84 @@ mod key_rows {
 
         assert_gone(&profile.database, &rows);
         assert_untouched(&profile.database, &kept);
+    }
+
+    #[test]
+    fn the_held_view_names_the_account_that_has_rows_and_no_other() {
+        let profile = Profile::new();
+        plant(&profile.database, &rows_of(device_auth_public_key()));
+
+        let held = held_session_keys(&profile.database).unwrap();
+
+        assert!(held.holds_account(&account()));
+        assert!(!held.holds_account(&account_of(OTHER_SEED)));
+    }
+
+    #[test]
+    fn the_held_view_forgets_an_account_and_a_key_whose_rows_are_all_deleted() {
+        let profile = Profile::new();
+        let key = device_auth_public_key();
+        plant(&profile.database, &rows_of(key));
+        delete(&profile.database, &key);
+
+        let held = held_session_keys(&profile.database).unwrap();
+
+        assert!(!held.holds_account(&account()));
+        assert!(!held.holds_key(&prefix_of(&key)));
+    }
+
+    #[test]
+    fn the_held_view_names_a_key_under_any_of_its_ids_and_no_other_key() {
+        let profile = Profile::new();
+        let (key, other, only_id_12) = (
+            device_auth_public_key(),
+            device_auth_public_key(),
+            device_auth_public_key(),
+        );
+        plant(&profile.database, &rows_of(key));
+        plant(&profile.database, &[row(SEED, 12, only_id_12)]);
+
+        let held = held_session_keys(&profile.database).unwrap();
+
+        assert!(held.holds_key(&prefix_of(&key)));
+        assert!(
+            held.holds_key(&prefix_of(&only_id_12)),
+            "one row, under an id that is not the lowest, holds the key"
+        );
+        assert!(
+            !held.holds_key(&prefix_of(&other)),
+            "another key of the same account holds no row"
+        );
+        assert!(
+            !held.holds_key(&SessionRecordKeyPrefix::of(&account_of(OTHER_SEED), &key)),
+            "the same key under another account holds no row"
+        );
+    }
+
+    /// The cases of what an address is live at their home, `StoredAddressKey` in
+    /// `pigeon-crypto`; this one name proves the view skips what that refuses.
+    #[test]
+    fn a_name_under_the_table_prefix_that_is_no_address_holds_no_account_and_no_key() {
+        let profile = Profile::new();
+        let stranger =
+            SessionRecordKeyPrefix::of(&account_of(OTHER_SEED), &device_auth_public_key());
+        let planted = [format!(
+            "session.v1.{}1",
+            stranger.as_str().to_ascii_uppercase()
+        )];
+        plant(&profile.database, &planted);
+        let key = device_auth_public_key();
+        plant(&profile.database, &rows_of(key));
+
+        let held = held_session_keys(&profile.database).unwrap();
+
+        assert!(
+            held.holds_key(&prefix_of(&key)) && held.holds_account(&account()),
+            "a real row next to it is still read"
+        );
+        assert!(!held.holds_account(&account_of(OTHER_SEED)));
+        assert!(!held.holds_key(&stranger));
+        assert_untouched(&profile.database, &planted);
     }
 
     /// The same text with its last hex digit one below or one above, the rows

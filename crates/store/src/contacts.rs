@@ -22,13 +22,13 @@ mod reload_pairs;
 mod revoked;
 
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
+use pigeon_crypto::hex;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_proto::identity_records::MAX_RECORD_BYTES;
 
 pub use self::checkpoint::KeyAddedAt;
 use self::checkpoint::{HeldCheckpoint, KeyBytes};
-use self::listing::hex_of_account_bytes;
-pub(crate) use self::listing::{account_hex, account_of_contact_named};
+pub(crate) use self::listing::account_of_contact_named;
 pub use self::listing::{held_account_of_claim, stored_account_ids};
 pub use self::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadGuard, ReloadPair};
 use self::revoked::RevokedKeys;
@@ -60,7 +60,7 @@ impl SignedRecord {
     /// [`MAX_SIGNED_RECORD_BYTES`].
     pub fn new(version: u64, bytes: Vec<u8>) -> Result<Self, StoreError> {
         if bytes.is_empty() || bytes.len() > MAX_SIGNED_RECORD_BYTES {
-            return Err(StoreError::Contact(ContactError::ContactMalformed));
+            return Err(malformed());
         }
         Ok(Self { version, bytes })
     }
@@ -217,6 +217,17 @@ impl ContactRecord {
     }
 }
 
+/// The one error every unreadable or mismatched contact record gives.
+const fn malformed() -> StoreError {
+    StoreError::Contact(ContactError::ContactMalformed)
+}
+
+/// `account_id` in lower case hex (64 digits): the end of the name of every
+/// record the store keeps for one contact.
+pub(crate) fn account_hex(account_id: &AccountId) -> String {
+    hex::encode(account_id.as_bytes())
+}
+
 /// The name of the record of `account_id`.
 fn record_name(account_id: &AccountId) -> String {
     name_of_account_bytes(account_id.as_bytes())
@@ -225,7 +236,7 @@ fn record_name(account_id: &AccountId) -> String {
 /// The record name of the account bytes `bytes`: the prefix, then lower-case
 /// hex, so one account has one name.
 fn name_of_account_bytes(bytes: &[u8; ACCOUNT_ID_LEN]) -> String {
-    format!("{NAME_PREFIX}{}", hex_of_account_bytes(bytes))
+    format!("{NAME_PREFIX}{}", hex::encode(bytes))
 }
 
 /// The contact stored for `account_id`, or `None` when the profile has none.

@@ -1102,7 +1102,7 @@ The job (`.forgejo/scripts/ci-job.sh` of the base, which is a file of the tested
 
 What this mode holds: each refusal and each red above was proved by a planted edit on a probe pull request when the mode was built, and again before each stage gate (an unclean
 tree, a changed tree, a wrong parent, a wrong title, an existing volume, a deleted tracked file, the compiler cache, a `RUSTFLAGS` through
-`DEV_DOCKER_ARGS`, a write after the tree hash, and planted failures in each of the first four steps; the planted failures of the key-recipes and census steps are first run at the Gate M1 probes). The first set of probes is run on the Gate M1 tree; none is recorded yet. A later edit of the milestone mode (the stage-gate mode) is a change of `.forgejo/`, so it
+`DEV_DOCKER_ARGS`, a write after the tree hash, and planted failures in each of the first four steps; the planted failures of the key-recipes and census steps are first run at the Gate M1 probes). The Gate M1 security review records no open finding on this mode (`internal/gates/M1-security-review.md`, section 21.1); the first set of probes is run on the landed Gate M1 tree after that verdict, and its CI-VERDICT lines go into the gate report (section 20.6, item 4). A later edit of the milestone mode (the stage-gate mode) is a change of `.forgejo/`, so it
 needs the approve of the security-lead or the technical-director and reruns the probes of the hunks it touches.
 
 The task tracker refuses `./kw done` unless the most recently updated `group-run` pull request that names the card has a green status on its head and the

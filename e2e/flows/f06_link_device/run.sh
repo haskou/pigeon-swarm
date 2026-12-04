@@ -1,14 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Flow F06 (e2e/flows.yaml, PS-698): link a second device to an account by QR
+# Flow F06 (e2e/flows.yaml): link a second device to an account by QR
 # code with confirmation of the safety number, on the public network, with two
 # real devices, against three real `pigeon-node` binaries on the loopback
 # address. Real seeds, records, signatures, profiles (SQLCipher, Argon2id at its
 # production cost) and libsignal sessions, with the one shortcut the test lists
 # at its head: (a) the account's records are copied between nodes until they
-# replicate (PS-032). No write key is handed between devices and no message is
-# composed from the core primitives: every message goes through the product's
-# `Messenger`.
+# replicate (the replication flows F22 and F28 are pending). No write key is
+# handed between devices and no message is composed from the core primitives:
+# every message goes through the product's `Messenger`.
 # The test is crates/libp2p-client/tests/f06_link_device.rs; in order it checks:
 #
 #   - the invitation of the new device on a node and its text code (the QR);
@@ -33,14 +33,14 @@
 #     account and mailbox, and a message from the contact arrives through the
 #     product's `Messenger::send` and the intro queue of the device.
 #
-# The web run of F06 stays with F24 (PS-056).
+# The web run of F06 stays with F24.
 #
 # Usage, from anywhere: e2e/flows/f06_link_device/run.sh
 # It runs inside the ./dev container, so it needs Docker and nothing else: the
 # test spawns the real `pigeon-node`, so the run builds that node first
 # (`just node-prebuild`, docs/dev.md "Prebuilt node and the two passes") and
 # hands the test its path, the same two steps `just test` takes.
-# After the test it runs the CLI step of the flow, `f06_link_device/cli.sh` (card PS-1329):
+# After the test it runs the CLI step of the flow, `f06_link_device/cli.sh`:
 # the same flow through the real `pigeon-cli` against `pigeon-node` containers,
 # which needs Docker on the host (and python3), so run this script from the host,
 # not inside ./dev. The two run one after the other, whatever the first one did.

@@ -6,6 +6,7 @@ use pigeon_crypto::mothers::device_auth_public_key;
 
 use super::super::revoked::RevokedKey;
 use super::*;
+use crate::error::ContactError;
 
 fn pin(fill: u8) -> IdentityPqPublicKey {
     IdentityPqPublicKey::from_bytes(&[fill; PQ_PUBLIC_KEY_LEN]).expect("2592 bytes")

@@ -173,20 +173,23 @@ def _slice_key(milestone):
 
 
 def closed_from_kw(kw_json):
-    """Milestones whose Gate card (epic Gate) is done, from `./kw list --json`.
+    """Milestones whose Gate cards (epic Gate) of the last slice are all done, from `./kw list --json`.
 
-    A milestone in slices (M1.1 .. M1.6) is closed only by the Gate card of its last
+    A milestone in slices (M1.1 .. M1.6) is closed only by the Gate cards of its last
     slice: a Gate card of an earlier slice belongs to its base milestone (M1.3 -> M1)
-    but does not close it.
+    but does not close it. Several Gate cards in the last slice must all be done.
     """
-    last = {}
+    gates = {}
     for card in kw_json:
-        if card.get("epic") != "Gate":
-            continue
-        base = card["milestone"].split(".")[0]
-        if base not in last or _slice_key(card["milestone"]) >= _slice_key(last[base]["milestone"]):
-            last[base] = card
-    return {base for base, card in last.items() if card.get("status") == "done"}
+        if card.get("epic") == "Gate":
+            gates.setdefault(card["milestone"].split(".")[0], []).append(card)
+    closed = set()
+    for base, cards in gates.items():
+        last_slice = max(_slice_key(card["milestone"]) for card in cards)
+        last = [card for card in cards if _slice_key(card["milestone"]) == last_slice]
+        if all(card.get("status") == "done" for card in last):
+            closed.add(base)
+    return closed
 
 
 def check(doc, tests, closed, rows=None, clashes=None):

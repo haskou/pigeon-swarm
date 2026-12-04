@@ -15,7 +15,6 @@
 //! - A read is proved over the peer id the handshake proved, answers go only through the capped
 //!   codec of `pigeon_net::mailbox_v1`, and a refusal is an error, never an empty answer.
 
-use pigeon_core::padding::BUCKET_BYTES;
 use pigeon_crypto::{
     identity_records::device_list::RemoteDevice, intro_queue_key::intro_queue_key,
 };
@@ -23,7 +22,8 @@ use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
         ChallengeRequest, ConfirmIntro, ErrorCode, IntroBlobNames, IntroTicket, PutIntro,
-        ReadIntro, Request, ReserveIntro, Response, limits::MAX_BLOB_BYTES,
+        ReadIntro, Request, ReserveIntro, Response,
+        limits::{MAX_BLOB_BYTES, MIN_INTRO_BLOB_BYTES},
     },
 };
 
@@ -34,19 +34,10 @@ use pigeon_sdk::{
 
 use super::{ClassN, Libp2pNode, unexpected};
 
-/// The smallest blob a node stores in an intro queue: one byte more than the
-/// smallest bucket (ADR 0021 section 2.7, `PutIntro` step 2). The node refuses
-/// a shorter one only after the ticket is spent, so this side refuses it first.
-///
-/// Until the outer pad makes every blob exactly one bucket, the stored blob is
-/// a little shorter than its bucket, so a floor at a larger bucket would
-/// refuse every real first message. The node holds the same rule; the test
-/// `an_intro_blob_of_exactly_4_kib_is_refused_before_a_ticket_is_taken` pins
-/// the two together, since this crate cannot depend on the node.
-const MIN_INTRO_BLOB_BYTES: usize = BUCKET_BYTES[0] + 1;
-
 /// Refuses a blob of a size no node stores in an intro queue, before a ticket
-/// is spent on it.
+/// is taken. The node holds the same floor and checks the size before it
+/// redeems the ticket (`IntroService::put`), so a refused blob costs no ticket
+/// on either side.
 fn check_blob_size(blob_len: usize) -> Result<(), IntroSendError> {
     if (MIN_INTRO_BLOB_BYTES..=MAX_BLOB_BYTES).contains(&blob_len) {
         Ok(())
@@ -234,6 +225,7 @@ impl IntroNode for Libp2pNode<ClassN> {
 
 #[cfg(test)]
 mod tests {
+    use pigeon_core::padding::BUCKET_BYTES;
     use pigeon_crypto::{
         account::AccountId,
         device::DeviceId,

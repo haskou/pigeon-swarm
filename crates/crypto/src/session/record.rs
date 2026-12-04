@@ -15,7 +15,6 @@
 //! an empty answer ([`SessionStoreFailure`]). Notes: ADR 0011 section 2.6.8,
 //! `session/record.rs`.
 
-use std::fmt::Write as _;
 use std::sync::Arc;
 
 use libsignal_protocol::{ProtocolAddress, SessionStore};
@@ -29,11 +28,15 @@ use super::binding::Initiation;
 use super::peer::{SessionPeer, own_account};
 use super::provenance::SessionProvenance;
 use crate::account::AccountId;
-use crate::address::{device_address, device_key_hash, protocol_address};
+use crate::address::{
+    NAME_SEPARATOR, SHA256_HEX_LEN, device_address, device_address_name, is_sha256_hex,
+    protocol_address,
+};
 use crate::clock::Clock;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::{CryptoError, internal};
+use crate::hex;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_records::AccountKeys;
 use crate::identity_records::device_list::RemoteDevice;
@@ -42,11 +45,11 @@ use crate::registration_id::RegistrationId;
 
 /// Length of the name of a device address: the hex of an `AccountId`, the
 /// separator, the hex of the device part (`crate::address`).
-const ADDRESS_NAME_BYTES: usize = 64 + 1 + 64;
+const ADDRESS_NAME_BYTES: usize = SHA256_HEX_LEN + 1 + SHA256_HEX_LEN;
 
-/// What ends each part of a [`SessionRecordAddress`]: never a digit of a part, so
-/// a part ends exactly there (`crate::address` uses the same one inside the name).
-const ADDRESS_SEPARATOR: char = '.';
+/// Length of a [`SessionRecordKeyPrefix`]: the name of a device address and the
+/// separator that ends the key part.
+const KEY_PREFIX_BYTES: usize = ADDRESS_NAME_BYTES + 1;
 
 /// Length of the address field of a record: the device id and the name.
 const ADDRESS_FIELD_BYTES: usize = 1 + ADDRESS_NAME_BYTES;
@@ -125,7 +128,7 @@ impl SessionRecordAddress {
 
     fn of_protocol_address(address: &ProtocolAddress) -> Self {
         Self(format!(
-            "{}{ADDRESS_SEPARATOR}{}",
+            "{}{NAME_SEPARATOR}{}",
             address.name(),
             address.device_id()
         ))
@@ -145,24 +148,66 @@ pub struct SessionRecordKeyPrefix(String);
 
 impl SessionRecordKeyPrefix {
     /// The prefix of the rows of `device_key` of `account`, through the one
-    /// derivation of the device part of an address (`device_key_hash`).
+    /// derivation of the name of a device address (`device_address_name`).
     #[must_use]
     pub fn of(account: &AccountId, device_key: &DeviceAuthPublicKey) -> Self {
-        let mut prefix = String::with_capacity(ADDRESS_NAME_BYTES + 1);
-        for part in [account.as_bytes(), &device_key_hash(device_key)] {
-            for byte in part {
-                // Writing to a `String` cannot fail.
-                let _ = write!(prefix, "{byte:02x}");
-            }
-            prefix.push(ADDRESS_SEPARATOR);
-        }
-        Self(prefix)
+        Self(format!(
+            "{}{NAME_SEPARATOR}",
+            device_address_name(account.as_bytes(), device_key)
+        ))
     }
 
     /// The text a store's range over its primary key starts at.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+/// The key part of the stored address of a session row, read from the text of
+/// the address: the account part and the key prefix, both as text.
+///
+/// It is not a [`SessionRecordKeyPrefix`] and aims no delete: it only tells a
+/// store which accounts and keys its rows name, in the format this module
+/// writes (`<account hex>.<key hash hex>.<device id>`). The device id is not
+/// read, so the answer is the same for every row a [`SessionRecordKeyPrefix`]
+/// range reaches.
+pub struct StoredAddressKey<'address> {
+    key_prefix: &'address str,
+}
+
+impl<'address> StoredAddressKey<'address> {
+    /// The key part of `address`, the text after the table's own name prefix, or
+    /// `None` when it does not start with two canonical 64-digit lower-case hex
+    /// parts, each ended by the separator. Whatever follows is the device id.
+    #[must_use]
+    pub fn parse(address: &'address str) -> Option<Self> {
+        let key_prefix = address.get(..KEY_PREFIX_BYTES)?;
+        let (account, key_hash) = key_prefix
+            .strip_suffix(NAME_SEPARATOR)?
+            .split_once(NAME_SEPARATOR)?;
+        (is_sha256_hex(account) && is_sha256_hex(key_hash)).then_some(Self { key_prefix })
+    }
+
+    /// The account part of this address.
+    #[must_use]
+    pub fn account_part(&self) -> &'address str {
+        self.key_prefix.get(..SHA256_HEX_LEN).unwrap_or_default()
+    }
+
+    /// The text of the [`SessionRecordKeyPrefix`] of this address's account and
+    /// key, with its ending separator.
+    #[must_use]
+    pub const fn key_prefix(&self) -> &'address str {
+        self.key_prefix
+    }
+}
+
+impl StoredAddressKey<'_> {
+    /// The account part of every address of `account`: its identifier in hex.
+    #[must_use]
+    pub fn account_part_of(account: &AccountId) -> String {
+        hex::encode(account.as_bytes())
     }
 }
 
@@ -390,3 +435,124 @@ mod import;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod stored_address_key_tests {
+    use super::*;
+    use crate::mothers;
+
+    /// The account of test mother A: oracle row `vector1.account_id` of
+    /// `tests/vectors/account_id_v2.txt`.
+    const ACCOUNT_A_HEX: &str = "6db3fbae3505b94f3bdf3b918903b22553dc7a04de2e8daa9273a18de667aaef";
+
+    fn account() -> AccountId {
+        *mothers::account_keys_a()
+            .expect("account keys")
+            .account_id()
+    }
+
+    /// The 64 digits of the key part of a real key, from the prefix that the
+    /// account and the key make.
+    fn key_part() -> String {
+        let prefix = SessionRecordKeyPrefix::of(&account(), &mothers::device_auth_public_key());
+        let (_, rest) = prefix.as_str().split_once('.').expect("two parts");
+        rest.strip_suffix('.')
+            .expect("ends in the separator")
+            .into()
+    }
+
+    fn address(account_part: &str, key_part: &str, rest: &str) -> String {
+        format!("{account_part}.{key_part}.{rest}")
+    }
+
+    #[test]
+    fn the_account_part_of_an_account_is_its_id_in_hex() {
+        assert_eq!(StoredAddressKey::account_part_of(&account()), ACCOUNT_A_HEX);
+    }
+
+    #[test]
+    fn the_key_of_an_address_is_the_prefix_the_account_and_key_make_under_any_id() {
+        let key = mothers::device_auth_public_key();
+        let prefix = SessionRecordKeyPrefix::of(&account(), &key);
+        for id in ["1", "12", "127"] {
+            let text = format!("{}{id}", prefix.as_str());
+            let parsed = StoredAddressKey::parse(&text).expect("a canonical address");
+            assert_eq!(parsed.key_prefix(), prefix.as_str(), "id {id}");
+            assert_eq!(parsed.account_part(), ACCOUNT_A_HEX, "id {id}");
+        }
+    }
+
+    /// A name that a range of the prefix reaches holds the key, whatever
+    /// follows the key part, so the held view and the delete never disagree.
+    #[test]
+    fn an_address_that_ends_after_the_key_part_still_holds_the_key() {
+        let text = address(ACCOUNT_A_HEX, &key_part(), "");
+        let parsed = StoredAddressKey::parse(&text).expect("the key part is canonical");
+        assert_eq!(parsed.key_prefix(), text);
+    }
+
+    #[test]
+    fn an_address_without_two_canonical_parts_holds_no_key() {
+        let (account_part, key_part) = (ACCOUNT_A_HEX.to_owned(), key_part());
+        let cases = [
+            ("empty", String::new()),
+            ("the account part alone", account_part.clone()),
+            (
+                "the account part and its separator",
+                format!("{account_part}."),
+            ),
+            ("one separator only", format!("{account_part}.{key_part}")),
+            (
+                "another byte ends the key part",
+                format!("{account_part}.{key_part}x"),
+            ),
+            (
+                "an upper case account part",
+                address(&account_part.to_ascii_uppercase(), &key_part, "1"),
+            ),
+            (
+                "an upper case key part",
+                address(&account_part, &key_part.to_ascii_uppercase(), "1"),
+            ),
+            (
+                "a non-hex digit in the account part",
+                address(&format!("g{}", &account_part[1..]), &key_part, "1"),
+            ),
+            (
+                "a non-hex digit in the key part",
+                address(&account_part, &format!("g{}", &key_part[1..]), "1"),
+            ),
+            (
+                "an account part of 63 digits",
+                address(&account_part[1..], &key_part, "1"),
+            ),
+            (
+                "an account part of 65 digits",
+                address(&format!("0{account_part}"), &key_part, "1"),
+            ),
+            (
+                "a key part of 63 digits",
+                address(&account_part, &key_part[1..], "1"),
+            ),
+            (
+                "a key part of 65 digits",
+                address(&account_part, &format!("{key_part}0"), "1"),
+            ),
+            (
+                "a separator inside the key part",
+                address(
+                    &account_part,
+                    &format!("{}.{}", &key_part[..32], &key_part[33..]),
+                    "1",
+                ),
+            ),
+            (
+                "a character that crosses the end of the key part",
+                format!("{account_part}.{}\u{20ac}", &key_part[..63]),
+            ),
+        ];
+        for (name, text) in cases {
+            assert!(StoredAddressKey::parse(&text).is_none(), "{name}");
+        }
+    }
+}

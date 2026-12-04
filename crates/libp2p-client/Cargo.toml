@@ -13,11 +13,9 @@ workspace = true
 
 # ADR 0028 section 2.4 and ADR 0004 section 3: the adapters implement the `port` traits of
 # `pigeon-sdk` over `libp2p` and the codecs of `pigeon-net`. `pigeon-crypto` gives the proofs they
-# sign, `pigeon-proto` the wire types, `pigeon-core` the padding buckets and `pigeon-platform` the
-# native timer (ADR 0004 section 4).
+# sign, `pigeon-proto` the wire types and `pigeon-platform` the native timer (ADR 0004 section 4).
 [dependencies]
 libp2p = { workspace = true }
-pigeon-core = { workspace = true }
 pigeon-crypto = { workspace = true }
 pigeon-net = { workspace = true }
 pigeon-platform = { workspace = true, features = ["tokio-timer"] }
@@ -25,6 +23,9 @@ pigeon-proto = { workspace = true }
 pigeon-sdk = { workspace = true }
 
 [dev-dependencies]
+# The padding buckets, accounts and records of the tests; no product code of the crate names
+# `pigeon-core` (ADR 0004 section 3, row `pigeon-libp2p-client` -> `pigeon-core`).
+pigeon-core = { workspace = true }
 # The Argon2 group holder of `pigeon-crypto` exists only under its `test-support`
 # feature outside crypto's own unit tests: this entry compiles it into every test
 # build of this package, so a test that derives outside the nextest group

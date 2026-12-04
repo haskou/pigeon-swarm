@@ -13,8 +13,10 @@
 //! [`account_part`]: SenderDeviceAddress::account_part
 //! [`key_hash_part`]: SenderDeviceAddress::key_hash_part
 
+use pigeon_crypto::hex;
+
 use crate::error::{MailboxError, StoreError};
-use crate::mailbox_names::{hex, unhex};
+use crate::record_hex::unhex;
 
 /// The account part of a [`SenderDeviceAddress`]: the 32 bytes of the sender's
 /// `AccountId`. A named type only, so that it cannot stand where the device
@@ -77,7 +79,11 @@ impl SenderDeviceAddress {
     #[must_use]
     pub fn from_parts(account_id: SenderAccountId, device_key_hash: SenderDeviceKeyHash) -> Self {
         Self {
-            text: format!("{}.{}", hex(&account_id.0), hex(&device_key_hash.0)),
+            text: format!(
+                "{}.{}",
+                hex::encode(&account_id.0),
+                hex::encode(&device_key_hash.0)
+            ),
             account_id,
             device_key_hash,
         }

@@ -169,12 +169,25 @@ class PendingInClosedMilestoneCase(unittest.TestCase):
                  {"id": "PS-029", "epic": "Gate", "milestone": "M1.6", "status": "review"}]
         self.assertEqual(check_flows.closed_from_kw(cards), {"M0"})
 
+    def test_open_gate_card_in_the_last_slice_keeps_the_milestone_open_in_either_order(self):
+        done = {"id": "PS-1343", "epic": "Gate", "milestone": "M1.5", "status": "done"}
+        open_card = {"id": "PS-029", "epic": "Gate", "milestone": "M1.5", "status": "review"}
+        self.assertEqual(check_flows.closed_from_kw([done, open_card]), set())
+        self.assertEqual(check_flows.closed_from_kw([open_card, done]), set())
+
+    def test_every_gate_card_of_the_last_slice_done_closes_the_milestone(self):
+        cards = [{"id": "PS-1343", "epic": "Gate", "milestone": "M1.5", "status": "done"},
+                 {"id": "PS-029", "epic": "Gate", "milestone": "M1.5", "status": "done"},
+                 {"id": "PS-929", "epic": "Gate", "milestone": "M1.2", "status": "review"}]
+        self.assertEqual(check_flows.closed_from_kw(cards), {"M1"})
+
     def test_closed_from_kw_json_uses_done_gate_cards(self):
         cards = [{"id": "PS-019", "epic": "Gate", "milestone": "M0", "status": "done"},
                  {"id": "PS-029", "epic": "Gate", "milestone": "M1", "status": "review"},
                  {"id": "PS-022", "epic": "Identity", "milestone": "M1", "status": "done"}]
         self.assertEqual(check_flows.closed_from_kw(cards), {"M0"})
-        kw = tmpfile(".json", json.dumps(cards + [{"id": "PS-038", "epic": "Gate", "milestone": "M1", "status": "done"}]))
+        closed_m1 = [dict(card, status="done") if card["id"] == "PS-029" else card for card in cards]
+        kw = tmpfile(".json", json.dumps(closed_m1))
         code, out = run(BASE, FIX / "e2e_ok", "--kw-json", str(kw))
         self.assertEqual(code, 1)
         self.assertIn("pending-in-closed: F04", out)

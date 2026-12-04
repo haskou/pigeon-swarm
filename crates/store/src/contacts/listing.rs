@@ -13,15 +13,15 @@
 //! the result is a lookup key and never trust: the caller verifies both
 //! records again when it uses the contact.
 
-use std::fmt::Write as _;
-
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::identity_records::identity_doc::account_of_doc;
 use pigeon_proto::identity_records::{IdentityDoc, Signed};
 
-use super::{ContactRecord, NAME_PREFIX, name_of_account_bytes, record_name};
+use super::{ContactRecord, NAME_PREFIX, malformed, name_of_account_bytes, record_name};
 use crate::database::Database;
-use crate::error::{ContactError, StoreError};
+#[cfg(doc)]
+use crate::error::ContactError;
+use crate::error::StoreError;
 
 /// The accounts this profile holds a contact of, one entry per stored contact in
 /// row name order, for the sweep of revoked-key sessions at the open of a
@@ -40,31 +40,16 @@ pub fn stored_account_ids(
     let names = database.names_with_prefix(NAME_PREFIX)?;
     let mut accounts = Vec::with_capacity(names.len());
     for name in names {
-        if let Some(record) = database.get(&name)? {
-            accounts.push(account_of_record(&name, &record));
-        }
+        let Some(record) = database.get(&name)? else {
+            continue;
+        };
+        accounts.push(account_of_record(&name, &record));
     }
     Ok(accounts)
 }
 
-/// `account_id` in lower case hex (64 digits): the end of the name of every
-/// record the store keeps for one contact.
-pub(crate) fn account_hex(account_id: &AccountId) -> String {
-    hex_of_account_bytes(account_id.as_bytes())
-}
-
-/// The account bytes `bytes` in lower case hex, so one account has one name.
-pub(super) fn hex_of_account_bytes(bytes: &[u8; ACCOUNT_ID_LEN]) -> String {
-    let mut hex = String::new();
-    for byte in bytes {
-        // Writing to a `String` cannot fail.
-        let _ = write!(hex, "{byte:02x}");
-    }
-    hex
-}
-
 /// The account of the stored contact whose record name ends in `account_hex`
-/// (see [`account_hex`]), or `None` when no contact is stored under that name.
+/// (see [`super::account_hex`]), or `None` when no contact is stored under that name.
 /// Another record that is kept per contact finds the account it belongs to
 /// this way: an [`AccountId`] is never parsed back from its digits. The
 /// account is the one [`account_of_record`] finds, so a row whose document
@@ -79,11 +64,7 @@ pub(crate) fn account_of_contact_named(
     database: &Database,
     account_hex: &str,
 ) -> Result<Option<AccountId>, StoreError> {
-    let name = format!("{NAME_PREFIX}{account_hex}");
-    database
-        .get(&name)?
-        .map(|record| account_of_record(&name, &record))
-        .transpose()
+    account_of_row(database, &format!("{NAME_PREFIX}{account_hex}"))
 }
 
 /// The account of the contact stored under the name of `claim` (the account
@@ -106,10 +87,15 @@ pub fn held_account_of_claim(
     database: &Database,
     claim: &[u8; ACCOUNT_ID_LEN],
 ) -> Result<Option<AccountId>, StoreError> {
-    let name = name_of_account_bytes(claim);
+    account_of_row(database, &name_of_account_bytes(claim))
+}
+
+/// The account of the row `name`, or `None` when no row has that name: the one
+/// read of a single row that both lookups share.
+fn account_of_row(database: &Database, name: &str) -> Result<Option<AccountId>, StoreError> {
     database
-        .get(&name)?
-        .map(|record| account_of_record(&name, &record))
+        .get(name)?
+        .map(|record| account_of_record(name, &record))
         .transpose()
 }
 
@@ -130,16 +116,13 @@ pub fn held_account_of_claim(
 pub(super) fn account_of_record(name: &str, record: &[u8]) -> Result<AccountId, StoreError> {
     let contact = ContactRecord::decode(record)?;
     let document_bytes = contact.identity_doc().bytes();
-    let document = Signed::<IdentityDoc>::decode(document_bytes)
-        .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?;
+    let document = Signed::<IdentityDoc>::decode(document_bytes).map_err(|_| malformed())?;
     if *document.fields.identity_pq_public_key != *contact.identity_pq().as_bytes() {
-        return Err(StoreError::Contact(ContactError::ContactMalformed));
+        return Err(malformed());
     }
-    let account_id = account_of_doc(document_bytes)
-        .map_err(|_| StoreError::Contact(ContactError::ContactMalformed))?;
-    if record_name(&account_id) == name {
-        Ok(account_id)
-    } else {
-        Err(StoreError::Contact(ContactError::ContactMalformed))
+    let account_id = account_of_doc(document_bytes).map_err(|_| malformed())?;
+    if record_name(&account_id) != name {
+        return Err(malformed());
     }
+    Ok(account_id)
 }

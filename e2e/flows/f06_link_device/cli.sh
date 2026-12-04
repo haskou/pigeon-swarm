@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Flow F06, CLI step (e2e/flows.yaml, PS-698, card PS-1329): link a second
+# Flow F06, CLI step (e2e/flows.yaml): link a second
 # device to an account through the two real commands `pigeon-cli link-device`
 # and `pigeon-cli approve-link` in two CLI containers, against a real
 # `pigeon-node` container on an internal network. `run.sh` of this directory runs
@@ -41,10 +41,10 @@
 #      one, and `devices` lists two active devices on both, each with its own
 #      row marked `(this device)`.
 #   5. The canary scan: the seed, the three passwords and the keys the seed
-#      derives (the oracle of PS-171) are in none of the CLI's output, the
-#      saved `docker inspect` (arguments and environment), the node's logs and
-#      disk, the profile volumes or the captured traffic, and the linking code
-#      is in none of the places that must not hold it, after a control that
+#      derives (e2e/harness/derive_oracle.py) are in none of the CLI's output,
+#      the saved `docker inspect` (arguments and environment), the node's logs
+#      and disk, the profile volumes or the captured traffic, and the linking
+#      code is in none of the places that must not hold it, after a control that
 #      finds a planted copy in each place.
 # The code goes to `approve-link` by standard input only; no password, code or
 # answer is ever an argument or an environment variable. Three codes are

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flows F06 and F07, CLI step (PS-1329): the canary scan and its planted
+# Flows F06 and F07, CLI step: the canary scan and its planted
 # controls. Functions only, sourced by `cli.sh` after `flow.sh`, whose variables
 # and runners they use, and which sources e2e/harness/flow_scan.sh (scan_place,
 # scan_control, collect_run_output).

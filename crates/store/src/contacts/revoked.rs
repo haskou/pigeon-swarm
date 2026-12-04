@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 
+use super::malformed;
 use crate::error::{ContactError, StoreError};
 
 /// The most revoked keys one contact keeps: 1024, the same value as
@@ -72,7 +73,7 @@ impl RevokedKeys {
         if ascending && entries.len() <= MAX_REVOKED_KEYS {
             Ok(Self(entries))
         } else {
-            Err(StoreError::Contact(ContactError::ContactMalformed))
+            Err(malformed())
         }
     }
 

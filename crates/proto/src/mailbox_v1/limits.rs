@@ -12,7 +12,7 @@ use crate::identity_records::CLASSICAL_SIGNATURE_BYTES;
 pub use crate::identity_records::{ACCOUNT_ID_BYTES, MAX_DEVICE_ID};
 pub use crate::limits::{
     CHALLENGE_NONCE_BYTES, MAILBOX_ID_BYTES, MAILBOX_PUBLIC_KEY_BYTES, MAX_BLOB_BYTES,
-    MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES, MAX_RESPONSE_BYTES,
+    MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES, MAX_RESPONSE_BYTES, MIN_INTRO_BLOB_BYTES,
 };
 
 /// A mailbox write public key: a canonical libsignal Curve25519 key, the

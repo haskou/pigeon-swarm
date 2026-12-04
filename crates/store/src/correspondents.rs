@@ -18,10 +18,10 @@
 pub mod trust;
 
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
+use pigeon_crypto::hex;
 
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{ContactError, StoreError};
-use crate::mailbox_names::hex;
 
 /// The prefix of a correspondent record name; the account id in lower-case
 /// hex follows.
@@ -126,5 +126,5 @@ pub fn record_name(account_id: &AccountId) -> String {
 /// The name of the record of the account whose id is `bytes`: one name per
 /// account, the lower-case hex of exactly its 32 bytes.
 fn record_name_of(bytes: &[u8; ACCOUNT_ID_LEN]) -> String {
-    format!("{NAME_PREFIX}{}", hex(bytes))
+    format!("{NAME_PREFIX}{}", hex::encode(bytes))
 }

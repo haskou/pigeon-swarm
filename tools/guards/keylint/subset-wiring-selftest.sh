@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free control of the package-subset wiring of the keylint passes (card PS-1396, SL-HOLD-SPEED2 items 3 to 6; the debt of the
-# review SL-PS1396-REV r1: the wiring had no planted control; ported to the stage recipes by PS-1137). The sequence of lib.sh runs
+# Docker-free control of the package-subset wiring of the keylint passes. The sequence of lib.sh runs
 # the `workspace` stage and the `merge` stage here against a fake `cargo` and a fake helper that only log their command lines, and the
 # log is judged. The controls of the merge (`keylint_merge_controls`) need the real helper and are the merge stage's own: here they are
 # a stub, and so are the stages that build or lint, which are not asked for.

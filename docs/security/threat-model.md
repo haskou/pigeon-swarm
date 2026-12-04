@@ -46,7 +46,7 @@ The claim table below says what each actor can learn and what it cannot.
 | Anyone who can read the name key of a network | For each name, the list of accounts that chose "findable by name" for it in that network (`HandleEntry` of each: name, `AccountId`, identity key), i.e. a directory of the names in use; names can be tried one by one, there is no list-all of names | Accounts that did not publish in that network, or published for full-handle lookup only (state 2) |
 | Node serving a search by name, in any network the client queries | The name key searched, and with it the name: the key is a hash, but a guessed name is confirmed by hashing it; and when; also in a network where nobody published it. The client queries only the network the search was opened from unless the user chooses others (not built yet) | Who asked, if the client uses the same path as other reads |
 | Node serving a handle lookup, in any network the client queries | The index key, and with it the handle looked up: the key is a hash, but anyone who can guess the name and knows the suffix confirms the guess. This happens **also in a network where the target did not publish**: the lookup there finds nothing but still sends the key. The client therefore queries only the network the search was opened from, unless the user chooses others (not built yet) | Who asked, if the client uses the same path as other reads; the content of any conversation |
-| Attacker trying to squat or impersonate | Create an identity whose handle has the same `name`; try to match a victim's suffix, which would cost about 2^80 key generations (impractical), or only the 4-character display prefix (about 2^20, cheap, so the prefix is a convenience, not a proof); **appear as plain `alice`** where the real owner did not publish a handle, or where the client has not seen them, because the bare name is shown when the client sees no duplicate; fill the 8 slots of a full-handle key, or the 32 slots of a name key (cheap, because the name key has no suffix: the real account may then be missing from a search by name; not built yet); enumerate a name only by guessing `name#SUFFIX`, since there is no list-all. **Replay:** an old entry still inside its 90 days can be served by a node that never saw the newer entry or its withdrawal, so a client that reaches only such nodes sees a stale name until that entry expires (at most 90 days from its `published_at`) | Take over an existing `AccountId`, forge or alter an entry, produce a full-handle collision, or pass the safety-number check. Each holds only against a classical attacker; for an attacker with a quantum computer, see [threat model §2.12](#212-an-attacker-with-a-quantum-computer-open-residuals) |
+| Attacker trying to squat or impersonate | Create an identity whose handle has the same `name`; try to match a victim's suffix, which would cost about 2^80 key generations (impractical), or only the 4-character display prefix (about 2^20, cheap, so the prefix is a convenience, not a proof); **appear as plain `alice`** where the real owner did not publish a handle, or where the client has not seen them, because the bare name is shown when the client sees no duplicate; fill the 8 slots of a full-handle key, or the 32 slots of a name key (cheap, because the name key has no suffix: the real account may then be missing from a search by name; not built yet); **fill a node's share for handle entries in one network** with many accounts (one account holds at most 192 records there at the default, so a GiB of share takes about 732 accounts, one key generation each, and about 26 s of signing; while it is full, that node refuses new handles and renames in that network, held entries are still found and renewed; stated residual, closed by the username implementation before Gate M2, which counts these accounts against the node's identity limits; not built yet); enumerate a name only by guessing `name#SUFFIX`, since there is no list-all. **Replay:** an old entry still inside its 90 days can be served by a node that never saw the newer entry or its withdrawal, so a client that reaches only such nodes sees a stale name until that entry expires (at most 90 days from its `published_at`) | Take over an existing `AccountId`, forge or alter an entry, produce a full-handle collision, or pass the safety-number check. Forging or altering an entry is out of reach for an attacker with a quantum computer too, because every entry carries an `XEdDSA` and an ML-DSA-87 signature and a verifier requires both (not built yet). The other three hold only against a classical attacker; for an attacker with a quantum computer, see [threat model §2.12](#212-an-attacker-with-a-quantum-computer-open-residuals) |
 
 **Not built.** The rows of the swarm node, the bridge node, the node host, the members and administrators of two networks, the member node of a private network, the network scanner, whoever controls an announced address, and the six rows about handles and names state a design with no code yet. [The node guide](../guide/node.md) says that swarm storage, private networks and governance are not part of the node, and no client publishes a handle. The rows of the gateway node, the node of a linking code, the node that holds an intro queue, the node that serves a fetch and the malicious node describe built surfaces.
 
@@ -1033,6 +1033,25 @@ These are the mitigations that the rows below cite by name.
   then withdraws the code at the node, and the existing device provisions a code at most once; fetching the bundle
   from the node is not limited, so a racing observer cannot lock the user out.
 - **M-paste-warning:** the existing device warns that a code someone sent must never be pasted.
+- **M-seed-warning:** the linking screens say that the seed is the whole account, that it must never be given to
+  anyone, and that only a new account takes it back (decision of 2026-10-24,
+  [ADR 0025 §10, "After a link"](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)). Built: `SEED_WARNING`
+  in `crates/cli/src/commands/linking/screens.rs`. The existing device shows it inside the "Send your account to this
+  device?" question (`send_question`), and the new device shows it on its code screen. When a linking fails after the
+  send, the existing device says that the seed cannot be called back (`SENT_NOTE`, same file).
+
+**After the link: the notice on the other devices (M-notice).** Decision of 2026-10-24
+([ADR 0025 §10, "After a link"](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)); how it works is
+[ADR 0027](../adr/0027-own-device-list-change-notice.md). Every device compares each verified `DeviceList` of its own
+account with the devices it has already seen. When a key is added or a device is removed, and this device did not make
+that change, it raises a notice that stays until the user answers it
+([ADR 0027 §2.4](../adr/0027-own-device-list-change-notice.md#24-the-notices)). Built: the SDK raises and stores the
+notice and hands it out through `Profile::own_device_events` and `Profile::pending_own_device_notices`
+(`crates/sdk/src/profile/devices/own_observation/queries.rs`;
+[ADR 0027 §2.5](../adr/0027-own-device-list-change-notice.md#25-where-the-code-lives-and-the-event-every-front-end-gets)).
+The CLI prints every pending notice each time a command opens the profile (`crates/cli/src/notices.rs`). The notice
+screen of the client is not built yet: the card "notice screen in the client", milestone M4, before Gate M4
+([ADR 0027 §4, R1](../adr/0027-own-device-list-change-notice.md#4-residual-risks)).
 
 What none of these can do: the existing device cannot tell whose hands the new device is in. Every check above proves
 that the code, the bundle and the key are consistent with each other, and none proves that the new device belongs to
@@ -1046,15 +1065,21 @@ account number ([ADR 0025 §10, linking step 3](../adr/0025-device-linking-bundl
   printed or on-screen "log in here" QR. Because the new device is the attacker's, every consistency check passes:
   the fingerprint, the hash and the check code are all computed from the attacker's genuine bundle.
 - *Mitigation today:* M-code-shape (a code that is not fresh or was used is refused; the 2-minute window means the
-  attacker must be live), M-ask and M-gate. The user must unlock their own device, and the attacker never sees the
-  password. On the paste path M-check-code is required, but see attack 3 for why it does not protect here.
+  attacker must be live), M-ask, M-seed-warning and M-gate. The user must unlock their own device, and the attacker
+  never sees the password. On the paste path M-check-code is required, but see attack 3 for why it does not protect
+  here.
 - *Residual risk (security-lead assessment: high):* on the QR path the user can press Send without comparing the check
-  code, because the spec only requires the comparison on the paste path. A user who scans a QR that is not on a device
-  in their hands passes every automatic check. What remains is the user reading "Send your account to this device?" and
-  declining.
-- *Proposed follow-up (not in the spec today):* require the check-code confirmation on the QR path as well, so that
-  the user must look at a second device they hold; and show on the confirmation screen the origin of the code (scanned
-  or pasted) and what the answer gives away. Needs a project-owner decision, because it changes a decided row ("Text invitation code and check code").
+  code, because the comparison is required only on the paste path. A user who scans a QR that is not on a device in
+  their hands passes every automatic check. What remains is the user reading "Send your account to this device?" and
+  the seed warning, and saying no.
+- *Decided on 2026-10-24, not a proposal:* the check code stays optional on the QR path. Step 2 shows it there and
+  requires it only on the paste path
+  ([ADR 0025 §10, "After a link"](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps); decision row
+  "Revoked devices, linking notices and prekey refresh", point 2, in
+  [ADR 0025 §11](../adr/0025-device-linking-bundle.md#11-decision-rows)). The residual above is the accepted cost of
+  that decision. Requiring the comparison on the QR path would reverse it, so it needs a new decision.
+- *Proposed follow-up (not in the spec today):* show on the confirmation screen where the code came from (scanned or
+  pasted).
 
 **Attack 2: lookalike check codes and partial checks.**
 
@@ -1075,9 +1100,10 @@ account number ([ADR 0025 §10, linking step 3](../adr/0025-device-linking-bundl
   Pairs of similar glyphs that Crockford keeps (`5` and `S`, `8` and `B`, `2` and `Z`) can still be misread. The prompt,
   as the spec words it, is a yes-or-no question ("does the new device show the same code?"), which invites a quick
   "yes".
-- *Proposed follow-up (not in the spec today):* make the user type or pick the code instead of answering yes or no, so
-  that all 16 characters are compared by construction; and fix the grouping and the glyph set in the UI copy item.
-  Neither is a spec requirement now.
+- *Decided on 2026-10-24, not a proposal:* the user is not made to type or pick the whole code
+  ([ADR 0025 §10, "After a link"](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)). The residual above
+  is the accepted cost of that decision; reversing it needs a new decision.
+- *Proposed follow-up (not in the spec today):* fix the grouping and the glyph set in the UI copy item.
 
 **Attack 3: a code pasted from a chat or an email (no proximity).**
 
@@ -1106,16 +1132,20 @@ account number ([ADR 0025 §10, linking step 3](../adr/0025-device-linking-bundl
 - *Mitigation today:* the password or presence gate, which nobody can do on the victim's behalf; the order "scan,
   check, confirm, send" with no continue-anyway, and the gate in the core/SDK operation, so no front end offers a faster
   path that skips it ([ADR 0025 §10, linking step 2](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)). The spec does not claim
-  that the 2-minute expiry reduces pressure; it exists to bound replay.
+  that the 2-minute expiry reduces pressure; it exists to bound replay. The question itself states the consequence:
+  the seed is the whole account, never to be given to anyone, and only a new account takes it back (M-seed-warning).
+  After a successful phish, the user's other devices raise a notice that a device was added (M-notice).
 - *Residual risk (high):* nothing in the spec limits what a user does when told to act fast. The password gate proves
-  that the owner is present, not that the owner understands what is sent. The spec fixes the question "Send your
-  account to this device?" and not what the screen says about the consequence (full control of the account, no
-  take-back). No cooldown, no second device notified, and no later alert exist in the spec: after a successful phish
-  the other devices and the contacts are not told that a seed holder exists, and section 2.6 shows revocation does not
-  stop that holder.
-- *Proposed follow-up (not in the spec today):* the confirmation text states the consequence and that it cannot be
-  undone; the UI never shows a countdown on the existing device; a notice on every other linked device when a link
-  completes. Each needs a spec decision and a UX item.
+  that the owner is present, not that the owner understands what is sent, and a user under pressure can skip the
+  warning. There is no cooldown, and the contacts are not told. The notice on the other devices detects the link; it
+  does not prevent it. The seed holder acts first, and the only remedy is a new account
+  ([ADR 0027 §4, R1 "Detection, not prevention"](../adr/0027-own-device-list-change-notice.md#4-residual-risks);
+  [ADR 0001 §2.5.2](../adr/0001-seed-and-identity-derivation.md#252-recovery)); section 2.6 shows revocation does not
+  stop that holder. The notice can also come late or never: a device sees the change only when a list that carries it
+  reaches the device, and an attacker who controls every node the device reaches can hold the list back
+  ([ADR 0027 §4, R2 "Lag and withholding"](../adr/0027-own-device-list-change-notice.md#4-residual-risks)).
+- *Proposed follow-up (not in the spec today):* the UI never shows a countdown on the existing device. It needs a spec
+  decision and a UX item.
 
 **Attack 5: the new device spoofs the UI.**
 
@@ -1124,7 +1154,8 @@ account number ([ADR 0025 §10, linking step 3](../adr/0025-device-linking-bundl
   been sent, the right account number at step 3. A variant is a fake screen that asks the user to type the seed
   ("recover your account") instead of linking.
 - *Mitigation today:* the screens that decide are on the existing device, which the attacker does not draw: M-ask,
-  M-check-code, M-gate. The check code is computed from the bundle the existing device fetched, not from anything the new
+  M-check-code, M-gate. The existing device's question also says that the seed must never be given to anyone
+  (M-seed-warning). The check code is computed from the bundle the existing device fetched, not from anything the new
   device sends. The seed is not typed in linking: the flow of
   [ADR 0025 §10, step 2](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps) sends it as a libsignal message, so this follows from
   the flow and is not an explicit spec sentence. The user types the seed only in recovery and in "Check my paper copy"
@@ -1132,20 +1163,30 @@ account number ([ADR 0025 §10, linking step 3](../adr/0025-device-linking-bundl
 - *Residual risk (high for the seed-typing variant, otherwise as attack 1):* nothing the new device shows can be
   trusted, and the spec places no weight on it. The check code the attacker's screen shows is correct by
   construction, so it is not evidence of anything. A user who types the seed into a look-alike receives no protection
-  from the linking design at all: the spec does not state anywhere that Pigeon Swarm never asks for the seed outside
-  recovery on the user's own app, and web look-alikes are a risk of the origin (section 2.7).
-- *Proposed follow-up (not in the spec today):* a line on the recovery and linking screens that says the seed is typed
-  only into the app the user installed from the official source, and never on request of another person; for the web,
-  the reproducible bundle and trusted origin already recommended in section 2.7. No attestation of the new device
+  from the linking design at all. The linking screens say the seed must never be given to anyone, but the recovery
+  screens do not, and no screen says that the seed is typed only into the user's own app. Web look-alikes are a risk
+  of the origin (section 2.7).
+- *Proposed follow-up (not in the spec today):* a line on the recovery screens that says the seed is never given to
+  anyone, and a line on the recovery and linking screens that says the seed is typed only into the app the user
+  installed from the official source; for the web, the reproducible bundle and trusted origin already recommended in
+  section 2.7. No attestation of the new device
   exists, and none is proposed: it would need a trusted hardware root the spec does not have.
 
 **Summary of proposals.** None of these is a rule today; each needs a project-owner decision on the spec and a work item.
 
-1. Require the check-code confirmation on the QR path (attack 1).
-2. Make the user type or pick the whole code instead of a yes/no (attack 2).
-3. Show the paste warning and an origin note on the confirmation screen (attack 3).
-4. State the consequence on the confirmation screen; notify the other linked devices when a link completes (attack 4).
-5. Say on the screens that the seed is never requested by another person (attack 5).
+1. Show where the code came from (scanned or pasted) on the confirmation screen (attack 1).
+2. Fix the grouping and the glyph set of the check code in the UI copy (attack 2).
+3. Show the paste warning on the confirmation screen, next to the check code (attack 3).
+4. Never show a countdown on the existing device (attack 4).
+5. Say on the recovery screens that the seed is never given to anyone, and on the recovery and linking screens that it
+   is typed only into the app installed from the official source (attack 5).
+
+**Decided on 2026-10-24, no longer proposals**
+([ADR 0025 §10, "After a link"](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)). Built: the other
+devices are notified (M-notice), and the linking screens state the consequence and that the seed must never be given to
+anyone (M-seed-warning). Decided against: the check code stays optional on the QR path (attack 1), and the user is not
+made to type or pick the whole code (attack 2). The residuals of attacks 1 and 2 are the accepted cost; changing either
+needs a new decision.
 
 ### 2.11 Device linking: the temporary bundle, its node and the provisioning
 
@@ -1203,11 +1244,14 @@ one-to-one messages is protected against recorded traffic (PQXDH, then the Tripl
 [ADR 0012 §2.6](../adr/0012-crypto-agility-and-pq-roadmap.md#26-one-to-one-chats-stage-q0)); community content is not,
 yet (stage Q1, [ADR 0012 §2.5](../adr/0012-crypto-agility-and-pq-roadmap.md#25-stages-of-the-post-quantum-roadmap)).
 The `IdentityDoc`, the `DeviceList` and the `Profile` carry an `XEdDSA` and an ML-DSA-87 signature, and a verifier
-requires both ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). The `AccountId`
+requires both ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). The
+`HandleEntry` is designed the same way, with both signatures required, but is not built yet
+([ADR 0012 §10.6](../adr/0012-crypto-agility-and-pq-roadmap.md#106-dual-signatures-stage-q2)). The `AccountId`
 commits to the ML-DSA-87 key as well as to the classical one
 ([ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account)), so a contact that holds an
-`AccountId` holds the post-quantum key with it. Eight things this does not close are recorded here, in the form of
-section 2.9: what the attacker can do, the bound today, and what closes it. The items PQ-7, PQ-16 and PQ-18 are those of
+`AccountId` holds the post-quantum key with it. Eight items are recorded here, in the form of section 2.9: what the
+attacker can do, the bound today, and what closes it. Seven of them are open. The eighth, "Forgery or withdrawal of
+handle entries", is closed by the design and waits only for the code that builds it. The items PQ-7, PQ-16 and PQ-18 are those of
 [ADR 0012 §4](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work). The page does not claim more than
 the bound.
 
@@ -1310,38 +1354,23 @@ the bound.
 
 **Forgery or withdrawal of handle entries.**
 
-- *Attacker:* the same attacker, against an account's username. A `HandleEntry` carries the account's classical
-  identity key and the hash of its PQ key (`pq_key_hash`), and is signed by the classical key alone
-  (not built yet), and it stays
-  classical: its forgery column reads "Open"
-  ([ADR 0012 §1.3, row "Handle entries, mailbox proofs"](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory);
-  [ADR 0012 §5, question Q6](../adr/0012-crypto-agility-and-pq-roadmap.md#5-decided-values-q1-to-q9)).
-  The attacker who derived that private key can therefore sign valid entries and withdrawals for the account in every
-  network the account belongs to: withdraw its entries, so that a lookup finds the handle withdrawn and a search by
-  name no longer lists it; publish names the user did not choose, also in a network where the user chose not to
-  publish, which makes the account findable and its networks linkable by name there
-  ([threat model §3.1](#31-risks-and-points-to-verify)); or publish an entry with the highest `version`
-  the counter holds, which the account's own later entries under that key cannot exceed, so nodes refuse them for as
-  long as they keep that version, at least 90 days after its `published_at`
-  (not built yet). The attacker needs no full-handle
-  collision for any of this. The lock-out by `version` is an inference from the verifier rules of the username design, which is not built yet, and the
-  retention rule of the username design, which is not built yet, not a separate statement of the spec or of ADR 0012.
-- *Bound today:* the attacker must hold a quantum computer. A forged entry still names the account's own `AccountId`,
-  because the verifier checks that it is the hash of the identity key and the `pq_key_hash` in the entry
-  (not built yet), so it cannot
-  make a lookup lead to another account: the harm is to the account's name, to whether it is found, and to the
-  networks where it appears by name. Contacts are pinned by `AccountId`, and links, QR codes and invitations carry the
-  full `AccountId` and never go through a lookup by handle
-  (not built yet). What the
-  attacker can do with the account beyond its name is the first two residuals of this section.
-- *Closes it:* nothing in ADR 0012. `HandleEntry` stays classical by the project-owner decision of question Q6, and no item of
-  the roadmap covers it
+- *Attacker:* the same attacker, against an account's username. It derives the account's classical identity key and
+  tries to sign entries and withdrawals for the account: withdraw its entries, publish names the user did not choose
+  (also in a network where the user chose not to publish), or publish an entry with the highest `version`, so that the
+  account's own later entries under that key are refused for at least 90 days (not built yet).
+- *Bound today:* no handle record exists in code. The design gives every `HandleEntry`, entry or withdrawal, an
+  `XEdDSA` and an ML-DSA-87 signature by the account's identity keys, and a verifier requires both
+  ([ADR 0012 §10.6](../adr/0012-crypto-agility-and-pq-roadmap.md#106-dual-signatures-stage-q2)). The entry carries
+  the ML-DSA-87 key, and the verifier checks that the two keys hash to the entry's `AccountId` before any signature.
+  So the classical key is not enough: the attacker would also need the ML-DSA-87 key, which comes from the seed. An
+  entry signed with keys of the attacker's own names another account and is refused before any signature. Pointing a
+  handle at a key set of its own still needs an 80-bit `AccountId` match
+  ([ADR 0012 §1.3, row "Handle entries, mailbox proofs"](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory)).
+- *Closes it:* the dual-signed design of the handle entry
   ([ADR 0012 §10.6](../adr/0012-crypto-agility-and-pq-roadmap.md#106-dual-signatures-stage-q2);
-  [ADR 0012 §4](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). An ML-DSA-87 signature (4 627 bytes) does
-  not fit in the limit of a `HandleEntry`, which is the exact maximum of its encoding, 459 bytes of fields
-  (not built yet;
-  [ADR 0012 §2.8, "Size check against the spec"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)),
-  so closing it needs a new decision on the record and its limit.
+  [ADR 0012 §5, question Q6](../adr/0012-crypto-agility-and-pq-roadmap.md#5-decided-values-q1-to-q9)) and the username
+  implementation that builds it (the record, its refusal order and the node limits), before Gate M2. Until that
+  implementation lands, no handle entry exists to forge.
 
 **Mailbox and intro-queue proofs.**
 
@@ -1373,7 +1402,7 @@ the bound.
   intro queue, the loss of the first messages of strangers, of the fallback messages of contacts and of the sibling
   grants of a rotation, which have no recovery in v1 (section 2.6). The lock-out at the highest version is an
   inference from the version rule and the tombstone of ADR 0021 §2.3.1, not a separate statement of the spec or of
-  ADR 0012, as the lock-out of the handle row above is.
+  ADR 0012.
 - *Closes it:* the intro-queue second-signature work, before Gate M2, and the crypto-agility review work (PQ-16), before
   Gate M5 (planned work, not built yet; [ADR 0012 §8, R17](../adr/0012-crypto-agility-and-pq-roadmap.md#8-residuals-and-abuse-cases)). The first makes the intro read and the intro confirm
   carry a second signature by the account's ML-DSA-87 identity key. The second is the closer of the mailbox proofs
@@ -1712,7 +1741,7 @@ A bullet that begins *Not built* is about a surface with no code yet.
 - *Not built.* Full replication in small networks multiplies storage by N. Quotas limit it, and the partial replica is visible in the UI.
 - Storage abuse in the public network: mitigated with quotas, request limits and a cryptographic write permission per mailbox (ADR 0021, Accepted (design)): a node stores a blob in a mailbox only with a signature by that mailbox's write key, which only the correspondents the owner accepted hold, and strangers reach a device only through its intro queue, one blob per single-use ticket under a rate limit. The scheme is a custom construction reviewed by the security lead. Intro blobs have a storage budget of their own, so they never take the mailbox quota. Residuals: a correspondent who leaks the write key or spams with it (spam until the owner rotates it; one shared key per mailbox, so the spammer cannot be singled out); an attacker with many source prefixes who uses up a device's intro limit for up to an hour, or fills a node's intro storage budget through queues it never reads (at least 60 source prefixes are needed at the default quota without a restart, and `ceil(60 MiB / (1 MiB + R x 256 KiB))` after `R` restarts within 30 days, each prefix holding at most 1/64 of the budget over all queues and a quarter of one queue; a node restart empties the in-memory prefix tables: the blobs it restores count as one unknown-source share that scales every prefix allowance down, never below 256 KiB, so a prefix gains at most 256 KiB per restart, node-wide and in one queue, [ADR 0021 §2.7.1](../adr/0021-mailbox-write-permission.md#271-a-strangers-first-message-the-intro-queue-values-and-rules) and ADR 0021 section 4), so real strangers, and contacts that lost their write key, cannot reach any device through that node; each such blob lasts at most 30 days (the intro expiry), so the fill lasts only while the attacker keeps writing within the limits (contacts with a valid key are not affected in storage, linking keeps its reserve, and all share the node-wide connection limits); a node in two networks that copies a registration and its blobs across them (no network is bound into either; bridge nodes are not built).
 - *Not built.* The identity is the same in all its networks, so whoever shares two networks with you can correlate them (accepted). A username published in several networks makes that link human-readable; publication is per network and off by default (not built yet, [threat model §2](#2-attacker-classes)).
-- *Not built.* Usernames: the 80-bit suffix of `name#SUFFIX` makes a deliberate full-handle collision impractical for a classical attacker. Against a classical attacker the remaining risk is display: clients show the bare name when they see no duplicate, so an impersonator in a network where the real owner did not publish a handle appears as plain `alice`. Mitigations: every unverified account is labelled unverified, contacts are pinned by `AccountId`, links, QR codes and invitations carry the `AccountId`, and the safety number is the verification (not built yet). The collision bound and the verification hold only against a classical attacker; an attacker with a quantum computer needs no collision, because it can derive the victim's identity key from its public key and sign `HandleEntry` records as the victim, see [threat model §2.12](#212-an-attacker-with-a-quantum-computer-open-residuals). The bare name is not unique by design (not built yet).
+- *Not built.* Usernames: the 80-bit suffix of `name#SUFFIX` makes a deliberate full-handle collision impractical for a classical attacker. Against a classical attacker the remaining risk is display: clients show the bare name when they see no duplicate, so an impersonator in a network where the real owner did not publish a handle appears as plain `alice`. Mitigations: every unverified account is labelled unverified, contacts are pinned by `AccountId`, links, QR codes and invitations carry the `AccountId`, and the safety number is the verification (not built yet). The collision bound and the verification hold only against a classical attacker; an attacker with a quantum computer who derives the victim's classical identity key still cannot sign `HandleEntry` records as the victim, because each also needs the ML-DSA-87 signature, see [threat model §2.12](#212-an-attacker-with-a-quantum-computer-open-residuals). The bare name is not unique by design (not built yet).
 - *Not built.* The web is less secure: the origin that serves the code could modify it. This is marked in the UI, and the recommendation is to serve a reproducible bundle from a trusted origin.
 - *Not built.* Dioxus is less mature than React: compensated with our own components and with tests on the web version.
 - *Not built.* With QUIC turned on, a private network lets anyone who scans the node see its PeerId in that network, stable even if it changes IP, and that it is libp2p, although not which network it is; the same port on TCP and UDP gives away a Pigeon private node. A network that does not accept this leaves QUIC turned off.
@@ -1770,3 +1799,7 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-25 | the design document | Section 1: the exception to end-to-end encryption (public communities, not built). Section 2.1: the claim table of the design document in full (all nineteen rows, the table of the sender's records and the closing paragraph; the rows of surfaces that are not built are named), and the deniability of contact added to "Not protected in v1". Section 2.2: "A restored profile". Section 2.6: "History after a revoke". Section 2.9: "A publish dropped at the job bound". Section 2.15 added: the security tests of the design document, the ones of unbuilt surfaces marked. Section 3: the list of custom constructions of the design document and, in section 3.1, its risks, those of unbuilt surfaces marked. No claim of the spec changed |
 | 2026-11-29 | [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html) | Section 2.8: the advisory RUSTSEC-2026-0620 (incorrect AVX-512 scalar multiplication in `curve25519-dalek`), its severity per version (5.0.0 closed by 5.1.0, 4.1.3 through `snow` LOW and ignored by ID in `deny.toml` and `fuzz/deny.toml`) and its closing condition. No other text changed |
 | 2026-12-01 | [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html) | Section 2.8: the advisory RUSTSEC-2026-0620 is closed (`snow` 0.10.2 on `curve25519-dalek` 5.1.0, both ignores removed). No other text changed |
+| 2026-12-03 | [ADR 0025 §2.4](../adr/0025-device-linking-bundle.md#24-fingerprint-invitation-code-and-check-code-section-93), [ADR 0021 §2.0](../adr/0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules) and [ADR 0012 §4](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work) | This row was added on 2026-12-04; the landing of 2026-12-03 had no row of its own. Sections 2.10 and 2.11: the check code is computed from the fetched bundle, not from the key, so two groups cost 2^40 signed bundles. Section 2.9: the half-open restatement gains its traffic numbers, its availability-only effect and its closers, and the first read-budget row gains two pins. Section 2.12: new closers before Gate M2 (the CB1 second-signature work, the intro-queue second-signature work, the QUIC post-quantum key-exchange work), and the closers of "Mailbox and intro-queue proofs" are signed 2026-12-03. Section 3: the list of custom constructions names each one ADR by ADR. The rest of that landing is wording for outside readers |
+| 2026-12-04 | Gate M1 security review: the final security review of milestone M1 on Linux (a studio record, `internal/gates/M1-security-review.md`, not in the public repository) | That review found no open critical, high or medium finding, and every residual of this page stays as stated. Section 2.12: the eighth residual, "Linking temporary identity" (the introduction says eight things, and the section lists eight). Section 2.15: the test list names the resurrection of a revoked device across a tombstone compaction. Section 2.9: the rows that said they were still to be signed name their signer and date |
+| 2026-12-04 | [ADR 0025 §10, "After a link"](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps), [ADR 0025 §11](../adr/0025-device-linking-bundle.md#11-decision-rows), [ADR 0027 §2.4](../adr/0027-own-device-list-change-notice.md#24-the-notices), [§2.5](../adr/0027-own-device-list-change-notice.md#25-where-the-code-lives-and-the-event-every-front-end-gets) and [§4](../adr/0027-own-device-list-change-notice.md#4-residual-risks) | Section 2.10 now states the linking decisions of 2026-10-24 as built, no longer as proposals: M-seed-warning (`SEED_WARNING` on the linking screens: the seed is the whole account, never give it to anyone, only a new account takes it back) and M-notice (the other devices raise a notice that stays until answered, ADR 0027). Attack 4 no longer says that no other device is notified; it states what stays open: detection, not prevention (ADR 0027 R1), and lag and withholding (ADR 0027 R2). Attacks 1 and 2: the check code optional on the QR path and no typed or picked code are recorded as decisions, with their residuals kept as the accepted cost. Attack 5: the seed warning is listed under "Mitigation today". The summary keeps only what is still undecided. No value or decision of an ADR changed |
+| 2026-12-04 | [ADR 0012 §10.6](../adr/0012-crypto-agility-and-pq-roadmap.md#106-dual-signatures-stage-q2) | Section 2.12, "Forgery or withdrawal of handle entries": the handle entry is dual-signed by design (`XEdDSA` and ML-DSA-87, both required, the ML-DSA-87 key carried in the entry), and the row names its closer, the username implementation, before Gate M2. Section 2.12, "Mailbox and intro-queue proofs": the comparison with the handle lock-out is dropped. Section 3.1: the usernames risk says the same. Section 2.12, introduction: the `HandleEntry` is listed with the dual-signed records, and of the eight items, seven are open and the handle one is closed by design, not built. Section 1, row "Attacker trying to squat or impersonate": entry forgery holds against an attacker with a quantum computer too, and filling a node's share for handle entries with many accounts is stated as a residual with its numbers and its closer. No other text changed |

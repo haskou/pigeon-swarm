@@ -186,17 +186,37 @@ fn a_fullfsync_value_that_does_not_read_back_refuses_the_open() {
 
 /// The cipher settings a file of this build is written with, pinned after the
 /// key and before the first page is read, each with the text it reads back.
-const CIPHER_PINS: [(&str, &str, &str); 6] = [
-    ("cipher_page_size", "4096", "4096"),
-    ("cipher_hmac_algorithm", "HMAC_SHA512", "HMAC_SHA512"),
-    (
-        "cipher_kdf_algorithm",
-        "PBKDF2_HMAC_SHA512",
-        "PBKDF2_HMAC_SHA512",
-    ),
-    ("kdf_iter", "256000", "256000"),
-    ("cipher_use_hmac", "ON", "1"),
-    ("cipher_plaintext_header_size", "0", "0"),
+const CIPHER_PINS: [PragmaSetting; 6] = [
+    PragmaSetting {
+        pragma: "cipher_page_size",
+        value: "4096",
+        read_back: "4096",
+    },
+    PragmaSetting {
+        pragma: "cipher_hmac_algorithm",
+        value: "HMAC_SHA512",
+        read_back: "HMAC_SHA512",
+    },
+    PragmaSetting {
+        pragma: "cipher_kdf_algorithm",
+        value: "PBKDF2_HMAC_SHA512",
+        read_back: "PBKDF2_HMAC_SHA512",
+    },
+    PragmaSetting {
+        pragma: "kdf_iter",
+        value: "256000",
+        read_back: "256000",
+    },
+    PragmaSetting {
+        pragma: "cipher_use_hmac",
+        value: "ON",
+        read_back: "1",
+    },
+    PragmaSetting {
+        pragma: "cipher_plaintext_header_size",
+        value: "0",
+        read_back: "0",
+    },
 ];
 
 /// Every cipher setting is a row of the policy, with its value and its read
@@ -204,12 +224,13 @@ const CIPHER_PINS: [(&str, &str, &str); 6] = [
 /// reading it with other settings.
 #[test]
 fn the_cipher_settings_are_pinned_in_the_policy() {
-    for (pragma, value, read_back) in CIPHER_PINS {
-        let setting = policy_entry(pragma);
+    for pin in CIPHER_PINS {
+        let setting = policy_entry(pin.pragma);
         assert_eq!(
             (setting.value, setting.read_back),
-            (value, read_back),
-            "{pragma}"
+            (pin.value, pin.read_back),
+            "{}",
+            pin.pragma
         );
     }
 }
@@ -223,11 +244,12 @@ fn the_pinned_cipher_settings_read_back_on_a_keyed_connection() {
     let (_, key, _) = real_keys("cipher pin unit test password");
     let created = Database::create(&path, &key).expect("create");
     let reopened_after = |database: &Database| {
-        for (pragma, _, read_back) in CIPHER_PINS {
+        for pin in CIPHER_PINS {
             assert_eq!(
-                database.sqlcipher().pragma(pragma).expect("read"),
-                read_back,
-                "{pragma}"
+                database.sqlcipher().pragma(pin.pragma).expect("read"),
+                pin.read_back,
+                "{}",
+                pin.pragma
             );
         }
     };
@@ -238,8 +260,8 @@ fn the_pinned_cipher_settings_read_back_on_a_keyed_connection() {
 
 #[test]
 fn a_cipher_setting_that_does_not_read_back_refuses_the_open() {
-    for (pragma, _, _) in CIPHER_PINS {
-        mismatch_is_refused(pragma);
+    for pin in CIPHER_PINS {
+        mismatch_is_refused(pin.pragma);
     }
 }
 

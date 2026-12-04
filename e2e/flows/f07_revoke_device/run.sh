@@ -7,11 +7,12 @@
 # on the loopback address. Real seeds, records, signatures, profiles (SQLCipher)
 # and libsignal sessions, with the shortcuts the test lists at its head: (a)
 # the account's records are copied between nodes until they replicate
-# (PS-032), (b) the clock of the profile environment is a manual clock moved
-# past the deadline the product drew (PS-1262), (c) the KDF cost of the test
-# profiles is the test cost. The revocation is the product's
-# `Profile::publish_device_revocation` and the rotation is the product's
-# `run_due_rotations`; no write key is handed between devices.
+# (the replication flows F22 and F28 are pending), (b) the clock of the profile
+# environment is a manual clock moved past the deadline the product drew (ADR
+# 0021 section 2.6.1), (c) the KDF cost of the test profiles is the test cost.
+# The revocation is the product's `Profile::publish_device_revocation` and the
+# rotation is the product's `run_due_rotations`; no write key is handed between
+# devices.
 # The test is crates/libp2p-client/tests/f07_revoke_device.rs (the flow is
 # crates/libp2p-client/tests/f07_revoke_device/); in order it checks:
 #
@@ -40,7 +41,7 @@
 # test spawns the real `pigeon-node`, so the run builds that node first
 # (`just node-prebuild`, docs/dev.md "Prebuilt node and the two passes") and
 # hands the test its path, the same two steps `just test` takes.
-# After the test it runs the CLI step of the flow, `f07_revoke_device/cli.sh` (card PS-1329):
+# After the test it runs the CLI step of the flow, `f07_revoke_device/cli.sh`:
 # the same flow through the real `pigeon-cli` against `pigeon-node` containers,
 # which needs Docker on the host (and python3), so run this script from the host,
 # not inside ./dev. The two run one after the other, whatever the first one did.

@@ -15,8 +15,6 @@
 //! (`keys::store`), and stays out of the message MAC. Notes: ADR 0011 section
 //! 2.6.8, `address.rs`.
 
-use std::fmt::Write as _;
-
 use libsignal_protocol::ProtocolAddress;
 use sha2::{Digest, Sha256};
 
@@ -24,6 +22,7 @@ use crate::account::{ACCOUNT_ID_LEN, AccountId};
 use crate::device::DeviceId;
 use crate::device_auth::{DEVICE_ADDRESS_HASH_LEN, DeviceAuthPublicKey};
 use crate::error::CryptoError;
+use crate::hex;
 use crate::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
 
 /// Hash prefix of the device part of a [`device_address`] name: 24 ASCII
@@ -32,22 +31,14 @@ use crate::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
 /// device key, which has one encoding (ADR 0001 section 2.9 point 4).
 const DEVICE_ADDRESS_PREFIX: &[u8] = b"pigeon.device-address.v1";
 
-/// Separator between the account part and the device part of a name; never a
-/// hex digit, so the account part ends exactly there.
-const NAME_SEPARATOR: char = '.';
+/// Separator between the parts of a device address name and of a session record
+/// address (account, device key hash, device id); never a hex or decimal digit,
+/// so each part ends exactly there. That is why the prefix of the rows of one
+/// key reaches the rows of every device id of it, and no other key's.
+pub(crate) const NAME_SEPARATOR: char = '.';
 
 /// Length of the hex of a SHA-256 output.
-const SHA256_HEX_LEN: usize = 64;
-
-/// Lower-case hex of `bytes`.
-fn hex(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        // Writing to a `String` cannot fail.
-        let _ = write!(text, "{byte:02x}");
-    }
-    text
-}
+pub(crate) const SHA256_HEX_LEN: usize = 64;
 
 /// The libsignal address of device `device` of account `account`, in the
 /// account-only form (module documentation).
@@ -73,7 +64,10 @@ fn account_only_address(
     id: &[u8; ACCOUNT_ID_LEN],
     device: DeviceId,
 ) -> Result<ProtocolAddress, CryptoError> {
-    Ok(ProtocolAddress::new(hex(id), device.to_libsignal()?))
+    Ok(ProtocolAddress::new(
+        hex::encode(id),
+        device.to_libsignal()?,
+    ))
 }
 
 /// `SHA-256("pigeon.device-address.v1" || device_key)`, the device part of a
@@ -123,12 +117,24 @@ fn device_address_of(
     device_key: &DeviceAuthPublicKey,
     device: DeviceId,
 ) -> Result<ProtocolAddress, CryptoError> {
-    let name = format!(
+    Ok(ProtocolAddress::new(
+        device_address_name(id, device_key),
+        device.to_libsignal()?,
+    ))
+}
+
+/// The name of a device address over the 32 id bytes: `hex(id) "." hex(hash of
+/// the device key)` (decision S2), the one place this form is written. A session
+/// row prefix (`SessionRecordKeyPrefix`) is this name and a separator.
+pub(crate) fn device_address_name(
+    id: &[u8; ACCOUNT_ID_LEN],
+    device_key: &DeviceAuthPublicKey,
+) -> String {
+    format!(
         "{}{NAME_SEPARATOR}{}",
-        hex(id),
-        hex(&device_key_hash(device_key))
-    );
-    Ok(ProtocolAddress::new(name, device.to_libsignal()?))
+        hex::encode(id),
+        hex::encode(&device_key_hash(device_key))
+    )
 }
 
 /// The account part of `address` when its name has one of the two forms: the
@@ -147,7 +153,7 @@ fn account_part(address: &ProtocolAddress) -> Option<&str> {
 }
 
 /// Whether `text` is exactly 64 lower-case hex digits.
-fn is_sha256_hex(text: &str) -> bool {
+pub(crate) fn is_sha256_hex(text: &str) -> bool {
     text.len() == SHA256_HEX_LEN
         && text
             .bytes()
@@ -246,9 +252,12 @@ mod tests {
 
     #[test]
     fn the_device_key_hash_is_the_known_answer_of_the_prefixed_canonical_key() {
-        assert_eq!(hex(&device_key_hash(&device_key())), DEVICE_ADDRESS_KAT);
         assert_eq!(
-            hex(&device_key().device_address_hash()),
+            hex::encode(&device_key_hash(&device_key())),
+            DEVICE_ADDRESS_KAT
+        );
+        assert_eq!(
+            hex::encode(&device_key().device_address_hash()),
             DEVICE_ADDRESS_KAT,
             "the public function is the crate-private derivation"
         );
@@ -265,8 +274,8 @@ mod tests {
                 .name()
                 .split_once(NAME_SEPARATOR)
                 .expect("two parts");
-            assert_eq!(account_part, hex(account.as_bytes()));
-            assert_eq!(device_part, hex(&key.device_address_hash()));
+            assert_eq!(account_part, hex::encode(account.as_bytes()));
+            assert_eq!(device_part, hex::encode(&key.device_address_hash()));
         }
     }
 
@@ -297,7 +306,7 @@ mod tests {
         raw.update(DEVICE_ADDRESS_PREFIX);
         raw.update(second_encoding);
         let raw_hash: [u8; DEVICE_ADDRESS_HASH_LEN] = raw.finalize().into();
-        assert_ne!(hex(&raw_hash), DEVICE_ADDRESS_KAT);
+        assert_ne!(hex::encode(&raw_hash), DEVICE_ADDRESS_KAT);
     }
 
     /// The only input the hash takes is the validated key type: no byte slice
@@ -335,7 +344,7 @@ mod tests {
 
     #[test]
     fn a_name_with_a_malformed_part_is_of_no_account() {
-        let account = hex(account_a().as_bytes());
+        let account = hex::encode(account_a().as_bytes());
         let well_formed = ProtocolAddress::new(
             format!("{account}.{}", "0".repeat(64)),
             device(1).to_libsignal().expect("ok"),
@@ -356,11 +365,6 @@ mod tests {
             assert!(!same_account(&well_formed, &address), "{name}");
             assert!(!same_account(&address, &address), "{name}");
         }
-    }
-
-    #[test]
-    fn hex_is_two_lower_case_digits_per_byte() {
-        assert_eq!(hex(&[0x00, 0x0f, 0xa5, 0xff]), "000fa5ff");
     }
 
     #[test]

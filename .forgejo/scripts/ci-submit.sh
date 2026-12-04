@@ -18,6 +18,9 @@
 # 4. Opens the pull request `group-run <cards>` from run/<group> into the base branch, or reuses the open one
 #    (a new push re-runs it). It prints the pull request URL.
 #
+# The API token never appears in the arguments of a git or curl process: git reads it from GIT_CONFIG_* in its
+# environment, curl from a config on a pipe.
+#
 # The caller chooses the cards and the tree; the verdict is written only by the Forgejo job. Configuration:
 # git config in the main checkout, studio.ciBaseBranch (default feat/linux-gate-m1); the API token file
 # STUDIO_CI_TOKEN_FILE, else git config studio.ciTokenFile, no default; STUDIO_CI_KW (default the kw of
@@ -103,11 +106,12 @@ main() {
     local server=${STUDIO_CI_SERVER:-http://127.0.0.1:3300}
     local repo=${STUDIO_CI_REPO:-studio-admin/pigeon-swarm}
     local token_file=${STUDIO_CI_TOKEN_FILE:-$(git -C "$wt" config --get studio.ciTokenFile || true)}
-    local token='' auth=()
+    local token=''
     if [[ -z ${STUDIO_CI_PATHS_ONLY:-} ]]; then
         [[ -r $token_file ]] || die "cannot read the token file $token_file"
         token=$(<"$token_file")
-        auth=(-c "http.extraHeader=Authorization: token $token")
+        # A Forgejo access token is 40 lower-case hex digits; nothing else reaches the curl config line written below.
+        [[ $token =~ ^[0-9a-f]{40}$ ]] || die "the token file $token_file does not hold a Forgejo access token"
     fi
     kw=${STUDIO_CI_KW:-$repo_root/kw}
     local base_branch=${STUDIO_CI_BASE_BRANCH:-$(git -C "$wt" config --get studio.ciBaseBranch || echo feat/linux-gate-m1)}
@@ -164,11 +168,19 @@ main() {
     done
     [[ -z ${STUDIO_CI_PATHS_ONLY:-} ]] || { echo "ci-submit: STUDIO_CI_PATHS_ONLY set, nothing pushed"; exit 0; }
 
-    push_both() {
-        git -C "$wt" "${auth[@]}" push -q "$server/$repo.git" "refs/heads/$base_branch:refs/heads/$base_branch"
-        git -C "$wt" "${auth[@]}" push -q -f "$server/$repo.git" "$snapshot:refs/heads/run/$group"
+    # The token never travels on a command line (every user of the host can read /proc/<pid>/cmdline; /proc/<pid>/environ
+    # only this user, who can also read the token file): git gets it in the environment of that one process, the way
+    # .forgejo/scripts/ci-job.sh does; curl has no such variable, so it reads its header from a config on a pipe (-K),
+    # written by the shell builtin printf.
+    git_auth() {
+        GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: token $token" \
+            git -C "$wt" "$@"
     }
-    api() { curl -fsS -H "Authorization: token $token" -H 'Content-Type: application/json' "$@"; }
+    push_both() {
+        git_auth push -q "$server/$repo.git" "refs/heads/$base_branch:refs/heads/$base_branch"
+        git_auth push -q -f "$server/$repo.git" "$snapshot:refs/heads/run/$group"
+    }
+    api() { curl -fsS -K <(printf 'header = "Authorization: token %s"\n' "$token") -H 'Content-Type: application/json' "$@"; }
     local title="group-run $*" existing body number
     existing=$(api "$server/api/v1/repos/$repo/pulls?state=open&limit=50" \
         | python3 -I -c 'import json,sys; h=sys.argv[1]; print(next((str(p["number"]) for p in json.load(sys.stdin) if p["head"]["ref"]==h), ""))' "run/$group")

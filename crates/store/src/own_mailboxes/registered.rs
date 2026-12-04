@@ -16,13 +16,15 @@
 //! ([`MailboxError::OwnMailboxNotStored`]). Notes: ADR 0021 section 2.5.3, `registered.rs`.
 
 use pigeon_core::record::{RecordReader, RecordWriter};
+use pigeon_crypto::hex;
 use pigeon_proto::mailbox_id::{MAILBOX_ID_BYTES, MailboxId};
 
 use super::OwnMailbox;
 use super::records::{layout, malformed};
 use crate::database::{Database, Transaction};
 use crate::error::{MailboxError, StoreError};
-use crate::mailbox_names::{FORMAT, VERSION_LEN, hex, network_hex, unhex};
+use crate::mailbox_names::{FORMAT, VERSION_LEN, network_hex};
+use crate::record_hex::unhex;
 
 /// The prefix of the name of a registered record; the network id in hex, a dot
 /// and the node address in hex follow.
@@ -34,7 +36,7 @@ const REGISTERED_RECORD_LEN: usize = 1 + MAILBOX_ID_BYTES + VERSION_LEN;
 fn registered_name(network_hex: &str, node_address: &str) -> String {
     format!(
         "{REGISTERED_PREFIX}{network_hex}.{}",
-        hex(node_address.as_bytes())
+        hex::encode(node_address.as_bytes())
     )
 }
 

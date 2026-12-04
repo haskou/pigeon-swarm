@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of tools/guards/keylint/lib.sh (and its parts) and image.sh (PS-796) with planted-bug
+# Docker-free self-test of tools/guards/keylint/lib.sh (and its parts) and image.sh with planted-bug
 # controls: every check must accept the good input and refuse each planted bad one. The driver itself is
 # tested by its cargo tests (tools/guards/keylint/driver/tests), which need the derived image.
 set -euo pipefail
@@ -367,7 +367,7 @@ check "a subset run writes ran and its stages" "ran selftest"$'\n'x "$(result_by
 check "a stage does not see KEYLINT_RESULT" "result=<unset>" "$(seen_line selftest | awk '{ print $6 }')"
 check "a full run with KEYLINT_RESULT passes" 0 "$(seq_go none "$here" KEYLINT_RESULT="$result")"
 check "a full run writes ran and every stage" "ran $KEYLINT_ALL_STAGES"$'\n'x "$(result_bytes "$result")"
-# No child of the sequence sees KEYLINT_RESULT (`export -n`, F2 of FIX BEFORE DONE PS-1395): a stage that wrote the line itself and then
+# No child of the sequence sees KEYLINT_RESULT (`export -n`): a stage that wrote the line itself and then
 # exited 3 would hand the card tier a forged pass of a subset. Planted: a copy of the library without its `export -n` line, where the
 # forgery lands, so the check can go red.
 check "lib.sh has one live export -n KEYLINT_RESULT line" 1 "$(grep -c '^  export -n KEYLINT_RESULT$' "$here/lib.sh" || true)"
@@ -379,7 +379,7 @@ grep -v '^  export -n KEYLINT_RESULT$' "$here/lib.sh" > "$sandbox/forge-planted/
 check "planted: without export -n the forging stage ends the run with exit 3 too" 3 "$(seq_go forge "$sandbox/forge-planted" KEYLINT_STAGES=selftest KEYLINT_RESULT="$result")"
 check "planted: without export -n a stage forges the result line" "ran forged"$'\n'x "$(result_bytes "$result")"
 
-# P7 (card PS-1396, SL-HOLD-SPEED2 items 6 and 7): a package subset (KEYLINT_PACKAGES, set only by the card tier) is never a pass of the
+# A package subset (KEYLINT_PACKAGES, set only by the card tier) is never a pass of the
 # lint. It finishes PARTIAL with exit 3 whatever stages ran, also with KEYLINT_RESULT, whose file then holds the line `packages <names,
 # sorted, once each>` after the `ran` line; a value that names no package, or a word that is no package name, is refused with exit 2
 # before any stage; and no child of the sequence sees the variable, only the normalised list as KEYLINT_SCOPE.
@@ -645,7 +645,7 @@ check "planted: a configuration verdict that accepts everything reports none" " 
 check "the build stage reports the planted-crate runs of its table" " planted-crate-runs=$(table_count build planted-crate-runs)" "$(stage_report "$crate_stand_ins" check_unstable_features)"
 check "planted: a refusal verdict that accepts everything reports none" " planted-crate-runs=0" "$(stage_report "$crate_stand_ins; keylint_refusal_verdict() { return 0; }" check_unstable_features)"
 
-# The parts of the library (the size rule of code-style.md; SL-HOLD-1406 items 3 to 6 of PS-1407, canonical form of PS-1406). lib.sh is an
+# The parts of the library (the size rule of code-style.md). lib.sh is an
 # entry and the parts that its literal source lines name (keylint_files). A part is judged before anything of it
 # runs: `bash --pretty-print` prints its parse and executes nothing, and a closed allowlist admits at top level only blank lines, literal
 # `declare -a`/`declare --` KEYLINT_* lines and plain `name () ` definitions of an allowed name (parts_static); only then it is sourced alone in

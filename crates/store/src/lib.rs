@@ -58,6 +58,7 @@ pub mod own_records;
 pub mod prekey_ids;
 pub mod private_prekeys;
 pub mod received_grants;
+mod record_hex;
 pub mod rotation_mark;
 pub mod seen_base_keys;
 pub mod sessions;

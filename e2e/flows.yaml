@@ -53,7 +53,7 @@
 # `key: value`, inline lists `[a, b]`, double-quoted strings, full-line comments.
 
 milestones: [M0, M1, M2, M3, M4, M5]
-closed: [M0]
+closed: [M0, M1]
 
 flows:
   - id: skeleton
@@ -87,7 +87,7 @@ flows:
     card: PS-023
     test: f05_change_password
   - id: F06
-    title: "Link a device by QR with confirmation of the account number"
+    title: "Link a device with a link code (a QR in the client, pasted text in the CLI) and confirm the account number"
     milestone: M1
     card: PS-698
     test: f06_link_device

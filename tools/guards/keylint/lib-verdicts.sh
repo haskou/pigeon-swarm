@@ -57,7 +57,7 @@ keylint_build_log_verdict ()
     judged_builds=$((${judged_builds:-0} + 1))
 }
 
-# The cargo-config stage (PS-845, H4a). Cargo's own decoding of the configuration at the
+# The cargo-config stage. Cargo's own decoding of the configuration at the
 # repository root must be the reviewed value, `{}`: the stage compares only stdout, never prints a value,
 # and lists the offending key paths with the files they come from.
 

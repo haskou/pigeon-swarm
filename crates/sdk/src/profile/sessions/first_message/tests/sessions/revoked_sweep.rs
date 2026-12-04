@@ -5,8 +5,7 @@
 //! profile is returned, whatever left it there. The sweep verifies no
 //! signature, and a contact it cannot read does not stop it.
 
-use pigeon_crypto::{session::record::SessionRecordKeyPrefix, work_count};
-use pigeon_store::sessions::held_session_keys;
+use pigeon_crypto::work_count;
 
 use super::{revoked_support::*, *};
 
@@ -107,43 +106,4 @@ async fn one_malformed_contact_stops_neither_the_sweep_of_the_others_nor_the_ope
     for name in &left_overs {
         assert!(value_at(&bob, name).is_none(), "{name}");
     }
-}
-
-#[tokio::test]
-async fn the_view_of_held_session_keys_names_the_accounts_and_keys_that_have_rows() {
-    let (alice, bob) = bob_bound_alices_first_message().await;
-    let carol = party("carol", 1).await;
-    let (account, key) = (alice.account_id(), key_of(&alice));
-    let held_key = SessionRecordKeyPrefix::of(&account, &key);
-    // Another id of the same key still is the same key.
-    plant(&bob, &row_name_under(&account, &key, 12), &[2]);
-
-    let held = held_session_keys(&bob.profile.database).unwrap();
-
-    assert!(held.holds_account(&account));
-    assert!(held.holds_key(&held_key));
-    assert!(
-        !held.holds_key(&SessionRecordKeyPrefix::of(&account, &key_of(&bob))),
-        "another key of the same account holds no row"
-    );
-    assert!(
-        !held.holds_account(&carol.account_id()),
-        "an account with no row"
-    );
-    assert!(
-        !held.holds_key(&SessionRecordKeyPrefix::of(&carol.account_id(), &key)),
-        "the same key under another account holds no row"
-    );
-}
-
-#[tokio::test]
-async fn the_view_of_held_session_keys_forgets_a_key_whose_rows_are_deleted() {
-    let (alice, bob) = bob_bound_alices_first_message().await;
-    let held_key = SessionRecordKeyPrefix::of(&alice.account_id(), &key_of(&alice));
-    learn(&bob, &alice, &revoking_list(&alice, FIRST_VERSION + 1)).unwrap();
-
-    let held = held_session_keys(&bob.profile.database).unwrap();
-
-    assert!(!held.holds_key(&held_key));
-    assert!(!held.holds_account(&alice.account_id()));
 }

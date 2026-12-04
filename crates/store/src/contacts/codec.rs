@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The wire form of a contact record: the layout of the module documentation of
-//! [`super`], written by `encode` and read back strictly by `decode`.
+//! The wire form of a contact record: the layout of ADR 0011 section 2.6.7
+//! (module notes of `contacts.rs`), written by `encode` and read back strictly
+//! by `decode`.
 
 use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
 use pigeon_crypto::device::DeviceId;
@@ -10,8 +11,10 @@ use pigeon_crypto::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
 use super::checkpoint::{HeldCheckpoint, KeyAddedAt};
 use super::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadGuard, ReloadPair};
 use super::revoked::{KEY_LEN, RevokedKeys};
-use super::{ContactRecord, MAX_REVOKED_KEYS, MAX_SIGNED_RECORD_BYTES, SignedRecord};
-use crate::error::{ContactError, StoreError};
+use super::{ContactRecord, MAX_REVOKED_KEYS, MAX_SIGNED_RECORD_BYTES, SignedRecord, malformed};
+#[cfg(doc)]
+use crate::error::ContactError;
+use crate::error::StoreError;
 
 /// The one format byte this build writes and reads: the checkpoint, the
 /// revoked keys and the optional reload guard, every held key with its
@@ -134,10 +137,6 @@ impl ContactRecord {
         record.checkpoint = checkpoint;
         Ok(record)
     }
-}
-
-const fn malformed() -> StoreError {
-    StoreError::Contact(ContactError::ContactMalformed)
 }
 
 /// Every layout refusal of the record is the one malformed error.

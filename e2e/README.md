@@ -23,12 +23,12 @@ warm, plus the flows.
 
 | Flow | Script | What it runs |
 | --- | --- | --- |
-| `skeleton` (PS-016) | `flows/skeleton_two_cli_roundtrip/flow.sh` | two CLIs, a mailbox, a canary; sourced by `harness/run.sh` |
-| F01 (PS-022, PS-407) | `flows/f01_create_identity/flow.sh` | create an identity on a node that allows it; sourced by `harness/run.sh` (after the skeleton flow) and by `flows/f01_create_identity/run.sh` (alone, Docker only) |
-| F08a (PS-026, PS-692) | `flows/f08a_recover_identity/flow.sh` | recover the identity from its seed with `pigeon-cli recover`, `--finish` and `--give-up` against a real node; sourced by `harness/run.sh` (after F01) and by `flows/f08a_recover_identity/run.sh` (alone, Docker only). F08b (account state and history, M2, PS-684) is pending |
-| F09 (PS-027, PS-1243) | `flows/f09_verify_fingerprint/flow.sh` | verify the safety number of a contact and what an identity change does to a verified one, with `pigeon-cli add-contact`, `verify`, `reconfirm` and `send` against two real nodes; a test tool image (`tool.Dockerfile`, example `crates/libp2p-client/examples/f09_conflicting_identity.rs`, never a product image) signs the records a real user never signs and plays the hostile node; runs alone with `flows/f09_verify_fingerprint/run.sh` (Docker only), not part of `harness/run.sh` |
-| F06 (PS-698, PS-1329) | `flows/f06_link_device/run.sh`, then `cli.sh` | the SDK test, then the CLI step: `pigeon-cli link-device` and `approve-link` link a second profile in two CLI containers against a real node; a wrong gate password and a refused check code once each; not part of `harness/run.sh` |
-| F07 (PS-809, PS-1329) | `flows/f07_revoke_device/run.sh`, then `cli.sh` | the SDK test, then the CLI step: on the F06 account, `pigeon-cli revoke-device` behind the password gate, a contact that stops accepting the revoked device, the revoked device's own-device notice; not part of `harness/run.sh` |
+| `skeleton` | `flows/skeleton_two_cli_roundtrip/flow.sh` | two CLIs, a mailbox, a canary; sourced by `harness/run.sh` |
+| F01 | `flows/f01_create_identity/flow.sh` | create an identity on a node that allows it; sourced by `harness/run.sh` (after the skeleton flow) and by `flows/f01_create_identity/run.sh` (alone, Docker only) |
+| F08a | `flows/f08a_recover_identity/flow.sh` | recover the identity from its seed with `pigeon-cli recover`, `--finish` and `--give-up` against a real node; sourced by `harness/run.sh` (after F01) and by `flows/f08a_recover_identity/run.sh` (alone, Docker only). F08b (account state and history, M2) is pending |
+| F09 | `flows/f09_verify_fingerprint/flow.sh` | verify the safety number of a contact and what an identity change does to a verified one, with `pigeon-cli add-contact`, `verify`, `reconfirm` and `send` against two real nodes; a test tool image (`tool.Dockerfile`, example `crates/libp2p-client/examples/f09_conflicting_identity.rs`, never a product image) signs the records a real user never signs and plays the hostile node; runs alone with `flows/f09_verify_fingerprint/run.sh` (Docker only), not part of `harness/run.sh` |
+| F06 | `flows/f06_link_device/run.sh`, then `cli.sh` | the SDK test, then the CLI step: `pigeon-cli link-device` and `approve-link` link a second profile in two CLI containers against a real node; a wrong gate password and a refused check code once each; not part of `harness/run.sh` |
+| F07 | `flows/f07_revoke_device/run.sh`, then `cli.sh` | the SDK test, then the CLI step: on the F06 account, `pigeon-cli revoke-device` behind the password gate, a contact that stops accepting the revoked device, the revoked device's own-device notice; not part of `harness/run.sh` |
 
 `harness/run.sh` runs the skeleton, F01 and F08a. F08a reuses F01's functions under its own prefix
 (`E2E_F08_PREFIX`, default `pigeon-f08`) and runs after F01 has been cleaned up;
@@ -47,7 +47,7 @@ either fails (see "Flows F06 and F07 through the CLI").
 | F03 | Enter another node of the same network and see the same state |
 | F04 | Unlock with password + factor; a wrong factor fails |
 | F05 | Change the local password |
-| F06 | Link a device by QR with confirmation of the account number |
+| F06 | Link a device with a link code (a QR in the client, pasted text in the CLI) and confirm the account number |
 | F07 | Revoke a device; contacts stop accepting it, and the remaining devices rotate their mailbox write keys |
 | F08a | Recover the identity with the seed on a new device |
 | F08b | Recover the account state and history on a new device |
@@ -74,9 +74,9 @@ either fails (see "Flows F06 and F07 through the CLI").
 
 CI fails if a flow has no test or if a test does not correspond to any flow.
 
-Flow F07 (`f07_revoke_device`, card PS-809) revokes the second device of an account behind the password-or-presence gate and then runs the due rotation of the remaining devices on a manual clock; its last step is the DENIED case of §7.3: a `Put` signed with the mailbox write key that the revoked device holds is refused with `DENIED` once a node holds registration version + 1 (§4.5.7), while the same `Put` before the rotation is accepted.
+Flow F07 (`f07_revoke_device`) revokes the second device of an account behind the password-or-presence gate and then runs the due rotation of the remaining devices on a manual clock; its last step is the DENIED case of §7.3: a `Put` signed with the mailbox write key that the revoked device holds is refused with `DENIED` once a node holds registration version + 1 (§4.5.7), while the same `Put` before the rotation is accepted.
 
-## Flows F06 and F07 through the CLI (PS-1329)
+## Flows F06 and F07 through the CLI
 
 `flows/f06_link_device/cli.sh` and `flows/f07_revoke_device/cli.sh` are the CLI step
 of the two flows: the real `pigeon-cli` image against a real `pigeon-node` image on
@@ -96,14 +96,14 @@ volumes each time.
 | `E2E_F06_PREFIX` | `pigeon-f06` | name prefix of the containers, volumes and network of F06's CLI step |
 | `E2E_F07_PREFIX` | `pigeon-f07` | the same for F07's |
 
-The other variables of F01 apply (`E2E_SKIP_BUILD`, `E2E_IMAGE`, `E2E_CLI_IMAGE`,
+The other variables of F01 apply (`E2E_SKIP_BUILD`, `E2E_ALLOW_STALE_IMAGES`, `E2E_IMAGE`, `E2E_CLI_IMAGE`,
 `E2E_ARTIFACTS`, `E2E_RUN_ID`, `E2E_CAPTURE_GRACE`). Use `pigeon-<card>-...` as a
 prefix when you run one by hand. The rotation of the mailbox write keys after a
 revocation is proven by the SDK test of F07 (`crates/libp2p-client/tests/f07_revoke_device/
 rotation.rs`), not by the CLI step, which shows only that `devices` names the
 network whose rotation is not finished.
 
-## Flow F01: create an identity, capture its traffic (PS-022, PS-407)
+## Flow F01: create an identity, capture its traffic
 
 `flows/f01_create_identity/run.sh` runs the flow alone; `harness/run.sh` runs the
 same functions. The flow is split by responsibility, all in
@@ -156,7 +156,7 @@ lost a race for a name never deletes the resources of the run that won it. Use
 by a case of the group of that name; 3 and the names when one slipped through; 0
 when nothing failed. `run.sh` of both kinds runs it first and refuses anything but 1.
 
-## Images are built from this tree (PS-407)
+## Images are built from this tree
 
 `f01_images_prepare` (in `setup.sh`, used by both `run.sh`) builds the node and CLI
 images and labels them `dev.pigeon.e2e.inputs-sha256=<digest>`: the SHA-256 over
@@ -382,7 +382,7 @@ The unit and process tests of the command itself are in `crates/node`
 running node: `docker inspect -f '{{json .State.Health}}' pigeon-e2e-node1-1`
 (with `E2E_KEEP=1`).
 
-## Skeleton flow: two CLIs, one mailbox, a canary (PS-016)
+## Skeleton flow: two CLIs, one mailbox, a canary
 
 `e2e/flows/skeleton_two_cli_roundtrip/flow.sh` is the `skeleton` entry of
 `e2e/flows.yaml`. `run.sh` sources it; it runs only in `real` node mode with at
@@ -401,7 +401,7 @@ least 2 nodes. The nodes of `compose.yml` accept new mailboxes
    the harness types the password and retypes the asked seed group, and keeps the
    seed shown on standard output (the two seeds are the test keys). The profile
    keeps the seed sealed in itself, so `send` and `receive` open it with the
-   password alone and read no seed (PS-698). The payload, the passwords and the
+   password alone and read no seed. The payload, the passwords and the
    seeds live in shell variables only (the seeds also in the `create-*` output
    files, which are outside the scanned places) and reach the CLI containers on
    standard input, never as a file in a scanned place, an argument or an
@@ -415,7 +415,7 @@ least 2 nodes. The nodes of `compose.yml` accept new mailboxes
    travels (a shared volume) is the out-of-band channel of the skeleton; node
    discovery through the DHT is a later card. The card names node2, so `a`
    writes to node2 directly and replication between nodes is not exercised.
-   **What the profile writes** (PS-392, `docs/guide/cli.md` section "The
+   **What the profile writes** (`docs/guide/cli.md` section "The
    profile"): each CLI gets its own named volume, `pigeon-ps016-profile-a` and
    `pigeon-ps016-profile-b`, mounted at `/profile` (`--memory 768m`: the password
    takes 256 MiB of Argon2). A profile is two files and nothing else:

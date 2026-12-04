@@ -19,11 +19,11 @@ use std::cmp::Ordering;
 
 use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
 use pigeon_crypto::account::ACCOUNT_ID_LEN;
+use pigeon_crypto::hex;
 use pigeon_proto::identity_records::{MAX_DEVICE_ID, MAX_NETWORKS, NetworkId};
 
 use crate::database::{Database, Transaction};
 use crate::error::{ContactError, StoreError};
-use crate::mailbox_names::hex;
 
 /// The prefix of a fan-out record name; the account id in lower-case hex
 /// follows.
@@ -320,7 +320,7 @@ pub fn finish(database: &Database, record: &FanoutRecord) -> Result<(), StoreErr
 /// not copy it.
 #[must_use]
 pub fn record_name(account: &[u8; ACCOUNT_ID_LEN]) -> String {
-    format!("{NAME_PREFIX}{}", hex(account))
+    format!("{NAME_PREFIX}{}", hex::encode(account))
 }
 
 const fn malformed() -> StoreError {

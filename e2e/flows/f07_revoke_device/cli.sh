@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Flow F07, CLI step (e2e/flows.yaml, PS-809, card PS-1329): an account revokes
+# Flow F07, CLI step (e2e/flows.yaml, PS-809): an account revokes
 # one of its own devices through the real `pigeon-cli revoke-device`, on the
 # account F06 links (the same two commands), against a real `pigeon-node`
 # container on an internal network, with a contact. `run.sh` of this directory
@@ -11,7 +11,7 @@
 # The rotation of the mailbox write keys that follows a revocation is NOT proven
 # here: its proof is PS-809, the SDK test crates/libp2p-client/tests/f07_revoke_device/
 # rotation.rs (the rotation runs only past the deadline the product drew, 1 h to
-# 48 h, so a container run cannot reach it; the timed run is PS-1365). This
+# 48 h, so a container run cannot reach it). This
 # script shows only what the CLI says about it (`devices` names the network whose
 # rotation is not finished).
 #
@@ -44,12 +44,12 @@
 #      refused and nothing is sent, and its `devices` lists it `removed`.
 #   6. The canary scan of F06 plus the payloads of the four messages and the
 #      password of the contact: the seed of each account, the passwords, the keys
-#      the seeds derive (the oracle of PS-171) and the payloads are in none of the
-#      CLI's output, the saved `docker inspect`, the node's logs and disk, the
-#      profiles or the traffic, after a control that finds a planted copy in each
-#      place. The mailbox write keys of the account are random, kept sealed in the
-#      profile and shown nowhere, so the flow cannot read them; the keys the seed
-#      derives are the keys it can read.
+#      the seeds derive (e2e/harness/derive_oracle.py) and the payloads are in
+#      none of the CLI's output, the saved `docker inspect`, the node's logs and
+#      disk, the profiles or the traffic, after a control that finds a planted
+#      copy in each place. The mailbox write keys of the account are random,
+#      kept sealed in the profile and shown nowhere, so the flow cannot read
+#      them; the keys the seed derives are the keys it can read.
 #
 # Environment: as F06 (e2e/flows.yaml), with its own prefix:
 #   E2E_F07_PREFIX=pigeon-f07   name prefix of every container, volume and network

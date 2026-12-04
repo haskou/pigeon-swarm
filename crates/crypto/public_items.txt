@@ -151,6 +151,7 @@ const fn session::peer::SessionPeer::identity_key(&self)->&IdentityPublicKey
 const fn session::provenance::Session::provenance(&self)->SessionProvenance
 const fn session::provenance::SessionProvenance::byte(self)->u8
 const fn session::record::ExportedSessionRecord::from_stored_bytes(bytes:Zeroizing<Vec<u8>>)->Self
+const fn session::record::StoredAddressKey<'address>::key_prefix(&self)->&'address str in impl<'address>
 const fn session::seen_base_key::SeenBaseKey::base_key(&self)->&[u8;BASE_KEY_BYTES]
 const fn session::seen_base_key::SeenBaseKey::kyber_prekey_id(&self)->u32
 const fn session::seen_base_key::SeenBaseKey::signed_prekey_id(&self)->u32
@@ -832,6 +833,7 @@ fn dual_signature::DualSignature::post_quantum(&self)->&[u8;PQ_SIGNATURE_LEN]
 fn dual_signature::dual_sign(identity:&IdentityPrivateKey,identity_pq:&IdentityPqKey,domain:&[u8],fields:&[u8])->Result<DualSignature,CryptoError>
 fn dual_signature::dual_verify(identity:&IdentityPublicKey,identity_pq:&IdentityPqPublicKey,pinned_pq:Option<&IdentityPqPublicKey>,domain:&[u8],fields:&[u8],signature:&DualSignature)->Result<(),CryptoError>
 fn factor::derive_factor(source:&dyn FactorSource,locator:&KeyLocator)->Result<Factor,FactorError>
+fn hex::encode(bytes:&[u8])->String
 fn history::HistoryHeader::from_parts(format_version:u8,cipher_id:u8,key_version:u8,object_id:[u8;OBJECT_ID_LEN])->Result<Self,HistoryError>
 fn history::HistoryHeader::parse(object:&[u8])->Result<Self,HistoryError>
 fn history::open::open_object(seed:&Seed,object:&[u8],cap:u32,expected_object_id:Option<&[u8;OBJECT_ID_LEN]>)->Result<Zeroizing<Vec<u8>>,HistoryError>
@@ -1190,6 +1192,9 @@ fn session::record::SessionRecordAddress::as_str(&self)->&str
 fn session::record::SessionRecordAddress::of(device:&RemoteDevice)->Result<Self,CryptoError>
 fn session::record::SessionRecordKeyPrefix::as_str(&self)->&str
 fn session::record::SessionRecordKeyPrefix::of(account:&AccountId,device_key:&DeviceAuthPublicKey)->Self
+fn session::record::StoredAddressKey<'_>::account_part_of(account:&AccountId)->String
+fn session::record::StoredAddressKey<'address>::account_part(&self)->&'address str in impl<'address>
+fn session::record::StoredAddressKey<'address>::parse(address:&'address str)->Option<Self> in impl<'address>
 fn session::start::Session::initiate_to_device_with_registration_id(own:&IdentityPrivateKey,own_keys:&AccountKeys,own_device_id:DeviceId,registration_id:RegistrationId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::start::Session::start_new_state(&mut self,own:&IdentityPrivateKey,own_keys:&AccountKeys,own_device_id:DeviceId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>)->Result<(),CryptoError>
 fn session::starts_session(ciphertext:&[u8])->Result<bool,CryptoError>
@@ -1275,6 +1280,7 @@ mod device_fingerprint
 mod dual_signature
 mod error
 mod factor
+mod hex
 mod history
 mod history::error
 mod history::open
@@ -1491,6 +1497,7 @@ struct session::record::ExportedSessionRecord
 struct session::record::SessionRecordAddress
 struct session::record::SessionRecordKeyPrefix
 struct session::record::SessionStoreFailure
+struct session::record::StoredAddressKey
 struct session::seen_base_key::SeenBaseKey
 struct session::stored::StoredSessions
 struct signature_gate::Slot

@@ -15,9 +15,8 @@
 //! is refused before a name is built. Notes: ADR 0014 section 2.6.2,
 //! `batch_sequence.rs`.
 
-use std::fmt::Write as _;
-
 use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
+use pigeon_crypto::hex;
 use pigeon_proto::challenge::node_peer_id_length_prefix;
 use zeroize::Zeroizing;
 
@@ -40,13 +39,7 @@ fn record_name(node_peer_id: &[u8]) -> Result<String, StoreError> {
             BatchSequenceError::NodePeerIdInvalid,
         ));
     }
-    let mut name = String::with_capacity(NAME_PREFIX.len() + 2 * node_peer_id.len());
-    name.push_str(NAME_PREFIX);
-    for byte in node_peer_id {
-        // Writing to a `String` cannot fail.
-        let _ = write!(name, "{byte:02x}");
-    }
-    Ok(name)
+    Ok(format!("{NAME_PREFIX}{}", hex::encode(node_peer_id)))
 }
 
 fn encode(sequence: u64) -> Vec<u8> {

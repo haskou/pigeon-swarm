@@ -16,7 +16,7 @@ Read it with three rules in mind:
   section lists the difference.
 - Every paragraph ends with a `Source:` line: the crate and module path that hold the behaviour,
   or the decision record section that fixes the rule. Read those when you need the exact rule.
-- It was checked against the code at commit `d9652c08`. Two guides list what the binaries do
+- It is checked against the code at each stage gate. Two guides list what the binaries do
   today, flag by flag: [the command-line client](../guide/cli.md) and
   [running a node](../guide/node.md). A test in each binary fails when its guide and its command
   line disagree.
@@ -41,7 +41,7 @@ Eight things a person does, each as plain steps and one diagram. All of them run
 `pigeon-cli`; the desktop and web client is not built (section 8). Each journey names its
 command, links its walk-through in [the command-line guide](../guide/cli.md) and links the
 sections of this page that hold the rules. A step says no more than those sections and the code
-say. The journeys were checked against the code at commit `d9652c08`.
+say. The journeys are checked against the code at each stage gate.
 
 ### Create an account
 

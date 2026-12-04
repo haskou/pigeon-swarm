@@ -18,11 +18,11 @@
 
 use pigeon_core::contacts::trust::{TrustRead, TrustState, TrustStateMalformed, TrustVerdict};
 use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
+use pigeon_crypto::hex;
 use pigeon_crypto::{account::AccountId, identity_pq::PQ_PUBLIC_KEY_LEN};
 
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{ContactError, StoreError};
-use crate::mailbox_names::hex;
 
 /// A public ML-DSA-87 identity key, as the contact pins it (the type of the
 /// core rules).
@@ -189,5 +189,5 @@ fn apply_with(writer: &impl RawRecords, verdict: &TrustVerdict) -> Result<(), St
 /// The name of the record of `account_id`: one name per account, the lower-case
 /// hex of exactly its 32 bytes.
 fn record_name(account_id: &AccountId) -> String {
-    format!("{NAME_PREFIX}{}", hex(account_id.as_bytes()))
+    format!("{NAME_PREFIX}{}", hex::encode(account_id.as_bytes()))
 }

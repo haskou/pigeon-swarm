@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flows F06 and F07, CLI step (PS-1329): the linking of a second device, driven
+# Flows F06 and F07, CLI step: the linking of a second device, driven
 # through the two real commands in two CLI containers, and what the two devices
 # show once linked. Functions only, sourced by `cli.sh` after `flow.sh`, whose
 # variables and runners they use.

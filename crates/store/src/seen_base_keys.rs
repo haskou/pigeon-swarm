@@ -16,12 +16,12 @@
 //! `seen_base_keys.rs`.
 
 use pigeon_crypto::error::CryptoError;
+use pigeon_crypto::hex;
 use pigeon_crypto::prekeys::StaticPrekeyIds;
 use pigeon_crypto::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{SessionError, StoreError};
-use crate::mailbox_names::hex;
 
 /// The prefix of a seen-base-key record name; the prekey pair and the base key
 /// follow.
@@ -169,7 +169,7 @@ fn record_name_of(signed_prekey_id: u32, kyber_prekey_id: u32, base_key: &[u8]) 
     format!(
         "{}.{}",
         pair_prefix(signed_prekey_id, kyber_prekey_id),
-        hex(base_key)
+        hex::encode(base_key)
     )
 }
 

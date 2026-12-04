@@ -13,6 +13,8 @@ use rusqlite::{Connection, OptionalExtension as _};
 use crate::error::StoreError;
 
 /// One pragma of the policy: the value set and the value it must read back.
+/// Rows are written as struct literals, so the two texts are named at every
+/// row and cannot swap by position.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PragmaSetting {
     pub(super) pragma: &'static str,
@@ -20,41 +22,76 @@ pub(super) struct PragmaSetting {
     pub(super) read_back: &'static str,
 }
 
-/// A row of [`POLICY`].
-const fn setting(
-    pragma: &'static str,
-    value: &'static str,
-    read_back: &'static str,
-) -> PragmaSetting {
-    PragmaSetting {
-        pragma,
-        value,
-        read_back,
-    }
-}
-
 /// `SQLCipher`'s process-wide memory wiping, applied before any key.
-pub(super) const MEMORY_SECURITY: PragmaSetting = setting("cipher_memory_security", "ON", "1");
+pub(super) const MEMORY_SECURITY: PragmaSetting = PragmaSetting {
+    pragma: "cipher_memory_security",
+    value: "ON",
+    read_back: "1",
+};
 
 /// The policy, in the order it is applied after the key and before the first
 /// page is read.
 pub(super) const POLICY: &[PragmaSetting] = &[
-    setting("cipher_log_level", "NONE", "NONE"),
-    setting("cipher_page_size", "4096", "4096"),
-    setting("cipher_hmac_algorithm", "HMAC_SHA512", "HMAC_SHA512"),
-    setting(
-        "cipher_kdf_algorithm",
-        "PBKDF2_HMAC_SHA512",
-        "PBKDF2_HMAC_SHA512",
-    ),
-    setting("kdf_iter", "256000", "256000"),
-    setting("cipher_use_hmac", "ON", "1"),
-    setting("cipher_plaintext_header_size", "0", "0"),
-    setting("secure_delete", "ON", "1"),
-    setting("journal_mode", "DELETE", "delete"),
-    setting("temp_store", "MEMORY", "2"),
-    setting("synchronous", "EXTRA", "3"),
-    setting("fullfsync", "ON", "1"),
+    PragmaSetting {
+        pragma: "cipher_log_level",
+        value: "NONE",
+        read_back: "NONE",
+    },
+    PragmaSetting {
+        pragma: "cipher_page_size",
+        value: "4096",
+        read_back: "4096",
+    },
+    PragmaSetting {
+        pragma: "cipher_hmac_algorithm",
+        value: "HMAC_SHA512",
+        read_back: "HMAC_SHA512",
+    },
+    PragmaSetting {
+        pragma: "cipher_kdf_algorithm",
+        value: "PBKDF2_HMAC_SHA512",
+        read_back: "PBKDF2_HMAC_SHA512",
+    },
+    PragmaSetting {
+        pragma: "kdf_iter",
+        value: "256000",
+        read_back: "256000",
+    },
+    PragmaSetting {
+        pragma: "cipher_use_hmac",
+        value: "ON",
+        read_back: "1",
+    },
+    PragmaSetting {
+        pragma: "cipher_plaintext_header_size",
+        value: "0",
+        read_back: "0",
+    },
+    PragmaSetting {
+        pragma: "secure_delete",
+        value: "ON",
+        read_back: "1",
+    },
+    PragmaSetting {
+        pragma: "journal_mode",
+        value: "DELETE",
+        read_back: "delete",
+    },
+    PragmaSetting {
+        pragma: "temp_store",
+        value: "MEMORY",
+        read_back: "2",
+    },
+    PragmaSetting {
+        pragma: "synchronous",
+        value: "EXTRA",
+        read_back: "3",
+    },
+    PragmaSetting {
+        pragma: "fullfsync",
+        value: "ON",
+        read_back: "1",
+    },
 ];
 
 /// Applies [`POLICY`] in its order.

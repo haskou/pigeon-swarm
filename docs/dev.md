@@ -1953,7 +1953,7 @@ base and the sha256 of the file.
   flags (exit 1 is a diff; any other non-zero exit fails the recipe).
 - An empty diff is exit 65 `NO-MUTANTS`, never a pass. 65 is no cargo-mutants outcome code.
 
-`mutants <package> <mode> [list]` runs cargo-mutants on that diff. `mode` is the pass, `default` or `daemon` (below); the third argument, empty or exactly `list`, lists the
+`mutants <package> <mode> [list|iterate]` runs cargo-mutants on that diff. `mode` is the pass, `default` or `daemon` (below); the third argument is empty, `list` or `iterate` (below); `list` lists the
 mutants of the scope into `/target/mut/<package>.list`, prints their count and the sha256 of that file and stops: no baseline, no build, and no test-set environment (the
 list reads no test set, so a daemon list needs no `MUTANTS_RUN_IGNORED`); the `fast-list-<package>` stage of
 the group run uses it, and a count of 0 is a plain line there (the group run gives that package no mutant stage):
@@ -1967,6 +1967,13 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANT
                                         # daemon mode: -- -E <daemon filter> --tool-config-file ... --no-tests=fail --fail-fast --run-ignored only
 ```
 
+- `iterate` is for the owner pre-check only and is never evidence. `mutants <package> <mode> iterate` adds `--iterate` to the one cargo-mutants call above, before `--output`, and changes nothing
+  else: cargo-mutants reads the earlier `/target/mut/<package>/<mode>/mutants.out` and skips the mutants that it caught or found unviable, so the owner's second round, after the tests for the survivors of the
+  first, reruns the survivors and every mutant that the first round did not test (the list and the count the recipe prints stay the full scope). cargo-mutants counts any non-zero test exit as caught and
+  a build that a signal ended as unviable, so before the call the recipe reads that folder with the kill rule (`tools/dev/mutants-evidence.py`, `ms_signal_deaths`): a missing or unreadable folder, a
+  disk-full mark, a log with no `Compiling` line, a caught row with no `FAIL` line or with a `TIMEOUT` line, or an unviable row whose build a signal ended is exit 2 and no cargo-mutants call: run the full scope. Without the argument the
+  call line is the one shown, byte for byte. `just group-run` never passes it (no live line outside the recipe `mutants` names `iterate`: `tools/dev/mutants-scope-selftest.sh`, part 3, with the planted
+  group-run lines) and its verdicts are the only ones that count.
 - No nextest filter in the default mode: every non-ignored test of the mutated package may kill. The recipe passes one `--package` and no `--test-package`: the cargo-mutants
   default test set is the mutated package. `--in-diff` keeps every mutant inside the diff.
 - The exclusions are the file `tools/dev/mutants.toml`, which the recipe passes with `--config tools/dev/mutants.toml` (the clippy-cfg guard refuses every entry of a `.cargo` folder, so the file does not live there; the recipe never passes `--no-config`; it passes no `--exclude`,

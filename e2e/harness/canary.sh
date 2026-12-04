@@ -334,7 +334,11 @@ canary_new_bytes() {
     if [ ! -f "$cnb_old" ]; then cnb_old=/dev/null; fi
     cnb_oldsize=$(wc -c <"$cnb_old" | tr -d ' ') || return 2
     # Bytes that differ inside the common length (cmp -l: offset, old, new in octal).
-    cnb_diff=$(cmp -l "$cnb_old" "$cnb_new" 2>/dev/null | awk '$3 + 0 != 0 { n++ } END { print n + 0 }')
+    # Exit 1 is "differs"; another status is a file cmp could not read.
+    cnb_cmp=$(cmp -l "$cnb_old" "$cnb_new" 2>&1) || [ $? -eq 1 ] \
+      || { echo "canary_new_bytes: cmp failed: $(printf '%s\n' "$cnb_cmp" | sed -n '/^cmp:/p')" >&2; return 2; }
+    # Only the offset lines count, not the "EOF on" line of a shorter file.
+    cnb_diff=$(printf '%s\n' "$cnb_cmp" | awk '$1 ~ /^[0-9]+$/ && $3 + 0 != 0 { n++ } END { print n + 0 }')
     # Non-zero bytes beyond the old length.
     cnb_tail=$(tail -c +"$(( cnb_oldsize + 1 ))" "$cnb_new" | tr -d '\000' | wc -c | tr -d ' ') || return 2
     cnb_total=$(( cnb_total + cnb_diff + cnb_tail ))

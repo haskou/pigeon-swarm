@@ -106,14 +106,15 @@ EOF
 
 # disk_guard_measure <image> <volume> [docker run flags...]
 # Prints `df -Pk` for the filesystem that holds <volume>, which is the Docker
-# VM's data disk. Uses the dev image with df as entrypoint: no pull, no
-# ownership pass of entrypoint.sh, volume mounted read-only. docker's own
-# stderr is kept so a failing daemon says why.
+# VM's data disk. Uses the dev image with df as entrypoint (no pull, no
+# ownership pass of entrypoint.sh), as the host user, volume mounted read-only.
+# docker's own stderr is kept so a failing daemon says why.
 disk_guard_measure() {
   _dg_image=$1
   _dg_volume=$2
   shift 2
-  docker run --rm --entrypoint df "$@" -v "$_dg_volume":/t:ro "$_dg_image" -Pk /t
+  docker run --rm --user "$(id -u):$(id -g)" --entrypoint df "$@" \
+    -v "$_dg_volume":/t:ro "$_dg_image" -Pk /t
 }
 
 # disk_guard_run <image> <volume> [docker run flags...]: the check ./dev runs.

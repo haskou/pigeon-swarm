@@ -14,7 +14,11 @@ use common::{
     },
     raw_v1::RawClient,
 };
-use libp2p::PeerId;
+use libp2p::{
+    PeerId,
+    futures::future::{join, join_all},
+    request_response::OutboundFailure,
+};
 use pigeon_proto::mailbox_v1::{
     ErrorCode, Response,
     limits::{
@@ -23,21 +27,21 @@ use pigeon_proto::mailbox_v1::{
         MAX_REQUEST_BYTES,
     },
 };
-use std::time::Duration;
+use std::{iter, time::Duration};
 
-/// How long a refused stream may stay unanswered before the test counts it as
-/// failed. The node answers `INVALID` for most refused requests at once, so the
-/// window is not about those. Only the 300 KiB streams look unanswered, because
-/// the client blocks on flow control while still writing and reads the answer
-/// only afterwards; such a stream ends only when the raw client gives up, on
-/// its own request timeout (the libp2p default of 10 s, `common/raw_v1.rs`),
-/// and waiting it out cost 80 s in this file. A request
-/// that the node serves is answered in milliseconds, so two seconds still tell
-/// a refusal from an answer. The trade-off: an answer that arrives later than
-/// the window is not inspected, so a node that served an oversize request
-/// slowly would count as refused. The production node timeout is covered by
-/// the config tests in `crates/node/src/config.rs`.
-const REFUSAL_WINDOW: Duration = Duration::from_secs(2);
+/// How long a request that the node serves may take to be answered. A served
+/// request is answered in milliseconds, so two seconds tell a control that
+/// works from one that does not. It is not the time given to a refusal: a
+/// refused stream is read until it ends (`expect_refused`).
+const ANSWER_WINDOW: Duration = Duration::from_secs(2);
+
+/// The request timeout of the test node, in seconds. Both ends bound a stream
+/// from its opening: the node by this value, the raw client by its own 10 s
+/// (the libp2p default, `common/raw_v1.rs`). The node's is the lower one, so
+/// every answer the node gives comes before the client stops listening, and a
+/// stream that ends by the client's timeout was never answered (production
+/// default: 30 s, `crates/node/src/config.rs`).
+const NODE_REQUEST_TIMEOUT_SECS: &str = "5";
 
 /// A running node, a client connected to it and a real invitation.
 struct Wire {
@@ -49,7 +53,7 @@ struct Wire {
 
 impl Wire {
     async fn start() -> Self {
-        let node = IntroNode::new(&[]);
+        let node = IntroNode::new(&["--request-timeout-secs", NODE_REQUEST_TIMEOUT_SECS]);
         let invitation = Invitation::now(&node);
         let served = node.serve().await;
         let mut client = RawClient::new();
@@ -76,28 +80,55 @@ impl Wire {
         );
     }
 
-    /// Sends `bytes`; `None` when the stream failed instead of being answered.
-    async fn try_send(&mut self, bytes: Vec<u8>) -> Option<Response> {
-        self.client.request(self.node_peer, bytes).await.ok()
+    /// The request is refused: `INVALID`, or a stream the node closed on its
+    /// request timeout (see `assert_refusal`). Never an answer that serves it.
+    ///
+    /// The stream is read until it ends, at the latest when the raw client gives
+    /// up after 10 s. The node answers within `NODE_REQUEST_TIMEOUT_SECS`, so an
+    /// answer that comes later than that is never sent, and none can arrive
+    /// after the client stopped listening. The 300 KiB streams answer nothing
+    /// before that: the client is still blocked writing.
+    async fn expect_refused(&mut self, bytes: Vec<u8>, what: &str) {
+        let outcome = self.client.request(self.node_peer, bytes).await;
+        assert_refusal(outcome, what);
     }
 
-    /// The request is refused: `INVALID`, or a stream that fails or stays
-    /// unanswered for `REFUSAL_WINDOW`. Never an answer that serves it.
-    async fn expect_refused(&mut self, bytes: Vec<u8>, what: &str) {
-        match tokio::time::timeout(REFUSAL_WINDOW, self.try_send(bytes)).await {
-            Err(_) | Ok(None | Some(Response::Error(ErrorCode::Invalid))) => {}
-            Ok(Some(other)) => panic!("{what}: {other:?}"),
+    /// Every stream is refused, as in `expect_refused`, and all are read at the
+    /// same time, so that many streams that end on the 10 s timeout cost 10 s
+    /// and not 10 s each. The first goes on the connection of this wire, which
+    /// has to be polled for as long as the others wait: a connection that nobody
+    /// polls is closed by the node. The others have a client each; all come
+    /// from the one address, so the node counts them as one source.
+    async fn expect_all_refused(&mut self, streams: Vec<Vec<u8>>, what: &str) {
+        let Self {
+            client,
+            node_peer,
+            served,
+            ..
+        } = self;
+        let mut streams = streams.into_iter();
+        let first = streams.next().expect("at least one stream");
+        let others = join_all(streams.map(|bytes| async {
+            let mut other = RawClient::new();
+            let peer = other.connect(&served.addr).await;
+            other.request(peer, bytes).await
+        }));
+        let (first_outcome, other_outcomes) = join(client.request(*node_peer, first), others).await;
+        for outcome in iter::once(first_outcome).chain(other_outcomes) {
+            assert_refusal(outcome, what);
         }
     }
 
-    /// The request is served: the node answers within `REFUSAL_WINDOW`. A
+    /// The request is served: the node answers within `ANSWER_WINDOW`. A
     /// control that times out fails the test; it is not a refusal.
     async fn expect_answered(&mut self, bytes: Vec<u8>, what: &str) -> Response {
-        match tokio::time::timeout(REFUSAL_WINDOW, self.client.request(self.node_peer, bytes)).await
+        match tokio::time::timeout(ANSWER_WINDOW, self.client.request(self.node_peer, bytes)).await
         {
             Ok(Ok(response)) => response,
-            Ok(Err(_)) => panic!("{what}: the stream failed instead of being answered"),
-            Err(elapsed) => panic!("{what}: no answer within {REFUSAL_WINDOW:?} ({elapsed})"),
+            Ok(Err(error)) => {
+                panic!("{what}: the stream failed instead of being answered: {error:?}")
+            }
+            Err(elapsed) => panic!("{what}: no answer within {ANSWER_WINDOW:?} ({elapsed})"),
         }
     }
 
@@ -114,6 +145,21 @@ impl Wire {
             self.expect_answered(bytes, "the bundle itself").await,
             Response::PublishLinkingBundle
         );
+    }
+}
+
+/// The outcome of a request that must have been refused: `INVALID`, or a stream
+/// that the node closed on its request timeout after the request had arrived
+/// (`Timeout`, or `Io` when the reset reaches a client that is still writing).
+/// A refused dial, a closed connection or a protocol the node does not speak
+/// mean that the request never reached the size check, so they fail the test,
+/// as does every other answer.
+fn assert_refusal(outcome: Result<Response, OutboundFailure>, what: &str) {
+    match outcome {
+        Ok(Response::Error(ErrorCode::Invalid))
+        | Err(OutboundFailure::Timeout | OutboundFailure::Io(_)) => {}
+        Ok(other) => panic!("{what}: a refused request was answered: {other:?}"),
+        Err(other) => panic!("{what}: the request did not reach the node's size check: {other:?}"),
     }
 }
 
@@ -142,7 +188,7 @@ fn one_off(bytes: &[u8]) -> [Vec<u8>; 2] {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bundle_shorter_or_longer_than_one_thousand_eight_hundred_eighty_one_bytes_is_invalid() {
-    // B11 (ADR 0025 §2.6.1 steps 1 and 2): the typed request cannot carry
+    // ADR 0025 §2.6.1 steps 1 and 2: the typed request cannot carry
     // another length, so the size cases go over the wire.
     let mut wire = Wire::start().await;
     let exact = wire.invitation.bytes().to_vec();
@@ -162,7 +208,7 @@ async fn a_bundle_shorter_or_longer_than_one_thousand_eight_hundred_eighty_one_b
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_fetch_close_or_challenge_field_of_another_length_is_invalid() {
-    // B11, C7 (§2.6.4, §2.6.5): account and nonce 32 bytes, proof 64 bytes, the
+    // ADR 0025 §2.6.4, §2.6.5: account and nonce 32 bytes, proof 64 bytes, the
     // challenge subject 32 bytes; one below and one above are INVALID.
     let mut wire = Wire::start().await;
     let account = [0x42; ACCOUNT_ID_BYTES];
@@ -200,7 +246,7 @@ async fn a_fetch_close_or_challenge_field_of_another_length_is_invalid() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_publish_without_a_bundle_is_invalid() {
-    // C1: an empty bundle field, and a publish body with no field at all.
+    // An empty bundle field, and a publish body with no field at all.
     let mut wire = Wire::start().await;
     wire.expect_invalid(raw_publish(&[]), "empty bundle field")
         .await;
@@ -210,7 +256,7 @@ async fn a_publish_without_a_bundle_is_invalid() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn two_request_bodies_in_one_message_are_invalid() {
-    // C4: the protobuf `oneof` keeps the last body it reads, so a close followed
+    // The protobuf `oneof` keeps the last body it reads, so a close followed
     // by a fetch decodes as a fetch; the re-encoding differs from the input and
     // the request is refused as not canonical (ADR 0012 V10).
     let mut wire = Wire::start().await;
@@ -225,7 +271,7 @@ async fn two_request_bodies_in_one_message_are_invalid() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_repeated_bundle_field_or_a_non_minimal_length_is_invalid() {
-    // C5: the same field twice (the last wins in protobuf) and a length varint
+    // The same field twice (the last wins in protobuf) and a length varint
     // padded with a continuation byte decode to a valid request and re-encode
     // differently, so they are refused as not canonical.
     let mut wire = Wire::start().await;
@@ -251,12 +297,11 @@ async fn a_repeated_bundle_field_or_a_non_minimal_length_is_invalid() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_challenge_purpose_the_node_does_not_know_is_invalid() {
-    // C7: purposes 0 to 4 are defined (0 and 3 are refused for other reasons);
+    // Purposes 0 to 4 are defined (0 and 3 are refused for other reasons);
     // 5 is not defined in this version.
     let mut wire = Wire::start().await;
     wire.expect_invalid(raw_challenge(5, &[0x42; 32]), "purpose 5")
         .await;
-    let _ = &wire.served;
 }
 
 // ----------------------------------------------------------------------
@@ -278,7 +323,7 @@ async fn a_challenge_purpose_the_node_does_not_know_is_invalid() {
 // can be the reason for the refusal.
 //
 // The client side of the same rule (a fetch response of 1 906 bytes is refused
-// by the response cap, C8) is in `pigeon-net` too: the node never reads
+// by the response cap) is in `pigeon-net` too: the node never reads
 // responses.
 // ----------------------------------------------------------------------
 
@@ -300,7 +345,7 @@ fn padded_to(mut request: Vec<u8>, total: usize) -> Vec<u8> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_publish_with_its_bundle_followed_by_three_hundred_kib_is_refused_and_binds_nothing() {
-    // B9: the publish tag first, then the real bundle, then padding to 300 KiB.
+    // The publish tag first, then the real bundle, then padding to 300 KiB.
     // The reader takes 1 906 bytes; the request is cut inside the padding and
     // refused. The same bytes without the padding are a publish.
     let mut wire = Wire::start().await;
@@ -313,7 +358,7 @@ async fn a_publish_with_its_bundle_followed_by_three_hundred_kib_is_refused_and_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_publish_of_one_thousand_nine_hundred_five_and_six_bytes_is_refused_and_binds_nothing() {
-    // B9: 1 905 (at the cap: refused as not canonical) and 1 906 (over it).
+    // 1 905 (at the cap: refused as not canonical) and 1 906 (over it).
     let mut wire = Wire::start().await;
     let exact = raw_publish(wire.invitation.bytes());
     for total in [
@@ -329,7 +374,7 @@ async fn a_publish_of_one_thousand_nine_hundred_five_and_six_bytes_is_refused_an
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_fetch_of_fifty_six_and_fifty_seven_bytes_is_refused_and_serves_nothing() {
-    // B9: the node holds a live bundle, so a fetch that was read whole would be
+    // The node holds a live bundle, so a fetch that was read whole would be
     // served (as the control shows); the padded ones are refused, not served.
     let mut wire = Wire::start().await;
     wire.assert_the_bundle_itself_is_accepted().await;
@@ -350,7 +395,7 @@ async fn a_fetch_of_fifty_six_and_fifty_seven_bytes_is_refused_and_serves_nothin
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_close_of_one_seventy_six_and_seventy_seven_bytes_is_refused_and_closes_nothing() {
-    // B9: padded closes are refused whatever their proof says, and the live
+    // Padded closes are refused whatever their proof says, and the live
     // bundle stays served.
     let mut wire = Wire::start().await;
     wire.assert_the_bundle_itself_is_accepted().await;
@@ -372,16 +417,18 @@ async fn a_close_of_one_seventy_six_and_seventy_seven_bytes_is_refused_and_close
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_fetch_or_close_stream_of_three_hundred_kib_is_refused() {
-    // B9: the other two tags cut a 300 KiB stream as well.
+    // The other two tags cut a 300 KiB stream as well.
     let mut wire = Wire::start().await;
     let account_id = wire.invitation.temporary_id();
-    for mut stream in [
+    let streams = [
         raw_fetch(&account_id),
         raw_close(&account_id, &[0x17; 64], &[0x23; 32]),
-    ] {
+    ]
+    .map(|mut stream| {
         stream.resize(THREE_HUNDRED_KIB, 0);
-        wire.expect_refused(stream, "300 KiB").await;
-    }
+        stream
+    });
+    wire.expect_all_refused(streams.into(), "300 KiB").await;
     wire.assert_no_state();
     // Control: a well-formed request is answered, so the 300 KiB streams were
     // refused for their form.
@@ -390,7 +437,7 @@ async fn a_fetch_or_close_stream_of_three_hundred_kib_is_refused() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_publish_cut_short_in_the_middle_of_its_bundle_is_refused_and_binds_nothing() {
-    // C2: the length prefix says 1 881 bytes, 1 000 are sent and the stream ends.
+    // The length prefix says 1 881 bytes, 1 000 are sent and the stream ends.
     let mut wire = Wire::start().await;
     let whole = raw_publish(wire.invitation.bytes());
     wire.expect_refused(whole[..1000].to_vec(), "cut at 1 000 bytes")
@@ -401,7 +448,7 @@ async fn a_publish_cut_short_in_the_middle_of_its_bundle_is_refused_and_binds_no
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unknown_field_before_a_real_publish_is_refused_and_binds_nothing() {
-    // C3: the first byte is not a linking tag, so the reader falls back to the
+    // The first byte is not a linking tag, so the reader falls back to the
     // overall cap; the per-variant cap and the canonical check refuse it. The
     // bundle is real: without the unknown field it is accepted.
     let mut wire = Wire::start().await;
@@ -455,11 +502,10 @@ async fn publishes_refused_by_size_spend_no_publish_token() {
     // five publishes that reach step 7 are `INVALID` and the sixth is
     // `QUOTA_EXCEEDED`.
     let mut wire = Wire::start().await;
-    for _ in 0..8 {
-        let mut stream = raw_publish(wire.invitation.bytes());
-        stream.resize(THREE_HUNDRED_KIB, 0);
-        wire.expect_refused(stream, "publish + 300 KiB").await;
-    }
+    let mut stream = raw_publish(wire.invitation.bytes());
+    stream.resize(THREE_HUNDRED_KIB, 0);
+    wire.expect_all_refused(vec![stream; 8], "publish + 300 KiB")
+        .await;
     let non_canonical = with_curve_point(wire.invitation.bytes(), IDENTITY_AT, NON_CANONICAL_POINT);
     for token in 1..=5 {
         assert_eq!(

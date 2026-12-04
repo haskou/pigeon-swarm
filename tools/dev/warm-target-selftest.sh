@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Self-test of tools/dev/warm-target.sh (card PS-1067), docker-free but run through ./dev.
+# Self-test of tools/dev/warm-target.sh docker-free but run through ./dev.
 # Run: ./dev bash tools/dev/warm-target-selftest.sh   (also run by tools/dev/disk-guard-selftest.sh)
 # `docker` is a function that records its calls and answers from files; the long steps (the
 # build, the copy) are replaced by recorders. Each scenario asserts the refusals and the order of
 # the steps against the real script, then planted-bug controls require the same assertions
 # to fail against a script whose busy check, room check, build failure or completion-marker check
-# is gone, whose sweep failure is ignored before the marker (PS-1169, step 3b), or whose sweep
+# is gone, whose sweep failure is ignored before the marker (step 3b), or whose sweep
 # leaves a workspace fingerprint or an orphan behind, deletes a live executable or deletes a
 # proc-macro `.so`. The sweep itself runs for real (the `ci-crate-clean-only` recipe of the justfile and the
 # orphan predicate) on a fixture target folder, with a fake `cargo` on PATH, so it needs `just` and `python3`
@@ -26,7 +26,7 @@ GIB_KIB=$((1024 * 1024))
 # --- the fake Docker daemon: state lives in files, so subshells see and keep it ---------------
 # $work/ps        one line per running container: <id>|<name> <mounted volume names...>
 # $work/volumes   one volume name per line
-# $work/free_kib, $work/old_kib, $work/next_kib   sizes the replaced measurement functions print
+# $work/free_kib, $work/old_kib, $work/next_kib   sizes the fake df and du print
 # shellcheck disable=SC2329 # called by the script under test
 docker() {
     echo "docker $*" >>"$log"
@@ -35,6 +35,19 @@ docker() {
         "inspect -f") grep "^$4|" "$work/ps" | cut -d'|' -f2- ;;
         "volume create") echo "$3" >>"$work/volumes" ;;
         "volume rm") grep -vx "$3" "$work/volumes" >"$work/volumes.new" || true; mv "$work/volumes.new" "$work/volumes" ;;
+        "volume inspect") grep -qx "$3" "$work/volumes" ;;
+        "run --rm") # each run of the script is told apart by its command
+            case "$*" in
+                *touch*) echo MARK >>"$log"; touch "$work/next_marker" ;;
+                *"entrypoint df"*) printf 'Filesystem 1K Used Available Capacity Mounted\nx 0 0 %s 0%% /t\n' "$(cat "$work/free_kib")" ;;
+                *"entrypoint du"*"$WARM_TARGET_NEXT:/t"*) printf '%s\t/t\n' "$(cat "$work/next_kib")" ;;
+                *"entrypoint du"*"$WARM_TARGET_VOLUME:/t"*) printf '%s\t/t\n' "$(cat "$work/old_kib")" ;;
+                *"-f /t/"*) [ -f "$work/next_marker" ] ;;
+                *"-d /t/"*) [ ! -f "$work/next_incomplete" ] ;;
+                *"--name "*) echo SWAP >>"$log"
+                    [ ! -f "$work/swap_fails" ] || return 1 ;;
+                *) echo "fake docker: unexpected run: $*" >&2; return 99 ;;
+            esac ;;
         *) echo "fake docker: unexpected call: $*" >&2; return 99 ;;
     esac
 }
@@ -80,32 +93,12 @@ done
 # shellcheck disable=SC2329 # called by the script under test
 warm_target_image() { echo pigeon-dev:selftest; }
 # shellcheck disable=SC2329 # called by the script under test
-warm_target_volume_exists() { grep -qx "$1" "$work/volumes"; }
-# shellcheck disable=SC2329 # called by the script under test
-warm_target_free_kib() { cat "$work/free_kib"; }
-# shellcheck disable=SC2329 # called by the script under test
-warm_target_kib() {
-    case "$1" in
-        "$WARM_TARGET_NEXT") cat "$work/next_kib" ;;
-        "$WARM_TARGET_VOLUME") cat "$work/old_kib" ;;
-        *) echo "fake: size of an unexpected volume: $1" >&2; return 99 ;;
-    esac
-}
-# shellcheck disable=SC2329 # called by the script under test
-warm_target_next_complete() { [ ! -f "$work/next_incomplete" ] || return 1; cat "$work/next_kib"; }
-# shellcheck disable=SC2329 # called by the script under test
-warm_target_next_has_marker() { [ -f "$work/next_marker" ]; }
-# shellcheck disable=SC2329 # called by the script under test
 warm_target_build() {
     echo BUILD >>"$log"
     # A container that starts while the build runs.
     [ ! -f "$work/busy_after_build" ] || echo "c9|/pigeon-ps9-clone" >"$work/ps"
     [ ! -f "$work/build_fails" ] || return 1
 }
-# shellcheck disable=SC2329 # called by the script under test
-warm_target_mark_complete() { echo MARK >>"$log"; touch "$work/next_marker"; }
-# shellcheck disable=SC2329 # called by the script under test
-warm_target_swap() { echo SWAP >>"$log"; [ ! -f "$work/swap_fails" ] || return 1; }
 
 reset() {
     : >"$log"; : >"$work/ps"
@@ -125,20 +118,19 @@ rc=0 out=""
 run_main() { rc=0; out=$(warm_target_main "$@" 2>&1) || rc=$?; }
 logged() { grep -qxF -- "$1" "$log"; }
 logged_part() { grep -qF -- "$1" "$log"; }
+# fail <what>: prints it and sets `failed` of the calling check.
+fail() { echo "FAIL $1"; failed=1; }
 
 # check_flows: every scenario against the functions in scope; prints each failure, returns 1.
 check_flows() {
-    local failed=0
-    fail() { echo "FAIL $1"; failed=1; }
-
-    reset; echo "c1|/laughing_roentgen pigeon-cargo-registry pigeon-target-ps1" >"$work/ps"
-    run_main
-    { [ "$rc" -eq 1 ] && grep -qF "studio container is running" <<<"$out" && ! logged_part "volume create" && ! logged BUILD; } \
-        || fail "a running ./dev container must stop the rebuild before anything is created (rc $rc)"
-
-    reset; echo "c1|/pigeon-ps5-clone" >"$work/ps"
-    run_main
-    { [ "$rc" -eq 1 ] && ! logged BUILD; } || fail "a container named pigeon-* must stop the rebuild (rc $rc)"
+    local failed=0 ids line script ps bad
+    # A ./dev container (random name, pigeon-* volume) and a pigeon-* name.
+    for ps in "c1|/x pigeon-target-ps1" "c1|/pigeon-ps5-clone"; do
+        reset; echo "$ps" >"$work/ps"
+        run_main
+        { [ "$rc" -eq 1 ] && grep -qF "studio container is running" <<<"$out" && ! logged_part "volume create" && ! logged BUILD; } \
+            || fail "$ps must stop the rebuild first (rc $rc)"
+    done
 
     reset; echo "c1|/cicrcle-web-1 cicrcle_web_data" >"$work/ps"
     run_main
@@ -173,13 +165,29 @@ check_flows() {
         && logged "docker volume rm $WARM_TARGET_NEXT" && grep -qF "is untouched" <<<"$out"; } \
         || fail "a failed sweep must write no marker, leave $WARM_TARGET_VOLUME untouched and remove $WARM_TARGET_NEXT (rc $rc)"
 
-    reset
-    run_main
+    reset; run_main
     { [ "$rc" -eq 0 ] && logged MARK && [ "$(grep -nxE 'BUILD|SWEEP .*|MARK|SWAP|docker volume (create|rm) .*' "$log" | cut -d: -f2- | tr '\n' ';')" = \
         "docker volume create $WARM_TARGET_NEXT;BUILD;SWEEP $WARM_TARGET_NEXT;MARK;SWAP;docker volume rm $WARM_TARGET_NEXT;" ]; } \
         || fail "a rebuild must create, build, sweep $WARM_TARGET_NEXT, mark, swap and remove in this order (rc $rc: $(tr '\n' ';' <"$log"))"
+    # Every docker run (df, du, test, marker write, copy) runs as the host user
+    # with no-new-privileges. The copy script runs here on a fixture: it must
+    # change no owner, and its files must be the host user's.
+    ids="$(id -u):$(id -g)"
+    runs=$(grep -c '^docker run' "$log" || true)
+    mkdir -p "$work/a" "$work/b"; touch "$work/a/f"
+    line=$(grep -F -- '--name' "$log")
+    script=${line#* -c }; script=${script// \/a/ a}; script=${script// \/target/ b}
+    { [ "$runs" -gt 0 ] && ! grep -qF chown "$log" \
+        && [ "$(grep '^docker run' "$log" | grep -cF -- " --user $ids ")" = "$runs" ] \
+        && [ "$(grep '^docker run' "$log" | grep -cF no-new-privileges)" = "$runs" ] \
+        && (cd "$work" && sh -c "$script") \
+        && [ "$(stat -c %u:%g "$work/b/f")" = "$ids" ]; } \
+        || fail "every docker run must be $ids with no-new-privileges, the copy owned by $ids"
     { logged_part "SWEEPCMD set -euo pipefail; source tools/dev/warm-target.sh; warm_target_sweep_inside" && ! logged "SWEEP $WARM_TARGET_VOLUME" && ! logged "SWEEP unset"; } \
         || fail "the sweep must run warm_target_sweep_inside from the sourced script, on $WARM_TARGET_NEXT and never on $WARM_TARGET_VOLUME or the ./dev default"
+    # The df of ./dev itself runs as the host user without any extra flag.
+    reset; disk_guard_measure i v >/dev/null
+    logged_part " --user $ids --entrypoint df " || fail "the df of ./dev must run as $ids"
 
     reset; touch "$work/busy_after_build"
     run_main
@@ -227,8 +235,7 @@ check_flows() {
     { [ "$rc" -eq 1 ] && ! logged SWAP && grep -qF "did not finish" <<<"$out" && grep -qF -- "without --swap-only" <<<"$out"; } \
         || fail "--swap-only must refuse $WARM_TARGET_NEXT without the completion marker (rc $rc)"
 
-    reset
-    run_main --swap-only
+    reset; run_main --swap-only
     { [ "$rc" -eq 1 ] && ! logged SWAP && grep -qF "no $WARM_TARGET_NEXT" <<<"$out"; } \
         || fail "--swap-only without $WARM_TARGET_NEXT must refuse (rc $rc)"
 
@@ -237,11 +244,11 @@ check_flows() {
     { [ "$rc" -ne 0 ] && ! logged_part "volume create" && ! logged BUILD; } \
         || fail "an unreadable container list must stop the rebuild, not read as an idle daemon (rc $rc)"
 
-    reset; DEV_MIN_FREE_GB=abc run_main
-    { [ "$rc" -ne 0 ] && ! logged BUILD; } || fail "a malformed DEV_MIN_FREE_GB must stop the rebuild (rc $rc)"
-
-    reset; WARM_TARGET_BUILD_GB=0 run_main
-    { [ "$rc" -ne 0 ] && ! logged BUILD; } || fail "a reserve of 0 must be refused (rc $rc)"
+    for bad in DEV_MIN_FREE_GB=abc WARM_TARGET_BUILD_GB=0; do
+        reset; export "${bad?}"; run_main
+        { [ "$rc" -ne 0 ] && ! logged BUILD; } \
+            || fail "$bad must stop the rebuild (rc $rc)"
+    done
 
     reset; run_main --nonsense
     [ "$rc" -eq 2 ] || fail "an unknown option must be a usage error (rc $rc)"
@@ -267,14 +274,16 @@ check_flows() {
     return "$failed"
 }
 
-# The source names no volume but its two constants in a create or remove call.
+# check_source_names <file>: the file names no volume but its two constants
+# in a create or remove call, and every `docker run` of it sets `--user`.
 check_source_names() {
     local offenders allowed
     # shellcheck disable=SC2016 # the dollar signs are regular-expression text, not expansions
     allowed='docker volume (rm|create) "\$WARM_TARGET_(NEXT|VOLUME)"|docker volume rm \$WARM_TARGET_NEXT|^[0-9]+:#|^[0-9]+:3\. docker volume create \$WARM_TARGET_NEXT;'
-    offenders=$(grep -nE 'docker volume (rm|create)' "$here/warm-target.sh" | grep -vE "$allowed" || true)
+    offenders=$({ grep -nE 'docker volume (rm|create)' "$1" | grep -vE "$allowed"
+        grep -nE 'docker run' "$1" | grep -vE '^[0-9]+:#|--user'; } || true)
     if [ -n "$offenders" ]; then
-        echo "FAIL a docker volume create/rm in warm-target.sh names something else than its two constants:"
+        echo "FAIL warm-target.sh names a third volume or runs docker as root:"
         echo "$offenders"
         return 1
     fi
@@ -283,18 +292,16 @@ check_source_names() {
 # check_busy_detection: what counts as a studio container.
 check_busy_detection() {
     local failed=0 listed
-    reset
-    listed=$(warm_target_busy_containers)
-    [ -z "$listed" ] || { echo "FAIL an idle daemon listed: $listed"; failed=1; }
-    echo "c1|/cicrcle-web-1 cicrcle_web_data cicrcle_db" >"$work/ps"
-    listed=$(warm_target_busy_containers)
-    [ -z "$listed" ] || { echo "FAIL a container of another project was listed: $listed"; failed=1; }
-    echo "c2|/pigeon-ps1-clone" >"$work/ps"
-    [ -n "$(warm_target_busy_containers)" ] || { echo "FAIL a container named pigeon-* was not listed"; failed=1; }
-    echo "c3|/laughing_roentgen pigeon-cargo-registry pigeon-cargo-git pigeon-target" >"$work/ps"
-    [ -n "$(warm_target_busy_containers)" ] || { echo "FAIL a ./dev container (random name, pigeon-* volumes) was not listed"; failed=1; }
-    echo "c4|/notpigeon-thing some_volume" >"$work/ps"
-    [ -z "$(warm_target_busy_containers)" ] || { echo "FAIL a name that only contains pigeon- was listed"; failed=1; }
+    busy() { # <ps line> <1 when it must be listed> <what>
+        reset; echo "$1" >"$work/ps"; listed=0
+        [ -z "$(warm_target_busy_containers)" ] || listed=1
+        [ "$listed" = "$2" ] || fail "$3 (listed: $listed)"
+    }
+    busy "" 0 "an idle daemon"
+    busy "c1|/cicrcle-web-1 cicrcle_web_data cicrcle_db" 0 "another project"
+    busy "c2|/pigeon-ps1-clone" 1 "a container named pigeon-*"
+    busy "c3|/laughing_roentgen pigeon-cargo-git pigeon-target" 1 "a ./dev one"
+    busy "c4|/notpigeon-thing some_volume" 0 "a name with only pigeon-"
     touch "$work/ps_fails"
     if warm_target_busy_containers >/dev/null 2>&1; then echo "FAIL a failing docker ps read as idle"; failed=1; fi
     return "$failed"
@@ -343,7 +350,6 @@ JSON
 check_sweep() {
     local failed=0 t=$fixture_target deps sweep_rc=0 path where
     deps=$t/debug/deps
-    fail() { echo "FAIL $1"; failed=1; }
     present() { [ -e "$1" ] || [ -L "$1" ]; }
 
     make_tree; : >"$log"
@@ -379,7 +385,6 @@ check_sweep() {
 # check_sweep_stops: a failing clean stops the sweep before the orphan predicate runs.
 check_sweep_stops() {
     local failed=0 sweep_rc=0
-    fail() { echo "FAIL $1"; failed=1; }
     make_tree; touch "$work/clean_fails"
     (warm_target_sweep_inside) >"$work/sweep_out" 2>&1 || sweep_rc=$?
     [ "$sweep_rc" -ne 0 ] || fail "a failing cargo clean must fail the sweep"
@@ -390,7 +395,6 @@ check_sweep_stops() {
 # check_orphans_refusals: the predicate on its own, in the cases where it must delete nothing.
 check_orphans_refusals() {
     local failed=0 deps=$fixture_target/debug/deps
-    fail() { echo "FAIL $1"; failed=1; }
     refused() { # <label> <mode>: non-zero exit and the orphan still there
         if warm_target_orphans "$2" "$fixture_target" >"$work/orphans_out" 2>&1; then fail "$1: must refuse"; fi
         [ -e "$deps/gone_orphan2-fedcba9876543210" ] || [ ! -d "$deps" ] || fail "$1: removed a file"
@@ -423,7 +427,6 @@ plant_orphans() {
         keeps_orphans) warm_target_orphans() { return 0; } ;;
         deletes_live)  warm_target_orphans() { find "$fixture_target/debug/deps" -maxdepth 1 -type f -perm -100 -delete; } ;;
         deletes_so)    warm_target_orphans() { warm_target_orphans_real "$@" && rm -f "$fixture_target"/debug/deps/*.so; } ;;
-        *) echo "unknown plant $1"; return 99 ;;
     esac
 }
 # plant_fingerprint_survivor <dir>: `cargo clean` removes nothing and exits 0, and the sweep and its post-check do not
@@ -451,7 +454,7 @@ status=0
 echo "scenarios against the real script"
 check_flows || status=1
 check_busy_detection || status=1
-check_source_names || status=1
+check_source_names "$here/warm-target.sh" || status=1
 echo "step 3b on a fixture target folder"
 check_sweep || status=1
 check_sweep_stops || status=1
@@ -459,47 +462,34 @@ check_orphans_refusals || status=1
 [ "$status" -ne 0 ] || echo "  ok"
 
 # The controls run in subshells: the replaced function does not leak into later checks.
-echo "planted-bug control: a busy check that never sees a container must be caught"
-if (
-    # shellcheck disable=SC2329 # replaces the real function inside this subshell
-    warm_target_busy_containers() { return 0; }
-    check_flows >/dev/null
-); then
-    echo "FAIL control: the planted busy check went unnoticed"; status=1
-else echo "  ok caught"; fi
+plants=(
+    "a busy check that sees nothing|warm_target_busy_containers() { return 0; }"
+    "a room check that never refuses|warm_target_check_room() { return 0; }"
+    "a build that never fails|warm_target_build() { echo BUILD >>\"\$log\"; }"
+    "a marker check that says yes|warm_target_next_has_marker() { return 0; }"
+    "a free-disk check without flags|warm_target_free_kib() { disk_guard_measure i v | disk_guard_free_kib; }"
+    "a copy that runs as root|warm_target_swap() { docker run --rm --name n \
+        --entrypoint sh i -c :; }"
+)
+for row in "${plants[@]}"; do
+    echo "planted-bug control: ${row%%|*} must be caught"
+    if ( eval "${row#*|}"; check_flows >/dev/null ); then
+        echo "FAIL control: ${row%%|*} went unnoticed"; status=1
+    else echo "  ok caught"; fi
+done
 
-echo "planted-bug control: a room check that never refuses must be caught"
-if (
-    # shellcheck disable=SC2329 # replaces the real function inside this subshell
-    warm_target_check_room() { return 0; }
-    check_flows >/dev/null
-); then
-    echo "FAIL control: the planted room check went unnoticed"; status=1
-else echo "  ok caught"; fi
-
-echo "planted-bug control: a build that does not fail the run must be caught"
-if (
-    # shellcheck disable=SC2329 # replaces the real function inside this subshell
-    warm_target_build() { echo BUILD >>"$log"; }
-    check_flows >/dev/null
-); then
-    echo "FAIL control: the planted build went unnoticed"; status=1
-else echo "  ok caught"; fi
-
-echo "planted-bug control: a completion-marker check that never refuses must be caught"
-if (
-    # shellcheck disable=SC2329 # replaces the real function inside this subshell
-    warm_target_next_has_marker() { return 0; }
-    check_flows >/dev/null
-); then
-    echo "FAIL control: the planted marker check went unnoticed"; status=1
-else echo "  ok caught"; fi
+echo "planted-bug control: a third volume name and a run as root must be caught"
+for plant in 'docker volume rm pigeon-cargo-registry' 'docker run --rm i'; do
+    printf '%s\n' "$plant" >"$work/planted-names.sh"
+    if check_source_names "$work/planted-names.sh" >/dev/null; then
+        echo "FAIL control: the planted line went unnoticed: $plant"; status=1
+    else echo "  ok caught"; fi
+done
 
 echo "planted-bug control: a sweep failure that does not stop the run before the marker must be caught"
 if (
     planted=$(declare -f warm_target_rebuild)
-    ignored='if ! { warm_target_sweep || true; }; then'
-    edited=${planted/if ! warm_target_sweep; then/$ignored}
+    edited=${planted/warm_target_sweep ||/"{ warm_target_sweep || true; } ||"}
     [ "$edited" != "$planted" ] || { echo "control is vacuous: the sweep call was not found"; exit 0; }
     eval "$edited"
     check_flows >/dev/null

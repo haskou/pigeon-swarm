@@ -563,23 +563,41 @@ mutants-diff package:
 # (tools/dev/prebuilt-node.sh, docs/dev.md "Group-run mutants").
 # `MUTANTS_JOBS` (empty or an integer 1-6, else exit 2) is the cargo-mutants `-j`; the test threads and the target runner are environment
 # (docs/dev.md, "Group-run mutants"). The output folder is one per package and pass: copy `mutants.out` out after each pass.
-# `list` as the third argument (empty or exactly `list`, else exit 2) lists the mutants of the scope and stops: no baseline, no build, no
+# The third argument is empty, `list` or `iterate` (else exit 2).
+# `iterate` adds `--iterate` to the one cargo-mutants call: it skips the
+# mutants that the earlier mutants.out of this package and pass (the output
+# folder below) caught or found unviable. Before that call the recipe reads
+# that folder with the kill rule (tools/dev/mutants-evidence.py,
+# `ms_signal_deaths`): a missing or unreadable folder, a disk-full mark, a log
+# with no Compiling line, a caught row with no FAIL line or with a TIMEOUT line,
+# or an unviable row whose build a signal ended is exit 2, run the full scope,
+# because cargo-mutants would skip a mutant that no test killed. It is the owner's second round of
+# the pre-check after the tests for the survivors, and never evidence:
+# `group-run` never passes it (the recipe self-test refuses a group-run line
+# that does). The list and the count stay the full scope.
+# `list` as the third argument lists the mutants of the scope and stops: no baseline, no build, no
 # test-set environment (the list reads no test set, in either mode), `/target/mut/<package>.list` written, the count and its sha256 printed. A count of 0 is a plain line there (the `fast-list-<package>`
 # stage of the group run drops such a package: its diff has no mutable code); a run with 0 mutants is exit 65.
-mutants package mode list_only='':
+mutants package mode option='':
     #!/usr/bin/env bash
     set -euo pipefail
-    package={{ quote(package) }} mode={{ quote(mode) }} list_only={{ quote(list_only) }}
+    package={{ quote(package) }} mode={{ quote(mode) }} option={{ quote(option) }}
     fail() { echo "mutants: $*" >&2; exit 2; }
     source tools/dev/mutants-scope.sh
     [[ $package =~ ^pigeon-[a-z0-9-]+$ ]] || fail "the package must be pigeon-<dir>"
     [[ $mode == default || $mode == daemon ]] || fail "the mode is default or daemon"
-    [[ -z $list_only || $list_only == list ]] || fail "the third argument is empty or exactly 'list'"
+    [[ -z $option || $option == list || $option == iterate ]] || fail "the third argument is empty, 'list' or 'iterate'"
     [[ -z ${RUSTC_WRAPPER:-} && -z ${CARGO_BUILD_RUSTC_WRAPPER:-} ]] || fail "a compiler wrapper is set: run with DEV_SCCACHE=0"
     [[ -z $(compgen -e | grep -E '^CARGO_MUTANTS_' || true) ]] || fail "a CARGO_MUTANTS_* variable is set: cargo-mutants reads its flags from it, and the recipe passes every flag itself"
     [[ -s /target/mut/$package.diff ]] || fail "/target/mut/$package.diff is missing or empty: run mutants-diff first"
     [[ -z ${MUTANTS_JOBS:-} || $MUTANTS_JOBS =~ ^[1-6]$ ]] || fail "MUTANTS_JOBS is empty or an integer from 1 to 6"
     ms_config_check tools/dev/mutants.toml || fail "tools/dev/mutants.toml is refused"
+    if [[ $option == iterate ]]; then
+        previous=/target/mut/$package/$mode/mutants.out
+        evidence=$(python3 -I -B tools/dev/mutants-evidence.py "$previous") || fail "cannot read $previous or it holds a disk-full mark: run the full scope"
+        [[ $evidence == "logs without a Compiling line: "$'\ncaught logs with no FAIL line, then logs with a TIMEOUT line:\n  no FAIL: []\n  TIMEOUT: []\n'* ]] || fail "$previous holds a row that no kill rule counts: run the full scope"
+        dead=$(ms_signal_deaths "$previous") || fail "$previous holds an unviable row that a signal ended, or cannot be read: run the full scope (${dead//$'\n'/ })"
+    fi
     export CARGO_INCREMENTAL=0
     cargo_mutants=/opt/cargo-mutants/bin/cargo-mutants
     # Each mutant, and the baseline of cargo-mutants in its copy, runs the tests of the mutated package only (the cargo-mutants default: no `--test-package`).
@@ -588,7 +606,7 @@ mutants package mode list_only='':
     # The one list command: the list-only mode below and the run of this recipe read the same bytes.
     list_mutants() { "$cargo_mutants" mutants "${scope[@]}" --list --output "/target/mut/$package-list" | tee "/target/mut/$package.list" | wc -l; }
     # The list reads no test set, so it comes before the checks of the test-set environment: the list of the daemon mode needs none.
-    if [[ $list_only == list ]]; then
+    if [[ $option == list ]]; then
         count=$(list_mutants)
         echo "mutants: $count mutants listed; list sha256 $(sha256sum <"/target/mut/$package.list" | cut -d' ' -f1)"
         exit 0
@@ -657,13 +675,14 @@ mutants package mode list_only='':
     count=$(list_mutants)
     [[ $count -gt 0 ]] || { echo "mutants: NO-MUTANTS: the scope of $package lists 0 mutants" >&2; exit 65; }
     echo "mutants: fail-fast: on"
+    iterate=(); [[ $option != iterate ]] || { iterate=(--iterate); echo "mutants: iterate: on (owner pre-check only, never evidence)"; }
     echo "mutants: $count mutants in scope; the diff read has sha256 $(sha256sum <"/target/mut/$package.diff" | cut -d' ' -f1)"
     # One job builds in the shared /target; with more jobs each copy builds in its own `target` folder (docs/dev.md,
     # "Group-run mutants": jobs that share /target overwrite each other's mutant binaries and the verdicts are wrong).
     isolate=(); [[ ${MUTANTS_JOBS:-1} == 1 ]] || isolate=(env -u CARGO_TARGET_DIR)
     # No `exec`: the node is checked after the run, and 67 beats any cargo-mutants status, so no evidence is written for it.
     mutants_status=0
-    "${isolate[@]}" "$cargo_mutants" mutants "${scope[@]}" --output "/target/mut/$package/$mode" -- "${filter_args[@]}" "${order_args[@]}" --no-tests=fail --fail-fast "${extra[@]}" || mutants_status=$?
+    "${isolate[@]}" "$cargo_mutants" mutants "${scope[@]}" "${iterate[@]}" --output "/target/mut/$package/$mode" -- "${filter_args[@]}" "${order_args[@]}" --no-tests=fail --fail-fast "${extra[@]}" || mutants_status=$?
     [[ $node_kept -eq 0 ]] || pn_check_unchanged "$node_sha" "$prebuilt_dir" "cargo-mutants" || exit $?
     tmp_report "after cargo-mutants"
     if [[ $tmp_used -gt $tmp_before ]]; then

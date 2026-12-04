@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Rebuilds the warm build volume `pigeon-target` from empty (card PS-1067).
+# Rebuilds the warm build volume `pigeon-target` from empty.
 #
 # Why: `pigeon-target` is cloned for every card (`docs/dev.md`, "Warm volume"). Cargo never
 # removes the artifacts of an older build, so the volume only grows: after a few milestones
-# 30 percent of it was stale (measured on PS-1067: 17.9 GB, of which about 6 GB were not
+# 30 percent of it was stale (measured once: 17.9 GB, of which about 6 GB were not
 # produced by a build of the current tree). A clone of a clean volume is 13 GB, and two code
 # cards then fit beside the warm volume and the free-disk guard.
 #
@@ -16,7 +16,7 @@
 #   3. builds the card tier of `pigeon-sdk` and `pigeon-node` into the new, empty volume
 #      `pigeon-target-next` with `./dev` (the measured clean content: debug, tests/trybuild,
 #      keylint-ws, release; sccache makes the dependencies cheap, the run takes 20 to 30 min);
-#   3b. sweeps the new volume of the output of the workspace and of orphans (PS-1169), in one
+#   3b. sweeps the new volume of the output of the workspace and of orphans, in one
 #      `./dev` container on `pigeon-target-next`: `just ci-crate-clean-only` (`cargo clean -p` of
 #      every package whose source is null, the fingerprint sweep over debug, release,
 #      tests/trybuild and keylint-ws, its post-check; the justfile recipe of the review mode,
@@ -61,13 +61,15 @@ source "$warm_target_here/disk-guard.sh"
 WARM_TARGET_VOLUME=pigeon-target
 WARM_TARGET_NEXT=pigeon-target-next
 WARM_TARGET_SWAP_CONTAINER=pigeon-warm-target-swap
+# Every container of this script runs as the host user, never as root.
+WARM_TARGET_USER=$(id -u):$(id -g)
 # A warm volume above this many GB (decimal, as `docker system df`) is due for a rebuild
 # (producer step in .studio/guides/docker-resources.md). The swept size (step 3b) holds only until
 # the first `./dev` run in the main tree, whose default volume is `pigeon-target`: that run
 # rebuilds the workspace output into it, so this threshold stays above the regrown size.
 WARM_TARGET_DUE_GB=16
 # The reserve covers the PEAK of the build, which is the volume before step 3b sweeps it: 13.3 GB
-# measured (PS-1067, PS-1169). Lowering it to the swept size would let the build push the free
+# measured in two rebuilds. Lowering it to the swept size would let the build push the free
 # disk under the free-disk guard. The rebuild also needs the guard on top.
 WARM_TARGET_DEFAULT_BUILD_GB=16
 # A new volume smaller than this is not a warm volume (an empty or aborted build): refuse to
@@ -131,7 +133,7 @@ warm_target_refuse_when_busy() {
 warm_target_kib() {
     local image output
     image=$(warm_target_image) || return 1
-    output=$(docker run --rm --security-opt no-new-privileges --entrypoint du -v "$1":/t:ro "$image" -sk /t) \
+    output=$(docker run --rm --user "$WARM_TARGET_USER" --security-opt no-new-privileges --entrypoint du -v "$1":/t:ro "$image" -sk /t) \
         || { warm_target_say "could not measure $1"; return 1; }
     printf '%s\n' "${output%%[[:space:]]*}"
 }
@@ -140,7 +142,8 @@ warm_target_kib() {
 warm_target_free_kib() {
     local image output
     image=$(warm_target_image) || return 1
-    output=$(disk_guard_measure "$image" "$WARM_TARGET_VOLUME") \
+    output=$(disk_guard_measure "$image" "$WARM_TARGET_VOLUME" \
+        --user "$WARM_TARGET_USER" --security-opt no-new-privileges) \
         || { warm_target_say "could not run df in the dev image"; return 1; }
     printf '%s\n' "$output" | disk_guard_free_kib
 }
@@ -187,8 +190,11 @@ warm_target_build() {
     DEV_VOL_TARGET=$WARM_TARGET_NEXT DEV_WASM=1 warm_target_dev just ci-crate "${WARM_TARGET_PACKAGES[@]}"
 }
 
-# warm_target_discard_next: removes the failed new volume; the warm volume was never touched.
+# warm_target_discard_next <what failed>: says so, removes the failed new
+# volume; the warm volume was never touched.
 warm_target_discard_next() {
+    warm_target_say "FAILED: $1; $WARM_TARGET_VOLUME is untouched," \
+        "$WARM_TARGET_NEXT removed"
     docker volume rm "$WARM_TARGET_NEXT" >/dev/null || warm_target_say "could not remove $WARM_TARGET_NEXT: docker volume rm $WARM_TARGET_NEXT"
 }
 
@@ -272,8 +278,9 @@ warm_target_sweep() {
 warm_target_mark_complete() {
     local image
     image=$(warm_target_image) || return 1
-    docker run --rm --security-opt no-new-privileges -v "$WARM_TARGET_NEXT":/t --entrypoint sh "$image" \
-        -c "touch /t/$WARM_TARGET_MARKER"
+    docker run --rm --user "$WARM_TARGET_USER" --security-opt no-new-privileges \
+        -v "$WARM_TARGET_NEXT":/target --entrypoint sh "$image" \
+        -c "touch /target/$WARM_TARGET_MARKER"
 }
 
 # warm_target_swap_interrupted: the INT and TERM trap of step 4. One line, then a non-zero exit:
@@ -289,18 +296,21 @@ warm_target_swap_interrupted() {
 warm_target_next_has_marker() {
     local image
     image=$(warm_target_image) || return 1
-    docker run --rm --security-opt no-new-privileges --entrypoint test \
+    docker run --rm --user "$WARM_TARGET_USER" --security-opt no-new-privileges --entrypoint test \
         -v "$WARM_TARGET_NEXT":/t:ro "$image" -f "/t/$WARM_TARGET_MARKER"
 }
 
 # warm_target_swap: empties pigeon-target and copies pigeon-target-next into it, in one
-# container that sees both volumes.
+# container that sees both volumes. It runs as the host user, never as root:
+# the volumes hold files of that user, so the copy needs no `chown`.
 warm_target_swap() {
     local image
     image=$(warm_target_image) || return 1
-    docker run --rm --name "$WARM_TARGET_SWAP_CONTAINER" --security-opt no-new-privileges \
-        -v "$WARM_TARGET_NEXT":/a:ro -v "$WARM_TARGET_VOLUME":/b --entrypoint sh "$image" \
-        -c "find /b -mindepth 1 -delete && cp -a /a/. /b/ && chown -R $(id -u):$(id -g) /b"
+    docker run --rm --user "$WARM_TARGET_USER" \
+        --name "$WARM_TARGET_SWAP_CONTAINER" --security-opt no-new-privileges \
+        -v "$WARM_TARGET_NEXT":/a:ro -v "$WARM_TARGET_VOLUME":/target \
+        --entrypoint sh "$image" \
+        -c "find /target -mindepth 1 -delete && cp -a /a/. /target/"
 }
 
 # warm_target_next_complete: the new volume holds a build (a debug/deps folder and at least
@@ -308,7 +318,7 @@ warm_target_swap() {
 warm_target_next_complete() {
     local image kib
     image=$(warm_target_image) || return 1
-    docker run --rm --security-opt no-new-privileges --entrypoint test -v "$WARM_TARGET_NEXT":/t:ro "$image" -d /t/debug/deps \
+    docker run --rm --user "$WARM_TARGET_USER" --security-opt no-new-privileges --entrypoint test -v "$WARM_TARGET_NEXT":/t:ro "$image" -d /t/debug/deps \
         || { warm_target_say "refused: $WARM_TARGET_NEXT has no debug/deps folder, it is not a finished build"; return 1; }
     kib=$(warm_target_kib "$WARM_TARGET_NEXT") || return 1
     if [ "$kib" -lt $((WARM_TARGET_MIN_COMPLETE_GIB * 1024 * 1024)) ]; then
@@ -358,21 +368,10 @@ warm_target_rebuild() {
     reserve_kib=$(warm_target_build_kib) || return 1
     warm_target_check_room "$free_kib" "$reserve_kib" "the rebuild" || return 1
     docker volume create "$WARM_TARGET_NEXT" >/dev/null || { warm_target_say "could not create $WARM_TARGET_NEXT"; return 1; }
-    if ! warm_target_build; then
-        warm_target_say "FAILED: the build into $WARM_TARGET_NEXT; $WARM_TARGET_VOLUME is untouched, $WARM_TARGET_NEXT removed"
-        warm_target_discard_next
-        return 1
-    fi
-    if ! warm_target_sweep; then
-        warm_target_say "FAILED: the sweep of $WARM_TARGET_NEXT (step 3b); $WARM_TARGET_VOLUME is untouched, $WARM_TARGET_NEXT removed"
-        warm_target_discard_next
-        return 1
-    fi
-    if ! warm_target_mark_complete; then
-        warm_target_say "FAILED: could not write $WARM_TARGET_MARKER into $WARM_TARGET_NEXT; $WARM_TARGET_VOLUME is untouched, $WARM_TARGET_NEXT removed"
-        warm_target_discard_next
-        return 1
-    fi
+    warm_target_build || { warm_target_discard_next "the build"; return 1; }
+    warm_target_sweep || { warm_target_discard_next "the 3b sweep"; return 1; }
+    warm_target_mark_complete \
+        || { warm_target_discard_next "the marker write"; return 1; }
     warm_target_replace
 }
 

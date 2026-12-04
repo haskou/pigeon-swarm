@@ -786,14 +786,14 @@ mapfile -t wiring_rows <<'ROWS'
 1	tmpdir=/tmp-tests
 1	trap 'rm -f "$tree_file"; [[ -z $tmpdir ]] || find "$tmpdir" -mindepth 1 -delete || true' EXIT
 1	export TMPDIR=$tmpdir
-1	"${isolate[@]}" "$cargo_mutants" mutants "${scope[@]}" --output "/target/mut/$package/$mode" -- "${filter_args[@]}" "${order_args[@]}" --no-tests=fail --fail-fast "${extra[@]}"
+1	"${isolate[@]}" "$cargo_mutants" mutants "${scope[@]}" "${iterate[@]}" --output "/target/mut/$package/$mode" -- "${filter_args[@]}" "${order_args[@]}" --no-tests=fail --fail-fast "${extra[@]}"
 1	priority_file=/target/mut/$package/$mode/priority.toml
 1	signal_logs=$(ms_signal_deaths "/target/mut/$package/$mode/mutants.out") || signal_status=$?
 1	package_dir=$(ms_package_dir <(ms_members "$(pwd -P)" <<<"$workspace_tree") "$package") ||
 1	mutated_modules=$(ms_mutated_modules "/target/mut/$package.diff" "$package_dir") ||
 1	ms_node_priority tools/dev/mutants-node-tests.txt "$package" "$mutated_modules" >"$priority_file" ||
 1	order_args=(--tool-config-file "pigeon-mutants:$priority_file")
-1	if [[ $list_only == list ]]; then
+1	if [[ $option == list ]]; then
 1	ms_changed_rs "$base" >"$changed" || fail
 1	ms_scope_packages "$members" <"$changed" >"$owners" || fail "cannot map the changed files to packages"
 1	mapfile -t packages <"$owners"
@@ -846,7 +846,8 @@ wiring_problems() {
         count=${row%%$'\t'*} needle=${row#*$'\t'}
         [[ $(grep -cF -- "$needle" <<<"$live" || true) -eq $count ]] || echo "$count live line(s) must hold: $needle"
     done
-    ! grep -nE -- "$forbidden_re" <<<"$live" || echo "a live line holds a flag or a word that shrinks the scope or marks a row by inspection"
+    ! grep -nE -- "$forbidden_re" <<<"${live//iterate=(--iterate)/}" || echo "a live line holds a flag or a word that shrinks the scope or marks a row by inspection"
+    [[ $(awk '/^mutants package / { in_recipe = 1; next } in_recipe && /^[^ \t#]/ { in_recipe = 0 } !in_recipe' <<<"$live" | grep -ci iterate || true) -eq 0 ]] || echo "a live line outside the recipe mutants names iterate: the group run never passes it"
     # The short forms (-e, -f, -F, -E, -t) are cargo-mutants flags only before the `--` of its call: the lines that build or make that call. After the
     # `--` of the call, `-E` is the nextest filter and is no scope flag.
     local call
@@ -869,7 +870,7 @@ wiring_problems() {
     # The list-only branch of `mutants` comes before the test-set environment checks of the daemon mode (the list reads no test set).
     local list_at env_at
     # shellcheck disable=SC2016 # the needles are text of the justfile, not expanded here
-    list_at=$(grep -nF -- 'if [[ $list_only == list ]]; then' <<<"$live" | head -1 | cut -d: -f1 || true)
+    list_at=$(grep -nF -- 'if [[ $option == list ]]; then' <<<"$live" | head -1 | cut -d: -f1 || true)
     # shellcheck disable=SC2016 # the needles are text of the justfile, not expanded here
     env_at=$(grep -nF -- '[[ ${MUTANTS_RUN_IGNORED:-} == only ]] || fail' <<<"$live" | head -1 | cut -d: -f1 || true)
     [[ -n $list_at && -n $env_at && $list_at -lt $env_at ]] || echo "the list-only branch of mutants does not come before the daemon environment checks"
@@ -941,7 +942,7 @@ python3 -I - "$JUSTFILE_UNDER_TEST" "$work/list-after-env.justfile" <<'PY'
 import sys
 
 text = open(sys.argv[1], encoding="utf-8").read()
-start = text.index("    if [[ $list_only == list ]]; then\n")
+start = text.index("    if [[ $option == list ]]; then\n")
 end = text.index("    fi\n", start) + len("    fi\n")
 block = text[start:end]
 text = text[:start] + text[end:]
@@ -953,7 +954,7 @@ open(sys.argv[2], "w", encoding="utf-8").write(text)
 PY
 [[ -n $(wiring_problems "$work/list-after-env.justfile") ]] || fail "a list-only branch behind the daemon environment checks passes the wiring check"
 # shellcheck disable=SC2016 # sed programs, nothing expands
-for program in 's/\$listed == 0 \]\]; then$/$listed -le 5 ]]; then/' 's/^    plan_scopes=("\${live_scopes\[@\]+"\${live_scopes\[@\]}"}")$/    plan_scopes=()/' 's/else live_scopes+=("\$scope"); fi/else :; fi/' 's/\${diff_skips\[\$package\]:-unread} == 0/${diff_skips[$package]:-unread} -ge 0/' 's/case \$status in 0 | 2 | 3)/case $status in 0 | 1 | 2 | 3)/'; do
+for program in 's/\$listed == 0 \]\]; then$/$listed -le 5 ]]; then/' 's/^    plan_scopes=("\${live_scopes\[@\]+"\${live_scopes\[@\]}"}")$/    plan_scopes=()/' 's/else live_scopes+=("\$scope"); fi/else :; fi/' 's/\${diff_skips\[\$package\]:-unread} == 0/${diff_skips[$package]:-unread} -ge 0/' 's/case \$status in 0 | 2 | 3)/case $status in 0 | 1 | 2 | 3)/' 's/ mutants "\$package" "\$mode"$/& iterate/' 's/ mutants "\$package" default list$/ mutants "$package" default iterate/' 's/iterate=(--iterate);/& scope+=(--shard 1\/2);/'; do
     sed "$program" "$JUSTFILE_UNDER_TEST" >"$work/textplant.justfile"
     cmp -s "$JUSTFILE_UNDER_TEST" "$work/textplant.justfile" && { fail "the text plant '$program' changes nothing"; continue; }
     [[ -n $(wiring_problems "$work/textplant.justfile") ]] || fail "the text plant '$program' passes the wiring check"
@@ -1046,13 +1047,14 @@ if [[ " $* " == *" --list "* ]]; then for ((i = 0; i < ${STUB_COUNT:-3}; i++)); 
 if [[ -z ${STUB_NO_OUT:-} ]]; then
     out=""; while [[ $# -gt 0 ]]; do [[ $1 != --output ]] || out=$2; shift; done
     mkdir -p "$out/mutants.out/log"
-    head=$'\n*** a.rs:1:1: replace f with ()\n\n*** mutation diff:\n--- a.rs\n+++ replace f with ()\n\n\n*** cargo nextest run --no-run\n'
+    head=$'\n*** a.rs:1:1: replace f with ()\n\n*** mutation diff:\n--- a.rs\n+++ replace f with ()\n\n\n*** cargo nextest run --no-run\n'"${STUB_COMP-   Compiling pigeon-x v0.1.0}"$'\n'
     case ${STUB_SIGNAL:-} in
     cargo) log="${head}process did not exit successfully: rustc (signal: 9, SIGKILL: kill)"; summary=Unviable ;;
     link) log="${head}error: linking with cc failed: signal: 9 (SIGKILL)"; summary=Unviable ;;
     compile) log="${head}error[E0308]: mismatched types"; summary=Unviable ;;
     caught) log="${head} FAIL [   0.1s] t::a (signal: 9, SIGKILL: kill)"; summary=CaughtMutant ;;
-    *) log="${head} FAIL [   0.1s] t::a"; summary=CaughtMutant ;;
+    full) log="${head}No space left on device (os error 28)"; summary=Unviable ;;
+    *) log="${head}${STUB_LINE- FAIL [   0.1s] t::a}"; summary=CaughtMutant ;;
     esac
     printf '%s\n' "$log" >"$out/mutants.out/log/m0.log"
     printf '{"outcomes":[{"scenario":{"Mutant":{"name":"m"}},"summary":"%s","log_path":"log/m0.log"}]}' "$summary" >"$out/mutants.out/outcomes.json"
@@ -1071,7 +1073,7 @@ import sys
 
 lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
 stub = sys.argv[2]
-start = [i for i, line in enumerate(lines) if line.startswith("mutants package mode list_only=")]
+start = [i for i, line in enumerate(lines) if line.startswith("mutants package mode option=")]
 if len(start) != 1:
     sys.exit("selftest: the recipe mutants is not in the justfile exactly once")
 body = []
@@ -1080,7 +1082,7 @@ for line in lines[start[0] + 1:]:
         break
     body.append(line[4:] if line.startswith("    ") else line)
 text = "\n".join(body)
-text = text.replace("package={{ quote(package) }} mode={{ quote(mode) }} list_only={{ quote(list_only) }}", "package=$1 mode=$2 list_only=${3:-}")
+text = text.replace("package={{ quote(package) }} mode={{ quote(mode) }} option={{ quote(option) }}", "package=$1 mode=$2 option=${3:-}")
 text = text.replace("{{ quote(just_executable()) }} --justfile {{ quote(justfile()) }}", "just --justfile x")
 text = text.replace("/opt/cargo-mutants/bin/cargo-mutants", stub + "/bin/cargo-mutants").replace("/tmp-tests", stub + "/tmp-tests")
 text = re.sub(r"(?<![\w.])/target/", stub + "/target/", text)
@@ -1092,8 +1094,8 @@ PY
 # stub_run <recipe file> <package> <NAME=value>...: one run of the recipe in the repository root; output in $stub/out, status in $stub/status, the calls of the stubs
 # in $stub/calls. The tmpfs folder exists unless NO_TMPFS=1 is among the assignments; MODE=daemon runs the daemon pass.
 stub_run() {
-    local recipe=$1 package=$2 status=0 mode=default assignment; shift 2
-    for assignment in "$@"; do [[ $assignment != MODE=* ]] || mode=${assignment#MODE=}; done
+    local recipe=$1 package=$2 status=0 mode=default option="" assignment; shift 2
+    for assignment in "$@"; do [[ $assignment != MODE=* ]] || mode=${assignment#MODE=}; [[ $assignment != OPTION=* ]] || option=${assignment#OPTION=}; done
     chmod -R u+w "$stub/tmp-tests" 2>/dev/null || true
     rm -rf "$stub/target" "$stub/tmp-tests" "$stub/calls"
     mkdir -p "$stub/target/mut" "$stub/tmp-tests"
@@ -1102,9 +1104,10 @@ stub_run() {
     [[ " $* " != *" STALE=1 "* ]] || { head -c 4096 /dev/zero >"$stub/tmp-tests/stale.bin" && head -c 4096 /dev/zero >"$stub/tmp-tests/.hidden-stale"; }
     [[ " $* " != *" UNREMOVABLE=1 "* ]] || { mkdir -p "$stub/tmp-tests/locked" && : >"$stub/tmp-tests/locked/file" && chmod 0500 "$stub/tmp-tests/locked"; }
     printf -- '--- a/crates/%s/src/kdf.rs\n+++ b/crates/%s/src/kdf.rs\n@@ -1 +1 @@\n+fn f() {}\n' "${package#pigeon-}" "${package#pigeon-}" >"$stub/target/mut/$package.diff"
+    [[ $option != iterate ]] || env STUB_CALLS=/dev/null "$@" "$stub/bin/cargo-mutants" mutants --output "$stub/target/mut/$package/$mode" || true
     # shellcheck disable=SC2031 # the PATH of the fake grep of ms7 was changed in a subshell only; this read is the real one
     (cd "$root" && env -i PATH="$stub/bin:$PATH" HOME="$work" CARGO_TARGET_DIR="$stub/target" STUB_CALLS="$stub/calls" STUB_TMPFS_DIR="$stub/tmp-tests" STUB_MEMBERS="crypto sdk cli store node" \
-        STUB_CLOSURE="node crypto" "$@" bash "$recipe" "$package" "$mode" >"$stub/out" 2>&1) || status=$?
+        STUB_CLOSURE="node crypto" "$@" bash "$recipe" "$package" "$mode" "$option" >"$stub/out" 2>&1) || status=$?
     echo "$status" >"$stub/status"
 }
 stub_status() { cat "$stub/status"; }
@@ -1126,11 +1129,15 @@ recipe_problems() { # <rendered recipe>: what a run of the recipe does wrong
     # mutant runs after the `--` (the baseline of cargo-mutants gets the same arguments), the pass directory as TMPDIR, the priority file in the output folder.
     stub_run "$r" pigeon-crypto
     expect_stub "a pass" 0 "mutants: before cargo-mutants:" "mutants: after cargo-mutants:" "--package pigeon-crypto" "--copy-vcs=false" "--tool-config-file pigeon-mutants:$prio" \
-        "!--test-package" "!--test-workspace" "!--minimum-test-timeout" "!--timeout" "!--baseline" "!cargo nextest run" "!baseline over" "env TMPDIR=$dir"
+        "!--test-package" "!--test-workspace" "!--minimum-test-timeout" "!--timeout" "!--baseline" "!--iterate" "!cargo nextest run" "!baseline over" "env TMPDIR=$dir"
     [[ -s $prio ]] || echo "recipe, a pass: the priority file is not in the pass output folder ($prio)"
     [[ -d $dir && -z $(ls -A "$dir") ]] || echo "recipe, a pass: $dir is gone or not empty after the run"
     cm=$(grep -m1 '^cargo-mutants' "$stub/calls" || true)
     [[ $cm == *" -- -E not ("*") --tool-config-file pigeon-mutants:$prio --no-tests=fail --fail-fast" ]] || echo "recipe, a pass: the cargo-mutants call is '$cm'"
+    stub_run "$r" pigeon-crypto OPTION=iterate
+    expect_stub "the iterate option" 0 "--iterate --output" "mutants: iterate: on"; [[ $(grep -m1 '^cargo-mutants' "$stub/calls" | sed 's/ --iterate//') == "$cm" ]] || echo "recipe, iterate: the call differs from a pass by more than --iterate"
+    stub_run "$r" pigeon-crypto OPTION=bogus; expect_stub "an unknown third argument" 2 "or 'iterate'" "!cargo-mutants mutants"
+    for assignment in STUB_SIGNAL=cargo STUB_LINE= STUB_LINE=$' FAIL [  0.1s] t::a\n TIMEOUT [  20s] t::b' STUB_SIGNAL=full STUB_COMP= STUB_NO_OUT=1; do stub_run "$r" pigeon-crypto OPTION=iterate "$assignment"; expect_stub "iterate after $assignment" 2 "run the full scope" "!cargo-mutants mutants"; done
     # The daemon pass: the same rule (the mutated package only), the daemon filter without the node set, the ignored tests.
     stub_run "$r" pigeon-crypto MODE=daemon MUTANTS_RUN_IGNORED=only
     expect_stub "a daemon pass" 0 "--package pigeon-crypto" "!--test-package" "!--test-workspace" "--no-tests=fail --fail-fast --run-ignored only" "env TMPDIR=$stub/tmp-tests"
@@ -1199,7 +1206,7 @@ problems=$(recipe_problems "$stub/recipe.sh")
 [[ -z $problems ]] || fail "recipe mutants with stubbed tools: $problems"
 # One change of the recipe at a time (the rule it breaks is named): every one must make a row above red.
 # shellcheck disable=SC2016 # sed programs, nothing expands
-for program in 's/ --no-tests=fail --fail-fast/ --fail-fast/' 's/ "\${order_args\[@\]}" --no-tests=fail/ --no-tests=fail/' 's/ --copy-vcs=false//' '/^ *export TMPDIR=\$tmpdir$/d' \
+for program in 's/== "logs without a Compiling line: "\$'"'"'\\n/== *$'"'"'\\n/' '/^ *\[\[ \$evidence == /d' '/^ *dead=\$(ms_signal_deaths /d' 's/"\$previous") || fail "cannot read/"$previous") || echo "cannot read/' 's/ "\${iterate\[@\]}"//' 's/\[\[ \$option != iterate \]\] ||/true ||/' 's/ --no-tests=fail --fail-fast/ --fail-fast/' 's/ "\${order_args\[@\]}" --no-tests=fail/ --no-tests=fail/' 's/ --copy-vcs=false//' '/^ *export TMPDIR=\$tmpdir$/d' \
     's/^packages=(--package "\$package")$/packages=(--package "$package" --test-package pigeon-sdk)/' 's/ "\${filter_args\[@\]}" "\${order_args\[@\]}"/ "${order_args[@]}"/' \
     's/\[\[ \$tmp_used -gt \$tmp_before \]\]/[[ 0 -gt 1 ]]/' 's/|| exit 28$/|| exit 1/' 's/\[\[ \$mutants_status -ne 0 \]\] || exit 28/exit 28/' \
     "/^\[\[ -z \$(compgen -e | grep -E '\^CARGO_MUTANTS_' || true) \]\]/d" '/MUTANTS_JOBS above 1 is refused while the copy/d' 's/\[\[ \$count -gt 0 \]\]/[[ $count -ge 0 ]]/' \

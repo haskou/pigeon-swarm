@@ -194,7 +194,7 @@ canary_scan_raw() {
 # canary_scan_all: the text patterns only; the raw bytes are never looked for
 canary_scan_all() {
   [ $# -ge 3 ] || return 2
-  canary_scan "$1" "$@" 2>/dev/null
+  canary_scan "$1" "$@"
   csa_rc=$?
   return "$csa_rc"
 }
@@ -209,7 +209,7 @@ canary_new_bytes() {
     [ -f "$cnb_new" ] || continue
     cnb_old="${1:-}/${cnb_new##*/}"
     [ -f "$cnb_old" ] || cnb_old=/dev/null
-    cnb_diff=$(cmp -l "$cnb_old" "$cnb_new" 2>/dev/null | wc -l | tr -d ' ')
+    cnb_diff=$(cmp -l "$cnb_old" "$cnb_new" 2>&1 | grep -c '^ *[0-9]')
     cnb_grow=$(( $(wc -c <"$cnb_new") - $(wc -c <"$cnb_old") ))
     [ "$cnb_grow" -gt 0 ] || cnb_grow=0
     cnb_total=$(( cnb_total + cnb_diff + cnb_grow ))

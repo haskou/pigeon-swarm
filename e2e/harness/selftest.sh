@@ -377,6 +377,14 @@ OTHER='PS016-SEEDLIKE-zyxwvutsrqponm'
 rc_of() { ro_rc=0; "$@" >/dev/null 2>&1 || ro_rc=$?; return "$ro_rc"; }
 # shellcheck disable=SC2329 # called by name through expect_ok and expect_fail
 quiet() { "$@" >/dev/null; }
+# prints_only <want> <cmd...>: stdout of the command is <want>, stderr is empty.
+# shellcheck disable=SC2329 # called by name through expect_ok and expect_fail
+prints_only() {
+  po_want=$1; shift
+  po_got=$("$@" 2>"$CAN_TMP/po-err") || :
+  [ "$po_got" = "$po_want" ] || return 1
+  [ ! -s "$CAN_TMP/po-err" ]
+}
 # shellcheck disable=SC2329 # called by name through expect_ok and expect_fail
 is_rc() { want=$1; shift; got=0; rc_of "$@" || got=$?; [ "$got" -eq "$want" ]; }
 
@@ -433,7 +441,7 @@ expect_ok   "scan: Debug hex list leak is 1"   is_rc 1 canary_scan "$CAN_TMP/pat
 expect_ok   "scan: leak of the second secret"  is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/second"
 expect_ok   "scan: a single file path"         is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/raw/sub/leak.log"
 expect_ok   "scan: leak only in the last path" is_rc 1 canary_scan "$CAN_TMP/pat" "$CAN_TMP/clean" "$CAN_TMP/clean/a.txt" "$CAN_TMP/raw"
-expect_ok   "scan: names the leaking file"     test "$(canary_scan "$CAN_TMP/pat" "$CAN_TMP/raw" 2>/dev/null)" = "$CAN_TMP/raw/sub/leak.log"
+expect_ok   "scan: names the leaking file"     prints_only "$CAN_TMP/raw/sub/leak.log" canary_scan "$CAN_TMP/pat" "$CAN_TMP/raw"
 expect_ok   "scan: no paths is 2"              is_rc 2 canary_scan "$CAN_TMP/pat"
 expect_ok   "scan: missing path is 2"          is_rc 2 canary_scan "$CAN_TMP/pat" "$CAN_TMP/clean" "$CAN_TMP/does-not-exist"
 expect_ok   "scan: missing patterns is 2"      is_rc 2 canary_scan "$CAN_TMP/no-patterns" "$CAN_TMP/clean"
@@ -510,7 +518,7 @@ expect_ok   "raw scan: bytes with a NUL and a newline are found" is_rc 1 canary_
 expect_ok   "raw scan: the second secret is found"    is_rc 1 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/braw2"
 expect_ok   "raw scan: one byte off is 0"             is_rc 0 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/bnear"
 expect_ok   "raw scan: a gap in the middle is 0"      is_rc 0 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/bsplit"
-expect_ok   "raw scan: names the leaking file"        test "$(canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/braw1" 2>/dev/null)" = "$CAN_TMP/braw1/leak.db"
+expect_ok   "raw scan: names the leaking file"        prints_only "$CAN_TMP/braw1/leak.db" canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/braw1"
 expect_ok   "raw scan: a single file path"            is_rc 1 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/braw1/leak.db"
 expect_ok   "raw scan: leak only in the last path"    is_rc 1 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/bclean" "$CAN_TMP/braw2"
 expect_ok   "raw scan: no paths is 2"                 is_rc 2 canary_scan_raw "$CAN_TMP/braw"
@@ -528,7 +536,7 @@ grp canary_scan_all
 expect_ok   "scan all: clean tree is 0"               is_rc 0 canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/braw" "$CAN_TMP/bclean"
 expect_ok   "scan all: a raw-only leak is 1"          is_rc 1 canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/braw" "$CAN_TMP/braw1"
 expect_ok   "scan all: a text-only leak is 1"         is_rc 1 canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/braw" "$CAN_TMP/bhexup"
-expect_ok   "scan all: names the files of both kinds" test "$(canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/braw" "$CAN_TMP/braw1" "$CAN_TMP/bhexup" 2>/dev/null | wc -l | tr -d ' ')" = 2
+expect_ok   "scan all: names the files of both kinds" prints_only "$CAN_TMP/bhexup/f${nl}$CAN_TMP/braw1/leak.db" canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/braw" "$CAN_TMP/braw1" "$CAN_TMP/bhexup"
 expect_ok   "scan all: a refused raw file is 2"       is_rc 2 canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/empty-patterns" "$CAN_TMP/bclean"
 expect_ok   "scan all: a refused text file is 2"      is_rc 2 canary_scan_all "$CAN_TMP/empty-patterns" "$CAN_TMP/braw" "$CAN_TMP/braw1"
 expect_ok   "scan all: no paths is 2"                 is_rc 2 canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/braw"
@@ -557,6 +565,8 @@ expect_ok   "blob: appended zeros are not counted"    test "$(canary_new_bytes "
 expect_ok   "blob: overwritten zeros are counted"     test "$(canary_new_bytes "$CAN_TMP/blob-before" "$CAN_TMP/blob-over")" = 2048
 expect_ok   "blob: a new file is counted"             test "$(canary_new_bytes "$CAN_TMP/blob-before" "$CAN_TMP/blob-new-file")" = 3000
 expect_ok   "blob: a wiped store adds nothing"        test "$(canary_new_bytes "$CAN_TMP/blob-before" "$CAN_TMP/blob-wiped")" = 0
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
+expect_ok   "blob: an unreadable file is 2"           sh -c 'd="$1/blob-locked"; mkdir -p "$d"; printf x >"$d/f"; chmod 000 "$d/f"; [ "$(id -u)" != 0 ] || { echo "an unreadable file cannot be proven as root" >&2; exit 1; }; rc=0; (. "$2"; canary_new_bytes "$1/blob-before" "$d") >/dev/null 2>"$1/blob-err" || rc=$?; chmod 600 "$d/f"; [ "$rc" = 2 ] || exit 1; grep -q "canary_new_bytes: cmp failed: cmp:" "$1/blob-err"' _ "$CAN_TMP" "$HERE/canary.sh"
 expect_ok   "blob: found at the minimum"              is_rc 0 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-grown" 5000
 expect_ok   "blob: found by overwrite"                is_rc 0 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-over" 2000
 expect_ok   "blob: one byte under the minimum is 1"   is_rc 1 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-grown" 5001
@@ -587,7 +597,7 @@ printf 'db\n' >"$CAN_TMP/jr-hot/mailbox.db"; printf 'j\n' >"$CAN_TMP/jr-hot/sub/
 printf 'db\n' >"$CAN_TMP/jr-other/mailbox.db"; printf 'x\n' >"$CAN_TMP/jr-other/journal.txt"; printf 'x\n' >"$CAN_TMP/jr-other/sub/db-journals"
 expect_ok   "journal: a clean copy is 0"                is_rc 0 ck_no_hot_journal "$CAN_TMP/jr-clean"
 expect_ok   "journal: a nested -journal file is 1"      is_rc 1 ck_no_hot_journal "$CAN_TMP/jr-hot"
-expect_ok   "journal: names the file"                   test "$(ck_no_hot_journal "$CAN_TMP/jr-hot" 2>/dev/null)" = "$CAN_TMP/jr-hot/sub/mailbox.db-journal"
+expect_ok   "journal: names the file"                   prints_only "$CAN_TMP/jr-hot/sub/mailbox.db-journal" ck_no_hot_journal "$CAN_TMP/jr-hot"
 expect_ok   "journal: look-alike names are 0"           is_rc 0 ck_no_hot_journal "$CAN_TMP/jr-other"
 expect_ok   "journal: a missing directory is 2"         is_rc 2 ck_no_hot_journal "$CAN_TMP/jr-none"
 expect_ok   "journal: no argument is 2"                 is_rc 2 ck_no_hot_journal

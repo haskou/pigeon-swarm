@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The injected clock port (spike S1, `internal/spikes/S1-libsignal-wasm.md`).
+//! The injected clock port (ADR 0005, row W3).
 //!
 //! `std::time::SystemTime::now` panics on `wasm32-unknown-unknown`, and
 //! libsignal's `KyberPreKeyRecord::generate` calls it. This crate therefore

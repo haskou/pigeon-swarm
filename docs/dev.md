@@ -130,7 +130,7 @@ Options (environment variables):
   plus linker temporaries) with room for a second build that is already
   running. The message shows the free figure and what to do: list the target
   volumes (`docker volume ls -q --filter name=pigeon-target`), list the Done
-  cards (`./kw list --status done`), and remove only the volumes of your own
+  cards that are Done on the task tracker, and remove only the volumes of your own
   finished cards (`docker volume rm pigeon-target-<card>`). Never use
   `./dev @clean --all` or `docker system prune` on the shared daemon.
   `DEV_MIN_FREE_GB=<n>` changes the threshold for one run; `0` switches the
@@ -159,7 +159,7 @@ hold workspace output that cargo takes for fresh: every worktree is mounted at `
 and cargo decides that a unit is fresh from file times alone, so output built from
 the main tree can be newer than the sources of the card worktree, and a green card
 tier would then judge code of another tree. The review run deletes the workspace
-output first (`cargo clean -p` and a fingerprint sweep), and the producer does
+output first (`cargo clean -p` and a fingerprint sweep), and the maintainer does
 the same on every group run before its card tier (`just ci-crate-clean-only
 /target`, "Group-run mutants"). Measured on 2026-11-11 before the sweep:
 13.28 GB, of which about 4.1 GB were workspace units (3.06 GB in `debug/deps`,
@@ -209,7 +209,7 @@ bash tools/dev/warm-target.sh                # the rebuild (20 to 30 min, run it
 bash tools/dev/warm-target.sh --swap-only    # step 4 again from a pigeon-target-next whose build finished
 ```
 
-The rebuild is a producer step, taken at each stage gate and whenever
+The rebuild is a maintainer step, taken at each stage gate and whenever
 `--status` says `rebuild due`, from a tree that holds the state the cards
 start from. The script:
 
@@ -280,7 +280,7 @@ stage alone while iterating:
 | `./dev just deny` | `cargo deny`: licences compatible with AGPL-3.0-only, RustSec advisories, the closed package list (`[bans] allow`: every package of the build graph pinned `=x.y.z`, members by name), sources (`deny.toml`) |
 | `just census` | The macro-export and generator census (host only, `tools/refactor` image): the `[bans] allow` rows equal the packages of `cargo metadata --all-features`, the exporters of a macro equal the rows that carry a `reason`, the generator types equal the type rows of `crates/crypto/clippy.toml`, all both ways; `selftest` runs the planted controls, `due <base>` says whether a trigger file differs from base (the macro rows of `deny.toml`) |
 | `just deny offline` | The same three `cargo deny` runs with `--offline`, over the advisory database that the host fetched before (the form `just group-run` uses, which has no network; "Group run: `just group-run`"); any other argument is refused |
-| `./dev just group-run PS-NNN ...` | The producer's group run, one fixed call line with a network-less container ("Group run: `just group-run`"): tree hash, preflight, sweep, gates, then the generated mutants of each card, one run directory with a log per stage and the seconds per stage |
+| `./dev just group-run PS-NNN ...` | The maintainer's group run, one fixed call line with a network-less container ("Group run: `just group-run`"): tree hash, preflight, sweep, gates, then the generated mutants of each card, one run directory with a log per stage and the seconds per stage |
 | `./dev just product` | The product binaries (`pigeon-node`, `pigeon-cli`) are built without tests, benches, examples or `--all-features`, so the `test-support` features of `pigeon-crypto` and `pigeon-platform` (switched on by dev-dependencies) cannot be unified into them. `tools/dev/product-artifact-check.sh` has six subcommands (the sixth, `notices`, is the third-party notices check, see "Third-party notices"). `build` runs `cargo build --locked` with the JSON message format and fails when a workspace artifact was built with `test-support`, when `pigeon-crypto` or `pigeon-platform` was not built at all (an empty log never passes), when a `compiler-artifact` line lacks `package_id` or a parsable `features` array, or when a built library or binary contains the mangled name (`<length><name>`) of a `test-support` item (`PAC_MARKERS`). `scan` refuses a `cargo` line that builds (`b`, `build`, `install`, `rustc`, `r`, `run`, after any `+toolchain` or `-option`) with `--tests`, `--test`, `--all-targets`, `--all-features`, `--benches`, `--examples` or the feature. `wiring` checks that the `product` recipe body runs the checker `build`, `scan` and `sync`, each alone on its line with plain arguments (no `\|\|`, `;`, `&`, `$`) and with no other line in the body, and that each product Dockerfile is a closed list: only the instructions in `PAC_DOCKERFILE_INSTRUCTIONS`, no exec-form `RUN`, no `cargo` word in a `RUN`, and every `RUN` has a shape in `PAC_DOCKERFILE_RUN_PATTERNS` or `PAC_DOCKERFILE_RUN_EXACT` (the build `RUN` is `bash tools/dev/product-artifact-check.sh build --release -p <package> && install ...` and nothing else; a new `RUN` needs its shape added there in a reviewed change). Comments never count. `sync` lists the items gated by `feature = "test-support"` in `crates/crypto/src` and `crates/platform/src` and fails when one is neither in `PAC_MARKERS` nor in the reviewed exclusion list (`PAC_SYNC_EXCLUDED`, with a reason each): add the name of every new `test-support` item to one of them. Negative control: `bash tools/dev/product-artifact-check.sh build --all-targets -p pigeon-node` must exit 1 naming the feature. The checker's own tests with planted bugs (every marker, malformed logs, scan and wiring escapes, sync) run first (docker-free: `bash tools/dev/product-artifact-check-selftest.sh`) After that, every workspace member is checked ALONE with `bash tools/dev/product-member-check.sh`: one `cargo check -p <member> --locked --lib --bins` per member (`--lib` or `--bins` only when the member has that target; a member with neither is skipped with a reason), no dev targets and no feature switch. Cargo unifies features per invocation, so `cargo check -p a -p b` or a workspace clippy would compile a name gated behind a feature that only `b`, or a dev-dependency of `b`, enables into `a`; a product crate calling a test-support-only constructor would stay green. The member check reports every failing member and fails when no member was checked; its own tests (stub cargo, docker-free: `bash tools/dev/product-member-check-selftest.sh`) are a step of `just ci-selftest` (they read only the justfile), and `wiring` requires the `product-member-check.sh` line in the `product` recipe. `wiring` also requires the line `notices check` once, alone, and no other `notices` line in the body. Negative control: a call of `TemporaryIdentity::generate_with_registration_id` planted in `crates/node/src` fails this stage (E0599 for `pigeon-node`) while `cargo clippy --workspace --all-targets` passes. |
 | `./dev just notices` | Rewrites `notices/pigeon-node.txt` and `notices/pigeon-cli.txt` with cargo-about, offline and locked ("Third-party notices"). Run it after every `Cargo.lock` change and commit the files. |
 | `./dev just notices-check` | The same generation into a temporary folder: exit 1, naming the file, when a notices file is stale or missing, when a required text is missing, or when `about.toml` `accepted` differs from `deny.toml`. It is the line `notices check` of the `product` recipe, so `just ci` and the group run hold it; its negative controls are in `tools/dev/product-artifact-check-selftest.sh` (`just ci-selftest`). |
@@ -366,13 +366,12 @@ in 374 s, 2 slow); 23 GB in the volume after the run; 8492 tests, all passed.
 
 ## Residual outside the repository
 
-The guards and the gate scripts hold against a careless contributor (the T1 class of ADR 0029): a shape that such a contributor can produce is an escape, it fails the gate and is closed in code, and so is a fact that the diff cannot show (dependency or macro output, feature unification, the compiled set, shipped artifacts). They cannot hold what runs before or beneath them, or a deliberate writer to the repository, and they are not read as a proof about these. A check-gaming edit of a gate file is held by the `GATE-CHANGE` verdict, the approve of the security-lead or the technical-director and the diff-tree hash of ADR 0029, row 8; a check-gaming shape in product source is held only where a compiler-level holder sees it, and every other such shape (the module-tree reference shapes that the tracked-file walk no longer follows) is row 6 of that ADR. Three things sit outside the repository, and a change in one of them changes what every row runs: the host shell that starts the wrapper (`./dev` forwards into the container the names of its own list, and it appends `DEV_DOCKER_ARGS` raw to `docker run`, so `-e RUSTFLAGS=...` set there reaches the container; a shell function or alias on the host that replaces the wrapper or `docker` itself runs before any file of the repository), the Docker daemon (its configuration, a registry mirror, an image tag that is rebuilt under the same name), and the base images that the Dockerfiles pin by digest (trust in a base image is trust in its publisher at that digest). Five more are named in ADR 0029: the fetches of an image build (the rustup components, targets and toolchain installs, `cargo install` and the apt mirrors in the `tools/` Dockerfiles that ADR 0029 row 4 lists are not pinned by digest, and a digest-pinned base image does not cover them), the named volumes (the extracted registry source is not re-verified), an edit of a gate file (the `justfile` stage list and recipe bodies, `deny.toml`, `clippy.toml`, a script no self-test reads: no test pins them, so one edit turns nothing red, in the working tree or at the gate; review holds it, and the two-step lane has one reviewer), the Forgejo gate executor (the runner as the host user, the token file that can write a commit status, the reused volumes, the host steps that run scripts of the head tree with the Docker socket; "Done evidence and the Forgejo gate executor" below), and a `--cap-lints` flag in the environment of the build (a `--cap-lints` below `forbid` in the environment lifts `forbid(unsafe_code)` for every member, and only code or configuration on the gate can set it). The files of the repository that can carry it are gate paths, so an edit of one is the "edit of a gate file" row, and the compiler oracle `tools/dev/lint-oracle.sh` refuses every other route at the clippy stage. The rule is written once, in ADR 0004 section 13.3, "The Win32 leaf", item 6. ADR 0029, rows 1, 6, 7 and 8, holds the full text of each. A row is accepted as residual only by a dated decision recorded in that ADR, not by a guard; the stage gate runs on the Forgejo runner in a checkout of the tip of the stage branch with a new target volume (the milestone mode of the job, "Done evidence and the Forgejo gate executor" below) so that it does not rely on the state of the working tree or of an earlier build.
+The guards and the gate scripts hold against a careless contributor (the T1 class of ADR 0029): a shape that such a contributor can produce is an escape, it fails the gate and is closed in code, and so is a fact that the diff cannot show (dependency or macro output, feature unification, the compiled set, shipped artifacts). They cannot hold what runs before or beneath them, or a deliberate writer to the repository, and they are not read as a proof about these. A check-gaming edit of a gate file is held by the `GATE-CHANGE` verdict, the approve of the security reviewer or the technical lead and the diff-tree hash of ADR 0029, row 8; a check-gaming shape in product source is held only where a compiler-level holder sees it, and every other such shape (the module-tree reference shapes that the tracked-file walk no longer follows) is row 6 of that ADR. Three things sit outside the repository, and a change in one of them changes what every row runs: the host shell that starts the wrapper (`./dev` forwards into the container the names of its own list, and it appends `DEV_DOCKER_ARGS` raw to `docker run`, so `-e RUSTFLAGS=...` set there reaches the container; a shell function or alias on the host that replaces the wrapper or `docker` itself runs before any file of the repository), the Docker daemon (its configuration, a registry mirror, an image tag that is rebuilt under the same name), and the base images that the Dockerfiles pin by digest (trust in a base image is trust in its publisher at that digest). Five more are named in ADR 0029: the fetches of an image build (the rustup components, targets and toolchain installs, `cargo install` and the apt mirrors in the `tools/` Dockerfiles that ADR 0029 row 4 lists are not pinned by digest, and a digest-pinned base image does not cover them), the named volumes (the extracted registry source is not re-verified), an edit of a gate file (the `justfile` stage list and recipe bodies, `deny.toml`, `clippy.toml`, a script no self-test reads: no test pins them, so one edit turns nothing red, in the working tree or at the gate; review holds it, and the two-step lane has one reviewer), the Forgejo gate executor (the runner as the host user, the token file that can write a commit status, the reused volumes, the host steps that run scripts of the head tree with the Docker socket; "Done evidence and the Forgejo gate executor" below), and a `--cap-lints` flag in the environment of the build (a `--cap-lints` below `forbid` in the environment lifts `forbid(unsafe_code)` for every member, and only code or configuration on the gate can set it). The files of the repository that can carry it are gate paths, so an edit of one is the "edit of a gate file" row, and the compiler oracle `tools/dev/lint-oracle.sh` refuses every other route at the clippy stage. The rule is written once, in ADR 0004 section 13.3, "The Win32 leaf", item 6. ADR 0029, rows 1, 6, 7 and 8, holds the full text of each. A row is accepted as residual only by a dated decision recorded in that ADR, not by a guard; the stage gate runs on the Forgejo runner in a checkout of the tip of the stage branch with a new target volume (the milestone mode of the job, "Done evidence and the Forgejo gate executor" below) so that it does not rely on the state of the working tree or of an earlier build.
 
 ## Card tier: `just ci-crate`
 
 `./dev just ci` is the release tier: every stage over the whole workspace. A card
-that touches one crate does not need all of it. The card tier has two modes (handbook,
-Definition of Done, step 2):
+that touches one crate does not need all of it. The per-package tier has two modes:
 
 - **Owner mode**, `./dev just ci-crate <package>...` (package names as `cargo -p` takes
   them, for example `pigeon-sdk`): fmt, clippy on the packages you name and everything
@@ -622,7 +621,7 @@ Owner mode checks the packages you name and everything that depends on them:
 
    The changed set is `git diff` against the card base, `branch.<branch>.pigeonBase` of
    the branch `HEAD` is on (the main commit whose content the card tree carries, written
-   by `tools/studio/worktree.sh create` at the cut and moved by the producer at each
+   by `tools/studio/worktree.sh create` at the cut and moved by the maintainer at each
    refresh; "Per-card input" of the group run), plus the
    untracked files that `.gitignore` files do not hide (`.git/info/exclude` and
    `core.excludesFile` are not read, so they cannot hide a change), listed by git in a
@@ -678,7 +677,7 @@ Owner mode checks the packages you name and everything that depends on them:
    and exits 2, so a card tier that would fail at its last stage does not spend the minutes of
    the stages before it. The check reads the stage list of the plan, never a second copy; it
    does not run for `ci-crate-plan` or `ci-crate-review`; the check inside each stage stays.
-   `./dev` does not pick the image for the card tier: the caller does. A producer group
+   `./dev` does not pick the image for the card tier: the caller does. A maintainer group
    script sets `DEV_WASM=1` when `./dev just ci-crate-plan <crates>` lists `wasm` or
    `secret-service`.
 5. **Dry run.** `./dev just ci-crate-plan <package>...` prints the set, the stages
@@ -717,7 +716,7 @@ Owner mode checks the packages you name and everything that depends on them:
 
 `./dev just ci-crate-review <package>...` (name every crate the diff changes; the reviewer
 reads no changed-file list and the recipe calls no git) is the reviewer's run of the
-dependents' tests (decision of 2026-11-01). The packages are checked like in owner mode
+dependents' tests. The packages are checked like in owner mode
 (item 1). In this order, stopping at the first failure of step 1:
 
 1. `just ci-crate-clean-only <target>` (stage `clean`; below): the forced rebuild.
@@ -786,7 +785,7 @@ reused target folders too, and each now cleans first:
 **R0**, the cost of the review run: measured once on one card (2026-11-04), `./dev just ci-crate-review pigeon-store pigeon-core`, on the card volume (a clone of the warm `pigeon-target`), sccache on, two other containers running on the host: 1103 s in all, of which `review_test` 1039 s (the rebuild of the 13 workspace packages after the clean, then 2123 tests: `pigeon-core` has dependents in sdk, node, cli and sdk-node) and `review_clippy` 43 s. The sweep found one `.fingerprint` folder (`target/debug`): the volume held no nested trybuild build, so any trybuild case built cold inside `review_test`. The earlier 62 s predates the sweep and the forced rebuild. The cost is the price of a result that an old-mtime edit cannot make stale; a leaf crate has fewer dependents and costs less. Run it once, on the final tree.
 
 **The clean**: `just ci-crate-clean-only <target> [prebuilt]` is the forced rebuild of the review mode and the
-producer's sweep before the card tier of a group run ("Group-run mutants"). It is the one piece of own code of
+maintainer's sweep before the card tier of a group run ("Group-run mutants"). It is the one piece of own code of
 the card tier, because no standard tool forces a rebuild of the path packages only (cargo freshness is
 mtime-based; the justification is written beside the recipe). It tags the target root, runs `cargo clean -p` of
 every package of `cargo metadata --all-features` whose source is null (every workspace member and every path
@@ -1064,9 +1063,9 @@ base commit of the pull request `group-run PS-NNN [PS-MMM ...]`; the head commit
 the cross-namespace step and the key recipes step (`recipe.sh due` against the merge base, then `selftest` and `currency`) after the group run), each on the tree hash the group run printed, and ends with `CI-VERDICT GREEN`, `RED`, `GATE-CHANGE` or `REFUSED`. A run that exits non-zero and is not pending-only stops the e2e runner loop; it is pending-only, and so valid, only with a host step pending, no `group-run: RED` line and a `card PS-NNN: GREEN` line for every card, so a red run, a crashed one, one with no or an empty summary and one that died before its verdict lines stop e2e and end `RED`. The commit status of the head is what the
 task tracker reads (`tools/kanban/ci.mjs`). Those host steps run scripts of the head tree on the host with the Docker socket, so `e2e/` (the harness and every
 flow) is a path of `.forgejo/gate-paths.txt` like `tools/` and `.forgejo/`: a diff that touches one ends `GATE-CHANGE`, and the tracker then needs an
-approve of `security-lead` or `technical-director` given after the card's last rework (only the card's reviewer can approve, so a card whose diff
+approve of the security reviewer or the technical lead given after the card's last rework (only the card's reviewer can approve, so a card whose diff
 touches a gate path names one of these two as its reviewer at definition, else Done is refused). The approve names the gate files it covers (the
-security-lead's, or the technical-director's when the security-lead wrote the change). What the executor trusts, and what no test can hold, is
+security reviewer's, or the technical lead's when the security reviewer wrote the change). What the executor trusts, and what no test can hold, is
 ADR 0029, row 8. The CI tree is a worktree of the head commit: it holds the files of the commit and nothing else (no `spikes/`,
 no studio file); the guards read tracked files only and the flows checks skip the untracked studio folder when it is absent. The job hands its
 token to the one `git` process that fetches, through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0` and `GIT_CONFIG_VALUE_0` in that process's
@@ -1097,15 +1096,15 @@ The job (`.forgejo/scripts/ci-job.sh` of the base, which is a file of the tested
    taken at checkout and compared before and after every step; a step whose check fails is red whatever its exit status.
 4. Prints one line per step, `milestone step <name>: exit <n>`, and ends `CI-VERDICT GREEN: milestone <milestone>, head <head sha>, tree <tree id>, tree hash <hash>` only when
    the six exits are 0 and every hash was equal; otherwise `CI-VERDICT RED`. It never ends `GATE-CHANGE`: the tested tree is the judge's own tree.
-   Its worktree, its branch `ci/<name>-gate` and its `refs/ci/<name>-gate/` are removed on every path out. The two volumes are kept: the producer removes
+   Its worktree, its branch `ci/<name>-gate` and its `refs/ci/<name>-gate/` are removed on every path out. The two volumes are kept: the maintainer removes
    them when the gate closes, and a rerun for the same stage is refused until then.
 
 What this mode holds: each refusal and each red above was proved by a planted edit on a probe pull request when the mode was built, and again before each stage gate (an unclean
 tree, a changed tree, a wrong parent, a wrong title, an existing volume, a deleted tracked file, the compiler cache, a `RUSTFLAGS` through
-`DEV_DOCKER_ARGS`, a write after the tree hash, and planted failures in each of the first four steps; the planted failures of the key-recipes and census steps are first run at the Gate M1 probes). The Gate M1 security review records no open finding on this mode (`internal/gates/M1-security-review.md`, section 21.1); the first set of probes is run on the landed Gate M1 tree after that verdict, and its CI-VERDICT lines go into the gate report (section 20.6, item 4). A later edit of the milestone mode (the stage-gate mode) is a change of `.forgejo/`, so it
-needs the approve of the security-lead or the technical-director and reruns the probes of the hunks it touches.
+`DEV_DOCKER_ARGS`, a write after the tree hash, and planted failures in each of the first four steps; the planted failures of the key-recipes and census steps are first run at the Gate M1 probes). The Gate M1 security review records no open finding on this mode (security review of Gate M1, section 21.1); the first set of probes is run on the landed Gate M1 tree after that verdict, and its CI-VERDICT lines go into the gate report (section 20.6, item 4). A later edit of the milestone mode (the stage-gate mode) is a change of `.forgejo/`, so it
+needs the approve of the security reviewer or the technical lead and reruns the probes of the hunks it touches.
 
-The task tracker refuses `./kw done` unless the most recently updated `group-run` pull request that names the card has a green status on its head and the
+The task tracker refuses the Done move unless the most recently updated `group-run` pull request that names the card has a green status on its head and the
 card has had no claim, submit, changes or reject since; a later push to the pull request is a new head with no status.
 
 ## The fuzz stages
@@ -1522,7 +1521,7 @@ leftovers with `docker volume rm qa-tmp-target qa-tmp-reg qa-tmp-git`.
 
 ## Group run: `just group-run`
 
-The producer tests each group once, with one fixed recipe and no script written for the run (decision of 2026-11-13).
+The maintainer tests each group once, with one fixed recipe and no script written for the run.
 `just group-run PS-NNN [PS-MMM ...]` runs the stages of a group in the order below, keeps going after a red stage (except a red stage of the fast stage, "Order, gates and the mutants" item 2, which
 ends the run before any heavy stage), writes
 every log into a new run directory and exits non-zero on any red, skipped or pending stage. It adds no check of its own: its
@@ -1549,7 +1548,7 @@ before (chained in the same line, so a run never reuses an old database; the fol
 copies only the `advisory-db-*` folders, prints the commit with its age and the age of the fetch stamp, and runs `just deny offline` (the
 same three checks, `--offline`). `DEV_SCCACHE=0`: no compiler wrapper in any stage (the recipe
 refuses one). `DEV_WASM=1` and `DEV_KEYLINT=1`: the `wasm`, `secret-service` and `guards` stages need the derived images.
-`MUTANTS_JOBS=1` with `-e MUTANTS_JOBS`: one cargo-mutants job on the shared `/target` (decision of 2026-11-15; "Group-run mutants", "Jobs"); a daemon scope still runs one job. The recipe refuses anything but empty or 1 to 6 (exit 2) before any stage (`just mutants` refuses more than 1 inside `./dev`, "Group-run mutants"),
+`MUTANTS_JOBS=1` with `-e MUTANTS_JOBS`: one cargo-mutants job on the shared `/target` ("Group-run mutants", "Jobs"); a daemon scope still runs one job. The recipe refuses anything but empty or 1 to 6 (exit 2) before any stage (`just mutants` refuses more than 1 inside `./dev`, "Group-run mutants"),
 keeps the name in every stage environment and, when jobs > 1, adds 2 GB per job to the disk floor of the mutants. A daemon scope (`MUTANTS_RUN_IGNORED=only`) always runs one job: `group-run` puts `MUTANTS_JOBS=1` in the daemon settings, and `just mutants` refuses more than 1 job with `MUTANTS_RUN_IGNORED=only` (exit 2). `-e DEV_MIN_FREE_GB`: the floor the recipe checks before the mutants (`./dev` checks the disk only before the container
 starts). `/runs`: the run directory has a home that outlives the volume. `DEV_SCRATCH`: the per-card input, read-only at `/scratch`.
 Everything else is the environment of the session (`CARGO_BUILD_JOBS`). The recipe refuses before any stage, exit 2, a
@@ -1564,7 +1563,7 @@ the volume): step 1 above; step 2 above; after a `docker kill` in the middle of 
 print the `tree hash at start` value that `HOST-STEP-PENDING` names, or the step tested another tree. Remove `pigeon-target-psNNN` when
 the card is Done.
 
-**The e2e host step** (decision of 2026-11-18, option B). A group run whose diff selects the Docker flows prints
+**The e2e host step.** A group run whose diff selects the Docker flows prints
 `e2e=1 (<first path>)` on its `select` line, then `select: the e2e host step is required: start it now, beside this run`, and ends
 `HOST-STEP-PENDING: e2e` with exit 1. It is not green until this step has run on that tree and exited 0. The group run has no
 docker socket, so the step runs on the host, from the root of the group worktree. The gate job (`.forgejo/scripts/ci-job.sh`) starts it
@@ -1580,7 +1579,7 @@ order except that F06 (`f06_link_device`) comes last. The order is one pure func
 runners are tree scripts that run on the host already: no new trust) after the start hash check; the step prints `e2e host step: runners <n>: <names>` before the first
 runner, and a tree with no F06 folder is not an error and drops no runner. F06 is last because it is the only runner that waits for the group run: F08a and F09
 (about 4.5 minutes) run while the group run is still going, so they are off the critical path.
-`env -i` with an allow list: a runner gets no variable of the producer's shell, so nothing narrows or bends the run (`E2E_SKIP_BUILD`,
+`env -i` with an allow list: a runner gets no variable of the maintainer's shell, so nothing narrows or bends the run (`E2E_SKIP_BUILD`,
 `E2E_ALLOW_STALE_IMAGES`, `E2E_NODE_MODE`, `E2E_NODES`, `E2E_KEEP`, `E2E_CAPTURE_GRACE`, `E2E_HEALTH_DISABLE`, `E2E_DHT_*`, `E2E_SUBNET`,
 `E2E_RUN_ID`, `CANARY_ORACLE`, `PIGEON_NODE_IMAGE`, `TMPDIR`, a stray `DEV_*` other than the one kept below, and every other name stay out). Kept: `PATH` (the tools) and `HOME`
 (the Docker client configuration and the `./dev` home); `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG` and `XDG_RUNTIME_DIR` when set (the
@@ -1611,19 +1610,19 @@ no mutant scope (the generated scopes are computed from the diff, "Group-run mut
 `<worktree root>/scratch/mutants/PS-NNN/` (mounted read-only at `/scratch/PS-NNN/`). The recipe copies the folder into
 `<run>/input/PS-NNN/` before anything runs, reads only the copy, refuses a link or a special file, refuses a hand mutant input (`hand.list`, `hand-daemon.list` or a
 `patches/` folder: the run has no hand stage) and prints the sha256 of every file. A named card with no folder, or a
-folder with no `card.list`, is refused at the preflight, never run as "no daemon". The producer or the security-lead writes `card.list`, and the note on the card
+folder with no `card.list`, is refused at the preflight, never run as "no daemon". The maintainer or the security reviewer writes `card.list`, and the note on the card
 carries its sha256. The reviewer matches the `scope:` lines that the run prints (one per package that owns a changed `.rs` file, with its test package: the package itself) and the
 `mutants listed:` count of each against the packages of the card's diff.
-The card's `./kw branch <card> --text nogit:<p1>,<p2>` record on the task tracker is the only source of `paths.list`; nobody writes the file
+The card's path record (`nogit:<p1>,<p2>`) on the task tracker is the only source of `paths.list`; nobody writes the file
 by hand. `bash .forgejo/scripts/ci-submit.sh <worktree> PS-AAA ...` reads each card's record (`kw show <card> --json`, read-only) and writes
 `<worktree root>/scratch/mutants/PS-AAA/paths.list` from it, replacing any file there; `STUDIO_CI_PATHS_ONLY=1` writes the files and stops before
-any push, which is the way to prepare a run by hand and the check that the record covers the tree (it replaces the producer's former
+any push, which is the way to prepare a run by hand and the check that the record covers the tree (it replaces the maintainer's former
 `prod-paths-check.sh` step). An entry that ends in `/` becomes the files under it that the tree changed, a deleted file and an untracked file
 included; an exact entry stays. The script refuses, before any push and before any write, a tracker that does not answer or does not know the card, a card with no
 record, a record that is not `nogit:` and a comma list or that holds a newline or another control character, an entry the grammar below refuses, an entry that names a path outside the worktree (an absolute path, a `..`
 component, a link that leaves it) or a file or folder that is not in it, a folder entry without the trailing `/`, a record that names no file of the worktree, a card folder under `scratch/mutants` that is a link, a card named twice, and a changed
 or untracked file of the worktree outside the union of the records, naming each such file. `card.list` is not derived from anything (above). The script prints the sha256 of each
-`paths.list` it wrote to the producer's terminal; the producer posts that line in a card note, and the reviewer matches the note against the sha256 that the run prints. The container cannot reach the tracker, which is why the
+`paths.list` it wrote to the maintainer's terminal; the maintainer posts that line in a card note, and the reviewer matches the note against the sha256 that the run prints. The container cannot reach the tracker, which is why the
 script writes the file on the host before the run; its self-test is `tools/dev/ci-submit-selftest.sh`.
 
 | File | Content |
@@ -1648,7 +1647,7 @@ rules that keep it honest:
 
 - The tree is the base plus the cards' diffs together; a changed path that no card lists is refused (item 1 above), and a path that
   two cards list is one path in one tree: cards in a batch have non-overlapping paths. Cards that live in different worktrees are not
-  one batch: the run reads one tree, so the producer first brings the cards into one worktree (`git merge --ff-only` of the stage
+  one batch: the run reads one tree, so the maintainer first brings the cards into one worktree (`git merge --ff-only` of the stage
   branch and the cards' own commits, never a copy), as before.
 - **A red stage names its card or its cards.** After the ledger the run prints one line per card, `card PS-AAA: GREEN in every stage` or
   `card PS-AAA: RED: <stages>` (the `CI-CARD` lines of `.forgejo/scripts/ci-job.sh`). A stage whose name holds a card id (`accept-PS-AAA-x`, `sweep-PS-AAA-x`) is that card's; a mutant stage is named after its package
@@ -1659,9 +1658,9 @@ rules that keep it honest:
   (the sweep, the guards, `deny`, the card tier) belongs to every card, because it judges the one tree. The per-card line is an index into
   the ledger and never a second verdict: the exit status and the line `group-run: GREEN` are those of the whole run, so a card is Done on a green
   run of its own batch, or on a later run of the cards that were red.
-- The card lines tell the producer which card to send back and which stages to read; they do not turn a red run into evidence. A run is evidence
+- The card lines tell the maintainer which card to send back and which stages to read; they do not turn a red run into evidence. A run is evidence
   only when it is finished, read-only and green ("Run directory and summary"), so the cards that were green in a red batch need a green run
-  of their own: the producer runs them again without the red card (one batch run, which costs far less than one run per card).
+  of their own: the maintainer runs them again without the red card (one batch run, which costs far less than one run per card).
 
 ### Test threads of a group run
 
@@ -1702,7 +1701,7 @@ detached; the diff cannot be read or is empty; any other reason of the guards se
 variable, an assume-unchanged, skip-worktree or unmerged index entry, a gitlink, an ignored file under `crates`, `apps` or
 `tools/guards`, a shallow clone); a `paths.list` is missing or refused ("Per-card input"); or a changed path lies outside the card
 paths. Each foreign path is printed (`%q`) into `summary.txt`. Widening would be the old cost (a 5-point `sdk` card ran every crate
-because the producer had copied tooling files into its tree), and dropping the foreign paths would test a tree other than the one
+because the maintainer had copied tooling files into its tree), and dropping the foreign paths would test a tree other than the one
 selected. A worktree takes `main` only by `git -C <worktree> merge --ff-only <stage branch>` followed by a new `pigeonBase`
 (the new `HEAD`), never by copying files. A `cargo tree` that fails when everything is selected is a red `select` stage too.
 
@@ -1722,7 +1721,7 @@ selected. A worktree takes `main` only by `git -C <worktree> merge --ff-only <st
 | `crates/crypto/...`, the members of its dependency closure (`crates/platform/...`, `crates/proto/...`, `crates/win32/...`), `docs/adr/vectors/...`, every build shape outside `tools/` and `fuzz/` (a manifest of any member, `build.rs`, `.gitignore`, `rust-toolchain*`, `clippy.toml`, `.cargo/...`), and every path that selects everything (`Cargo.lock`, `justfile`, `.config/nextest.toml`, `tools/dev/...`, an unreadable or unnamed path) | the compile-fail run of the secret types in the stage `card-review`: the group run calls `ci-crate-review-crypto-ui`, which adds `package(pigeon-crypto) & binary(secret_types_ui)` (`card_crypto_ui` of the `justfile`) to `rdeps(<package>)`, so a manifest of a member outside that closure that switches on a feature of `pigeon-crypto` or `pigeon-platform` still compiles the cases (`gs_crypto_ui_for_path` in `tools/dev/guards-select.sh`; the `select` line shows `crypto-ui=0` or `crypto-ui=1` and the first path that set it, `%q`-quoted). The row only adds: `rdeps()` keeps selecting the binary for `pigeon-crypto` and the members it depends on, no stage subtracts it, and no argument or variable turns it off. Build shapes under `tools/` and `fuzz/` belong to workspaces of their own, which never build `pigeon-crypto` |
 | the e2e host step (`gs_e2e_for_path` in `tools/dev/guards-select.sh`; below): `crates/<x>/...` and `apps/<x>/...` of a member in the closure of `pigeon-node`, `pigeon-cli` and `pigeon-sdk` (`cargo tree --locked --offline -p pigeon-node -p pigeon-cli -p pigeon-sdk -e normal,build,dev --target all`, read on each run by `gs_e2e_parse_tree`: a workspace line is one with a local path under `crates/` or `apps/`, a registry line or `vendor/yamux` is none), every build shape outside `tools/` and `fuzz/` (a manifest of `sdk-node` or `apps/client` too), `Cargo.lock`, `Dockerfile`, `.dockerignore`, `vendor/...`, `e2e/...` (the registry `e2e/flows.yaml` among them), every path that selects everything (`tools/dev/...`, `justfile`, `.config/...`, `.github/...`, an unreadable or unnamed path), an empty set, and every crate path when `cargo tree` fails or lists no `pigeon-node` or `pigeon-cli` (closure unknown) | the host step "The e2e host step" above: the run prints `e2e=1 (<first path>) closure-members=<n>` and ends `HOST-STEP-PENDING: e2e` with exit 1. Not selected (`e2e=0`): `tools/...` other than `tools/dev/`, `fuzz/...`, documents (`docs/...`, the studio notes folder, `design/`, the planning folder, `LICENSES/`, a root `*.md`) and a source file of a workspace member outside the closure (`sdk-node`, `apps/client`). One union trigger serves every flow (they all drive `pigeon-node` and `pigeon-cli`; F09 adds the sdk example, F06 the sdk test); no row, argument or variable narrows the runner set |
 | the paths of `gs_cross_ns_for_path` in `tools/dev/guards-select.sh` (`Cargo.lock`, `Cargo.toml`, `crates/*/Cargo.toml`, `apps/*/Cargo.toml`, `crates/platform/*/bus.rs`, `crates/platform/*/cross_namespace.rs`, the three runner scripts), `crates/platform/src/keystore/secret_service.rs`, `crates/platform/src/keystore/secret_service/...`, `tools/dev/secret-service/...` | the host step cross-ns: the run ends `HOST-STEP-PENDING` and exits non-zero until it has run. The recipe sources the signed list from `guards-select.sh`; it adds the folders on the right, never narrows it |
-| `tools/dev/Dockerfile` | the row of `tools/dev/...`, and `DOCKERFILE-CARD`: the run exits non-zero until the producer ran the full `just ci` and `just ci-selftest` on a volume created empty for that run |
+| `tools/dev/Dockerfile` | the row of `tools/dev/...`, and `DOCKERFILE-CARD`: the run exits non-zero until the maintainer ran the full `just ci` and `just ci-selftest` on a volume created empty for that run |
 | any other path (`Cargo.lock`, `justfile`, `.config/`, a Dockerfile, `.github/`, ...) | every workspace member, `just clippy`, `just guards`, `just ci-selftest`, `just shellcheck`, `just fuzz-check full offline`, and the host steps cross-ns and e2e (every run that selects every member ends `HOST-STEP-PENDING` twice) |
 
 A diff of documents and a crate runs the card tier of the crate and `ci-crate-review`, whose tests include R1 to R6 through `card_always_on`. The table
@@ -1906,13 +1905,13 @@ A group run proves the tests of a security-scope card with mutants: a changed co
 One entry point exists, and no other is evidence: generated rows (operators such as a replaced return value, a swapped comparison,
 a deleted `!`) run by cargo-mutants 27.1.0, through the recipes `just mutants-scopes`, `just mutants-diff` and `just mutants` (the scope is
 computed from the diff, never chosen). In a group run `just group-run` calls them for every package of the diff ("Group run: `just
-group-run`" above); the call lines of this section are for a security-lead repeat run, a probe and a control outside a group run. They run
+group-run`" above); the call lines of this section are for a security reviewer repeat run, a probe and a control outside a group run. They run
 through `./dev` on the group's own target volume, from the root of the group worktree, with the compiler cache off and the network off.
 Logic that cargo-mutants has no operator for is covered by a targeted test, named in the review (`mutation-controls.md`, "Logic that
 cargo-mutants cannot mutate"); a hand mutant input in a card folder is refused at the preflight.
 
 The recipes never write the host tree: cargo-mutants runs in copy mode (`--in-place` is forbidden). The host tree is therefore never "in
-flight", and a killed run leaves nothing to revert. A `cargo mutants` started by hand, with other flags, is not evidence. The producer proves
+flight", and a killed run leaves nothing to revert. A `cargo mutants` started by hand, with other flags, is not evidence. The maintainer proves
 the host tree stayed intact with the tree hash: `python3 -I tools/dev/tree-hash.py <worktree> <snapshot file>` at the start
 and at the end of the group run prints the full sha256 of `HEAD`, the diff against `HEAD` and every untracked file; the two
 values must be equal, and the same call after a `docker kill` in the middle of a pass must also print the start value.
@@ -1920,7 +1919,7 @@ values must be equal, and the same call after a `docker kill` in the middle of a
 ### Generated rows: `just mutants-scopes`, `just mutants-diff` and `just mutants`
 
 The scope is computed, never chosen. The group run lists the packages that own a changed
-`.rs` file of the diff against `branch.<branch>.pigeonBase`, and tests every mutant of every one of them with the tests of the mutated package only (decision of 2026-11-28). A row that
+`.rs` file of the diff against `branch.<branch>.pigeonBase`, and tests every mutant of every one of them with the tests of the mutated package only. A row that
 only a dependent's test kills is MISSED: the fix is a test in the package, never an `exclude_re` entry (its reason, "no test can tell this mutant apart", would be false). A card cannot
 shrink it: it has no path list, package list or filter, and `tools/dev/mutants.toml` is the one place of exclusions.
 
@@ -1980,7 +1979,7 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANT
   `--exclude-re`, `--file`, `--re` or `--timeout` either). The grammar is closed and checked by `ms_config_check` before any stage (the preflight of `group-run`, and
   both `mutants` calls): the one key `exclude_re`, one single-quoted regex per line, and above each entry the comment `# reason: <why> (card PS-<number>)`; any other key
   (`examine_*`, `exclude_globs`, `skip_calls`, a timeout key), an entry without that comment, a tab, a carriage return or a blank line inside the array is refused. The file is
-  under `tools/`, a gate path (`.forgejo/gate-paths.txt`): a change of it needs the approve of a technical-director or security-lead. Today it holds no entry: `exclude_re = []`.
+  under `tools/`, a gate path (`.forgejo/gate-paths.txt`): a change of it needs the approve of a technical lead or security reviewer. Today it holds no entry: `exclude_re = []`.
 - One baseline, the one of cargo-mutants (`baseline.log` of the pass). It builds and runs the mutated package, unmutated, in its copy of the tree (no `.git`, no target), with the
   arguments after the `--` that every mutant run gets (the node-set filter, the priority file, `--no-tests=fail`, and in daemon mode the daemon filter and `--run-ignored only`).
   A test that fails only in the copy (an input that `/w` has and the copy lacks), a copy that does not build and no selected test end cargo-mutants with exit 4 before any
@@ -2008,7 +2007,7 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANT
   starts.
   Every argument is checked and enters the script once, through `quote()`.
 - Jobs: `MUTANTS_JOBS` is the `-j` of cargo-mutants, an integer from 1 to 6; empty or unset means 1, anything else is refused
-  (exit 2, "MUTANTS_JOBS is empty or an integer from 1 to 6"). The fixed call line sets 1 (decision of 2026-11-15; it replaces the 6 of 2026-11-14). The test timeout
+  (exit 2, "MUTANTS_JOBS is empty or an integer from 1 to 6"). The fixed call line sets 1. The test timeout
   of cargo-mutants comes from the baseline, so a loaded machine can turn a kill into a TIMEOUT: a TIMEOUT at `-j 6` is no kill until
   a second run of that scope at `-j 1` confirms it (see "TIMEOUT" below). `just group-run`
   keeps `MUTANTS_JOBS` in the stage environment and the fixed call line passes it with `-e MUTANTS_JOBS` ("Group run"). A value above 1 is refused (exit 2) while `/tmp-tests`
@@ -2028,7 +2027,7 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANT
   with a cold `cargo nextest run --no-run` on an empty volume: 0.6 GB for `pigeon-net`, 1.6 GB for `pigeon-node` (the largest dependency
   set of a scope); `group-run` adds 2 GB per job when jobs > 1 to the disk floor of the mutants (the scopes run one after the other,
   so the copies of one scope only). Measured, same tree, same counts at every job count (the sets of caught,
-  missed and unviable mutants are identical, 0 timeouts), on a machine that other agents loaded (load average 30 to 47 during the
+  missed and unviable mutants are identical, 0 timeouts), on a machine that other jobs loaded (load average 30 to 47 during the
   `-j 6` runs):
 
   | Scope (mutants) | `-j 1`, shared `/target` | `-j 6`, shared `/target` | `-j 6`, own target per job |
@@ -2048,13 +2047,13 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANT
   parallel jobs would give false kills. `just group-run` puts `MUTANTS_JOBS=1` in the daemon settings (it wins over the kept
   name) and `just mutants` refuses `MUTANTS_JOBS` above 1 in the daemon mode, exit 2.
   Any new TIMEOUT at `-j 6` that `-j 1` does not show is not a kill and not accepted: run that scope again with `MUTANTS_JOBS=1`
-  and give the security-lead both results.
+  and give the security reviewer both results.
 - Copy mode, `--copy-target=false` (the target is `/target` on the group volume at one job, not a copy) and `--copy-vcs=false` (the copy takes no `.git`, so no test in the copy can
   write into the real repository, and a test that needs `.git` fails the baseline of cargo-mutants). `--gitignore` stays at its default: cargo-mutants 27.1.0 refuses it together with
   `--copy-target` (exit 1), so the pair fails closed. The recipe passes no timeout flag and never passes `--in-place`, `--timeout`, `-t`, `--timeout-multiplier`, `--minimum-test-timeout`,
   `--build-timeout`, `--build-timeout-multiplier`, `--test-package`, `--test-workspace`, `--exclude`, `--exclude-re`, `--file`, `--re`, `--skip-calls`, `--no-config`, `--config-file`
   or `--baseline=skip`.
-- Fail-fast (decision of 2026-11-19). A generated row passes `--fail-fast` after the `--`: nextest stops the run of a mutant at the
+- Fail-fast. A generated row passes `--fail-fast` after the `--`: nextest stops the run of a mutant at the
   first failing test, so a caught mutant no longer runs its whole test set. There is no `named` scope any more: the log of a row holds its first killer, and the test that
   kills a mutant is not part of the evidence (the row is caught or it is red). Every mutant run and the baseline of cargo-mutants get `--no-tests=fail --fail-fast`. The recipe prints `mutants: fail-fast: on`, and the evidence file of the scope `fail-fast: on`. The kill rule
   below is unchanged; what changes is how many `FAIL` lines a log holds: one or more under fail-fast, never zero for a real kill. A mutant that makes a test hang or abort
@@ -2090,7 +2089,7 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANT
   survivor there is a missing test. The set was found by running the workspace tests with no prebuilt node (412 tests fail with `PIGEON_NODE_BIN is not set`) plus the 2 daemon tests that drive the node; a new node-driving test is added to the file in the card that adds it.
 - The exit code of cargo-mutants passes through: 0 every mutant caught, 2 a mutant missed, 3 a timeout, 4 the baseline of cargo-mutants
   failed (a red stage); 65 no mutants; 66 the prebuilt-node decision could not be made; 67 the kept node changed; 28 test files stay in `/tmp-tests` after a green cargo-mutants, or a mutant build was ended by a signal (rustc, its linker or cargo killed: cargo-mutants lists it Unviable, `ms_signal_deaths` finds it; run again) (all red stages). The verdicts are the files of `/target/mut/<package>/mutants.out`: `caught.txt`, `missed.txt`, `timeout.txt`,
-  `unviable.txt`, `outcomes.json` and `log/*`. An unviable mutant is never a kill. The producer copies them out with
+  `unviable.txt`, `outcomes.json` and `log/*`. An unviable mutant is never a kill. The maintainer copies them out with
   `./dev tar -C /target/mut -cf - <package> <package>.list > <scratch>/<package>-mutants.tar` (the mutant list goes with them; the verdicts of a pass are under `<package>/<mode>/mutants.out`), and they go with the group volume at Done. Every
   KILLED or SURVIVED log must hold a `Compiling` line: `grep -L Compiling mutants.out/log/*` prints nothing for them.
 - A row whose log holds `No space left on device`, `os error 28` or `ENOSPC` is ERROR: it runs again after a cleanup and is
@@ -2137,13 +2136,13 @@ This runs one generated daemon pass.
 
 These jobs belong to the same recipes (`just mutants-diff`, `just mutants`), on a throwaway volume `pigeon-<card>-mut-<n>` and never on the card volume:
 
-- A security-lead repeat of one mutant outside a group run: `just mutants-diff <package>` and `just mutants <package> default` (copy mode,
+- A security reviewer repeat of one mutant outside a group run: `just mutants-diff <package>` and `just mutants <package> default` (copy mode,
   never `--in-place`), with `DEV_VOL_TARGET` a clone of the
   card volume (`docker-resources.md`) or an empty volume, removed afterwards.
   It is never approve evidence for the card.
 - The cold path when the disk has no room to clone a warm volume: the same two recipes on an empty throwaway volume with `DEV_SCCACHE=0`,
   `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0` (a one-crate cold build fits in about 11 GB free).
-- The producer hook refuses a heavy run while 5 heavy runs are open (heavy cap of 5; the spawn cap is 8 agents, the code-reviewer is exempt), which counts every `./dev` call, so no run slot is
+- The maintainer's hook refuses a heavy run while 5 heavy runs are open (heavy cap of 5), which counts every `./dev` call, so no run slot is
   kept. A decision that only matters on a case-folding file system has no writable folding path in the container (`/tmp` is overlayfs on the btrfs disk,
   `/scratch` is read-only, `/w` is the host tree): it is proven by a permanent negative fixture that runs on `/w`, never by a
   mutant row.
@@ -2272,7 +2271,7 @@ copy, and that copy behaves like this:
   git never writes) is not a tree of the family: the main tree's `./dev` runs
   there as from any outside folder, on the main tree at `/w`.
 - **Studio links resolve in the container.** The gitignored studio files of a
-  card worktree (the handbook, the studio folder, the planning folder, `kw`, `tools/kanban`,
+  card worktree (`AGENTS.md`, the studio folder, the planning folder, `kw`, `tools/kanban`,
   `tools/studio`, ...) are absolute symlinks to the main tree, which would
   dangle inside the container (only the worktree is mounted at `/w`). `./dev`
   mounts the target of each such link read-only at its host path, so the links
@@ -2313,10 +2312,10 @@ under `docs/security/target/` is lost with the worktree and never shows in
 that is ignored (for example `e2e/artifacts/`, `.kw-work/`,
 `docs/security/spikes/`) has to be integrated or moved first; `--abandon`
 throws it away on purpose. Paths are compared whole, newlines in a name
-included. `remove` assumes that no agent is active on the card while it runs:
+included. `remove` assumes that no process is active in the worktree while it runs:
 a file written between the scan and `git worktree remove` is not seen, so end
-the card's agents first.
-The gitignored studio files are linked from the main tree (the handbook,
+its processes first.
+The gitignored studio files are linked from the main tree (`AGENTS.md`,
 the studio folder, the planning folder, `kw`, `tools/kanban`, `tools/studio`, ...) or copied
 (the studio notes folder, `spikes`). An interrupted `create` is cleaned with `remove PS-NNN
 --abandon`.

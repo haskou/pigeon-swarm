@@ -280,7 +280,7 @@ fn check_packages(
             Rule::MacroRng,
             &candidate.member,
             format!(
-                "Cargo.lock: procedural-macro package {} {} has rand_core in its dependency closure ({rand_core}) and is reached from here ({}); a macro can write an impl of a generator trait that the source scan never sees (ADR 0013 section 3.8 rule 8, PS-376): review the package, then list it in APPROVED_MACRO_PACKAGES (tools/guards/src/macrorng.rs) with a reason and a source",
+                "Cargo.lock: procedural-macro package {} {} has rand_core in its dependency closure ({rand_core}) and is reached from here ({}); a macro can write an impl of a generator trait that the source scan never sees (ADR 0013 section 3.8 rule 8): review the package, then list it in APPROVED_MACRO_PACKAGES (tools/guards/src/macrorng.rs) with a reason and a source",
                 package.name,
                 package.version,
                 candidate.member_path.join(" -> ")

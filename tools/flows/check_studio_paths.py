@@ -110,7 +110,7 @@ def check(root, scope):
             if is_backlog and card in ALLOWED_CARDS:
                 cards_with_hits.add(card)
                 continue
-            problems.append("%s:%d: names %s (moved by PS-089; see docs/architecture/ and internal/)" % (rel, number, old))
+            problems.append("%s:%d: names %s (moved; see docs/architecture/ and internal/)" % (rel, number, old))
     if backlog_seen:
         for card in sorted(set(ALLOWED_CARDS) - cards_with_hits):
             problems.append("%s: card %s is in ALLOWED_CARDS but names no old path; remove it from the list" % (BACKLOG, card))

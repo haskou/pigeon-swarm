@@ -776,7 +776,7 @@ wrote: the loser gets `BatchSequenceError::BatchSequenceChanged` and reads again
 have produced (format byte, exact length) and a node peer id of zero bytes
 or above `MAX_NODE_PEER_ID_BYTES` is refused before a name is built.
 
-**Recovery of a malformed record.** A record that the database returns and that is not exactly what the writer produces is replaced by the next refill to that node, and by nothing else. The new number is above the signed counter (`publication.signed.v1`), which is at or above every batch sequence this device ever signed for any node, because it is raised in the transaction that keeps a batch before the batch leaves. No number a node reports chooses it: a `STALE` floor only applies its window (rule (b)) above the counter. The replacement is a compare-and-swap of the malformed bytes, so a valid record is never replaced. When the counter record is missing or malformed too, or has no successor, nothing is written or signed. The keys held back for that node are retired and not offered. **Known limit (tracked as PS-1762, milestone M2.3a):** creating an identity writes no counter; the first refill, prekey rotation or re-sign writes it. If the sequence record is malformed before that, the device cannot know what it signed, so refills at that node stay refused until that work gives a way back that never lowers a valid sequence.
+**Recovery of a malformed record.** A record that the database returns and that is not exactly what the writer produces is replaced by the next refill to that node, and by nothing else. The new number is above the signed counter (`publication.signed.v1`), which is at or above every batch sequence this device ever signed for any node, because it is raised in the transaction that keeps a batch before the batch leaves. No number a node reports chooses it: a `STALE` floor only applies its window (rule (b)) above the counter. The replacement is a compare-and-swap of the malformed bytes, so a valid record is never replaced. When the counter record is missing or malformed too, or has no successor, nothing is written or signed. The keys held back for that node are retired and not offered. **Known limit (closed in milestone M2.3a):** creating an identity writes no counter; the first refill, prekey rotation or re-sign writes it. If the sequence record is malformed before that, the device cannot know what it signed, so refills at that node stay refused until that milestone gives a way back that never lowers a valid sequence.
 
 **Module notes: `crates/store/src/prekey_ids.rs`.**
 
@@ -1230,7 +1230,7 @@ only), so none is made. The `SecretKey` that libsignal builds for the
 round-trip is a plain copy the crate cannot wipe, as the `PrivateKey` at
 `derives_public_key` and the records at accept (ADR 0001 section 3). The
 decoder runs on bytes that already passed the AES-GCM tag, so these checks
-are the canonical-form rule of the handbook, not a defence against a forger.
+are the canonical-form rule (a value is checked for its exact length and encoding before it is hashed or signed), not a defence against a forger.
 
 The encoders append to a `Zeroizing` buffer the caller reserved at full
 size, so nothing is copied by a reallocation; the decoders copy each private

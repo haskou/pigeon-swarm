@@ -89,7 +89,7 @@ fn a_committed_database_file_opens_and_reads_its_records() {
 /// Writes the fixture into `frozen/`. The files are created new, so the old
 /// ones must be removed by hand first, and only for a deliberate policy change.
 #[test]
-#[ignore = "regenerates the frozen fixture; run only with a security-lead note"]
+#[ignore = "regenerates the frozen fixture; run only after a security review"]
 fn regenerate_the_frozen_database() {
     let password = Password::for_set(PASSWORD).unwrap();
     let seed = mothers::seed_a().unwrap();

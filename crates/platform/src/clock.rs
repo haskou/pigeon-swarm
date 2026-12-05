@@ -5,8 +5,8 @@
 //! the real time: native targets call `std::time::SystemTime::now`, the single
 //! allowed call site (`crates/platform/clippy.toml` forbids every other one in
 //! this crate); `wasm32` (the browser) reads JavaScript `Date.now()`, because
-//! `SystemTime::now` panics on `wasm32-unknown-unknown` (spike S1,
-//! `internal/spikes/S1-libsignal-wasm.md`).
+//! `SystemTime::now` panics on `wasm32-unknown-unknown` (ADR 0005,
+//! row W3).
 //!
 //! `FixedClock` (never moves) and `ManualClock` (moves only when the test says
 //! so) are the deterministic test doubles, only under `cfg(test)` or the

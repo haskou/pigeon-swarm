@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Derived analysis image of the key-type lint driver (PS-796, SL-PS799 follow-up 3). It adds, on top of
+# Derived analysis image of the key-type lint driver. It adds, on top of
 # the pinned ./dev toolchain image, the pinned analysis nightly of tools/refactor/Dockerfile together
 # with the components a rustc driver needs and the plain nightly image lacks: `rustc-dev` (the
 # compiler crates behind `#![feature(rustc_private)]`), `llvm-tools`, and `clippy` (the driver is linted
@@ -13,7 +13,7 @@ ARG NIGHTLY
 ARG RUSTC_COMMIT
 USER root
 # The host triple (the driver analyses on it) and `wasm32-unknown-unknown`: the suppression-site rule
-# (PS-833, A10) also runs the driver over pigeon-platform on that target, because code under
+# also runs the driver over pigeon-platform on that target, because code under
 # `cfg(target_arch = "wasm32")` exists only in that run. The result must report the pinned commit,
 # or the build stops here instead of later in `just guards`.
 RUN test -n "${NIGHTLY}" && test -n "${RUSTC_COMMIT}" \

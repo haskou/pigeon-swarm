@@ -255,7 +255,7 @@ class UsageCase(LanguageCase):
 
 
 class RootDocumentsAndDesignCase(unittest.TestCase):
-    """CONTRIBUTING.md, SECURITY.md and design/ are in the default scope (PS-204); fixtures: fixtures/root_scope/."""
+    """CONTRIBUTING.md, SECURITY.md and design/ are in the default scope; fixtures: fixtures/root_scope/."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

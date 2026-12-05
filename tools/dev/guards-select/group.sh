@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # The group run of the card tier: the paths.list reader, the changed-set refusals, the path class table and the verdict,
-# sourced by tools/dev/guards-select.sh (card PS-1406: split out of it by the size rule of code-style.md).
+# sourced by tools/dev/guards-select.sh (split out of it by the size rule of code-style.md).
 # Never run on its own. Its code lines are the bash reprint of the file itself, which the self-test compares: `declare -p` of each GS_*
 # variable, then `declare -f` of each gs_* function, both sorted by name (hence the shape of the code); comments are whole lines. It runs
 # nothing when sourced and reads at call time what the other files of the selector define.
 
-# --- the group run (SL-HOLD-PS1228 D1 and D2; docs/dev.md "Per-card input", "What the diff selects") -------------
+# --- the group run (docs/dev.md "Per-card input", "What the diff selects") -------------
 # `just group-run` sources this file. It refuses the tree (a red select stage that halts the run) when the changed
 # set cannot be trusted or holds a path outside the card paths, because a run that widened or narrowed itself
 # would test another tree than the base plus the cards' own diff. Its path table is `gs_group_path_class`.
@@ -78,7 +78,7 @@ gs_group_changed_set ()
 # The document row of the group-run table: a path under a doc folder, or a *.md at the repository root. A build
 # shape selects everything (finding F3), a frozen vector of docs/adr/vectors selects pigeon-crypto, whose tests read
 # it at run time (finding F1), a path that the guard-family table sends to self-tests or keylint is a guard input
-# (today docs/adr/0004-crate-graph.md, read by tools/guards/tests/adr_graph.rs; SL-BR-PS1228 finding 1) and no
+# (today docs/adr/0004-crate-graph.md, read by tools/guards/tests/adr_graph.rs) and no
 # document, so the group takes the no-crate branch with guards-card; anything else is a document. The family table is
 # read, not copied: a later guard-input row there needs no second edit here. Its no-match answer `every` does not
 # count, since it names no family. Pure.
@@ -207,8 +207,8 @@ gs_group_path_class ()
 # triggers it, `%q`-quoted, or the empty text), GS_GROUP_CRYPTO_UI (with GS_GROUP_CRYPTO_UI_PATH, the same way),
 # GS_GROUP_CROSS_NS, GS_GROUP_DOCKERFILE, GS_GROUP_E2E (with GS_GROUP_E2E_PATH: the first path that triggers it, `%q`-quoted, or the
 # fixed text `closure unknown` or `empty changed set`, and GS_GROUP_E2E_MEMBERS: the number of closure members) and
-# GS_GROUP_DOCS_ONLY: every path is a document, so the run is the document stages and `just card-doc-readers`
-# (SL-HOLD-PS1228 D2). An empty set is never documents only.
+# GS_GROUP_DOCS_ONLY: every path is a document, so the run is the document stages and `just card-doc-readers`.
+# An empty set is never documents only.
 # shellcheck disable=SC2034 # the GS_GROUP_* results are read by the recipe and the self-test
 gs_group_select () 
 { 
@@ -263,14 +263,14 @@ gs_group_select ()
 # gs_group_verdict <red stages> <cross_ns> <dockerfile_card> <e2e>: status 0 (green) only when no stage is red (the first
 # argument is empty) and each of the three host-step flags is exactly 0; status 1 otherwise, an empty or unknown flag included.
 # The recipe of the group run calls it for its exit code, so a pending host step (cross-ns, the Dockerfile card, e2e) can never
-# end green (SL-PS1282-SIGN item 2). Pure.
+# end green. Pure.
 gs_group_verdict () 
 { 
     [[ $# -eq 4 && -z $1 && $2 == 0 && $3 == 0 && $4 == 0 ]]
 }
 
 # gs_group_verdict_card_owners <stage> <cards implicated by the test pass>: the cards that a red stage belongs to. A stage name that holds
-# a card id (`accept-PS-1541-x`, `sweep-PS-1541-x`) is that card's, the red `card-review` is the cards that the test pass implicated,
+# a card id (`accept-PS-<n>-x`, `sweep-PS-<n>-x`) is that card's, the red `card-review` is the cards that the test pass implicated,
 # every other stage judges the one tree and belongs to all of them (`all`).
 gs_group_verdict_card_owners () 
 { 

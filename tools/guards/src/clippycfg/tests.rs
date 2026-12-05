@@ -891,7 +891,7 @@ fn a_cargo_config_is_found_wherever_it_lies() {
             // ignores in a checkout of the repository.
             ("spikes/s1/.cargo/config.toml", ""),
             ("spikes/s1/.cargo/config", ""),
-            ("internal/x/.cargo/config.toml", ""),
+            ("e2e/.cache/x/.cargo/config.toml", ""),
             ("node_modules/x/.cargo/config.toml", ""),
             // A `.git` that is not at the root is not skipped.
             ("x/.git/.cargo/config.toml", ""),
@@ -914,7 +914,7 @@ fn a_cargo_config_is_found_wherever_it_lies() {
             ".cargo/config.toml",
             "crates/member/.cargo/config.toml",
             "docs/deep/er/.cargo/config.toml",
-            "internal/x/.cargo/config.toml",
+            "e2e/.cache/x/.cargo/config.toml",
             "node_modules/x/.cargo/config.toml",
             "spikes/s1/.cargo/config",
             "spikes/s1/.cargo/config.toml",

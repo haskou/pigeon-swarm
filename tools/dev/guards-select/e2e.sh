@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # The e2e host step of the card tier: the runner order, the closure of the shipped binaries and the trigger of the host step,
-# sourced by tools/dev/guards-select.sh (card PS-1406: split out of it by the size rule of code-style.md).
+# sourced by tools/dev/guards-select.sh (split out of it by the size rule of code-style.md).
 # Never run on its own. Its code lines are the bash reprint of the file itself, which the self-test compares: `declare -p` of each GS_*
 # variable, then `declare -f` of each gs_* function, both sorted by name (hence the shape of the code); comments are whole lines. It runs
 # nothing when sourced and reads at call time what the other files of the selector define.
 
-# --- the e2e host step (card PS-1282, SL-HOLD-PS1282 items 1 and 2, user decision 2026-11-18: option B) --------------------
+# --- the e2e host step --------------------
 # Every Docker flow of `e2e/` (the harness: skeleton, F01, F08a; then F04, F05, F06, F08a, F09 by their own runner) drives
 # the shipped `pigeon-node` and `pigeon-cli`; F09 adds the `pigeon-libp2p-client` example and F06 the `pigeon-libp2p-client` test. The closures
 # coincide up to members that another row already selects, so one union trigger serves every flow: a per-flow split saves
@@ -138,7 +138,7 @@ gs_e2e_parse_tree ()
 }
 
 # gs_e2e_runner_order <runner path>...: prints the runners given, one per line, each once, in the order given except that the runner
-# of the folder `f06_link_device` comes last (card PS-1398, SL-HOLD-SPEED1 O5, O6). Why: F06 builds on the group volume, so it waits
+# of the folder `f06_link_device` comes last. Why: F06 builds on the group volume, so it waits
 # until the group run has left it, and every other runner (F08a and F09 take about 4.5 minutes) runs while the group run is still
 # going. The runner set is the caller's glob (`e2e/harness/run.sh e2e/flows/*/run.sh`, docs/dev.md "The e2e host step"): there is no
 # name list and no skip list here, and a set without an F06 runner is not an error. Pure: it reads nothing.

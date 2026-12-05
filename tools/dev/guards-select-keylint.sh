@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The stages of the key-type lint on the card tier, sourced by tools/dev/guards-select.sh (card PS-1395, split out of it by
+# The stages of the key-type lint on the card tier, sourced by tools/dev/guards-select.sh (split out of it by
 # the size rule of code-style.md). Never run on its own: it defines functions only and reads what the selector defines
 # (gs_path_is_unreadable, gs_is_build_shape, gs_crypto_closure_path, gs_tree_members, GS_CRYPTO_CLOSURE_DIRS, GS_MEMBER_DIRS,
 # GS_ROOT, GS_WORK, GS_PATHS, GS_BASE, GS_FAIL_REASON).
 
-# --- the stages of the key-type lint on the card tier (card PS-1395, SL-HOLD-SPEED2) ------------------------------------------
+# --- the stages of the key-type lint on the card tier ------------------------------------------
 # The family `keylint` is `just guards-keylint`: the stages of KEYLINT_ALL_STAGES (tools/guards/keylint/lib.sh). Two of them
 # read inputs that a card rarely changes and cost most of the run, so a card runs them only when a changed path can turn them red:
 GS_KEYLINT_SELECTABLE="selftest audit"
@@ -19,7 +19,7 @@ GS_KEYLINT_SELECTABLE="selftest audit"
 #              closure (their macros expand in src/keys, their signatures feed lints), every manifest, the lock, the toolchain file
 # The table is `gs_keylint_stages_for_path`; the run and its result contract are `gs_run_keylint`.
 #
-# The packages the workspace stage judges (card PS-1396, SL-HOLD-SPEED2). The same table says, for each changed path, which workspace
+# The packages the workspace stage judges. The same table says, for each changed path, which workspace
 # member it belongs to (a path of `<member>/src|tests|benches|examples/`, `gs_keylint_member_of_path`) or that no member can be
 # read from it. The workspace stage then judges the changed members and their reverse dependencies (the `crates:` line of
 # `just ci-crate-plan <members>`, the closure `ci-crate` itself uses, never a second walk of the dependency graph) instead of the
@@ -270,7 +270,7 @@ gs_keylint_verdict() {
     [[ $status == "$want" && ${content%x} == "$expected" ]]
 }
 
-# Runs `just guards-keylint` for the stages that gs_keylint_select chose and judges the run (SL-HOLD-SPEED2 item 3). The selector owns
+# Runs `just guards-keylint` for the stages that gs_keylint_select chose and judges the run. The selector owns
 # KEYLINT_STAGES, KEYLINT_PACKAGES and KEYLINT_RESULT: a value that the caller exported never reaches the run (every stage: KEYLINT_STAGES
 # is removed; a subset: it is set; KEYLINT_PACKAGES is set only for a package subset), and the result file is a fresh empty one of
 # GS_WORK, which `keylint_finish` (lib.sh) fills with `ran <stages>` (and `packages <names>`) after its last stage. Prints the seconds, or the failure on standard error, and returns the status.

@@ -208,7 +208,7 @@ impl Rule for KeyRule<'_> {
 
     fn found(&self, found: Ty<'_>, place: &str) -> String {
         format!(
-            "libsignal key type `{found}` outside crates/crypto/src/keys ({place}); hold the adapter newtype instead (PS-785, PS-796)"
+            "libsignal key type `{found}` outside crates/crypto/src/keys ({place}); hold the adapter newtype instead"
         )
     }
 

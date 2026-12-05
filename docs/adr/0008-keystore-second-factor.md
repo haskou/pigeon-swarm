@@ -136,7 +136,7 @@ Rules:
    T2 shares no key with any factor value, and `crypto` rejects an all-zero raw output before HKDF (section 2.8 rule 2),
    so the fault becomes a visible error instead of a silent downgrade. Test
    `password_only_wrap_key_has_its_own_label_and_is_not_unlock_v1_with_a_zero_factor` (2.11).
-7. **T1 is an explicit exception to the handbook rule** that no secret rests outside SQLCipher. The random 32-byte
+7. **T1 is an explicit exception to the project rule** that no secret rests outside SQLCipher. The random 32-byte
    T1 value lives in the OS credential store (Keychain, Credential Manager, Secret Service), protected by the user's
    login, not in the database. The fail path set for S6 ("Keychain without hardware, with a warning in the UI",
    section 1) allows it, the UI says so (T1 notice), and the value alone is not enough to open the database (the password
@@ -151,7 +151,7 @@ Rules:
    `~/.local/share/keyrings`) reduces T1 to T2, although the UI says "protected by your system login"; and other
    processes of the same user can read the item, because Secret Service and Credential Manager have no per-app
    access control (the macOS Keychain asks only for items created by another signed app).
-   **Residual of the Linux adapter** (accepted on 2026-11-04): "On Linux the 32-byte T1 value crosses the local session bus unencrypted (plain Secret Service session) at set-up and at each unlock. Unwiped copies stay in the D-Bus client buffers of the Pigeon process and in the bus daemon heap until reused, and can reach swap or a hibernation image. A process of the same user or root can read the value on the bus, which it can already do by asking for the item (ADR 0008 2.3 rule 7b). Another user cannot: non-unix addresses are refused and the bus peer uid is checked before the first byte. On a disk stolen without full-disk encryption, such a copy can reduce T1 to T2, password only under Argon2id, never below. The encrypted session is not used: it stops none of these attackers, and its crate form uses a non-cryptographic generator." Tracked as PS-1070 (M5, encrypted Secret Service session and locked buffers for the T1 value), which ends this residual;
+   **Residual of the Linux adapter** (accepted on 2026-11-04): "On Linux the 32-byte T1 value crosses the local session bus unencrypted (plain Secret Service session) at set-up and at each unlock. Unwiped copies stay in the D-Bus client buffers of the Pigeon process and in the bus daemon heap until reused, and can reach swap or a hibernation image. A process of the same user or root can read the value on the bus, which it can already do by asking for the item (ADR 0008 2.3 rule 7b). Another user cannot: non-unix addresses are refused and the bus peer uid is checked before the first byte. On a disk stolen without full-disk encryption, such a copy can reduce T1 to T2, password only under Argon2id, never below. The encrypted session is not used: it stops none of these attackers, and its crate form uses a non-cryptographic generator." Closed in milestone M5 (encrypted Secret Service session and locked buffers for the T1 value), which ends this residual;
    (c) after an explicit re-wrap away from T1 (section 2.9 rule 3), the superseded item is deleted, only once the new wrap
    and its locator are durable (section 2.10, "Changing the kind"); this is the completion of an explicit user action, so
    2.3 rule 1 still holds;
@@ -1807,7 +1807,7 @@ Negative / accepted:
   old one (section 2.7), so the read is `Temporary(Unclassified)`, not key loss, and a removal is `AbsentPending`: the record
   is kept and retried, and nothing is wiped. A consequence accepted with option A on 2026-11-05: a real loss that also
   takes the mark (a deleted or rebuilt login keyring) reads `Temporary` for good instead of `KeyLost`, and the restore
-  stays the secondary action of 2.3 rule 1. Tracked as PS-1072 (milestone MMAC: the adapter reports its own reason for a store without the mark, shown on the unlock screen, and this consequence is then restated with its new acceptance date). A new provider inside one operation cannot mix the two stores: every call after the
+  stays the secondary action of 2.3 rule 1. Closed in milestone MMAC (the adapter reports its own reason for a store without the mark, shown on the unlock screen, and this consequence is then restated with its new acceptance date). A new provider inside one operation cannot mix the two stores: every call after the
   first goes to the owner of the first reply (section 2.7, The bus), and `create` refuses a store without the mark of the name.
   The same owner can still answer from a replaced backing database: `raw_output`, `remove` and `create` read the mark of
   the name at both ends of their calls (section 2.7, The bus, the mark window), so a switch to a database whose reply

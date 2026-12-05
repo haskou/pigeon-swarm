@@ -486,7 +486,7 @@ fn no_clippy_toml_sets_a_threshold() {
         assert_eq!(
             threshold_key(&text),
             None,
-            "{} sets a threshold: thresholds stay at the clippy defaults, because clippy reads the nearest file only (PS-1378)",
+            "{} sets a threshold: thresholds stay at the clippy defaults, because clippy reads the nearest file only",
             file.display()
         );
     }

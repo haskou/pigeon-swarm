@@ -170,7 +170,7 @@ pub fn check(src_dir: &Path, list_text: &str) -> Result<Vec<String>, String> {
         return Ok(actual);
     }
     Err(format!(
-        "public surface differs from the list.\nNEW in the source (add to public_items.txt, security-lead reviews):\n{}\nSTALE in the list (no such item):\n{}\n",
+        "public surface differs from the list.\nNEW in the source (add to public_items.txt after a security review):\n{}\nSTALE in the list (no such item):\n{}\n",
         new.iter()
             .map(|l| format!("  {l}"))
             .collect::<Vec<_>>()

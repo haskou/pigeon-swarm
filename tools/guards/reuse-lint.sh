@@ -21,7 +21,7 @@
 # If either control passes, the lint is not checking anything: exit 1.
 #
 # The exclusions mirror .gitignore (the maintainer-only folders are not
-# versioned, PS-150): the lint sees what a clean clone sees, with or without
+# versioned): the lint sees what a clean clone sees, with or without
 # those folders.
 set -euo pipefail
 shopt -s nullglob dotglob
@@ -35,8 +35,8 @@ product_top=(
     crates apps docs e2e fuzz tools vendor
 )
 # Top-level entries that are maintainer-only tools or local state (not linted).
-# internal/ and spikes/ are kept out of git by .gitignore (PS-150), so a clean
-# clone has neither; they stay on disk and are not linted.
+# These folders are kept out of git by .gitignore, so a clean clone has none
+# of them; they stay on disk and are not linted.
 excluded_top=(
     .studio .claude planning kw kw.cmd studio studio.cmd AGENTS.md CLAUDE.md
     internal spikes .kw-review .kw-work target .DS_Store .git

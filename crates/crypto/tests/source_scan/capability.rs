@@ -436,7 +436,7 @@ fn digest_hex(bytes: &[u8]) -> String {
 
 /// The message of a changed capability file, read in the test failure.
 const CHANGED: &str =
-    "capability file changed: security-lead review, then update the digest in capability_files.txt";
+    "capability file changed: security review, then update the digest in capability_files.txt";
 
 /// Findings for the reviewed-content manifest: `manifest` is the text of
 /// `tests/capability_files.txt` (lines `<sha256 hex>  <path>`, `#` comments),

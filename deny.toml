@@ -675,8 +675,8 @@ crate = "rand_isaac"
 # `rand_core` and `zeroize` only. `getrandom` would add an OS draw outside the
 # ADR 0013 section 3.6 path, `pkcs8` an encoding we do not use, and `default`
 # turns both on. A change that brings `openmls_rust_crypto` (which asks for the
-# defaults) into this lock relaxes this ban in the same change (tracked as
-# PS-267 or PS-241, M6). Negative controls: tools/guards/tests/deny_ml_dsa_bans.rs.
+# defaults) into this lock relaxes this ban in the same change (planned for M6).
+# Negative controls: tools/guards/tests/deny_ml_dsa_bans.rs.
 # This bans ml-dsa's own features only: crypto-common's `getrandom` is already on
 # through libsignal-protocol -> aes-gcm-siv -> aead, so the
 # `crypto_common::Generate::{generate, try_generate}` entries of

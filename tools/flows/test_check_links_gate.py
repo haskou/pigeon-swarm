@@ -434,7 +434,7 @@ class SkippedHtmlLinkCase(LinkCase):
 
 
 class ReferenceKindCase(LinkCase):
-    """Controls of reference kinds that lychee.toml must keep failing (r1 review of PS-1278)."""
+    """Controls of reference kinds that lychee.toml must keep failing (found in review)."""
 
     def test_missing_file_with_a_fragment_fails(self):
         self.write("docs/a.md", "[x](missing.md#frag)\n")
@@ -539,7 +539,7 @@ class AnchorCorpusCase(unittest.TestCase):
 
 
 class RootDocumentsCase(unittest.TestCase):
-    """CONTRIBUTING.md and SECURITY.md are in the default scope (PS-204); fixtures: fixtures/root_scope/."""
+    """CONTRIBUTING.md and SECURITY.md are in the default scope; fixtures: fixtures/root_scope/."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

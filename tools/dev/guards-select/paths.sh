@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # The path tables of the card tier: which paths a family, the fuzz run, the cross-namespace reminder and the compile-fail run of the secret types read,
-# sourced by tools/dev/guards-select.sh (card PS-1406: split out of it by the size rule of code-style.md).
+# sourced by tools/dev/guards-select.sh (split out of it by the size rule of code-style.md).
 # Never run on its own. Its code lines are the bash reprint of the file itself, which the self-test compares: `declare -p` of each GS_*
 # variable, then `declare -f` of each gs_* function, both sorted by name (hence the shape of the code); comments are whole lines. It runs
 # nothing when sourced and reads at call time what the other files of the selector define.
@@ -75,8 +75,8 @@ gs_crypto_closure_path ()
 }
 
 # Status 0 when a change to the path asks `ci-crate-review` to add the compile-fail run of the secret types
-# (`pigeon-crypto` binary `secret_types_ui`, spec section 3.4.3) to its tests, status 1 otherwise (SL-HOLD-M14-A, card
-# PS-1280). `rdeps(<package>)` selects that binary only for `pigeon-crypto` and the members it depends on, so a manifest of
+# (`pigeon-crypto` binary `secret_types_ui`, spec section 3.4.3) to its tests, status 1 otherwise.
+# `rdeps(<package>)` selects that binary only for `pigeon-crypto` and the members it depends on, so a manifest of
 # another member that switches on a feature of `pigeon-crypto` or `pigeon-platform` (a feature that adds a trait impl to a
 # secret type) would reach the binary only at the gate. trybuild compiles the cases against `pigeon_crypto` and its
 # (dev-)dependencies with the features the unified workspace build enables, so the rows are what a case can read:
@@ -197,9 +197,9 @@ gs_families_for_path ()
 }
 
 # Status 0 when a change to the path asks for the stage `fuzz-check` (docs/security/fuzzing.md, "Checks"), status 1
-# otherwise (SL-HOLD-M14-A, card PS-1283). `fuzz/` is one library crate that every target and every harness test links,
+# otherwise. `fuzz/` is one library crate that every target and every harness test links,
 # so one union trigger serves the three targets (`zbus_message`, `secret_service_reply`, `canary`): a split of the
-# nextest step per target saves at most 15 s a run (probe, PS-1283), and one missed run is a shipped parser that is not
+# nextest step per target saves at most 15 s a run (measured), and one missed run is a shipped parser that is not
 # the fuzzed one. The rows of this function, none narrower than what a target can read:
 #   fuzz/...               the harness, its tests, its lock and its deny file
 #   crates/platform/...    the adapter under test: `fuzz/tests/reply.rs` and `fuzz/src` import items of `keystore.rs`, and
@@ -228,7 +228,7 @@ gs_fuzz_for_path ()
 # Status 0 for a build shape, wherever it sits: a manifest, a build script, an ignore file, a toolchain
 # file, a clippy configuration, or any path through a `.cargo` folder. Such a file changes what every
 # guard family and every build reads (the clippycfg guard scans the whole tree for them), so both
-# tables check it before their rows: one list (SL-HOLD-PS1228 D2, finding F3). Pure.
+# tables check it before their rows: one list. Pure.
 gs_is_build_shape () 
 { 
     case ${1##*/} in 

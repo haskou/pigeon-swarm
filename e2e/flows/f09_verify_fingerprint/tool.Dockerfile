@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 # SPDX-License-Identifier: AGPL-3.0-only
-# Test tool image of flow F09 (PS-1243, SL-HOLD-PS1243): the example
+# Test tool image of flow F09: the example
 # `crates/libp2p-client/examples/f09_conflicting_identity.rs`, which signs records with the
 # `test-support` signers of `pigeon-crypto` and stands in for a hostile node. This
 # image is NEVER a product image: it is built only by
@@ -8,7 +8,7 @@
 # tools/dev/product-artifact-check.sh (that list is the node and the cli
 # Dockerfiles), it builds with plain `cargo` and not through that checker (which
 # would refuse the `test-support` symbols), and it uses download cache ids of its
-# own (pigeon-f09-tool-*). It has no target cache mount (PS-1367): its build
+# own (pigeon-f09-tool-*). It has no target cache mount: its build
 # compiles from the tree it is given, never from the output of another tree.
 # The build context is the repo root:
 #

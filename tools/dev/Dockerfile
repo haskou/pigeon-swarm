@@ -106,7 +106,7 @@ RUN set -eu; \
 
 # sccache (compiler cache), from the upstream release archive (static musl
 # binary) for the build machine's architecture, with the archive's sha256
-# checked before it is unpacked (PS-513). The checksums are the ones GitHub shows
+# checked before it is unpacked. The checksums are the ones GitHub shows
 # for the release assets of https://github.com/mozilla/sccache/releases/tag/v0.18.0,
 # equal to the published `.sha256` files and recomputed from the downloaded
 # files (2026-10-24); upstream signs nothing else. Bump: change the version and
@@ -191,7 +191,7 @@ RUN rustup target add x86_64-pc-windows-msvc aarch64-apple-darwin \
 # the value recorded here, so the same RUN compares the downloaded file
 # cargo-mutants-27.1.0.crate with sha256
 # 07072e7bcdeb425d5e5fdbfd9f15a2c749e23cb2edf5ef40aee5876760ae1cf9 (recomputed from the downloaded
-# file in the probe run SL-PROBE-998-992, 2026-11-10) and the build fails on a mismatch (the same
+# file, 2026-11-10) and the build fails on a mismatch (the same
 # pattern as the shellcheck and sccache archives above). Its build scripts and proc macros run here,
 # at image build, never on the host. A layer of its own after every other tool layer: a bump
 # rebuilds nothing before it. Bump: change the version and the sha256 here, in docs/dev.md and in

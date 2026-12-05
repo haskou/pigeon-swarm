@@ -173,7 +173,7 @@ def _slice_key(milestone):
 
 
 def closed_from_kw(kw_json):
-    """Milestones whose Gate cards (epic Gate) of the last slice are all done, from `./kw list --json`.
+    """Milestones whose Gate cards (epic Gate) of the last slice are all done, from the JSON card list of the task board.
 
     A milestone in slices (M1.1 .. M1.6) is closed only by the Gate cards of its last
     slice: a Gate card of an earlier slice belongs to its base milestone (M1.3 -> M1)

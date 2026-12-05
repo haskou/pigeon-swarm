@@ -66,13 +66,13 @@ fail() { echo "selftest FAIL: $*" >&2; failures=$((failures + 1)); }
 export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.invalid GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.invalid
 repo=$work/repo
 mkdir -p "$repo/crates/core/src" "$repo/crates/store/src" "$repo/docs"
-git -C "$repo" init -q -b card/PS-1
+git -C "$repo" init -q -b topic/one
 printf 'ignored.rs\n' >"$repo/.gitignore"
 for file in crates/core/src/lib.rs crates/core/src/gone.rs crates/store/src/lib.rs crates/store/src/same.rs; do printf 'fn f() {}\n' >"$repo/$file"; done
 printf 'text\n' >"$repo/docs/a.md"
 git -C "$repo" add -A && git -C "$repo" commit -q -m base
 base=$(git -C "$repo" rev-parse HEAD)
-git -C "$repo" config branch.card/PS-1.pigeonBase "$base"
+git -C "$repo" config branch.topic/one.pigeonBase "$base"
 printf 'fn g() {}\n' >>"$repo/crates/core/src/lib.rs"             # tracked change
 git -C "$repo" rm -q crates/core/src/gone.rs                       # deletion (staged)
 printf 'fn h() {}\n' >"$repo/crates/store/src/new.rs"              # untracked
@@ -83,20 +83,20 @@ printf 'fn j() {}\n' >"$repo/crates/store/src/only-in-info-exclude.rs"
 
 # A second repository whose base is not an ancestor of HEAD (an unrelated root commit), and one with no base at all.
 other=$work/other
-git -C "$work" init -q -b card/PS-2 other
+git -C "$work" init -q -b topic/two other
 printf 'x\n' >"$other/a.rs" && git -C "$other" add -A && git -C "$other" commit -q -m one
-git -C "$other" config branch.card/PS-2.pigeonBase "$base"
+git -C "$other" config branch.topic/two.pigeonBase "$base"
 nobase=$work/nobase
-git -C "$work" init -q -b card/PS-3 nobase
+git -C "$work" init -q -b topic/three nobase
 printf 'x\n' >"$nobase/a.rs" && git -C "$nobase" add -A && git -C "$nobase" commit -q -m one
 nohex=$work/nohex
-git -C "$work" init -q -b card/PS-4 nohex
+git -C "$work" init -q -b topic/four nohex
 printf 'x\n' >"$nohex/a.rs" && git -C "$nohex" add -A && git -C "$nohex" commit -q -m one
-git -C "$nohex" config branch.card/PS-4.pigeonBase "$(git -C "$nohex" rev-parse HEAD | tr 'a-f' 'A-F')"
+git -C "$nohex" config branch.topic/four.pigeonBase "$(git -C "$nohex" rev-parse HEAD | tr 'a-f' 'A-F')"
 detached=$work/detached
 git clone -q "$repo" "$detached" 2>/dev/null
 git -C "$detached" checkout -q --detach
-git -C "$detached" config branch.card/PS-1.pigeonBase "$base"
+git -C "$detached" config branch.topic/one.pigeonBase "$base"
 
 members=$work/members
 printf '%s\n' 'pigeon-core crates/core' 'pigeon-store crates/store' 'pigeon-store-extra crates/store-extra' >"$members"

@@ -56,10 +56,10 @@ WORKDIR /build
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY apps ./apps
-# The vendored `yamux` of the `[patch.crates-io]` entry (SL-HOLD-PS1216): cargo refuses the
+# The vendored `yamux` of the `[patch.crates-io]` entry: cargo refuses the
 # manifest without it.
 COPY vendor ./vendor
-# The build check of the next step (PS-614).
+# The build check of the next step.
 COPY tools/dev/product-artifact-check.sh ./tools/dev/product-artifact-check.sh
 
 # The pinned toolchain must be the one rust-toolchain.toml asks for.
@@ -68,7 +68,7 @@ RUN channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" \
  || { echo "rust-toolchain.toml channel != image toolchain: $(rustc --version)" >&2; exit 1; }
 
 # Build, then copy the binary out of the layer's own target dir. There is no
-# target cache mount on purpose (PS-1367): a mount with a fixed id is shared by
+# target cache mount on purpose: a mount with a fixed id is shared by
 # every checkout, and cargo reuses a crate when its source mtime is older than the
 # cached output, so a build of one tree could ship crates compiled from another.
 # Only the registry and git mounts stay (content-keyed downloads). The build is
@@ -76,8 +76,7 @@ RUN channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" \
 # or `--all-targets`, which would unify the dev-dependency `test-support`
 # features of pigeon-crypto and pigeon-platform into the binary. The checker
 # runs that build and fails the image build if any workspace crate was built
-# with `test-support` or a test-only name is in a built file (PS-614;
-# tools/dev/product-artifact-check.sh).
+# with `test-support` or a test-only name is in a built file (tools/dev/product-artifact-check.sh).
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=pigeon-node-registry \
     --mount=type=cache,target=/usr/local/cargo/git,id=pigeon-node-git \
     bash tools/dev/product-artifact-check.sh build --release -p pigeon-node \

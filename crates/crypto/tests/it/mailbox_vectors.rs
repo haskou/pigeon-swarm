@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The frozen vectors of ADR 0021 sections 2.1 and 2.3
 //! (`docs/adr/vectors/0021-mailbox-registration-v1.json`), read by
-//! the public API of `pigeon-crypto`. The file is made by
-//! `internal/adr-vectors/0021/main.rs` (libsignal, seeded) and checked there by
+//! the public API of `pigeon-crypto`. The file is made by a generator kept
+//! outside the public tree (libsignal, seeded) and checked there by
 //! `oracle.py`, which uses no libsignal and no `RustCrypto`: the expected
 //! answers are not computed by the code under test.
 

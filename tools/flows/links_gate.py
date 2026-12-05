@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 """Link gate of the docs: runs lychee over README.md, CONTRIBUTING.md, SECURITY.md, docs/, design/landing/ and internal/ and adds the
-rules that lychee 0.24.2 applies fail-open (measured on PS-1278 with a planted case; `test_check_links_gate.py` keeps the controls).
+rules that lychee 0.24.2 applies fail-open (measured with a planted case; `test_check_links_gate.py` keeps the controls).
 
-Why this file is own tooling (AGENTS.md, "Standard tools only"): lychee is the standard checker and does the whole link work
+Why this file is own tooling (the project uses standard tools unless none exists): lychee is the standard checker and does the whole link work
 (files, directories, Markdown and HTML references, `#fragment` against GitHub heading slugs and `id`/`name` anchors) with
 `lychee.toml`; no standard tool applies these rules:
   1. a `[text][label]` or `[label][]` whose label has no `[label]: target` definition (outside code) passes in lychee;
@@ -24,7 +24,7 @@ Why this file is own tooling (AGENTS.md, "Standard tools only"): lychee is the s
      `data` value of the file is counted and must be matched by one target of the dump of that file, with the same path and the same fragment (a root-relative value by an error of lychee), else the link is reported unchecked.
 `internal/` is skipped when absent (studio-only folder, not in git); every other entry is required; an explicit scope is never relaxed.
 
-Stated gaps, accepted by the producer (PS-1278, option A), all loud or docs-only; the replaced scripts did these differently:
+Stated gaps, accepted, all loud or docs-only; the replaced scripts did these differently:
   - an unused reference definition is refused whatever its target (it renders no link and the old script only checked the target);
     a definition must have its destination on the same line as `[label]:` (the replaced script needed it too);
   - lychee also checks a `#fragment` into an `.html` file, a directory and a raw `<a href="#x">` inside Markdown (stricter);

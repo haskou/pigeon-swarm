@@ -79,8 +79,8 @@ frame here grows with its content) and the profile popover inside a community
 (communities are outside this file). On the phone the states drawn are the
 ones that have their own screen there, not a copy of every desktop state.
 
-Setup has five steps: "How people see you" (display name and username,
-`internal/design/username.md`) is step 5, after the seed check.
+Setup has five steps: "How people see you" (display name and username; see the
+username design) is step 5, after the seed check.
 
 ## Security rules the frames follow
 

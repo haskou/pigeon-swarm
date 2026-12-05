@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Fails when Spanish text, or a file of unknown type, is left in README.md, CONTRIBUTING.md, SECURITY.md, docs/, design/, internal/, e2e/flows.yaml or e2e/README.md (everything in the repository is English).
 
-The spec and the studio material were Spanish until card PS-089; quotes of the old Spanish spec kept
+The spec and the studio material were Spanish until they were translated; quotes of the old Spanish spec kept
 turning up in English documents. This check flags, in every file of the scope (code spans and code blocks
 included, since quotes often sit in them):
 - the characters ¿ ¡ ñ Ñ, which English text never needs;
@@ -28,7 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SCOPE = ("README.md", "CONTRIBUTING.md", "SECURITY.md", "docs", "design", "internal", "e2e/flows.yaml", "e2e/README.md")
-# Default-scope entries that may be absent: `internal/` exists only in the studio checkout (not in git, PS-150).
+# Default-scope entries that may be absent: `internal/` exists only in the studio checkout (not in git).
 # Skipped, with a printed note, only when the default scope is used and the folder is absent; a present folder
 # is scanned in full and an explicit scope is never relaxed.
 OPTIONAL_SCOPE = ("internal",)
@@ -57,14 +57,14 @@ TEXT_EXTENSIONS = (".md", ".markdown", ".rs", ".toml", ".yaml", ".yml", ".txt", 
                    ".json", ".mjs", ".astro", ".lock", ".webmanifest", ".vectorcraft")
 # Binary formats that carry no prose (`.svg` is XML text and is scanned). A file in scope whose extension is in
 # neither list fails the check, so a new text format cannot slip through unscanned.
-# `.figcraft` is a zip archive (design/, PS-204); its readable source is the `.script.json` next to it, which is scanned.
+# `.figcraft` is a zip archive (design/); its readable source is the `.script.json` next to it, which is scanned.
 BINARY_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".figcraft")
 # File names (not extensions) that are skipped like binaries: macOS folder metadata, ignored by `.gitignore`.
 BINARY_NAMES = (".DS_Store",)
 
 # Relative path -> why it may contain Spanish.
 ALLOWED_FILES = {
-    "internal/translation-check-v1-design.md": "side-by-side check of the PS-089 translation; quotes the Spanish original",
+    "internal/translation-check-v1-design.md": "side-by-side check of the translation; quotes the Spanish original",
 }
 
 

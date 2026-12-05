@@ -10,9 +10,9 @@ default:
 
 # Clippy reads its configuration directory from the environment: a value exported by a
 # shell or a setup script would make every clippy stage lint against another
-# clippy.toml and drop the ban list every member carries (PS-791, ADR 0004 section 8).
+# clippy.toml and drop the ban list every member carries (ADR 0004 section 8).
 # The next line makes no recipe, and no command a recipe starts, see it. The guard
-# allows exactly this line and no other text that names the variable (PS-789);
+# allows exactly this line and no other text that names the variable;
 # tools/dev/clippy-conf-dir-selftest.sh runs the clippy recipes with a fake cargo that
 # records the variable and fails on a value.
 unexport CLIPPY_CONF_DIR
@@ -62,7 +62,7 @@ ci-selftest:
     bash tools/dev/ci-submit-selftest.sh
 
 # ---------------------------------------------------------------------------------------------
-# Card tier (PS-624, PS-953, PS-1188): what a card is checked with, in place of the full `ci`.
+# Card tier: what a card is checked with, in place of the full `ci`.
 # Standard commands only: `cargo fmt`, `cargo clippy`, `cargo doc` and `cargo nextest` on the set of
 # crates the card names plus every crate that depends on them, chosen from the cargo dependency tree.
 # A change in one crate is seen by its reverse dependencies, so that closure is what is checked; dev
@@ -71,25 +71,25 @@ ci-selftest:
 # `rdeps()` set, on purpose.
 # ---------------------------------------------------------------------------------------------
 
-# Tests that depend on files outside their own crate (PS-670, SL-PS652R1, SL-PS670R1): a change somewhere
+# Tests that depend on files outside their own crate: a change somewhere
 # else can turn them red whatever crates the card names, and `rdeps(<given>)` skips them when their
 # crate is not a dependent of the given one (`ci-crate pigeon-crypto` once skipped the pigeon-proto
 # registry test of the signing domains). The union goes into every card-tier nextest expression, in this
 # one place. It is part of the `-E` expression and never of a profile `default-filter`: nextest
 # intersects a command-line `-E` with the profile filter, which would silently run only these tests
-# inside `rdeps(<given>)` (SL-HOLD-PS1188 K3). Members (audited 2026-10-28):
+# inside `rdeps(<given>)`. Members (audited 2026-10-28):
 #   1. Tests that walk the sources of the whole workspace: pigeon-proto `signing_domains::` (the registry of
 #      `pigeon.` literals scans every .rs file of crates/ and apps/).
 #   2. Tests that run ANOTHER crate's binary: pigeon-libp2p-client `node_wire` starts the real `pigeon-node` (it
 #      cannot depend on node, ADR 0004) and `f06_link_device` builds and runs the real `pigeon-cli`; pigeon-cli
 #      `notices` starts the real node. Always on, not "when the other crate is in the closure".
 #   3. Tests that read a document: the rows of `card_doc_readers` below. A docs-only group runs only those.
-# A new test of these categories goes into this union in the same card, and the reviewer of a card that adds a
+# A new test of these categories goes into this union in the same card, and a review of a change that adds a
 # test reading outside its crate checks it (ADR 0029, row 5: no completeness guard reads it). The rows
 # are one filterset each, joined by `;` (no row holds one); `_filter-rows-check` lists every row before a run and
-# fails when one lists no test, so a renamed test cannot leave the union silently smaller (SL-HOLD-PS1228 D2).
+# fails when one lists no test, so a renamed test cannot leave the union silently smaller.
 #
-# The tests that read a document (SL-HOLD-PS1228 D2, rows R1 to R6; probe P1 listed 59, 12, 1, 42, 1 and 1 tests):
+# The tests that read a document:
 #   R1 pigeon-proto `signing_domains::`: the registry tests read docs/adr/0001-seed-and-identity-derivation.md section 2.3.1 (`REGISTRY_PATH` of crates/proto/src/signing_domains.rs); `spec_identity_domains` reads docs/adr/0011-identity-signing-domains.md section 2.2 (`TABLE_PATH` of crates/proto/src/signing_domains/spec_identity_domains.rs).
 #   R2 pigeon-cli `guide_tests::`: docs/guide/cli.md.
 #   R3 pigeon-cli `profile::tests::the_t1_notice_is_the_adr_text`: docs/adr/0008-keystore-second-factor.md.
@@ -107,14 +107,14 @@ card_always_on := replace(card_always_on_rows, ";", " | ")
 
 # The compile-fail run of the secret types (spec section 3.4.3), which `ci-crate-review-crypto-ui` adds to `rdeps(<given>)`.
 # `rdeps()` selects it only for `pigeon-crypto` and the members it depends on, so the group run adds it when a path of
-# `gs_crypto_ui_for_path` in tools/dev/guards-select.sh changed, or when everything is selected (SL-HOLD-M14-A, card
-# PS-1280; docs/dev.md "What the diff selects"). The row only adds a binary: no expression of the card tier or the gate
+# `gs_crypto_ui_for_path` in tools/dev/guards-select.sh changed, or when everything is selected
+# (docs/dev.md "What the diff selects"). The row only adds a binary: no expression of the card tier or the gate
 # subtracts it.
 card_crypto_ui := "(package(pigeon-crypto) & binary(secret_types_ui))"
 
 # Card tier, owner mode: fmt and clippy of the named packages and all their reverse dependents (clippy on that
-# set covers the `cargo check` of the handbook), a standalone `cargo check` of each of those crates (`members`,
-# PS-782), the tests of the NAMED packages plus the always-on ones, doc, then the cheap global stages (guards,
+# set covers the `cargo check` of the workspace), a standalone `cargo check` of each of those crates (`members`),
+# the tests of the NAMED packages plus the always-on ones, doc, then the cheap global stages (guards,
 # reuse, flows); `product`, `wasm` and `secret-service` when a package they cover is in that set (the table is
 # in `_card-tier`). Keeps going after a red stage and exits non-zero when any was red. The tests of the
 # dependents are the reviewer's run, `ci-crate-review`. The full `just ci` is the milestone gate. Example:
@@ -125,11 +125,11 @@ ci-crate +packages: (_card-tier "owner" packages)
 # Prints the crates, the stages and the command of each stage that `ci-crate` would run, runs nothing.
 ci-crate-plan +packages: (_card-tier "plan" packages)
 
-# Card tier, group mode (PS-1268): the card-tier stages that build in /target on the main chain of `group-run`; the others (`test`, `guards`,
+# Card tier, group mode: the card-tier stages that build in /target on the main chain of `group-run`; the others (`test`, `guards`,
 # `reuse`, `flows`, `secret-service`) are stages of the run itself (docs/dev.md "Order, gates and the mutants" item 3). Only `group-run` calls it.
 ci-crate-group +packages: (_card-tier "group" packages)
 
-# Card tier, review mode (PS-953): the dependents' tests, once, by the reviewer, on a forced rebuild: the clean of
+# Card tier, review mode: the dependents' tests, once, on a forced rebuild: the clean of
 # `ci-crate-clean-only` (every package whose source is null, with a post-check), then nextest `rdeps(<package>)`
 # plus the always-on tests with --no-fail-fast and --no-tests=fail, then clippy on the named packages. Name every
 # crate the diff changes. The result binds one tree: a source edit after the run means running it again. Example:
@@ -141,13 +141,13 @@ ci-crate-review +packages: (_card-tier "review" packages)
 # `pigeon-crypto` still compiles the cases on the final group tree.
 ci-crate-review-crypto-ui +packages: (_card-tier "review-crypto-ui" packages)
 
-# The runner behind the recipes above (SL-HOLD-PS1188 K5, K6, K8). `mode` is owner, review, review-crypto-ui (review mode
+# The runner behind the recipes above. `mode` is owner, review, review-crypto-ui (review mode
 # whose tests add `card_crypto_ui`), plan or group
 # (the last: owner mode without the `test`, `guards`, `reuse`, `flows` and `secret-service` stages, which `group-run` runs itself; `group-run` only). The
 # packages are checked against the workspace members and their closure is read from `cargo tree` before any stage
 # starts: no package, an unknown name or a failing `cargo tree` exits 2 with no stage started, never with fewer
 # stages. The stages come from the closure and never from an argument: `product` when crypto, platform, node or cli
-# is in it, `wasm` for crypto or platform, `secret-service` for crypto, platform, sdk or cli (PS-959 H14, PS-994).
+# is in it, `wasm` for crypto or platform, `secret-service` for crypto, platform, sdk or cli.
 # Each stage runs as a fresh `just` under `env -i` with only the names of the list below (values from this process,
 # an unset name stays unset), so no `JUST_` variable, `RUSTFLAGS` or `BASH_ENV` of the outer process reaches a stage
 # (ADR 0029, row 6; the same list as the `ci` recipe). Stages keep going after a red one and keep their
@@ -304,7 +304,7 @@ card-clippy +crates: lint-oracle
 card-clippy-wasm:
     cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
 
-# Every crate of the closure checked ALONE (`cargo check -p <crate> --lib --bins` each, PS-782), so a name gated
+# Every crate of the closure checked ALONE (`cargo check -p <crate> --lib --bins` each), so a name gated
 # behind a feature that only another crate enables cannot compile in a crate that never enables it.
 # The path starts with `./` on purpose: the self-test of `product` pins that its own line is the only one that reads
 # `bash tools/dev/product-member-check.sh`.
@@ -315,7 +315,7 @@ card-members +crates:
 card-doc +crates:
     RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked {{ replace_regex(crates, '([^ ]+)', '-p $1') }}
 
-# Test temp dirs (user 2026-11-14, SL-HOLD-PS1227 L0): `./dev` mounts a tmpfs at /tmp-tests and the card-tier
+# Test temp dirs: `./dev` mounts a tmpfs at /tmp-tests and the card-tier
 # nextest runs with TMPDIR there (fsync on the disk was most of the test time: 83.6 s -> 22.1 s for 730 tests).
 # Only these two recipes use it: mutant copies, target dirs and the milestone gate (`just test`) stay on disk.
 # The heavy-test group check and the prebuilt node come first, like `just test`; then nextest on `kind(<package>)`
@@ -344,19 +344,19 @@ _card-test-run kind +packages:
     cargo nextest run --locked --test-threads "$threads" --workspace {{ if kind == "package" { "--no-tests=pass" } else { "--no-fail-fast --no-tests=fail" } }} -E {{ quote(replace(replace_regex(packages, '([^ ]+)', trim_end_match(kind, "-crypto-ui") + "($1)"), " ", " | ") + " | " + card_always_on + if kind == "rdeps-crypto-ui" { " | " + card_crypto_ui } else { "" }) }}
 
 # The always-on union alone (`card_always_on`), for a group whose diff touches no crate and is not documents only (a `tools/` or
-# `fuzz/` group, SL-REV-PS1204 finding 3). Used by `just group-run`; same flags as the review mode, every row listed first.
+# `fuzz/` group). Used by `just group-run`; same flags as the review mode, every row listed first.
 card-always-on: _groups-check node-prebuild (_filter-rows-check card_always_on_rows "--workspace")
     if [ -d /tmp-tests ]; then export TMPDIR=/tmp-tests; fi; cargo nextest run --locked --workspace --no-fail-fast --no-tests=fail -E {{ quote(card_always_on) }}
 
-# The tests that read a document (`card_doc_readers`), for a group whose every changed path is a document (SL-HOLD-PS1228 D2;
-# docs/dev.md "What the diff selects"): the packages of `card_doc_reader_packages` only, never `--workspace`, and no node build
+# The tests that read a document (`card_doc_readers`), for a group whose every changed path is a document
+# (docs/dev.md "What the diff selects"): the packages of `card_doc_reader_packages` only, never `--workspace`, and no node build
 # (no row starts the node). Every row is listed first under the same flags; the log of this stage is the evidence.
 card-doc-readers: _groups-check (_filter-rows-check card_doc_readers replace_regex(card_doc_reader_packages, '([^ ]+)', '-p $1'))
     if [ -d /tmp-tests ]; then export TMPDIR=/tmp-tests; fi; cargo nextest run --locked {{ replace_regex(card_doc_reader_packages, '([^ ]+)', '-p $1') }} --no-fail-fast --no-tests=fail -E {{ quote(replace(card_doc_readers, ";", " | ")) }}
 
 # _filter-rows-check <rows> <flags>: `cargo nextest list` of each `;`-separated row under the cargo flags of the run that follows
 # (`--workspace`, or `-p` words), one line per row with its count; red when a row lists no test or a list fails, after every row
-# was listed (SL-HOLD-PS1228 D2: the per-row check of `card_doc_readers` and `card_always_on_rows`).
+# was listed.
 _filter-rows-check rows flags:
     #!/usr/bin/env bash
     set -uo pipefail
@@ -377,11 +377,10 @@ _filter-rows-check rows flags:
 _groups-check:
     python3 -I tools/dev/nextest-groups-check.py
 
-# The forced rebuild of the review mode, and the sweep of the producer's group run (tools/dev/warm-target.sh).
+# The forced rebuild of the review mode, and the sweep of the group run (tools/dev/warm-target.sh).
 # Why this is code and not a standard command: cargo decides that a unit is fresh from the mtime of its sources
 # against the build time it recorded, so an edit with an old mtime (rsync -a, touch -d, a restored copy) leaves a
-# stale green on a reused target volume, and no standard tool forces a rebuild of the path packages only
-# (SL-HOLD-PS1188 K1; ADR 0029, row 5). It runs `cargo clean -p` of EVERY package of the metadata whose
+# stale green on a reused target volume, and no standard tool forces a rebuild of the path packages only (ADR 0029, row 5). It runs `cargo clean -p` of EVERY package of the metadata whose
 # source is null (the members and path dependencies outside the workspace; a new member needs no edit here), then
 # removes `<package>-*` from every `.fingerprint` folder under the target directory (`cargo clean -p` reaches only
 # the main folders; trybuild keeps its own build in `<target>/tests/trybuild`, where its generated `<member>-tests`
@@ -705,7 +704,7 @@ mutants package mode option='':
     exit "$mutants_status"
 
 # ---------------------------------------------------------------------------------------------
-# Group run (PS-1204, docs/dev.md "Group run"): the producer's one test run of a group, as ONE recipe in place of a
+# Group run (docs/dev.md "Group run"): the one test run of a group, as ONE recipe in place of a
 # hand-written script per run. It runs through one fixed `./dev` call (network none, wasm and key-type-lint image,
 # compiler cache off), because there is no `just` on the host. Standard tools only: the stages are the recipes above,
 # `just mutants-diff` and `just mutants`; this recipe adds the order, the gates, the
@@ -801,7 +800,7 @@ _group-body +cards:
     done
     clean() { "$env_bin" -i "${kept[@]}" "$@"; }
     # --- the advisory database: the stamp that the host call writes right after its fetch (docs/dev.md "Group run"), and the age of
-    # the newest commit (user ruling on SL-REV-PS1204 round 2, item C). Refused: no stamp, a stamp that is not a number, a stamp older
+    # the newest commit. Refused: no stamp, a stamp that is not a number, a stamp older
     # than 3600 s or more than 300 s in the future, a database whose newest commit is older than 604800 s. Only advisory-db-* is copied.
     [[ -d $advisory_source ]] || refuse "no advisory database at $advisory_source: run the host fetch step of docs/dev.md first"
     now=$(date -u +%s) stamp="" databases=() db_lines=()
@@ -823,7 +822,7 @@ _group-body +cards:
     started_total=$SECONDS
     run=$runs/$(gs_group_run_name "$joined" "$(date -u +%Y%m%dT%H%M%SZ)")
     mkdir "$run" || refuse "cannot create the new run directory $run"
-    # Read-only on every way out of the recipe, a refusal after this line included (user ruling on SL-REV-PS1204 round 2, item B).
+    # Read-only on every way out of the recipe, a refusal after this line included.
     trap 'chmod -R a-w "$run"' EXIT
     mkdir "$run/logs" "$run/input"
     : >"$run/ledger.tsv"
@@ -889,7 +888,7 @@ _group-body +cards:
     say "input: sha256 of every per-card file read"; (cd "$run/input" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum) | tee -a "$run/summary.txt"
     say "input: ${#daemon_cards[@]} daemon cards, ${#plan_accepts[@]} acceptance rows"
     if [[ $preflight_bad -ne 0 ]]; then record gate preflight 1 0; halted="preflight refused"; else record gate preflight 0 0; fi
-    # --- what the diff selects (docs/dev.md "What the diff selects"; SL-HOLD-PS1228 D1, D2) ---
+    # --- what the diff selects (docs/dev.md "What the diff selects") ---
     # The changed set, the card base, the card paths and the path table are those of tools/dev/guards-select.sh, sourced here
     # (`gs_group_changed_set`, `gs_group_select`; the host-step list is its signed `gs_cross_ns_for_path`, sourced at the top): one list, no drift.
     # The tree is refused, never widened: any doubt about the changed set against pigeonBase (an empty set included), a refused
@@ -1073,7 +1072,7 @@ _group-body +cards:
         # No `test` stage and no `guards`, `reuse`, `flows` or `secret-service` stage in the card tier: they are the stages around it.
         run_stage gate card-tier -- "${just_cmd[@]}" ci-crate-group "${packages[@]}"
     elif [[ $docs_only -eq 1 ]]; then
-        # Every changed path is a document (SL-HOLD-PS1228 D2): the document checks and the tests that read a document. No crate
+        # Every changed path is a document: the document checks and the tests that read a document. No crate
         # changed and no guard reads a document (a doc path that the guard-family table sends to self-tests or keylint, today
         # ADR 0004, is no document and takes the branch below), so no guards-card, no crate tier, no node build.
         run_stage gate reuse -- "${just_cmd[@]}" reuse
@@ -1083,7 +1082,7 @@ _group-body +cards:
         # No crate in the diff (a tools/ or fuzz/ path): the always-on tests (they read the spec and the guides) and the guards still run.
         run_stage gate always-on -- "${just_cmd[@]}" card-always-on
     fi
-    # Every member selected: the nine rows of `just clippy` too (producer ruling on SL-REV-PS1204 Q1).
+    # Every member selected: the nine rows of `just clippy` too.
     if [[ $select_all -eq 1 ]]; then run_stage gate clippy -- "${just_cmd[@]}" clippy; fi
     if [[ $fuzz_check -eq 1 ]]; then run_stage gate fuzz-check -- "${just_cmd[@]}" fuzz-check full offline; fi
     run_accept_rows
@@ -1117,7 +1116,7 @@ _group-body +cards:
         node_closure=" $(pn_closure_names <(printf '%s\n' "$closure_tree") | tr '\n' ' ')"
     else closure_failed=1; say "scope: cargo tree of the node closure failed: every scope is checked without the node-driving tests"; fi
     removes_node() { [[ $closure_failed -eq 1 || ${MUTANTS_JOBS:-1} != 1 || $node_closure == *" $1 "* ]]; } # <package>
-    # The scope check (card PS-1398, SL-HOLD-SPEED1 O1 to O4): each generated scope is listed in its own mode, after the gates and
+    # The scope check: each generated scope is listed in its own mode, after the gates and
     # before the mutant decision below, so that `nextest list` reuses the build of `card-review` (about 40 s per scope) and nothing
     # between the review and here writes /target or /w. It must list at least one test and no host-only one (the filter of G-M13-9 6d
     # selected cross_namespace and failed its baseline after 1 h 45). A stage of the gate kind, one per generated scope, run also when
@@ -1257,7 +1256,7 @@ _group-body +cards:
     if [[ $hash_start != "$hash_end" ]]; then record end tree-hash-differs 1 0; fi
     if [[ $cross_ns -eq 1 ]]; then say "HOST-STEP-PENDING: the cross-namespace Secret Service test runs on the host (docs/dev.md \"Group run\", host steps), on the tree of hash $hash_start; this run is not green until it has"; fi
     if [[ $e2e -eq 1 ]]; then say "HOST-STEP-PENDING: e2e, every runner of e2e/harness/run.sh and e2e/flows/*/run.sh, on the tree of hash $hash_start: the e2e host step of docs/dev.md \"Group run\", host steps (HASH=$hash_start); this run is not green until it has exited 0 with the tree hash at its start and end equal to this one"; fi
-    if [[ $dockerfile_card -eq 1 ]]; then say "DOCKERFILE-CARD: tools/dev/Dockerfile changed: the full just ci and just ci-selftest on a volume created empty for that run are the producer's step (.studio/producer.md, Tiers); this run is not green until they have run"; fi
+    if [[ $dockerfile_card -eq 1 ]]; then say "DOCKERFILE-CARD: tools/dev/Dockerfile changed: the full just ci and just ci-selftest on a volume created empty for that run must be run separately; this run is not green until they have run"; fi
     say "== group-run summary: seconds per stage and in total =="
     awk -F'\t' '{ printf "%-7s %-44s %-8s %6ss\n", $1, $2, ($3 == 0 ? "PASS" : ($3 == "SKIPPED" ? "SKIPPED" : "FAIL(" $3 ")")), $4 }' "$run/ledger.tsv" | tee -a "$run/summary.txt"
     red=$(awk -F'\t' '$3 != 0 { print $2 }' "$run/ledger.tsv" | paste -sd' ' -)
@@ -1266,7 +1265,7 @@ _group-body +cards:
     pending=0; if [[ $cross_ns -eq 1 || $dockerfile_card -eq 1 || $e2e -eq 1 ]]; then pending=1; fi
     while IFS= read -r line; do say "$line"; done < <(gs_group_verdict_cards "$run/ledger.tsv" "$review_implicated" "$pending" "${cards[@]}")
     # The run directory turns read-only in the EXIT trap above: a later stage of another run in this container cannot rewrite it (the
-    # deliberate writer, a process of the same uid that runs chmod, is the residual of SL-REV-PS1204 finding 11).
+    # deliberate writer, a process of the same uid that runs chmod, is a residual: docs/dev.md "Group run").
     # The verdict is the pure `gs_group_verdict` of guards-select.sh: green only with no red stage and no pending host step.
     if [[ -n $red ]]; then say "group-run: RED: $red"; fi
     if gs_group_verdict "$red" "$cross_ns" "$dockerfile_card" "$e2e"; then say "$GS_GREEN_LINE"; verdict=0; else verdict=1; fi
@@ -1280,7 +1279,7 @@ doc:
 fmt:
     cargo fmt --all --check
 
-# Lints, warnings are errors. Each row reads code that another row cannot reach (PS-912):
+# Lints, warnings are errors. Each row reads code that another row cannot reach:
 # - `--workspace --all-targets` unifies the dev-dependency features (`test-support`), so code under
 #   `cfg(not(feature = "test-support"))` is compiled out of it: the `-p pigeon-node` and `-p pigeon-cli`
 #   rows lint each product alone, the way `product` and the Dockerfiles build it (no dev targets).
@@ -1325,7 +1324,7 @@ lint-oracle:
 ci_filter := "not group(nested-cargo)"
 ui_filter := "group(nested-cargo)"
 
-# The prebuilt node the node-spawn tests run (PS-1126, `.config/nextest.toml`,
+# The prebuilt node the node-spawn tests run (`.config/nextest.toml`,
 # "Prebuilt node"): a copy under the target directory, outside cargo's own output
 # folders, so a test build that links the node with the `test-support` features
 # cannot replace it. The tests accept only this exact path, `$CARGO_TARGET_DIR/prebuilt/pigeon-node`.
@@ -1333,7 +1332,7 @@ export PIGEON_NODE_BIN := env_var_or_default("CARGO_TARGET_DIR", "target") + "/p
 
 # Builds the node the tests spawn, with a build of its own: `cargo build --locked
 # -p pigeon-node` never shares an invocation with the test build, so the
-# `test-support` features of the dev-dependencies do not unify into it (PS-614). The
+# `test-support` features of the dev-dependencies do not unify into it. The
 # old copy goes first: a failed build leaves none, never a stale one.
 node-prebuild:
     #!/usr/bin/env bash
@@ -1363,10 +1362,10 @@ test-split-check:
 
 # Unit and integration tests. `--no-tests=pass` is inert here: `test-split-check` runs first and fails when either pass is empty. The thread cap and the caps of the
 # test groups (the real-Argon2id tests, the nested-cargo tests) are the values of
-# `.config/nextest.toml` (PS-633), the only place that holds them. The checker first fails when a heavy test is not
+# `.config/nextest.toml`, the only place that holds them. The checker first fails when a heavy test is not
 # in its group; its own tests are in `ci-selftest`. The node is built first, then
 # the pass `ci` runs every test outside the `nested-cargo` group and `ui` the
-# ones inside it (PS-1126): together they are the whole workspace, which the split
+# ones inside it: together they are the whole workspace, which the split
 # check asserts.
 test:
     python3 -I tools/dev/nextest-groups-check.py
@@ -1377,16 +1376,16 @@ test:
 
 # The product binaries (node, cli) are built the way the images build them, without
 # tests, benches or examples, so the `test-support` features of `pigeon-crypto` and
-# `pigeon-platform` (switched on by dev-dependencies) cannot be unified into them
-# (PS-614, SL-PS611 F1/F2). Proves it on the cargo log and on the built files; the
+# `pigeon-platform` (switched on by dev-dependencies) cannot be unified into them.
+# Proves it on the cargo log and on the built files; the
 # checker's own tests, the scan of the recipes (justfile, Dockerfiles) and the
 # comparison of its marker list with the test-support items of the source run first.
 # Negative control: `bash tools/dev/product-artifact-check.sh build --all-targets -p pigeon-node` must fail.
 # Then every workspace member is checked ALONE, one `cargo check -p <member> --locked
 # --lib --bins` each, no dev targets and no feature switch: cargo unifies features per
 # invocation, so a name gated behind a feature that only another member (or a
-# dev-dependency) enables would otherwise compile in a product crate unseen
-# (PS-782, SL-PS743 finding 3). The member check's own tests are a step of `ci-selftest`
+# dev-dependency) enables would otherwise compile in a product crate unseen.
+# The member check's own tests are a step of `ci-selftest`
 # (they read only the justfile); the checker's own tests run first here, because they read
 # the real recipes, the notices and the source that a crate diff changes.
 # `notices check` is the `notices-check` recipe below, spelled as the checker call that `wiring` reads:
@@ -1411,17 +1410,17 @@ notices-check:
     bash tools/dev/product-artifact-check.sh notices check
 
 # Crypto tests on wasm32-unknown-unknown in Node 22 or later and in headless
-# Chromium (ADR 0005 section 2.2 gate G1, PS-068). Needs the wasm image: `./dev`
+# Chromium (ADR 0005 section 2.2 gate G1). Needs the wasm image: `./dev`
 # picks it for `just ci` and `just wasm` (docs/dev.md, "The wasm stage"). The
 # checks' own tests are a step of `ci-selftest`: they read only tools/dev/wasm.
 wasm:
     bash tools/dev/wasm/wasm-test.sh
 
 # The Linux T1 adapter against a real `dbus-daemon` and `gnome-keyring-daemon`, and the negative control of
-# its bans (ADR 0008 section 2.3 rule 5 (d), PS-839). Needs the wasm image, which carries the test daemons
+# its bans (ADR 0008 section 2.3 rule 5 (d)). Needs the wasm image, which carries the test daemons
 # and a listener of another uid: `./dev` picks it for this recipe (docs/dev.md, "The secret-service stage").
 # Fails without the daemons and never skips. The checks' own tests run first. Two of its tests start the
-# real node (`os_keychain_profile_daemon`, `recover_key_store`), so the prebuilt node comes first (PS-1126).
+# real node (`os_keychain_profile_daemon`, `recover_key_store`), so the prebuilt node comes first.
 secret-service: node-prebuild secret-service-run
 
 # The stage without the node build: the group run builds the node once and runs this beside the review's test pass, which uses the same
@@ -1469,7 +1468,7 @@ flows:
 flows-board:
     ./kw list --json | python3 -B tools/flows/check_flows.py --kw-json -
 
-# Public API of one crate, sorted, for a before/after diff of a refactor (PS-138):
+# Public API of one crate, sorted, for a before/after diff of a refactor:
 # `just public-api pigeon-crypto > before.txt`. HOST ONLY (starts a derived Docker image,
 # tools/refactor/Dockerfile). Without just: `bash tools/refactor/public-api.sh <package>`.
 public-api package:
@@ -1523,7 +1522,7 @@ deny offline="":
     # section must equal the root one: diff fails on drift.
     diff <(sed -n '/^\[licenses\]/,/^\[bans\]/p' deny.toml | sed '$d') <(sed -n '/^\[licenses\]/,/^\[bans\]/p' tools/guards/deny.toml | sed '$d')
     cargo deny --manifest-path tools/guards/Cargo.toml --config tools/guards/deny.toml --locked {{ if offline == "offline" { "--offline" } else if offline == "" { "" } else { error("deny: the argument is empty or exactly offline") } }} check -D unmatched-skip -D unmatched-source
-    # The key-type lint workspace (PS-796, tools/guards/keylint, own lockfile) under the same config.
+    # The key-type lint workspace (tools/guards/keylint, own lockfile) under the same config.
     cargo deny --manifest-path tools/guards/keylint/Cargo.toml --config tools/guards/deny.toml --locked {{ if offline == "offline" { "--offline" } else if offline == "" { "" } else { error("deny: the argument is empty or exactly offline") } }} check -D unmatched-skip -D unmatched-source
 
 # REUSE 3.3 compliance of the repository minus studio tooling and build
@@ -1532,12 +1531,12 @@ reuse:
     bash tools/guards/reuse-lint.sh
 
 # Architecture rules of spec §2.2, the gate: the three families below in this order and nothing
-# else, so a broken guard cannot pass and nothing selects or skips here (PS-917: no selector,
+# else, so a broken guard cannot pass and nothing selects or skips here (no selector,
 # variable or environment read on this path; `ci_stages` keeps `guards`). The card tier runs
 # `guards-card` instead.
 guards: guards-self-tests guards-scan guards-keylint
 
-# Clean first (PS-953, SL-HOLD-PS953 A2): cargo decides that a unit is fresh from the mtime of its sources
+# Clean first: cargo decides that a unit is fresh from the mtime of its sources
 # against the build time it recorded, so an edit with an old mtime (rsync -a, touch -d, a restored copy)
 # would leave a stale guard tool on a reused target volume. The recipes that build the guard tool depend on
 # this one. `cargo clean` refuses a target root without cargo's cache directory tag, and the root of a
@@ -1560,7 +1559,7 @@ guards-scan: _guards-clean
     cargo run --quiet --locked --manifest-path tools/guards/Cargo.toml -- --manifest-path Cargo.toml --require-all-members
     python3 -B tools/refactor/loc.py --limit 400 crates apps
 
-# The key-type lint (PS-796): a rustc driver on the pinned analysis nightly that refuses libsignal key
+# The key-type lint: a rustc driver on the pinned analysis nightly that refuses libsignal key
 # types outside crates/crypto/src/keys over every unit of every member. It runs only in the derived
 # analysis image, which `./dev just guards` and `./dev just guards-keylint` select by themselves
 # (the keylint image), and FAILS in any other image: a lint that cannot run never passes.
@@ -1597,7 +1596,7 @@ _keylint-stage stage:
     source tools/guards/keylint/lib.sh
     keylint_stage {{stage}}
 
-# The guards of the card tier (PS-917, stage `guards` of `ci-crate`, no parameters): the selector's
+# The guards of the card tier (stage `guards` of `ci-crate`, no parameters): the selector's
 # own self-test first, then the families the changed files can turn red, chosen by a closed path
 # table (tools/dev/guards-select.sh; a path that matches no row, and any doubt about the changed
 # set, select every family). `guards-scan` runs on every card. The gate is `guards`, all three.
@@ -1611,7 +1610,7 @@ guards-card-selftest:
 guards-card-families:
     bash tools/dev/guards-select.sh
 
-# Shell lint (shellcheck, pinned in the ./dev image) over `dev` and every script under e2e/ and tools/ (PS-070).
+# Shell lint (shellcheck, pinned in the ./dev image) over `dev` and every script under e2e/ and tools/.
 # The stage's own tests run first, with planted bad scripts, so a broken scan cannot pass. Then the scan, then the
 # scan of the shell scripts of tools/ for a reader that stops early under `pipefail` (tools/dev/shell-pipes.sh,
 # its self-test first).

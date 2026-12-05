@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Self-test checks for the clippy configuration directory variable (PS-791, PS-789).
+# Self-test checks for the clippy configuration directory variable.
 #
 # Run by `just ci-selftest` (see below). It is the only
 # file under tools/ that may spell the variable: the guard (tools/guards,
@@ -14,7 +14,7 @@
 # list. The justfile removes it with its one `unexport` line; this file proves it takes effect in every recipe
 # that runs clippy, the card-tier ones included.
 #
-# Named exception (PS-796 criterion 12): the audit clippy pass of `just guards` points clippy at a
+# Named exception: the audit clippy pass of `just guards` points clippy at a
 # generated configuration directory on purpose. It does that in one place, the Rust helper
 # tools/guards/keylint/support/src/audit.rs (a Rust source, which the guard does not scan), by one
 # `.env("CLIPPY_CONF_DIR", ...)` on the one `cargo clippy` command it starts; no script, recipe or
@@ -40,7 +40,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/clippy-rows-selftest.sh"
 # call; every justfile recipe that runs clippy is driven with the variable exported to an
 # empty clippy.toml, and must record none. The same checks run against planted copies that
 # keep the variable, and must fail. The live proof of the card-tier clippy under an exported
-# variable (a planted banned call is still refused) is the one-time proof of PS-1188, not a test.
+# variable (a planted banned call is still refused) is a one-time proof, not a test.
 # ---------------------------------------------------------------------------
 # clippy_calls_unset <log> <want calls> <label>: every recorded call saw no variable.
 clippy_calls_unset() {
@@ -144,7 +144,7 @@ SH
 }
 
 # Runs the docker-free checks; the caller defines $work, $here and fail. `just` is required: a missing tool is a
-# failure, never a skipped check (SL-PS956-REV finding 6).
+# failure, never a skipped check.
 clippy_conf_dir_fake_checks() {
     # shellcheck disable=SC2154
     clippy_env_dir=$work/clippy-env
@@ -154,7 +154,7 @@ clippy_conf_dir_fake_checks() {
     # the library that the recipes source, `tools/guards/keylint/lib.sh`.
     mkdir -p "$clippy_env_dir/tools/guards/keylint"
     : >"$clippy_env_dir/tools/guards/keylint/lib.sh"
-    # The recipes that build the guard tool clean it first (PS-953): a no-op stand-in for that script.
+    # The recipes that build the guard tool clean it first: a no-op stand-in for that script.
     mkdir -p "$clippy_env_dir/tools/dev"
     : >"$clippy_env_dir/tools/dev/guards-clean.sh"
     clippy_fake_cargo
@@ -179,7 +179,7 @@ clippy_conf_dir_fake_checks() {
     fi
 }
 
-# The oracle inherits the whole environment (SL-HOLD-PS956, case P7): a clippy configuration directory
+# The oracle inherits the whole environment (case P7): a clippy configuration directory
 # exported to an empty folder drops the ban list of the planted crate, and the oracle must name it. Run
 # through the recipe (`just lint-oracle`), the one `unexport` line of the justfile removes the variable and the
 # oracle is green: the same control the rows have.

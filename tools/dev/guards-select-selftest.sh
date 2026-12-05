@@ -1,20 +1,19 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of the card-tier guard selector tools/dev/guards-select.sh (card PS-917, the
-# numbered cases of SL-HOLD-PS917). First step of `just guards-card`, and a step of `just ci-selftest`.
+# Docker-free self-test of the card-tier guard selector tools/dev/guards-select.sh (numbered cases). First step of `just guards-card`, and a step of `just ci-selftest`.
 # Run: bash tools/dev/guards-select-selftest.sh   (needs bash, git and just; exit 0 = every case holds)
 #
 # The selector runs against real git repositories built in a temporary folder (a copy of the selector
 # sits at tools/dev/guards-select.sh in each one, because the selector finds its root from its own
 # path) with a fake `just` that only logs the recipe it was asked to run. Case numbers are the ones
-# of the note CASES on the card; case 14 (option B) was dropped, case 45 went with the card-tier script it
-# controlled (PS-1188), 46 lives in keylint-image-selftest.sh and 47 in dev-worktree-selftest.sh. Case 55 is
-# the control of the clean-first guard recipes, moved here from the deleted card-tier self-test (PS-1188).
-# Cases n1 to n8 are the negative controls of the group-run selection and of the card base (card PS-1228,
-# SL-HOLD-PS1228 D3); cases 15, 24, 30, 31 and 54 were moved off refs/heads/main onto pigeonBase there.
-# Cases k1 to k11 are the negative controls of the key-type lint stages on the card tier (card PS-1395,
-# SL-HOLD-SPEED2 item 4): the fake just ends guards-keylint like the sequencer recipe and the fake cargo answers the closure check.
-# Cases p2 and p3 are the controls of the packages of the workspace stage (card PS-1396, SL-HOLD-SPEED2 item 7).
+# of the case list; case 14 was dropped, case 45 went with the card-tier script it
+# controlled, 46 lives in keylint-image-selftest.sh and 47 in dev-worktree-selftest.sh. Case 55 is
+# the control of the clean-first guard recipes, moved here from the deleted card-tier self-test.
+# Cases n1 to n8 are the negative controls of the group-run selection and of the card base;
+# cases 15, 24, 30, 31 and 54 were moved off refs/heads/main onto pigeonBase there.
+# Cases k1 to k11 are the negative controls of the key-type lint stages on the card tier:
+# the fake just ends guards-keylint like the sequencer recipe and the fake cargo answers the closure check.
+# Cases p2 and p3 are the controls of the packages of the workspace stage.
 # A planted-bug control at the end proves the cases can fail.
 set -euo pipefail
 
@@ -32,7 +31,7 @@ source "$here/guards-select.sh"
 SELECTOR=$here/guards-select.sh
 # selector_files <entry>: the files of the selector, relative to the folder of the entry: the entry and every file that one of its
 # literal source lines names (the parts under guards-select/ and the keylint stages). One list for the copies, the planted bugs and
-# the split case, read from the entry itself so that a part that is not sourced is not part of the selector (card PS-1406).
+# the split case, read from the entry itself so that a part that is not sourced is not part of the selector.
 selector_files() {
     printf '%s\n' "$(basename "$1")"
     # shellcheck disable=SC2016 # the pattern holds the text of the source lines: nothing may expand here
@@ -83,7 +82,7 @@ cat >>"$fakebin/just" <<'SH'
 # 0 for every stage. FAKE_KEYLINT=<exit>:<file> replaces that end for the result-contract cases (case k10):
 # the file gets no line (none), the lines of the run asked for (right), another set (other), or the right
 # lines twice (twice), and the run exits <exit>. The log line is `<KEYLINT_STAGES>|<KEYLINT_RESULT>|<KEYLINT_PACKAGES>`.
-# `ci-crate-plan <packages>` (the reverse closure of the workspace stage, card PS-1396) is logged apart, into
+# `ci-crate-plan <packages>` (the reverse closure of the workspace stage) is logged apart, into
 # FAKE_JUST_LOG.plan, so the family recipes stay alone in FAKE_JUST_LOG; it prints FAKE_PLAN when that is set (the
 # text as it is, `\n` for a new line) and exits FAKE_PLAN_RC, else the line `crates: <the given packages>`.
 if [[ $1 == ci-crate-plan ]]; then
@@ -168,7 +167,7 @@ REPO=
 g() { git -C "$REPO" -c user.name=selftest -c user.email=selftest@example.invalid -c commit.gpgsign=false "$@"; }
 
 # new_repo [real]: a repository on branch `card`, cut from `main`, with the selector installed and
-# `branch.card.pigeonBase` set to the cut, as the producer sets it. With `real` its .gitignore is the
+# `branch.card.pigeonBase` set to the cut, as the tooling sets it. With `real` its .gitignore is the
 # root .gitignore of this repository (case 50).
 new_repo() {
     repo_count=$((repo_count + 1))
@@ -262,7 +261,7 @@ case_06_a_keylint_path_selects_every_family() { expect_row tools/guards/keylint/
 case_07_a_crypto_source_selects_keylint() { expect_row crates/crypto/src/a.rs "self-tests scan keylint"; }
 case_08_the_lock_selects_every_family() { expect_row Cargo.lock "self-tests scan keylint"; }
 case_09_a_clippy_configuration_selects_every_family() {
-    # A build shape of the shared pre-check (gs_is_build_shape, SL-HOLD-PS1228 D2), wherever it sits.
+    # A build shape of the shared pre-check (gs_is_build_shape), wherever it sits.
     expect_row clippy.toml every
     expect_row crates/net/clippy.toml every
     expect_row apps/client/clippy.toml every
@@ -312,9 +311,9 @@ case_48_every_crate_a_clippy_toml_names_selects_self_tests_and_a_crate_none_name
     # `pigeon_<crate>::` path, because its source can invalidate that ban row; its source then
     # selects every family. A crate that no file names selects scan and keylint only. case_49 holds
     # the list against the files, so this case names the crates of today: core, crypto, platform and
-    # store, and sdk since PS-959 (crates/sdk/clippy.toml names pigeon_sdk::). It once listed sdk as
+    # store, and sdk (crates/sdk/clippy.toml names pigeon_sdk::). It once listed sdk as
     # the example of a crate that is not an owner, which was true only until that file existed
-    # (card PS-977: an sdk card stopped guards-card before any guard ran).
+    # (a change in sdk stopped guards-card before any guard ran).
     expect_row crates/core/src/a.rs "self-tests scan keylint"
     expect_row crates/platform/src/a.rs "self-tests scan keylint"
     expect_row crates/core/tests/a.rs "self-tests scan keylint"
@@ -481,7 +480,7 @@ case_23_repository_configuration_does_not_change_the_changed_set() {
     expect_families "23 configured crypto edit" "self-tests scan keylint"
 }
 case_24_neither_the_main_branch_nor_a_tag_named_main_replaces_the_card_base() {
-    # Moved onto pigeonBase (SL-HOLD-PS1228 N8). The base is the commit that pigeonBase names, never a name: main
+    # Moved onto pigeonBase. The base is the commit that pigeonBase names, never a name: main
     # advances with a crypto edit after the cut (as base it would select keylint), a tag main points at HEAD (as base
     # the set would be empty, every family) and a file is called main. Only the docs edit is the card's.
     new_repo
@@ -649,7 +648,7 @@ case_29_a_git_call_that_prints_a_list_and_then_fails_selects_every_family() {
     done
 }
 case_30_the_card_base_needs_no_main_branch() {
-    # Moved onto pigeonBase (SL-HOLD-PS1228 N8): without refs/heads/main the card base still holds.
+    # Moved onto pigeonBase: without refs/heads/main the card base still holds.
     new_repo
     printf 'more\n' >>"$REPO/docs/a.md"
     g branch -q -D main
@@ -657,7 +656,7 @@ case_30_the_card_base_needs_no_main_branch() {
     expect_families "30 no refs/heads/main" "scan"
 }
 case_31_a_card_base_of_an_unrelated_history_selects_every_family() {
-    # Moved onto pigeonBase (SL-HOLD-PS1228 N8): the base of the orphan branch is the main commit, no ancestor of HEAD.
+    # Moved onto pigeonBase: the base of the orphan branch is the main commit, no ancestor of HEAD.
     new_repo
     local main_commit
     main_commit=$(g rev-parse main)
@@ -852,7 +851,7 @@ case_44_a_red_selector_self_test_turns_guards_card_red() {
     [[ $(head -n 1 <<<"$dry") == 'bash tools/dev/guards-select-selftest.sh' ]] || fail "44: the first step of guards-card is not the self-test: $dry"
 }
 
-# --- cases 51-54: the cross-namespace reminder (card PS-988) ----------------------------------------------
+# --- cases 51-54: the cross-namespace reminder ----------------------------------------------
 # remind_lines: how many REMIND lines of the cross-ns host step the last run printed.
 remind_lines() { grep -c '^guards-card: REMIND cross-ns ' <<<"$OUT" || true; }
 
@@ -936,7 +935,7 @@ case_53_an_unlisted_path_prints_no_reminder() {
     [[ $RC -eq 0 ]] || fail "53: exit $RC, want 0: $OUT"
 }
 case_54_an_unknown_changed_set_prints_the_reminder_with_its_reason() {
-    # Moved onto pigeonBase (SL-HOLD-PS1228 N8): the unknown set is an unset card base.
+    # Moved onto pigeonBase: the unknown set is an unset card base.
     new_repo
     printf 'more\n' >>"$REPO/docs/a.md"
     g config --unset branch.card.pigeonBase
@@ -946,7 +945,7 @@ case_54_an_unknown_changed_set_prints_the_reminder_with_its_reason() {
     grep -q '^guards-card: REMIND cross-ns (changed set unknown, the pigeonBase of the current branch is unset): ' <<<"$OUT" || fail "54: the reminder does not carry the reason: $OUT"
 }
 
-# --- case 55: the guard recipes clean first (PS-953, SL-HOLD-PS953 A2; moved here by PS-1188) ----------------
+# --- case 55: the guard recipes clean first ----------------
 # The recipes that build the guard tool depend on a private recipe that runs tools/dev/guards-clean.sh
 # (one variable-free line, so the dry-run pin of case 40 holds), and the script tags the target root and
 # then cleans the guard tool package. `guards-self-tests` depends on the compiler oracle after the clean, so its
@@ -1021,7 +1020,7 @@ case_55_the_recipes_that_build_the_guard_tool_depend_on_the_clean_recipe() {
     done
 }
 
-# --- cases n1-n8: the group-run selection and the card base (card PS-1228, SL-HOLD-PS1228 D3) ----------------------
+# --- cases n1-n8: the group-run selection and the card base ----------------------
 # The group run (`just group-run`) cannot run here: it needs the container, a volume and the advisory database. Its
 # selection is the functions of the selector that the recipe sources, so these cases call them, composed as the recipe
 # composes them, in planted repositories. Each case names its row of docs/dev.md "What the diff selects" or "Per-card
@@ -1114,7 +1113,7 @@ case_n1_a_changed_path_outside_the_card_paths_refuses_the_tree() {
     printf 'more\n' >>"$REPO/docs/a b.md"
     group_select "$sdk_list"
     expect_foreign "n1 foreign path with a space, printed with %q" 'docs/a\ b.md'
-    # Shared files taken from main after the cut (PS-1097): foreign until pigeonBase names the new main commit.
+    # Shared files taken from main after the cut: foreign until pigeonBase names the new main commit.
     new_repo
     g switch -q main
     printf 'tooling\n' >"$REPO/dev"
@@ -1338,7 +1337,7 @@ case_n6_the_group_run_table_classes_each_path() {
     expect_classes "packages= docs-only=0 every=0 guards=1 shell=1 fuzz=0 cross-ns=0" tools/flows/fixtures/a.md
     expect_classes "$everything" e2e/README.md
     expect_classes "$everything" .github/a.md
-    # A guard input in a doc folder is no document (SL-BR-PS1228 finding 1): ADR 0004 is read by the guard tool's own
+    # A guard input in a doc folder is no document: ADR 0004 is read by the guard tool's own
     # tests (adr_graph), so its group takes the no-crate branch, whose guards-card runs the self-tests.
     expect_classes "packages= docs-only=0 every=0 guards=0 shell=0 fuzz=0 cross-ns=0" docs/adr/0004-crate-graph.md
     expect_classes "packages= docs-only=0 every=0 guards=0 shell=0 fuzz=0 cross-ns=0" docs/a.md docs/adr/0004-crate-graph.md
@@ -1362,7 +1361,7 @@ case_n6_the_group_run_table_classes_each_path() {
     [[ $GS_GROUP_DOCKERFILE -eq 0 ]] || fail "n6 docs/a.md: DOCKERFILE-CARD"
 }
 
-# The stage fuzz-check (docs/security/fuzzing.md; SL-HOLD-M14-A, card PS-1283): one union trigger for the three targets. Each path
+# The stage fuzz-check (docs/security/fuzzing.md): one union trigger for the three targets. Each path
 # of the first list must select it, each of the second must not, a mixed set must, and the first trigger is named.
 case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path() {
     # shellcheck source=tools/dev/guards-select.sh
@@ -1399,7 +1398,7 @@ fake_cargo_tree() {
     mkdir -p "$tree/tools/dev" "$tree/bin" "$tree/target"
     cp "$JUSTFILE_UNDER_TEST" "$tree/justfile"
     printf 'pass\n' >"$tree/tools/dev/nextest-groups-check.py"
-    # The thread table and its script are the real ones: card-test passes --test-threads from them (card PS-1436).
+    # The thread table and its script are the real ones: card-test passes --test-threads from them.
     cp "$root/tools/dev/nextest-threads.sh" "$root/tools/dev/nextest-threads.conf" "$tree/tools/dev/"
     cat >"$tree/bin/cargo" <<'SH'
 #!/usr/bin/env bash
@@ -1534,7 +1533,7 @@ case_n8_guards_card_reads_the_card_base_never_main() {
     expect_every "n8 detached HEAD"
 }
 
-# The secret-type compile-fail run (`pigeon-crypto` binary `secret_types_ui`; SL-HOLD-M14-A, card PS-1280): the paths that
+# The secret-type compile-fail run (`pigeon-crypto` binary `secret_types_ui`): the paths that
 # make `ci-crate-review` add it (crypto-ui=1) and the ones that do not, a mixed set, the first trigger printed with %q, then
 # the expression of `card-test` under the fake cargo: `rdeps-crypto-ui` adds the row to `rdeps()`, `rdeps` does not.
 case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path() {
@@ -1584,7 +1583,7 @@ case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every
     return 0
 }
 
-# The e2e host step (card PS-1282, SL-HOLD-PS1282 item 3): the parse of the `cargo tree` text that gives the closure, the
+# The e2e host step: the parse of the `cargo tree` text that gives the closure, the
 # paths that select the host step (e2e=1) and the ones that do not, with the closure given, unknown and grown; the union,
 # the first path printed with %q, the member count, and the rule that a select-everything path alone selects it.
 e2e_tree_text() { # the lines `cargo tree --prefix none --format {p}` prints for the closure of the three drivers: a registry
@@ -1694,7 +1693,7 @@ case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_
     return 0
 }
 
-# The verdict of the group run (SL-PS1282-SIGN item 2): green only with no red stage and no pending host step; every pending
+# The verdict of the group run: green only with no red stage and no pending host step; every pending
 # flag alone, a red stage alone, an empty or unknown flag and a wrong argument count are not green.
 case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step() {
     # shellcheck source=tools/dev/guards-select.sh
@@ -1790,9 +1789,9 @@ case_gr1_the_group_run_refuses_every_bad_call_before_a_stage() {
     return 0
 }
 
-# --- case hs1: the e2e host step (card PS-1398, N8, F1) ---------------------------------------------------------------
+# --- case hs1: the e2e host step ---------------------------------------------------------------
 # hs1 (N8): the host-step command of ci-job.sh (`run_e2e_host_step`), run on a temp tree with stub runners: a green step exits 0, a red runner or a tree
-# that changed exits non-zero; only F06 gets the group volume (F1 of the review of PS-1398).
+# that changed exits non-zero; only F06 gets the group volume.
 # n8_run <scenario ok|red|void>: builds a tree, runs the command, leaves its status in N8_STATUS, its output in N8_OUT, the tree in N8_DIR.
 n8_run() {
     local dir=$work/n8 wt flow stub
@@ -1844,9 +1843,9 @@ case_hs1_the_host_step_fails_on_a_red_runner_or_a_changed_tree_and_gives_only_f0
     [[ $N8_STATUS -ne 0 ]] || fail "hs1 N8: a tree that changed during the step exits 0"
 }
 
-# The e2e host step order (card PS-1398, SL-HOLD-SPEED1 O5 and O6): the pure function that puts F06 last, the command of ci-job.sh that
-# sources it, and the place of the scope check in the group-run recipe (O1 to O3). The group-run controls G3 and G4 of the holder note
-# (a red scope check on the final tree, the host step on its tree hash) are the producer's, on the final tree.
+# The e2e host step order: the pure function that puts F06 last, the command of ci-job.sh that
+# sources it, and the place of the scope check in the group-run recipe (O1 to O3). The group-run controls G3 and G4
+# (a red scope check on the final tree, the host step on its tree hash) are checked on the final tree only.
 # go_tree <folder> [flow folder]...: a tree with the harness runner and one runner per flow folder named.
 go_tree() {
     local tree=$1 flow; shift
@@ -2181,7 +2180,7 @@ case_cj1_a_run_is_valid_only_when_pending_only_with_every_card_line_and_no_red_l
         || fail "cj1: ci-job.sh does not stop the e2e loop and end the run through the one check"
 }
 
-# --- cases k1-k11: the stages of the key-type lint on the card tier (card PS-1395, SL-HOLD-SPEED2 item 4) ------------
+# --- cases k1-k11: the stages of the key-type lint on the card tier ------------
 # The selectable stages are selftest and audit; every other stage of KEYLINT_ALL_STAGES runs on every card.
 # KL_ALL is the stage list of the real lib.sh, read here on its own (never through the selector).
 KL_ALL=$(source "$root/tools/guards/keylint/lib.sh" && printf '%s' "$KEYLINT_ALL_STAGES")
@@ -2507,7 +2506,7 @@ case_k11_inherited_keylint_variables_change_nothing() {
     done
 }
 
-# --- cases p2 and p3: the packages of the keylint workspace stage on the card tier (card PS-1396, SL-HOLD-SPEED2 item 7) -------
+# --- cases p2 and p3: the packages of the keylint workspace stage on the card tier -------
 # expect_kl_packages <label> <packages or <unset>> <reason>: after expect_kl, the run got KEYLINT_PACKAGES as given (the selector's
 # own value: `<unset>` for the whole workspace), and the report names the packages, or the whole workspace with <reason>.
 expect_kl_packages() {
@@ -2668,7 +2667,7 @@ case_p3_the_lock_a_build_shape_a_feature_or_an_alias_select_the_whole_workspace(
 # parts its source lines name. The parts on disk are the parts sourced, none is named twice or empty, every source line ends in the
 # fail-closed tail, no gs_* function and no GS_* constant is defined twice at the left margin, the recipe refuses a selector it cannot read
 # whole, and a copy with one part removed fails closed, sourced (the recipes and this self-test) and run directly (`just guards-card`).
-# What a part holds besides definitions is not read here: tools/ is a gate path, so every hunk of a part is read by the security-lead.
+# What a part holds besides definitions is not read here: tools/ is a gate path, so every hunk of a part gets a gate review.
 case_sp1_the_selector_parts_are_the_sourced_parts_hold_definitions_only_and_a_missing_part_fails_closed() {
     local files file part dir dups line
     local -a file_list
@@ -2894,7 +2893,7 @@ planted untracked-hidden-by-exclude-files case_17_info_exclude_and_the_global_ex
     'ls-files -z --others --exclude-per-directory=.gitignore >' 'ls-files -z --others --exclude-per-directory=.gitignore --exclude-standard >'
 planted git-failure-is-empty case_28_a_failing_git_call_selects_every_family_at_each_call \
     'gs_fail_closed "git diff failed"' 'GS_PATHS=()'
-# The mutation controls of the reminder (card PS-988): each row of the table, the end report and the
+# The mutation controls of the reminder: each row of the table, the end report and the
 # unknown-set branch is dropped in turn; the cases (which run the planted copy) must fail.
 planted reminder-bus-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
     $'        crates/platform/*/bus.rs)\n            return 0\n        ;;' $'        crates/platform/*/bus.rs)\n            return 1\n        ;;'
@@ -2923,7 +2922,7 @@ planted reminder-unknown-set-dropped case_54_an_unknown_changed_set_prints_the_r
 planted reminder-always-on case_53_an_unlisted_path_prints_no_reminder \
     $'gs_cross_ns_for_path () \n{ \n    case $1 in \n        \'\' | / | /* | ./* | ../* | */ | */./* | */../* | */. | */.. | . | .. | *//*)' $'gs_cross_ns_for_path () \n{ \n    return 0;\n    case $1 in \n        \'\' | / | /* | ./* | ../* | */ | */./* | */../* | */. | */.. | . | .. | *//*)'
 
-# The mutation controls of the group-run selection and the card base (card PS-1228, SL-HOLD-PS1228 D3): each rule is
+# The mutation controls of the group-run selection and the card base: each rule is
 # dropped or loosened in turn; its case (which runs the planted copy) must fail.
 # The planted texts are the selector's own source, so their `$` must not expand.
 # shellcheck disable=SC2016
@@ -3045,7 +3044,7 @@ planted_group_run_controls() {
         '(_filter-rows-check card_always_on_rows "--workspace")'
     planted_justfile crypto-ui-review-flags-lost case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
         '{{ if kind == "package" { "--no-tests=pass" } else { "--no-fail-fast --no-tests=fail" } }}' '{{ if kind == "rdeps" { "--no-fail-fast --no-tests=fail" } else { "--no-tests=pass" } }}'
-    # The rows, the parse, the union and the unknown cases of the e2e host step (case n11, PS-1282): each dropped or loosened in turn.
+    # The rows, the parse, the union and the unknown cases of the e2e host step (case n11): each dropped or loosened in turn.
     planted e2e-parse-fixed-set case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
         $'    if [[ $found_node -eq 1 && $found_cli -eq 1 && $GS_TREE_MALFORMED -eq 0 ]]; then\n        GS_E2E_CLOSURE_KNOWN=1;\n    fi' $'    GS_E2E_CLOSURE=(crates/node crates/cli) GS_E2E_CLOSURE_KNOWN=1'
     planted e2e-parse-known-without-cli case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
@@ -3137,7 +3136,7 @@ $'    done;\n    for member in $GS_MEMBER_DIRS;\n    do\n        if [[ $member =
 }
 planted_group_run_controls
 
-# The mutation controls of the run evidence, the run name and the refusals of the group run (card PS-1381, SL-P1-PS1381; kept by card PS-1530):
+# The mutation controls of the run evidence, the run name and the refusals of the group run:
 # each rule is dropped or loosened in turn; its case (which runs the planted copy of the selector or of the justfile) must fail.
 # The planted texts are the sources' own text, so their `$` must not expand.
 # shellcheck disable=SC2016
@@ -3169,7 +3168,7 @@ planted_run_evidence_controls() {
 }
 planted_run_evidence_controls
 
-# The mutation controls of the e2e host step command (card PS-1398, N8, F1): each is broken in turn in a copy of ci-job.sh; case hs1 must fail.
+# The mutation controls of the e2e host step command: each is broken in turn in a copy of ci-job.sh; case hs1 must fail.
 # shellcheck disable=SC2016
 planted_host_step_controls() {
     local hs1=case_hs1_the_host_step_fails_on_a_red_runner_or_a_changed_tree_and_gives_only_f06_the_group_volume
@@ -3180,7 +3179,7 @@ planted_host_step_controls() {
 }
 planted_host_step_controls
 
-# The mutation controls of the e2e runner order and of the scope-check place (card PS-1398, SL-HOLD-SPEED1 G1 to G3 text controls): the function, the
+# The mutation controls of the e2e runner order and of the scope-check place: the function, the
 # command and the recipe are broken in turn; the named case must fail.
 # shellcheck disable=SC2016
 planted_go_controls() {
@@ -3260,7 +3259,7 @@ planted_go_controls() {
 }
 planted_go_controls
 
-# The mutation controls of the key-type lint stages (card PS-1395, SL-HOLD-SPEED2 items 4 and 5): each row, the closure
+# The mutation controls of the key-type lint stages: each row, the closure
 # check, the run and the verdict are dropped or loosened in turn; the named case (which runs the planted copy) must fail.
 # The planted texts are the selector's own source, so their `$` must not expand.
 # shellcheck disable=SC2016
@@ -3364,7 +3363,7 @@ planted_keylint_stage_controls() {
 }
 planted_keylint_stage_controls
 
-# The mutation controls of the packages of the workspace stage (card PS-1396, SL-HOLD-SPEED2 item 7): each rule of the
+# The mutation controls of the packages of the workspace stage: each rule of the
 # selector and each flag of the closure in the justfile, dropped or loosened in turn.
 # shellcheck disable=SC2016
 planted_keylint_package_controls() {
@@ -3421,7 +3420,7 @@ planted_keylint_package_controls() {
 }
 planted_keylint_package_controls
 
-# The controls of the split (card PS-1406): each rule of case sp1 broken in turn in a copy of the selector.
+# The controls of the split: each rule of case sp1 broken in turn in a copy of the selector.
 # shellcheck disable=SC2016
 planted_split_controls() {
     local case_sp1=case_sp1_the_selector_parts_are_the_sourced_parts_hold_definitions_only_and_a_missing_part_fails_closed

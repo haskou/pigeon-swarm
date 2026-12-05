@@ -5,14 +5,14 @@
 version = 1
 SPDX-PackageName = "Pigeon Swarm"
 
-# Studio material (internal/, spikes/, .studio/, planning/, ...) is not in git
-# and is excluded by tools/guards/reuse-lint.sh, so it needs no annotation.
+# Untracked working folders (spikes/, planning/, ...) are not in git
+# and are excluded by tools/guards/reuse-lint.sh, so they need no annotation.
 # Generated e2e output (e2e/artifacts/, e2e/.cache/) is not listed here: REUSE
 # has no exclusion key, so tools/guards/reuse-lint.sh leaves both out of the
 # copy it lints, and an e2e run cannot turn `just reuse` red.
 
 # Project code and build files: each states its licence in its own SPDX
-# header (handbook rule); this adds only the copyright line, so a new file
+# header (project rule); this adds only the copyright line, so a new file
 # without a licence header still fails the lint.
 [[annotations]]
 path = [
@@ -42,7 +42,7 @@ path = [
 precedence = "aggregate"
 SPDX-FileCopyrightText = "Pigeon Swarm contributors"
 
-# Vendored third-party crate (SL-HOLD-PS1216): `vendor/yamux` is yamux 0.14.1, licensed
+# Vendored third-party crate: `vendor/yamux` is yamux 0.14.1, licensed
 # Apache-2.0 OR MIT by its authors; its files carry prose licence notices, not SPDX
 # tags, so this covers them. "closest" lets a file with its own SPDX header (our
 # `PIGEON-PATCH.md`) keep it. The patched files keep the crate's own licence, which
@@ -80,7 +80,7 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "Pigeon Swarm contributors"
 SPDX-License-Identifier = "AGPL-3.0-only"
 
-# Design files (PS-205): .figcraft and .png cannot carry a header, so the whole
+# Design files: .figcraft and .png cannot carry a header, so the whole
 # design/ tree is covered here (the designs are the project's own work).
 [[annotations]]
 path = ["design/**"]

@@ -499,7 +499,7 @@ fn after() { SysRng.fill(b); }
         );
         assert!(
             !found[0].detail.contains("pigeon-node"),
-            "the node is no draw site since PS-774: {found:?}"
+            "the node is no draw site: {found:?}"
         );
     }
 }

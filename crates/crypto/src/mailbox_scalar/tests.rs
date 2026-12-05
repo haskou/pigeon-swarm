@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The hedged generation of ADR 0013 rows 26 and 27, with real HKDF-SHA-256 and
-//! real X25519 keys. The known answers are in the frozen vector file, made by
-//! `internal/adr-vectors/0021/` and checked there by an independent oracle
-//! (Python `hmac`/`hashlib` HKDF and OpenSSL X25519); nothing is computed by
+//! real X25519 keys. The known answers are in the frozen vector file, made by a
+//! generator kept outside the public tree and checked there by an independent
+//! oracle (Python `hmac`/`hashlib` HKDF and OpenSSL X25519); nothing is computed by
 //! the code under test and then compared with itself.
 
 use serde_json::Value;

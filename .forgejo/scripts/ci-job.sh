@@ -183,8 +183,8 @@ summary_is_pending_only() {
 group_run() {
     read -r -a cards <<<"${CI_TITLE#group-run }"
     local first=${cards[0]}
-    # PS-1482 -> ps1482ci: the name of the group's volumes, images and containers. The `ci` suffix keeps them apart from
-    # the volumes of a group run started by hand (pigeon-target-ps1482), so the two never share a cargo target.
+    # PS-<n> -> ps<n>ci: the name of the group's volumes, images and containers. The `ci` suffix keeps them apart from
+    # the volumes of a group run started by hand (pigeon-target-ps<n>), so the two never share a cargo target.
     local ps=ps${first#PS-}ci
 
     take_lock "$ps"
@@ -425,7 +425,7 @@ milestone_gate() {
     # New volumes only: no earlier build output is reused, and a rerun waits until they are removed.
     volumes=$(docker volume ls -q) || verdict REFUSED "cannot list the docker volumes"
     for existing in "$volume" "$other_volume"; do
-        ! grep -qxF "$existing" <<<"$volumes" || verdict REFUSED "the volume $existing exists; the producer removes it first"
+        ! grep -qxF "$existing" <<<"$volumes" || verdict REFUSED "the volume $existing exists; remove it first"
     done
     add_ci_worktree "ci/$gate"
 

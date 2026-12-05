@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Derived image for `just public-api` (PS-138), the pinned analysis nightly of the key-type lint
+# Derived image for `just public-api`, the pinned analysis nightly of the key-type lint
 # (tools/guards/keylint) and the key recipes of the justfile. It adds, on top of the pinned ./dev toolchain
 # image, what rustdoc JSON needs: a pinned nightly toolchain (rustdoc JSON is unstable) and cargo-public-api,
 # and `jq` to read the JSON. The base image

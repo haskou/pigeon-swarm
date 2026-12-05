@@ -13,7 +13,7 @@
 
 Pigeon Swarm is meant to give communities channels, direct messages and shared spaces, Discord-style, on nodes owned by the people who use them. There is no central server and no company account.
 
-**Status: pre-alpha rewrite in Rust. Not ready for use.** Everything below describes what Pigeon Swarm is designed to be.
+**Status: pre-alpha rewrite in Rust, with no external security audit yet. Not ready for use.** Everything below describes what Pigeon Swarm is designed to be.
 
 <p align="center">
   <img src="./design/client/nest/preview/chat.png" alt="Design of the Pigeon Swarm desktop client: a list of chats on the left and a one-to-one conversation with a photo, a link preview and a sticker" width="860">

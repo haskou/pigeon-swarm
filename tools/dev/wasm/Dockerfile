@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Derived image for the wasm test stage (`just wasm`, a stage of `just ci`; card
-# PS-068, ADR 0005 section 2.2 gate G1). On top of the pinned ./dev toolchain
+# Derived image for the wasm test stage (`just wasm`, a stage of `just ci`;
+# ADR 0005 section 2.2 gate G1). On top of the pinned ./dev toolchain
 # image it adds what `cargo test --target wasm32-unknown-unknown` needs to run:
 # Node 22 (copied from the official image, pinned by digest), headless Chromium
 # with its driver, and `wasm-bindgen-test-runner` at the version Cargo.lock
 # names. The main image is not edited, so nobody rebuilds the main image (the
 # whole image chain builds cold in 8.1 minutes, measured 2026-11-11: main image
-# 251 s, keylint 70 s, this one 62 s, refactor 71 to 103 s; AGENTS.md, Toolchain).
+# 251 s, keylint 70 s, this one 62 s, refactor 71 to 103 s).
 # Built only by tools/dev/wasm/image.sh, which
 # passes BASE (the ./dev image tag, itself built from a digest-pinned Rust image)
 # and WASM_BINDGEN_VERSION (read from Cargo.lock: the runner must equal the
@@ -54,7 +54,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo install --locked "wasm-bindgen-cli@${WASM_BINDGEN_VERSION}" \
  && rm -rf /tmp/wasm-bindgen-cli-build \
  && wasm-bindgen --version && wasm-bindgen-test-runner --version
-# The stage `secret-service` (PS-839, ADR 0008 section 2.3 rule 5 (d)): `dbus` and `gnome-keyring` are test
+# The stage `secret-service` (ADR 0008 section 2.3 rule 5 (d)): `dbus` and `gnome-keyring` are test
 # daemons of this image only, never a dependency of a product or of the main image; `python3-dbus` is the
 # oracle of tools/dev/secret-service/control.py. The Debian package can leave gnome-keyring-daemon with
 # `cap_ipc_lock+ep`, and `no-new-privileges` of ./dev makes such a file refuse to execute (EPERM), so a capability

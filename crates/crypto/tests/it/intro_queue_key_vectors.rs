@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The frozen vector of the intro queue key (ADR 0021 section 2.7),
 //! `docs/adr/vectors/0021-intro-queue-key-v1.json`, read through the public API of
-//! `pigeon-crypto`. The file is made by `internal/adr-vectors/0021/queue_main.rs` (`sha2`
+//! `pigeon-crypto`. The file is made by a generator kept outside the public tree (`sha2`
 //! only) and checked there by `queue_oracle.py`, which uses `hashlib` alone: the expected
 //! keys are not computed by the code under test.
 

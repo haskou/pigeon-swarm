@@ -1133,13 +1133,13 @@ def holder_findings(root: Path) -> list[str]:
     findings = []
     if HOLDER_FEATURE not in crypto.get("features", {}):
         findings.append(f"`{CRYPTO_PACKAGE}` has no feature `{HOLDER_FEATURE}`: the Argon2 group holder "
-                        "(PS-832) would exist in its own unit tests only")
+                        "would exist in its own unit tests only")
     for package in sorted(manifests):
         if reaches_crypto(package, manifests, workspace_dependencies) and not enables_holder(
                 manifests[package], workspace_dependencies):
             findings.append(f"`{package}` links `{CRYPTO_PACKAGE}` in its tests but does not enable its feature "
                             f"`{HOLDER_FEATURE}` in its own [dev-dependencies]: `cargo nextest run -p {package}` "
-                            "would compile the Argon2 group holder (PS-832) out of its tests (ADR 0004 section 9)")
+                            "would compile the Argon2 group holder out of its tests (ADR 0004 section 9)")
     return findings
 
 

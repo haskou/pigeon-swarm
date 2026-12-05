@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "pigeon-keylint-support"
-description = "Compiler-free parts of the key-type lint of PS-796: key rows, unit reports, unit coverage."
+description = "Compiler-free parts of the key-type lint: key rows, unit reports, unit coverage."
 edition.workspace = true
 license.workspace = true
 publish.workspace = true

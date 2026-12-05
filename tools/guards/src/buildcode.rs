@@ -174,7 +174,7 @@ pub(crate) fn check(
             Rule::GeneratedCode,
             member.name,
             format!(
-                "build script {}: {}; a build script runs arbitrary code at build time and can write Rust that no source scan reads, which the crate then includes from OUT_DIR, directly or through a macro of a dependency (ADR 0013 section 3.8 rule 8, PS-376): review the script, then list it in APPROVED_BUILD_SCRIPTS (tools/guards/src/buildcode.rs) with a reason and a source",
+                "build script {}: {}; a build script runs arbitrary code at build time and can write Rust that no source scan reads, which the crate then includes from OUT_DIR, directly or through a macro of a dependency (ADR 0013 section 3.8 rule 8): review the script, then list it in APPROVED_BUILD_SCRIPTS (tools/guards/src/buildcode.rs) with a reason and a source",
                 shown_scripts(&scripts),
                 row.map_or_else(
                     || "the member has no row".to_owned(),
@@ -202,7 +202,7 @@ pub(crate) fn check(
             Rule::GeneratedCode,
             member.name,
             format!(
-                "{}:{}: include! of \"{}\" from OUT_DIR pulls in Rust written by a build script, which no source scan reads; {reason} (ADR 0013 section 3.8 rule 8, PS-376)",
+                "{}:{}: include! of \"{}\" from OUT_DIR pulls in Rust written by a build script, which no source scan reads; {reason} (ADR 0013 section 3.8 rule 8)",
                 out_dir_include.file, out_dir_include.line, out_dir_include.generated
             ),
         );

@@ -37,7 +37,7 @@
 //! (spec section 3.8.10). The route of each message is asserted. Then the new
 //! device restarts: the test drops every handle and runs the real
 //! `pigeon-cli receive` as a separate process that opens the profile with the
-//! password alone (criterion 3).
+//! password alone.
 //!
 //! No write key is handed from one device to another and no message is composed
 //! from `pigeon-core` primitives: the grants travel inside the messages.

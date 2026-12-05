@@ -37,7 +37,7 @@
 //!   file bans in `crates/sdk/<member configuration>` against the fixture member
 //!   `file-bans`, whose stubs of `pigeon_platform` and `pigeon_store` hold the
 //!   item paths of the block. Whether the paths resolve in the real crates is held
-//!   by the real-workspace test above and by the mutation control M10 of the card.
+//!   by the real-workspace test above and by a mutation control.
 //!   The member configuration file name is taken from `LIST_PATH`.
 //! - `every_sdk_clock_row_fires_on_its_planted_use` (cases 10 to 26): the clock rows of
 //!   the sdk member configuration (the entries whose reason starts with the clock rule
@@ -96,7 +96,7 @@
 //! `clock_rows` (the clock rule rows of the sdk), `seed_rows` (the new-device and seed rows) and
 //! `randomness` (the randomness bans and their fixtures).
 //!
-//! Mutation controls (producer-run): one `[[ban]]` removed from the list fails
+//! Mutation controls (run by hand): one `[[ban]]` removed from the list fails
 //! the first test (list, `planted.txt` and hits differ); a bumped row of
 //! `REVIEWED_PINS` fails the last; an alias or a rename-key entry added to the
 //! list fails the first (alias: no hit) or the parser (rename key).

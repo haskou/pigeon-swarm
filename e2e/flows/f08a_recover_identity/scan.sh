@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F08a: the canary scan (PS-026, PS-692). Functions only, sourced by flow.sh
+# Flow F08a: the canary scan. Functions only, sourced by flow.sh
 # after e2e/harness/flow_scan.sh (scan_place, scan_control, collect_run_output). The seed
 # of the account (in every form of f01_seed_forms, the grid lines included), the
 # seed with the typo and the profile password must be in none

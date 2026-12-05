@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Adversarial fixture (PS-236), a `#![cfg(test)]` inside a macro token tree.
+//! Adversarial fixture: a `#![cfg(test)]` inside a macro token tree.
 
 hide!(#![cfg(test)]);
 hide![#![cfg(test)]];

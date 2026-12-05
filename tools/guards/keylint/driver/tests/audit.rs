@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Negative controls of the audit clippy pass (PS-796 criterion 12): the pass compiles the adapter with
+//! Negative controls of the audit clippy pass: the pass compiles the adapter with
 //! `--cfg pigeon_keys_audit` against the generated configuration, so what the lint-wide suppression of
 //! `src/keys/mod.rs` hides in the normal pass is reported here. Each test runs the real command of
 //! `pigeon_keylint_support::audit` on a scratch copy of `fixtures/audit`.
@@ -134,7 +134,7 @@ fn plant_banned_call(source_file: &Path) {
 fn a_banned_call_in_a_workspace_dependency_is_not_judged_by_the_audit_pass() {
     // The pass checks `src/keys` of the crypto package under the crypto configuration. A path dependency
     // has its own rules and its own configuration; judging it here would fire on the platform crate's own
-    // legitimate calls (PS-868 R1).
+    // legitimate calls.
     let scratch = Scratch::new("audit-dependency");
     let workspace = scratch.workspace("audit");
     plant_banned_call(&workspace.join("crates/platform/src/lib.rs"));
@@ -216,8 +216,8 @@ fn failure_with_gate(name: &str, gate: &str) -> String {
 
 #[test]
 fn a_banned_call_only_in_the_default_feature_branch_is_reported_by_the_default_runs() {
-    // `not(feature = "test-support")` is the shipped product: the test-support runs never compile it
-    // (SL-PS796-r4 N2). Dropping the default runs from the pass makes this test fail.
+    // `not(feature = "test-support")` is the shipped product: the test-support runs never compile it.
+    // Dropping the default runs from the pass makes this test fail.
     let message = failure_with_gate("default", "not(feature = \"test-support\")");
     assert!(message.contains("default dev"), "{message}");
     assert!(message.contains("default release"), "{message}");
@@ -246,7 +246,7 @@ fn a_banned_call_only_in_the_release_branch_is_reported_by_the_release_runs() {
 #[test]
 fn a_banned_call_in_a_unit_test_of_the_adapter_is_reported_by_the_test_support_runs_only() {
     // The default runs lint the library alone, the shipped product; `cfg(test)` code is built by the test
-    // targets, which only the test-support runs lint (PS-964).
+    // targets, which only the test-support runs lint.
     let message = failure_with_gate("unit-test", "test");
     assert!(message.contains("test-support dev"), "{message}");
     assert!(message.contains("test-support release"), "{message}");

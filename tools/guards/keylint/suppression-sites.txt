@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# The reviewed lint-suppression sites of the workspace (PS-833): the one source of truth for which
+# The reviewed lint-suppression sites of the workspace: the one source of truth for which
 # `#[expect(clippy::disallowed_methods)]` and `#[expect(clippy::disallowed_types)]` attributes may exist.
 # Read by the keylint driver and its helper (tools/guards/keylint, KEYLINT_SUPPRESSION_ROWS) and by the
 # lint-suppression scan of tools/guards (include_str!).
 #
 # `row <package> <file> <lint>` is one file; the `site` lines under it are its exact site list:
 # `site <owner path> <node kind> <sha256 of the covered node>`. A new row or site, or a changed digest,
-# needs a technical-director review and a security-lead review: the digest moves with the statement's
+# needs a security review: the digest moves with the statement's
 # text and with what its paths resolve to.
 #
 # The two `gated` lines are the key adapter's audit gate (`cfg_attr(not(pigeon_keys_audit), allow(...))`

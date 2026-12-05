@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F04: the Secret Service sidecar (card PS-023, holder SL-HOLD-PS959 S1 to S3,
-# ADR 0008 section 2.3 rule 5 (d)): its image, its container, the oracle that
-# reads and changes the keyring past the product, and its clean-up. Functions only,
-# sourced by flow.sh. Needs `log`, `die`, `ROOT` and `ART`, the names of flow.sh and
-# `f01_wait_for`.
+# Flow F04: the Secret Service sidecar (ADR 0008 section 2.3 rule 5 (d)): its
+# image, its container, the oracle that reads and changes the keyring past the
+# product, and its clean-up. Functions only, sourced by flow.sh. Needs `log`,
+# `die`, `ROOT` and `ART`, the names of flow.sh and `f01_wait_for`.
 #
 # The sidecar is a test image (e2e/secret-service): `dbus-daemon` and
 # `gnome-keyring-daemon` as uid 65532 on a pinned Debian base, no network, a

@@ -3,7 +3,7 @@
 
     python3 -I tree-hash.py <worktree> <snapshot file>
 
-The producer runs it at the start and at the end of a group run: the two values must be equal, which proves
+A group run runs it at its start and at its end: the two values must be equal, which proves
 that the copy mode of the group-run mutants never wrote the host tree.
 Prints H (full sha256) and writes a snapshot of every changed or untracked path to <snapshot>.
 H covers the HEAD sha, `git diff --binary HEAD` (pinned flags) and, per untracked file read with

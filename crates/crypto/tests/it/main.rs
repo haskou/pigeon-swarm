@@ -16,7 +16,7 @@
 //! `wasm_browser` and `wasm_node` run on `wasm32-unknown-unknown`;
 //! `os_keychain_daemon` is selected by name for the secret-service stage
 //! (`tools/dev/secret-service/run.sh`); `trusted_revocations` is named in the
-//! always-on union of the card-tier recipes (`card_always_on` in the `justfile`); `held_entry_count` is named
+//! always-on union `card_always_on` in the `justfile`; `held_entry_count` is named
 //! by a mutant command.
 
 // `support` and the folders of the modules below stay in `tests/` because the

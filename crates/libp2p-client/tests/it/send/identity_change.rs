@@ -159,8 +159,7 @@ impl Person {
 
     /// The conflict records of this account, signed by the holder of its
     /// seed: the `IdentityDoc` (mode (a)) at version 1 with [`foreign_pq`], and
-    /// a `DeviceList` of the same devices that only those keys verify (finding
-    /// F1).
+    /// a `DeviceList` of the same devices that only those keys verify.
     fn conflict_records(&self) -> (Vec<u8>, Vec<u8>) {
         let records = self
             .profile
@@ -336,7 +335,7 @@ async fn a_real_node_refuses_to_publish_a_conflict_doc() {
     let doc = bob.conflict_doc(2);
 
     // The node that holds Bob's real document, and one that never saw the
-    // account (the first-store attack of F6 mode (a)).
+    // account (the first-store attack with a mode (a) document).
     for at in [&address, &other_address] {
         let mut directory =
             DirectoryClient::new(Libp2pConnector.connect_directory(at).await.unwrap());

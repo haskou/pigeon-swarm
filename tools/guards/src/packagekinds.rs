@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Which locked packages are procedural macros, for [`crate::macrorng`]
-//! (PS-376).
+//! Which locked packages are procedural macros, for [`crate::macrorng`].
 //!
 //! `Cargo.lock` and `cargo metadata --no-deps` cannot say it: the lock has no
 //! target kinds, and `--no-deps` lists only the workspace members. The kind

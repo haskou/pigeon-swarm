@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! [`Rule::RngImpl`](crate::Rule::RngImpl) (PS-243, ADR 0013 section 3.1 rule 2
+//! [`Rule::RngImpl`](crate::Rule::RngImpl) (ADR 0013 section 3.1 rule 2
 //! and section 3.6): no hand-written random-number-generator trait
 //! implementation in product code. A generator written by hand is user-space
 //! generator state or a stand-in source, which is exactly what the
@@ -58,7 +58,7 @@
 //! are all refused. The self type is the tokens after `for`, up to the body or
 //! `where`, with the whitespace taken out (`AbortingRng`, `Wrapper<T>`).
 //!
-//! # Macros, derives and attributes (PS-367)
+//! # Macros, derives and attributes
 //!
 //! The scan does not expand macros, and decides not to: `cargo expand` is not
 //! in the dev image (and installing it needs a Dockerfile change, which forces
@@ -102,7 +102,7 @@
 //!   that writes the `impl` with the trait spelled in its own body
 //!   (`other_crate::make_generators!(Wrapper)`, `#[derive(DeriveGenerator)]`;
 //!   `limits.rs` pins this scan's blindness to it as a pass) is closed one
-//!   level up, by [`crate::macrorng`] (PS-376): a procedural-macro package that
+//!   level up, by [`crate::macrorng`]: a procedural-macro package that
 //!   has `rand_core` in its closure, inside the closure of a member, is
 //!   refused unless `APPROVED_MACRO_PACKAGES` lists it. What stays open there
 //!   is a `macro_rules!` crate (an ordinary library in the lock) and a macro
@@ -112,7 +112,7 @@
 //!   `fs::write`, and a source file that `include!`s it from `OUT_DIR`: the
 //!   text is in no file this scan reads, and the `include!` names no trait;
 //!   `limits.rs` pins both as a pass of this scan) is closed by
-//!   [`crate::buildcode`] (PS-376): a member build script is refused unless
+//!   [`crate::buildcode`]: a member build script is refused unless
 //!   `APPROVED_BUILD_SCRIPTS` lists it, and the `OUT_DIR` files it may include
 //!   are pinned. What a listed script writes stays a review item.
 
@@ -121,8 +121,8 @@ pub use crate::random_sites::{AllowedImpl, RNG_IMPL_SITES, RngImplSite, allowed_
 use crate::lexer::{Token, TokenKind, group_end, tokens};
 use crate::testcode::test_code;
 
-/// The traits a hand-written generator implements, by name: the six of card
-/// PS-243 (`rand_core` 0.6 `RngCore`, `CryptoRng`, `SeedableRng`,
+/// The traits a hand-written generator implements, by name: the first six
+/// (`rand_core` 0.6 `RngCore`, `CryptoRng`, `SeedableRng`,
 /// `block::BlockRngCore`; 0.9 adds `TryRngCore` and `TryCryptoRng`), and the
 /// names the series after them use for the same job, read from the sources in
 /// the cargo registry: `rand_core` 0.10.1 renames the fallible core trait to

@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Pigeon Swarm: e2e flow registry (the flow table of e2e/README.md). One entry per flow
-# F01-F31 (F08 is split into F08a and F08b) plus `skeleton` (PS-016). Checked by
+# F01-F31 (F08 is split into F08a and F08b) plus `skeleton`. Checked by
 # `tools/flows/check_flows.py` (see "Checker rules").
-# Owner: qa-engineer. Each card that implements a flow replaces `test: pending`
-# with the identifier of its test.
+# When the test of a flow is written, its entry replaces `test: pending` with
+# the identifier of that test.
 #
 # Fields of each flow
 #   id         F01..F31 with F08 split into F08a and F08b, or `skeleton`; unique. A flow id
 #              may carry one lower-case suffix letter (the F08 split); F08A is not an id.
 #   title      Title in English, identical to the flow table of e2e/README.md (the checker compares them).
 #   milestone  Milestone (M0..M5) whose gate requires the flow to have a test.
-#   card       Id of the backlog card (studio-internal) that delivers the test.
+#   card       Tracker id of the work item that delivers the test.
 #   test       Identifier of the test, or `pending` while it does not exist.
 #
 # e2e test convention (discovery)
@@ -42,12 +42,11 @@
 #   - a flow of a closed milestone has `test: pending`.
 #
 # Closed milestones
-#   By default, the `closed` list of this file: the milestones whose Gate (PS-019, PS-029,
-#   PS-038, PS-046, PS-057, PS-065) is signed off. A milestone in slices closes only when
-#   the Gate card of its last slice is done (a Gate card of an earlier slice does not close it).
-#   QA updates it as each gate is signed off.
+#   By default, the `closed` list of this file: the milestones whose gate has passed.
+#   A milestone in slices closes only when the gate of its last slice has passed (the
+#   gate of an earlier slice does not close it). The list grows as each gate passes.
 #   It can be overridden: `--closed M0,M1` or `./kw list --json | ... --kw-json -`
-#   (closed = base milestone of the Gate epic card of its last slice in status done).
+#   (closed = base milestone of each gate item of a last slice in status done).
 #
 # Supported YAML subset (the checker uses only the Python standard library):
 # `key: value`, inline lists `[a, b]`, double-quoted strings, full-line comments.

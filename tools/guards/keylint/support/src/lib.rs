@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Compiler-free parts of the key-type lint (PS-796, SL-PS799 holder): the key rows read from
+//! Compiler-free parts of the key-type lint: the key rows read from
 //! `crates/crypto/clippy.toml`, the per-unit reports the driver files, the check that every unit of
 //! every workspace member reported (doctests included).
 //!

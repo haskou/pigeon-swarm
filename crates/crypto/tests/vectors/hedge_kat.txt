@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # ADR 0013 rule 3.8.2 known answers, computed by hedge_kat_openssl.sh (OpenSSL 3.6.3, 2026-10-23); inputs in that script.
-# The root-key and device-auth-key rows carry the process context (start time 1792800000123 ms || counter 5, each u64 BE; PS-746): OpenSSL 4.1.0, 2026-10-29, also checked with Python hmac.
-# The device-auth-key, device-auth-key-nonce and private-prekeys-nonce rows (PS-238): OpenSSL 4.1.0, 2026-10-29, also checked with Python hmac.
-# The seed-nonce row (PS-826): OpenSSL 4.1.0, 2026-10-30, also checked with Python hmac.
-# The os-keychain-value row (PS-211, ADR 0013 row 20; PS-973: with the process context start time 1792800000123 ms || counter 5): OpenSSL 4.1.0, 2026-11-06, also checked with Python hmac.
-# The received-write-key-nonce row (PS-864, ADR 0013 row 30): OpenSSL 4.1.0, 2026-11-01, also checked with Python hmac.
+# The root-key and device-auth-key rows carry the process context (start time 1792800000123 ms || counter 5, each u64 BE): OpenSSL 4.1.0, 2026-10-29, also checked with Python hmac.
+# The device-auth-key, device-auth-key-nonce and private-prekeys-nonce rows: OpenSSL 4.1.0, 2026-10-29, also checked with Python hmac.
+# The seed-nonce row: OpenSSL 4.1.0, 2026-10-30, also checked with Python hmac.
+# The os-keychain-value row (ADR 0013 row 20, with the process context start time 1792800000123 ms || counter 5): OpenSSL 4.1.0, 2026-11-06, also checked with Python hmac.
+# The received-write-key-nonce row (ADR 0013 row 30): OpenSSL 4.1.0, 2026-11-01, also checked with Python hmac.
 root-key = 410e615801c9b31bac166576a89c68bd1ddb7d65b143398386af806d8981319a
 hedge-key = b1e316efcad6870c4cbb86d083160a21c7a28f697ae1d12157963235443c4fc8
 wrap-salt = 4156d44149223a06ea6ce8fa98ff66f2

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Flow F05 (e2e/flows.yaml, PS-023): change the local password, with the real
+# Flow F05 (e2e/flows.yaml): change the local password, with the real
 # `pigeon-cli` in containers against a real `pigeon-node` container (see flow.sh for
 # what each step checks). The profile is on tier T2; the same change on a T1 profile
 # is a step of flow F04.
@@ -15,7 +15,7 @@
 #   E2E_F05_PREFIX=pigeon-f05   name prefix of every container, volume and network of
 #                               the run (`pigeon-` and then lower-case letters, digits
 #                               and hyphens, 30 characters at most). Use
-#                               pigeon-<card>-... when you run it by hand.
+#                               pigeon-<name>-... when you run it by hand.
 #   E2E_SKIP_BUILD=1, E2E_ALLOW_STALE_IMAGES=1, E2E_IMAGE, E2E_CLI_IMAGE,
 #   E2E_ARTIFACTS, E2E_RUN_ID, E2E_CAPTURE_GRACE: as in
 #   e2e/flows/f01_create_identity/run.sh.

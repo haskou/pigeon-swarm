@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow `skeleton` (e2e/flows.yaml, PS-016): two CLIs on different nodes
+# Flow `skeleton` (e2e/flows.yaml): two CLIs on different nodes
 # exchange an end-to-end encrypted payload through a mailbox, with a canary.
 #
 # Sourced by e2e/harness/run.sh, which provides `log`, `pass`, `fail`, `die`,
@@ -9,19 +9,19 @@
 # e2e/harness/canary.sh and covered by the docker-free selftest.
 #
 # What happens (a first message by the intro queue, then a reply and a second
-# message by `Put`, so both routes of PS-503 are asserted on the CLI log):
+# message by `Put`, so both delivery routes are asserted on the CLI log):
 #   1. The harness picks a random payload and two random profile passwords.
 #      A node of its own that takes new identities (the mailbox nodes of the
 #      harness do not) is started on the same network, and each CLI makes its
-#      account and profile with `create-identity` (PS-411): the flow plays the
+#      account and profile with `create-identity`: the flow plays the
 #      user, types the password and retypes the asked seed group, and keeps the
 #      seed shown on standard output, which it only needs for the canary. The
-#      profile keeps the seed sealed in itself (PS-826), so `send` and `receive`
-#      below open it with the password alone (PS-698): they read no seed. The
+#      profile keeps the seed sealed in itself, so `send` and `receive`
+#      below open it with the password alone: they read no seed. The
 #      payload, the passwords and the seeds exist only in shell variables of
 #      this script and travel into the CLI containers on standard input: never
 #      in a file of a scanned place, an argument or an environment variable.
-#      Each CLI has its profile on its own named volume at /profile (PS-415),
+#      Each CLI has its profile on its own named volume at /profile,
 #      owned by the image's uid 65532; the harness removes the volumes at the
 #      end.
 #   2. CLI "b" (on the identity node, which also holds its mailbox and its intro
@@ -29,12 +29,12 @@
 #      volume and waits for a message.
 #   3. CLI "a" reads the card, proves the account it names through the
 #      directory of the node the card names, fetches b's device list and bundle
-#      there, starts a device-bound libsignal session (PS-438) and leaves the
-#      encrypted first message in the intro queue of b's device (PS-503: a has
+#      there, starts a device-bound libsignal session and leaves the
+#      encrypted first message in the intro queue of b's device (a has
 #      no write grant of b yet, so there is no `Put`; the CLI log of a says
 #      `route="intro"`). a also writes its own card. The card is the out-of-band
 #      channel of the skeleton: the CLI has no directory lookup of its own yet
-#      (the DHT discovery is a later card). Replication between nodes is not part
+#      (DHT discovery is not built yet). Replication between nodes is not part
 #      of the skeleton, which is why the card names the node that holds the
 #      records, the mailbox and the intro queue of b.
 #   4. b reads its intro queue, decrypts (decrypt-then-bind), compares with the
@@ -58,7 +58,7 @@
 #   4c. Around the sends of 4a and 4b the harness copies the identity node's /data
 #      (a named volume, so `docker cp` reads it) before the send, after it and
 #      before the receiver reads, and after the read: the stored blob must be on
-#      the disk before the confirm and gone after it (PS-171, derived.sh). The
+#      the disk before the confirm and gone after it (derived.sh). The
 #      two messages carry filler, so their blobs are of the 13 KiB bucket.
 #   4d. CLI r recovers the seed of a against the identity node into its own
 #      profile (the run must succeed: a recovered profile is on the scanned disk),
@@ -98,7 +98,7 @@ SK_CLI_B_READ="$SK_PREFIX-cli-b-read"
 SK_PROFILE_A="$SK_PREFIX-profile-a"
 SK_PROFILE_B="$SK_PREFIX-profile-b"
 SK_PROFILE_CONTROL="$SK_PREFIX-profile-control"
-# The names, the sizes and the checks of the stored blob and of the derived keys (PS-171).
+# The names, the sizes and the checks of the stored blob and of the derived keys.
 # shellcheck source=derived.sh
 . e2e/flows/skeleton_two_cli_roundtrip/derived.sh
 SK_COLLECT="$SK_PREFIX-collect"
@@ -289,7 +289,7 @@ sk_create_identity() {
   : >"$sci_dir/stderr"
   mkfifo "$sci_dir/stdin" || die "skeleton: cannot make a fifo in $sci_dir (reason above)"
   # Standard output is a file the flow reads the seed from: create-identity
-  # needs the flag for that (PS-409).
+  # needs the flag for that.
   docker run -i --name "$SK_CLI_ID" --network "$NETWORK" \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     --pids-limit 128 --memory "$SK_CLI_MEMORY" -v "$sci_volume:/profile" -v "$SK_VOLUME:/share" "$SK_CLI_IMAGE" \

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Case 2 of SL-HOLD-PS868: a closure.
+//! A spelling of a banned file call: a closure.
 
 use std::path::Path;
 

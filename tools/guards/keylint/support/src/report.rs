@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The record every driver run files for the unit it analysed. A cargo run that skips a fresh unit
-//! files nothing, and the coverage check turns a missing record into a failure (SL-PS799 holder,
-//! FAIL CLOSED: unit coverage).
+//! files nothing, and the coverage check turns a missing record into a failure: unit
+//! coverage fails closed.
 
 use crate::suppressions::SuppressionSection;
 use serde::{Deserialize, Serialize};
@@ -31,7 +31,7 @@ pub struct UnitReport {
     /// files of `src/keys` and the call sites of the expansions the compiler recorded there.
     #[serde(default)]
     pub adapter: Option<AdapterSites>,
-    /// The facts of the suppression-site rule (PS-833). Required: a record without the section is
+    /// The facts of the suppression-site rule. Required: a record without the section is
     /// malformed, so a driver that forgot to file it fails the run instead of passing silently.
     pub suppressions: SuppressionSection,
 }

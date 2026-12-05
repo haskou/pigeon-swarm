@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Sourced by ./dev (POSIX sh) and by tools/dev/scratch-mount-selftest.sh (card PS-147).
+# Sourced by ./dev (POSIX sh) and by tools/dev/scratch-mount-selftest.sh.
 # Validates DEV_SCRATCH, the optional read-only probe directory that ./dev
 # mounts at /scratch. The mount is always `:ro`; there is no read-write mode.
 

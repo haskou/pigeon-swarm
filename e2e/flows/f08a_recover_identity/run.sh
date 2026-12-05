@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Flow F08a, identity part (e2e/flows.yaml, PS-026, PS-692): a new device recovers
+# Flow F08a, identity part (e2e/flows.yaml): a new device recovers
 # an existing account from its seed, with the real `pigeon-cli` binary in a
 # container against a real `pigeon-node` container, with real seeds, records,
 # signatures and profiles. The SDK cases of the same flow (a stale list, a
@@ -16,7 +16,7 @@
 #   E2E_F08_PREFIX=pigeon-f08   name prefix of every container, volume and
 #                               network of the run (`pigeon-` and then lower-case
 #                               letters, digits and hyphens, 30 characters at
-#                               most). Use pigeon-<card>-... when you run it by
+#                               most). Use pigeon-<name>-... when you run it by
 #                               hand.
 #   E2E_SKIP_BUILD=1, E2E_ALLOW_STALE_IMAGES=1, E2E_IMAGE, E2E_CLI_IMAGE,
 #   E2E_ARTIFACTS, E2E_RUN_ID, E2E_CAPTURE_GRACE: as in

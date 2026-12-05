@@ -13,7 +13,7 @@
 
 Amended 2026-11-16: standard form; amendment table and mutation line removed; open point O1.
 Amended 2026-11-22: section 3.1: the third-party notices file of each Linux binary is part of the release contents.
-Amended 2026-12-05: section 1 states the repository as of 2026-12-05; studio wording is replaced by "release owner"; open point O1 closed (section 1 updated); no value changed.
+Amended 2026-12-05: section 1 states the repository as of 2026-12-05; the person who decides and signs a release is called the release owner; open point O1 closed (section 1 updated); no value changed.
 
 ## 1. Context
 
@@ -331,7 +331,7 @@ Negative / accepted:
 - Developer identity is public in the stores (legal name, address in the EU for traders). It is a privacy cost for the
   person behind the project, so it is decided by the release owner (Q3), not by engineering.
 
-## 8. Follow-ups (proposed; the project owner decides)
+## 8. Follow-ups (proposed)
 
 | # | Work | Notes |
 |---|---|---|

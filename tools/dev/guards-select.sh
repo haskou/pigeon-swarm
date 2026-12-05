@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Card-tier guard selector behind `just guards-card` (card PS-917, SL-HOLD-PS917 ACCEPTED-FORM and
-# CORRECTION). Runs each family of `just guards` only when the files a card changed can turn it red.
+# Card-tier guard selector behind `just guards-card`. Runs each family of `just guards` only when
+# the files a card changed can turn it red.
 #
 # The three families, in the order `just guards` runs them (the recipes are in the justfile, every
 # cargo line stays there):
@@ -16,7 +16,7 @@
 # of its row, and a path that matches no row selects every family. A row names what a file can
 # change; it never names a shape to exclude, so a new kind of file costs time, never coverage.
 #
-# Inside the keylint family a second closed table (`gs_keylint_stages_for_path`, card PS-1395) selects the
+# Inside the keylint family a second closed table (`gs_keylint_stages_for_path`) selects the
 # stages `selftest` and `audit` by the same changed set; every other stage of the lint runs on every
 # card. The run passes `KEYLINT_STAGES` and `KEYLINT_RESULT` to `just guards-keylint` itself and is green only
 # for the result that those two promise (`gs_run_keylint`); the gate never selects.
@@ -25,8 +25,8 @@
 # that `.gitignore` files do not hide (`--exclude-per-directory`, not `--exclude-standard`:
 # `.git/info/exclude` and `core.excludesFile` are the contributor's own files and must not hide a
 # change). The card base (`gs_card_base`) is `branch.<branch>.pigeonBase` of the branch HEAD is on: the
-# main commit whose content the card tree carries, written by the producer at the cut and at each
-# refresh (SL-HOLD-PS1228 D1). There is no refs/heads/main fallback: the milestone branch runs far
+# main commit whose content the card tree carries, written when the tree is cut and at each
+# refresh. There is no refs/heads/main fallback: the milestone branch runs far
 # ahead of main, and a merge base with main counts every commit since as the card's. Every family runs
 # when the set cannot be trusted: no git, a git call that fails, not a repository, another repository
 # around this tree, a detached HEAD, a pigeonBase that is unset, not a full commit id, not a commit or
@@ -43,7 +43,7 @@
 # Output: base sha, changed count, one RAN or SKIP line per family (paths only, never git
 # configuration, remote URLs or git's own messages), then the seconds per family.
 #
-# The cross-namespace reminder (card PS-988, review SL-PS982 finding F-B). The test of the Secret Service
+# The cross-namespace reminder. The test of the Secret Service
 # adapter against a bus in another pid namespace (`tools/dev/secret-service/cross-ns.sh`, ADR 0008 section
 # 2.7) needs CAP_SYS_ADMIN and the docker socket, so it is a host step and no recipe runs it. The selector
 # is the one place of the card tier that sees the changed paths, so it prints a REMIND line (at the start,
@@ -59,7 +59,7 @@
 # Docker-free self-test: bash tools/dev/guards-select-selftest.sh (first step of `just guards-card`).
 
 # Crates whose source can invalidate the ban rows that member clippy.toml files name
-# (CORRECTION F5): the owner of every `pigeon_<x>::` path in a member clippy.toml. A self-test
+# the owner of every `pigeon_<x>::` path in a member clippy.toml. A self-test
 # compares this list with the files in both directions (`gs_check_owner_list`).
 GS_OWNER_CRATES="core crypto platform sdk store"
 
@@ -69,7 +69,7 @@ GS_MEMBER_DIRS="crates/proto crates/crypto crates/store crates/net crates/core c
 # The git location variables that could point the selector at another repository or index.
 GS_LOCATION_VARIABLES="GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR"
 
-# The parts of the selector (card PS-1406, SL-HOLD-1406), one literal source line each: tools/dev/guards-select/ holds the path tables,
+# The parts of the selector, one literal source line each: tools/dev/guards-select/ holds the path tables,
 # the e2e host step, the changed set, the group run and its run names; this file holds the family selection, the report, the self-check
 # of the lists and `gs_main`. A part that cannot be read refuses the whole file (`return` when the recipes and the self-test source it,
 # `exit` when it runs directly), never a selector with a function missing. Each part is in canonical form: its code lines are the bash reprint
@@ -86,7 +86,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/guards-select/changed.sh" || return 1 2>/
 source "$(dirname "${BASH_SOURCE[0]}")/guards-select/group.sh" || return 1 2>/dev/null || exit 1
 # shellcheck source=tools/dev/guards-select/run-evidence.sh
 source "$(dirname "${BASH_SOURCE[0]}")/guards-select/run-evidence.sh" || return 1 2>/dev/null || exit 1
-# The stages of the key-type lint inside the family `keylint` (card PS-1395, SL-HOLD-SPEED2): their own file, one source line.
+# The stages of the key-type lint inside the family `keylint`: their own file, one source line.
 # shellcheck source=tools/dev/guards-select-keylint.sh
 source "$(dirname "${BASH_SOURCE[0]}")/guards-select-keylint.sh" || return 1 2>/dev/null || exit 1
 

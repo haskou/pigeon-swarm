@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Macros of the same crate written outside `src/keys` (criterion 16, SL-PS796-r5): the adapter may use
+//! Macros of the same crate written outside `src/keys`: the adapter may use
 //! no macro written in its own crate, whatever scope the macro reaches the adapter through.
 
 pub fn sibling_export() -> u8 {

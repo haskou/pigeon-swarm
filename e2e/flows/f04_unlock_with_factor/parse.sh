@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F04 (and F05): the pure, docker-free functions of the flows (card PS-023).
+# Flow F04 (and F05): the pure, docker-free functions of the flows.
 # Sourced by the run.sh of both flows and by selftest.sh; functions only. They read
 # what the CLI, the profile files and the oracle of the Secret Service sidecar
 # write; the parsers of F01 (f01_seed, f01_account_id, f01_asked_group, f01_answer)
@@ -154,7 +154,7 @@ f04_anonymous_mounts() {
 }
 
 # f04_isolation_problem <pid mode> <ipc mode> <actual mounts> <expected mounts>:
-# the verdict on one CLI run's container (ruling SL-ASK-PS023). Exit 0 when its pid
+# the verdict on one CLI run's container. Exit 0 when its pid
 # mode is empty (its own namespace) and its ipc mode is empty or `private`, and
 # its mounts are the expected ones, line for line in any order. Otherwise prints
 # the reason and exits 1. The mounts are `type name destination writable` lines.

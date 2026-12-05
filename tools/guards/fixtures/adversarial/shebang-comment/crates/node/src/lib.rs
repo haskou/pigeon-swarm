@@ -1,6 +1,6 @@
 #!/usr/bin/env pigeon /*
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Adversarial fixture (PS-242): the first line is a shebang that opens a
+//! Adversarial fixture: the first line is a shebang that opens a
 //! comment for a lexer that does not strip it. Everything below is code.
 
 mod attribute_plain;

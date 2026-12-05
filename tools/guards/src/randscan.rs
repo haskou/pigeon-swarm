@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Finds randomness that is not the OS CSPRNG in non-test Rust code (ADR
-//! 0001 rule 9, amendment A3; PS-130, PS-146, PS-236): in every crate, a
+//! 0001 rule 9, amendment A3): in every crate, a
 //! random value with a security role comes from the OS generator of the
 //! crate's `rand` series (`rand::rngs::SysRng`; `rngs::OsRng` of `rand` 0.9
 //! in `pigeon-crypto`), never from `ThreadRng`, `rand::rng()`,
@@ -23,7 +23,7 @@
 //!   would hide a later bare `random()` or `r::random()` behind another
 //!   name: fail closed. So is `extern crate rand as name;`.
 //!
-//! Also reported (PS-146), by name wherever it appears in code:
+//! Also reported, by name wherever it appears in code:
 //! - a generator that is not the OS CSPRNG whatever its seed: `SmallRng`
 //!   and the `Xoshiro*`, `Xoroshiro*`, `Pcg*`, `Lcg*`, `Mcg*` and `XorShift*`
 //!   families ([`NON_OS_RNG_NAMES`], [`NON_OS_RNG_PREFIXES`]);

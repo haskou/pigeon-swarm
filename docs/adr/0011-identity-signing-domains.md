@@ -452,9 +452,8 @@ impossible.
 
 #### 2.6.3 The bound reply session CB1
 
-Status: **Accepted (a security review inside the project and a spike; no external review yet). Custom construction (CW1): the
-review was by a project reviewer who is not its author; no CRITICAL, HIGH or MEDIUM finding is open, and its LOW findings are
-applied.** Primitives: libsignal `XEdDSA` through `DeviceAuthKey::sign` and `DeviceAuthPublicKey::verify`. No new
+Status: **Accepted (a security review inside the project, independent of the author, and a spike; no external review yet).
+Custom construction (CW1): no CRITICAL, HIGH or MEDIUM review finding is open, and its LOW findings are applied.** Primitives: libsignal `XEdDSA` through `DeviceAuthKey::sign` and `DeviceAuthPublicKey::verify`. No new
 primitive, no new key, no new randomness: the signature randomness is row 15 of ADR 0013 (hedged by libsignal), so ADR
 0013 does not change.
 

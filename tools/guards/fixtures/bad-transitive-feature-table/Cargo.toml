@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (PS-237): pigeon-node enables rusqlite's SQLCipher feature through its
+# Guard fixture: pigeon-node enables rusqlite's SQLCipher feature through its
 # [features] table: a plain `rusqlite/<feature>` value. Only pigeon-store may.
 [workspace]
 resolver = "3"

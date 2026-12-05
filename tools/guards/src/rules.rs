@@ -11,7 +11,7 @@
 pub const CRYPTO_CRATE: &str = "pigeon-crypto";
 
 /// The only crate (with [`WIN32_CRATE`]) allowed to contain platform `cfg` in its sources and
-/// build script. Every other workspace member is scanned (spec §2.2, handbook: "only `platform` has platform `cfg`").
+/// build script. Every other workspace member is scanned (spec §2.2; ADR 0004: only `platform` may hold platform `cfg`).
 pub const PLATFORM_CRATE: &str = "pigeon-platform";
 
 /// The one crate that holds every Win32 `unsafe` call (ADR 0004 section 11): with
@@ -41,7 +41,7 @@ pub const CRATES_IO_SOURCE: &str = "registry+https://github.com/rust-lang/crates
 pub const RAND_PACKAGE: &str = "rand";
 
 /// The clippy lints that carry the crate-local `disallowed-methods` and
-/// `disallowed-types` lists (PS-098, ADR 0002 section 2.4): suppressing one
+/// `disallowed-types` lists (ADR 0002 section 2.4): suppressing one
 /// silences every entry of the list at once.
 pub const GUARDED_LINTS: &[&str] = &["disallowed_methods", "disallowed_types"];
 
@@ -82,13 +82,13 @@ pub fn is_guarded_group(name: &str) -> bool {
 /// The cargo feature that compiles the negative-control examples of the
 /// `clippy.toml` of a crate in [`NEGATIVE_CONTROL_CRATES`]. They must not
 /// compile, so no manifest, script or config outside those crates' own
-/// definition may enable it (PS-098); only the crate's
+/// definition may enable it; only the crate's
 /// `tests/clippy_disallowed.rs` does, on the command line.
 pub const NEGATIVE_CONTROL_FEATURE: &str = "lint-negative-controls";
 
 /// The crates whose manifest may define [`NEGATIVE_CONTROL_FEATURE`] and name
-/// it in the `required-features` of an `[[example]]`: `pigeon-crypto` (PS-098)
-/// and `pigeon-sdk` (PS-816, the fixture of its `clippy.toml` ban of the own
+/// it in the `required-features` of an `[[example]]`: `pigeon-crypto`
+/// and `pigeon-sdk` (the fixture of its `clippy.toml` ban of the own
 /// list signer). A closed list: a third crate is a reviewed change here. The
 /// definition in every crate but `pigeon-crypto` must be exactly
 /// `lint-negative-controls = []`, so it cannot pull a dependency or a feature
@@ -111,7 +111,7 @@ pub const SUPPRESSING_ATTRIBUTES: &[&str] = &["allow", "expect", "warn"];
 
 /// The cfg whose negation gates the key adapter's suppression: the audit clippy pass of
 /// `just guards` sets it (`--cfg pigeon_keys_audit`) and so sees the adapter without the
-/// suppression (PS-796, ADR 0001 PS-785 amendment). It is declared in the root `Cargo.toml`
+/// suppression (ADR 0001). It is declared in the root `Cargo.toml`
 /// (`unexpected_cfgs`), and the keylint driver refuses it anywhere in `src/keys` but this one
 /// attribute.
 pub const AUDIT_CFG: &str = "pigeon_keys_audit";
@@ -138,7 +138,7 @@ pub const THREAD_RNG_FUNCTIONS: &[&str] = &[
 ];
 
 /// Generators that are not the OS CSPRNG whatever their seed (ADR 0001 rule
-/// 9, amendment A3 as extended by PS-146 and PS-236): `SmallRng` is a fast
+/// 9, amendment A3): `SmallRng` is a fast
 /// non-crypto generator and `StepRng` (`rand` 0.9 `rngs::mock`, deprecated
 /// but public) returns a fixed arithmetic sequence; both are exactly named
 /// here; the families are matched by prefix in [`NON_OS_RNG_PREFIXES`].
@@ -191,7 +191,7 @@ pub const OS_GENERATOR_NAMES: &[&str] = &["OsRng", "SysRng"];
 /// system without naming `OsRng` or `SysRng`: `from_os_rng` and
 /// `try_from_os_rng` (`rand_core` 0.9, so `rand` 0.9) and `from_entropy`
 /// (`rand_core` 0.6). They are OS draws that no draw site lists, so they are
-/// refused in every non-test file, the sites included (PS-242).
+/// refused in every non-test file, the sites included.
 pub const OS_SEEDING_FUNCTIONS: &[&str] = &["from_os_rng", "try_from_os_rng", "from_entropy"];
 
 /// The `getrandom` package, whose crate name and every manifest rename
@@ -208,7 +208,7 @@ pub fn draw_site(crate_name: &str, file: &str) -> Option<&'static DrawSite> {
 }
 
 /// Package names that `deny.toml` bans as direct dependencies of our crates
-/// (PS-146): non-cryptographic generators that must never supply a security
+/// (ADR 0001 rule 9, A3): non-cryptographic generators that must never supply a security
 /// value. Three stay allowed below one third-party parent each (see the root
 /// `deny.toml`): `fastrand` below `tempfile` (file names), `rand_pcg` below
 /// `quinn-proto` and `rand_xorshift` below `proptest`. The others are not in

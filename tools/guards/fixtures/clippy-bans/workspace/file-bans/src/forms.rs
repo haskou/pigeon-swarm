@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Case 1 of SL-HOLD-PS868 and case 3 of SL-HOLD-PS967 8/6: the 31 forms of the
-//! PS-868 block and the 5 of the PS-967 block (the fourth of card PS-843, the
-//! fifth of card PS-1338), one function each, in the order of
+//! The planted uses of the sdk file bans: the 31 forms of the `file bans` block
+//! and the 5 forms of the `attempt bans` block of `crates/sdk/clippy.toml`, one
+//! function each, in the order of
 //! `file-bans-planted.txt`.
 
 use std::fs::{self, DirBuilder, File, OpenOptions};

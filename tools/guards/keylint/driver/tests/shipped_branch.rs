@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The shipped branch (PS-964, SL-HOLD-PS964 F2): the adapter crate has a dev-dependency on itself with the
+//! The shipped branch: the adapter crate has a dev-dependency on itself with the
 //! feature `test-support`, so every run that builds a dev unit (the workspace runs) compiles the library with
 //! the feature on and removes `cfg(not(feature = "test-support"))`. Only a build of the library alone
 //! compiles the shipped branch, and the product rows run the key rule on it.

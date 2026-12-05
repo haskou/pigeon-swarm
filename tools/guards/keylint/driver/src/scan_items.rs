@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The types an item declares, outside the adapter (SL-PS799 holder, RULE, per item): fields, aliases,
+//! The types an item declares, outside the adapter, per item: fields, aliases,
 //! constants, statics, associated types, function signatures, `impl` headers, generic defaults,
 //! where-clauses and the hidden types of `impl Trait`.
 

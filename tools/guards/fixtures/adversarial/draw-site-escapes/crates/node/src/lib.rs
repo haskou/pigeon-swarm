@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Adversarial fixture (PS-242), a crate that has the node's draw site.
+//! Adversarial fixture: a crate that has the node's draw site.
 
 mod nonce_source;
 

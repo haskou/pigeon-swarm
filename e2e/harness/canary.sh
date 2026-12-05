@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Pure functions of the skeleton e2e flow (PS-016): the canary scan and the
+# Pure functions of the skeleton e2e flow: the canary scan and the
 # parsers of the flow. Sourced by run.sh and by selftest.sh; nothing here talks
 # to Docker, so selftest.sh proves with fixed inputs that each one fails on the
 # silent-pass cases (and checks-buggy.sh plants a bug in each).
@@ -108,7 +108,7 @@ canary_patterns_file() {
   done
 }
 
-# ---- Binary canaries (PS-171) -------------------------------------------------
+# ---- Binary canaries ---------------------------------------------------------
 # A derived key is bytes, not text: it can hold 0x00 and 0x0a, which no pattern
 # line of canary_scan can carry. These functions take the secret as HEX (the
 # bytes never pass through a shell variable or an argument) and build every form
@@ -309,7 +309,7 @@ canary_scan_all() {
   return 0
 }
 
-# ---- The stored blob on the node's disk (PS-171) -------------------------------
+# ---- The stored blob on the node's disk --------------------------------------
 # The node keeps a stored blob (ciphertext) in a SQLite file, so its bytes are
 # unknown to the harness. What the harness can know is that a send of a message
 # of a padded size adds at least that many bytes of fresh, non-zero content to
@@ -406,7 +406,7 @@ ck_payload_match_ok() {
 }
 
 # ck_profile_files_ok <directory> <profile name>: a copy of a CLI profile volume
-# holds the two files of a profile (PS-392), each with content: the SQLCipher
+# holds the two files of a profile, each with content: the SQLCipher
 # database `<name>` and the key file `<name>.rootkey`. A scan of a volume that
 # came back empty proves nothing, so the flow asserts this before it trusts the
 # canary scan of the profile files. The name is one file name and nothing else:

@@ -6,7 +6,7 @@ use pigeon_keylint_support::rows::{self, KeyPath};
 use std::path::PathBuf;
 
 /// The module of the adapter crate that is the only place for key types, and the directory name next
-/// to the crate root file that must hold its source (PS-785 A2, SL-PS799 holder, INSIDE). Which unit is
+/// to the crate root file that must hold its source. Which unit is
 /// the adapter crate is decided by package, entry and path, not by name: `pigeon_keylint_support::location`.
 pub const ADAPTER_MODULE: &str = "keys";
 
@@ -42,7 +42,7 @@ pub struct Settings {
     pub key_paths: Vec<KeyPath>,
     /// The text of the table of reviewed suppression sites (`KEYLINT_SUPPRESSION_ROWS`).
     pub rows_text: String,
-    /// The table parsed from [`Self::rows_text`] (PS-833).
+    /// The table parsed from [`Self::rows_text`].
     pub table: Table,
     /// `KEYLINT_BUILD`: `workspace`, `product` or `fixture`. Required, so a missing variable fails.
     pub build_kind: BuildKind,

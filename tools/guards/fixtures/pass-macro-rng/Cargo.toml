@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (PS-376, ADR 0013 section 3.8 rule 8): packages that reach rand_core and must pass.
+# Guard fixture (ADR 0013 section 3.8 rule 8): packages that reach rand_core and must pass.
 # - hax-lib-macros 0.3.7: a procedural macro with rand_core in its closure that the approved list names;
 # - lookalike-derive: a procedural macro with no rand_core in its closure;
 # - rand and rules-gen: ordinary libraries that depend on rand_core (rules-gen stands for a macro_rules!

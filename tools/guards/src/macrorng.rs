@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! [`Rule::MacroRng`] (PS-376, ADR 0013 section 3.8 rule 8): no procedural
+//! [`Rule::MacroRng`] (ADR 0013 section 3.8 rule 8): no procedural
 //! macro package that has `rand_core` in its own dependency closure may be in
 //! the resolved closure of a workspace member, unless it is listed in
 //! [`APPROVED_MACRO_PACKAGES`].
@@ -86,8 +86,8 @@ pub struct ApprovedMacroPackage {
 }
 
 /// Every procedural-macro package of the real workspace that has `rand_core`
-/// in its closure. Starts with what the lock holds today (PS-376); an
-/// addition is reviewed by the technical director and the security lead.
+/// in its closure. Starts with what the lock holds today; an addition is
+/// a security review point.
 pub const APPROVED_MACRO_PACKAGES: &[ApprovedMacroPackage] = &[ApprovedMacroPackage {
     package: "hax-lib-macros",
     version: "0.3.7",
@@ -187,7 +187,7 @@ fn path_to(
 /// means at least one dependency entry of it leads to a `rand_core` package.
 /// A package that only *is named* like `rand_core` does not count: a macro
 /// called `rand_core_derive` is checked exactly like `evil-derive` (the name
-/// is not a safe harbour, PS-376 rework), while a `rand_core_derive` with no
+/// is not a safe harbour), while a `rand_core_derive` with no
 /// dependency below it has nothing to name the trait with.
 fn reaches_beyond_itself(graph: &Graph<'_>, reaches: &[bool], package: usize) -> bool {
     graph.edges()[package]

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Flow F04 (e2e/flows.yaml, PS-023): unlock a profile with the password and the
+# Flow F04 (e2e/flows.yaml): unlock a profile with the password and the
 # factor, and a wrong factor fails, with the real `pigeon-cli` in containers
 # against a real `pigeon-node` container and a REAL Secret Service in a sidecar
 # container (e2e/secret-service; see flow.sh for what each step checks).
@@ -17,7 +17,7 @@
 #                               the run (`pigeon-` and then lower-case letters, digits
 #                               and hyphens, 30 characters at most; the sidecar's
 #                               names add `-keyring`, `-bus` and `-keyring-home`). Use
-#                               pigeon-<card>-... when you run it by hand.
+#                               pigeon-<name>-... when you run it by hand.
 #   E2E_KEYRING_IMAGE=pigeon-e2e-secret-service:e2e   tag of the sidecar image.
 #   E2E_SKIP_BUILD=1, E2E_ALLOW_STALE_IMAGES=1, E2E_IMAGE, E2E_CLI_IMAGE,
 #   E2E_ARTIFACTS, E2E_RUN_ID, E2E_CAPTURE_GRACE: as in

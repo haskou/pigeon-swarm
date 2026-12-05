@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The exact-version pin table of `Rule::ClippyBans` (PS-748, ADR 0012 section
+//! The exact-version pin table of `Rule::ClippyBans` (ADR 0012 section
 //! 2.8 condition 10), read from the packages of `Cargo.lock`.
 
 use super::LockedPackage;
@@ -29,12 +29,12 @@ pub struct PinRow {
 const LIBSIGNAL_SOURCE: &str = "git+https://github.com/signalapp/libsignal?rev=b2a5c30f3245c1bcad04b27b1e752a38321c793d#b2a5c30f3245c1bcad04b27b1e752a38321c793d";
 
 /// The packages that carry an all-methods or generated clippy entry set, at
-/// the versions whose methods were read (PS-748, ADR 0012 section 2.8
+/// the versions whose methods were read (ADR 0012 section 2.8
 /// condition 10). A set that bans "every method of X" is only as complete as
 /// the version it was read from: a new upstream method would be callable
 /// unread. A bump therefore fails `Rule::ClippyBans` until the person who
 /// bumps has read the new version's methods against the entries (and the
-/// generated block, PS-771) and changed the row here.
+/// generated block) and changed the row here.
 ///
 /// `argon2` and `password-hash` carry the five method entries of ADR 0002
 /// section 2.4 (`hash_password_into`, `fill_memory` and the three `password_hash`
@@ -43,13 +43,13 @@ const LIBSIGNAL_SOURCE: &str = "git+https://github.com/signalapp/libsignal?rev=b
 /// `digest`, `sha2`, `hkdf`, `hmac`, `rand`, `rand_core`, `getrandom`, `tokio`,
 /// `web-sys` and `libsignal-protocol` are pinned ahead of the generated entry sets that later rows add,
 /// so no entry set lands over an unpinned version. `libsignal-core` and `libsignal-protocol` carry the
-/// key bans of PS-785 (generated from their rustdoc JSON by `key-bans/generate.py`): a
+/// key bans generated from their rustdoc JSON by `key-bans/generate.py`: a
 /// bump of either fails until the set is generated again. `libc`, `rustix` and
 /// `rand_pcg` carry the operating-system entry points and the generator
 /// constructors of the randomness bans (ADR 0013 section 3.1 rule 4), read at
 /// these versions.
 pub const REVIEWED_PINS: &[PinRow] = &[
-    // PS-839 (holder SL-HOLD-PS839-r2 item 8): the entry points of the `zbus` rows of
+    // The entry points of the `zbus` rows of
     // `crates/platform/clippy.toml` were read at these versions.
     PinRow {
         package: "zbus",

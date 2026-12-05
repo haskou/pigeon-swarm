@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Adversarial fixture: the former draw site of the node, none since PS-774;
+//! Adversarial fixture: the former draw site of the node, which has none now;
 //! every name of `SysRng` in it is reported, the alias is not followed.
 
 use rand::{TryRng as _, rngs::SysRng};

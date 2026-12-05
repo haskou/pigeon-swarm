@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of the key-type lint image selection (card PS-796): tools/dev/keylint-image.sh
+# Docker-free self-test of the key-type lint image selection: tools/dev/keylint-image.sh
 # and its use in ./dev. Run: bash tools/dev/keylint-image-selftest.sh   (exit 0 = every check holds)
 #
 # A fake `docker` answers `image inspect` from a file. Every check also runs against a planted copy

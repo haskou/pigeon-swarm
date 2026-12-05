@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `deny.toml` bans the small non-cryptographic generators as dependencies
-//! of our crates (PS-146; ADR 0001 rule 9, A3). The policy files are read
+//! of our crates (ADR 0001 rule 9, A3). The policy files are read
 //! and also run: `cargo deny check bans` on scratch workspaces whose crates
 //! are path stubs named after the banned packages (cargo-deny bans by name,
 //! so no registry or network is needed), with a positive control that must
@@ -26,9 +26,9 @@ const WRAPPED: &[(&str, &str)] = &[
 /// `[[bans.deny]]` entries of the root `deny.toml` that are not about
 /// generators: the dependency-policy rows of `tests/deny_dependency_policy.rs`; `libcrux-ml-dsa`, the second ML-DSA implementation (ADR 0012
 /// section 2.8 condition 2, `tests/deny_ml_dsa_bans.rs`), and `clap_derive`
-/// (PS-837: no derive-generated lint suppression over user code), tested at the
-/// end of this file; and the T1 store crates and `zbus` of PS-839 (ADR 0008 section
-/// 2.3 rule 5, `tests/deny_t1_store_bans.rs`); and `tokio-stream` (PS-765: its
+/// (no derive-generated lint suppression over user code), tested at the
+/// end of this file; and the T1 store crates and `zbus` (ADR 0008 section
+/// 2.3 rule 5, `tests/deny_t1_store_bans.rs`); and `tokio-stream` (its
 /// `IntervalStream` hands out a tokio `Instant` past the clock rule of the sdk), tested
 /// below `clap_derive`.
 const NOT_RNG_BANS: &[&str] = &[
@@ -254,7 +254,7 @@ fn a_crate_without_banned_dependencies_passes_cargo_deny() {
     }
 }
 
-/// PS-837: the root policy bans the crate `clap_derive` itself, so a direct
+/// The root policy bans the crate `clap_derive` itself, so a direct
 /// dependency on it fails even without the `derive` feature of `clap`.
 #[test]
 fn a_direct_dependency_on_clap_derive_fails_cargo_deny() {
@@ -271,7 +271,7 @@ fn a_direct_dependency_on_clap_derive_fails_cargo_deny() {
     );
 }
 
-/// PS-765 (SL-HOLD-PS765 H4): the root policy bans the crate `tokio-stream`, so a direct
+/// The root policy bans the crate `tokio-stream`, so a direct
 /// dependency on it fails; the crate is not in the lockfile today, so the ban is the only
 /// control of the clock rule over its `IntervalStream`.
 #[test]
@@ -310,7 +310,7 @@ fn tokio_util_user(scratch: &Scratch, features: &[&str]) {
     );
 }
 
-/// PS-765 (SL-HOLD-PS765 H4b): the root policy denies the `time` feature of `tokio-util`,
+/// The root policy denies the `time` feature of `tokio-util`,
 /// whose `DelayQueue::deadline` and `Expired::deadline` read a clock past every row of the
 /// clock rule; asking for it fails with the feature-ban error.
 #[test]
@@ -346,7 +346,7 @@ fn a_tokio_util_without_the_time_feature_passes_cargo_deny() {
     );
 }
 
-/// PS-837: the features of `clap` that switch the derive macros on, as the
+/// The features of `clap` that switch the derive macros on, as the
 /// `[[bans.features]]` table of the root `deny.toml` lists them.
 const DENIED_CLAP_FEATURES: &[&str] = &["derive", "unstable-doc", "unstable-markdown"];
 

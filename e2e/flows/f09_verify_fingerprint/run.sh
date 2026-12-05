@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Flow F09 (e2e/flows.yaml, PS-027, PS-1243): verify the safety number of a
+# Flow F09 (e2e/flows.yaml): verify the safety number of a
 # contact and what an identity change does to a verified one, with the real
 # `pigeon-cli` binary in containers against two real `pigeon-node` containers,
 # with real seeds, records, signatures and profiles. Cases E1 to E5 are
@@ -20,7 +20,7 @@
 #   E2E_F09_PREFIX=pigeon-f09   name prefix of every container, volume and
 #                               network of the run (`pigeon-` and then lower-case
 #                               letters, digits and hyphens, 30 characters at
-#                               most). Use pigeon-<card>-... when you run it by
+#                               most). Use pigeon-<name>-... when you run it by
 #                               hand.
 #   E2E_F09_TOOL_IMAGE          the tool image (default <prefix>-tool:e2e).
 #   E2E_SKIP_BUILD=1, E2E_ALLOW_STALE_IMAGES=1, E2E_IMAGE, E2E_CLI_IMAGE,

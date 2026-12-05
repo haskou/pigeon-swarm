@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The parser pass of the suppression-site rule (PS-833 criterion 1, producer-approved reason: HIR sees
+//! The parser pass of the suppression-site rule (HIR sees
 //! only the `cfg` branches the unit compiles; the compiler's lexer is the only compiler data that also
 //! covers the dead branches, and the pass can only refuse, never admit).
 //!

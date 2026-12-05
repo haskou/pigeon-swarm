@@ -1,10 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # Generates `records.txt`: real libsignal session records and peer ciphertexts that
-# are BELOW the Pigeon session floor (ADR 0012 section 4 PQ-2,
-# SL-HOLD-PS260 re-check 2, fixture route R1): a record of a session started
-# without Kyber (message version 3, "pre-PQXDH") and a record of a session started
-# with PQXDH but without SPQR (message version 4, no `pq_ratchet_state`). The
+# are BELOW the Pigeon session floor (ADR 0012 section 4 PQ-2): a record of a
+# session started without Kyber (message version 3, "pre-PQXDH") and a record of
+# a session started with PQXDH but without SPQR (message version 4, no
+# `pq_ratchet_state`). The
 # pinned libsignal (`b2a5c30`, v0.105.4) cannot make either: its ratchet hardcodes
 # PQXDH and SPQR `min_version` V1. They come from the last libsignal commit before
 # "Integrate post-quantum ratchet SPQR" (b7b8040e3, 2025-06-04), where Kyber is

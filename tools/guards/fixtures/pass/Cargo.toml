@@ -20,7 +20,7 @@ members = [
     "apps/client",
 ]
 
-# Corpus of the lint-suppression rule (PS-098): strict levels are fine.
+# Corpus of the lint-suppression rule: strict levels are fine.
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # `just wasm`: runs the tests of crates/crypto on wasm32-unknown-unknown in Node
-# (22 or later) and in headless Chromium (ADR 0005 section 2.2 gate G1, card
-# PS-068). Run it through `./dev just wasm` (or as part of `./dev just ci`):
+# (22 or later) and in headless Chromium (ADR 0005 section 2.2 gate G1).
+# Run it through `./dev just wasm` (or as part of `./dev just ci`):
 # ./dev then starts the derived image of tools/dev/wasm/Dockerfile, which has
 # Node, Chromium, chromedriver and the test runner. Outside that image the
 # script stops with a message instead of skipping.

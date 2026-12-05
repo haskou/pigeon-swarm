@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Every bypass a review found in the guard, kept as a fixture under
-//! `fixtures/adversarial/` (handbook: "Every escape a reviewer finds in a
-//! guard becomes a permanent adversarial fixture"). Each test states what
-//! the guard must report; the one known limitation is pinned as a pass, so
-//! closing it means updating its test on purpose.
+//! Every bypass found in the guard, kept as a permanent fixture under
+//! `fixtures/adversarial/` so that it cannot come back unnoticed. Each test
+//! states what the guard must report; the one known limitation is pinned as
+//! a pass, so closing it means updating its test on purpose.
 
 mod common;
 #[path = "support/stub_tree.rs"]
@@ -73,11 +72,11 @@ fn run(fixture: &str) -> Report {
 }
 
 /// The violations as `(rule, crate)` pairs and as text. The draw-site rule
-/// (PS-242) is left out except in its own test: the fixtures of the other
+/// is left out except in its own test: the fixtures of the other
 /// rules name the OS generator in files that are not draw sites. The
-/// generator-trait rule (PS-243) is left out too: lookalike fixtures alias
+/// generator-trait rule is left out too: lookalike fixtures alias
 /// names such as `Generator`, and the rule has its own tests in
-/// `tests/rng_impls.rs`. The macro-package and build-script rules (PS-376)
+/// `tests/rng_impls.rs`. The macro-package and build-script rules
 /// are left out as well: they have `tests/macro_rng.rs` and
 /// `tests/generated_code.rs`. The clippy-cfg rule is left out too: `tests/clippy_cfg.rs`.
 fn summary(report: &Report) -> (Vec<(Rule, String)>, String) {
@@ -144,7 +143,7 @@ fn assembled_build_probe_is_a_known_limitation() {
     // See tools/guards/src/cfgscan.rs, "Known limitations". If the guard
     // learns to see this, expect a [platform-cfg] violation for pigeon-net.
     let report = run("assembled-build-probe");
-    // Since PS-376 the build script itself needs a row of the generated-code
+    // The build script itself needs a row of the generated-code
     // rule, so the run is no longer clean; the limitation is that no
     // platform-cfg violation is reported for the assembled probe.
     let rules: Vec<Rule> = report.violations.iter().map(|v| v.rule).collect();
@@ -243,7 +242,7 @@ fn named_mod_passed_to_a_macro_without_its_semicolon_is_unresolvable() {
 
 #[test]
 fn cfg_test_on_less_than_an_item_does_not_hide_normal_code() {
-    // SL-PS130 E1, E2, C4: every draw after the attribute is reported.
+    // Every draw after the attribute is reported.
     let lines = [6, 10, 14, 20, 25, 33, 44];
     let expected = vec![(Rule::SecurityRandom, "pigeon-node"); lines.len()];
     let needles: Vec<String> = lines
@@ -277,7 +276,7 @@ fn paste_built_rand_path_is_a_known_limitation() {
 
 #[test]
 fn macro_rules_rand_fragment_is_reported_in_the_macro_body() {
-    // PS-146: `rand::$function()` (line 8) is refused where the macro is
+    // `rand::$function()` (line 8) is refused where the macro is
     // defined, whatever the invocation passes. The plain draw on line 31 is
     // reported too.
     assert_reports(
@@ -307,7 +306,7 @@ fn macro_rules_crate_path_fragment_is_a_known_limitation() {
 
 #[test]
 fn sysrng_lookalikes_do_not_count_as_the_os_generator() {
-    // SL-PS146: a decoy block (5), a decoy `if` (9), a local `struct SysRng`
+    // A decoy block (5), a decoy `if` (9), a local `struct SysRng`
     // (12), `use … as SysRng` (18), a parameter named `SysRng` (20, and the
     // call it feeds, 21), two bindings (25, 26) and a local `struct OsRng`
     // used as the argument (32). The genuine `&mut rand::rngs::SysRng` on
@@ -329,14 +328,14 @@ fn sysrng_lookalikes_do_not_count_as_the_os_generator() {
 
 #[test]
 fn raw_identifiers_turbofish_and_lookalikes_do_not_hide_randomness_in_any_crate() {
-    // PS-236: pigeon-crypto (`rand09`) and a crate on `rand` 0.10 are scanned
+    // pigeon-crypto (`rand09`) and a crate on `rand` 0.10 are scanned
     // alike. Crypto: a raw function name (5), a raw crate name (9), a raw
     // type name (12), a spaced turbofish (15), a raw constructor (19), a
     // constructor with a turbofish (23), a lookalike `OsRng` path (27), a
     // decoy block (31), a local `struct OsRng` (34) and a macro fragment
     // after the crate name (37). Node: the same raw and spaced spellings,
     // `r#thread_rng` and `r#SmallRng`, and a rooted turbofish (27).
-    // Review SL-R-PS236 added, in both: the OS generator's name as a tuple
+    // Also in both: the OS generator's name as a tuple
     // variant (crypto 47, node 37) and as a struct variant (50, 40), and
     // `rngs::mock::StepRng` (52, 42).
     let crypto_lines = [5, 9, 12, 15, 19, 23, 27, 31, 34, 37, 47, 50, 52];
@@ -369,7 +368,7 @@ fn raw_identifiers_turbofish_and_lookalikes_do_not_hide_randomness_in_any_crate(
 
 #[test]
 fn a_cfg_test_inside_a_macro_token_tree_does_not_hide_the_file_or_its_modules() {
-    // SL-R-PS236: `hide!(#![cfg(test)])`, `hide![…]` and the paren-bodied
+    // `hide!(#![cfg(test)])`, `hide![…]` and the paren-bodied
     // `macro_rules! m ( () => ( #![cfg(test)] ) )` are not the file's own
     // leading inner attribute. The draw in `src/lib.rs` (11) and in the
     // module it declares (`src/sub.rs`, 5) are reported in pigeon-crypto and
@@ -393,12 +392,12 @@ fn a_cfg_test_inside_a_macro_token_tree_does_not_hide_the_file_or_its_modules() 
 
 #[test]
 fn the_os_generator_and_getrandom_cannot_hide_behind_an_alias_a_raw_name_or_a_rename() {
-    // PS-242: `use … as` (6, 7, 8, 9), raw identifiers (12, 16), a manifest
+    // `use … as` (6, 7, 8, 9), raw identifiers (12, 16), a manifest
     // rename of getrandom (8, 20), rustix's getrandom (24) and a path through
     // another module (28). Lines 34 and 35 (a name built by a macro) and 39 (an
     // alias made inside the approved site) are known limits, pinned as
-    // passes. `src/nonce_source.rs` was the approved site of the node until
-    // PS-774; it is none now, so its three names of `SysRng` (5, 7, 10) are
+    // passes. `src/nonce_source.rs` is no longer an approved site of the node,
+    // so its three names of `SysRng` (5, 7, 10) are
     // reported like any other and the rule has no approved file in this crate.
     let report = run("draw-site-escapes");
     let mut found: Vec<usize> = Vec::new();
@@ -435,7 +434,7 @@ fn the_os_generator_and_getrandom_cannot_hide_behind_an_alias_a_raw_name_or_a_re
 
 #[test]
 fn a_hand_written_generator_cannot_hide_in_a_header_a_macro_a_rename_or_a_widened_test_exemption() {
-    // PS-243. headers.rs: comments inside the header (5), a header over
+    // headers.rs: comments inside the header (5), a header over
     // lines (8, the trait line), array and const-generic arguments (10, 11),
     // higher-ranked bounds (12, 13), a raw identifier (14), `unsafe impl`
     // (15), an `impl` on a line of its own after a derive (16), a where
@@ -445,7 +444,7 @@ fn a_hand_written_generator_cannot_hide_in_a_header_a_macro_a_rename_or_a_widene
     // comments (22 to 24). fragments.rs: the trait comes from a fragment (7),
     // from `$crate::$fragment` (13) or from a `paste!` group (19); the
     // bodies of `plain_traits!` (25 to 28) are fine; the call that passes
-    // `rand_core::RngCore` to `by_path_fragment!` (32) is refused (PS-367). alias_source.rs:4 is the
+    // `rand_core::RngCore` to `by_path_fragment!` (32) is refused. alias_source.rs:4 is the
     // rename; `alias_user.rs` uses it and is not reported, because the rename
     // is. cut_off.rs:5 is a header that never ends. exemption.rs: only the
     // exact `#[cfg(test)]` exempts, so `all(test, …)` (6), `any(test, …)`
@@ -453,7 +452,7 @@ fn a_hand_written_generator_cannot_hide_in_a_header_a_macro_a_rename_or_a_widene
     // an attribute hidden in a macro call (24) are all reported, and so is
     // the item after the exempt ones (38); the exempt module (28, 29), item
     // (33) and unsafe item (36) are not.
-    // PS-367. `macro_defs.rs`: a `#[macro_export]` macro written in one file
+    // `macro_defs.rs`: a `#[macro_export]` macro written in one file
     // is refused where its body holds the `impl` (8) or takes the trait as a
     // fragment (17); `macro_users.rs` calls them without a trait name and is
     // clean. `derive_source.rs`: a `quote!` body of a procedural macro (8,
@@ -471,7 +470,7 @@ fn a_hand_written_generator_cannot_hide_in_a_header_a_macro_a_rename_or_a_widene
     // no trait (33 to 39) are clean. `limits.rs` is the documented limit,
     // pinned as a pass: a dependency macro or derive that spells the trait in
     // its own body, a `build.rs`-style writer with an `include!` of its
-    // output (PS-376), and byte or undecoded-escape strings in a macro call,
+    // output, and byte or undecoded-escape strings in a macro call,
     // name nothing here.
     let report = run("rng-impl-escapes");
     let mut found: Vec<String> = report
@@ -521,7 +520,7 @@ fn a_hand_written_generator_cannot_hide_in_a_header_a_macro_a_rename_or_a_widene
 
 #[test]
 fn a_shebang_that_opens_a_comment_hides_nothing_and_inner_attributes_are_not_shebangs() {
-    // PS-242 review: line 1 of `src/lib.rs` is `#!/usr/bin/env pigeon /*`.
+    // Line 1 of `src/lib.rs` is `#!/usr/bin/env pigeon /*`.
     // rustc strips it, so the draw (11), the generator (15) and the OS
     // seeding (19) below it are code and must be reported. The three
     // `attribute_*` files start with `#![cfg(test)]`, `#! [cfg(test)]` and
@@ -557,7 +556,7 @@ fn a_shebang_that_opens_a_comment_hides_nothing_and_inner_attributes_are_not_she
 
 #[test]
 fn an_invisible_space_inside_a_platform_cfg_does_not_hide_it() {
-    // PS-242 review r3: `#[cfg<U+200E>(unix)]` (4), `#[cfg_attr<U+200E>(windows,
+    // `#[cfg<U+200E>(unix)]` (4), `#[cfg_attr<U+200E>(windows,
     // inline)]` (7) and `cfg<U+200E>!(unix)` (11) compile (a left-to-right
     // mark is whitespace for rustc) and must be reported as platform cfgs.
     assert_reports(
@@ -573,7 +572,7 @@ fn an_invisible_space_inside_a_platform_cfg_does_not_hide_it() {
 
 #[test]
 fn cfg_select_escapes_are_refused() {
-    // PS-802 review: the renamed import (9), the expression arm with a bare
+    // The renamed import (9), the expression arm with a bare
     // `unix` (13), the `$p:meta` predicate (19), the macro forwarding the
     // call (27), the unclosed body (32), the re-export (34), the renamed
     // prelude-path import (35) and the macro argument (36) are all platform
@@ -612,7 +611,7 @@ fn cross_file_rand_alias_is_reported_where_it_is_made() {
     assert_eq!(report.files_scanned, 3, "{text}");
 }
 
-/// SL-PS098 finding 1a: the old names of the lints are aliases, and
+/// The old names of the lints are aliases, and
 /// `renamed_and_removed_lints` hides the rename warning.
 #[test]
 fn old_lint_names_are_suppressions_in_source_and_in_a_manifest() {
@@ -628,7 +627,7 @@ fn old_lint_names_are_suppressions_in_source_and_in_a_manifest() {
     );
 }
 
-/// SL-PS098 finding 1c: inline and dotted lints tables, at every height.
+/// Inline and dotted lints tables, at every height.
 #[test]
 fn inline_and_dotted_lints_tables_are_read() {
     assert_reports(
@@ -697,7 +696,7 @@ fn the_negative_control_feature_cannot_be_enabled_outside_its_test() {
     );
 }
 
-/// PS-995 (mutant m31 of PS-816): the `pigeon-sdk` definition of
+/// The `pigeon-sdk` definition of
 /// `lint-negative-controls` is a finding unless it is exactly `[]`, so it
 /// cannot pull another feature along. The fixture holds a non-empty definition
 /// (line 11) next to the allowed example requirement; the empty definition is

@@ -9,7 +9,7 @@
 //! table fails instead of comparing an empty graph.
 //!
 //! The same holds for `DEV_ONLY_EDGES` and the dev-only table of
-//! section 9 (PS-832), between `<!-- crate-graph-dev-only:begin -->` and
+//! section 9, between `<!-- crate-graph-dev-only:begin -->` and
 //! `<!-- crate-graph-dev-only:end -->`: one row per edge (crate, dependency,
 //! feature in backticks, reason).
 

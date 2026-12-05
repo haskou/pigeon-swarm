@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Sourced by ./dev (POSIX sh). Chooses and builds the wasm test image (card PS-068).
+# Sourced by ./dev (POSIX sh). Chooses and builds the wasm test image.
 #
 # `just ci` and `just wasm` run `cargo test --target wasm32-unknown-unknown` in
 # Node and headless Chromium, which the main ./dev image does not carry and must
@@ -133,7 +133,7 @@ wasm_ensure_image() {
     docker build ${PLATFORM:+--platform "$PLATFORM"} -t "$tag" --build-arg "BASE=$1" --build-arg "WASM_BINDGEN_VERSION=$version" \
       -f "$wasm_dir/Dockerfile" "$wasm_dir" >&2 || return 1
     # The build read the base by its tag; a run that retagged the base meanwhile (another
-    # card rebuilding the key-type lint image) would leave $tag naming the old content.
+    # tree rebuilding the key-type lint image) would leave $tag naming the old content.
     base_id_after=$(wasm_base_id "$1") || return 1
     wasm_base_unchanged "$base_id" "$base_id_after" "$1" "$tag" || { docker rmi "$tag" >&2 || true; return 1; }
   fi

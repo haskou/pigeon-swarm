@@ -4,7 +4,7 @@
 //! `rustc_span`, but its debug listing names every local expansion by index, and `LocalExpnId::from_u32`
 //! turns an index back into the data (kind, call site, defining macro). The expansion data of a macro that
 //! passes its tokens through unchanged leaves no mark on any span, so this table is the only place such an
-//! invocation can be found (PS-796 criterion 11, first step).
+//! invocation can be found.
 //!
 //! The listing is parsed strictly: a header that is missing, an index that skips or repeats, or a table
 //! without the root expansion is an error, because a silently short table would hide expansions.

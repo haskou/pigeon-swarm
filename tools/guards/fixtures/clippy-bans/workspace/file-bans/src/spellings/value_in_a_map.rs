@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Case 2 of SL-HOLD-PS868: a function stored as a value in a map.
+//! A spelling of a banned file call: a function stored as a value in a map.
 
 use std::collections::HashMap;
 use std::io;

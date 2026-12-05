@@ -90,7 +90,7 @@ class DetectionCase(CardIdCase):
 
 
 class NestedFolderCase(CardIdCase):
-    """Card ids fail in every nested folder of docs/, not only in docs/*.md (PS-326)."""
+    """Card ids fail in every nested folder of docs/, not only in docs/*.md."""
 
     def test_clean_nested_guide_is_scanned_and_passes(self):
         code, out = run(self.root)
@@ -160,7 +160,7 @@ class NestedFolderCase(CardIdCase):
 
 
 class LinkDestinationCase(CardIdCase):
-    """Link targets and heading anchors are not prose; the visible text still is (PS-326)."""
+    """Link targets and heading anchors are not prose; the visible text still is."""
 
     def test_card_id_in_an_inline_link_fragment_passes(self):
         self.write("docs/security/x.md", "See [ADR 0008](../adr/0008.md#212-ps-189-note) and [up](../adr/PS-189.md#PS-189).\n")

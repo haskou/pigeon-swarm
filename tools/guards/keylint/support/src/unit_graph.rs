@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The unit graphs of a card run of the key-type lint (SL-HOLD-SPEED2 items 3 and 4, spec section 2.2): the
+//! The unit graphs of a card run of the key-type lint: the
 //! part of the workspace a run judges, the parity check between a package subset and the whole workspace,
 //! and what a subset run must have analysed.
 //!

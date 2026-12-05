@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The package-subset wiring of the passes (card PS-1396): `subset-wiring-selftest.sh` runs the workspace and merge stages
+//! The package-subset wiring of the passes: `subset-wiring-selftest.sh` runs the workspace and merge stages
 //! against a fake cargo and a fake helper and judges the logged command lines, then plants fifteen bugs in copies of the library
 //! (the parity result ignored, a stage or row not gated by the selection, a scope dropped, the clean not narrowed, an
 //! unknown package not refused, the real check without the arguments of its unit graph) and requires each to turn a scenario red for its own reason. This test runs that script, so

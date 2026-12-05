@@ -495,10 +495,10 @@ fn kind_of_a_key_file(database: &Path) -> Option<u8> {
         .then(|| key_file_on_disk(database).0)
 }
 
-/// Holder A3 and A5, mutants sl-n7 and sl-n8: on a store that answers, a
-/// prepare or a re-wrap that the store refuses before a write gives the
-/// draft's password-only profile with the explicit choice, and without it a
-/// temporary error that leaves at most the attempt entry and keeps the draft.
+/// On a store that answers, a prepare or a re-wrap that the store refuses
+/// before a write gives the draft's password-only profile with the explicit
+/// choice, and without it a temporary error that leaves at most the attempt
+/// entry and keeps the draft.
 #[test]
 fn a_refused_link_set_up_gives_t2_only_with_the_choice() {
     let mut prepare_refused = Script::present();
@@ -587,9 +587,9 @@ fn a_store_that_answers_key_loss_to_the_name_request_at_activation_is_not_lowere
     }
 }
 
-/// Holder A3, mutant sl-n8: a re-wrap that fails after the store wrote (here
-/// the read-back of the new item answers key loss) is no refusal: the explicit
-/// choice gives no T2 profile and the activation fails.
+/// A re-wrap that fails after the store wrote (here the read-back of the new
+/// item answers key loss) is no refusal: the explicit choice gives no T2
+/// profile and the activation fails.
 #[test]
 fn a_link_re_wrap_that_failed_after_a_write_gives_no_t2_with_the_choice() {
     let directory = tempfile::tempdir().unwrap();

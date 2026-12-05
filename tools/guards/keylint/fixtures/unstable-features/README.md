@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-# Planted crates of the unstable-gate holder (PS-845)
+# Planted crates of the unstable-gate holder
 
 The `build` stage (`lib-stages.sh`) copies this folder to a temporary one (`@HOST@` becomes the host triple of the pinned
 nightly) and runs each crate listed in `cases.tsv` under `held_cargo`, as `cargo build`, as `cargo-clippy clippy

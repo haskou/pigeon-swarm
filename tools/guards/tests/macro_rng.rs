@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The macro-package rule (PS-376, ADR 0013 section 3.8 rule 8): a
+//! The macro-package rule (ADR 0013 section 3.8 rule 8): a
 //! procedural-macro package with `rand_core` in its own dependency closure,
 //! inside the closure of a workspace member, is refused unless
 //! `APPROVED_MACRO_PACKAGES` names it. The workspaces are hand-written
@@ -148,7 +148,7 @@ fn every_way_to_bring_a_macro_into_a_member_ends_in_the_same_lock_walk() {
     );
     assert!(text.contains("hyphen-derive -> rand-core"), "{text}");
     // Macros whose own name looks like `rand_core` are checked like any other
-    // (the PS-376 rework escape): the path ends at the real `rand_core`.
+    // (a lookalike name must not pass): the path ends at the real `rand_core`.
     for lookalike in ["rand_core_derive", "rand-core-macros"] {
         let needle = format!(
             "{lookalike} 1.0.0 has rand_core in its dependency closure ({lookalike} -> rand_core)"

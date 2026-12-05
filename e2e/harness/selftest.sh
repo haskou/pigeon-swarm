@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of the e2e check functions (checks.sh), PS-013.
+# Docker-free self-test of the e2e check functions (checks.sh).
 # Every check must (a) pass a good input and (b) FAIL each silent-pass case:
 # empty input, root among several processes, extra mounts, etc.
 #
@@ -80,7 +80,7 @@ expect_fail "user bare colon"  ck_user_ok ":65532"
 expect_fail "user trailing :"  ck_user_ok "65532:"
 expect_fail "user two colons"  ck_user_ok "65532:65532:65532"
 
-# ck_uids_ok (the reviewer's case: sort puts 0 first)
+# ck_uids_ok (includes the case where sort puts 0 first)
 grp uids
 expect_ok   "uids 65532"           ck_uids_ok "65532"
 expect_ok   "uids two non-root"    ck_uids_ok "65532 65533"
@@ -255,7 +255,7 @@ leaks_case "leak: all empty"                     0 ""        "" "" ""
 leaks_case "leak: pre-existing, now dangling"    0 ""        "$all_before" "" "kept_in_use"
 leaks_case "leak: pre-existing labelled"         0 ""        "$all_before" "kept_in_use" "kept_in_use"
 leaks_case "leak: pre-existing anonymous"        0 ""        "$all_before${nl}$anon64" "" "$anon64"
-# The false red of PS-1566: a named volume without the label, created mid-run by
+# A past false red: a named volume without the label, created mid-run by
 # another process on the shared daemon, is not the harness's.
 leaks_case "leak: unlabelled named created mid-run" 0 ""     "$all_before" "" "pigeon-target-ps1539"
 leaks_case "leak: unlabelled named next to pre-existing" 0 "" "$all_before" "" "kept_in_use${nl}pigeon-target-ps1539"
@@ -360,13 +360,13 @@ expect_ok   "compose: the real e2e/compose.yml"     ck_compose_volumes_anchored 
 expect_fail "compose: the real file plus an unanchored volume" ck_compose_volumes_anchored "$(cat "$E2E_TREE/compose.yml")${nl}  planted-data:"
 
 # ---------------------------------------------------------------- canary ----
-# The skeleton flow (PS-016) plants a payload and two seeds and scans disk, logs
+# The skeleton flow plants a payload and two seeds and scans disk, logs
 # and traffic for them. The scan is only worth something if it FINDS a planted
 # copy in every spelling a leak could take, and if it says "nothing proven" (2)
 # instead of "clean" (0) when it could not look.
 CAN_TMP=$(mktemp -d "${TMPDIR:-/tmp}/e2e-canary-selftest.XXXXXX") || { echo "selftest: mktemp failed" >&2; exit 2; }
 # A trap that fires with 0 is an abort (every normal end calls `leave`, which
-# clears the trap): trap_exit_status maps it to 2 (PS-165).
+# clears the trap): trap_exit_status maps it to 2.
 # shellcheck disable=SC2154 # rc is assigned inside the trap text itself, which runs later
 trap 'rc=$?; rc=$(trap_exit_status "$rc"); rm -rf "$CAN_TMP"; exit "$rc"' EXIT
 leave() { rm -rf "$CAN_TMP"; trap - EXIT; exit "$1"; }
@@ -454,7 +454,7 @@ expect_ok   "scan: short pattern is 2"         is_rc 2 canary_scan "$CAN_TMP/sho
 # shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
 expect_ok   "scan: unreadable tree is 2"       sh -c 'd="$1/locked"; mkdir -p "$d"; printf "%s" "$3" >"$d/f"; chmod 000 "$d/f"; rc=0; (. "$2"; canary_scan "$1/pat" "$d") >/dev/null 2>&1 || rc=$?; chmod 600 "$d/f"; [ "$(id -u)" = 0 ] || [ "$rc" = 2 ]' _ "$CAN_TMP" "$HERE/canary.sh" "$SECRET"
 
-# Binary canaries (PS-171): a derived key is bytes. BINHEX holds a NUL (the first
+# Binary canaries: a derived key is bytes. BINHEX holds a NUL (the first
 # byte) and a newline (the second); the fixtures are written with printf octal
 # escapes of their own, so the cases do not lean on the function they test.
 BINHEX=000a4142434445464748494a4b4c4d4e4f505152
@@ -741,7 +741,7 @@ expect_fail "match: upper case"               ck_payload_match_ok "PAYLOAD MATCH
 
 grp profile_files
 # A profile volume copy must hold both files with content before the canary scan
-# of the profile place means anything (PS-415).
+# of the profile place means anything.
 mkdir -p "$CAN_TMP/prof-ok" "$CAN_TMP/prof-nodb" "$CAN_TMP/prof-nokey" "$CAN_TMP/prof-emptydb" "$CAN_TMP/prof-emptykey" "$CAN_TMP/prof-empty" "$CAN_TMP/prof-other"
 printf 'db' >"$CAN_TMP/prof-ok/a.db";           printf 'key' >"$CAN_TMP/prof-ok/a.db.rootkey"
 printf 'db' >"$CAN_TMP/prof-ok/plain.db";       printf 'key' >"$CAN_TMP/prof-ok/plain.db.rootkey"
@@ -830,7 +830,7 @@ for f in "$HERE"/*.sh; do
 done
 if [ "$scanned" -lt 5 ]; then bad "andor scan: only $scanned scripts found in $HERE, expected at least 5"; fi
 # The flow scripts hold the same shell and obey the same rule: every .sh of a
-# flow directory, not only flow.sh (PS-407: F01's flow.sh is split into sourced
+# flow directory, not only flow.sh (F01's flow.sh is split into sourced
 # siblings, and code moved out of flow.sh must stay under the scan).
 flow_scripts=0
 for f in "$HERE"/../flows/*/*.sh; do
@@ -841,15 +841,15 @@ for f in "$HERE"/../flows/*/*.sh; do
 done
 if [ "$flow_scripts" -lt 9 ]; then bad "andor scan: only $flow_scripts flow scripts found, expected at least 9"; fi
 
-# EXIT trap status: an unbound-variable abort must not exit 0 (PS-165).
+# EXIT trap status: an unbound-variable abort must not exit 0.
 # trap_exit_status maps the trap's $? to the exit status. The end-to-end cases
 # run real scripts with `set -u` and an unbound variable under every shell
 # found here (macOS /bin/sh hands the trap 0; dash hands it 2). They assert
 # the exit status the contract demands and keep stderr: the shell's own message
-# and ours.
+# and the harness's.
 #
 # What the status must be depends on what the shell hands the EXIT trap after
-# the abort, which differs by shell AND by version (PS-407, found 2026-10-31):
+# the abort, which differs by shell AND by version (found 2026-10-31):
 #   hands 0  macOS bash 3.2, macOS /bin/sh  -> trap_exit_status maps it to 2
 #   hands 1  bash 5.2 (the ./dev image)     -> 1 is kept; it is not 0, so the abort
 #                                              is still red (bash 5 exits 1 itself)

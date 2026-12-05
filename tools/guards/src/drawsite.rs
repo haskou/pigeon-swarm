@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! [`Rule::DrawSite`] (PS-242, ADR 0013 section 3.3 and section 3.8 rules 1
+//! [`Rule::DrawSite`] (ADR 0013 section 3.3 and section 3.8 rules 1
 //! and 4): the operating system's generator is named only in the approved
 //! draw sites ([`rules::DRAW_SITES`]), and `getrandom` is named nowhere.
 //!

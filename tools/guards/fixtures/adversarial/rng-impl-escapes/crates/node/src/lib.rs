@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Guard fixture crate (PS-243): see `Cargo.toml`.
+//! Guard fixture crate: see `Cargo.toml`.
 
 mod alias_source;
 mod alias_user;

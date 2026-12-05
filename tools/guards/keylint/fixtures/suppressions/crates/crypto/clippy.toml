@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# The key list of the lint: the libsignal rows of `disallowed-types` (PS-785 A3).
+# The key list of the lint: the libsignal rows of `disallowed-types`.
 allow-unwrap-in-tests = true
 
 disallowed-types = [

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The adapter defines no macro (criterion 16, SL-PS796-r5): `macro_rules!` and `macro` are refused in every
+//! The adapter defines no macro: `macro_rules!` and `macro` are refused in every
 //! place the parser finds them, in every `cfg` branch and inside the arguments of other macros. Each
 //! marked line is reported once.
 

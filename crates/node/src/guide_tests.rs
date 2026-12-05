@@ -888,7 +888,7 @@ fn row_fill_problems(row: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether the text after `label` starts with a card id (`PS-` and a number), so a
+/// Whether the text after `label` starts with a tracker id (`PS-` and a number), so a
 /// residual with an empty closer does not pass.
 fn names_a_closing_card(row: &str, label: &str) -> bool {
     row.split_once(label).is_some_and(|(_, after)| {
@@ -910,8 +910,8 @@ fn the_mailbox_slots_row_states_its_bound_pins_closers_and_who_signed_it() {
     // The fill times come from the defaults of the registration limiter.
     let found = row_fill_problems(&row);
     assert!(found.is_empty(), "{found:#?}");
-    // Signed by the security lead under the user's delegation: no pending
-    // marker, and no claim of a signature by the user.
+    // The row carries its fixed signature line, with no pending marker and
+    // no second signature line.
     assert!(
         row.contains(
             "signed 2026-11-12 by the security lead under the user's delegation of that day"
@@ -920,7 +920,8 @@ fn the_mailbox_slots_row_states_its_bound_pins_closers_and_who_signed_it() {
     );
     assert!(!row.contains("user sign-off pending"), "{row}");
     assert!(!row.contains("signed by the user"), "{row}");
-    // The residual names the closing cards, and the gate that waits on them.
+    // The residual names its closing tracker items, and the gate that waits
+    // on them.
     assert!(names_a_closing_card(&row, "**Closing cards:**"), "{row}");
     assert!(row.contains("Gate M2"), "{row}");
     assert!(!row.contains("No closing card"), "{row}");
@@ -1052,7 +1053,7 @@ fn the_key_custody_row_states_its_bound_closer_pin_and_that_the_user_signed_it()
         .filter(|figure| !row.contains(figure.as_str()))
         .collect();
     assert!(missing.is_empty(), "the row lacks {missing:?}");
-    // Signed by the user on 2026-11-11: the pending marker is gone.
+    // The row carries its signature line of 2026-11-11 and no pending marker.
     assert!(row.contains("signed by the user 2026-11-11"), "{row}");
     assert!(!row.contains("user sign-off pending"), "{row}");
     assert!(names_a_closing_card(&row, "**Closing card:**"), "{row}");

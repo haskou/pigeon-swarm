@@ -12,7 +12,7 @@
 //! A shebang line is blanked first, with the rule of `rustc_lexer`
 //! (`strip_shebang`, see [`shebang_end`]): without it, a first line such as
 //! `#!/usr/bin/env pigeon /*` would open a comment that hides the whole file
-//! from every scanner while rustc compiles it (PS-242, SL review).
+//! from every scanner while rustc compiles it.
 //!
 //! The lexer knows comments (nested block comments too), string literals
 //! (plain, raw, byte, C), char and byte literals, lifetimes, raw
@@ -33,7 +33,7 @@ pub fn is_ident_char(character: char) -> bool {
 /// (`White_Space`): that one contains U+00A0 and U+2000..U+200A among others,
 /// which rustc does not skip, and misses the two direction marks, which it
 /// does. Every decision of the scanners that mirrors a rustc token boundary
-/// uses this one (PS-242 review; `rustc_lexer::is_whitespace`).
+/// uses this one (`rustc_lexer::is_whitespace`).
 #[must_use]
 pub fn rustc_whitespace(character: char) -> bool {
     matches!(
@@ -459,8 +459,8 @@ fn plain_string(chars: &[char], open: usize) -> (TokenKind, usize) {
 }
 
 /// Whitespace and invisible-character cases, shared by the tests of the
-/// lexer and of the scanners that mirror a rustc token boundary (PS-242
-/// review). Each row is `(character, is rustc whitespace, name)`. A change
+/// lexer and of the scanners that mirror a rustc token boundary. Each row
+/// is `(character, is rustc whitespace, name)`. A change
 /// to the lexer or to a scanner's notion of whitespace is checked against
 /// every row: add a row for each new case a review finds.
 #[cfg(test)]

@@ -3,7 +3,7 @@
 # Same policy as the root deny.toml minus the product-only exceptions: no
 # [[bans.skip]] entries and no allow-git, because this workspace has no
 # duplicate versions and no git dependencies, and unmatched exceptions would
-# print `unmatched-skip` / unmatched allow-git warnings here (PS-122).
+# print `unmatched-skip` / unmatched allow-git warnings here.
 # The [licenses] section MUST stay identical to the root deny.toml: `just deny`
 # diffs the two and fails on drift. Schema: cargo-deny 0.20.
 
@@ -19,7 +19,7 @@ ignore = []
 # Licences whose terms allow distribution of the combined work under
 # AGPL-3.0-only. Not on the list (fail): GPL-2.0-only, the old OpenSSL and
 # SSLeay licences, CDDL, EPL, SSPL, BUSL and any non-free or unknown licence.
-# Adding a licence here needs a technical-director review.
+# Adding a licence here needs a review of its terms against AGPL-3.0-only.
 allow = [
     "AGPL-3.0-only",
     "GPL-3.0-only",
@@ -47,11 +47,11 @@ allow = [
 confidence-threshold = 0.93
 # The list is written ahead of the dependencies that will need it.
 unused-allowed-license = "allow"
-# `sqlcipher-src` (the SQLCipher and SQLite C sources of the store, ADR 0006 section 2.3, PS-1196) is
+# `sqlcipher-src` (the SQLCipher and SQLite C sources of the store, ADR 0006 section 2.3) is
 # "MIT AND BSD-3-Clause AND blessing AND WTFPL": MIT and BSD-3-Clause are allowed above; `blessing` (the
 # SQLite public-domain dedication) and `WTFPL` (a libtomcrypt source file) need this exception. Both are
 # permissive. It names this one crate, never a global allow; a second crate that needs a licence outside
-# the list is a new technical-director review.
+# the list needs a new review of its terms.
 exceptions = [
     { crate = "sqlcipher-src", allow = ["blessing", "WTFPL"] },
 ]
@@ -66,7 +66,7 @@ highlight = "all"
 wildcards = "deny"
 allow-wildcard-paths = true
 
-# The closed list of every package of the build graph (macro origin, plan 2.4 of the key-lint replacement):
+# The closed list of every package of the build graph (macro origin):
 # a non-empty `allow` denies every package that is not listed, a workspace member included (by name), so a new
 # package, another version of a listed one (`=x.y.z` is exact) or a package that moves to another source turns
 # `cargo deny` red until a reviewed edit of this file. A row with a `reason` is a macro row: the package is a
@@ -114,8 +114,8 @@ allow = [
     { name = "pigeon-keylint-support" },
 ]
 
-# Security randomness comes only from the OS CSPRNG (ADR 0001 rule 9, A3;
-# PS-146): the same bans as the root deny.toml, with no `fastrand` wrapper
+# Security randomness comes only from the OS CSPRNG (ADR 0001 rule 9, A3):
+# the same bans as the root deny.toml, with no `fastrand` wrapper
 # because this workspace does not depend on `tempfile`.
 [[bans.deny]]
 crate = "fastrand"

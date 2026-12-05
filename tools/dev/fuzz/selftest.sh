@@ -243,7 +243,7 @@ else
     fail "54 the_stale_corpus_and_artifacts_are_gone ($(find "$work/out-run" -type f | tr '\n' ' '))"
 fi
 
-# 61, 62 (PS-1011): an output folder the run user cannot write (a fresh volume mounted where the image
+# 61, 62: an output folder the run user cannot write (a fresh volume mounted where the image
 # had no /fuzz-out: root-owned 0755) is refused with its fix, and a run whose output folder cannot be
 # made stops before the fuzzer starts. A read-only mode plants it for any user but root, who writes
 # through it: as root the plant proves nothing, so the case fails.
@@ -297,7 +297,7 @@ else
     fail "61 the_write_probe_leaves_nothing ($(find "$work/writable" -mindepth 1 | tr '\n' ' '))"
 fi
 
-# W1 to W5 (PS-1013): the warm-up of the base image never starts a container, and a failing call in it
+# W1 to W5: the warm-up of the base image never starts a container, and a failing call in it
 # stops the run. A fake dev and a fake docker, the docker first on PATH, record their argv; W1 has the
 # image present, W2 absent. `FUZZ_WARM` names the file that defines the warm-up, as FUZZ_CHECKS names
 # the checks file: W4 plants the old copy that kept `dev true`, and the same no-container check must

@@ -2,7 +2,7 @@
 //! The linking bundle across `pigeon-proto` and `pigeon-crypto` (ADR 0025
 //! sections 2.2, 2.3, 2.5, 2.6.2 and 2.6.5): a bundle signed by a real
 //! `TemporaryIdentity` travels the wire messages and verifies on the far side,
-//! and the three refusals of the card (a foreign signer, a hash mismatch, a
+//! and three refusals (a foreign signer, a hash mismatch, a
 //! non-canonical key) each fail `VerifiedLinkingBundle::verify`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of

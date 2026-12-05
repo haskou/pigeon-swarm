@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of the compiler-cache wiring (card PS-513).
+# Docker-free self-test of the compiler-cache wiring.
 # Run: bash tools/dev/sccache-selftest.sh
 #
 # A stub `docker` on PATH records every call; the real ./dev runs against it.

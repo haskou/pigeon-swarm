@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Guard fixture: the former draw site of the node (row 12), none since PS-774:
+//! Guard fixture: the former draw site of the node (row 12), which has none now:
 //! both names of `SysRng` are reported.
 
 use rand::{TryRng as _, rngs::SysRng};

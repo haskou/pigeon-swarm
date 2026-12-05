@@ -17,7 +17,7 @@
 #      and the job waits, bounded, for the running one to end with its teardown), and the cross-namespace step after the
 #      group run;
 #   6. exits 0 only when the run is green and nothing is pending. A gate change still exits 0 when green: the board
-#      reads the changed files from Forgejo itself and then asks for a security-lead or technical-director approve.
+#      reads the changed files from Forgejo itself and then asks for a gate approve that names those files.
 #
 # Milestone mode, title `milestone-gate <milestone>` and head branch gate/<milestone> (docs/dev.md, "Done evidence and
 # the Forgejo gate executor"): the head is an empty commit on the milestone tip, so the tree under test is the tip tree
@@ -41,7 +41,7 @@ done
 group_title_re='^group-run( PS-[0-9]+)+$'
 milestone_title_re='^milestone-gate (M[0-9A-Z]+(\.[0-9]+)?)$'
 
-# The worktree root holds the group worktrees and the shared ../scratch (AGENTS.md "Git and paths").
+# The worktree root holds the group worktrees and the shared ../scratch.
 wt_root=$CI_WT_ROOT
 scratch=$wt_root/scratch
 main=$CI_MAIN_REPO
@@ -332,7 +332,7 @@ group_run() {
 # ---------------------------------------------------------------------------------------------------------------
 
 # Removes the CI worktree, its branch and refs/ci/<name>/ on every path out of the job (GREEN, RED, REFUSED). The target
-# volume stays: the producer removes it when the gate closes, and a rerun is refused until then.
+# volume stays until it is removed by hand when the gate closes, and a rerun is refused until then.
 # shellcheck disable=SC2329 # run by the EXIT trap
 gate_cleanup() {
     [[ -n ${gate:-} ]] || return 0
@@ -422,7 +422,7 @@ milestone_gate() {
     trap gate_cleanup EXIT
     fetch_head_and_base "$gate"
     check_gate_binding
-    # New volumes only: no earlier build output is reused, and a rerun waits until the producer removes them.
+    # New volumes only: no earlier build output is reused, and a rerun waits until they are removed.
     volumes=$(docker volume ls -q) || verdict REFUSED "cannot list the docker volumes"
     for existing in "$volume" "$other_volume"; do
         ! grep -qxF "$existing" <<<"$volumes" || verdict REFUSED "the volume $existing exists; the producer removes it first"

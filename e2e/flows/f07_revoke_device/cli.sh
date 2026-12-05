@@ -53,7 +53,7 @@
 #
 # Environment: as F06 (e2e/flows.yaml), with its own prefix:
 #   E2E_F07_PREFIX=pigeon-f07   name prefix of every container, volume and network
-#                               of the run. Use pigeon-<card>-... when you run it by
+#                               of the run. Use pigeon-<name>-... when you run it by
 #                               hand.
 # Exit code: 0 all checks passed, 1 a check failed, 2 setup problem.
 set -eu

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The parser half of the harness (holder cases 1 to 7): the seeds, the frame decode the adapter's
+//! The parser half of the harness (cases 1 to 7): the seeds, the frame decode the adapter's
 //! socket reader makes, and oracle O1.
 #![expect(
     clippy::expect_used,
@@ -302,7 +302,7 @@ fn a_variant_path_stays_unchecked_by_zbus() {
     );
 }
 
-// Case 60 (holder SL-HOLD-PS958-r3, note 1/4): `zbus` 6.2.1 parses as a sender a unique name or the bus
+// Case 60: `zbus` 6.2.1 parses as a sender a unique name or the bus
 // daemon name, nothing else; a zbus bump that changes it fails here first (then review O3).
 #[test]
 fn only_a_peer_name_or_the_bus_daemon_parses_as_a_sender() {

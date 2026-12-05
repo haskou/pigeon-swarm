@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The suppression-site rule (PS-833, SL-PS833-holder): which attributes may silence the
+//! The suppression-site rule: which attributes may silence the
 //! `disallowed_methods` and `disallowed_types` lists of `clippy.toml`.
 //!
 //! The driver collects facts and the compiler-free `pigeon_keylint_support::suppressions` decides:

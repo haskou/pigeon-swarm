@@ -553,7 +553,7 @@ mod tests {
 
 #[test]
 fn a_dependency_macro_that_spells_the_trait_in_its_own_body_stays_a_documented_pass() {
-    // The decision of PS-367 (module docs, "Macros, derives and attributes").
+    // See the module docs, "Macros, derives and attributes".
     let src = "other_crate::make_generators!(Wrapper);\n#[derive(DeriveGenerator)]\nstruct S;\n";
     assert_eq!(lines(src), Vec::<usize>::new());
 }

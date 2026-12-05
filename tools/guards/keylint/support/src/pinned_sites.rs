@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The table of reviewed lint-suppression sites (PS-833): the one source of truth for which
+//! The table of reviewed lint-suppression sites: the one source of truth for which
 //! `#[expect(clippy::disallowed_methods)]` and `#[expect(clippy::disallowed_types)]` attributes the
 //! workspace may carry, read by the keylint driver and its helper (through `KEYLINT_SUPPRESSION_ROWS`)
 //! and by the `tools/guards` lint-suppression scan (through `include_str!`). The file is

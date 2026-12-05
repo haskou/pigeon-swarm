@@ -170,7 +170,7 @@ Not built yet. The design of the port registry is not published yet; the work is
 - A shared port needs our own demultiplexing listener (S3 (a).5, trial decryption). It is a custom construction
   maintained against every `libp2p-pnet` change, for a benefit (fewer ports) v1 does not need.
 
-### 3.3 Membership gate (custom construction — security-lead review)
+### 3.3 Membership gate (custom construction, for security review)
 
 Not built yet. The design of the membership gate (the set `M(net)` of member PeerIds and rules 1 to 10) is not published
 yet; the deny half is planned for milestone M2 and the certificate half for milestone M3.
@@ -367,7 +367,7 @@ each rule of 3.3).
    punching, in-band resync). Rejected until S7 shows that TCP+pnet misses the thresholds **and** the QUIC reject
    cost is bounded; S7 showed the first and not the second (3.6).
 
-## 6. The project owner's decision and open points
+## 6. Decision and open points
 
 Questions decided on 2026-10-23:
 1. Accept the privacy change of option 2 for networks that turn QUIC on (stable per-network PeerId visible

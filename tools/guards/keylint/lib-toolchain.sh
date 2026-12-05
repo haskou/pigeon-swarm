@@ -85,7 +85,7 @@ keylint_same_commit ()
     fi
 }
 
-# The pin of the driver must be the analysis nightly of tools/refactor/Dockerfile (PS-771): two
+# The pin of the driver must be the analysis nightly of tools/refactor/Dockerfile: two
 # nightlies in one repository would mean two analyses of the same code that disagree.
 keylint_same_nightly () 
 { 
@@ -96,7 +96,7 @@ keylint_same_nightly ()
     fi
 }
 
-# The wasm32 run of pigeon-platform needs the target of the nightly (A10 of PS-833); the text is
+# The wasm32 run of pigeon-platform needs the target of the nightly; the text is
 # `rustup target list --installed`.
 keylint_wasm_target_present () 
 { 

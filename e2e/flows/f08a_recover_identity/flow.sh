@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F08a, identity part (e2e/flows.yaml, PS-026, PS-692): a new device recovers
+# Flow F08a, identity part (e2e/flows.yaml): a new device recovers
 # an existing account from its seed, driven through the real `pigeon-cli recover`
 # in a container against a real `pigeon-node` container.
 #

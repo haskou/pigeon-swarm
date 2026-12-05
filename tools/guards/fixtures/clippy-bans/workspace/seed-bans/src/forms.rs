@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The planted uses of the seed bans (PS-766): one function each, in the order of
+//! The planted uses of the seed bans: one function each, in the order of
 //! `SEED_PATHS` in tests/clippy_bans.rs. The parsers are planted as calls, the accessor as a call
 //! on the account the stub of `pigeon-core` makes.
 

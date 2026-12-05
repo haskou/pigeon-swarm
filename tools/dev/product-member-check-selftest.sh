@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of tools/dev/product-member-check.sh (card PS-782).
+# Docker-free self-test of tools/dev/product-member-check.sh.
 # Run: bash tools/dev/product-member-check-selftest.sh
 #
 # A stub `cargo` first on PATH stands in for the toolchain: it answers

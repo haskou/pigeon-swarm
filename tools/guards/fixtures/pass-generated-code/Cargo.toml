@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (PS-376, ADR 0013 section 3.8 rule 8): generated Rust from a build script is fine when
+# Guard fixture (ADR 0013 section 3.8 rule 8): generated Rust from a build script is fine when
 # - the member has a row (pigeon-proto, build.rs, exactly its three files);
 # - the include is data (`include_str!` and `include_bytes!` of an OUT_DIR file);
 # - the include is test-only (`#[cfg(test)]`, a file under tests/, a `#![cfg(test)]` file).

@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # Sourced by ./dev and by tools/guards/keylint/image.sh (POSIX sh). Chooses the derived analysis
-# image of the key-type lint (card PS-796), like tools/dev/wasm/image.sh does for the wasm stage.
+# image of the key-type lint, like tools/dev/wasm/image.sh does for the wasm stage.
 #
 # `just guards` ends with the key-type lint, which needs rustc-dev and llvm-tools of the pinned
 # analysis nightly. The main ./dev image must not gain them (it would rebuild for everyone), so
@@ -23,7 +23,7 @@
 KEYLINT_RECIPE_LABEL=org.pigeon-swarm.keylint-recipe
 
 # True (0) when the command line runs the lint: `just` followed, anywhere, by the recipe `guards`,
-# `guards-keylint`, `guards-card` (PS-917: the card tier may run the lint), `ci` or `ci-crate`; or
+# `guards-keylint`, `guards-card` (the card tier may run the lint), `ci` or `ci-crate`; or
 # DEV_KEYLINT=1.
 keylint_image_wanted() {
   case "${DEV_KEYLINT:-}" in

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (ADR 0001 rule 9, PS-236): every forbidden randomness form
+# Guard fixture (ADR 0001 rule 9): every forbidden randomness form
 # in pigeon-crypto, which is scanned like every other crate (on `rand` 0.9,
 # under the workspace key `rand09`), next to the must-pass corpus (the
 # `rand09::rngs::OsRng` forms, `#[cfg(test)]` code and `tests/`).

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Counterexamples to the verdict on a served own list, row D17 of the state
 //! table (spec section 3.2.1; section 3.10.4 point 4; ADR 0027 section 2.2
-//! step 4): the review cases of the security lead.
+//! step 4): the order of the checks, forks, stale lists and a valid jump.
 //!
 //! Every list here is made by the product's own signers: the first list of an
 //! account ([`first_records`]) and the one signer of an own list

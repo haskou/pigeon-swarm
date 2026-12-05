@@ -46,7 +46,7 @@ pub const GROUP_LEN: usize = 4;
 /// `the_creation_module_mints_the_token_only_where_pinned` parses this file and
 /// pins every definition and every mention of the token, and
 /// `the_capability_files_match_their_reviewed_digests` fails on any edit of this
-/// file until security-lead has reviewed it and the digest is updated).
+/// file until the change is reviewed and the digest is updated).
 pub(crate) struct Token {
     _creation_flow_only: (),
 }

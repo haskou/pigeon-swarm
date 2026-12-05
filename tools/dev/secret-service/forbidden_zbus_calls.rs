@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The negative control of the `zbus`, `rustix` and `nix` bans of
-//! `crates/platform/clippy.toml` (PS-839, holder case G4; PS-982, ruling SL-ASK-PS023 F1
-//! and F3, review SL-PS982 F-A): every entry is named here, and nine entries a second
-//! time in another shape (a `use` rename, a type alias, a `<T>::` path, a function
+//! `crates/platform/clippy.toml`: every entry is named here, and nine entries a
+//! second time in another shape (a `use` rename, a type alias, a `<T>::` path, a function
 //! value, a full path).
 //! `ban-control.sh` copies this file into a crate of its own, outside the workspace,
 //! runs the lint on it and compares what fires with its table. No member builds it.

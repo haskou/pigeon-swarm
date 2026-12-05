@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flows F04 and F05: the CLI runners and the profile collection they share (card
-# PS-023). Functions only, sourced by flow.sh of both flows after F01's flow.sh
+# Flows F04 and F05: the CLI runners and the profile collection they share.
+# Functions only, sourced by flow.sh of both flows after F01's flow.sh
 # (whose names, node, images and capture they use: F01_NETWORK, F01_CLI,
 # F01_PROFILE_VOLUME, F01_CLI_IMAGE, F01_ADDR, f01_wait_for, f01_asked, f01_answer).
 #
@@ -9,11 +9,11 @@
 # F01 (read-only root, no capabilities, no-new-privileges, pids and memory caps).
 # A run with the key store mounts the volume of the sidecar's bus socket read-only
 # at /run/user/65532 and sets no environment variable: DBUS_SESSION_BUS_ADDRESS stays
-# unset, so the product resolves the bus by its default (card PS-023, holder S3). The
-# run has its own process namespace (ruling SL-ASK-PS023: no pid-namespace sharing): the
-# adapter reads the peer credentials of the bus socket without a pid (PS-982), so a bus
+# unset, so the product resolves the bus by its default (check S3). The
+# run has its own process namespace (no pid-namespace sharing): the
+# adapter reads the peer credentials of the bus socket without a pid, so a bus
 # in another namespace works, and the CLI sees no process of the sidecar. A run without
-# the bus has none of this and a new profile is on tier T2 (holder S7).
+# the bus has none of this and a new profile is on tier T2 (check S7).
 
 # The directory of the runs the scan reads: names under $F01_DIR separated by
 # spaces, with a space at both ends, and the same for the runs whose standard
@@ -63,7 +63,7 @@ f04_expected_mounts() {
 
 # f04_assert_run_isolation <name> <bus|no-bus>: after a CLI run and before its
 # container is removed: it had a private pid and ipc namespace and only the
-# mounts of f04_expected_mounts (ruling SL-ASK-PS023). A failed check, or an
+# mounts of f04_expected_mounts. A failed check, or an
 # inspect that fails, is a failed flow.
 f04_assert_run_isolation() {
   ai4_name=$1; ai4_bus=$2

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The judgement over the unit reports of every run together (PS-833 R2, R6, R7 and the gated pair):
+//! The judgement over the unit reports of every run together (rules R2, R6, R7 and the gated pair):
 //! the part of the suppression-site rule that one compiled unit cannot decide, because it needs the
 //! union of what every unit and every run saw.
 
@@ -57,7 +57,7 @@ pub fn union_problems(
     union_problems_for(table, rows_text, pin, reports, &RunScope::Whole)
 }
 
-/// [`union_problems`] for the part of the workspace a run judges (SL-HOLD-SPEED2 item 5). Every site in
+/// [`union_problems`] for the part of the workspace a run judges. Every site in
 /// every report is judged whatever its package: a site without a row, or with another digest, is red. What
 /// only the selected packages can make red is judged for them alone: a pinned site that no report shows (a
 /// stale row), the parser counts of a row file (R6) and the gated pair of the key adapter. The rows of the

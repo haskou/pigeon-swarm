@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! O9 (holder note 3/6): the value goes out only in the `CreateItem` of the item, a mark and a
-//! witness carry an empty secret, and a read returns `Ok(32)` only with the 32 bytes the store
-//! answered and leaves the buffer zero on an error.
+//! O9: the value goes out only in the `CreateItem` of the item, a mark and a witness carry an empty
+//! secret, and a read returns `Ok(32)` only with the 32 bytes the store answered and leaves the buffer
+//! zero on an error.
 
 use super::{
     Exec, Outcome, find, high, is_item_create, is_mark_create, is_witness_create, returned,

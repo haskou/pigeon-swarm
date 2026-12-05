@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Frozen vectors of the device-linking bundle (ADR 0025 sections 2.2 to 2.4 and
-# 2.6.5, card PS-594). One bundle made by `TemporaryIdentity::generate` and
+# 2.6.5). One bundle made by `TemporaryIdentity::generate` and
 # `sign_linking_bundle` with real libsignal keys, and one close proof. Read by
 # `tests/it/linking_bundle_vectors.rs`. Every value was checked by
 # `linking_bundle_oracle.py` (RFC 8032 Ed25519 with the XEdDSA key conversion,
@@ -16,7 +16,7 @@ intro_queue_key=ca97255bfba0544617cdbca2f168db2189a8de221b86670242b1865c11c1ae3c
 node_peer_id=12200102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
 nonce=a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf
 close_proof=ab53ee19f7f42e9d0fe984a90a48c68db83bacfe2776cc6d09d35164ac8cf22bbf631b48064e0ce80116ae2c34a3d7d34aabcd7abbf673475539130eb96faf8d
-# Case A4 of ADR 0025 section 6 item 12 (card PS-619, review finding SL-R610 F1):
+# Case A4 of ADR 0025 section 6 item 12:
 # negative vectors for the bundle signature. One identity key A, one set of
 # prekeys and `created_at_ms` 1800000000000 (the start time of the node test
 # clock); three bundles that differ only in `bundle_signature`:

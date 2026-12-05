@@ -322,7 +322,7 @@ stop working once the remaining devices rotate them (ADR 0021 §2.6, ADR 0021 se
   `crates/net`, so the two never diverge (requirement on the scheduling, not a new rule).
 - **Cost of H:** no node change; no governance change; no new spec value (the public network id it refuses is a spec value still to be fixed: O1, 4.2).
 
-## 7. Custom-construction checklist for the security lead
+## 7. Custom-construction review checklist
 
 1. One encoding: fixed one-byte counts and lengths, no varints, strict order of networks and of addresses, exact
    payload length, canonical multiaddr bytes by decode and re-encode (not built yet) (4.2).

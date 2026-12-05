@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Prints the non-test code lines of every Rust file and warns about the files over the limit (PS-138).
+"""Prints the non-test code lines of every Rust file and warns about the files over the limit.
 
 The limit is a review prompt, never a gate: a file over ~400 lines of non-test code is checked for
 several responsibilities and is split only along a responsibility you can name. This tool makes the
@@ -16,11 +16,11 @@ literal count. Test code is:
 - every file under a directory named `tests`, `benches` or `target`.
 `#[cfg(not(test))]` and any other attribute mentioning `test` is NOT test code.
 
-Why this is own tooling. The handbook allows own tooling only when no standard tool can do the job,
+Why this is own tooling. The project allows own tooling only when no standard tool can do the job,
 and then it must stay minimal and be justified beside the code. The rule here is "non-test code lines",
 and a standard line counter cannot apply it: cloc has no `cfg` handling, so it cannot strip an inline
 `#[cfg(test)]` item, and no module resolution, so it cannot find the file that a `#[cfg(test)] mod
-name;` declares. Measured with cloc 1.96 on `crates` and `apps` (PS-1277): the version of this tool
+name;` declares. Measured with cloc 1.96 on `crates` and `apps`: the version of this tool
 that counted comment lines too reported 111 569 lines and 0 files over 400; cloc counts 134 164 lines
 over the same files (the inline test code is in) and 213 270 over every file outside a `tests`
 directory (the 266 declared test files are in too); a plain cloc check at 400 flags 113 files (51

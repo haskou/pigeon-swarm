@@ -24,8 +24,8 @@ use crate::records::prekeys::PrekeyPublishOutcome;
 use crate::records::{RecordPublishOutcome, RecordStoreError, Refusal};
 
 /// The wire code of [`AdmissionRefusal::NetworkNotListed`] (a first document
-/// that lists no network this node serves): `NETWORK_NOT_LISTED`, value 10,
-/// decided by the technical director (ADR 0014 sections 2.2 and 2.4). An
+/// that lists no network this node serves): `NETWORK_NOT_LISTED`, value 10
+/// (ADR 0014 sections 2.2 and 2.4). An
 /// earlier reader maps the unknown value to `UNSPECIFIED`.
 pub const NETWORK_NOT_LISTED_CODE: ErrorCode = ErrorCode::NetworkNotListed;
 

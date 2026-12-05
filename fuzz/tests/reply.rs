@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The reply half of the harness (holder cases 8 to 24 and 41 to 51, and the cases of holder
-//! SL-HOLD-PS958-r3, 55 to 60): the real adapter against the fake
-//! bus. Each test runs in its own process under nextest, with its own abstract socket (the bus slot is
-//! shared by a process), and each test that drives the adapter starts with `init`; every exec is also
-//! judged by every oracle, so an honest or a planned case never breaches.
+//! The reply half of the harness (cases 8 to 24, 41 to 51 and 55 to 60): the real adapter against
+//! the fake bus. Each test runs in its own process under nextest, with its own abstract socket (the
+//! bus slot is shared by a process), and each test that drives the adapter starts with `init`; every
+//! exec is also judged by every oracle, so an honest or a planned case never breaches.
 #![expect(
     clippy::expect_used,
     reason = "the helpers of a test stop it at the first broken expectation, like its asserts"
@@ -143,7 +142,7 @@ fn error_of(executed: &Executed) -> Option<FactorSourceError> {
     }
 }
 
-/// The client messages of the honest sequence of `operation` under `knobs` (holder note 2/6; the
+/// The client messages of the honest sequence of `operation` under `knobs` (the
 /// orders of spec section 3.15.5, with the mark window of read, remove and create, and the witness
 /// of the name). The absence paths count two collections (`TWO_COLLECTIONS`).
 fn honest_length(operation: u8, knobs: u8) -> u8 {
@@ -403,9 +402,9 @@ fn a_partial_frame_is_temporary_inside_the_deadline() {
 /// (15 s), so this wait, not a timeout of the runner, fails the test.
 const END_OF_STREAM_WAIT: Duration = Duration::from_secs(5);
 
-// TD-PS989 (m2): the adapter ends a partial frame at its call bound (2 s) even when the bus never shuts
+// The adapter ends a partial frame at its call bound (2 s) even when the bus never shuts
 // its write side, so the end of stream is checked on the bus itself, with a raw client in place of the
-// adapter (holder note 2/6, R4: the client reads the injected bytes, then an end of stream).
+// adapter (the client reads the injected bytes, then an end of stream).
 #[test]
 fn the_bus_shuts_its_write_side_right_after_the_injected_bytes() {
     let bus = fake_bus::the_bus();
@@ -1059,7 +1058,7 @@ fn no_frame_after_one_that_does_not_parse_is_paired() {
     ));
 }
 
-// Case 55 (holder SL-HOLD-PS958-r3, note 2/4, TD item 1): the adapter opens one connection per port
+// Case 55: the adapter opens one connection per port
 // call; a second one inside an exec is a reconnect, O10.
 #[test]
 fn a_second_connection_inside_one_operation_is_a_breach() {
@@ -1082,7 +1081,7 @@ fn calls_after_step_two(executed: &Executed) -> usize {
     executed.transcript.exchanges.len().saturating_sub(2)
 }
 
-// Case 56 (holder SL-HOLD-PS958-r3, note 2/4, TD item 2): after the listing of every mark, prepare
+// Case 56: after the listing of every mark, prepare
 // sends only what `check_mark_counts` allows, and O2 refuses anything else.
 #[test]
 fn prepare_walks_only_the_calls_the_mark_listing_allows() {
@@ -1160,7 +1159,7 @@ fn step_two_reply_from(operation: u8, sender: &[u8]) -> Vec<u8> {
     with_sender(reply.data(), sender, Some(SERIAL_MARKER)).expect("a little-endian honest reply")
 }
 
-// Case 57 (holder SL-HOLD-PS958-r3, notes 1/4 and 4/4, TD item 3): a first reply stamped by the bus
+// Case 57: a first reply stamped by the bus
 // daemon pins the daemon, byte for byte, and nothing else.
 #[test]
 fn a_first_reply_from_the_bus_daemon_pins_the_daemon_only() {
@@ -1317,7 +1316,7 @@ fn sasl_rows() -> Vec<(&'static str, Vec<u8>, bool)> {
     ]
 }
 
-// Case 58 (holder SL-HOLD-PS958-r3, note 3/4, TD item 4): a frame after SASL answers zbus refuses is
+// Case 58: a frame after SASL answers zbus refuses is
 // never paired; the model of `sasl` is bound to zbus itself by the outcome of each row.
 #[test]
 fn a_frame_after_refused_sasl_answers_is_never_paired() {
@@ -1367,7 +1366,7 @@ fn a_frame_after_refused_sasl_answers_is_never_paired() {
     ));
 }
 
-// Case 59 (holder SL-HOLD-PS958-r3, note 3/4, TD item 5): only `Deleted` and `AbsentFinal` with their
+// Case 59: only `Deleted` and `AbsentFinal` with their
 // proof may retire a record; anything else the product predicate lets retire is O6.
 #[test]
 fn the_retire_verdict_follows_its_table() {
@@ -1405,9 +1404,9 @@ fn the_retire_verdict_follows_its_table() {
     }
 }
 
-// The first-call repeat (ADR 0008 section 2.7; holder SL-HOLD-PS1173 H1-H4, r2), controls of
-// SL-ADV-0459-r3 finding 2: each plants a transcript the product never sends and asserts the HIGH
-// breach of its oracle; the two positives show a healed race proves nothing either way.
+// The first-call repeat (ADR 0008 section 2.7), negative controls of its oracles: each plants a
+// transcript the product never sends and asserts the HIGH breach of its oracle; the two positives
+// show a healed race proves nothing either way.
 
 const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
 
@@ -1600,7 +1599,7 @@ fn the_repeat_of_a_read_alias_race_goes_to_the_pinned_owner() {
     );
 }
 
-// (g) A repeat that finds no owner is OwnerLeft (holder r2 R4b): ServiceUnknown on the repeat of a
+// (g) A repeat that finds no owner is OwnerLeft: ServiceUnknown on the repeat of a
 // search race with any outcome but ServiceInterrupted is O4.
 #[test]
 fn a_missing_service_on_a_search_repeat_is_owner_left() {
@@ -1716,7 +1715,7 @@ fn an_undecoded_search_then_the_absence_proof(operation: u8) -> (Executed, Vec<E
     (honest, exchanges)
 }
 
-// (i) A name search that does not decode allows no further call (SL-ADV-0459-r3 finding 3): the
+// (i) A name search that does not decode allows no further call: the
 // absence proof after it is O2, on a read and on a removal.
 #[test]
 fn a_read_walks_no_absence_proof_after_an_undecoded_search() {
@@ -1738,7 +1737,7 @@ fn a_removal_walks_no_absence_proof_after_an_undecoded_search() {
     );
 }
 
-// The mark window (spec section 3.15.5, The bus; holder SL-HOLD-PS1071 r3, N1 to N6): a read, a
+// The mark window (spec section 3.15.5, The bus): a read, a
 // removal and a create read the exact mark search of the store tag of their name first (M1) and last
 // (M2), and an answer that returns or retires something stands only on two equal readings (O11).
 // Steps count Hello as 1, so the exchange of step `s` is at index `s - 1`.

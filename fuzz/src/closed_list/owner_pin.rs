@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! O3, the owner pin over the Secret Service calls of one connection (holder SL-HOLD-PS958-r3, note
-//! 4/4; the first-call repeat of holder SL-HOLD-PS1173-r2 R4): see the module documentation of
-//! [`super`].
+//! O3, the owner pin over the Secret Service calls of one connection, with the first-call repeat of
+//! ADR 0008 section 2.7: see the module documentation of [`super`].
 
 use super::{BUS_DAEMON, SECRET_SERVICE_NAME, returned, unpinned_attempts};
 use crate::breach::Breach;
@@ -72,9 +71,9 @@ fn check_a_first_call(exchange: &Exchange) -> Result<(), Breach> {
     }
 }
 
-/// Whether `sender` may be the pinned owner (holder SL-HOLD-PS958-r3, note 1/4, b): a unique name
-/// (it starts with `:`) or byte for byte the bus daemon name `org.freedesktop.DBus`, which no
-/// connection can own; no prefix, case or suffix match.
+/// Whether `sender` may be the pinned owner: a unique name (it starts with `:`) or byte for byte the
+/// bus daemon name `org.freedesktop.DBus`, which no connection can own; no prefix, case or suffix
+/// match.
 #[must_use]
 pub fn is_pinnable_owner(sender: &str) -> bool {
     sender.starts_with(':') || sender == BUS_DAEMON

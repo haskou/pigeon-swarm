@@ -11,9 +11,8 @@
 //!   second) still call: older refused, the same bytes again accepted, other
 //!   bytes at the held version an equivocation or a bad signature;
 //! - the **routing** of every received record through the join or the stale
-//!   step (`contacts::accept_from`, cases C1 to C4 and C12 of the card), with
-//!   the exact count of signature checks, because a record that teaches
-//!   nothing must cost none.
+//!   step (`contacts::accept_from`), with the exact count of signature
+//!   checks, because a record that teaches nothing must cost none.
 //!
 //! Every record is really signed.
 

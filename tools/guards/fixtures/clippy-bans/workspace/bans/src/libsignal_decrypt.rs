@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The libsignal decrypt entries (PS-757, ADR 0001 section 2.7 rule 5), one planted
+//! The libsignal decrypt entries (ADR 0001 section 2.7 rule 5), one planted
 //! use each, each in a different shape the old text scanner had to name by lexical
 //! rule and clippy resolves by definition: a qualified path inside a local macro, a
 //! renamed import in a multi-line group inside a module with visibility, a function

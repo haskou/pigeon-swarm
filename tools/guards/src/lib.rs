@@ -15,38 +15,38 @@
 //!   enables it, through `default`, or by a feature forward) in any kind
 //!   but `[dev-dependencies]`, see [`testsupport`];
 //! - [`Rule::CryptoTestSupport`]: a `pigeon-crypto` entry that enables its
-//!   `test-support` feature (the test-only constructors, PS-611) in any kind
+//!   `test-support` feature (the test-only constructors) in any kind
 //!   but `[dev-dependencies]`, by the same four ways, see [`testsupport`];
 //! - [`Rule::SdkTestSupport`]: a `pigeon-sdk` entry that enables its
 //!   `test-support` feature (the device-key accessor of the integration
 //!   tests) in any kind but `[dev-dependencies]`, by the same four ways, see
 //!   [`testsupport`];
-//! - [`Rule::SecurityRandom`]: in every crate, `pigeon-crypto` included
-//!   (PS-236), non-test code that draws from `ThreadRng` (`rand::rng()`,
+//! - [`Rule::SecurityRandom`]: in every crate, `pigeon-crypto` included,
+//!   non-test code that draws from `ThreadRng` (`rand::rng()`,
 //!   `rand::random()`, `ThreadRng`, …), or from `SmallRng`, `Xoshiro*` or a
-//!   `StdRng`/`ChaCha*Rng` seeded from a non-OS source (PS-146), without an
+//!   `StdRng`/`ChaCha*Rng` seeded from a non-OS source, without an
 //!   allow comment stating the value has no security role (none is accepted
 //!   in `pigeon-crypto`; ADR 0001 rule 9; see [`randscan`]);
 //! - [`Rule::DrawSite`]: in non-test code of every crate, the OS generator
 //!   (`OsRng`, `SysRng`) named outside the draw sites ADR 0013 section 3.3
 //!   approves ([`rules::DRAW_SITES`]), or the `getrandom` crate named anywhere,
-//!   under its own name or a manifest rename (PS-242; see [`drawsite`]);
+//!   under its own name or a manifest rename (see [`drawsite`]);
 //! - [`Rule::RngImpl`]: in non-test code of every crate, an `impl` of a
 //!   random-number-generator trait (`RngCore`, `TryRngCore`, `CryptoRng`,
 //!   `TryCryptoRng`, `SeedableRng`, `BlockRngCore` and the `rand_core` 0.10
 //!   names, see [`rngimpl::RNG_TRAIT_NAMES`]) outside the files the ADRs
 //!   approve ([`rngimpl::RNG_IMPL_SITES`]), a rename of such a trait, or an
-//!   `impl` whose trait the guard cannot read (PS-243; see [`rngimpl`]);
+//!   `impl` whose trait the guard cannot read (see [`rngimpl`]);
 //! - [`Rule::MacroRng`]: a procedural-macro package that has `rand_core` in its
 //!   own dependency closure, inside the closure of a workspace member and not
 //!   in [`macrorng::APPROVED_MACRO_PACKAGES`]: a dependency macro can write an
-//!   `impl` of a generator trait that the source scan never reads (PS-376,
-//!   ADR 0013 section 3.8 rule 8; the kinds come from `cargo metadata`, see
+//!   `impl` of a generator trait that the source scan never reads
+//!   (ADR 0013 section 3.8 rule 8; the kinds come from `cargo metadata`, see
 //!   [`macrorng`] and [`packagekinds`]);
 //! - [`Rule::GeneratedCode`]: a member that pulls Rust out of its build
 //!   script's `OUT_DIR` with `include!` and is not listed in
 //!   [`buildcode::APPROVED_BUILD_SCRIPTS`], or a listed row that no longer
-//!   matches (PS-376, ADR 0013 section 3.8 rule 8; see [`buildcode`]);
+//!   matches (ADR 0013 section 3.8 rule 8; see [`buildcode`]);
 //! - [`Rule::SourceScope`]: a target source outside the crate directory, a reference the guard
 //!   cannot resolve, an `include*` builtin named without `!` (renamed or re-exported), or a
 //!   tracked symbolic link or gitlink (not followed); the scans read every tracked `*.rs` of each
@@ -60,14 +60,14 @@
 //!   tables of any manifest; old and hyphenated lint names count; the
 //!   negative-control feature of `pigeon-crypto` may not be enabled outside its
 //!   own test (see [`lintscan`] and [`lintconfig`]); a flag in a build file is
-//!   held by the gate-file approve, not by this rule (ADR 0029 row 6);
+//!   held by the gate-file review, not by this rule (ADR 0029 row 6);
 //! - [`Rule::ClippyBans`]: a member's `clippy.toml` that differs from the shared
 //!   ban list `tools/guards/clippy-bans.toml` (missing, changed or extra
 //!   shared entry, `allow-invalid`, missing root key or crate marker), a list
 //!   entry that is a type alias, starts with a Cargo rename key or names an
 //!   unlocked package, or a pinned package locked at a version the reviewed
 //!   pin table does not list; runs where the workspace holds the guard tool
-//!   (PS-748, ADR 0004 "Adding a crate", ADR 0012 section 2.8 condition 10;
+//!   (ADR 0004 "Adding a crate", ADR 0012 section 2.8 condition 10;
 //!   see [`clippybans`]);
 //! - [`Rule::ClippyCfg`]: the `clippy` cfg atom, which only a clippy run sets, anywhere it could make
 //!   the code clippy reads differ from the code the product builds: the identifier `clippy` inside

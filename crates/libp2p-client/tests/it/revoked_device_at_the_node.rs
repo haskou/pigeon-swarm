@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The reviewer's counterexamples to flow F07 (spec sections 4.5.7 and 7.3;
+//! Counterexamples to flow F07 (spec sections 4.5.7 and 7.3;
 //! rows D21 and G12 of section 3.2.1; §4.9.4): what the node does with the
 //! keys of a revoked device in the shapes `f07_revoke_device.rs` does not try.
 //! Each test names its shape and the wrong node it catches:

@@ -442,7 +442,7 @@ fn a_retry_at_the_global_cap_is_applied_and_counts_once() {
 //
 // The limits of `LinkingService` that need a service built by hand (ADR 0025
 // section 2.6.6): the memory of the publish rate under an attacker with many
-// prefixes (ND5 of the producer: the tracked buckets never exceed the cap,
+// prefixes (ND5: the tracked buckets never exceed the cap,
 // and a bucket that is full again is dropped), a failing stored-account
 // lookup (step 10 fails closed) and the global cap from the reserve (the
 // largest reserve).

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The create chain of the product (holder note 2/6, R1): an honest one-mark `prepare_locator`, the
-//! durable `record_attempt` under the profile lock of the tmpfs profile, the `create` with the
-//! injection, then `retire_attempts` of that name whatever the outcome. A step of the honest chain
-//! that fails, a retire that fails or a list left behind is a harness fault, whose text names the
-//! facts of the step and never a value.
+//! The create chain of the product: an honest one-mark `prepare_locator`, the durable `record_attempt`
+//! under the profile lock of the tmpfs profile, the `create` with the injection, then
+//! `retire_attempts` of that name whatever the outcome. A step of the honest chain that fails, a
+//! retire that fails or a list left behind is a harness fault, whose text names the facts of the step
+//! and never a value.
 
 use std::time::Instant;
 

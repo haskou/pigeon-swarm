@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F09 (e2e/flows.yaml, PS-027, PS-1243): verify the safety number of a
+# Flow F09 (e2e/flows.yaml): verify the safety number of a
 # contact, and what an identity change does to a verified one, driven through the
 # real `pigeon-cli` in containers against two real `pigeon-node` containers, with
 # real seeds, records, signatures and profiles (spec section 3.2, "Verification").
@@ -23,7 +23,7 @@
 # there is no other way to put a conflicting record in front of the contact rules
 # (a real node refuses to store a conflict document, AccountId v2).
 #
-# What happens (cases of SL-HOLD-PS1243):
+# What happens (cases E1 to E5):
 #   E1 The three accounts are made on node1 and each writes its card. bob and
 #      carol add alice, alice adds both: the number is the same from both sides
 #      and differs between the two pairs. bob verifies alice by typing the

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (PS-237): the entry names a crate that is not a member.
+# Guard fixture: the entry names a crate that is not a member.
 # The guard must stop with an error, not pass.
 [workspace]
 resolver = "3"

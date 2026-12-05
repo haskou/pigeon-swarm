@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Independent oracle of the keys derived from a Pigeon recovery seed (PS-171).
+"""Independent oracle of the keys derived from a Pigeon recovery seed.
 
 The e2e canary scan must look for the keys that the accounts of a flow really
 derive, and the expected bytes must never come from the code under test

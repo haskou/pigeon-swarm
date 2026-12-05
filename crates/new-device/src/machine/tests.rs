@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The holders of
-//! the machine carry the secrets of the linking only as their type
-//! parameters, by value, and copy or print nothing.
+//! The holders of the machine carry the secrets of the linking only as their
+//! type parameters, by value, and copy or print nothing.
 //!
 //! `pigeon-sdk` instantiates the machine with its own secret holders: the
 //! accepted provisioning `P` (the seed, the grants, the temporary session),
@@ -14,8 +13,7 @@
 //! a changed field type fails to build here. The second test binds the
 //! traits: every holder is probed at a stand-in that itself copies and
 //! prints, so a derive (which holds when the parameters do) or an
-//! implementation with no bound on them fails to build here. Either failure
-//! goes back to the security-lead.
+//! implementation with no bound on them fails to build here.
 
 use std::{fmt, sync::Arc, time::Duration};
 

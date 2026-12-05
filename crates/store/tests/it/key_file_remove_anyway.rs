@@ -10,9 +10,9 @@
 //! product's. The wraps of the key files are structurally valid and never
 //! opened, as in `tests/it/key_file_attempts.rs`; no Argon2id runs here.
 //!
-//! The holder tests (module `holder`) and their helpers (module `support`) were
-//! written by the security lead before the rule existed: the owner does not edit
-//! them and adds its own tests below.
+//! The contract tests (module `holder`) and their helpers (module `support`)
+//! were written before the rule existed and pin it: they change only when the
+//! rule itself changes, and further tests go below.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

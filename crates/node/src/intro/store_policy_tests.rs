@@ -117,7 +117,7 @@ fn a_purged_queue_leaves_no_bytes_on_the_disk() {
 }
 
 /// Negative control: the same steps on a database with `secure_delete` off and
-/// the WAL on (the store's policy before this card) leave the blob readable.
+/// the WAL on (a store without this policy) leave the blob readable.
 #[test]
 fn control_without_the_policy_the_deleted_blob_is_still_on_the_disk() {
     let directory = tempfile::tempdir().unwrap();

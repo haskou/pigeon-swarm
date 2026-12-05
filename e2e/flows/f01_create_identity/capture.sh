@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F01, traffic capture (PS-407): the tcpdump sidecar of a run, started before
+# Flow F01, traffic capture: the tcpdump sidecar of a run, started before
 # the node and stopped after the last CLI run, and the checks that its pcap holds
 # what a scan can be trusted on. Sourced by flow.sh; functions only. Needs the
 # variables and helpers of flow.sh, `log`, `pass`, `fail`, `die` and `F01_DIR`.

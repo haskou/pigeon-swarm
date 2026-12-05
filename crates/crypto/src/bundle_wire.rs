@@ -281,7 +281,7 @@ mod tests {
         changed
     }
 
-    /// ADR 0012 section 4 card PQ-15, the contact-card entry point: a real
+    /// ADR 0012 section 4 item PQ-15, the contact-card entry point: a real
     /// round-3 `Kyber1024` prekey, signed by the bundle's own identity, is
     /// refused; the same bundle re-signed over a fresh ML-KEM-1024 key is the
     /// control.

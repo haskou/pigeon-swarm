@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F08a: what the runs must show (PS-026, PS-692). Functions only, sourced by flow.sh;
+# Flow F08a: what the runs must show. Functions only, sourced by flow.sh;
 # they use `pass`, `fail`, the F01 parsers and the runs of flow.sh.
 
 # f08_files_absent <collected profile directory> <profile file>: neither the

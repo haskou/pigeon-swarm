@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Fails when the studio material names a documentation folder that no longer exists.
 
-Card PS-089 moved docs/specs, docs/spikes, docs/retros, docs/gates and docs/superpowers (to docs/architecture
-and internal/). The studio definition (.studio/), the task backlog (planning/tasks.yaml) and the files
-exported from .studio (CLAUDE.md, AGENTS.md, .claude/agents/) kept pointing at the old paths, so agents
-were briefed with paths that do not exist. This check flags every occurrence of an old path in those files.
+The folders docs/specs, docs/spikes, docs/retros, docs/gates and docs/superpowers moved to docs/architecture
+and internal/. The studio definition (.studio/), the task backlog (planning/tasks.yaml) and the files
+exported from .studio (CLAUDE.md, AGENTS.md, .claude/agents/) kept pointing at the old paths, so their
+instructions named paths that do not exist. This check flags every occurrence of an old path in those files.
 
 Backlog cards that must quote an old path (the cards that fix the stale paths) are listed in
 ALLOWED_CARDS with the reason. A card there that no longer names an old path, or no longer exists, is itself
@@ -14,7 +14,7 @@ one file must be scanned, so a renamed folder cannot make the check vacuous.
 
 tools/studio is the app-studio kit and is not scanned.
 
-The studio material is not in git (PS-150), so a clean clone has none of the default scope. When the default
+The studio material is not in git, so a clean clone has none of the default scope. When the default
 scope is used and NONE of its entries exists, the check prints a SKIP line and passes. When some exist, every
 entry is required as before (a half-present studio is broken, exit 2); an explicit scope is never relaxed.
 

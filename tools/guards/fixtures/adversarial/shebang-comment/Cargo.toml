@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial fixture (PS-242, review): a shebang line that opens a comment
+# Adversarial fixture: a shebang line that opens a comment
 # (`#!/usr/bin/env pigeon /*`). rustc strips the shebang, so the code below it
 # is compiled; a lexer that reads the `/*` hides the whole file from every
 # scanner. The hidden uses must be reported, while `#![cfg(test)]`, `#! [..]`

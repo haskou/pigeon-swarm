@@ -22,7 +22,7 @@ static SCRATCH_COUNTER: AtomicUsize = AtomicUsize::new(0);
 pub const MARKER: &str = "//~ KEY";
 
 /// The marker of a line that exists only in the release profile (`cfg(not(debug_assertions))`): the
-/// release run must report it, the dev run must not (PS-796 criterion 15). It starts with [`MARKER`].
+/// release run must report it, the dev run must not. It starts with [`MARKER`].
 pub const RELEASE_MARKER: &str = "//~ KEY-RELEASE";
 
 /// The table of reviewed suppression sites the driver is given unless a test sets another one: the two

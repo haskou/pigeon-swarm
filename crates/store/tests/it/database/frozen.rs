@@ -8,10 +8,10 @@
 //! The fixture is `frozen/`: the database file, its wrapped root key (Argon2id
 //! at the test cost, password [`PASSWORD`]) and its wrapped database key, made
 //! once by [`regenerate_the_frozen_database`] from the seed of test account A
-//! (`pigeon_crypto::mothers`). Regenerate it only with a security-lead note on
-//! the card that changes it: a new file proves nothing about the old ones
-//! (there are no users, so no older format is read, but this build must read
-//! the file it wrote).
+//! (`pigeon_crypto::mothers`). Regenerate it only when the cipher policy
+//! changes on purpose, and say why in the change: a new file proves nothing
+//! about the old ones (there are no users, so no older format is read, but this
+//! build must read the file it wrote).
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -87,7 +87,7 @@ fn a_committed_database_file_opens_and_reads_its_records() {
 }
 
 /// Writes the fixture into `frozen/`. The files are created new, so the old
-/// ones must be removed by hand first, and only with a security-lead note.
+/// ones must be removed by hand first, and only for a deliberate policy change.
 #[test]
 #[ignore = "regenerates the frozen fixture; run only with a security-lead note"]
 fn regenerate_the_frozen_database() {

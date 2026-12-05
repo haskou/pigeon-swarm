@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Conversions into a key type that the compiler picks (PS-447): `From`, `Into`, `TryFrom` and
+//! Conversions into a key type that the compiler picks: `From`, `Into`, `TryFrom` and
 //! `TryInto`, called with the key type in the signature, inferred from a neighbour, spelled in a macro
 //! argument, or passed as a function value. Every impl of libsignal b2a5c30 that has `PublicKey`,
 //! `PrivateKey`, `KeyPair`, `IdentityKey` or `IdentityKeyPair` as its target has a case here, found

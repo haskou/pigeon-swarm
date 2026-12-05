@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The `secret_service_reply` target: one port call of the real adapter per input, against the fake bus,
-//! with the fuzzer's bytes at one step (holder note 2/6, R2, and note 7/6).
+//! with the fuzzer's bytes at one step (`docs/security/fuzzing.md`, `secret_service_reply`).
 //!
 //! Input layout: byte 0 bits 0-2 the operation (0 `available`, 1 `prepare_locator`, 2 `create`, 3
 //! `raw_output`, 4 `remove`; 5-7 return at once), bit 3 descriptors by `SCM_RIGHTS`; byte 1 modulo
 //! 11 the step; byte 2 the knobs of the honest script; the rest the injected bytes. Missing bytes
 //! are zero.
 //!
-//! `create` takes the product chain (holder note 2/6, R1): an honest one-mark `prepare_locator`, the
-//! durable `record_attempt` under the profile lock of a tmpfs profile, the `create` with the injection,
-//! then `retire_attempts` of that name whatever the outcome. A retire that fails or a list left behind
-//! is a harness fault. `raw_output` and `remove` use the locator of the start-up item, or that locator
-//! with its first boot digit rewritten (knob bit 5, R3).
+//! `create` takes the product chain: an honest one-mark `prepare_locator`, the durable
+//! `record_attempt` under the profile lock of a tmpfs profile, the `create` with the injection, then
+//! `retire_attempts` of that name whatever the outcome. A retire that fails or a list left behind is a
+//! harness fault. `raw_output` and `remove` use the locator of the start-up item, or that locator with
+//! its first boot digit rewritten (knob bit 5).
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -39,8 +39,8 @@ mod create_chain;
 
 use create_chain::{create_once, honest_create};
 
-/// The steps byte 1 selects (holder note 2/6: 0 the SASL answer, 1 to 10 the client messages; the
-/// longest honest sequence has nine, so step 10 reaches nothing).
+/// The steps byte 1 selects (0 the SASL answer, 1 to 10 the client messages; the longest honest
+/// sequence has nine, so step 10 reaches nothing).
 pub const STEPS: u8 = 11;
 
 /// The operation deadline of the adapter (ADR 0008 section 2.7) and the slack past it before an exec
@@ -145,7 +145,7 @@ fn transcript_or_fault() -> Option<Transcript> {
         .unwrap_or_else(|breach| breach.raise())
 }
 
-/// The start-up locator with its first boot digit replaced by another lowercase hex digit (R3).
+/// The start-up locator with its first boot digit replaced by another lowercase hex digit.
 #[must_use]
 pub fn other_boot_locator(locator: &[u8]) -> Vec<u8> {
     let mut rewritten = locator.to_vec();
@@ -212,8 +212,8 @@ pub fn execute_alongside(bytes: &[u8], alongside: impl FnOnce()) -> Option<Execu
         bytes: input.injected.clone(),
         pass_descriptors: input.pass_descriptors,
     });
-    // The bracket of O10 (holder SL-HOLD-PS958-r3, note 2/4): from before the first plan of the exec to
-    // after its last finish, whose fence makes every stray opened before it counted.
+    // The bracket of O10: from before the first plan of the exec to after its last finish, whose fence
+    // makes every stray opened before it counted.
     let strays_before = fake_bus::the_bus().unexpected_connections();
     let started = Instant::now();
     let (outcome, name, recorded) = call_the_port(harness, operation, &input, injection);

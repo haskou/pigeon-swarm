@@ -3,9 +3,9 @@
 //! known boot, the profile on disk, the scripted credential store, and a file
 //! system without the remove-anyway writer of the port.
 //!
-//! Holder file, written by the security lead: the owner may call these
-//! helpers and does not edit them; the helpers its own tests need go in its own
-//! module.
+//! These helpers belong to the contract tests of module `holder`: other tests
+//! may call them and do not change them; helpers that other tests need go in
+//! their own module.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

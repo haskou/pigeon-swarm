@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F04 and F05: the texts the CLI must show and the checks on one run (card
-# PS-023). Functions only, sourced by the flow.sh of both flows. Needs `pass`,
+# Flow F04 and F05: the texts the CLI must show and the checks on one run.
+# Functions only, sourced by the flow.sh of both flows. Needs `pass`,
 # `fail` and the helpers of parse.sh and cli.sh. The texts are the ones of ADR 0008
 # section 2.3 (the table and rule 1) and of the CLI (crates/cli/src/profile.rs and
 # credentials.rs), written out here on purpose: a changed text must fail the flow,

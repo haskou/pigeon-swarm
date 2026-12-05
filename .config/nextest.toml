@@ -2,130 +2,140 @@
 # `cargo nextest` configuration. `just test` (and so `just ci`) picks up the
 # default profile of this file.
 
-# Memory (PS-633). The development host has 16 threads and 32 GiB (it was a 7.5 GiB,
-# 8-CPU VM when the cap was 4; raised to 8 on 2026-11-14, user decision), and
-# nextest runs every test in its own process. Tests that run the production
-# Argon2id (256 MiB or more) or start a nested `cargo` (clippy, trybuild,
-# `cargo build`) are heavy, so:
-# - `test-threads = 8` caps the parallel tests (several group runs share the host);
-# - the group `argon2-heavy` lets at most 2 real-Argon2id tests run at once (they
-#   also hold the cross-process `exclusive_memory_lock` around the matrix itself);
-# - the group `nested-cargo` lets one nested-cargo test run at a time (two nested
-#   builds fight over the target directory lock and double the compiler memory).
-# Memory budget of `argon2-heavy` (PS-658): value x 256 MiB per derivation x 1 per
-# test process (each test is its own process; the `kdf_slots` copies of `sdk` and
-# `store` are gone, PS-1128, and the one of `cli` allows 2 derivations per process
-# under a plain `cargo test`), so the worst case is max-threads x 2 x 256 MiB =
-# 1 GiB. The other `test-threads` slots hold light tests, and one
-# nested `cargo` adds ~1 GiB, so the VM (7.5 GiB) keeps a wide margin: the largest
+# Memory. The development host has 16 threads and 32 GiB (the cap was 4 on an
+# earlier 7.5 GiB, 8-CPU VM and was raised to 8 on 2026-11-14), and nextest runs
+# every test in its own process. Tests that run the production Argon2id
+# (256 MiB or more) or start a nested `cargo` (clippy, trybuild, `cargo build`)
+# are heavy, so:
+# - `test-threads = 8` caps the parallel tests (several group runs share the
+#   host);
+# - the group `argon2-heavy` lets at most 6 real-Argon2id tests run at once
+#   (they also hold the cross-process `exclusive_memory_lock` around the matrix
+#   itself);
+# - the group `nested-cargo` lets one nested-cargo test run at a time (two
+#   nested builds fight over the target directory lock and double the compiler
+#   memory).
+# Memory budget of `argon2-heavy`: value x 256 MiB per derivation x 1 per test
+# process (each test is its own process; `sdk` and `store` have no `kdf_slots`
+# copies, and the one of `cli` allows 2 derivations per process under a plain
+# `cargo test`), so the worst case on the VM was max-threads x 2 x 256 MiB =
+# 1 GiB. The other `test-threads` slots hold light tests, and one nested
+# `cargo` adds ~1 GiB, so the VM (7.5 GiB) kept a wide margin: the largest
 # container peak seen in 7 workspace runs was 2.4 GiB (sampled `docker stats`),
-# with no OOM kill. Raising the value to 3 or 4 was measured and gave no wall-time
-# gain (the run is CPU bound at load ~8 and capped by `test-threads = 4`; noise of
-# 50 s between identical runs hid any gain), so it stayed 2 on the VM. On the 16-thread, 32 GiB host it is 6
-# (2026-11-14: the group was a serial lane of about 1290 s of a 1559 s run, PS-1226): 6 x 2 x 256 MiB + 2.5 GiB
-# = 5.5 GiB per run. A host with other RAM
-# sets the value so that max-threads x 2 x 256 MiB + 2.5 GiB fits in its memory
-# (PS-641); `tools/dev/nextest-groups-check.py` pins the value.
-# The production set (PS-1128). `argon2-heavy` keeps its name; its filter is the
-# list of the tests that derive at the production cost (label `argon2-production`):
-# the vectors, floor, window and raise tests of `pigeon-crypto`, and of the other
+# with no OOM kill. Raising the value to 3 or 4 was measured and gave no
+# wall-time gain (the run was CPU bound at load ~8 and capped by
+# `test-threads = 4`; noise of 50 s between identical runs hid any gain), so it
+# stayed 2 on the VM. On the 16-thread, 32 GiB host it is 6 (2026-11-14: the
+# group was a serial lane of about 1290 s of a 1559 s run):
+# 6 x 2 x 256 MiB + 2.5 GiB = 5.5 GiB per run. A host with other RAM sets the
+# value so that max-threads x 2 x 256 MiB + 2.5 GiB fits in its memory;
+# `tools/dev/nextest-groups-check.py` pins the value.
+# The production set. `argon2-heavy` keeps its name; its filter is the list of
+# the tests that derive at the production cost (label `argon2-production`): the
+# vectors, floor, window and raise tests of `pigeon-crypto`, and of the other
 # crates only what shows the product reader, writer or raise end to end, the
-# sdk modules that open a profile through the product constructors (integration
-# binaries link the library without `cfg(test)`, so they are at the production
-# cost), the raise tests of the sdk unit tests (`profile::environment::tests`,
-# `profile::tests::raise`, `profile::tests::key_protection::raise`: the test cost
-# never raises), one open of `pigeon-store` (`production_cost`) and the `pigeon-cli`
-# tests that spawn the binary (a product build; its `notices` binary is in `cli-kdf`, below). A module whose
-# tests pass the test cost to the `_in` entries leaves the filter (holder
-# SL-HOLD-DOUBLES); of `recovery::` only the race of two activations (its window is
+# sdk modules that open a profile through the product constructors
+# (integration binaries link the library without `cfg(test)`, so they are at
+# the production cost), the raise tests of the sdk unit tests
+# (`profile::environment::tests`, `profile::tests::raise`,
+# `profile::tests::key_protection::raise`: the test cost never raises), one
+# open of `pigeon-store` (`production_cost`) and the `pigeon-cli` tests that
+# spawn the binary (a product build; its `notices` binary is in `cli-kdf`,
+# below). A module whose tests pass the test cost to the `_in` entries leaves
+# the filter; of `recovery::` only the race of two activations (its window is
 # the Argon2id run) and the canary of the production tuple stay; of
-# `linking_new_device::` only `memory_draft::race` (the ticker that must run while
-# the reply derives the keys). The `pigeon-cli`
-# unit tests run the commands in process at the test cost (`profile_environment`,
-# a `cfg(test)` twin; the fixture `tests/notice_support` makes its profiles in the
-# same environment there) and run outside the group. Every other
-# test of these crates runs the test cost (ADR
-# 0002 section 2.3, amendment 2026-11-10: `m` = 16 MiB, `t` = 1) outside any
-# group, in parallel with the others. A test that derives at the production cost
-# outside this filter fails at run time: `pigeon-crypto` `argon2_group` panics
-# under nextest, naming the test (PS-832). `tools/dev/nextest-groups-check.py` no
-# longer scans for Argon2 calls (a source scan cannot tell the two costs apart);
-# it checks the `nested-cargo` markers, that every package, binary and module a
-# filter names exists, and the dev-dependency that compiles the holder in.
-# A test is in one group only (the first override that matches wins), so a test
-# that is both goes to `nested-cargo`, the stricter group; the order of the two
-# overrides below is that rule. Nothing is skipped and no retry is added.
-# Merged test binaries (SL-HOLD-S02S07, S07). A per-crate test merge turns the
-# integration binaries of a crate into the modules of one `tests/it/main.rs` binary
-# named `it`; the module is the old file stem, so a test is `x::name`. nextest
-# 0.9.149 refuses a `binary()` or `binary_id()` term that matches no binary (exit 94
-# on the command line, and exit 96, a parse error that stops every nextest command,
-# for a term in this file), so the terms are NOT rekeyed ahead of a merge and no term
-# may name both forms. The rule: each merge rewrites its own crate terms in the same
-# change as the merge, `binary(x)` becoming `binary(it) & test(/^x::/)` inside that
-# crate's `package(..)` term (a binary that stays separate keeps `binary(x)`). The
-# merge ships its hunk of this file as a patch file that the producer applies, so the
-# file has one writer. `tools/dev/nextest-groups-check.py` reads the merged form (one
-# unit per top-level module of `it`; a module named by `test(/^x::/)` or the whole
-# binary by `binary(it)`; a module that does not exist under `tests/it/` is refused)
-# and refuses an old `binary(x)` term once `x` is a module: both before and after a
-# merge it fails when a heavy test is outside its group. Parity of a merge is the
-# same set of tests per group in `cargo nextest show-config test-groups`, before and
-# after, with the binary id as the only difference.
-# Hung tests (PS-713). A test that never returns (a mutant that turns a loop into
-# an endless one, a deadlock) would block the run for ever, and a mutation control
+# `linking_new_device::` only `memory_draft::race` (the ticker that must run
+# while the reply derives the keys). The `pigeon-cli` unit tests run the
+# commands in process at the test cost (`profile_environment`, a `cfg(test)`
+# twin; the fixture `tests/notice_support` makes its profiles in the same
+# environment there) and run outside the group. Every other test of these
+# crates runs the test cost (ADR 0002 section 2.3, amendment 2026-11-10:
+# `m` = 16 MiB, `t` = 1) outside any group, in parallel with the others. A test
+# that derives at the production cost outside this filter fails at run time:
+# `pigeon-crypto` `argon2_group` panics under nextest, naming the test.
+# `tools/dev/nextest-groups-check.py` does not scan for Argon2 calls (a source
+# scan cannot tell the two costs apart); it checks the `nested-cargo` markers,
+# that every package, binary and module a filter names exists, and the
+# dev-dependency that compiles the runtime group holder in.
+# A test is in one group only (the first override that matches wins), so a
+# test that is both goes to `nested-cargo`, the stricter group; the order of
+# the two overrides below is that rule. Nothing is skipped and no retry is
+# added.
+# Merged test binaries. A per-crate test merge turns the integration binaries
+# of a crate into the modules of one `tests/it/main.rs` binary named `it`; the
+# module is the old file stem, so a test is `x::name`. nextest 0.9.149 refuses
+# a `binary()` or `binary_id()` term that matches no binary (exit 94 on the
+# command line, and exit 96, a parse error that stops every nextest command,
+# for a term in this file), so the terms are NOT rekeyed ahead of a merge and
+# no term may name both forms. The rule: each merge rewrites its own crate
+# terms in the same change as the merge, `binary(x)` becoming
+# `binary(it) & test(/^x::/)` inside that crate's `package(..)` term (a binary
+# that stays separate keeps `binary(x)`). `tools/dev/nextest-groups-check.py`
+# reads the merged form (one unit per top-level module of `it`; a module named
+# by `test(/^x::/)` or the whole binary by `binary(it)`; a module that does not
+# exist under `tests/it/` is refused) and refuses an old `binary(x)` term once
+# `x` is a module: both before and after a merge it fails when a heavy test is
+# outside its group. Parity of a merge is the same set of tests per group in
+# `cargo nextest show-config test-groups`, before and after, with the binary id
+# as the only difference.
+# Hung tests. A test that never returns (a mutant that turns a loop into an
+# endless one, a deadlock) would block the run for ever, and a mutation control
 # would never end. `slow-timeout` with `terminate-after` makes nextest kill the
-# test after `period x terminate-after` and report it as a failure (TIMEOUT, exit
-# 100); nothing is retried. Values come from two measurements (nextest 0.9.149,
-# 2026-10-29). Warm: one workspace run of 3840 tests, 4 threads, warm target
-# volume: the slowest test outside the nested-cargo group took 16 s
+# test after `period x terminate-after` and report it as a failure (TIMEOUT,
+# exit 100); nothing is retried. Values come from two measurements (nextest
+# 0.9.149, 2026-10-29). Warm: one workspace run of 3840 tests, 4 threads, warm
+# target volume: the slowest test outside the nested-cargo group took 16 s
 # (`pigeon-node` `linking_caps`), the slowest argon2-heavy test 7.4 s, and the
-# slowest nested-cargo test (a trybuild compile, `pigeon-node` `linking_gate_ui`)
-# 114 s under the load of the run. Cold: a new empty target volume, no compiler
-# cache, the nested-cargo tests run once (PS-713 review): `secret_types_ui` 168 s,
-# `linking_gate_ui` 323 s (trybuild builds the whole dependency graph into
-# `<target>/tests/trybuild`) and the first `pigeon-libp2p-client` `node_wire` test 137 s
-# (a `cargo build -p pigeon-node` with non-unified features that the test spawned;
-# PS-1126 removed that spawn, see "Prebuilt node" below), with other containers
-# building on the same host.
+# slowest nested-cargo test (a trybuild compile, `pigeon-node`
+# `linking_gate_ui`) 114 s under the load of the run. Cold: a new empty target
+# volume, no compiler cache, the nested-cargo tests run once:
+# `secret_types_ui` 168 s, `linking_gate_ui` 323 s (trybuild builds the whole
+# dependency graph into `<target>/tests/trybuild`) and the first
+# `pigeon-libp2p-client` `node_wire` test 137 s (a `cargo build -p pigeon-node`
+# with non-unified features that the test spawned; that spawn is gone, see
+# "Prebuilt node" below), with other containers building on the same host.
 # - default: 30 s x 4 = 120 s, 7.5 times the slowest ordinary test;
-# - `nested-cargo`: 60 s x 12 = 720 s, 2.2 times the slowest cold test (323 s) and
-#   6 times the slowest warm one, so a cold or post-lockfile target volume does not
-#   fail an honest test and a hung one still ends within 12 minutes.
-# `tools/dev/nextest-groups-check.py` pins both values and is a closed allowlist
-# for time bounds and retries: the only keys that set one are the default
-# `slow-timeout` and the `slow-timeout` of the `nested-cargo` override; an
-# override without a group, a longer `slow-timeout` or a `retries` anywhere else,
-# and any such key in another profile, fail the check. A test that really needs
-# more time is a change to the checker (its values, its allowlist and its
+# - `nested-cargo`: 60 s x 12 = 720 s, 2.2 times the slowest cold test (323 s)
+#   and 6 times the slowest warm one, so a cold or post-lockfile target volume
+#   does not fail an honest test and a hung one still ends within 12 minutes.
+# `tools/dev/nextest-groups-check.py` pins both values and is a closed
+# allowlist for time bounds and retries: the only keys that set one are the
+# default `slow-timeout` and the `slow-timeout` of the `nested-cargo` override;
+# an override without a group, a longer `slow-timeout` or a `retries` anywhere
+# else, and any such key in another profile, fail the check. A test that really
+# needs more time is a change to the checker (its values, its allowlist and its
 # self-test) with the measurement and the reason written here.
-# Prebuilt node (PS-1126). The tests that run the real `pigeon-node` read its path
-# from `PIGEON_NODE_BIN` and never start a build, so they are plain tests: they
+# Prebuilt node. The tests that run the real `pigeon-node` read its path from
+# `PIGEON_NODE_BIN` and never start a build, so they are plain tests: they
 # leave `nested-cargo` and keep only the Argon2 group their profile calls need.
-# `just node-prebuild` (also run by `just test` and the card-tier recipe `card-test`) builds the node with its own `cargo build --locked
-# -p pigeon-node`, never in the invocation that builds the tests, so the
-# `test-support` features of the dev-dependencies are not unified into it.
-# The two passes (PS-1126). `ci` is every test outside `nested-cargo`
-# (`-E 'not group(nested-cargo)'`), `ui` the ones inside it (`-E 'group(nested-cargo)'`):
-# the trybuild harnesses and the clippy-in-test binaries, which compile in a nested
-# `cargo` and are off the critical path. They are filtersets on the command line,
-# not profiles: nextest 0.9.149 refuses `group()` in a profile's `default-filter`
-# ("group() is not available in default-filter expressions"), and a copy of the
-# group filter there would be a second list to keep in step with the override below.
-# One expression and its negation are exact complements; `just test-split-check`
-# still asserts that the count of `ci` plus the count of `ui` is the count of every
-# test, and that neither is empty.
+# `just node-prebuild` (also run by `just test` and by the recipe `card-test`)
+# builds the node with its own `cargo build --locked -p pigeon-node`, never in
+# the invocation that builds the tests, so the `test-support` features of the
+# dev-dependencies are not unified into it.
+# The two passes. `ci` is every test outside `nested-cargo`
+# (`-E 'not group(nested-cargo)'`), `ui` the ones inside it
+# (`-E 'group(nested-cargo)'`): the trybuild harnesses and the clippy-in-test
+# binaries, which compile in a nested `cargo` and are off the critical path.
+# They are filtersets on the command line, not profiles: nextest 0.9.149
+# refuses `group()` in a profile's `default-filter` ("group() is not available
+# in default-filter expressions"), and a copy of the group filter there would
+# be a second list to keep in step with the override below. One expression and
+# its negation are exact complements; `just test-split-check` still asserts
+# that the count of `ci` plus the count of `ui` is the count of every test, and
+# that neither is empty.
 #
-# The `pigeon-cli` `notices` binary (the group `cli-kdf`). Each of its tests spawns the
-# product binary, which derives at the production cost, behind the cross-process slot
-# lock of `crates/cli/tests/kdf_slots/mod.rs` (2 slots, polled every 10 ms, no queue).
-# Under `argon2-heavy` (6 at once) up to 6 tests of this cohort wait for 2 slots, and a
-# test that keeps losing the poll can wait past the 120 s `slow-timeout` (a baseline of
-# the cli and sdk tests only, where the cohort runs together, timed out on
-# `device_commands::listing`; the test takes 12.8 s alone). The group admits as many
-# tests as there are slots, so none waits behind the others; the other
-# `argon2-heavy` tests are unchanged. Its override comes first: no `notices` test starts a
-# nested `cargo` (the checker fails when one does), so no test is taken from `nested-cargo`.
+# The `pigeon-cli` `notices` binary (the group `cli-kdf`). Each of its tests
+# spawns the product binary, which derives at the production cost, behind the
+# cross-process slot lock of `crates/cli/tests/kdf_slots/mod.rs` (2 slots,
+# polled every 10 ms, no queue). Under `argon2-heavy` (6 at once) up to 6 tests
+# of this cohort wait for 2 slots, and a test that keeps losing the poll can
+# wait past the 120 s `slow-timeout` (a baseline of the cli and sdk tests only,
+# where the cohort runs together, timed out on `device_commands::listing`; the
+# test takes 12.8 s alone). The group admits as many tests as there are slots,
+# so none waits behind the others; the other `argon2-heavy` tests are
+# unchanged. Its override comes first: no `notices` test starts a nested
+# `cargo` (the checker fails when one does), so no test is taken from
+# `nested-cargo`.
 [test-groups]
 cli-kdf = { max-threads = 2 }
 nested-cargo = { max-threads = 1 }

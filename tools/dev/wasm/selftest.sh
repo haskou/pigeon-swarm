@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of the wasm stage's checks (card PS-068).
+# Docker-free self-test of the wasm stage's checks.
 # Run: bash tools/dev/wasm/selftest.sh   (exit 0 = every check holds)
 #
 # Every assertion runs against the real checks and against planted-bug copies
@@ -244,7 +244,7 @@ elif ! grep -q 'nightly-2026-10-01' "$work/no-target"; then
     fail "the missing-target message must name the toolchain: $(cat "$work/no-target")"
 fi
 
-# --- toolchain names (PS-870: an empty name reached `rustup +<name>`) -----------------
+# --- toolchain names (an empty name once reached `rustup +<name>`) -------------------
 # `rustup toolchain list` labels its default toolchain "(default)", "(active, default)" or
 # "(active)", and a plain ./dev command runs on a base with no nightly at all.
 stable="1.99.1-aarch64-unknown-linux-gnu"
@@ -275,7 +275,7 @@ names_rows() {
 }
 names_rows wasm_toolchain_names
 if ((failures > 0)); then echo "selftest: the real toolchain parser fails its own rows" >&2; exit 1; fi
-# The planted bug is the logic ./dev had before PS-870: the default toolchain is the line
+# The planted bug is the older logic of ./dev: the default toolchain is the line
 # with the literal label "(default)", a nightly line wins, and an empty name goes on.
 mutant_names_label_default_only() {
     local default nightly_name

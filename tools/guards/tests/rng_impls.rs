@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The generator-trait rule (PS-243, ADR 0013 sections 3.1 and 3.6): no
+//! The generator-trait rule (ADR 0013 sections 3.1 and 3.6): no
 //! hand-written `RngCore`, `CryptoRng`, `SeedableRng`, … implementation in
 //! non-test code, outside the files of `RNG_IMPL_SITES`. The escapes a
 //! lexical scan could miss are in `tests/adversarial.rs`

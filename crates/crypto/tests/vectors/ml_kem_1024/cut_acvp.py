@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Cut the ML-KEM-1024 cases of the NIST ACVP files into the vector files here.
 
-ADR 0012 section 4 card PQ-15 and ADR 0001 section 2.8 [A6] (card PS-274): a
+ADR 0012 section 4 item PQ-15 and ADR 0001 section 2.8 [A6]: a
 frozen known-answer test of libsignal's `mlkem1024` key type, so a pin bump that
 changes the KEM output fails a test. Usage:
 

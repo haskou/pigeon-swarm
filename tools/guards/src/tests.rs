@@ -387,7 +387,7 @@ fn crate_with_build_script(root: &Path, name: &str, build_script: &str) -> Value
 fn a_platform_build_script_may_probe_the_target_and_another_crates_may_not() {
     // Moved here from the `pass` fixture, whose platform crate used to hold
     // this build script: a build script now needs a row of the generated-code
-    // rule (PS-376), which no fixture workspace crate but `pigeon-proto` has.
+    // rule, which no fixture workspace crate but `pigeon-proto` has.
     let probe = "fn main() {\n    if std::env::var(\"CARGO_CFG_TARGET_OS\").as_deref() == Ok(\"linux\") {\n        println!(\"cargo::rustc-cfg=linux_like\");\n    }\n}\n";
     let scratch = Scratch::new("platform-build");
     let platform = crate_with_build_script(scratch.root(), "pigeon-platform", probe);
@@ -764,7 +764,7 @@ fn platform_test_support_is_allowed_inside_the_platform_crate_itself() {
 }
 
 /// Metadata with `pigeon-crypto` (features `crypto_features`) and
-/// `pigeon-core` holding `dependencies` and `features` (PS-611).
+/// `pigeon-core` holding `dependencies` and `features`.
 fn crypto_and_core(
     scratch: &Scratch,
     crypto_features: Value,

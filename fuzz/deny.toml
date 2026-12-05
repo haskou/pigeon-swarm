@@ -14,14 +14,14 @@ yanked = "warn"
 # The same entry as the root deny.toml. An ignore entry that no longer matches the lock
 # fails the check, so it goes in the same change that drops the affected version.
 unused-ignored-advisory = "deny"
-# Every ignored advisory needs an ID, a reason and a follow-up card.
+# Every ignored advisory needs an ID, a reason and a tracked follow-up.
 ignore = []
 
 [licenses]
 # Licences whose terms allow distribution of the combined work under
 # AGPL-3.0-only. Not on the list (fail): GPL-2.0-only, the old OpenSSL and
 # SSLeay licences, CDDL, EPL, SSPL, BUSL and any non-free or unknown licence.
-# Adding a licence here needs a technical-director review.
+# A licence is added here only after its terms are checked against AGPL-3.0-only.
 allow = [
     "AGPL-3.0-only",
     "GPL-3.0-only",

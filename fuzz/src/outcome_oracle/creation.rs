@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! O7 and O8 (holder note 3/6): a prepared name is canonical, of this boot, with the store tag the
-//! marks prove; `CreateItem` of the item only after an empty name search and the mark of the name, and
-//! `Ok` only as the recorded name with a created item, a created witness of the name and no prompt
-//! (spec section 3.15.5, The witness of a name).
+//! O7 and O8: a prepared name is canonical, of this boot, with the store tag the marks prove;
+//! `CreateItem` of the item only after an empty name search and the mark of the name, and `Ok` only as
+//! the recorded name with a created item, a created witness of the name and no prompt (spec section
+//! 3.15.5, The witness of a name).
 
 use super::{
     BOOT_TAG_LENGTH, Exec, LOCATOR_PREFIX, NAME_LENGTH, Outcome, STORE_TAG_LENGTH, find, high,

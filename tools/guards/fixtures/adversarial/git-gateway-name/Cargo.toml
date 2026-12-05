@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial fixture (PS-237, review SL-R-PS237): pigeon-node depends on a git package
+# Adversarial fixture: pigeon-node depends on a git package
 # named `rusqlite` that links openssl-sys. It is not the crates.io gateway of the
 # pigeon-store entry, so it must be reported.
 [workspace]

@@ -151,7 +151,7 @@ Rules:
    `~/.local/share/keyrings`) reduces T1 to T2, although the UI says "protected by your system login"; and other
    processes of the same user can read the item, because Secret Service and Credential Manager have no per-app
    access control (the macOS Keychain asks only for items created by another signed app).
-   **Residual of the Linux adapter** (accepted on 2026-11-04): "On Linux the 32-byte T1 value crosses the local session bus unencrypted (plain Secret Service session) at set-up and at each unlock. Unwiped copies stay in the D-Bus client buffers of the Pigeon process and in the bus daemon heap until reused, and can reach swap or a hibernation image. A process of the same user or root can read the value on the bus, which it can already do by asking for the item (ADR 0008 2.3 rule 7b). Another user cannot: non-unix addresses are refused and the bus peer uid is checked before the first byte. On a disk stolen without full-disk encryption, such a copy can reduce T1 to T2, password only under Argon2id, never below. The encrypted session is not used: it stops none of these attackers, and its crate form uses a non-cryptographic generator." Closing card: PS-1070 (M5, encrypted Secret Service session and locked buffers for the T1 value), which ends this residual;
+   **Residual of the Linux adapter** (accepted on 2026-11-04): "On Linux the 32-byte T1 value crosses the local session bus unencrypted (plain Secret Service session) at set-up and at each unlock. Unwiped copies stay in the D-Bus client buffers of the Pigeon process and in the bus daemon heap until reused, and can reach swap or a hibernation image. A process of the same user or root can read the value on the bus, which it can already do by asking for the item (ADR 0008 2.3 rule 7b). Another user cannot: non-unix addresses are refused and the bus peer uid is checked before the first byte. On a disk stolen without full-disk encryption, such a copy can reduce T1 to T2, password only under Argon2id, never below. The encrypted session is not used: it stops none of these attackers, and its crate form uses a non-cryptographic generator." Tracked as PS-1070 (M5, encrypted Secret Service session and locked buffers for the T1 value), which ends this residual;
    (c) after an explicit re-wrap away from T1 (section 2.9 rule 3), the superseded item is deleted, only once the new wrap
    and its locator are durable (section 2.10, "Changing the kind"); this is the completion of an explicit user action, so
    2.3 rule 1 still holds;
@@ -415,7 +415,7 @@ Rules:
   operation sends exactly the calls this section lists. After the last repeat the answer is the one without repeats,
   `Temporary(Unclassified)`, never key loss, never `Absent` and never `Deleted`. A store with no default collection
   answers `/` for real and also gets the repeats: 100 ms more, the same answer.
-  **Residual R-FCR (Low, availability only): closed by PS-1273 (milestone M1.4) on 2026-11-19.** A loaded run on a
+  **Residual R-FCR (Low, availability only): closed on 2026-11-19 (milestone M1.4).** A loaded run on a
   reduced cpuset reproduced the first-call race, and the repeat healed every race it met. If the repeats do not heal a race,
   the operation still fails closed as `Temporary(Unclassified)` and a retry is safe.
   A read sends the opening mark read and the search of the name first, and opens its session only on the present
@@ -1807,7 +1807,7 @@ Negative / accepted:
   old one (section 2.7), so the read is `Temporary(Unclassified)`, not key loss, and a removal is `AbsentPending`: the record
   is kept and retried, and nothing is wiped. A consequence accepted with option A on 2026-11-05: a real loss that also
   takes the mark (a deleted or rebuilt login keyring) reads `Temporary` for good instead of `KeyLost`, and the restore
-  stays the secondary action of 2.3 rule 1. Closing card: PS-1072 (milestone MMAC: the adapter reports its own reason for a store without the mark, shown on the unlock screen, and this consequence is then restated with its new acceptance date). A new provider inside one operation cannot mix the two stores: every call after the
+  stays the secondary action of 2.3 rule 1. Tracked as PS-1072 (milestone MMAC: the adapter reports its own reason for a store without the mark, shown on the unlock screen, and this consequence is then restated with its new acceptance date). A new provider inside one operation cannot mix the two stores: every call after the
   first goes to the owner of the first reply (section 2.7, The bus), and `create` refuses a store without the mark of the name.
   The same owner can still answer from a replaced backing database: `raw_output`, `remove` and `create` read the mark of
   the name at both ends of their calls (section 2.7, The bus, the mark window), so a switch to a database whose reply
@@ -1825,7 +1825,7 @@ Negative / accepted:
   `a_backing_database_switch_before_create_item_is_temporary_and_keeps_the_record`.
 - **Residual R4, accepted on 2026-11-05**, verbatim:
   "After a Secret Service provider swap, a superseded or late-landed T1 item stays in the old store, named by a kept record, and is removed when that store answers again. While the old store is unreachable, an old copy of the wrap plus the password plus the old store files opens the root key: the exposure of T1 before the re-wrap."
-  *Test:* `a_new_provider_keeps_the_record_and_reads_temporary_not_key_lost`. Closed on 2026-11-22 by PS-969 and PS-1339 (milestone M1.5): the confirmed remove-anyway of the entries, and the command `pigeon-cli forget-key-store-attempts` with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach (section 2.10, Remove anyway). What stays is stated in the closing row below.
+  *Test:* `a_new_provider_keeps_the_record_and_reads_temporary_not_key_lost`. Closed on 2026-11-22 (milestone M1.5): the confirmed remove-anyway of the entries, and the command `pigeon-cli forget-key-store-attempts` with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach (section 2.10, Remove anyway). What stays is stated in the closing row below.
 - **Closing row of residual R4.** The quoted text of the frozen row above is not edited. A confirmed
   remove-anyway forgets an attempt entry (`0x01`) of another boot whose old store cannot be reached: its item, if one
   landed, stays in that store with no record. Such an item never protected a durable wrap (section 2.10, Remove
@@ -1837,7 +1837,7 @@ Negative / accepted:
   `a_remove_anyway_keeps_an_attempt_of_this_boot` (`crates/store/tests/it/key_file_remove_anyway.rs`),
   `a_remove_anyway_never_drops_a_superseded_name` (`crates/store/tests/it/key_file_remove_anyway/holder.rs`), and the
   four probes `remove_anyway_confirmation_made_by_hand`, `_is_not_clone_or_copy`, `_has_no_default` and
-  `_is_not_debug_or_display` (`crates/store/tests/key_files_ui/fail/`). *State:* closed on 2026-11-22 by PS-969 (the confirmed remove-anyway) and PS-1339 (its command, with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach), milestone M1.5; what stays is the bound above, accepted on 2026-11-22.
+  `_is_not_debug_or_display` (`crates/store/tests/key_files_ui/fail/`). *State:* closed on 2026-11-22 (milestone M1.5) by the confirmed remove-anyway and its command, with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach; what stays is the bound above, accepted on 2026-11-22.
 - **Row R-A, a copy of the same mark store (LOW, integrity).** The daemon serves a copy of the mark store that
   lacks a later item (a backup restore, a sync, a copy), before or inside an operation. The mark of the name is in both
   databases with the same object paths, so the mark window (section 2.7, The bus) sees equal replies. A read answers
@@ -1846,7 +1846,7 @@ Negative / accepted:
   with no end: an old wrap copy, the password and that database). *Bound:* at most 8 entries per profile path per
   clean-up (the attempt cap), one 32-byte item each; the exposure of T1 reduced to T2, never below; the live name is
   never retired this way. *Test:* `a_stale_copy_without_the_witness_reads_temporary_not_key_lost` and `a_stale_copy_without_the_witness_keeps_the_record_of_a_name_of_another_boot` (`crates/platform/src/keystore/secret_service/daemon_tests/witness.rs`).
-  *State:* closed by PS-1480 (milestone M1.5) on 2026-11-22: a proven absence counts only beside the witness of the name, an empty item written
+  *State:* closed on 2026-11-22 (milestone M1.5): a proven absence counts only beside the witness of the name, an empty item written
   after the item and inside the mark window; a copy that lacks the item lacks its witness, so a read answers
   `Temporary(Unclassified)` and a removal `AbsentPending`. The copy that is no state of the store is
   row R-D.
@@ -1878,7 +1878,7 @@ Negative / accepted:
   `an_absent_store_still_removes_the_files_and_keeps_the_name_listed` and R5
   `a_store_that_fails_after_it_answered_keeps_the_name_listed` (`removal_order.rs`), R15
   `the_name_is_on_the_disk_at_every_crash_point_of_a_removal` and R16
-  `a_name_kept_by_a_removal_is_removed_by_the_next_t1_creation_at_that_path` (`removal_failures.rs`). Closed on 2026-11-22 by PS-969 and PS-1339 (milestone M1.5): the confirmed remove-anyway of the entries, and the command `pigeon-cli forget-key-store-attempts` with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach (section 2.10, Remove anyway). What stays is stated in the closing row below.
+  `a_name_kept_by_a_removal_is_removed_by_the_next_t1_creation_at_that_path` (`removal_failures.rs`). Closed on 2026-11-22 (milestone M1.5): the confirmed remove-anyway of the entries, and the command `pigeon-cli forget-key-store-attempts` with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach (section 2.10, Remove anyway). What stays is stated in the closing row below.
 - **Closing row of the residual of the profile removal.** The quoted text of the frozen
   row above is not edited. The name a removal kept is listed with origin `0x02` (section 2.10, The T1 item goes with the profile), and a remove-anyway never
   drops a `0x02` name: the store rule asks it and keeps it, and the platform writer refuses it with nothing written.
@@ -1892,7 +1892,7 @@ Negative / accepted:
   items only in a store the app cannot reach; at most 80 s of store time per call (section 2.10, Remove anyway).
   *Tests:* `a_remove_anyway_never_drops_a_superseded_name` (`crates/store/tests/it/key_file_remove_anyway/holder.rs`),
   `a_profile_removal_goes_through_after_the_drop_and_still_waits_for_a_superseded_name`
-  (`crates/store/tests/it/key_file_remove_anyway.rs`), and those of the row after R4. *State:* closed on 2026-11-22 by PS-969 (the confirmed remove-anyway) and PS-1339 (its command, with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach), milestone M1.5; what stays is the bound above, accepted on 2026-11-22.
+  (`crates/store/tests/it/key_file_remove_anyway.rs`), and those of the row after R4. *State:* closed on 2026-11-22 (milestone M1.5) by the confirmed remove-anyway and its command, with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach; what stays is the bound above, accepted on 2026-11-22.
 - **Residual of a failed T1 set-up, accepted on 2026-11-07**, verbatim: "A T1 set-up that fails after its item may exist (process killed, store stalled, a later write failed) leaves one 32-byte item in the OS credential store, named by an entry of the attempt list of that profile path. A clean-up removes it at the next T1 creation or the next successful unlock at that path; if neither runs there again, the item and its entry stay. Bound: one item per failed set-up, at most 8 entries per path; a full list makes a T1 set-up Temporary and the password-only choice still creates T2. The item protects no durable wrap and is never read; its exposure is that of a T1 item to the same user (ADR 0008 section 2.3 rule 7 (b))."
   *Tests* (`crates/sdk/src/profile/tests/key_protection/set_up_order.rs`, and C3 in `crates/sdk/src/profile/tests/key_protection/clean_up.rs`): c1
   `a_crash_after_the_record_before_create_item_leaves_a_listed_name_and_no_item`, c2
@@ -1900,7 +1900,7 @@ Negative / accepted:
   `a_crash_after_create_before_the_wrap_leaves_an_item_the_next_clean_up_deletes`, c4
   `a_durable_wrap_with_its_name_still_listed_is_dropped_without_a_call`, c5
   `a_failed_rollback_removal_is_finished_by_the_next_clean_up`, C3
-  `a_full_list_the_clean_up_cannot_empty_is_temporary_and_the_choice_gives_t2`. Closed on 2026-11-22 by PS-969 and PS-1339 (milestone M1.5): the confirmed remove-anyway of the entries, and the command `pigeon-cli forget-key-store-attempts` with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach (section 2.10, Remove anyway). What stays is stated in the closing row below.
+  `a_full_list_the_clean_up_cannot_empty_is_temporary_and_the_choice_gives_t2`. Closed on 2026-11-22 (milestone M1.5): the confirmed remove-anyway of the entries, and the command `pigeon-cli forget-key-store-attempts` with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach (section 2.10, Remove anyway). What stays is stated in the closing row below.
 - **Closing row of the residual of a failed T1 set-up.** The quoted text of the frozen
   row above is not edited. The entry a failed set-up left (`0x01`) is retired by a clean-up when its store answers; when its store
   never answers again, a confirmed remove-anyway in a later boot forgets it, and its item, if any, stays in a store
@@ -1915,7 +1915,7 @@ Negative / accepted:
   `a_remove_anyway_keeps_an_attempt_of_this_boot` (`crates/store/tests/it/key_file_remove_anyway.rs`),
   `a_remove_anyway_never_drops_a_superseded_name` (`crates/store/tests/it/key_file_remove_anyway/holder.rs`), and the
   four probes `remove_anyway_confirmation_made_by_hand`, `_is_not_clone_or_copy`, `_has_no_default` and
-  `_is_not_debug_or_display` (`crates/store/tests/key_files_ui/fail/`). *State:* closed on 2026-11-22 by PS-969 (the confirmed remove-anyway) and PS-1339 (its command, with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach), milestone M1.5; what stays is the bound above, accepted on 2026-11-22.
+  `_is_not_debug_or_display` (`crates/store/tests/key_files_ui/fail/`). *State:* closed on 2026-11-22 (milestone M1.5) by the confirmed remove-anyway and its command, with the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach; what stays is the bound above, accepted on 2026-11-22.
 - **Row R-D, a copy that is no state of the store (LOW, integrity).** A provider that keeps one file per
   item, copied by a tool that walks its folder while a create runs, can yield a copy with the witness and without the
   item; served later, a read answers `KeyLost(KeyMissing)` and a removal of another boot `AbsentFinal` while the item

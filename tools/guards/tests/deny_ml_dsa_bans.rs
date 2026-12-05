@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `deny.toml` holds the ML-DSA bans of ADR 0012 section 2.8, decision D-SIG
-//! condition 2 (card PS-265): `ml-dsa` without its `default`, `getrandom` and
+//! condition 2: `ml-dsa` without its `default`, `getrandom` and
 //! `pkcs8` features, and no `libcrux-ml-dsa` at all. As in
 //! `tests/deny_rng_bans.rs`, the policy is read and run: `cargo deny check
 //! bans` on scratch workspaces outside the repository whose crates are path

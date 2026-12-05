@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Check the nextest groups and the thread cap of `.config/nextest.toml` (PS-633).
+"""Check the nextest groups and the thread cap of `.config/nextest.toml`.
 
 Why: the development VM has 7.5 GiB. Every test that runs the production
 Argon2id (256 MiB or more) or starts a nested `cargo` (clippy, trybuild, a
@@ -22,7 +22,7 @@ and retries are a closed allowlist: nothing but the keys named here may set one.
     many as there are slots (the comment of `.config/nextest.toml` has the reason);
   - `[profile.default] slow-timeout` is `{ period = "30s", terminate-after = 4 }`
     and the `nested-cargo` override carries `{ period = "60s", terminate-after =
-    12 }` (PS-713): a test that hangs, as a mutant that loops forever does, is
+    12 }`: a test that hangs, as a mutant that loops forever does, is
     terminated and reported as a failure instead of blocking the run; the
     values are in the comment of `.config/nextest.toml`; `[profile.default]`
     holds only `test-threads`, `slow-timeout` and `overrides`; every default
@@ -39,7 +39,7 @@ and retries are a closed allowlist: nothing but the keys named here may set one.
     that names `test`, below) whose source, or the helper module it declares with
     `mod x;`, contains a nested-cargo marker lands in the `nested-cargo` group, taking
     nextest's rule that the first matching override wins;
-  - (PS-832, ADR 0004 section 9) when the tree has the package
+  - (ADR 0004 section 9) when the tree has the package
     `pigeon-crypto`, it defines the feature `test-support`, and every workspace
     package of the root `[workspace].members` (globs expanded as cargo does,
     `exclude` honoured; a member it cannot read is an error) whose test build
@@ -64,7 +64,7 @@ over-groups a test, which is harmless):
     the `"cargo".into()` fallback of `var_os("CARGO")` and `const TOOL: &str =
     "cargo"`. `CARGO_BIN_EXE_`, `"Cargo.toml"` and `"cargo-deny"` are not
     markers: they do not start a compiler.
-  - argon2-heavy has no marker (PS-1128). A test runs the production Argon2id
+  - argon2-heavy has no marker. A test runs the production Argon2id
     (256 MiB, `t` = 3) only by choosing the production cost, and the unit
     tests, integration tests and fixtures of `pigeon-sdk`, `pigeon-store` and
     `pigeon-cli` run the test cost (`m` = 16 MiB, `t` = 1) unless their name is
@@ -86,7 +86,7 @@ predicates `package(name)`, `binary(name)`, `kind(lib|bin)` and
 the term does not depend on the test name; a unit module is covered by a
 `test(/^m::/)` whose module `m` is the module or an ancestor of it.
 
-Merged binary (SL-HOLD-S02S07, S07): a per-crate test merge turns the integration
+Merged binary: a per-crate test merge turns the integration
 binaries of a crate into the modules of one `tests/it/main.rs` binary named `it`
 (MERGED_BINARY); the module is the old file stem, so a test is `x::name`. The
 check models each top-level `mod x;` of that binary as a unit of its own, and a
@@ -134,13 +134,13 @@ not seen. A heavy helper that a test reaches by a path from another module (not 
 `mod x;` below it, and not under one of the names above) is not seen: the check
 reads text, not the call graph, so a module that only calls a helper that opens a
 profile is marked only through the names listed here. The class is closed by a
-runtime holder, not by more words (PS-832): nextest sets `NEXTEST_TEST_GROUP` for
+runtime holder, not by more words: nextest sets `NEXTEST_TEST_GROUP` for
 each test, and `pigeon-crypto` `argon2_group`, called by the one Argon2id entry
 (`kdf::derivation::argon2id`) under `cfg(any(test, feature = "test-support"))`,
 panics in a nextest test whose group is not `argon2-heavy` (or the stricter
 `nested-cargo`, where a test that also starts `cargo` lands), naming the group.
 
-The runtime holder (PS-832) still needs the dev-dependency entry above: it is
+The runtime holder still needs the dev-dependency entry above: it is
 compiled in every nextest run of every package that links `pigeon-crypto`, `-p`
 runs included.
 
@@ -156,12 +156,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 REQUIRED_TEST_THREADS = 8
-# PS-713: the longest honest test of a workspace run took 114 s (a nested-cargo
+# The longest honest test of a workspace run took 114 s (a nested-cargo
 # trybuild test under load) and 16 s outside that group; `.config/nextest.toml`
 # explains the choice. A missing terminate-after means a hung test never ends.
 REQUIRED_SLOW_TIMEOUT = {"period": "30s", "terminate-after": 4}
 REQUIRED_NESTED_SLOW_TIMEOUT = {"period": "60s", "terminate-after": 12}
-# Closed allowlists (guards-and-source-rules.md: allow forms, never deny shapes).
+# Closed allowlists (allow forms, never deny shapes).
 # A profile inherits the default profile, and an override applies to every test
 # its filter matches, so a key that sets or widens a time bound or a retry is
 # refused wherever it is not named here, whatever its filter or profile.
@@ -235,7 +235,7 @@ class Unit:
         return f"{self.module}::a_test" if self.module else "a_test"
 
 
-# The binary a per-crate test merge produces (SL-HOLD-S02S07, S07): `tests/it/main.rs`
+# The binary a per-crate test merge produces: `tests/it/main.rs`
 # whose top-level modules are the old integration binaries. Only this name is split
 # into one unit per module; any other `tests/<dir>/main.rs` stays one unit.
 MERGED_BINARY = "it"
@@ -1005,7 +1005,7 @@ def expected_group(unit: Unit) -> str:
 
 CRYPTO_PACKAGE = "pigeon-crypto"
 # The feature that compiles the Argon2 group holder into a non-`cfg(test)` build
-# of `pigeon-crypto` (PS-832).
+# of `pigeon-crypto`.
 HOLDER_FEATURE = "test-support"
 
 

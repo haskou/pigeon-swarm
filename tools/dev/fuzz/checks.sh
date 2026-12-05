@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # The checks of the fuzz harness (docs/security/fuzzing.md), sourced by run.sh, check.sh and selftest.sh.
 #
-# Parity (holder H8): the parser under test must be the shipped one, so
+# Parity: the parser under test must be the shipped one, so
 # - every package of the product closure of fuzz/Cargo.lock (every package a product crate `pigeon-*`
 #   of the fuzz lock reaches, the product crates and zbus included) is in the root Cargo.lock with the
 #   same version, source and checksum (lock text only), and each lock holds exactly one zbus;
@@ -305,7 +305,7 @@ fuzz_check_target() {
 # `dev @build` reaches stderr and stops the run, never read as "absent" and never swallowed.
 # `dev @image` and `dev @build` return before any `docker run`, so no call here starts a container: an
 # extra `dev true` would create the card worktree's target volume (pigeon-target-<card>) empty, and the
-# card tier would pay a cold build (PS-1013).
+# card tier would pay a cold build.
 fuzz_warm_base_image() {
     local dev=$1 base present
     base=$("$dev" @image) || return 1
@@ -399,7 +399,7 @@ fuzz_run_target() {
     # Every run starts from an empty folder: the seeds the target writes are the whole corpus, and the
     # artifacts are this run's only (docs/security/fuzzing.md, "Running"). The callers run this under
     # `||`, where errexit never fires: a folder that cannot be emptied or made stops the run here, before
-    # the fuzzer starts without its seed folder (PS-1011).
+    # the fuzzer starts without its seed folder.
     rm -rf "${out:?}" || {
         fuzz_fail "the output folder $out of an earlier run cannot be removed; $(fuzz_output_fix)"
         return 1

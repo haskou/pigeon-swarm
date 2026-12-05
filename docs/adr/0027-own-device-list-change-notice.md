@@ -355,7 +355,7 @@ the held list and the observed set and in every writer that adds a notice; the a
 No configuration turns the events off. The CLI prints every pending notice at unlock and before the output of every
 command until it is answered, and has a command to answer one change. The Node.js binding will expose the same events and
 calls, so a bot receives them (not built yet; planned for milestone M4); whether a bot answers programmatically is its
-operator's choice. The notice screen of the client is not built yet either: a draft design exists and is not approved yet
+operator's choice. The notice screen of the client is not built yet either: a draft design exists and is not final yet
 (section 7, C4), and the screen is planned for milestone M4. It is a sensitive screen and gets a security review.
 
 ### 2.6 Bootstrap, catch-up and stale state
@@ -547,7 +547,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   (`crates/crypto/src/identity_records/device_list/observation/tests.rs`),
   `a_key_another_device_added_raises_device_added_and_an_event_after_the_commit`
   (`crates/sdk/src/profile/devices/own_observation/tests.rs`).
-  Closer: card PS-807 (M4: the notice screen of the client, C5), before Gate M4. What stays after it is the
+  Closer: PS-807 (M4: the notice screen of the client, C5), before Gate M4. What stays after it is the
   limit of detection: the seed holder acts first, and the remedy is the user's (ADR 0001 section 2.5.2; the seed-exposure guidance is not built yet, planned for milestone MMAC, the Mac client milestone).
   Accepted: 2026-11-14; bound, pins and closer added 2026-11-22.
 - **R2. Lag and withholding.** A device notices a change only when a list carrying it reaches the device: at the next
@@ -561,7 +561,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   `a_list_the_node_serves_is_observed_when_reconcile_fetches_it` (`crates/sdk/src/identity/tests/observation.rs`);
   `a_check_that_ran_is_scheduled_again_from_now` and `another_fetch_of_the_own_list_resets_the_timer_of_its_network_only`
   (`crates/sdk/src/own_recheck/tests.rs`, the O1 re-check).
-  Closer for withholding: card PS-925 (M2.6b: a fetch asks several nodes and folds every answer, so the attacker must
+  Closer for withholding: PS-925 (M2.6b: a fetch asks several nodes and folds every answer, so the attacker must
   control every node of the swarm the device asks, not one), before Gate M2, which depends on it; what stays
   after it is an attacker who controls every node the device reaches. The lag is narrowed by O1 and built: the SDK holds the schedule, the check and the driver (`OwnListRecheck`), and the cli `receive` command, the only long-running command, drives it for its whole run on the clock of the profile, for the network of `--network` only (the cli knows no nodes of another network, so a change there is noticed at the next command on it). Every later binary that keeps a profile unlocked (the client) carries the same criterion.
   Accepted: 2026-11-14. Withholding is accepted as inherent; the lag is narrowed, not closed.
@@ -573,7 +573,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   Pins: `a_recovery_writes_its_anchor_and_observed_set_from_the_kept_list_and_joins_no_rotation`
   (`crates/sdk/src/profile/devices/own_observation/tests/rotation.rs`), `a_key_another_device_added_raises_device_added`
   (`crates/crypto/src/identity_records/device_list/observation/tests.rs`).
-  Closer: card PS-694 (M2.6b: the recovery fetches the list from its swarm and joins every answer), before Gate M2, which depends on it; what stays after it is a recovery that has no earlier list of its own.
+  Closer: PS-694 (M2.6b: the recovery fetches the list from its swarm and joins every answer), before Gate M2, which depends on it; what stays after it is a recovery that has no earlier list of its own.
   Accepted: 2026-11-14; bound, pins and closer added 2026-11-22.
 - **R4. Benign notices.** Every link and revoke made from one device raises a notice on each other device. That is the
   rule of ADR 0025 section 10, "the other devices of the account are notified that a device was linked", and it is what makes the
@@ -583,14 +583,14 @@ first listed below its floor, and its floor still revokes them. The observation 
   the same round freed L, (c) (2.6); the notice is shown and answered like any other, and its mark is per id, so a
   later move to another id still raises. The mark is once per id: after an answered (b) at id d, an already-known
   larger key later placed at d raises nothing (a new key raises `DeviceAdded`); it is the same once-per-key rule as
-  for (a) and (c) (decision A).
+  for (a) and (c).
   Bound: a key this device added through its gated operation raises nothing here, and one answer moves every notice
   of the change out of pending once.
   Pins: `a_key_this_device_added_through_its_gated_operation_raises_nothing`
   (`crates/crypto/src/identity_records/device_list/observation/tests.rs`), `an_answered_change_is_not_reported_again_at_the_next_unlock`
   (`crates/sdk/src/profile/devices/own_observation/tests/answers.rs`), `answering_a_change_moves_all_its_notices_out_of_pending_once`
   (`crates/store/tests/it/own_records/own_device_notices/commits.rs`).
-  Closer: card PS-807 (M4: the notice screen and its answer `mine`), before Gate M4.
+  Closer: PS-807 (M4: the notice screen and its answer `mine`), before Gate M4.
   Accepted: 2026-11-14; bound, pins and closer added 2026-11-22.
 - **R5. Local control of an unlocked device.** Malware running as the user, or a person holding the unlocked device,
   can answer notices. Such an attacker already holds the seed (threat model §2.3).
@@ -598,7 +598,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   device removes the notice, as the pin shows.
   Pins: `an_answered_change_is_not_reported_again_at_the_next_unlock`
   (`crates/sdk/src/profile/devices/own_observation/tests/answers.rs`).
-  Closer: card PS-807 (M4: the notice screen of the client), before Gate M4; what stays after it is an
+  Closer: PS-807 (M4: the notice screen of the client), before Gate M4; what stays after it is an
   attacker who already holds the seed.
   Accepted: 2026-11-14; bound, pins and closer added 2026-11-22.
 - **R6. Cap.** Beyond 1 024 observed keys, individual keys are not listed and which keys are held depends on arrival
@@ -607,7 +607,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   Pins: `a_forged_activation_list_near_the_cap_raises_observation_full_and_keeps_only_held_tombstones`
   (`crates/crypto/src/identity_records/device_list/observation/cap_tests.rs`), `an_observation_full_version_on_a_set_below_the_cap_is_refused`
   (`crates/crypto/src/identity_records/device_list/observation/codec_tests.rs`).
-  Closer: card PS-807 (M4: the notice screen shows `ObservationFull`), before Gate M4; the cap itself is the
+  Closer: PS-807 (M4: the notice screen shows `ObservationFull`), before Gate M4; the cap itself is the
   bound of 2.4.
   Accepted: 2026-11-14; pins and closer added 2026-11-22.
 
@@ -727,7 +727,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   reaches it.
 - **C4. Notice screen design** (security review; depends on
   this ADR). Design of the notice at unlock, the answer, the link to SE-01 and the removed state; the design is
-  approved before C5 starts (a draft design exists and is not approved yet; planned for milestone M4).
+  final before C5 starts (a draft design exists and is not final yet; planned for milestone M4).
 - **C5. Notice screen** (depends on C2 and C4; not built yet; planned for milestone M4).
 
 ## 8. Open points

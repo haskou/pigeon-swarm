@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The process 1 of the Secret Service sidecar of the F04 flow (card PS-023, holder SL-HOLD-PS959).
+"""The process 1 of the Secret Service sidecar of the F04 flow.
 
 Starts `dbus-daemon` on the one unix socket of session.conf, then `gnome-keyring-daemon` unlocked with a
 random login password that this process draws, hands to the keyring on its standard input and never

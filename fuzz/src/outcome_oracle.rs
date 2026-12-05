@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Oracles O3 (outcome half) to O9 (holder note 3/6): what the port call returned must be what the
-//! replies the client received prove. Each oracle reads the transcript of the fake bus, decoded by the
-//! adapter's own reply types ([`crate::reply_types`]): an undecodable reply proves nothing, so an
-//! outcome that needs it is a breach.
+//! Oracles O3 (outcome half) to O9 (`docs/security/fuzzing.md`, Oracles): what the port call returned
+//! must be what the replies the client received prove. Each oracle reads the transcript of the fake
+//! bus, decoded by the adapter's own reply types ([`crate::reply_types`]): an undecodable reply proves
+//! nothing, so an outcome that needs it is a breach.
 //!
 //! - O3: a first Secret Service reply without a sender ends the operation as `Temporary(Unclassified)`.
 //!
@@ -302,9 +302,9 @@ fn check_retire(exec: &Exec<'_>) -> Result<(), Breach> {
 }
 
 /// The verdict of O6 on a removal `result` that the product predicate `retires_the_record` answered
-/// with `retires` (holder SL-HOLD-PS958-r3, note 3/4): a record retired only on its proof, `Deleted`
-/// with the deletion proven or `AbsentFinal` of another boot with the absence proven. The match is
-/// exhaustive: `Removal` is not `non_exhaustive`, so a new variant breaks this build and is reviewed.
+/// with `retires`: a record retired only on its proof, `Deleted` with the deletion proven or
+/// `AbsentFinal` of another boot with the absence proven. The match is exhaustive: `Removal` is not
+/// `non_exhaustive`, so a new variant breaks this build and is reviewed.
 ///
 /// # Errors
 ///

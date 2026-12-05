@@ -325,7 +325,7 @@ group logged_account unplanted
 run f01_logged_account "$LOGGED"
 expect "the logged account id" 0 "$ID" "$RC" "$OUT"
 
-# The name prefix of a run (PS-407).
+# The name prefix of a run.
 group prefix
 run f01_prefix_ok pigeon-ps407
 expect "a card prefix is accepted" 0 "" "$RC" "$OUT"
@@ -387,7 +387,7 @@ expect "a hyphen right after pigeon- is refused" 1 "" "$RC" "$OUT"
 run f01_prefix_ok pigeon-x-
 expect "a trailing hyphen is refused" 1 "" "$RC" "$OUT"
 
-# The digest of the image inputs (PS-407).
+# The digest of the image inputs.
 group digest
 TREE="$WORK/tree"
 make_tree() {
@@ -486,7 +486,7 @@ run f01_inputs_digest "$TREE"
 expect "a symbolic link among the inputs is refused" 2 "" "$RC" "$OUT"
 refused "a symbolic link"
 
-# The list of inputs is read from the Dockerfiles and .dockerignore (PS-407), not
+# The list of inputs is read from the Dockerfiles and .dockerignore, not
 # typed again: a new COPY source or allow-list entry must appear in it, in both
 # Dockerfiles and in .dockerignore, and in the digest.
 group dockerfile_inputs
@@ -607,7 +607,7 @@ for entry in $REAL_LIST; do
   if [ ! -e "$REPO/$entry" ]; then wrong "the real input $entry does not exist"; fi
 done
 
-# The label of an image against the digest of the tree (PS-407).
+# The label of an image against the digest of the tree.
 group label
 run f01_label_ok "$BASE" "$BASE"
 expect "the label of this tree" 0 "" "$RC" "$OUT"
@@ -630,7 +630,7 @@ expect "no digest and no label do not match" 1 "" "$RC" "$OUT"
 run f01_label_ok "short" "short"
 expect "a malformed tree digest never matches, even itself" 1 "" "$RC" "$OUT"
 
-# The capture file (PS-407).
+# The capture file.
 group pcap_magic
 for magic in d4c3b2a1 a1b2c3d4 4d3cb2a1 a1b23c4d; do
   run f01_pcap_magic_ok "$magic"

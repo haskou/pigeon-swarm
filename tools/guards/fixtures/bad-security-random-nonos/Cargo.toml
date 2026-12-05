@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (ADR 0001 rule 9, PS-146): generators that are not the OS
+# Guard fixture (ADR 0001 rule 9): generators that are not the OS
 # CSPRNG (`SmallRng`, `Xoshiro*`) and `StdRng` / `ChaCha*Rng` seeded from a
 # non-OS source, outside pigeon-crypto, next to the must-pass forms (OS
 # seeded generators, `SysRng`, the allow comment).

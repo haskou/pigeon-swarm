@@ -42,8 +42,8 @@ ss_cross_ns_expected_tests() {
     echo 1
 }
 
-# ss_cross_ns_prefix_ok <prefix>: exit 0 only for a name prefix of the studio form `pigeon-<card>`, lowercase,
-# so the containers and the volume of cross-ns.sh carry the card that runs them.
+# ss_cross_ns_prefix_ok <prefix>: exit 0 only for a name prefix of the form `pigeon-<name>`, lowercase,
+# so the containers and the volume of cross-ns.sh carry the name of the run that starts them.
 ss_cross_ns_prefix_ok() {
     [[ $1 =~ ^pigeon-[a-z0-9]+(-[a-z0-9]+)*$ ]]
 }

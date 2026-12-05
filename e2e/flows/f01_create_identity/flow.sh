@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F01 (e2e/flows.yaml, PS-022): create an identity on a node that allows
+# Flow F01 (e2e/flows.yaml): create an identity on a node that allows
 # it. A real `pigeon-node` container that takes new identities, and the real
 # `pigeon-cli create-identity` in another container on the same network.
 #
-# Sourced by run.sh of this directory and by e2e/harness/run.sh (PS-407); it
+# Sourced by run.sh of this directory and by e2e/harness/run.sh; it
 # needs `log`, `pass`, `fail`, `die`, `ART`, `ROOT` and the functions of
 # e2e/harness/canary.sh. The pure parsers are in parse.sh (docker-free
 # selftest.sh). The flow owns its own network, volumes and containers, all
@@ -16,7 +16,7 @@
 #   1. A node starts that allows new identities for the network "public" and
 #      no other.
 #   2. The CLI runs create-identity for "public", with a profile on its own
-#      volume (PS-411). The flow plays the user: it types a random password
+#      volume. The flow plays the user: it types a random password
 #      (the first line of standard input), reads the seed grid and the
 #      question, types the asked group back, and the CLI creates the profile,
 #      then publishes the IdentityDoc, the DeviceList, the device bundle and
@@ -25,7 +25,7 @@
 #      letter), an account id, 100 prekeys stored, the same account id in the log.
 #   3. A second run asks for a network the node does not serve, with another
 #      profile. Pass: exit non-zero and the refusal names NetworkNotListed.
-#   4. The profile opens with the password alone (PS-698, PS-826): `send` on
+#   4. The profile opens with the password alone: `send` on
 #      the first profile with the password and no seed reaches the card; a
 #      wrong password is refused before the card; a second line that looks like
 #      the seed of another account is message bytes, not a seed; a path without
@@ -176,7 +176,7 @@ f01_asked() {
 
 # Every CLI container is removed with `rm -f -v`: the CLI image declares /share
 # as a volume that these runs do not mount, so each run would leave an anonymous
-# volume behind (found by the harness teardown check, PS-407).
+# volume behind (found by the harness teardown check).
 
 # f01_create <directory> <network hex> <profile file>: one run of
 # create-identity, driven like a user would. The profile is <profile file> on
@@ -188,7 +188,7 @@ f01_create() {
   : >"$fc_dir/stderr"
   mkfifo "$fc_dir/stdin" || die "F01: cannot make a fifo in $fc_dir (reason above)"
   # The flow reads the seed from standard output, which here is a file, so it
-  # passes the flag that create-identity needs for that (PS-409).
+  # passes the flag that create-identity needs for that.
   docker run -i --name "$F01_CLI" --network "$F01_NETWORK" \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     --pids-limit 128 --memory "$F01_CLI_MEMORY" -v "$F01_PROFILE_VOLUME:/profile" "$F01_CLI_IMAGE" \

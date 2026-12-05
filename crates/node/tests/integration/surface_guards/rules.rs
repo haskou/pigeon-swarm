@@ -4,9 +4,9 @@
 //! reviewed list fails, whatever shape the touch has; a list entry that no longer matches
 //! anything fails too (a stale list forbids nothing).
 //!
-//! **Changing a reviewed list below needs a security-lead review.** Adding a line is how a new
-//! way to open a temporary queue, to close one, to sign, or to redeem a close nonce enters the
-//! node.
+//! **Changing a reviewed list below is a security change and needs a security review.** Adding
+//! a line is how a new way to open a temporary queue, to close one, to sign, or to redeem a
+//! close nonce enters the node.
 //!
 //! Every rule reads tokens (see `scanner.rs`), so a full or relative path, a `use` rename or
 //! glob, a type alias, `Self`, `<T>::` and `<T as Trait>::` paths, a function passed as a value

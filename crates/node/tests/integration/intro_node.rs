@@ -341,7 +341,7 @@ fn a_key_that_stops_being_the_active_holder_loses_its_queue_with_its_bundle() {
 /// A purge hook that lets the real hook run inside the transaction and then
 /// runs a function of the test, once: a `PutIntro` landing in the window between
 /// the purge and the commit. With `repurge` off it also
-/// drops the after-commit call, which is the node before this card.
+/// drops the after-commit call, as a node without that call would.
 struct RacingPurge {
     inner: Arc<CombinedPurge>,
     repurge: bool,
@@ -645,9 +645,9 @@ fn a_blob_put_between_the_purge_and_the_commit_is_deleted_after_the_commit() {
     assert_eq!(node.intro.slice_bytes(QueueKind::Stranger), 0);
 }
 
-/// Negative control: without the call after the commit (the node before this
-/// card) the same race leaves the old key's blob in a queue the new holder of
-/// the id would read. It proves the window above is real.
+/// Negative control: without the call after the commit the same race leaves
+/// the old key's blob in a queue the new holder of the id would read. It
+/// proves the window above is real.
 #[test]
 fn control_without_the_purge_after_the_commit_the_blob_of_the_window_stays() {
     let node = RacingNode::new(false);

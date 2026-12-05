@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Pure check functions of the e2e harness (PS-013). Sourced by run.sh and by
+# Pure check functions of the e2e harness. Sourced by run.sh and by
 # selftest.sh; no function here talks to Docker, so selftest.sh can prove with
 # fixed inputs that each one fails on the silent-pass cases.
 #
@@ -237,7 +237,7 @@ ck_volume_names_ok() {
 # The one label of every volume the harness creates: compose.yml gives it to its
 # volumes and every explicit volume create of the flows passes it. The final leak
 # check counts a leaked volume by this label, so a volume another process creates
-# on the shared Docker daemon (a card's `pigeon-target-psNNNN`) never fails a run.
+# on the shared Docker daemon (such as `pigeon-target-psNNNN`) never fails a run.
 # Exported: compose.yml interpolates it.
 export E2E_VOLUME_LABEL="pigeon.e2e=harness"
 
@@ -277,7 +277,7 @@ ck_prefixes_ok() {
 # Exit 0 = no leak, 1 = leaks (printed), 2 = malformed input (reason on stderr;
 # nothing was proven). The baseline must be ALL volumes, not only the dangling
 # ones: a volume that was in use before and turned dangling during the run
-# (another card's container exited on the shared daemon) is not new, and a
+# (another process's container exited on the shared daemon) is not new, and a
 # dangling-only baseline reports it as a leak.
 volume_leaks() {
   ck_volume_names_ok "${1:-}" || return 2

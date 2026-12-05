@@ -873,8 +873,8 @@ pub(crate) mod tests {
         unhex(value)
     }
 
-    /// Every hedged domain of this card against its OpenSSL known answer,
-    /// with exactly the `S`, `X` and context layout of the ADR 0013 table.
+    /// Every hedged domain of the ADR 0013 table against its OpenSSL known
+    /// answer, with exactly the `S`, `X` and context layout of that table.
     #[test]
     fn every_hedged_domain_matches_its_openssl_known_answer() {
         let r = counting::<32>(0xa0);

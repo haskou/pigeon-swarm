@@ -9,9 +9,9 @@
 !Cargo.lock
 !crates/
 !apps/
-# The vendored `yamux` that `[patch.crates-io]` points at (SL-HOLD-PS1216).
+# The vendored `yamux` that `[patch.crates-io]` points at.
 !vendor/
-# The build check of the Dockerfiles (PS-614).
+# The build check of the Dockerfiles.
 !tools/dev/product-artifact-check.sh
 # The third-party notices of the two binaries; each image copies its own file.
 !notices/pigeon-node.txt

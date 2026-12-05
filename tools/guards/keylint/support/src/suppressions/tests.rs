@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The suppression-site rule on planted facts: each escape E1-E17 of PS-833 as the facts the driver
+//! The suppression-site rule on planted facts: each escape E1-E17 of the fixtures as the facts the driver
 //! would file for it, and the rule that must refuse it. The driver's fixture workspaces plant the same
 //! escapes in real code (`tools/guards/keylint/driver/tests/suppressions.rs`).
 
@@ -646,7 +646,7 @@ fn lint_paths_are_classified_by_their_segments_and_not_their_spacing() {
         ("clippy::all", Group),
         ("clippy::style", Group),
         ("warnings", Group),
-        // A bare name is read by rustc as the clippy group (SL-PS833 F1).
+        // A bare name is read by rustc as the clippy group.
         ("all", Group),
         ("style", Group),
         (" style ", Group),
@@ -769,7 +769,7 @@ fn a_stage_with_fewer_or_more_runs_than_required_is_refused() {
     }
 }
 
-// ---- the scope of a card run (card PS-1396, SL-HOLD-SPEED2 items 5 and 7, control P6)
+// ---- the scope of a card run
 
 fn scope(names: &[&str]) -> RunScope {
     RunScope::of(names.iter().map(|name| (*name).to_owned()))

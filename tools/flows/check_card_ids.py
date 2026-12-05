@@ -2,17 +2,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Fails when a public document names an internal card id (`PS-` followed by digits).
 
-Card ids belong to the studio board, which is not in the public repository (PS-204): a reader of
+Card ids belong to the project's task tracker, which is not in the public repository: a reader of
 README.md, CONTRIBUTING.md, SECURITY.md or any Markdown file (`.md`, `.markdown`, any case) under `docs/` cannot look them up, so
 they are noise in titles and prose. Everything in these files is scanned, code spans and code blocks
 included. Link destinations are not prose and are skipped: a heading anchor such as `#212-ps-189-note`
 is forced by the heading it points at (the anchors are lowercase, so they would not match anyway; an
 uppercase one is skipped on purpose), while the visible link text is still scanned.
 
-Scope (PS-326): README.md, CONTRIBUTING.md, SECURITY.md and every Markdown file (`.md`, `.markdown`, any case) under `docs/`, in
+Scope: README.md, CONTRIBUTING.md, SECURITY.md and every Markdown file (`.md`, `.markdown`, any case) under `docs/`, in
 nested folders too (`docs/guide/`, `docs/security/`, any folder added later). The exclusion list
 EXCLUDED_DIRECTORIES is explicit: `docs/adr/` and `docs/architecture/` are out of scope on purpose,
-their decision and amendment logs cite the cards that made each decision as provenance. An explicit
+their decision and amendment logs cite the task id of each decision as provenance. An explicit
 scope (files or directories, recursive for directories) replaces the default; the exclusions still
 apply, so naming only an excluded folder is an empty scope and a usage error.
 
@@ -31,11 +31,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SCOPE = ("README.md", "CONTRIBUTING.md", "SECURITY.md", "docs")
-# Folders under the scope that keep card ids as decision provenance (producer decision, PS-326). Relative
+# Folders under the scope that keep card ids as decision provenance. Relative
 # to the root, with forward slashes; a folder is excluded together with everything below it.
 EXCLUDED_DIRECTORIES = ("docs/adr", "docs/architecture")
 # `PS-` and digits, with no letter or digit before it (so `UPS-1` and `ps-1` are different words) and no
-# digit after it; the board has no lowercase ids.
+# digit after it; task ids are never lowercase.
 CARD_ID = re.compile(r"(?<![A-Za-z0-9])PS-\d+")
 # The destination of an inline link `](dest` or of a reference definition `[label]: dest`; not prose.
 # A footnote definition `[^label]: text` is prose and is not a link definition.

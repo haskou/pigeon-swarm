@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Runner probe (PS-1125, plan step S00). It measures the standard GitHub runners
+# Runner probe. It measures the standard GitHub runners
 # (x64 and arm64) before any CI time estimate is trusted. It runs on a push to
 # `probe/runner` and on nothing else: that branch is outside the branch list of
 # the CI workflow, so a probe push never starts the gate and never saves a cache.
 # Every row goes to the job summary; nothing is published and no secret is read.
 #
-# Rules this file keeps (SL rulings P2, P7 and the review of PS-1125):
+# Rules this file keeps:
 #   - the token is read-only (`contents: read`) and no checkout keeps it
 #     (`persist-credentials: false`);
 #   - the one cache is restore-only (`save-if: false`, `cache-bin: false`): the probe
@@ -20,17 +20,17 @@
 #     with the manifest's sha256.
 #
 # The workflow is a serial measurement, not a CI job: the 30 minute cap of the CI
-# jobs (ruling P2 condition 3) does not bind it, because it stacks the cold legs that
+# jobs does not bind it, because it stacks the cold legs that
 # CI runs in parallel jobs. The native work is split in two jobs so that the last rows
 # (the tamper row among them) are not lost to one job timeout. Cost: 4 native jobs
 # (2 legs x 2 jobs) of 120 minutes and 2 docker jobs of 90 minutes, so at most
 # 4 x 120 + 2 x 90 = 660 runner minutes per push (33 percent of the 2,000 monthly
 # minutes); the bill is the real run time, and a hung row costs at most 45. One push
-# is budgeted; a second needs the usage read of P2 condition 5 and counts in the
-# 18-run cap (P2 condition 1).
+# is budgeted; a second needs a read of the minutes already used this month first
+# and counts toward the cap of 18 CI runs a month.
 #
-# The build environment is the one planned for CI (plan step S04), so the numbers
-# are the numbers of the real jobs.
+# The build environment is the one the CI jobs use, so the numbers are the numbers
+# of the real jobs.
 name: probe
 
 on:
@@ -199,7 +199,7 @@ jobs:
           TOML
           timed 'cargo nextest archive' cargo nextest archive --workspace --locked --archive-file "$RUNNER_TEMP/probe.tar.zst"
           probe_summary "| archive size, bytes | $(stat -c %s "$RUNNER_TEMP/probe.tar.zst" 2>/dev/null || echo none) | | |"
-          # A tree that has the prebuilt-node recipe (PS-1126) runs the tests the way
+          # A tree that has the prebuilt-node recipe runs the tests the way
           # `just test` does; an older tree builds the node inside the tests. The match
           # is a `case`, not a pipe: a pipe that ends early fails under pipefail.
           recipes=" $(just --summary || true) "
@@ -357,7 +357,8 @@ jobs:
           probe_header 'fetch'
           timed 'cargo fetch --locked' cargo fetch --locked
 
-          # Fingerprint premise (plan S06, SL ruling P7 condition 3). It is asserted
+          # Fingerprint premise (S06 in the rows): a restored target/ keeps no fingerprint
+          # of a workspace crate, so every workspace crate is rebuilt. It is asserted
           # whenever target/ exists after the restore, not on cache-hit (false on a
           # restore-keys match). With saves off and no earlier entry nothing is restored
           # and the premise is NOT measured: the row says so instead of passing.
@@ -375,7 +376,7 @@ jobs:
           fi
           probe_block 'sizes of what rust-cache would save (a proxy for every cache entry size)' bash -c 'du -sh target "$HOME/.cargo/registry/index" "$HOME/.cargo/registry/cache" "$HOME/.cargo/git/db" 2>&1'
 
-          # Tamper row (SL ruling P7 condition 5): a changed cached crate file. serde is
+          # Tamper row: a changed cached crate file must be caught. serde is
           # packed again with one changed source line under the same name (a flipped byte
           # would break the gzip stream and prove nothing about the checksum), its unpacked
           # copy is removed, and the one crate is built in a target directory of its own so

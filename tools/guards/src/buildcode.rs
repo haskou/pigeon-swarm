@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! [`Rule::GeneratedCode`] (PS-376, ADR 0013 section 3.8 rule 8): a workspace
+//! [`Rule::GeneratedCode`] (ADR 0013 section 3.8 rule 8): a workspace
 //! member may have a build script only if [`APPROVED_BUILD_SCRIPTS`] lists it,
 //! and what it generates is pinned.
 //!
@@ -84,8 +84,8 @@ pub struct ApprovedBuildScript {
 }
 
 /// Every build script of the real workspace.
-/// Starts with what the workspace holds today (PS-376); an addition is
-/// reviewed by the technical director and the security lead.
+/// Starts with what the workspace holds; an addition needs a security
+/// review, because a build script runs arbitrary code at build time.
 pub const APPROVED_BUILD_SCRIPTS: &[ApprovedBuildScript] = &[ApprovedBuildScript {
     member: "pigeon-proto",
     build_script: "build.rs",

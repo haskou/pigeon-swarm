@@ -185,7 +185,7 @@ Only the ring needs this fallback. A hang-up or a candidate that does not arrive
 ### 2.8 Finding signal nodes (answers O6)
 
 This is the address half of 2.3 ("closest among the nodes that offer the service"). It stays in this ADR because it
-changes no other ADR except one field of ADR 0010 (2.8.3) and the reviewers are the same.
+changes no other ADR except one field of ADR 0010 (2.8.3).
 
 **2.8.1 "Offers the service".** A node offers the service when it registers `/pigeon/signal/0` as an inbound protocol,
 which it does only if `signal_service` is on (2.6). A node with it off does not register the protocol, so a stream to it

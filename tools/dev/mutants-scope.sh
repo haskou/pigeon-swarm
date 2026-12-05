@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Why this is own code (standard-tools rule): git, cargo and cargo-mutants do all the work (`git diff` reads the diff, `cargo tree` lists the
+# Why this is own code: git, cargo and cargo-mutants do all the work (`git diff` reads the diff, `cargo tree` lists the
 # workspace members, cargo-mutants mutates and runs the tests); no standard tool maps the changed files of a diff to
 # the packages that own them, joins the passes of one package, or demands a reason and a card above each cargo-mutants
 # exclusion. These few functions only join those commands, each one small and pure enough for the docker-free self-test
@@ -228,7 +228,7 @@ ms_tmp_mount_check() {
 }
 
 # ms_diff_skips <diff file>: prints the number of added lines of a package diff that name `mutants::skip` (Rust also reads `mutants :: skip`), the attribute that takes a function out of
-# the mutant list. A package whose changed code lists 0 mutants is dropped from the run only when this is 0 (a card that skips every changed function
+# the mutant list. A package whose changed code lists 0 mutants is dropped from the run only when this is 0 (a diff that skips every changed function
 # would turn its scope into an empty one). Status 2 when the file cannot be read.
 ms_diff_skips() {
     local file=$1 count status=0

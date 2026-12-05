@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Adversarial fixture (PS-802): `cfg_select!` escapes a review found.
+//! Adversarial fixture: `cfg_select!` escapes of the platform-cfg rule.
 //!
 //! `cfg_select` expands to code the lexical scan cannot read, so every
 //! identifier that is not a fully parsed, platform-free invocation is a

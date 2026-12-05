@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Stub of the real crate for the member `bans` (PS-774): the item path of the
+# Stub of the real crate for the member `bans`: the item path of the
 # challenge nonce entry of `tools/guards/clippy-bans.toml`, no behaviour. It has
 # the real package name because that list entry names the package, so the
 # member `bans` must have a package of this name in its closure. Outside the

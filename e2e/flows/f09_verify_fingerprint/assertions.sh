@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F09: the cases E1 to E4 (PS-027, PS-1243, SL-HOLD-PS1243). Functions only,
+# Flow F09: the cases E1 to E4 of flow.sh. Functions only,
 # sourced by flow.sh; they use `pass`, `fail`, the F01 and F09 parsers and the
 # runners of flow.sh. The texts below are the cli's own and are fixed here on
 # purpose: when the cli wording changes, this flow fails until it is updated.

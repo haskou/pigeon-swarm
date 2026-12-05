@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Doctests run through the driver (SL-PS799 holder, doctests): rustdoc compiles each one with the driver
+//! Doctests run through the driver: rustdoc compiles each one with the driver
 //! as its `--test-builder`, so a doctest that names a key type fails like any other unit.
 
 mod common;

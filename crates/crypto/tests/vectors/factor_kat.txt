@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Keystore factor known-answer vectors, normative (ADR 0008 section 2.11, card PS-093).
+# Keystore factor known-answer vectors, normative (ADR 0008 section 2.11).
 # Format: one `key = value` per line, values in lowercase hex unless the key ends
 # in `_dst`; `#` lines are comments. Every key is unique; the test
 # `tests/it/factor_vectors.rs` refuses unknown, missing and duplicate keys.

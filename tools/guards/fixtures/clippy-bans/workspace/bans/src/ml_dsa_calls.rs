@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The ML-DSA, `signature` and `crypto-common` entries of ADR 0012 section 2.8
-//! condition 6 (PS-265): every forbidden method once, as in the negative
+//! condition 6: every forbidden method once, as in the negative
 //! controls of `pigeon-crypto` (`examples/forbidden_ml_dsa_calls.rs`).
 
 use core::convert::Infallible;

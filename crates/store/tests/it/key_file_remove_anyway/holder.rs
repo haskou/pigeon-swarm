@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Holder tests of the remove-anyway rule (spec section 3.15.7; invariants H1, H8
-//! and H9; cases RA2, RA6, RA12, RA14, RA15, RA16 and RA17), written by the
-//! security lead before the rule existed: the owner does not edit them; a test it
-//! believes wrong goes to the producer as a card note.
+//! Contract tests of the remove-anyway rule (spec section 3.15.7; invariants
+//! H1, H8 and H9; cases RA2, RA6, RA12, RA14, RA15, RA16 and RA17), written
+//! before the rule existed. They change only when the rule itself changes; a
+//! test that looks wrong is a question about the spec, not a test to adjust.
 //!
 //! A confirmed call drops an entry only when four conditions hold together: its
 //! origin is `0x01`, its name is of another boot, no locator file of kind `0x10`
@@ -312,11 +312,12 @@ fn only_an_unreachable_store_or_an_absence_elsewhere_lets_an_attempt_go() {
     }
 }
 
-/// RA16 (property "port default answers `Ok`"; holder H8, the port half). A file
-/// system that does not override `FileSystem::remove_attempts_anyway` gets the
-/// default body, which drops nothing and answers `Io(Unsupported)`: the call
-/// fails with the candidate still listed byte for byte. Beside an entry the
-/// store deleted, write A stands and write B drops nothing (H1 steps 6 and 7).
+/// RA16 (property "port default answers `Ok`"; invariant H8, the port half).
+/// A file system that does not override `FileSystem::remove_attempts_anyway`
+/// gets the default body, which drops nothing and answers `Io(Unsupported)`:
+/// the call fails with the candidate still listed byte for byte. Beside an
+/// entry the store deleted, write A stands and write B drops nothing (H1 steps
+/// 6 and 7).
 #[test]
 fn a_file_system_without_the_writer_drops_nothing() {
     let files = WithoutTheWriter {

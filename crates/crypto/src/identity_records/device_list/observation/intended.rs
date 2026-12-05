@@ -83,7 +83,7 @@ pub struct ListIntent<'keys> {
     /// key the user confirmed, a standby device's own key included), or both
     /// in one list. The signed list must revoke each.
     /// Never the additions or revocations of a join that another device made:
-    /// those must raise their notice (ADR 0027 card C2, reconcile).
+    /// those must raise their notice (ADR 0027 item C2, reconcile).
     pub revoked: &'keys [DeviceAuthPublicKey],
 }
 

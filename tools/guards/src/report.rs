@@ -16,7 +16,7 @@ pub enum Rule {
     /// symbolic link or gitlink, or a crate without targets or tracked Rust files. What the
     /// tracked-file walk does not follow is row 6 of ADR 0029.
     SourceScope,
-    /// In any crate (`pigeon-crypto` too, PS-236), non-test code draws from
+    /// In any crate (`pigeon-crypto` too), non-test code draws from
     /// `ThreadRng` (`rand::rng()`, `rand::random()`, `ThreadRng`, …), or from
     /// `SmallRng`, `Xoshiro*` or a `StdRng`/`ChaCha*Rng` seeded from a non-OS
     /// source, without a comment stating the value has no security role, or
@@ -30,7 +30,7 @@ pub enum Rule {
     /// A `pigeon-crypto` test-only constructor
     /// (`TemporaryIdentity::generate_with_registration_id`) is compiled through
     /// the `test-support` feature enabled outside `[dev-dependencies]`, so a
-    /// product build would carry it (PS-611).
+    /// product build would carry it.
     CryptoTestSupport,
     /// A `pigeon-sdk` test-only accessor (`Profile::device_key_for_test`, the
     /// device signing key) is compiled through the `test-support` feature
@@ -38,22 +38,22 @@ pub enum Rule {
     SdkTestSupport,
     /// The operating system's generator (`OsRng`, `SysRng`) named outside the
     /// draw sites ADR 0013 section 3.3 approves, or the `getrandom` crate
-    /// named anywhere (PS-242); see [`crate::drawsite`].
+    /// named anywhere; see [`crate::drawsite`].
     DrawSite,
     /// Non-test code implements a random-number-generator trait (`RngCore`,
     /// `CryptoRng`, `SeedableRng`, `TryRng`, …) by hand, outside the files
     /// the ADRs approve, or renames such a trait, or writes an `impl` whose
-    /// trait the guard cannot read (PS-243, ADR 0013 sections 3.1 and 3.6);
+    /// trait the guard cannot read (ADR 0013 sections 3.1 and 3.6);
     /// see [`crate::rngimpl`].
     RngImpl,
     /// A procedural-macro package with `rand_core` in its own dependency
     /// closure is in the closure of a workspace member and is not in
-    /// `APPROVED_MACRO_PACKAGES` (PS-376, ADR 0013 section 3.8 rule 8); see
+    /// `APPROVED_MACRO_PACKAGES` (ADR 0013 section 3.8 rule 8); see
     /// [`crate::macrorng`].
     MacroRng,
     /// A member has a build script that `APPROVED_BUILD_SCRIPTS` does not list,
     /// or includes Rust from its build script's `OUT_DIR` that the row does
-    /// not approve (PS-376, ADR 0013 section 3.8 rule 8); see
+    /// not approve (ADR 0013 section 3.8 rule 8); see
     /// [`crate::buildcode`].
     GeneratedCode,
     /// A suppression of the `disallowed_methods` / `disallowed_types` lints
@@ -66,7 +66,7 @@ pub enum Rule {
     /// entry, `allow-invalid`, a missing root key or crate marker), the list
     /// holds a type alias, a Cargo rename key or a package that is not locked,
     /// or a pinned package is locked at a version the reviewed pin table does
-    /// not list (PS-748, ADR 0012 section 2.8 condition 10); see
+    /// not list (ADR 0012 section 2.8 condition 10); see
     /// [`crate::clippybans`].
     ClippyBans,
     /// Something in the repository depends on the `clippy` cfg atom, which only a clippy run sets:
@@ -120,8 +120,8 @@ impl fmt::Display for Violation {
 /// Options for [`crate::check_workspace`].
 #[derive(Debug, Clone, Default)]
 pub struct Options {
-    /// Where the macro-rng rule reads the kinds of dependency packages from
-    /// (PS-376); `cargo metadata` by default.
+    /// Where the macro-rng rule reads the kinds of dependency packages from;
+    /// `cargo metadata` by default.
     pub dependency_metadata: DependencyMetadata,
 }
 

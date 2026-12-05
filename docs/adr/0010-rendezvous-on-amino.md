@@ -264,7 +264,7 @@ design carries both.
 | Secrets reaching env, disk or logs | `PRK`, the name keys, the seal and nonce keys and `R` are secret types in `crates/crypto`: zeroized on drop; no `Clone`, `Debug`, `Display`, `Serialize` or bytes getter; a compile-fail (`trybuild`) test bound to their field types, not a hand-written `ZeroizeOnDrop` marker. They are derived on demand and never stored: the network key is the only stored input, in `SQLCipher` with the governance state. `EnvelopeError` has no field; logs carry the variant and the slot index only, never an address. The Amino session key is never written |
 | Canonical form of every hashed or signed input | HKDF `info` = label, `0x00`, fixed-width fields; the name is a fixed-length multihash; IPNS `data` is strict DAG-CBOR, verified over the received bytes; the AAD, the nonce IKM and the nonce `info` have fixed lengths (not built yet); the signed message has a fixed-width prefix and a body whose canonical form is checked after the signature over the received bytes; `node_key` is a canonical point; every address re-encodes to the identical bytes |
 
-### 2.4 Open points (neither the spec, the project owner nor a spike decided them) and their status
+### 2.4 Open points (neither the spec, a project decision nor a spike settled them) and their status
 
 | # | Point | Where it is decided | Status |
 |---|---|---|---|

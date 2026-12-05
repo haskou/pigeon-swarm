@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F09: the pure, docker-free functions of the flow (PS-1243). Sourced by
+# Flow F09: the pure, docker-free functions of the flow. Sourced by
 # run.sh and by selftest.sh; functions only. The parsers of F01 (f01_seed,
 # f01_account_id, f01_asked_group, f01_answer) are used as they are.
 

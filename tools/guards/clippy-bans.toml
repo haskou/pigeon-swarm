@@ -18,7 +18,7 @@
 #            in; the entry reaches a member only if its resolved closure has such
 #            a version. Without it every version counts.
 #   reason   what clippy prints; no double quote and no backslash.
-#   source   the ADR, review or spike that fixes the entry.
+#   source   the ADR section, spike or tracker entry that fixes the entry.
 #   pinned   (optional, `true`) the entry belongs to a set read method by method
 #            from one package version; the package must have a row in the
 #            reviewed pin table (`tools/guards/src/lockfile/pins.rs`), so a bump fails

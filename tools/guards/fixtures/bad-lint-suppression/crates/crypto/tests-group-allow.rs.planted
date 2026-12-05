@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Planted by tests/group_allow_in_test_target.rs as `tests/group_allow.rs` of this
-//! crate (PS-868, SL-HOLD-PS868 case 9): an integration test target that lowers the
+//! crate: an integration test target that lowers the
 //! guarded lints through a group. Kept outside `tests/` and under a name that is no
 //! Rust source, so the fixture list and the counts of tests/fixtures.rs do not see it.
 #![allow(clippy::all)]

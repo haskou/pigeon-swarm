@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The T1 store rows of the root `deny.toml` (PS-839, ADR 0008 section 2.3 rule 5,
-//! holder cases G1 to G3): no store crate and no `libdbus` reaches a build, and
+//! The T1 store rows of the root `deny.toml` (ADR 0008 section 2.3 rule 5):
+//! no store crate and no `libdbus` reaches a build, and
 //! `zbus` stays below `pigeon-platform`. The policy is run, as in
 //! `tests/deny_rng_bans.rs`: `cargo deny check bans` on scratch workspaces of path
 //! stubs named after the packages, with a positive control so that a broken harness

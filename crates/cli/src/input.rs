@@ -104,8 +104,8 @@ pub fn read_seed_line(source: &mut impl SecretLines) -> Result<Zeroizing<Vec<u8>
 /// included. The longest form a user types is 60 digits with a space between
 /// any two of them and a CRLF, 121 bytes; 256 leaves room for extra spaces of a
 /// pasted number. Local input of this device, so the bound is a choice, not a
-/// wire limit: a choice reviewed by the security-lead. An all-space line within
-/// it is walked once by `SafetyNumber::matches_typed`.
+/// wire limit. An all-space line within it is walked once by
+/// `SafetyNumber::matches_typed`.
 pub const MAX_NUMBER_LINE_BYTES: usize = 256;
 
 /// The safety number as the user typed it: text of at most

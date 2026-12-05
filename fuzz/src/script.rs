@@ -2,13 +2,12 @@
 //! The honest Secret Service of the fake bus: what `gnome-keyring` would answer to each call of the
 //! adapter (D-Bus API of the freedesktop Secret Service 0.2), for one connection and its knobs.
 //!
-//! The script holds no state between connections beyond the fixed store tag [`FIXED_TAG`] and the
-//! name of the item the harness created at start-up (holder note 7/6 item 4). The store holds the
-//! witness of the name each exec is about (spec section 3.15.5, The witness of a name) unless knob
-//! bit 6 removes it: the store of a name whose item another program deleted, or, with the name
-//! search empty, a copy of the store taken before the item landed. Every Secret Service reply
-//! carries the sender [`SERVICE_OWNER`], as `dbus-daemon` stamps it; without it no call passes the
-//! owner pin of the adapter.
+//! The script holds no state between connections beyond the fixed store tag [`FIXED_TAG`] and the name
+//! of the item the harness created at start-up. The store holds the witness of the name each exec is
+//! about (spec section 3.15.5, The witness of a name) unless knob bit 6 removes it: the store of a
+//! name whose item another program deleted, or, with the name search empty, a copy of the store taken
+//! before the item landed. Every Secret Service reply carries the sender [`SERVICE_OWNER`], as
+//! `dbus-daemon` stamps it; without it no call passes the owner pin of the adapter.
 
 use std::collections::HashMap;
 
@@ -23,7 +22,7 @@ pub const SERVICE_OWNER: &str = ":1.7";
 pub const CLIENT_NAME: &str = ":1.100";
 /// The value the harness stores and reads: a fixed marker, never a secret; exactly 32 bytes.
 pub const MARKER_VALUE: &[u8; 32] = b"PIGEON-FUZZ-MARKER-VALUE-32BYTES";
-/// The tag of the mark every name of the harness takes: the smallest of any listed set (note 7/6 item 3).
+/// The tag of the mark every name of the harness takes: the smallest of any listed set.
 pub const FIXED_TAG: &str =
     "000000000000000000000000000000000000000000000000000000000000000000000001";
 /// The tags of the further marks a `prepare` script may list, all above [`FIXED_TAG`].
@@ -104,7 +103,7 @@ impl Operation {
     ];
 }
 
-/// The honest-script knobs of input byte 2 (holder note 2/6, R2).
+/// The honest-script knobs of input byte 2 (`docs/security/fuzzing.md`, `secret_service_reply`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -127,7 +126,7 @@ pub struct Knobs {
 
 impl Knobs {
     /// The one-mark script with every other knob off: the start-up chain and the `prepare` of every
-    /// create exec (note 7/6 item 2).
+    /// create exec.
     pub const ONE_MARK: Self = Self {
         marks_in_store: 1,
         mark_of_the_name_absent: false,

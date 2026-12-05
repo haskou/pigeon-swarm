@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Stub of the real crate for the member `file-bans` (PS-868): the same item paths as
+# Stub of the real crate for the member `file-bans`: the same item paths as
 # `crates/platform`, no behaviour. The package name differs from the real one so
 # that the repository lock is not confused; the library name is the real one, which
 # is what the paths of the member files name. Outside the fixture workspace on

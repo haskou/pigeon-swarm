@@ -125,7 +125,7 @@ def discover_tests(e2e_dir):
 SPEC_SECTION = re.compile(r"^#{1,6}[ \t]+v1 flows\b.*$", re.M)
 # One lower-case suffix letter: F01, F08a. F08A does not parse and is reported, never skipped.
 SPEC_ROW = re.compile(r"^\| (F[0-9]{2}[a-z]?) \| (.*?) \|[ \t]*$")
-# The English table header (PS-089): a table in another language or layout is not taken.
+# The English table header: a table in another language or layout is not taken.
 SPEC_HEADER = re.compile(r"^\| ID \| Flow \|[ \t]*$", re.M)
 DEFAULT_SPEC = ROOT / "e2e" / "README.md"
 

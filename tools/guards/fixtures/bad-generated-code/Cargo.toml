@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (PS-376, ADR 0013 section 3.8 rule 8): build scripts and OUT_DIR includes without a row.
+# Guard fixture (ADR 0013 section 3.8 rule 8): build scripts and OUT_DIR includes without a row.
 # - net: a build script and `include!` of a generated file, no row;
 # - store: a build script and no include at all (a dependency macro could include its output);
 # - proto: has a row, but also includes a fourth file the row does not approve.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `deny.toml` bans the `fs` feature of `tokio` (card PS-868, holder decision
-//! SL-HOLD-PS868 amendment A1) and its `process` feature (card PS-778, ADR 0004 section 12): with the feature off, `tokio::fs` does not exist
+//! `deny.toml` bans the `fs` feature of `tokio` and its `process` feature
+//! (ADR 0004 section 12): with the feature off, `tokio::fs` does not exist
 //! in any member, so the mutators of `tokio::fs` need no `clippy.toml` entry
 //! (entries for a path that does not resolve warn, and the warning does not fail
 //! `-D warnings`). As in `tests/deny_ml_dsa_bans.rs`, the policy is read and run:

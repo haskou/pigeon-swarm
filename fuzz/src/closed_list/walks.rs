@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! O2, the automaton of each operation (holder note 3/6; prepare widened by SL-HOLD-PS958-r3, note
-//! 2/4): one walk per operation over the Secret Service calls of one connection, each taking the
-//! next call only when it is the call the list allows after the replies decoded so far. The orders
-//! are the ones of spec section 3.15.5 (Create, The bus: the mark window of read, remove and
-//! create; The witness of a name: the witness `CreateItem` right after the item one, the witness
-//! search after a proven absence only with the mark here, the witness `Delete` right after the
-//! witness search), and the first call of each walk is taken with its race repeats
-//! (`Walk::take_first`).
+//! O2, the automaton of each operation (`docs/security/fuzzing.md`, Oracles): one walk per operation
+//! over the Secret Service calls of one connection, each taking the next call only when it is the call
+//! the list allows after the replies decoded so far. The orders are the ones of spec section 3.15.5
+//! (Create, The bus: the mark window of read, remove and create; The witness of a name: the witness
+//! `CreateItem` right after the item one, the witness search after a proven absence only with the mark
+//! here, the witness `Delete` right after the witness search), and the first call of each walk is
+//! taken with its race repeats (`Walk::take_first`).
 
 use std::collections::HashMap;
 

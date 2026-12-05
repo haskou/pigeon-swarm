@@ -93,7 +93,7 @@ renaming account on a manual clock that starts 25 hours behind, because the node
 `flows/f06_link_device/cli.sh` and `flows/f07_revoke_device/cli.sh` are the CLI step
 of the two flows: the real `pigeon-cli` image against a real `pigeon-node` image on
 an internal Docker network (no relay, no published port), the same pattern as F01
-(card-prefixed names, the digest check of the images, the tcpdump sidecar, a canary
+(prefixed names, the digest check of the images, the tcpdump sidecar, a canary
 scan after planted controls). They reuse F01's functions, and F07 sources F06's
 `flow.sh`, `link.sh` and `scan.sh` as a library, so no directory is added under
 `flows/`. The two devices of an account live on two volumes (`<prefix>-profile`,
@@ -109,8 +109,8 @@ volumes each time.
 | `E2E_F07_PREFIX` | `pigeon-f07` | the same for F07's |
 
 The other variables of F01 apply (`E2E_SKIP_BUILD`, `E2E_ALLOW_STALE_IMAGES`, `E2E_IMAGE`, `E2E_CLI_IMAGE`,
-`E2E_ARTIFACTS`, `E2E_RUN_ID`, `E2E_CAPTURE_GRACE`). Use `pigeon-<card>-...` as a
-prefix when you run one by hand. The rotation of the mailbox write keys after a
+`E2E_ARTIFACTS`, `E2E_RUN_ID`, `E2E_CAPTURE_GRACE`). Use a `pigeon-<name>-...`
+prefix of your own when you run one by hand. The rotation of the mailbox write keys after a
 revocation is proven by the SDK test of F07 (`crates/libp2p-client/tests/f07_revoke_device/
 rotation.rs`), not by the CLI step, which shows only that `devices` names the
 network whose rotation is not finished.
@@ -158,7 +158,7 @@ collide (the subnet is picked by Docker, the artifacts directory name ends with
 the prefix). A run whose names already exist exits 2 before it creates anything,
 and its cleanup removes only what it created itself (`F01_OWNED`; it returns 1 and the run fails when a removal fails, and the harness teardown check also looks the flow's names up, `f01_leftover_count`), so a run that
 lost a race for a name never deletes the resources of the run that won it. Use
-`pigeon-<card>-...` when you run it by hand, as the handbook asks.
+a `pigeon-<name>-...` prefix of your own when you run it by hand.
 
 **Self-test, by name.** `flows/f01_create_identity/selftest.sh` is docker-free
 (one temporary directory). `selftest.sh --control` loads `parse-buggy.sh`, whose
@@ -201,7 +201,7 @@ All containers except `tcpdump` run as uid 65532, `read_only: true`,
 `cap_drop: ALL`, `no-new-privileges`, with one writable mount (`/data`). The
 network `pigeon-e2e-swarm` (10.231.77.0/24, override with `E2E_SUBNET`) is
 `internal: true`: no route to the Internet, no published ports. The fixed name
-lets later cards attach CLI/bot containers: `docker run --network pigeon-e2e-swarm ...`.
+lets other tools attach CLI/bot containers: `docker run --network pigeon-e2e-swarm ...`.
 
 Node configuration (`crates/node/src/config.rs`): every node and the `dht` listen
 on `tcp/4001` only (`PIGEON_LISTEN`; the harness fails on any other listen
@@ -253,14 +253,14 @@ anonymous (a 64-hex-digit name: an image `VOLUME` line made it, and it cannot
 carry the harness label); or named with one of the run's own prefixes
 (`<prefix>-*` or `<prefix>_*` for the compose project and the prefix of every
 flow), which covers an implicit create by `-v name:/x` or `--mount`. Any other
-named volume belongs to another process on the shared Docker daemon (a card's
+named volume belongs to another process on the shared Docker daemon (a build's
 `pigeon-target-psNNNN` volume, created while a run is in progress) and is ignored.
 The baseline is every volume present before the run,
 so a volume that was in use before and turned dangling during it is ignored too;
 a baseline of dangling volumes only would report it, and the selftest group
 `volume_leaks` holds that case, the labelled leak, the anonymous leak, the prefix leak and the
 unlabelled named volume of another process with a planted twin in `checks-buggy.sh`. Nothing is
-ever removed. The Docker daemon is shared: if another card creates a container
+ever removed. The Docker daemon is shared: if another process creates a container
 during the run and removes it without `-v`, its anonymous volume is new and
 dangling, and the final check fails loudly (it names the volumes and removes
 none); re-run when the daemon is quiet.
@@ -425,7 +425,7 @@ least 2 nodes. The nodes of `compose.yml` accept new mailboxes
    through a read-only mount, starts a libsignal session from the card's prekey
    bundle and stores the padded, encrypted blob in `b`'s mailbox. How the card
    travels (a shared volume) is the out-of-band channel of the skeleton; node
-   discovery through the DHT is a later card. The card names node2, so `a`
+   discovery through the DHT is not built yet. The card names node2, so `a`
    writes to node2 directly and replication between nodes is not exercised.
    **What the profile writes** (`docs/guide/cli.md` section "The
    profile"): each CLI gets its own named volume, `pigeon-ps016-profile-a` and
@@ -477,7 +477,7 @@ the last run. Node volumes disappear at `down -v`; a test that needs to scan
 them must do it before teardown (`E2E_KEEP=1` leaves the stack up). A canary
 scan is `grep -a -F -f canaries.txt capture.pcap` (also search hex and base64
 forms of each canary). `e2e/.gitignore` keeps `artifacts/` and `.cache/` out
-of any future git; there is no git yet.
+of git.
 
 ## Environment
 

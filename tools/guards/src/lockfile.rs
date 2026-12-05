@@ -24,8 +24,8 @@ pub struct LockedPackage {
     /// (path) package.
     pub source: Option<String>,
     /// Its `dependencies` entries as cargo writes them: `name`,
-    /// `name version` or `name version (source)`, in file order (PS-237:
-    /// the resolved graph the transitive-crypto rule walks).
+    /// `name version` or `name version (source)`, in file order (the
+    /// resolved graph the transitive-crypto rule walks).
     pub dependencies: Vec<String>,
     /// 1-based line of its `[[package]]` header.
     pub line: usize,

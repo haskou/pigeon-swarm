@@ -53,7 +53,7 @@ keylint_skipped_stages() {
   printf '%s' "$skipped"
 }
 
-# The packages of a card run (KEYLINT_PACKAGES, card PS-1396, SL-HOLD-SPEED2 item 3): the workspace stage then checks
+# The packages of a card run (KEYLINT_PACKAGES): the workspace stage then checks
 # `cargo check -p <package>...` instead of `--workspace`, so the run is never a pass of the lint. Prints the names
 # sorted, once each, one line of words; fails on no name and on a word that is not a package name (it would become an
 # option of cargo). The value that names no package (the empty text) is a refusal too, never the whole workspace: the
@@ -106,7 +106,7 @@ keylint_finish() {
   echo "keylint: all stages passed"
 }
 
-# The clean-first rule of the build stage and the audit pass (PS-953, SL-HOLD-PS953 A2). Cargo decides that a
+# The clean-first rule of the build stage and the audit pass. Cargo decides that a
 # unit is fresh from the mtime of its sources against the build time it recorded, so an edit with an old mtime
 # (rsync -a, touch -d, a restored copy) leaves a stale green on a reused target volume. Every build or lint
 # that writes into a reused target folder removes its own packages from it first.

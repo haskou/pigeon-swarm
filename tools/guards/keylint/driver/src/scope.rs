@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Inside or outside the key adapter (SL-PS799 holder, INSIDE): decided by the module and the source
+//! Inside or outside the key adapter: decided by the module and the source
 //! file of the item that owns the body, never by the span of an expression, so a macro written in the
 //! adapter but invoked elsewhere is outside, and a macro written elsewhere but invoked in the adapter is
 //! the adapter's reviewed code (the digest of `src/keys` covers its call site).

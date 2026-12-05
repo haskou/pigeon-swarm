@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The cargo config files of the repository: there are none (PS-845, PS-1508).
+//! The cargo config files of the repository: there are none.
 //!
 //! Cargo reads `.cargo/config.toml` (and the older `.cargo/config`) from the directory it runs in and
 //! from every ancestor, and almost any key of it can change what a build or a clippy run does:

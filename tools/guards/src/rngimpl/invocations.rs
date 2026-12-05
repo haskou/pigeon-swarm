@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The macro, derive and attribute half of the generator-trait rule (PS-367,
-//! see "Macros, derives and attributes" in [`super`]): an `impl` that a macro
+//! The macro, derive and attribute half of the generator-trait rule (see
+//! "Macros, derives and attributes" in [`super`]): an `impl` that a macro
 //! writes is not in this file's tokens, so the guard refuses the places that
 //! hand a generator trait name to code it cannot read.
 //!

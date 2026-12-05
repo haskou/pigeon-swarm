@@ -35,7 +35,7 @@ const DEFAULT_CAP: usize = 4;
 
 /// Streams the client keeps negotiating beside the valid request at the largest
 /// cap: more than the default `V` of 12 and under the `V` of 202 at 99, as the
-/// attack of the card holds the node's streams.
+/// attack under test holds the node's streams.
 const STALLED: usize = 140;
 
 /// The longest the valid request may take: under the 10 s the node waits for a

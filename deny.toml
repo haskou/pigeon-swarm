@@ -19,14 +19,14 @@ yanked = "warn"
 # An ignore entry that no longer matches the lock fails the check, so it goes
 # in the same change that drops the affected version.
 unused-ignored-advisory = "deny"
-# Every ignored advisory needs an ID, a reason and a follow-up card.
+# Every ignored advisory needs an ID, a reason and a tracked follow-up.
 ignore = []
 
 [licenses]
 # Licences whose terms allow distribution of the combined work under
 # AGPL-3.0-only. Not on the list (fail): GPL-2.0-only, the old OpenSSL and
 # SSLeay licences, CDDL, EPL, SSPL, BUSL and any non-free or unknown licence.
-# Adding a licence here needs a technical-director review.
+# Adding a licence here needs a review of its terms against AGPL-3.0-only.
 allow = [
     "AGPL-3.0-only",
     "GPL-3.0-only",
@@ -54,11 +54,11 @@ allow = [
 confidence-threshold = 0.93
 # The list is written ahead of the dependencies that will need it.
 unused-allowed-license = "allow"
-# `sqlcipher-src` (the SQLCipher and SQLite C sources of the store, ADR 0006 section 2.3, PS-1196) is
+# `sqlcipher-src` (the SQLCipher and SQLite C sources of the store, ADR 0006 section 2.3) is
 # "MIT AND BSD-3-Clause AND blessing AND WTFPL": MIT and BSD-3-Clause are allowed above; `blessing` (the
 # SQLite public-domain dedication) and `WTFPL` (a libtomcrypt source file) need this exception. Both are
 # permissive. It names this one crate, never a global allow; a second crate that needs a licence outside
-# the list is a new technical-director review.
+# the list needs a new review of its terms.
 exceptions = [
     { crate = "sqlcipher-src", allow = ["blessing", "WTFPL"] },
 ]
@@ -74,7 +74,7 @@ ignore = false
 # from libsignal (git), libp2p and their build chains (OpenMLS joins later). They are judged by the closed
 # list `allow` below, not by `multiple-versions`: every version of every package is a row pinned `=x.y.z`, so
 # a new duplicate, a third version of a duplicated crate, a new version of a listed crate and a version that
-# moves (a bump in Cargo.lock) fail `just deny` until a reviewer edits that row. cargo-deny 0.20 refuses a
+# moves (a bump in Cargo.lock) fail `just deny` until that row is edited. cargo-deny 0.20 refuses a
 # crate that is in both `skip` and `allow`, so the former `[[bans.skip]]` rows (one per duplicate except the
 # newest, each with a comment naming its parents) are gone and `multiple-versions` is `allow`: the list is the
 # decision record.
@@ -84,7 +84,7 @@ highlight = "all"
 wildcards = "deny"
 allow-wildcard-paths = true
 
-# The closed list of every package of the build graph (macro origin, plan 2.4 of the key-lint replacement):
+# The closed list of every package of the build graph (macro origin):
 # a non-empty `allow` denies every package that is not listed, a workspace member included (by name), so a new
 # package, another version of a listed one (`=x.y.z` is exact) or a package that moves to another source turns
 # `cargo deny` red until a reviewed edit of this file. A row with a `reason` is a macro row: the package is a
@@ -631,8 +631,8 @@ allow = [
     { name = "yamux" },
 ]
 
-# Security randomness comes only from the OS CSPRNG (ADR 0001 rule 9, A3;
-# PS-146). These small generators are not cryptographic, so no crate of ours
+# Security randomness comes only from the OS CSPRNG (ADR 0001 rule 9, A3).
+# These small generators are not cryptographic, so no crate of ours
 # may depend on them; a crate of ours that needs random numbers names `rand`
 # (`SysRng`), which tools/guards checks. `fastrand` is allowed only as a
 # dependency of `tempfile` (temporary file names, not secrets); a direct use
@@ -643,7 +643,7 @@ crate = "fastrand"
 wrappers = ["tempfile"]
 
 # `oorandom` is allowed below one parent only: `wasm-bindgen-test`, the harness
-# that runs the wasm tests of `just wasm` (PS-068). It uses the generator for
+# that runs the wasm tests of `just wasm`. It uses the generator for
 # benchmark statistics, never for keys, nonces or test data; it is a
 # dev-dependency of pigeon-crypto, so no product build contains it.
 [[bans.deny]]
@@ -670,26 +670,26 @@ crate = "rand_xoshiro"
 [[bans.deny]]
 crate = "rand_isaac"
 
-# ADR 0012 section 2.8, decision D-SIG, condition 2 (PS-264, PS-265): the one
+# ADR 0012 section 2.8, decision D-SIG, condition 2: the one
 # ML-DSA implementation is RustCrypto `ml-dsa` =0.1.1 with `alloc`,
 # `rand_core` and `zeroize` only. `getrandom` would add an OS draw outside the
 # ADR 0013 section 3.6 path, `pkcs8` an encoding we do not use, and `default`
-# turns both on. The card that brings `openmls_rust_crypto` (which asks for the
-# defaults) into this lock relaxes this ban in the same change (PS-267 or
-# PS-241). Negative controls: tools/guards/tests/deny_ml_dsa_bans.rs.
+# turns both on. A change that brings `openmls_rust_crypto` (which asks for the
+# defaults) into this lock relaxes this ban in the same change (tracked as
+# PS-267 or PS-241, M6). Negative controls: tools/guards/tests/deny_ml_dsa_bans.rs.
 # This bans ml-dsa's own features only: crypto-common's `getrandom` is already on
-# through libsignal-protocol -> aes-gcm-siv -> aead (review SL-R-PS242), so the
+# through libsignal-protocol -> aes-gcm-siv -> aead, so the
 # `crypto_common::Generate::{generate, try_generate}` entries of
 # crates/crypto/clippy.toml carry the "no OS draw outside ADR 0013" rule.
 [[bans.features]]
 crate = "ml-dsa"
 deny = ["default", "getrandom", "pkcs8"]
 
-# PS-837 (SL-PS833 Q1): no clap derive anywhere. `clap_derive` emits
-# `#[allow(clippy::style, ...)]` over the user's own tokens (a
+# No clap derive anywhere. `clap_derive` emits
+# `#[allow(clippy::style, ...)]` over the caller's own tokens (a
 # `value_parser = <path>`, a `default_value_t = <expr>`), so a call that the
-# clippy ban lists forbid would pass there unseen; `pigeon-cli` (PS-836) and
-# `pigeon-node` (PS-837) build their command lines with the builder API. The
+# clippy ban lists forbid would pass there unseen; `pigeon-cli` and
+# `pigeon-node` build their command lines with the builder API. The
 # crate `clap_derive` has no other parent in the lockfile than these features
 # (`unstable-doc` and `unstable-markdown` switch `derive` on too), so banning
 # them keeps it out. The crate itself is banned as well, so a direct
@@ -703,10 +703,10 @@ deny = ["derive", "unstable-doc", "unstable-markdown"]
 [[bans.deny]]
 crate = "clap_derive"
 
-# ---- PS-839 (ADR 0008 section 2.3 rule 5, holder SL-HOLD-PS839-r2 H4): no store crate and no libdbus reaches
+# ---- T1 store bans (ADR 0008 section 2.3 rule 5): no store crate and no libdbus reaches
 # any build, because a store crate brings a mock store or a second path to the T1 value, and the encrypted session of
 # `dbus-secret-service` brings a non-cryptographic generator. The T1 adapter of Linux speaks to the bus through `zbus`, and
-# only `pigeon-platform` may name it. A card that brings a native store for macOS or Windows takes its row out
+# only `pigeon-platform` may name it. A change that brings a native store for macOS or Windows takes its row out
 # in the same change. Negative controls: tools/guards/tests/deny_t1_store_bans.rs. ----
 [[bans.deny]]
 crate = "keyring"
@@ -760,16 +760,16 @@ wrappers = ["pigeon-platform"]
 [[bans.deny]]
 crate = "zruntime"
 wrappers = ["zbus"]
-# ---- end of PS-839 ----
+# ---- end of the T1 store bans ----
 
-# PS-868 (SL-HOLD-PS868 A1): no `tokio::fs`. Every mutator of `tokio::fs` (write, rename,
+# No `tokio::fs`. Every mutator of `tokio::fs` (write, rename,
 # remove_file, OpenOptions and the rest) writes a file outside the key-file store, and a
 # `clippy.toml` entry for it would name a path that does not exist while the feature is
 # off (clippy warns and exits 0, and every member would need an `[[unreachable]]` row).
 # The feature is off in every member today; the ban keeps it off, as a direct edit of a
 # manifest, as a dependency bump that asks for it and as a dev-dependency. The members
 # carry the std::fs mutators in their own `clippy.toml` (ADR 0004 section 8).
-# PS-778 (ADR 0004 section 12): no `tokio::process` either. The new-device crate bans
+# ADR 0004 section 12: no `tokio::process` either. The new-device crate bans
 # `std::process::Command` and `Child` by clippy entries; `tokio::process::Command` has the
 # same effect, and with the feature off the path does not exist in any member (a clippy
 # entry for it would be silent). Negative controls: tools/guards/tests/deny_tokio_fs_ban.rs.
@@ -777,7 +777,7 @@ wrappers = ["zbus"]
 crate = "tokio"
 deny = ["fs", "process"]
 
-# PS-765 (SL-HOLD-PS765 H4): no `tokio-stream`. Its `wrappers::IntervalStream` wraps a tokio
+# No `tokio-stream`. Its `wrappers::IntervalStream` wraps a tokio
 # `Interval` and hands out the `Instant` of a clock that stops while the device is suspended,
 # on a path no entry of the clock rule in `crates/sdk/clippy.toml` names. The crate is not in
 # `Cargo.lock`, and clippy says nothing about a path of a crate it never loads, so a row would
@@ -787,7 +787,7 @@ deny = ["fs", "process"]
 [[bans.deny]]
 crate = "tokio-stream"
 
-# PS-765 (SL-HOLD-PS765 H4b, review finding F1): no `time` feature of `tokio-util`. With it on,
+# No `time` feature of `tokio-util`. With it on,
 # `DelayQueue::deadline` and `Expired::deadline` hand out the `Instant` of a tokio clock that
 # stops while the device is suspended, on paths no entry of the clock rule in
 # `crates/sdk/clippy.toml` names (a row for them would be silent while the feature is off).
@@ -981,7 +981,7 @@ exact = true
 # ---- end of the dependency policy ----
 
 # The second ML-DSA implementation stays out (it would bring six duplicate
-# libcrux crates; an M6 card that needs it revisits this).
+# libcrux crates; M6 work that needs it revisits this).
 [[bans.deny]]
 crate = "libcrux-ml-dsa"
 
@@ -990,7 +990,7 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # libsignal is not on crates.io; the crypto crate takes it from its repo at a
-# pinned revision (spikes S1/S2). libsignal-protocol itself pulls spqr
+# pinned revision. libsignal-protocol itself pulls spqr
 # (SparsePostQuantumRatchet) from Signal's repo at a pinned tag.
 allow-git = [
     "https://github.com/signalapp/libsignal",

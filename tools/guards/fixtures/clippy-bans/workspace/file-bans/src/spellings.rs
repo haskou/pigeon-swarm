@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! One file per spelling of a banned call (case 2 of SL-HOLD-PS868); each file holds
+//! One file per spelling of a banned file call; each file holds
 //! exactly one hit, which the test names by the file.
 
 pub mod async_block;

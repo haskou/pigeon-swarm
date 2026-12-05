@@ -7,5 +7,5 @@ license = "AGPL-3.0-only"
 publish = false
 
 [features]
-# The test-only constructors (PS-611).
+# The test-only constructors.
 test-support = []

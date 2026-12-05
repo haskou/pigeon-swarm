@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The two lints that make the `unsafe` of the Win32 leaf reviewable (ADR 0004 section 11,
-//! PS-879) fire on its Windows half. That half sits under `cfg(windows)`, so a host run of
+//! The two lints that make the `unsafe` of the Win32 leaf reviewable (ADR 0004 section 11)
+//! fire on its Windows half. That half sits under `cfg(windows)`, so a host run of
 //! `cargo clippy` never compiles it and a lint that is configured but never fires there
 //! forbids nothing. This test runs `cargo clippy` for `x86_64-pc-windows-msvc` on a probe
 //! crate that carries the real lints tables of `crates/win32/Cargo.toml` and a
@@ -26,7 +26,7 @@ fn repository_root() -> PathBuf {
 
 /// Every `cargo` this file starts. The variable that points clippy at a configuration
 /// directory is removed: from a setup script or the caller's shell it would make the probe be
-/// judged by another configuration file (PS-789, ADR 0004 section 8).
+/// judged by another configuration file (ADR 0004 section 8).
 fn cargo_command() -> Command {
     let mut command = Command::new(env!("CARGO"));
     command.env_remove("CLIPPY_CONF_DIR");

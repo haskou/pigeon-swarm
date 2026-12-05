@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Rebuilds the warm build volume `pigeon-target` from empty.
 #
-# Why: `pigeon-target` is cloned for every card (`docs/dev.md`, "Warm volume"). Cargo never
+# Why: `pigeon-target` is cloned for every group tree (`docs/dev.md`, "Warm volume"). Cargo never
 # removes the artifacts of an older build, so the volume only grows: after a few milestones
 # 30 percent of it was stale (measured once: 17.9 GB, of which about 6 GB were not
-# produced by a build of the current tree). A clone of a clean volume is 13 GB, and two code
-# cards then fit beside the warm volume and the free-disk guard.
+# produced by a build of the current tree). A clone of a clean volume is 13 GB, and two
+# clones then fit beside the warm volume and the free-disk guard.
 #
 # What it does, in this order, and stops at the first failure:
-#   1. refuses while any container of the studio runs (a container named `pigeon-*` or one that
+#   1. refuses while any container of this project runs (a container named `pigeon-*` or one that
 #      mounts a volume named `pigeon-*`, which every `./dev` container does), so no build reads
 #      the volume while it is replaced; containers of other projects are not looked at;
 #   2. refuses when the free Docker disk is below what the rebuild needs;
@@ -63,10 +63,10 @@ WARM_TARGET_NEXT=pigeon-target-next
 WARM_TARGET_SWAP_CONTAINER=pigeon-warm-target-swap
 # Every container of this script runs as the host user, never as root.
 WARM_TARGET_USER=$(id -u):$(id -g)
-# A warm volume above this many GB (decimal, as `docker system df`) is due for a rebuild
-# (producer step in .studio/guides/docker-resources.md). The swept size (step 3b) holds only until
-# the first `./dev` run in the main tree, whose default volume is `pigeon-target`: that run
-# rebuilds the workspace output into it, so this threshold stays above the regrown size.
+# A warm volume above this many GB (decimal, as `docker system df`) is due for a rebuild.
+# The swept size (step 3b) holds only until the first `./dev` run in the main tree, whose
+# default volume is `pigeon-target`: that run rebuilds the workspace output into it, so this
+# threshold stays above the regrown size.
 WARM_TARGET_DUE_GB=16
 # The reserve covers the PEAK of the build, which is the volume before step 3b sweeps it: 13.3 GB
 # measured in two rebuilds. Lowering it to the swept size would let the build push the free
@@ -100,7 +100,7 @@ warm_target_gb() {
     awk -v kib="$1" 'BEGIN { printf "%.1f", kib * 1024 / 1e9 }'
 }
 
-# warm_target_busy_containers: prints one line per running container that belongs to the studio
+# warm_target_busy_containers: prints one line per running container that belongs to this project
 # (name `pigeon-*`, or a mounted volume named `pigeon-*`). Returns 2 when docker fails: an
 # unreadable container list must never read as "nothing runs".
 warm_target_busy_containers() {
@@ -117,7 +117,7 @@ warm_target_busy_containers() {
     done
 }
 
-# warm_target_refuse_when_busy <step>: returns 1 (message) when a studio container runs.
+# warm_target_refuse_when_busy <step>: returns 1 (message) when a container of this project runs.
 warm_target_refuse_when_busy() {
     local busy
     busy=$(warm_target_busy_containers) || return 2

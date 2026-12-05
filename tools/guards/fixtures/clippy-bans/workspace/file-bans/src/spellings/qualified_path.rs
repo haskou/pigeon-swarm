@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Case 2 of SL-HOLD-PS868: `<File>::create`.
+//! A spelling of a banned file call: `<File>::create`.
 
 use std::fs::File;
 use std::path::Path;

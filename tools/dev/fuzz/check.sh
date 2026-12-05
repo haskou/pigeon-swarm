@@ -5,8 +5,8 @@
 # the tests of the harness.
 #
 # Use: bash tools/dev/fuzz/check.sh [build | full [offline]]   (from the repo root, through ./dev)
-#   build  everything but running the tests: they are compiled and linked (`--no-run`); the owner tier
-#          of a slice whose tests run at its end.
+#   build  everything but running the tests: they are compiled and linked (`--no-run`); the build-only
+#          tier of a slice whose tests run at its end.
 #   offline  (second argument) `cargo deny --offline`, over the advisory database the host fetched before: the form of
 #          `just group-run`, whose container has no network (docs/dev.md, "Group run"). Without it deny fetches the database.
 #   full   (default, the `just ci` stage) the same, then the tests under nextest with --no-fail-fast.
@@ -41,7 +41,7 @@ fuzz_parity "$root"
 if [[ $mode == build ]]; then
     cargo test --manifest-path "$manifest" --locked --no-run
 else
-    # --no-fail-fast: one red test must not hide the rest of the harness (SL-ADV-0459 F7, SL-REV-PS1204 finding 9).
+    # --no-fail-fast: one red test must not hide the rest of the harness.
     cargo nextest run --manifest-path "$manifest" --locked --no-fail-fast
 fi
 echo "fuzz-check ($mode): passed"

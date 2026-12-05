@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The libsignal entry (spike S1): a Kyber prekey made with the system clock. The
+//! The libsignal entry: a Kyber prekey made with the system clock. The
 //! private key comes in as an argument of the alias type of `libsignal_keys`, so this
-//! file never spells a banned key type (PS-785: each type row fires exactly once).
+//! file never spells a banned key type (each type row fires exactly once).
 
 use crate::libsignal_keys::PlantedKey1;
 use libsignal_protocol::{KyberPreKeyId, KyberPreKeyRecord, kem};

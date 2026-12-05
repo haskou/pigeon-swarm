@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# The studio gate executor (internal/audits/2026-11-22-studio-runner-design.md, user decision 2026-11-22).
+# The Forgejo gate executor (docs/dev.md, "Done evidence and the Forgejo gate executor").
 # `pull_request_target`: this file and the job script always come from the base branch, never from the
-# pull request, so a group cannot change the gate that judges it. The pull request head is only the tree
-# under test. The job's exit status is the commit status the board reads; nobody writes it by hand.
+# pull request, so a pull request cannot change the gate that judges it. The pull request head is only the
+# tree under test. The job's exit status is the commit status of the head; nobody writes it by hand.
 # The title of the pull request picks the mode of the job: `group-run PS-NNN ...` or `milestone-gate <milestone>`.
 on:
   pull_request_target:

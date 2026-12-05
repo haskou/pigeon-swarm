@@ -6,8 +6,8 @@
 # names it, and the entries of the table and of clippy.toml are the same, both ways. The file is linted in a crate of
 # its own under a throwaway directory, with a copy of clippy.toml, the root Cargo.lock, the root pins of zbus and nix
 # and the root version of rustix with `net`: no member gains a feature that compiles code which must never build, and
-# a negative control neither writes the card's target folder nor reads the compiler cache
-# (.studio/guides/mutation-controls.md). The two reviewed `expect` sites of the library are the other half:
+# a negative control neither writes the target folder of the tree nor reads the compiler
+# cache. The two `expect` sites of the library are the other half:
 # `clippy -D warnings` of the clippy stage fails when they stop firing.
 #
 # Sourced by run.sh and selftest.sh. Exit codes: 0 every ban fires, 1 a finding.

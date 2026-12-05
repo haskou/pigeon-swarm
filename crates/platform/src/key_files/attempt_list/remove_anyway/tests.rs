@@ -93,8 +93,8 @@ fn temporaries_in(directory: &Path) -> Vec<String> {
 /// rule 5, so a call that holds both answers `Superseded`. The `0x02` entries are
 /// one appended and one rewritten in place from `0x01`. The last call drops the
 /// `0x01` names alone: the refusals came from the mix, not from the list.
-/// Written by the security lead before the writer existed: change it only with a
-/// security-lead review.
+/// This test was written before the writer and states its security contract: a
+/// change to it is a change of that contract.
 #[test]
 fn a_mixed_call_drops_nothing() {
     let (directory, mut lock, list) = locked_profile();
@@ -152,14 +152,13 @@ fn a_mixed_call_drops_nothing() {
     );
 }
 
-/// The writer decides on the list it
-/// reads itself under the lock, never on what its caller read before. A name the
-/// caller saw as `0x01` and that is `0x02` on the disk is refused as superseded; a
-/// name retired since, or a list removed since, is refused as unlisted, the file
-/// byte-equal or still absent; an entry appended since the caller's read survives
-/// the drop of another name.
-/// Written by the security lead before the writer existed: change it only with a
-/// security-lead review.
+/// The writer decides on the list it reads itself under the lock, never on what
+/// its caller read before. A name the caller saw as `0x01` and that is `0x02` on
+/// the disk is refused as superseded; a name retired since, or a list removed
+/// since, is refused as unlisted, the file byte-equal or still absent; an entry
+/// appended since the caller's read survives the drop of another name.
+/// This test was written before the writer and states its security contract: a
+/// change to it is a change of that contract.
 #[test]
 fn the_writer_judges_the_list_on_the_disk() {
     let (_directory, mut lock, list) = locked_profile();

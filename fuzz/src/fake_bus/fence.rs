@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The fence of [`super::FakeBus::finish`] and the strays of O10 (holder SL-HOLD-PS958-r3, note 2/4):
-//! the bus accepts connections one at a time in the order they came, so once it answered a fence
-//! connection opened after the port call returned, every stray opened before is counted. The fence
-//! also waits until the bus closed its side of the fence: the answer alone reaches the harness while
-//! the bus still holds that descriptor, and a count of the descriptors of the process taken then is one
-//! too many.
+//! The fence of [`super::FakeBus::finish`] and the strays of O10: the bus accepts connections one at a
+//! time in the order they came, so once it answered a fence connection opened after the port call
+//! returned, every stray opened before is counted. The fence also waits until the bus closed its side
+//! of the fence: the answer alone reaches the harness while the bus still holds that descriptor, and a
+//! count of the descriptors of the process taken then is one too many.
 
 use std::io::Read;
 use std::net::Shutdown;

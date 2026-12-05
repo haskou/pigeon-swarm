@@ -49,7 +49,7 @@ impl Profile {
         3
     }
 
-    /// The bare group names: rustc reads an unknown bare name `X` as `clippy::X` (SL-PS833 F1).
+    /// The bare group names: rustc reads an unknown bare name `X` as `clippy::X`.
     #[allow( //~ SUPPRESSION R4
         renamed_and_removed_lints,
         style

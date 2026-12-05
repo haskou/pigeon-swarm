@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Checks every workspace member ALONE, with only its own normal features
-# (card PS-782, findings SL-PS743 finding 3 and SL-PS747 spike G1, "unify-run" row 10).
+# Checks every workspace member ALONE, with only its own normal features.
 #
 # Why: cargo unifies the features of every package one invocation selects, so
 # `cargo check -p a -p b` (and `cargo clippy --workspace --all-targets`) compiles

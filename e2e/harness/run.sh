@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# e2e harness (PS-013): build the node image, bring up N nodes + local DHT +
+# e2e harness: build the node image, bring up N nodes + local DHT +
 # tcpdump sidecar, run the placeholder checks, collect the pcap, tear down.
 #
 #   e2e/harness/run.sh            from the host (recommended; Docker is on the host)
@@ -44,14 +44,14 @@ cd "$ROOT"
 . e2e/harness/listen.sh
 # shellcheck source=selftest_gate.sh
 . e2e/harness/selftest_gate.sh
-# The skeleton flow (PS-016, e2e/flows.yaml): two CLIs, a mailbox, a canary.
+# The skeleton flow (e2e/flows.yaml): two CLIs, a mailbox, a canary.
 # shellcheck source=../flows/skeleton_two_cli_roundtrip/flow.sh
 . e2e/flows/skeleton_two_cli_roundtrip/flow.sh
-# Flow F01 (PS-022, PS-407): create an identity; its own node, network and
+# Flow F01: create an identity; its own node, network and
 # capture sidecar, run after the skeleton flow. Its parsers are sourced above.
 # shellcheck source=../flows/f01_create_identity/flow.sh
 . e2e/flows/f01_create_identity/flow.sh
-# Flow F08a (PS-026, PS-692): recover the identity from its seed with the CLI; it
+# Flow F08a: recover the identity from its seed with the CLI; it
 # reuses the functions of F01 under its own prefix and runs after F01 (f08_use_prefix).
 # shellcheck source=../flows/f08a_recover_identity/parse.sh
 . e2e/flows/f08a_recover_identity/parse.sh
@@ -116,8 +116,8 @@ mkdir -p "$ART"
 printf '%s\n' "$CONTROL_LOG" >"$ART/selftest-control.log"
 
 # Baseline for the leak check: EVERY volume that exists now. A volume that is
-# in use today but turns dangling during the run (another card's container
-# exits on the shared daemon) is not ours and must not count as a leak; only a
+# in use today but turns dangling during the run (another process's container
+# exits on the shared daemon) is foreign and must not count as a leak; only a
 # dangling volume that did not exist at all before the run, and is the harness's
 # (labelled, or anonymous), does.
 VOLUMES_BEFORE=$(docker volume ls -q)
@@ -301,7 +301,7 @@ else
   fi
 fi
 # The skeleton flow: two CLIs on different nodes exchange an encrypted payload
-# (PS-016). Its canary scan runs after the capture is collected, below.
+# Its canary scan runs after the capture is collected, below.
 if [ "$FAILS" = 0 ]; then skeleton_run; else log "skeleton flow not run: earlier checks failed"; fi
 # A real node must still be running now (a node that exits, even with code 0, fails the run).
 for s in $ALL; do
@@ -345,11 +345,11 @@ fi
 # Canary scan of the skeleton flow: disk, logs and the pcap just copied.
 if [ "$FAILS" = 0 ]; then skeleton_scan; fi
 skeleton_cleanup
-# Flow F01 (PS-407): its own node, network and capture; scanned and removed here,
+# Flow F01: its own node, network and capture; scanned and removed here,
 # before the teardown check looks for leftovers.
 if [ "$FAILS" = 0 ]; then f01_run; f01_scan; else log "F01 flow not run: earlier checks failed"; fi
 f01_cleanup || fail "F01: cleanup could not remove everything the flow created (reason above)"
-# Flow F08a (PS-026, PS-692): its own node, network and capture under its own prefix, run
+# Flow F08a: its own node, network and capture under its own prefix, run
 # after F01 has been cleaned up; scanned and removed here too.
 if [ "$FAILS" = 0 ]; then
   f08_use_prefix "$F08_RUN_PREFIX" || fail "F08a: cannot start, F01 left resources behind (reason above)"

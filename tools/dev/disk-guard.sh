@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Sourced by ./dev (POSIX sh) and by tools/dev/disk-guard-selftest.sh (card PS-395).
+# Sourced by ./dev (POSIX sh) and by tools/dev/disk-guard-selftest.sh.
 #
 # Refuses a cargo or just command when the Docker VM disk is nearly full. The
 # VM has one disk; the target volumes, the cargo volumes, images and the build
@@ -19,11 +19,11 @@
 # Env: DEV_MIN_FREE_GB overrides the threshold; 0 switches the check off.
 
 # Default threshold in GiB. Why 10: the Docker VM disk is about 80 GiB shared by
-# every agent; one cold workspace build (libp2p, libsignal, tests, wasm) writes
+# every parallel build; one cold workspace build (libp2p, libsignal, tests, wasm) writes
 # 3 to 6 GiB into its target volume, and the linker needs a few GiB of
 # temporary room on top. 10 GiB leaves one full cold build of headroom plus
 # the slack of a second one that is already running, and it still passes on a
-# disk that has been cleaned of finished cards' volumes. Raise it with
+# disk that has been cleaned of finished worktrees' volumes. Raise it with
 # DEV_MIN_FREE_GB when the disk is shared by more parallel builds.
 DISK_GUARD_DEFAULT_MIN_FREE_GB=10
 
@@ -72,7 +72,7 @@ disk_guard_free_kib() {
 # disk_guard_evaluate <min-gb> <volume>: df output on stdin.
 # Reads all of stdin first, before any return: a caller that pipes into this function runs under
 # `set -o pipefail`, and a function that returns before it has read the pipe kills the writer with
-# SIGPIPE, so the pipeline fails whatever the function returned (PS-965, found at the threshold 0).
+# SIGPIPE, so the pipeline fails whatever the function returned (seen at the threshold 0).
 disk_guard_evaluate() {
   _dg_df=$(cat)
   _dg_min=$1

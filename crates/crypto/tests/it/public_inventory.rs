@@ -4,11 +4,11 @@
 //!
 //! Adding, removing or changing a public item, field, variant, method, trait
 //! impl or `derive` fails this test until the list is edited, and every edit of
-//! the list is a review point for security-lead: it is the list of the places
+//! the list needs a security review: it is the list of the places
 //! where a secret or a libsignal type could leave the crate.
 //!
-//! The second half is the guard's own test (handbook: every guard ships tests
-//! for the silent-pass cases). Each fixture is a tiny crate written to a
+//! The second half is the guard's own test (every guard ships tests for the
+//! silent-pass cases). Each fixture is a tiny crate written to a
 //! temporary directory; the unchanged fixture must pass and every planted
 //! change must fail.
 
@@ -512,8 +512,8 @@ fn a_binary_list_file_is_not_a_list() {
 // for good: the next change of the parser is tested against all of them.
 
 /// Asserts the planted `keys` source is refused because it reaches libsignal,
-/// even when the list already carries `listed` (the line a reviewer might have
-/// waved through).
+/// even when the list already carries `listed` (a line that a review might
+/// have waved through).
 fn assert_refused_as_libsignal(keys: &str, hidden: &str, listed: &[&str]) {
     let dir = fixture(BASE_LIB, keys, hidden);
     let list = format!("{}{}\n", base_list(), listed.join("\n"));
@@ -708,8 +708,8 @@ fn an_impl_of_a_public_trait_on_a_private_type_is_not_surface() {
 //
 // Every probe of the security review and the code review, kept
 // for good, plus positive controls. `verdict` runs the full check against a
-// list made of the source's own lines, so a line a reviewer might have waved
-// through is not enough to pass.
+// list made of the source's own lines, so a line that a review might have
+// waved through is not enough to pass.
 
 /// What a probe must do.
 enum Expect {

@@ -1,15 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Gate paths: a group whose diff touches one of these changes the gate itself. Its run still executes, on its own
-# tree (a new guard must be tested), and its job ends CI-VERDICT GATE-CHANGE. The board (tools/kanban/ci.mjs) reads
-# the pull request's files and this list from the base itself and then needs an approve by security-lead or
-# technical-director on the card (internal/audits/2026-11-22-studio-runner-design.md).
+# tree (a new guard must be tested), and its job ends CI-VERDICT GATE-CHANGE. The merge check (tools/kanban/ci.mjs)
+# reads the pull request's files and this list from the base itself, and then requires an approval from a reviewer
+# authorised for gate changes.
 # One entry per line: an exact file, or a folder ending in `/`. No globs.
-# The Cargo.toml, clippy.toml and build.rs entries are the files that .studio/guides/review.md "Gate files" names
-# (`**/Cargo.toml`, `**/clippy.toml`, `**/build.rs`), written one by one. A new crate also changes the root Cargo.toml
-# (the workspace members), which is listed, so the gate sees it; a new nested file of those names is added here by the
-# card that creates it. Files under `spikes/` and `internal/spikes/` are not listed, as review.md "Gate files" says:
-# no CI stage builds them.
-# Checked against `git ls-files`: every file of the review.md globs outside those two folders is listed here
+# The Cargo.toml, clippy.toml and build.rs entries cover the gate file globs `**/Cargo.toml`, `**/clippy.toml` and
+# `**/build.rs`, written out one by one. A new crate also changes the root Cargo.toml (the workspace members), which
+# is listed, so the gate sees it; a new nested file of those names is added here in the change that creates it.
+# Files under `spikes/` and `internal/spikes/` are not listed: no CI stage builds them.
+# Checked against `git ls-files`: every file matching those globs outside those two folders is listed here
 # or under a listed folder (tools/, e2e/, .forgejo/, .github/, .config/); no base guard holds one of them instead.
 justfile
 dev

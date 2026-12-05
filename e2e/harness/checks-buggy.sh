@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Planted-bug control for the e2e check functions (PS-013).
+# Planted-bug control for the e2e check functions.
 #
 # Sourced ONLY by `selftest.sh --control`, after checks.sh. Every function below
 # replaces its counterpart with a deliberately BUGGY matcher: the kind of silent

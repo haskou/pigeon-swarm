@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a package-subset run of the key lint judges (card PS-1396, SL-HOLD-SPEED2 item 7, controls P1, P2,
-//! P4 and P5), on the `subset` fixture: a clean crypto adapter and its dependents, each with a leak that
+//! What a package-subset run of the key lint judges (controls P1, P2, P4 and P5), on the `subset`
+//! fixture: a clean crypto adapter and its dependents, each with a leak that
 //! only a run over that dependent reports.
 //!
 //! - P1: the set of a run is the reverse dependency closure of the changed crate; that set reports a leak

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow `skeleton`, PS-171: the stored blob on the recipient node's disk and the
+# Flow `skeleton`: the stored blob on the recipient node's disk and the
 # canaries of derived keys. Functions only, sourced by flow.sh, which provides
 # `log`, `pass`, `fail`, `SK_DIR`, `SK_TMP`, `SK_IDNODE`, `sk_cli`, `sk_random`,
 # `sk_listed`, `sk_collect_profile`, `sk_plant_profile`, the functions of
@@ -11,7 +11,7 @@
 # 1. The stored blob. The node holds a message as ciphertext in a SQLite file of
 #    its /data, so the harness cannot search for its bytes. It copies /data
 #    before a message is sent, after the send and before the receiver reads it
-#    (the confirm of the receiver deletes the blob, PS-162, so the copy must be
+#    (the confirm of the receiver deletes the blob, so the copy must be
 #    taken first), and after the receiver's confirm. The blob is found when
 #    - the copy after the send holds at least SK_BLOB_MIN bytes of new non-zero
 #      content over the copy before it (ck_blob_stored), and
@@ -167,7 +167,7 @@ sk_blob_present() {
 
 # sk_blob_gone <what> <snapshot before the send> <snapshot stored> <snapshot
 # confirmed>: after the receiver's confirm the copy holds no blob over the one
-# before the send (ck_blob_stored exits 1: the node deleted it, PS-162), and what
+# before the send (ck_blob_stored exits 1: the node deleted it), and what
 # the confirm took away is what the send added (ck_blob_removed, exit 0).
 sk_blob_gone() {
   sbg_count=$(canary_new_bytes "$SK_DIR/disk/idnode-$2" "$SK_DIR/disk/idnode-$4") || sbg_count="?"

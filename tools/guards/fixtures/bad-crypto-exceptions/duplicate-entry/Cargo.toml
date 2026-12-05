@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (PS-237): the same exception twice.
+# Guard fixture: the same exception twice.
 # The guard must stop with an error, not pass.
 [workspace]
 resolver = "3"

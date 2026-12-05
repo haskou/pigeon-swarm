@@ -20,7 +20,7 @@ pub(super) fn absence_counts(exec: &Exec<'_>) -> Result<(), &'static str> {
     witness_is_here(exec)
 }
 
-/// The facts of a proven absence of the item of the name (holder note 3/6, O5).
+/// The facts of a proven absence of the item of the name (O5).
 fn absence_is_proven(exec: &Exec<'_>) -> Result<(), &'static str> {
     let transcript = exec.transcript;
     if used_frames(transcript).any(|(_, exchange)| error_of(exchange).is_some()) {

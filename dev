@@ -16,13 +16,13 @@ while [ -h "$src" ]; do
 done
 ROOT=$(cd "$(dirname "$src")" && pwd -P)
 # $(...) drops trailing newlines, so a tree whose name ends in one reads back as
-# another folder (review R3 of PS-627, F1 and its class). The root must hold this
+# another folder. The root must hold this
 # very script, or ./dev refuses before it sources anything from that folder.
 [ "$ROOT/dev" -ef "$0" ] || { echo "dev: cannot resolve the repository root (does a folder name end in a newline?); refusing to run" >&2; exit 1; }
 CTX="$ROOT/tools/dev"
 
-# --- card worktrees (PS-627): own volume, no cross-tree runs -----------------
-# A card worktree is mounted at /w like the main tree (so sccache keys match),
+# --- linked worktrees: own volume, no cross-tree runs -----------------------
+# A linked worktree is mounted at /w like the main tree (so sccache keys match),
 # gets its own default target volume, mounts its linked studio paths read-only
 # at their host path, and ./dev refuses a current directory in another tree of
 # the same repository. Trees are compared by identity (every enclosing tree up
@@ -40,7 +40,7 @@ STUDIO_TARGETS=$(dev_tree_studio_link_targets "$ROOT") || exit 1
 IMAGE_REPO="${DEV_IMAGE_REPO:-pigeon-dev}"
 VOL_REGISTRY="${DEV_VOL_REGISTRY:-pigeon-cargo-registry}"
 VOL_GIT="${DEV_VOL_GIT:-pigeon-cargo-git}"
-DEFAULT_VOL_TARGET=$(dev_tree_default_volume "$ROOT") || exit 1   # a card worktree: pigeon-target-<card>
+DEFAULT_VOL_TARGET=$(dev_tree_default_volume "$ROOT") || exit 1   # a linked worktree: pigeon-target-<name>
 VOL_TARGET="${DEV_VOL_TARGET:-$DEFAULT_VOL_TARGET}"
 VOL_SCCACHE="${DEV_VOL_SCCACHE:-pigeon-sccache}"   # shared compiler cache; no @clean option touches it
 PLATFORM="${DEV_PLATFORM:-}"   # e.g. linux/amd64 to force amd64 under emulation
@@ -148,7 +148,7 @@ if [ -n "${DEV_SCRATCH+set}" ]; then
   SCRATCH_MOUNT="$SCRATCH_DIR:/scratch:ro"
 fi
 
-# --- compiler cache: sccache on a shared volume (PS-513) -------------------------
+# --- compiler cache: sccache on a shared volume ---------------------------------
 # The flags are empty when DEV_SCCACHE=0. Only this script adds them: containers
 # that do not come from ./dev (derived images) never see the cache.
 # shellcheck source=tools/dev/sccache.sh
@@ -157,7 +157,7 @@ SCCACHE_FLAGS=$(sccache_run_flags "$VOL_SCCACHE") || exit 1
 
 ensure_image
 
-# --- refuse cargo/just when the Docker VM disk is nearly full (PS-395) ------
+# --- refuse cargo/just when the Docker VM disk is nearly full ------
 # shellcheck source=tools/dev/disk-guard.sh
 . "$CTX/disk-guard.sh"
 if disk_guard_wanted "$@"; then
@@ -165,7 +165,7 @@ if disk_guard_wanted "$@"; then
   disk_guard_run "$IMAGE" "$VOL_TARGET" ${PLATFORM:+--platform "$PLATFORM"} || exit 1
 fi
 
-# --- rustc-dev for the key-type lint of `just guards` (PS-796) ---------------
+# --- rustc-dev for the key-type lint of `just guards` ---------------
 # `just guards`, `just ci` and `just ci-crate` run the lint, which needs the analysis nightly
 # with rustc-dev. It lives in a derived image (built on the host by
 # `bash tools/guards/keylint/image.sh`); a missing image stops the command here. Chosen before the
@@ -180,7 +180,7 @@ case "$keylint_rc" in
   *) exit 1 ;;
 esac
 
-# --- Node and Chromium for `just ci` / `just wasm` (PS-068) -----------------
+# --- Node and Chromium for `just ci` / `just wasm` -----------------
 # The wasm test stage needs them; the main image does not carry them. Those two
 # recipes run in a derived image on top of it (tools/dev/wasm/image.sh).
 # shellcheck source=tools/dev/wasm/image.sh
@@ -217,7 +217,7 @@ done
 PLAT_FLAGS=""
 [ -n "$PLATFORM" ] && PLAT_FLAGS="--platform $PLATFORM"
 
-# A card worktree's linked studio paths are absolute links into the main tree; they
+# A linked worktree's studio paths are absolute links into the main tree; they
 # dangle in the container unless the targets are there. Mount each one read-only at
 # its host path. The mounts go in front of the image through the positional
 # parameters, so a path with a space stays one argument (no word splitting).
@@ -229,9 +229,9 @@ done <<STUDIO
 $STUDIO_TARGETS
 STUDIO
 
-# The same for git (PS-917): the .git file of a card worktree names the main tree's .git by its host
-# path, so the card-tier guard selector (tools/dev/guards-select.sh) can only run git in the container
-# when that directory is there. Mounted read-only at its host path, for a card worktree only; a main
+# The same for git: the .git file of a linked worktree names the main tree's .git by its host
+# path, so the guard selector (tools/dev/guards-select.sh) can only run git in the container
+# when that directory is there. Mounted read-only at its host path, for a linked worktree only; a main
 # tree gets no extra mount. No new environment variable.
 GIT_MOUNT=$(dev_tree_git_mount "$ROOT") || exit 1
 if [ -n "$GIT_MOUNT" ]; then

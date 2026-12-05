@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Flow F07 (e2e/flows.yaml, PS-809): an account revokes one of its own
+# Flow F07 (e2e/flows.yaml): an account revokes one of its own
 # devices, the contacts stop accepting the revoked key, the remaining devices
 # rotate their mailbox write keys, and the write key the revoked device holds
 # is `DENIED` (spec sections 4.5.7 and 7.3), against real `pigeon-node` binaries

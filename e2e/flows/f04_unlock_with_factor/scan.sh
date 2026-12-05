@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flows F04 and F05: the canary scan (card PS-023, user decision 2026-11-03, finding
-# F7: the F01 scan pattern, so a password or factor leak to a log or to disk fails
+# Flows F04 and F05: the canary scan (the F01 scan
+# pattern, so a password or factor leak to a log or to disk fails
 # the flows). Functions only, sourced by the flow.sh of both. The secrets are in
 # none of the node's disk and logs, the CLI's standard output and error, the profile
 # files and the captured traffic, after a control that finds a planted copy of each
 # kind of place; the seed is on the creation run's standard output by design, so
 # that place is scanned for the passwords and the T1 value only. F04 also scans for
 # the T1 value, read through the oracle: its 32 raw bytes, found by a binary-safe
-# search of every file (NUL and newline included), and its other spellings (holder S6).
+# search of every file (NUL and newline included), and its other spellings (check S6).
 #
 # Needs `pass`, `fail`, `die`, the functions of e2e/harness/canary.sh, of
 # e2e/harness/flow_scan.sh (the shared scan_place, scan_control and

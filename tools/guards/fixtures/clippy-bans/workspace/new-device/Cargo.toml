@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Plants one use of every entry of the new-device ban block of `crates/new-device/clippy.toml`
-# (PS-778, ADR 0004 section 12); see `new_device_rows_fire_exactly_once_on_their_planted_use` in
+# (ADR 0004 section 12); see `new_device_rows_fire_exactly_once_on_their_planted_use` in
 # tests/clippy_bans.rs. The block bans the `std` file-system and process surface, which every
 # crate reaches, and `pigeon_crypto::seed::Seed`, which only the stub of `pigeon-crypto` can name.
 [package]
@@ -12,5 +12,5 @@ publish = false
 # The stub of `pigeon-crypto` (the real package name, because the type entry names the package).
 [dependencies]
 pigeon-crypto = { path = "../../deps/pigeon-crypto" }
-# The stub of `pigeon-core` (the crate name of its library is the real one, PS-766).
+# The stub of `pigeon-core` (the crate name of its library is the real one).
 seed-bans-core = { path = "../../deps/seed-bans-core" }

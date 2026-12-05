@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Stub of `pigeon-crypto` for the fixture members `bans` (PS-774, PS-473), `new-device` (PS-778) and
-//! `seed-bans` (PS-766): the path of `random::node_challenge_nonce`, with a fixed body (never run), the
+//! Stub of `pigeon-crypto` for the fixture members `bans`, `new-device` and
+//! `seed-bans`: the path of `random::node_challenge_nonce`, with a fixed body (never run), the
 //! path of `seed::Seed` with its two parsers, the paths of the two unsigned rebuilds of
-//! `VerifiedDeviceList`, and the path of `ExportedSessionRecord::from_stored_bytes` (PS-881).
+//! `VerifiedDeviceList`, and the path of `ExportedSessionRecord::from_stored_bytes`.
 
 /// The random functions of the real crate that a ban entry names.
 pub mod random {
@@ -14,7 +14,7 @@ pub mod random {
 }
 
 /// The account seed paths that the new-device ban block (ADR 0004 section 12 decision 4) and the
-/// seed bans of `pigeon-core` and `pigeon-sdk` (PS-766) name.
+/// seed bans of `pigeon-core` and `pigeon-sdk` name.
 pub mod seed {
     /// The account seed; the stub has no content.
     pub struct Seed;
@@ -45,7 +45,7 @@ pub mod seed {
     }
 }
 
-/// The device-list path of the two unsigned rebuilds that a ban entry names (PS-473).
+/// The device-list path of the two unsigned rebuilds that a ban entry names.
 pub mod identity_records {
     /// The device list module.
     pub mod device_list {
@@ -79,7 +79,7 @@ pub mod identity_records {
     }
 }
 
-/// The session record path that the unchecked-bytes ban of the new-device block names (PS-881).
+/// The session record path that the unchecked-bytes ban of the new-device block names.
 pub mod session {
     /// The record module.
     pub mod record {

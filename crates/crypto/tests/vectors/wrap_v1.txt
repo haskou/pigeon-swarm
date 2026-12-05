@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Frozen v1 wrap vectors (ADR 0012 section 4, card PQ-5 / PS-263; layout in
+# Frozen v1 wrap vectors (ADR 0012 section 4 item PQ-5; layout in
 # crates/crypto/src/local_protection/format.rs). Each wrap is 94 bytes, written
 # by this crate at format version 1 and then frozen: a later release must still
 # unlock it (AG9) until the floor is raised by a decision-log row.

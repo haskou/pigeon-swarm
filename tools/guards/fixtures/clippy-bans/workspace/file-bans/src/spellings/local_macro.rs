@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Case 2 of SL-HOLD-PS868: a macro of the crate that expands to the call.
+//! A spelling of a banned file call: a macro of the crate that expands to the call.
 
 use std::path::Path;
 

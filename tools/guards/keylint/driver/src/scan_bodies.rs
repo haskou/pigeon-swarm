@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Every type the compiler assigned inside a body outside the adapter (SL-PS799 holder, RULE): the
+//! Every type the compiler assigned inside a body outside the adapter: the
 //! type of every expression, pattern, binding and local, the generic arguments recorded for every
 //! path and method call (`check::<PublicKey>(b)`, `TryInto::<PublicKey>::try_into`), the adjusted
 //! types and the pattern adjustments. A body is identified by its root owner, so closures, async
@@ -34,7 +34,7 @@ pub fn scan<'tcx>(tcx: TyCtxt<'tcx>, rule: &impl Rule, reporter: &mut Reporter<'
     }
 }
 
-/// The types a coroutine keeps alive across `.await` (SL-PS799 holder: coroutine witness).
+/// The types a coroutine keeps alive across `.await` (the coroutine witness).
 fn scan_coroutine_witness<'tcx>(
     tcx: TyCtxt<'tcx>,
     (rule, finder): (&impl Rule, &Finder),

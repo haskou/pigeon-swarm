@@ -5,8 +5,8 @@
 //!
 //! The SHA-256 digest of every file below `src/keys/` (relative path, length
 //! and bytes, in path order) is committed in `tests/fixtures/keys.digest`. Any
-//! edit of the directory fails this test until a reviewer has read the change
-//! and the digest is updated in the same card:
+//! edit of the directory fails this test until the change is reviewed and the
+//! digest is updated in the same change:
 //!
 //! ```text
 //! KEYS_DIGEST_PRINT=1 ./dev cargo nextest run -p pigeon-crypto -E 'binary(it) & test(/^keys_digest::/)' --no-capture
@@ -19,7 +19,7 @@
 //! key-type lint driver (`tools/guards/keylint`) fail in `just guards`; the rows of `clippy.toml` that are
 //! not key bans are checked against the adapter by the audit clippy pass.
 //!
-//! Mutation control (producer-run): one byte changed in any file of
+//! Mutation control (run by hand): one byte changed in any file of
 //! `src/keys/`, a file added to it, or the digest line removed from
 //! `tests/fixtures/keys.digest`, each fails the first test.
 

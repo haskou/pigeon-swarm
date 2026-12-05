@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The oracle of the Secret Service tests (PS-839): plants, locks and reads items past the adapter.
+"""The oracle of the Secret Service tests: plants, locks and reads items past the adapter.
 
 Test tooling only, run inside the derived image (tools/dev/wasm/Dockerfile) in the session of
 session.sh. It shares no code with the adapter, and the Rust tests hold no bus call site, so a bug in the
@@ -19,15 +19,15 @@ Commands (the bus comes from DBUS_SESSION_BUS_ADDRESS):
   plant <collection> <account> <hex>  a new item with replace=false; prints its object path
   search <account>                    prints `unlocked <path>` and `locked <path>` lines
   marks                               prints `unlocked <path>` and `locked <path>` lines of the store marks
-  plant-mark <collection> <tag>       a new store mark (PS-966) with replace=false and an empty secret; prints its path
+  plant-mark <collection> <tag>       a new store mark with replace=false and an empty secret; prints its path
   count                               prints how many items of this application the store holds
   read <path>                         prints the value of an unlocked item in hex
   describe <path>                     prints the sorted attributes and the label of an item
   overwrite <path> <hex>              replaces the value of an item
-  delete <path>                       deletes an item, as another program would (PS-959 D6)
+  delete <path>                       deletes an item, as another program would
 
-The first keyring call of a command follows the protocol of the adapter (ADR 0008 section 2.7 Create,
-holder SL-HOLD-PS1173 H6): gnome-keyring 42.1 makes the record of a caller from an idle callback after its
+The first keyring call of a command follows the protocol of the adapter (ADR 0008 section 2.7 Create):
+gnome-keyring 42.1 makes the record of a caller from an idle callback after its
 first message, and a call that races it answers "/" (ReadAlias) or UnknownMethod (SearchItems), or aborts
 the daemon (OpenSession). So every command that talks to the keyring sends ReadAlias("default") or its
 SearchItems first, sends that call again on the race answer at most RACE_REPEATS times, RACE_PAUSE_SECONDS
@@ -119,7 +119,7 @@ def settle_the_first_call(bus):
 
 
 def daemon_output():
-    """Where the daemon's stderr goes (PS-1100): a file in the session home, at the default log level.
+    """Where the daemon's stderr goes: a file in the session home, at the default log level.
 
     The daemon aborts with a few CRITICAL lines when a client races it, and nothing else names the cause.
     The file holds test fixtures only: the login password travels on stdin and the daemon never echoes it.
@@ -134,7 +134,7 @@ def daemon_output():
 def start_keyring(arguments):
     login = "--no-login" not in arguments
     environment = dict(os.environ)
-    environment.pop("G_MESSAGES_DEBUG", None)  # debug output would hold more than the default log level (PS-1100)
+    environment.pop("G_MESSAGES_DEBUG", None)  # debug output would hold more than the default log level
     if "--data-home" in arguments:
         environment["XDG_DATA_HOME"] = arguments[arguments.index("--data-home") + 1]
     command = ["gnome-keyring-daemon", "--foreground", "--components=secrets"]

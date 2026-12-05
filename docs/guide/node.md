@@ -102,7 +102,7 @@ variable: `PIGEON_LISTEN=/ip4/0.0.0.0/tcp/4001,/ip4/0.0.0.0/udp/4001/quic-v1`),
 and publish the UDP port yourself (`-p 4001:4001/udp` in Docker). The node
 prints one warning at start for each address that is not plain TCP.
 
-The cost you accept, as the project states its residual risk (accepted on 2026-11-08):
+The cost you accept, as the threat model states this residual risk (section 2.9, "Residual, QUIC listener turned on by its owner"):
 "QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, every Initial costs the node one ECDHE and one signature before any limit, from any spoofed source, and the node caps neither their rate nor that cost: 10 000 spoofed Initials a second (about 12 MB/s) cut a running transfer from 947 to between 267 and 815 Mbit/s and timed out 13 of 36 member connects (ADR 0009 section 1.2, a Docker VM with 4 vCPUs); each Initial also takes one of the 128 shared handshake slots for up to 5 s, so about 26 spoofed Initials a second (about 31 KB/s) from 8 or more spoofed IPv4 addresses refuse every new incoming connection on TCP and QUIC while they last and up to 5 s after; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood, and a client idle 60 s is refused at its next connect; limit numbers are the defaults, the 26 a second and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured"
 
 Until the node limits Initials itself, only a rule of your host that limits UDP

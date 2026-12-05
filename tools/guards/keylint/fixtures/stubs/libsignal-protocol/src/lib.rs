@@ -11,7 +11,7 @@ pub struct SignalProtocolError;
 /// Identity keys, defined here and re-exported at the root like the real crate does.
 ///
 /// The conversions below carry the heads of libsignal b2a5c30 `rust/protocol/src/identity_key.rs`: the
-/// key-conversion cases of the violations fixture (PS-447) call each of them.
+/// key-conversion cases of the violations fixture call each of them.
 pub mod identity_key {
     use super::SignalProtocolError;
     use libsignal_core::curve::{KeyPair, PrivateKey, PublicKey};

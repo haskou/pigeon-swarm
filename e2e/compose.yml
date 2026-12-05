@@ -54,7 +54,7 @@ x-after-dht: &after-dht
 x-node-env: &node-env
   PIGEON_LISTEN: /ip4/0.0.0.0/tcp/4001
   PIGEON_PEERS:
-  # The skeleton flow (PS-016) registers one mailbox per CLI on its node. The
+  # The skeleton flow registers one mailbox per CLI on its node. The
   # node owner opts in and sets a limit (the spec gives no number: crates/node
   # config.rs); the `dht` does not take clients, so it has neither.
   PIGEON_ALLOW_NEW_MAILBOXES: "true"
@@ -132,7 +132,7 @@ services:
 
 networks:
   swarm:
-    name: pigeon-e2e-swarm           # fixed: later cards attach CLI/bot containers to it
+    name: pigeon-e2e-swarm           # fixed name: other tools attach CLI/bot containers to it
     internal: true
     ipam:
       config:

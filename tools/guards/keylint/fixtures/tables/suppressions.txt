@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# The table of the suppression fixtures (PS-833): the reviewed site of every row file of the base
+# The table of the suppression fixtures: the reviewed site of every row file of the base
 # workspace `fixtures/suppressions`.
 row pigeon-platform src/clock.rs disallowed_methods
 site clock::read_system_time let_statement de9612269bee001313264c678c717a5aa60a5f4c3e252c9db90d2311cdad8937

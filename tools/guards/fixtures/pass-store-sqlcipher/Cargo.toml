@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (PS-237): the one allowed native toolkit. pigeon-store enables rusqlite's
+# Guard fixture: the one allowed native toolkit. pigeon-store enables rusqlite's
 # SQLCipher feature, so OpenSSL is in its closure through rusqlite; pigeon-node uses plain
 # rusqlite (the lock is feature-unified, so it shows the same path). Both must pass.
 [workspace]

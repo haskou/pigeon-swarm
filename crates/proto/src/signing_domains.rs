@@ -149,7 +149,7 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     // Spec §3.13.2: the seed ξ of the ML-DSA-87 identity key.
     (b"pigeon.identity-pq.v2", Kind::HkdfInfo),
     // [A12] Withdrawn with the ML-DSA-65 identity key (spec §3.13.2): stays
-    // registered so no other card takes the name; never derived again.
+    // registered so no other purpose takes the name; never derived again.
     (b"pigeon.identity-pq.v1", Kind::HkdfInfo),
     (b"pigeon.history.v1", Kind::HkdfInfo),
     // ADR 0019 section 2.3 (F1): the per-object key of encrypted history.
@@ -218,7 +218,7 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.random.database-key-nonce.v1", Kind::HkdfInfo),
     (b"pigeon.random.device-auth-key.v1", Kind::HkdfInfo),
     // [A21] Withdrawn by ADR 0021 §2.9 (the id is derived, not drawn): stays
-    // registered so no other card takes the name; never defined in code.
+    // registered so no other purpose takes the name; never defined in code.
     (b"pigeon.random.mailbox-id.v1", Kind::HkdfInfo),
     // [A21] ADR 0021 §2.9 (ADR 0013 rows 26 and 27): the hedged mailbox key
     // and write key.
@@ -280,8 +280,8 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.account-seal.v1",
     // [A10] ADR 0013: its first six domains, the device auth key and the T1
     // value (`pigeon-crypto` `random.rs`) are in code, not in this list. The
-    // three below are not in code yet; their rows and closing cards are in the
-    // inventory of ADR 0013 section 3.3 (rows 10 to 12).
+    // three below are not in code yet; their rows, with the work that adds
+    // each, are in the inventory of ADR 0013 section 3.3 (rows 10 to 12).
     "pigeon.random.mailbox-id.v1",
     "pigeon.random.node-hedge-key.v1",
     "pigeon.random.challenge-nonce.v1",
@@ -326,7 +326,8 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
 const LIBSIGNAL_KEY_TYPE_BYTES: &[u8] = &[0x05, 0x07, 0x08, 0x0A];
 
 /// The value of the registry table's "Defined in" cell for a string in
-/// [`DESIGNED_NOT_YET_IN_CODE`] (followed by the card that will define it).
+/// [`DESIGNED_NOT_YET_IN_CODE`]; a note may follow, such as the crate that
+/// will define it.
 const NOT_YET_IN_CODE: &str = "not yet in code";
 
 /// The common start of every registered string.

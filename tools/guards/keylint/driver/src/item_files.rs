@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The file rule for the items of the key adapter module (PS-796 criterion 11): an item that belongs to
+//! The file rule for the items of the key adapter module: an item that belongs to
 //! the module `keys` must be written in a file of `src/keys`. A `#[path = "../x.rs"] mod m;` or an
 //! `include!` puts code under the module that the reviewed digest of `src/keys` does not cover.
 //!

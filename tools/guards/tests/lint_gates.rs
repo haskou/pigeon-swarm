@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Negative controls of the lint gates of the root `Cargo.toml` (PS-1378, `code-style.md`, the
+//! Negative controls of the lint gates of the root `Cargo.toml` (`code-style.md`, the
 //! bullets "One level of abstraction per function" and "Device and grant states").
 //!
 //! The gates are standard clippy lints at level `deny` in `[workspace.lints.clippy]`. A lint that
@@ -27,7 +27,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The entries of `[workspace.lints.clippy]` that are gates of this card, each with a fixture file
+/// The entries of `[workspace.lints.clippy]` that are gates of this test, each with a fixture file
 /// and the level at which its lint still reports once the entry is gone: `pedantic` is at `warn`
 /// and holds the first two, `cognitive_complexity` is in no default group and falls silent.
 const GATED: [(&str, Option<&str>); 3] = [
@@ -36,7 +36,7 @@ const GATED: [(&str, Option<&str>); 3] = [
     ("cognitive_complexity", None),
 ];
 
-/// The other entries of `[workspace.lints.clippy]`: not gates of this card (the first has its
+/// The other entries of `[workspace.lints.clippy]`: not gates of this test (the first has its
 /// own test, `workspace_lints.rs`). A new entry must be listed here or get a fixture.
 const OTHER_ENTRIES: [&str; 3] = ["pedantic", "unwrap_used", "expect_used"];
 
@@ -111,7 +111,7 @@ fn fixture_sources() -> PathBuf {
 }
 
 /// Every `cargo` this file starts. `CLIPPY_CONF_DIR` is removed: set by a setup script or the
-/// caller's shell it would point clippy at another configuration file (PS-789, ADR 0004 section 8).
+/// caller's shell it would point clippy at another configuration file (ADR 0004 section 8).
 fn cargo_command() -> Command {
     let mut command = Command::new(env!("CARGO"));
     command.env_remove("CLIPPY_CONF_DIR");
@@ -591,7 +591,7 @@ fn each_refusal_names_the_measure_and_the_limit() {
 /// a `//` comment (a line comment cannot open anything), with only blank lines and `//` lines (the
 /// SPDX header, `//!` docs) before it. The scan stops at the first other line, so a line inside a
 /// block comment, a string or a bracket, or after an item or another attribute, is never counted:
-/// no preamble line can open something that the deny line then sits inside (PS-1378).
+/// no preamble line can open something that the deny line then sits inside.
 fn deny_lines(text: &str) -> usize {
     let mut count = 0;
     for line in text.lines() {

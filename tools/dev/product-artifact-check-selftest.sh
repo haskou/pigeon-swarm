@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of tools/dev/product-artifact-check.sh (card PS-614).
+# Docker-free self-test of tools/dev/product-artifact-check.sh.
 # Run: bash tools/dev/product-artifact-check-selftest.sh
 #
 # Every rule of the checker is shown twice: a clean input passes, and a planted
 # bad input fails with the message of that rule (a rule that names something
-# unreachable would forbid nothing). Each escape a reviewer found is a permanent
+# unreachable would forbid nothing). Each known escape shape is a permanent
 # fixture here: a build command spelled `cargo b`, `cargo +stable build`,
 # `cargo --locked build` or with `--all-features`, the checker named only in a
 # comment, a cargo log whose format changed, and a marker that no test planted.
@@ -87,7 +87,7 @@ done
 lookalike=$(stream lookalike "$(artifact_line crypto '["test-support-extra","fast-test-support"]' '[]')")
 expect_pass "look-alike feature names" pac_check_stream "$lookalike" "${required[@]}"
 
-# --- malformed cargo output must fail, never pass (finding 2) --------------------
+# --- malformed cargo output must fail, never pass ---------------------------------
 printf '' >"$work/empty.json"
 expect_fail "empty stream" "no compiler-artifact" pac_check_stream "$work/empty.json" pigeon-crypto
 expect_fail "missing file" "cannot read" pac_check_stream "$work/absent.json" pigeon-crypto
@@ -170,7 +170,7 @@ for marker in "${PAC_MARKERS[@]}"; do
     done
 done
 
-# SL-HOLD-PS1060 H2: the test-only signers of a conflicting record, each by its
+# The test-only signers of a conflicting record, each by its
 # mangled name written out here (not derived from the list), in a legacy symbol
 # under `identity_records`: an artifact that carries one fails.
 for shape in 34conflicting_identity_doc_for_tests 33conflicting_device_list_for_tests 18dual_sign_unpaired 18conflicting_signer; do
@@ -243,7 +243,7 @@ planted_recipe bad-feature 'RUN cargo build --release -p pigeon-crypto --feature
 planted_recipe bad-feature-forward 'RUN cargo build --release --features pigeon-platform/test-support' test-support
 planted_recipe bad-continued 'RUN cargo build --locked --release \\\n    -p pigeon-node \\\n    --all-targets' --all-targets
 planted_recipe bad-spaced 'RUN cargo   build --release\t--tests' --tests
-# The shapes of finding 1: the subcommand is not `build`, or a global option comes first.
+# Escape shapes: the subcommand is not `build`, or a global option comes first.
 planted_recipe bad-short-b 'RUN cargo b --release --all-targets -p pigeon-node' --all-targets
 planted_recipe bad-toolchain 'RUN cargo +stable build --release --all-targets' --all-targets
 planted_recipe bad-locked-first 'RUN cargo --locked build --release --tests' --tests
@@ -313,7 +313,7 @@ for subcommand in build scan sync; do
     expect_fail "recipe body without $subcommand" "'product-artifact-check.sh $subcommand'" pac_check_wiring "$tree"
 done
 
-# PS-782: the member-by-member check must stay in the recipe, alone on its line and without arguments.
+# The member-by-member check must stay in the recipe, alone on its line and without arguments.
 anchor="    bash tools/dev/product-member-check.sh"
 tree=$(copy_wiring_tree wiring-member-check)
 plant "$tree" justfile "$anchor" "    bash tools/dev/nothing-product-member-check.sh"
@@ -337,7 +337,7 @@ plant "$tree" justfile '    bash tools/dev/product-artifact-check.sh build -p pi
 printf '\nother:\n    bash tools/dev/product-artifact-check.sh build -p pigeon-node\n' >>"$tree/justfile"
 expect_fail "build in another recipe" "'product-artifact-check.sh build'" pac_check_wiring "$tree"
 
-# The exploit of finding 1: a Dockerfile builds with `cargo b --all-targets` and
+# The full escape: a Dockerfile builds with `cargo b --all-targets` and
 # names the checker only in a comment.
 tree=$(copy_wiring_tree wiring-node-exploit)
 plant "$tree" Dockerfile 'bash tools/dev/product-artifact-check.sh build --release -p pigeon-node' $'# bash tools/dev/product-artifact-check.sh build --release -p pigeon-node\n    cargo b --release --all-targets -p pigeon-node'
@@ -431,7 +431,7 @@ tree=$(copy_wiring_tree wiring-ignore)
 plant "$tree" .dockerignore '!tools/dev/product-artifact-check.sh' '!tools/dev/other.sh'
 expect_fail ".dockerignore hides the checker" ".dockerignore" pac_check_wiring "$tree"
 
-# The notices check (PS-1152): `notices check` stays in the recipe body, alone on its line, and nothing
+# The notices check: `notices check` stays in the recipe body, alone on its line, and nothing
 # else of `notices` runs there (a `notices write` before it would make the comparison always green).
 notices_line='    bash tools/dev/product-artifact-check.sh notices check'
 notices_anchor=$'    bash tools/dev/product-artifact-check.sh sync\n'"$notices_line"
@@ -468,7 +468,7 @@ tree=$(copy_wiring_tree wiring-notices-empty-form)
 plant "$tree" justfile "$notices_anchor" $'    bash tools/dev/product-artifact-check.sh sync\n    bash tools/dev/product-artifact-check.sh notices'
 expect_fail "the notices subcommand without a mode" "'product-artifact-check.sh notices check' alone" pac_check_wiring "$tree"
 
-# --- the third-party notices (PS-1152) ------------------------------------------------
+# --- the third-party notices ---------------------------------------------------------
 # The real files are the clean input: the committed notices must pass every rule, and each planted copy
 # breaks exactly one of them.
 notices_tree() { # notices_tree <name>: about.toml, deny.toml and the committed notices files of the repository
@@ -688,7 +688,7 @@ no_space=$(sync_tree sync-nospace '#[cfg(feature="test-support")]
 fn nospace() {}')
 expect_fail "feature written without spaces" "'nospace'" pac_sync_markers "$no_space"
 
-# PS-652: a gated statement is read only in one shape, a one-line call of a
+# A gated statement is read only in one shape, a one-line call of a
 # `work_count` hook, and it counts as the marked module `work_count`.
 work_source() { # work_source <gated statement line>: a crypto source with one gated call
     printf '%s\n' "#[cfg(feature = \"test-support\")]
@@ -741,7 +741,7 @@ for refused in "${refused_calls[@]}"; do
     expect_fail "gated statement: $label" "cannot read the gated item" pac_sync_markers "$tree"
 done
 
-# PS-832: the closed list has a second entry, a call with no argument of an
+# The closed list has a second entry, a call with no argument of an
 # `argon2_group` hook, which counts as the marked module `argon2_group`.
 holder_source() { # holder_source <gated statement line>: a crypto source with one gated holder call
     printf '%s\n' "#[cfg(any(test, feature = \"test-support\"))]
@@ -783,7 +783,7 @@ for refused in "${refused_holder_calls[@]}"; do
     expect_fail "gated statement: $label" "cannot read the gated item" pac_sync_markers "$tree"
 done
 
-# SL-HOLD-PS1073: the closed list has a third entry, a one-line call of a
+# The closed list has a third entry, a one-line call of a
 # `kdf_timing` hook with plain arguments, which counts as the marked module
 # `kdf_timing`.
 timing_source() { # timing_source <gated statement line>: a crypto source with one gated timing call

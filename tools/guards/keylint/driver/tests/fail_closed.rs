@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Fail-closed controls (SL-PS799 holder, FAIL CLOSED): each condition that would let the lint forbid
+//! Fail-closed controls: each condition that would let the lint forbid
 //! nothing makes the build fail instead. Every test starts from the clean workspace, which passes.
 
 mod common;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The approved lists of PS-376 against the real workspace, in both
+//! The macro and build-script lists against the real workspace, in both
 //! directions: nothing is refused that the lists do not name (the same run
 //! `just guards` ends with), and every entry is still used, so a list cannot
 //! outlive what it approves.

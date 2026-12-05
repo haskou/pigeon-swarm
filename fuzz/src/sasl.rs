@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Whether `zbus` 6.2.1 completes its handshake on the SASL answers the fake bus injected at step 0
-//! (holder SL-HOLD-PS958-r3, note 3/4). Only then is the rest of the bytes the start of its message
-//! stream, whose first frame it takes as the answer to `Hello`; otherwise the client never reads a
-//! frame, and no frame may be paired with a call (O4 must not take an `Absent` proof from it).
+//! Whether `zbus` 6.2.1 completes its handshake on the SASL answers the fake bus injected at step 0.
+//! Only then is the rest of the bytes the start of its message stream, whose first frame it takes as
+//! the answer to `Hello`; otherwise the client never reads a frame, and no frame may be paired with a
+//! call (O4 must not take an `Absent` proof from it).
 //!
 //! The rules mirror the `zbus` 6.2.1 source exactly; the parity check pins that version, and a version
 //! bump is a review of this module:

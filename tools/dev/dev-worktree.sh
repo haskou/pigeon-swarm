@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
 # Sourced by ./dev (POSIX sh), by tools/dev/dev-worktree-selftest.sh and by
-# tools/studio/worktree.sh (card PS-627, part a; AGENTS.md "Card worktrees").
+# tools/studio/worktree.sh (docs/dev.md, "Card worktrees").
 #
-# A card worktree is a git worktree of the main tree, created by the producer at
+# A card worktree is a git worktree of the main tree, created at
 # <main>-wt/ps-NNN (for example ../new-pigeon-swarm-wt/ps-627 next to the main
 # tree). ./dev started from inside it mounts that worktree at /w (so a source
 # path is /w/... in every tree and the sccache keys of the same source match),
@@ -13,12 +13,12 @@
 # The functions only read paths: they run no git command and touch no docker
 # object, so ./dev can use them before docker.
 #
-# Trees are compared by identity, never by spelling (review R1 of PS-627): a path
+# Trees are compared by identity, never by spelling: a path
 # is resolved with a PWD-independent resolver (the shell builtin `pwd -P` keeps the
 # spelling the caller typed, other-case spellings reach the same tree on APFS), the
 # tree of a directory is found by walking up to a .git, and two paths are the same
-# tree when `-ef` says they are the same file. The nearest .git is not enough (review
-# R2, G1): a repository nested in a tree (a clone under spikes/, a submodule) hides
+# tree when `-ef` says they are the same file. The nearest .git is not enough:
+# a repository nested in a tree (a clone under spikes/, a submodule) hides
 # the tree around it, so the refusal walks EVERY enclosing tree up to / and refuses
 # at the first one that belongs to the family of ./dev's tree without being it.
 #
@@ -55,12 +55,12 @@
 #   dev_tree_git_mount <root>          prints the common git directory (the main tree's .git) of the card
 #                                      worktree <root>, spelled as its .git file spells it, when it is a
 #                                      plain absolute path to a directory; nothing otherwise, and nothing
-#                                      for a main tree (PS-917: git inside the container needs it)
+#                                      for a main tree (git inside the container needs it)
 
 # Volume of the main tree; a worktree appends its card name (docs/dev.md, "Card worktrees").
 DEV_TREE_MAIN_VOLUME=pigeon-target
 
-# Suffix of the folder that holds the card worktrees: <main>-wt (spec: AGENTS.md "Card worktrees").
+# Suffix of the folder that holds the card worktrees: <main>-wt (docs/dev.md, "Card worktrees").
 DEV_TREE_WORKTREES_SUFFIX=-wt
 
 # Studio-held paths a card worktree links to the main tree (tools/studio/worktree.sh keeps the
@@ -75,7 +75,7 @@ dev_tree_canon() {
     if [ -x /bin/pwd ]; then env -u PWD /bin/pwd -P; else unset PWD; pwd -P; fi
   ) || return 1
   # Command substitution drops trailing newlines: a folder named "x<newline>" would read back as
-  # "x", which is another folder, a link out of the tree, or nothing (review R3, F1). The answer
+  # "x", which is another folder, a link out of the tree, or nothing. The answer
   # must be the very directory that was asked for; a name that cannot be read back exactly is
   # refused, never guessed.
   [ "$_dt_canon_out" -ef "$1" ] || return 1
@@ -120,7 +120,7 @@ dev_tree_main_of() {
 }
 
 dev_tree_in_worktrees_folder() {
-  # A parent that cannot be read back exactly is not known to be outside a -wt folder (review R3 F1).
+  # A parent that cannot be read back exactly is not known to be outside a -wt folder.
   _dt_parent=$(dev_tree_canon "$1/..") || return 2
   case "${_dt_parent##*/}" in
     *"$DEV_TREE_WORKTREES_SUFFIX") return 0 ;;
@@ -191,7 +191,7 @@ dev_tree_default_volume() {
 
 # A tree slot in the worktrees folder that cannot be classified (its .git was lost, is a symlink or
 # cannot be read), and the worktrees folder itself, look like plain folders to the walk. A current
-# directory in the folder of the card worktrees is accepted only inside this tree (review R3 F2),
+# directory in the folder of the card worktrees is accepted only inside this tree,
 # compared by identity like everything else.
 dev_tree_refuse_unclassified_slot() {
   _dt_slot_root=$1
@@ -232,9 +232,9 @@ dev_tree_refuse_enclosing_family_tree() {
   _dt_root_main=$2
   _dt_cwd=$3
   # Every tree enclosing the current directory, nearest first, up to /. A nested repository
-  # or an unclassifiable .git file does not end the walk (review R2 G1). Only "no .git up to /"
+  # or an unclassifiable .git file does not end the walk. Only "no .git up to /"
   # (status 1) ends it with success; a folder that cannot be resolved (status 2) is a refusal,
-  # never "no enclosing tree" (review R3 F1).
+  # never "no enclosing tree".
   _dt_walk=$_dt_cwd
   while :; do
     _dt_status=0
@@ -290,7 +290,7 @@ dev_tree_studio_link_targets() {
 # The card tier's guard selector runs git inside the container (tools/dev/guards-select.sh). The .git
 # file of a card worktree points at <main>/.git/worktrees/<name> by its host path, which does not exist
 # in the container, so every git command there would fail and the selector would run every family.
-# ./dev therefore mounts the main tree's .git read-only at that same host path (PS-917), for a card
+# ./dev therefore mounts the main tree's .git read-only at that same host path, for a card
 # worktree only: a main tree has its own .git inside /w. The path is printed only when it is plain
 # (absolute, no dot segment, no colon, no newline) and a directory; otherwise git fails in the
 # container and the selector fails closed (every family), which costs time and never coverage.

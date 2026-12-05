@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A group `allow` in an integration test target is a finding (card PS-868,
-//! SL-HOLD-PS868 case 9): `allow` of the whole lint group in a file under a
+//! A group `allow` in an integration test target is a finding: `allow` of the whole lint group in a file under a
 //! crate's `tests/` lowers `disallowed_methods` and `disallowed_types`, and with
 //! them the file bans of the member configuration files, for the whole target.
 //! The rule is `Rule::LintSuppression`, which already reads every target of a

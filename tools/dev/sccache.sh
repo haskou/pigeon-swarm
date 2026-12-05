@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Sourced by ./dev (POSIX sh) and by tools/dev/sccache-selftest.sh (card PS-513).
+# Sourced by ./dev (POSIX sh) and by tools/dev/sccache-selftest.sh.
 #
 # Turns the compiler cache on for one `./dev` run. The image only carries the
 # `sccache` binary; the wiring lives here, so a container that does not come from
@@ -16,7 +16,7 @@
 #                                and the image default (1) would make it skip
 #                                every workspace crate
 #   -v <volume>:/sccache         the named volume pigeon-sccache, shared by every
-#                                run of every card (owner, reviewer, QA)
+#                                `./dev` run on the machine
 #
 # Functions:
 #   sccache_mode                 prints `on` or `off` from DEV_SCCACHE (unset or 1: on, 0: off);
@@ -28,7 +28,7 @@
 
 # Cap in sccache's own syntax (a whole number plus K, M, G or T). Why 6G: the Docker
 # VM disk is shared (about 80 GiB, free-disk guard at 10 GiB) and the cache is the
-# one volume nobody removes per card. A cold workspace fills roughly the
+# one volume no run removes. A cold workspace fills roughly the
 # dependency set of one build; 6G keeps several toolchain/profile variants and
 # is a hard ceiling on what this volume can take from the disk. Several
 # containers run one sccache server each on the same directory, so the cap is

@@ -438,7 +438,7 @@ fn a_one_time_prekey_starts_only_one_session() {
     );
 }
 
-// ML-KEM-1024 in the session (ADR 0012 section 4 card PQ-15): the Kyber prekey
+// ML-KEM-1024 in the session (ADR 0012 section 4 item PQ-15): the Kyber prekey
 // and the KEM ciphertext of PQXDH carry the type byte `0x0A`, read from the
 // public bytes only.
 

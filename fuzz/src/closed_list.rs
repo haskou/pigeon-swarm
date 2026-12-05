@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Oracles O2 and O3 (holder note 3/6): every frame the client sent on one connection is a call of the
-//! closed list of its operation, in its order, to the destination the owner pin allows.
+//! Oracles O2 and O3 (`docs/security/fuzzing.md`, Oracles): every frame the client sent on one
+//! connection is a call of the closed list of its operation, in its order, to the destination the
+//! owner pin allows.
 //!
 //! O2 is an automaton per operation over (destination, path, interface, member, arguments): the
 //! sent sequence must be a prefix of one of the sequences of the operation. Where the list names an
@@ -19,20 +20,20 @@
 //! ends of their calls, the mark window, and the closing read follows only an answer that returns a
 //! value, a removal or a key loss).
 //!
-//! The first-call repeat (ADR 0008 section 2.7, holder SL-HOLD-PS1173 H1-H4 as amended by r2): the
-//! first Secret Service call of an operation, and only that call, may be sent again, at most
-//! [`RACE_REPEATS`] times, and only after its race answer (`is_a_race_answer`): `/` from
-//! `ReadAlias("default")`, `UnknownMethod` from `Service.SearchItems`. The walk goes on from the reply
-//! of the last attempt. A later `ReadAlias` (the absence proof, a new mark) is never repeated.
+//! The first-call repeat (ADR 0008 section 2.7): the first Secret Service call of an operation, and
+//! only that call, may be sent again, at most [`RACE_REPEATS`] times, and only after its race answer
+//! (`is_a_race_answer`): `/` from `ReadAlias("default")`, `UnknownMethod` from `Service.SearchItems`.
+//! The walk goes on from the reply of the last attempt. A later `ReadAlias` (the absence proof, a new
+//! mark) is never repeated.
 //!
-//! O3 (holder SL-HOLD-PS958-r3, note 4/4): the first Secret Service call goes to
-//! `org.freedesktop.secrets`; only its reply, when it is a method return, pins the owner; every later
-//! call goes byte for byte to that sender, never to `org.freedesktop.secrets` again. A pinnable sender
-//! is a unique name, or the bus daemon name `org.freedesktop.DBus` that `zbus` 6.2.1 parses as unique
-//! ([`is_pinnable_owner`]). A first reply without a sender, or an error, allows no further call, with
-//! one exception: the race error of a first `SearchItems` while a repeat is left pins nothing, and its
-//! repeat goes to `org.freedesktop.secrets` again as a first call. The `/` of a first `ReadAlias` is a
-//! method return: it pins its sender, and its repeats go to that owner.
+//! O3: the first Secret Service call goes to `org.freedesktop.secrets`; only its reply, when it is a
+//! method return, pins the owner; every later call goes byte for byte to that sender, never to
+//! `org.freedesktop.secrets` again. A pinnable sender is a unique name, or the bus daemon name
+//! `org.freedesktop.DBus` that `zbus` 6.2.1 parses as unique ([`is_pinnable_owner`]). A first reply
+//! without a sender, or an error, allows no further call, with one exception: the race error of a
+//! first `SearchItems` while a repeat is left pins nothing, and its repeat goes to
+//! `org.freedesktop.secrets` again as a first call. The `/` of a first `ReadAlias` is a method return:
+//! it pins its sender, and its repeats go to that owner.
 //!
 //! A client frame that is not a call (a return or an error) is allowed only as the answer to a method
 //! call the injected bytes carried; it is not a call of the list.
@@ -67,8 +68,8 @@ const ITEM_INTERFACE: &str = "org.freedesktop.Secret.Item";
 const PROPERTIES_INTERFACE: &str = "org.freedesktop.DBus.Properties";
 /// The most marks `prepare` reads (ADR 0008 section 2.7, `STORE_MARK_CAP`).
 pub const STORE_MARK_CAP: usize = 3;
-/// The most repeats of the first call of an operation (ADR 0008 section 2.7, `RACE_REPEATS`; holder
-/// SL-HOLD-PS1173 section 1): three sends in all.
+/// The most repeats of the first call of an operation (ADR 0008 section 2.7, `RACE_REPEATS`): three
+/// sends in all.
 pub const RACE_REPEATS: usize = 2;
 /// The race error of a first `SearchItems` (ADR 0008 section 2.7).
 const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
@@ -363,11 +364,10 @@ fn decoded_path(exchange: &Exchange) -> Option<String> {
 }
 
 /// How many leading attempts of the first call of `service_calls` (the Secret Service calls of one
-/// connection, in order) are healed (ADR 0008 section 2.7; holder SL-HOLD-PS1173 H1-H4): at most
-/// [`RACE_REPEATS`], each with a race answer and followed by a repeat of the same call. The last
-/// attempt is never healed. Nothing of a healed reply is used: the operation goes on from the reply of
-/// the attempt after them. The one source of the repeat for O2 (`Walk::take_first`), O3 and the
-/// outcome oracles.
+/// connection, in order) are healed (ADR 0008 section 2.7): at most [`RACE_REPEATS`], each with a race
+/// answer and followed by a repeat of the same call. The last attempt is never healed. Nothing of a
+/// healed reply is used: the operation goes on from the reply of the attempt after them. The one
+/// source of the repeat for O2 (`Walk::take_first`), O3 and the outcome oracles.
 #[must_use]
 pub(crate) fn healed_attempts(service_calls: &[&Exchange]) -> usize {
     service_calls
@@ -401,9 +401,9 @@ fn is_the_same_call(one: &ClientCall, other: &ClientCall) -> bool {
         && one.member == other.member
 }
 
-/// Whether `exchange` is a first-call race answer (ADR 0008 section 2.7; holder SL-HOLD-PS1173 R3 as
-/// amended by r2): `ReadAlias("default")` answered by a method return that decodes as `/`, or a
-/// search race error (`is_a_search_race_error`). Nothing else is.
+/// Whether `exchange` is a first-call race answer (ADR 0008 section 2.7): `ReadAlias("default")`
+/// answered by a method return that decodes as `/`, or a search race error (`is_a_search_race_error`).
+/// Nothing else is.
 fn is_a_race_answer(exchange: &Exchange) -> bool {
     let alias_race =
         is_read_alias(&exchange.call) && decoded_path(exchange).as_deref() == Some(NO_OBJECT);
@@ -412,7 +412,7 @@ fn is_a_race_answer(exchange: &Exchange) -> bool {
 
 /// Whether `exchange` is `Service.SearchItems` answered by the error `UnknownMethod`: the race answer
 /// that pins nothing while a repeat is left. Its sender is not read (`zbus` 6.2.1 keeps none for the
-/// adapter; holder SL-HOLD-PS1173-r2 A.0).
+/// adapter).
 fn is_a_search_race_error(exchange: &Exchange) -> bool {
     is_service_call(&exchange.call, "SearchItems") && is_an_unknown_method_error(exchange)
 }

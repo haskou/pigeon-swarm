@@ -224,7 +224,7 @@ fn only_the_lint_cap_lifts_the_forbid_from_outside_the_manifests() {
 
 #[test]
 fn the_cap_level_deny_lifts_a_source_allow_and_forbid_still_refuses_it() {
-    // The holder correction of SL-PS918: under the manifest `forbid(unsafe_code)`, a
+    // Under the manifest `forbid(unsafe_code)`, a
     // `--cap-lints deny` removes the E0453 refusal of a source `allow(unsafe_code)`, so
     // that source's `unsafe` block compiles; `--cap-lints forbid` is refused with E0453.
     let inherits = "[lints]\nworkspace = true\n";

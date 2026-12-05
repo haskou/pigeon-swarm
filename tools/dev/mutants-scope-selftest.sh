@@ -1233,14 +1233,14 @@ for line in text:
 open(sys.argv[2], "w", encoding="utf-8").write("\n".join(out))
 PY
 [[ -n $(wiring_problems "$work/comment-copy.justfile") ]] || fail "a commented copy of the join line passes the wiring check"
-# A card that gives the scope back to the card.
+# A live line that takes the scope from a card argument again.
 # shellcheck disable=SC2016 # the planted line is text of the justfile, not expanded here
 printf '%s\n' "$(cat "$JUSTFILE_UNDER_TEST")" '    run_stage gate x -- just mutants-diff "$card" crates/core' >"$work/card-scope.justfile"
 [[ -n $(wiring_problems "$work/card-scope.justfile") ]] || fail "a live line that takes the scope from a card passes the wiring check"
 sed 's/^    bash tools\/dev\/mutants-scope-selftest.sh$//' "$JUSTFILE_UNDER_TEST" >"$work/noselftest.justfile"
 [[ -n $(wiring_problems "$work/noselftest.justfile") ]] || fail "a justfile without the ci-selftest line passes the wiring check"
 
-# The gate path: tools/ is a gate path, so a change of the exclusions (tools/dev/mutants.toml) reaches a technical-director or security-lead approve.
+# The gate path: tools/ is a gate path, so a change of the exclusions (tools/dev/mutants.toml) falls under the gate-path review.
 gate_lists_tools() { grep -qxF 'tools/' "$1"; }
 gate_lists_tools "$root/.forgejo/gate-paths.txt" || fail ".forgejo/gate-paths.txt does not list tools/"
 grep -vxF 'tools/' "$root/.forgejo/gate-paths.txt" >"$work/gate-without-tools.txt"

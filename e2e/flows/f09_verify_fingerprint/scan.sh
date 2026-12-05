@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# Flow F09: the canary scan (E5; PS-027, PS-1243). Functions only, sourced by
+# Flow F09: the canary scan (case E5). Functions only, sourced by
 # flow.sh after e2e/harness/flow_scan.sh (scan_place, scan_control,
 # collect_run_output). The three seeds (every form of f01_seed_forms), the three passwords
 # and every message the flow sent must be in none of: the standard output and

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The reviewer's counterexamples to the sibling step (row W9 of spec section
-//! 3.2.1; spec section 4.5.7, "The account's own remaining devices"; ADR 0025
-//! options B3 and C4): what a hostile class N node can answer that the
-//! acceptance tests do not try. The grant is a private write key, so each shape
-//! is one where a wrong step would seal it for a device the own list does not
-//! name:
+//! Counterexamples to the sibling step (row W9 of spec section 3.2.1; spec
+//! section 4.5.7, "The account's own remaining devices"; ADR 0025 options B3
+//! and C4): what a hostile class N node can answer that the acceptance tests
+//! do not try. The grant is a private write key, so each shape is one where a
+//! wrong step would seal it for a device the own list does not name:
 //! - the own list the node serves is signed by another account: a step that does
 //!   not verify it under the own keys sends to the devices that list names;
 //! - in a sibling's slot the node serves another account's bundle with that
@@ -92,11 +91,11 @@ async fn an_own_list_signed_by_another_account_gives_no_bundle_fetch_and_no_blob
     assert!(stored_devices(&home).is_empty(), "no blob stored");
 }
 
-/// R CANDIDATE 2 of the card: in the slot of sibling 2 the node serves the
-/// bundle of another account's device 2, and it also serves that account's
-/// own `IdentityDoc` and `DeviceList`, which list the bundle's key. The bundle
-/// verifies under those records, never under the own account and the key the
-/// own list names, so sibling 2 gets no blob and sibling 3 gets its own.
+/// In the slot of sibling 2 the node serves the bundle of another account's
+/// device 2, and it also serves that account's own `IdentityDoc` and
+/// `DeviceList`, which list the bundle's key. The bundle verifies under those
+/// records, never under the own account and the key the own list names, so
+/// sibling 2 gets no blob and sibling 3 gets its own.
 #[tokio::test]
 async fn a_foreign_bundle_with_its_own_records_served_beside_it_gets_no_blob() {
     let home = Household::new(3);

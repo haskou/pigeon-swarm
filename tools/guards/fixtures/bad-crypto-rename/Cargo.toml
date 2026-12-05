@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Guard fixture (PS-145): pigeon-crypto renames dependencies with
+# Guard fixture: pigeon-crypto renames dependencies with
 # `package = …`, one per dependency kind, also through a renamed workspace
 # key. Only the workspace key `rand09` for rand is allowed (positive control),
 # and a rename in another member is not this rule's business. Each renamed package is a

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Opt-in Docker access from inside ./dev (PS-013, docs/dev.md "Docker from ./dev").
+# Opt-in Docker access from inside ./dev (docs/dev.md "Docker from ./dev").
 #
 #   e2e/harness/dev-docker.sh prepare   extract a Linux docker CLI + compose/buildx
 #                                       plugins into e2e/.cache/docker-cli/
@@ -14,7 +14,7 @@
 # Only use this for `just e2e`, and never with untrusted code.
 #
 # Why a pinned CLI image: the host `docker` binary may be macOS/Windows code, and
-# the ./dev image (whose hash inputs we must not touch) has no Docker CLI.
+# the ./dev image (whose hash inputs must stay unchanged) has no Docker CLI.
 set -eu
 
 CLI_IMAGE="docker:29-cli@sha256:5e6baf67325a79f64ed3bed6863954d5e05d0f3d4e57cbdb14809346814bbfdb"

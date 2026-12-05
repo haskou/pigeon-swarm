@@ -12,8 +12,9 @@
 //! - **E8** `open_linking_queue` and `earmark_linking_queue` are defined once and called once,
 //!   by `LinkingService::publish` (ADR 0025 §2.6.3, R8).
 //!
-//! The reviewed lists are in `surface_guards/rules.rs` (changing one needs a security-lead
-//! review), the scanner in `scanner.rs`, the planted fixtures in `fixtures.rs`.
+//! The reviewed lists are in `surface_guards/rules.rs` (changing one is a security change
+//! and needs a security review), the scanner in `scanner.rs`, the planted fixtures in
+//! `fixtures.rs`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions: a failed setup

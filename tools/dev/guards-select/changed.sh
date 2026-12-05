@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # The changed set of the card tier: the closed git calls, the card base and the paths a card changed,
-# sourced by tools/dev/guards-select.sh (card PS-1406: split out of it by the size rule of code-style.md).
+# sourced by tools/dev/guards-select.sh.
 # Never run on its own. Its code lines are the bash reprint of the file itself, which the self-test compares: `declare -p` of each GS_*
 # variable, then `declare -f` of each gs_* function, both sorted by name (hence the shape of the code); comments are whole lines. It runs
 # nothing when sourced and reads at call time what the other files of the selector define.
 
 # Sets GS_CARD_BASE to `branch.<branch>.pigeonBase` of the branch HEAD is on, or sets GS_FAIL_REASON
 # and returns 1: HEAD detached, the key unset, set twice, or not a full commit id. The reasons are fixed
-# texts: neither the branch name nor the value is printed. Never refs/heads/main (SL-HOLD-PS1228 D1).
+# texts: neither the branch name nor the value is printed. Never refs/heads/main.
 gs_card_base () 
 { 
     local ref value;
@@ -76,7 +76,7 @@ gs_changed_paths ()
         fi;
     done;
     # A gitlink in the index: `git diff <base>` does not list a committed gitlink whose folder is not
-    # checked out, so the diff below cannot be trusted to show one (SL-HOLD-PS1228 N4). The tree has none.
+    # checked out, so the diff below cannot be trusted to show one. The tree has none.
     if ! gs_git ls-files --stage -z > "$GS_WORK/stage"; then
         gs_fail_closed "git ls-files --stage failed";
         return 0;
@@ -163,9 +163,8 @@ gs_git ()
 }
 
 # Status 0 when an ignored path under crates, apps or tools/guards is build output or tool litter: a
-# `target`, `node_modules` or `__pycache__` folder at any depth, or a `.DS_Store` file (the names of
-# the card, criterion 5). Anything else that a .gitignore file hides in source is a changed input
-# that git would not show.
+# `target`, `node_modules` or `__pycache__` folder at any depth, or a `.DS_Store` file. Anything else
+# that a .gitignore file hides in source is a changed input that git would not show.
 gs_ignored_is_litter () 
 { 
     local path=${1%/};

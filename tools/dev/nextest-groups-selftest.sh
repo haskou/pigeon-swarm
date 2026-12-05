@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of tools/dev/nextest-groups-check.py (card PS-633), with
+# Docker-free self-test of tools/dev/nextest-groups-check.py, with
 # one planted-bug control per way a heavy test can slip out of its nextest group
 # and per way the nextest config can be loosened.
 # Run: bash tools/dev/nextest-groups-selftest.sh
@@ -82,7 +82,7 @@ plant_override() { # plant_override <tree> <toml appended to nextest.toml>
 
 # --- the good fixture workspace -----------------------------------------------
 mkdir -p "$work/good/.config" "$work/good/crates/alpha/src" "$work/good/crates/alpha/tests/support"
-# The holder check (PS-832) reads the packages from the root `[workspace].members`.
+# The holder check reads the packages from the root `[workspace].members`.
 printf '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n' >"$work/good/Cargo.toml"
 cat >"$work/good/.config/nextest.toml" <<'EOF'
 [test-groups]
@@ -223,7 +223,7 @@ mkdir -p "$tree/crates/alpha/tests/folder"
 printf '#[test]\nfn x() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/folder/main.rs"
 expect_fail "a tests/<dir>/main.rs binary" "pigeon-alpha binary folder" "$tree"
 
-# PS-678: pigeon-node's integration tests are modules of one `tests/<dir>/main.rs`
+# pigeon-node's integration tests are modules of one `tests/<dir>/main.rs`
 # binary. A heavy marker in any module file or helper directory that `main.rs`
 # declares puts the whole binary in a group; the same layout without a marker
 # passes (no group wanted).
@@ -240,7 +240,7 @@ printf 'pub fn root() {}\n' >"$tree/crates/alpha/tests/merged/helper/mod.rs"
 printf '#[test]\nfn y() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/merged/heavy.rs"
 expect_fail "a heavy module file of a merged main.rs binary" "pigeon-alpha binary merged" "$tree"
 
-# PS-1128: the argon2 text markers are gone. A test names the production Argon2id (or a
+# There are no argon2 text markers. A test names the production Argon2id (or a
 # `Profile` constructor) only by choosing the production cost; which tests do is the
 # `argon2-heavy` filter, and the runtime holder in `pigeon-crypto` refuses one outside it.
 # A source scan cannot tell the test cost from the production cost, so none of these shapes
@@ -475,7 +475,7 @@ replace_in "$tree/.config/nextest.toml" 'test-group = "nested-cargo"' 'test-grou
 retries = 5'
 expect_fail "a retry added to a group override" "keep it to filter and test-group" "$tree"
 
-# PS-713: a hung test must end. Each plant removes or loosens one piece of the timeout.
+# A hung test must end. Each plant removes or loosens one piece of the timeout.
 tree=$(make_tree no-slow-timeout)
 replace_in "$tree/.config/nextest.toml" 'slow-timeout = { period = "30s", terminate-after = 4 }' ''
 expect_fail "the default slow-timeout removed" "[profile.default] slow-timeout must be" "$tree"
@@ -501,8 +501,8 @@ replace_in "$tree/.config/nextest.toml" 'test-group = "argon2-heavy"' 'test-grou
 slow-timeout = { period = "10m", terminate-after = 100 }'
 expect_fail "a long slow-timeout on the argon2-heavy override" "keep it to filter and test-group" "$tree"
 
-# PS-713 review round 2: time bounds and retries are a closed allowlist. Each escape
-# below passed the first checker; each is a permanent fixture so no change reopens it.
+# Time bounds and retries are a closed allowlist. Each escape
+# below passed an earlier checker; each is a permanent fixture so no change reopens it.
 tree=$(make_tree groupless-slow-timeout)
 plant_override "$tree" '
 [[profile.default.overrides]]
@@ -585,7 +585,7 @@ tree=$(make_tree custom-test-path)
 printf '[[test]]\nname = "x"\npath = "elsewhere/x.rs"\n' >>"$tree/crates/alpha/Cargo.toml"
 expect_fail "a [[test]] with a custom path" "custom path is not supported" "$tree"
 
-# --- PS-832: every package whose tests link pigeon-crypto enables its holder feature ---
+# --- every package whose tests link pigeon-crypto enables its holder feature ---
 # The Argon2 group holder of pigeon-crypto is compiled only under `cfg(test)` or
 # its `test-support` feature, so each package that links crypto in its tests must
 # enable the feature in its own [dev-dependencies] (a `-p` run unifies nothing
@@ -708,7 +708,7 @@ tree=$(make_tree holder-glob-matches-nothing)
 printf '[workspace]\nmembers = ["crates/*", "nowhere/*"]\n' >"$tree/Cargo.toml"
 expect_fail "a member glob that matches nothing" "pattern \`nowhere/*\` matches no directory" "$tree"
 
-# --- SL-HOLD-S02S07 (S07): the merged form `binary(it) & test(/^x::/)` ----------------
+# --- the merged form `binary(it) & test(/^x::/)` ----------------
 # A per-crate test merge turns the integration binaries of a crate into the modules of
 # one `tests/it/main.rs` binary. nextest refuses a `binary()` term that names no binary,
 # so each merge rewrites its crate terms in one change; the checker reads the merged form
@@ -871,7 +871,7 @@ tree=$(make_macro_tree merged-macro-private '' '' 'let _ = 1;')
 replace_in "$tree/.config/nextest.toml" 'test(/^ui_module::/)))' 'test(/^ui_module::/)) | (binary(it) & test(/^support::/)))'
 expect_pass "a macro that is neither exported nor #[macro_use] reaches no module" "$tree"
 
-# Other `tests/<dir>/main.rs` binaries are not split: the PS-678 cases above keep one unit.
+# Other `tests/<dir>/main.rs` binaries are not split: the `tests/<dir>/main.rs` cases above keep one unit.
 # A `tests/it.rs` file is not the merged layout (its modules would be separate binaries).
 tree=$(make_tree it-as-a-file)
 printf '#[test]\nfn x() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/it.rs"

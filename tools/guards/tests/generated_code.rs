@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The build-script rule (PS-376, ADR 0013 section 3.8 rule 8): Rust pulled
+//! The build-script rule (ADR 0013 section 3.8 rule 8): Rust pulled
 //! out of a build script's `OUT_DIR` with `include!` needs a row in
 //! `APPROVED_BUILD_SCRIPTS`. Workspaces: `fixtures/pass-generated-code`,
 //! `fixtures/bad-generated-code` and

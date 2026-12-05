@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The challenge nonce entry (ADR 0013 row 12, PS-774) and the two unsigned
-//! rebuilds of `VerifiedDeviceList` (PS-473), each called once with no
+//! The challenge nonce entry (ADR 0013 row 12) and the two unsigned
+//! rebuilds of `VerifiedDeviceList`, each called once with no
 //! `expect`, so each must be reported exactly once.
 
 pub fn call() {

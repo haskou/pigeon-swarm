@@ -260,7 +260,7 @@ fn every_floor_case_gets_the_same_answer_from_the_two_step_path() {
 }
 
 /// No negative vector that parses and carries a signature fault becomes a
-/// verified record: this is the forged-signature case of the card.
+/// verified record: this is the forged-signature case.
 #[test]
 fn no_signature_negative_vector_yields_a_verified_record() {
     let file = vector_file();

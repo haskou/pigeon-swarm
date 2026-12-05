@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# The listen check of the e2e flows (PS-1270): one function, sourced by
+# The listen check of the e2e flows: one function, sourced by
 # harness/run.sh and by the standalone run.sh of F01, F08a and F09, so a flow
 # run on its own checks the same thing as the harness run. It talks to Docker,
 # which is why it is not in checks.sh (docker-free, covered by selftest.sh).
@@ -9,8 +9,8 @@
 # POSIX sh only.
 
 # check_node_listen <label> <container> <file stem> <real|stub>: a node of the
-# run listens on TCP only (QUIC is off until its owner turns it on, and
-# no M1 flow does). Two checks, each on the container it names:
+# run listens on TCP only (QUIC is off by default, and no M1 flow turns it
+# on). Two checks, each on the container it names:
 #   PIGEON_LISTEN from `docker inspect` is TCP only (real and stub mode);
 #   the whole of its stdout, from `docker logs <container>` (never `dc logs`,
 #   whose `node1 | ` prefix hides the LISTEN lines), holds only plain TCP LISTEN

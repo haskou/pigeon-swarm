@@ -15,8 +15,7 @@
 //! It also fails on a line of an unknown kind, on an empty or truncated list,
 //! and on a reviewed line that is no longer in the list (a stale allowlist
 //! forbids nothing). Every shape that a review found is a planted line in the
-//! tests below and must fire; they are permanent adversarial fixtures
-//! (handbook: guards and source rules).
+//! tests below and must fire; they are permanent adversarial fixtures.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions: a failed setup
@@ -54,7 +53,7 @@ const KINDS: [&str; 14] = [
 
 /// The reviewed lines of the public list that name a guarded type, exact.
 ///
-/// **Changing this list needs a security-lead review.** Adding a line here is
+/// **Changing this list needs a security review.** Adding a line here is
 /// how a new way to build a witness, to read the temporary identity's secrets,
 /// or to convert out of it enters the crate: the lines that exist are the
 /// checks (`check_keys`, `verify`, `verify_for_code`, `from_verified_bundle`,
@@ -191,7 +190,7 @@ const WITNESS: &str = "identity_records::linking_bundle::verified::VerifiedLinki
 const SECRET_OWNER: &str = "identity_records::linking_bundle::temporary::TemporaryIdentity";
 const TEMPORARY: &str = "identity_records::linking_bundle::temporary";
 
-// Round 1: N1 and N2.
+// A method that hands out a key, and a witness built from parts.
 
 #[test]
 fn a_function_that_hands_out_the_device_key_is_refused() {
@@ -207,7 +206,7 @@ fn a_constructor_of_a_witness_from_parts_is_refused() {
     ));
 }
 
-// Round 2: trait-impl constructors, closure exits, other modules.
+// Trait-impl constructors, closure exits, other modules.
 
 #[test]
 fn trait_impls_and_derives_on_a_guarded_type_are_refused() {
@@ -272,7 +271,7 @@ fn a_public_field_a_const_or_a_re_export_of_a_guarded_type_is_refused() {
     ]);
 }
 
-// Round 3: a key or its wrap handed out by a function that is not a method of
+// A key or its wrap handed out by a function that is not a method of
 // the secret type, and a conversion out of it.
 
 #[test]

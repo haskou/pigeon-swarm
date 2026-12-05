@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Clean first for the guard tool (card PS-953, SL-HOLD-PS953 A2). Run by the private
+# Clean first for the guard tool. Run by the private
 # `_guards-clean` recipe of the justfile, which `guards-self-tests` and `guards-scan`
 # depend on.
 #

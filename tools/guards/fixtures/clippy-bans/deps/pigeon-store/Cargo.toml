@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Stub of the real crate for the member `file-bans` (PS-868); see `../pigeon-platform`.
+# Stub of the real crate for the member `file-bans`; see `../pigeon-platform`.
 [package]
 name = "file-bans-store"
 version = "0.0.0"

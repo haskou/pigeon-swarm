@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The parser pass over `crates/crypto/src/keys` (PS-796 criterion 11, SL-PS785-rescope amendments a, b).
+//! The parser pass over `crates/crypto/src/keys`.
 //!
 //! Every `.rs` file of the folder is read with the compiler's own parser, loaded by a unit or not and
 //! whatever its `cfg`, and two things are taken from the syntax:

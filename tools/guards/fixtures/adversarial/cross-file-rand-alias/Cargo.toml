@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial fixture (PS-142): an alias of `rand` made in one file
+# Adversarial fixture: an alias of `rand` made in one file
 # (`pub use rand as r;` in src/alias.rs) and used in another through its
 # module path (`crate::alias::r::random()` in src/user.rs). The scan is per
 # file and does not resolve imports, so the use is invisible, but the alias

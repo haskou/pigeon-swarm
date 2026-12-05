@@ -6,9 +6,9 @@
   (section 2.8, within ADR 0004 section 13.2 and ADR 0004). What is built is said in each section: the received path
   for profile thumbnails and the crate are built; the source path, the webview rule and the PNG step are not (planned
   for milestone M4).
-  **The encoder choice of section 2.3 stays Proposed:** the ruling on the `unsafe` SIMD layer below `zenwebp`
+  **The encoder choice of section 2.3 stays Proposed:** the decision on the `unsafe` SIMD layer below `zenwebp`
   (question Q1, keep or swap to `webpkit`) is still to come, and the encoder dependency enters
-  `crates/image/Cargo.toml` only after that ruling. **Still open:** Q2, the residual of IC7 (the platform decodes a
+  `crates/image/Cargo.toml` only after that decision. **Still open:** Q2, the residual of IC7 (the platform decodes a
   valid PNG of attacker-chosen pixels), which is not accepted yet; Q3, the limits. The other questions of section 5
   stay open. Values decided on 2026-10-23 and 2026-10-24 are marked as such; **every value marked proposed stays
   proposed** until its question is answered.
@@ -123,7 +123,7 @@ Rejected:
   section 2.6.4 forbid `libwebp` and the webview for untrusted pictures, and the spike lists RUSTSEC-2023-0060, RUSTSEC-2023-0061 and
   RUSTSEC-2024-0443 for the wrappers. A C library is also outside ADR 0004's Rust-only toolchain.
 
-### 2.3 Encoder: `zenwebp` `=0.4.4`, behind one function (proposed until the security-lead ruling on the SIMD layer)
+### 2.3 Encoder: `zenwebp` `=0.4.4`, behind one function (proposed until the decision on the SIMD layer)
 
 This subsection is a proposal.
 
@@ -151,12 +151,12 @@ This subsection is a proposal.
   (72), `bytemuck` (367) and `hashbrown` (351) contain `unsafe`. The encoder never sees a file: it gets pixels that
   our own code decoded, validated and resized. A bug in that layer could still be reachable by crafted **pixel
   values** in a picture, and the SIMD layer is young (the project began in January 2026, 16 stars). **This is the
-  point that needs a ruling (Q1).**
+  point that needs a decision (Q1).**
 - **Replaceable by construction.** The encoder is called from one function in the image crate (section 2.8). The
   fallback is `webpkit` `=0.1.0` (`MIT OR Apache-2.0`, no dependencies, `forbid(unsafe_code)`), which the spike
   measured at files 15-36 % larger for the same PSNR (1.06-1.08x at equal SSIM in `Best`, 1.24-1.29x in
   `Balanced`); whether it still reaches every cap for 9/9 photos was not part of the spike's verdict and would be
-  measured by the change that swaps it. **Triggers for the swap:** the ruling rejects the SIMD layer (Q1), an
+  measured by the change that swaps it. **Triggers for the swap:** the decision rejects the SIMD layer (Q1), an
   advisory or a yank hits 0.4.4, or upstream relicenses the 0.4 line.
 - **Output bytes are not pinned in tests.** On baseline wasm `zenwebp` writes different bytes than native for the
   same quality (252/252 files, spike G). Tests check the form, the dimensions, the cap and that the file decodes,
@@ -307,7 +307,7 @@ product ever needs HEIC (Q6). The display decision of 2026-10-24 is in the decis
 
 A **leaf**: it depends on **no internal crate** (limits and roles come in as parameters; it never touches `proto`, `crypto` or `platform`). The only crate allowed to depend on it is `pigeon-core`, which is to build and validate the `Profile` and the preview and re-export `DisplayPng` for `sdk`. Built: `pigeon-core` depends on the crate and its `profile_record` module calls `validate_received` for the thumbnails of a `Profile`. Not built: `DisplayPng` does not exist, no encoder exists, and `decode_rgb` has no caller outside the crate. One edge in: **`pigeon-core -> pigeon-image`** (ADR 0004 section 3). The crate is pure computation on bytes: no `cfg(target_*)`, no operating-system call, no I/O; it compiles for `wasm32-unknown-unknown` unchanged. `node` has no edge to `pigeon-image` and its closure does not contain it (a node stores signed records and checks sizes; it never parses an image).
 
-**Dependencies.** `image-webp =0.2.4`, `png =0.18.1` and `zune-jpeg =0.5.15`, each with the features of section 2.2, in `crates/image/Cargo.toml` only, each added by the implementation that first uses it; `zune-core` 0.5.3 comes with `zune-jpeg` (0.5.2 is yanked; the lock must have 0.5.3). The encoder dependency enters only after the ruling of ADR 0017 Q1 (pending).
+**Dependencies.** `image-webp =0.2.4`, `png =0.18.1` and `zune-jpeg =0.5.15`, each with the features of section 2.2, in `crates/image/Cargo.toml` only, each added by the implementation that first uses it; `zune-core` 0.5.3 comes with `zune-jpeg` (0.5.2 is yanked; the lock must have 0.5.3). The encoder dependency enters only after the decision on ADR 0017 Q1 (pending).
 
 **`deny.toml`.** `png` 0.18.1 depends on `miniz_oxide` 0.8.9 directly and on 0.9.1 through `flate2` 1.1.10, so `cargo deny check bans` fails with `found 2 duplicate entries for crate 'miniz_oxide'`. The change that adds `png` to `crates/image/Cargo.toml` adds an exact skip `miniz_oxide@=0.8.9` in the same pass (a skip for a package that is not in the lock fails `just deny`), with its parent named, as the file's rules require, and after a review. It is the only version clash with the workspace lock.
 
@@ -374,7 +374,7 @@ and never widens the received profile policy.
 
 ## 4. Consequences
 
-- **Dependencies.** The pins are in section 2.8. `image-webp` is in; `zenwebp =0.4.4` enters only after the ruling on
+- **Dependencies.** The pins are in section 2.8. `image-webp` is in; `zenwebp =0.4.4` enters only after the decision on
   Q1 (the status block), with the features of section 2.3.
 - **`deny.toml`.** The `miniz_oxide` skip is in section 2.8. The duplicate was reproduced in a probe.
 - **Crate graph.** ADR 0004 carries the crate: the `image` entry (section 13.1), the rule "`core` may also depend on
@@ -418,7 +418,7 @@ The rows follow the status block of this ADR: a change of the status changes the
 
 Avatar thumbnail 192 x 192 at most 12 KiB, banner thumbnail 768 x 256 at most 24 KiB (WebP, lossy VP8 only); originals: avatar at most 1024 x 1024 and 1 MiB, banner at most 1800 x 600 and 2 MiB.
 
-**Image codec (ADR 0017, accepted on 2026-10-24 except the encoder; the encoder ruling is pending)**
+**Image codec (ADR 0017, accepted on 2026-10-24 except the encoder; the encoder decision is pending)**
 
 **Accepted (rules IC1 to IC11 of section 2.1).** Received pictures are decoded in Rust by `image-webp`, never by libwebp or the webview, after our strict check of the simple lossy WebP form (IC4) and a check of width, height and decoded size before any allocation, at the size the decoder really allocates (IC2). **Crate location:** the leaf crate `pigeon-image` (`crates/image`), which only `pigeon-core` may depend on, and `pigeon-core` does, for the thumbnails of a `Profile` (section 2.8; row "Internal crate graph").
 

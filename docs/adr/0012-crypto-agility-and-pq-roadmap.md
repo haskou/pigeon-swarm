@@ -145,7 +145,7 @@ Why the gates:
 - **G4** because the hybrid Welcome and the hybrid bulk-add commit for 100 members are over the 256 KiB blob limit (section 3.1).
 - **G6** because the two providers share no post-quantum suite (F7), so there is no second implementation to compare with.
 
-#### 2.7.3 Track B: a post-quantum PSK layer over the Welcome (custom construction, flagged for security-lead)
+#### 2.7.3 Track B: a post-quantum PSK layer over the Welcome (custom construction, flagged for security review)
 
 Not built yet. The design of the objects, the derivations and the sidecar layout is not published yet; Track B is built only if a Track A gate fails, in the communities work (milestone M6). Its rules, in short:
 
@@ -274,7 +274,7 @@ The governance entry id (not in code) is the one case where a third party, the w
 
 ### 2.12 Pre-release amendment to AG2, AG4, Q1 and V8: no legacy
 
-Rule: before the public release a definition is replaced in place, with no coexistence window (Q9). Rules 2.1 to 2.3 and the decided values contradicted it: AG2 says "a definition never changes; a retired value stays registered", AG4 and Q1 give windows of 24 months, the lifetime plus 30 days and 180 days, and the row V8 said "allow-list stays `0x08` until PQ-15". A review flagged this, because every reviewer of the `AccountId` v2, ML-DSA-87 and ML-KEM-1024 changes could have cited AG2 and AG4 against the work.
+Rule: before the public release a definition is replaced in place, with no coexistence window (Q9). Rules 2.1 to 2.3 and the decided values contradicted it: AG2 says "a definition never changes; a retired value stays registered", AG4 and Q1 give windows of 24 months, the lifetime plus 30 days and 180 days, and the row V8 said "allow-list stays `0x08` until PQ-15". The contradiction mattered, because a review of the `AccountId` v2, ML-DSA-87 and ML-KEM-1024 changes could cite AG2 and AG4 against the work.
 
 Resolution, in section 10.1 (the values live there): until the first public release a changed definition gets a new label or value, the old form is removed from the code (no old path, no migration, no dual accept, no shim), every vector and fixture is regenerated, and only the retired string stays registered, for domain separation, so it is never reused with another meaning. AG2, AG4 and the windows of Q1 apply as written from the first public release on. V8 never had an allow-list of both KEM types: `0x0A` replaced `0x08` in place, and items 2 and 4 of PQ-15 (a bundle wire version 2 with a KEM allow-list, a frozen v1 bundle that still parses) are void.
 
@@ -521,19 +521,19 @@ Work that amends other designs: dual-signed governance operations; recording `op
 
 ## 5. Decided values (Q1 to Q9)
 
-The column "Decided by" names who decided each question. Q3 was reversed in part and Q8 and Q9 were added in November 2026, and Q6 was changed in December 2026, as their rows say. The values are in section 10.
+Q3 was reversed in part and Q8 and Q9 were added in November 2026, and Q6 was changed in December 2026, as their rows say. The values are in section 10.
 
-| # | Question | Decided by | Value (where) |
-|---|---|---|---|
-| Q1 | Length of each coexistence window | project owner | Local formats 24 months; network objects their lifetime plus 30 days; protocol ids 180 days, from the first public release on; before it there is no window (Q9; section 10.3) |
-| Q2 | Accept the provisional OpenMLS code points as Pigeon-internal values (G3) | security review | Yes: only through an allow-list of the suites Pigeon enables and a test mapping each code point to its suite name; Pigeon-internal only; exit by ReInit when final values exist (not built yet) |
-| Q3 | Add a successor statement to ease a new account, and keep the `AccountId` classical | project owner | **Successor statement:** none in v1; PQ-17 stays conditional, with a commitment in the `IdentityDoc` as its anchor (2.4; section 10.4). **`AccountId`:** reversed, it commits to the ML-DSA-87 identity key (2.4; section 10.4, ADR 0001 section 2.9.1) |
-| Q4 | KEM for Track B | security review | ML-KEM-1024 through libsignal's `mlkem1024` (Track B rule 3, 2.7.3). `0x0A` is the only accepted KEM type of the bundle (2.6; section 10.2 V8) |
-| Q5 | Default of PQ rekey on removal (rule 5, O(N) bytes) | project owner | On by default, capped at 1 000 remaining members; above the cap the setting text says removed members are not excluded against a future quantum attacker (Track B rule 5, 2.7.3) |
-| Q6 | Which records get a PQ signature first, and how the `HandleEntry` and the 10 240-byte IPNS record cope | project owner | `IdentityDoc`, `DeviceList` and `Profile` first, then governance operations. `HandleEntry` is dual-signed too, and its cap is the exact maximum of its encoding, 7 646 bytes of fields: the rule of 2026-12-03 that every layer ends post-quantum replaced "`HandleEntry` stays classical". The IPNS record stays as it is (section 10.6) |
-| Q7 | When the PQ signature becomes required | project owner, **against the security review's recommendation** | Dual signatures in v1: both required (section 10.6). The security review's recommendation (optional first, required by a decision-log row at the earliest of NIST IR 8547 final or an audited ML-DSA plus a credible timeline, and by 2033-01-01 at the latest) is alternative 10 in section 7 |
-| Q8 | Parameter choices: the post-quantum signature set, the hash of the KDFs and of the identifiers, the prekey KEM | security review | ML-DSA-87 (category 5) replaces ML-DSA-65; HKDF, HMAC and the identifiers stay SHA-256; ML-KEM-1024 `0x0A` replaces Kyber1024 (2.6, 2.11; section 10.6, section 10.7) |
-| Q9 | Before the public release a definition is replaced in place, with no coexistence window | project owner | AG2, AG4 and Q1 apply from the first public release on (2.12; section 10.1) |
+| # | Question | Value (where) |
+|---|---|---|
+| Q1 | Length of each coexistence window | Local formats 24 months; network objects their lifetime plus 30 days; protocol ids 180 days, from the first public release on; before it there is no window (Q9; section 10.3) |
+| Q2 | Accept the provisional OpenMLS code points as Pigeon-internal values (G3) | Yes: only through an allow-list of the suites Pigeon enables and a test mapping each code point to its suite name; Pigeon-internal only; exit by ReInit when final values exist (not built yet) |
+| Q3 | Add a successor statement to ease a new account, and keep the `AccountId` classical | **Successor statement:** none in v1; PQ-17 stays conditional, with a commitment in the `IdentityDoc` as its anchor (2.4; section 10.4). **`AccountId`:** reversed, it commits to the ML-DSA-87 identity key (2.4; section 10.4, ADR 0001 section 2.9.1) |
+| Q4 | KEM for Track B | ML-KEM-1024 through libsignal's `mlkem1024` (Track B rule 3, 2.7.3). `0x0A` is the only accepted KEM type of the bundle (2.6; section 10.2 V8) |
+| Q5 | Default of PQ rekey on removal (rule 5, O(N) bytes) | On by default, capped at 1 000 remaining members; above the cap the setting text says removed members are not excluded against a future quantum attacker (Track B rule 5, 2.7.3) |
+| Q6 | Which records get a PQ signature first, and how the `HandleEntry` and the 10 240-byte IPNS record cope | `IdentityDoc`, `DeviceList` and `Profile` first, then governance operations. `HandleEntry` is dual-signed too, and its cap is the exact maximum of its encoding, 7 646 bytes of fields: the rule of 2026-12-03 that every layer ends post-quantum replaced "`HandleEntry` stays classical". The IPNS record stays as it is (section 10.6) |
+| Q7 | When the PQ signature becomes required | Dual signatures in v1: both required (section 10.6), **against the security review's recommendation** (optional first, required by a decision-log row at the earliest of NIST IR 8547 final or an audited ML-DSA plus a credible timeline, and by 2033-01-01 at the latest), which is alternative 10 in section 7 |
+| Q8 | Parameter choices: the post-quantum signature set, the hash of the KDFs and of the identifiers, the prekey KEM | ML-DSA-87 (category 5) replaces ML-DSA-65; HKDF, HMAC and the identifiers stay SHA-256; ML-KEM-1024 `0x0A` replaces Kyber1024 (2.6, 2.11; section 10.6, section 10.7) |
+| Q9 | Before the public release a definition is replaced in place, with no coexistence window | AG2, AG4 and Q1 apply from the first public release on (2.12; section 10.1) |
 
 ## 6. Consequences
 

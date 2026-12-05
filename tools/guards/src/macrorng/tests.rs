@@ -203,7 +203,7 @@ fn every_rand_core_series_and_lookalike_counts() {
 
 #[test]
 fn a_macro_named_like_rand_core_is_checked_like_any_other() {
-    // PS-376 rework: candidates once skipped every package whose name is a
+    // Candidates once skipped every package whose name is a
     // `rand_core` lookalike, so these two were never looked at. This test
     // fails if that exclusion comes back.
     for name in [

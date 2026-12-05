@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial fixture (PS-354): a codec library under another name. The rule matches the
+# Adversarial fixture: a codec library under another name. The rule matches the
 # real package, so `package = "png"` as `picture`, `package = "zune-jpeg"` in a dependency
 # table and a renamed workspace key (`decoder` for image-webp) are all reported.
 # pigeon-image renames freely (positive control).

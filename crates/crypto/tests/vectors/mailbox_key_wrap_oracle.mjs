@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Oracle of the sealed mailbox keys (ADR 0001 [A23], ADR 0021 section 2.2, card PS-510):
+// Oracle of the sealed mailbox keys (ADR 0001 [A23], ADR 0021 section 2.2):
 // Node's own `node:crypto` (OpenSSL AES-256-GCM, X25519 and SHA-256), no code shared with
 // libsignal or RustCrypto. Test tooling, not product code.
 //   node mailbox_key_wrap_oracle.mjs             print the rows (`key = value`)
 //   node mailbox_key_wrap_oracle.mjs <file>      check the file, exit 1 on any mismatch
 // Inputs (test values, not keys of any profile): root key = 20 21 .. 3f; MK scalar = 40 41 .. 5f;
 // WK scalar = 60 61 .. 7f; nonce of the MK record = a0 .. ab; nonce of the WK record = b0 .. bb.
-// The received write key (card PS-864, ADR 0001 [A30]) seals the WK scalar for the same mailbox id
+// The received write key (ADR 0001 [A30]) seals the WK scalar for the same mailbox id
 // and public half under its own label; nonce of that record = c0 .. cb.
 import { createCipheriv, createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 import { readFileSync } from 'node:fs';

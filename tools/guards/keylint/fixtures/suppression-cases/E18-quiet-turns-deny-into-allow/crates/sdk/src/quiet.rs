@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-214: a macro that takes `deny(lint) item` and emits `allow(lint) item`.
+//! A macro that takes `deny(lint) item` and emits `allow(lint) item`.
 
 macro_rules! quiet {
     (deny($lint:meta) $item:item) => {

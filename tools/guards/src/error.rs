@@ -43,7 +43,7 @@ pub enum Error {
         /// Its standard error, unchanged.
         stderr: String,
     },
-    /// `cargo metadata` with dependencies (the kinds of locked packages, PS-376)
+    /// `cargo metadata` with dependencies (the kinds of locked packages)
     /// exited with an error, typically because a locked package is not in
     /// the local cargo cache.
     #[error(
@@ -160,7 +160,7 @@ pub enum Error {
         reason: String,
     },
     /// `tools/guards/keylint/suppression-sites.txt` does not parse. The lint-suppression scan cannot
-    /// tell which files may suppress a guarded lint, so the run stops (PS-833).
+    /// tell which files may suppress a guarded lint, so the run stops.
     #[error("tools/guards/keylint/suppression-sites.txt is not a valid table: {0}")]
     SuppressionSites(String),
 }

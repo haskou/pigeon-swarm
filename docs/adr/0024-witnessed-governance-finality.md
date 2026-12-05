@@ -283,7 +283,7 @@ however tall its branch. G1-a is closed for every height that was final before t
   with three, the margin of an expelling entry drops to zero. Kept out of Q-W2's options for that reason.
 - **Unanimity of the witnesses** (option (d) of Q-W1): one offline or withholding witness stops finality for good.
 
-### 4.2 Q-W1: the witness quorum (decided by the project lead, option (c))
+### 4.2 Q-W1: the witness quorum (decided: option (c))
 
 The governance design gave no value for `q(n)`. It decides how many dishonest witnesses finality survives (margin `m = 2q − n − 1`) and
 how many witnesses may be offline while finality still progresses (`n − q`). Values for `n` = 1 to 7:
@@ -299,7 +299,7 @@ Reason for (c): security before liveness, and it is the only one of (a) to (c) t
 every size. Its liveness cost falls on joins, key switches and pruning, not on removals, which act at once (P8). The cost
 (every witness online for finality while `n` is at most 3) is accepted; administrators choose always-on witnesses.
 
-### 4.3 Q-W2: a withholding thief-hosted witness (decided by the project lead, option (A))
+### 4.3 Q-W2: a withholding thief-hosted witness (decided: option (A))
 
 A thief-hosted witness that withholds, while fewer than `q(n)` honest witnesses remain (any such witness while `n` is at
 most 3), stops finality for good, including its own expulsion (R-W11). The cost accepted with Q-W1 covered an offline
@@ -319,7 +319,7 @@ without the expelled witness is a quorum of 2 of 3, margin 0 (D1), and discounti
 - (C) More than half while `n` is at most 3 (`q(3) = 2`): finality survives one withholding witness at `n = 3` (not at
   `n = 2`), but one thief-hosted witness can then make two siblings final in a race at `n = 3` (D1). Rejected.
 
-### 4.4 Q-W3: the restore race (decided by the project lead, option (D))
+### 4.4 Q-W3: the restore race (decided: option (D))
 
 A witness signs a vote that reaches only a dishonest witness, then its data directory is restored from an older backup and
 it signs a conflicting vote (R-W12). One race uses up one unit of the margin; with a thief-hosted witness at the margin

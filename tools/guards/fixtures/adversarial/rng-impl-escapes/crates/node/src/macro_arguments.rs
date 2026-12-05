@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A trait passed as an argument to a macro defined elsewhere: the guard
-//! cannot see what the macro writes with it, so the call is refused (PS-367).
+//! cannot see what the macro writes with it, so the call is refused.
 
 other_crate::make_generators!(Wrapper, RngCore);
 crate::macros::implement![rand_core::CryptoRng; Wrapper];

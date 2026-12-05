@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Send a group to the studio gate executor (local Forgejo, internal/audits/2026-11-22-studio-runner-design.md).
+# Send a group to the gate executor (local Forgejo, docs/dev.md "Done evidence and the Forgejo gate executor").
 #
 #   .forgejo/scripts/ci-submit.sh <group worktree> PS-NNN [PS-MMM ...]
 #

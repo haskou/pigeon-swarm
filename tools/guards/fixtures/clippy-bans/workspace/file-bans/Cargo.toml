@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Plants one use of every file ban of `crates/sdk/clippy.toml` (PS-868) and every
-# spelling of a file mutator that a careless contributor could write; see
-# tests/clippy_bans.rs, cases 1 and 2 of SL-HOLD-PS868.
+# Plants one use of every file ban of `crates/sdk/clippy.toml` and every spelling of a
+# file mutator that a careless contributor could write; see tests/clippy_bans/file_bans.rs,
+# `each_file_ban_fires_exactly_once_in_the_fixture` and `every_spelling_of_a_file_mutator_is_reported`.
 [package]
 name = "file-bans"
 version = "0.0.0"

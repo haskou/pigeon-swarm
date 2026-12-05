@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The item path of `pigeon_core` that the seed bans of `crates/*/clippy.toml` name (PS-766): an
+//! The item path of `pigeon_core` that the seed bans of `crates/*/clippy.toml` name: an
 //! account that holds a seed and lends it, with a fixed body (never run).
 
 /// `pigeon_core::account`.

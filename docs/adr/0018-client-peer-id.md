@@ -43,7 +43,7 @@ message; the node is the only party that reads it, because the client has alread
 expected `PeerId`).
 
 The client endpoint admits any `PeerId`. A client is not a network member and never holds the `pnet` key (private networks are not built yet), so the
-membership gate of private networks ([ADR 0003 section 3.3](0003-private-network-transport.md#33-membership-gate-custom-construction--security-lead-review);
+membership gate of private networks ([ADR 0003 section 3.3](0003-private-network-transport.md#33-membership-gate-custom-construction-for-security-review);
 not built yet, planned for milestone M3) applies to node-to-node connections only: a node rejects the connection if the
 `PeerId` of the other end does not have a valid membership certificate, and that never refuses a fresh client `PeerId`.
 
@@ -88,7 +88,7 @@ authentication key**. A key derived from any of them would put a function of the
 is exactly what ADR 0015 O4 forbids; and a key derived from the seed would be the same on every device of the
 account. In C the device secret must be a new random secret local to the device, not part of the seed's tree.
 
-## 3. Decision (proposed, needs the project owner's decision)
+## 3. Decision (proposed)
 
 Decided on 2026-10-30: 3.1 (option A), the answer of 3.4 (Q1) and the count of 16 open challenges per source prefix
 (section 11). Everything else in this section is proposed.
@@ -138,7 +138,7 @@ because an attacker can choose his own key but not the victim's (5).
 server mode or any other behaviour that announces something stable. Any future behaviour on the client swarm needs
 this ADR amended.
 
-### 3.4 Open question for the project owner
+### 3.4 Open question: proof of work
 
 **Q1 (proof of work). Answered on 2026-10-30: no proof of work for client `PeerId`s (section 11).** The proof of work
 of the public network is a rule for nodes that join the DHT (the Sybil defence of the routing table), not for a client

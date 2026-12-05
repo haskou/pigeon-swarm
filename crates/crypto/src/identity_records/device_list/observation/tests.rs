@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The observation step of ADR 0027 (section 7, card C1), with real
+//! The observation step of ADR 0027 (section 7, item C1), with real
 //! dual-signed `DeviceList`s, real device keys and real signature checks; no
 //! doubles. "Verifies no signature" is read from the thread's signature
 //! counter (`dual_signature::verification_count`) and shown the way a caller

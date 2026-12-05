@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Prints the public API of one workspace crate, one item per line, sorted, so a
-# refactor can be checked with a plain diff (PS-138):
+# refactor can be checked with a plain diff:
 #
 #   tools/refactor/public-api.sh pigeon-crypto > /tmp/before.txt   # before the refactor
 #   tools/refactor/public-api.sh pigeon-crypto > /tmp/after.txt    # after

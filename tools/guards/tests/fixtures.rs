@@ -25,12 +25,12 @@ fn run(fixture: &str) -> Report {
 }
 
 /// `(rule, crate)` of every violation, and the violations as text. The
-/// draw-site rule (PS-242) is left out: these fixtures name the OS generator
+/// draw-site rule is left out: these fixtures name the OS generator
 /// in files that are not draw sites to test the other rules, and the draw
 /// sites have their own tests in `tests/draw_sites.rs`. The generator-trait
-/// rule (PS-243) is left out for the same reason (`tests/rng_impls.rs`), and
-/// so are the macro-package and build-script rules of PS-376 (`tests/macro_rng.rs`,
-/// `tests/generated_code.rs`) and the clippy-cfg rule of PS-845 (`tests/clippy_cfg.rs`).
+/// rule is left out for the same reason (`tests/rng_impls.rs`), and so are
+/// the macro-package and build-script rules (`tests/macro_rng.rs`,
+/// `tests/generated_code.rs`) and the clippy-cfg rule (`tests/clippy_cfg.rs`).
 fn summary(report: &Report) -> (Vec<(Rule, &str)>, String) {
     let pairs = report
         .violations
@@ -78,8 +78,8 @@ fn pass_fixture_keeps_every_rule() {
     // One file per crate, plus proto's build.rs and `#[path]` module,
     // crypto's `kdf` and `kdf/derivation` and platform's `clock` module, the Win32
     // leaf's `lib.rs`, the approved draw site (crypto's `random`) and node's
-    // `nonce_source`, which is no draw site since PS-774.
-    // Proto's build script is the one the generated-code rule lists (PS-376).
+    // `nonce_source`, which is no draw site any more.
+    // Proto's build script is the one the generated-code rule lists.
     assert_eq!(report.files_scanned, 22);
     // The workspace manifest and the 15 member manifests; the fixture has no
     // `justfile`, cargo config or script.
@@ -375,7 +375,7 @@ fn lint_suppression_outside_the_allowed_places_fails() {
         "pigeon-crypto: src/kdf/derivation.rs:13: `allow(clippy::all)`",
         "pigeon-crypto: src/kdf/derivation.rs:9: `expect(clippy::disallowed_methods)`",
         // The old file row `src/kdf.rs` and the directory row `src/kdf` are
-        // gone (PS-833): the module file and a sibling file are refused.
+        // gone: the module file and a sibling file are refused.
         "pigeon-crypto: src/kdf.rs:8: `allow(clippy::disallowed_types)`",
         "pigeon-crypto: src/kdf/other.rs:6: `allow(clippy::disallowed_types)`",
         // Outside kdf: the inner attribute and every form.
@@ -388,7 +388,7 @@ fn lint_suppression_outside_the_allowed_places_fails() {
         "pigeon-crypto: src/outside.rs:25: `allow(clippy::style)`",
         "pigeon-crypto: src/outside.rs:26: `allow(warnings)`",
         "pigeon-crypto: src/outside.rs:32: `allow(clippy::disallowed_types)`",
-        // The bare group names rustc reads as `clippy::style` and `clippy::all` (SL-PS833 F1).
+        // The bare group names rustc reads as `clippy::style` and `clippy::all`.
         "pigeon-crypto: src/outside.rs:38: `allow(style)`",
         "pigeon-crypto: src/outside.rs:41: `allow(all)`",
         "pigeon-crypto: src/outside.rs:44: `expect(style)`",

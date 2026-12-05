@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The readability lints of the root `Cargo.toml` (PS-111) fire where they
+//! The readability lints of the root `Cargo.toml` fire where they
 //! must and stay quiet in test code. A lint that is configured but never
 //! fires forbids nothing, so this test runs `cargo clippy` on a probe crate
 //! that uses the real `[workspace.lints]` tables and the real root
@@ -19,7 +19,7 @@ fn repository_root() -> PathBuf {
 /// Every `cargo` this file starts. `CLIPPY_CONF_DIR` is removed: set by a nextest
 /// setup script or the caller's shell it would point clippy at another configuration
 /// file, and the probe would be judged by that file instead of the copy of the root
-/// `clippy.toml` it carries (PS-789, ADR 0004 section 8).
+/// `clippy.toml` it carries (ADR 0004 section 8).
 fn cargo_command() -> Command {
     let mut command = Command::new(env!("CARGO"));
     command.env_remove("CLIPPY_CONF_DIR");

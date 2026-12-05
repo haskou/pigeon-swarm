@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Self-test of the card-worktree behaviour of ./dev (card PS-627, part a).
+# Self-test of the card-worktree behaviour of ./dev.
 # Docker-free: a stub `docker` first in PATH records its arguments, so the test
 # sees the exact `docker run` line ./dev would start and proves that no docker
 # call happens when ./dev refuses.
 #
-# Checks (spec: AGENTS.md "Card worktrees", docs/dev.md "Card worktrees"):
+# Checks (docs/dev.md "Card worktrees"):
 #   1. the tree of ./dev is mounted at /w, in a worktree too (sccache keys match);
 #   2. a card worktree gets its own default target volume, an explicit
 #      DEV_VOL_TARGET still wins, the main tree keeps pigeon-target;
 #   3. ./dev refuses to run when the current directory is in another tree of
 #      the same repository (main or another card worktree), before docker. The
 #      comparison is by tree identity, never by path spelling: the adversarial
-#      path forms below are permanent fixtures (review R1 of PS-627, F1/F2):
+#      path forms below are permanent fixtures:
 #        A  other-case spelling of cwd or of the ./dev path (APFS)
 #        B  <main>-wt is a symlink
 #        C  a worktree of main outside <main>-wt
@@ -20,19 +20,17 @@
 #        U  a .git file ./dev cannot classify: refused, never a default volume
 #        N  repositories nested in a tree (a clone, a submodule-style .git file):
 #           the nearest .git is not the tree, so every enclosing tree is walked
-#           (review R2 of PS-627, G1)
 #        K  a tree in the worktrees folder without a gitdir file, or with a .git
-#           symlink or .git directory: refused, never the main volume (review R2, I1)
+#           symlink or .git directory: refused, never the main volume
 #        Z  a directory the walk cannot resolve (a name that ends in a newline, a
 #           folder it cannot enter): refused, never read as "no enclosing tree"
-#           (review R3, F1)
 #           The tree of ./dev itself and the folder around a tree are resolved the same
 #           way: a root or a parent that cannot be read back exactly is refused (Z7, Z8)
 #        X  a tree slot in <main>-wt that cannot be classified (no .git, a .git
 #           symlink, an unreadable .git) and the -wt folder itself: refused for
-#           every other ./dev (review R3, F2)
+#           every other ./dev
 #   4. a card worktree mounts every linked studio path read-only at its host
-#      path, so the absolute links resolve in the container (review R1, F4);
+#      path, so the absolute links resolve in the container;
 #   5. planted-bug controls: with a refusal or a resolution step broken, the
 #      assertions of its fixture class fail.
 # Run: bash tools/dev/dev-worktree-selftest.sh
@@ -165,7 +163,7 @@ build_adversarial() {
   build_unclassifiable_slots "$base" "$mutant"
 }
 
-# N: repositories nested in a tree (review R2 G1). The nearest .git above the cwd is the nested
+# N: repositories nested in a tree. The nearest .git above the cwd is the nested
 # repository, not the tree that ./dev has to compare.
 build_nested() {
   local base=$1 mutant=${2:-} n=$1/n
@@ -184,7 +182,7 @@ build_nested() {
   mkdir -p "$n/elsewhere/clone/.git" "$n/elsewhere/clone/src"
 }
 
-# K: trees in the worktrees folder that are not worktrees (review R2 I1): the .git was deleted,
+# K: trees in the worktrees folder that are not worktrees: the .git was deleted,
 # replaced by a symlink to a directory, or is a real directory.
 build_worktrees_folder_oddities() {
   local base=$1 mutant=${2:-} k=$1/k
@@ -199,7 +197,7 @@ build_worktrees_folder_oddities() {
   ln -s "$k/main/.git" "$k/linked-git/.git"
 }
 
-# Z: directories the walk cannot resolve (review R3 F1). $(...) strips trailing newlines, so a name
+# Z: directories the walk cannot resolve. $(...) strips trailing newlines, so a name
 # that ends in a newline must not be read back as the name without it.
 build_resolution_failures() {
   local base=$1 mutant=${2:-} z=$1/z nl w
@@ -222,7 +220,7 @@ build_resolution_failures() {
   make_tree "$z/parent$nl/main" main "$mutant"
 }
 
-# X: tree slots in <main>-wt that ./dev cannot classify, and the -wt folder itself (review R3 F2).
+# X: tree slots in <main>-wt that ./dev cannot classify, and the -wt folder itself.
 build_unclassifiable_slots() {
   local base=$1 mutant=${2:-} x=$1/x
   make_tree "$x/main" main "$mutant"
@@ -313,7 +311,7 @@ assert_refusals() {
   set -e
 }
 
-# A: other-case spellings reach the same tree on APFS (review R1 F1, probes A1 and A2).
+# A: other-case spellings reach the same tree on APFS (probes A1 and A2).
 assert_case_refusals() {
   local base=$1/Case
   set +e
@@ -328,7 +326,7 @@ assert_case_refusals() {
   set -e
 }
 
-# B and C: layouts the folder name <main>-wt cannot describe (review R1 F1, probes B1 and C1).
+# B and C: layouts the folder name <main>-wt cannot describe (probes B1 and C1).
 assert_layout_refusals() {
   local base=$1
   set +e
@@ -343,7 +341,7 @@ assert_layout_refusals() {
   set -e
 }
 
-# R: relative gitdir (review R1 F2). Refusals here; the volume is asserted in assert_relative_gitdir.
+# R: relative gitdir. Refusals here; the volume is asserted in assert_relative_gitdir.
 assert_relative_refusals() {
   local base=$1/r
   set +e
@@ -354,7 +352,7 @@ assert_relative_refusals() {
   set -e
 }
 
-# U: unclassifiable .git files are refused, never given the main volume (review R1 F2).
+# U: unclassifiable .git files are refused, never given the main volume.
 assert_unclassifiable() {
   local base=$1/u
   set +e
@@ -367,7 +365,7 @@ assert_unclassifiable() {
   set -e
 }
 
-# N: every enclosing tree is walked, not only the nearest one (review R2 G1, probes N1 to N3).
+# N: every enclosing tree is walked, not only the nearest one (probes N1 to N3).
 assert_nested_refusals() {
   local m=$1/n/main w=$1/n/main-wt/ps-001
   set +e
@@ -403,7 +401,7 @@ assert_nested_accepts() {
   set -e
 }
 
-# K: a tree in the worktrees folder must be a worktree (review R2 I1, probes K1 and K2).
+# K: a tree in the worktrees folder must be a worktree (probes K1 and K2).
 assert_worktrees_folder_oddities() {
   local k=$1/k
   set +e
@@ -465,7 +463,7 @@ expect_walk_refused() {
 # True when this user cannot be stopped by file modes (root); the chmod 000 fixtures need a normal user.
 runs_as_root() { [[ $(id -u) == 0 ]]; }
 
-# Z: a resolution failure refuses, it never ends the walk (review R3 F1, probes Z1 to Z5).
+# Z: a resolution failure refuses, it never ends the walk (probes Z1 to Z5).
 assert_resolution_refusals() {
   local z=$1/z m=$1/z/main w=$1/z/main-wt/ps-001 nl
   nl=$'\n'
@@ -501,7 +499,7 @@ assert_resolution_refusals() {
   set -e
 }
 
-# Z, ./dev side: the tree of ./dev itself cannot be read back exactly (the class of review R3 F1).
+# Z, ./dev side: the tree of ./dev itself cannot be read back exactly (the class of case Z).
 assert_root_resolution_refusals() {
   local z=$1/z nl
   nl=$'\n'
@@ -517,7 +515,7 @@ assert_root_resolution_refusals() {
   set -e
 }
 
-# X: the cwd is in the worktrees folder but not in the tree of this ./dev (review R3 F2, probes X1 to X4).
+# X: the cwd is in the worktrees folder but not in the tree of this ./dev (probes X1 to X4).
 assert_unclassifiable_slot_refusals() {
   local x=$1/x m=$1/x/main w=$1/x/main-wt
   set +e
@@ -556,7 +554,7 @@ assert_relative_gitdir() {
   set -e
 }
 
-# Link targets that must never be mounted (review R1 F4): outside main, missing, not normalised.
+# Link targets that must never be mounted: outside main, missing, not normalised.
 assert_unsafe_links() {
   local base=$1 tree=$1/unsafe-links/main-wt/ps-005 main=$1/unsafe-links/main
   set +e
@@ -576,7 +574,7 @@ assert_unsafe_links() {
   set -e
 }
 
-# Mounts (review R1 F4): every linked studio path, read-only, at its host path, before the image.
+# Mounts: every linked studio path, read-only, at its host path, before the image.
 assert_studio_mounts() {
   local base=$1 m=$1/main w=$1/main-wt p image_line mount_line run_line worktree_env="" main_env
   set +e
@@ -592,7 +590,7 @@ assert_studio_mounts() {
         fail "the mount of $p is not before the image (mount line '$mount_line', image line '$image_line')"
       fi
     done
-    # PS-917 (case 47): the main tree's .git, read-only, at its host path, before the image: git works
+    # Guard selector case 47: the main tree's .git, read-only, at its host path, before the image: git works
     # in the container, which the card-tier guard selector needs.
     if ! grep -qxF -- "A $m/.git:$m/.git:ro" "$DEV_SELFTEST_DOCKER_ARGS"; then
       fail "docker run does not mount the main tree's .git read-only at its host path: $(cat "$DEV_SELFTEST_DOCKER_ARGS")"
@@ -616,7 +614,7 @@ assert_studio_mounts() {
     if grep -q ':ro$' "$DEV_SELFTEST_DOCKER_ARGS"; then
       fail "the main tree mounts something read-only: $(grep ':ro$' "$DEV_SELFTEST_DOCKER_ARGS")"
     fi
-    # No new environment variable for the card worktree: its -e names are the main tree's (PS-917).
+    # No new environment variable for the card worktree: its -e names are the main tree's.
     main_env=$(awk '/^A -e$/ { getline; sub(/=.*/, ""); print }' "$DEV_SELFTEST_DOCKER_ARGS" | LC_ALL=C sort -u | tr '\n' ' ')
     if [[ -z $main_env || $main_env != "${worktree_env:-}" ]]; then
       fail "the card worktree passes other environment variables than the main tree: worktree '${worktree_env:-}', main '$main_env'"
@@ -840,7 +838,7 @@ mutate refuse-noop 'dev_tree_refuse_foreign_cwd() {' 'dev_tree_refuse_foreign_cw
 control refuse-noop assert_refusals assert_layout_refusals assert_relative_refusals
 
 # 2. Spelling instead of identity: the comparison by -ef and the PWD-independent resolver are two
-# layers of one defence, so the planted bug breaks both (review R1 F1: probes A1 and A2).
+# layers of one defence, so the planted bug breaks both (probes A1 and A2).
 # The read-back check of dev_tree_canon (` -ef "$1"`) stays: it is a different defence (control 4f).
 # shellcheck disable=SC2016 # the mutation text is literal source with `$`
 mutate spelling '"$_dt_tree" -ef' '"$_dt_tree" =' '"$_dt_tree_main" -ef' '"$_dt_tree_main" =' '"$_dt_dir" -ef' '"$_dt_dir" =' 'env -u PWD /bin/pwd -P' 'pwd -P'
@@ -881,7 +879,7 @@ control prefix-membership assert_layout_refusals
 mutate no-ascent '_dt_dir=$(dev_tree_canon "$_dt_dir/..") || return 2' 'return 1'
 control no-ascent assert_refusals
 
-# 4b. The walk ends at the nearest repository (the escape of review R2, G1; probes N1 to N3).
+# 4b. The walk ends at the nearest repository (the escape of case N; probes N1 to N3).
 # shellcheck disable=SC2016 # the mutation text is literal source with `$`
 mutate nearest-only '[ "$_dt_tree" = / ] && return 0' 'return 0'
 control nearest-only assert_nested_refusals
@@ -958,7 +956,7 @@ control no-studio-mounts assert_studio_mounts
 mutate any-link-target '[ "$_dt_target" -ef "$_dt_main/$_dt_path" ] ||' 'true ||'
 control any-link-target assert_unsafe_links
 
-# 9. No git mount for a card worktree (PS-917): git fails in the container, the selector runs every family.
+# 9. No git mount for a card worktree: git fails in the container, the selector runs every family.
 mutate no-git-mount 'dev_tree_git_mount() {' 'dev_tree_git_mount() { return 0'
 control no-git-mount assert_studio_mounts
 

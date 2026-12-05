@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
-# The check self-test gate of the e2e runners (PS-1271): one function, sourced by
+# The check self-test gate of the e2e runners: one function, sourced by
 # harness/run.sh and by the standalone run.sh of F01, F04, F05, F08a and F09, so a
 # flow run on its own proves the harness checks and the canary oracle work before
 # it starts Docker (a stale oracle once passed unseen in the standalone runners).

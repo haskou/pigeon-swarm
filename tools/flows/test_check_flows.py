@@ -285,7 +285,7 @@ def run_spec(flows, spec_text_, e2e=None, *extra):
 
 
 class SpecDerivedIdsCase(unittest.TestCase):
-    """TD-PS012 finding 1: the expected ids come from the flow table of e2e/README.md, not from a hardcoded list."""
+    """The expected ids come from the flow table of e2e/README.md, not from a hardcoded list."""
 
     def test_spec_matching_the_flows_passes(self):
         code, out = run_spec(BASE, spec_text(base_rows()))
@@ -370,7 +370,7 @@ class SpecDerivedIdsCase(unittest.TestCase):
 
 
 class TopLevelKeysCase(unittest.TestCase):
-    """TD-PS012 finding 2: only milestones/closed/flows, and the first two are lists."""
+    """The only top-level keys are milestones, closed and flows; the first two are lists."""
 
     def test_typo_in_top_level_key_fails(self):
         flows = variant([("closed: []", "closd: [M0, M1]")])
@@ -404,7 +404,7 @@ class TopLevelKeysCase(unittest.TestCase):
 
 
 class DuplicateKeyInFlowCase(unittest.TestCase):
-    """TD-PS012 finding 3: a key repeated inside one flow must not keep the last value silently."""
+    """A key repeated inside one flow must not keep the last value silently."""
 
     def test_duplicate_key_in_flow_fails(self):
         flows = variant([("    card: PS-025\n", "    card: PS-025\n    card: PS-999\n")])
@@ -420,7 +420,7 @@ class DuplicateKeyInFlowCase(unittest.TestCase):
 
 
 class DuplicateTestIdCase(unittest.TestCase):
-    """TD-PS012 finding 4: f01_a.rs + f01_a.sh + f01_a/ share one id and must not merge silently."""
+    """Files f01_a.rs, f01_a.sh and f01_a/ share one id and must not merge silently."""
 
     def make_dir(self, files=(), dirs=()):
         d = Path(tempfile.mkdtemp(dir=_TMP.name))

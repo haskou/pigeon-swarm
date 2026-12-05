@@ -597,7 +597,7 @@ not the one it was given.
 
 #### 2.7.4 Module notes: the seed, the keys, the derivations and the process of `crates/crypto` and `crates/platform`
 
-Each note holds the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor, with stale facts and process references corrected on 2026-12-05; the module doc points here.
+Each note holds the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor, with stale facts corrected on 2026-12-05; the module doc points here.
 
 **Module notes: `crates/crypto/src/account/claim.rs`.**
 
@@ -1439,7 +1439,7 @@ Open points (each is open work, not a decision of this ADR):
 
 ## 5. References
 
-- S2 spike (studio-internal): libsignal `AccountEntropyPool`, `IdentityKeyPair` from 32 bytes, hazards. Code: spike S2 (not in the public tree): `src/lib.rs`, `kat.py`, `Cargo.toml`, `Cargo.lock`.
+- S2 spike (internal report): libsignal `AccountEntropyPool`, `IdentityKeyPair` from 32 bytes, hazards. Code: spike S2 (not in the public tree): `src/lib.rs`, `kat.py`, `Cargo.toml`, `Cargo.lock`.
 - [ADR 0025](0025-device-linking-bundle.md) (devices and linking), [ADR 0002](0002-password-kdf.md) (local key protection), [ADR 0011](0011-identity-signing-domains.md) (identity records).
 - RFC 5869 HKDF (§2.2 salt default, §3.1 salt, §3.2 `info`, appendix A.3): https://www.rfc-editor.org/rfc/rfc5869
 - RFC 7748 X25519 (§5 ladder and masking of the most significant bit of `u`, §5.2 test vector): https://www.rfc-editor.org/rfc/rfc7748

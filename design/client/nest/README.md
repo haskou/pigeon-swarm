@@ -6,7 +6,7 @@
 `nest.figcraft` is the working design file of the client in direction A
 ("Nest"), the look chosen in the HTML prototype
 (`../prototype/`). Open it in FigCraft to work on it; `renders/` holds review
-PNGs. Branch `design/ui-chat-1to1`, outside the board.
+PNGs.
 
 It is a design system, not a set of pictures:
 
@@ -15,13 +15,13 @@ It is a design system, not a set of pictures:
   variable and every text layer uses a text style, so changing a token changes
   the whole file. See-through colours (`teal/bg`, `orange/bg`, `danger/bg`)
   are defined from their base colour.
-- **Icons** are 44 main components (`Icon/<name>`, 24 x 24, stroke 2). They
+- **Icons** are 46 main components (`Icon/<name>`, 24 x 24, stroke 2). They
   are placed as instances and swapped through a `Glyph` property.
 - **Components** are main components and component sets with variant, text,
   boolean and instance-swap properties (button, chip, avatar, left-bar slot,
   chat row, composer, message head, reaction, link card, call row, call
-  button, call tile, and more). Each has a description where the rule is not
-  obvious.
+  button, call tile, the not-built-yet marker, and more). Each has a description
+  where the rule is not obvious.
 - **Screens** contain only instances, tokens and styles. Editing a main
   component updates every screen.
 
@@ -38,9 +38,9 @@ Pages: `Tokens`, `Icons`, `Components`, then one page per part of the journey:
   numbers differ, linking, linked) and on the existing one (scan, confirm to
   send, safety number, numbers differ, linked).
 - `Contacts`: empty home, add a contact, who is this, first message, incoming
-  request.
+  request, and the first-release frames (see "The first macOS release").
 - `Chat`: conversation, attach photos, link preview, photo viewer, stickers,
-  emoji.
+  emoji, and the first-release frames (see "The first macOS release").
 - `Security`: chat details, verify, keys and devices, keys changed, three
   networks.
 - `Calls`: calling, incoming, in a call, deafened, video, sharing your screen,
@@ -52,7 +52,12 @@ Pages: `Tokens`, `Icons`, `Components`, then one page per part of the journey:
   device removed, this device was removed, security and recovery, check my
   paper copy (type, right, does not match), change password (form, compromised
   ticked, confirm, replacing keys, keys changed, quick change done), if your
-  seed may be exposed, my networks.
+  seed may be exposed, node, my networks. The settings menu has five items:
+  My account, Devices, Security and recovery, My networks and Node. "Voice
+  and video" is part of the call proposal and shows only on its own page.
+- `Profile`: edit your profile, picture too large, your username (and every
+  refusal of a username), publish in a network (and every refusal), profile
+  popover, full profile, picture sizes.
 - `Phone`: welcome, chats, add a contact, conversation, stickers, chat details,
   keys changed, incoming call, call deafened, video call, call muted, the
   sound sheet of a call, voice and video settings (390 x 844).
@@ -61,28 +66,194 @@ Pages: `Tokens`, `Icons`, `Components`, then one page per part of the journey:
 - `First run states`, `Unlock states`, `Link states`, `Settings states`,
   `Phone states`: see the next section.
 
-## Account flows and the approved designs
+## Account flows
 
-The account flows (`_nest/flows.py`) redraw the approved flows of
-`design/client/flows/` in the Nest look, with the approved words taken from
-`design/client/_build/strings.py`. `flows.py` draws the main path of each
-flow; `states.py` draws every other approved state on the pages `First run
-states`, `Unlock states`, `Link states`, `Settings states` and `Phone states`:
-refusals, waits, confirmations, key store and memory faults, the interrupted
-password change, the text code, the profile popover and full profile.
+The account flows (`_nest/flows.py`) draw the flows of `design/client/flows/`
+in the Nest look, with the words of `design/client/_build/strings.py`.
+`flows.py` draws the main path of each flow; `states.py` draws every other state
+on the pages `First run states`, `Unlock states`, `Link states`, `Settings
+states`, `Profile` and `Phone states`: refusals, waits, confirmations, key store
+and memory faults, the interrupted password change, the text code, the
+profile popover and the full profile. Each frame keeps the screen id of the
+flow it draws (`CA-` first run, `UL-` unlock and restore, `LN-`/`LE-` linking,
+`RD-`/`DL-` devices, `SR-` security, `CP-` password, `SE-` seed exposure,
+`PF-` profile, `ND-` node; `M` on the phone).
 
-Not redrawn, on purpose: the "scrolled to the bottom" duplicates (a FigCraft
-frame here grows with its content), the image size sheet (`PF-05`), and the
-profile popover inside a community (`PF-02c`; communities are outside this
-branch). On the phone the states drawn are the ones the approved mobile pages
-had as their own screens, not a phone copy of every desktop state.
+Not drawn, on purpose: the "scrolled to the bottom" duplicates (a FigCraft
+frame here grows with its content) and the profile popover inside a community
+(communities are outside this file). On the phone the states drawn are the
+ones that have their own screen there, not a copy of every desktop state.
 
-Two things differ from the approved flows:
+Two things differ from the flows:
 
 - Setup has five steps, not four: "How people see you" (display name and
   username, `internal/design/username.md`) is step 5, after the seed check.
-- The first-run welcome keeps the approved title, body and buttons, with two
+- The first-run welcome keeps the title, body and buttons of the flow, with two
   of the three value points as chips.
+
+## Security rules the frames follow
+
+The claims `SEC-01` to `SEC-52` in `design/client/NOTES.md`, section 4, bind
+the Nest frames as they bound the flows they come from. The rules that
+decide how a frame is drawn:
+
+- **A secret is masked.** A field that takes the recovery seed (restore, check
+  my paper copy) shows dots and ends in a Show control; Hide appears after Show.
+  The seed never appears in clear unless the person chose Show, and no error
+  repeats a character of it.
+- **After a failed send, secret fields are empty** and the button waits until
+  they are filled again. A local mistake (two new passwords that differ) keeps
+  the fields.
+- **The seed screen has no way back.** On the steps that show or check the seed
+  there is no Back arrow: Cancel setup opens the stop dialog, and the dialog
+  stands on an opaque backdrop with nothing behind it. A screen that cannot be
+  left while it works (replacing keys) has neither Back nor Cancel.
+- **The safe action comes first and has the focus** in a dialog that cannot be
+  undone: Cancel in a removal or a confirmation, Keep going in the stop dialog.
+- **A changed key says what is true.** The mark appears only when there is proof
+  that the contact's old key signed conflicting keys, so the key may have been
+  stolen or broken. Linking another device or restoring an account keeps the key and never causes it.
+  A verified contact has sending paused; an unverified one gets a warning and
+  can still be written to.
+- **A search by name shows who is who.** Results are never preselected, each one
+  says Not verified and shows its fingerprint, and no result has a badge or a
+  mark next to its name. The search names the network it looks in.
+- **Publishing a username is a choice per network.** Nothing is published by
+  default, and a network joined later starts as not published.
+- **A device with no key store keeps a banner under the title bar on every
+  screen.** It cannot be closed.
+- **No control on the security page changes the protection of the device.**
+- **The refusal sheets** show the name of each refusal in the code as a grey
+  note to developers. That name is never shown to people.
+- **Accepting a request cannot be undone, and the screens say so.** The node
+  does not block (ADR 0021, section 2.6.1), so nothing in the first release takes
+  back the permission to write that an accepted person received. Block is drawn with
+  the not-built-yet marker, and the request says "You cannot undo this".
+  Delete says the person can still write to you.
+- **A request with changed keys cannot be accepted until the numbers match.**
+  Accept is off and Compare number is the main action; nothing else turns it on.
+
+Where a frame goes beyond the claims: a request has a local "Not now". The
+remedy sentence of a changed key ("compare the number again") is not yet
+written in ADR 0025, section 10.
+
+## The not-built-yet marker
+
+`Todo marker` (`_nest/components.py`) shows that a part is drawn but not built.
+It is an icon and the words "Not built yet", so it never relies on colour. It
+has two kinds: `inline`, a small pill on or beside one control, and `panel`, a
+card that covers a whole panel with one line of detail. Each has a `default`
+and a keyboard `focus` state (white ring). Its text meets 4.5:1 and its ring
+3:1; the pairs are in the contrast list and the build stops when one fails.
+Screens place it with `components.todo(key, kind, ...)`; the key names the part
+in the layer and is not shown.
+
+## The first macOS release
+
+The first macOS client is text-only: one-to-one chat, contacts and the account
+screens, with no communities, calls, photos, stickers or emoji. The older
+frames of `Contacts` and `Chat` keep the full look for later releases. The
+frames below are the first-release set, drawn from the same components; they
+use a shell with a left bar that has only the home button, a conversation list
+with text previews, and a user panel whose settings button opens a menu.
+
+- `Contacts`, entry points: user menu (My account, Devices, Security and
+  recovery, Node), username not published, publish my username, username
+  published, username change refused.
+- `Contacts`, adding people: add by username, add by pasting a card (with the
+  card shown as a QR code and as text), card refused, username not found, who
+  is this with the safety number.
+- `Contacts`, people you know: contact list, contact details (not verified,
+  verified, keys changed for a verified contact, keys changed for an unverified
+  contact), compare numbers, numbers do not match, rename, delete,
+  unreadable contact. Block is on the contact details with the marker.
+- `Contacts`, message requests: message request (Accept, Not now, Block with the marker),
+  request with changed keys (Accept stays off until the numbers match). Not now
+  keeps the request in the list and tells the sender nothing.
+- `Contacts`, refusals: one sheet each for adding a contact card, finding a
+  person, comparing numbers, accepting a request and publishing a username.
+  Every typed refusal has its own words and says what to do next.
+- `Chat`: conversation (text only, links as plain text), older messages
+  loading, delivery states (waiting to send, sent, delivered, not delivered
+  with Try again), empty conversation, chat details, keys changed (verified
+  contact: sending paused; unverified contact: a warning and the composer
+  stays on), unreadable contact (sending refused, composer off).
+
+A part that a later release builds carries the not-built-yet marker; a part
+that nothing builds is not drawn. A part that protects the person is never
+only a marker.
+
+| Control | Page | Todo key | Security control |
+| --- | --- | --- | --- |
+| Scan a contact code with the camera | Contacts: add a contact | `contact-qr-scan` | no |
+| Reset a contact that cannot be read | Contacts: contact list, unreadable contact | `contact-unreadable` | no |
+| Block a contact | Contacts: contact details, message request | `contact-block` | no |
+| Use another node | Settings: node, node change | `node-change` | no |
+| Join a network | Settings: my networks | `join-network` | no |
+
+The reset is a recovery step, not the protection. The protection is the refusal:
+a contact that cannot be read is treated as never verified, and sending to it
+is refused (the Chat frame "unreadable contact" shows the composer off). The
+contact stays listed as "Cannot be read" and has to be verified again after a
+reset.
+
+Block carries the marker in the first release, because the node cannot block
+yet. A contact receives the permission to write to you when you accept, and
+nothing in this release takes it back: the request says accepting cannot be
+undone. Delete removes the contact from the list and says it does not stop the
+person writing to you.
+
+Not drawn in the first release, with no marker: voice and video calls, photos
+and the photo viewer, link previews (a link stays plain text), stickers, emoji,
+reactions, reply quotes, the typing line, unread badges, system notifications,
+the "Photos, files and links" and "Notifications" rows of the details panel,
+the "Voice and video" item of the settings menu, and the communities and
+add-network buttons of the left bar.
+
+## Keyboard and focus
+
+- **Focus is drawn for every control**: a 2 px white ring outside it, 2 px away,
+  never removed. The `Components` page draws it for buttons (primary, neutral,
+  ghost, danger, link), icon buttons, chat rows, person rows, menu rows,
+  settings items, radio cards, segments, switches, checkboxes, fields and the
+  not-built-yet marker. A text link is underlined, so it is not told apart by
+  colour alone.
+- **Tab order is the visual order.** In the shell: the home button, search, the
+  new message button, the chat rows, the page's main action, its list, the
+  details panel, then the settings button of the user panel. In settings: the
+  menu items, Back to chats, then the content.
+- **A dialog traps focus.** The first stop is the first field or the safest
+  action. In a removal the first stop is the password; in a confirmation that
+  cannot be undone the safe action comes before the red one. Esc closes a
+  dialog, a popover and the full profile, a click outside closes the popover,
+  and focus goes back to what opened it. The full profile also has a Close
+  button.
+- **Segments and menus** move with the arrow keys.
+- **A not-built-yet marker is a tab stop** named "Not built yet: <name of the
+  control>". The control beside it is disabled for assistive technology,
+  described by the marker, and does nothing. The control and its marker are two
+  siblings in a row, never one inside the other.
+- **Names for icon-only controls**: User settings, Chat details, Send, New
+  message, Add a contact, Close, Back, Home, Attach, Stickers, Emoji, Voice call,
+  Video call, Previous and Next. Each is also shown as a tooltip.
+- **A disabled button** is exempt from the contrast rule, but the sentence that
+  says why it is off is full contrast text.
+
+## Text size and window size
+
+- Buttons, chips, the marker and segments have a minimum height and padding.
+  Their labels wrap, never clip, and the text scales to 200 %.
+- The smallest window is 960 x 640. The frames are drawn at 1440 x 900. Below
+  1100 px wide the details panel opens over the list instead of beside it.
+- A control that is only an icon is at least 36 px square on a desktop and 44 px
+  on a phone.
+
+## Sample data
+
+Sam's account number (`4HTD 9P2K XW6M R3QA`) is the same 16 characters as the
+suffix of his username (`sam#4HTD-9P2K-XW6M-R3QA`). The device name "Tablet" in
+the device-linked frames is a placeholder: the name shown there must come from
+data the new device cannot choose.
 
 ## Calls
 
@@ -111,9 +282,9 @@ Two things differ from the approved flows:
 - Device names stay on the device; the other side is never told which
   microphone or camera is in use.
 
-These screens are a proposal until the call design is fixed (calls spike, call
-ADR): which noise reduction is used, and whether a platform can list and
-switch devices as drawn, are open.
+These screens are a proposal until the call design is fixed: which noise
+reduction is used, and whether a platform can list and switch devices as
+drawn, are open.
 
 ## A colour for every person
 

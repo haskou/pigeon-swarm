@@ -10,11 +10,11 @@ E = "client/nest/assets/"
 
 
 def _btn(kind, state, small=False):
-    fill = {"primary": "brand", "neutral": "bg/raised", "ghost": None, "danger": None, "go": "call/go", "end": "call/end"}[kind]
-    color = {"primary": "text/on-brand", "neutral": "text/1", "ghost": "text/brand", "danger": "danger"}.get(kind, "text/on-brand")
+    fill = {"primary": "brand", "neutral": "bg/raised", "ghost": None, "danger": None, "link": None, "go": "call/go", "end": "call/end"}[kind]
+    color = {"primary": "text/on-brand", "neutral": "text/1", "ghost": "text/brand", "link": "text/brand", "danger": "danger"}.get(kind, "text/on-brand")
     if state == "disabled":
         fill, color = "bg/raised", "text/3"
-    return F("", IC("phone", 17, color), T("Send request", "support/strong" if small else "body/strong", color, name="Label"),
+    return F("", IC("phone", 17, color), T("Send request", "support/strong" if small else "body/strong", color, name="Label", underline=kind == "link"),
              h=34 if small else 42, pad=(0, 14 if small else 18), gap=8, main="center", cross="center", r="radius/pill", fill=fill,
              stroke="border/focus" if state == "focus" else None, sw=2, sa="outside", opacity=.7 if state == "disabled" else None)
 
@@ -42,13 +42,14 @@ def _slot(state):
 
 def _row(state):
     unread = state == "unread"
+    ring = dict(stroke="border/focus", sw=2, sa="outside") if state == "focus" else {}
     return F("", X("Avatar", {"Size": "40"}, name="Avatar"),
              F("Who", T("Alice Martin", "body/strong", name="Name", w="fill", lines=1),
                T("See you at six", "support", "text/1" if unread else "text/3", name="Preview", w="fill", lines=1), d="v", w="fill"),
              F("End", T("18:03", "time", "text/3", name="Time"), X("Badge", {"Count": "3"}, name="Unread") if unread else None,
                d="v", gap=4, cross="max"),
              w=288, pad=(8, 10), gap=12, cross="center", r="radius/sm",
-             fill={"hover": "bg/hover", "open": "bg/active"}.get(state))
+             fill={"hover": "bg/hover", "open": "bg/active"}.get(state), **ring)
 
 
 def _callbtn(kind):
@@ -67,19 +68,44 @@ def _tile(state):
              stroke="teal" if state == "talking" else None, sw=3)
 
 
+def _todo(kind, state):
+    """The marker for a part that is not built yet: an icon and words, never colour alone."""
+    ring = dict(stroke="border/focus", sw=2, sa="outside") if state == "focus" else dict(stroke="border/strong")
+    if kind == "inline":
+        return F("", IC("build", 14, "text/1"), T("Not built yet", "label", "text/1", name="Label"), h=24, pad=(0, 10), gap=6, cross="center",
+                 r="radius/pill", fill="bg/raised", **ring)
+    return F("", F("Badge", IC("build", 22, "text/1"), w=40, h=40, r="radius/pill", fill="bg/field", main="center", cross="center"),
+             F("Words", T("Not built yet", "body/strong", "text/1", name="Label", w="fill"),
+               T("This part is not available in this version.", "support", "text/2", name="Detail", w="fill"), d="v", w="fill", gap=2),
+             w=420, pad=(14, 16), gap=14, cross="center", r="radius/md", fill="bg/raised", **ring)
+
+
+def todo(key, kind="inline", *, label=None, detail=None, w=None, at=None, state="default"):
+    """Place the marker on a screen. `key` names the part in the layer (`Todo: <key>`); it is never shown.
+    `kind`: "inline" sits on or next to one control, "panel" covers a whole panel (give `w`)."""
+    props = {"Kind": kind, "State": state}
+    if label:
+        props["Label"] = label
+    if detail and kind == "panel":
+        props["Detail"] = detail
+    return X("Todo marker", props, name=f"Todo: {key}", w=w, at=at)
+
+
 def define(d):
     """Lay the components out on the current page and register them in `d.comps`."""
     y = 40
     d.component("Button", [(f"Kind={k}, State={s}", _btn(k, s)) for k, s in
-                           [("primary", "default"), ("primary", "focus"), ("primary", "disabled"), ("neutral", "default"),
-                            ("ghost", "default"), ("danger", "default"), ("go", "default"), ("end", "default")]],
-                [("Label", "text", "Send request", "Label"), ("Icon", "boolean", False, "Icon"), ("Glyph", "instanceSwap", None, "Icon")], 40, y, 190, "One primary button per screen. Focus is a white ring.")
+                           [("primary", "default"), ("primary", "focus"), ("primary", "disabled"), ("neutral", "default"), ("neutral", "focus"),
+                            ("ghost", "default"), ("ghost", "focus"), ("danger", "default"), ("danger", "focus"), ("link", "default"), ("link", "focus"),
+                            ("go", "default"), ("end", "default")]],
+                [("Label", "text", "Send request", "Label"), ("Icon", "boolean", False, "Icon"), ("Glyph", "instanceSwap", None, "Icon")], 40, y, 190, "One primary button per screen. Every control has a focus state: a 2 px white ring outside it. Link is underlined, so it never relies on colour.")
     y += 130
-    d.component("Button small", [(f"Kind={k}", _btn(k, "default", True)) for k in ("neutral", "primary")],
+    d.component("Button small", [(f"Kind={k}", _btn(k, "default", True)) for k in ("neutral", "primary", "link")],
                 [("Label", "text", "Call back", "Label"), ("Icon", "boolean", True, "Icon"), ("Glyph", "instanceSwap", None, "Icon")], 40, y, 170)
     d.component("Icon button", [("State=default", F("", IC("phone"), w=36, h=36, r="radius/sm", main="center", cross="center")),
-                                ("State=hover", F("", IC("phone", color="text/1"), w=36, h=36, r="radius/sm", main="center", cross="center", fill="bg/hover"))],
-                [("Glyph", "instanceSwap", None, "Icon")], 460, y, 70, "36 px on desktop; resize the instance to 44 px on a phone.")
+                                ("State=hover", F("", IC("phone", color="text/1"), w=36, h=36, r="radius/sm", main="center", cross="center", fill="bg/hover")),
+                                ("State=focus", F("", IC("phone", color="text/1"), w=36, h=36, r="radius/sm", main="center", cross="center", stroke="border/focus", sw=2, sa="outside"))],
+                [("Glyph", "instanceSwap", None, "Icon")], 460, y, 70, "36 px on desktop; resize the instance to 44 px on a phone. Every icon-only control has a name for assistive technology.")
     d.component("Badge", [(None, F("", T("3", "badge", "text/on-orange", name="Count"), h=20, pad=(0, 6), r="radius/pill", fill="orange",
                                    main="center", cross="center", stroke="bg/rail", sw=0))],
                 [("Count", "text", "3", "Count")], 700, y)
@@ -102,7 +128,7 @@ def define(d):
     d.add("image.place", {"path": LOGO, "target": d.comps["Rail home"], "mode": "fill"})
     d.component("Rail add", [(None, F("", IC("plus", 20, "teal"), w=48, h=48, r="radius/slot", stroke="border/strong", sw=2, main="center", cross="center"))], [], 580, y)
     y += 140
-    d.component("Chat row", [(f"State={s}", _row(s)) for s in ("default", "hover", "open", "unread")],
+    d.component("Chat row", [(f"State={s}", _row(s)) for s in ("default", "hover", "open", "unread", "focus")],
                 [("Name", "text", "Alice Martin", "Name"), ("Preview", "text", "See you at six", "Preview"), ("Time", "text", "18:03", "Time")], 40, y, 320)
     y += 140
     d.component("Find", [(None, F("", IC("search", 16, "text/3"), T("Find or start a chat", "support", "text/3", name="Placeholder"), w=280, h=38,
@@ -173,6 +199,7 @@ def _field(state):
     edge = {"empty": "border/field", "filled": "border/field", "focus": "border/focus", "error": "danger", "disabled": "border/strong"}[state]
     return F("", T("Display name", "support/strong", "text/2", name="Label"),
              F("Input", IC("search", 16, "text/3"), T("How friends see you" if state == "empty" else "Sam Rivera", "body", "text/3" if state == "empty" else "text/1", name="Value", w="fill"),
+               T("Show", "support/strong", "text/brand", name="Reveal", underline=True),
                w="fill", h=46, pad=(0, 14), gap=8, cross="center", r="radius/sm", fill=None if state == "disabled" else "bg/field", stroke=edge,
                sw=2 if state in ("focus", "error") else 1),
              T("You can change it any time.", "support", "danger" if state == "error" else "text/3", name="Help", w="fill"), d="v", gap=6, w=300)
@@ -185,54 +212,61 @@ def _note(kind):
              w=420, pad=(12, 14), gap=10, r="radius/sm", fill={"info": "bg/hover", "warn": "orange/bg", "danger": "danger/bg"}[kind])
 
 
-def _radio(on):
+def _radio(state):
+    on = state == "on"
     dot = F("Dot", F("Mark", d=None, w=8, h=8, r=4, fill="text/brand") if on else None, w=18, h=18, r="radius/pill", stroke="text/brand" if on else "text/3", sw=2,
             main="center", cross="center")
     return F("", dot, F("Words", T("People can find me by name", "body/strong", name="Title", w="fill"),
                         T("Searching for your name in a network you are in shows you.", "support", "text/3", name="Text", w="fill"), d="v", w="fill"),
-             w=420, pad=(12, 14), gap=12, r="radius/sm", stroke="brand" if on else "border/soft", fill="bg/active" if on else None)
+             w=420, pad=(12, 14), gap=12, r="radius/sm", stroke="border/focus" if state == "focus" else "brand" if on else "border/soft", sw=2 if state == "focus" else 1,
+             sa="outside" if state == "focus" else "inside", fill="bg/active" if on else None)
 
 
 def more(d, y):
     """Components of the first-run, contact, security and settings screens."""
     d.component("Field", [(f"State={s}", _field(s)) for s in ("empty", "filled", "focus", "error", "disabled")],
                 [("Label", "text", "Display name", "Label"), ("Value", "text", "Sam Rivera", "Value"), ("Help", "text", "You can change it any time.", "Help"),
-                 ("Show help", "boolean", True, "Help"), ("Icon", "boolean", False, "Icon"), ("Glyph", "instanceSwap", None, "Icon")], 40, y, 340,
-                "The label stays above. An error says what to do. A value that cannot change has a dashed look.")
+                 ("Show help", "boolean", True, "Help"), ("Icon", "boolean", False, "Icon"), ("Glyph", "instanceSwap", None, "Icon"),
+                 ("Reveal", "boolean", False, "Reveal"), ("Reveal label", "text", "Show", "Reveal")], 40, y, 340,
+                "The label stays above. An error says what to do. A secret field is masked and ends in a Show or Hide control; it is never shown in clear by default.")
     y += 170
     d.component("Note", [(f"Kind={k}", _note(k)) for k in ("info", "warn", "danger")],
                 [("Title", "text", "Names are not unique.", "Title"), ("Text", "text", "Check the letters after the #.", "Text"), ("Show title", "boolean", True, "Title"),
                  ("Glyph", "instanceSwap", None, "Icon")], 40, y, 460)
     y += 150
-    d.component("Radio card", [(f"State={s}", _radio(s == "on")) for s in ("off", "on")],
+    d.component("Radio card", [(f"State={s}", _radio(s)) for s in ("off", "on", "focus")],
                 [("Title", "text", "People can find me by name", "Title"), ("Text", "text", "Searching for your name shows you.", "Text")], 40, y, 460)
-    d.component("Segment", [(f"State={s}", F("", T("Username", "support/strong", "text/1" if s == "on" else "text/2", name="Label"), h=32, pad=(0, 14), r="radius/pill",
-                                             fill="bg/raised" if s == "on" else None, main="center", cross="center")) for s in ("off", "on")],
+    d.component("Segment", [(f"State={s}", F("", T("Username", "support/strong", "text/1" if s in ("on", "focus") else "text/2", name="Label"), h=32, pad=(0, 14), r="radius/pill",
+                                             fill="bg/raised" if s == "on" else None, main="center", cross="center",
+                                             stroke="border/focus" if s == "focus" else None, sw=2, sa="outside")) for s in ("off", "on", "focus")],
                 [("Label", "text", "Username", "Label")], 1000, y, 130)
     y += 150
     d.component("Person", [(f"State={s}", F("", X("Avatar", {"Size": "40"}, name="Avatar"),
-                                            F("Who", T("Alice Martin", "body/strong", name="Name", w="fill"), T("alice#K7Q2-M9XD-3F6T-HW48", "code/small", "text/3", name="Username", w="fill"), d="v", w="fill"),
+                                            F("Who", T("Alice Martin", "body/strong", name="Name", w="fill"), T("alice#K7Q2-M9XD-3F6T-HW48", "code/small", "text/2", name="Username", w="fill"), d="v", w="fill"),
                                             IC("chev", 16, "text/3", layer="Chevron"), w=420, pad=(10, 12), gap=12, cross="center", r="radius/sm",
-                                            fill="bg/active" if s == "selected" else None)) for s in ("default", "selected")],
+                                            fill="bg/active" if s == "selected" else None,
+                                            stroke="border/focus" if s == "focus" else None, sw=2, sa="outside")) for s in ("default", "selected", "focus")],
                 [("Name", "text", "Alice Martin", "Name"), ("Username", "text", "alice#K7Q2-M9XD-3F6T-HW48", "Username")], 40, y, 460)
     y += 130
     d.component("Menu row", [(f"Kind={k}", F("", IC("shield", 18, c), F("Words", T("Verify Alice", "body", c if k == "danger" else "text/1", name="Title", w="fill"),
                                                                        T("Compare a number, once", "time", "text/3", name="Sub", w="fill"), d="v", w="fill"),
-                                             IC("chev", 16, "text/3", layer="Chevron"), w=304, pad=(11, 14), gap=12, cross="center"))
-                             for k, c in (("default", "text/2"), ("danger", "danger"))],
+                                             IC("chev", 16, "text/3", layer="Chevron"), w=304, pad=(11, 14), gap=12, cross="center",
+                                             stroke="border/focus" if k == "focus" else None, sw=2, sa="inside"))
+                             for k, c in (("default", "text/2"), ("danger", "danger"), ("focus", "text/2"))],
                 [("Title", "text", "Verify Alice", "Title"), ("Sub", "text", "Compare a number, once", "Sub"), ("Show sub", "boolean", True, "Sub"),
                  ("Chevron", "boolean", True, "Chevron"), ("Glyph", "instanceSwap", None, "Icon")], 40, y, 340)
     d.component("Settings item", [(f"State={s}", F("", T("My networks", "body/strong" if s == "on" else "body", "text/1" if s == "on" else "text/2", name="Label", w="fill"),
-                                                   w=256, pad=(9, 12), r="radius/sm", fill="bg/active" if s == "on" else None)) for s in ("default", "on")],
+                                                   w=256, pad=(9, 12), r="radius/sm", fill="bg/active" if s == "on" else None,
+                                                   stroke="border/focus" if s == "focus" else None, sw=2, sa="outside")) for s in ("default", "on", "focus")],
                 [("Label", "text", "My networks", "Label")], 760, y, 290)
     y += 130
     d.component("Hold bar", [(None, F("", IC("alert", 22, "danger"),
-                                      F("Words", T("Alice’s security keys changed", "body/strong", name="Title", w="fill"),
-                                        T("Sending is paused until you compare the number with her again.", "support", "text/2", name="Text", w="fill"), d="v", w="fill"),
+                                      F("Words", T("Alice’s key may have been stolen or broken", "body/strong", name="Title", w="fill"),
+                                        T("Sending is paused. Talk to her outside Pigeon Swarm before you trust this chat.", "support", "text/2", name="Text", w="fill"), d="v", w="fill"),
                                       X("Button small", {"Kind": "primary", "Label": "Compare number", "Icon": False}, name="Action"),
                                       w=700, pad=(14, 16), gap=14, cross="center", r="radius/md", fill="danger/bg", stroke="danger/edge"))],
-                [("Title", "text", "Alice’s security keys changed", "Title"), ("Text", "text", "Sending is paused until you compare the number again.", "Text")], 40, y,
-                note="Sending stops. One button says what to do.")
+                [("Title", "text", "Alice’s key may have been stolen or broken", "Title"), ("Text", "text", "Sending is paused. Talk to her outside Pigeon Swarm.", "Text")], 40, y,
+                note="Shown for a verified contact whose key changed: sending stops. An unverified contact gets a warning and can still be written to. One button says what to do.")
     y += 140
     d.component("Nudge", [(None, F("", IC("shield", 16, "orange"), T("You have not checked that this is really Alice.", "support", "text/2", name="Text"),
                                    X("Button small", {"Label": "Verify", "Icon": False}, name="Action"), h=50, pad=(0, 8, 0, 14), gap=12, cross="center", r="radius/pill", fill="orange/bg"))],
@@ -249,10 +283,16 @@ def more(d, y):
                 [("Name", "text", "USB headset", "Name"), ("Sub", "text", "System default", "Sub"), ("Show sub", "boolean", False, "Sub")], 40, y, 340,
                 "One microphone, speaker or camera in a list. The one in use is marked.")
     d.component("Switch", [(f"State={s}", F("", F("Knob", d=None, w=18, h=18, r=9, fill="text/on-brand" if s == "on" else "text/2", at=(19 if s == "on" else 3, 3)), d=None, w=40, h=24,
-                                            r="radius/pill", fill="brand" if s == "on" else "bg/raised", stroke=None if s == "on" else "border/strong")) for s in ("off", "on")], [], 760, y, 60)
+                                            r="radius/pill", fill="brand" if s == "on" else "bg/raised", stroke="border/focus" if s == "focus" else None if s == "on" else "border/strong",
+                                            sw=2 if s == "focus" else 1, sa="outside" if s == "focus" else "inside")) for s in ("off", "on", "focus")], [], 760, y, 60)
     y += 130
     d.component("Checkbox", [(f"State={s}", F("", F("Box", IC("check", 14, "text/on-brand", layer="Check") if s == "on" else None, w=22, h=22, r=6, fill="brand" if s == "on" else None,
                                                     stroke=None if s == "on" else "text/3", sw=2, main="center", cross="center"),
-                                              T("I have written down all 16 groups in order.", "body", name="Label", w="fill"), w=420, gap=12)) for s in ("off", "on")],
+                                              T("I have written down all 16 groups in order.", "body", name="Label", w="fill"), w=420, gap=12,
+                                              stroke="border/focus" if s == "focus" else None, pad=4 if s == "focus" else 0, sw=2)) for s in ("off", "on", "focus")],
                 [("Label", "text", "I have written down all 16 groups in order.", "Label")], 40, y, 460, "A promise the person makes before a step that cannot be undone.")
+    y += 130
+    d.component("Todo marker", [(f"Kind={k}, State={s}", _todo(k, s)) for k in ("inline", "panel") for s in ("default", "focus")],
+                [("Label", "text", "Not built yet", "Label"), ("Detail", "text", "This part is not available in this version.", "Detail")], 40, y, 460,
+                "Marks a part that is drawn but not built. Inline sits on or beside one control; panel covers a whole panel. An icon and words, so it never relies on colour. Focus is a white ring.")
     return y + 140

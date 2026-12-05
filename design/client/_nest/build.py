@@ -26,9 +26,12 @@ import screens  # noqa: E402
 from kit import Doc, F, T  # noqa: E402
 from tokens import COLORS, CONTRAST, RADIUS, SPACE, TEXT, check_contrast, flat_hex, ratio  # noqa: E402
 
-PAGES = [("First run", flows.first_run), ("Unlock and restore", flows.unlock_screens), ("Link a device", flows.link_screens), ("First run states", states.first_run_states), ("Unlock states", states.unlock_states), ("Link states", states.link_states), ("Contacts", screens.contact_screens), ("Chat", screens.chat_screens),
-         ("Security", screens.security_screens), ("Calls", calls.all_screens), ("Settings", flows.settings_screens),
-         ("Phone", lambda: screens.place(screens.mobile_screens() + calls.phone_screens())), ("Phone flows", flows.phone_screens), ("Settings states", states.settings_states), ("Phone states", states.phone_states)]
+PAGES = [("First run", lambda: flows.ids(flows.first_run())), ("Unlock and restore", lambda: flows.ids(flows.unlock_screens())), ("Link a device", lambda: flows.ids(flows.link_screens())),
+         ("First run states", lambda: flows.ids(states.first_run_states())), ("Unlock states", lambda: flows.ids(states.unlock_states())), ("Link states", lambda: flows.ids(states.link_states())),
+         ("Contacts", screens.contact_screens), ("Chat", screens.chat_screens), ("Security", screens.security_screens), ("Calls", calls.all_screens),
+         ("Settings", lambda: flows.ids(flows.settings_screens())), ("Phone", lambda: screens.place(screens.mobile_screens() + calls.phone_screens())),
+         ("Phone flows", lambda: flows.ids(flows.phone_screens())), ("Settings states", lambda: flows.ids(states.settings_states())), ("Profile", lambda: flows.ids(states.profile_screens())),
+         ("Phone states", lambda: flows.ids(states.phone_states()))]
 DESIGN = os.path.abspath(os.path.join(HERE, "..", ".."))
 OUT = "client/nest"
 CLI = shutil.which("figcraft-cli")
@@ -127,6 +130,8 @@ def main():
         for screen in make():
             d.emit(screen)
     d.add("page.select", {"index": 0})
+    # An earlier build may have drawn other frames: start the review PNGs from an empty folder.
+    shutil.rmtree(os.path.join(DESIGN, OUT, "renders"), ignore_errors=True)
     os.makedirs(os.path.join(DESIGN, OUT, "renders"), exist_ok=True)
     d.save(os.path.join(DESIGN, OUT, "nest.script.json"))
     cli("run", f"{OUT}/nest.script.json", "--out", f"{OUT}/nest.figcraft", "--automation-write-root", DESIGN,

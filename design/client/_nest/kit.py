@@ -22,9 +22,9 @@ def F(name, *kids, d="h", w="hug", h="hug", gap=0, pad=0, fill=None, stroke=None
                 wrap=wrap, x=x, y=y, sa=sa)
 
 
-def T(text, style="body", color="text/1", name=None, w="hug", align="left", lines=None, opacity=None, at=None):
+def T(text, style="body", color="text/1", name=None, w="hug", align="left", lines=None, opacity=None, at=None, underline=False):
     return dict(t="text", name=name or text[:28], text=text, style=style, color=color, w=w, align=align, lines=lines,
-                opacity=opacity, at=at)
+                opacity=opacity, at=at, underline=underline)
 
 
 def IC(name, size=20, color="text/2", layer=None, at=None):
@@ -178,7 +178,10 @@ class Doc:
         self._place(props, s)
         if parent is not None:
             params["parent"] = parent
-        return self.R(self.add("node.create", params), "id")
+        ref = self.R(self.add("node.create", params), "id")
+        if s["underline"]:  # after the text style: applying a style clears a decoration
+            self.add("node.set", {"ids": [ref], "textDecoration": "underline"})
+        return ref
 
     def _inside(self, ref, layer):
         return self.R(self.add("node.find", {"root": ref, "name": layer, "limit": 1}), "ids/0")

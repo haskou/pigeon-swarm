@@ -92,6 +92,13 @@ CONTRAST = [(f"{f} on {b}", f, b, None, 4.5) for b in ("bg/rail", "bg/panel", "b
     ("on call button icon", "text/on-light", "call/on", None, 3),
     ("field edge on panel", "border/field", "bg/panel", None, 3), ("focus ring on chat", "border/focus", "bg/chat", None, 3),
     ("talking ring on stage", "teal", "bg/stage", None, 3),
+    ("not built yet label", "text/1", "bg/raised", None, 4.5), ("not built yet detail", "text/2", "bg/raised", None, 4.5),
+    ("not built yet icon on badge", "text/1", "bg/field", None, 4.5), ("focus ring on the marker", "border/focus", "bg/raised", None, 3),
+    ("focus ring on panel", "border/focus", "bg/panel", None, 3),
+    ("link on field", "text/brand", "bg/field", None, 4.5), ("link on raised", "text/brand", "bg/raised", None, 4.5),
+    ("handle on a selected row", "text/2", "bg/active", "bg/chat", 4.5), ("name on a selected row", "text/1", "bg/active", "bg/chat", 4.5),
+    ("focus ring on field", "border/focus", "bg/field", None, 3), ("focus ring on rail", "border/focus", "bg/rail", None, 3),
+    ("focus ring on a selected row", "border/focus", "bg/active", "bg/panel", 3), ("focus ring on raised", "border/focus", "bg/raised", None, 3),
 ] + [(f"initial on avatar/{i}", "text/on-brand", f"avatar/{i}", None, 4.5) for i in range(1, 6)]
 
 

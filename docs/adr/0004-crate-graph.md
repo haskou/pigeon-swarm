@@ -231,6 +231,48 @@ does: `rusqlite` with `bundled-sqlcipher-vendored-openssl` makes `libsqlite3-sys
    nothing. The lock is unified over the workspace and cannot say which crate enabled a feature, so a second check
    refuses a member that enables the feature without an entry of its own. A malformed or stale entry stops the guard
    (exit 2); it is never a pass.
+5. **No third group for the desktop client (decided 2026-12-05; not built yet).** `pigeon-client` takes its UI runtime
+   from Dioxus 0.7.10, the version of ADR 0007. The crates.io release of `dioxus-desktop` 0.7.10 was measured on a
+   scratch copy of the workspace (`cargo tree -p pigeon-client -e normal,build --target all`, then
+   `metadata_check.py`): it puts `native-tls`, `ring` and `aws-lc-rs` in the closure of the client, through
+   `tungstenite`, whose TLS feature it enables on every target and behind no Cargo feature, and it brings the `image`
+   crate with every codec of its default set (section 7). Its closure is 533 packages over all targets and it adds 326
+   packages to `Cargo.lock`. The client opens no TLS connection, so a third group would excuse a TLS stack that no
+   code path of the client uses, and there is none. The workspace patches `dioxus-desktop` with a copy
+   (`vendor/dioxus-desktop`, through `[patch.crates-io]`, as `vendor/yamux`; its `PIGEON-PATCH.md` lists every changed
+   file and line and the condition under which the copy goes away). The copy makes three changes:
+   - **Code removed.** The dependencies `image`, `infer`, `rfd`, `tray-icon`, `global-hotkey`, `webbrowser` and
+     `dioxus-devtools` go, with the code that names them: the tray icon, the global shortcuts, the native file
+     dialog, the decoding of a window icon, the call that hands an address to the operating system, the hot-reload
+     client and the web inspector.
+   - **Navigation denied by default.** A navigation to an address that is not the app's own is refused unless the
+     application allows it; the release allows it unless the application refuses.
+   - **No socket for the edits.** The release sends every change of the page to the webview over a WebSocket on a
+     TCP listener of the loopback interface (`tungstenite`, with two 256-byte keys from `rand` compared with
+     `subtle`). Any local process, and any page open in a browser on the same machine, can connect to that listener
+     and reach its handshake parser, and everything the client renders crosses the loopback interface in clear. The
+     copy replaces it (`src/edits.rs`): the page asks the custom protocol it is served from for the next batch of
+     changes and the client answers that request when a batch is ready, so the process opens no socket at all. A
+     request is answered only when it comes from the page of that webview (exact path, `GET`, the count header, no
+     `Origin` header or the app's own). `tungstenite`, `rand` 0.9 and `subtle` leave the closure with it.
+
+   Measured with the copy: 413 packages over all targets (201 on macOS), 247 added to `Cargo.lock`,
+   `[transitive-crypto]` reports nothing below `pigeon-client`, and the running process holds no TCP and no UDP socket
+   (`lsof` on macOS, 2026-12-05). `pigeon-client` names `dioxus` with `default-features = false` and the features
+   `macro`, `html`, `signals`, `hooks` and `router`, and `dioxus-desktop` with `default-features = false` and the
+   feature `tokio_runtime`. It never enables the feature `desktop` of `dioxus`, which would switch the default
+   features of `dioxus-desktop` back on (`devtools` among them), and never `devtools`, `logger`, `fullstack`,
+   `server`, `liveview`, `web` or `native`.
+6. **What stays below the UI runtime is not a toolkit, and the client can call none of it.** These packages are in
+   the closure of `pigeon-client` with the copy of item 5. None is on the toolkit list and none is a direct
+   dependency of the client (`[crypto]`), so no client source can name one:
+
+   | Package | Parent below `pigeon-client` | Why it stays |
+   |---|---|---|
+   | `sha2` 0.10.9 with `digest` 0.10.7 | `wry`; `dioxus-router-macro` (build time) | `wry` hashes a script for a content security policy on Android only; the route macro runs at build time. |
+   | `rand` 0.7.3 and 0.8.8 with their `rand_core`, `rand_chacha`, `rand_hc`, `rand_pcg` and `getrandom` 0.1.16 and 0.2.17 | `phf_generator` 0.8.0, 0.10.0 and 0.11.3, below the HTML parser `kuchikiki` that `wry` uses on Linux | Build-time generation of perfect-hash tables. They draw nothing at run time. |
+
+   The UI runtime draws no random number at run time and holds no key: the copy has no socket to protect.
 
 **Consequences.** Adding a native toolkit anywhere but under `pigeon-crypto` fails `just guards` until an
 amendment adds an entry, reviewed as a security change. The feature-unification effect on `Cargo.lock` and the
@@ -241,6 +283,7 @@ hand-written fixtures.
 
 | Topic | Decision |
 |---|---|
+| The UI runtime of the desktop client (section 6 items 5 and 6, section 7; 2026-12-05; not built yet) | No toolkit exception for `pigeon-client`. Dioxus 0.7.10 enters through `dioxus` (`default-features = false`; `macro`, `html`, `signals`, `hooks`, `router`) and `dioxus-desktop` (`default-features = false`; `tokio_runtime`), both pinned exactly; `dioxus-desktop` is the copy `vendor/dioxus-desktop`, because the crates.io release brings `native-tls`, `ring`, `aws-lc-rs` and the `image` codecs behind no Cargo feature and sends every change of the page over a WebSocket on a loopback TCP listener. The copy removes code (no `image`, `infer`, `rfd`, `tray-icon`, `global-hotkey`, `webbrowser`, `dioxus-devtools`), denies navigation outside the app by default, and sends the changes of the page over the app's own custom protocol, so the client process opens no socket for its UI (no `tungstenite`, `rand` 0.9 or `subtle`). One codec exception: `png` below `muda` 0.17.2 for `pigeon-client` (`tools/guards/codec-exceptions.txt`). The copy goes away when a Dioxus release puts those dependencies behind Cargo features and offers an edit transport without a listener |
 | Crypto-library exceptions (section 6; 2026-10-23) | section 13.2 "only `crypto` depends on cryptographic libraries" has two recorded exceptions, nothing else: OpenSSL, vendored by `openssl-src` and linked by `openssl-sys`, below `rusqlite` with the feature `bundled-sqlcipher-vendored-openssl`, enabled by `pigeon-store` alone, for SQLCipher page encryption (store code never calls OpenSSL directly; the SQLCipher and SQLite C sources come from the crate `sqlcipher-src` 420.0.0, which also carries libtomcrypt sources that the native build does not compile, and no new toolkit is linked; the `wasm32` SQLCipher route would compile libtomcrypt and is not built in v1); and the `libp2p` transport toolkits `ring` and `aws-lc-rs` / `aws-lc-sys`, accepted below the `libp2p` facade of `pigeon-node`, `pigeon-libp2p-client` and `pigeon-net`, which records what Noise and QUIC/TLS pull in under the existing facade rule (`ring` is not pure Rust; `aws-lc` is not removed: there is no ring-only TLS provider, and `aws-lc-rs` stays as the only `X25519MLKEM768` source). The guard (`just guards`) walks the dependency closure of every crate but `pigeon-crypto` for cryptographic toolkits (`openssl*`, `boring*`, `aws-lc*`, `ring`, `wolfssl*`, `mbedtls*`, `botan*`, `nettle*`, `gnutls*`, `bssl*`, `s2n-tls*`, `pqcrypto*`, `oqs*`, `secp256k1-sys`, `blst`, `native-tls`, `libsodium-sys*`, `sodiumoxide`) and allows only the entries of an explicit allow-list (`tools/guards/crypto-exceptions.txt`) |
 
 ## 7. The image codec crate `pigeon-image`
@@ -255,6 +298,22 @@ section 14, which adds no I/O because `image` is pure computation. The reasons, 
 "The image codec crate". A second rule of the same script, `[transitive-codec]`, refuses the same
 packages anywhere in the closure of a member other than `pigeon-image` (a member's own dependencies are walked, never
 another member's), so a third-party crate cannot carry a codec into a crate that may not name one.
+
+**One codec below the UI runtime of the desktop client (decided 2026-12-05; not built yet).** The rule exists so
+that no crate but `pigeon-image` decodes a picture that came from outside. The crates.io release of `dioxus-desktop`
+0.7.10 breaks it twice: it depends on `image` 0.25.10 with its default codecs (to decode a window icon), and on
+`muda` 0.17.2, the menu bar, which depends on `png` 0.17.16 on macOS behind no Cargo feature. The copy of section 6
+item 5 removes `image` and the icon code. `muda` stays: on macOS the Edit menu is what makes the paste shortcut reach
+a text field of the webview, and the client needs it for the recovery seed and the contact card. `png` is therefore
+the one codec package left below `pigeon-client`. `muda` uses it as an encoder only (`platform_impl/macos/icon.rs`
+turns the RGBA pixels of a menu icon into PNG bytes for `NSImage`), the client gives the menu no icon, and no client
+source can name `png` (`[codec-dependency]`). The exception is one entry of an allow-list,
+`tools/guards/codec-exceptions.txt`, read by `[transitive-codec]` with the rules of section 6 item 4: the entry names
+the member (`pigeon-client`), the crates.io package directly above the codec with its exact version (`muda` 0.17.2)
+and the codec package (`png`); it excuses that package only below that parent, a package of the same name from git or
+a path excuses nothing, and a malformed or stale entry stops the guard (exit 2). A second entry is an amendment of
+this ADR, reviewed as a security change. The entry goes away when `muda` puts its icon support behind a Cargo
+feature or when the copy of `dioxus-desktop` does.
 
 ## 8. Adding a crate, and the clippy ban list every member carries
 

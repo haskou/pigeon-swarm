@@ -1,18 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0027 — The own-device notice: a change of the account's `DeviceList` that this device did not make
 
-- Status: **Accepted** (designed by the security lead, reviewed by the technical director;
-  project-owner decision, delegated to the security lead; residuals R1 to R6
-  signed in section 4). Custom construction: **no**.
+- Status: **Accepted**. Residuals R1 to R6 are in section 4, each with the date it was accepted.
+  Custom construction: **no**.
   The design adds no wire format, no signed or hashed input and no cryptographic step: it is a local state machine
   over `DeviceList`s that are already verified by the rules of ADR 0011 and ADR 0014 section 2.4. Its store records and
-  the paths that feed it are security-relevant, so their code is reviewed by the security lead (section 7).
+  the paths that feed it are security-relevant, so their code gets a security review (section 7).
 - Closes: the open sentence of the device steps (ADR 0025 section 10), "After a link": how the notice reaches the other devices
-  (own-device sync is Phase 2, §8).
-- Reason (rule 1): project-owner decision (Q4, option A).
-- Coordinates with: the write-key rotation of ADR 0021 section 2.6.1 (in flight: every own-device revoke rotates the mailbox write
-  keys of every remaining device). This ADR does not depend on its final wording (section 2.8).
-- Spec: the limits and stored forms of this ADR are in section 10.
+  (own-device sync is not built, and no milestone is planned yet).
+- Coordinates with: the write-key rotation of ADR 0021 section 2.6.1 (built: every own-device revoke rotates the mailbox write
+  keys of every remaining device). Section 2.8 gives the binding points for this ADR.
+- Values: the limits and stored forms of this ADR are in section 10.
 
 ## 1. Context
 
@@ -23,7 +21,8 @@ for contacts (threat model §2.6). Phishing a user into linking an attacker's de
 a known takeover path (threat model §2.10). Nothing in the design prevents a seed holder from changing the list. What
 the design can do is make sure the owner's own devices **notice** every change they did not make, and tell the user
 what it means: if they did not do it, someone else holds the seed, and only a new account stops them (ADR 0001 section 2.5.2; the
-seed-exposure guidance screen SE-01, a project decision, "Seed exposure: a guidance screen, not a migration").
+seed-exposure guidance screen SE-01, ADR 0001 decision row "Seed exposure: a guidance screen, not a migration"; the
+screen is not built yet and is planned for milestone MMAC, the Mac client milestone).
 
 Facts this design starts from:
 
@@ -39,7 +38,7 @@ Facts this design starts from:
    was added or revoked in between, including a key that was added and later revoked.
 4. **Lists reach a device on many paths**: a fetch, the answers of a publication (`STALE` with `current`), reconcile,
    the linking and recovery fetches, and a list below the held version, whose revocations are still learned (ADR 0011 point 6).
-5. **Own-device sync does not exist in v1** (Phase 2, not built yet). A notice cannot depend on a message from the device
+5. **Own-device sync does not exist in v1** (not built; no milestone is planned yet). A notice cannot depend on a message from the device
    that made the change; an attacker would never send it anyway.
 
 ## 2. Decision
@@ -71,13 +70,13 @@ an equal-version fork, without becoming a way to revive a key or list one. The o
 device refuses an own sibling key that the observed set holds as `revoked`, on receive and on send, as ADR 0011
 point 6.8 requires from the commit of the first verified list that revokes it. The observed set may refuse a key in
 that check; it never admits a key, lists one or signs one, and the holder of an own message still comes from the held
-list alone (a security-lead pick). The held list itself learns only by adoption of a served newer list
+list alone. The held list itself learns only by adoption of a served newer list
 that contains it (ADR 0011 point 4).
 
 **The stored ids decide nothing.** Displacement is judged on each list alone against the fixed anchor of 2.4 (the
 listing id and the baseline tombstone set), never on the ids of the observed set. The smallest id kept per key is
 shown on the device list screen and written into the notices; no rule of this ADR reads it. Lower-id evidence (2.2
-step 2) is kept by the project-owner decision of the first amendment (option A), and its cost, bounded in section 10, buys exactly that: the set shows the id under which a holder that took the
+step 2) is kept, and its cost, bounded in section 10, buys exactly that: the set shows the id under which a holder that took the
 smallest id places each key.
 
 The size of the observed set is bounded in section 10; section 2.6
@@ -126,10 +125,10 @@ There is no second writer of the observed set except the keep of section 2.3. Th
    and the resulting notices are written, in the same transaction as the update of the held list that the same list
    causes (when it causes one). Events are emitted only after the commit (section 2.5).
 
-Paths that must call the step: the fetch at every connect (not built yet) and at every unlock; every answer of a
+Paths that must call the step: the fetch at every connect (not built yet; planned for milestone M2.9) and at every unlock; every answer of a
 fetch that asks several nodes (each answer separately, ADR 0011 point 6.1); the `current` of a `STALE`; every
 list passed to or fetched by reconcile, **before** reconcile signs; the linking fetches (R3 of ADR 0025 section 9.7, the
-wait of §2.8.5) and the recovery fetches; and any later path that receives an own-account list (a relay, a bridge, a
+wait of ADR 0025 section 2.8.5) and the recovery fetches; and any later path that receives an own-account list (a relay, a bridge, a
 contact who hands one back).
 
 **How the fetch paths are held to the step.** An own-account list fetched from a directory node never reaches a
@@ -260,7 +259,7 @@ and drops the tombstone raises (c), and no honest signer makes one.
 (a), (b) and (c) are judged on each list alone; the marks only stop a second notice for a key (or, for (b), an id)
 that has raised. For every key, and for the own key for every id, whether a displacement is raised is therefore true
 in every arrival order as soon as one list of the multiset satisfies the rule, and the marks are a union, so 2.1
-holds with T as for the first amendment.
+holds with T as well.
 
 **One mark per id for rule (b).** No gated operation of 2.3 moves the own key to another id, but an honest path can
 still list it under two: after a `STALE` answer, A9 signs again over the merged join and may take another free id,
@@ -288,7 +287,7 @@ answered notices of a dropped key are deleted and its pending ones fold into the
 **Not silently dismissable.** A pending notice has no expiry, no timeout, no swipe-away and no "dismiss" or "dismiss
 all" operation. It leaves the pending state only through one explicit answer for one change id, `mine` ("I did this
 on another of my devices") or `not mine`. `not mine` opens the seed-exposure guidance SE-01 (new account, ADR 0001 section 2.5.2).
-The text of every notice says, as the notice of a sealed own account does (not built yet; ADR 0022 §2.6), that **if the user did not make this change,
+The text of every notice says, as the notice of a sealed own account does (not built yet; ADR 0022 section 2.6, planned for milestone M2.9), that **if the user did not make this change,
 someone else holds the recovery seed**, and it links to SE-01 whatever the answer. The answer is local: it is never
 sent, and it changes nothing in the account (no signature, no revocation, no network request).
 
@@ -298,7 +297,7 @@ and then runs the fetch of section 2.2, which may raise more.
 
 **The removed device.** From the commit of `ThisDeviceRemoved`, or of a revocation of its own key that was its own
 intended change, the device is in the **removed** state, whatever the answer: it signs nothing with its device key and
-sends nothing for the account, except the account seal and what the design that is not built yet allows after it (ADR 0022 §2.4 gives the reason). CB1
+sends nothing for the account, except the account seal and what the seal design allows after it (not built yet; ADR 0022 section 2.4 gives the reason; planned for milestone M2.9). CB1
 rule I2 already refuses a session start from a standby or revoked device and contacts refuse its other messages (ADR 0011 section 2.6.3 and the merge list, point 6.5); this ADR extends the refusal to every send, so nothing leaves for nobody. A revocation of its own key that this device kept and that no node confirmed stays unpublished: the removed device sends neither the kept bytes nor a list signed again, and the user revokes the key from another device of the account, or, when none is active, from a device recovered from the seed (ADR 0025 section 10, 'A revocation that no node confirmed'). The key adds no authority beyond the seed: its only holder is this profile, sealed with the seed. It does **not**
 wipe its data by itself: an automatic wipe would give every seed thief a remote wipe of the owner's history and
 evidence (alternative 5.5). It offers the guidance SE-01, deleting this device's profile, and linking again from a
@@ -326,8 +325,9 @@ it. The sole exception is `Profile::device_key_for_test` behind the `test-suppor
 
 ### 2.5 Where the code lives, and the event every front end gets
 
-**Layering (ADR 0004).** `pigeon-store` depends on `pigeon-crypto`, `pigeon-proto` and `pigeon-platform`, never on
-`pigeon-core`, so every type the store persists or takes lives in `pigeon-crypto`, next to `DeviceSet` and the client's
+**Layering (ADR 0004).** `pigeon-store` depends on `pigeon-crypto`, `pigeon-proto` and `pigeon-platform`, and on
+`pigeon-core` only for the verdict tokens of ADR 0028 section 2.6, which the notice does not use. So every type the store
+persists or takes for the notice lives in `pigeon-crypto`, next to `DeviceSet` and the client's
 stale step (`identity_records::device_list`; the shared tombstone rule itself is in
 `identity_records::device_join::stale`):
 
@@ -344,19 +344,19 @@ stale step (`identity_records::device_list`; the shared tombstone rule itself is
 with the first observed set, 2.6) and the notices, and takes an `ObservedTransition` in every writer of
 the held list and the observed set and in every writer that adds a notice; the answer call is the one other writer
 (2.2).
-`pigeon-core` has no part in it; the SDK runs the step on every path, verifies signatures through the existing
+`pigeon-core` has no part in the notice records or the observation step; the SDK runs the step on every path, verifies signatures through the existing
 `VerifiedDeviceList` calls, commits through the store, and then:
 
 - emits `OwnDeviceListNotice { change_id, notices }` on its event stream after each commit that raised notices;
 - emits `PendingOwnDeviceListNotices { notices }` at every unlock while any notice is pending;
-- offers `pending_own_device_list_notices()` (a query) and `answer_own_device_list_change(change_id, answer)` (the only
+- offers `pending_own_device_notices()` (a query) and `answer_own_device_list_change(change_id, answer)` (the only
   way out of `pending`; `answer` is `Mine` or `NotMine`).
 
 No configuration turns the events off. The CLI prints every pending notice at unlock and before the output of every
-command until it is answered, and has a command to answer one change. The Node.js binding exposes the same events and
-calls, so a bot receives them; whether a bot answers programmatically is its operator's choice. The UI screen comes
-after the UI design (a sensitive screen, reviewed by
-the security lead).
+command until it is answered, and has a command to answer one change. The Node.js binding will expose the same events and
+calls, so a bot receives them (not built yet; planned for milestone M4); whether a bot answers programmatically is its
+operator's choice. The notice screen of the client is not built yet either: a draft design exists and is not approved yet
+(section 7, C4), and the screen is planned for milestone M4. It is a sensitive screen and gets a security review.
 
 ### 2.6 Bootstrap, catch-up and stale state
 
@@ -440,12 +440,12 @@ the security lead).
 A notice exists from the commit of the first verified list carrying the evidence to reach this device, whatever its
 version and in whatever order the lists arrive (the client form of "refused throughout", ADR 0011 point 6.8). It
 lasts until the user answers it. No device can notice a list it was never given: the window between a change and its
-notice is the time until the device next connects, unlocks, re-checks (O1, decided) or receives the list on another path (residual R2).
+notice is the time until the device next connects, unlocks, re-checks (O1) or receives the list on another path (residual R2).
 
 ### 2.8 Interaction with the write-key rotation on revoke
 
-The write-key rotation (in flight, ADR 0021 section 2.6.1) makes every remaining device rotate the write keys of its own
-mailboxes after an own-device revoke, after a random delay or at the next app open, on the separate connections of ADR 0021 section 2.13.1. The binding points for this ADR, whatever the final wording of the rotation:
+The write-key rotation (built, ADR 0021 section 2.6.1) makes every remaining device rotate the write keys of its own
+mailboxes after an own-device revoke, after a random delay or at the next app open, on the separate connections of ADR 0021 section 2.13.1. The binding points for this ADR:
 
 1. **Two triggers, one rule.** The rotation starts in the transaction of every commit that newly revokes another key
    in the observed set, through either writer: (a) the observation step, for a revocation learned from a received
@@ -475,7 +475,7 @@ keep they already perform.
 
 A `DeviceList` may carry a signed checkpoint floor (ADR 0011 point 7): it stops carrying the tombstones of the keys
 first listed below its floor, and its floor still revokes them. The observation step keeps every guarantee of 2.1 to
-2.6 under a floor (security-lead holder of 2026-11-26 under the user delegation):
+2.6 under a floor (accepted 2026-11-26):
 
 1. **An implied revocation is evidence like a tombstone.** The step reads the revoked set of a list through the one
    function of the code (`DeviceSet::revokes`): a key the observed set holds as `listed` that the list omits, with
@@ -488,8 +488,7 @@ first listed below its floor, and its floor still revokes them. The observation 
    and the anchor names it), removes those keys from the baseline tombstone set T of the anchor (2.4, 2.6) in the same
    transaction, deletes the answered notices (`mine`, `not mine`) of those keys and folds their pending notices, those
    the same commit raises included, into the one pending aggregate `DeviceAddedAndRemoved` of point 4 (its n grows by
-   one per such key, and the records leave; security-lead pick of 2026-11-29, replacing the pick of 2026-11-26 that
-   kept them, under which the pending count had no bound across floors). So every notice that names a key names a key
+   one per such key, and the records leave, so the pending count has a bound across floors; accepted 2026-11-29). So every notice that names a key names a key
    the set holds, and the bound of 2.4 holds by construction (row D22 of ADR 0025 Appendix A). So the 1 024-entry cap of 2.1
    holds per floor.
 3. **The anchor reads the floor.** For rule (a) of 2.4, a key whose `added_at` is below the floor the set holds is
@@ -533,13 +532,13 @@ first listed below its floor, and its floor still revokes them. The observation 
 | T6 | Notice flood or signature-cost denial of service by replaying lists | No signature without evidence; once observed, a replay is free, at the cap too (dedupe per list version, 2.6); a forged list costs one `XEdDSA` check that fails before ML-DSA; a lower id costs at most one verification per id step, ids only go down (2.2 step 2); a displacing entry costs at most one verification per key, and per id for the own key; rule (c) costs at most 1 024 lookups and no signature before it is evidence; notices bounded (2.4, section 10) |
 | T7 | A path that updates the held list without observing (a relay, a later transport, reconcile) | One observation step; every store writer takes an `ObservedTransition` that only the `pigeon-crypto` observation function makes, proven by a trybuild compile-fail test (2.2, C2) |
 | T8 | An outbound path that absorbs other devices' changes as this device's own | Only the intended change of a gated operation is exempt; everything else in a kept list raises a notice (2.3) |
-| T9 | A UI or bot that drops the notice | Core/SDK events, re-emitted at every unlock, no off switch, no dismiss (2.4, 2.5) |
+| T9 | A UI or bot that drops the notice | Core/SDK events, re-emitted at every unlock, no off switch, no dismiss (2.4, 2.5). Built for the CLI; the bot half rests on the Node.js binding and the UI half on the notice screen, neither built yet (milestone M4) |
 | T10 | A seed holder hides the newer list from the owner (eclipse of every node the device reaches) | Not met: residual R2 |
 
 ## 4. Residual risks
 
 - **R1. Detection, not prevention.** The seed holder acts first; the notice only tells the owner, whose remedy is a new
-  account (ADR 0001 section 2.5.2) and, if they choose, the account seal (not built yet, ADR 0022).
+  account (ADR 0001 section 2.5.2) and, if they choose, the account seal (not built yet, ADR 0022; planned for milestone M2.9).
   Bound: every key another device lists raises `DeviceAdded` on each device that observes the list, also when it was
   added and revoked while this device was offline (`DeviceAddedAndRemoved`, in aggregate form when a floor dropped its
   tombstone before this device saw it, 2.10), and a notice stays pending until it is answered (under a floor, as one
@@ -549,23 +548,23 @@ first listed below its floor, and its floor still revokes them. The observation 
   `a_key_another_device_added_raises_device_added_and_an_event_after_the_commit`
   (`crates/sdk/src/profile/devices/own_observation/tests.rs`).
   Closer: card PS-807 (M4: the notice screen of the client, C5), before Gate M4. What stays after it is the
-  limit of detection: the seed holder acts first, and the remedy is the user's (ADR 0001 section 2.5.2; not built yet: the seed-exposure guidance).
-  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12; bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
+  limit of detection: the seed holder acts first, and the remedy is the user's (ADR 0001 section 2.5.2; the seed-exposure guidance is not built yet, planned for milestone MMAC, the Mac client milestone).
+  Accepted: 2026-11-14; bound, pins and closer added 2026-11-22.
 - **R2. Lag and withholding.** A device notices a change only when a list carrying it reaches the device: at the next
   connect or unlock, or on another path. A device that stays unlocked and connected without reconnecting, or never
   comes online, notices late or never, and an attacker who controls every node the device reaches can withhold the
   list. While the app is unlocked a periodic re-check narrows the lag (decision of 2026-10-30, O1: every 15 to 45 minutes per
-  network, uniform, section 8, O1); it does not remove withholding by an attacker who controls every node the device
+  network, uniform, section 10); it does not remove withholding by an attacker who controls every node the device
   reaches. The fetch at
-  connect asks a node of each network (not built yet), and ADR 0014 O7 reconciliation narrows withholding further.
+  connect asks a node of each network (not built yet; planned for milestone M2.9), and ADR 0014 O7 reconciliation narrows withholding further.
   Pins: `a_removed_device_observes_the_list_that_removed_it_and_then_signs_and_publishes_nothing` and
   `a_list_the_node_serves_is_observed_when_reconcile_fetches_it` (`crates/sdk/src/identity/tests/observation.rs`);
   `a_check_that_ran_is_scheduled_again_from_now` and `another_fetch_of_the_own_list_resets_the_timer_of_its_network_only`
   (`crates/sdk/src/own_recheck/tests.rs`, the O1 re-check).
-  Closer for withholding: card PS-925 (M2.6: a fetch asks several nodes and folds every answer, so the attacker must
+  Closer for withholding: card PS-925 (M2.6b: a fetch asks several nodes and folds every answer, so the attacker must
   control every node of the swarm the device asks, not one), before Gate M2, which depends on it; what stays
-  after it is an attacker who controls every node the device reaches. The lag is narrowed by O1: card PS-804 built `RecheckSchedule` and `check_own_device_list`, card PS-1264 (M1.4, split of PS-808) built the production draws and the SDK driver (`OwnListRecheck`); the lag in a binary is narrowed only by card PS-1304 (M1.4), which drives `OwnListRecheck::run` for the whole run of the cli `receive` command, the only long-running one, on the clock of the profile (`Messenger::own_list_recheck` takes no clock), for the network of `--network` only (the cli knows no nodes of another network, which is noticed at the next command on it). Every later binary that keeps a profile unlocked (the client) carries the same criterion.
-  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12; withholding is accepted as inherent; the lag is not: PS-1264 (M1.4, split of PS-808) built the production draws and the SDK driver of the O1 re-check that PS-804 built; the lag in a binary is narrowed only by PS-1304 (M1.4), which drives `OwnListRecheck::run` for the whole run of the cli `receive` command on the clock of the profile; every later binary that keeps a profile unlocked carries the same criterion.
+  after it is an attacker who controls every node the device reaches. The lag is narrowed by O1 and built: the SDK holds the schedule, the check and the driver (`OwnListRecheck`), and the cli `receive` command, the only long-running command, drives it for its whole run on the clock of the profile, for the network of `--network` only (the cli knows no nodes of another network, so a change there is noticed at the next command on it). Every later binary that keeps a profile unlocked (the client) carries the same criterion.
+  Accepted: 2026-11-14. Withholding is accepted as inherent; the lag is narrowed, not closed.
 - **R3. Recovery baseline.** A recovered device takes the list it first fetches as its baseline, so a key a thief
   added before the recovery raises no notice there. The existing devices raised it when it happened, and the device
   list screen shows every listed device.
@@ -574,10 +573,10 @@ first listed below its floor, and its floor still revokes them. The observation 
   Pins: `a_recovery_writes_its_anchor_and_observed_set_from_the_kept_list_and_joins_no_rotation`
   (`crates/sdk/src/profile/devices/own_observation/tests/rotation.rs`), `a_key_another_device_added_raises_device_added`
   (`crates/crypto/src/identity_records/device_list/observation/tests.rs`).
-  Closer: card PS-694 (M2.6: the recovery fetches the list from its swarm and joins every answer), before Gate M2, which depends on it; what stays after it is a recovery that has no earlier list of its own.
-  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12; bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
+  Closer: card PS-694 (M2.6b: the recovery fetches the list from its swarm and joins every answer), before Gate M2, which depends on it; what stays after it is a recovery that has no earlier list of its own.
+  Accepted: 2026-11-14; bound, pins and closer added 2026-11-22.
 - **R4. Benign notices.** Every link and revoke made from one device raises a notice on each other device. That is the
-  spec's "the other devices of the account are notified that a device was linked" (ADR 0025 section 10), and it is what makes the
+  rule of ADR 0025 section 10, "the other devices of the account are notified that a device was linked", and it is what makes the
   malicious case visible; the answer `mine` closes it. One rare `ThisDeviceDisplaced` of rule (b) is benign too: a
   linking or a recovery whose A9 or listing signed again after a `STALE` answer and took another free id can leave a
   list that names the new device under its first id (2.4, "One mark per id for rule (b)"), which raises (b) and, when
@@ -592,7 +591,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   (`crates/sdk/src/profile/devices/own_observation/tests/answers.rs`), `answering_a_change_moves_all_its_notices_out_of_pending_once`
   (`crates/store/tests/it/own_records/own_device_notices/commits.rs`).
   Closer: card PS-807 (M4: the notice screen and its answer `mine`), before Gate M4.
-  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12; bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
+  Accepted: 2026-11-14; bound, pins and closer added 2026-11-22.
 - **R5. Local control of an unlocked device.** Malware running as the user, or a person holding the unlocked device,
   can answer notices. Such an attacker already holds the seed (threat model §2.3).
   Bound: whoever answers holds the unlocked profile and so the seed (threat model §2.3); an answer by anyone at the
@@ -601,7 +600,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   (`crates/sdk/src/profile/devices/own_observation/tests/answers.rs`).
   Closer: card PS-807 (M4: the notice screen of the client), before Gate M4; what stays after it is an
   attacker who already holds the seed.
-  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12; bound, pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
+  Accepted: 2026-11-14; bound, pins and closer added 2026-11-22.
 - **R6. Cap.** Beyond 1 024 observed keys, individual keys are not listed and which keys are held depends on arrival
   order; the single `ObservationFull` record says so and is raised again by each higher list version that brings a key
   the set cannot hold.
@@ -610,7 +609,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   (`crates/crypto/src/identity_records/device_list/observation/codec_tests.rs`).
   Closer: card PS-807 (M4: the notice screen shows `ObservationFull`), before Gate M4; the cap itself is the
   bound of 2.4.
-  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12; pins and closer added and signed 2026-11-22 by the security lead under the same delegation.
+  Accepted: 2026-11-14; pins and closer added 2026-11-22.
 
 ## 5. Alternatives rejected
 
@@ -619,7 +618,7 @@ first listed below its floor, and its floor still revokes them. The observation 
    co-signed, and the attacker co-signs with their own new key, so "not this device" gives the same answer as the
    local rule. Merges re-signed by reconcile have no single author. It needs a new signing-domain version, the format
    ratchet of ADR 0014 section 2.9 and a custom construction, for no gain in detection.
-2. **A sync message from the device that made the change.** Needs own-device sync (Phase 2, not built yet), and an attacker
+2. **A sync message from the device that made the change.** Needs own-device sync (not built; no milestone is planned yet), and an attacker
    would not send it: its absence is undetectable.
 3. **A notice on any newer version.** Every reconcile merge raises one (noise that trains users to ignore it), and
    revocations learned from older lists raise none.
@@ -636,19 +635,19 @@ first listed below its floor, and its floor still revokes them. The observation 
 
 - The profile gains three store records, the observed set, the fixed anchor (`own.observation_anchor.v1`: the own key,
   its listing id L and the baseline tombstone set T, 2.4 and 2.6) and the notices, in SQLCipher, with strict decoding.
-  That is a store layout change, reviewed by the security lead. Their types live in `pigeon-crypto`, which the store may use
+  That is a store layout change and gets a security review. Their types live in `pigeon-crypto`, which the store may use
   (2.5); `pigeon-core` is not involved.
 - Every own-account list path goes through one observation step, and the keep takes the intended change of its
   operation. The linking (A9), the revoke, the recovery and reconcile pass it; reconcile passes nothing.
-- The SDK gains two events, one query and one answer call; the CLI and the Node.js binding expose them; the UI follows
-  the UI design.
+- The SDK gains two events, one query and one answer call; the CLI exposes them. The Node.js binding and the notice
+  screen follow (not built yet; planned for milestone M4).
 - ADR 0025 section 10 "After a link" points here, and a decision row records this ADR.
 - Threat model §2.6 is not contradicted; it can name the notice as the detection of the seed holder's actions there
   (follow-up of C2).
 
 ## 7. Work items (the criteria are the minimum)
 
-- **C1. Observation domain and store records** (reviewed by the security lead). `pigeon-crypto`
+- **C1. Observation domain and store records** (security review). `pigeon-crypto`
   (`identity_records::device_list`): the observed set, `OwnDeviceNoticeKind` and the answer state with their one-byte
   encodings, the evidence test of 2.2 step 2 (lower ids and displacing entries included) as a helper that shares its
   lookups with `new_tombstones`, and the pure observation function returning `ObservedTransition` (private fields, no
@@ -699,7 +698,7 @@ first listed below its floor, and its floor still revokes them. The observation 
   `the_intended_changes_of_one_operation_raise_nothing_and_nothing_else_is_exempt`, the store holding the bound of notices and no
   more, and a strict-decode refusal per field (the own key's id set and the stored L and T included: L outside 1 to
   127, a T key not larger than the own key, not ascending, not canonical, or not held as revoked).
-- **C2. SDK wiring and events** (reviewed by the security lead; depends on C1). Every own-account
+- **C2. SDK wiring and events** (security review; depends on C1). Every own-account
   list path of 2.2 calls the observation step, with the format ratchet of ADR 0014 section 2.9 applied before it and the own
   key's listing id and the baseline tombstone set taken from the profile; the keep takes the combined intended change (section 10, "Intended changes") in its
   compare-and-swap and goes through the same observation function; the exempt change is reachable only from the gated
@@ -723,28 +722,26 @@ first listed below its floor, and its floor still revokes them. The observation 
   commit still reports the notice at the next unlock; the answer is the only way out of pending and sends nothing;
   a removed device sends nothing and keeps its data.
 - **C3. CLI and Node.js binding** (depends on C2). The CLI prints
-  pending notices at unlock and before every command's output and answers one change; the binding exposes the events
-  and calls; a test per front end that a notice raised in the core reaches it.
-- **C4. Notice screen design** (reviewed by the security lead; depends on
-  this ADR). Design of the notice at unlock, the answer, the link to SE-01 and the removed state; user
-  approval before C5 starts.
-- **C5. Notice screen** (depends on C2 and C4).
+  pending notices at unlock and before every command's output and answers one change (built); the binding exposes the
+  events and calls (not built yet; planned for milestone M4); a test per front end that a notice raised in the core
+  reaches it.
+- **C4. Notice screen design** (security review; depends on
+  this ADR). Design of the notice at unlock, the answer, the link to SE-01 and the removed state; the design is
+  approved before C5 starts (a draft design exists and is not approved yet; planned for milestone M4).
+- **C5. Notice screen** (depends on C2 and C4; not built yet; planned for milestone M4).
 
 ## 8. Open points
 
-- **O1. Decided (user, 2026-10-30; recommended by an independent security lead).** While the app is unlocked, the device
-  re-checks the own `DeviceList` at a uniform random interval (the rule below), drawn per network. Each check uses its
-  own short-lived class N connection to a randomly picked node of the network (ADR 0021 section 2.13.1), so no long-lived
-  connection and no fixed node ties the checks together. Any other fetch of the own list resets the timer. The setting and its floor are in the rule below. Nothing runs while the device is locked: the fetch at unlock
-  covers that gap (R2). The SDK holds `RecheckSchedule` and `check_own_device_list`, the production draws and the driver (`OwnListRecheck::run`), and the cli `receive` command drives it for its whole run, on the clock of the profile; every later binary that keeps a profile unlocked carries the same criterion.
-
-  **Re-check of the own `DeviceList` while unlocked.** A device that stays unlocked re-fetches its own `DeviceList` at a uniform random interval of 15 to 45 minutes, drawn per network, so that a key added or a sibling revoked by someone else reaches it without a reconnect. Each check uses its own short-lived class N connection to a randomly picked node of the network (ADR 0021 section 2.13.1). Any other fetch of the own list resets the timer. The interval is a validated client setting with a fixed protocol floor of 5 minutes. Nothing runs while the app is locked: the fetch at unlock covers that gap.
-
-- **O2. Open (project lead + security lead; decided in review).** The "Coordinates with" line and section 2.8 call the write-key rotation "in flight" and say this ADR does not depend on its final wording; ADR 0021 section 2.6.1 now holds the rotation. The old words stay. Facts: the rotation is in ADR 0021 section 2.6.1 and ADR 0021 §2.6, so "in flight" and "final wording" (header "Coordinates with", section 2.8) are stale; the run of the rotation is not built yet (ADR 0021 section 2.0, bullet "Mailbox key linkage"). Section 2.8 binding points 1 to 4 hold whatever the wording.
+- **O1. Decided 2026-10-30.** While the app is unlocked, the device re-checks the own `DeviceList` at a uniform random
+  interval, drawn per network (the values are in section 10, "Re-check while unlocked"). Nothing runs while the device
+  is locked: the fetch at unlock covers that gap (R2). The SDK holds `RecheckSchedule`, `check_own_device_list` and the
+  driver (`OwnListRecheck::run`) on draws from the hedged generator, and the cli `receive` command drives it for its whole run,
+  on the clock of the profile, for the network of `--network` only. Every later binary that keeps a profile unlocked
+  (the client) carries the same criterion.
 
 ## 9. References
 
-ADR 0001 section 2.1.1, ADR 0001 section 2.5.2, section 8 (O1); not built yet: the fetch at every connect, the relay and the propagation; section 10 of this page; ADR 0025 section 10; ADR 0001 section 2.9.1, ADR 0001 section 2.10.1; ADR 0011 §2.6; ADR 0014 section 2.4, ADR 0014 section 2.9, ADR 0014 §5; ADR 0021 section 2.6.1 and ADR 0021 section 2.13.1 (the write-key rotation); ADR 0022 §2.4, §2.6 (not built yet); ADR 0025 sections 9.7 to 9.10; threat model §2.2, §2.3, §2.6, §2.10.
+ADR 0001 section 2.1.1, ADR 0001 section 2.5.2, section 8 (O1); section 10 of this page; ADR 0025 section 10; ADR 0001 section 2.9.1, ADR 0001 section 2.10.1; ADR 0011 §2.6; ADR 0014 section 2.4, ADR 0014 section 2.9, ADR 0014 §5; ADR 0021 section 2.6.1 and ADR 0021 section 2.13.1 (the write-key rotation); ADR 0022 §2.4, §2.6 (not built yet); ADR 0025 sections 9.7 to 9.10; threat model §2.2, §2.3, §2.6, §2.10.
 
 ## 10. Values and stored forms of the notice
 
@@ -754,7 +751,7 @@ The limits and stored forms of the own-device notice. The rules that raise a not
 - **Cost of a lower id (section 2.2 step 2).** Device ids run from 1 to 127 (ADR 0011) and a held key's id only moves down, so lists that lower ids can make the device verify at most 126 lists per held key, about 129 000 over the life of the set and not per fetch; a displacing entry of rule (a) or (c) costs at most one verification per key (its mark), and one of rule (b) at most one per device id of the own key, 126 in all.
 - **Fixed anchor (section 2.6).** The store record `own.observation_anchor.v1` holds the own key, its listing id L and the baseline tombstone set T. L is one byte, 1 to 127. T is a count and the keys in canonical form (ADR 0001 section 2.9.1), strictly ascending, each larger than the own key and each held by the observed set as revoked, at most 1 024; a key the observed set drops under a floor leaves T in the same transaction (section 2.10). Every field is decoded strictly on read; a record that fails, or a T that does not match the observed set, is local corruption (`SdkError::OwnRecordInvalid`), never skipped or rebuilt.
 - **Notice record (section 2.4).** A local notice id, a **change id** shared by every notice of one commit, the kind, the key and its device id, the version of the list that carried it, the local time it was raised (display only, never used for a decision) and an answer state (`pending`, `mine`, `not mine`). Every field is decoded strictly on read (one byte value per kind and per state); a record that fails is local corruption and is reported as for an own record that does not verify (`SdkError::OwnRecordInvalid`), never skipped.
-- **Bound on notices (section 2.4).** Each key other than the own key can cause at most three notices: its entry, one `ThisDeviceDisplaced` and its removal. The own key can cause one `ThisDeviceDisplaced` of rule (b) per device id other than L, at most 126 (ids run from 1 to 127, ADR 0011), instead of one, so 125 more. The observed set holds at most 1 024 keys and `ObservationFull` is one record, so the store holds at most 3 × 1 024 + 125 + 1 = 3 198 notices of keys the observed set holds, a bound derived from existing values. **Under a floor** (security-lead pick of 2026-11-29 under the user delegation; it replaces the pick of 2026-11-26 that kept the pending notices, which left the count unbounded across floors): in the commit that drops keys, the answered notices of a dropped key are deleted and its pending ones, those the same commit raises included, fold into the pending aggregate (section 2.10, point 2), so every keyed notice names a key the observed set holds. **The aggregate notice** (section 2.10, point 4) adds one record: at most one is pending at a time. So the store holds at most 3 199 notices by construction, and `OwnDeviceNoticesFull`, which would refuse every later observation, is unreachable. No other notice is deleted or folded by the code.
+- **Bound on notices (section 2.4).** Each key other than the own key can cause at most three notices: its entry, one `ThisDeviceDisplaced` and its removal. The own key can cause one `ThisDeviceDisplaced` of rule (b) per device id other than L, at most 126 (ids run from 1 to 127, ADR 0011), instead of one, so 125 more. The observed set holds at most 1 024 keys and `ObservationFull` is one record, so the store holds at most 3 × 1 024 + 125 + 1 = 3 198 notices of keys the observed set holds, a bound derived from existing values. **Under a floor** (accepted 2026-11-29; keeping the pending notices would leave the count unbounded across floors): in the commit that drops keys, the answered notices of a dropped key are deleted and its pending ones, those the same commit raises included, fold into the pending aggregate (section 2.10, point 2), so every keyed notice names a key the observed set holds. **The aggregate notice** (section 2.10, point 4) adds one record: at most one is pending at a time. So the store holds at most 3 199 notices by construction, and `OwnDeviceNoticesFull`, which would refuse every later observation, is unreachable. No other notice is deleted or folded by the code.
 - **Intended changes (section 2.3).** A change counts as made by this device only when it is the intended change of an operation the user performed on this device behind the gate of ADR 0025 section 10:
 
 | Operation (where it is fixed) | Intended change |
@@ -769,7 +766,7 @@ The limits and stored forms of the own-device notice. The rules that raise a not
 | Reconcile, behind the gate of ADR 0025 section 10 | **nothing** |
 
 The intended changes of one operation combine: a list that one gated action signs carries the union of every row that applies, for example a revocation the user chose together with the failure-rule tombstone of an offered key K, or a new linking together with that tombstone. The exempt change is that union, and nothing else.
-- **Re-check while unlocked.** Section 8, O1.
+- **Re-check while unlocked (section 8, O1).** The device re-fetches its own `DeviceList` at a uniform random interval of 15 to 45 minutes, drawn per network, so that a key added or a sibling revoked by someone else reaches it without a reconnect. Each check uses its own short-lived class N connection to a randomly picked node of the network (ADR 0021 section 2.13.1), so no long-lived connection and no fixed node ties the checks together. Any other fetch of the own list resets the timer. The interval is a validated client setting with a fixed protocol floor of 5 minutes.
 
 ### 10.1 Module notes: the notice records, the rotation schedule and the adoption verdict (`crates/store`, `crates/core`)
 
@@ -778,7 +775,7 @@ Layouts and store-level mechanics that the module doc of the named file anchors 
 **Module notes: `crates/core/src/own_list/adoption.rs`.**
 
 Whether the held own list adopts a served own list: the verdict of row D17
-of the state table (ADR 0025 Appendix A; section 3.10.4 points 4, 5 and 7.5; section 2.2 step 4).
+of the state table (ADR 0025 Appendix A; ADR 0011 merge list, points 4, 5 and 7.5; section 2.2 step 4 of this ADR).
 
 `decide` is the one place of this rule. It is pure: it reads two lists
 that already verified and the key and listing id of this device, and it
@@ -940,7 +937,7 @@ per mailbox, network ids strictly ascending in byte order:
 ```
 
 **The round link** (`rotated_version`, ADR 0021 section 2.6.1 and row W5 of
-section 3.2.1): once the rotation of a sealed round made its new write key,
+ADR 0025 Appendix A): once the rotation of a sealed round made its new write key,
 the round names the registration version that key reached, so a restart
 resumes the round at that version and never makes a second key for it. It is
 written once. `linked` is 0 or 1; a round is linked only when it is sealed;
@@ -965,7 +962,7 @@ before it is read. Every value is public data.
 
 ### 10.2 Module notes: the device-list observation of `crates/crypto`
 
-Each note holds, word for word, the module doc that the named file had before its doc was cut to the purpose, the invariants and the anchor; the module doc points here.
+Each note holds the longer account of the module that the short doc of the named file points to.
 
 **Module notes: `crates/crypto/src/identity_records/device_list/observation.rs`.**
 
@@ -1165,9 +1162,9 @@ no notice.
 
 ## 11. Decision rows
 
-The decisions of the spec's decision table that this ADR holds.
+The decisions that this ADR holds.
 
 | Topic | Decision |
 |---|---|
-| Own-device notice of `DeviceList` changes | Every device of an account notices each change of its own account's `DeviceList` that it did not make: a key added, a device revoked, and this device removed or displaced. "Made by this device" is the intended change of a gated operation on this device (link, revoke, recovery), recorded locally when the list is kept, never a field of the list. The notice is persistent, re-shown at every unlock, has no dismiss without an answer, is a core/SDK event that the CLI and bots receive, and links to the seed-exposure guidance. A notice names the key by its device id and its short device fingerprint, and every Devices row, the own "This device" row included, shows the fingerprint of its key, so the user finds the device a notice names by reading its own row: the first 10 bytes (80 bits) of the SHA-256 of the label `pigeon.device-fingerprint.v1` followed by the 33-byte device key, computed only from the validated canonical key and shown as 16 Crockford base32 characters in groups of four, like the full handle suffix (not built yet; ADR 0001 section 2.10.1), always all 16 on every surface and never the shortest-prefix rule of the design that is not built yet. No wire format, no own-device sync (ADR 0025 section 10, "After a link") |
-| Own-device notice after revoke and relink | A device fixes, at activation, the keys larger than its own key that its baseline revokes (the provisioning list, plus the activation list under its own id; for recovery, its own join; none at creation). A list that lists this device's key as not revoked and does not revoke a key of that set (absent or unrevoked) raises the displaced notice; rule (a) of section 2.4 skips keys of that set. This removes the false notice that a reused device id would raise, without the residual of option A or the escape of reverting the fixed anchor (section 2.4). |
+| Own-device notice of `DeviceList` changes | Every device of an account notices each change of its own account's `DeviceList` that it did not make: a key added, a device revoked, and this device removed or displaced. "Made by this device" is the intended change of a gated operation on this device (link, revoke, recovery), recorded locally when the list is kept, never a field of the list. The notice is persistent, re-shown at every unlock, has no dismiss without an answer, is a core/SDK event that the CLI receives (bots will, once the Node.js binding is built, planned for milestone M4), and links to the seed-exposure guidance. A notice names the key by its device id and its short device fingerprint, and every Devices row, the own "This device" row included, shows the fingerprint of its key, so the user finds the device a notice names by reading its own row: the first 10 bytes (80 bits) of the SHA-256 of the label `pigeon.device-fingerprint.v1` followed by the 33-byte device key, computed only from the validated canonical key and shown as 16 Crockford base32 characters in groups of four, like the full handle suffix (ADR 0001 section 2.10.1), always all 16 on every surface and never the shortest-unique-prefix rule of the handle suffix. No wire format, no own-device sync (ADR 0025 section 10, "After a link") |
+| Own-device notice after revoke and relink | A device fixes, at activation, the keys larger than its own key that its baseline revokes (the provisioning list, plus the activation list under its own id; for recovery, its own join; none at creation). A list that lists this device's key as not revoked and does not revoke a key of that set (absent or unrevoked) raises the displaced notice; rule (a) of section 2.4 skips keys of that set. This removes the false notice that a reused device id would raise, without the residual of suppressing rule (a) by the observed set (rejected in section 2.4, "Why the baseline tombstone set") or the escape of reverting the fixed anchor (section 2.4). |

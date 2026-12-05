@@ -28,7 +28,9 @@ Sources: the registry checkouts of the crates above under
 ## Findings
 
 Levels are those at which the call exists. "Capped" means the node holds the
-target at `DEBUG` (or drops it) whatever `RUST_LOG` says.
+target at its ceiling in `CAPPED_TARGETS` (`DEBUG` or `ERROR`, see "What the node
+does") whatever `RUST_LOG` says; "Dropped" means no record of it reaches the log
+at all (see "The `log` bridge").
 
 | Dependency | Call site | What it prints | Verdict |
 | --- | --- | --- | --- |
@@ -41,9 +43,11 @@ target at `DEBUG` (or drops it) whatever `RUST_LOG` says.
 | `multistream-select` 0.14.0 | `protocol.rs` `trace!(message=?msg)`, `dialer_select.rs`, `listener_select.rs` | Protocol names (`Message` has no payload variant) | Safe. No cap. |
 | `libp2p-identify` 0.48.0 | `protocol.rs` `trace!(?info, "Received")` | The peer's public key, listen addresses, observed address, protocol list, agent string | No secret. Addresses are network metadata that the node already logs at `INFO` (`listening`, `connected`). |
 | `libp2p-identify` 0.48.0 | `handler.rs`, `tracing::warn!("Dropping inbound stream because we are at capacity")` | A fixed text, no peer data; one line for every inbound identify stream over the 10 per connection (`MAX_CONCURRENT_STREAMS_PER_CONNECTION`) | **Flood.** The library drops the stream before the node is told, so the node cannot count it, and a peer that opens identify streams in a loop would write one `WARN` line each at `RUST_LOG=info`. Capped at `ERROR` (see "What the node does"). |
-| `libp2p-swarm`, `-core`, `-tcp`, `-quic`, `-ping`, `-request-response`, `-yamux` | `debug!`/`trace!` calls | Peer ids, multiaddrs, connection ids, error values, protocol names, round-trip times. The request/response crate logs only request ids and errors, never a request | Safe. No cap. |
+| `libp2p-request-response` 0.30.0 | `handler.rs`, `tracing::warn!("Dropping inbound stream because we are at capacity")` | A fixed text, no peer data; one line for every inbound stream a peer opens over `--max-streams-per-connection` | **Flood.** The library drops the stream before the node is told, so the node cannot count it, and a peer that opens streams in a loop would write one `WARN` line each at `RUST_LOG=info`. Capped at `ERROR` (see "What the node does"). |
+| `libp2p-request-response` 0.30.0 | `debug!`/`trace!` and the other `warn!` calls | Request ids and errors, never a request | No secret. Hidden above `ERROR` by the cap of the row above. |
+| `libp2p-swarm`, `-core`, `-tcp`, `-quic`, `-ping`, `-yamux` | `debug!`/`trace!` calls | Peer ids, multiaddrs, connection ids, error values, protocol names, round-trip times | Safe. No cap. |
 | `quinn` 0.11.12, `quinn-udp` 0.5.16 | `error!`, `debug!` | I/O errors, socket-option failures | Safe. |
-| `rusqlite` 0.40.2 / `libsqlite3-sys` 0.38.2 | none (no `log` or `tracing` calls). The SQL trace and profile hooks exist only behind the `trace` feature, which the workspace does not enable, and the node installs no `sqlite3_config(SQLITE_CONFIG_LOG)` handler | Nothing. A `rusqlite::Error` that reaches our code is rendered by `StoreError` (`store.rs`) from its `Display`: SQLite's own message (constraint and column names, never a bound value) | Safe. A new `rusqlite` feature or a log hook needs this table redone. |
+| `rusqlite` 0.42.0 / `libsqlite3-sys` 0.40.0 | none (no `log` or `tracing` calls: `Cargo.lock` lists no `log` or `tracing` dependency of either). The SQL trace and profile hooks exist only behind the `trace` feature, which the workspace does not enable, and the node installs no `sqlite3_config(SQLITE_CONFIG_LOG)` handler. The node enables the `hooks` feature for one authorizer (`crates/node/src/records/connection_lock.rs`), which returns a verdict and logs nothing | Nothing. A `rusqlite::Error` that reaches our code is the cause of `StoreError` (`store.rs`) or `RecordStoreError` (`records/error.rs`), and the error chain shows its `Display`: SQLite's own message (constraint and column names, never a bound value) | Safe. A new `rusqlite` feature or a log hook needs this table redone. |
 | `pigeon-node` | Every `tracing::` call in `crates/node/src` | Peer ids, listen addresses, the `Display` of `StoreError`, `ProtoError`, dial and request failures, response error codes. Nothing logs a `Request`, a `Response` body, a blob, a proof or a nonce. `ProtoError` documents "never carries message content" | Safe. Guarded by the process test below. |
 | `pigeon-proto`, `pigeon-crypto` (linked into the node) | `Debug` of `Request`/`Response` redacts payloads; `DeviceAuthKey` has no `Debug`/`Display` | Not applicable | Safe. Not changed here. |
 
@@ -60,7 +64,7 @@ version of this document said it could not; that was wrong, and the control
 that seemed to show it ran `.init()` without any `yamux` cap.) Without a cap,
 `RUST_LOG=trace` lets all of `yamux` through, including the frame body above.
 
-For M0 the node does not need those records, so it installs its subscriber with
+The node does not need those records, so it installs its subscriber with
 `tracing::subscriber::set_global_default`, which does not install the bridge:
 `log` records go nowhere at any `RUST_LOG`. The cost is that `yamux`'s own
 warnings are not shown; a failed connection is still reported by `libp2p-swarm`

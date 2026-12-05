@@ -3,11 +3,10 @@
 
 `pigeon-node` is the node of the public network. Today it keeps mailboxes:
 clients store end-to-end encrypted blobs in them for their owners. Registering,
-reading and writing a mailbox are served on a new protocol, `/pigeon/mailbox/1`
-(see [Mailbox registrations and upgrading](#mailbox-registrations-and-upgrading)
-and [Writing to a mailbox](#writing-to-a-mailbox)); the earlier protocol,
-`/pigeon/mailbox/0`, is gone, and a client that dials it fails because the node
-does not support it. The node never sees plaintext. Swarm storage,
+reading and writing a mailbox are served on `/pigeon/mailbox/1` (see
+[Mailbox registrations](#mailbox-registrations-and-upgrading) and
+[Writing to a mailbox](#writing-to-a-mailbox)); identity records are served on
+`/pigeon/directory/0`. The node never sees plaintext. Swarm storage,
 private networks and governance are not part of it yet.
 
 Build and tooling details are in [the developer guide](../dev.md); the
@@ -82,15 +81,18 @@ used by the project tests (four nodes on one Docker network) is in `e2e/`; see
 - The peer id is generated again at every start; the node does not store its
   identity yet. Clients must be given the new address after a restart. The
   one-time prekey pools survive a restart, but a device's next batch must be
-  signed for the new peer id (spec section 4.9.6).
+  signed for the new peer id ([ADR 0014 section 2.6.1](../adr/0014-identity-record-transport.md#261-values-and-rules)).
 - No address of the project is built in: peers come only from `--peer`.
 
 ### QUIC listener
 
-The node does not listen on QUIC unless you ask for it, and it is off by
-default until the node limits QUIC handshakes itself (planned work: a patched
-QUIC transport that can answer an Initial with a Retry, and a limit of Initials
-per source).
+The node does not listen on QUIC unless you ask for it. The default `--listen`
+is TCP only, and it stays so until a distributed DoS run in milestone M5 shows
+that the node holds up under a flood of QUIC Initials ([ADR 0003 section
+6.1](../adr/0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)).
+Planned work (a patched QUIC transport that can answer an Initial with a Retry,
+and a limit of Initials per source) lowers the cost for an owner who turns QUIC
+on; it does not change the default.
 Dialling out over QUIC (`--peer` with a `quic-v1` address) is not affected: a
 node with no QUIC listener answers no QUIC handshake.
 
@@ -100,10 +102,10 @@ variable: `PIGEON_LISTEN=/ip4/0.0.0.0/tcp/4001,/ip4/0.0.0.0/udp/4001/quic-v1`),
 and publish the UDP port yourself (`-p 4001:4001/udp` in Docker). The node
 prints one warning at start for each address that is not plain TCP.
 
-The cost you accept, as the project states its residual risk (signed off by the user on 2026-11-08):
+The cost you accept, as the project states its residual risk (accepted on 2026-11-08):
 "QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, every Initial costs the node one ECDHE and one signature before any limit, from any spoofed source, and the node caps neither their rate nor that cost: 10 000 spoofed Initials a second (about 12 MB/s) cut a running transfer from 947 to between 267 and 815 Mbit/s and timed out 13 of 36 member connects (ADR 0009 section 1.2, a Docker VM with 4 vCPUs); each Initial also takes one of the 128 shared handshake slots for up to 5 s, so about 26 spoofed Initials a second (about 31 KB/s) from 8 or more spoofed IPv4 addresses refuse every new incoming connection on TCP and QUIC while they last and up to 5 s after; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood, and a client idle 60 s is refused at its next connect; limit numbers are the defaults, the 26 a second and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured"
 
-Until that work is done, only a rule of your host that limits UDP
+Until the node limits Initials itself, only a rule of your host that limits UDP
 packets per source (a firewall rate limit on the QUIC port) limits it.
 
 ## Settings
@@ -144,7 +146,7 @@ meaning and what validation refuses.
 | `--max-streams-per-connection <n>` | `PIGEON_MAX_STREAMS_PER_CONNECTION` | 4 | Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, so 8 in all (see the paragraph after this table and [Memory a node needs](#memory-a-node-needs)). 1 to 99: the node refuses to start with 0 or 100 or more, because 100 is the default of its networking library. |
 | `--ipv4-prefix-bits <n>` | `PIGEON_IPV4_PREFIX_BITS` | 32 | Bits of an IPv4 address that form its source prefix. 1 to 32. |
 | `--ipv6-prefix-bits <n>` | `PIGEON_IPV6_PREFIX_BITS` | 56 | Bits of an IPv6 address that form its source prefix. 1 to 128. |
-| `--requests-per-second <n>` | `PIGEON_REQUESTS_PER_SECOND` | 10 | Mailbox requests per second one connection may sustain; over it, a request is dropped unanswered. Greater than zero. |
+| `--requests-per-second <n>` | `PIGEON_REQUESTS_PER_SECOND` | 10 | Requests per second, mailbox and directory together, that one connection may sustain (one bucket for both protocols, [ADR 0014 section 2.1.1](../adr/0014-identity-record-transport.md#211-values-and-rules)); over it, a request is dropped unanswered. Greater than zero. |
 | `--request-burst <n>` | `PIGEON_REQUEST_BURST` | 20 | Requests one connection may send at once after being idle. Greater than zero. |
 | `--prekey-requester-per-hour <n>` | `PIGEON_PREKEY_REQUESTER_PER_HOUR` | 10 | One-time prekeys one requester (a source prefix, not a peer id) may take per hour from one device. At the limit the bundle is served without a one-time prekey. 1 to 60. |
 | `--prekey-requester-burst <n>` | `PIGEON_PREKEY_REQUESTER_BURST` | 5 | One-time prekeys one requester may take from one device at once after being idle. 1 to 20, and not above `--prekey-requester-per-hour`. |
@@ -160,7 +162,7 @@ meaning and what validation refuses.
 | `--intro-target-per-hour <n>` | `PIGEON_INTRO_TARGET_PER_HOUR` | 200 | Intro tickets issued per hour for one device, over all requesters. 1 to 1000, and not below `--intro-requester-per-hour`. |
 | `--intro-prefix-per-hour <n>` | `PIGEON_INTRO_PREFIX_PER_HOUR` | 100 | Intro tickets one source prefix may take per hour over all devices. 1 to 1000. |
 | `--intro-prefix-burst <n>` | `PIGEON_INTRO_PREFIX_BURST` | 20 | Intro tickets one source prefix may take over all devices at once after being idle. 1 to 100, and not above `--intro-prefix-per-hour`. |
-| `--linking-publish-per-hour <n>` | `PIGEON_LINKING_PUBLISH_PER_HOUR` | 10 | Temporary device-linking bundles one source prefix may publish per hour (spec §3.8.5, limits). One token is spent for every publish that gets past the checks of its size, structure, time and source prefix, whatever the answer. 1 to 60. |
+| `--linking-publish-per-hour <n>` | `PIGEON_LINKING_PUBLISH_PER_HOUR` | 10 | Temporary device-linking bundles one source prefix may publish per hour ([ADR 0025 section 9.5](../adr/0025-device-linking-bundle.md#95-the-node), limits). One token is spent for every publish that gets past the checks of its size, structure, time and source prefix, whatever the answer. 1 to 60. |
 | `--linking-publish-burst <n>` | `PIGEON_LINKING_PUBLISH_BURST` | 5 | Linking publishes one source prefix may make at once after being idle. 1 to 20, and not above `--linking-publish-per-hour`. |
 | `--max-concurrent-record-verifications <n>` | `PIGEON_MAX_CONCURRENT_RECORD_VERIFICATIONS` | half of the cores the machine reports, rounded up, at most 64; 1 when the node cannot tell | Most record signature checks that run at once for the directory (see [Limits on record verification](#limits-on-record-verification)). 1 to 256. |
 | `--max-queued-record-verifications <n>` | `PIGEON_MAX_QUEUED_RECORD_VERIFICATIONS` | 64 | Requests that wait, in arrival order, for a verification place when every one is taken; a request that finds the queue full is dropped without an answer. 1 to 1024; zero is refused. |
@@ -178,7 +180,7 @@ meaning and what validation refuses.
 | `--status-interval-secs <n>` | `PIGEON_STATUS_INTERVAL_SECS` | 5 | Seconds between refreshes of the status file. Greater than zero. |
 | `--status-max-age-secs <n>` | `PIGEON_STATUS_MAX_AGE_SECS` | 15 | Age after which `health` treats the status as stale. Must be greater than `--status-interval-secs`. |
 
-**Read challenges.** The node keeps, per peer, an ordered set of that peer's open challenges, so issuing a challenge neither scans the open ones nor depends on how many other peers hold. At the total limit the node drops the oldest challenge of the peer that holds the most (fair share; among peers with the same count, the one whose oldest challenge is oldest), not the oldest overall. **The real bound** (`C` = open-challenge limit, `T` = time to live): a reader with one open challenge is displaced before `T` only when all `C` open challenges belong to different peers and its own is the oldest. That takes `C - 1` challenges from `C - 1` distinct authenticated identities, all arriving inside the reader's own window between getting its challenge and using it (using it removes it); the window is at most `T` and normally one round trip, so the flood needs at least `(C - 1) / window` fresh identities per second (about 2184 per second even for a whole `T` of 30 s, with the defaults). Before fair share, `C` divided by the per-peer limit identities (4096 with the defaults) were enough. **The connection limits do not bound that rate:** they bound how many connections exist at once, not how fast identities arrive (an identity can ask for a challenge and disconnect; with 128 pending slots and a 20 ms handshake about 6400 new identities per second can be set up). What bounds it is the request rate per source prefix (see "Request buckets of closed connections" below): a prefix with `k` connection slots is served at most `k x (burst + rate x t)` requests over `t` however often it reconnects, so a flood of `C - 1` identities inside a window takes `(C - 1) / (k x (burst + rate x window))` prefixes working in parallel.
+**Read challenges.** The node keeps, per peer, an ordered set of that peer's open challenges, so issuing a challenge neither scans the open ones nor depends on how many other peers hold. At the total limit the node drops the oldest challenge of the peer that holds the most (fair share; among peers with the same count, the one whose oldest challenge is oldest), not the oldest overall. **The real bound** (`C` = open-challenge limit, `T` = time to live): a reader with one open challenge is displaced before `T` only when all `C` open challenges belong to different peers and its own is the oldest. That takes `C - 1` challenges from `C - 1` distinct authenticated identities, all arriving inside the reader's own window between getting its challenge and using it (using it removes it); the window is at most `T` and normally one round trip, so the flood needs at least `(C - 1) / window` fresh identities per second (about 2184 per second even for a whole `T` of 30 s, with the defaults). **The connection limits do not bound that rate:** they bound how many connections exist at once, not how fast identities arrive (an identity can ask for a challenge and disconnect; with 128 pending slots and a 20 ms handshake about 6400 new identities per second can be set up). What bounds it is the request rate per source prefix (see "Request buckets of closed connections" below, which states the bound of `k x (burst + rate x t)` requests that a prefix with `k` slots is served over `t`), so a flood of `C - 1` identities inside a window takes `(C - 1) / (k x (burst + rate x window))` prefixes working in parallel.
 
 **The connection gate** is the first behaviour of the swarm, so a refused connection costs no stream, buffer or task; it acts after the transport accepted the connection, so it does not bound QUIC Initial floods (see "QUIC listener").
 
@@ -418,8 +420,8 @@ receive windows apply to it.
 What the node can hold in receive windows is `connections x V x about 0.76 MiB`
 (801 312 bytes a stream): 9.17 MiB per connection and 1.15 GiB at the 128
 connections the node admits, at the defaults (computed: 128 x 12 x 801 312 =
-1 230 815 232 bytes; 13.8 GiB at the former defaults of 512 connections and 16
-streams). It holds them only while its own write on a stream is blocked because
+1 230 815 232 bytes; at 512 connections and 16 streams it would be 13.8 GiB, which
+fits no real host). It holds them only while its own write on a stream is blocked because
 the peer does not read, and that can last for three reasons:
 
 - the stream is still negotiating its protocol: at most 10 seconds;
@@ -435,7 +437,7 @@ the 1.15 GiB (computed, ADR 0021 section 2.14). That is a stated residual (ADR
 0021 section 2.14, and the threat model section 2.9), and it is inside the memory
 budget below: the defaults are sized for a host of 2 GiB with QUIC off. If you turn QUIC on, its streams hold at most about 15 percent more
 than this (1.31 GiB, derived from the library source, not measured), and QUIC
-stays off by default until a distributed DoS run in a later release.
+stays off by default until the M5 distributed DoS run ([ADR 0003 section 6.1](../adr/0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)).
 
 The directory read budget has no share per source prefix, like the mailbox one:
 eight source prefixes at the connection and stream limits can fill it, and while they
@@ -447,7 +449,7 @@ stream end and retries when it chooses). Nothing is stored in part.
 At the defaults the limits of the node bound 1.63 GiB, 1.69 GiB with about 64 MiB for the runtime, the database and the
 code (computed from the terms of ADR 0021 section 2.14: the four byte budgets
 480 MiB, the decode copies 16 MiB, the receive windows 1.15 GiB), 1.86 GiB with a
-QUIC listener on. That leaves out the system itself, the connections still in their handshake, the connections the node dials to its
+QUIC listener on. The 480 MiB counts each read budget twice, because its read buffer grows by doubling: 2 x 128 + 128 MiB for the mailbox pair and 2 x 32 + 32 MiB for the directory pair. The bound leaves out the system itself, the connections still in their handshake, the connections the node dials to its
 `--peer` nodes and the node's bounded tables (read challenges, kept request buckets, caches): a host with **2 GiB of memory** and QUIC
 off leaves about 314 MiB for them and is what the defaults are sized for; with QUIC on, 2 GiB leaves about 144 MiB, which is too
 little. On a smaller host, or with QUIC on, lower
@@ -455,11 +457,11 @@ little. On a smaller host, or with QUIC on, lower
 connection at the default stream cap) and `--max-streams-per-connection`, since
 the figure grows with both, and the four byte budgets (`--mailbox-read-budget-mib`,
 `--mailbox-response-budget-mib`, `--directory-read-budget-mib`,
-`--directory-response-budget-mib`) by their own value. The two read budgets of the
+`--directory-response-budget-mib`): lowering a read budget by X saves 2X of the bound, a response budget by X saves X. The two read budgets of the
 mailbox and the directory protocol need 8 source prefixes (all 128 established
 slots) to be held together; the established slots need 8 IPv4 addresses.
 
-**Why these defaults.** `--max-streams-per-connection` defaults to **4** (`V` = 12; range 1 to 99 unchanged), `--max-incoming-connections` to **128** (range unchanged), and `--request-timeout-secs` is validated to **1 to 120** (121 stops the node at start, naming the flag; default 30 unchanged). Reason: at 512 connections and `V` = 36 the transport window term alone was 13.8 GiB, which fits no real host (about 5 source prefixes held 2 GiB), and each memory kill is a restart that gives every source prefix 256 KiB more intro allowance; the SDK sends one request at a time per connection, so 16 streams bought nothing in M1. **Computed** at the new defaults: window term 128 x 12 x 801 312 B = 1 230 815 232 B (9.17 MiB per connection, 147 MiB per source prefix, QUIC 1.31 GiB); the terms of ADR 0021 section 2.14 sum to 1.63 GiB (1.69 GiB with the 64 MiB baseline, 1.86 GiB with QUIC on), under 2 GiB, with the system, the handshake connections, the dialed `--peer` connections and the bounded tables outside the sum (the target is a 2 GiB host with QUIC off; QUIC on at 2 GiB is too little); the mailbox and directory read budgets need 8 source prefixes (all 128 established slots), and the established slots need 8 IPv4 addresses (the signed handshake-pool figure).
+**Why these defaults.** At 512 connections and 16 streams per protocol the receive windows alone would be 13.8 GiB, and a memory kill is a restart that gives every source prefix 256 KiB more intro allowance. At 128 connections and 4 streams the node fits a 2 GiB host with QUIC off, and the SDK sends one request at a time per connection, so the extra streams bought nothing for the current client. The terms are in [ADR 0021 section 2.14.2](../adr/0021-mailbox-write-permission.md#2142-decision-row-defaults-sized-so-the-admitted-worst-case-fits-a-2-gib-host).
 
 ## Mailbox registrations and upgrading
 
@@ -517,9 +519,8 @@ answers them only to a request that carries a record with a valid signature
 under the mailbox key, so only the holder of a validly signed record sees them.
 
 The mailbox database has a schema number, 4. A new data directory gets that
-schema directly. There is no upgrade from an older layout: a node that opens a
-`mailboxes.db` of any other schema number (a database of an older node, or one
-written by a newer node) stops at start with `unsupported mailbox database
+schema directly. The node never migrates a database: a node that opens a
+`mailboxes.db` of any other schema number stops at start with `unsupported mailbox database
 schema <number>: this node reads schema 4` and leaves the file exactly as it
 is, with nothing dropped and nothing created. To start over, stop the node and
 remove `mailboxes.db` with its `-wal` and `-shm` files; the mailboxes and blobs
@@ -531,7 +532,7 @@ and the node reads each one back at start: `secure_delete` on (deleted pages are
 overwritten with zeros), a rollback journal and no write-ahead log,
 `synchronous = FULL`, and temporary tables in memory, never in a temporary file.
 If any setting does not take hold, the node refuses to start; it never runs with
-a weaker setting. A database that an earlier version left in write-ahead-log mode
+a weaker setting. A database found in write-ahead-log mode
 is switched to the rollback journal at the first start, which needs that no other
 process has the file open (one that does makes the start fail after five seconds,
 and you stop that process and start again). The rollback journal is not zeroed:
@@ -542,7 +543,7 @@ it while the node runs; writes are serialized by SQLite's file lock.
 
 The node does not serve `/pigeon/mailbox/0` at all: a dial to it fails as an
 unsupported protocol, so a `Put` there is neither stored nor forwarded. A `Put`
-on that protocol carried no write proof, and `/1` reads the same mailboxes:
+on that protocol has no write proof, and `/1` reads the same mailboxes:
 accepting it would let anyone who knows a mailbox id fill a mailbox its owner
 reads, past the write grant and its revocation (ADR 0021 sections 2.5.1, 2.6.1 and
 2.12). Blobs reach a mailbox only through the signed write of
@@ -749,10 +750,10 @@ days) or are deleted with a key change.
 A new device that wants to join an account publishes a temporary *linking
 bundle* at a node of the public network and shows its code (ADR 0025). The node
 keeps the bundle in memory only, for two minutes plus a one-minute grace, and
-answers the requests of spec §3.8.4 on `/pigeon/mailbox/1`. A node of a
-private network answers every one of them `DENIED`, keeps no state and issues no
-challenge. The node checks a publish in this order, cheap before expensive, and
-the first refusal is the answer (section 2.6.1):
+answers the linking requests of [ADR 0025 section 9.4](../adr/0025-device-linking-bundle.md#94-the-wire-on-pigeonmailbox1)
+on `/pigeon/mailbox/1`. The node checks a publish in this order, cheap before
+expensive, and the first refusal is the answer ([ADR 0025 section 9.5](../adr/0025-device-linking-bundle.md#95-the-node)
+numbers the checks in full):
 
 1. A request over 1905 bytes is refused while it is read, and a bundle that is
    not exactly 1881 bytes, or has a wrong version, key type or registration id,

@@ -28,7 +28,7 @@ Pigeon Swarm is meant to give communities channels, direct messages and shared s
 - **Public and private networks.** Join the open public network, or run a closed private network that only approved nodes can enter.
 - **One account, any node.** Your account is not tied to a phone number, an email or a server. It works on any node of a network you belong to, and a recovery seed brings it back on a new device.
 - **Replicated across the swarm.** Data is stored on the nodes of a network, so a community does not depend on one machine.
-- **Desktop, mobile and web, plus bots.** One client for all, and an SDK with a Node.js binding for bots.
+- **Desktop and web, plus bots.** One client for desktop and web, and an SDK with a Node.js binding for bots. A mobile client is not planned yet.
 
 For the architecture of what is built, see [how Pigeon Swarm works](docs/architecture/how-it-works.md).
 Its section [What happens when you use it](docs/architecture/how-it-works.md#what-happens-when-you-use-it) is the quickest way in.

@@ -1,29 +1,31 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0003 — Private network transport: pnet only on TCP, one port per network, browser
 
-- Status: **Accepted**. The project owner decided that QUIC is optional on private networks, off by default and with a
-  warning; the default "off" is confirmed (section 6). The default **off** is also the outcome of the rule of section 3.6 on the S7 results, and
-  the S7 fail path applies to private networks (ADR 0009 §2.4). Turning QUIC on shows a clear warning of what it
-  reveals (section 4, not built yet), and the switch is not offered in the UI, CLI or SDK until the vendored QUIC patch
-  and the E1 and Retry hardening of 3.3.1 are built (section 3.6). The default `--listen` of `pigeon-node` is a separate default: TCP only until the M5
-  distributed DoS run ([decision row in section 6.1](#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)); the QUIC listener of a private network follows its policy (default off). It changes no value of this ADR.
-- Spec: the values and rules are in section 3.3.1 and section 3.6, or not built yet (this page keeps the reasons); also `docs/architecture/v1-design.md`
-  §4.3, §4.8, §7.3, §9
+- Status: **Accepted**. QUIC is optional on private networks, off by default and with a warning (decided 2026-10-23,
+  section 6). The default **off** is also the outcome of the rule of section 3.6 on the S7 results, and the S7 fail path
+  applies to private networks (ADR 0009 section 2.4). Turning QUIC on shows a clear warning of what it reveals (section 4,
+  not built yet), and the switch is not offered in the UI, CLI or SDK until its precondition in section 3.6 is built. The
+  default `--listen` of `pigeon-node` is a separate default: TCP only until the distributed DoS run of milestone M5
+  ([decision row in section 6.1](#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)); the QUIC listener of a
+  private network follows its policy (default off). It changes no value of this ADR.
+- Spec: sections 3.3.1 and 3.6 hold the decided values and rules. The rest of the design (transport matrix, ports, gate
+  rules, dialing, data plane, browser transport) is not built yet and its design is not published yet; this page keeps the
+  reasons. See also threat model sections 2.9 and 3.
 - Inputs: spike S3 on libp2p multi-network (its report is not in the repository)
 - Evidence: spike S3 code (throwaway, not in the repository) and the libp2p, quinn and rustls sources listed in
   section 7, read in the cargo registry on 2026-10-22.
 - **Custom construction:** the membership gate (section 3.3, not built yet) is a construction of ours on top of
-  libp2p and governance (not built yet). It is marked for **security-lead review** (threat model section 3). It applies
+  libp2p and governance (not built yet). It is marked for **security review** (threat model section 3). It applies
   to every connection of a private-network swarm, not only to QUIC; the open implementation work is listed in section 4.
 
 ## 1. Context
 
-The spec promises three things that cannot all hold with rust-libp2p 0.57.1:
+The design for private networks asks for three things that cannot all hold with rust-libp2p 0.57.1:
 
-1. §4.2: each private network isolates its transport with a shared key (`pnet`), and a node needs a
+1. Each private network isolates its transport with a shared key (`pnet`), and a node needs a
    membership certificate on top of it.
-2. §4.2: ports come from a configurable range, "a single port for all networks if the spike allows it".
-3. §4.3: the data plane goes "always over a direct QUIC connection"; the client reaches its gateway node
+2. Ports come from a configurable range, "a single port for all networks if the spike allows it".
+3. The data plane goes "always over a direct QUIC connection"; the client reaches its gateway node
    over QUIC, or over WebTransport in the browser.
 
 Facts established by S3 (re-checked by a review inside the project; source lines re-read for this ADR, section 7):
@@ -44,7 +46,7 @@ Facts established by S3 (re-checked by a review inside the project; source lines
 | F12 | `libp2p-tls 0.7.0` sets `crypto.key_log = Arc::new(rustls::KeyLogFile::new())` in the client and the server config. `rustls 0.23.46` `KeyLogFile::new` reads `SSLKEYLOGFILE` and, if it is set, writes the TLS session secrets to that file. Any process that uses libp2p QUIC (public or private network, native client) writes its traffic secrets to disk when that variable is set. | section 7 |
 | F13 | `libp2p-swarm-derive 0.36.0` composes `handle_pending_inbound_connection`, `handle_established_inbound_connection` and `handle_established_outbound_connection` field by field, in declaration order, each call followed by `?`. A field declared before the gate is called, and builds its handler, before the gate can deny. | section 7 |
 
-Consequences of F1-F5 for the spec text: a private network over `pnet` is a TCP network; it needs its own
+Consequences of F1-F5 for that design: a private network over `pnet` is a TCP network; it needs its own
 TCP port; and "data plane always over direct QUIC" is false for a pnet-only private network. Something has
 to give.
 
@@ -63,15 +65,15 @@ of a private network both run on that connection. The public network keeps QUIC+
 - Risks:
   - **Data plane on TCP.** Yamux multiplexes all streams on one TCP flow: a lost segment stalls every
     stream (head-of-line blocking). S7's lossy criterion (50 ms, 1% loss, ≥2× current UI, no stalls) is
-    the case where this hurts most, and parallel download from several replicas (§4.3) multiplies it.
+    the case where this hurts most, and parallel download from several replicas (ADR 0009 section 2.1) multiplies it.
     S7 measured it: TCP+pnet misses the loss threshold (3.6).
   - **Weaker NAT traversal.** DCUtR hole punching over TCP (simultaneous open) succeeds less often than
     over QUIC/UDP. More private-network traffic falls back to "via another member node reachable from
-    the Internet" (§4.3), loading those nodes.
+    the Internet", loading those nodes.
   - **Excludes 2 of the 3 S7 candidates** for private networks: iroh-blobs and HTTP/3 (quinn) are
     QUIC-only and have no pnet. Only "own protocol over libp2p streams" runs on TCP+pnet, and S7 chose
     it (ADR 0009).
-  - The spec sentence "data plane always over direct QUIC" becomes false for every private network, for
+  - The statement "data plane always over direct QUIC" becomes false for every private network, for
     good, not only as a fallback.
   - **No in-band recovery after a missed PSK rotation.** A node that was offline (not expelled) while
     the PSK rotated cannot complete pnet with anyone. It recovers only if the new key reaches it outside
@@ -98,12 +100,12 @@ The same gate covers TCP+pnet, QUIC and every other path into the swarm (3.3).
   Two more leaks:
   - **Outbound.** A QUIC dialer shows its per-network PeerId to whoever answers at the dialed address,
     before the mutual check (F11). The gate denies dials that do not name a member PeerId (not built yet,
-    rule 4); what remains is an attacker who controls an address listed for a member (stale address, IP
+    rule 4 of the gate, section 3.3); what remains is an attacker who controls an address listed for a member (stale address, IP
     reuse, hijack), until the upstream fix of 3.3.1 lands.
   - **Fingerprint.** The same port number answering on TCP with 24 bytes and silence (F5) and on UDP with
     libp2p QUIC identifies the host as a Pigeon private-network node, not just as some libp2p node.
 - Risks:
-  - **Custom construction** (gate + its relation to governance state) → security-lead review.
+  - **Custom construction** (gate + its relation to governance state) → security review.
   - **Asymmetric crypto for anyone, not bounded today.** Every inbound QUIC Initial costs the node an
     ECDHE plus a signature before anything of ours runs (F10). `libp2p-connection-limits` and any per-IP
     limit inside the swarm only cap concurrency **after** that cost is paid, and spoofed source addresses
@@ -126,7 +128,7 @@ The same gate covers TCP+pnet, QUIC and every other path into the swarm (3.3).
 |---|---|---|
 | Outsider learns a node listens | yes (F5) | yes |
 | Outsider learns a stable identifier | no | **yes: per-network PeerId** (not the network) |
-| Whoever answers an outbound dial learns the dialer's PeerId | no (pnet first) | only at an address listed for a member (F11, rule 4) |
+| Whoever answers an outbound dial learns the dialer's PeerId | no (pnet first) | only at an address listed for a member (F11, gate rule 4) |
 | Host recognisable as a Pigeon private node | weakly (24 bytes, silence) | **yes** (same port TCP pnet + UDP libp2p QUIC) |
 | Passive observer can tag a network's traffic | no | no |
 | Outsider can enumerate a network's nodes | no | no |
@@ -145,11 +147,11 @@ The same gate covers TCP+pnet, QUIC and every other path into the swarm (3.3).
 is available per network through a policy switch (3.6). Option 1 is what a network gets with QUIC off.
 The default of that switch is **off** (3.6).
 
-The values and rules are not built yet; each subsection below holds the reasons.
+The values and rules of 3.1 to 3.5 and 3.7 are not built yet; each subsection below holds the reasons.
 
 ### 3.1 Transport matrix
 
-Values: not built yet.
+Not built yet. The design of the transport matrix is not published yet; the work is planned for milestone M2.
 
 Each private network keeps its own libp2p instance and keypair, so the same node cannot be correlated across
 networks by its PeerId (not built yet). The same per-network keypair signs the TCP/Noise and the QUIC/TLS
@@ -159,7 +161,7 @@ pnet.
 
 ### 3.2 Ports
 
-Values: not built yet.
+Not built yet. The design of the port registry is not published yet; the work is planned for milestone M2.
 
 - The same number for the TCP and UDP listeners of a network lets one firewall rule serve it. The cost is
   that the pair fingerprints a Pigeon private node (section 2, option 2). Different numbers would not hide it
@@ -170,7 +172,8 @@ Values: not built yet.
 
 ### 3.3 Membership gate (custom construction — security-lead review)
 
-Values: not built yet (`M(net)` and rules 1-10).
+Not built yet. The design of the membership gate (the set `M(net)` of member PeerIds and rules 1 to 10) is not published
+yet; the deny half is planned for milestone M2 and the certificate half for milestone M3.
 
 Reasons by rule:
 
@@ -194,33 +197,44 @@ Reasons by rule:
 - **10 `SSLKEYLOGFILE`.** libp2p-tls always sets a key log and has no option to turn it off (F12), so the node
   refuses to start when the variable is set; the rule covers every process that uses libp2p QUIC.
 
-What the security-lead review must confirm: the gate cannot be bypassed by a connection that reaches a
+What the security review must confirm: the gate cannot be bypassed by a connection that reaches a
 handler through another code path (rules 1-2); `M(net)` is computed only from verified, canonical log state
 (rules 6-7); the outbound check (rule 4); the re-check on change and expiry (rule 8); behaviour on log skew
 and during PSK rotation (3.4); the DoS enforcement points (3.3.1).
 
 ### 3.3.1 Denial of service on QUIC
 
-Values: section 3.3.1 (E1 to E3).
-
 The gate cannot limit the cost of rejecting a non-member: by the time any `NetworkBehaviour` runs, the node has
-done ECDHE and a signature (F10). Limits apply only at the host (E1), in the transport (E2) and as caps (E3).
+done ECDHE and a signature (F10). Limits apply only at three points. None is built yet (milestone M2); their design is
+not published yet.
+
+- **E1, the host.** A per-source-address UDP rate limit on the QUIC port of a network, in front of the process (a packet
+  filter that the node image documents), matching QUIC Initial packets only (ADR 0009 section 2.5, row f). It stops
+  floods from few real addresses. It does not stop spoofed sources or distributed floods. A global cap on the port bounds
+  the CPU but also blocks members during a flood.
+- **E2, the transport.** QUIC address validation (Retry) or a filter on incoming connections, through the vendored,
+  pinned patch of libp2p-quic and an upstream pull request. The same patch exposes quinn's `max_incoming` and passes the
+  expected PeerId of a dial to the TLS client config (F11). It stops spoofed sources, which never receive the Retry
+  token. It does not stop floods from real sources.
+- **E3, caps.** quinn's `max_incoming` (configurable only with the E2 patch) and the limits of
+  `libp2p-connection-limits`. They bound memory and task growth, not the crypto cost, because they act after it is paid.
 
 **Residual (accepted).** What stays unprotected in v1 until E2 is released upstream and adopted: a flood of
 spoofed-source Initials makes the node pay one ECDHE and one signature each, limited only by E1's global cap and
 the CPU, and the CPU is shared by every network of the process. A node that listens on QUIC for the public
-network exposes the same cost on that port (the baseline of S7 measurement M4, ADR 0009 §1.2); since the default `--listen` is TCP only until
+network exposes the same cost on that port (the baseline of S7 measurement M4, ADR 0009 section 1.2); since the default `--listen` is TCP only until
 the M5 distributed DoS run ([decision row in section 6.1](#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)), that exposure exists only where the owner
 turned the QUIC listener on. QUIC on a private network adds that exposure to a node that is private only. This is
 the main reason for the default in 3.6. TCP+pnet has no such path (option 1). Closers: the vendored patch
 and its upstream PR (documented until the patch is merged upstream), E1 on QUIC
-Initials only (3.3.1), the distributed DoS run of M5; threat model section 3.1 states the risk.
+Initials only (E1 above), the distributed DoS run of M5; threat model section 3.1 states the risk.
 
 ### 3.4 Dialing, fallback and stale governance
 
-Values: not built yet.
+Not built yet. The design of dialing and fallback is not published yet; the work is planned with the membership gate
+(milestones M2 and M3).
 
-- A node dials only PeerIds in `M` (rule 4); rendezvous records, peer exchange and invitations never add to `M`.
+- A node dials only PeerIds in `M` (gate rule 4, 3.3); rendezvous records, peer exchange and invitations never add to `M`.
 - **Missed PSK rotation.** The node cannot complete pnet with anyone, so QUIC to admitted peers is its only
   in-band resync path: they still have it in `M`, it still has them. With QUIC off, it needs the new key out of
   band or a new admission. Open point: the governance design (M3) must say which (section 6).
@@ -229,7 +243,13 @@ Values: not built yet.
 
 ### 3.5 Data plane in private networks
 
-Values: not built yet.
+Not built yet. The design of the data plane conditions is not published yet; the work is planned for milestone M2.
+
+Whatever data plane runs in a private network must: (i) authenticate with that network's keypair; (ii) apply the same
+membership gate before any application byte; (iii) take its port from the port registry; (iv) if it runs outside the gated
+swarm (iroh-blobs, HTTP/3 with quinn), subscribe to the gate's membership generations (rules 7 and 8 of 3.3) and close its
+connections to a peer as soon as that peer leaves `M`, and all of them when QUIC is turned off. A candidate that cannot do all four is not eligible for private
+networks.
 
 The conditions exist because a candidate outside the gated swarm (iroh-blobs, HTTP/3 with quinn) would otherwise
 carry bytes for a peer that already left `M`. "Own protocol over rust-libp2p streams" meets them by construction
@@ -238,27 +258,34 @@ is the only candidate for private networks unless a network opts in.
 
 ### 3.6 Per-network policy switch and its default
 
-Values and the rule for changing the default: section 3.6. The setting is a governance policy (not built yet).
+The setting is a per-network governance policy, on or off (not built yet; governance is planned for milestone M3). The
+default is **off**. It becomes **on** only through a new decision row (an amendment of this ADR), and only if TCP+pnet, held to the full S7
+thresholds, misses them **and** the cost of rejecting non-members on QUIC (S7 measurement M4) is bounded; if TCP+pnet
+misses and that cost is not bounded, the S7 fail path applies (ADR 0009 section 2.4).
 
 - **Why off.** The reject cost of QUIC is not bounded against spoofed sources with libp2p-quic 0.14.0 (F10,
   3.3.1). TCP+pnet is held to the **full** S7 thresholds because it decides the default.
-- **S7 outcome** (ADR 0009 §1.2 and §2.4): TCP+pnet misses the loss threshold and the reject cost is not bounded
-  as released, so the default stays **off** (confirmed by the user, section 6) and the S7 fail path
+- **S7 outcome** (ADR 0009 sections 1.2 and 2.4): TCP+pnet misses the loss threshold and the reject cost is not bounded
+  as released, so the default stays **off** (decided 2026-10-23, section 6) and the S7 fail path
   applies to private networks: several TCP+pnet connections per peer, QUIC per network by policy,
   and a new look at the default after the upstream pull request and the Retry defect.
 - **The cost of off is known and stated:** no in-band recovery after a missed rotation (3.4), weaker hole
   punching, one data plane candidate for private networks.
-- **The node-wide listener default** is separate: a project decision, the [decision row in section 6.1](#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run). The vendored patch and the E1 and Retry hardening ship QUIC behind
+- **Precondition for offering the switch.** It is not offered in the UI, CLI or SDK until the vendored QUIC patch
+  (ADR 0009 section 2.5, row b) and the E1 and Retry hardening (row f) are built; E1 alone is not enough. Retry itself is
+  relied on only after the connect failures of ADR 0009 section 2.5, row c, are explained. Turning it on shows a warning first
+  (section 4).
+- **The node-wide listener default** is separate: the [decision row in section 6.1](#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run). The vendored patch and the E1 and Retry hardening ship QUIC behind
   the operator setting, default off; the default listener stays TCP only.
 
 ### 3.7 Browser transport
 
-Values: not built yet.
+Not built yet. The design of the browser transport is not published yet; the work is planned for milestone M4.
 
 WebRTC-direct is planned because its address carries the `certhash` of the node's certificate, so the browser
-authenticates the node without a domain or TLS certificate, as the design that is not built yet requires. It is the only server
+authenticates the node without a domain or TLS certificate, which the web client needs (ADR 0005 section 2.4, gate G2). It is the only server
 transport that rust-libp2p has for a browser (F9), and it waits for the real browser test (section 4). Clients never
-hold the PSK (the design that is not built yet gives it to nodes only). The client endpoint's identity is open (section 6).
+hold the PSK (3.1; only nodes do). The client endpoint's identity is open (section 6).
 
 ## 4. Consequences
 
@@ -271,12 +298,12 @@ Positive:
   and one upstream PR (section 3.3.1, E2).
 
 Negative / accepted:
-- **Privacy change (accepted by the user), only for networks with QUIC on:** an outsider learns the
+- **Privacy change (accepted 2026-10-23), only for networks with QUIC on:** an outsider learns the
   node's stable per-network PeerId and that it runs libp2p, though not which network; the TCP+UDP port
   pair marks it as a Pigeon private node; whoever controls an address listed for a member learns the
-  dialer's PeerId (F11). The design that is not built yet and threat model section 2 say so. Turning QUIC on shows a clear warning of exactly these
-  three leaks (stable per-network PeerId, port-pair fingerprint, dialer PeerId at a hijacked address); the design that is not built yet holds
-  the requirement for the network settings and governance work.
+  dialer's PeerId (F11). Threat model section 2 says so. Turning QUIC on shows a clear warning of exactly these
+  three leaks (stable per-network PeerId, port-pair fingerprint, dialer PeerId at a hijacked address). Not built yet: the warning
+  comes with the network settings and governance work (milestone M3), and its design is not published yet.
 - With QUIC on, unauthenticated parties, including spoofed sources, can make the node do TLS
   handshakes; only host limits bound it until the upstream PR lands (3.3.1).
 - With QUIC off, a node that misses a PSK rotation needs an out-of-band path or re-admission (3.4).
@@ -299,8 +326,7 @@ As built (checked in the code). Only the public-network instance exists: `libp2p
 `crates/node/src/connection_gate.rs` (`ConnectionGate`) is the connection-limit behaviour, not the
 membership gate of 3.3.
 
-Built listeners (from section 3.6 and from the decision-log rows "Network" and "Node: no QUIC
-listener by default"; checked in the code). The public network listens on QUIC + TCP (Noise +
+Built listeners (from section 3.6 and the decision row of 6.1; checked in the code). The public network listens on QUIC + TCP (Noise +
 Yamux); a node listens on QUIC only if its owner asks, the default `--listen` is TCP only until the M5 distributed DoS
 run ([decision row in section 6.1](#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)). An owner can still pass a QUIC address to `--listen`; the node warns
 once at start (`crates/node/src/node.rs`; tests `a_node_started_without_listen_prints_only_tcp_listen_lines` and
@@ -310,8 +336,8 @@ listener, QUIC only where the gateway's QUIC listener is on (`crates/libp2p-clie
 QUIC listener of a private network follows its policy (default off); private networks are not built (the list above).
 
 Implementation work: the port registry (UDP and the client endpoint included), the wrong-key UX (unchanged by F6),
-the browser test, the data plane (not built yet) and the membership gate (reviewed by the security-lead, with tests for
-each rule of the design that is not built yet).
+the browser test, the data plane (not built yet) and the membership gate (reviewed in the security review, with tests for
+each rule of 3.3).
 
 ## 5. Alternatives rejected
 
@@ -327,12 +353,11 @@ each rule of the design that is not built yet).
    crates to rebase on every libp2p release. Cost: highest, recurring.
 3. **Membership gate with an in-band certificate exchange** (allow a short "present certificate" protocol
    before admission). It gives non-members a protocol to talk to and parse; log replication between
-   admitted peers covers the same need. Not in v1 on either transport; conditions for later work in
-   the design that is not built yet, rule 5.
+   admitted peers covers the same need. Not in v1 on either transport (gate rule 5, 3.3).
 4. **Single port with our own demultiplexing listener** (trial decryption, S3 (a).5). Feasible, but a
    custom construction maintained against every `libp2p-pnet` change, for a benefit (fewer ports) v1
    does not need.
-5. **Secure WebSocket for the browser.** Needs a domain and certificate (contradicts the design that is not built yet); plain `ws://` is
+5. **Secure WebSocket for the browser.** Needs a domain and certificate (contradicts the browser transport requirement of 3.7); plain `ws://` is
    blocked by browsers on HTTPS pages.
 6. **DoS limits inside the swarm only** (connection limits, per-IP limit in a behaviour). They run
    after the handshake crypto (F10) and per-IP counts are void against spoofed sources.
@@ -344,28 +369,27 @@ each rule of the design that is not built yet).
 
 ## 6. The project owner's decision and open points
 
-Questions put to the user:
+Questions decided on 2026-10-23:
 1. Accept the privacy change of option 2 for networks that turn QUIC on (stable per-network PeerId visible
    to scanners, Pigeon port-pair fingerprint, dialer PeerId visible at a hijacked member address)?
 2. Default of the per-network policy "QUIC on the network": **off** until S7 shows TCP+pnet misses the
-   thresholds and M4 shows a bounded reject cost, or on?
+   thresholds and S7 measurement M4 shows a bounded reject cost, or on?
 3. Must TCP+pnet meet the full S7 thresholds (recommended: yes, it is the default path), or only be reported?
 
-**The project owner's decision:** yes, QUIC is optional on private networks, off by default and with a warning; the user also
-confirms that the default is off.
+**Decision (2026-10-23):** QUIC is optional on private networks, off by default and with a warning.
 - Question 1: **accepted.** QUIC is optional per private network, and turning it on shows a clear warning of what it
   reveals (section 4, not built yet).
-- Question 2: **off**, confirmed. It is also the outcome of the rule of section 3.6 on the S7 results.
-- Question 3: **q3 confirmed by the user with q2: TCP with `pnet` was held to the full
-  thresholds and misses the loss threshold (1.1×).** That is why the S7 fail path applies (ADR 0009 §2.4).
+- Question 2: **off**. It is also the outcome of the rule of section 3.6 on the S7 results.
+- Question 3: **yes, decided with question 2: TCP with `pnet` was held to the full
+  thresholds and misses the loss threshold (1.1×).** That is why the S7 fail path applies (ADR 0009 section 2.4).
 
 Open points for other work:
 - Client endpoint: its identity and what it reveals about the node's networks to a connected identity (ADR 0018,
   Proposed).
 - Per-network PeerId rotation to limit scanner tracking: it would lock out nodes with a stale log
-  (3.4). Not in v1; security-lead to judge a design that announces the new PeerId in the log first.
+  (3.4). Not in v1; the security review judges a design that announces the new PeerId in the log first.
 - Recovery of a node that missed a PSK rotation when QUIC is off: out-of-band key delivery to the
-  owner identity or re-admission (governance design, M3).
+  owner identity or re-admission (governance work, milestone M3).
 - The vendored libp2p-quic patch, its Retry defect, and the upstream PR and its adoption (3.3.1,
   E2); until then, E1 is the only bound.
 - Hole punching TCP vs QUIC in the e2e harness (S7 has no NAT topology; follow-up).
@@ -374,17 +398,13 @@ Open points for other work:
 
 ### 6.1 QUIC stays off by default until the M5 distributed DoS run
 
-Decision row. The user delegated it on 2026-11-08: the safest pick, the security-lead's.
+Decision row of 2026-11-08.
 
-The default `--listen` of `pigeon-node` stays TCP only until the distributed DoS run of M5 (the Gate row of the
-release plan) passes its row bound for the QUIC Initial flood (threat model section 2.9). The M2.3 cards that build
-the vendored patch and the E1 and Retry hardening ship QUIC behind the operator setting, default off, and with them
-the per-network switch of section 3.6 may be offered (its precondition is unchanged); they no longer restore the
-default listener. After the run the default changes only through a new decision-log row. This replaces the earlier
-wording "until the QUIC cards are Done, when the last of them restores the default" in the decision rows of
-2026-11-03 and 2026-11-08 (node listener), and the sentence with that wording in the residual "QUIC listener turned
-on by its owner" (threat model section 2.9). Those texts read as amended here; the residual itself stays signed and
-open. No value changes.
+The default `--listen` of `pigeon-node` stays TCP only until the distributed DoS run of milestone M5 passes its row bound
+for the QUIC Initial flood (threat model section 2.9). The M2.3 work that builds the vendored patch and the E1 and Retry
+hardening ships QUIC behind the operator setting, default off, and with it the per-network switch of section 3.6 may be
+offered (its precondition is unchanged); it does not restore the default listener. After the run the default changes only
+through a new decision row (an amendment of this ADR).
 
 ## 7. References
 

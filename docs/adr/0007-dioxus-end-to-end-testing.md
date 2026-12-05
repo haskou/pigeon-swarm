@@ -1,18 +1,17 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0007 — End-to-end testing of the Dioxus client: Playwright on the web, WebdriverIO on desktop
 
-- Status: **Accepted** (technical-director decision within `docs/dev.md` point 5 and the S5 row of §8).
-  The desktop driver is a young test-only dependency; the plan B of the design that is not built yet stays valid (2.6).
-- Spec: the values of this ADR are not built yet (this page keeps the reasons, the spike
-  facts and the rejected alternatives); also `docs/architecture/v1-design.md` §2.2 (no platform `cfg` in `apps/client`), §7.1 point 5, §7.2 (F24),
-  §9 (Dioxus maturity)
+- Status: **Accepted** (decided after spike S5). The desktop driver is a young test-only dependency; plan B stays valid (2.6).
+- Spec: the values of this ADR are not built yet and their design is not published yet (this page keeps the reasons, the
+  spike facts and the rejected alternatives). Related: ADR 0004 (no platform `cfg` in `apps/client`), flow F24 in
+  `e2e/flows.yaml`
 - Inputs: spike S5 report (not in the public tree), ADR 0004 (crate graph), ADR 0005 (web)
 - Evidence: spike code `spikes/s5/` (throwaway, not in the public tree; 3 of 3 web tests, 9 of 9 with `--repeat-each=3`,
   1 desktop test, mutation and `compile_error!` negative controls; the reproduce commands are in the S5 report)
 
 ## 1. Context
 
-`docs/dev.md` point 5 asks for "Playwright on the web build, plus a smoke test of the desktop version". Dioxus
+The requirement is "Playwright on the web build, plus a smoke test of the desktop version". Dioxus
 desktop is `wry`: WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux. It is not Chromium, so Playwright
 cannot drive it directly except on Windows. S5 checked whether one Dioxus crate runs on both targets with the
 same code and which tools test each.
@@ -34,7 +33,7 @@ Facts (S5; Dioxus 0.7.10, `dioxus-cli` 0.7.10, Playwright 1.64.1, WebdriverIO 9.
 
 ## 2. Decision
 
-The values of each part are not built yet; the reasons are here.
+The values of each part are not built yet and not published yet; the reasons are here.
 
 ### 2.1 Web: Playwright
 
@@ -50,7 +49,8 @@ per platform because the web suite is not duplicated. Linux under Xvfb is the mi
 
 ### 2.3 Containing the embedded driver (T5, T6)
 
-The driver is a remote-control endpoint for a messenger window, so the rules of the design that is not built yet are binding.
+The driver is a remote-control endpoint for a messenger window, so six rules bind it (numbered 1 to 6 below; the full
+design is not published yet).
 
 - **Rules 1 to 4: separation by crate and a guard.** A feature that is off by default is not a guard (T6;
   alternative 4). The test binary is in its own crate, refuses to compile outside debug builds, is kept out of
@@ -80,7 +80,7 @@ are pinned by checksum before the tooling is relied on in CI.
 ### 2.6 Plan B
 
 If the WebdriverIO service proves unstable or is abandoned, the web suite stays and the desktop smoke test is
-manual (not built yet, S5 row). This does not weaken the web suite.
+manual. This does not weaken the web suite.
 
 ## 3. Consequences
 
@@ -104,17 +104,17 @@ Negative / accepted:
    if the embedded driver fails on macOS.
 4. **A `wdio` feature in `apps/client`** (the S5 spike layout): opt-in is not a guard (T6).
 5. **Manual desktop smoke test only**: stays as plan B, not as the plan.
-6. **Visible text as the selector**: breaks when copy changes. `data-testid` is used. (S5's test strings are in
-   Spanish and cite the design that is not built yet for it; the spec does not fix the UI language, so nothing here depends on it.)
+6. **Visible text as the selector**: breaks when copy changes. `data-testid` is used. (S5's test strings were in
+   Spanish. The UI is English, with every user-visible string translatable, so copy changes and `data-testid` does not.)
 
 ## 5. Follow-ups
 
-All of these are not built yet.
+All of these are not built yet. The work is planned for milestone M4.
 
-| Title | Owner |
+| Title | Area |
 |---|---|
-| `client-e2e` crate (planned, under `apps/`) with the wdio test bin, `compile_error!` outside debug builds, and the guard with negative control; amend ADR 0004 and `ALLOWED_EDGES` of `tools/guards/metadata_check.py` together | technical-director (with client-engineer) |
-| Pin the tools `dx` downloads by checksum in the builder image (S5 follow-up 1 lists the observed aarch64 SHA-256 values; x86_64 needs its own); pin the apt packages of both Dockerfiles with a dated snapshot mirror and record the WebKitGTK version in the e2e output; macOS, Windows and Linux x86_64 desktop smoke runners | devops-engineer |
+| `client-e2e` crate (planned, under `apps/`) with the wdio test bin, `compile_error!` outside debug builds, and the guard with negative control; amend ADR 0004 and `ALLOWED_EDGES` of `tools/guards/metadata_check.py` together | Crate graph and client |
+| Pin the tools `dx` downloads by checksum in the builder image (S5 follow-up 1 lists the observed aarch64 SHA-256 values; x86_64 needs its own); pin the apt packages of both Dockerfiles with a dated snapshot mirror and record the WebKitGTK version in the e2e output; macOS, Windows and Linux x86_64 desktop smoke runners | Build image and CI |
 
 ## 6. References
 
@@ -123,4 +123,4 @@ All of these are not built yet.
 - WebdriverIO Dioxus service: https://webdriver.io/docs/desktop-testing/dioxus · issues #712, #713, #720:
   https://github.com/webdriverio/desktop-mobile
 - Playwright and WebView2: https://playwright.dev/docs/webview2
-- not built yet (the values); ADR 0004 (crate graph), ADR 0005 (web); flow F24 in `e2e/flows.yaml`.
+- ADR 0004 (crate graph), ADR 0005 (web); flow F24 in `e2e/flows.yaml`.

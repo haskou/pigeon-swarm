@@ -50,7 +50,7 @@ gs_cross_ns_select ()
 #   tools/dev/...                           in: the product artifact check, the secret-service sidecar, this selector
 #   tools/..., fuzz/...                     out: workspaces of their own, never in an image (a manifest of them included)
 #   a build shape elsewhere                 in: a manifest of any member (`sdk-node`, `apps/client` too), build script, ...
-#   docs/..., internal/, design/, site/,    out: documents
+#   docs/..., internal/, design/,           out: documents
 #   planning/, LICENSES/, a root *.md
 #   crates/<x>/..., apps/<x>/...            in when `<x>` is in GS_E2E_CLOSURE or the closure is unknown, in when `<x>` is no
 #                                           workspace member, out only for a workspace member the closure does not hold
@@ -78,7 +78,7 @@ gs_e2e_for_path ()
         return 0;
     fi;
     case $path in 
-        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)
+        docs/* | internal/* | design/* | planning/* | LICENSES/*)
             return 1
         ;;
         crates/*/* | apps/*/*)

@@ -102,7 +102,7 @@ gs_keylint_member_of_path() {
 #   d  a member of GS_CRYPTO_CLOSURE_DIRS                            audit (every while the closure is unknown); member when the path is
 #                                                                    under its src, tests, benches or examples, else whole
 #   e  another workspace member, under src, tests, benches or examples  none (every while the closure is unknown); member
-#   f  docs/, design/, site/                                         none; none
+#   f  docs/, design/                                                none; none
 #   g  anything else                                                 every, whole
 gs_keylint_stages_for_path() {
     local path=$1
@@ -119,7 +119,7 @@ gs_keylint_stages_for_path() {
         return 0
     fi
     case $path in
-        docs/* | design/* | site/*) GS_KL_ROW=none GS_KL_SCOPE=none; return 0 ;;
+        docs/* | design/*) GS_KL_ROW=none GS_KL_SCOPE=none; return 0 ;;
     esac
     if [[ -n $GS_KL_MEMBER && ${GS_KL_CLOSURE_OK:-0} -eq 1 ]]; then GS_KL_ROW=none; fi
 }

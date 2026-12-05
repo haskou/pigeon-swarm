@@ -3,8 +3,7 @@
 
 # If your recovery seed may be exposed: design notes
 
-Status: **designed, not yet reviewed or approved.** Needs security-lead review and the user's
-approval before any implementation card uses it. Nothing here is implemented.
+Status: **designed (low-fidelity).** The Nest redraw is not done yet. Nothing here is implemented.
 
 Decision of 2026-10-24 (ADR 0001 section 2.14, row "Seed exposure: a guidance screen, not a migration"):
 v1 has no account move, because every step signed by the old account is no stronger than the

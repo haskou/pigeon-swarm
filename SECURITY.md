@@ -114,7 +114,7 @@ In scope, on the `main` branch:
 - The desktop client in `apps/client`, at its current early stage.
 - The dependency setup: `Cargo.lock` and the dependency policy in `deny.toml`.
 - The design: the threat model, how Pigeon Swarm works and the ADRs.
-- The build tooling and checks in `tools/`, and the project website in `site/`.
+- The build tooling and checks in `tools/`, and the project website in `design/landing/`.
 - The end-to-end harness in `e2e/`, as test code only: it is never deployed. A flaw in it is in scope when it
   can make a check pass that should fail, so that it could hide a real vulnerability, or when running it can
   harm the machine that runs it.

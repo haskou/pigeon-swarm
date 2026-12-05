@@ -32,7 +32,7 @@ product_top=(
     Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml clippy.toml justfile deny.toml dev
     about.toml about.hbs notices
     Dockerfile .dockerignore .gitignore .config .github .forgejo
-    crates apps docs e2e fuzz site tools vendor
+    crates apps docs e2e fuzz tools vendor
 )
 # Top-level entries that are maintainer-only tools or local state (not linted).
 # internal/ and spikes/ are kept out of git by .gitignore (PS-150), so a clean

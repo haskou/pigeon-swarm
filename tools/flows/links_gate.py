@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Link gate of the docs: runs lychee over README.md, CONTRIBUTING.md, SECURITY.md, docs/, site/ and internal/ and adds the
+"""Link gate of the docs: runs lychee over README.md, CONTRIBUTING.md, SECURITY.md, docs/, design/landing/ and internal/ and adds the
 rules that lychee 0.24.2 applies fail-open (measured on PS-1278 with a planted case; `test_check_links_gate.py` keeps the controls).
 
 Why this file is own tooling (AGENTS.md, "Standard tools only"): lychee is the standard checker and does the whole link work
@@ -56,7 +56,7 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = Path(__file__).with_name("lychee.toml")
-DEFAULT_SCOPE = ("README.md", "CONTRIBUTING.md", "SECURITY.md", "docs", "site", "internal")
+DEFAULT_SCOPE = ("README.md", "CONTRIBUTING.md", "SECURITY.md", "docs", "design/landing", "internal")
 OPTIONAL_SCOPE = ("internal",)
 EXTENSIONS = (".md", ".html", ".htm")
 GLOB_CHARACTERS = frozenset("[]{}*?")

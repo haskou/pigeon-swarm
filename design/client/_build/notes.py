@@ -40,10 +40,10 @@ def build_notes(flows, out_path):
     w("# Client design notes: foundations and the M1 flows")
     w("")
     w("Low-fidelity designs for the first client milestone, made in FigCraft under `design/client/`. "
-      "They follow the client design file (`design/client/nest/README.md`), spec 3 (identity and devices), ADR 0001 (seed), "
+      "They follow the product spec, sections 6.1 to 6.4 (`internal/design/product.md`), spec 3 (identity and devices), ADR 0001 (seed), "
       "ADR 0002 (password) and ADR 0008 (second factor), and the rules in `design/README.md`. "
-      "Status: approved by the user on 2026-10-23 (round 2 overviews), after the client-engineer feasibility APPROVE, the security-lead final APPROVE and the accessibility PASS. "
-      "Nothing here is implemented, and no implementation card may use it before the approval.")
+      "Status: designed as low-fidelity reference flows; nothing here is implemented. "
+      "The Nest design (`design/client/nest/`) is the current client design.")
     w("")
     for flow in flows:
         if getattr(flow, "status", None):

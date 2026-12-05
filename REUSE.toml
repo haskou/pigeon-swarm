@@ -34,7 +34,6 @@ path = [
     "apps/**",
     "e2e/**",
     "fuzz/**",
-    "site/**",
     "tools/guards/**",
     "tools/dev/**",
     "tools/flows/**",

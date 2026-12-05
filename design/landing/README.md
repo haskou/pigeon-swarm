@@ -3,51 +3,62 @@
 
 # Landing page
 
-One static page that says what Pigeon Swarm is: a messenger run by its users,
-encrypted end to end, against the scanning of private messages, with
-post-quantum protection for the content of one-to-one chats. Most of the
-product is designed and not built yet, and both pages say so.
+The public website of Pigeon Swarm: one static page, `index.html`, and the
+images it shows in `assets/`. The HTML file is also the design source; there is
+no separate design file for it.
 
-Two pages. Open them in a browser.
+The page loads nothing from other sites: no web fonts, external scripts,
+trackers, analytics or cookies. Its script is inline, only adds motion and the
+encryption demo, and stops the motion when the reader asks for reduced motion.
+All content is readable with JavaScript turned off.
 
-- `index.html`: the launch page. Large type, a moving swarm, a message that is
-  encrypted as it is typed. A banner at the top says that most of it is not
-  built yet and links `plain.html`. Every part that is designed and not built
-  says so (calls, swarms, private networks, communities, the Node.js binding),
-  and the post-quantum section says which layers are built.
-- `plain.html`: the sober page. It says what is true today and labels
-  everything that is designed and not built.
+## Preview locally
+
+Open `index.html` in a browser, or serve the folder from the repository root:
+
+```
+python3 -m http.server --directory design/landing 8000
+```
+
+and visit `http://localhost:8000/`.
+
+## Content
+
+Every security statement on the page follows the public wording of the
+architecture decision records in `docs/adr/` (post-quantum claims: ADR 0012;
+OpenMLS: ADR 0006). Features that are designed but not built are labelled as
+such, and the page states that there has been no independent security audit.
+When a claim becomes true or false, update the "Project status" section and the
+post-quantum layer cards of `index.html` in the same change.
+
+The pictures in `assets/` are renders of the client design
+(`../client/nest/`), and the text beside each one says so. The stickers are
+placeholder artwork until the final sticker set. The PNG files carry no text
+chunks or EXIF metadata; the stickers keep a PNG time chunk.
+
+## Colours
+
+Colours, spacing and corner radii come from the Nest design tokens
+(`../client/_nest/tokens.py`). The `:root` block at the top of the style in
+`index.html` is a copy of their CSS output. To change a colour, edit
+`tokens.py`, regenerate the block and paste it over the old one:
+
+```
+python3 design/client/_nest/tokens.py --css
+```
+
+`python3 -B design/client/_nest/test_tokens.py` (also run by `just flows`)
+fails while the two differ.
 
 ## Publishing
 
 `.github/workflows/pages.yml` publishes this folder with GitHub Pages on every
-push to `main` that changes it. The job runs only from `main` and is skipped
-while the repository is private. Once the repository is public, set Settings >
-Pages > Source to "GitHub Actions" and run the workflow by hand from `main` the
-first time. Before that, set Settings > Environments > github-pages to allow
-deployments from `main` only: the condition in the workflow file does not stop
-someone who can push a changed copy of it on a branch.
+push to `main` that changes it, and can also be run by hand. It deploys only
+from `main` and uploads only `design/landing/`. The repository settings must set
+the Pages source to "GitHub Actions" and restrict the `github-pages` environment
+to deployments from `main`.
 
-## Rules
+## License
 
-- **Nothing from other sites.** No web fonts, scripts, trackers, analytics or
-  cookies. Each page is one HTML file plus the pictures in `assets/`; the
-  script of `index.html` is inline and stops when the reader asks for reduced
-  motion.
-- **No claim the product does not keep** (both pages). Every security sentence
-  follows the public wording of the ADRs (post-quantum claims: ADR 0012 section
-  2.10; OpenMLS: ADR 0006). What is designed and not built is labelled so, and
-  both pages say there has been no independent audit.
-- **Same look as the client.** Colours and shapes come from the Nest tokens
-  (`../client/_nest/tokens.py`): dark, flat colours, no gradients.
-- **Pictures are designs.** `assets/chat.png`, `call.png` and `phone-*.png` are
-  renders of the client design file (`../client/nest/`), and the text beside each picture
-  says so. The stickers are the draft pack of the prototype.
-- **Pictures carry no metadata.** A PNG holds no text chunk and no EXIF
-  block, so no prompt or tool setting is published with it.
-
-## When the product changes
-
-Update the table in "Security" and the list in "Where we are" of `plain.html`,
-and the "Layer" cards of `index.html`, in the same change that makes a claim
-true or false.
+The page and its assets are licensed under AGPL-3.0-only, like the rest of the
+repository (see `REUSE.toml`).

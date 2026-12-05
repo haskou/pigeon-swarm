@@ -253,7 +253,6 @@ case_01_a_member_source_selects_scan_and_keylint() {
 case_02_a_docs_path_selects_scan_only() {
     expect_row docs/a.md scan
     expect_row design/a.html scan
-    expect_row site/a.html scan
     expect_row .config/nextest.toml scan
 }
 case_03_the_crate_graph_adr_selects_self_tests() { expect_row docs/adr/0004-crate-graph.md "self-tests scan"; }
@@ -1314,7 +1313,7 @@ case_n6_the_group_run_table_classes_each_path() {
     source "$SELECTOR"
     local path document="packages= docs-only=1 every=0 guards=0 shell=0 fuzz=0 cross-ns=0"
     local everything="packages= docs-only=0 every=1 guards=1 shell=1 fuzz=1 cross-ns=1"
-    for path in docs/a.md README.md internal/a.md design/a.html site/index.html planning/a.yaml LICENSES/MIT.txt \
+    for path in docs/a.md README.md internal/a.md design/a.html planning/a.yaml LICENSES/MIT.txt \
         docs/adr/0008-keystore-second-factor.md docs/architecture/v1-design.md; do
         expect_classes "$document" "$path"
     done
@@ -1322,7 +1321,7 @@ case_n6_the_group_run_table_classes_each_path() {
     expect_classes "packages= docs-only=1 every=0 guards=0 shell=1 fuzz=0 cross-ns=0" docs/a.sh
     # A build shape in a doc folder selects everything (finding F3).
     for path in docs/x/Cargo.toml docs/x/build.rs docs/x/.gitignore docs/x/clippy.toml docs/x/.clippy.toml \
-        docs/.cargo/config.toml docs/rust-toolchain.toml internal/x/Cargo.toml site/.cargo/a; do
+        docs/.cargo/config.toml docs/rust-toolchain.toml internal/x/Cargo.toml; do
         expect_classes "$everything" "$path"
     done
     # The frozen vectors are test inputs of pigeon-crypto (finding F1).
@@ -1661,7 +1660,7 @@ case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_
     done
     # Out: workspaces of their own, documents, and a workspace member that the closure does not hold (a source file of it only).
     for path in crates/sdk-node/src/lib.rs apps/client/src/main.rs docs/guide/cli.md docs/adr/0004-crate-graph.md docs/adr/vectors/x.json \
-        internal/gates/M1.3.md design/tokens.json site/index.html planning/tasks.yaml LICENSES/AGPL-3.0-only.txt CONTRIBUTING.md README.md \
+        internal/gates/M1.3.md design/tokens.json planning/tasks.yaml LICENSES/AGPL-3.0-only.txt CONTRIBUTING.md README.md \
         tools/guards/src/main.rs tools/guards/Cargo.toml tools/flows/check_flows.py tools/refactor/loc.py fuzz/src/lib.rs fuzz/Cargo.toml; do
         expect_e2e 0 "$path"
         expect_e2e_pure 0 "$path"
@@ -2407,7 +2406,7 @@ case_k8_a_card_with_no_stage_input_skips_two_and_runs_the_workspace_passes() {
     for stage in toolchain cargo-config build workspace doctests; do
         case " $want " in *" $stage "*) ;; *) fail "k8: the always-run set '$want' lacks $stage" ;; esac
     done
-    for path in docs/a.md docs/adr/0004-crate-graph.md design/a.html site/a.html crates/sdk/src/x.rs crates/sdk/tests/a.rs \
+    for path in docs/a.md docs/adr/0004-crate-graph.md design/a.html crates/sdk/src/x.rs crates/sdk/tests/a.rs \
         crates/net/benches/a.rs apps/client/examples/a.rs crates/core/src/a.rs crates/store/src/a.rs; do
         expect_kl_row 1 "$path" none
     done
@@ -2630,7 +2629,7 @@ case_p3_the_lock_a_build_shape_a_feature_or_an_alias_select_the_whole_workspace(
             crates/platform/benches/a.rs:crates/platform crates/sdk/src/keys/deep/x.rs:crates/sdk; do
             expect_kl_scope "$closure" "${path%%:*}" member "${path#*:}"
         done
-        for path in docs/a.md design/a.html site/a.html; do expect_kl_scope "$closure" "$path" none ''; done
+        for path in docs/a.md design/a.html; do expect_kl_scope "$closure" "$path" none ''; done
     done
     # Beside a member source, a lock, a manifest (a feature, a [workspace.dependencies] row), a cargo configuration (an
     # alias) or a member file outside its sources gives the whole workspace, and no plan runs.
@@ -3080,19 +3079,17 @@ planted_group_run_controls() {
     planted e2e-build-shape-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
         $'    if gs_is_build_shape "$path"; then\n        return 0;\n    fi;' $''
     planted e2e-documents-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        __none__)\n            return 1'
+        $'        docs/* | internal/* | design/* | planning/* | LICENSES/*)\n            return 1' $'        __none__)\n            return 1'
     planted e2e-docs-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1'
+        $'        docs/* | internal/* | design/* | planning/* | LICENSES/*)\n            return 1' $'        internal/* | design/* | planning/* | LICENSES/*)\n            return 1'
     planted e2e-internal-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        docs/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1'
+        $'        docs/* | internal/* | design/* | planning/* | LICENSES/*)\n            return 1' $'        docs/* | design/* | planning/* | LICENSES/*)\n            return 1'
     planted e2e-design-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        docs/* | internal/* | site/* | planning/* | LICENSES/*)\n            return 1'
-    planted e2e-site-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        docs/* | internal/* | design/* | planning/* | LICENSES/*)\n            return 1'
+        $'        docs/* | internal/* | design/* | planning/* | LICENSES/*)\n            return 1' $'        docs/* | internal/* | planning/* | LICENSES/*)\n            return 1'
     planted e2e-planning-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        docs/* | internal/* | design/* | site/* | LICENSES/*)\n            return 1'
+        $'        docs/* | internal/* | design/* | planning/* | LICENSES/*)\n            return 1' $'        docs/* | internal/* | design/* | LICENSES/*)\n            return 1'
     planted e2e-licenses-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
-        $'        docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)\n            return 1' $'        docs/* | internal/* | design/* | site/* | planning/*)\n            return 1'
+        $'        docs/* | internal/* | design/* | planning/* | LICENSES/*)\n            return 1' $'        docs/* | internal/* | design/* | planning/*)\n            return 1'
     planted e2e-crate-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
         $'        ;;\n        crates/*/* | apps/*/*)\n' $'        ;;\n        __none__)\n'
     planted e2e-apps-row-dropped case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path \
@@ -3327,7 +3324,7 @@ planted_keylint_stage_controls() {
     planted keylint-full-run-keeps-inherited-stages case_k7_an_unknown_changed_set_selects_every_stage \
         '        env -u KEYLINT_STAGES KEYLINT_RESULT="$result" just guards-keylint || status=$?' '        env KEYLINT_RESULT="$result" just guards-keylint || status=$?'
     planted keylint-docs-row-dropped case_k8_a_card_with_no_stage_input_skips_two_and_runs_the_workspace_passes \
-        '        docs/* | design/* | site/*) GS_KL_ROW=none GS_KL_SCOPE=none; return 0 ;;' '        __none__) GS_KL_ROW=none GS_KL_SCOPE=none; return 0 ;;'
+        '        docs/* | design/*) GS_KL_ROW=none GS_KL_SCOPE=none; return 0 ;;' '        __none__) GS_KL_ROW=none GS_KL_SCOPE=none; return 0 ;;'
     planted keylint-member-row-reads-every case_k8_a_card_with_no_stage_input_skips_two_and_runs_the_workspace_passes \
         '    if [[ -n $GS_KL_MEMBER && ${GS_KL_CLOSURE_OK:-0} -eq 1 ]]; then GS_KL_ROW=none; fi' '    :'
     planted keylint-subset-sent-as-every case_k8_a_card_with_no_stage_input_skips_two_and_runs_the_workspace_passes \

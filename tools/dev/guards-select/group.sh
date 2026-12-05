@@ -149,7 +149,7 @@ gs_group_path_class ()
             fuzz/*)
 
             ;;
-            docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*)
+            docs/* | internal/* | design/* | planning/* | LICENSES/*)
                 gs_group_document_row "$path"
             ;;
             */*)

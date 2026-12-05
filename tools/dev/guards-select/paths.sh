@@ -151,7 +151,7 @@ gs_families_for_path ()
             GS_ROW="self-tests scan keylint";
             return 0
         ;;
-        docs/* | design/* | site/* | .config/nextest.toml)
+        docs/* | design/* | .config/nextest.toml)
             GS_ROW=scan;
             return 0
         ;;

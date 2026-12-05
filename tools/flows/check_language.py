@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Fails when Spanish text, or a file of unknown type, is left in README.md, CONTRIBUTING.md, SECURITY.md, docs/, design/, site/, internal/, e2e/flows.yaml or e2e/README.md (everything in the repository is English).
+"""Fails when Spanish text, or a file of unknown type, is left in README.md, CONTRIBUTING.md, SECURITY.md, docs/, design/, internal/, e2e/flows.yaml or e2e/README.md (everything in the repository is English).
 
 The spec and the studio material were Spanish until card PS-089; quotes of the old Spanish spec kept
 turning up in English documents. This check flags, in every file of the scope (code spans and code blocks
@@ -27,10 +27,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_SCOPE = ("README.md", "CONTRIBUTING.md", "SECURITY.md", "docs", "design", "internal", "site", "e2e/flows.yaml", "e2e/README.md")
+DEFAULT_SCOPE = ("README.md", "CONTRIBUTING.md", "SECURITY.md", "docs", "design", "internal", "e2e/flows.yaml", "e2e/README.md")
 # Default-scope entries that may be absent: `internal/` exists only in the studio checkout (not in git, PS-150).
 # Skipped, with a printed note, only when the default scope is used and the folder is absent; a present folder
-# is scanned in full and an explicit scope is never relaxed. `site/` (the landing page, versioned) is required (PS-153).
+# is scanned in full and an explicit scope is never relaxed.
 OPTIONAL_SCOPE = ("internal",)
 
 SPANISH_WORDS = (

@@ -134,3 +134,26 @@ def check_contrast():
     if bad:
         raise SystemExit(f"contrast below minimum: {bad}")
     return len(CONTRAST)
+
+
+# One source for every CSS copy of these tokens: pages outside FigCraft (the landing page)
+# paste the block that `css()` prints, and test_tokens.py fails when a pasted copy drifts.
+def css():
+    """The tokens as a CSS `:root` block: `bg/rail` becomes `--bg-rail`, sizes are in px."""
+    lines = []
+    for name, (value, _) in COLORS.items():
+        if isinstance(value, tuple):
+            r, g, b, a = rgba(name)
+            value = f"rgba({r}, {g}, {b}, {a:g})"
+        lines.append(f"--{name.replace('/', '-')}: {value};")
+    for table in (SPACE, RADIUS):
+        lines += [f"--{name.replace('/', '-')}: {px}px;" for name, px in table.items()]
+    return ":root {\n" + "".join(f"  {line}\n" for line in lines) + "}"
+
+
+if __name__ == "__main__":
+    import sys
+
+    if sys.argv[1:] != ["--css"]:
+        raise SystemExit("usage: tokens.py --css")
+    print(css())

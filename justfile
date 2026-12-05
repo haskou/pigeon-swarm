@@ -1448,7 +1448,7 @@ fuzz-check mode="full" offline="":
 fuzz-run seconds +targets:
     bash tools/dev/fuzz/run.sh {{ quote(seconds) }} {{ targets }}
 
-# Flow registry (e2e/flows.yaml against e2e/flows/ and the flow table of e2e/README.md), no generated output in the tree, Markdown and HTML links resolve (site/ included), no Spanish left in docs and design, no card ids in public docs, landing-page static checks.
+# Flow registry (e2e/flows.yaml against e2e/flows/ and the flow table of e2e/README.md), no generated output in the tree, Markdown and HTML links resolve, no Spanish left in docs and design, no card ids in public docs.
 # Checkers' own tests first, so a broken checker cannot pass. Closed milestones
 # come from `closed:` in e2e/flows.yaml (the board is not reachable from ./dev).
 flows:
@@ -1459,8 +1459,8 @@ flows:
     python3 -B tools/flows/check_language.py
     python3 -B tools/flows/check_card_ids.py
     python3 -B tools/flows/check_studio_paths.py
-    python3 -B site/check_site.py
     python3 -B -m unittest discover -s tools/refactor
+    python3 -B design/client/_nest/test_tokens.py
 
 # Same flow-registry check with the live board: closed milestones are those whose
 # Gate card is Done. Run on the host (`just flows-board`, not through ./dev): the

@@ -31,7 +31,6 @@ class LanguageCase(unittest.TestCase):
         self.write("docs/adr/0001.md", "The seed is shown once (see https://example.org/docs/en/la/).\n")
         for allowed in check_language.ALLOWED_FILES:
             self.write(allowed, "| ES | EN |\n| semilla | seed |\n")
-        self.write("site/index.html", "<p>A decentralized messenger.</p>\n")
         self.write("CONTRIBUTING.md", "# Contributing\n\nRun the checks first.\n")
         self.write("SECURITY.md", "# Security\n\nReport a vulnerability privately.\n")
         self.write("design/notes.md", "# Design notes\n\nThe seed is shown once.\n")
@@ -225,19 +224,13 @@ class UsageCase(LanguageCase):
         self.assertEqual(code, 0, out)
         self.assertIn("internal/ absent", out)
 
-    def test_absent_site_folder_is_a_usage_error_and_present_site_is_scanned(self):
-        self.write("site/index.html", "<p>La semilla es secreta.</p>\n")
+    def test_the_landing_page_under_design_is_scanned_and_no_site_entry_remains(self):
+        self.write("design/landing/index.html", "<p>La semilla es secreta.</p>\n")
         code, out = run(self.root)
         self.assertEqual(code, 1, out)
-        self.assertIn("site/index.html:1", out)
-        shutil.rmtree(self.root / "site")
-        code, out = run(self.root)
-        self.assertEqual(code, 2, out)
-        self.assertIn("scope entry not found: site", out)
-
-    def test_site_is_not_an_optional_scope_entry(self):
-        self.assertIn("site", check_language.DEFAULT_SCOPE)
-        self.assertNotIn("site", check_language.OPTIONAL_SCOPE)
+        self.assertIn("design/landing/index.html:1", out)
+        self.assertIn("design", check_language.DEFAULT_SCOPE)
+        self.assertNotIn("site", check_language.DEFAULT_SCOPE)
 
     def test_present_internal_folder_is_still_scanned(self):
         self.write("internal/plan.md", "La semilla es secreta.\n")
@@ -268,8 +261,6 @@ class RootDocumentsAndDesignCase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         shutil.copytree(FIXTURES / "clean", self.root, dirs_exist_ok=True)
-        (self.root / "site").mkdir()
-        (self.root / "site" / "index.html").write_text("<p>Hello</p>\n", encoding="utf-8")
         (self.root / "e2e").mkdir()
         (self.root / "e2e" / "flows.yaml").write_text('title: "Create an identity"\n', encoding="utf-8")
         (self.root / "e2e" / "README.md").write_text("# e2e\n", encoding="utf-8")

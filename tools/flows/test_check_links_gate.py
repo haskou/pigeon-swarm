@@ -34,7 +34,7 @@ class LinkCase(unittest.TestCase):
         self.root = Path(self._tmp.name)
         self.write("docs/adr/0001.md", "# ADR\n")
         self.write("internal/index.md", "# Internal\n")
-        self.write("site/index.html", '<a href="#top">top</a>\n')
+        self.write("design/landing/index.html", '<a href="#top">top</a>\n')
         for name in ("README.md", "CONTRIBUTING.md", "SECURITY.md"):
             self.write(name, "[adr](docs/adr/0001.md)\n")
 
@@ -73,7 +73,7 @@ class ConfigRuleCase(LinkCase):
 
     def test_remote_links_are_not_fetched(self):  # offline = true: nothing listens on port 9 of localhost, a fetch would fail
         self.write("docs/a.md", "[web](http://127.0.0.1:9/x) [mail](mailto:a@b.c)\n")
-        self.write("site/index.html", '<a href="http://127.0.0.1:9/y">e</a>\n')
+        self.write("design/landing/index.html", '<a href="http://127.0.0.1:9/y">e</a>\n')
         code, out = run(self.root)
         self.assertEqual(code, 0, out)
 
@@ -93,8 +93,8 @@ class ConfigRuleCase(LinkCase):
         self.fails("docs/a.md:1: file://")  # the line of the use, not of the definition
 
     def test_missing_html_reference_fails(self):
-        self.write("site/index.html", '<link rel="icon" href="missing.svg"><img src="nope.png" alt="">\n')
-        out = self.fails("site/index.html:1: file://")
+        self.write("design/landing/index.html", '<link rel="icon" href="missing.svg"><img src="nope.png" alt="">\n')
+        out = self.fails("design/landing/index.html:1: file://")
         self.assertIn("missing.svg", out)
         self.assertIn("nope.png", out)
 
@@ -107,11 +107,11 @@ class ConfigRuleCase(LinkCase):
         self.assertEqual(out.count("FAIL broken link"), 2, out)
 
     def test_html_fragment_must_match_an_id(self):
-        self.write("site/other.html", '<h2 id="real">x</h2><a name="old"></a>\n')
-        self.write("site/index.html", '<a href="other.html#real">a</a><a href="other.html#old">b</a><a href="#main">c</a><main id="main"></main>\n')
+        self.write("design/landing/other.html", '<h2 id="real">x</h2><a name="old"></a>\n')
+        self.write("design/landing/index.html", '<a href="other.html#real">a</a><a href="other.html#old">b</a><a href="#main">c</a><main id="main"></main>\n')
         code, out = run(self.root)
         self.assertEqual(code, 0, out)
-        self.write("site/index.html", '<a href="other.html#fake">a</a><a href="#nowhere">b</a>\n')
+        self.write("design/landing/index.html", '<a href="other.html#fake">a</a><a href="#nowhere">b</a>\n')
         out = self.fails("#fake")
         self.assertIn("#nowhere", out)
 
@@ -181,8 +181,12 @@ class ScopeCase(LinkCase):
         self.assertEqual(code, 2, out)
         self.assertIn("scope entry not found: no-such-dir", out)
 
+    def test_default_scope_names_the_landing_and_no_site_entry(self):
+        self.assertIn("design/landing", links_gate.DEFAULT_SCOPE)
+        self.assertNotIn("site", links_gate.DEFAULT_SCOPE)
+
     def test_every_required_default_entry_is_refused_when_absent(self):
-        for name in ("README.md", "CONTRIBUTING.md", "SECURITY.md", "docs", "site"):
+        for name in ("README.md", "CONTRIBUTING.md", "SECURITY.md", "docs", "design/landing"):
             with self.subTest(name=name):
                 moved = self.root / (name + ".moved")
                 (self.root / name).rename(moved)
@@ -200,7 +204,7 @@ class ScopeCase(LinkCase):
         self.assertEqual(code, 2, out)
 
     def test_file_that_is_not_utf8_is_refused(self):
-        for name in ("docs/binary.md", "site/binary.html"):
+        for name in ("docs/binary.md", "design/landing/binary.html"):
             with self.subTest(name=name):
                 path = self.root / name
                 path.write_bytes(b"# T\n\xff\xfe\n")
@@ -228,16 +232,16 @@ class ScopeCase(LinkCase):
         shutil.copytree(self.root / "docs", parent / "docs")
         for name in ("README.md", "CONTRIBUTING.md", "SECURITY.md"):
             shutil.copy(self.root / name, parent / name)
-        shutil.copytree(self.root / "site", parent / "site")
+        shutil.copytree(self.root / "design", parent / "design")
         code, out = run(parent)
         self.assertEqual(code, 2, out)
         self.assertIn("as a glob", out)
 
     def test_base_element_is_refused_in_html_and_in_markdown(self):
         planted = {
-            "site/index.html": '<base href="https://cdn.example/">\n',
-            "site/page.html": "<BASE\n HREF='https://cdn.example/'>\n",
-            "site/self.html": "<base/>\n",
+            "design/landing/index.html": '<base href="https://cdn.example/">\n',
+            "design/landing/page.html": "<BASE\n HREF='https://cdn.example/'>\n",
+            "design/landing/self.html": "<base/>\n",
             "docs/a.md": "Text\n\n<base href=\"https://cdn.example/\">\n",
         }
         for name, text in planted.items():
@@ -255,7 +259,7 @@ class ScopeCase(LinkCase):
 
     def test_base_in_code_and_other_elements_are_not_refused(self):
         self.write("docs/a.md", "The `<base href=\"x\">` element.\n```html\n<base href=\"x\">\n```\n")
-        self.write("site/index.html", "<baseline></baseline><basefont></basefont><base-x></base-x><database></database>\n")
+        self.write("design/landing/index.html", "<baseline></baseline><basefont></basefont><base-x></base-x><database></database>\n")
         code, out = run(self.root)
         self.assertEqual(code, 0, out)
 
@@ -364,46 +368,46 @@ class SkippedHtmlLinkCase(LinkCase):
         for name, markup in self.SKIPPED.items():
             with self.subTest(name=name):
                 if "%s" in markup:
-                    markup = markup % os.path.relpath(outside, self.root / "site")
-                self.write("site/index.html", "<p>ok</p>\n" + markup + "\n")
+                    markup = markup % os.path.relpath(outside, self.root / "design" / "landing")
+                self.write("design/landing/index.html", "<p>ok</p>\n" + markup + "\n")
                 code, out = run(self.root)
                 self.assertEqual(code, 1, out)
-                self.assertIn("site/index.html:2: ", out)
+                self.assertIn("design/landing/index.html:2: ", out)
                 self.assertIn("(lychee did not check this link)", out)
         outside.unlink()
 
     def test_a_skipped_link_is_not_covered_by_a_checked_link_to_the_same_target(self):
-        self.write("site/app.js", "//\n")
-        self.write("site/index.html", '<script src="app.js"></script>\n<a href="app.js">js</a>\n')
-        out = self.fails("site/index.html:1: app.js (lychee did not check this link)")
+        self.write("design/landing/app.js", "//\n")
+        self.write("design/landing/index.html", '<script src="app.js"></script>\n<a href="app.js">js</a>\n')
+        out = self.fails("design/landing/index.html:1: app.js (lychee did not check this link)")
         self.assertEqual(out.count("did not check"), 2, out)  # both occurrences of the target are reported
 
     def test_a_checked_link_to_the_path_does_not_cover_a_skipped_link_with_a_fragment(self):  # cite is read by lychee, the <a> is not
-        self.write("site/guide.html", "<p>guide</p>\n")
-        self.write("site/index.html", '<pre><a href="guide.html#gone">x</a></pre><blockquote cite="guide.html">q</blockquote>\n')
-        self.fails("site/index.html:1: guide.html#gone (lychee did not check this link)")
+        self.write("design/landing/guide.html", "<p>guide</p>\n")
+        self.write("design/landing/index.html", '<pre><a href="guide.html#gone">x</a></pre><blockquote cite="guide.html">q</blockquote>\n')
+        self.fails("design/landing/index.html:1: guide.html#gone (lychee did not check this link)")
 
     def test_a_checked_style_reference_does_not_cover_a_skipped_fragment_link(self):  # lychee reads url(#g) of a <style>
-        self.write("site/index.html", '<code><a href="#gone">x</a></code><style>svg{fill:url(#g)}</style><svg id="g"></svg>\n')
-        self.fails("site/index.html:1: #gone (lychee did not check this link)")
+        self.write("design/landing/index.html", '<code><a href="#gone">x</a></code><style>svg{fill:url(#g)}</style><svg id="g"></svg>\n')
+        self.fails("design/landing/index.html:1: #gone (lychee did not check this link)")
 
     def test_a_skipped_link_with_the_same_path_and_fragment_as_a_checked_one_is_still_counted(self):
-        self.write("site/guide.html", '<h2 id="real">g</h2>\n')
-        self.write("site/index.html", '<pre><a href="guide.html#real">x</a></pre><a href="guide.html#real">y</a>\n')
-        self.fails("site/index.html:1: guide.html#real (lychee did not check this link)")
+        self.write("design/landing/guide.html", '<h2 id="real">g</h2>\n')
+        self.write("design/landing/index.html", '<pre><a href="guide.html#real">x</a></pre><a href="guide.html#real">y</a>\n')
+        self.fails("design/landing/index.html:1: guide.html#real (lychee did not check this link)")
 
     def test_xlink_href_is_reported_because_lychee_never_reads_it(self):
-        self.write("site/index.html", '<svg><use xlink:href="missing.svg#x"/></svg>\n')
-        self.fails("site/index.html:1: missing.svg#x (lychee did not check this link)")
+        self.write("design/landing/index.html", '<svg><use xlink:href="missing.svg#x"/></svg>\n')
+        self.fails("design/landing/index.html:1: missing.svg#x (lychee did not check this link)")
 
     def test_file_scheme_reference_in_a_skipped_element_is_counted(self):
-        self.write("site/index.html", '<script src="file:///etc/hostname"></script>\n')
-        self.fails("site/index.html:1: file:///etc/hostname (lychee did not check this link)")
+        self.write("design/landing/index.html", '<script src="file:///etc/hostname"></script>\n')
+        self.fails("design/landing/index.html:1: file:///etc/hostname (lychee did not check this link)")
 
     def test_checked_references_of_every_kind_pass(self):
         for name in ("a.png", "b.png", "v.mp4", "my file.html", "other.html"):
-            self.write("site/" + name, '<h2 id="real">x</h2>\n')
-        self.write("site/index.html", (
+            self.write("design/landing/" + name, '<h2 id="real">x</h2>\n')
+        self.write("design/landing/index.html", (
             '<a href="#top">1</a><a href="#">2</a><a href="?q=1">3</a><a href="">4</a><a href="other.html#real">5</a>\n'
             '<img srcset="a.png 1x, b.png 2x" src="a.png"><video poster="v.mp4"></video><object data="a.png"></object>\n'
             '<a href="sub/../other.html">6</a><a href="my%20file.html">7</a><a href="mailto:a@b.c">8</a><a href="data:text/plain,x">9</a>\n'
@@ -413,17 +417,17 @@ class SkippedHtmlLinkCase(LinkCase):
         self.assertEqual(code, 0, out)
 
     def test_duplicated_attribute_is_loud(self):  # stated gap: lychee joins the values (file `a.pngdup.png`), the gate sees the first
-        self.write("site/a.png", "x\n")
-        self.write("site/index.html", '<a href="a.png" href="dup.png">x</a>\n')
+        self.write("design/landing/a.png", "x\n")
+        self.write("design/landing/index.html", '<a href="a.png" href="dup.png">x</a>\n')
         code, out = run(self.root)
         self.assertEqual(code, 1, out)
 
     def test_protocol_relative_reference_is_reported_as_leaving_the_repository(self):  # lychee reads //host/x as a file URL with a host
-        self.write("site/index.html", '<a href="//example.org/y">x</a>\n')
-        self.fails("site/index.html: file://example.org/y (outside the repository)")
+        self.write("design/landing/index.html", '<a href="//example.org/y">x</a>\n')
+        self.fails("design/landing/index.html: file://example.org/y (outside the repository)")
 
     def test_markup_that_lychee_cannot_parse_is_not_a_silent_pass(self):
-        self.write("site/index.html", '<a href="http://[::1">x</a>\n')
+        self.write("design/landing/index.html", '<a href="http://[::1">x</a>\n')
         code, out = run(self.root)
         self.assertEqual(code, 2, out)
         self.assertIn("cannot parse the reference", out)
@@ -437,20 +441,20 @@ class ReferenceKindCase(LinkCase):
         self.fails("docs/a.md:1: file://")
 
     def test_html_fragment_is_case_sensitive(self):  # lychee lowercases the fragments of Markdown only
-        self.write("site/other.html", '<h2 id="real">x</h2>\n')
-        self.write("site/index.html", '<a href="other.html#Real">x</a>\n')
-        self.fails("site/index.html:1: file://")
+        self.write("design/landing/other.html", '<h2 id="real">x</h2>\n')
+        self.write("design/landing/index.html", '<a href="other.html#Real">x</a>\n')
+        self.fails("design/landing/index.html:1: file://")
 
     def test_srcset_candidate_is_checked(self):
-        self.write("site/a.png", "x\n")
-        self.write("site/index.html", '<img srcset="a.png 1x, missing.png 2x" alt="">\n')
-        self.fails("site/index.html:1: file://")
+        self.write("design/landing/a.png", "x\n")
+        self.write("design/landing/index.html", '<img srcset="a.png 1x, missing.png 2x" alt="">\n')
+        self.fails("design/landing/index.html:1: file://")
 
     def test_root_relative_link_fails(self):
         self.write("docs/a.md", "[x](/docs/adr/0001.md)\n")
-        self.write("site/index.html", '<a href="/docs/adr/0001.md">x</a>\n')
+        self.write("design/landing/index.html", '<a href="/docs/adr/0001.md">x</a>\n')
         out = self.fails("docs/a.md:1: ")
-        self.assertIn("site/index.html:1: ", out)
+        self.assertIn("design/landing/index.html:1: ", out)
         self.assertEqual(out.count("root-relative"), 2, out)
 
 
@@ -474,8 +478,8 @@ class OutsideRepositoryCase(LinkCase):
         self.assertEqual(out.count("(outside the repository)"), 2, out)  # one line per target, with and without the fragment
 
     def test_html_reference_to_an_existing_file_outside_fails(self):
-        self.write("site/index.html", '<a href="%s">x</a>\n' % os.path.relpath(self.outside, self.root / "site"))
-        self.fails("site/index.html: file://")
+        self.write("design/landing/index.html", '<a href="%s">x</a>\n' % os.path.relpath(self.outside, self.root / "design" / "landing"))
+        self.fails("design/landing/index.html: file://")
 
     def test_symlink_inside_the_repository_that_points_outside_fails(self):
         (self.root / "docs" / "link.md").symlink_to(self.outside)
@@ -541,8 +545,8 @@ class RootDocumentsCase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         shutil.copytree(FIXTURES / "clean", self.root, dirs_exist_ok=True)
-        (self.root / "site").mkdir()
-        (self.root / "site" / "index.html").write_text("<p>Hello</p>\n", encoding="utf-8")
+        (self.root / "design" / "landing").mkdir(parents=True)
+        (self.root / "design" / "landing" / "index.html").write_text("<p>Hello</p>\n", encoding="utf-8")
 
     def tearDown(self):
         self._tmp.cleanup()

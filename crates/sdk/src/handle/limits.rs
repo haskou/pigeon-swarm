@@ -3,6 +3,9 @@
 
 use std::time::Duration;
 
+use super::HandleError;
+use crate::profile::username::{UsernameConfig, UsernameConfigError};
+
 /// The command queue depth of a [`HandleLimits::default`]: 32 commands.
 pub const DEFAULT_QUEUE_DEPTH: usize = 32;
 
@@ -38,10 +41,13 @@ pub enum HandleLimitsError {
     QueueDepthOutOfRange,
 }
 
-/// The limits of one handle. Public data.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The limits and settings of one handle, validated when they are made or, for the username
+/// configuration, once at spawn. Public data.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandleLimits {
     queue_depth: usize,
+    /// `None` is [`UsernameConfig::standard`], resolved once at spawn.
+    usernames: Option<UsernameConfig>,
 }
 
 impl HandleLimits {
@@ -53,7 +59,41 @@ impl HandleLimits {
         if queue_depth < MIN_QUEUE_DEPTH || queue_depth > MAX_QUEUE_DEPTH {
             return Err(HandleLimitsError::QueueDepthOutOfRange);
         }
-        Ok(Self { queue_depth })
+        Ok(Self {
+            queue_depth,
+            usernames: None,
+        })
+    }
+
+    /// These limits with `usernames` as the username configuration of every username command of
+    /// the handle: the reserved names, the clock skew and the renewal age (spec 3.6.3 to 3.6.5);
+    /// without it the standard configuration of
+    /// the protocol applies.
+    #[must_use]
+    pub fn with_usernames(mut self, usernames: UsernameConfig) -> Self {
+        self.usernames = Some(usernames);
+        self
+    }
+
+    /// The username configuration the handle runs with: the one given to
+    /// [`HandleLimits::with_usernames`], or [`UsernameConfig::standard`]. Built once, at spawn.
+    ///
+    /// # Errors
+    /// [`HandleError::UsernameConfig`] when the standard configuration is not valid.
+    pub(super) fn resolve_usernames(&self) -> Result<UsernameConfig, HandleError> {
+        self.resolve_usernames_with(UsernameConfig::standard)
+    }
+
+    /// [`HandleLimits::resolve_usernames`] with the maker of the standard configuration passed,
+    /// so a test can make it fail.
+    fn resolve_usernames_with(
+        &self,
+        standard: impl FnOnce() -> Result<UsernameConfig, UsernameConfigError>,
+    ) -> Result<UsernameConfig, HandleError> {
+        match &self.usernames {
+            Some(usernames) => Ok(usernames.clone()),
+            None => standard().map_err(HandleError::UsernameConfig),
+        }
     }
 
     /// How many commands may wait for the owner thread; a call that finds the queue full gets
@@ -108,6 +148,7 @@ impl Default for HandleLimits {
     fn default() -> Self {
         Self {
             queue_depth: DEFAULT_QUEUE_DEPTH,
+            usernames: None,
         }
     }
 }
@@ -159,6 +200,46 @@ mod tests {
         assert!(text.contains(&format!(
             "{MIN_HISTORY_PAGE_SIZE} to {MAX_HISTORY_PAGE_SIZE}"
         )));
+    }
+
+    #[test]
+    fn the_usernames_are_the_standard_ones_unless_the_limits_carry_others() {
+        let standard = UsernameConfig::standard().unwrap();
+        let custom = UsernameConfig::new(["bobby"], 600).unwrap();
+
+        assert_eq!(
+            HandleLimits::default().resolve_usernames().unwrap(),
+            standard
+        );
+        assert_eq!(
+            HandleLimits::default()
+                .with_usernames(custom.clone())
+                .resolve_usernames()
+                .unwrap(),
+            custom
+        );
+    }
+
+    #[test]
+    fn a_standard_configuration_that_is_not_valid_stops_the_spawn_with_its_cause() {
+        let failing = || Err(UsernameConfigError::SkewOutOfRange);
+
+        let refused = HandleLimits::default().resolve_usernames_with(failing);
+
+        assert!(matches!(
+            refused,
+            Err(HandleError::UsernameConfig(
+                UsernameConfigError::SkewOutOfRange
+            ))
+        ));
+        // A configuration the caller gave is not asked of the standard maker.
+        let custom = UsernameConfig::new(["bobby"], 600).unwrap();
+        assert!(
+            HandleLimits::default()
+                .with_usernames(custom)
+                .resolve_usernames_with(failing)
+                .is_ok()
+        );
     }
 
     #[test]

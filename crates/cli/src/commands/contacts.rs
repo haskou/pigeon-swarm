@@ -8,7 +8,6 @@ use pigeon_sdk::{Profile, SafetyNumber};
 use super::{CommandError, messenger, read_card};
 use crate::{
     args::{AddContactArgs, TrustArgs},
-    hex,
     input::read_number_line,
 };
 
@@ -143,7 +142,7 @@ fn confirm(
         Confirmation::Verify => profile.verify_contact(&account, &peer, typed.as_str()),
         Confirmation::Reconfirm => profile.reconfirm_contact(&account, &peer, typed.as_str()),
     }?;
-    Ok(hex::encode(peer.as_bytes()))
+    Ok(pigeon_sdk::lowercase_hex(peer.as_bytes()))
 }
 
 #[cfg(test)]

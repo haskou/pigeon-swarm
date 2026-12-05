@@ -18,8 +18,12 @@ use crate::{
     directory::DirectoryClient,
     error::SdkError,
     handle::{
-        command::Reply, error::HandleError, interrupts::Care, username_command::UsernameCommand,
-        username_status::UsernameStatus, wire::Slot,
+        command::Reply,
+        error::HandleError,
+        interrupts::Care,
+        username_command::UsernameCommand,
+        username_status::UsernameStatus,
+        wire::{Slot, Wire},
     },
     mailbox_vault::MailboxVault as _,
     messenger::AddedContact,
@@ -73,6 +77,29 @@ impl Wish {
     }
 }
 
+/// What one username operation works with: the profile, the username configuration the handle
+/// was spawned with, and the way to the directory node of its roles.
+struct UsernameCall<'a, C> {
+    profile: &'a Profile,
+    usernames: &'a UsernameConfig,
+    connector: &'a C,
+    roles: NodeRoles,
+}
+
+impl<C: DirectoryConnector> UsernameCall<'_, C> {
+    /// The directory of the node the roles name for class N.
+    async fn directory(
+        &self,
+    ) -> Result<DirectoryClient<<C as DirectoryConnector>::Node>, HandleError> {
+        let node = self
+            .connector
+            .connect_directory(self.roles.named())
+            .await
+            .map_err(SdkError::from)?;
+        Ok(DirectoryClient::new(node))
+    }
+}
+
 impl<C> Session<'_, '_, C>
 where
     C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
@@ -107,6 +134,11 @@ where
                 self.publish_username(mode, network, roles, wish, reply)
                     .await;
             }
+            UsernameCommand::Renew {
+                network,
+                roles,
+                reply,
+            } => self.renew_username(mode, network, roles, reply).await,
             UsernameCommand::Status { network, reply } => {
                 self.username_status(network, reply);
             }
@@ -137,21 +169,27 @@ where
         }
     }
 
-    /// The reserved names and the clock skew of this client: the standard ones of the protocol.
-    fn username_config() -> Result<UsernameConfig, HandleError> {
-        UsernameConfig::standard().map_err(HandleError::UsernameConfig)
-    }
-
-    /// The directory of the node the roles name for class N.
-    async fn directory_of(
-        connector: &C,
-        roles: &NodeRoles,
-    ) -> Result<DirectoryClient<<C as DirectoryConnector>::Node>, HandleError> {
-        let node = connector
-            .connect_directory(roles.named())
-            .await
-            .map_err(SdkError::from)?;
-        Ok(DirectoryClient::new(node))
+    /// Runs `call` over what a username operation uses and answers `reply` with its outcome,
+    /// unless `mode` ends it first: the shared shape of the three operations that reach the
+    /// directory node of `roles`. The node is dialled by `call`, when it asks for it
+    /// ([`UsernameCall::directory`]), so a refusal before the dial costs none.
+    async fn drive_username<T>(
+        &mut self,
+        mode: Care,
+        roles: NodeRoles,
+        mut reply: Reply<T>,
+        call: impl AsyncFnOnce(UsernameCall<'_, C>) -> Result<T, HandleError>,
+    ) where
+        T: Wire,
+    {
+        let operation = call(UsernameCall {
+            profile: self.profile,
+            usernames: &self.usernames,
+            connector: &self.connector,
+            roles,
+        });
+        let driven = self.interrupts.drive(mode, &mut reply, operation).await;
+        reply.finish(driven);
     }
 
     /// Makes `network` hold what `wish` asks: [`Profile::publish_username`]. A removed device
@@ -166,33 +204,72 @@ where
         network: Slot<NetworkId>,
         roles: Slot<NodeRoles>,
         wish: Wish,
-        mut reply: Reply<UsernameOutcome>,
+        reply: Reply<UsernameOutcome>,
     ) {
-        let (profile, connector) = (self.profile, &self.connector);
         let (network, roles) = (network.into_inner(), roles.into_inner());
-        let operation = async {
-            let _ = profile.refuse_when_removed()?;
-            let Some(wanted) = wish.wanted(profile, &network)? else {
+        self.drive_username(mode, roles, reply, async move |call| {
+            let _ = call.profile.refuse_when_removed()?;
+            let Some(wanted) = wish.wanted(call.profile, &network)? else {
                 return Ok(UsernameOutcome::Unchanged);
             };
-            let config = Self::username_config()?;
-            let account = profile
+            let account = call
+                .profile
                 .device_account()
                 .map_err(|_| SdkError::SeedUnreadable)?;
-            let mut directory = Self::directory_of(connector, &roles).await?;
-            let published = profile
+            let mut directory = call.directory().await?;
+            let published = call
+                .profile
                 .publish_username(
                     account.account(),
                     network.as_proto(),
                     &wanted,
-                    &config,
+                    call.usernames,
                     &mut directory,
                 )
                 .await?;
             Ok(published)
-        };
-        let driven = self.interrupts.drive(mode, &mut reply, operation).await;
-        reply.finish(driven);
+        })
+        .await;
+    }
+
+    /// Renews the username of `network` when it is due: [`Profile::renew_username_if_due`]. A
+    /// removed device signs and sends nothing, and when no step is kept and no renewal is due
+    /// (or no name is published) no node is dialled.
+    ///
+    /// [`Profile::renew_username_if_due`]: crate::Profile::renew_username_if_due
+    pub(super) async fn renew_username(
+        &mut self,
+        mode: Care,
+        network: Slot<NetworkId>,
+        roles: Slot<NodeRoles>,
+        reply: Reply<UsernameOutcome>,
+    ) {
+        let (network, roles) = (network.into_inner(), roles.into_inner());
+        self.drive_username(mode, roles, reply, async move |call| {
+            let _ = call.profile.refuse_when_removed()?;
+            if !call
+                .profile
+                .username_renewal_waits(network.as_proto(), call.usernames)?
+            {
+                return Ok(UsernameOutcome::Unchanged);
+            }
+            let account = call
+                .profile
+                .device_account()
+                .map_err(|_| SdkError::SeedUnreadable)?;
+            let mut directory = call.directory().await?;
+            let renewed = call
+                .profile
+                .renew_username_if_due(
+                    account.account(),
+                    network.as_proto(),
+                    call.usernames,
+                    &mut directory,
+                )
+                .await?;
+            Ok(renewed)
+        })
+        .await;
     }
 
     /// The view of the username of this device in `network`: reads the store, asks no node.
@@ -206,12 +283,12 @@ where
     }
 
     /// The store record of `network` as a view, with the rename time that
-    /// [`Profile::publish_username`] enforces ([`Profile::rename_available_at`]).
+    /// [`Profile::publish_username`] enforces ([`Profile::rename_available_at`]) and the time
+    /// from which the name is renewed ([`Profile::renewal_due_at`]).
     fn read_username_status(
         &self,
         network: &NetworkId,
     ) -> Result<Option<UsernameStatus>, HandleError> {
-        let config = Self::username_config()?;
         let Some(own) = self
             .profile
             .own_username(network.as_proto())
@@ -219,8 +296,9 @@ where
         else {
             return Ok(None);
         };
-        let rename_at = self.profile.rename_available_at(&own, &config)?;
-        Ok(UsernameStatus::of(&own, rename_at))
+        let rename_at = self.profile.rename_available_at(&own, &self.usernames)?;
+        let renewal_at = self.profile.renewal_due_at(&own, &self.usernames)?;
+        Ok(UsernameStatus::of(&own, rename_at, renewal_at))
     }
 
     /// Looks up `name#suffix`: [`Profile::lookup_handle`].
@@ -233,21 +311,25 @@ where
         roles: Slot<NodeRoles>,
         name: Slot<HandleName>,
         suffix: Slot<HandleSuffix>,
-        mut reply: Reply<HandleLookup>,
+        reply: Reply<HandleLookup>,
     ) {
-        let (profile, connector) = (self.profile, &self.connector);
         let (network, roles) = (network.into_inner(), roles.into_inner());
         let (name, suffix) = (name.into_inner(), suffix.into_inner());
-        let operation = async {
-            let config = Self::username_config()?;
-            let mut directory = Self::directory_of(connector, &roles).await?;
-            let found = profile
-                .lookup_handle(network.as_proto(), &name, &suffix, &config, &mut directory)
+        self.drive_username(mode, roles, reply, async move |call| {
+            let mut directory = call.directory().await?;
+            let found = call
+                .profile
+                .lookup_handle(
+                    network.as_proto(),
+                    &name,
+                    &suffix,
+                    call.usernames,
+                    &mut directory,
+                )
                 .await?;
             Ok(found)
-        };
-        let driven = self.interrupts.drive(mode, &mut reply, operation).await;
-        reply.finish(driven);
+        })
+        .await;
     }
 
     /// Searches `name`: [`Profile::search_handles`].
@@ -259,21 +341,19 @@ where
         network: Slot<NetworkId>,
         roles: Slot<NodeRoles>,
         name: Slot<HandleName>,
-        mut reply: Reply<Vec<AccountHandle>>,
+        reply: Reply<Vec<AccountHandle>>,
     ) {
-        let (profile, connector) = (self.profile, &self.connector);
         let (network, roles) = (network.into_inner(), roles.into_inner());
         let name = name.into_inner();
-        let operation = async {
-            let config = Self::username_config()?;
-            let mut directory = Self::directory_of(connector, &roles).await?;
-            let found = profile
-                .search_handles(network.as_proto(), &name, &config, &mut directory)
+        self.drive_username(mode, roles, reply, async move |call| {
+            let mut directory = call.directory().await?;
+            let found = call
+                .profile
+                .search_handles(network.as_proto(), &name, call.usernames, &mut directory)
                 .await?;
             Ok(found)
-        };
-        let driven = self.interrupts.drive(mode, &mut reply, operation).await;
-        reply.finish(driven);
+        })
+        .await;
     }
 
     /// Adds the account of a found entry as a contact: [`Messenger::add_contact_from_entry`].

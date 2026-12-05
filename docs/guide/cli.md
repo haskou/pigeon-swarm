@@ -1192,8 +1192,14 @@ and prints it.
 | `--expect-sender <path>` | no | none | The contact card of the account the message must come from. Before the wait, the device list of that account is fetched from the card's node, so this run can confirm the sender. A message from another account, or whose sender is not confirmed, fails with nothing written to standard output. |
 
 Without `--expect-stdin` the decrypted message is written to standard output
-exactly as received, with no added newline. Standard input still has to carry
-the password line (unless `--password-file` is given); it carries no seed.
+exactly as received, with no added newline. When standard output is a terminal,
+every control character other than line feed and tab (and every byte that is
+not valid UTF-8) is shown as visible escaped text such as `\u{1b}` or `\xff`,
+so a message cannot rewrite the sender line, and after the message the same
+sender line is written again to standard error on a line of its own, so the last
+line on screen is always the true one; a pipe or a file gets the exact bytes and
+no second line. Standard input still has to carry the password line (unless
+`--password-file` is given); it carries no seed.
 
 The sender is reported on standard error, never on standard output, so
 standard output holds the message (or `payload matches`) and nothing else. The

@@ -73,7 +73,7 @@ struct Node {
     served: std::collections::HashMap<[u8; 32], Vec<Vec<u8>>>,
 }
 
-impl HandleNode for Node {
+impl UsernameNode for Node {
     fn publish_handle(
         &mut self,
         kind: IndexKind,
@@ -152,7 +152,7 @@ impl Scene {
         }
     }
 
-    async fn publish<N: HandleNode>(
+    async fn publish<N: UsernameNode>(
         &self,
         node: &mut N,
         want: &Published,
@@ -602,6 +602,7 @@ fn a_served_record_under_another_key_or_expired_is_dropped_and_the_highest_versi
 
 mod far_future;
 mod outcomes;
+mod renewal;
 
 fn block_on<T>(future: impl Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread()

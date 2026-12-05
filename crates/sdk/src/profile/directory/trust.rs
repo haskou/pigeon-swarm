@@ -45,6 +45,7 @@ use crate::{
 pub struct ContactTrust {
     verified: bool,
     changed: bool,
+    send_warns: bool,
 }
 
 impl ContactTrust {
@@ -61,11 +62,22 @@ impl ContactTrust {
         self.changed
     }
 
-    /// The state the read stands for; no record is the default state.
+    /// Whether a send to this contact carries the warning of spec section 3.2:
+    /// the gate of `pigeon_core::contacts::trust::send_gate` says `Warn`. A
+    /// verified contact marked changed is blocked by the send itself, so it
+    /// does not warn.
+    #[must_use]
+    pub const fn send_warns(self) -> bool {
+        self.send_warns
+    }
+
+    /// The state the read stands for; no record is the default state. The gate
+    /// is read once, here, from the one rule.
     fn of_read(read: &TrustRead) -> Self {
         Self {
             verified: read.verified(),
             changed: read.changed(),
+            send_warns: rules::send_gate(read).is_ok_and(SendGate::warns),
         }
     }
 }

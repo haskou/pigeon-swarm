@@ -10,7 +10,7 @@ use std::sync::Arc;
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::handle::index_key::IndexKind;
 use pigeon_crypto::signature_gate::VerificationGate;
-use pigeon_proto::directory::handle_limits::HANDLES_PER_RESPONSE;
+use pigeon_proto::directory::handle_limits::{HANDLE_INDEX_KEY_BYTES, HANDLES_PER_RESPONSE};
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
 use rusqlite::{Transaction, TransactionBehavior};
 
@@ -150,7 +150,7 @@ impl HandleStore for SqliteHandleStore {
     fn lookup(
         &self,
         network_id: &NetworkId,
-        index_key: &[u8; 32],
+        index_key: &[u8; HANDLE_INDEX_KEY_BYTES],
     ) -> Result<HandlePage, RecordStoreError> {
         self.read_page(
             &SlotKey {
@@ -165,7 +165,7 @@ impl HandleStore for SqliteHandleStore {
     fn search(
         &self,
         network_id: &NetworkId,
-        name_key: &[u8; 32],
+        name_key: &[u8; HANDLE_INDEX_KEY_BYTES],
         after_account_id: Option<&[u8; ACCOUNT_ID_BYTES]>,
     ) -> Result<HandlePage, RecordStoreError> {
         self.read_page(

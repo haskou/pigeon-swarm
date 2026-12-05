@@ -128,3 +128,58 @@ fn removing_a_profile_removes_its_history_with_the_database_file() {
         Some(StoreError::StorageMissingOrPresent)
     );
 }
+
+#[test]
+fn every_generic_delete_refuses_a_history_name_and_leaves_the_conversation_whole() {
+    let profile = Profile::new();
+    let database = &profile.database;
+    let account = account_a();
+    send_all(database, &account, &["one", "two"]);
+    let hex = pigeon_crypto::hex::encode(account.as_bytes());
+    let message = format!("history.v1.{hex}.m.{:016x}", 0);
+    let counter = format!("history.v1.{hex}.n");
+
+    for name in [&message, &counter] {
+        assert_eq!(
+            database.delete(name),
+            Err(StoreError::ReservedRecordName),
+            "{name}"
+        );
+        assert_eq!(
+            database.transaction(|transaction| transaction.delete(name)),
+            Err(StoreError::ReservedRecordName),
+            "{name}"
+        );
+        assert_eq!(
+            database.transaction(|transaction| transaction.delete_if_present(name, "other")),
+            Err(StoreError::ReservedRecordName),
+            "{name}"
+        );
+    }
+
+    assert_eq!(
+        texts(&read(database, &account, None, 5).unwrap()),
+        ["two", "one"]
+    );
+}
+
+#[test]
+fn a_refused_write_to_the_counter_leaves_the_conversation_readable() {
+    let profile = Profile::new();
+    let account = account_a();
+    send_all(&profile.database, &account, &["real"]);
+    let counter = format!(
+        "history.v1.{}.n",
+        pigeon_crypto::hex::encode(account.as_bytes())
+    );
+
+    assert_eq!(
+        profile.database.put(&counter, &[0; 8]),
+        Err(StoreError::ReservedRecordName)
+    );
+
+    assert_eq!(
+        texts(&read(&profile.database, &account, None, 5).unwrap()),
+        ["real"]
+    );
+}

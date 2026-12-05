@@ -8,6 +8,7 @@
 
 use pigeon_crypto::handle::index_key::{HandleIndexKey, IndexKind};
 use pigeon_crypto::identity_records::handle_entry::{HandleEntryContext, VerifiedHandleEntry};
+use pigeon_proto::directory::handle_limits::HANDLE_INDEX_KEY_BYTES;
 use pigeon_proto::identity_records::NetworkId;
 
 use super::UsernameConfig;
@@ -19,7 +20,7 @@ pub fn verify_served(
     served: &[Vec<u8>],
     network: &NetworkId,
     kind: IndexKind,
-    index_key: [u8; 32],
+    index_key: [u8; HANDLE_INDEX_KEY_BYTES],
     config: &UsernameConfig,
     now: u64,
 ) -> Vec<VerifiedHandleEntry> {

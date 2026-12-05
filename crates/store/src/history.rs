@@ -12,7 +12,8 @@
 //! rows are contiguous `0..count`, so a read that finds another set of names is
 //! [`HistoryError::HistoryDamaged`]. A delete removes whatever exists and so is
 //! the way out of such a conversation.
-//! The generic writers refuse the prefix `history.` (`refuse_reserved_name`).
+//! The generic writers and deleters refuse the prefix `history.`
+//! (`RESERVED_PREFIX`).
 //! Layout: ADR 0028 section 2.10, `history.rs`.
 
 mod names;
@@ -29,11 +30,17 @@ use crate::error::{HistoryError, StoreError};
 
 /// The prefix of every history record name; the account in lower-case hex and
 /// the message or counter part follow. Every name that starts with `history.` is
-/// reserved for this module (see [`refuse_reserved_name`]).
+/// reserved for this module (see [`RESERVED_PREFIX`]).
 const NAME_PREFIX: &str = "history.v1.";
 
-/// The namespace of the history, as the generic writers see it.
-const RESERVED_PREFIX: &str = "history.";
+/// The namespace of the history, closed to the generic writers and deleters.
+///
+/// The rows are read as a contiguous run with a counter, so a generic writer
+/// that could store `history.v1.…` could plant a row the page read would show as
+/// a message, or break the run; its rows go only together, with the conversation.
+/// Only this module writes and removes these names, through `RawRecords`. The
+/// comparison is byte-exact.
+pub(crate) const RESERVED_PREFIX: &str = "history.";
 
 /// The most messages one page read returns, and the width of one delete chunk
 /// (ADR 0028 section 2.9, "Values"): a page is at most 100 rows of at most one
@@ -132,25 +139,6 @@ impl Page {
     #[must_use]
     pub fn into_parts(self) -> (Vec<StoredMessage>, Option<Cursor>) {
         (self.messages, self.next)
-    }
-}
-
-/// Refuses a record name in the namespace of the history.
-///
-/// The rows are read as a contiguous run with a counter, so a generic writer
-/// that could store `history.v1.…` could plant a row the page read would show
-/// as a message, or break the run. The public writers of [`Database`] and
-/// [`Transaction`] call this first; the crate-private `RawRecords` does not, and
-/// only this module writes these names.
-///
-/// # Errors
-///
-/// [`HistoryError::ReservedRecordName`].
-pub(crate) fn refuse_reserved_name(name: &str) -> Result<(), StoreError> {
-    if name.starts_with(RESERVED_PREFIX) {
-        Err(HistoryError::ReservedRecordName.into())
-    } else {
-        Ok(())
     }
 }
 

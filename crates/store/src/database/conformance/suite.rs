@@ -9,7 +9,7 @@ use pigeon_crypto::local_protection::database_key::DatabaseKey;
 use super::Planting;
 use super::recording::Recording;
 use crate::database::{Database, RawRow, RecordBackend, Tables};
-use crate::error::{SessionError, StoreError};
+use crate::error::StoreError;
 use crate::sessions::NAME_PREFIX;
 
 /// One case: a store of the backend under test and the database key.
@@ -407,7 +407,7 @@ fn compare_and_swap_inside_begin(store: &dyn Planting, key: &DatabaseKey) {
 fn reserved_names(store: &dyn Planting, key: &DatabaseKey) {
     let database = create(store, key);
     let name = format!("{NAME_PREFIX}reserved");
-    let reserved = StoreError::Session(SessionError::ReservedRecordName);
+    let reserved = StoreError::ReservedRecordName;
     assert_eq!(error(database.put(&name, b"v"), "put"), reserved);
     assert_eq!(
         error(database.put_if_absent(&name, b"v"), "put_if_absent"),

@@ -24,7 +24,7 @@ use super::{
 use crate::{
     messenger::Messenger,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
-    profile::{Profile, ProfileError},
+    profile::{Profile, ProfileError, username::UsernameConfig},
 };
 
 /// What the caller of `spawn` hands to the owner thread besides the opener of the profile.
@@ -38,6 +38,8 @@ pub(super) struct OwnerParts<C> {
     pub(super) end: EndSignal,
     /// Told once whether the profile opened.
     pub(super) opened: oneshot::Sender<Result<(), HandleError>>,
+    /// The username configuration of the username commands, validated at spawn.
+    pub(super) usernames: UsernameConfig,
 }
 
 /// The body of the owner thread. `runtime` is the builder of the one runtime it blocks on.
@@ -55,6 +57,7 @@ where
         returned,
         shutdown,
         opened,
+        usernames,
     } = parts;
     let runtime = match runtime.build() {
         Ok(runtime) => runtime,
@@ -70,9 +73,21 @@ where
             return;
         }
     };
-    runtime.block_on(serve(
-        &profile, connector, clock, commands, returned, shutdown, opened,
-    ));
+    let serving = Serving {
+        commands,
+        returned,
+        shutdown,
+        usernames,
+    };
+    runtime.block_on(serve(&profile, connector, clock, serving, opened));
+}
+
+/// What the session serves with once the profile is open.
+struct Serving {
+    commands: mpsc::Receiver<Command>,
+    returned: mpsc::UnboundedReceiver<Returned>,
+    shutdown: Shutdown,
+    usernames: UsernameConfig,
 }
 
 /// Builds the messenger, reports the open and serves until the end.
@@ -80,9 +95,7 @@ async fn serve<C>(
     profile: &Profile,
     connector: C,
     clock: Arc<dyn Clock>,
-    commands: mpsc::Receiver<Command>,
-    returned: mpsc::UnboundedReceiver<Returned>,
-    shutdown: Shutdown,
+    serving: Serving,
     opened: oneshot::Sender<Result<(), HandleError>>,
 ) where
     C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
@@ -99,7 +112,13 @@ async fn serve<C>(
     if opened.send(Ok(())).is_err() {
         return;
     }
-    Session::new(&messenger, profile, connector, shutdown)
+    let Serving {
+        commands,
+        returned,
+        shutdown,
+        usernames,
+    } = serving;
+    Session::new(&messenger, profile, connector, shutdown, usernames)
         .run(commands, returned)
         .await;
 }

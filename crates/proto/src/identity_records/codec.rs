@@ -406,14 +406,14 @@ fn dimensions(
 
 const fn image_format_to_wire(format: ImageFormat) -> wire::ImageFormat {
     match format {
-        ImageFormat::Png => wire::ImageFormat::Png,
-        ImageFormat::Jpeg => wire::ImageFormat::Jpeg,
         ImageFormat::Webp => wire::ImageFormat::Webp,
     }
 }
 
-/// A format inside a present image: one of the closed list, never
-/// `UNSPECIFIED`.
+/// The one format rule of every image slot, both thumbnails and both
+/// originals: WebP, the only value of the closed list. `UNSPECIFIED`, the
+/// reserved values 1 and 2 (PNG and JPEG are never decoded from the network,
+/// ADR 0017 IC1) and any unknown value are refused with the slot named.
 fn image_format_from_wire(
     value: i32,
     field: RecordField,
@@ -424,8 +424,6 @@ fn image_format_from_wire(
     };
     match wire::ImageFormat::try_from(value).map_err(|_| invalid)? {
         wire::ImageFormat::Unspecified => Err(invalid),
-        wire::ImageFormat::Png => Ok(ImageFormat::Png),
-        wire::ImageFormat::Jpeg => Ok(ImageFormat::Jpeg),
         wire::ImageFormat::Webp => Ok(ImageFormat::Webp),
     }
 }

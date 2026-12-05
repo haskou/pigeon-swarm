@@ -300,6 +300,15 @@ fn a_damaged_stored_value_is_refused_whole_and_never_rewritten() {
     extra_key_bit[keys_at] = 7;
     let mut not_canonical = good.clone();
     not_canonical[4] = b'A';
+    let mut unknown_renewal_flag = good.clone();
+    unknown_renewal_flag[keys_at - 2] = 2;
+    let mut renewal_of_a_withdrawal = good.clone();
+    renewal_of_a_withdrawal[keys_at - 2] = 1;
+    renewal_of_a_withdrawal[keys_at - 1] = HandleKind::Withdrawal.byte();
+    // format, name present, state, name length, "alice", time present and time, version, floor.
+    let entries_from_at = 1 + 1 + 1 + 1 + "alice".len() + 1 + 8 + 8 + 8;
+    let mut unknown_entries_flag = good.clone();
+    unknown_entries_flag[entries_from_at] = 2;
     for damaged in [
         bad_state,
         trailing,
@@ -309,6 +318,9 @@ fn a_damaged_stored_value_is_refused_whole_and_never_rewritten() {
         extra_key_bit,
         unknown_kind,
         not_canonical,
+        unknown_renewal_flag,
+        renewal_of_a_withdrawal,
+        unknown_entries_flag,
     ] {
         profile.database.put(&name, &damaged).unwrap();
         assert_eq!(
@@ -392,10 +404,7 @@ fn a_pending_step_without_a_sent_key_keeps_the_rest_of_the_step_and_without_all_
         Some(7),
     )
     .unwrap();
-    let rest = step
-        .without(FULL_ONLY)
-        .unwrap()
-        .expect("the name key is left");
+    let rest = step.without(FULL_ONLY).expect("the name key is left");
     assert_eq!(
         rest.unsent(),
         IndexKeys {
@@ -406,7 +415,7 @@ fn a_pending_step_without_a_sent_key_keeps_the_rest_of_the_step_and_without_all_
     assert_eq!(rest.kind(), HandleKind::Withdrawal);
     assert_eq!(rest.record(), b"signed once");
     assert_eq!(rest.published_before(), Some(7));
-    assert!(step.without(BOTH).unwrap().is_none());
+    assert!(step.without(BOTH).is_none());
 }
 
 const NAME_ONLY: IndexKeys = IndexKeys {
@@ -513,4 +522,79 @@ fn a_higher_version_may_carry_lower_held_times() {
     assert_eq!(loaded.last_published_at(), 0);
     assert_eq!(loaded.name_published_at(), Some(0));
     assert_eq!(loaded.last_version(), 2);
+}
+
+#[test]
+fn the_oldest_held_entry_time_loads_back_and_is_none_when_nothing_is_held() {
+    let profile = Profile::new();
+    let held = handle(1, None).with_entries_from(Some(1_700_000_000));
+    replace(&profile.database, &network(b"one"), None, &held).unwrap();
+    let none = handle(1, None);
+    replace(&profile.database, &network(b"two"), None, &none).unwrap();
+
+    let loaded = load(&profile.database, &network(b"one")).unwrap().unwrap();
+    assert_eq!(loaded.entries_from(), Some(1_700_000_000));
+    assert_eq!(loaded, held);
+    let loaded = load(&profile.database, &network(b"two")).unwrap().unwrap();
+    assert_eq!(loaded.entries_from(), None);
+}
+
+#[test]
+fn the_oldest_held_entry_time_may_change_with_a_higher_version_or_with_progress_only() {
+    let profile = Profile::new();
+    let net = network(b"net");
+    let not_newer = Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer));
+    let first = handle(1, Some(pending(BOTH, b"signed once"))).with_entries_from(Some(100));
+    replace(&profile.database, &net, None, &first).unwrap();
+    // The same version with no progress of the step cannot move it, down or up.
+    for other in [Some(50), Some(200), None] {
+        let moved = handle(1, Some(pending(BOTH, b"signed once"))).with_entries_from(other);
+        assert_eq!(
+            replace(&profile.database, &net, Some(&first), &moved).err(),
+            not_newer
+        );
+    }
+    // A key that left the step moves it with the answer of the node.
+    let progressed = handle(1, Some(pending(FULL_ONLY, b"signed once"))).with_entries_from(Some(0));
+    replace(&profile.database, &net, Some(&first), &progressed).unwrap();
+    assert_eq!(
+        load(&profile.database, &net)
+            .unwrap()
+            .unwrap()
+            .entries_from(),
+        Some(0)
+    );
+    // A higher version may carry any value.
+    let higher = handle(2, None).with_entries_from(Some(900));
+    replace(&profile.database, &net, Some(&progressed), &higher).unwrap();
+}
+
+#[test]
+fn a_renewal_step_loads_back_marked_keeps_the_mark_without_a_key_and_is_no_continuation_of_a_plain_one()
+ {
+    let profile = Profile::new();
+    let net = network(b"net");
+    let renewal = pending(BOTH, b"signed once").renewing().unwrap();
+    assert!(renewal.is_renewal() && !pending(BOTH, b"signed once").is_renewal());
+    let first = handle(1, Some(renewal.clone()));
+    replace(&profile.database, &net, None, &first).unwrap();
+    assert_eq!(load(&profile.database, &net).unwrap(), Some(first.clone()));
+
+    let rest = renewal.without(FULL_ONLY).expect("the name key is left");
+    assert!(rest.is_renewal());
+    let plain = handle(1, Some(pending(FULL_ONLY, b"signed once")));
+    assert_eq!(
+        replace(&profile.database, &net, Some(&first), &plain).err(),
+        Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer))
+    );
+}
+
+#[test]
+fn a_withdrawal_cannot_be_a_renewal() {
+    let withdrawal =
+        PendingStep::new(HandleKind::Withdrawal, BOTH, b"signed once".to_vec(), None).unwrap();
+    assert_eq!(
+        withdrawal.renewing().err(),
+        Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))
+    );
 }

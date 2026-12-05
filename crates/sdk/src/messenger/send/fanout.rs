@@ -23,7 +23,8 @@ use pigeon_store::{
 };
 
 use super::super::Messenger;
-use super::routes::{IntroSent, is_denied};
+use super::answers::PutOutcome;
+use super::routes::IntroSent;
 use super::{Content, Target, resolve_claimed_account};
 use crate::{
     contact_card::CardNodes,
@@ -238,10 +239,20 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             Ok(blob) => blob,
             Err(error) => return Ok(step_after(&error)),
         };
-        match self.put(nodes.mailbox, recipient.grant, blob).await {
-            Ok(()) => Ok(Step::Done),
-            Err(error) if is_denied(&error) => self.leave_in_intro_queue(nodes, recipient).await,
-            Err(error) => Ok(step_after(&error)),
+        let outcome = self
+            .put_with_recovery(
+                None,
+                nodes.mailbox,
+                recipient.device,
+                recipient.target.network,
+                recipient.grant,
+                &blob,
+            )
+            .await?;
+        match outcome {
+            PutOutcome::Taken => Ok(Step::Done),
+            PutOutcome::Denied => self.leave_in_intro_queue(nodes, recipient).await,
+            PutOutcome::Failed(error) => Ok(step_after(&error)),
         }
     }
 

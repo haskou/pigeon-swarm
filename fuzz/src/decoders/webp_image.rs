@@ -14,21 +14,19 @@ use super::{
 };
 
 /// The roles, in selector order.
-const ROLES: [ReceivedRole; 5] = [
+const ROLES: [ReceivedRole; 4] = [
     ReceivedRole::AvatarThumbnail,
     ReceivedRole::BannerThumbnail,
     ReceivedRole::AvatarOriginal,
     ReceivedRole::BannerOriginal,
-    ReceivedRole::LinkPreview,
 ];
 
 /// The decoders, in selector order: the validator and the decoder, per role.
-pub const DECODERS: [&str; 5] = [
+pub const DECODERS: [&str; 4] = [
     "webp::validate_received + decode_rgb (AvatarThumbnail)",
     "webp::validate_received + decode_rgb (BannerThumbnail)",
     "webp::validate_received + decode_rgb (AvatarOriginal)",
     "webp::validate_received + decode_rgb (BannerOriginal)",
-    "webp::validate_received + decode_rgb (LinkPreview)",
 ];
 
 /// The RIFF header, the chunk header, and where the `VP8 ` payload starts.
@@ -143,7 +141,6 @@ pub fn seeds() -> Vec<Vec<u8>> {
         seed(1, &picture(768, 256, 64)),
         seed(2, &picture(64, 48, 65)),
         seed(3, &picture(1800, 600, 64)),
-        seed(4, &picture(320, 200, 33)),
         // The largest file cap under 1 MiB of the roles (the originals take 1 and 2 MiB).
         over_cap_seed(
             1,

@@ -190,8 +190,9 @@ pub enum RecordEncodingError {
         /// The list's floor.
         floor: u64,
     },
-    /// An image format outside the closed list, `UNSPECIFIED` inside a
-    /// present image, or a thumbnail that is not WebP.
+    /// An image format other than WebP in a present thumbnail or original:
+    /// `UNSPECIFIED`, a reserved value (1, 2) or a value outside the closed
+    /// list.
     #[error("invalid image format {format} in {field}")]
     InvalidImageFormat {
         /// The image field.

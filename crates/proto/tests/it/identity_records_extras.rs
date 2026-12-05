@@ -1108,14 +1108,14 @@ fn a_record_with_every_field_and_the_extras_at_their_caps_fits_the_record_cap() 
             image: vec![0x52; MAX_BANNER_THUMBNAIL_BYTES],
         }),
         avatar_original: Some(ImageReference {
-            format: ImageFormat::Png,
+            format: ImageFormat::Webp,
             sha256: [0x3a; 32],
             byte_length: MAX_AVATAR_ORIGINAL_BYTES,
             width: MAX_AVATAR_ORIGINAL_WIDTH,
             height: MAX_AVATAR_ORIGINAL_HEIGHT,
         }),
         banner_original: Some(ImageReference {
-            format: ImageFormat::Jpeg,
+            format: ImageFormat::Webp,
             sha256: [0x3b; 32],
             byte_length: MAX_BANNER_ORIGINAL_BYTES,
             width: MAX_BANNER_ORIGINAL_WIDTH,

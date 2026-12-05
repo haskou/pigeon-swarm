@@ -10,6 +10,7 @@
 //! served.
 
 use pigeon_crypto::handle::index_key::IndexKind;
+use pigeon_proto::directory::handle_limits::HANDLE_INDEX_KEY_BYTES;
 use pigeon_proto::handle_entry::{HANDLE_ENTRY_LIFETIME_SECONDS, SignedHandleEntry};
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
@@ -21,7 +22,7 @@ use crate::records::RecordStoreError;
 pub(super) struct SlotKey<'a> {
     pub(super) network_id: &'a [u8],
     pub(super) kind: IndexKind,
-    pub(super) index_key: &'a [u8; 32],
+    pub(super) index_key: &'a [u8; HANDLE_INDEX_KEY_BYTES],
 }
 
 /// The `index_kind` column of an index.

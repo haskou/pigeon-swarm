@@ -19,11 +19,13 @@ fn config(
     per_account: u32,
 ) -> Result<HandleConfig, HandleConfigError> {
     HandleConfig::new(
-        skew,
-        full,
-        name,
-        per_account,
-        DEFAULT_SHARE_PERCENT,
+        HandleSettings {
+            max_clock_skew_secs: skew,
+            full_handle_key_accounts: full,
+            name_key_accounts: name,
+            records_per_account: per_account,
+            share_percent: DEFAULT_SHARE_PERCENT,
+        },
         DEFAULT_MAX_TOTAL_BYTES,
         DEFAULT_RESERVED_HANDLE_NAMES,
     )
@@ -31,11 +33,13 @@ fn config(
 
 fn with_share(percent: u32, quota: u64) -> Result<HandleConfig, HandleConfigError> {
     HandleConfig::new(
-        300,
-        8,
-        32,
-        192,
-        percent,
+        HandleSettings {
+            max_clock_skew_secs: 300,
+            full_handle_key_accounts: 8,
+            name_key_accounts: 32,
+            records_per_account: 192,
+            share_percent: percent,
+        },
         quota,
         DEFAULT_RESERVED_HANDLE_NAMES,
     )
@@ -51,14 +55,14 @@ fn out_of_range(flag: &'static str, min: u32, max: u32) -> HandleConfigError {
 
 #[test]
 fn the_ranges_are_the_numbers_of_the_design() {
-    assert_eq!(*FULL_HANDLE_KEY_RANGE.start(), 2);
-    assert_eq!(*NAME_KEY_RANGE.start(), 2);
+    assert_eq!(full_handle_key_range(), 2..=8);
+    assert_eq!(name_key_range(), 2..=32);
     assert_eq!(
-        usize::try_from(*FULL_HANDLE_KEY_RANGE.end()),
+        usize::try_from(*full_handle_key_range().end()),
         Ok(MAX_ACCOUNTS_PER_FULL_HANDLE_KEY)
     );
     assert_eq!(
-        usize::try_from(*NAME_KEY_RANGE.end()),
+        usize::try_from(*name_key_range().end()),
         Ok(MAX_ACCOUNTS_PER_NAME_KEY)
     );
     assert!(RECORDS_PER_ACCOUNT_RANGE.contains(&DEFAULT_RECORDS_PER_ACCOUNT));
@@ -184,11 +188,13 @@ fn a_reserved_list_with_a_name_that_is_not_canonical_or_listed_twice_is_refused(
     for list in [vec!["Admin"], vec!["root", "root"]] {
         assert!(matches!(
             HandleConfig::new(
-                300,
-                8,
-                32,
-                192,
-                DEFAULT_SHARE_PERCENT,
+                HandleSettings {
+                    max_clock_skew_secs: 300,
+                    full_handle_key_accounts: 8,
+                    name_key_accounts: 32,
+                    records_per_account: 192,
+                    share_percent: DEFAULT_SHARE_PERCENT,
+                },
                 DEFAULT_MAX_TOTAL_BYTES,
                 list
             ),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The received path of simple lossy WebP (ADR 0017 section 2.4, rules IC2 to IC4).
 //!
-//! A picture that arrives from the network (a profile avatar or banner, a link preview picture) is
+//! A picture that arrives from the network (a profile avatar or banner, thumbnail or original) is
 //! accepted in exactly one form: a RIFF container holding one `VP8 ` chunk and nothing else (spec
 //! section 3.1). The order is fixed and enforced by the types:
 //! 1. [`validate_received`] checks the byte length, the canonical container (IC4), the VP8 key

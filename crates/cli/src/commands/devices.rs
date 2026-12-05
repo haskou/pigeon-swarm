@@ -14,7 +14,6 @@ use std::io::{self, Write};
 use pigeon_sdk::{NetworkId, OwnDeviceRow, Profile};
 
 use super::CommandError;
-use crate::hex;
 
 /// Decides whether the password of `devices` and `revoke-device` can be typed:
 /// a terminal needs a platform that reads a terminal without echo
@@ -91,7 +90,7 @@ pub(super) fn write_unfinished_rotations(
         writeln!(
             out,
             "mailbox rotation not finished in network {}: it continues at the next receive",
-            hex::encode(network.as_bytes())
+            pigeon_sdk::lowercase_hex(network.as_bytes())
         )?;
     }
     Ok(())

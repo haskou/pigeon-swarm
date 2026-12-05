@@ -10,8 +10,11 @@ use pigeon_core::handle_publication::{PublicationState, Published};
 use pigeon_crypto::handle::{index_key::HandleSuffix, name::HandleName};
 
 use super::{
-    Handle, HandleError, UsernameStatus, call::Call, command::Command,
-    username_command::UsernameCommand, wire::Slot,
+    Handle, HandleError, UsernameStatus,
+    call::Call,
+    command::{Command, Reply},
+    username_command::UsernameCommand,
+    wire::{Slot, Wire},
 };
 use crate::{
     NetworkId, NodeRoles,
@@ -39,17 +42,12 @@ impl Handle {
         typed: &str,
         state: PublicationState,
     ) -> impl Future<Output = Result<UsernameOutcome, HandleError>> + Send + use<> {
-        match HandleName::normalize(typed) {
-            Ok(name) => self.call(|reply| {
-                Command::Username(UsernameCommand::Publish {
-                    network: Slot::new(network.clone()),
-                    roles: Slot::new(roles.clone()),
-                    wanted: Slot::new(Published { name, state }),
-                    reply,
-                })
-            }),
-            Err(refused) => Call::Refused(Some(HandleError::UsernameName(refused))),
-        }
+        self.with_name(typed, |name, reply| UsernameCommand::Publish {
+            network: Slot::new(network.clone()),
+            roles: Slot::new(roles.clone()),
+            wanted: Slot::new(Published { name, state }),
+            reply,
+        })
     }
 
     /// Withdraws the username this device published in `network`: [`Profile::publish_username`]
@@ -91,22 +89,44 @@ impl Handle {
         roles: &NodeRoles,
         typed: &str,
     ) -> impl Future<Output = Result<UsernameOutcome, HandleError>> + Send + use<> {
-        match HandleName::normalize(typed) {
-            Ok(name) => self.call(|reply| {
-                Command::Username(UsernameCommand::Rename {
-                    network: Slot::new(network.clone()),
-                    roles: Slot::new(roles.clone()),
-                    name: Slot::new(name),
-                    reply,
-                })
-            }),
-            Err(refused) => Call::Refused(Some(HandleError::UsernameName(refused))),
-        }
+        self.with_name(typed, |name, reply| UsernameCommand::Rename {
+            network: Slot::new(network.clone()),
+            roles: Slot::new(roles.clone()),
+            name: Slot::new(name),
+            reply,
+        })
     }
 
-    /// The username this device published in `network`, how findable it is and from when it may
-    /// be renamed, or `None` before the first publication: [`Profile::own_username`]. Reads the
-    /// store only; no node is asked.
+    /// Renews the username this device published in `network` when it is due: the oldest entry a
+    /// node holds is at least `renew_after_days` old ([`Profile::renew_username_if_due`]). The
+    /// front end runs it now and then (a day apart is enough); a name that is not due, or no
+    /// name, gives [`UsernameOutcome::Unchanged`] and dials no node. A device renews the name its
+    /// own record holds; one that never published the name gets `Unchanged`. The entries of the
+    /// name are replaced under every key it holds.
+    ///
+    /// # Errors
+    /// [`HandleError::Username`] for what the library refuses (a refused key, a request that
+    /// did not complete: the next call sends the same bytes) and [`HandleError::Sdk`] with
+    /// `OwnDeviceRemoved` for a removed device.
+    ///
+    /// [`Profile::renew_username_if_due`]: crate::Profile::renew_username_if_due
+    pub fn renew_username_if_due(
+        &self,
+        network: &NetworkId,
+        roles: &NodeRoles,
+    ) -> impl Future<Output = Result<UsernameOutcome, HandleError>> + Send + use<> {
+        self.call(|reply| {
+            Command::Username(UsernameCommand::Renew {
+                network: Slot::new(network.clone()),
+                roles: Slot::new(roles.clone()),
+                reply,
+            })
+        })
+    }
+
+    /// The username this device published in `network`, how findable it is, from when it may
+    /// be renamed and from when it is renewed, or `None` before the first publication:
+    /// [`Profile::own_username`]. Reads the store only; no node is asked.
     ///
     /// [`Profile::own_username`]: crate::Profile::own_username
     pub fn username_status(
@@ -138,18 +158,13 @@ impl Handle {
         typed: &str,
         suffix: HandleSuffix,
     ) -> impl Future<Output = Result<HandleLookup, HandleError>> + Send + use<> {
-        match HandleName::normalize(typed) {
-            Ok(name) => self.call(|reply| {
-                Command::Username(UsernameCommand::Find {
-                    network: Slot::new(network.clone()),
-                    roles: Slot::new(roles.clone()),
-                    name: Slot::new(name),
-                    suffix: Slot::new(suffix),
-                    reply,
-                })
-            }),
-            Err(refused) => Call::Refused(Some(HandleError::UsernameName(refused))),
-        }
+        self.with_name(typed, |name, reply| UsernameCommand::Find {
+            network: Slot::new(network.clone()),
+            roles: Slot::new(roles.clone()),
+            name: Slot::new(name),
+            suffix: Slot::new(suffix),
+            reply,
+        })
     }
 
     /// Searches the bare name `typed` in `network`: [`Profile::search_handles`]. The node serves
@@ -168,17 +183,12 @@ impl Handle {
         roles: &NodeRoles,
         typed: &str,
     ) -> impl Future<Output = Result<Vec<AccountHandle>, HandleError>> + Send + use<> {
-        match HandleName::normalize(typed) {
-            Ok(name) => self.call(|reply| {
-                Command::Username(UsernameCommand::Search {
-                    network: Slot::new(network.clone()),
-                    roles: Slot::new(roles.clone()),
-                    name: Slot::new(name),
-                    reply,
-                })
-            }),
-            Err(refused) => Call::Refused(Some(HandleError::UsernameName(refused))),
-        }
+        self.with_name(typed, |name, reply| UsernameCommand::Search {
+            network: Slot::new(network.clone()),
+            roles: Slot::new(roles.clone()),
+            name: Slot::new(name),
+            reply,
+        })
     }
 
     /// Adds the account of a found `entry` as a contact: [`Messenger::add_contact_from_entry`].
@@ -204,5 +214,19 @@ impl Handle {
                 reply,
             })
         })
+    }
+
+    /// Queues the username command `build` makes from the canonical form of `typed`, or refuses
+    /// at the call with the rule the name breaks (nothing is queued, no character of the name is
+    /// kept).
+    fn with_name<T: Wire>(
+        &self,
+        typed: &str,
+        build: impl FnOnce(HandleName, Reply<T>) -> UsernameCommand,
+    ) -> Call<T> {
+        match HandleName::normalize(typed) {
+            Ok(name) => self.call(|reply| Command::Username(build(name, reply))),
+            Err(refused) => Call::Refused(Some(HandleError::UsernameName(refused))),
+        }
     }
 }

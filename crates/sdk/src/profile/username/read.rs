@@ -11,11 +11,13 @@
 use pigeon_crypto::handle::index_key::{HandleIndexKey, HandleSuffix, IndexKind};
 use pigeon_crypto::handle::name::HandleName;
 use pigeon_crypto::identity_records::handle_entry::VerifiedHandleEntry;
-use pigeon_proto::directory::handle_limits::{HANDLES_PER_RESPONSE, MAX_ACCOUNTS_PER_NAME_KEY};
+use pigeon_proto::directory::handle_limits::{
+    HANDLE_INDEX_KEY_BYTES, HANDLES_PER_RESPONSE, MAX_ACCOUNTS_PER_NAME_KEY,
+};
 use pigeon_proto::handle_entry::HandleKind;
-use pigeon_proto::identity_records::NetworkId;
+use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
 
-use super::{HandleNode, UsernameConfig, UsernameError, verify_served};
+use super::{UsernameConfig, UsernameError, UsernameNode, verify_served};
 use crate::error::TransportError;
 use crate::profile::{Profile, wall_clock::unix_seconds};
 
@@ -30,7 +32,7 @@ pub struct HandlesPage {
     /// Whole records as the node stores them.
     pub records: Vec<Vec<u8>>,
     /// The account id to continue after, when a further page may exist.
-    pub next_after: Option<[u8; 32]>,
+    pub next_after: Option<[u8; ACCOUNT_ID_BYTES]>,
     /// The most accounts the node holds under the key that was read: its own
     /// setting, which may be below the protocol maximum.
     pub key_capacity: u32,
@@ -41,7 +43,7 @@ pub struct HandlesPage {
 #[non_exhaustive]
 pub struct AccountHandle {
     /// The account id.
-    pub account_id: [u8; 32],
+    pub account_id: [u8; ACCOUNT_ID_BYTES],
     /// The canonical name.
     pub name: HandleName,
     /// The `version` of the account's newest record under the key.
@@ -89,7 +91,7 @@ impl Profile {
     /// # Errors
     /// [`UsernameError`] when the clock or the request fails. A record that does
     /// not verify is dropped, not an error.
-    pub async fn lookup_handle<N: HandleNode>(
+    pub async fn lookup_handle<N: UsernameNode>(
         &self,
         network: &NetworkId,
         name: &HandleName,
@@ -121,7 +123,7 @@ impl Profile {
     ///
     /// # Errors
     /// [`UsernameError`] when the clock or a request fails.
-    pub async fn search_handles<N: HandleNode>(
+    pub async fn search_handles<N: UsernameNode>(
         &self,
         network: &NetworkId,
         name: &HandleName,
@@ -150,10 +152,10 @@ pub(super) struct NameKey {
 }
 
 /// Every record of a name key, page by page, at most [`MAX_SEARCH_PAGES`] pages.
-pub(super) async fn read_name_key<N: HandleNode>(
+pub(super) async fn read_name_key<N: UsernameNode>(
     node: &mut N,
     network: &NetworkId,
-    name_key: [u8; 32],
+    name_key: [u8; HANDLE_INDEX_KEY_BYTES],
 ) -> Result<NameKey, TransportError> {
     let mut records = Vec::new();
     let mut key_capacity = 0;

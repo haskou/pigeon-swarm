@@ -20,6 +20,10 @@ pub struct UsernameStatus {
     /// skew counts as 0, as `publish_username` reads it. `None` before an entry of the name was
     /// confirmed.
     pub rename_available_at: Option<u64>,
+    /// Unix time in seconds from which the name is renewed: the `published_at` of the oldest
+    /// entry a node holds plus `renew_after_days`, read as `renew_username_if_due` reads it. A
+    /// time in the past means the renewal is due now. `None` when no entry is held.
+    pub renewal_due_at: Option<u64>,
     /// Whether a signed step is kept that the node did not take under every key yet; the next
     /// publication sends it first.
     pub send_pending: bool,
@@ -27,15 +31,20 @@ pub struct UsernameStatus {
 
 impl UsernameStatus {
     /// The view of the record `own`, or `None` before the first publication. `rename_available_at`
-    /// is what `Profile::rename_available_at` gives for `own`: the one reading of the rename
-    /// time.
+    /// is what `Profile::rename_available_at` gives for `own` and `renewal_due_at` what
+    /// `Profile::renewal_due_at` gives: the one reading of each time.
     #[must_use]
-    pub(crate) fn of(own: &OwnHandle, rename_available_at: Option<u64>) -> Option<Self> {
+    pub(crate) fn of(
+        own: &OwnHandle,
+        rename_available_at: Option<u64>,
+        renewal_due_at: Option<u64>,
+    ) -> Option<Self> {
         let current = own.current()?;
         Some(Self {
             name: current.name.clone(),
             state: current.state,
             rename_available_at,
+            renewal_due_at,
             send_pending: own.pending().is_some(),
         })
     }
@@ -64,22 +73,25 @@ mod tests {
     #[test]
     fn a_record_with_no_name_has_no_status() {
         assert_eq!(
-            UsernameStatus::of(&OwnHandle::new(None, None, 0, None), None),
+            UsernameStatus::of(&OwnHandle::new(None, None, 0, None), None, None),
             None
         );
     }
 
     #[test]
     fn the_view_carries_the_name_the_state_and_the_rename_time_it_is_given() {
-        let status = UsernameStatus::of(&held(Some(1_000), None), Some(1_000 + 86_400)).unwrap();
+        let status =
+            UsernameStatus::of(&held(Some(1_000), None), Some(1_000 + 86_400), Some(5_000))
+                .unwrap();
 
         assert_eq!(status.rename_available_at, Some(1_000 + 86_400));
+        assert_eq!(status.renewal_due_at, Some(5_000));
         assert_eq!(
             (status.name, status.state, status.send_pending),
             (name(), PublicationState::FullHandleOnly, false)
         );
         assert_eq!(
-            UsernameStatus::of(&held(None, None), None)
+            UsernameStatus::of(&held(None, None), None, None)
                 .unwrap()
                 .rename_available_at,
             None
@@ -100,7 +112,7 @@ mod tests {
         .unwrap();
 
         assert!(
-            UsernameStatus::of(&held(Some(1), Some(step)), None)
+            UsernameStatus::of(&held(Some(1), Some(step)), None, None)
                 .unwrap()
                 .send_pending
         );

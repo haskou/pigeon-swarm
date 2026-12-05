@@ -601,11 +601,11 @@ mod tests {
 
         let error = outcome.unwrap_err().to_string();
         assert_eq!(output, "", "nothing reaches standard output");
-        let claimed_hex = crate::hex::encode(claimed.as_bytes());
+        let claimed_hex = pigeon_sdk::lowercase_hex(claimed.as_bytes());
         for card_text in [
             claimed_hex,
             node.address.clone(),
-            crate::hex::encode(&card.encode()),
+            pigeon_sdk::lowercase_hex(&card.encode()),
         ] {
             assert!(!error.contains(&card_text), "{error}");
         }
@@ -823,7 +823,7 @@ mod tests {
             String::from_utf8(output).unwrap(),
             format!(
                 "contact verified: account {}\n",
-                crate::hex::encode(contact_id.as_bytes())
+                pigeon_sdk::lowercase_hex(contact_id.as_bytes())
             )
         );
         assert!(profile.contact_trust(&contact_id).unwrap().verified());
@@ -878,7 +878,7 @@ mod tests {
             text,
             format!(
                 "contact reconfirmed: account {}\n{}\n",
-                crate::hex::encode(contact_id.as_bytes()),
+                pigeon_sdk::lowercase_hex(contact_id.as_bytes()),
                 super::contacts::RECONFIRMED_NOTE
             )
         );

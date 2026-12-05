@@ -25,7 +25,7 @@ use pigeon_sdk::{
 };
 
 use super::{CommandError, network};
-use crate::{args::ReceiveArgs, hex};
+use crate::args::ReceiveArgs;
 
 /// How often `receive` looks at the status of the rotation: the status lives
 /// in memory and changes only when a run of the rotation ends, so one second is
@@ -129,7 +129,7 @@ fn pending_line(rotation: &PendingRotation) -> String {
     };
     format!(
         "mailbox rotation pending in network {}: {cause}, failed attempts: {}; trying again",
-        hex::encode(rotation.network().as_bytes()),
+        pigeon_sdk::lowercase_hex(rotation.network().as_bytes()),
         rotation.failed_attempts()
     )
 }
@@ -139,7 +139,7 @@ fn pending_line(rotation: &PendingRotation) -> String {
 fn cleared_line(network: &NetworkId) -> String {
     format!(
         "mailbox rotation no longer pending in network {}",
-        hex::encode(network.as_bytes())
+        pigeon_sdk::lowercase_hex(network.as_bytes())
     )
 }
 

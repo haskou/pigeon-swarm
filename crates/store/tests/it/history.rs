@@ -10,6 +10,5 @@
 
 mod deletion;
 mod paging;
-mod reserved_names;
 mod support;
 mod unlock;

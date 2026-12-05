@@ -25,8 +25,8 @@ fn a_family_variant_converts_into_the_store_error_that_wraps_it() {
         StoreError::Contact(ContactError::TrustChanged)
     );
     assert_eq!(
-        StoreError::from(SessionError::ReservedRecordName),
-        StoreError::Session(SessionError::ReservedRecordName)
+        StoreError::from(SessionError::SessionRecordChanged),
+        StoreError::Session(SessionError::SessionRecordChanged)
     );
     assert_eq!(
         StoreError::from(OwnRecordError::OfferedKeysFull),
@@ -49,8 +49,8 @@ fn a_family_variant_converts_into_the_store_error_that_wraps_it() {
         StoreError::History(HistoryError::HistoryDamaged)
     );
     assert_eq!(
-        StoreError::from(OutboxError::ReservedRecordName),
-        StoreError::Outbox(OutboxError::ReservedRecordName)
+        StoreError::from(OutboxError::CopyInvalid),
+        StoreError::Outbox(OutboxError::CopyInvalid)
     );
 }
 
@@ -96,6 +96,10 @@ fn each_database_class_shows_a_fixed_text_that_names_no_backend() {
         (
             StoreError::StorageMissingOrPresent,
             "the database file is missing or already present",
+        ),
+        (
+            StoreError::ReservedRecordName,
+            "the record name is reserved for a table of the store",
         ),
         (StoreError::BackendFault(Some(26)), "backend fault 26"),
         (StoreError::BackendFault(None), "backend fault"),

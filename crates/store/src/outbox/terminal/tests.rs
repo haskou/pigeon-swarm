@@ -6,10 +6,11 @@ use super::*;
 
 const ID: MessageId = MessageId::from_bytes([0x22; 16]);
 
-const STATES: [(DeliveryState, u8, u8); 7] = [
+const STATES: [(DeliveryState, u8, u8); 8] = [
     (DeliveryState::Sent, 0x02, 0),
     (DeliveryState::Failed(FailureReason::Expired), 0x03, 1),
     (DeliveryState::Failed(FailureReason::Unreachable), 0x03, 2),
+    (DeliveryState::Failed(FailureReason::Superseded), 0x03, 3),
     (DeliveryState::Dropped(DropReason::Revoked), 0x04, 1),
     (DeliveryState::Dropped(DropReason::AccountSealed), 0x04, 2),
     (DeliveryState::Dropped(DropReason::DeviceNotActive), 0x04, 3),
@@ -64,7 +65,7 @@ fn every_value_that_is_not_exactly_a_record_reads_as_none() {
         forms.push((format!("state {state:#04x}"), value));
     }
     // Every reason outside the closed set of its state.
-    for (state, reasons) in [(0x02_u8, 1..=255_u8), (0x03, 3..=255), (0x04, 5..=255)] {
+    for (state, reasons) in [(0x02_u8, 1..=255_u8), (0x03, 4..=255), (0x04, 5..=255)] {
         for reason in reasons.step_by(37).chain([255]) {
             let mut value = good.clone();
             value[17] = state;
@@ -96,7 +97,7 @@ fn the_pairs_just_outside_the_closed_sets_are_refused() {
     for (state, reason) in [
         (0x02, 1),
         (0x03, 0),
-        (0x03, 3),
+        (0x03, 4),
         (0x04, 0),
         (0x04, 5),
         (0x01, 0),
@@ -107,5 +108,6 @@ fn the_pairs_just_outside_the_closed_sets_are_refused() {
     // The positive control: the pairs of the closed sets read.
     assert!(read(0x02, 0).is_some());
     assert!(read(0x03, 2).is_some());
+    assert!(read(0x03, 3).is_some());
     assert!(read(0x04, 4).is_some());
 }

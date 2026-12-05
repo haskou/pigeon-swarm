@@ -1,14 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0019 — Encrypted history format: cipher, subkeys under `HistoryKey`, header and chunks
 
-- Status: **Proposed** (2026-10-24). **Custom construction, flagged for security review** (threat model section 3; a
-  custom construction is always flagged for review): it composes standard parts (HKDF-SHA256, AES-256-GCM,
+- Status: **Accepted** (2026-12-05; proposed 2026-10-24). **Custom construction** (threat model section 3; a custom
+  construction is always flagged for review): it composes standard parts (HKDF-SHA256, AES-256-GCM,
   the STREAM chunking of Hoang, Reyhanitabar, Rogaway and Vizár, the hedged derivation of ADR 0013) in a layout of
-  Pigeon's own. The review checklist is section 5. Format version 1 is built in `crates/crypto/src/history` (header,
+  Pigeon's own. The review checklist is section 5; its review against the built code on 2026-12-05 found no failed
+  item and is recorded there. Format version 1 is built in `crates/crypto/src/history` (header,
   seal, open, the padded-plaintext type and the vector tests). No code outside `crates/crypto` calls it, no history
   object is uploaded, and the synchronisation is not built yet (sections 2.11 and 7). The local chat history of the SDK
-  (ADR 0028 section 2.10) is a different thing: it lives in the profile database and does not use this format. Whether
-  this ADR is accepted is open point O4.
+  (ADR 0028 section 2.10) is a different thing: it lives in the profile database and does not use this format.
 - Date: 2026-10-24
 - This ADR fixes: (1) the cipher, the labels of the subkeys derived from `pigeon.history.v1` and the block format, with
   a test vector; (2) the history object header, which carries a key version and a cipher id (ADR 0012 PQ-6).
@@ -23,7 +23,7 @@
 - Normative vector file: `docs/adr/vectors/0019-history-v1.json` (section 3)
 - Where the values are: **the values of this page are in this ADR.** Three are also held elsewhere: the two registry
   rows of sections 2.3 and 2.4 (ADR 0001 section 2.3.1), inventory row 22 (ADR 0013 section 3.3) and row V13 (ADR 0012
-  section 10.2). Format version 1 is implemented in `crates/crypto/src/history`. Open point O4 records the status question.
+  section 10.2). Format version 1 is implemented in `crates/crypto/src/history`. Open point O4 (the status) is closed.
 - Non-goals: the history synchronisation protocol (where objects live in the DHT, how a device lists them, deletion,
   the payload schema); an edit of another document (section 8 proposes text).
 
@@ -31,6 +31,7 @@ Amended 2026-10-24: revision r2 after review: padding is a rule, section 2.11.
 Amended 2026-10-24: the registry rows, ADR 0013 row 22 and ADR 0012 section 10.2 row V13 applied; the threat model section 2 row stays pending, section 8.
 Amended 2026-11-16: standard form; the applied text of section 8 is cited, not copied; open point O4.
 Amended 2026-12-05: status, header and follow-ups match the code (format version 1 is built); no value changed.
+Amended 2026-12-05: accepted after the review of section 5 against `crates/crypto/src/history`; O4 closed; no value changed.
 
 ## 1. Context
 
@@ -609,6 +610,28 @@ openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt mode:EXPAND_ONLY \
    scheme is decided, and that a revoked device keeps access (no rotation can change it).
 9. The decision not to ratchet versions per account (section 2.9, AG6) and to rely on referenced object ids.
 
+**Review record (2026-12-05).** Every item was checked against `crates/crypto/src/history` (format version 1), its
+unit tests, `crates/crypto/tests/it/history_header.rs`, `crates/crypto/tests/it/history_padded.rs`, the compile-fail
+cases `crates/crypto/tests/ui/fail/padded_plaintext_*.rs` and the vector file. No item fails.
+
+| Item | Result | Evidence |
+|---|---|---|
+| 1 | Pass | `keys.rs`, `ObjectKey::expand`: `Hkdf::<Sha256>::from_prk(HistoryKey_k)` and `expand_multi_info` over the label, `0x00` and the 35 header bytes; the label holds no `0x00` and the header has a fixed length, so the 64-byte `info` has one parse. `ObjectKey::derive` takes a `&HistoryHeader` only (`pq6_tests.rs`, `the_object_key_entry_takes_a_parsed_header_only`). The root label comes from the table in `keys.rs`, `root_label`, never from the number. The object keys of vectors A to D equal the oracle values (`vector_tests.rs`, `the_object_keys_of_vectors_a_to_d_are_the_ones_of_the_file`) |
+| 2 | Pass | `seal.rs`, `seal_hedged`: one `object_id::fresh` per call, and the only public writer is `seal_object` (the entry that takes an object id exists under `cfg(test)` only). `chunks.rs`, `chunk_nonce`: seven zero bytes, the `u32` BE index, the final flag. `chunks.rs`, `check_plaintext_len` keeps the plaintext at most `2^32 − 1` bytes for the writer and the reader, so at most 65 536 chunks per key. Tests: `seal_tests.rs`, `the_same_plaintext_sealed_twice_gives_two_different_objects`; `chunks.rs`, `the_nonce_is_seven_zero_bytes_the_big_endian_index_and_the_final_flag` |
+| 3 | Pass | `chunks.rs`, `BodyLayout::from_body_len` refuses the three shapes of section 2.7 step 7; `a_body_length_is_accepted_exactly_when_some_plaintext_seals_to_it` compares every body length up to two full chunks plus 40 bytes with the set the writer can produce. `vector_tests.rs`, `vector_e_is_malformed_before_any_key_derivation_although_its_tags_verify` (the derivation counter does not move). Truncation and extension: `the_extension_objects_of_the_file_fail_authentication` and the `negative` cases run by `tests/it/history_header.rs` |
+| 4 | Pass | `seal.rs`, `seal_chunks` and `open.rs`, `open_chunks` pass the 35 header bytes as the AAD of every chunk. `pq6_tests.rs`, `every_header_bit_flip_fails_the_aead_in_all_560_runs` (280 flips, each with the re-derived key and with the original key, after an unedited control that opens); `tests/it/history_header.rs`, `the_280_header_flips_are_refused_by_the_public_reader` |
+| 5 | Pass | `open.rs`, `check_before_any_key` runs steps 1 to 8 (`HistoryHeader::parse`, the expected object id, `BodyLayout`, the cap) before `Seed::history_key`. `pq6_tests.rs`, `no_key_is_derived_for_any_object_refused_before_step_nine`, with its positive control `the_derivation_counter_counts_a_successful_open_and_a_failed_tag`. Every failed tag gives `AuthenticationFailed`; no variant of `error.rs` carries an input byte (`tests/it/history_header.rs`, `the_errors_name_the_problem_and_carry_no_input_byte`) |
+| 6 | Pass | `open.rs`, `open_chunks`: one `Zeroizing` buffer, reserved once to the exact plaintext length (no reallocation leaves a copy), decrypted in place, returned only after the final chunk's `verify_tag`; any error drops and wipes it. `seal.rs`, `seal_chunks` builds the cipher before a chunk is copied in, into a buffer reserved to the exact object length; the write check reads back into a `Zeroizing` buffer. Both keys hold a `Secret` (a box of `Zeroizing`), bound to the field types by `keys.rs`, `field_type_bindings`; neither has `Debug`, `Display`, `Clone` or `Serialize`. The object key's bytes leave the type only through `ObjectKey::expose`, which is `pub(super)` and feeds the AEAD; the type cannot be named outside the `history` module, so the privacy rule of the compiler, not a `trybuild` case, is what keeps it inside (F1) |
+| 7 | Pass | `object_id.rs`, `fresh` calls `random::hedged_pieces` with `X` = the length-prefixed whole padded plaintext and the 19-byte `context` (three version bytes, the process start time, the counter); `R` comes from `draw_nonzero_r`, which aborts on an all-zero value. `seal_tests.rs`, `under_a_constant_r_the_object_id_follows_the_plaintext_the_key_and_the_context` and `two_seals_under_a_planted_constant_r_still_get_distinct_ids_from_the_counter`; the oracle value of vector A in `vector_tests.rs`, `the_object_id_of_vector_a_is_the_hedged_derivation_of_the_file` |
+| 8 | Pass | `padded.rs`: `PaddedPlaintext` holds an `Infallible` field outside `cfg(test)`, checked by the probe `match padded.never {}` and by the compile-fail cases, so `seal_object` cannot be called in a product build and no history object can be made or sent. No crate outside `crates/crypto` calls the module (the chat history of ADR 0028 section 2.10 is another store). The node sees the header and the padded length only (section 2.10). A revoked device keeps access: every key version derives from the seed alone (`keys.rs`, `root_label`), the residual of threat model section 2.6 |
+| 9 | Pass | `open.rs`, `open_object` takes the expected object id and refuses another one with `ObjectIdMismatch` before any key (step 6). The floors are `VersionWindow` constants in `history.rs`; a floor of `0` or above the newest value does not compile (`tests/ui/fail/version_window_floor_zero.rs`, `version_window_floor_above_newest.rs`). There is no per-account ratchet; the ratchet of root objects belongs to the synchronisation design (O3, F4) |
+
+Checks that apply to every custom construction: every refusal that the bytes and the caller's inputs decide costs no
+key derivation, and the plaintext buffer is allocated only after the cap check, at most the size of the object already
+held; there is no other entry (no transport, relay or outbound path calls the module yet, and the writer has no value to
+seal); no secret reaches an error, a log, the environment or the disk; every hashed or keyed input has one encoding (the
+fixed 35-byte header, the length-prefixed `X`, the fixed 19-byte `context`).
+
 ## 6. Alternatives rejected
 
 | Alternative | Why not |
@@ -637,10 +660,9 @@ Open points (not decided here):
 - **O3. Rollback of unreferenced objects.** An object reached by a reference is pinned by its object id (step 6 of
   section 2.7). A root object found by a locator is not; a node can serve an older genuine one. The synchronisation work puts a monotonic counter inside the root's plaintext and ratchets it per device; a fresh device on recovery
   trusts the first root it sees (a trust-on-first-use gap to write down, as ADR 0012 section 10.1 AG6 does).
-- **O4. Status of this page.** This ADR is Proposed, while `crates/crypto/src/history` implements the values of sections
-  2 and 3 (F1) and ADR 0001 section 2.4.1 ("fixed by ADR 0019 §2.3") and ADR 0012 section 10.2 row V13 cite this ADR as
-  the definition of the format. Whether the ADR is accepted is decided with the review of section 5; **decided before
-  ADR 0019 leaves Proposed**.
+- **O4. Status of this page. Closed on 2026-12-05.** The review of section 5 checked every item against
+  `crates/crypto/src/history`, which implements the values of sections 2 and 3 (F1), and found no failure (the review
+  record in section 5). The ADR is Accepted.
 
 Follow-up work (proposed):
 

@@ -248,7 +248,7 @@ fn every_crypto_refusal_is_classed_as_the_holder_table_says() {
 /// The store refusals that the receiver classes as retryable (the table
 /// of `every_store_refusal_is_classed_as_the_holder_table_says`).
 const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
-    StoreError::Session(SessionError::ReservedRecordName),
+    StoreError::ReservedRecordName,
     StoreError::KeyFile(KeyFileError::NoProfile),
     StoreError::KeyFile(KeyFileError::AlreadyExists),
     StoreError::KeyFile(KeyFileError::KeyFileMalformed),
@@ -309,9 +309,7 @@ const RETRYABLE_STORE_REFUSALS: &[StoreError] = &[
     StoreError::History(HistoryError::HistoryMalformed),
     StoreError::History(HistoryError::CursorOutOfRange),
     StoreError::History(HistoryError::HistoryCounterOverflow),
-    StoreError::History(HistoryError::ReservedRecordName),
     StoreError::History(HistoryError::PageSizeOutOfRange),
-    StoreError::Outbox(OutboxError::ReservedRecordName),
     StoreError::Outbox(OutboxError::OutboxFull(CapKind::Device)),
     StoreError::Outbox(OutboxError::CopyInvalid),
     StoreError::Outbox(OutboxError::AddressInvalid),

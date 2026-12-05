@@ -15,7 +15,6 @@ use zeroize::Zeroizing;
 use super::{CommandError, revoke_device::hand_off_lines};
 use crate::{
     args::{AnswerChangeArgs, CreateIdentityArgs, RecoverArgs, RecoverMode},
-    hex,
     notices::SEED_SENTENCE,
 };
 
@@ -124,7 +123,7 @@ pub(super) async fn find_account(
                 other => CommandError::Recovery(other),
             })?;
     drop(typed_seed);
-    let account_id = hex::encode(candidate.account_id().as_bytes());
+    let account_id = pigeon_sdk::lowercase_hex(candidate.account_id().as_bytes());
     tracing::info!(account_id = %account_id, "account found on the node");
     notes.write_all(found_account_note(args.mode, &account_id).as_bytes())?;
     notes.flush()?;
@@ -259,7 +258,7 @@ pub async fn publish_identity(
     let published = identity
         .publish(&Libp2pConnector, &request, &SystemClock)
         .await?;
-    let account_id = hex::encode(&published.account_id);
+    let account_id = pigeon_sdk::lowercase_hex(&published.account_id);
     tracing::info!(
         account_id = %account_id,
         one_time_prekeys = published.one_time_prekeys_stored,

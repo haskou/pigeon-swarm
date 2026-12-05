@@ -1164,7 +1164,7 @@ away messages to everyone. A full outbox never blocks a drop.
 | Record | Name and value |
 |---|---|
 | queued copy | `outbox.q.v1.<session address>.<sequence>.<message id>`: the session address is `SessionRecordAddress::as_str()`; the sequence is 16 lower-case hex digits (a `u64`, so name order is number order); the message id is 32 lower-case hex. Value, format `0x01`, no trailing byte: id (16), sequence (8, big endian), enqueue time (8, unix seconds), route byte, a one-byte length and the bytes it counts, blob length (4, 1 to `MAX_BLOB_BYTES`), blob. Route `0x01` (`Put`): the bytes are the id of the network whose grant the `Put` uses (1 to 255). Route `0x02` (intro): the bytes are the node peer id of the one custodian the copy was sealed for (1 to 255) |
-| terminal record | `outbox.t.v1.<session address>.<message id>`: exactly 27 bytes, format `0x01`, id (16), state, reason, finish time (8); never a blob. Closed pairs: Sent `0x02 0x00`; Failed `0x03` with Expired `0x01` or Unreachable `0x02`; Dropped `0x04` with Revoked `0x01`, AccountSealed `0x02`, DeviceNotActive `0x03` or ContactGone `0x04` |
+| terminal record | `outbox.t.v1.<session address>.<message id>`: exactly 27 bytes, format `0x01`, id (16), state, reason, finish time (8); never a blob. Closed pairs: Sent `0x02 0x00`; Failed `0x03` with Expired `0x01`, Unreachable `0x02` or Superseded `0x03`; Dropped `0x04` with Revoked `0x01`, AccountSealed `0x02`, DeviceNotActive `0x03` or ContactGone `0x04` |
 
 The sequence is assigned only inside the seal transaction (1 plus the largest of the address, 0 for none; `u64::MAX` is refused as
 `SequenceExhausted`, never wrapped), so sequence order is ratchet order. Names are computed from typed parts and compared, never
@@ -1185,6 +1185,7 @@ blob. "Acknowledged" is not a state: no end-to-end acknowledgement exists.
 | Queued | Sent | a node took it: one transaction deletes the q row and writes the t record |
 | Queued | Failed(Expired) | the age limit, or an enqueue time beyond now plus the max delay; checked for every copy of the account at the start of every resend, before any node is asked, under every address |
 | Queued | Failed(Unreachable) | an intro copy whose bound custodian refused for good (custody ended, ticket spent); never re-sealed for another custodian |
+| Queued | Failed(Superseded) | the route of the send moved on and the copy of the next route is stored (a `Put` copy the node refused with `DENIED` after the recovery, replaced by the intro copy; an intro copy replaced by the copy of the next intro node): no node refused it, and the message keeps one live copy. When the store cannot write this end, both copies stay queued; each is a separate seal, so the contact may get the message twice (delivery is at least once) |
 | Queued | Dropped(Revoked) | the revocation of the key is learned, in the transaction that deletes its session rows (2.6.1; own devices in the own-list path) |
 | Queued | Dropped(DeviceNotActive) | the active holder of the device id is not this address, or the id has no holder |
 | Queued | Dropped(AccountSealed) | `drop_queued_for_account` in the seal transaction (see "What stays open", item 3) |
@@ -1210,7 +1211,7 @@ crash after the node took a copy and before the Sent commit sends it once more; 
    old copy.
 5. The send gate runs again before each send: a contact with a marked identity change keeps its copies queued until it is resolved
    or they expire.
-6. A route-`0x02` copy goes only to the custodian named in its row. A route-`0x01` copy goes only through the network named in its
+6. A route-`0x02` copy goes only to the custodian named in its row and is never re-sealed for another custodian: when the route of a send moves on, the next route seals a new copy, and the copy it replaces ends as `Failed(Superseded)` once the new one is stored, never before. A route-`0x01` copy goes only through the network named in its
    row: a resend over another network leaves it queued and sends nothing.
 7. Retries go through the serial transport; no parallel burst.
 
@@ -1237,7 +1238,7 @@ ratchet already moved, so the copy is a replay (`DuplicatedMessage`, permanent).
 
 **Code anchors.** `crates/core/src/outbox.rs` (`outbox/settings.rs`, `outbox/state.rs`, `outbox/timing.rs`),
 `crates/store/src/outbox.rs` (`by_id.rs`, `copy.rs`, `ending.rs`, `queue.rs`, `room.rs`, `names.rs`, `terminal.rs`),
-`crates/sdk/src/profile/sessions/device_send/queue.rs`, `crates/sdk/src/messenger/send/outbox.rs` (`copies.rs`, `routes.rs`),
+`crates/sdk/src/profile/sessions/device_send/queue.rs`, `crates/sdk/src/messenger/send/outbox.rs` (`answers.rs`, `copies.rs`, `routes.rs`),
 `crates/crypto/src/random/message_id.rs` (ADR 0013 row 35). Pins: `crates/store/tests/it/outbox/` (`caps.rs`, `drops.rs`, `expiry.rs`,
 `forward_only.rs`, `pruning.rs`, `reserved_names.rs`, `state_of_copy.rs`), `crates/sdk/src/profile/sessions/first_message/tests/sessions/outbox_paths.rs`
 (`an_over_age_copy_ends_as_expired_though_no_node_answers_the_list`,
@@ -2289,7 +2290,11 @@ lookup is by the key of the active holder. A held grant is written with `Put` on
 node, signed with the write key of the grant. Only `DENIED`, the one answer of a node for a stale grant or a mailbox
 it does not hold (section 2.3), starts the recovery: one read of the own mailbox through the receiver given to the
 send (linking state first, cursor kept, the intake of section 2.5 stores a grant the contact wrote there after it
-rotated), then one more `Put` if the grant held for the device changed, then the intro queue. Any other refusal or
+rotated), then one more `Put` if the grant held for the device changed, then the intro queue. That recovery is one
+function (`answers.rs`, `Messenger::put_with_recovery`) that the route, the resend of a `Put` copy and the fan-out all
+call; the fan-out and the rotation have no receiver, so for them a `DENIED` is the outcome at once and the intro queue
+follows. The answer of an intro queue is read in one place too (`IntroQueueAnswer`): `BlobSizeRefused`, `TicketRefused`,
+`PutRefused` and `QueueFull` are a refusal for good, a transport failure refuses nothing. Any other refusal or
 failure is a typed, retryable `Delivery::Failed` and takes no ticket (the pacing is the outbox's). A device without a
 grant gets an intro blob padded to the 16 KiB bucket at least (section 2.7.1, "Padding of intro blobs"), left in
 its intro queue through the intro nodes one at a time in card order, at most one `send_intro` per node and device in

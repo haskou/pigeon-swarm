@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The durable outbox of the profile (ADR 0021 section 2.6.2): the
-//! copies a seal leaves in the store, and what ends them.
+//! The durable outbox of the profile (ADR 0021 section 2.6.2): the copies a seal leaves in the
+//! store, and what ends them. The rules are `pigeon_core::outbox`, the rows are
+//! `pigeon_store::outbox`; this module joins them to the profile: the settings and wall clock it
+//! holds, the device address of a copy, and the one transaction each move runs in.
 //!
-//! The rules are `pigeon_core::outbox` (the settings, the state table, the
-//! backoff) and the rows are `pigeon_store::outbox`; this module only joins
-//! them to the profile: the settings and the wall clock it holds, the device
-//! address of a copy, and the one transaction each move runs in.
-//!
-//! - A seal queues its copy inside the transaction that stores the session
-//!   row ([`Profile::enqueue_in`], called by `commit.rs`), so a ratchet step
-//!   never leaves a copy unstored and a refusal by a cap rolls both back.
-//! - A copy ends once: [`Profile::end_queued_copy`] for a node that took it, an
-//!   age limit, a custodian that refused for good, a holder that changed; and
-//!   [`QueueDrop`] for the revocation of its key and the seal of its account,
+//! - A seal queues its copy inside the transaction that stores the session row
+//!   ([`Profile::enqueue_in`], called by `commit.rs`), so a ratchet step never leaves a copy
+//!   unstored and a refusal by a cap rolls both back.
+//! - A copy ends once: [`Profile::end_queued_copy`] for a node that took it, an age limit, a
+//!   custodian that refused for good, a holder that changed, the copy of the next route that
+//!   replaced it; and [`QueueDrop`] for the revocation of its key and the seal of its account,
 //!   inside the transaction that deletes the session rows.
-//! - Every address is computed from the active holder of a device id in the
-//!   stored contact, never read from a row (`SessionRecordAddress::of`).
+//! - Every address is computed from the active holder of a device id in the stored contact, never
+//!   read from a row (`SessionRecordAddress::of`).
 
 use std::num::NonZeroU64;
 
@@ -228,7 +225,8 @@ impl Profile {
 
     /// Ends the queued copy `id` of `device` with `trigger`, in a transaction of
     /// its own: a node took it, its age passed, its custodian refused it for
-    /// good, or the holder of the device id changed. A copy that is not queued
+    /// good, the holder of the device id changed, or the copy of the next route
+    /// replaced it. A copy that is not queued
     /// (already ended by a drop) is not an error: the end of a copy happens
     /// once, and a drop that came first is the end.
     pub(crate) fn end_queued_copy(
@@ -335,6 +333,31 @@ impl Profile {
         Ok(self.database.transaction(|transaction| {
             self.enqueue_in(transaction, device, queue, blob, queued_at)
         })?)
+    }
+
+    /// The state of every finished copy of the device at `address`, in name order, read from the
+    /// names of the finished records, so a test sees the copies a send ended without keeping
+    /// their ids.
+    #[cfg(test)]
+    pub(crate) fn finished_states_for_test(
+        &self,
+        address: &SessionRecordAddress,
+    ) -> Result<Vec<DeliveryState>, SdkError> {
+        let prefix = format!("outbox.t.v1.{}.", address.as_str());
+        let mut states = Vec::new();
+        for name in self.database.names_with_prefix(&prefix)? {
+            let hex = name.strip_prefix(&prefix).unwrap_or_default();
+            let mut bytes = [0_u8; 16];
+            for (byte, pair) in bytes.iter_mut().zip(hex.as_bytes().chunks(2)) {
+                *byte = std::str::from_utf8(pair)
+                    .ok()
+                    .and_then(|digits| u8::from_str_radix(digits, 16).ok())
+                    .unwrap_or_default();
+            }
+            let id = MessageId::from_bytes(bytes);
+            states.extend(outbox::delivery_state(&self.database, address, &id)?);
+        }
+        Ok(states)
     }
 
     /// Prunes the finished records past their retention, in a transaction of

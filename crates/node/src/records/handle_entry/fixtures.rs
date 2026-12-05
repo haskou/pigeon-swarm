@@ -20,8 +20,8 @@ use rusqlite::{Connection, params};
 
 use super::rows::kind_code;
 use super::{
-    HandleConfig, HandlePublish, HandlePublishOutcome, HandleStore as _, HandleStoreSetup,
-    SqliteHandleStore,
+    HandleConfig, HandlePublish, HandlePublishOutcome, HandleSettings, HandleStore as _,
+    HandleStoreSetup, SqliteHandleStore,
 };
 use crate::records::identity_doc::{IdentityAdmission, SqliteIdentityDocStore};
 use crate::records::verification_gate::roomy_gate_for_tests;
@@ -113,11 +113,13 @@ pub(super) fn entry_in(
 /// 184 records of 7 646 bytes, which is 1 percent of the quota below.
 pub(super) fn share_floor_config() -> HandleConfig {
     HandleConfig::new(
-        300,
-        8,
-        32,
-        184,
-        1,
+        HandleSettings {
+            max_clock_skew_secs: 300,
+            full_handle_key_accounts: 8,
+            name_key_accounts: 32,
+            records_per_account: 184,
+            share_percent: 1,
+        },
         140_686_400,
         pigeon_proto::directory::handle_limits::DEFAULT_RESERVED_HANDLE_NAMES,
     )

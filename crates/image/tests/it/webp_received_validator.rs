@@ -23,9 +23,9 @@ fn every_role_accepts_a_simple_lossy_file_at_its_own_size() {
         (ReceivedRole::AvatarThumbnail, 192, 192),
         (ReceivedRole::BannerThumbnail, 768, 256),
         (ReceivedRole::AvatarOriginal, 1024, 1024),
+        (ReceivedRole::AvatarOriginal, 1, 1),
         (ReceivedRole::BannerOriginal, 1800, 600),
-        (ReceivedRole::LinkPreview, 320, 320),
-        (ReceivedRole::LinkPreview, 1, 1),
+        (ReceivedRole::BannerOriginal, 1, 1),
     ];
     for (role, width, height) in accepted {
         let file = simple_lossy(width, height, 100);
@@ -411,8 +411,6 @@ fn an_original_above_the_role_maximum_is_refused_per_side() {
         (ReceivedRole::AvatarOriginal, 1024, 1025),
         (ReceivedRole::BannerOriginal, 1801, 600),
         (ReceivedRole::BannerOriginal, 1800, 601),
-        (ReceivedRole::LinkPreview, 321, 320),
-        (ReceivedRole::LinkPreview, 320, 321),
     ];
     for (role, width, height) in cases {
         assert!(
@@ -433,7 +431,6 @@ fn the_largest_vp8_size_is_refused_by_every_role() {
         ReceivedRole::BannerThumbnail,
         ReceivedRole::AvatarOriginal,
         ReceivedRole::BannerOriginal,
-        ReceivedRole::LinkPreview,
     ] {
         assert_eq!(
             refusal(&file, role),
@@ -467,10 +464,8 @@ fn the_limits_of_each_role_are_the_ones_of_adr_0017_section_2_4() {
     assert_eq!(bytes(ReceivedRole::BannerThumbnail), 24_576);
     assert_eq!(bytes(ReceivedRole::AvatarOriginal), 1 << 20);
     assert_eq!(bytes(ReceivedRole::BannerOriginal), 2 << 20);
-    assert_eq!(bytes(ReceivedRole::LinkPreview), 12 * 1024);
     assert_eq!(decoded(ReceivedRole::AvatarThumbnail), 192 * 192 * 3);
     assert_eq!(decoded(ReceivedRole::BannerThumbnail), 768 * 256 * 3);
     assert_eq!(decoded(ReceivedRole::AvatarOriginal), 1024 * 1024 * 3);
     assert_eq!(decoded(ReceivedRole::BannerOriginal), 1800 * 600 * 3);
-    assert_eq!(decoded(ReceivedRole::LinkPreview), 320 * 320 * 3);
 }

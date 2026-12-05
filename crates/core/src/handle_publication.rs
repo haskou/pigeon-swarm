@@ -2,9 +2,10 @@
 //! What a user's choice of username and findability asks a device to publish
 //! (spec 3.6.4 "Publication is chosen by the user, per network" and spec 3.6.5
 //! "Rename"): the three publication states, the rename limit and the steps that
-//! lead from what a network holds now to what the user wants. No store, no
-//! clock and no signing here; the sdk reads the clock and the own record, calls
-//! [`plan`] and signs and sends each [`HandleStep`].
+//! lead from what a network holds now to what the user wants. No store and no
+//! clock here, and one signing function, [`sign_step`]; the sdk reads the
+//! clock and the own record, calls [`plan`] (or [`plan_renewal`], before the
+//! 90-day expiry) and sends each [`HandleStep`] that [`sign_step`] signed.
 //!
 //! The checks of [`plan`] run in a fixed order, cheapest first: 1 the name is
 //! not reserved ([`PublicationRefusal::ReservedName`]); 2 nothing changes
@@ -13,7 +14,6 @@
 //! published ([`PublicationRefusal::RenameTooSoon`]); 4 the steps, withdrawals
 //! before entries.
 
-use pigeon_crypto::error::CryptoError;
 use pigeon_crypto::handle::index_key::IndexKind;
 use pigeon_crypto::handle::name::{HandleName, ReservedNames};
 use pigeon_crypto::identity_records::RecordSigner;
@@ -23,6 +23,12 @@ use pigeon_proto::identity_records::NetworkId;
 
 use crate::account::Account;
 use crate::error::CoreError;
+
+mod renewal;
+
+pub use self::renewal::{
+    SECONDS_PER_DAY, held_entries_from, next_renewal, plan_renewal, renew_due,
+};
 
 /// One rename per 24 hours (spec 3.6.5, "Rename limit").
 pub const RENAME_INTERVAL_SECONDS: u64 = 24 * 60 * 60;
@@ -276,7 +282,8 @@ pub fn plan(
 /// (the caller keeps the highest it signed, so a version is never signed twice).
 ///
 /// # Errors
-/// [`CoreError`] when a key cannot be derived or a library refuses to sign.
+/// [`CoreError::Crypto`] when a key cannot be derived;
+/// [`CoreError::HandleEntry`] with the cause when the signer refuses the entry.
 pub fn sign_step(
     account: &Account,
     step: &HandleStep,
@@ -288,16 +295,14 @@ pub fn sign_step(
     let identity_pq = account.identity_pq()?;
     let signer = RecordSigner::new(&identity, &identity_pq)?;
     // With no replaced record the signer fails only if a library refuses to sign.
-    signer
-        .handle_entry(&HandleEntryDraft {
-            kind: step.kind,
-            name: &step.name,
-            network_id,
-            version,
-            clock_now: now,
-            supersedes: None,
-        })
-        .map_err(|_| CoreError::Crypto(CryptoError::Internal))
+    Ok(signer.handle_entry(&HandleEntryDraft {
+        kind: step.kind,
+        name: &step.name,
+        network_id,
+        version,
+        clock_now: now,
+        supersedes: None,
+    })?)
 }
 
 #[cfg(test)]

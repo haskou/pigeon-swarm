@@ -368,6 +368,16 @@ pub enum TrustError {
 }
 
 impl SdkError {
+    /// Whether a node refused with the one answer it gives for a stale grant, a mailbox it does
+    /// not hold and a bad proof (ADR 0021 section 2.3): the `DENIED` that starts the recovery of
+    /// a `Put`.
+    pub(crate) const fn is_denied(&self) -> bool {
+        matches!(
+            self,
+            Self::Transport(TransportError::Rejected(ErrorCode::Denied))
+        )
+    }
+
     /// The error of signing an own list (`pigeon_core::own_list::sign_own_list`):
     /// a record that cannot be built is the own record's fault. Maps only; it
     /// signs nothing.
@@ -394,6 +404,15 @@ mod tests {
             assert_eq!(format!("{mirrored:?}"), format!("{refusal:?}"));
             assert_eq!(mirrored.to_string(), refusal.to_string());
         }
+    }
+
+    #[test]
+    fn only_the_denied_answer_of_a_node_is_denied() {
+        let rejected = |code| SdkError::Transport(TransportError::Rejected(code));
+        assert!(rejected(ErrorCode::Denied).is_denied());
+        assert!(!rejected(ErrorCode::Invalid).is_denied());
+        assert!(!rejected(ErrorCode::QuotaExceeded).is_denied());
+        assert!(!SdkError::OwnDeviceRemoved.is_denied());
     }
 
     /// What the rotation passes over and what it waits for (`is_refusal`): a

@@ -343,7 +343,8 @@ fn a_mark_between_the_read_and_the_write_of_verify_is_a_retry() {
         scene.trust(&alice),
         ContactTrust {
             verified: false,
-            changed: true
+            changed: true,
+            send_warns: true
         }
     );
 }
@@ -688,5 +689,28 @@ fn two_contacts_with_the_same_classical_key_and_other_post_quantum_keys_show_oth
     assert_ne!(
         number_of(honest.account_id()).digits(),
         number_of(shared_id).digits()
+    );
+}
+
+#[test]
+fn a_send_warns_exactly_when_the_core_send_gate_says_warn() {
+    let scene = Scene::new();
+    let alice = scene.contact(ALICE_SEED);
+    let key = pq_key_of(BOB_SEED);
+    let warns = |scene: &Scene| scene.trust(&alice).send_warns();
+
+    assert!(!warns(&scene), "no record");
+    scene.set_state(&alice, true, None, None);
+    assert!(!warns(&scene), "verified, not changed");
+    scene.set_state(&alice, false, Some(&key), None);
+    assert!(warns(&scene), "changed, never verified");
+    scene.set_state(&alice, true, Some(&key), None);
+    assert!(
+        !warns(&scene),
+        "verified and changed is blocked, not warned"
+    );
+    assert_eq!(
+        scene.profile.send_gate(&alice.account_id()),
+        Err(SdkError::VerifiedIdentityChanged)
     );
 }

@@ -14,12 +14,11 @@ use crate::support::{
 use pigeon_image::webp::{ReceivedRole, validate_received};
 use proptest::prelude::*;
 
-const ROLES: [ReceivedRole; 5] = [
+const ROLES: [ReceivedRole; 4] = [
     ReceivedRole::AvatarThumbnail,
     ReceivedRole::BannerThumbnail,
     ReceivedRole::AvatarOriginal,
     ReceivedRole::BannerOriginal,
-    ReceivedRole::LinkPreview,
 ];
 
 fn config() -> ProptestConfig {

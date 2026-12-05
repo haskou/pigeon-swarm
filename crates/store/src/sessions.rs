@@ -23,16 +23,21 @@ use pigeon_crypto::session::record::{
     SessionStoreFailure, StoredAddressKey,
 };
 
-use crate::database::{Database, RawRecords, Transaction};
-use crate::error::{SessionError, StoreError};
+use crate::database::{Database, RawRecords, Transaction, range_of_prefix};
+use crate::error::StoreError;
 
 /// The prefix of a row name; the address of the device follows. Every name that
-/// starts with it is reserved for this table (see [`refuse_reserved_name`]).
+/// starts with it is closed to the generic writers.
+///
+/// The first byte of a stored session value says how far the session was
+/// verified, and `Session::import_record` takes the byte as it finds it. A
+/// generic writer that could store `session.v1.<address>` could plant a row that
+/// imports as send-ready without the device-list fetch that rule R3 demands
+/// (ADR 0011 section 2.6). Only [`SessionRows`] (through
+/// `Session::commit_record`) and [`plant_row_for_a_test`] write these names. The
+/// comparison is byte-exact: `SESSION.V1.x` is another name, which
+/// [`SessionTable`] never reads (R1).
 pub(crate) const NAME_PREFIX: &str = "session.v1.";
-
-/// The byte right after the `.` that ends a [`SessionRecordKeyPrefix`]: the first
-/// name after every name that starts with the prefix has it in place of the `.`.
-const END_OF_KEY_RANGE: char = '/';
 
 /// The name of the row of `address`. Names are not secret; a test that inspects
 /// a row through [`Database::get`] uses it. [`Database::put`] and the other
@@ -41,32 +46,6 @@ const END_OF_KEY_RANGE: char = '/';
 #[must_use]
 pub fn row_name(address: &SessionRecordAddress) -> String {
     format!("{NAME_PREFIX}{}", address.as_str())
-}
-
-/// Refuses a record name in the namespace of this table.
-///
-/// The first byte of a stored session value says how far the session was
-/// verified, and `Session::import_record` takes the byte as it finds it. A
-/// generic writer that could store `session.v1.<address>` could therefore plant
-/// a row that imports as send-ready without the device-list fetch that rule R3
-/// demands (ADR 0011 section 2.6). Rows share the table of every record and
-/// names are text, so the compiler cannot forbid this value: the public writers
-/// of `Database` and `Transaction` call this first, before any SQL. The
-/// crate-private `RawRecords` does not, and only [`SessionRows`] (through
-/// `Session::commit_record`) and [`plant_row_for_a_test`] use it for these names.
-///
-/// The comparison is byte-exact: `SESSION.V1.x` is another name, which
-/// [`SessionTable`] never reads (R1).
-///
-/// # Errors
-///
-/// [`SessionError::ReservedRecordName`].
-pub(crate) fn refuse_reserved_name(name: &str) -> Result<(), StoreError> {
-    if name.starts_with(NAME_PREFIX) {
-        Err(StoreError::Session(SessionError::ReservedRecordName))
-    } else {
-        Ok(())
-    }
 }
 
 /// Stores `value` under `name` in `database` without the check of
@@ -220,10 +199,7 @@ pub fn delete_key_rows_in(
     transaction: &Transaction<'_>,
     prefix: &SessionRecordKeyPrefix,
 ) -> Result<usize, StoreError> {
-    let first = format!("{NAME_PREFIX}{}", prefix.as_str());
-    let mut end = first.clone();
-    end.pop();
-    end.push(END_OF_KEY_RANGE);
+    let (first, end) = range_of_prefix(&format!("{NAME_PREFIX}{}", prefix.as_str()));
     transaction.delete_name_range(&first, &end)
 }
 

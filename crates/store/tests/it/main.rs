@@ -41,5 +41,6 @@ mod production_cost;
 mod profile_records;
 mod public_profiles;
 mod received_grants;
+mod reserved_names;
 mod transaction;
 mod trust;

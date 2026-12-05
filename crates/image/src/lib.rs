@@ -3,7 +3,7 @@
 //!
 //! A leaf: it depends on no internal crate, takes every limit as a parameter and does pure
 //! computation on bytes (no I/O, no platform `cfg`). Its only internal dependant is `pigeon-core`,
-//! which builds and validates the pictures of a `Profile` and of link previews; `node`, `store`,
+//! which builds and validates the pictures of a `Profile`; `node`, `store`,
 //! `net`, `crypto`, `proto` and `platform` never reach it, so a node carries no codec (ADR 0017
 //! section 2.8; the edge is allowed by ADR 0004 section 3).
 //!

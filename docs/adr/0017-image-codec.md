@@ -35,6 +35,7 @@ Amended 2026-11-23: the accepted values and rules of the image codec design for 
 Amended 2026-11-25: wording only, no value: the edge `core -> image` is allowed and not built, because the dependency that no code used was removed; section 2.8 and the drop rule of section 2.2.
 Amended 2026-12-04: wording only, no value: the edge `core -> image` is built, because `profile_record` of `core` runs the received-image check on the thumbnails of a `Profile` (IC9 for the writer, IC2 to IC4 for the reader); sections 2.2 and 2.8.
 Amended 2026-12-05: status and citations match the code; section 2.4 states the drop rule and the link-preview role; sections 2.5 and 2.6 summarize the accepted source and webview rules; Q7 closed: section 2.6 now matches the status (the IC7 residual is not accepted, Q2 open); no value changed.
+Amended 2026-12-05: an original reference in a `Profile` is WebP only (the PNG and JPEG wire values are reserved and refused), section 2.4; the proposed link-preview row and its role are removed until ADR 0016 O4 is decided, sections 2.4 and 2.5.
 
 ## 1. Context
 
@@ -171,7 +172,7 @@ The order is fixed. The record rules of ADR 0011 section 2.6.4 come first and ar
 4. **Decode** with `image-webp` into a buffer of exactly `output_buffer_size()` bytes (which step 3 already bounded); check `is_lossy()` and not `is_animated()` again (belt and braces).
 5. **Pixels** (RGB8) go to the PNG step of section 2.6. Not built yet: no PNG step exists. Steps 1 to 3 are `validate_received` and step 4 is `decode_rgb`, both in `crates/image/src/webp`.
 
-Roles and limits. Bytes and dimensions of the first four rows are the profile image sizes decided on 2026-10-23 (the same sizes are in ADR 0011 section 2.6.4); the decoded-byte cap is derived (`width x height x 3`). The last row is proposed.
+Roles and limits. Bytes and dimensions are the profile image sizes decided on 2026-10-23 (the same sizes are in ADR 0011 section 2.6.4); the decoded-byte cap is derived (`width x height x 3`).
 
 | Role | Bytes | Dimensions | Decoded bytes (cap) |
 |---|---|---|---|
@@ -179,15 +180,15 @@ Roles and limits. Bytes and dimensions of the first four rows are the profile im
 | Banner thumbnail | at most 24 576 | exactly 768 x 256 | 589 824 |
 | Avatar original | at most 1 MiB | at most 1024 x 1024 | 3 145 728 |
 | Banner original | at most 2 MiB | at most 1800 x 600 | 3 240 000 |
-| Link-preview picture (proposed, ADR 0016 section 2.5, O4 there) | at most 12 288 | at most 320 x 320 | 307 200 |
 
-The link-preview role exists as `ReceivedRole::LinkPreview` in `crates/image/src/webp/limits.rs`; nothing calls it, because
-no link preview is built. An original reference in a `Profile` can name PNG, JPEG or WebP (the record format accepts all
-three). A Pigeon sender encodes originals as simple lossy WebP, and a reader decodes a received original only in that
+No link-preview role exists until ADR 0016 decides its values (O4 there); `crates/image/src/webp/limits.rs` has the four
+rows above only. An original reference in a `Profile` names WebP only: the record format refuses the reserved PNG and
+JPEG values in every image slot (ADR 0011 section 2.6.4), so a received record cannot steer a reader to a source
+decoder (IC1). A Pigeon sender encodes originals as simple lossy WebP, and a reader decodes a received original only in that
 form; it drops any other picture and keeps the record (this section and section 2.7). Fetching and showing originals,
 and the sender's encoder, are not built yet.
 
-A picture that fails any step is **dropped and the record is not**: the profile shows without that picture (the signature is valid and the record is the user's; a hostile or broken picture does not make a valid record invalid). Decoding is lazy (when the picture is shown), as ADR 0016 section 2.5 says for previews, and not at all when the user turned showing off. Libraries' own limits are set as well (`image-webp`: `set_memory_limit`, which covers metadata chunks and animation, not the frame buffers), but IC2 is what bounds allocation. **Built for the thumbnails of a `Profile`:** `pigeon-core` (`profile_record`) checks each thumbnail with `validate_received` after the signatures verified, and a picture that fails is dropped while the record is kept (`ReceivedPicture::Dropped`). Not built: `decode_rgb` has no caller outside the crate, and the drop rule has no code for originals and link-preview pictures, because nothing fetches them.
+A picture that fails any step is **dropped and the record is not**: the profile shows without that picture (the signature is valid and the record is the user's; a hostile or broken picture does not make a valid record invalid). Decoding is lazy (when the picture is shown), as ADR 0016 section 2.5 says for previews, and not at all when the user turned showing off. Libraries' own limits are set as well (`image-webp`: `set_memory_limit`, which covers metadata chunks and animation, not the frame buffers), but IC2 is what bounds allocation. **Built for the thumbnails of a `Profile`:** `pigeon-core` (`profile_record`) checks each thumbnail with `validate_received` after the signatures verified, and a picture that fails is dropped while the record is kept (`ReceivedPicture::Dropped`). Not built: `decode_rgb` has no caller outside the crate, and the drop rule has no code for originals, because nothing fetches them.
 
 **Decoding is bounded per view (IC11).** Not built yet. A community or a contact list shows many pictures, and each valid 12 KiB thumbnail costs a decode; a hostile sender can make all of them valid. The numbers are proposals (below).
 
@@ -246,9 +247,8 @@ ADR 0016 section 2.5 asks that the preview limits be "at least as strict as thos
 decoded in full before it is scaled, so its decoded size cannot be as small as the 1 MP *output* caps of the design; the preview default is the strictest that still lets a normal 1200 x 630 or 4000 x 2000 `og:image` through.
 The picked-file default has an open risk on the web: 336 MB at the allowed peak (a 48 MP RGBA8 PNG; a 48 MP JPEG is
 144 MB) must fit the wasm memory of mobile browsers. **The implementation measures the peak on wasm and lowers
-the default if it does not fit** (the spike measured only 13 MiB for 1024 x 1024 encodes). The role of a link-preview
-picture as a received image (at most 12 KiB, at most 320 x 320, so 307 200 decoded bytes at `width x height x 3`)
-is the last row of the table in section 2.4 (proposed).
+the default if it does not fit** (the spike measured only 13 MiB for 1024 x 1024 encodes). A link-preview picture
+has no received role until ADR 0016 decides its values (O4 there; section 2.4).
 
 **Proposed: the JPEG strict mode.** `DecoderOptions::set_strict_mode(true)`: a truncated file is an error, not a half
 picture.

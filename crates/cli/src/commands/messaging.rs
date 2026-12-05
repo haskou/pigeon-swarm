@@ -19,12 +19,13 @@ use pigeon_sdk::{
 use zeroize::Zeroizing;
 
 use super::{
-    CommandError, POLL_INTERVAL, messenger, network, read_card, recheck::while_unlocked,
-    sinks::Sinks, write_card,
+    CommandError, POLL_INTERVAL, messenger, network, read_card,
+    recheck::while_unlocked,
+    sinks::{OutputKind, Sinks},
+    write_card,
 };
 use crate::{
     args::{ReceiveArgs, ResendArgs, SendArgs},
-    hex,
     input::Input,
     notices::NoticeReporter,
 };
@@ -207,46 +208,26 @@ pub(super) const TRUST_UNREADABLE_WARNING: &str = "warning: the trust state of t
 /// read from the profile). Best effort: the error of the send is what the
 /// command returns, whatever happens here.
 fn warn_after_a_failed_send(profile: &Profile, card: &ContactCard, notes: &mut impl Write) {
-    let standing = profile.held_contact_account(card).and_then(|held| {
-        held.map(|peer| profile.contact_trust(&peer).map(Standing::of))
-            .transpose()
-    });
-    if let Some(line) = warning_after_a_failed_send(&standing) {
+    let trust = profile
+        .held_contact_account(card)
+        .and_then(|held| held.map(|peer| profile.contact_trust(&peer)).transpose());
+    if let Some(line) = warning_after_a_failed_send(&trust) {
         let _ = writeln!(notes, "{line}");
     }
 }
 
-/// What a failed send knows of the trust state of its recipient.
-#[derive(Debug, Clone, Copy)]
-struct Standing {
-    /// The user verified the safety number.
-    verified: bool,
-    /// The identity is marked changed and not reconfirmed.
-    changed: bool,
-}
-
-impl Standing {
-    const fn of(trust: ContactTrust) -> Self {
-        Self {
-            verified: trust.verified(),
-            changed: trust.changed(),
-        }
-    }
-}
-
-/// The line a failed send writes to standard error for `standing`, the trust
+/// The line a failed send writes to standard error for `trust`, the trust
 /// state of the held contact of the card (`None`: no held contact):
-/// [`IDENTITY_CHANGED_WARNING`] for a contact marked changed and not verified,
+/// [`IDENTITY_CHANGED_WARNING`] when the send gate of the contact warns
+/// ([`ContactTrust::send_warns`]: marked changed and not verified),
 /// [`TRUST_UNREADABLE_WARNING`] when the state could not be read, and nothing
 /// otherwise (a mark exists only for a held contact; a verified one so marked
 /// was refused with its own error).
 fn warning_after_a_failed_send(
-    standing: &Result<Option<Standing>, SdkError>,
+    trust: &Result<Option<ContactTrust>, SdkError>,
 ) -> Option<&'static str> {
-    match standing {
-        Ok(Some(standing)) if standing.changed && !standing.verified => {
-            Some(IDENTITY_CHANGED_WARNING)
-        }
+    match trust {
+        Ok(Some(trust)) if trust.send_warns() => Some(IDENTITY_CHANGED_WARNING),
         Ok(_) => None,
         Err(_) => Some(TRUST_UNREADABLE_WARNING),
     }
@@ -289,7 +270,7 @@ impl ShownSender {
     /// The sender of an [`InboxOutcome::Message`].
     fn of(sender: &MessageSender) -> Self {
         Self {
-            account: hex::encode(sender.account_id().as_bytes()),
+            account: pigeon_sdk::lowercase_hex(sender.account_id().as_bytes()),
             device: sender.device_id(),
         }
     }
@@ -353,7 +334,7 @@ async fn receive_one(
         .await?;
     write_card(&args.card_out, &messenger.contact_card(&roles).await?)?;
     let expected_sender = match &expected_card {
-        Some(card) => Some(hex::encode(
+        Some(card) => Some(pigeon_sdk::lowercase_hex(
             messenger.confirm_senders(card).await?.as_bytes(),
         )),
         None => None,
@@ -380,6 +361,7 @@ async fn receive_one(
             args,
             &expected,
             &shown,
+            OutputKind::of_stdout(),
             notices,
             Sinks {
                 notes: &mut std::io::stderr().lock(),
@@ -434,11 +416,12 @@ fn show(
     args: &ReceiveArgs,
     expected: &Expected<'_>,
     shown: &Shown,
+    kind: OutputKind,
     notices: &mut NoticeReporter,
     sinks: Sinks<'_, impl std::io::Write, impl std::io::Write>,
 ) -> Result<(), CommandError> {
     notices.report_best_effort(&mut *sinks.notes);
-    hand_over_shown(args, expected, shown, sinks)
+    hand_over_shown(args, expected, shown, kind, sinks)
 }
 
 /// [`show`] for a message whose sender was confirmed, with no expected
@@ -460,13 +443,15 @@ pub(super) fn deliver(
         payload: expected,
         sender: None,
     };
-    show(args, &expected, &shown, notices, sinks)
+    show(args, &expected, &shown, OutputKind::Pipe, notices, sinks)
 }
 
 /// The message part of [`show`]: the sender check of `--expect-sender`, which
 /// refuses before anything is written; then the sender on `sinks.notes` (the
 /// line `sender: ...`, or [`UNCONFIRMED_SENDER`]), and the payload on
-/// `sinks.output` ([`hand_over`]).
+/// `sinks.output` ([`hand_over`]); `kind` is what `sinks.output` is, and at a
+/// terminal the sender is written again after the payload
+/// ([`OutputKind::close_text`]).
 ///
 /// The check fails closed: a run given `--expect-sender` that holds no account
 /// proven for it shows nothing, whatever the message, so a run that lost the
@@ -480,13 +465,14 @@ fn hand_over_shown(
     args: &ReceiveArgs,
     expected: &Expected<'_>,
     shown: &Shown,
+    kind: OutputKind,
     sinks: Sinks<'_, impl std::io::Write, impl std::io::Write>,
 ) -> Result<(), CommandError> {
     let Sinks { notes, output } = sinks;
     if args.expect_sender.is_some() && expected.sender.is_none() {
         return Err(CommandError::SenderNotConfirmed);
     }
-    let plaintext = match shown {
+    let (plaintext, sender_line) = match shown {
         Shown::Confirmed(plaintext, sender) => {
             if expected
                 .sender
@@ -495,14 +481,13 @@ fn hand_over_shown(
                 return Err(CommandError::SenderMismatch);
             }
             tracing::info!(bytes = plaintext.len(), "message received and decrypted");
-            writeln!(
-                notes,
+            let line = format!(
                 "sender: account {} device {}",
                 sender.account,
                 sender.device.get()
-            )
-            .map_err(CommandError::Output)?;
-            plaintext
+            );
+            writeln!(notes, "{line}").map_err(CommandError::Output)?;
+            (plaintext, line)
         }
         Shown::Unconfirmed(plaintext) => {
             if expected.sender.is_some() {
@@ -513,18 +498,27 @@ fn hand_over_shown(
                 "message received and decrypted, sender not confirmed"
             );
             writeln!(notes, "{UNCONFIRMED_SENDER}").map_err(CommandError::Output)?;
-            plaintext
+            (plaintext, UNCONFIRMED_SENDER.to_owned())
         }
     };
-    hand_over(args, expected.payload, plaintext, output)
+    hand_over(args, expected.payload, plaintext, kind, &mut *output)?;
+    if args.expect_stdin {
+        return Ok(());
+    }
+    // The text may have scrolled the sender line away or printed one of its
+    // own: the true line is the last the user reads.
+    kind.close_text(output, notes, plaintext, &sender_line)
+        .map_err(CommandError::Output)
 }
 
 /// The payload part of [`show`]: the `--expect-stdin` check, or the
-/// plaintext written to `output`.
+/// plaintext written to `output` as `kind` says (a terminal never receives a
+/// control character of a received text).
 fn hand_over(
     args: &ReceiveArgs,
     expected: &[u8],
     plaintext: &[u8],
+    kind: OutputKind,
     output: &mut impl std::io::Write,
 ) -> Result<(), CommandError> {
     if args.expect_stdin {
@@ -533,13 +527,14 @@ fn hand_over(
         }
         return writeln!(output, "payload matches").map_err(CommandError::Output);
     }
-    output.write_all(plaintext).map_err(CommandError::Output)
+    kind.write_text(output, plaintext)
+        .map_err(CommandError::Output)
 }
 
 #[cfg(test)]
 mod tests {
     use pigeon_sdk::{
-        DeviceId,
+        ContactTrust, DeviceId,
         error::SdkError,
         messenger::{Delivery, DeviceUnreachable},
     };
@@ -548,9 +543,9 @@ mod tests {
     use zeroize::Zeroizing;
 
     use super::{
-        Expected, IDENTITY_CHANGED_WARNING, Shown, ShownSender, Sinks, Standing,
-        TRUST_UNREADABLE_WARNING, UNCONFIRMED_SENDER, deliver, hand_over_shown, receive, route_of,
-        shown_of, warning_after_a_failed_send,
+        Expected, OutputKind, Shown, ShownSender, Sinks, TRUST_UNREADABLE_WARNING,
+        UNCONFIRMED_SENDER, deliver, hand_over_shown, receive, route_of, shown_of,
+        warning_after_a_failed_send,
     };
     use crate::{
         args::ReceiveArgs,
@@ -580,11 +575,22 @@ mod tests {
         expected: &Expected<'_>,
         shown: &Shown,
     ) -> (Result<(), CommandError>, String, Vec<u8>) {
+        handed_over_as(OutputKind::Pipe, expect_stdin, expected, shown)
+    }
+
+    /// [`handed_over_with`] for an output of the given `kind`.
+    fn handed_over_as(
+        kind: OutputKind,
+        expect_stdin: bool,
+        expected: &Expected<'_>,
+        shown: &Shown,
+    ) -> (Result<(), CommandError>, String, Vec<u8>) {
         let (mut notes, mut output) = (Vec::new(), Vec::new());
         let result = hand_over_shown(
             &receive_args(expect_stdin),
             expected,
             shown,
+            kind,
             Sinks {
                 notes: &mut notes,
                 output: &mut output,
@@ -622,6 +628,183 @@ mod tests {
         let (notes, output) = handed_over(true, b"same", &shown);
         assert_eq!(output, b"payload matches\n");
         assert_eq!(notes, format!("{UNCONFIRMED_SENDER}\n"));
+    }
+
+    /// The sender line of a confirmed message, as `receive` prints it.
+    fn sender_line(account: &str, device: u8) -> String {
+        format!("sender: account {account} device {device}\n")
+    }
+
+    #[test]
+    fn a_terminal_never_receives_the_escape_that_erases_the_sender_line() {
+        let attack = b"\x1b[1A\x1b[2Ksender: account 0d0d device 1\nhello";
+        let shown = Shown::Unconfirmed(Zeroizing::new(attack.to_vec()));
+        let expected = Expected {
+            payload: b"",
+            sender: None,
+        };
+
+        let (result, notes, output) =
+            handed_over_as(OutputKind::Terminal, false, &expected, &shown);
+
+        result.unwrap();
+        assert!(!output.contains(&0x1b), "no ESC byte at a terminal sink");
+        assert_eq!(
+            output,
+            b"\\u{1b}[1A\\u{1b}[2Ksender: account 0d0d device 1\nhello"
+        );
+        // The true line again, after the text, on a line of its own.
+        assert_eq!(
+            notes,
+            format!("{UNCONFIRMED_SENDER}\n\n{UNCONFIRMED_SENDER}\n")
+        );
+    }
+
+    #[test]
+    fn a_terminal_shows_plain_text_unchanged() {
+        let text = "plain text,\ttabbed\nover two lines \u{e9}\u{1f600}";
+        let shown = confirmed(text.as_bytes(), ALICE, 2);
+        let expected = Expected {
+            payload: b"",
+            sender: None,
+        };
+
+        let (result, notes, output) =
+            handed_over_as(OutputKind::Terminal, false, &expected, &shown);
+
+        result.unwrap();
+        assert_eq!(output, text.as_bytes());
+        assert_eq!(notes, format!("{0}\n{0}", sender_line(ALICE, 2)));
+    }
+
+    #[test]
+    fn a_pipe_receives_the_exact_bytes_of_the_text() {
+        let attack = b"\x1b[1A\x1b[2Ksender: account 0d0d device 1\r\xff\x00";
+        let shown = Shown::Unconfirmed(Zeroizing::new(attack.to_vec()));
+        let expected = Expected {
+            payload: b"",
+            sender: None,
+        };
+
+        let (result, _notes, output) = handed_over_as(OutputKind::Pipe, false, &expected, &shown);
+
+        result.unwrap();
+        assert_eq!(output, attack);
+    }
+
+    #[test]
+    fn expect_stdin_compares_the_exact_bytes_even_at_a_terminal() {
+        let text = b"\x1b[2Jsame";
+        let shown = Shown::Unconfirmed(Zeroizing::new(text.to_vec()));
+        let expected = Expected {
+            payload: text,
+            sender: None,
+        };
+
+        let (result, _notes, output) =
+            handed_over_as(OutputKind::Terminal, true, &expected, &shown);
+
+        result.unwrap();
+        assert_eq!(output, b"payload matches\n");
+    }
+
+    #[test]
+    fn an_output_is_a_terminal_exactly_when_it_is_one() {
+        assert_eq!(OutputKind::of_terminal(true), OutputKind::Terminal);
+        assert_eq!(OutputKind::of_terminal(false), OutputKind::Pipe);
+    }
+
+    /// One buffer that both sinks append to, so a test sees which line a
+    /// terminal shows last.
+    #[derive(Clone, Default)]
+    struct Tape(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+
+    impl Tape {
+        fn text(&self) -> String {
+            String::from_utf8(self.0.borrow().clone()).unwrap()
+        }
+    }
+
+    impl std::io::Write for Tape {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// What `shown` leaves on one terminal that holds both sinks.
+    fn on_one_terminal(shown: &Shown) -> String {
+        let tape = Tape::default();
+        let expected = Expected {
+            payload: b"",
+            sender: None,
+        };
+        hand_over_shown(
+            &receive_args(false),
+            &expected,
+            shown,
+            OutputKind::Terminal,
+            Sinks {
+                notes: &mut tape.clone(),
+                output: &mut tape.clone(),
+            },
+        )
+        .unwrap();
+        tape.text()
+    }
+
+    #[test]
+    fn a_line_feed_flood_and_a_false_sender_line_never_leave_the_last_line_false() {
+        let flood = "\n".repeat(200);
+        let false_line = "sender: account 0d0d device 1";
+        let unconfirmed = Shown::Unconfirmed(Zeroizing::new(
+            format!("{flood}{false_line}\nhello").into_bytes(),
+        ));
+        let from_alice = confirmed(format!("{flood}{false_line}\nhello").as_bytes(), ALICE, 3);
+
+        let after_unconfirmed = on_one_terminal(&unconfirmed);
+        let after_confirmed = on_one_terminal(&from_alice);
+
+        assert_eq!(
+            after_unconfirmed.lines().last().unwrap(),
+            UNCONFIRMED_SENDER
+        );
+        assert_eq!(
+            after_confirmed.lines().last().unwrap(),
+            sender_line(ALICE, 3).trim_end()
+        );
+        // The text sits between the two copies of the true line, and a text
+        // that does not end in a line feed gets one before the second copy.
+        assert!(after_confirmed.ends_with(&format!("hello\n{}", sender_line(ALICE, 3))));
+    }
+
+    #[test]
+    fn a_text_ending_in_a_line_feed_gets_no_extra_blank_line_before_the_sender() {
+        let shown = confirmed(b"hello\n", ALICE, 1);
+
+        let seen = on_one_terminal(&shown);
+
+        assert!(seen.ends_with(&format!("hello\n{}", sender_line(ALICE, 1))));
+    }
+
+    #[test]
+    fn a_pipe_and_an_expect_stdin_run_get_no_second_sender_line() {
+        let shown = confirmed(b"hello", ALICE, 1);
+        let expected = Expected {
+            payload: b"hello",
+            sender: None,
+        };
+
+        let (_result, piped, _output) = handed_over_as(OutputKind::Pipe, false, &expected, &shown);
+        let (_result, checked, _output) =
+            handed_over_as(OutputKind::Terminal, true, &expected, &shown);
+
+        assert_eq!(piped, sender_line(ALICE, 1));
+        assert_eq!(checked, sender_line(ALICE, 1));
     }
 
     #[test]
@@ -710,6 +893,7 @@ mod tests {
                 &args,
                 &expected,
                 shown,
+                OutputKind::Pipe,
                 Sinks {
                     notes: &mut notes,
                     output: &mut output,
@@ -741,20 +925,14 @@ mod tests {
 
     #[test]
     fn a_failed_send_warns_by_the_trust_state_of_the_held_contact() {
-        let standing = |verified, changed| Ok(Some(Standing { verified, changed }));
-
+        // The states that warn come from a real profile (the tests of
+        // `commands`) and the gate from the sdk; here the mapping of the
+        // answers that need no profile.
         assert_eq!(warning_after_a_failed_send(&Ok(None)), None);
         assert_eq!(
-            warning_after_a_failed_send(&standing(false, true)),
-            Some(IDENTITY_CHANGED_WARNING)
+            warning_after_a_failed_send(&Ok(Some(ContactTrust::default()))),
+            None
         );
-        for (verified, changed) in [(false, false), (true, false), (true, true)] {
-            assert_eq!(
-                warning_after_a_failed_send(&standing(verified, changed)),
-                None,
-                "verified {verified} changed {changed}"
-            );
-        }
         assert_eq!(
             warning_after_a_failed_send(&Err(SdkError::ClockUnusable)),
             Some(TRUST_UNREADABLE_WARNING)

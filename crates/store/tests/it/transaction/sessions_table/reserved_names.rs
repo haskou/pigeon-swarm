@@ -87,7 +87,7 @@ fn every_generic_writer_refuses_a_session_row_and_leaves_what_is_stored() {
 
         assert_eq!(
             write(&profile.database, &name),
-            Err(StoreError::Session(SessionError::ReservedRecordName)),
+            Err(StoreError::ReservedRecordName),
             "{writer}"
         );
         assert_eq!(
@@ -103,27 +103,27 @@ fn every_generic_writer_refuses_a_session_row_and_leaves_what_is_stored() {
 fn assert_every_writer_refuses(database: &Database, name: &str) {
     assert_eq!(
         database.put(name, FLIPPED),
-        Err(StoreError::Session(SessionError::ReservedRecordName)),
+        Err(StoreError::ReservedRecordName),
         "put {name}"
     );
     assert_eq!(
         database.put_if_absent(name, FLIPPED),
-        Err(StoreError::Session(SessionError::ReservedRecordName)),
+        Err(StoreError::ReservedRecordName),
         "put_if_absent {name}"
     );
     assert_eq!(
         database.replace_if(name, COMMITTED, FLIPPED),
-        Err(StoreError::Session(SessionError::ReservedRecordName)),
+        Err(StoreError::ReservedRecordName),
         "replace_if {name}"
     );
     assert_eq!(
         database.transaction(|transaction| transaction.put_if_absent(name, FLIPPED)),
-        Err(StoreError::Session(SessionError::ReservedRecordName)),
+        Err(StoreError::ReservedRecordName),
         "transaction put_if_absent {name}"
     );
     assert_eq!(
         database.transaction(|transaction| transaction.replace_if(name, COMMITTED, FLIPPED)),
-        Err(StoreError::Session(SessionError::ReservedRecordName)),
+        Err(StoreError::ReservedRecordName),
         "transaction replace_if {name}"
     );
     assert!(database.get(name).unwrap().is_none(), "{name}");
@@ -201,10 +201,7 @@ fn a_refusal_inside_a_transaction_rolls_back_the_writes_before_it() {
         transaction.put_if_absent(&name, FLIPPED)
     });
 
-    assert_eq!(
-        refused,
-        Err(StoreError::Session(SessionError::ReservedRecordName))
-    );
+    assert_eq!(refused, Err(StoreError::ReservedRecordName));
     assert!(row(&profile, "contact.v1.earlier").is_none());
     assert!(row(&profile, &name).is_none());
 }

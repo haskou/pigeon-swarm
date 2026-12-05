@@ -23,7 +23,6 @@ use super::{
 };
 use crate::{
     args::{ProfileArgs, RecoverArgs, RecoverMode},
-    hex,
     notice_support::{OneDevice, PASSWORD, account_with_one_device},
 };
 use pigeon_sdk::{ProfileError, RecoveryError, error::SdkError};
@@ -71,7 +70,7 @@ fn account_id_text(account: &OneDevice) -> String {
     let account =
         DeviceAccount::from_seed_bytes(account.seed.as_bytes(), RegistrationId::generate())
             .unwrap();
-    hex::encode(account.account_id().unwrap().as_bytes())
+    pigeon_sdk::lowercase_hex(account.account_id().unwrap().as_bytes())
 }
 
 fn files_in(directory: &tempfile::TempDir) -> Vec<String> {

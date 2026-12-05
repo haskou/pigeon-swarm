@@ -13,7 +13,7 @@ use super::support::{
 };
 use crate::shared::Profile;
 
-const ENDINGS: [(Trigger, DeliveryState); 7] = [
+const ENDINGS: [(Trigger, DeliveryState); 8] = [
     (Trigger::NodeAccepted, DeliveryState::Sent),
     (
         Trigger::AgeLimit,
@@ -24,19 +24,23 @@ const ENDINGS: [(Trigger, DeliveryState); 7] = [
         DeliveryState::Failed(FailureReason::Unreachable),
     ),
     (
-        Trigger::Revoked,
+        Trigger::Superseded,
+        DeliveryState::Failed(FailureReason::Superseded),
+    ),
+    (
+        Trigger::Dropped(DropReason::Revoked),
         DeliveryState::Dropped(DropReason::Revoked),
     ),
     (
-        Trigger::DeviceNotActive,
+        Trigger::Dropped(DropReason::DeviceNotActive),
         DeliveryState::Dropped(DropReason::DeviceNotActive),
     ),
     (
-        Trigger::AccountSealed,
+        Trigger::Dropped(DropReason::AccountSealed),
         DeliveryState::Dropped(DropReason::AccountSealed),
     ),
     (
-        Trigger::ContactGone,
+        Trigger::Dropped(DropReason::ContactGone),
         DeliveryState::Dropped(DropReason::ContactGone),
     ),
 ];
@@ -134,7 +138,7 @@ fn a_copy_is_finished_once_and_a_finished_copy_does_not_move() {
             finish_in(transaction, &all, &device, &id(1, 0), trigger, NOW)
         })
     };
-    finish(Trigger::Revoked).unwrap();
+    finish(Trigger::Dropped(DropReason::Revoked)).unwrap();
     for (trigger, _) in ENDINGS {
         assert_eq!(
             finish(trigger),
@@ -161,11 +165,21 @@ fn a_copy_is_finished_once_and_a_finished_copy_does_not_move() {
         })
         .unwrap();
     let late = profile.database.transaction(|transaction| {
-        finish_in(transaction, &all, &sent, &id(2, 0), Trigger::Revoked, NOW)
+        finish_in(
+            transaction,
+            &all,
+            &sent,
+            &id(2, 0),
+            Trigger::Dropped(DropReason::Revoked),
+            NOW,
+        )
     });
     assert_eq!(
         late,
-        Err(refused(Some(DeliveryState::Sent), Trigger::Revoked))
+        Err(refused(
+            Some(DeliveryState::Sent),
+            Trigger::Dropped(DropReason::Revoked)
+        ))
     );
     assert_eq!(
         delivery_state(&profile.database, &sent, &id(2, 0)).unwrap(),

@@ -11,12 +11,19 @@
 use std::collections::BTreeSet;
 
 use pigeon_core::error::CoreError;
+use pigeon_crypto::handle::name::HandleNameError;
+use pigeon_crypto::identity_records::handle_entry::{HandleEntryError, PendingHandleEntry};
 use pigeon_fuzz::decoders::opened_payload::{self, pair::Origin};
 use pigeon_fuzz::decoders::{
     self, Verdict, contact_card, directory_wire, grants_and_proofs, identity_records, linking,
     mailbox_wire, message_layers, session_message, webp_image,
 };
 use pigeon_fuzz::key_files;
+use pigeon_proto::handle_entry::{
+    HANDLE_ENTRY_LIFETIME_SECONDS, HandleEntryEncodingError, HandleKind, HandleNameField,
+    MAX_HANDLE_ENTRY_ENCODED, SignedHandleEntry,
+};
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::payload_envelope::PayloadEnvelopeError;
 
 /// One family as its target sees it.
@@ -414,6 +421,221 @@ fn finding_d1_an_unknown_directory_error_code_has_a_second_encoding() {
 fn a_known_directory_error_code_re_encodes_to_its_bytes() {
     let verdict = directory_wire::run(&[0x07, 0x32, 0x02, 0x08, 0x01]).expect("a selector byte");
     assert!(verdict.accepted);
+}
+
+/// Seeds 3 and 4 of `identity_records` are a handle entry and its withdrawal, seed 6 a handle
+/// record one byte over its cap; selector 3 is the handle decoder.
+const HANDLE_ENTRY_SEED: usize = 3;
+const HANDLE_WITHDRAWAL_SEED: usize = 4;
+const HANDLE_OVER_CAP_SEED: usize = 6;
+const HANDLE_DECODER: usize = 3;
+
+/// The handle record of seed `index`, decoded by the product decoder.
+fn handle_seed(index: usize) -> SignedHandleEntry {
+    SignedHandleEntry::decode(&seed_body("identity_records", index))
+        .unwrap_or_else(|refusal| panic!("seed {index} is not a handle record: {refusal}"))
+}
+
+/// Where the family's check of `entry` stopped, under the full-handle and under the name key: the
+/// kind it passed, or the first refusal. The family run takes the same bytes with every oracle
+/// armed, and its decoder accepts them.
+fn handle_steps(entry: &SignedHandleEntry) -> [Result<HandleKind, HandleEntryError>; 2] {
+    let bytes = entry.encode();
+    let verdict = identity_records::run(&decoders::seed(HANDLE_DECODER, &bytes));
+    assert!(
+        verdict.is_some_and(|verdict| verdict.accepted),
+        "the decoder refused a product encoding"
+    );
+    identity_records::check_handle_entry(&bytes).map(|checked| checked.map(|entry| entry.kind()))
+}
+
+/// The entry seed with `change` applied to its fields.
+fn changed_handle(change: impl FnOnce(&mut SignedHandleEntry)) -> SignedHandleEntry {
+    let mut entry = handle_seed(HANDLE_ENTRY_SEED);
+    change(&mut entry);
+    entry
+}
+
+fn handle_named(name: &str) -> SignedHandleEntry {
+    changed_handle(|entry| {
+        entry.fields.name = HandleNameField::new(name.as_bytes().to_vec())
+            .unwrap_or_else(|refusal| panic!("{name}: {refusal}"));
+    })
+}
+
+fn handle_published_at(published_at: u64) -> SignedHandleEntry {
+    changed_handle(|entry| entry.fields.published_at = published_at)
+}
+
+#[test]
+fn the_handle_seeds_pass_every_check_step_before_the_signatures() {
+    assert_eq!(
+        handle_steps(&handle_seed(HANDLE_ENTRY_SEED)),
+        [Ok(HandleKind::Entry); 2]
+    );
+    assert_eq!(
+        handle_steps(&handle_seed(HANDLE_WITHDRAWAL_SEED)),
+        [Ok(HandleKind::Withdrawal); 2]
+    );
+    // The two edges of `published_at` the check still takes.
+    let latest = identity_records::HANDLE_NOW + identity_records::HANDLE_SKEW_SECONDS;
+    let oldest = identity_records::HANDLE_NOW - HANDLE_ENTRY_LIFETIME_SECONDS;
+    for published_at in [latest, oldest] {
+        assert_eq!(
+            handle_steps(&handle_published_at(published_at)),
+            [Ok(HandleKind::Entry); 2],
+            "published at {published_at}"
+        );
+    }
+}
+
+#[test]
+fn the_handle_check_of_the_family_refuses_each_changed_field_at_its_own_step() {
+    let other_network = NetworkId::new(b"pigeon-private-1".to_vec()).expect("a network id");
+    let cases = [
+        (
+            "a name that is not canonical",
+            handle_named("al!ce"),
+            HandleEntryError::Name(HandleNameError::InvalidCharacter),
+        ),
+        (
+            "a reserved name",
+            handle_named("admin"),
+            HandleEntryError::Name(HandleNameError::Reserved),
+        ),
+        (
+            "another network",
+            changed_handle(|entry| entry.fields.network_id = other_network),
+            HandleEntryError::WrongNetwork,
+        ),
+        (
+            "one second past the skew",
+            handle_published_at(
+                identity_records::HANDLE_NOW + identity_records::HANDLE_SKEW_SECONDS + 1,
+            ),
+            HandleEntryError::PublishedInFuture,
+        ),
+        (
+            "one second past the lifetime",
+            handle_published_at(identity_records::HANDLE_NOW - HANDLE_ENTRY_LIFETIME_SECONDS - 1),
+            HandleEntryError::Expired,
+        ),
+        (
+            "an identity key of another type",
+            changed_handle(|entry| entry.fields.identity_public_key[0] = 0x06),
+            HandleEntryError::InvalidKey,
+        ),
+        (
+            "an account the keys do not hash to",
+            changed_handle(|entry| entry.fields.account_id[0] ^= 0x01),
+            HandleEntryError::WrongAccount,
+        ),
+        (
+            "a name the index keys are not for",
+            handle_named("bob"),
+            HandleEntryError::WrongIndexKey,
+        ),
+    ];
+    for (what, entry, refusal) in cases {
+        assert_eq!(handle_steps(&entry), [Err(refusal); 2], "{what}");
+    }
+}
+
+#[test]
+fn the_handle_check_refuses_by_the_encoding_what_the_decoder_refuses() {
+    let over_cap = seed_body("identity_records", HANDLE_OVER_CAP_SEED);
+    let too_large = HandleEntryError::Encoding(HandleEntryEncodingError::TooLarge(
+        MAX_HANDLE_ENTRY_ENCODED + 1,
+    ));
+    assert_eq!(over_cap.len(), MAX_HANDLE_ENTRY_ENCODED + 1);
+    assert_eq!(
+        identity_records::check_handle_entry(&over_cap).map(Result::err),
+        [Some(too_large); 2]
+    );
+    let verdict =
+        identity_records::run(&decoders::seed(HANDLE_DECODER, &over_cap)).expect("a selector byte");
+    assert!(!verdict.accepted);
+}
+
+/// The pending entry the family's check makes of seed `index` under the full-handle key.
+fn checked_handle_seed(index: usize) -> Result<PendingHandleEntry, HandleEntryError> {
+    let [full_handle, _] =
+        identity_records::check_handle_entry(&seed_body("identity_records", index));
+    full_handle
+}
+
+#[test]
+#[should_panic(expected = "HIGH oracle C4 breached")]
+fn the_handle_agreement_raises_on_another_encoding_refusal() {
+    identity_records::check_handle_agreement(
+        "control",
+        &[],
+        &Err(HandleEntryEncodingError::Truncated),
+        &Err(HandleEntryError::Encoding(
+            HandleEntryEncodingError::NotCanonical,
+        )),
+    );
+}
+
+#[test]
+#[should_panic(expected = "HIGH oracle C4 breached")]
+fn the_handle_agreement_raises_when_the_check_passes_a_refused_encoding() {
+    identity_records::check_handle_agreement(
+        "control",
+        &seed_body("identity_records", HANDLE_ENTRY_SEED),
+        &Err(HandleEntryEncodingError::NotCanonical),
+        &checked_handle_seed(HANDLE_ENTRY_SEED),
+    );
+}
+
+#[test]
+#[should_panic(expected = "HIGH oracle C4 breached")]
+fn the_handle_agreement_raises_when_the_check_refuses_an_accepted_encoding() {
+    identity_records::check_handle_agreement(
+        "control",
+        &seed_body("identity_records", HANDLE_ENTRY_SEED),
+        &Ok(handle_seed(HANDLE_ENTRY_SEED)),
+        &Err(HandleEntryError::Encoding(
+            HandleEntryEncodingError::NotCanonical,
+        )),
+    );
+}
+
+#[test]
+#[should_panic(expected = "HIGH oracle C4 breached")]
+fn the_handle_agreement_raises_when_the_check_passes_another_entry() {
+    identity_records::check_handle_agreement(
+        "control",
+        &seed_body("identity_records", HANDLE_ENTRY_SEED),
+        &Ok(handle_seed(HANDLE_ENTRY_SEED)),
+        &checked_handle_seed(HANDLE_WITHDRAWAL_SEED),
+    );
+}
+
+#[test]
+fn the_handle_agreement_passes_the_check_of_the_decoded_bytes_and_a_later_refusal() {
+    let body = seed_body("identity_records", HANDLE_ENTRY_SEED);
+    let decoded = Ok(handle_seed(HANDLE_ENTRY_SEED));
+    identity_records::check_handle_agreement(
+        "control",
+        &body,
+        &decoded,
+        &checked_handle_seed(HANDLE_ENTRY_SEED),
+    );
+    identity_records::check_handle_agreement(
+        "control",
+        &body,
+        &decoded,
+        &Err(HandleEntryError::WrongIndexKey),
+    );
+    identity_records::check_handle_agreement(
+        "control",
+        &[],
+        &Err(HandleEntryEncodingError::Truncated),
+        &Err(HandleEntryError::Encoding(
+            HandleEntryEncodingError::Truncated,
+        )),
+    );
 }
 
 /// The body of the seed of `family` at `index`, without its selector byte.

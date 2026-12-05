@@ -94,7 +94,7 @@ impl HonestNode {
     }
 }
 
-impl HandleNode for HonestNode {
+impl UsernameNode for HonestNode {
     fn publish_handle(
         &mut self,
         kind: IndexKind,

@@ -19,15 +19,14 @@ use super::limits::{
 };
 use super::text_rules::{check_bio, check_display_name};
 
-/// Image format of a thumbnail or an original; a closed list (an unknown
-/// value is refused).
+/// Image format of a thumbnail or an original: a closed list that holds only
+/// simple lossy WebP, the one form a reader decodes (ADR 0017 section 2.4).
+/// The wire values 1 and 2 are reserved and a reader refuses them like any
+/// value outside the list, so a received `Profile` never names a PNG or JPEG
+/// decoder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageFormat {
-    /// PNG.
-    Png,
-    /// JPEG.
-    Jpeg,
-    /// WebP.
+    /// WebP, lossy VP8 only, in the simple form.
     Webp,
 }
 
@@ -36,7 +35,7 @@ pub enum ImageFormat {
 /// are checked here; decoding the image is the client's.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Thumbnail {
-    /// Its format; a thumbnail is [`ImageFormat::Webp`].
+    /// Its format, [`ImageFormat::Webp`].
     pub format: ImageFormat,
     /// Declared width in pixels.
     pub width: u16,
@@ -60,9 +59,9 @@ impl fmt::Debug for Thumbnail {
 }
 
 /// An original image stored elsewhere, described by its content: SHA-256 over
-/// the stored bytes, their exact length, their format and their dimensions
-/// (spec §3.1). A reader fetches the bytes and accepts
-/// them only if the hash and the length match.
+/// the stored bytes, their exact length, their format (WebP only, like a
+/// thumbnail) and their dimensions (spec §3.1). A reader fetches the bytes
+/// and accepts them only if the hash and the length match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImageReference {
     /// Format of the stored image.
@@ -201,8 +200,9 @@ const BANNER_ORIGINAL: OriginalSlot = OriginalSlot {
     max_height: MAX_BANNER_ORIGINAL_HEIGHT,
 };
 
-/// A present thumbnail is WebP, has its slot's exact declared size and 1 to
-/// the slot's cap of bytes.
+/// A present thumbnail has its slot's exact declared size and 1 to the slot's
+/// cap of bytes. Its format is WebP by type: the one format rule of every
+/// image slot is the decoder's (`codec::image_format_from_wire`).
 fn check_thumbnail(
     thumbnail: Option<&Thumbnail>,
     slot: &ThumbnailSlot,
@@ -210,12 +210,6 @@ fn check_thumbnail(
     let Some(thumbnail) = thumbnail else {
         return Ok(());
     };
-    if thumbnail.format != ImageFormat::Webp {
-        return Err(RecordEncodingError::InvalidImageFormat {
-            field: slot.field,
-            format: i32::from(layout::image_format_byte(thumbnail.format)),
-        });
-    }
     if (thumbnail.width, thumbnail.height) != (slot.width, slot.height) {
         return Err(RecordEncodingError::InvalidDimensions {
             field: slot.field,
@@ -233,7 +227,8 @@ fn check_thumbnail(
 }
 
 /// A present reference describes 1 to the slot's cap of bytes and a size of
-/// at least 1x1 and at most the slot's maximum.
+/// at least 1x1 and at most the slot's maximum. Its format is WebP by type,
+/// under the same rule as a thumbnail's.
 fn check_reference(
     reference: Option<&ImageReference>,
     slot: &OriginalSlot,

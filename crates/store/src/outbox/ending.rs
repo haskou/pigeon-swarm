@@ -241,7 +241,7 @@ fn drop_range(
     reason: DropReason,
     now: u64,
 ) -> Result<usize, StoreError> {
-    let ending = ending_of(reason.trigger())?;
+    let ending = ending_of(Trigger::Dropped(reason))?;
     let names = RawRecords::names_with_prefix(transaction, &range.first)?;
     let removed = transaction.delete_name_range(&range.first, &range.end)?;
     for name in &names {

@@ -24,10 +24,6 @@ pub enum HistoryError {
     /// The conversation holds as many messages as a counter can count.
     #[error("the chat history counter cannot be advanced")]
     HistoryCounterOverflow,
-    /// A generic writer was given a name in the namespace of the history
-    /// (`history.` and what follows). Nothing was written.
-    #[error("the record name is reserved for the chat history")]
-    ReservedRecordName,
     /// A page read asked for no row, or for more rows than a page holds.
     #[error("the history page size is out of range")]
     PageSizeOutOfRange,

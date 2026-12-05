@@ -857,6 +857,39 @@ async fn an_intro_copy_the_custodian_refuses_behind_a_queued_copy_is_reported_as
 }
 
 #[tokio::test]
+async fn an_intro_copy_the_next_node_replaces_ends_as_superseded_not_as_unreachable() {
+    // The first intro node (2) times out, the second (3) takes the message: no node refused
+    // anything, so the copy of node 2 must not read as refused for good.
+    let (alice, bob, node) = scene(true).await;
+    let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let mut inbox = messenger.publish_inbox(&network, &roles()).await.unwrap();
+    let card = ContactCard::new_crypto(
+        &bob.account_id(),
+        &[node_address(1), node_address(2), node_address(3)],
+    )
+    .unwrap();
+
+    let sent = messenger
+        .send(&mut inbox, &card, &network, b"to bob")
+        .await
+        .unwrap();
+
+    assert!(matches!(sent.devices(), [(_, Delivery::Intro)]), "{sent:?}");
+    let address = SessionRecordAddress::of(&bob.remote()).unwrap();
+    let mut finished = alice.profile.finished_states_for_test(&address).unwrap();
+    finished.sort_by_key(|state| format!("{state:?}"));
+    assert_eq!(
+        finished,
+        [
+            CoreState::Failed(FailureReason::Superseded),
+            CoreState::Sent
+        ],
+        "one copy was taken, the copy it replaced ended as superseded"
+    );
+}
+
+#[tokio::test]
 async fn a_copy_whose_key_was_revoked_still_reads_as_dropped() {
     let (alice, bob, node) = scene(true).await;
     let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();

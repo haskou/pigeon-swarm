@@ -4,6 +4,7 @@
 
 use pigeon_crypto::{
     error::{CryptoError, DirectoryError, RecordError, SeedError},
+    identity_records::handle_entry::HandleEntryError,
     secret_payload::SecretPayloadError,
     session::{binding::BindingError, record::SessionRecordError},
     write_grant::WriteGrantError,
@@ -30,6 +31,9 @@ pub enum CoreError {
     /// An identity record (`IdentityDoc`, `DeviceList`) could not be built.
     #[error(transparent)]
     Record(#[from] RecordError),
+    /// A `HandleEntry` could not be built or signed; the cause is the source.
+    #[error("a handle entry could not be signed")]
+    HandleEntry(#[from] HandleEntryError),
     /// A device bundle or a prekey batch could not be built.
     #[error(transparent)]
     Directory(#[from] DirectoryError),
@@ -77,6 +81,17 @@ mod tests {
     use std::error::Error as _;
 
     use super::*;
+
+    #[test]
+    fn a_refused_handle_entry_keeps_the_cause_of_the_signer_as_its_source() {
+        let error = CoreError::from(HandleEntryError::WrongAccount);
+
+        assert_eq!(error.to_string(), "a handle entry could not be signed");
+        assert_eq!(
+            error.source().map(ToString::to_string),
+            Some(HandleEntryError::WrongAccount.to_string())
+        );
+    }
 
     #[test]
     fn an_invalid_seed_names_itself_and_leaves_the_cause_to_the_source() {

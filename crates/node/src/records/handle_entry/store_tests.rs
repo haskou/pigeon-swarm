@@ -12,7 +12,7 @@ use super::fixtures::{NOW, Node, alice, bob, entry, network};
 use super::rows;
 use super::{
     DEFAULT_RECORDS_PER_ACCOUNT, DEFAULT_SHARE_PERCENT, HandleConfig, HandlePublishOutcome,
-    HandleRefusedStep, HandleStore as _,
+    HandleRefusedStep, HandleSettings, HandleStore as _,
 };
 use crate::config::DEFAULT_MAX_TOTAL_BYTES;
 use crate::records::fixtures::open_admission;
@@ -393,11 +393,13 @@ fn a_rename_leaves_the_tombstone_under_the_old_keys_and_the_entry_under_the_new(
 #[test]
 fn a_read_says_how_many_accounts_the_node_holds_under_the_key() {
     let config = HandleConfig::new(
-        300,
-        4,
-        3,
-        192,
-        DEFAULT_SHARE_PERCENT,
+        HandleSettings {
+            max_clock_skew_secs: 300,
+            full_handle_key_accounts: 4,
+            name_key_accounts: 3,
+            records_per_account: 192,
+            share_percent: DEFAULT_SHARE_PERCENT,
+        },
         DEFAULT_MAX_TOTAL_BYTES,
         DEFAULT_RESERVED_HANDLE_NAMES,
     )

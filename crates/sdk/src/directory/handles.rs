@@ -4,33 +4,25 @@
 //! `directory`, so it reaches the one `send` that makes a `ViaClient`.
 
 use pigeon_crypto::handle::index_key::IndexKind;
-use pigeon_proto::directory::{
-    DirectoryRequest, DirectoryResponse, HandleIndexKind, HandlePublishOutcome,
-};
-use pigeon_proto::identity_records::NetworkId;
+use pigeon_proto::directory::handle_limits::HANDLE_INDEX_KEY_BYTES;
+use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, HandlePublishOutcome};
+use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
 
 use super::DirectoryClient;
 use crate::error::TransportError;
 use crate::port::DirectoryNode;
-use crate::profile::username::{HandleNode, HandlesPage};
+use crate::profile::username::{HandlesPage, UsernameNode};
 
-const fn index_kind(kind: IndexKind) -> HandleIndexKind {
-    match kind {
-        IndexKind::FullHandle => HandleIndexKind::FullHandle,
-        IndexKind::Name => HandleIndexKind::Name,
-    }
-}
-
-impl<N: DirectoryNode> HandleNode for DirectoryClient<N> {
+impl<N: DirectoryNode> UsernameNode for DirectoryClient<N> {
     async fn publish_handle(
         &mut self,
         kind: IndexKind,
         network: &NetworkId,
-        index_key: [u8; 32],
+        index_key: [u8; HANDLE_INDEX_KEY_BYTES],
         record: &[u8],
     ) -> Result<HandlePublishOutcome, TransportError> {
         let request = DirectoryRequest::PublishHandle {
-            index_kind: index_kind(kind),
+            index_kind: kind.into(),
             network_id: network.clone(),
             index_key,
             record: record.to_vec(),
@@ -44,7 +36,7 @@ impl<N: DirectoryNode> HandleNode for DirectoryClient<N> {
     async fn lookup_handle(
         &mut self,
         network: &NetworkId,
-        index_key: [u8; 32],
+        index_key: [u8; HANDLE_INDEX_KEY_BYTES],
     ) -> Result<Vec<Vec<u8>>, TransportError> {
         let request = DirectoryRequest::LookupHandle {
             network_id: network.clone(),
@@ -59,8 +51,8 @@ impl<N: DirectoryNode> HandleNode for DirectoryClient<N> {
     async fn search_handles(
         &mut self,
         network: &NetworkId,
-        name_key: [u8; 32],
-        after: Option<[u8; 32]>,
+        name_key: [u8; HANDLE_INDEX_KEY_BYTES],
+        after: Option<[u8; ACCOUNT_ID_BYTES]>,
     ) -> Result<HandlesPage, TransportError> {
         let request = DirectoryRequest::SearchHandles {
             network_id: network.clone(),
@@ -86,7 +78,7 @@ impl<N: DirectoryNode> HandleNode for DirectoryClient<N> {
 mod tests {
     use std::future::Future;
 
-    use pigeon_proto::directory::HandleRefusedStep;
+    use pigeon_proto::directory::{HandleIndexKind, HandleRefusedStep};
 
     use super::*;
     use crate::directory::ViaClient;

@@ -35,6 +35,7 @@ use std::task::{Context, Poll, Waker};
 use pigeon_crypto::account::{AccountId, IdentityPqKeyHash};
 use pigeon_crypto::identity::IdentityPublicKey;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
+use pigeon_proto::identity_records::IDENTITY_PQ_PUBLIC_KEY_BYTES;
 
 use crate::breach::{Breach, harness_fault};
 
@@ -234,16 +235,23 @@ pub fn base_point() -> [u8; 33] {
     key
 }
 
-/// The account of the base-point identity key with a fixed public post-quantum key: the sender of a
-/// fuzzed provisioning payload and the account of the seed contact cards. `None` only when the
-/// product refuses those keys, a harness fault the seed tests show.
+/// The fixed public post-quantum key of [`fixed_account`]: the product reads any 2 592 bytes, and
+/// the account commits to them. Public, nobody's key.
+#[must_use]
+pub fn fixed_pq_key() -> Box<[u8; IDENTITY_PQ_PUBLIC_KEY_BYTES]> {
+    Box::new([0x71; IDENTITY_PQ_PUBLIC_KEY_BYTES])
+}
+
+/// The account of the base-point identity key with [`fixed_pq_key`]: the sender of a fuzzed
+/// provisioning payload, the account of the seed contact cards and of the seed handle records.
+/// `None` only when the product refuses those keys, a harness fault the seed tests show.
 #[must_use]
 pub fn fixed_account() -> Option<&'static AccountId> {
     static ACCOUNT: OnceLock<Option<AccountId>> = OnceLock::new();
     ACCOUNT
         .get_or_init(|| {
             let identity = IdentityPublicKey::from_serialized(&base_point()).ok()?;
-            let pq = IdentityPqPublicKey::from_bytes(&[0x71; 2592]).ok()?;
+            let pq = IdentityPqPublicKey::from_bytes(&fixed_pq_key()[..]).ok()?;
             Some(AccountId::of(&identity, &IdentityPqKeyHash::of(&pq)))
         })
         .as_ref()

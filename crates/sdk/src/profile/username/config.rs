@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The validated client configuration of usernames: the reserved names and the
-//! clock skew a read tolerates (spec 3.6.3 and 3.6.4). The lists and the range
-//! are the protocol's (`pigeon_proto::directory::handle_limits`); a value of the
+//! The validated client configuration of usernames: the reserved names, the
+//! clock skew a read tolerates (spec 3.6.3 and 3.6.4) and the age at which an
+//! entry is renewed (spec 3.6.5). The lists and the skew range are the
+//! protocol's (`pigeon_proto::directory::handle_limits`); a value of the
 //! client is checked once, here, and no other code holds a copy of a bound.
 
 use pigeon_crypto::handle::name::{ReservedNames, ReservedNamesError};
@@ -10,6 +11,16 @@ use pigeon_proto::directory::handle_limits::{
     DEFAULT_MAX_CLOCK_SKEW_SECONDS, DEFAULT_RESERVED_HANDLE_NAMES, MAX_CLOCK_SKEW_SECONDS,
     MIN_CLOCK_SKEW_SECONDS,
 };
+
+/// The age, in days, at which an entry is renewed when the client sets nothing.
+pub const DEFAULT_RENEW_AFTER_DAYS: u64 = 60;
+/// The lowest `renew_after_days`: a renewal more often than every 30 days only costs
+/// versions and signatures.
+pub const MIN_RENEW_AFTER_DAYS: u64 = 30;
+/// The highest `renew_after_days`: 10 days before the 90-day expiry, which holds the
+/// largest skew (one hour) and a device that is offline for some days
+/// (ADR 0030 section 3, renewal).
+pub const MAX_RENEW_AFTER_DAYS: u64 = 80;
 
 /// Why a client configuration of usernames was refused. Names the value, never
 /// holds a name.
@@ -21,20 +32,27 @@ pub enum UsernameConfigError {
         "the clock skew must be between {MIN_CLOCK_SKEW_SECONDS} and {MAX_CLOCK_SKEW_SECONDS} seconds"
     )]
     SkewOutOfRange,
+    /// The renewal age is outside 30 to 80 days.
+    #[error(
+        "the renewal age must be between {MIN_RENEW_AFTER_DAYS} and {MAX_RENEW_AFTER_DAYS} days"
+    )]
+    RenewAfterOutOfRange,
     /// A reserved name is not canonical or is listed twice.
     #[error(transparent)]
     ReservedNames(#[from] ReservedNamesError),
 }
 
-/// The reserved names and the clock skew of a client, validated as a set.
+/// The reserved names, the clock skew and the renewal age of a client, validated as a set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsernameConfig {
     reserved: ReservedNames,
     max_clock_skew_seconds: u64,
+    renew_after_days: u64,
 }
 
 impl UsernameConfig {
-    /// Validates `reserved_names` and `max_clock_skew_seconds`.
+    /// Validates `reserved_names` and `max_clock_skew_seconds`; the renewal age is
+    /// 60 days until [`UsernameConfig::with_renew_after_days`] sets it.
     ///
     /// # Errors
     /// [`UsernameConfigError`] for a skew outside its range or a list that is not
@@ -53,11 +71,26 @@ impl UsernameConfig {
         Ok(Self {
             reserved: ReservedNames::new(reserved_names)?,
             max_clock_skew_seconds,
+            renew_after_days: DEFAULT_RENEW_AFTER_DAYS,
+        })
+    }
+
+    /// The same configuration with the renewal age set to `renew_after_days`.
+    ///
+    /// # Errors
+    /// [`UsernameConfigError::RenewAfterOutOfRange`] outside 30 to 80 days.
+    pub fn with_renew_after_days(self, renew_after_days: u64) -> Result<Self, UsernameConfigError> {
+        if !(MIN_RENEW_AFTER_DAYS..=MAX_RENEW_AFTER_DAYS).contains(&renew_after_days) {
+            return Err(UsernameConfigError::RenewAfterOutOfRange);
+        }
+        Ok(Self {
+            renew_after_days,
+            ..self
         })
     }
 
     /// The configuration of a client that sets nothing: the seven default reserved
-    /// names and the default skew.
+    /// names, the default skew and the default renewal age.
     ///
     /// # Errors
     /// [`UsernameConfigError`] only if a default were invalid, which a test rules
@@ -79,6 +112,12 @@ impl UsernameConfig {
     #[must_use]
     pub const fn max_clock_skew_seconds(&self) -> u64 {
         self.max_clock_skew_seconds
+    }
+
+    /// The age, in days, at which the oldest entry a node holds is renewed.
+    #[must_use]
+    pub const fn renew_after_days(&self) -> u64 {
+        self.renew_after_days
     }
 
     /// The rules the verifier of `pigeon-crypto` applies to a record read.

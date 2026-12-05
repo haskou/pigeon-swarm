@@ -5,10 +5,44 @@
   signatures and both hash prefixes are those of ADR 0012 section 10.6 and ADR 0001 section 2.9 (the registry
   rows `pigeon.handle-entry.v1`, `pigeon.handle-index-key.v1`, `pigeon.handle-name-key.v1`). The store, the limits
   and the wire bodies are security-relevant, so the security lead reviews their code.
-- Spec: the design is `internal/design/username.md`, sections 3.6.1 to 3.6.5; this ADR holds the part that is built,
-  with the values that the code and the tests pin. What is not built is in section 4.
+- Spec: the design is `internal/design/username.md`, sections 3.6.1 to 3.6.5, a studio record that is not part of
+  `docs/`; this ADR holds the part that is built, with the values that the code and the tests pin. What is not built is
+  in section 4.
+- Shape: Context first, then the decision in sections 1 to 4 (their numbers are cited by other documents and stay), then
+  Consequences, Alternatives rejected and Sources.
 - Related: ADR 0012 section 10.6 (the dual signature of a `HandleEntry`), ADR 0014 (the directory protocol and the
   identity limits), ADR 0021 (the record cap), ADR 0028 (where the rules and ports live).
+
+## Context
+
+A contact is added today from a card file. A person who knows only a name has no way to find the account, and
+the network has no server and no global registry that could map a name to one. The design (3.6.1, 3.6.2) therefore makes a
+username a public alias for an `AccountId`, published by the account itself in a network it chooses. It is never a
+credential: contacts stay pinned by `AccountId` and the safety number stays the proof of who someone is.
+
+- **Why a second directory family.** The directory records of ADR 0014 (`IdentityDoc`, `DeviceList`, `Profile`) are keyed by
+  `AccountId`, which a reader must already know. A username is looked up by name, so the node needs records under a key
+  that is derived from the name. A name is not unique, so there are two keys: the full-handle key (name plus the first 10
+  bytes of the account id) for an exact lookup, and the name key for a search by bare name. Both hold the same signed
+  `HandleEntry`. The handle records have their own wire bodies and per-key caps, and one share per network covers both
+  kinds.
+- **The squatting problem.** Nobody can take `alice`: the full handle is unique up to an 80-bit suffix match, because
+  its suffix comes from the account, and the bare name is not unique. A deliberate match costs about 2^80 classical work
+  (about 2^40 Grover calls for an attacker with a quantum computer; no post-quantum level is claimed), so a full handle
+  is an alias and never proof of identity: the safety number stays the proof, and the residual is in the
+  [threat model, section 2.12](../security/threat-model.md#212-an-attacker-with-a-quantum-computer-open-residuals). A first-come claim cannot be made reliable in the public network without a trust anchor,
+  and a unique bare name needs a registry that the requirements exclude. What an attacker can still do is fill the slots
+  of a key with accounts it made (cheap under a name key, which has no suffix), so a search by name can be incomplete.
+- **The share problem.** One account can sign an entry for any number of names, and many accounts together can sign
+  many more. Without a bound, handle records alone would fill the storage a node offers a network and push out
+  identity records. The node bounds them per key, per account and as a share of its byte budget, and an account that holds
+  records counts against the identity limit like any other.
+- **Why two signatures.** The ML-DSA-87 signature keeps an attacker who derives the classical identity key (an attacker with
+  a quantum computer) from forging or withdrawing an entry for the account; the XEdDSA signature alone would not
+  (ADR 0012 section 10.6; the threat model, "Forgery or withdrawal of handle entries" in
+  [section 2.12](../security/threat-model.md#212-an-attacker-with-a-quantum-computer-open-residuals)). A node that holds the
+  index may hold no `IdentityDoc` of the account, so the record also carries both identity public keys, and a verifier checks
+  that the keys hash to the account before it checks a signature.
 
 ## 1. What a username is, as built
 
@@ -112,8 +146,34 @@ decoder refuses any other shape.
 - **The runner** (`Profile::publish_username`) reads the clock and the store, runs the verdicts, signs each step as the next
   version of the network, **keeps it before anything is sent**, and sends the one signed record under every key of the step,
   writing each answer into the store. A step whose request failed is kept as signed, and the next call sends the same bytes
-  before anything else: a version is never signed twice. The node is reached through `HandleNode`. The result is typed: the
+  before anything else: a version is never signed twice. The node is reached through `UsernameNode`. The result is typed: the
   node's answer for each key, or `NodeRefused`, or, before anything is signed, `RenameTooSoon` or a reserved name.
+- **Renewal** (`Profile::renew_username_if_due`, `Handle::renew_username_if_due`): an entry is valid for 90 days from its
+  signed `published_at`, so a device republishes it before then. The verdict is pure (`plan_renewal`): once the oldest
+  entry a node holds for the account is at least `renew_after_days` old, the step is one entry for the same name under every
+  key the state holds, as the next version, and nothing otherwise. `renew_after_days` is a value of `UsernameConfig`
+  (`with_renew_after_days`, default 60, allowed 30 to 80, refused outside), so a renewal lands well before the 90 days
+  and the skew. The age is read from `entries_from` of the own record: the oldest signed `published_at` among the entries a
+  node holds, never later than the true oldest (a key added to the same name keeps the older time, a withdrawal that
+  leaves a key keeps it too, so a renewal comes early and never late; a stored value later than the clock plus the skew
+  counts as 0 and renews at once). The runner signs, keeps and sends the step by the path of any other step: the step an
+  earlier call left kept goes first, the kept bytes are resent on a retry, and the floor and the skew bound above apply, so
+  a clock behind the floor renews with the floor time. A key the node refused at a check of the refusal order (`Refused`)
+  leaves the state as it was (the node kept the older entry) and sets `entries_from` to 0, so the next call renews again.
+  A key answered `Stale` (the node holds a record of the account that this device did not sign), `KeyFull`,
+  `AccountCapReached`, `ShareFull` or `IdentityLimitReached` (the account holds nothing under the key) leaves the key out
+  of the state like any refused entry, and no later call renews it: a renewal never signs a higher version over a record
+  it has not read, and the user sees `NodeRefused` and publishes again by hand if wanted. A kept renewal counts from its
+  own time before a node holds it; it is sent before anything else. A renewal leaves the time that introduced the name
+  alone, so it does not restart the rename limit. The call signs nothing and dials no node when no step is kept and no
+  renewal is due, and `username_status` gives `renewal_due_at`. **Residual:** a device renews only the name its own record
+  holds, so the name of a device that stops renewing (lost, wiped, removed or unused) drops at the oldest held entry's
+  `published_at` plus 90 days plus the skew, at most about 90 days after the last renewal a node held; other devices of
+  the account show no username and renew nothing. The effect is availability only: no other account can sign under this
+  account's keys, the full handle stays bound to the `AccountId` suffix, and contacts pinned by `AccountId` keep
+  messaging. Publishing again on any device restores the name. It closes in PS-1869 (milestone M2.10): every device of the
+  account renews the name from own-handle state that the devices share, and a `Stale` answer makes the device read and
+  verify the held record and adopt its version and state.
 - **A rename that stops half way.** The new entry is sent only after every withdrawal of the old name is `Stored` or
   `AlreadyHeld`; a withdrawal is retried with the same bytes until it is, because no cap refuses it. Before the first
   withdrawal the runner reads the new name key and stops with `KeyFull` when it already holds as many accounts besides this
@@ -126,9 +186,10 @@ decoder refuses any other shape.
   another name or the old one again, each a new publication. The kept entry of a rename ends it the same way when a later
   call resumes it and a key refuses it. A refused entry does not start the 24-hour clock (the time of
   the earlier name is put back when no key holds the entry); an entry whose answer was lost does.
-- **The own record** (`pigeon_store::own_handles`, `own.handle.v1.<network id in hex>`) holds the last name and its state,
-  the `published_at` that introduced it, the highest version signed in the network with the `published_at` of the last record a node held, and
-  the pending step. A record is signed with the later of the clock and that `published_at`, so a
+- **The own record** (`pigeon_store::own_handles`, `own.handle.v1.<network id in hex>`; the layout of the stored bytes is
+  the codec documentation in [`crates/store/src/own_handles.rs`](../../crates/store/src/own_handles.rs)) holds the last name and its state,
+  the `published_at` that introduced it, the highest version signed in the network with the `published_at` of the last record a node held,
+  the oldest `published_at` among the entries a node holds (`entries_from`), and the pending step (marked when it is a renewal). A record is signed with the later of the clock and that `published_at`, so a
   clock that went back never makes a record expire before the one it follows (a node answers `Stale` to a lower time
   under the same key). The time of a record joins that floor only when a node answers `Stored` or `AlreadyHeld` for it:
   a record that every node refused, such as one signed by a clock years ahead and refused at the time step, supersedes
@@ -149,3 +210,64 @@ decoder refuses any other shape.
 - The seal check of step 8 (an account with a seal holds no handle entries) comes with the account seal.
 - Replication and bridges: a client is the only writer of a handle store.
 - Per-network quotas: until they exist, the share of a network is taken of `--max-total-bytes`.
+- The client screens, the display rules and a command of the command line: only the sdk calls exist.
+
+## Consequences
+
+- **A node operator** carries one more store in `directory.db` and its settings (the slots per key, the records per account,
+  the share, the clock skew and the reserved names; the node guide lists flags, defaults and ranges). Handle records take a
+  share of `--max-total-bytes` and a place of `--max-identities`. A stored record costs one XEdDSA and one ML-DSA-87 check,
+  the most expensive work a node does; every refusal at step 1 or 2 of 2.1 costs none, and a refusal at step 3 costs at most the two
+  checks, XEdDSA first. A full key or share is never made room for by
+  eviction: a record frees its slot only by expiring, or when the node's owner removes the account (2.3), and a withdrawal holds its slot
+  like an entry until then. Expired rows
+  count against the share until they are purged.
+- **A client** must keep what it signs before it sends it and send the same bytes again, because both signatures are randomized and
+  a version is never signed twice. It alone enforces the rename limit, since no node sees the old and the new name together, and a
+  rename can stop half way (`RenameIncomplete`). It reads a held time only within its own clock plus the skew. It checks every
+  served record itself and drops one that fails.
+- **The threat model** gains these claims, stated in [the threat model](../security/threat-model.md): the squat and
+  impersonation row (slots, share, identity limit), "Forgery or withdrawal of handle entries" (the dual signature and the floor of
+  `published_at`) and "Pre-dated replay of a handle entry". The last is an open residual of severity low: it needs a spoofed
+  device clock and a node that keeps the record, and the threat model names the work that closes it. The display risk (a bare name shown when the real owner
+  did not publish) needs the client screens, which are not built.
+- **Cost of the design.** Two signature checks per stored record; a name key that is cheap to fill, so a search is a convenience and
+  a full-handle lookup, a link or a card is the reliable path; no list of all names, because the node answers only a lookup by
+  full-handle key and a search by name key.
+
+## Alternatives rejected
+
+- **A first-come claim per name, or a global registry.** Rejected in the design (3.6.2): it needs a trust anchor or a
+  ledger that the requirements exclude, and partitions would accept different claims.
+- **One index kind.** A name key alone would make the exact lookup a search among up to 32 accounts; a full-handle key alone
+  would give no search by bare name. Two kinds keep the reliable path small (the smaller cap of the full-handle key) and
+  the search possible.
+- **Eviction when a key is full.** An attacker that grinds enough matching keys could push the real owner out of a
+  full-handle key; refusal makes the attacker fill the slots first (design 3.6.4). The per-account bound and the share
+  refuse in the same way.
+- **A range of slots per key that starts at 1.** It would hide the case of several accounts under one key, or let the first account of a name
+  hide every other from a search (2.2).
+
+## Sources
+
+- The design, a studio record: `internal/design/username.md`, sections 3.6.1 to 3.6.5.
+- ADR 0012 section 10.6 (dual signature), ADR 0001 section 2.9 (the registry rows), ADR 0014 (directory protocol), ADR 0021 (the record
+  cap), ADR 0028 section 2.9 (the owner thread and the username commands).
+- Tests that pin the values, by crate:
+  - `pigeon-proto`: `the_cap_and_the_signed_bytes_are_the_numbers_of_the_spec` (`handle_entry/tests.rs`: the record cap and the
+    lifetime) and `a_page_with_a_key_capacity_outside_1_to_32_is_refused_on_both_sides` (`directory/wire_tests/handles.rs`).
+  - `pigeon-crypto`: the tests of `handle/name/tests.rs` (the name rules, the reserved list).
+  - `pigeon-node`, `records/handle_entry/limits/tests.rs`: `the_ranges_are_the_numbers_of_the_design`,
+    `the_defaults_make_a_valid_configuration_with_the_design_numbers`,
+    `a_clock_skew_of_60_and_3600_is_accepted_and_59_and_3601_are_refused`,
+    `a_per_account_bound_of_184_and_1024_is_accepted_and_183_and_1025_are_refused`,
+    `the_default_reserved_list_holds_the_seven_names_of_the_design`,
+    `a_share_of_1_and_50_percent_is_accepted_and_0_and_51_are_refused`; the signature counts of 2.1 in
+    `records/handle_entry/work_tests.rs`, the share in `share_tests.rs`, the expiry in `store_tests.rs`
+    (`a_record_older_than_ninety_days_is_not_served_and_frees_its_slot`).
+  - `pigeon-core`, `handle_publication/tests.rs`: `a_rename_at_exactly_24_hours_is_allowed`,
+    `a_rename_one_second_short_of_24_hours_is_refused_with_the_time_it_opens`,
+    `the_rename_interval_is_24_hours_in_seconds`.
+  - `pigeon-sdk`, `profile/username/tests.rs`: the rename and the reserved-name cases of 3, and `far_future.rs` (the bound of
+    `published_at`).
+- The threat model, [section 2.12 and the squat row](../security/threat-model.md).

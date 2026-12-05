@@ -1,24 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The commit of a send (ADR 0011 section 2.6, R4 and point 6.5): the session
-//! row is written in the transaction that checks the stored contact against the
-//! record the holder of the device id was read from, so a revocation that
-//! another task stored after that read stops the blob.
+//! The commit of a send (ADR 0011 section 2.6, R4 and point 6.5): the session row is written in the
+//! transaction that checks the stored contact against the record the holder of the device id was
+//! read from, so a revocation stored after that read stops the blob.
 //!
-//! [`ensure_holder`] checks the holder on the contact the commit compares
-//! against: a send that waits for a bundle can meet a revocation that lands
-//! during the wait, and the contact it stores afterwards already carries it, so
-//! a compare-and-swap alone would pass. [`pin_holder`] keeps the holder the
-//! same in every round: when the list that won the swap gives the id to another
-//! key, the retry must not follow it, and the caller decides what to send to a
-//! new holder. The same transaction reads the trust record again (spec section
-//! 3.2, `trust.rs`): an identity change marked while the message was sealed
-//! blocks a verified contact. A blob whose commit fails is dropped with nothing
-//! written, and the caller reads again (`SWAP_ROUNDS` rounds).
+//! [`ensure_holder`] checks the holder on the contact the commit compares against: a revocation
+//! that lands while the send waits for a bundle is already in the contact it stores, so a
+//! compare-and-swap alone would pass. [`pin_holder`] keeps the holder the same in every round: a
+//! list that gives the id to another key is not followed, the caller decides what a new holder
+//! gets. The same transaction reads the trust record again (spec section 3.2, `trust.rs`): an
+//! identity change marked while the message was sealed blocks a verified contact. A failed commit
+//! drops the blob with nothing written and the caller reads again (`SWAP_ROUNDS` rounds).
 //!
-//! A send that is to be kept (`queue.rs`) writes its copy in the same
-//! transaction as the session row: the blob is the only copy once the ratchet
-//! moved, so the step and the copy are stored together or not at all, and a
-//! cap of the outbox that is reached there rolls both back.
+//! A kept send (`queue.rs`) writes its copy in the same transaction: the blob is the only copy
+//! once the ratchet moved, so both are stored or none, and a cap of the outbox rolls both back.
 
 use pigeon_core::outbound::OutboundConversation;
 use pigeon_crypto::{error::DirectoryError, identity_records::device_list::RemoteDevice};

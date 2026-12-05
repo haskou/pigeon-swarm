@@ -17,9 +17,10 @@
 
 use zeroize::Zeroizing;
 
+use super::Database;
 use super::backend::RecordBackend;
+use super::reserved::{self, Access};
 use super::rows::{NamedRows, Rows};
-use super::{Database, refuse_reserved_deleter_name, refuse_reserved_writer_name};
 use crate::error::StoreError;
 
 /// The record writes of one open transaction. It exists only inside the closure
@@ -35,9 +36,11 @@ pub struct Transaction<'database> {
 /// `RawRecords`, so both go through the same handle.
 ///
 /// This is the one raw writer of the crate and it is crate-private: it checks no
-/// name. The public writers of [`Database`] and [`Transaction`] refuse the
-/// sessions namespace first (ADR 0011 section 2.6), so a row of that table is written only
-/// through the sessions module, which owns its meaning.
+/// name. The public writers of [`Database`] and [`Transaction`] call
+/// `reserved::refuse` first: it closes the sessions, history and outbox
+/// namespaces and the profile format record to writers, and the history, the
+/// outbox and the format record to deleters, so those rows are written only
+/// through the module that owns their meaning.
 pub(crate) trait RawRecords {
     /// As [`Database::get`].
     fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError>;
@@ -145,16 +148,14 @@ impl Transaction<'_> {
     ///
     /// # Errors
     ///
-    /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) when `name` is in the namespace of
-    /// the sessions table, or [`HistoryError::ReservedRecordName`](crate::error::HistoryError::ReservedRecordName)
-    /// in the namespace of the chat history,
-    /// or [`OutboxError::ReservedRecordName`](crate::error::OutboxError::ReservedRecordName)
-    /// in the namespace of the outbox (nothing is written; a closure that returns the
-    /// error rolls the whole transaction back), [`StoreError::BackendFault`],
+    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
+    /// the sessions table, the chat history or the outbox (nothing is written;
+    /// a closure that returns the error rolls the whole transaction back),
+    /// [`StoreError::BackendFault`],
     /// [`StoreError::ContainerAuthentication`], [`StoreError::RecordAuthentication`]
     /// when the row already there does not match its tag.
     pub fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
-        refuse_reserved_writer_name(name)?;
+        reserved::refuse(name, Access::Write)?;
         <Self as RawRecords>::put_if_absent(self, name, value)
     }
 
@@ -162,7 +163,7 @@ impl Transaction<'_> {
     ///
     /// # Errors
     ///
-    /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) as for [`Transaction::put_if_absent`],
+    /// [`StoreError::ReservedRecordName`] as for [`Transaction::put_if_absent`],
     /// [`StoreError::BackendFault`], [`StoreError::ContainerAuthentication`],
     /// [`StoreError::RecordAuthentication`] when the stored row does not
     /// match its tag.
@@ -172,7 +173,7 @@ impl Transaction<'_> {
         expected: &[u8],
         value: &[u8],
     ) -> Result<bool, StoreError> {
-        refuse_reserved_writer_name(name)?;
+        reserved::refuse(name, Access::Write)?;
         <Self as RawRecords>::replace_if(self, name, expected, value)
     }
 }
@@ -186,17 +187,15 @@ impl Transaction<'_> {
     ///
     /// # Errors
     ///
-    /// [`HistoryError::ReservedRecordName`](crate::error::HistoryError::ReservedRecordName)
-    /// when `name` is in the namespace of the chat history (its rows go only
-    /// together, with the conversation),
-    /// or [`OutboxError::ReservedRecordName`](crate::error::OutboxError::ReservedRecordName)
-    /// in the namespace of the outbox (its rows end only by the table of the
-    /// outbox), [`StoreError::BackendFault`],
+    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
+    /// the chat history (its rows go only together, with the conversation) or
+    /// of the outbox (its rows end only by the table of the outbox),
+    /// [`StoreError::BackendFault`],
     /// [`StoreError::ContainerAuthentication`],
     /// [`StoreError::RecordAuthentication`] when the row does not match its
     /// tag (nothing is removed).
     pub fn delete(&self, name: &str) -> Result<bool, StoreError> {
-        refuse_reserved_deleter_name(name)?;
+        reserved::refuse(name, Access::Delete)?;
         <Self as RawRecords>::delete(self, name)
     }
 
@@ -207,14 +206,13 @@ impl Transaction<'_> {
     ///
     /// # Errors
     ///
-    /// [`HistoryError::ReservedRecordName`](crate::error::HistoryError::ReservedRecordName)
-    /// and [`OutboxError::ReservedRecordName`](crate::error::OutboxError::ReservedRecordName)
-    /// as for [`Transaction::delete`], [`StoreError::BackendFault`],
+    /// [`StoreError::ReservedRecordName`] as for [`Transaction::delete`],
+    /// [`StoreError::BackendFault`],
     /// [`StoreError::ContainerAuthentication`],
     /// [`StoreError::RecordAuthentication`] when the row `name` or the row
     /// `required` does not match its tag (nothing is removed).
     pub fn delete_if_present(&self, name: &str, required: &str) -> Result<bool, StoreError> {
-        refuse_reserved_deleter_name(name)?;
+        reserved::refuse(name, Access::Delete)?;
         self.rows.delete_if_present(name, required)
     }
 

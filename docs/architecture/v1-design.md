@@ -113,23 +113,23 @@ Not built yet.
 
 #### 3.6.1 What the username is, and is not
 
-Not built yet.
+[ADR 0030, Context](../adr/0030-usernames.md#context). The other part: Not built yet.
 
 #### 3.6.2 Uniqueness: name plus suffix
 
-Not built yet.
+[ADR 0030, Context](../adr/0030-usernames.md#context) and [section 1](../adr/0030-usernames.md#1-what-a-username-is-as-built). The other part: Not built yet.
 
 #### 3.6.3 Format and normalisation
 
-Not built yet.
+[ADR 0030 section 1](../adr/0030-usernames.md#1-what-a-username-is-as-built). The other part: Not built yet.
 
 #### 3.6.4 Binding to the `AccountId` and publication per network
 
-Not built yet.
+[ADR 0030 sections 1 to 3](../adr/0030-usernames.md#1-what-a-username-is-as-built). The other part: Not built yet.
 
 #### 3.6.5 Rename, release and expiry
 
-Not built yet.
+[ADR 0030 section 3](../adr/0030-usernames.md#3-the-client) (rename) and [section 2.2](../adr/0030-usernames.md#22-the-store) (expiry). The other part: Not built yet.
 
 #### 3.6.6 How clients show it (anti-impersonation)
 

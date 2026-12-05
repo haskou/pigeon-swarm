@@ -48,8 +48,10 @@ pub(super) fn check_bio(bio: &str) -> Result<(), RecordEncodingError> {
 }
 
 /// Whether `character` is a C0 control (U+0000 to U+001F), DEL or a C1 control
-/// (U+007F to U+009F).
-const fn is_control(character: char) -> bool {
+/// (U+007F to U+009F): the one rule of every text a front end may print to a
+/// terminal, shared by the profile text rule and the display of received text.
+#[must_use]
+pub const fn is_control_character(character: char) -> bool {
     matches!(character, '\u{0000}'..='\u{001F}' | '\u{007F}'..='\u{009F}')
 }
 
@@ -61,9 +63,24 @@ fn check_characters(
 ) -> Result<(), RecordEncodingError> {
     if text
         .chars()
-        .any(|character| is_control(character) && !allowed(character))
+        .any(|character| is_control_character(character) && !allowed(character))
     {
         return Err(RecordEncodingError::ForbiddenCharacter { field });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_control_character;
+
+    #[test]
+    fn the_control_ranges_end_exactly_at_their_edges() {
+        for control in ['\u{0}', '\u{1b}', '\u{1f}', '\u{7f}', '\u{80}', '\u{9f}'] {
+            assert!(is_control_character(control), "{control:?} is a control");
+        }
+        for plain in [' ', '~', '\u{a0}', 'é', '\u{202e}', '\u{1f600}'] {
+            assert!(!is_control_character(plain), "{plain:?} is not a control");
+        }
+    }
 }

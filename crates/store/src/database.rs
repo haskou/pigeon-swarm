@@ -20,18 +20,17 @@ use pigeon_crypto::local_protection::record_tag::RecordKeys;
 use pigeon_platform::key_files::create_new_private;
 use zeroize::Zeroizing;
 
+use self::reserved::Access;
 use self::rows::Rows;
 use self::sqlcipher::SqlCipherBackend;
 use crate::error::StoreError;
-use crate::history;
-use crate::outbox;
-use crate::sessions::refuse_reserved_name;
 
 mod backend;
 #[cfg(test)]
 mod conformance;
 mod profile_format;
 mod record_set;
+mod reserved;
 mod rows;
 mod sqlcipher;
 mod transaction;
@@ -171,15 +170,12 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) when `name` is in the namespace of
-    /// the sessions table, or [`HistoryError::ReservedRecordName`](crate::error::HistoryError::ReservedRecordName)
-    /// in the namespace of the chat history,
-    /// or [`OutboxError::ReservedRecordName`](crate::error::OutboxError::ReservedRecordName)
-    /// in the namespace of the outbox (nothing is written), [`StoreError::BackendFault`],
+    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
+    /// the sessions table, the chat history or the outbox (nothing is written), [`StoreError::BackendFault`],
     /// [`StoreError::ContainerAuthentication`], [`StoreError::RecordAuthentication`]
     /// when the row it replaces does not match its tag (nothing is written).
     pub fn put(&self, name: &str, value: &[u8]) -> Result<(), StoreError> {
-        refuse_reserved_writer_name(name)?;
+        reserved::refuse(name, Access::Write)?;
         self.transaction(|transaction| transaction.rows.put(name, value))
     }
 
@@ -195,15 +191,12 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) when `name` is in the namespace of
-    /// the sessions table, or [`HistoryError::ReservedRecordName`](crate::error::HistoryError::ReservedRecordName)
-    /// in the namespace of the chat history,
-    /// or [`OutboxError::ReservedRecordName`](crate::error::OutboxError::ReservedRecordName)
-    /// in the namespace of the outbox (nothing is written), [`StoreError::BackendFault`],
+    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
+    /// the sessions table, the chat history or the outbox (nothing is written), [`StoreError::BackendFault`],
     /// [`StoreError::ContainerAuthentication`], [`StoreError::RecordAuthentication`]
     /// when the row already there does not match its tag.
     pub fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
-        refuse_reserved_writer_name(name)?;
+        reserved::refuse(name, Access::Write)?;
         self.transaction(|transaction| transaction.rows.put_if_absent(name, value))
     }
 
@@ -218,11 +211,8 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`SessionError::ReservedRecordName`](crate::error::SessionError::ReservedRecordName) when `name` is in the namespace of
-    /// the sessions table, or [`HistoryError::ReservedRecordName`](crate::error::HistoryError::ReservedRecordName)
-    /// in the namespace of the chat history,
-    /// or [`OutboxError::ReservedRecordName`](crate::error::OutboxError::ReservedRecordName)
-    /// in the namespace of the outbox (nothing is written), [`StoreError::BackendFault`],
+    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
+    /// the sessions table, the chat history or the outbox (nothing is written), [`StoreError::BackendFault`],
     /// [`StoreError::ContainerAuthentication`], [`StoreError::RecordAuthentication`]
     /// when the stored row does not match its tag (nothing is written).
     pub fn replace_if(
@@ -231,7 +221,7 @@ impl Database {
         expected: &[u8],
         value: &[u8],
     ) -> Result<bool, StoreError> {
-        refuse_reserved_writer_name(name)?;
+        reserved::refuse(name, Access::Write)?;
         self.transaction(|transaction| transaction.rows.replace_if(name, expected, value))
     }
 
@@ -263,43 +253,31 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`HistoryError::ReservedRecordName`](crate::error::HistoryError::ReservedRecordName)
-    /// when `name` is in the namespace of the chat history (its rows go only
-    /// together, with the conversation),
-    /// or [`OutboxError::ReservedRecordName`](crate::error::OutboxError::ReservedRecordName)
-    /// in the namespace of the outbox (its rows end only by the table of the
-    /// outbox), [`StoreError::BackendFault`],
+    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
+    /// the chat history (its rows go only together, with the conversation) or
+    /// of the outbox (its rows end only by the table of the outbox),
+    /// [`StoreError::BackendFault`],
     /// [`StoreError::ContainerAuthentication`],
     /// [`StoreError::RecordAuthentication`] when the row does not match its
     /// tag, [`StoreError::RecordSetAuthentication`] when the backend removed
     /// no row where one was read (nothing is removed either way).
     pub fn delete(&self, name: &str) -> Result<(), StoreError> {
-        refuse_reserved_deleter_name(name)?;
+        reserved::refuse(name, Access::Delete)?;
         <Self as RawRecords>::delete(self, name).map(drop)
     }
 }
 
-/// The refusal of every generic writer of [`Database`] and [`Transaction`]: the
-/// namespace of the sessions table, the namespace of the chat history, the
-/// namespace of the outbox and the name of the profile format record. Nothing
-/// is written when it refuses.
-fn refuse_reserved_writer_name(name: &str) -> Result<(), StoreError> {
-    profile_format::refuse_format_name(name)?;
-    refuse_reserved_name(name)?;
-    history::refuse_reserved_name(name)?;
-    outbox::refuse_reserved_name(name)
-}
-
-/// The refusal of every generic delete of [`Database`] and [`Transaction`]: the
-/// name of the profile format record, the namespace of the chat history,
-/// whose rows go only together, in `history::delete_conversation`, and the
-/// namespace of the outbox, whose rows end only through its own module. The sessions
-/// namespace stays deletable here: its module removes its rows through the
-/// public delete. Nothing is removed when it refuses.
-fn refuse_reserved_deleter_name(name: &str) -> Result<(), StoreError> {
-    profile_format::refuse_format_name(name)?;
-    history::refuse_reserved_name(name)?;
-    outbox::refuse_reserved_name(name)
+/// The bounds `(first, end)` of the names that start with `prefix`, as
+/// `first <= name < end`: the one computation of the end of a name range, for
+/// a prefix that ends in `.` (so `end` is that prefix with `/`, the next byte,
+/// in place of the `.`).
+///
+/// A prefix of one of the callers always has an end. For a prefix that has none
+/// (the empty one), the range is empty, so a read, a sum or a delete over it
+/// touches nothing.
+pub(crate) fn range_of_prefix(prefix: &str) -> (String, String) {
+    let end = sqlcipher::prefix_end(prefix).unwrap_or_else(|| prefix.to_owned());
+    (prefix.to_owned(), end)
 }
 
 #[cfg(test)]

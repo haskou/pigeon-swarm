@@ -6,6 +6,8 @@
 //! through the queue: what a command returns, the typed refusals, that no key or account byte
 //! comes back in an error, and that a refusal before the node costs no dial.
 
+use std::sync::Arc;
+
 use pigeon_core::handle_publication::{
     HandleStep, IndexKeys, PublicationRefusal, PublicationState, sign_step,
 };
@@ -16,26 +18,31 @@ use pigeon_crypto::{
         name::{HandleName, HandleNameError},
     },
 };
+use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_proto::{
     directory::{HandleIndexKind, HandlePublishOutcome, RecordKind},
     handle_entry::HandleKind,
 };
 
 use super::{
-    fixture::{network, roles, within},
+    fixture::{Home, PASSWORD, network, roles, runtime, start_with, track, within},
     link_scene::{Device, LinkScene},
-    net::Script,
+    net::{Net, Script},
 };
 use crate::{
+    Profile,
     error::SdkError,
-    handle::{HandleError, UsernameStatus},
+    handle::{Handle, HandleError, HandleLimits, UsernameStatus},
     identifiers::AccountId,
+    new_device_draft::ProfileEnvironment,
     profile::username::{
-        AccountHandle, HandleLookup, KeyOutcome, LookedUp, UsernameError, UsernameOutcome,
+        AccountHandle, HandleLookup, KeyOutcome, LookedUp, UsernameConfig, UsernameError,
+        UsernameOutcome,
     },
     test_profile_net::Peer,
 };
 
+const DAY: u64 = 24 * 60 * 60;
 const BOTH: IndexKeys = IndexKeys {
     full_handle: true,
     name: true,
@@ -377,6 +384,11 @@ async fn the_status_reads_the_store_and_asks_no_node() {
         assert_eq!(held.name.as_str(), "alice");
         assert_eq!(held.state, PublicationState::FullHandleOnly);
         assert!(!held.send_pending);
+        let renewal = held.renewal_due_at.unwrap();
+        assert!(
+            renewal > now() + 59 * DAY && renewal <= now() + 60 * DAY,
+            "a renewal is due 60 days after the entry"
+        );
         let at = held.rename_available_at.unwrap();
         assert!(
             at > now() && at <= now() + 24 * 60 * 60,
@@ -397,6 +409,52 @@ async fn the_status_reads_the_store_and_asks_no_node() {
         let requests = scene.script.names.requests();
         status(&scene).await;
         assert_eq!(scene.script.names.requests(), requests);
+    }))
+    .await;
+}
+
+/// The username configuration that the limits of a handle carry is the one its commands run with:
+/// a list of reserved names of the client refuses its own name, and a handle with the standard
+/// configuration publishes that name.
+#[tokio::test]
+async fn the_username_configuration_of_the_limits_is_the_one_the_commands_run_with() {
+    Box::pin(within(async {
+        let (home, script) = (Home::new(), Script::new());
+        script.serve_names();
+        let limits =
+            HandleLimits::default().with_usernames(UsernameConfig::new(["bobby"], 600).unwrap());
+        let reserving = start_with(limits, &home, &script).await;
+
+        let refused = reserving
+            .publish_username(
+                &network(b"public"),
+                &roles(),
+                "bobby",
+                PublicationState::FullHandleOnly,
+            )
+            .await;
+        let allowed = reserving
+            .publish_username(
+                &network(b"public"),
+                &roles(),
+                "pigeon",
+                PublicationState::FullHandleOnly,
+            )
+            .await;
+
+        assert!(
+            matches!(
+                refused,
+                Err(HandleError::Username(UsernameError::Refused(
+                    PublicationRefusal::ReservedName
+                )))
+            ),
+            "{refused:?}"
+        );
+        assert!(
+            matches!(allowed, Ok(UsernameOutcome::Published { .. })),
+            "the standard reserved list does not apply: {allowed:?}"
+        );
     }))
     .await;
 }
@@ -525,6 +583,106 @@ async fn a_rename_of_a_withdrawn_name_is_refused_for_want_of_a_published_name() 
             "{renamed:?}"
         );
         assert_eq!(scene.script.names.requests(), sent, "nothing was sent");
+    }))
+    .await;
+}
+
+/// A handle over `home` whose profile reads `clock` as the wall clock, so a test moves the days.
+async fn start_on(clock: &ManualClock, home: &Home, script: &Arc<Script>) -> Handle {
+    let (path, wall_clock) = (home.path(), clock.wall_clock());
+    let handle = Handle::spawn_on(
+        runtime(),
+        HandleLimits::default(),
+        Arc::new(SystemClock),
+        Net(Arc::clone(script)),
+        move || {
+            Profile::open_or_create_in(
+                &path,
+                PASSWORD,
+                pigeon_crypto::mothers::provisioning_a(),
+                &ProfileEnvironment::for_open().with_wall_clock(wall_clock),
+            )
+        },
+    )
+    .await
+    .unwrap();
+    track(&handle);
+    handle
+}
+
+async fn renew(handle: &Handle) -> Result<UsernameOutcome, HandleError> {
+    within(handle.renew_username_if_due(&network(b"public"), &roles())).await
+}
+
+#[tokio::test]
+async fn a_username_is_renewed_at_60_days_and_not_before_and_the_status_says_when() {
+    Box::pin(within(async {
+        let (home, script) = (Home::new(), Script::new());
+        script.serve_names();
+        let started = now();
+        let clock = ManualClock::at_unix_secs(started);
+        let handle = start_on(&clock, &home, &script).await;
+        let (public, roles) = (network(b"public"), roles());
+        assert_eq!(
+            renew(&handle).await.unwrap(),
+            UsernameOutcome::Unchanged,
+            "no name yet"
+        );
+        assert_eq!(Script::count(&script.directory_connects), 0);
+        within(handle.publish_username(&public, &roles, "alice", PublicationState::FindableByName))
+            .await
+            .unwrap();
+        let dialled = Script::count(&script.directory_connects);
+        let shown = within(handle.username_status(&public))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(shown.renewal_due_at, Some(started + 60 * DAY));
+
+        clock.advance(std::time::Duration::from_secs(60 * DAY - 1));
+        assert_eq!(renew(&handle).await.unwrap(), UsernameOutcome::Unchanged);
+        assert_eq!(
+            Script::count(&script.directory_connects),
+            dialled,
+            "not due: no dial"
+        );
+        assert_eq!(script.names.total(), 2);
+
+        clock.advance(std::time::Duration::from_secs(1));
+        let renewed = renew(&handle).await.unwrap();
+
+        let UsernameOutcome::Published { results } = renewed else {
+            panic!("a renewal was sent: {renewed:?}");
+        };
+        assert_eq!(kind_of(&results), [IndexKind::FullHandle, IndexKind::Name]);
+        assert_eq!(script.names.total(), 4);
+        let shown = within(handle.username_status(&public))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(shown.renewal_due_at, Some(started + 120 * DAY));
+    }))
+    .await;
+}
+
+#[tokio::test]
+async fn a_removed_device_renews_nothing_and_dials_no_node() {
+    Box::pin(within(async {
+        let scene = LinkScene::of(Device::Removed, std::time::Duration::ZERO).await;
+        scene.script.serve_names();
+
+        let renewed = within(
+            scene
+                .handle
+                .renew_username_if_due(&network(b"public"), &roles()),
+        )
+        .await;
+
+        assert!(
+            matches!(renewed, Err(HandleError::Sdk(SdkError::OwnDeviceRemoved))),
+            "{renewed:?}"
+        );
+        assert_eq!(Script::count(&scene.script.directory_connects), 0);
     }))
     .await;
 }

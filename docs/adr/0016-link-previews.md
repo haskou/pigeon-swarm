@@ -8,8 +8,7 @@
   - creating previews is on by default and the user can turn it off (O1, closed).
 
   Everything else below (every number, field, default and option) is proposed and needs a decision. No code follows
-  from this note, except the proposed link-preview role of the image crate (ADR 0017 section 2.4,
-  `ReceivedRole::LinkPreview`), which nothing calls. What it relies on exists: the image decoding policy is ADR 0017 (Accepted), and the payload
+  from this note. What it relies on exists: the image decoding policy is ADR 0017 (Accepted), and the payload
   envelope is built (`crates/proto/src/payload_envelope.rs`) but has no preview kind yet (O7).
 - Date: 2026-10-24
 - Rules this note relies on: image decoding, ADR 0017 sections 2.1 (IC1, IC4, IC6) and 2.4, and the profile image
@@ -27,6 +26,7 @@ Amended 2026-10-24: written; reworked with the address list, URL form, pinning, 
 Amended 2026-10-30: O1 closed (decided on 2026-10-24).
 Amended 2026-11-16: standard form; decided values cited.
 Amended 2026-12-05: status, citations and open points follow ADR 0017 and the code; no value changed.
+Amended 2026-12-05: section 2.5: no received link-preview role exists in ADR 0017 or the code until O4 is decided; the proposed values stay proposed here.
 
 ## 1. Context
 
@@ -208,7 +208,7 @@ site.
 
 - **Sender.** Fetches the picture under every rule of 2.2; downloads it (own time cap, proposed
   2 MiB download cap, not retried); decodes it in Rust, scales it down and **re-encodes** it into the one format
-  that travels. Proposed: the format of the profile thumbnails (WebP, lossy VP8 only, the simple form of ADR 0017 section 2.4), a box of at most 320 x 320 pixels and at most **12 KiB**, the same size as an avatar thumbnail (the link-preview role of the table in ADR 0017 section 2.4, also proposed). Metadata is
+  that travels. Proposed: the format of the profile thumbnails (WebP, lossy VP8 only, the simple form of ADR 0017 section 2.4), a box of at most 320 x 320 pixels and at most **12 KiB**, the same size as an avatar thumbnail. These values are open (O4): no received link-preview role exists in ADR 0017 section 2.4 or in `crates/image` until O4 is decided. Metadata is
   dropped because the bytes are rebuilt. A picture that fails any step is left out and the preview goes without it.
 - **Requirements on the decoder (the numbers are ADR 0017's).** The transfer cap is not enough, because a small
   file can decode to a huge picture. The decoder must enforce an **allocation limit on decoded bytes itself**, not

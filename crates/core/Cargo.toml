@@ -16,7 +16,7 @@ workspace = true
 # crate.
 [dependencies]
 pigeon-crypto = { workspace = true }
-pigeon-image = { path = "../image" }
+pigeon-image = { workspace = true }
 pigeon-proto = { workspace = true }
 thiserror = { workspace = true }
 zeroize = { workspace = true }

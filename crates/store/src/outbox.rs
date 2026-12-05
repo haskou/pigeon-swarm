@@ -17,8 +17,6 @@
 //! of a copy read by its message id alone. The generic
 //! writers of the database refuse the prefix; only this module writes it.
 
-use crate::error::{OutboxError, StoreError};
-
 mod address_rows;
 mod by_id;
 mod copy;
@@ -43,20 +41,4 @@ pub use queue::{
 };
 pub use terminal::TerminalRecord;
 
-/// Refuses a record name in the namespace of the outbox.
-///
-/// A generic writer that could store `outbox.q.v1.…` could queue chosen bytes
-/// for a contact's device. The public writers of `Database` and `Transaction`
-/// call this first; the crate-private `RawRecords` does not, and only this
-/// module writes these names. The comparison is byte-exact.
-///
-/// # Errors
-///
-/// [`OutboxError::ReservedRecordName`].
-pub(crate) fn refuse_reserved_name(name: &str) -> Result<(), StoreError> {
-    if name.starts_with(names::RESERVED_PREFIX) {
-        Err(OutboxError::ReservedRecordName.into())
-    } else {
-        Ok(())
-    }
-}
+pub(crate) use names::RESERVED_PREFIX;

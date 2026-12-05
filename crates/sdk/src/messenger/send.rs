@@ -1,27 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Sending a message to a contact card (ADR 0021 sections 2.5, 2.7, 2.13; ADR 0011 section 2.6). A
-//! card names an account and its nodes: the first holds the mailbox, the others are intro nodes.
-//! Per send:
-//! 1. The claimed account is proven: the `IdentityDoc` of the first intro node that answers must
-//!    name it; only then is the `DeviceList` fetched and stored and the recipient becomes a
-//!    correspondent. An identity change found there refuses a verified contact
+//! Sending a message to a contact card (ADR 0021 sections 2.5, 2.7, 2.13, 2.15; ADR 0011 section
+//! 2.6). A card names an account and its nodes: the first holds the mailbox, the others are intro
+//! nodes. Per send:
+//! 1. The `IdentityDoc` of the first intro node that answers must name the claimed account; only
+//!    then is the `DeviceList` stored. An identity change refuses a verified contact
 //!    ([`SdkError::VerifiedIdentityChanged`]) and warns for an unverified one.
-//! 2. Each active device gets its own message, sealed by the profile (R1 to R4). A held grant gets
-//!    a `Put`; only `DENIED` starts the recovery (read the own mailbox once, `Put` again if the
-//!    grant changed, then the intro queue), any other failure is a retryable [`Delivery::Failed`].
-//!    A device without a grant gets an intro blob (16 KiB at least), node by node in card order;
-//!    none took it: [`DeviceUnreachable`] or `Failed`.
-//! 3. A text for which some device got a queued copy (a `Put` or an intro blob a node took, or a
-//!    copy the outbox keeps to send again) is written once to the local chat history of the account
-//!    the node proved. A failed write is only reported ([`SendReport::history_error`]): the send
-//!    happened, so it is never an error of the send.
+//! 2. Each active device gets its own sealed message: a `Put` when a grant is held (a `DENIED`
+//!    starts the recovery of ADR 0021 section 2.15, then the intro queue; any other failure is a
+//!    retryable [`Delivery::Failed`]), else an intro blob, node by node in card order.
+//! 3. A text that some device got a copy of is written once to the local chat history; a failed
+//!    write is only reported ([`SendReport::history_error`]).
 //!
-//! Every copy a send seals is stored in the transaction that stores its session row, and a copy
-//! that no node took stays queued and is sent again ([`Messenger::resend_queued`], module `outbox`).
-//!
-//! No log line or error carries a message, blob, grant or card address. Further reasoning: ADR 0021
-//! section 2.15.
+//! Every copy is stored with its session row; one no node took stays queued and is sent again
+//! ([`Messenger::resend_queued`]). No log line or error carries a message, blob, grant or address.
 
+mod answers;
 mod copies;
 mod fanout;
 mod outbox;

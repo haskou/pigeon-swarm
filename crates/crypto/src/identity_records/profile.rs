@@ -4,9 +4,9 @@
 //!
 //! An original is stored outside the record and named by
 //! [`ImageReference`]: SHA-256 over the stored bytes, their length and their
-//! format. The signature covers the reference, so [`image_reference`] (for
-//! the publisher) and [`original_matches`] (for a reader that fetched the
-//! bytes) are the two ends of that binding.
+//! format, which is WebP only. The signature covers the reference, so
+//! [`image_reference`] (for the publisher) and [`original_matches`] (for a
+//! reader that fetched the bytes) are the two ends of that binding.
 
 use std::fmt;
 
@@ -161,8 +161,9 @@ impl VerifiedProfile {
 
 /// The descriptor of `original`: its SHA-256 and exact length, with the
 /// `format` and the size the publisher declares (decoding the image to check
-/// them is the client's). The slot's caps are checked when the
-/// `Profile` is signed.
+/// them is the client's). [`ImageFormat`] holds only WebP, so no PNG or JPEG
+/// reference can be built (ADR 0017 IC1). The slot's caps are checked when
+/// the `Profile` is signed.
 ///
 /// # Errors
 ///
@@ -212,7 +213,7 @@ impl RecordSigner<'_> {
     /// [`RecordError::WrongAccount`] when `replaces` is another account's
     /// profile; [`RecordError::Encoding`] for a display name, bio or thumbnail over its cap, text
     /// with a control character the rule refuses, a
-    /// thumbnail that is not WebP or not its slot's exact size, or an original
+    /// thumbnail that is not its slot's exact size, or an original
     /// descriptor outside its slot's caps;
     /// [`RecordError::Internal`] if a library refuses to sign.
     pub fn profile(

@@ -499,6 +499,38 @@ fn the_end_of_a_prefix_is_its_last_character_one_higher() {
     assert_eq!(prefix_end(""), None);
 }
 
+/// The one range helper of the store ends a dotted prefix at `/` and holds
+/// exactly the names that start with the prefix.
+#[test]
+fn the_range_of_a_dotted_prefix_ends_at_the_slash_and_holds_only_its_names() {
+    let (first, end) = crate::database::range_of_prefix("grant.v1.ab.");
+    assert_eq!(
+        (first.as_str(), end.as_str()),
+        ("grant.v1.ab.", "grant.v1.ab/")
+    );
+    for under in ["grant.v1.ab.", "grant.v1.ab.00", "grant.v1.ab.\u{10FFFF}"] {
+        assert!(first.as_str() <= under && under < end.as_str(), "{under}");
+    }
+    for outside in [
+        "grant.v1.ab",
+        "grant.v1.ab/",
+        "grant.v1.aba",
+        "grant.v1.ac.",
+    ] {
+        assert!(
+            outside < first.as_str() || outside >= end.as_str(),
+            "{outside}"
+        );
+    }
+}
+
+/// A prefix with no end has an empty range, so nothing is read or removed.
+#[test]
+fn the_range_of_a_prefix_with_no_end_is_empty() {
+    let (first, end) = crate::database::range_of_prefix("");
+    assert_eq!(first, end);
+}
+
 /// One call of the backend, with whether it needs an open transaction; `Ok`
 /// carries nothing, so a value it returned is never compared.
 type Operation = (

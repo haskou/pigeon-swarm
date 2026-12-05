@@ -19,20 +19,23 @@ use pigeon_crypto::session::record::{
 };
 use pigeon_proto::identity_records::MAX_DEVICE_ID;
 
+use crate::database::range_of_prefix;
 use crate::record_hex::unhex;
 
-/// Every name of the outbox starts with it; the generic writers refuse it.
-pub(super) const RESERVED_PREFIX: &str = "outbox.";
+/// Every name of the outbox starts with it; the generic writers and deleters
+/// refuse it.
+///
+/// A generic writer that could store `outbox.q.v1.…` could queue chosen bytes for
+/// a contact's device, and a generic delete could end a copy or free the id of a
+/// finished record. Only this module writes and removes these names. The
+/// comparison is byte-exact.
+pub(crate) const RESERVED_PREFIX: &str = "outbox.";
 
 /// The prefix of the name of a queued copy.
 pub(super) const QUEUED_PREFIX: &str = "outbox.q.v1.";
 
 /// The prefix of the name of a finished record.
 pub(super) const TERMINAL_PREFIX: &str = "outbox.t.v1.";
-
-/// The byte after `.`: the first name after every name that starts with a
-/// prefix ending in `.` has it in place of that `.`.
-const END_OF_RANGE: char = '/';
 
 /// The text of the id in a name.
 fn id_text(id: &MessageId) -> String {
@@ -68,37 +71,35 @@ pub(super) struct NameRange {
 }
 
 impl NameRange {
-    /// The range of every name that starts with `first`, which ends in `.`.
-    fn of_prefix(first: String) -> Self {
-        let mut end = first.clone();
-        end.pop();
-        end.push(END_OF_RANGE);
+    /// The range of every name that starts with `prefix`, which ends in `.`.
+    fn of_prefix(prefix: &str) -> Self {
+        let (first, end) = range_of_prefix(prefix);
         Self { first, end }
     }
 
     /// Every queued copy.
     pub(super) fn all_queued() -> Self {
-        Self::of_prefix(QUEUED_PREFIX.to_owned())
+        Self::of_prefix(QUEUED_PREFIX)
     }
 
     /// Every finished record.
     pub(super) fn all_terminal() -> Self {
-        Self::of_prefix(TERMINAL_PREFIX.to_owned())
+        Self::of_prefix(TERMINAL_PREFIX)
     }
 
     /// The queued copies of exactly one device address.
     pub(super) fn queued_address(address: &SessionRecordAddress) -> Self {
-        Self::of_prefix(format!("{QUEUED_PREFIX}{}.", address.as_str()))
+        Self::of_prefix(&format!("{QUEUED_PREFIX}{}.", address.as_str()))
     }
 
     /// The queued copies of one device key, under any device id.
     pub(super) fn queued_key(prefix: &SessionRecordKeyPrefix) -> Self {
-        Self::of_prefix(format!("{QUEUED_PREFIX}{}", prefix.as_str()))
+        Self::of_prefix(&format!("{QUEUED_PREFIX}{}", prefix.as_str()))
     }
 
     /// The queued copies of every device of one account.
     pub(super) fn queued_account(account: &AccountId) -> Self {
-        Self::of_prefix(format!(
+        Self::of_prefix(&format!(
             "{QUEUED_PREFIX}{}.",
             StoredAddressKey::account_part_of(account)
         ))

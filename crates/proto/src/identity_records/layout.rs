@@ -120,8 +120,6 @@ fn push_reference(message: &mut Vec<u8>, reference: Option<&ImageReference>) {
 /// The layout byte of an image format (equal to its protobuf value).
 pub(super) const fn image_format_byte(format: ImageFormat) -> u8 {
     match format {
-        ImageFormat::Png => 0x01,
-        ImageFormat::Jpeg => 0x02,
         ImageFormat::Webp => 0x03,
     }
 }

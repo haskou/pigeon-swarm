@@ -39,8 +39,7 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
         | StoreError::Prekey(PrekeyError::PrekeyIdOutOfRange)
         | StoreError::Session(SessionError::SessionRecordNotWritten) => Refusal::Permanent,
         StoreError::Session(
-            SessionError::ReservedRecordName
-            | SessionError::SessionRecordChanged
+            SessionError::SessionRecordChanged
             | SessionError::SeenBaseKeyMalformed
             | SessionError::SeenBaseKeyStored,
         )
@@ -131,12 +130,10 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             | HistoryError::HistoryMalformed
             | HistoryError::CursorOutOfRange
             | HistoryError::HistoryCounterOverflow
-            | HistoryError::ReservedRecordName
             | HistoryError::PageSizeOutOfRange,
         )
         | StoreError::Outbox(
-            OutboxError::ReservedRecordName
-            | OutboxError::OutboxFull(_)
+            OutboxError::OutboxFull(_)
             | OutboxError::CopyInvalid
             | OutboxError::AddressInvalid
             | OutboxError::RecordMalformed
@@ -147,6 +144,7 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
         | StoreError::Protection(_)
         | StoreError::Crypto(_)
         | StoreError::KeyRefused
+        | StoreError::ReservedRecordName
         | StoreError::NoEncryption
         | StoreError::BackendPolicyNotApplied(_)
         | StoreError::StorageMissingOrPresent

@@ -1329,6 +1329,8 @@ impl Default for kdf::UnlockBudget
 impl From<DirectoryError> for signature_gate::Gated<DirectoryError>
 impl From<FactorSourceError> for factor::FactorError
 impl From<HandleEntryError> for identity_records::handle_entry::Gated<HandleEntryError>
+impl From<HandleIndexKind> for handle::index_key::IndexKind
+impl From<IndexKind> for handle::index_key::HandleIndexKind
 impl From<RecordError> for signature_gate::Gated<RecordError>
 impl HeldSessions for session::first_message::Vec<Session>
 impl HeldSessions for session::stored::StoredSessions<'_>

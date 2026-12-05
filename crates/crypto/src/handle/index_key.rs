@@ -11,6 +11,8 @@
 //! canonical [`HandleName`], so one handle has one key; the hash input is at
 //! most 61 bytes (full-handle key) or 50 bytes (name key).
 
+use pigeon_proto::directory::HandleIndexKind;
+use pigeon_proto::directory::handle_limits::HANDLE_INDEX_KEY_BYTES;
 use pigeon_proto::handle_entry::{
     HANDLE_INDEX_KEY_PREFIX, HANDLE_NAME_KEY_PREFIX, HANDLE_SUFFIX_BYTES,
 };
@@ -20,7 +22,7 @@ use super::name::HandleName;
 use crate::account::AccountId;
 
 /// Length of an index key: a full SHA-256 output.
-pub const HANDLE_INDEX_KEY_LEN: usize = 32;
+pub const HANDLE_INDEX_KEY_LEN: usize = HANDLE_INDEX_KEY_BYTES;
 
 /// The suffix of `name#SUFFIX`: the first 10 bytes (80 bits) of the
 /// `AccountId`. Public data. How it is written (Crockford base32) is a
@@ -57,6 +59,27 @@ pub enum IndexKind {
     FullHandle,
     /// The name-only index, for a search by bare name.
     Name,
+}
+
+/// The index a wire kind names. The two impls are the one mapping between the
+/// two lists, each an exhaustive match: a third kind fails to compile here.
+impl From<HandleIndexKind> for IndexKind {
+    fn from(kind: HandleIndexKind) -> Self {
+        match kind {
+            HandleIndexKind::FullHandle => Self::FullHandle,
+            HandleIndexKind::Name => Self::Name,
+        }
+    }
+}
+
+/// The wire kind of an index.
+impl From<IndexKind> for HandleIndexKind {
+    fn from(kind: IndexKind) -> Self {
+        match kind {
+            IndexKind::FullHandle => Self::FullHandle,
+            IndexKind::Name => Self::Name,
+        }
+    }
 }
 
 /// A storage key of a `HandleEntry`, with the index it belongs to. Public data.
@@ -158,6 +181,17 @@ mod tests {
             key,
             HandleIndexKey::received(IndexKind::FullHandle, *key.as_bytes())
         );
+    }
+
+    #[test]
+    fn each_index_kind_maps_to_its_own_wire_kind_and_back() {
+        for (index, wire) in [
+            (IndexKind::FullHandle, HandleIndexKind::FullHandle),
+            (IndexKind::Name, HandleIndexKind::Name),
+        ] {
+            assert_eq!(HandleIndexKind::from(index), wire);
+            assert_eq!(IndexKind::from(wire), index);
+        }
     }
 
     #[test]

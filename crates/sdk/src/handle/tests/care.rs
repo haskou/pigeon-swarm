@@ -206,6 +206,15 @@ fn username_rows() -> Vec<Row> {
             Care::Whole,
         ),
         (
+            "RenewUsernameIfDue",
+            Command::Username(UsernameCommand::Renew {
+                network: Slot::new(network.clone()),
+                roles: Slot::new(roles.clone()),
+                reply: Reply::channel().0,
+            }),
+            Care::Whole,
+        ),
+        (
             "UsernameStatus",
             Command::Username(UsernameCommand::Status {
                 network: Slot::new(network.clone()),
@@ -516,7 +525,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 43, "one row per command");
+    assert_eq!(table.len(), 44, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }

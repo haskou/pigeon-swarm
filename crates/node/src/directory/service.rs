@@ -19,10 +19,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::handle::index_key::IndexKind;
 use pigeon_proto::directory::limits::fits_record_field;
 use pigeon_proto::directory::{
-    DeviceBundle, DirectoryRequest, DirectoryResponse, ErrorCode, HandleIndexKind, RecordKind,
+    DeviceBundle, DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind,
 };
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
@@ -73,14 +72,6 @@ impl ClientIdentityDocs {
 
     fn has_document(&self, account_id: &[u8; ACCOUNT_ID_BYTES]) -> Result<bool, RecordStoreError> {
         self.0.has_document(account_id)
-    }
-}
-
-/// The index of the pure types of `pigeon-crypto` that a wire index kind names.
-const fn index_kind_of(kind: HandleIndexKind) -> IndexKind {
-    match kind {
-        HandleIndexKind::FullHandle => IndexKind::FullHandle,
-        HandleIndexKind::Name => IndexKind::Name,
     }
 }
 
@@ -185,7 +176,7 @@ impl DirectoryService {
             } => self
                 .handles
                 .publish(&HandlePublish {
-                    index_kind: index_kind_of(index_kind),
+                    index_kind: index_kind.into(),
                     network_id: &network_id,
                     index_key,
                     record: &record,

@@ -18,12 +18,17 @@
 //! [`UsernameError::RenameIncomplete`] and gives the rename time back; a lost
 //! answer does not.
 //!
-//! The node is reached through [`HandleNode`]. Nothing here checks a signature of
+//! [`Profile::renew_username_if_due`] is the same path for the expiry of spec 3.6.5: the
+//! interrupted step first, then, when the oldest entry a node holds is `renew_after_days`
+//! old, one entry under every key the name holds, signed and kept like any step.
+//!
+//! The node is reached through [`UsernameNode`]. Nothing here checks a signature of
 //! another account except what [`verify_served`] reads back.
 
 mod config;
 mod outcome;
 mod read;
+mod renewal;
 mod served;
 mod steps;
 
@@ -37,9 +42,9 @@ use pigeon_core::handle_publication::{
 use pigeon_crypto::clock::MaybeSend;
 use pigeon_crypto::handle::index_key::{HandleIndexKey, IndexKind};
 use pigeon_proto::directory::HandlePublishOutcome;
-use pigeon_proto::directory::handle_limits::MAX_ACCOUNTS_PER_NAME_KEY;
+use pigeon_proto::directory::handle_limits::{HANDLE_INDEX_KEY_BYTES, MAX_ACCOUNTS_PER_NAME_KEY};
 use pigeon_proto::handle_entry::HandleKind;
-use pigeon_proto::identity_records::NetworkId;
+use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
 use pigeon_store::error::StoreError;
 use pigeon_store::own_handles::{self, OwnHandle};
 
@@ -54,14 +59,14 @@ use super::{Profile, wall_clock::unix_seconds};
 use crate::error::TransportError;
 
 /// The way to a node's handle store.
-pub trait HandleNode: Send {
+pub trait UsernameNode: Send {
     /// Publishes the signed `record` under `index_key` of `kind` in `network`;
     /// returns what the node did with it.
     fn publish_handle(
         &mut self,
         kind: IndexKind,
         network: &NetworkId,
-        index_key: [u8; 32],
+        index_key: [u8; HANDLE_INDEX_KEY_BYTES],
         record: &[u8],
     ) -> impl Future<Output = Result<HandlePublishOutcome, TransportError>> + MaybeSend;
 
@@ -69,15 +74,15 @@ pub trait HandleNode: Send {
     fn lookup_handle(
         &mut self,
         network: &NetworkId,
-        index_key: [u8; 32],
+        index_key: [u8; HANDLE_INDEX_KEY_BYTES],
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + MaybeSend;
 
     /// One page of the records under a name key, after the account `after`.
     fn search_handles(
         &mut self,
         network: &NetworkId,
-        name_key: [u8; 32],
-        after: Option<[u8; 32]>,
+        name_key: [u8; HANDLE_INDEX_KEY_BYTES],
+        after: Option<[u8; ACCOUNT_ID_BYTES]>,
     ) -> impl Future<Output = Result<HandlesPage, TransportError>> + MaybeSend;
 }
 
@@ -90,7 +95,7 @@ impl Profile {
     /// # Errors
     /// [`UsernameError`]. A step whose request failed stays kept as signed and a
     /// new call sends it again before anything else.
-    pub async fn publish_username<N: HandleNode>(
+    pub async fn publish_username<N: UsernameNode>(
         &self,
         account: &Account,
         network: &NetworkId,
@@ -99,19 +104,7 @@ impl Profile {
         node: &mut N,
     ) -> Result<UsernameOutcome, UsernameError> {
         let now = unix_seconds(&*self.wall_clock).map_err(UsernameError::Clock)?;
-        let mut own = own_handles::load(&self.database, network)?;
-        let mut results = Vec::new();
-        if own.as_ref().is_some_and(|held| held.pending().is_some())
-            && let Some(interrupted) = own.take()
-        {
-            let ends_a_rename = steps::is_rename_entry(&interrupted);
-            let sent = self
-                .send_pending(account, network, interrupted, node)
-                .await?;
-            own = Some(sent.own);
-            ensure_held(&sent.results, ends_a_rename)?;
-            results.extend(sent.results);
-        }
+        let (mut own, mut results) = self.resume_interrupted(account, network, node).await?;
         let rules = config.rules();
         let usable = UsableTimes::of(own.as_ref(), now, &rules);
         let steps = match plan(
@@ -140,11 +133,39 @@ impl Profile {
         Ok(UsernameOutcome::Published { results })
     }
 
+    /// Sends the step an earlier call left kept, with its signed bytes, before anything else is
+    /// planned. Returns the record as it stands and the answers of that send.
+    ///
+    /// # Errors
+    /// [`UsernameError`] when the store fails, a request fails or a key refuses the step.
+    async fn resume_interrupted<N: UsernameNode>(
+        &self,
+        account: &Account,
+        network: &NetworkId,
+        node: &mut N,
+    ) -> Result<(Option<OwnHandle>, Vec<KeyOutcome>), UsernameError> {
+        let mut own = own_handles::load(&self.database, network)?;
+        let mut results = Vec::new();
+        if own.as_ref().is_some_and(|held| held.pending().is_some())
+            && let Some(interrupted) = own.take()
+        {
+            let ends_a_rename = steps::is_rename_entry(&interrupted);
+            let sent = self
+                .send_pending(account, network, interrupted, node)
+                .await?;
+            own = Some(sent.own);
+            ensure_held(&sent.results, ends_a_rename)?;
+            results.extend(sent.results);
+        }
+        Ok((own, results))
+    }
+
     /// Before the first withdrawal of a rename: reads the new name key and stops
-    /// when it is full (by the capacity the node reports, at most 32 accounts
-    /// besides this one), so the old name is not given up for nothing. Two
-    /// publishers can still race, which ends as `RenameIncomplete`.
-    async fn check_room<N: HandleNode>(
+    /// when it is full (by the capacity the node reports, at most
+    /// `MAX_ACCOUNTS_PER_NAME_KEY` accounts besides this one), so the old name
+    /// is not given up for nothing. Two publishers can still race, which ends
+    /// as `RenameIncomplete`.
+    async fn check_room<N: UsernameNode>(
         &self,
         account: &Account,
         network: &NetworkId,

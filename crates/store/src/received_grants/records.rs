@@ -10,6 +10,7 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox_id::{MAILBOX_ID_BYTES, MailboxId};
 
 use super::SenderDeviceAddress;
+use crate::database::range_of_prefix;
 use crate::error::{MailboxError, StoreError};
 use crate::mailbox_names::{PUBLIC_LEN, SEALED_LEN, VERSION_LEN, network_from_hex, network_hex};
 
@@ -22,16 +23,13 @@ const GRANT_FORMAT: u8 = 2;
 pub(super) const GRANT_PREFIX: &str = "grant.v1.";
 /// The character that ends the sender address in a record name.
 const END_OF_SENDER: char = '.';
-/// The character right after [`END_OF_SENDER`] in byte order: the first name
-/// after every grant of one sender has it in its place.
-const END_OF_SENDER_RANGE: char = '/';
 /// Length of a grant record: format, mailbox id, version, the public half, the
 /// sealed received key.
 const GRANT_RECORD_LEN: usize = 1 + MAILBOX_ID_BYTES + VERSION_LEN + PUBLIC_LEN + SEALED_LEN;
 
 /// The name of the record of the grant from `sender` for `network`.
 pub(super) fn grant_name(sender: &SenderDeviceAddress, network: &NetworkId) -> String {
-    sender_part(sender, END_OF_SENDER) + &network_hex(network)
+    sender_prefix(sender) + &network_hex(network)
 }
 
 /// The names of every grant of `sender`, in every network: from the first,
@@ -39,16 +37,13 @@ pub(super) fn grant_name(sender: &SenderDeviceAddress, network: &NetworkId) -> S
 /// The dot ends the address, so no grant of another sender, whose address
 /// differs in some digit, sorts inside the range.
 pub(super) fn sender_range(sender: &SenderDeviceAddress) -> (String, String) {
-    (
-        sender_part(sender, END_OF_SENDER),
-        sender_part(sender, END_OF_SENDER_RANGE),
-    )
+    range_of_prefix(&sender_prefix(sender))
 }
 
-/// The prefix, the address of `sender` and `end`: the part of a record name up
-/// to the network.
-fn sender_part(sender: &SenderDeviceAddress, end: char) -> String {
-    format!("{GRANT_PREFIX}{}{end}", sender.as_str())
+/// The prefix, the address of `sender` and the dot: the part of a record name
+/// up to the network.
+fn sender_prefix(sender: &SenderDeviceAddress) -> String {
+    format!("{GRANT_PREFIX}{}{END_OF_SENDER}", sender.as_str())
 }
 
 /// The sender and network a grant record name stands for.

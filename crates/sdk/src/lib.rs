@@ -84,6 +84,7 @@ mod test_signing;
 mod test_type_probes;
 #[cfg(test)]
 mod test_wait;
+mod text_display;
 mod verified_own_list;
 
 /// The number of display groups the 64 seed characters are split into (ADR 0001 section 2.14,
@@ -148,4 +149,5 @@ pub use recovery::{Recovered, RecoveryCandidate, RecoveryError, begin_recovery};
 pub use registration::{PendingRotation, RotationRetryCause};
 pub use revocation::{RevocationError, Revoked};
 pub use size_class::SizeClass;
+pub use text_display::{escape_for_terminal, lowercase_hex};
 pub use verified_own_list::VerifiedOwnList;

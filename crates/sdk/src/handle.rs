@@ -102,7 +102,9 @@ impl Handle {
     /// dial the node of a code and the directory of step four with the one connector.
     ///
     /// # Errors
-    /// [`HandleError::Spawn`] when the thread or its runtime cannot start;
+    /// [`HandleError::UsernameConfig`] when the standard configuration of the usernames is not
+    /// valid (nothing started); [`HandleError::Spawn`] when the thread or its runtime cannot
+    /// start;
     /// [`HandleError::OpenFailed`] when `open` fails (the thread ended, nothing leaks);
     /// [`HandleError::Sdk`] when no messenger can be made over the profile;
     /// [`HandleError::ActorPanicked`] when `open` or the connector panicked before the answer.
@@ -137,6 +139,7 @@ impl Handle {
         C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
         F: FnOnce() -> Result<Profile, ProfileError> + Send + 'static,
     {
+        let usernames = limits.resolve_usernames()?;
         let (commands, queue) = mpsc::channel(limits.queue_depth());
         let (returns, returned) = mpsc::unbounded_channel();
         let (shared, shutdown, end) = lifecycle();
@@ -149,6 +152,7 @@ impl Handle {
             shutdown,
             end,
             opened,
+            usernames,
         };
         std::thread::Builder::new()
             .name(OWNER_THREAD_NAME.to_owned())

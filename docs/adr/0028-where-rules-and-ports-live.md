@@ -1089,7 +1089,8 @@ and the send permit are the ones of the messenger, and the error is the one it r
 | `add_contact_from_entry` | `Messenger::add_contact_from_entry`: the entry of a username lookup names an account and no node, so the one add path of a card runs over the directory node of the roles (`roles.named()`, class N); the keys of the served `IdentityDoc` must hash to the account of the entry, and a failure is `HandleError::Sdk` with `PeerRecord`; no second check exists |
 | `publish_username` | `Profile::publish_username` over the directory node of the roles, with the account of this device, which the thread unseals for the call and never hands out; a removed device is refused before any node is dialled. The typed name is made canonical at the call (`HandleError::UsernameName`, nothing queued); the library's refusals (reserved name, `RenameTooSoon`, a node answer such as `KeyFull`, `Stale` or `AccountCapReached`) are `HandleError::Username` and carry no key, account or name |
 | `withdraw_username`, `rename_username` | `Profile::publish_username` with what the store holds: a withdrawal is the held name in the state not published (nothing held: `Unchanged`, no node dialled), a rename is the new name in the held state (nothing published: `HandleError::NoUsername`); the store is read on the owner thread when the command runs, so no other command changes it between, and a rename keeps the library's limit of one per 24 hours |
-| `username_status` | `Profile::own_username` reduced to a `UsernameStatus` (name, state, the time from which a rename is allowed, whether a signed step is still to send); it reads the store and asks no node |
+| `renew_username_if_due` | `Profile::renew_username_if_due` over the directory node of the roles, with the account of this device, which the thread unseals for the call and never hands out: the step an earlier call left kept goes first, then one entry for the held name under every key it holds when the oldest held entry is `renew_after_days` old (`Unchanged` otherwise); a removed device is refused, and a call with no kept step and no renewal due dials no node |
+| `username_status` | `Profile::own_username` reduced to a `UsernameStatus` (name, state, the time from which a rename is allowed, the time from which the name is renewed, whether a signed step is still to send); it reads the store and asks no node |
 | `find_username`, `search_usernames` | `Profile::lookup_handle` and `Profile::search_handles` over the same node; reads, so they may be cut short (`Care::Interruptible`); each record is verified before it is shown, a search reads at most four pages |
 | `contact_trust`, `contact_safety_number`, `verify_contact`, `reconfirm_contact` | the `Profile` method of that name, with the account of this device, which the thread unseals for the call and never hands out; none asks a node. The number the user typed is a `TypedSafetyNumber`, a `wire_secret` type, so no log line prints a digit; a wrong number writes nothing and the refusal (`HandleError::Trust`) carries no digit |
 | `publish_inbox` | `Messenger::publish_inbox`; the `Receiver` it returns stays on the thread and the caller gets a `ReceiverId` |
@@ -1201,7 +1202,8 @@ An awaited send would let every waiter hold its command outside the bound, and t
 into a waiter; `try_send` is what makes the bound hard. A deeper queue adds no throughput because execution is serial.
 
 **Caller cancels.** Each command is `Whole` or `Interruptible`, and the one function `Command::care` says which (its table
-is a test). `Interruptible` ones (`poll`, `poll_linking`, `receive`, `run_due_rotations`, `fetch_contact_profile`, `link_offer`) are dropped when
+is a test). `Interruptible` ones (`poll`, `poll_linking`, `receive`, `run_due_rotations`, `fetch_contact_profile`, `link_offer`: 6 in
+`Command::care`, plus `find_username` and `search_usernames`: 2 in `UsernameCommand::care`) are dropped when
 the caller drops
 its future or when the handle shuts down. A rotation run that is cut resumes at the next run
 (`messenger/rotation_run/driver.rs`), so
@@ -1210,8 +1212,10 @@ a close never waits for every correspondent. `Whole` ones (`send`, `accept`, `ad
 `contact_safety_number`, `verify_contact`, `reconfirm_contact`, `rotation_status`, `start_own_list_recheck`,
 `stop_own_list_recheck`, `link_confirm`, `link_send`, `link_confirm_account_number`, `link_apply_reply`,
 `linking_status`, `cancel_linking`, `last_mailbox_error`, `last_intro_error`, `close_receiver`, `history_page`,
-`delete_conversation`, `outbox_state` and `resend_queued`: 30 in all, as the
-`match` of `Command::care` in `handle/command.rs` lists them) run to the end whether or not anyone waits, and their
+`delete_conversation`, `outbox_state` and `resend_queued`: 30, as the
+`match` of `Command::care` in `handle/command.rs` lists them; and `publish_username`, `withdraw_username`,
+`rename_username`, `renew_username_if_due`, `username_status` and `add_contact_from_entry`: 6, as the `match` of `UsernameCommand::care` in
+`handle/username_command.rs` lists them; `Command::care` passes that group on) run to the end whether or not anyone waits, and their
 reply is discarded when nobody waits (a `publish_inbox` whose caller left closes its
 receiver, see "Receiver ids"): a message half sent whose outcome nobody can learn is worse than a finished one. One
 `Whole` command asks once whether it may still go on: `link_send`, after the gate and before anything is put (see
@@ -1341,7 +1345,7 @@ construction: the `HistoryKey` of ADR 0019 is for swarm objects and is not used.
 
 The names use lower-case hex of a fixed width and are computed, never parsed back, so one message has one name. The prefix
 `history.` is reserved: the generic writers and deleters of `Database` and `Transaction` refuse it
-(`HistoryError::ReservedRecordName`), and only the history module writes and removes it, through the crate-private
+(`StoreError::ReservedRecordName`), and only the history module writes and removes it, through the crate-private
 `RawRecords`. Nothing else is stored: no envelope, padding,
 ciphertext, blob, session or ratchet state, grant, prekey, key or sender device id.
 

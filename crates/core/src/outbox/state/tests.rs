@@ -3,17 +3,18 @@
 
 use super::*;
 
-const TERMINALS: [DeliveryState; 7] = [
+const TERMINALS: [DeliveryState; 8] = [
     DeliveryState::Sent,
     DeliveryState::Failed(FailureReason::Expired),
     DeliveryState::Failed(FailureReason::Unreachable),
+    DeliveryState::Failed(FailureReason::Superseded),
     DeliveryState::Dropped(DropReason::Revoked),
     DeliveryState::Dropped(DropReason::AccountSealed),
     DeliveryState::Dropped(DropReason::DeviceNotActive),
     DeliveryState::Dropped(DropReason::ContactGone),
 ];
 
-const ENDING_TRIGGERS: [(Trigger, DeliveryState); 7] = [
+const ENDING_TRIGGERS: [(Trigger, DeliveryState); 8] = [
     (Trigger::NodeAccepted, DeliveryState::Sent),
     (
         Trigger::AgeLimit,
@@ -24,19 +25,23 @@ const ENDING_TRIGGERS: [(Trigger, DeliveryState); 7] = [
         DeliveryState::Failed(FailureReason::Unreachable),
     ),
     (
-        Trigger::Revoked,
+        Trigger::Superseded,
+        DeliveryState::Failed(FailureReason::Superseded),
+    ),
+    (
+        Trigger::Dropped(DropReason::Revoked),
         DeliveryState::Dropped(DropReason::Revoked),
     ),
     (
-        Trigger::DeviceNotActive,
+        Trigger::Dropped(DropReason::DeviceNotActive),
         DeliveryState::Dropped(DropReason::DeviceNotActive),
     ),
     (
-        Trigger::AccountSealed,
+        Trigger::Dropped(DropReason::AccountSealed),
         DeliveryState::Dropped(DropReason::AccountSealed),
     ),
     (
-        Trigger::ContactGone,
+        Trigger::Dropped(DropReason::ContactGone),
         DeliveryState::Dropped(DropReason::ContactGone),
     ),
 ];
@@ -155,21 +160,5 @@ fn only_queued_is_not_terminal() {
     assert!(!DeliveryState::Queued.is_terminal());
     for terminal in TERMINALS {
         assert!(terminal.is_terminal(), "{terminal:?}");
-    }
-}
-
-#[test]
-fn each_drop_reason_names_the_trigger_that_drops_for_it() {
-    for reason in [
-        DropReason::Revoked,
-        DropReason::AccountSealed,
-        DropReason::DeviceNotActive,
-        DropReason::ContactGone,
-    ] {
-        assert_eq!(
-            transition(Some(DeliveryState::Queued), reason.trigger()),
-            Ok(Some(DeliveryState::Dropped(reason))),
-            "{reason:?}"
-        );
     }
 }

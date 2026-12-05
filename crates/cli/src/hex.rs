@@ -1,19 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Lowercase hexadecimal for the public identifiers the CLI prints and reads
-//! (network ids, account ids). Never used for a secret.
-
-use std::fmt::Write as _;
-
-/// The lowercase hexadecimal of `bytes`.
-pub fn encode(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .fold(String::with_capacity(bytes.len() * 2), |mut text, byte| {
-            // Writing to a `String` cannot fail.
-            let _ = write!(text, "{byte:02x}");
-            text
-        })
-}
+//! Hexadecimal text the CLI reads (network ids, account ids), either case. It
+//! writes none: the one lower-case writer is `pigeon_sdk::lowercase_hex`.
 
 /// Why a hexadecimal text was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -55,10 +42,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bytes_round_trip_through_the_text() {
+    fn the_text_the_sdk_writes_is_read_back() {
         let bytes = [0x00, 0x0f, 0xa5, 0xff];
-        assert_eq!(encode(&bytes), "000fa5ff");
-        assert_eq!(decode("000fa5ff"), Ok(bytes.to_vec()));
+        assert_eq!(
+            decode(&pigeon_sdk::lowercase_hex(&bytes)),
+            Ok(bytes.to_vec())
+        );
     }
 
     #[test]

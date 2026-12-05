@@ -85,6 +85,13 @@ pub enum StoreError {
     /// A file-system failure; carries the error kind only.
     #[error("file system error: {0:?}")]
     Io(std::io::ErrorKind),
+    /// A generic writer or deleter of the database was given a name in a
+    /// namespace that only its own module writes: the sessions table, the chat
+    /// history or the outbox (a deleter: the history and the outbox only).
+    /// Nothing was written or removed. The error carries neither the name nor
+    /// the value (ADR 0011 section 2.6).
+    #[error("the record name is reserved for a table of the store")]
+    ReservedRecordName,
     /// The format record of the profile database.
     #[error(transparent)]
     ProfileFormat(#[from] ProfileFormatError),

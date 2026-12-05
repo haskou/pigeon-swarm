@@ -22,14 +22,14 @@ use pigeon_core::{
     payload::SizeClass,
 };
 use pigeon_crypto::{clock::Clock, identity_records::device_list::RemoteDevice};
-use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::received_grants::SenderDeviceAddress;
 
 use super::device_send::Sealed;
 use crate::{
     device_account::DeviceAccount,
     directory::DirectoryClient,
-    error::{SdkError, TransportError},
+    error::SdkError,
     port::DirectoryNode,
     profile::{
         Profile,
@@ -83,13 +83,13 @@ impl Profile {
             let Ok(permit) = self.refuse_sending_when_removed() else {
                 return;
             };
-            match node
+            let put = node
                 .put(grant.mailbox_id(), blob, grant.write_key(), permit.into())
-                .await
-            {
-                Ok(()) => return turn.stored(),
-                Err(SdkError::Transport(TransportError::Rejected(ErrorCode::Denied))) => {}
-                Err(_) => return,
+                .await;
+            match after_put(put) {
+                AfterPut::Stored => return turn.stored(),
+                AfterPut::IntroQueue => {}
+                AfterPut::Dropped => return,
             }
         }
         let Some(blob) = self
@@ -151,3 +151,26 @@ impl Profile {
         }
     }
 }
+
+/// What the answer does after its `Put`.
+#[derive(Debug, PartialEq, Eq)]
+enum AfterPut {
+    /// A node stored the blob: the answer is done.
+    Stored,
+    /// The node refused the grant with `DENIED`: the answer goes to the intro queue instead.
+    IntroQueue,
+    /// Any other failure: the answer is dropped and the next intro message retries.
+    Dropped,
+}
+
+/// Reads the outcome of the `Put` of an answer: only `DENIED` falls to the intro queue.
+fn after_put(put: Result<(), SdkError>) -> AfterPut {
+    match put {
+        Ok(()) => AfterPut::Stored,
+        Err(error) if error.is_denied() => AfterPut::IntroQueue,
+        Err(_) => AfterPut::Dropped,
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -6,28 +6,33 @@
 use pigeon_core::account::Account;
 use pigeon_core::error::CoreError;
 use pigeon_core::handle_publication::{
-    HandleStep, IndexKeys, PublicationState, Published, sign_step,
+    HandleStep, IndexKeys, PublicationState, Published, held_entries_from, sign_step,
 };
 use pigeon_crypto::handle::index_key::{HandleIndexKey, HandleSuffix, IndexKind};
 use pigeon_crypto::handle::name::HandleName;
 use pigeon_crypto::identity_records::handle_entry::HandleEntryRules;
+use pigeon_proto::directory::HandlePublishOutcome;
+use pigeon_proto::directory::handle_limits::HANDLE_INDEX_KEY_BYTES;
 use pigeon_proto::handle_entry::{HandleKind, SignedHandleEntry};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::error::{OwnRecordError, StoreError};
 use pigeon_store::own_handles::{self, OwnHandle, PendingStep};
 
-use super::{HandleNode, KeyOutcome, UsernameError};
+use super::{KeyOutcome, UsernameError, UsernameNode};
 use crate::profile::Profile;
 
-/// The two times of the own record that the next step may follow (spec 3.6.4, bound of
+/// The times of the own record that the next step may follow (spec 3.6.4, bound of
 /// `published_at`): each is what the store holds, or 0 when it is later than the clock plus the
-/// skew. The name time stays `Some` when the store has one, so a rename entry still reads as one.
+/// skew. The name time and the oldest entry time stay `Some` when the store has one, so a
+/// rename entry still reads as one and held entries still read as held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct UsableTimes {
     /// The `published_at` of the last record a node held.
     pub(super) floor: u64,
     /// The `published_at` of the entry that introduced the current name.
     pub(super) name_published_at: Option<u64>,
+    /// The oldest `published_at` among the entries a node holds.
+    pub(super) entries_from: Option<u64>,
 }
 
 impl UsableTimes {
@@ -39,6 +44,9 @@ impl UsableTimes {
             }),
             name_published_at: own
                 .and_then(OwnHandle::name_published_at)
+                .map(|at| rules.usable_published_at(at, now)),
+            entries_from: own
+                .and_then(OwnHandle::entries_from)
                 .map(|at| rules.usable_published_at(at, now)),
         }
     }
@@ -87,18 +95,18 @@ impl Profile {
         } else {
             published_before
         };
+        let mut pending = PendingStep::new(step.kind, step.keys, record, published_before)?;
+        if step.renews(before) {
+            pending = pending.renewing()?;
+        }
         let kept = OwnHandle::new(
             Some(step.after(before)),
             name_published_at,
             version,
-            Some(PendingStep::new(
-                step.kind,
-                step.keys,
-                record,
-                published_before,
-            )?),
+            Some(pending),
         )
-        .with_last_published_at(usable.floor);
+        .with_last_published_at(usable.floor)
+        .with_entries_from(step.entries_from_after(before, usable.entries_from, signed_at));
         own_handles::replace(&self.database, network, own, &kept)?;
         Ok(kept)
     }
@@ -109,7 +117,7 @@ impl Profile {
     /// not held, a withdrawal that did not stick), and an entry that no key holds
     /// gives the rename time back. A request that fails leaves the step kept, as
     /// signed, for the next call.
-    pub(super) async fn send_pending<N: HandleNode>(
+    pub(super) async fn send_pending<N: UsernameNode>(
         &self,
         account: &Account,
         network: &NetworkId,
@@ -154,7 +162,12 @@ impl Profile {
         }
         let mut current = held.current().cloned();
         let mut published_at = held.name_published_at();
-        if !result.is_held() {
+        let mut entries_from = held.entries_from();
+        if !result.is_held() && keeps_older_entry(pending, result.outcome) {
+            // The node checked the record and kept the older entry under this key: the state
+            // stays, and the next call renews again (0 is never later than the oldest entry).
+            entries_from = Some(0);
+        } else if !result.is_held() {
             current = current.map(|published| repaired(published, pending.kind(), sent));
             let nothing_held = current
                 .as_ref()
@@ -170,16 +183,29 @@ impl Profile {
         } else {
             held.last_published_at()
         };
+        let entries_from = current
+            .as_ref()
+            .and_then(|published| held_entries_from(published.state, entries_from));
         let next = OwnHandle::new(
             current,
             published_at,
             held.last_version(),
-            pending.without(sent)?,
+            pending.without(sent),
         )
-        .with_last_published_at(floor);
+        .with_last_published_at(floor)
+        .with_entries_from(entries_from);
         own_handles::replace(&self.database, network, Some(held), &next)?;
         Ok(next)
     }
+}
+
+/// Whether a refused key of `pending` leaves the older entry of the account in place: only a
+/// renewal that the node refused at a check of the refusal order. A `Stale` answer says the node
+/// holds a record of this account that this device did not sign, and a full key, account bound,
+/// share or identity limit says the account holds nothing under the key: signing again over
+/// either would climb the version over a newer record (ADR 0030 section 3, renewal).
+const fn keeps_older_entry(pending: &PendingStep, outcome: HandlePublishOutcome) -> bool {
+    pending.is_renewal() && matches!(outcome, HandlePublishOutcome::Refused(_))
 }
 
 /// The `published_at` of the record that `pending` keeps, signed by this device.
@@ -223,7 +249,7 @@ pub(super) fn index_key(
     account: &Account,
     name: &HandleName,
     kind: IndexKind,
-) -> Result<[u8; 32], CoreError> {
+) -> Result<[u8; HANDLE_INDEX_KEY_BYTES], CoreError> {
     let key = match kind {
         IndexKind::FullHandle => {
             HandleIndexKey::full_handle(name, &HandleSuffix::of(&account.account_id()?))

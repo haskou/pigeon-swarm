@@ -121,8 +121,8 @@ message Thumbnail {
 }
 
 // An original stored elsewhere, described by its content: SHA-256 over the
-// stored bytes, their exact length, their format and their dimensions. No
-// image byte is inline.
+// stored bytes, their exact length, their format (WebP only) and their
+// dimensions. No image byte is inline.
 message ImageReference {
   ImageFormat format = 1;
   bytes sha256 = 2;
@@ -131,11 +131,14 @@ message ImageReference {
   uint32 height = 5;
 }
 
-// Image format. A closed list: an unknown value is refused, and
-// UNSPECIFIED is never valid inside a present image.
+// Image format. A closed list that holds only WebP, the one form a reader
+// decodes: an unknown value is refused, UNSPECIFIED is never valid inside a
+// present image, and 1 and 2 (PNG and JPEG, which a reader never decodes
+// from the network, ADR 0017 IC1) are reserved and refused like any value
+// outside the list.
 enum ImageFormat {
+  reserved 1, 2;
+  reserved "IMAGE_FORMAT_PNG", "IMAGE_FORMAT_JPEG";
   IMAGE_FORMAT_UNSPECIFIED = 0;
-  IMAGE_FORMAT_PNG = 1;
-  IMAGE_FORMAT_JPEG = 2;
   IMAGE_FORMAT_WEBP = 3;
 }

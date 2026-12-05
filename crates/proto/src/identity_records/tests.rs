@@ -73,9 +73,9 @@ fn banner_thumbnail(image: &[u8]) -> Thumbnail {
     }
 }
 
-fn reference(format: ImageFormat, byte: u8, byte_length: u32, size: (u16, u16)) -> ImageReference {
+fn reference(byte: u8, byte_length: u32, size: (u16, u16)) -> ImageReference {
     ImageReference {
-        format,
+        format: ImageFormat::Webp,
         sha256: [byte; 32],
         byte_length,
         width: size.0,
@@ -91,8 +91,8 @@ fn profile() -> Profile {
         bio: "Hi\nΩ".to_owned(),
         avatar_thumbnail: Some(avatar_thumbnail(b"RIFF")),
         banner_thumbnail: Some(banner_thumbnail(b"RIF")),
-        avatar_original: Some(reference(ImageFormat::Png, 0x3a, 40_000, (800, 800))),
-        banner_original: Some(reference(ImageFormat::Webp, 0x3b, 900_000, (1800, 600))),
+        avatar_original: Some(reference(0x3a, 40_000, (800, 800))),
+        banner_original: Some(reference(0x3b, 900_000, (1800, 600))),
         extras: RecordExtras::empty(),
     }
 }
@@ -228,13 +228,11 @@ fn a_record_at_every_cap_still_fits_the_record_limit() {
         avatar_thumbnail: Some(avatar_thumbnail(&vec![0x77; MAX_AVATAR_THUMBNAIL_BYTES])),
         banner_thumbnail: Some(banner_thumbnail(&vec![0x78; MAX_BANNER_THUMBNAIL_BYTES])),
         avatar_original: Some(reference(
-            ImageFormat::Png,
             0xff,
             MAX_AVATAR_ORIGINAL_BYTES,
             (MAX_AVATAR_ORIGINAL_WIDTH, MAX_AVATAR_ORIGINAL_HEIGHT),
         )),
         banner_original: Some(reference(
-            ImageFormat::Png,
             0xff,
             MAX_BANNER_ORIGINAL_BYTES,
             (MAX_BANNER_ORIGINAL_WIDTH, MAX_BANNER_ORIGINAL_HEIGHT),
@@ -660,60 +658,89 @@ fn webp_wire(width: u32, height: u32, image: Vec<u8>) -> wire::Thumbnail {
     }
 }
 
-#[test]
-fn an_unknown_or_unspecified_image_format_is_refused() {
-    for format in [0, 4, -1] {
-        let thumbnail_message = wire::Profile {
-            banner_thumbnail: Some(wire::Thumbnail {
-                format,
-                ..webp_wire(768, 256, vec![1])
-            }),
+/// The four image slots of a `Profile`: both thumbnails and both originals.
+const IMAGE_SLOTS: [RecordField; 4] = [
+    RecordField::AvatarThumbnail,
+    RecordField::BannerThumbnail,
+    RecordField::AvatarOriginal,
+    RecordField::BannerOriginal,
+];
+
+/// A wire `Profile` whose one image, in `slot`, declares `format`; every other
+/// field of that image is valid.
+fn profile_wire_with_image(slot: RecordField, format: i32) -> wire::Profile {
+    let thumbnail = |width, height| {
+        Some(wire::Thumbnail {
+            format,
+            ..webp_wire(width, height, vec![1])
+        })
+    };
+    let reference = Some(wire::ImageReference {
+        format,
+        sha256: vec![0; 32],
+        byte_length: 1,
+        width: 1,
+        height: 1,
+    });
+    match slot {
+        RecordField::AvatarThumbnail => wire::Profile {
+            avatar_thumbnail: thumbnail(192, 192),
             ..profile_wire()
-        };
-        assert_eq!(
-            Signed::<Profile>::decode(&encoded(&thumbnail_message)),
-            Err(RecordEncodingError::InvalidImageFormat {
-                field: RecordField::BannerThumbnail,
-                format
-            })
-        );
-        let reference_message = wire::Profile {
-            avatar_original: Some(wire::ImageReference {
-                format,
-                sha256: vec![0; 32],
-                byte_length: 1,
-                width: 1,
-                height: 1,
-            }),
+        },
+        RecordField::BannerThumbnail => wire::Profile {
+            banner_thumbnail: thumbnail(768, 256),
             ..profile_wire()
-        };
-        assert_eq!(
-            Signed::<Profile>::decode(&encoded(&reference_message)),
-            Err(RecordEncodingError::InvalidImageFormat {
-                field: RecordField::AvatarOriginal,
-                format
-            })
-        );
+        },
+        RecordField::AvatarOriginal => wire::Profile {
+            avatar_original: reference,
+            ..profile_wire()
+        },
+        RecordField::BannerOriginal => wire::Profile {
+            banner_original: reference,
+            ..profile_wire()
+        },
+        other => panic!("{other:?} is not an image slot"),
     }
 }
 
-/// Thumbnails are WebP only; an original may be PNG, JPEG or WebP.
+/// The one format rule of every image slot, both originals included: a format
+/// other than WebP is refused with the slot named. PNG (1) and JPEG (2) are
+/// reserved, so a received `Profile` never names a PNG or JPEG decoder
+/// (ADR 0017 IC1); `UNSPECIFIED` (0) and unknown values are outside the list.
 #[test]
-fn a_thumbnail_that_is_not_webp_is_refused() {
-    for format in [ImageFormat::Png, ImageFormat::Jpeg] {
-        let record = Profile {
-            avatar_thumbnail: Some(Thumbnail {
-                format,
-                ..avatar_thumbnail(b"x")
-            }),
-            ..profile()
-        };
-        let expected = RecordEncodingError::InvalidImageFormat {
-            field: RecordField::AvatarThumbnail,
-            format: if format == ImageFormat::Png { 1 } else { 2 },
-        };
-        assert_eq!(record.validate(), Err(expected));
-        assert_eq!(signed(record).encode(), Err(expected));
+fn an_image_format_other_than_webp_is_refused_in_every_image_slot() {
+    for field in IMAGE_SLOTS {
+        for format in [0, 1, 2, 4, -1] {
+            assert_eq!(
+                Signed::<Profile>::decode(&encoded(&profile_wire_with_image(field, format))),
+                Err(RecordEncodingError::InvalidImageFormat { field, format }),
+                "{field:?} with format {format}"
+            );
+        }
+    }
+}
+
+#[test]
+fn webp_is_accepted_in_every_image_slot() {
+    let webp = i32::from(wire::ImageFormat::Webp);
+    for field in IMAGE_SLOTS {
+        let fields = Signed::<Profile>::decode(&encoded(&profile_wire_with_image(field, webp)))
+            .unwrap_or_else(|error| panic!("{field:?}: {error}"))
+            .fields;
+        let thumbnails = [&fields.avatar_thumbnail, &fields.banner_thumbnail];
+        let originals = [&fields.avatar_original, &fields.banner_original];
+        let formats: Vec<ImageFormat> = thumbnails
+            .into_iter()
+            .flatten()
+            .map(|thumbnail| thumbnail.format)
+            .chain(
+                originals
+                    .into_iter()
+                    .flatten()
+                    .map(|reference| reference.format),
+            )
+            .collect();
+        assert_eq!(formats, [ImageFormat::Webp], "{field:?}");
     }
 }
 
@@ -802,7 +829,7 @@ fn a_reference_needs_a_32_byte_hash_and_at_least_one_byte() {
         })
     );
     let zero_length = Profile {
-        banner_original: Some(reference(ImageFormat::Webp, 1, 0, (10, 10))),
+        banner_original: Some(reference(1, 0, (10, 10))),
         ..profile()
     };
     assert_eq!(
@@ -819,12 +846,7 @@ fn a_reference_needs_a_32_byte_hash_and_at_least_one_byte() {
 #[test]
 fn an_original_descriptor_outside_its_slots_caps_is_refused() {
     let over_bytes = Profile {
-        avatar_original: Some(reference(
-            ImageFormat::Png,
-            1,
-            MAX_AVATAR_ORIGINAL_BYTES + 1,
-            (10, 10),
-        )),
+        avatar_original: Some(reference(1, MAX_AVATAR_ORIGINAL_BYTES + 1, (10, 10))),
         ..profile()
     };
     assert!(matches!(
@@ -836,12 +858,7 @@ fn an_original_descriptor_outside_its_slots_caps_is_refused() {
     ));
     // The banner's byte cap is larger than the avatar's: the slot decides.
     let banner_at_avatar_cap_plus_one = Profile {
-        banner_original: Some(reference(
-            ImageFormat::Png,
-            1,
-            MAX_AVATAR_ORIGINAL_BYTES + 1,
-            (10, 10),
-        )),
+        banner_original: Some(reference(1, MAX_AVATAR_ORIGINAL_BYTES + 1, (10, 10))),
         ..profile()
     };
     assert_eq!(banner_at_avatar_cap_plus_one.validate(), Ok(()));
@@ -852,7 +869,7 @@ fn an_original_descriptor_outside_its_slots_caps_is_refused() {
         (1800, 0),
     ] {
         let record = Profile {
-            banner_original: Some(reference(ImageFormat::Jpeg, 1, 10, (width, height))),
+            banner_original: Some(reference(1, 10, (width, height))),
             ..profile()
         };
         assert_eq!(
@@ -975,7 +992,7 @@ fn the_signed_messages_follow_the_documented_layouts() {
     expected.extend_from_slice(b"RIFF");
     expected.extend_from_slice(&[0x03, 0x03, 0x00, 0x01, 0x00, 0, 0, 0, 3]);
     expected.extend_from_slice(b"RIF");
-    expected.push(0x01);
+    expected.push(0x03);
     expected.extend_from_slice(&[0x3a; 32]);
     expected.extend_from_slice(&40_000_u32.to_be_bytes());
     expected.extend_from_slice(&[0x03, 0x20, 0x03, 0x20]);

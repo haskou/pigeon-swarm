@@ -57,6 +57,7 @@ pub use limits::{
     POST_QUANTUM_SIGNATURE_BYTES,
 };
 pub use profile_fields::{ImageFormat, ImageReference, Profile, Thumbnail};
+pub use text_rules::is_control_character;
 
 /// The one `format` a record carries and a reader accepts: the version of the
 /// signing domains below (spec §3.10.3, §3.12.2 V5).

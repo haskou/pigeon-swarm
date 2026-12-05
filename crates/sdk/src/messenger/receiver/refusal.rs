@@ -140,6 +140,7 @@ fn of_core_error(error: CoreError) -> Refusal {
         | CoreError::PayloadEnvelope(_)
         | CoreError::WriteGrant(_)
         | CoreError::Record(_)
+        | CoreError::HandleEntry(_)
         | CoreError::Directory(_)
         | CoreError::SecretPayload(_)
         | CoreError::InvalidSeed(_)

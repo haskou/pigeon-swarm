@@ -33,6 +33,10 @@ fn every_state_of_the_core_has_one_public_name() {
             DeliveryState::Failed(FailedReason::Unreachable),
         ),
         (
+            CoreState::Failed(FailureReason::Superseded),
+            DeliveryState::Failed(FailedReason::Superseded),
+        ),
+        (
             CoreState::Dropped(DropReason::Revoked),
             DeliveryState::Dropped(DroppedReason::Revoked),
         ),

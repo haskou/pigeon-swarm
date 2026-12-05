@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The route of the message for one device of the recipient: a `Put` into the mailbox it granted
-//! (with the recovery of a `DENIED`), or its intro queue through the intro nodes of the card
-//! (module documentation of [`super`], step 3).
+//! (the recovery of a `DENIED` is `answers.rs`), or its intro queue through the intro nodes of the
+//! card (module documentation of [`super`], step 2).
 //!
-//! The grant-only messages of the rotation take the same route with a blob the rotation sealed
-//! already ([`Messenger::deliver_sealed_grant`]): a `Put` with the grant held for the device, and
-//! the intro queue, sealed again at the intro size, when there is none or the node answers
-//! `DENIED`. That route has no receiver to read the own mailbox with, so its `DENIED` skips the
-//! read and goes to the intro queue at once, as the fan-out of a linked device does (`fanout.rs`).
+//! The grant-only messages of the rotation take the same route with a blob already sealed
+//! ([`Messenger::deliver_sealed_grant`]); with no receiver to read the own mailbox with, its
+//! `DENIED` goes to the intro queue at once, as the fan-out of a linked device does (`fanout.rs`).
 //!
 //! A device is [`DeviceUnreachable`] only after an intro node answered with a refusal; an intro
 //! route on which no node answered leaves the copy queued ([`Delivery::Queued`]).
 //!
-//! A send is kept (module documentation of [`super::outbox`]): each seal of the route queues its
-//! copy in the transaction that stores the session row, and the route ends the copy once a node
-//! took it. A copy that no node took stays queued and the drain sends it again. One message has one
-//! live copy per device: the copy of a route that was left for the next one (a `DENIED` grant, an
-//! intro node that did not answer) is ended, so a later resend can never deliver the message twice.
+//! Each seal of the route queues its copy with the session row (ADR 0021 section 2.6.2). One
+//! message has one live copy per device: the copy of a route left for the next one is ended, so a
+//! later resend does not send it again. If the store cannot write that end, both copies stay
+//! queued and the contact may get the message twice (delivery is at least once).
 
 use std::sync::Arc;
 
@@ -25,17 +22,18 @@ use pigeon_crypto::{
     account::AccountId, device::DeviceId, error::DirectoryError,
     identity_records::device_list::RemoteDevice, session::record::SessionRecordAddress,
 };
-use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::received_grants::ReceivedGrant;
 
 use super::{
     CardNodes, Content, Delivery, DeviceUnreachable, Target,
+    answers::{IntroQueueAnswer, PutOutcome},
     copies::MessageId,
     outbox::{Ahead, peer_id_bytes},
 };
 use crate::{
     directory::DirectoryClient,
-    error::{IntroSendError, SdkError, TransportError, is_refusal},
+    error::{SdkError, TransportError, is_refusal},
     identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId},
     mailbox_vault::MailboxVault as _,
     messenger::{Messenger, Receiver, timestamp_ms},
@@ -228,30 +226,14 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             }
             PutBlob::Sealed(blob) => blob,
         };
-        match self.put(nodes.mailbox, &grant, blob.clone()).await {
-            Ok(()) => return Ok(Some(self.took(device, trail, Delivery::Put))),
-            Err(error) if is_denied(&error) => {}
-            Err(error) => return Ok(Some(Delivery::Failed(error))),
-        }
-        // The node refused the grant: the contact may have rotated its mailbox
-        // and written the new grant to ours. Read once, then retry once.
-        let Some(inbox) = inbox else {
-            return Ok(None);
-        };
-        inbox.take_grants_from_mailbox().await?;
-        let Some(fresh) = self.profile.held_grant(device, target.network)? else {
-            return Ok(None);
-        };
-        if (fresh.mailbox_id(), fresh.registration_version())
-            == (grant.mailbox_id(), grant.registration_version())
-        {
-            return Ok(None);
-        }
-        match self.put(nodes.mailbox, &fresh, blob).await {
-            Ok(()) => Ok(Some(self.took(device, trail, Delivery::Put))),
-            Err(error) if is_denied(&error) => Ok(None),
-            Err(error) => Ok(Some(Delivery::Failed(error))),
-        }
+        let outcome = self
+            .put_with_recovery(inbox, nodes.mailbox, device, target.network, &grant, &blob)
+            .await?;
+        Ok(match outcome {
+            PutOutcome::Taken => Some(self.took(device, trail, Delivery::Put)),
+            PutOutcome::Denied => None,
+            PutOutcome::Failed(error) => Some(Delivery::Failed(error)),
+        })
     }
 
     /// A node took the copy the route queued: it ends as `Sent`, and `delivery` stands. A store
@@ -379,13 +361,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 if let (Some(trail), Some(queue)) = (trail.as_deref_mut(), &queue) {
                     trail.enqueued(queue.id);
                     if let Some(earlier) = earlier {
-                        // Left queued when the store cannot write: sent once more, then the
-                        // receiver drops the replay.
-                        let _ = self.profile.end_queued_copy(
-                            device,
-                            &earlier,
-                            Trigger::CustodianRefused,
-                        );
+                        // When the store cannot write the end, both copies stay queued: each is
+                        // a separate seal, so the contact may get the message twice.
+                        let _ = self
+                            .profile
+                            .end_queued_copy(device, &earlier, Trigger::Superseded);
                     }
                 }
                 self.send_intro_blob(address, device, blob, trail).await
@@ -419,7 +399,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 
     /// `blob`, sealed for the node `address`, sent to its intro queue. A copy of the `trail` ends
-    /// as `Sent` when the node took it and as `Failed(Unreachable)` when it refused it.
+    /// as `Sent` when the node took it and as `Failed(Unreachable)` when it refused it; a copy
+    /// the next route replaces ends as `Failed(Superseded)` ([`Messenger::intro_at`]).
     async fn send_intro_blob(
         &self,
         address: &str,
@@ -432,26 +413,23 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             Err(error) => return Ok(IntroSent::Unreached(error)),
         };
         let permit = self.profile.refuse_when_removed()?;
-        Ok(match node.send_intro(device, blob, permit).await {
-            Ok(()) => {
-                if let Some(trail) = trail {
-                    self.end_copy(device, trail, Trigger::NodeAccepted);
+        Ok(
+            match IntroQueueAnswer::from(node.send_intro(device, blob, permit).await) {
+                IntroQueueAnswer::Taken => {
+                    if let Some(trail) = trail {
+                        self.end_copy(device, trail, Trigger::NodeAccepted);
+                    }
+                    IntroSent::Taken
                 }
-                IntroSent::Taken
-            }
-            Err(IntroSendError::Transport(error)) => IntroSent::Failed(error),
-            Err(
-                IntroSendError::BlobSizeRefused
-                | IntroSendError::TicketRefused
-                | IntroSendError::PutRefused
-                | IntroSendError::QueueFull,
-            ) => {
-                if let Some(trail) = trail {
-                    self.refused_for_good(device, trail);
+                IntroQueueAnswer::Unanswered(error) => IntroSent::Failed(error),
+                IntroQueueAnswer::Refused => {
+                    if let Some(trail) = trail {
+                        self.refused_for_good(device, trail);
+                    }
+                    IntroSent::Refused
                 }
-                IntroSent::Refused
-            }
-        })
+            },
+        )
     }
 
     pub(super) async fn seal<N: DirectoryNode>(
@@ -536,13 +514,4 @@ pub(super) enum IntroSent {
     Refused,
     /// The blob could not be sealed, for a reason that is not the wire.
     Unsealed(SdkError),
-}
-
-/// Whether the node refused with the one answer it gives for a stale grant, a
-/// mailbox it does not hold and a bad proof (ADR 0021 section 2.3).
-pub(super) const fn is_denied(error: &SdkError) -> bool {
-    matches!(
-        error,
-        SdkError::Transport(TransportError::Rejected(ErrorCode::Denied))
-    )
 }

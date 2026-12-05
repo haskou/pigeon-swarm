@@ -1,38 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Sending the queued copies of the durable outbox again (ADR 0021 section 2.6.2;
-//! the rules are `pigeon_core::outbox`, the rows are
-//! `pigeon_store::outbox`, `profile/sessions/device_send/queue.rs` joins them to
-//! the profile).
-//!
-//! A message is sealed once per device and its copy is stored with the session
-//! row that moved (`commit.rs`); a send that no node took leaves the copy
-//! queued, and [`Messenger::resend_queued`] sends it again, also after a
-//! restart: at every open every address with a copy is due. Delivery is at
-//! least once: a crash after a node took a copy and before the end is stored
-//! sends it once more, and the receiver drops the replay.
-//!
-//! Rules of a resend:
-//! - The copies of one device go in the order they were queued, the lowest
-//!   sequence first, and a later copy is not sent while an earlier one of that
-//!   address is queued (a message that reaches the receiver before the message
-//!   that started the session is dropped for good).
-//! - The target is never read from the store: the stored contact gives the
-//!   active holder of a device id, its address is computed, and only the copies
-//!   under that address are sent. A copy whose holder changed or has none is
-//!   dropped (`DeviceNotActive`), and a new holder of a reused id never gets
-//!   the copies of the old one.
-//! - The age limit needs no node: every queued copy of the account past it ends as
-//!   `Failed(Expired)` before any node is asked, under every address of the account.
-//! - A resend is a send: the list of the contact is fetched first, so a
-//!   revocation it shows drops the copies of the revoked key before any is
-//!   sent, and the send gate (a verified contact whose identity changed) keeps
-//!   the copies queued.
-//! - A copy of the intro route goes only to the node it is bound to, and is
-//!   never sealed again for another; a copy of a `Put` goes by the grant of the network it was
-//!   sealed for only, waits for that grant, and is not sent by the grant of another network.
-//! - The wait after a failure is per address, in memory, drawn between a share
-//!   of the backoff and the whole backoff (`OutboxSettings::next_attempt`); a
-//!   copy older than the age limit ends as `Failed(Expired)`.
+//! Sending the queued copies of the durable outbox again: the drain rules of ADR 0021 section
+//! 2.6.2. The rules are `pigeon_core::outbox`, the rows are `pigeon_store::outbox`, and
+//! `profile/sessions/device_send/queue.rs` joins them to the profile. A copy is stored with the
+//! session row that moved (`commit.rs`); [`Messenger::resend_queued`] sends the queued ones again,
+//! also after a restart.
 
 use pigeon_core::outbox::state::{DeliveryState as CoreState, DropReason, FailureReason, Trigger};
 use pigeon_crypto::{
@@ -44,13 +15,14 @@ use pigeon_store::outbox::{QueuedCopy, Route};
 
 use super::{
     CardNodes, Delivery, DeviceUnreachable, Target,
+    answers::{IntroQueueAnswer, PutOutcome},
     copies::MessageId,
-    routes::{CopyTrail, IntroSeal, IntroSent, is_denied},
+    routes::{CopyTrail, IntroSeal, IntroSent},
 };
 use crate::{
     contact_card::ContactCard,
     directory::DirectoryClient,
-    error::{IntroSendError, SdkError},
+    error::SdkError,
     identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId},
     linking_code::check_node_address,
     mailbox_vault::MailboxVault as _,
@@ -375,25 +347,20 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let Some(grant) = self.profile.held_grant(device, network)? else {
             return Ok(Attempt::Retry);
         };
-        match self.put(nodes.mailbox, &grant, copy.blob().to_vec()).await {
-            Ok(()) => return Ok(Attempt::Taken),
-            Err(error) if is_denied(&error) => {}
-            Err(SdkError::OwnDeviceRemoved) => return Err(SdkError::OwnDeviceRemoved),
-            Err(_) => return Ok(Attempt::Retry),
-        }
-        inbox.take_grants_from_mailbox().await?;
-        let Some(fresh) = self.profile.held_grant(device, network)? else {
-            return Ok(Attempt::Retry);
-        };
-        if (fresh.mailbox_id(), fresh.registration_version())
-            == (grant.mailbox_id(), grant.registration_version())
-        {
-            return Ok(Attempt::Retry);
-        }
-        match self.put(nodes.mailbox, &fresh, copy.blob().to_vec()).await {
-            Ok(()) => Ok(Attempt::Taken),
-            Err(SdkError::OwnDeviceRemoved) => Err(SdkError::OwnDeviceRemoved),
-            Err(_) => Ok(Attempt::Retry),
+        let outcome = self
+            .put_with_recovery(
+                Some(inbox),
+                nodes.mailbox,
+                device,
+                network,
+                &grant,
+                copy.blob(),
+            )
+            .await?;
+        match outcome {
+            PutOutcome::Taken => Ok(Attempt::Taken),
+            PutOutcome::Failed(SdkError::OwnDeviceRemoved) => Err(SdkError::OwnDeviceRemoved),
+            PutOutcome::Denied | PutOutcome::Failed(_) => Ok(Attempt::Retry),
         }
     }
 
@@ -417,18 +384,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             return Ok(Attempt::Retry);
         };
         let permit = self.profile.refuse_when_removed()?;
-        Ok(
-            match node.send_intro(device, copy.blob().to_vec(), permit).await {
-                Ok(()) => Attempt::Taken,
-                Err(IntroSendError::Transport(_)) => Attempt::Retry,
-                Err(
-                    IntroSendError::BlobSizeRefused
-                    | IntroSendError::TicketRefused
-                    | IntroSendError::PutRefused
-                    | IntroSendError::QueueFull,
-                ) => Attempt::Refused,
-            },
-        )
+        let sent = node.send_intro(device, copy.blob().to_vec(), permit).await;
+        Ok(match IntroQueueAnswer::from(sent) {
+            IntroQueueAnswer::Taken => Attempt::Taken,
+            IntroQueueAnswer::Unanswered(_) => Attempt::Retry,
+            IntroQueueAnswer::Refused => Attempt::Refused,
+        })
     }
 
     /// A message for a device that has copies queued ahead of it: it is sealed and queued behind
@@ -502,7 +463,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                     Delivery::Intro
                 }
             }
-            Some(CoreState::Queued) | None => Delivery::Queued,
+            // A copy of this route is superseded only by a later route of the same send, which
+            // this flush never makes: the message is still held by a live copy.
+            Some(CoreState::Queued | CoreState::Failed(FailureReason::Superseded)) | None => {
+                Delivery::Queued
+            }
             // The copy ended in the flush above, by its real reason.
             Some(CoreState::Failed(FailureReason::Unreachable)) => {
                 trail.queued = false;

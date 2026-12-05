@@ -9,7 +9,9 @@
 //! manual resend is a new copy with a new seal and a new id. `Sent` means a
 //! node accepted the copy; no end-to-end acknowledgement is a state. A terminal
 //! record leaves only by pruning. Every other pair of state and trigger is
-//! refused.
+//! refused. The functions that match a state or a trigger list every variant
+//! (`wildcard_enum_match_arm` is denied on each), so a new one is a compile error
+//! here and not a silent refusal.
 
 /// Why a copy ended as [`DeliveryState::Failed`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +20,9 @@ pub enum FailureReason {
     Expired,
     /// The custodian an intro copy is bound to refused it for good.
     Unreachable,
+    /// Replaced by the copy of the next route of the same send, which carries the message on
+    /// with its own state; no node refused this one.
+    Superseded,
 }
 
 /// Why a copy ended as [`DeliveryState::Dropped`].
@@ -31,19 +36,6 @@ pub enum DropReason {
     DeviceNotActive,
     /// The account of the copy is no contact any more.
     ContactGone,
-}
-
-impl DropReason {
-    /// The trigger of the table that drops a copy for this reason.
-    #[must_use]
-    pub const fn trigger(self) -> Trigger {
-        match self {
-            Self::Revoked => Trigger::Revoked,
-            Self::AccountSealed => Trigger::AccountSealed,
-            Self::DeviceNotActive => Trigger::DeviceNotActive,
-            Self::ContactGone => Trigger::ContactGone,
-        }
-    }
 }
 
 /// Where a copy is in its life. Absent from the table is "no copy".
@@ -62,6 +54,7 @@ pub enum DeliveryState {
 impl DeliveryState {
     /// Whether the state is final: the copy holds no blob and never moves.
     #[must_use]
+    #[deny(clippy::wildcard_enum_match_arm)]
     pub const fn is_terminal(self) -> bool {
         match self {
             Self::Queued => false,
@@ -83,30 +76,26 @@ pub enum Trigger {
     AgeLimit,
     /// The bound custodian of an intro copy refused it for good.
     CustodianRefused,
-    /// A revocation of the key was learned.
-    Revoked,
-    /// The send-time holder check failed.
-    DeviceNotActive,
-    /// A seal was accepted.
-    AccountSealed,
-    /// The account has no stored contact.
-    ContactGone,
+    /// The copy of the next route of the same message was stored, so this one ends.
+    Superseded,
+    /// The copy is removed for this reason: a revocation, a sealed account, a
+    /// holder check that failed or a contact that is gone.
+    Dropped(DropReason),
     /// The retention or the cap of terminal records removes the record.
     Pruned,
 }
 
 impl Trigger {
     /// The terminal state this trigger ends a queued copy in, or `None` for a
-    /// trigger that does not end one.
+    /// trigger that does not end one. The one map from a trigger to a state.
+    #[deny(clippy::wildcard_enum_match_arm)]
     const fn ends_in(self) -> Option<DeliveryState> {
         match self {
             Self::NodeAccepted => Some(DeliveryState::Sent),
             Self::AgeLimit => Some(DeliveryState::Failed(FailureReason::Expired)),
             Self::CustodianRefused => Some(DeliveryState::Failed(FailureReason::Unreachable)),
-            Self::Revoked => Some(DeliveryState::Dropped(DropReason::Revoked)),
-            Self::DeviceNotActive => Some(DeliveryState::Dropped(DropReason::DeviceNotActive)),
-            Self::AccountSealed => Some(DeliveryState::Dropped(DropReason::AccountSealed)),
-            Self::ContactGone => Some(DeliveryState::Dropped(DropReason::ContactGone)),
+            Self::Superseded => Some(DeliveryState::Failed(FailureReason::Superseded)),
+            Self::Dropped(reason) => Some(DeliveryState::Dropped(reason)),
             Self::Sealed | Self::RetryableOutcome | Self::Pruned => None,
         }
     }
@@ -130,23 +119,46 @@ pub struct TransitionRefused {
 /// [`TransitionRefused`] for every pair the table has no row for: a seal over
 /// an existing copy, a trigger with no copy, a move out of a terminal state,
 /// a prune of a queued copy.
+#[deny(clippy::wildcard_enum_match_arm)]
 pub const fn transition(
     from: Option<DeliveryState>,
     trigger: Trigger,
 ) -> Result<Option<DeliveryState>, TransitionRefused> {
-    let moved = match (from, trigger) {
-        (None, Trigger::Sealed) => Some(Some(DeliveryState::Queued)),
-        (Some(DeliveryState::Queued), Trigger::RetryableOutcome) => {
-            Some(Some(DeliveryState::Queued))
-        }
-        (Some(DeliveryState::Queued), ending) => match ending.ends_in() {
-            Some(terminal) => Some(Some(terminal)),
-            None => None,
+    let moved = match from {
+        None => match trigger {
+            Trigger::Sealed => Some(Some(DeliveryState::Queued)),
+            Trigger::RetryableOutcome
+            | Trigger::NodeAccepted
+            | Trigger::AgeLimit
+            | Trigger::CustodianRefused
+            | Trigger::Superseded
+            | Trigger::Dropped(_)
+            | Trigger::Pruned => None,
         },
-        // A queued copy took every trigger above, so only a finished record
-        // reaches this arm.
-        (Some(_finished), Trigger::Pruned) => Some(None),
-        _ => None,
+        Some(DeliveryState::Queued) => match trigger {
+            Trigger::RetryableOutcome => Some(Some(DeliveryState::Queued)),
+            Trigger::NodeAccepted
+            | Trigger::AgeLimit
+            | Trigger::CustodianRefused
+            | Trigger::Superseded
+            | Trigger::Dropped(_) => match trigger.ends_in() {
+                Some(terminal) => Some(Some(terminal)),
+                None => None,
+            },
+            Trigger::Sealed | Trigger::Pruned => None,
+        },
+        Some(DeliveryState::Sent | DeliveryState::Failed(_) | DeliveryState::Dropped(_)) => {
+            match trigger {
+                Trigger::Pruned => Some(None),
+                Trigger::Sealed
+                | Trigger::RetryableOutcome
+                | Trigger::NodeAccepted
+                | Trigger::AgeLimit
+                | Trigger::CustodianRefused
+                | Trigger::Superseded
+                | Trigger::Dropped(_) => None,
+            }
+        }
     };
     match moved {
         Some(next) => Ok(next),

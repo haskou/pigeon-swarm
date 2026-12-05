@@ -6,10 +6,12 @@
 //! range, so no other code holds a copy of a bound.
 //!
 //! The ranges are the design's: a key holds at least 2 accounts and never more
-//! than the design's worst case (8 and 32), because the page size of a read and the
-//! floor of the per-account bound are derived from them; the per-account bound
-//! is at least 184 so an honest client is never refused (spec 3.6.4, "Why 184
-//! at least"); the skew is 60 to 3 600 seconds ("Clock skew range").
+//! than the protocol's worst case (`MAX_ACCOUNTS_PER_FULL_HANDLE_KEY` and
+//! `MAX_ACCOUNTS_PER_NAME_KEY` of `pigeon-proto`), because the page size of a
+//! read and the floor of the per-account bound are derived from them; the
+//! per-account bound is at least 184 so an honest client is never refused
+//! (spec 3.6.4, "Why 184 at least"); the skew range is the protocol's
+//! ("Clock skew range").
 //!
 //! The lifetime of an entry, 90 days, is not a limit of the node: the verifier
 //! of `pigeon-crypto` and the retention of the floors both use the protocol
@@ -25,9 +27,11 @@ use pigeon_crypto::identity_records::handle_entry::HandleEntryRules;
 #[cfg(test)]
 use pigeon_proto::directory::handle_limits::{
     DEFAULT_MAX_CLOCK_SKEW_SECONDS, DEFAULT_RESERVED_HANDLE_NAMES,
-    MAX_ACCOUNTS_PER_FULL_HANDLE_KEY, MAX_ACCOUNTS_PER_NAME_KEY,
 };
-use pigeon_proto::directory::handle_limits::{MAX_CLOCK_SKEW_SECONDS, MIN_CLOCK_SKEW_SECONDS};
+use pigeon_proto::directory::handle_limits::{
+    MAX_ACCOUNTS_PER_FULL_HANDLE_KEY, MAX_ACCOUNTS_PER_NAME_KEY, MAX_CLOCK_SKEW_SECONDS,
+    MIN_CLOCK_SKEW_SECONDS,
+};
 use pigeon_proto::handle_entry::MAX_HANDLE_ENTRY_ENCODED;
 
 use crate::flag_range::{OutOfRange, in_range, nonzero_usize};
@@ -36,17 +40,32 @@ use crate::flag_range::{OutOfRange, in_range, nonzero_usize};
 /// the constants that the client configuration reads too.
 #[must_use]
 pub fn clock_skew_range() -> RangeInclusive<u32> {
-    let narrow = |seconds: u64| u32::try_from(seconds).unwrap_or(u32::MAX);
     narrow(MIN_CLOCK_SKEW_SECONDS)..=narrow(MAX_CLOCK_SKEW_SECONDS)
 }
+
+/// The flag value of a protocol number (a count or a number of seconds): one
+/// that does not fit a flag is clamped, which a protocol constant of this size
+/// never needs.
+fn narrow<T: TryInto<u32>>(value: T) -> u32 {
+    value.try_into().unwrap_or(u32::MAX)
+}
+
 /// Valid `--max-handle-accounts-per-full-handle-key`: at least 2, so the case of
-/// several accounts under one key can happen and be tested; at most the 8 of the
-/// design, which one read response holds.
-pub const FULL_HANDLE_KEY_RANGE: RangeInclusive<u32> = 2..=8;
+/// several accounts under one key can happen and be tested; at most
+/// `MAX_ACCOUNTS_PER_FULL_HANDLE_KEY`, which one read response holds.
+#[must_use]
+pub fn full_handle_key_range() -> RangeInclusive<u32> {
+    2..=narrow(MAX_ACCOUNTS_PER_FULL_HANDLE_KEY)
+}
+
 /// Valid `--max-handle-accounts-per-name-key`: at least 2, so the first account
-/// of a name does not hide every other one from a search; at most the 32 of
-/// the design.
-pub const NAME_KEY_RANGE: RangeInclusive<u32> = 2..=32;
+/// of a name does not hide every other one from a search; at most
+/// `MAX_ACCOUNTS_PER_NAME_KEY`.
+#[must_use]
+pub fn name_key_range() -> RangeInclusive<u32> {
+    2..=narrow(MAX_ACCOUNTS_PER_NAME_KEY)
+}
+
 /// Valid `--max-handle-records-per-account` (spec 3.6.4, per-account bound).
 pub const RECORDS_PER_ACCOUNT_RANGE: RangeInclusive<u32> = 184..=1_024;
 /// Valid `--max-handle-share-percent`: 0 would switch handles off, which is the
@@ -101,14 +120,14 @@ impl From<OutOfRange> for HandleConfigError {
 
 /// The counts that bound what the store holds. Every number is at least one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HandleLimits {
+pub struct HandleStoreLimits {
     full_handle_key_accounts: NonZeroUsize,
     name_key_accounts: NonZeroUsize,
     records_per_account: NonZeroUsize,
     share_bytes: u64,
 }
 
-impl HandleLimits {
+impl HandleStoreLimits {
     /// Accounts under one key of the index `kind`: what the node answers in
     /// `key_capacity` and what its `KeyFull` refusal counts against.
     #[must_use]
@@ -136,23 +155,35 @@ impl HandleLimits {
 /// rules of the refusal order (reserved names, clock skew).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandleConfig {
-    limits: HandleLimits,
+    limits: HandleStoreLimits,
     rules: HandleEntryRules,
     max_clock_skew_seconds: u64,
 }
 
+/// The five numbers of the handle flags, as given and not yet checked. Named
+/// fields, so two counts cannot be swapped without the compiler noticing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HandleSettings {
+    /// `--max-clock-skew-secs`, in the range of [`clock_skew_range`].
+    pub max_clock_skew_secs: u32,
+    /// `--max-handle-accounts-per-full-handle-key`, in [`full_handle_key_range`].
+    pub full_handle_key_accounts: u32,
+    /// `--max-handle-accounts-per-name-key`, in [`name_key_range`].
+    pub name_key_accounts: u32,
+    /// `--max-handle-records-per-account`, in [`RECORDS_PER_ACCOUNT_RANGE`].
+    pub records_per_account: u32,
+    /// `--max-handle-share-percent`, in [`SHARE_PERCENT_RANGE`].
+    pub share_percent: u32,
+}
+
 impl HandleConfig {
-    /// Validates the four numbers and the reserved names.
+    /// Validates the five numbers and the reserved names.
     ///
     /// # Errors
     /// [`HandleConfigError`] naming the flag that is out of range, or the
     /// reserved list that is not a list of canonical, distinct names.
     pub fn new<I>(
-        max_clock_skew_secs: u32,
-        full_handle_key_accounts: u32,
-        name_key_accounts: u32,
-        records_per_account: u32,
-        share_percent: u32,
+        settings: HandleSettings,
         network_quota_bytes: u64,
         reserved_names: I,
     ) -> Result<Self, HandleConfigError>
@@ -160,14 +191,21 @@ impl HandleConfig {
         I: IntoIterator,
         I::Item: AsRef<str>,
     {
+        let HandleSettings {
+            max_clock_skew_secs,
+            full_handle_key_accounts,
+            name_key_accounts,
+            records_per_account,
+            share_percent,
+        } = settings;
         let skew = in_range(SKEW_FLAG, max_clock_skew_secs, &clock_skew_range())?;
-        let limits = HandleLimits {
+        let limits = HandleStoreLimits {
             full_handle_key_accounts: nonzero_usize(
                 FULL_HANDLE_FLAG,
                 full_handle_key_accounts,
-                &FULL_HANDLE_KEY_RANGE,
+                &full_handle_key_range(),
             )?,
-            name_key_accounts: nonzero_usize(NAME_FLAG, name_key_accounts, &NAME_KEY_RANGE)?,
+            name_key_accounts: nonzero_usize(NAME_FLAG, name_key_accounts, &name_key_range())?,
             records_per_account: nonzero_usize(
                 PER_ACCOUNT_FLAG,
                 records_per_account,
@@ -183,7 +221,7 @@ impl HandleConfig {
         if share_bytes < floor {
             return Err(HandleConfigError::ShareBelowAccountFloor);
         }
-        let limits = HandleLimits {
+        let limits = HandleStoreLimits {
             share_bytes,
             ..limits
         };
@@ -205,11 +243,13 @@ impl HandleConfig {
     #[cfg(test)]
     pub fn standard() -> Result<Self, HandleConfigError> {
         Self::new(
-            u32::try_from(DEFAULT_MAX_CLOCK_SKEW_SECONDS).unwrap_or(u32::MAX),
-            u32::try_from(MAX_ACCOUNTS_PER_FULL_HANDLE_KEY).unwrap_or(u32::MAX),
-            u32::try_from(MAX_ACCOUNTS_PER_NAME_KEY).unwrap_or(u32::MAX),
-            DEFAULT_RECORDS_PER_ACCOUNT,
-            DEFAULT_SHARE_PERCENT,
+            HandleSettings {
+                max_clock_skew_secs: narrow(DEFAULT_MAX_CLOCK_SKEW_SECONDS),
+                full_handle_key_accounts: narrow(MAX_ACCOUNTS_PER_FULL_HANDLE_KEY),
+                name_key_accounts: narrow(MAX_ACCOUNTS_PER_NAME_KEY),
+                records_per_account: DEFAULT_RECORDS_PER_ACCOUNT,
+                share_percent: DEFAULT_SHARE_PERCENT,
+            },
             crate::config::DEFAULT_MAX_TOTAL_BYTES,
             DEFAULT_RESERVED_HANDLE_NAMES,
         )
@@ -217,11 +257,12 @@ impl HandleConfig {
 
     /// The counts of the store.
     #[must_use]
-    pub const fn limits(&self) -> &HandleLimits {
+    pub const fn limits(&self) -> &HandleStoreLimits {
         &self.limits
     }
 
-    /// The rules of steps 4 of the refusal order.
+    /// The rules of the refusal order that need the configuration: the reserved
+    /// names and the clock skew (ADR 0030 section 2.1, steps 1 and 2).
     #[must_use]
     pub const fn rules(&self) -> &HandleEntryRules {
         &self.rules

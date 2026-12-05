@@ -19,7 +19,7 @@ use super::{
 use crate::{
     messenger::Messenger,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
-    profile::Profile,
+    profile::{Profile, username::UsernameConfig},
 };
 
 mod history_ops;
@@ -44,6 +44,8 @@ where
     connector: C,
     /// The one live offer of the existing-device linking and the id of the one sent.
     offers: Offers<<C as LinkingConnector>::Node>,
+    /// The username configuration of the username commands, given at spawn.
+    usernames: UsernameConfig,
 }
 
 impl<'messenger, 'profile, C> Session<'messenger, 'profile, C>
@@ -57,6 +59,7 @@ where
         profile: &'profile Profile,
         connector: C,
         shutdown: Shutdown,
+        usernames: UsernameConfig,
     ) -> Self {
         let ids = ReceiverIds::of_a_new_owner();
         let owner = ids.owner();
@@ -70,6 +73,7 @@ where
             profile,
             connector,
             offers: Offers::new(owner),
+            usernames,
         }
     }
 

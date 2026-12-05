@@ -61,14 +61,16 @@ pub struct QueuedCopyRef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_enums,
-    reason = "the closed set of the two ways a copy fails, which a chat screen words one by one"
+    reason = "the closed set of the three ways a copy fails, which a chat screen words one by one"
 )]
 pub enum FailedReason {
     /// The copy reached its age limit, or its age could not be proven.
     Expired,
-    /// The node its route is bound to refused it for good, or another route
-    /// took the message in its place.
+    /// The node its route is bound to refused it for good.
     Unreachable,
+    /// Replaced by the copy of the next route of the same send, which carries
+    /// the message on with its own state; no node refused this one.
+    Superseded,
 }
 
 /// Why a copy ended as [`DeliveryState::Dropped`].
@@ -117,6 +119,7 @@ impl DeliveryState {
             CoreState::Failed(FailureReason::Unreachable) => {
                 Self::Failed(FailedReason::Unreachable)
             }
+            CoreState::Failed(FailureReason::Superseded) => Self::Failed(FailedReason::Superseded),
             CoreState::Dropped(DropReason::Revoked) => Self::Dropped(DroppedReason::Revoked),
             CoreState::Dropped(DropReason::AccountSealed) => {
                 Self::Dropped(DroppedReason::AccountSealed)

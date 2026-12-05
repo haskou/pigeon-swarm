@@ -172,12 +172,13 @@ fn take_length(reader: &mut RecordReader<'_>) -> Result<usize, StoreError> {
     Ok(len)
 }
 
-const fn malformed() -> StoreError {
+/// The error of a stored own record that is not exactly what its module writes.
+pub(crate) const fn malformed() -> StoreError {
     StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed)
 }
 
 /// Every layout refusal of the record is the one malformed error.
-const fn layout(_: LayoutError) -> StoreError {
+pub(crate) const fn layout(_: LayoutError) -> StoreError {
     malformed()
 }
 

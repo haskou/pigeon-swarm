@@ -1230,10 +1230,12 @@ the bound.
   ([ADR 0012 §10.6](../adr/0012-crypto-agility-and-pq-roadmap.md#106-dual-signatures-stage-q2), refusal order). That closes first sight on
   every path that carries the full 32-byte `AccountId`: a link, a QR code, an invitation, a contact card, the safety number,
   a governance list, and the first store of a record on a node or in a swarm after churn. Three first-sight paths do not
-  carry the full `AccountId`. By **full handle** the lookup key holds only the 80-bit suffix of the `AccountId`
+  carry the full `AccountId`. By **full handle** (the sdk call `find_username` is built) the lookup key holds only the
+  80-bit suffix of the `AccountId`
   ([ADR 0030 §1](../adr/0030-usernames.md#1-what-a-username-is-as-built)), so the attacker needs a key set whose
-  `AccountId` matches those 80 bits. By **bare-name search** and by a **first message from a stranger** the contact trusts
-  the person it is shown, not a key under a known `AccountId`, so the attacker's own account is as good as any.
+  `AccountId` matches those 80 bits. By **bare-name search** (the sdk call `search_usernames` is built) and by a **first
+  message from a stranger** the contact trusts the person it is shown, not a key under a known `AccountId`, so the
+  attacker's own account is as good as any.
 - *Bound today:* on the full-handle path the attacker must grind key sets until 80 bits of the `AccountId` match: about
   2^80 classical work, each try one classical key and one 86-byte SHA-256 of the `AccountId` (the attacker fixes one
   ML-DSA-87 key, so its `pq_key_hash` is computed once). That is impractical for a classical attacker; against a quantum
@@ -1245,7 +1247,7 @@ the bound.
   built yet).
 - *Closes it:* the paths that carry the full `AccountId` are closed by construction. The remaining residual is the
   80-bit full-handle path; it is bounded by the work above and by the display rules, and no work widens the suffix,
-  which would change the display rule of the username design (not published yet); the crypto-agility review work (PQ-16), before Gate M5, re-reads the bound at each gate. The
+  which would change the display rule of the username design (the display rules are not built yet); the crypto-agility review work (PQ-16), before Gate M5, re-reads the bound at each gate. The
   safety number covers the PQ key through the `AccountId`
   ([ADR 0025 §10, "Verification"](../adr/0025-device-linking-bundle.md#10-devices-the-user-steps)), so a user who compares it is covered with no
   extra step. PQ-18 (Gate M4) is therefore not the closer of this residual: its comparable-string criteria are met by
@@ -1316,7 +1318,11 @@ the bound.
   binding. Severity LOW: the account's earlier name or state shows again (privacy of an unpublish). Readers drop the
   record until their clock reaches `F` minus the skew (`verify_served`, refusal order step 4). From then it is live
   for at most 90 days plus the skew. A higher `version` that the account holds under the same key at that time
-  refuses it (`Stale`). A withdrawal expires after 90 days, so an unpublish does not stop it.
+  refuses it (`Stale`). A withdrawal expires after 90 days, so an unpublish does not stop it. A device that keeps using
+  the name renews its entry as a higher `version` once the oldest entry a node holds is 60 days old (`renew_after_days`,
+  30 to 80; [ADR 0030 §3](../adr/0030-usernames.md#3-the-client)), so a name whose publishing device keeps running
+  never runs out of its 90 days (the bound and the closing card are in the "Renewal" bullet of that section), and a held
+  renewal refuses an older replayed record the same way.
   The time `F` is chosen by the attacker, so the window is not bounded in time.
 - *Closes it:* the signed-record-times work, in milestone M2.6b, which needs the multi-node record fetch
   work: the sdk signs a device-set time only within the skew of the clocks of a quorum of nodes. A second,
@@ -1677,7 +1683,8 @@ Custom constructions, although based on standard primitives, that require extern
   (ADR 0011 §2.6.3);
 - the hedged derivation of random values: HKDF over operating-system random bytes and a secret (ADR 0013 §3.2);
 - the encrypted history format: HKDF subkeys of the history key, AES-256-GCM in a STREAM chunk layout and its header
-  (ADR 0019, Proposed);
+  (ADR 0019, Accepted on 2026-12-05 after the review of its section 5 checklist against `crates/crypto/src/history`,
+  recorded in [ADR 0019 §5](../adr/0019-encrypted-history-format.md#5-review-checklist-of-the-custom-construction-for-the-security-lead));
 - the account seal: an identity-signed retirement of an account (ADR 0022, Proposed) (not built);
 - the witnessed finality of the governance log: witness votes and head messages signed by node keys (ADR 0024, Proposed)
   (not built);

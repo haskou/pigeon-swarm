@@ -631,7 +631,7 @@ fn records_verify_against_the_keys_of_a_verified_identity_doc() {
             image: WEBP_BYTES.to_vec(),
         }),
         avatar_original: Some(
-            image_reference(ImageFormat::Png, 800, 800, &original).expect("fits"),
+            image_reference(ImageFormat::Webp, 800, 800, &original).expect("fits"),
         ),
         banner_original: None,
     };
@@ -660,13 +660,14 @@ fn a_non_canonical_device_key_is_refused() {
 #[test]
 fn an_original_descriptor_matches_only_its_own_bytes() {
     let original = b"original banner bytes";
-    let reference = image_reference(ImageFormat::Jpeg, 1800, 600, original).expect("fits");
+    let reference = image_reference(ImageFormat::Webp, 1800, 600, original).expect("fits");
+    assert_eq!(reference.format, ImageFormat::Webp);
     assert_eq!(reference.byte_length, 21);
     assert!(original_matches(&reference, original));
     assert!(!original_matches(&reference, b"original banner bytez"));
     assert!(!original_matches(&reference, b"original banner byte"));
     assert_eq!(
-        image_reference(ImageFormat::Jpeg, 1, 1, b""),
+        image_reference(ImageFormat::Webp, 1, 1, b""),
         Err(RecordError::InvalidImage)
     );
 }
@@ -1062,7 +1063,7 @@ fn vector_profile() -> ProfileContent {
             image: WEBP_BYTES.to_vec(),
         }),
         avatar_original: Some(
-            image_reference(ImageFormat::Png, 1024, 1024, b"original avatar bytes").expect("fits"),
+            image_reference(ImageFormat::Webp, 1024, 1024, b"original avatar bytes").expect("fits"),
         ),
         banner_original: None,
     }

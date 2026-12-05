@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The reserved record names: the one rule that every generic writer and
+//! deleter of [`Database`](super::Database) and
+//! [`Transaction`](super::Transaction) refuses a name that only the module of
+//! its table writes (ADR 0028 section 2.1 rule 1). The namespaces are in ADR
+//! 0011 section 2.6 (sessions), ADR 0028 section 2.10 (history) and ADR 0021
+//! section 2.6.2 (outbox).
+//!
+//! A namespace is a prefix; the comparison is byte-exact. The crate-private
+//! `RawRecords` does not call [`refuse`], so the module of a table still writes
+//! its own names. Nothing is written or removed when it refuses.
+
+use super::profile_format;
+use crate::error::StoreError;
+use crate::{history, outbox, sessions};
+
+/// What a generic caller asks to do with a record name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Access {
+    /// `put`, `put_if_absent` or `replace_if`.
+    Write,
+    /// `delete` or `delete_if_present`.
+    Delete,
+}
+
+/// A prefix that is closed to the generic writers, and whether the generic
+/// deleters may still remove the rows under it.
+struct Namespace {
+    prefix: &'static str,
+    deletable: bool,
+}
+
+/// The sessions table is deletable here: its module removes its rows through
+/// the public delete. The history goes only with its conversation and the
+/// outbox only through its own module (ADR 0028 section 2.10, ADR 0021 section
+/// 2.6.2).
+const NAMESPACES: [Namespace; 3] = [
+    Namespace {
+        prefix: sessions::NAME_PREFIX,
+        deletable: true,
+    },
+    Namespace {
+        prefix: history::RESERVED_PREFIX,
+        deletable: false,
+    },
+    Namespace {
+        prefix: outbox::RESERVED_PREFIX,
+        deletable: false,
+    },
+];
+
+/// Refuses `name` for `access` when it is the format record of the profile or
+/// lies in a namespace closed to that access.
+///
+/// # Errors
+///
+/// [`StoreError::ReservedRecordName`], or the format error of the profile for
+/// the name of its format record.
+pub(super) fn refuse(name: &str, access: Access) -> Result<(), StoreError> {
+    profile_format::refuse_format_name(name)?;
+    let closed = NAMESPACES.iter().any(|namespace| {
+        name.starts_with(namespace.prefix) && !(namespace.deletable && access == Access::Delete)
+    });
+    if closed {
+        Err(StoreError::ReservedRecordName)
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

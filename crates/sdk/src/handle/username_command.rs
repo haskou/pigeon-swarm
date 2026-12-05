@@ -26,6 +26,7 @@ commands! {
         } -> UsernameOutcome,
         Withdraw { network: NetworkId, roles: NodeRoles } -> UsernameOutcome,
         Rename { network: NetworkId, roles: NodeRoles, name: HandleName } -> UsernameOutcome,
+        Renew { network: NetworkId, roles: NodeRoles } -> UsernameOutcome,
         Status { network: NetworkId } -> Option<UsernameStatus>,
         Find {
             network: NetworkId,
@@ -53,6 +54,7 @@ impl UsernameCommand {
             Self::Publish { .. }
             | Self::Withdraw { .. }
             | Self::Rename { .. }
+            | Self::Renew { .. }
             | Self::Status { .. }
             | Self::AddFound { .. } => Care::Whole,
         }

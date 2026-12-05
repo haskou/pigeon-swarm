@@ -328,7 +328,8 @@ Commands: `pigeon-cli receive` for the recipient and `pigeon-cli send` for you
 
 1. The person you write to runs `receive`. It registers a mailbox at a node, writes a contact
    card (their account id and one to four node addresses) and waits.
-2. They give you the card as a file. Lookup by anything else, and usernames, do not exist yet.
+2. They give you the card as a file. The command line has no other lookup: it cannot look up or
+   publish a username. The node and the SDK have usernames ([section 6.5](#65-usernames)).
 3. You run `send` with the card. The device proves the account on the card: it fetches the
    `IdentityDoc` from a node of the card and checks that its two keys hash to the account on
    the card. Then it fetches the device list and the bundles.
@@ -356,8 +357,8 @@ sequenceDiagram
     S->>N: Next message: Put into the recipient's mailbox
 ```
 
-Not built yet: a resend from the CLI, a lookup other than a card file, and a conversation
-view in the CLI. Each run sends or reads one message ([section 8](#8-what-is-not-built-yet)); the
+Not built yet: a resend from the CLI, a lookup other than a card file (the CLI has no username
+command), and a conversation view in the CLI. Each run sends or reads one message ([section 8](#8-what-is-not-built-yet)); the
 SDK keeps the text of each 1:1 chat ([section 5.7](#57-local-chat-history)).
 
 Source: see sections 5.1, 5.3 and 5.4.
@@ -467,7 +468,8 @@ The client and the node speak two request-response protocols over one authentica
 connection:
 
 - `/pigeon/directory/0`: publish and fetch the public identity records, publish a device
-  bundle and batches of one-time prekeys, fetch a bundle.
+  bundle and batches of one-time prekeys, fetch a bundle, publish a username record and read
+  username records by full-handle key or by name key ([section 6.5](#65-usernames)).
 - `/pigeon/mailbox/1`: register a mailbox, read it after a challenge, write a blob with a write
   proof, confirm read blobs, the intro queue and the device-linking requests.
 
@@ -1470,7 +1472,7 @@ protection at rest is the host's disk encryption):
 | File | Content |
 | --- | --- |
 | `mailboxes.db` | Mailbox registrations with their version floors and tombstones; blobs with their timestamp and write proof (72 bytes each). |
-| `directory.db` | `IdentityDoc`, `DeviceList` join, `Profile`, device bundles and one-time prekey pools, with their floors. |
+| `directory.db` | `IdentityDoc`, `DeviceList` join, `Profile`, device bundles and one-time prekey pools, with their floors; the username records ([section 6.5](#65-usernames)). |
 | `intro.db` | Intro queue blobs, with their expiry. |
 | `node-status.txt` | The health status that `pigeon-node health` reads. |
 
@@ -1480,6 +1482,37 @@ challenges are kept in memory only, and a restart forgets them. Logs never conta
 proofs, keys, account or device ids, or the source prefix of a requester.
 
 Source: `pigeon-node` `store`, `storage_policy`, `records`, `intro`, `status_file`, `logging`.
+
+### 6.5 Usernames
+
+The node and the SDK have usernames; the command line does not (no `pigeon-cli` command publishes,
+finds or withdraws one). The rules and every value are [ADR 0030](../adr/0030-usernames.md).
+
+- **The record.** A username is a `HandleEntry`: a name, the account, both identity public keys, a
+  version and a time, signed twice (XEdDSA and ML-DSA-87) by the account. A withdrawal is the same
+  record with another kind. The node checks the size, the form, the keys and the held version
+  before it checks any signature, and stores only a record whose two signatures it verified itself
+  (ADR 0030 section 2.1).
+- **The node's store.** One table in `directory.db`, one row per network, index kind, key and
+  account. There are two keys per name: the full handle (name plus the account suffix) for a lookup,
+  and the bare name for a search. The node has caps per key, per account and a share of its byte
+  budget; it never evicts a record to make room. A record expires a fixed time after its signed
+  time (ADR 0030 section 2.2). A reader can look up one full handle or search one
+  name; no request lists all names.
+- **Three states.** The account chooses per network: not published, findable by full handle only, or
+  findable by name too. A rename withdraws the old name and publishes the new one, at most once
+  a day, and the client enforces that limit, because no node sees both names (ADR 0030 section 3).
+- **The SDK.** The owned `Handle` has `publish_username`, `rename_username`, `withdraw_username`,
+  `username_status`, `find_username`, `search_usernames` and `add_contact_from_entry`. Each signed
+  step is kept in the store before it is sent, so an interrupted call sends the same bytes next time.
+  A found entry names an account and no node; `add_contact_from_entry` then runs the add of a contact
+  card, and the keys served for the account must hash to the account of the entry.
+- **Not a credential.** A username is an alias. The contact is pinned by account id and the safety
+  number stays the proof of who someone is ([section 5.6](#56-verifying-a-contact)).
+
+Source: `pigeon-node` `records::handle_entry`, `directory::service`; `pigeon-core` `handle_publication`;
+`pigeon-sdk` `profile::username`, `handle::username_calls`, `handle::username_command`;
+[ADR 0030](../adr/0030-usernames.md); [ADR 0028](../adr/0028-where-rules-and-ports-live.md) section 2.9.
 
 ## 7. Device linking, recovery and revocation
 
@@ -1630,7 +1663,9 @@ Each item is one line; the guides list the details of what the binaries cannot d
 
 - Delivery receipts: a message that a node took and its device then lost is not recovered, because
   the sender has no encrypted acknowledgement to tell it.
-- Looking up a contact other than by a contact card file, and usernames.
+- Looking up a contact other than by a contact card file in the command line, and usernames there:
+  the CLI cannot look up or publish a username; the node and the SDK have them ([section 6.5](#65-usernames),
+  [ADR 0030](../adr/0030-usernames.md)).
 - The write grants that do not fit the linking provisioning: they are held and not sent, and the
   new device reaches each of those contacts by a first message.
 - Linking by QR code: the CLI links by the pasted code only.
@@ -1660,9 +1695,6 @@ Each line names the document and its section, what it says, and what the code do
   13.2 — say the secret buffers come from a locked-allocation port in `pigeon-platform`;
   `pigeon-platform` has no such port ([ADR 0001](../adr/0001-seed-and-identity-derivation.md)
   section 2.7, rule 11, marks it "Not built yet").
-- [ADR 0011](../adr/0011-identity-signing-domains.md) section 2.6, `Profile` images — say that originals
-  "use the same simple form" (WebP only); an original reference may name PNG, JPEG or WebP (`pigeon-proto`
-  `identity_records::profile_fields`); only thumbnails must be WebP.
 - [ADR 0018](../adr/0018-client-peer-id.md) header — "Proposed", with nothing decided; every
   client connection already uses a fresh `libp2p` identity (`pigeon-libp2p-client` `transport`), and the
   one decided row, no proof of work for client peer ids, sits in section 11 of the same ADR.

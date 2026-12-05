@@ -50,14 +50,15 @@ use std::sync::Arc;
 
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::handle::index_key::IndexKind;
+use pigeon_proto::directory::handle_limits::HANDLE_INDEX_KEY_BYTES;
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
 
 use super::RecordStoreError;
 
 pub use limits::{
-    DEFAULT_RECORDS_PER_ACCOUNT, DEFAULT_SHARE_PERCENT, FULL_HANDLE_KEY_RANGE, HandleConfig,
-    HandleConfigError, HandleLimits, NAME_KEY_RANGE, RECORDS_PER_ACCOUNT_RANGE,
-    SHARE_PERCENT_RANGE,
+    DEFAULT_RECORDS_PER_ACCOUNT, DEFAULT_SHARE_PERCENT, HandleConfig, HandleConfigError,
+    HandleSettings, HandleStoreLimits, RECORDS_PER_ACCOUNT_RANGE, SHARE_PERCENT_RANGE,
+    clock_skew_range, full_handle_key_range, name_key_range,
 };
 pub use pigeon_proto::directory::{HandlePublishOutcome, HandleRefusedStep};
 pub(super) use schema::create_table;
@@ -97,7 +98,7 @@ pub struct HandlePublish<'received> {
     /// The network the record is stored in.
     pub network_id: &'received NetworkId,
     /// The key the record is sent under; the node recomputes it.
-    pub index_key: [u8; 32],
+    pub index_key: [u8; HANDLE_INDEX_KEY_BYTES],
     /// The record bytes.
     pub record: &'received [u8],
 }
@@ -134,7 +135,7 @@ pub trait HandleStore: Send + Sync {
     fn lookup(
         &self,
         network_id: &NetworkId,
-        index_key: &[u8; 32],
+        index_key: &[u8; HANDLE_INDEX_KEY_BYTES],
     ) -> Result<HandlePage, RecordStoreError>;
 
     /// One page of the live records under a name key, after `after_account_id`
@@ -145,7 +146,7 @@ pub trait HandleStore: Send + Sync {
     fn search(
         &self,
         network_id: &NetworkId,
-        name_key: &[u8; 32],
+        name_key: &[u8; HANDLE_INDEX_KEY_BYTES],
         after_account_id: Option<&[u8; ACCOUNT_ID_BYTES]>,
     ) -> Result<HandlePage, RecordStoreError>;
 }

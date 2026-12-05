@@ -10,10 +10,6 @@ use thiserror::Error;
 /// The outbox of sealed copies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum OutboxError {
-    /// A generic writer was given a name in the namespace of the outbox
-    /// (`outbox.` and what follows). Nothing was written.
-    #[error("the record name is reserved for the outbox")]
-    ReservedRecordName,
     /// A cap of the outbox is reached: the new copy is refused, nothing is
     /// written and no queued copy is dropped to make room.
     #[error("the outbox is full")]

@@ -61,7 +61,7 @@ pub struct SetScan {
 }
 
 /// The record key-value a [`super::Database`] is built on (ADR 0028 section
-/// 2.1, the table of the twelve operations). `Send`, so a `Database` moves
+/// 2.1, the table of the thirteen operations). `Send`, so a `Database` moves
 /// between threads; `Any`, so the tests of this crate reach the one product
 /// backend below it. A backend that cannot meet the rules of that section is
 /// not an implementation.

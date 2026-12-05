@@ -58,52 +58,36 @@ Other tooling notes:
 - `figcraft-cli commands --filter <text>` lists the commands and their
   parameters.
 
-Behaviours of FigCraft that the low-fi flow kit (`client/_build/`) relies on:
+Behaviours of FigCraft to keep in mind when drawing:
 
 - **Every frame clips its children by default.** Anything that draws outside its
   own box (a focus ring drawn with an outside stroke, a shadow) is cut by the
-  parent unless the parent sets `clip: false` or has padding for it. Pass
-  `clip=False` to `Doc.frame` for such a group.
+  parent unless the parent sets `clip: false` or has padding for it.
 - **A stroke is laid out like padding.** A frame with a 1 px inside stroke has a
   content box 2 px narrower and shorter than its width and height, so a fixed-width
   child (a bar, a scroll area's content) sized from the outer width overflows by 2
-  px and is clipped. Size such children from `flowkit.card_inner_width` or
-  `ctx.inner_width`, never from a hard-coded number.
+  px and is clipped. Size such children from the inner width, never from a
+  hard-coded number.
 - **Text wraps only at spaces.** An unbroken run (masked dots, a long code) spills
   past its box instead of breaking; show it in groups separated by spaces.
-- The flow kit checks all three on every frame at build time (`framecheck.py`:
-  width, vertical rhythm and scroll folds), so a new screen fails the build rather
-  than reaching a reviewer with one of these defects.
 
-Two builders, two CLI versions:
+Building the design:
 
-- **Nest** (`python3 -B design/client/_nest/build.py`): the current client
-  design. It needs `figcraft-cli` 0.19 or newer on `PATH` and runs on Linux. It
-  needs only plain `python3` and the logo below.
-- **Low-fi flows and foundations** (`python3 design/client/_build/build_all.py`):
-  frozen. They were built with `figcraft-cli` 0.7.0 at
-  `/Applications/figcraft-cli/figcraft-cli` on macOS, the path that
-  `_build/runner.py` hard-codes. They are not rebuilt on Linux; a change to
-  the notes text is made by hand in both the builder and its output
-  (`_build/notes.py` and `client/NOTES.md`).
-
-Prerequisites of both builders:
-
-- Plain `python3` (3.9 or newer is enough, no packages to install). Run the
-  scripts from anywhere; they do not write byte code and write only under
-  `design/client/`.
-- The project logo at `docs/assets/logo.png`: the one image the designs place
-  (`figkit.LOGO_PATH` is `../docs/assets/logo.png`, relative to `design/`, where
-  the CLI runs). Without it the welcome and unlock screens fail to build.
+- **Nest** (`python3 -B design/client/_nest/build.py`): the client design. It
+  needs `figcraft-cli` 0.19 or newer on `PATH` and plain `python3` (3.9 or
+  newer, no packages to install). Run it from anywhere; it does not write byte
+  code and writes only under `design/client/nest/`.
+- The project logo at `docs/assets/logo.png` is placed by the welcome and
+  unlock screens (`LOGO` in `_nest/components.py`, relative to `design/`, where
+  the CLI runs). Without it those screens fail to build.
+- Photos and avatars come from `client/nest/assets/` and stickers from
+  `stickers/`.
 
 ## Where to start
 
 The client is designed in `client/nest/nest.figcraft`. Its README lists the
 pages and the rules the screens follow; `python3 -B design/client/_nest/build.py`
 rebuilds the file and its renders (`figcraft-cli` 0.19 or newer on `PATH`).
-
-The client follows the Nest design (`design/client/nest/`). The low-fi flows
-under `flows/` stay as reference until the Nest pages replace them.
 
 <p align="center">
   <img src="./client/nest/preview/chat.png" alt="The desktop client: chats on the left, a one-to-one conversation on the right" width="860">
@@ -125,17 +109,14 @@ design/
   landing/                  the landing page: HTML, its own design
     index.html              (see "Landing page")
     assets/
-  stickers/                 the sticker pack (vectorcraft, see stickers/NOTES.md)
+  stickers/                 the sticker pack (see stickers/NOTES.md)
   client/
     nest/                   the current client design: one file with tokens,
       nest.figcraft         components and every screen (see nest/README.md)
       preview/              the one render kept in git, shown in the project README
+      assets/               stand-in photos and avatars, emoji pictures
+      NOTES.md              security claims, accessibility and profile image sizes
     _nest/                  the scripts that build nest.figcraft
-    prototype/              the clickable HTML prototype the look was chosen in
-    flows/<flow>/           the first, low-fidelity account flows (frozen);
-      <flow>.figcraft       nest/ redraws them with the same words
-    foundations/            the frozen low-fi tokens and components
-    _build/                 the frozen scripts that build flows/ and foundations/
 ```
 
 Renders go in a `renders/` folder next to each file. Git ignores every

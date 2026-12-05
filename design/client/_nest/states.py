@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: Pigeon Swarm contributors
-"""Every other state of the account flows in the Nest look: refusals, waits, confirmations and faults. The words come
-from `design/client/_build/strings.py`, `flows/seed-exposure` and `flows/device-linked-notice`."""
+"""Every other state of the account flows in the Nest look: refusals, waits, confirmations and faults. The security
+claims the screens follow are in `design/client/nest/NOTES.md`."""
 
 from components import A, LOGO, todo
 from flows import (ACCOUNT, BANNER, CAPTURE, CHECK_CODE, HANDLE_NOTE, LIMITS, LINKED_TEXT, METHOD, ONLY_NEW, SEED_EXPOSED, SEED_LINK, SEED_TEXT, area, back_bar, body, bullets, camera, card, check,

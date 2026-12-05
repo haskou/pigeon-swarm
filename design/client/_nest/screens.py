@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Pigeon Swarm contributors
 """Screens of the Nest design file, built only from instances of the main components, tokens and text styles."""
 
-from components import A, E, LOGO, todo
+from components import A, LOGO, STK, todo
 from kit import F, IC, IMG, LINE, SP, T, X
 from usercolor import sample
 
@@ -99,7 +99,7 @@ def day(label):
 
 
 def reaction(count, emoji, mine=False):
-    return X("Reaction", {"Count": count, "State": "mine" if mine else "default"}, over={"Emoji": {"img": E + f"emoji-{emoji}.png"}})
+    return X("Reaction", {"Count": count, "State": "mine" if mine else "default"}, over={"Emoji": {"img": A + f"emoji-{emoji}.png"}})
 
 
 def stream(short=False, phone=False):
@@ -113,7 +113,7 @@ def stream(short=False, phone=False):
             message("me", "Sam Rivera", "17:55", T("Wow. Save me a seat, I am bringing dinner", w="fill"),
                     F("Line", T("This one?"), T("cocina.example/lemon-pasta", color="text/brand"), gap=5), link, hovered=not phone),
             message("them", "Alice Martin", "17:58", X("Quote", {"Who": "Sam", "Text": "This one? cocina.example/lemon-pasta"}, w="fill" if phone else None), T("Yes!! That one"),
-                    IMG(A + "stk-love.png", 112 if phone else 128, 112 if phone else 128, name="Sticker", mode="fit"))]
+                    IMG(STK + "love.png", 112 if phone else 128, 112 if phone else 128, name="Sticker", mode="fit"))]
     last = [message("them", "Alice Martin", "18:01", X("Call row", {"Kind": "missed"}), T("See you at six"))]
     kids = (rest[2:] + last) if short else (first + rest + ([] if phone else last))
     return F("Messages", *kids, d="v", w="fill", h="fill", main="max", pad=(0, 0, 8, 0), clip=True)
@@ -357,7 +357,7 @@ def modal(name, *kids, w=560, foot=None, title=None, pad=True):
 
 
 def qr(size=200):
-    return F("QR code", IMG(E + "qr-sample.png", size - 24, size - 24, name="Code"), w=size, h=size, pad=12, r="radius/md", fill="paper")
+    return F("QR code", IMG(A + "qr-sample.png", size - 24, size - 24, name="Code"), w=size, h=size, pad=12, r="radius/md", fill="paper")
 
 
 def gate(name, *kids, w=560):
@@ -547,7 +547,7 @@ def thumb(path):
 
 
 def sticker_grid(names, cell):
-    return [F(f"Row {i // 4 + 1}", *[F(n, IMG(A + f"stk-{n}.png", cell - 14, cell - 14, name=f"Sticker {n}", mode="fit"), w=cell, h=cell, main="center", cross="center", r=12,
+    return [F(f"Row {i // 4 + 1}", *[F(n, IMG(STK + f"{n}.png", cell - 14, cell - 14, name=f"Sticker {n}", mode="fit"), w=cell, h=cell, main="center", cross="center", r=12,
                                        fill="bg/hover" if n == "hi" and i == 0 and len(names) > 4 else None) for n in names[i:i + 4]], gap=4) for i in range(0, len(names), 4)]
 
 
@@ -559,8 +559,8 @@ def emoji_picker(at=None, width=392):
     return F("Emoji picker", F("Top", X("Segment", {"State": "on", "Label": "Emoji"}), X("Segment", {"Label": "Stickers"}), SP(), X("Icon button", {"Glyph": "x"}, name="Close"),
                                w="fill", gap=6, pad=(10, 12), cross="center"), LINE(),
              F("Search", X("Find", {"Placeholder": "Search emoji"}, w="fill"), d="v", w="fill", pad=(10, 12, 0, 12)),
-             F("Recent", T("Recent", "label", "text/3"), IMG(E + "emoji-recent.png", width - 24, 44, name="Recent emoji", mode="fit"), d="v", w="fill", gap=6, pad=(10, 12, 0, 12)),
-             F("All", T("Smileys and people", "label", "text/3"), IMG(E + "emoji-grid.png", width - 24, 220, name="Emoji", mode="fit"), d="v", w="fill", gap=6, pad=(10, 12, 12, 12)),
+             F("Recent", T("Recent", "label", "text/3"), IMG(A + "emoji-recent.png", width - 24, 44, name="Recent emoji", mode="fit"), d="v", w="fill", gap=6, pad=(10, 12, 0, 12)),
+             F("All", T("Smileys and people", "label", "text/3"), IMG(A + "emoji-grid.png", width - 24, 220, name="Emoji", mode="fit"), d="v", w="fill", gap=6, pad=(10, 12, 12, 12)),
              F("Groups", tab("clock"), tab("smile", True), tab("user"), tab("globe"), tab("image"), tab("bell"), w="fill", gap=6, pad=(8, 12), cross="center", fill="bg/field"),
              d="v", w=width, r="radius/lg", fill="bg/panel", stroke="border/strong", shadow=True, clip=True, at=at)
 
@@ -573,7 +573,7 @@ def picker(cell=90, width=392, at=None, sheet=False):
              F("Recent", T("Recent", "label", "text/3"), *sticker_grid(["love", "laugh", "ok"], cell), d="v", w="fill", gap=4, pad=(12, 12, 4, 12)),
              F("Pack", T("Pigeon", "label", "text/3"), *sticker_grid(STICKERS, cell), d="v", w="fill", gap=4, pad=(8, 12, 12, 12)),
              None if sheet else F("Packs", F("Recent tab", IC("clock", 18, "teal"), w=34, h=34, main="center", cross="center"),
-                                  F("Pigeon tab", IMG(A + "stk-hi.png", 26, 26, name="Pack", mode="fit"), w=34, h=34, r=10, fill="bg/raised", main="center", cross="center"), SP(),
+                                  F("Pigeon tab", IMG(STK + "hi.png", 26, 26, name="Pack", mode="fit"), w=34, h=34, r=10, fill="bg/raised", main="center", cross="center"), SP(),
                                   IC("plus", 14, "text/2"), T("Add a pack", "support/strong", "text/2"), w="fill", gap=6, pad=(8, 12), cross="center", fill="bg/field"),
              d="v", w=width, r=24 if sheet else "radius/lg", fill="bg/panel", stroke=None if sheet else "border/strong", shadow=not sheet, clip=True, at=at,
              cross="center" if sheet else "min", pad=(8, 0, 30, 0) if sheet else 0)

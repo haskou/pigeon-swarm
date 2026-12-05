@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: Pigeon Swarm contributors
 """The account flows in the Nest look: create an account, unlock, restore, link a device, devices, security and
-recovery, change password, seed exposure. The words come from `design/client/_build/strings.py`,
-`flows/seed-exposure` and `flows/device-linked-notice`; those files stay the source for every state not drawn here."""
+recovery, change password, seed exposure. The security claims the
+screens follow are in `design/client/nest/NOTES.md`."""
 
 import re
 

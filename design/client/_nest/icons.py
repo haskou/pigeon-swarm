@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: Pigeon Swarm contributors
-"""Icon paths on a 24 x 24 grid, stroke 2, round caps. Same drawings as the HTML prototype."""
+"""Icon paths on a 24 x 24 grid, stroke 2, round caps."""
 
 ICONS = {
     "alert": "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z M12 8v4M12 16h.01",

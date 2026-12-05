@@ -101876,7 +101876,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 5804,
 "field": "id"
@@ -101936,7 +101936,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 5806,
 "field": "id"
@@ -102884,7 +102884,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 5864,
 "field": "ids/0"
@@ -103070,7 +103070,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 5874,
 "field": "id"
@@ -103620,7 +103620,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 5910,
 "field": "id"
@@ -103680,7 +103680,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 5912,
 "field": "id"
@@ -104935,7 +104935,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 5988,
 "field": "ids/0"
@@ -122098,7 +122098,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 7004,
 "field": "id"
@@ -122158,7 +122158,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 7006,
 "field": "id"
@@ -123530,7 +123530,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 7085,
 "field": "ids/0"
@@ -123632,7 +123632,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 7093,
 "field": "ids/0"
@@ -123734,7 +123734,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 7101,
 "field": "ids/0"
@@ -124351,7 +124351,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 7139,
 "field": "id"
@@ -124651,7 +124651,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 7157,
 "field": "id"
@@ -124961,7 +124961,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 7177,
 "field": "id"
@@ -125271,7 +125271,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 7197,
 "field": "id"
@@ -125865,7 +125865,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 7236,
 "field": "id"
@@ -125925,7 +125925,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 7238,
 "field": "id"
@@ -128319,7 +128319,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 7379,
 "field": "ids/0"
@@ -128421,7 +128421,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 7387,
 "field": "ids/0"
@@ -128523,7 +128523,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 7395,
 "field": "ids/0"
@@ -129140,7 +129140,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 7433,
 "field": "id"
@@ -129440,7 +129440,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 7451,
 "field": "id"
@@ -129750,7 +129750,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 7471,
 "field": "id"
@@ -130060,7 +130060,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 7491,
 "field": "id"
@@ -130654,7 +130654,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 7530,
 "field": "id"
@@ -130714,7 +130714,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 7532,
 "field": "id"
@@ -133108,7 +133108,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 7673,
 "field": "ids/0"
@@ -133210,7 +133210,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 7681,
 "field": "ids/0"
@@ -133312,7 +133312,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 7689,
 "field": "ids/0"
@@ -133929,7 +133929,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 7727,
 "field": "id"
@@ -134229,7 +134229,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 7745,
 "field": "id"
@@ -134486,7 +134486,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 7761,
 "field": "id"
@@ -134796,7 +134796,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 7781,
 "field": "id"
@@ -135818,7 +135818,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 7844,
 "field": "ids/0"
@@ -135920,7 +135920,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 7852,
 "field": "ids/0"
@@ -136022,7 +136022,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 7860,
 "field": "ids/0"
@@ -136639,7 +136639,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 7898,
 "field": "id"
@@ -136939,7 +136939,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 7916,
 "field": "id"
@@ -137249,7 +137249,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 7936,
 "field": "id"
@@ -137559,7 +137559,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 7956,
 "field": "id"
@@ -138153,7 +138153,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 7995,
 "field": "id"
@@ -138213,7 +138213,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 7997,
 "field": "id"
@@ -139616,7 +139616,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 8085,
 "field": "ids/0"
@@ -139718,7 +139718,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 8093,
 "field": "ids/0"
@@ -139820,7 +139820,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 8101,
 "field": "ids/0"
@@ -140437,7 +140437,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 8139,
 "field": "id"
@@ -140737,7 +140737,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 8157,
 "field": "id"
@@ -140994,7 +140994,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 8173,
 "field": "id"
@@ -141304,7 +141304,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 8193,
 "field": "id"
@@ -141898,7 +141898,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 8232,
 "field": "id"
@@ -141958,7 +141958,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 8234,
 "field": "id"
@@ -143308,7 +143308,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 8318,
 "field": "ids/0"
@@ -143410,7 +143410,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 8326,
 "field": "ids/0"
@@ -143512,7 +143512,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 8334,
 "field": "ids/0"
@@ -144129,7 +144129,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 8372,
 "field": "id"
@@ -144429,7 +144429,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 8390,
 "field": "id"
@@ -144739,7 +144739,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 8410,
 "field": "id"
@@ -145049,7 +145049,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 8430,
 "field": "id"
@@ -145643,7 +145643,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 8469,
 "field": "id"
@@ -145703,7 +145703,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 8471,
 "field": "id"
@@ -147201,7 +147201,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 8566,
 "field": "ids/0"
@@ -147303,7 +147303,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 8574,
 "field": "ids/0"
@@ -147405,7 +147405,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 8582,
 "field": "ids/0"
@@ -148022,7 +148022,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 8620,
 "field": "id"
@@ -148322,7 +148322,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 8638,
 "field": "id"
@@ -148632,7 +148632,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 8658,
 "field": "id"
@@ -148942,7 +148942,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 8678,
 "field": "id"
@@ -149536,7 +149536,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 8717,
 "field": "id"
@@ -149596,7 +149596,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 8719,
 "field": "id"
@@ -151095,7 +151095,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 8814,
 "field": "ids/0"
@@ -151197,7 +151197,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 8822,
 "field": "ids/0"
@@ -151299,7 +151299,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 8830,
 "field": "ids/0"
@@ -151916,7 +151916,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 8868,
 "field": "id"
@@ -152216,7 +152216,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 8886,
 "field": "id"
@@ -152473,7 +152473,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 8902,
 "field": "id"
@@ -152783,7 +152783,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 8922,
 "field": "id"
@@ -153377,7 +153377,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 8961,
 "field": "id"
@@ -153437,7 +153437,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 8963,
 "field": "id"
@@ -155219,7 +155219,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 9071,
 "field": "ids/0"
@@ -155321,7 +155321,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 9079,
 "field": "ids/0"
@@ -155423,7 +155423,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 9087,
 "field": "ids/0"
@@ -156040,7 +156040,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 9125,
 "field": "id"
@@ -156340,7 +156340,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 9143,
 "field": "id"
@@ -156597,7 +156597,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 9159,
 "field": "id"
@@ -156907,7 +156907,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 9179,
 "field": "id"
@@ -157501,7 +157501,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 9218,
 "field": "id"
@@ -157561,7 +157561,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 9220,
 "field": "id"
@@ -159415,7 +159415,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 9333,
 "field": "ids/0"
@@ -159517,7 +159517,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 9341,
 "field": "ids/0"
@@ -159619,7 +159619,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 9349,
 "field": "ids/0"
@@ -160236,7 +160236,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 9387,
 "field": "id"
@@ -160536,7 +160536,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 9405,
 "field": "id"
@@ -160793,7 +160793,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 9421,
 "field": "id"
@@ -161103,7 +161103,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 9441,
 "field": "id"
@@ -162584,7 +162584,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 9532,
 "field": "ids/0"
@@ -164035,7 +164035,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 9616,
 "field": "ids/0"
@@ -170158,7 +170158,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 9999,
 "field": "ids/0"
@@ -170260,7 +170260,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 10007,
 "field": "ids/0"
@@ -170362,7 +170362,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 10015,
 "field": "ids/0"
@@ -170755,7 +170755,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10041,
 "field": "id"
@@ -171368,7 +171368,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10081,
 "field": "id"
@@ -171493,7 +171493,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-sunset.jpg",
+"path": "client/nest/assets/photo-sunset.jpg",
 "target": {
 "$step": 10091,
 "field": "id"
@@ -171959,7 +171959,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-pasta.jpg",
+"path": "client/nest/assets/photo-pasta.jpg",
 "target": {
 "$step": 10121,
 "field": "ids/0"
@@ -172039,7 +172039,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10124,
 "field": "id"
@@ -172190,7 +172190,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 10136,
 "field": "id"
@@ -172270,7 +172270,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10139,
 "field": "id"
@@ -173555,7 +173555,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10222,
 "field": "ids/0"
@@ -173657,7 +173657,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 10230,
 "field": "ids/0"
@@ -173759,7 +173759,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 10238,
 "field": "ids/0"
@@ -174152,7 +174152,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10264,
 "field": "id"
@@ -174765,7 +174765,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10304,
 "field": "id"
@@ -174890,7 +174890,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-sunset.jpg",
+"path": "client/nest/assets/photo-sunset.jpg",
 "target": {
 "$step": 10314,
 "field": "id"
@@ -175356,7 +175356,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-pasta.jpg",
+"path": "client/nest/assets/photo-pasta.jpg",
 "target": {
 "$step": 10344,
 "field": "ids/0"
@@ -175436,7 +175436,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10347,
 "field": "id"
@@ -175587,7 +175587,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 10359,
 "field": "id"
@@ -175667,7 +175667,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10362,
 "field": "id"
@@ -175939,7 +175939,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-sunset.jpg",
+"path": "client/nest/assets/photo-sunset.jpg",
 "target": {
 "$step": 10379,
 "field": "id"
@@ -176083,7 +176083,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-pasta.jpg",
+"path": "client/nest/assets/photo-pasta.jpg",
 "target": {
 "$step": 10388,
 "field": "id"
@@ -177714,7 +177714,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10495,
 "field": "ids/0"
@@ -177816,7 +177816,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 10503,
 "field": "ids/0"
@@ -177918,7 +177918,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 10511,
 "field": "ids/0"
@@ -178311,7 +178311,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10537,
 "field": "id"
@@ -178924,7 +178924,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10577,
 "field": "id"
@@ -179049,7 +179049,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-sunset.jpg",
+"path": "client/nest/assets/photo-sunset.jpg",
 "target": {
 "$step": 10587,
 "field": "id"
@@ -179515,7 +179515,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-pasta.jpg",
+"path": "client/nest/assets/photo-pasta.jpg",
 "target": {
 "$step": 10617,
 "field": "ids/0"
@@ -179595,7 +179595,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10620,
 "field": "id"
@@ -179746,7 +179746,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 10632,
 "field": "id"
@@ -179826,7 +179826,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10635,
 "field": "id"
@@ -180090,7 +180090,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-pasta.jpg",
+"path": "client/nest/assets/photo-pasta.jpg",
 "target": {
 "$step": 10653,
 "field": "ids/0"
@@ -181684,7 +181684,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10757,
 "field": "ids/0"
@@ -181786,7 +181786,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 10765,
 "field": "ids/0"
@@ -181888,7 +181888,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 10773,
 "field": "ids/0"
@@ -182281,7 +182281,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10799,
 "field": "id"
@@ -182894,7 +182894,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10839,
 "field": "id"
@@ -183019,7 +183019,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-sunset.jpg",
+"path": "client/nest/assets/photo-sunset.jpg",
 "target": {
 "$step": 10849,
 "field": "id"
@@ -183485,7 +183485,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-pasta.jpg",
+"path": "client/nest/assets/photo-pasta.jpg",
 "target": {
 "$step": 10879,
 "field": "ids/0"
@@ -183565,7 +183565,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10882,
 "field": "id"
@@ -183716,7 +183716,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 10894,
 "field": "id"
@@ -183796,7 +183796,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10897,
 "field": "id"
@@ -184093,7 +184093,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 10915,
 "field": "id"
@@ -184615,7 +184615,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-sunset.jpg",
+"path": "client/nest/assets/photo-sunset.jpg",
 "target": {
 "$step": 10953,
 "field": "id"
@@ -185768,7 +185768,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11028,
 "field": "ids/0"
@@ -185870,7 +185870,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 11036,
 "field": "ids/0"
@@ -185972,7 +185972,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 11044,
 "field": "ids/0"
@@ -186365,7 +186365,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11070,
 "field": "id"
@@ -186978,7 +186978,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11110,
 "field": "id"
@@ -187103,7 +187103,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-sunset.jpg",
+"path": "client/nest/assets/photo-sunset.jpg",
 "target": {
 "$step": 11120,
 "field": "id"
@@ -187569,7 +187569,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-pasta.jpg",
+"path": "client/nest/assets/photo-pasta.jpg",
 "target": {
 "$step": 11150,
 "field": "ids/0"
@@ -187649,7 +187649,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11153,
 "field": "id"
@@ -187800,7 +187800,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 11165,
 "field": "id"
@@ -187880,7 +187880,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11168,
 "field": "id"
@@ -188463,7 +188463,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 11204,
 "field": "id"
@@ -188515,7 +188515,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-laugh.png",
+"path": "stickers/laugh.png",
 "target": {
 "$step": 11207,
 "field": "id"
@@ -188567,7 +188567,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-ok.png",
+"path": "stickers/ok.png",
 "target": {
 "$step": 11210,
 "field": "id"
@@ -188692,7 +188692,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-hi.png",
+"path": "stickers/hi.png",
 "target": {
 "$step": 11216,
 "field": "id"
@@ -188744,7 +188744,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 11219,
 "field": "id"
@@ -188796,7 +188796,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-laugh.png",
+"path": "stickers/laugh.png",
 "target": {
 "$step": 11222,
 "field": "id"
@@ -188848,7 +188848,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-ok.png",
+"path": "stickers/ok.png",
 "target": {
 "$step": 11225,
 "field": "id"
@@ -188923,7 +188923,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-sleepy.png",
+"path": "stickers/sleepy.png",
 "target": {
 "$step": 11229,
 "field": "id"
@@ -188975,7 +188975,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-party.png",
+"path": "stickers/party.png",
 "target": {
 "$step": 11232,
 "field": "id"
@@ -189027,7 +189027,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-sad.png",
+"path": "stickers/sad.png",
 "target": {
 "$step": 11235,
 "field": "id"
@@ -189079,7 +189079,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-coffee.png",
+"path": "stickers/coffee.png",
 "target": {
 "$step": 11238,
 "field": "id"
@@ -189238,7 +189238,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-hi.png",
+"path": "stickers/hi.png",
 "target": {
 "$step": 11247,
 "field": "id"
@@ -190351,7 +190351,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11318,
 "field": "ids/0"
@@ -190453,7 +190453,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 11326,
 "field": "ids/0"
@@ -190555,7 +190555,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 11334,
 "field": "ids/0"
@@ -190948,7 +190948,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11360,
 "field": "id"
@@ -191561,7 +191561,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11400,
 "field": "id"
@@ -191686,7 +191686,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-sunset.jpg",
+"path": "client/nest/assets/photo-sunset.jpg",
 "target": {
 "$step": 11410,
 "field": "id"
@@ -192152,7 +192152,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-pasta.jpg",
+"path": "client/nest/assets/photo-pasta.jpg",
 "target": {
 "$step": 11440,
 "field": "ids/0"
@@ -192232,7 +192232,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11443,
 "field": "id"
@@ -192383,7 +192383,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 11455,
 "field": "id"
@@ -192463,7 +192463,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11458,
 "field": "id"
@@ -194134,7 +194134,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11559,
 "field": "ids/0"
@@ -194236,7 +194236,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 11567,
 "field": "ids/0"
@@ -194338,7 +194338,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 11575,
 "field": "ids/0"
@@ -194706,7 +194706,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11599,
 "field": "id"
@@ -195137,7 +195137,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11625,
 "field": "id"
@@ -195664,7 +195664,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11658,
 "field": "id"
@@ -195907,7 +195907,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11673,
 "field": "id"
@@ -196375,7 +196375,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11702,
 "field": "id"
@@ -197159,7 +197159,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11748,
 "field": "ids/0"
@@ -197261,7 +197261,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 11756,
 "field": "ids/0"
@@ -197363,7 +197363,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 11764,
 "field": "ids/0"
@@ -197731,7 +197731,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11788,
 "field": "id"
@@ -198262,7 +198262,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11820,
 "field": "id"
@@ -198614,7 +198614,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11842,
 "field": "id"
@@ -199033,7 +199033,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11868,
 "field": "id"
@@ -199276,7 +199276,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11883,
 "field": "id"
@@ -199803,7 +199803,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11916,
 "field": "id"
@@ -200587,7 +200587,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 11962,
 "field": "ids/0"
@@ -200689,7 +200689,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 11970,
 "field": "ids/0"
@@ -200791,7 +200791,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 11978,
 "field": "ids/0"
@@ -201159,7 +201159,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12002,
 "field": "id"
@@ -201590,7 +201590,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12028,
 "field": "id"
@@ -203552,7 +203552,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12149,
 "field": "ids/0"
@@ -203738,7 +203738,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12159,
 "field": "id"
@@ -204106,7 +204106,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 12181,
 "field": "id"
@@ -204166,7 +204166,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12183,
 "field": "id"
@@ -205038,7 +205038,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12233,
 "field": "ids/0"
@@ -205140,7 +205140,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 12241,
 "field": "ids/0"
@@ -205242,7 +205242,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 12249,
 "field": "ids/0"
@@ -205610,7 +205610,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12273,
 "field": "id"
@@ -206041,7 +206041,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12299,
 "field": "id"
@@ -206568,7 +206568,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12332,
 "field": "id"
@@ -206811,7 +206811,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12347,
 "field": "id"
@@ -207279,7 +207279,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12376,
 "field": "id"
@@ -207635,7 +207635,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 12398,
 "field": "id"
@@ -207695,7 +207695,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12400,
 "field": "id"
@@ -209045,7 +209045,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12484,
 "field": "ids/0"
@@ -209147,7 +209147,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 12492,
 "field": "ids/0"
@@ -209249,7 +209249,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 12500,
 "field": "ids/0"
@@ -209617,7 +209617,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12524,
 "field": "id"
@@ -210102,7 +210102,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12554,
 "field": "id"
@@ -210629,7 +210629,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12587,
 "field": "id"
@@ -210872,7 +210872,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12602,
 "field": "id"
@@ -211340,7 +211340,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12631,
 "field": "id"
@@ -212008,7 +212008,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12671,
 "field": "ids/0"
@@ -212110,7 +212110,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 12679,
 "field": "ids/0"
@@ -212212,7 +212212,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 12687,
 "field": "ids/0"
@@ -212580,7 +212580,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12711,
 "field": "id"
@@ -213065,7 +213065,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12741,
 "field": "id"
@@ -213592,7 +213592,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12774,
 "field": "id"
@@ -213835,7 +213835,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12789,
 "field": "id"
@@ -214303,7 +214303,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12818,
 "field": "id"
@@ -215211,7 +215211,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12872,
 "field": "ids/0"
@@ -215313,7 +215313,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 12880,
 "field": "ids/0"
@@ -215415,7 +215415,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 12888,
 "field": "ids/0"
@@ -216956,7 +216956,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 12984,
 "field": "ids/0"
@@ -217058,7 +217058,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 12992,
 "field": "ids/0"
@@ -217160,7 +217160,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 13000,
 "field": "ids/0"
@@ -217553,7 +217553,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13026,
 "field": "id"
@@ -218127,7 +218127,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13063,
 "field": "id"
@@ -218252,7 +218252,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-sunset.jpg",
+"path": "client/nest/assets/photo-sunset.jpg",
 "target": {
 "$step": 13073,
 "field": "id"
@@ -218683,7 +218683,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13098,
 "field": "id"
@@ -218926,7 +218926,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13113,
 "field": "id"
@@ -219299,7 +219299,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13136,
 "field": "id"
@@ -219579,7 +219579,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 13154,
 "field": "id"
@@ -219639,7 +219639,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13156,
 "field": "id"
@@ -221052,7 +221052,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13245,
 "field": "ids/0"
@@ -221154,7 +221154,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 13253,
 "field": "ids/0"
@@ -221256,7 +221256,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 13261,
 "field": "ids/0"
@@ -221649,7 +221649,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13287,
 "field": "id"
@@ -222223,7 +222223,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13324,
 "field": "id"
@@ -222348,7 +222348,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-sunset.jpg",
+"path": "client/nest/assets/photo-sunset.jpg",
 "target": {
 "$step": 13334,
 "field": "id"
@@ -222779,7 +222779,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13359,
 "field": "id"
@@ -223022,7 +223022,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13374,
 "field": "id"
@@ -223395,7 +223395,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13397,
 "field": "id"
@@ -223675,7 +223675,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 13415,
 "field": "id"
@@ -223735,7 +223735,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13417,
 "field": "id"
@@ -226222,7 +226222,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13565,
 "field": "ids/0"
@@ -226324,7 +226324,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 13573,
 "field": "ids/0"
@@ -226426,7 +226426,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 13581,
 "field": "ids/0"
@@ -226819,7 +226819,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13607,
 "field": "id"
@@ -227432,7 +227432,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13647,
 "field": "id"
@@ -227557,7 +227557,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-sunset.jpg",
+"path": "client/nest/assets/photo-sunset.jpg",
 "target": {
 "$step": 13657,
 "field": "id"
@@ -227988,7 +227988,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13682,
 "field": "id"
@@ -228231,7 +228231,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13697,
 "field": "id"
@@ -228604,7 +228604,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13720,
 "field": "id"
@@ -228843,7 +228843,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 13736,
 "field": "id"
@@ -228903,7 +228903,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13738,
 "field": "id"
@@ -231977,7 +231977,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13914,
 "field": "ids/0"
@@ -232079,7 +232079,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 13922,
 "field": "ids/0"
@@ -232181,7 +232181,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 13930,
 "field": "ids/0"
@@ -232574,7 +232574,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 13956,
 "field": "id"
@@ -233241,7 +233241,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14000,
 "field": "id"
@@ -233366,7 +233366,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-sunset.jpg",
+"path": "client/nest/assets/photo-sunset.jpg",
 "target": {
 "$step": 14010,
 "field": "id"
@@ -233797,7 +233797,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14035,
 "field": "id"
@@ -234040,7 +234040,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14050,
 "field": "id"
@@ -234413,7 +234413,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14073,
 "field": "id"
@@ -235625,7 +235625,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14152,
 "field": "ids/0"
@@ -235727,7 +235727,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 14160,
 "field": "ids/0"
@@ -235829,7 +235829,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 14168,
 "field": "ids/0"
@@ -236222,7 +236222,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14194,
 "field": "id"
@@ -236835,7 +236835,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14234,
 "field": "id"
@@ -236960,7 +236960,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-sunset.jpg",
+"path": "client/nest/assets/photo-sunset.jpg",
 "target": {
 "$step": 14244,
 "field": "id"
@@ -237391,7 +237391,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14269,
 "field": "id"
@@ -237634,7 +237634,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14284,
 "field": "id"
@@ -238007,7 +238007,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14307,
 "field": "id"
@@ -239239,7 +239239,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14389,
 "field": "ids/0"
@@ -239366,7 +239366,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 14399,
 "field": "ids/0"
@@ -239468,7 +239468,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 14407,
 "field": "ids/0"
@@ -239861,7 +239861,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14433,
 "field": "id"
@@ -240528,7 +240528,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14481,
 "field": "ids/0"
@@ -241365,7 +241365,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14531,
 "field": "id"
@@ -241516,7 +241516,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 14543,
 "field": "id"
@@ -241596,7 +241596,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14546,
 "field": "id"
@@ -242833,7 +242833,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14627,
 "field": "ids/0"
@@ -242935,7 +242935,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 14635,
 "field": "ids/0"
@@ -243037,7 +243037,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 14643,
 "field": "ids/0"
@@ -243430,7 +243430,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 14669,
 "field": "id"
@@ -243944,7 +243944,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 14702,
 "field": "id"
@@ -244434,7 +244434,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14731,
 "field": "id"
@@ -245808,7 +245808,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14821,
 "field": "ids/0"
@@ -245935,7 +245935,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 14831,
 "field": "ids/0"
@@ -246037,7 +246037,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 14839,
 "field": "ids/0"
@@ -246430,7 +246430,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14865,
 "field": "id"
@@ -247123,7 +247123,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14914,
 "field": "ids/0"
@@ -248121,7 +248121,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14977,
 "field": "id"
@@ -248272,7 +248272,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 14989,
 "field": "id"
@@ -248352,7 +248352,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 14992,
 "field": "id"
@@ -249589,7 +249589,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 15073,
 "field": "ids/0"
@@ -249716,7 +249716,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 15083,
 "field": "ids/0"
@@ -249818,7 +249818,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 15091,
 "field": "ids/0"
@@ -250211,7 +250211,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 15117,
 "field": "id"
@@ -250904,7 +250904,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 15166,
 "field": "ids/0"
@@ -251997,7 +251997,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 15235,
 "field": "id"
@@ -252148,7 +252148,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 15247,
 "field": "id"
@@ -252228,7 +252228,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 15250,
 "field": "id"
@@ -253465,7 +253465,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 15331,
 "field": "ids/0"
@@ -253592,7 +253592,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 15341,
 "field": "ids/0"
@@ -253694,7 +253694,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 15349,
 "field": "ids/0"
@@ -254087,7 +254087,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 15375,
 "field": "id"
@@ -254576,7 +254576,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/video-alice.jpg",
+"path": "client/nest/assets/video-alice.jpg",
 "target": {
 "$step": 15410,
 "field": "id"
@@ -256803,7 +256803,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 15550,
 "field": "ids/0"
@@ -256930,7 +256930,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 15560,
 "field": "ids/0"
@@ -257032,7 +257032,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 15568,
 "field": "ids/0"
@@ -257425,7 +257425,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 15594,
 "field": "id"
@@ -258373,7 +258373,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/video-alice.jpg",
+"path": "client/nest/assets/video-alice.jpg",
 "target": {
 "$step": 15652,
 "field": "id"
@@ -260271,7 +260271,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 15773,
 "field": "ids/0"
@@ -260398,7 +260398,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 15783,
 "field": "ids/0"
@@ -260500,7 +260500,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 15791,
 "field": "ids/0"
@@ -260825,7 +260825,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 15816,
 "field": "ids/0"
@@ -260993,7 +260993,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 15824,
 "field": "id"
@@ -261507,7 +261507,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 15857,
 "field": "id"
@@ -262912,7 +262912,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 15948,
 "field": "ids/0"
@@ -263039,7 +263039,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 15958,
 "field": "ids/0"
@@ -263141,7 +263141,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 15966,
 "field": "ids/0"
@@ -263534,7 +263534,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 15992,
 "field": "id"
@@ -264227,7 +264227,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 16041,
 "field": "ids/0"
@@ -265225,7 +265225,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 16104,
 "field": "id"
@@ -265376,7 +265376,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 16116,
 "field": "id"
@@ -265456,7 +265456,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 16119,
 "field": "id"
@@ -266693,7 +266693,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 16200,
 "field": "ids/0"
@@ -266820,7 +266820,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 16210,
 "field": "ids/0"
@@ -266922,7 +266922,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 16218,
 "field": "ids/0"
@@ -267315,7 +267315,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 16244,
 "field": "id"
@@ -268008,7 +268008,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 16293,
 "field": "ids/0"
@@ -269168,7 +269168,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 16366,
 "field": "id"
@@ -269319,7 +269319,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 16378,
 "field": "id"
@@ -269399,7 +269399,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 16381,
 "field": "id"
@@ -270636,7 +270636,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 16462,
 "field": "ids/0"
@@ -270763,7 +270763,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 16472,
 "field": "ids/0"
@@ -270865,7 +270865,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 16480,
 "field": "ids/0"
@@ -271258,7 +271258,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 16506,
 "field": "id"
@@ -271951,7 +271951,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 16555,
 "field": "ids/0"
@@ -272949,7 +272949,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 16618,
 "field": "id"
@@ -273100,7 +273100,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 16630,
 "field": "id"
@@ -273180,7 +273180,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 16633,
 "field": "id"
@@ -275451,7 +275451,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 16765,
 "field": "ids/0"
@@ -275578,7 +275578,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 16775,
 "field": "ids/0"
@@ -275680,7 +275680,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 16783,
 "field": "ids/0"
@@ -276073,7 +276073,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 16809,
 "field": "id"
@@ -276766,7 +276766,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 16858,
 "field": "ids/0"
@@ -277764,7 +277764,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 16921,
 "field": "id"
@@ -277915,7 +277915,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 16933,
 "field": "id"
@@ -277995,7 +277995,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 16936,
 "field": "id"
@@ -279736,7 +279736,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 17042,
 "field": "ids/0"
@@ -279863,7 +279863,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 17052,
 "field": "ids/0"
@@ -279965,7 +279965,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 17060,
 "field": "ids/0"
@@ -280358,7 +280358,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 17086,
 "field": "id"
@@ -281051,7 +281051,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 17135,
 "field": "ids/0"
@@ -282049,7 +282049,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 17198,
 "field": "id"
@@ -282200,7 +282200,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 17210,
 "field": "id"
@@ -282280,7 +282280,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 17213,
 "field": "id"
@@ -284113,7 +284113,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 17325,
 "field": "ids/0"
@@ -284240,7 +284240,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 17335,
 "field": "ids/0"
@@ -284342,7 +284342,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 17343,
 "field": "ids/0"
@@ -284735,7 +284735,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 17369,
 "field": "id"
@@ -285428,7 +285428,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 17418,
 "field": "ids/0"
@@ -286604,7 +286604,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 17492,
 "field": "id"
@@ -286755,7 +286755,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 17504,
 "field": "id"
@@ -286835,7 +286835,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 17507,
 "field": "id"
@@ -288072,7 +288072,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 17588,
 "field": "ids/0"
@@ -288199,7 +288199,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 17598,
 "field": "ids/0"
@@ -288301,7 +288301,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 17606,
 "field": "ids/0"
@@ -288694,7 +288694,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 17632,
 "field": "id"
@@ -289387,7 +289387,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 17681,
 "field": "ids/0"
@@ -290547,7 +290547,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 17754,
 "field": "id"
@@ -290698,7 +290698,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 17766,
 "field": "id"
@@ -290778,7 +290778,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 17769,
 "field": "id"
@@ -292015,7 +292015,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 17850,
 "field": "ids/0"
@@ -292142,7 +292142,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 17860,
 "field": "ids/0"
@@ -292244,7 +292244,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 17868,
 "field": "ids/0"
@@ -292637,7 +292637,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 17894,
 "field": "id"
@@ -293330,7 +293330,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 17943,
 "field": "ids/0"
@@ -294490,7 +294490,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18016,
 "field": "id"
@@ -294641,7 +294641,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 18028,
 "field": "id"
@@ -294721,7 +294721,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18031,
 "field": "id"
@@ -295958,7 +295958,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18112,
 "field": "ids/0"
@@ -296085,7 +296085,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 18122,
 "field": "ids/0"
@@ -296187,7 +296187,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 18130,
 "field": "ids/0"
@@ -296580,7 +296580,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18156,
 "field": "id"
@@ -297273,7 +297273,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18205,
 "field": "ids/0"
@@ -298271,7 +298271,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18268,
 "field": "id"
@@ -298422,7 +298422,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 18280,
 "field": "id"
@@ -298502,7 +298502,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18283,
 "field": "id"
@@ -299739,7 +299739,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18364,
 "field": "ids/0"
@@ -299866,7 +299866,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 18374,
 "field": "ids/0"
@@ -299968,7 +299968,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 18382,
 "field": "ids/0"
@@ -300361,7 +300361,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18408,
 "field": "id"
@@ -301055,7 +301055,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18457,
 "field": "ids/0"
@@ -302215,7 +302215,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18530,
 "field": "id"
@@ -302366,7 +302366,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 18542,
 "field": "id"
@@ -302446,7 +302446,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18545,
 "field": "id"
@@ -303683,7 +303683,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18626,
 "field": "ids/0"
@@ -303785,7 +303785,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 18634,
 "field": "ids/0"
@@ -303887,7 +303887,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 18642,
 "field": "ids/0"
@@ -304280,7 +304280,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18668,
 "field": "id"
@@ -304794,7 +304794,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18703,
 "field": "id"
@@ -305121,7 +305121,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18723,
 "field": "id"
@@ -305272,7 +305272,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 18735,
 "field": "id"
@@ -305352,7 +305352,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18738,
 "field": "id"
@@ -306589,7 +306589,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18819,
 "field": "ids/0"
@@ -306716,7 +306716,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 18829,
 "field": "ids/0"
@@ -306818,7 +306818,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 18837,
 "field": "ids/0"
@@ -307211,7 +307211,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18863,
 "field": "id"
@@ -307904,7 +307904,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18912,
 "field": "ids/0"
@@ -308902,7 +308902,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18975,
 "field": "id"
@@ -309053,7 +309053,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 18987,
 "field": "id"
@@ -309133,7 +309133,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 18990,
 "field": "id"
@@ -312972,7 +312972,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 19209,
 "field": "id"
@@ -336311,7 +336311,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 20592,
 "field": "ids/0"
@@ -336413,7 +336413,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-bruno.jpg",
+"path": "client/nest/assets/av-bruno.jpg",
 "target": {
 "$step": 20600,
 "field": "ids/0"
@@ -336515,7 +336515,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-chen.jpg",
+"path": "client/nest/assets/av-chen.jpg",
 "target": {
 "$step": 20608,
 "field": "ids/0"
@@ -338668,7 +338668,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 20740,
 "field": "id"
@@ -339132,7 +339132,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 20770,
 "field": "id"
@@ -339257,7 +339257,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-sunset.jpg",
+"path": "client/nest/assets/photo-sunset.jpg",
 "target": {
 "$step": 20780,
 "field": "id"
@@ -339733,7 +339733,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-pasta.jpg",
+"path": "client/nest/assets/photo-pasta.jpg",
 "target": {
 "$step": 20811,
 "field": "ids/0"
@@ -339813,7 +339813,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 20814,
 "field": "id"
@@ -339976,7 +339976,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 20827,
 "field": "id"
@@ -340379,7 +340379,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 20848,
 "field": "id"
@@ -340843,7 +340843,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 20878,
 "field": "id"
@@ -340968,7 +340968,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-sunset.jpg",
+"path": "client/nest/assets/photo-sunset.jpg",
 "target": {
 "$step": 20888,
 "field": "id"
@@ -341444,7 +341444,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/photo-pasta.jpg",
+"path": "client/nest/assets/photo-pasta.jpg",
 "target": {
 "$step": 20919,
 "field": "ids/0"
@@ -341524,7 +341524,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 20922,
 "field": "id"
@@ -341687,7 +341687,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 20935,
 "field": "id"
@@ -342057,7 +342057,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 20954,
 "field": "id"
@@ -342109,7 +342109,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-laugh.png",
+"path": "stickers/laugh.png",
 "target": {
 "$step": 20957,
 "field": "id"
@@ -342161,7 +342161,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-ok.png",
+"path": "stickers/ok.png",
 "target": {
 "$step": 20960,
 "field": "id"
@@ -342286,7 +342286,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-hi.png",
+"path": "stickers/hi.png",
 "target": {
 "$step": 20966,
 "field": "id"
@@ -342338,7 +342338,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-love.png",
+"path": "stickers/love.png",
 "target": {
 "$step": 20969,
 "field": "id"
@@ -342390,7 +342390,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-laugh.png",
+"path": "stickers/laugh.png",
 "target": {
 "$step": 20972,
 "field": "id"
@@ -342442,7 +342442,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-ok.png",
+"path": "stickers/ok.png",
 "target": {
 "$step": 20975,
 "field": "id"
@@ -342517,7 +342517,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-sleepy.png",
+"path": "stickers/sleepy.png",
 "target": {
 "$step": 20979,
 "field": "id"
@@ -342569,7 +342569,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-party.png",
+"path": "stickers/party.png",
 "target": {
 "$step": 20982,
 "field": "id"
@@ -342621,7 +342621,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-sad.png",
+"path": "stickers/sad.png",
 "target": {
 "$step": 20985,
 "field": "id"
@@ -342673,7 +342673,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/stk-coffee.png",
+"path": "stickers/coffee.png",
 "target": {
 "$step": 20988,
 "field": "id"
@@ -343027,7 +343027,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 21007,
 "field": "id"
@@ -343087,7 +343087,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 21009,
 "field": "id"
@@ -344277,7 +344277,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 21082,
 "field": "id"
@@ -344795,7 +344795,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 21116,
 "field": "id"
@@ -345825,7 +345825,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 21176,
 "field": "id"
@@ -346629,7 +346629,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 21225,
 "field": "id"
@@ -347832,7 +347832,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/video-alice.jpg",
+"path": "client/nest/assets/video-alice.jpg",
 "target": {
 "$step": 21308,
 "field": "id"
@@ -349096,7 +349096,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 21386,
 "field": "id"
@@ -350498,7 +350498,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 21480,
 "field": "id"
@@ -388293,7 +388293,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 23691,
 "field": "id"
@@ -389490,7 +389490,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 23765,
 "field": "id"
@@ -427482,7 +427482,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 25930,
 "field": "id"
@@ -427545,7 +427545,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 25932,
 "field": "id"
@@ -428891,7 +428891,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 26012,
 "field": "id"
@@ -428954,7 +428954,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 26014,
 "field": "id"
@@ -429876,7 +429876,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 26069,
 "field": "id"
@@ -429968,7 +429968,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 26074,
 "field": "id"
@@ -430083,7 +430083,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 26080,
 "field": "id"
@@ -430175,7 +430175,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 26085,
 "field": "id"
@@ -430267,7 +430267,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 26090,
 "field": "id"
@@ -443664,7 +443664,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 26848,
 "field": "id"
@@ -444536,7 +444536,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/banner-alice.jpg",
+"path": "client/nest/assets/banner-alice.jpg",
 "target": {
 "$step": 26899,
 "field": "id"
@@ -444599,7 +444599,7 @@
 {
 "command": "image.place",
 "params": {
-"path": "client/prototype/assets/av-alice.jpg",
+"path": "client/nest/assets/av-alice.jpg",
 "target": {
 "$step": 26901,
 "field": "id"

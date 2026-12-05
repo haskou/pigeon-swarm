@@ -1,15 +1,15 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: Pigeon Swarm contributors
-# Profile image size check (PS-299): encodes the project's own logo and sticker, and a synthetic photo-like worst case, at the
+# Profile image size check: encodes the project's own logo and sticker, and a synthetic photo-like worst case, at the
 # candidate thumbnail sizes and prints the bytes per format. No network image is used. Reproduce, from the repository root:
-#   ./dev sh design/client/_build/profile_image_check.sh
+#   ./dev sh design/client/_nest/profile_image_check.sh
 # (ImageMagick 6.9.11 with libwebp 1.2.4 inside the pinned dev image; cold run about 20 seconds.)
 ROOT=$(pwd)
 set -e
 W=/tmp/ux299-img; rm -rf $W; mkdir -p $W; cd $W
 LOGO=$ROOT/docs/assets/logo.png
-HI=$ROOT/design/stickers/renders/hi.png
+HI=$ROOT/design/stickers/hi.png
 # photo-like worst case: fractal plasma with grain (natural texture stand-in; no network images)
 mk_photo() { # w h seed out
   convert -seed $3 -size $1x$2 plasma:fractal -blur 0x1.2 -attenuate 0.35 +noise Gaussian -colorspace sRGB -depth 8 $4

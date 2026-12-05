@@ -3,10 +3,8 @@
 
 # Nest: the client design file
 
-`nest.figcraft` is the working design file of the client in direction A
-("Nest"), the look chosen in the HTML prototype
-(`../prototype/`). Open it in FigCraft to work on it; `renders/` holds review
-PNGs.
+`nest.figcraft` is the design file of the client ("Nest"). Open it in
+FigCraft to work on it; `renders/` holds review PNGs.
 
 It is a design system, not a set of pictures:
 
@@ -68,14 +66,11 @@ Pages: `Tokens`, `Icons`, `Components`, then one page per part of the journey:
 
 ## Account flows
 
-The account flows (`_nest/flows.py`) draw the flows of `design/client/flows/`
-in the Nest look, with the words of `design/client/_build/strings.py`.
-`flows.py` draws the main path of each flow; `states.py` draws every other state
+The account flows are in `_nest/flows.py`, which draws the main path of each flow; `states.py` draws every other state
 on the pages `First run states`, `Unlock states`, `Link states`, `Settings
 states`, `Profile` and `Phone states`: refusals, waits, confirmations, key store
 and memory faults, the interrupted password change, the text code, the
-profile popover and the full profile. Each frame keeps the screen id of the
-flow it draws (`CA-` first run, `UL-` unlock and restore, `LN-`/`LE-` linking,
+profile popover and the full profile. Each frame has a screen id (`CA-` first run, `UL-` unlock and restore, `LN-`/`LE-` linking,
 `RD-`/`DL-` devices, `SR-` security, `CP-` password, `SE-` seed exposure,
 `PF-` profile, `ND-` node; `M` on the phone).
 
@@ -84,17 +79,12 @@ frame here grows with its content) and the profile popover inside a community
 (communities are outside this file). On the phone the states drawn are the
 ones that have their own screen there, not a copy of every desktop state.
 
-Two things differ from the flows:
-
-- Setup has five steps, not four: "How people see you" (display name and
-  username, `internal/design/username.md`) is step 5, after the seed check.
-- The first-run welcome keeps the title, body and buttons of the flow, with two
-  of the three value points as chips.
+Setup has five steps: "How people see you" (display name and username,
+`internal/design/username.md`) is step 5, after the seed check.
 
 ## Security rules the frames follow
 
-The claims `SEC-01` to `SEC-52` in `design/client/NOTES.md`, section 4, bind
-the Nest frames as they bound the flows they come from. The rules that
+The claims `SEC-01` to `SEC-52` in `NOTES.md`, section 1, bind the frames. The rules that
 decide how a frame is drawn:
 
 - **A secret is masked.** A field that takes the recovery seed (restore, check
@@ -311,8 +301,7 @@ identifier are used is a proposal for the spec, not a decided value. Open
 point: hues near the error red are allowed; a name is never drawn where an
 error is.
 
-That is every screen of the HTML prototype. The prototype stays as the clickable reference; this file is the
-source for tokens, components and screens from now on.
+This file is the source for tokens, components and screens.
 
 ## Rebuilding
 
@@ -338,5 +327,5 @@ change is made in `_nest/` first.
   (`assets/emoji-*.png`, drawn from Noto Color Emoji, SIL OFL 1.1).
 - After a `Glyph` swap or a variant change FigCraft resets the icon's size and
   colour; `kit.py` puts them back. In the app, set them again by hand.
-- Photos, avatars and stickers come from `../prototype/assets/` (generated
-  locally, stand-ins for user content).
+- Photos and avatars come from `assets/` (generated locally, stand-ins for
+  user content); stickers come from the sticker pack in `design/stickers/`.

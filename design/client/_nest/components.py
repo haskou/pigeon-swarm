@@ -5,8 +5,8 @@
 from kit import F, IC, LINE, SP, T, X
 
 LOGO = "../docs/assets/logo.png"  # relative to design/, where the CLI runs
-A = "client/prototype/assets/"
-E = "client/nest/assets/"
+A = "client/nest/assets/"
+STK = "stickers/"  # the sticker pack, relative to design/
 
 
 def _btn(kind, state, small=False):
